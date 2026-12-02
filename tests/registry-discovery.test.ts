@@ -7,6 +7,8 @@ import { registryCommand } from '../src/cli/master-registry.js';
 import { applyRegistryMutation } from '../src/model-boundary/registry.js';
 import { emptyRegistry, fleetRoles, type AgentRegistry } from '../src/model/registry.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+// These tests cover adopting each runtime's default login home, which the operator turns on.
+process.env.MAINWORKS_HOST_LOGINS = 'on';
 
 /**
  * GY-170 AC-1: `master registry propose` turns this installation's ~/.coding_agents tree into a

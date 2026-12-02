@@ -71,7 +71,7 @@ test('unit:item-page-sections — the plate leads with the why sentence, the evi
   // The Task page (GY-3599): the why sentence, who acts next and the state sentence, the pipeline row,
   // the screenshots, then under the Details tab what changed for the user, simplest, the requirements,
   // Activity and the technical fold with the gate detail. No count, no pull request wording outside the control plane's own reasons.
-  const order = ['data-why="true"', 'class="status-sentence', 'Next:', 'aria-label="Pipeline"', 'aria-label="Screenshots"',
+  const order = ['data-why="true"', 'class="status-sentence', 'Next:', 'aria-label="Flow"', 'aria-label="Screenshots"',
     'aria-label="Details"', 'data-what-changed', 'data-simplest', 'aria-label="Requirements"', 'aria-label="Activity"', 'aria-label="Technical details"', 'aria-label="What is left"', 'aria-label="Change"'].map(needle => html.indexOf(needle));
   assert.ok(order.every(index => index >= 0), `every section is rendered: ${order}`);
   assert.deepEqual([...order].sort((a, b) => a - b), order, 'why, the state sentence, who acts next, the pipeline row, the screenshots, then under Details: what changed, simplest, requirements, Activity and the folded gate detail');

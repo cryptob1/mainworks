@@ -40,6 +40,8 @@ import { dispatchKey } from '../src/daemon/reconcile.js';
 import { workFixture } from './helpers/work-fixture.js';
 import { api, apiOk } from './helpers/api.js';
 import { patchEnv } from './helpers/env.js';
+// These tests cover adopting each runtime's default login home, which the operator turns on.
+process.env.MAINWORKS_HOST_LOGINS = 'on';
 // Time-bomb allowance (GY-1694): the 2026-09-20 at/now/resetsAt trio is the fixed clock handed to fleetView, chooseSession and sessionEnded; Date.now() only builds relative expiries and reset times.
 
 const operator: Principal = { id: 'operator', role: 'admin' };

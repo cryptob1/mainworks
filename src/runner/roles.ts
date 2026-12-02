@@ -8,7 +8,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { defaultPiModel, piRunner, piSmoke, runEnvironment, type SmokeResult } from './pi.js';
 import { headlessConfinementWrapper, launcherCoordinatorRoot } from '../master/launch.js';
-import { bwrapOnPath, type CredentialMask } from '../master/confinement.js';
+import { bwrapOnPath, confinementOff, type CredentialMask } from '../master/confinement.js';
 import { acceptedFlags, accountHomeEnvironment, openCodeConfig, withModel, zaiLimitSentence } from '../master/runtimes.js';
 import type { FleetLaunchAccount } from '../fleet.js';
 import { registryToolsArgs } from '../registry-tools.js';
@@ -30,7 +30,7 @@ import { parseProbeFailure } from '../model/account-quota.js';
  */
 export function runConfinement(options: { coordinatorRoot?: string | null; bwrap?: string | null; credentialMask?: CredentialMask } = {}): ((cwd: string | undefined, environment: NodeJS.ProcessEnv) => readonly string[]) | undefined {
   const root = options.coordinatorRoot !== undefined ? options.coordinatorRoot : launcherCoordinatorRoot();
-  if (!root) return undefined;
+  if (!root || confinementOff()) return undefined;
   return (cwd, environment) => headlessConfinementWrapper(root, cwd, options.bwrap !== undefined ? options.bwrap : bwrapOnPath(), options.credentialMask, environment);
 }
 

@@ -145,7 +145,7 @@ test('integration:dashboard-navigation — one top bar (Home, Work, Lead, Settin
   const topNav = markup(createElement(MainTopBar, dashboard()));
   assert.equal(topNav.match(/class="nav-link( active)?"/g)?.length, 4);
   const tabs = (d: Dashboard, view: string) => [...markup(createElement(TopBar, { ...d, view })).matchAll(/class="tab(?: active)?"[^>]*>(?:<abbr[^>]*>)?([^<]+)</g)].map(match => match[1]);
-  assert.deepEqual(tabs(dashboard(), 'work'), ['Work', 'Tests', 'Advanced', 'Releases', 'Test cases']);
+  assert.deepEqual(tabs(dashboard(), 'work'), ['Work', 'Schedules', 'Plans', 'Tests', 'Advanced', 'Releases', 'Test cases']);
   assert.deepEqual(tabs(dashboard(), 'agents'), ['Agents', 'Workers', 'Costs', 'Slack', 'Setup', 'Delivery', 'Help', 'Advanced', 'Operator automation'], 'Operator automation sits inside the Advanced fold');
   assert.match(markup(createElement(TopBar, { ...dashboard(), view: 'agents' })), /<details class="tabs-advanced"><summary class="tab">Advanced<\/summary><button[^>]*>(<abbr[^>]*>)?Operator automation/);
   assert.deepEqual(tabs(dashboard(), 'lead'), ['Lead', 'Product']);

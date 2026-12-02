@@ -401,6 +401,10 @@ export const confinementRefusalText = (kind: string, coordinatorRoot: string, pr
   return `${head}: this host refuses the unprivileged namespaces bubblewrap needs, ${own}. Mainworks never starts a session unconfined; allow unprivileged user namespaces on this host with bubblewrap available.`;
 };
 
+/** The operator's choice to run every session without the OS sandbox (MAINWORKS_SANDBOX=off): sessions then run as the operator, with only their worktrees and the review and e2e gates between them and the host. */
+export const confinementOff = (env: NodeJS.ProcessEnv = process.env) => setting('SANDBOX', env) === 'off';
+
+/** The variable the master session's wrapper sets: its `master restart` then asks the loop to restart itself instead of the host's systemd, which the confinement hides. */
 export const masterConfinementVariable = 'GRAPHYARD_CONFINEMENT';
 export const insideMasterConfinement = (env: NodeJS.ProcessEnv = process.env) => setting(masterConfinementVariable, env) === 'master';
 

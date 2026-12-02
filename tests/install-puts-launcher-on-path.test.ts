@@ -12,6 +12,8 @@ import { LOCAL_USER, localPaths, postgresBinaries, startCluster } from '../src/i
 import { liveServersUnder } from '../src/postgres-stop.js';
 import { harness, REPOSITORY } from './install-harness.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+// These installs run with no background service, whatever supervisor this host has (launchd, systemd).
+process.env.MAINWORKS_SUPERVISOR = 'none';
 
 // GY-3836 AC-1: After install or upgrade, `mainworks` resolves in the owner's login shell and runs
 // the install's current CLI for the checkout in the working directory (or the only install when

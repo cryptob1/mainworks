@@ -401,6 +401,7 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     adoptRuns: loopRunAdoption(root, current, deps.fetcher),
     // Rework and backlog release exist only while the live configuration names the master's operator-agent identity.
     get rework() { return current().operatorAgent ? rework : undefined; },
+    get fileSchedules() { return current().operatorAgent ? () => asOperatorAgent('schedules/file', {}) : undefined; },
     askHumanProof,
     // GY-3335: the loop's own machinery, like dispatch beside it, under the coordinator credential.
     resubmit,

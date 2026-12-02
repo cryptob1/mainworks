@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { caseDirectory, loadCases } from './e2e/case.js';
 import { projectCaseSuite } from './release-project.js';
 import { setting } from './setting.js';
+import { pullRequestDeliveryFor } from './pull-request-delivery.js';
 
 export interface DeployRun { stage: 'uat' | 'production'; commit: string; startedAt: string; endedAt: string; exitCode: number | null; tail: string[] }
 /** What the loop recorded for one verified commit: each command it ran, or the one line naming what to add. */
@@ -74,6 +75,10 @@ export async function runDeployCommands(input: { deploy: { uat?: string | null; 
 
 /** The loop's port: the checkout's declared commands for `commit`, the install's env file, and its uat-targeted cases against MAINWORKS_UAT_URL (falling back to GRAPHYARD_UAT_URL). */
 export async function deployProject(root: string, installDirectory: string, commit: string): Promise<DeployAttempt> {
+  // delivery.pullRequests: each verified change becomes a PR, goes onto staging and is checked there (pull-request-delivery.ts).
+  const envFile = deployEnvFile(installDirectory);
+  const pullRequests = await pullRequestDeliveryFor(root, installDirectory, commit, existsSync(envFile) ? readDeployEnv(envFile) : {});
+  if (pullRequests) return pullRequests;
   const declared = JSON.parse(readFileSync(join(root, 'graphyard.json'), 'utf8')).delivery?.deploy;
   if (declared?.adapter !== 'command') return { commit, runs: [], problem: null };
   return runDeployCommands({ deploy: declared, commit, root, envFile: deployEnvFile(installDirectory), uatCases: async env => {

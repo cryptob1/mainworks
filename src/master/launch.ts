@@ -20,7 +20,7 @@ import { assertIsolatableHostControlEndpoints } from './confinement.js';
 import { dataDirectory } from '../install/worktree-root.js';
 import { configHome } from '../install/secrets.js';
 import { helperSigner, helperSigningKeyFile, hostKnownHostsFile, hostsFile, refreshTailnetPeers, tailnetPeersFile } from '../hosts.js';
-import { bwrapOnPath, masterConfinementVariable, confinementRefusalText, coordinatorConfinement, coordinatorConfinementRefusal, mountNamespaceProbeResult, readOnlyMountWrapper, assertCredentialsMasked, type CoordinatorConfinement, type ConfinementInput, type CredentialMask, type MaskProbe } from './confinement.js';
+import { confinementOff, bwrapOnPath, masterConfinementVariable, confinementRefusalText, coordinatorConfinement, coordinatorConfinementRefusal, mountNamespaceProbeResult, readOnlyMountWrapper, assertCredentialsMasked, type CoordinatorConfinement, type ConfinementInput, type CredentialMask, type MaskProbe } from './confinement.js';
 import { runtimeLoginHomes, checkoutGitDirectory, checkoutGitProblem, checkoutWorktreeAdminDirectory, coordinatorCheckoutRoot } from './profiles.js';
 import type { MasterRun } from './profiles.js';
 import { createdHerdrTab, type HerdrAgent, herdrCall, herdrJson, herdrRun, stopCreatedHerdrTab } from './herdr.js';
@@ -194,6 +194,7 @@ export async function masterSessionConfinement(kind: string, root: string, probe
  */
 export async function sessionConfinement(kind: string, args: readonly string[], options: { cwd?: string; directory: string; environment?: Record<string, string>; writable?: readonly string[]; ownGitHubCredential?: boolean; secretsBus?: null; credentialMask?: CredentialMask; maskProbe?: MaskProbe | null }, coordinatorRoot: string | null | undefined = undefined): Promise<CoordinatorConfinement | null> {
   assertIsolatableHostControlEndpoints({ ...process.env, ...options.environment });
+  if (confinementOff()) return null;
   const root = confinementRoot(kind, options.directory, coordinatorRoot);
   if (!root) return null;
   const workspaceRoot = resolve(options.cwd ?? options.directory), allocated = resolve(options.directory);
@@ -507,7 +508,7 @@ export async function startAgentSession(name: string, kind: string, pane: string
   // A runtime whose trust prompt no flag suppresses has its folder recorded as trusted first (GY-184).
   const trust = await launchRecipe(kind)?.trust?.(options.cwd ?? options.directory, options.environment ?? {}, args);
   // The coordinator checkout is unwritable for this session at the OS level (GY-888), or the launch is refused.
-  const masterRoot = options.confinement === 'master' ? confinementRoot(kind, options.directory, options.coordinatorRoot) : null;
+  const masterRoot = options.confinement === 'master' && !confinementOff() ? confinementRoot(kind, options.directory, options.coordinatorRoot) : null;
   const confinement = masterRoot ? await masterSessionConfinement(kind, masterRoot, options.confinementProbe, [
       ...runtimeLoginHomes(options.environment, options.contract?.homeVariable, kind),
       ...(options.masterStateDirectory ? [options.masterStateDirectory] : []),

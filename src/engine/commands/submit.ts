@@ -7,6 +7,7 @@ import { observeBaseHold } from '../../model/behind-base.js';
 import { recordSubmission } from '../../pipeline-speed.js';
 import type { Ctx, Prepare } from './types.js';
 import { observeSubmittedHead } from '../observe.js';
+import { submittedOutcome } from '../../model/outcome.js';
 
 export async function run(c: Ctx) {
   const { db, actor, data, all, now, observation, work } = c;
@@ -50,6 +51,8 @@ export async function run(c: Ctx) {
     // minimal save `observe` makes for a provider reading, with nothing of GitHub's to carry.
     observeHead(work, observed!.candidate, observed!.at);
     work.candidate = observed!.candidate;
+    // What the change makes true, bound to this head; a sentence written for another head is dropped.
+    work.outcome = submittedOutcome(work.outcome, data.head, data.outcome, actor.id, now.toISOString());
     work.observation = observed!;
     observeBaseHold(work, observed!.at);
   }

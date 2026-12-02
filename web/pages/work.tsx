@@ -18,6 +18,10 @@ import type { Dashboard } from './dashboard';
 import { plainDuration } from '../../src/pipeline-speed';
 import { flowStations, percent, reworkCauses } from '../../src/flow-numbers';
 import type { FlowReport } from '../../src/server/flow';
+import { oneLine } from '../outcome-line';
+import { outcomeText } from '../../src/model/outcome';
+import { AwaySummary, LiveTimer } from '../components/away-summary';
+import { finishedSince, visitSince } from '../attention';
 
 /** GY-3600: the Work list's filters, each a query parameter (`?filter=stuck`). */
 export const workFilters = ['in-flight', 'stuck', 'up-next', 'shipped-today'] as const;
@@ -109,6 +113,8 @@ export function FlowLine({ flow }: { flow?: FlowReport | null }) {
  */
 export default function WorkPage({ work, board, status, query, setQuery, setSelected, setCreating, setView, observedAt, filter, setFilter, api }: Dashboard) {
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
+  // When this browser last looked, fixed for the visit: the summary and the dots on what finished since.
+  const since = visitSince();
   const release = releaseView(status), serve = serveView(status);
   const byId = new Map(work.map(item => [item.id, item]));
   const stalls = new Map(stalledCards(work.filter(item => item.stage !== 'done' && !isClosed(item)), now).map(card => [card.item.id, card.missing]));
@@ -143,10 +149,11 @@ export default function WorkPage({ work, board, status, query, setQuery, setSele
   const liveWaiting = typeof status?.live?.commit === 'string' && Array.isArray(status.live.waiting) ? new Set<string>(status.live.waiting) : null;
   /** What a row's task is doing now, in plain words; a held task says what holds it. */
   const doingNow = ({ item, group, entry }: Row): string => {
-    if (group === 'shipped') return plainStage(item, now, release, serve);
+    // What the change made true, when its builder said so for this head; else the stage word, as before.
+    if (group === 'shipped') { const outcome = outcomeText(item); return outcome ? oneLine(outcome) : plainStage(item, now, release, serve); }
     // GY-2963: a merge whose trial is advancing names its step and how long it has run.
     const merging = group === 'moving' ? currentMergeStep(item, now) : null;
-    if (merging?.fresh) return `Merging: ${merging.step}, ${minutes(merging.atMs, now)}`;
+    if (merging?.fresh) return `Merging: ${merging.step}`;
     const age = minutes(Date.parse(entry?.since ?? item.stageEnteredAt), now);
     // GY-3558: a blocked row is its state, its age and one next step.
     if (group === 'blocked') {
@@ -163,21 +170,25 @@ export default function WorkPage({ work, board, status, query, setQuery, setSele
       const live = group === 'shipped' && (liveWaiting ? !liveWaiting.has(item.key) : releasedAt(item, release) !== null);
       const state = group === 'blocked' ? 'Stuck' : group === 'needs-you' ? 'Needs you' : group === 'moving' ? stageWord[item.stage] ?? 'Moving' : group === 'up-next' ? 'Up next' : group === 'backlog' ? 'Backlog' : live ? 'Shipped' : 'Merged';
       const doing = doingNow(row);
+      // The activity line (Morphy's "Running tests · 0:42"): a merging row's current step with its own live clock; the Time column keeps the status's age (GY-108).
+      const merging = group === 'moving' ? currentMergeStep(item, now) : null;
+      const activeSince = merging?.fresh ? merging.atMs : NaN;
+      const held = timedGroups.has(group) ? { ...stepHeld(item, now, null, release), ...(entry?.queue ? { overdue: false } : {}) } : null;
       const since = group === 'shipped' ? mergedAt(item) : Date.parse(entry?.since ?? item.stageEnteredAt);
       return <tr key={item.id} onClick={() => setSelected(item.id)} data-row={item.key} data-stuck={group === 'blocked'} className={`task-row group-${group}${failedTrial(item) ? ' glitch' : ''}${item.mergeLedger?.state === 'pushed' && item.candidate ? ' trial' : ''}`}>
         <td data-col="state">{state}</td>
         <td data-col="task"><a className="card-open" href={`#${item.key}`} title={item.title} aria-label={`${item.title} — open ${item.key}`} onClick={event => { event.preventDefault(); event.stopPropagation(); setSelected(item.id); }}>{item.title}</a></td>
-        <td data-col="now">{doing}</td>
+        <td data-col="now" {...(group === 'shipped' && outcomeText(item) ? { title: outcomeText(item)!, 'data-outcome': true } : {})}>{finishedSince(item, since) && <span className="new-dot" title="Finished since you last looked" data-new aria-label="new"/>}{doing}{Number.isFinite(activeSince) && <> · <LiveTimer since={activeSince} now={now}/></>}</td>
         <td data-col="builder"><Builder item={item} now={now}/></td>
         <td data-col="pr">{item.candidate ? <CandidatePr repository={status?.repository} candidate={item.candidate} workKey={item.key} observation={item.observation as never}/> : '—'}</td>
         {/* Moving and stuck rows carry the step's clock; a row waiting for a worker says its age under Now, so not twice (GY-3558); marked overdue past the one threshold (GY-108); a head queued for its merge is never overdue for that wait. */}
-        <td data-col="time">{timedGroups.has(group) ? <StatusAge held={{ ...stepHeld(item, now, null, release), ...(entry?.queue ? { overdue: false } : {}) }}/> : group === 'up-next' && entry?.who !== 'Nobody yet' ? '—' : minutes(since, now)}</td>
+        <td data-col="time">{held ? <StatusAge held={held}/> : group === 'up-next' && entry?.who !== 'Nobody yet' ? '—' : minutes(since, now)}</td>
       </tr>;
     })}</tbody>
   </table>;
 
   return <>
-    <div className="page-heading"><div><h1>Work</h1><p className="page-fact" data-work-header>{board ? header : 'Reading the board…'}</p><Flow api={api}/><BuildLine/></div>
+    <div className="page-heading"><div><h1>Work</h1><p className="page-fact" data-work-header>{board ? header : 'Reading the board…'}</p>{board && <AwaySummary work={work} board={board} since={since}/>}<Flow api={api}/><BuildLine/></div>
       <div className="page-actions"><div className="search"><input type="search" aria-label="Search work" placeholder="Search by title, key or PR" value={query} onChange={event => setQuery(event.target.value)}/></div>
         {status?.actor?.role === 'admin' && <button type="button" onClick={() => setCreating(true)}>＋ New work item</button>}</div></div>
     {needs.length > 0 && <section className="panel needs-you-strip" aria-label="Needs you">

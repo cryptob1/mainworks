@@ -22,7 +22,7 @@ import { deployCheckoutOf } from './install/loop-unit.js';
 import { repositoryFromRemote } from './onboarding.js';
 import { landlockRefusal } from './landlock.js';
 import { launchdSystemctl } from './install/launchd.js';
-import { bwrapOnPath } from './master/confinement.js';
+import { bwrapOnPath, confinementOff } from './master/confinement.js';
 import { MINIMUM_NODE_MAJOR } from './install/local.js';
 import { appArmorEnabled, trialAppArmorFix, trialAppArmorProfile } from './merge-writer/trial-apparmor.js';
 import { trialContainerLaunch, trialImage } from './merge-writer/trial-container.js';
@@ -39,6 +39,7 @@ export const setupSteps = {
   environments: 'run mainworks up and connect agent accounts at the Setup link it prints',
   sandbox: 'install bubblewrap: sudo apt install bubblewrap (Debian/Ubuntu) or sudo pacman -S bubblewrap (Arch)',
   herdr: `install Herdr as the README's Herdr prerequisite says: ${herdrInstaller}`,
+  seatbelt: 'use macOS with /usr/bin/sandbox-exec (every supported release ships it)',
   kernel: 'boot Linux 7.0 or later, which offers Landlock ABI 9 (Ubuntu 26.04: sudo apt install linux-image-oem-7.3, then reboot)',
   trialAppArmor: trialAppArmorFix,
   loopCode: 'rerun mainworks up --agent from this checkout',
@@ -76,6 +77,8 @@ export interface SetupFromZeroInput {
   platform?: NodeJS.Platform;
   /** GY-3169: the host's Landlock ABI reader; the landlock line appears only when given. */
   landlockAbi?: () => number;
+  /** macOS: why Seatbelt cannot confine sessions, or null; the seatbelt line appears only when given. */
+  seatbelt?: () => string | null;
   /** GY-3325: the Node version doctor runs under; process.versions.node when unset here. */
   nodeVersion?: string;
   /** GY-3339: starts a nested sandbox in a trial container; null when it starts, else its output. Asked only on an AppArmor host. */
@@ -356,6 +359,14 @@ export async function setupFromZeroChecks(input: SetupFromZeroInput): Promise<Se
     const read = input.landlockAbi; let abi = 0;
     const refusal = landlockRefusal(() => (abi = read()));
     lines.push({ id: 'landlock', status: refusal ? 'fail' : 'pass', step: setupSteps.kernel, detail: refusal ?? `Landlock ABI ${abi} confines sessions` });
+  }
+  if (confinementOff(env)) lines.push({ id: 'confinement', status: 'pass', step: 'unset MAINWORKS_SANDBOX and rerun mainworks up to sandbox sessions again', detail: 'off (MAINWORKS_SANDBOX=off): sessions run as you without the OS sandbox; worktrees, review and the e2e gates still apply' });
+  if (input.seatbelt) {
+    const refusal = input.seatbelt();
+    lines.push({ id: 'seatbelt', status: refusal ? 'fail' : 'pass', step: setupSteps.seatbelt,
+      detail: refusal ?? 'Seatbelt (sandbox-exec) confines sessions: checkout read-only, credentials masked, Unix sockets limited. On macOS a session can still read the arguments and environment of your other processes, which Linux hides' });
+    lines.push({ id: 'cpu-limits', status: 'pass', step: setupSteps.seatbelt,
+      detail: 'macOS has no cgroups: no per-session CPU limits or CPU-pressure holds; MAINWORKS_RESERVED_CPUS lowers session priority with nice instead of pinning CPUs' });
   }
   if (appArmorEnabled()) {
     const refused = (input.trialSandbox ?? trialSandboxProbe)();

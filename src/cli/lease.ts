@@ -24,7 +24,8 @@ const checkHelp = [
 ];
 
 const completeHelp = [
-  '  complete GY-N EPOCH [--head [SHA]]  Submit the commit (the worktree\'s HEAD when no SHA is',
+  '  complete GY-N EPOCH [--head [SHA]] [--outcome "SENTENCE"]',
+  '                                Submit the commit (the worktree\'s HEAD when no SHA is',
   '                                given) and end the lease; gates decide completion. The shared',
   '                                object store already holds it, so nothing is pushed. A submission',
   '                                the control plane does not answer (its 120 s request bound, a',

@@ -48,7 +48,7 @@ Mainworks surrounds the agent:
 
 ## Try it
 
-Requires a Linux server with Docker, Git, Node 24, and a Claude Code, Codex or Gemini account.
+Requires a Linux server or a Mac with Docker, Git, Node 24, and a Claude Code, Codex or Gemini account. On a Mac, Seatbelt (`sandbox-exec`) confines sessions and launchd keeps services running; sessions can still read your other processes' arguments and environment, which Linux hides.
 
 ```sh
 git clone https://github.com/cryptob1/mainworks.git && cd mainworks

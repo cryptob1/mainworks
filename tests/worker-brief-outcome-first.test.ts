@@ -29,7 +29,7 @@ test('e2e:worker-brief-outcome-first AC-1 — the brief\'s fixed words, without 
 
 test('e2e:worker-brief-outcome-first AC-2 — outcome first, done-when and complete --head, then one pre-submit list whose sentences are not repeated', () => {
   const text = brief('claude');
-  assert.ok(text.startsWith(`Implement GY-7: Exports land intact. Read why and simplest first and stay inside them. Why: ${work.why} Simplest: ${work.simplest} Done when every criterion below holds on a commit on your assigned branch, submitted with node ${cli} complete GY-7 2 --head as your last action`));
+  assert.ok(text.startsWith(`Implement GY-7: Exports land intact. Read why and simplest first and stay inside them. Why: ${work.why} Simplest: ${work.simplest} Done when every criterion below holds on a commit on your branch, submitted with node ${cli} complete GY-7 2 --head --outcome=SENTENCE as your last action`));
   const list = text.slice(text.indexOf('Before complete: 1.'));
   assert.ok(list.length < text.length, 'the brief carries the pre-submit list');
   const steps = [`1. Run node ${cli} sync GY-7 and resolve conflicts.`, '2. The full test suite is CI\'s gate: run the build and npm run test:affected -- BOUND_PROOF_TEST_FILES, not npm test.', `3. Run node ${cli} review self GY-7 and fix each BLOCKING finding.`, '4. For sandbox-only test failures'];

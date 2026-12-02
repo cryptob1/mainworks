@@ -16,7 +16,7 @@ import { importedEvidenceArtifacts, type EvidenceArtifact } from '../model/evide
 const defaultStepTimeoutMs = 30_000;
 
 export interface E2eLauncher { launch(options: { headless: boolean }): Promise<E2eBrowser> }
-interface E2eBrowser { newPage(): Promise<E2ePage>; close(): Promise<void> }
+interface E2eBrowser { newPage(options?: { storageState?: unknown }): Promise<E2ePage>; close(): Promise<void> }
 interface E2eLocator {
   first(): E2eLocator;
   click(options: { timeout: number }): Promise<void>;
@@ -233,6 +233,18 @@ async function runStep(step: E2eStep, index: number, context: CaseContext): Prom
   if (context.pageErrors.length > before) throw new Error(`page error: ${context.pageErrors[before]}`);
 }
 
+/** A case's sign-in command failed: the case's failure (its secrets, its app), never the host's. */
+class SignInError extends Error {}
+/** The storage state the case's sign-in command prints as its last line; secrets reach it only through its environment. */
+async function signedIn(signIn: NonNullable<CaseFile['definition']['signIn']>, general: { root: string; env: Record<string, string>; run: ProcessRunner; signal?: AbortSignal }): Promise<unknown> {
+  const result = await general.run(signIn.command, [], { cwd: general.root, env: general.env, timeoutMs: signIn.timeoutSeconds * 1000, shell: true, signal: general.signal });
+  if (result.notStarted) throw new E2eHostError(`the sign-in command could not start: ${result.output.slice(-300)}`);
+  const last = result.output.trim().split('\n').at(-1) ?? '';
+  if (result.code !== 0 || result.timedOut) throw new SignInError(`signing in failed (${result.timedOut ? 'timed out' : `exit ${result.code}`}): ${result.output.trim().split('\n').filter(line => !line.startsWith('{')).slice(-2).join(' ').slice(0, 300)}`);
+  try { const state = JSON.parse(last); if (state && Array.isArray(state.cookies)) return state; } catch { /* named below */ }
+  throw new SignInError('signing in printed no storage state: its last line must be Playwright storage-state JSON ({"cookies":[…],"origins":[…]})');
+}
+
 /** Run one case once: declared secrets first, then steps in order, stopping at the first failure. */
 async function attemptCase(entry: CaseFile, options: Required<Pick<RunOptions, 'url' | 'token' | 'stepTimeoutMs' | 'root' | 'artifactsDirectory' | 'hostEnvironment' | 'processRunner'>> & { runId: string; attempt: number; fetcher: typeof fetch; launcher: () => Promise<E2eLauncher>; secretsDirectory: () => string; signal?: AbortSignal; withholdSecrets?: boolean; waitPollMs?: number; maxWaitSeconds?: number; waitUntil?: number; waitBudgetMs?: number; now: () => number; sleep: (ms: number) => Promise<void>; created: (item: { id: string; key: string | null }) => void; baselineUrl?: string; judge?: CompareJudge }) {
   const { definition } = entry;
@@ -255,8 +267,8 @@ async function attemptCase(entry: CaseFile, options: Required<Pick<RunOptions, '
         if (options.signal?.aborted) throw new Error('the run was cancelled');
         try {
           browser = await (await options.launcher()).launch({ headless: true });
-          page = await browser.newPage();
-        } catch (error) { throw new E2eHostError(`the browser could not start: ${message(error)}`); }
+          page = await browser.newPage(definition.signIn ? { storageState: await signedIn(definition.signIn, context.general) } : undefined);
+        } catch (error) { throw error instanceof SignInError ? error : new E2eHostError(`the browser could not start: ${message(error)}`); }
         page.on('pageerror', error => pageErrors.push(message(error)));
       }
       return page;

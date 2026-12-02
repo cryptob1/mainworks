@@ -8,6 +8,7 @@ import { assembleServices, authenticate, configuredActor, confinedLaneProducer, 
 import { type Credential } from './principals.js';
 import { loopStateRoutes } from './routes/loop-state.js';
 import { homeVisitRoutes, productBriefRoutes } from './routes/product-brief.js';
+import { scheduleRoutes } from './routes/schedules.js';
 import { healthRoutes } from './routes/health.js';
 import { signinRoutes } from './routes/signin.js';
 import { operatorAgentRoutes } from './routes/operator-agents.js';
@@ -43,7 +44,7 @@ const publicRoutes: readonly RouteModule[] = [healthRoutes, signinRoutes, infraA
 export const apiRoutes: readonly RouteModule[] = [
   operatorAgentRoutes, ownerRoutes, infraRoutes, leadRepairRoutes,
   { name: 'operator-agent-scope', routes: [operatorAgentRouteGuard] },
-  loopStateRoutes, agentRegistryRoutes, delegationRoutes, validationRoutes, deliveryRoutes, emblemRoutes, usageRoutes, scenarioRoutes, actionRoutes, statusRoutes, workRoutes, productBriefRoutes, homeVisitRoutes, masterMessageRoutes, slackRoutes, caretakerRoutes, firstRunRoutes,
+  loopStateRoutes, agentRegistryRoutes, delegationRoutes, validationRoutes, deliveryRoutes, emblemRoutes, usageRoutes, scenarioRoutes, actionRoutes, statusRoutes, workRoutes, productBriefRoutes, scheduleRoutes, homeVisitRoutes, masterMessageRoutes, slackRoutes, caretakerRoutes, firstRunRoutes,
 ];
 
 async function body(req: IncomingMessage, limit = 1_000_000) {

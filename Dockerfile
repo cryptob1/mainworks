@@ -32,7 +32,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends bubblewrap pyth
 # Use the locked Playwright version for both Chromium and its Debian libraries.
 # The browser is read-only image content; sessions keep their profiles in scratch.
 RUN --mount=from=deps,source=/app/node_modules,target=/opt/browser-dependencies/node_modules \
-    PLAYWRIGHT_BROWSERS_PATH=/opt/graphyard-browsers node /opt/browser-dependencies/node_modules/playwright/cli.js install --with-deps chromium
+    --mount=type=bind,source=scripts/playwright-install.sh,target=/tmp/playwright-install.sh \
+    PLAYWRIGHT_BROWSERS_PATH=/opt/graphyard-browsers sh /tmp/playwright-install.sh /opt/browser-dependencies/node_modules/playwright/cli.js --with-deps chromium
 # Native workspace-sandbox regression tool; no login or account is copied in.
 RUN npm install --global @openai/codex@0.166.0
 RUN find /usr/local/lib/node_modules/@openai -type f -name codex -exec ln -s '{}' /usr/local/bin/codex-linux-sandbox ';'

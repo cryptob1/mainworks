@@ -18,3 +18,9 @@ export function landlockRefusal(read: () => number = readLandlockAbi): string | 
   try { abi = read(); } catch (error: any) { return `could not read the Landlock ABI (${String(error.message ?? error).split('\n')[0]}); Mainworks needs Linux Landlock ABI ${landlockAbiRequired} or newer (Linux 7.0 or later) to confine sessions`; }
   return abi >= landlockAbiRequired ? null : `this kernel offers Landlock ABI ${abi}; Mainworks needs Linux Landlock ABI ${landlockAbiRequired} or newer (Linux 7.0 or later) to confine sessions, so nothing would launch`;
 }
+
+/** macOS confines sessions with Seatbelt instead (bin/seatbelt.mjs): why sandbox-exec cannot apply a session profile here, or null when it can. */
+export function seatbeltRefusal(run: (command: string, args: string[]) => unknown = (command, args) => execFileSync(command, args, { stdio: 'ignore', timeout: 10_000 })): string | null {
+  try { run('/usr/bin/sandbox-exec', ['-p', '(version 1)(allow default)(deny file-write*)(deny job-creation)(deny signal)(allow signal (target same-sandbox))', '/usr/bin/true']); return null; }
+  catch (error: any) { return `sandbox-exec could not apply a Seatbelt profile (${String(error?.message ?? error).split('\n')[0]}), so Mainworks cannot confine sessions on this Mac`; }
+}

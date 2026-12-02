@@ -1,6 +1,6 @@
 // Concern: one agent environment's provider login and quota — the per-provider probes that read them, and one shared plan's cached reading.
 import { createHash } from 'node:crypto';
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { defaultChildRun } from '../child-runner.js';
 import { claudeLimitWindows, claudeSpendLine, getCachedPlanUsage, parseZaiUsage, type ProviderUsageResult, type UsageWindow } from '../provider-usage.js';
@@ -30,7 +30,12 @@ export async function claudeKeychainLogin(home: string, read: (service: string) 
   try { const raw = await read(claudeKeychainService(home)); return raw ? JSON.parse(raw) : null; } catch { return null; }
 }
 export async function claudeAccount(environment: ProbedHome, probe: EnvironmentProbe & { keychain?: (service: string) => Promise<string | null> }, now: number) {
-  const oauth = ((await readJsonFile(resolve(environment.home, '.credentials.json'))) ?? await claudeKeychainLogin(environment.home, probe.keychain))?.claudeAiOauth;
+  let login = await readJsonFile(resolve(environment.home, '.credentials.json'));
+  if (!login && (login = await claudeKeychainLogin(environment.home, probe.keychain))) {
+    // Sandboxed sessions cannot read the Keychain: give the account the same login as its own mode-0600 file.
+    await writeFile(resolve(environment.home, '.credentials.json'), JSON.stringify(login), { mode: 0o600, flag: 'wx' }).catch(() => {});
+  }
+  const oauth = login?.claudeAiOauth;
   if (!oauth || typeof oauth !== 'object' || !(oauth.accessToken || oauth.refreshToken)) {
     const settings = await readJsonFile(resolve(environment.home, 'settings.json'));
     if (typeof settings?.env?.ANTHROPIC_API_KEY === 'string' && settings.env.ANTHROPIC_API_KEY) return { loggedIn: true, usage: [], note: 'an API-key account: the provider exposes no usage Mainworks can read' };

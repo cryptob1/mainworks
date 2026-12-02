@@ -1,17 +1,19 @@
 import { COMMAND_NAME, PRODUCT_NAME } from '../model/product.js';
 
-export default `${PRODUCT_NAME} runs on a Linux host. Check each prerequisite; \`${COMMAND_NAME} doctor\` (or \`npx @cryptob1/graphyard doctor\`) in the repository's checkout checks credentials, agent logins, confinement, the kernel and services in one pass, and each failed check prints its fix. The \`graphyard\` command and \`GRAPHYARD_*\` settings still work.
+export default `${PRODUCT_NAME} runs on a Linux host or a Mac. Check each prerequisite; \`${COMMAND_NAME} doctor\` (or \`npx @cryptob1/graphyard doctor\`) in the repository's checkout checks credentials, agent logins, confinement, the kernel and services in one pass, and each failed check prints its fix. The \`graphyard\` command and \`GRAPHYARD_*\` settings still work.
 
-- Linux 7.0+ with Landlock ABI 9+ enabled: \`uname -r\` (doctor checks the ABI).
+How a verified change ships is one flag in graphyard.json: \`"delivery": { "flow": "merge" }\` (the default) lands it on the base branch; \`"flow": "pull-request"\` opens a PR to \`pullRequests.target\`, pushes it to \`pullRequests.staging.branch\`, waits for that deploy, runs the uat e2e cases against \`pullRequests.staging.url\` and files a rework item on the same PR when they fail (\`maxRounds\`, default 3). A person merges the PR. With "pull-request", the base branch Mainworks merges into must be its own integration branch (such as \`mainworks\`), never the target.
+
+- Linux 7.0+ with Landlock ABI 9+ enabled: \`uname -r\` (doctor checks the ABI). On a Mac: \`/usr/bin/sandbox-exec\` (doctor checks Seatbelt).
 - Node.js 24+ and npm: \`node --version && npm --version\`.
 - Git, and a durable checkout with an SSH origin: \`git --version && git rev-parse --show-toplevel && git remote -v\`.
 - Docker Engine usable by your user: \`docker version\` — merge trials need it even with \`--local\`.
 - Docker Compose plugin: \`docker compose version\`.
 - GitHub CLI signed in with repo scope and admin access: \`gh auth status && gh repo view OWNER/NAME --json viewerPermission\`.
-- Bubblewrap (worker confinement): \`bwrap --version\`; install it with \`sudo apt install bubblewrap\` or \`sudo pacman -S bubblewrap\`.
+- Bubblewrap (worker confinement, Linux): \`bwrap --version\`; install it with \`sudo apt install bubblewrap\` or \`sudo pacman -S bubblewrap\`. A Mac uses Seatbelt instead.
 - Python 3 (Landlock probe): \`python3 --version\`.
 - Herdr: \`herdr --version\` (\`up\` installs it if absent).
-- systemd user manager: \`systemctl --user status\`.
+- systemd user manager: \`systemctl --user status\`. A Mac runs the same units as launchd LaunchAgents in ~/Library/LaunchAgents.
 
 Use \`handoff GY-N\` to obtain the workspace and launch command for this machine. Run agents through \`watch GY-N EPOCH -- YOUR_AGENT_COMMAND\`. The supervisor supplies \`MAINWORKS_CLI\`, \`MAINWORKS_URL\`, and worker identity to the child. Inside that session, invoke the CLI as \`node "$MAINWORKS_CLI" status GY-N\` (or other commands). Run \`${COMMAND_NAME} paths [--install NAME]\` for an install's real paths and units. For manual startup, use the CLI path printed by \`init\` or Herdr's handoff command.
 

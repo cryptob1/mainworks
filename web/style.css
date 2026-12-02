@@ -578,10 +578,13 @@ kbd{font-family:var(--font-mono);font-size:11px;color:var(--text);background:var
 /* GY-3599: the Task page — header facts, the pipeline row, the evidence tabs and the terminal commands. */
 .task-header{display:flex;flex-direction:column;gap:var(--space-2)}.task-header .page-heading{flex-wrap:wrap;align-items:center}.task-header h1{flex:1 1 320px;min-width:0;overflow-wrap:anywhere}
 .task-header .page-actions{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-3)}.task-header .item-meta{margin:0;gap:var(--space-2) var(--space-4)}.task-header [data-task-ids]{font-size:var(--type-tiny)}
-.task-pipeline p{margin:0;font-size:var(--type-small)}.task-pipeline ol{list-style:none;margin:var(--space-2) 0 0;padding:0;display:grid;grid-template-columns:1fr 1fr 1fr 2.4fr 1fr;gap:6px}
-.task-pipeline li{display:flex;flex-direction:column;gap:2px;min-width:0;padding-top:var(--space-2);border-top:4px solid var(--border);font-size:var(--type-small);color:var(--text-2);overflow-wrap:anywhere}
-.task-pipeline li strong{color:var(--text);font-size:var(--type-body)}.task-pipeline .stage-done{border-color:var(--shipped)}.task-pipeline .stage-current{border-color:var(--moving)}
-.task-pipeline .stage-failed{border-color:var(--blocked)}.task-pipeline .stage-failed strong,.task-pipeline .stage-failed .stage-note{color:var(--blocked)}.task-pipeline .stage-pending strong{color:var(--text-3)}
+.task-pipeline p{margin:0;font-size:var(--type-small)}.task-pipeline ol{list-style:none;margin:var(--space-2) 0 0;padding:0;display:flex;gap:var(--space-4)}
+.task-pipeline li{position:relative;flex:1 1 0;display:flex;flex-direction:column;gap:2px;min-width:0;padding-top:var(--space-2);border-top:4px solid var(--border);font-size:var(--type-small);color:var(--text-2);overflow-wrap:anywhere}.task-pipeline li[data-stage=checks]{flex-grow:2}
+.task-pipeline li+li::before{content:'→';position:absolute;left:calc(-1 * var(--space-4));top:var(--space-2);width:var(--space-4);text-align:center;color:var(--text-3)}
+.task-pipeline li strong{color:var(--text);font-size:var(--type-body)}.task-pipeline .stage-done{border-color:var(--shipped)}.task-pipeline .stage-done strong span{color:var(--shipped)}.task-pipeline .stage-running{border-color:var(--moving)}.task-pipeline .stage-running strong span{color:var(--moving)}
+.task-pipeline .stage-failed{border-color:var(--blocked)}.task-pipeline .stage-failed strong,.task-pipeline .stage-failed .stage-note{color:var(--blocked)}.task-pipeline :is(.stage-waiting,.stage-unknown,.stage-skipped) strong{color:var(--text-3)}.task-pipeline .stage-skipped{border-top-style:dashed}
+.task-pipeline .flow-rework{margin-top:var(--space-2);color:var(--text-3)}.flow-loop{display:block;position:relative;height:10px;margin:0 0 var(--space-1) 6px;border:2px dashed currentColor;border-top:0;border-radius:0 0 6px 6px;opacity:.6}
+.flow-loop::before{content:'▲';position:absolute;left:-7px;top:-11px;font-size:10px;line-height:1}.task-pipeline .flow-rework.taken{color:var(--text-2)}.flow-rework.taken .flow-loop{color:var(--moving);border-style:solid;opacity:1}
 .task-tabs{display:flex;flex-wrap:wrap;gap:var(--space-1);border-bottom:1px solid var(--border)}
 .task-tabs button{min-height:44px;padding:0 14px;border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;color:var(--text-2);font-weight:500}
 .task-tabs button[aria-selected=true]{border-bottom-color:var(--accent);color:var(--text);font-weight:600}
@@ -595,7 +598,8 @@ kbd{font-family:var(--font-mono);font-size:11px;color:var(--text);background:var
 .lead-decisions li{display:flex;flex-wrap:wrap;gap:var(--space-1) var(--space-3);align-items:baseline}.lead-decisions span{flex:1 1 240px;min-width:0;overflow-wrap:anywhere}
 .task-commands{display:flex;flex-direction:column;gap:var(--space-2);padding-top:var(--space-4);border-top:1px solid var(--border);font-size:var(--type-small)}.task-commands code{margin:0;font-size:var(--type-small);color:var(--text)}
 .item-page .where-now p{margin:0}.item-page .where-now{display:flex;flex-direction:column;gap:var(--space-2)}.task-header .item-title-full{margin:0}
-@media(max-width:650px){.task-header h1{flex:none}.task-pipeline ol{grid-template-columns:1fr}.task-pipeline li{flex-direction:row;flex-wrap:wrap;gap:var(--space-1) var(--space-3);align-items:baseline;border-top:0;border-left:4px solid var(--border);padding:2px 0 2px var(--space-3)}}
+@media(max-width:650px){.task-header h1{flex:none}.task-pipeline ol{flex-direction:column;gap:var(--space-4)}.task-pipeline li{flex-direction:row;flex-wrap:wrap;gap:var(--space-1) var(--space-3);align-items:baseline;border-top:0;border-left:4px solid var(--border);padding:2px 0 2px var(--space-3)}.task-pipeline .stage-skipped{border-left-style:dashed}
+.task-pipeline li+li::before{content:'↓';left:-10px;top:calc(-1 * var(--space-4));width:auto;line-height:var(--space-4)}.flow-loop{display:none}}
 /* GY-3598: Redesign 1 — Mainworks top bar, four places (Home, Work, Lead, Settings), Caretaker pill, Pause team, and 390 px bottom tab bar. */
 .shell{display:flex;flex-direction:column;min-height:100vh;background:var(--bg)}
 header.main-top-bar{height:auto;min-height:60px;display:flex;flex-wrap:wrap;align-items:center;gap:10px 20px;padding:12px 32px;border-bottom:1px solid var(--border);background:var(--bg);color:var(--text);font-size:var(--type-body)}
@@ -690,3 +694,17 @@ header.main-top-bar{height:auto;min-height:60px;display:flex;flex-wrap:wrap;alig
 .infra-actions{list-style:none;margin:0;padding:0;display:grid;gap:4px}.infra-actions li{font-size:var(--type-small);overflow-wrap:anywhere;min-width:0}.infra-actions time{color:var(--text-3);font-size:11px}
 .slack-steps{list-style:none;padding:0;margin:12px 0;display:grid;gap:12px}.slack-step h3{margin:0 0 6px;display:flex;gap:8px;flex-wrap:wrap;align-items:baseline}.slack-step label{display:block;margin:8px 0;overflow-wrap:anywhere}.slack-step label.inline{display:inline-flex;gap:6px;margin:4px 12px 4px 0}.slack-step input[type=password],.slack-step select{display:block;width:100%;max-width:100%;box-sizing:border-box;margin-top:4px}.slack-step fieldset{border:0;padding:0;margin:8px 0;min-width:0}
 .slack-step select{margin-bottom:8px}
+
+/* A merged change's finished line: what is now true, then how long and when (web/outcome-line.ts). */
+.outcome-line{margin:0;font-size:var(--type-item);overflow-wrap:anywhere}.work-table td[data-outcome]{overflow-wrap:anywhere}
+/* While you were away (web/attention.ts): the summary line, the dot on what finished since the last look, and the activity line's clock. */
+.away-summary{margin:var(--space-1,4px) 0 0;display:flex;flex-wrap:wrap;gap:var(--space-3,12px);align-items:center;font-size:var(--type-small)}.new-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--accent,#3b82f6);margin-right:6px;vertical-align:middle}.live-timer{font-variant-numeric:tabular-nums}
+
+/* Plans: one numbered chain per plan */
+.plan-chain { list-style: none; padding: 0; margin: 0.5rem 0; display: grid; gap: 0.4rem; }
+.plan-chain li { display: flex; gap: 0.6rem; align-items: baseline; min-width: 0; }
+.plan-step-number { flex: none; width: 1.6rem; height: 1.6rem; border-radius: 50%; display: inline-grid; place-items: center; font-size: 0.8rem; border: 1px solid var(--border, #ccc); }
+.plan-step-body { min-width: 0; overflow-wrap: anywhere; }
+.plan-chain li[data-waiting="yes"] .plan-step-number { opacity: 0.6; }
+.plan-waits { color: var(--amber, #a06a00); }
+.plan-step-body .text-button { text-align: left; padding: 0; }

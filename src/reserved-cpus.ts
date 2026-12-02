@@ -9,8 +9,9 @@ const expand = (list: string): number[] => list.trim().split(/[ ,]+/).flatMap(pa
 });
 
 /** Host CPU numbers, not the launcher's affinity count: reserve these for another project. */
-export function allowedCpus(reserved = setting('RESERVED_CPUS'), online?: string): string | undefined {
-  if (!reserved?.trim()) return undefined;
+export function allowedCpus(reserved = setting('RESERVED_CPUS'), online?: string, platform: string = process.platform): string | undefined {
+  // macOS exposes no CPU affinity: nothing is pinned there (reservedCpuPrefix lowers priority instead).
+  if (!reserved?.trim() || (platform === 'darwin' && online === undefined)) return undefined;
   const excluded = new Set(expand(reserved));
   const allowed = expand(online ?? readFileSync('/sys/devices/system/cpu/online', 'utf8')).filter(cpu => !excluded.has(cpu));
   if (!allowed.length) throw new Error('MAINWORKS_RESERVED_CPUS reserves every online CPU; leave at least one CPU for Mainworks');
@@ -36,7 +37,9 @@ export function reservedCpuProperties(): string[] {
  * a scope's AllowedCPUs without applying it (systemd's user@.service delegates just those), so the
  * affinity is what holds on such a host.
  */
-export function reservedCpuPrefix(): string[] {
+export function reservedCpuPrefix(platform: string = process.platform): string[] {
+  // macOS has no CPU affinity: reserving CPUs there lowers the session's priority instead (doctor says so).
+  if (platform === 'darwin') return setting('RESERVED_CPUS')?.trim() ? ['/usr/bin/nice', '-n', '10'] : [];
   const cpus = allowedCpus();
   return cpus ? ['taskset', '-c', cpus] : [];
 }

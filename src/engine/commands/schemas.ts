@@ -9,6 +9,7 @@ import { unboundedScopeRefusal } from '../../model/user-facing.js';
 import { physicalCheckRefusal } from '../../model/human-proof.js';
 import { agentRequestSchema } from '../../model-boundary/agent-requests.js';
 import { sessionHandleSchema } from '../../model-boundary/sessions.js';
+import { outcomeTextSchema } from '../../model/outcome.js';
 import { partialWorkSchema } from '../../model-boundary/capacity.js';
 
 const epoch = z.number().int().positive();
@@ -73,7 +74,9 @@ export const commands = {
   // the run's last 20 lines. A fact on the item's history; the merge trial judges the head.
   submit: z.object({ epoch, pr: z.number().int().positive().optional(), head: sha.optional(),
     flaked: z.array(rerunCase).max(50).optional(), baseFailures: z.array(rerunCase).max(50).optional(),
-    rerunUnjudged: z.object({ note: z.string().trim().min(1).max(500), output: z.string().max(20000) }).strict().optional() }).strict()
+    rerunUnjudged: z.object({ note: z.string().trim().min(1).max(500), output: z.string().max(20000) }).strict().optional(),
+    // What the change makes true, one owner-facing line (`complete --outcome`), bound to the head it submits.
+    outcome: outcomeTextSchema.optional() }).strict()
     .superRefine((data, ctx) => { if ((data.pr === undefined) === (data.head === undefined)) ctx.addIssue({ code: 'custom', message: 'A submission names exactly one of pr (a pull request number) or head (a 40-hex commit)' }); }),
   // `partialWork` is how the worker's CLI kept what the attempt had not committed before the
   // blocker ended it (GY-1008): the same record an interrupted attempt carries.

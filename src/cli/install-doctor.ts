@@ -7,7 +7,7 @@ import type { CliContext } from './context.js';
 import { doctorRepositoryPolicy } from '../model-boundary/repository-policy.js';
 import { agentEnvironmentRoot } from '../master/environments.js';
 import { masterCredential, planeAnswers, planeRequest, setupFromZeroChecks, setupLine, setupNext } from '../setup-from-zero.js';
-import { readLandlockAbi } from '../landlock.js';
+import { readLandlockAbi, seatbeltRefusal } from '../landlock.js';
 import { trialTemporaryRootReport, trialTestGateStatus } from '../merge-writer/trial.js';
 import { browserToolStatus } from '../browser-tool.js';
 import { accountRuntimeChecks, gitRemoteCheck, herdrPluginCheck } from '../host-readiness.js';
@@ -38,7 +38,7 @@ export async function runDoctor(context: CliContext) {
     proposal: stored?.proposal ?? null,
   });
   // The machine-local prerequisites the README's setup steps depend on (GY-1352), each naming its step.
-  const checks = await setupFromZeroChecks({ root, status: live, failure, reachable: !!live || await planeAnswers(base), masterCredential: master?.file, environments: agentEnvironmentRoot(), landlockAbi: readLandlockAbi });
+  const checks = await setupFromZeroChecks({ root, status: live, failure, reachable: !!live || await planeAnswers(base), masterCredential: master?.file, environments: agentEnvironmentRoot(), ...(process.platform === 'darwin' ? { seatbelt: seatbeltRefusal } : { landlockAbi: readLandlockAbi }) });
   const browserTool = browserToolStatus();
   checks.push({ id: 'agent-browser', status: browserTool.present ? 'pass' : 'fail',
     detail: browserTool.path ? `product reviews use ${browserTool.path}` : 'agent-browser is missing from the product review PATH',

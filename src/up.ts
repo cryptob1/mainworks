@@ -20,7 +20,7 @@ import { findOnboardingWork, onboardingBranch, onboardingCasePath, onboardingWai
 import { coordinatorCheckoutRefusal, coordinatorCheckoutRoot, dirtyCheckoutPaths, readCoordinatorCheckout } from './master/profiles.js';
 import { redactString } from './redaction.js';
 import { checkoutTrustLine, checkoutTrustRefusals, type CheckoutTrustRefusal } from './harness.js';
-import { landlockRefusal, readLandlockAbi } from './landlock.js';
+import { landlockRefusal, readLandlockAbi, seatbeltRefusal } from './landlock.js';
 import { launchdSystemctl } from './install/launchd.js';
 import { installIdFor } from './install/types.js';
 import { installDirectory, readInstallRecord } from './install/secrets.js';
@@ -86,6 +86,8 @@ export interface UpDependencies {
   work?(): Promise<any[] | null>;
   cliCheckout?(): Promise<{ root: string; dirty: string[] }>;
   landlockAbi?(): number;
+  /** macOS: why Seatbelt cannot confine sessions here, or null. */
+  seatbelt?(): string | null;
   loopRefusal?(): Promise<string | null>;
   supervise?(): Promise<{ operatorLogin: string | null }>;
   loopCode?(): Promise<LoopCodeReading | null>;
@@ -446,7 +448,7 @@ export async function runUp(request: UpRequest, deps: UpDependencies): Promise<U
     }
 
     await step('preflight', async () => {
-      const landlock = deps.landlockAbi ? landlockRefusal(deps.landlockAbi) : null;
+      const landlock = deps.landlockAbi ? landlockRefusal(deps.landlockAbi) : deps.seatbelt?.() ?? null;
       if (landlock) fail(`preflight: ${landlock}. Fix: ${setupSteps.kernel}, then rerun ${rerun()}; nothing was installed.`, upExitCodes.prerequisite);
       await ensureRepository();
       const planned = await run('preflight', installArgs('--plan'), installInput), plan = parseJson(planned);
@@ -874,7 +876,7 @@ export function upDependencies(root: string, cliPath: string, request: UpRequest
     },
     publishOnboarding: workflows => publishOnboarding(root, request.repository, (program, args, env) => execFileSync(program, args, { cwd: root, encoding: 'utf8', timeout: 120_000, stdio: ['ignore', 'pipe', 'pipe'], ...(env ? { env: { ...process.env, ...env } } : {}) }), workflows),
     cliCheckout: async () => { const checkout = await readCoordinatorCheckout(coordinatorCheckoutRoot(cliPath)); return { root: checkout.root, dirty: dirtyCheckoutPaths(checkout) }; },
-    landlockAbi: readLandlockAbi,
+    ...(process.platform === 'darwin' ? { seatbelt: seatbeltRefusal } : { landlockAbi: readLandlockAbi }),
     loopRefusal: async () => {
       const recorded = (await masterJson(root))?.cliPath;
       return coordinatorCheckoutRefusal(await readCoordinatorCheckout(coordinatorCheckoutRoot(typeof recorded === 'string' && recorded ? recorded : cliPath)), 'the master loop');

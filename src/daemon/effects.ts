@@ -138,6 +138,8 @@ export interface DaemonEffects {
   worktreeDisk?: () => Promise<number | null>;
   /** Reports the token usage this host's sessions' runtimes printed (GY-3289, usage-capture.ts); `master` is the master session's conversation. */
   usage?: (master: Conversation | null) => Promise<unknown>;
+  /** Files the work items of due owner schedules (POST /api/schedules/file); absent without the master's operator-agent identity. */
+  fileSchedules?: () => Promise<{ filed: { schedule: string; item?: string; error?: string }[] }>;
   /**
    * `diagnosis` is the prompt section a run of repeated equal failures asks for (GY-3104); empty otherwise.
    * GY-3103: `canaries` are the newer runtime versions this launch may run as their canary (the

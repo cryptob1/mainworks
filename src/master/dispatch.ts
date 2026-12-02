@@ -47,6 +47,7 @@ import { workerFastGatesPresent, workerFastGatesSentence } from './worker-fast-g
 import { attemptBoundMs, attemptCeilingMs } from './attempt-bound.js';
 import { stateDirectory } from '../install/layout.js';
 import { loopAuthorEnvironment, sessionAuthorEnvironment, workerCommitterEnvironment } from '../check-in-author.js';
+import { outcomeFlag } from '../model/outcome.js';
 
 /** The launcher's own runner: the CLI as a child, and git. */
 type WorkerCommand = (command: string, args: string[], options?: { cwd?: string; env?: NodeJS.ProcessEnv; stdio?: ('ignore' | 'pipe' | 'inherit')[] }) => string | Buffer | Promise<string | Buffer>;
@@ -353,7 +354,7 @@ export async function lastBuilder(root: string, key: string): Promise<Builder | 
 }
 export function continuedPrompt(config: Pick<MasterConfig, 'cliPath'>, work: Pick<Work, 'key'>, epoch: number, rework: AppliedRework) {
   return `${rework.reason}\n\nYour change was sent back for rework for the reason above. Fix it in this worktree: run node ${config.cliPath} sync ${work.key}, `
-    + `then submit with node ${config.cliPath} complete ${work.key} ${epoch} --head as your last action; this is attempt ${epoch}, and the earlier attempt's number no longer holds the lease.`;
+    + `then submit with node ${config.cliPath} complete ${work.key} ${epoch} --head ${outcomeFlag} as your last action; this is attempt ${epoch}, and the earlier attempt's number no longer holds the lease.`;
 }
 export interface WorkerRun { epoch: number; run: string; runtime: string; account: string | null; outcome: string | null }
 export const workerRunHandle = (item: Pick<Work, 'key' | 'title'>, profile: Pick<WorkerProfile, 'principal' | 'agentName'>, host: string, run: WorkerRun) => ({
@@ -383,7 +384,7 @@ export function workerPrompt(
   const installed = dependencies?.shared.length ? `The assigned worktree needs no dependency install: ${dependencies.shared.map(entry => `${entry.name} ${entry.how === 'reachable' ? 'already resolves to' : 'is shared with'} the install at ${entry.source}`).join(', ')}, for this exact lockfile. Do not install dependencies again unless you change the lockfile. ` : '';
   const memoryDigest = projectMemoryDigest(memory, 'worker', { baseSha: baseSha ?? undefined });
   const standards = reviewStandards(work), criteria = criteriaListing(work.criteria, work.scenarioRequirements);
-  return `Implement ${work.key}: ${work.title}. ${workerLeadSection(work)}Done when every criterion below holds on a commit on your assigned branch, submitted with node ${config.cliPath} complete ${work.key} ${epoch} --head as your last action; on lease loss, stop (guide complete). `
+  return `Implement ${work.key}: ${work.title}. ${workerLeadSection(work)}Done when every criterion below holds on a commit on your branch, submitted with node ${config.cliPath} complete ${work.key} ${epoch} --head ${outcomeFlag} as your last action; on lease loss, stop (guide complete). `
     + `Run node ${config.cliPath} status ${work.key} before editing, node ${config.cliPath} ask ${work.key} QUESTION to investigate, and never weaken criteria. Write the bound proof first and see it fail without the change. Trace every caller, sibling path, consumer and fallback of what you change; test the real entrypoint. Prove real writes, failures, inverse actions and full workloads—never hand-seeded or happy-path-only fixtures. `
     + attemptBoundSection(config.run, work, epoch)
     + installed

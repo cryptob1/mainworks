@@ -6,6 +6,8 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { connectProviders, discoverHostLogins, proposeFleet } from '../src/fleet.js';
 import { seedPrices } from '../src/model/price-sheet.js';
 import { costFigure, costSummary } from '../src/model/token-costs.js';
+// These tests cover adopting each runtime's default login home, which the operator turns on.
+process.env.MAINWORKS_HOST_LOGINS = 'on';
 
 // GY-3705: GLM 5.4 is the strong Z.AI model a new install is proposed; Z.AI has not priced it yet.
 test('unit:zai-strong-model-is-glm-5-4 — OpenCode and Pi logins on Z.AI are proposed glm-5.4, Pi writes it as its default, and its sessions read price unknown until Z.AI prices it', async () => {

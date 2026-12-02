@@ -368,8 +368,8 @@ export function pinRuntime(runtime: FleetRuntime, install: (program: string) => 
   return pinned;
 }
 
-/** Discover isolated and default logins, then unprobed runtime executables without assuming a login. */
-export async function discoverHostLogins(options: { directory?: string; home?: string; probe?: EnvironmentProbe; executables?: (name: string) => boolean } = {}): Promise<HostLogin[]> {
+/** Discover isolated and default logins (default homes only with MAINWORKS_HOST_LOGINS=on), then unprobed runtime executables without assuming a login. */
+export async function discoverHostLogins(options: { directory?: string; home?: string; probe?: EnvironmentProbe; executables?: (name: string) => boolean; defaultHomes?: boolean } = {}): Promise<HostLogin[]> {
   // Discovery answers "what is logged in right now": never a cached look, and never the provider.
   const home = options.home ?? homedir(), probe = { quota: false, cacheMs: 0, ...options.probe };
   const environments = await discoverAgentEnvironments(agentEnvironmentRoot(options.directory));
@@ -381,7 +381,9 @@ export async function discoverHostLogins(options: { directory?: string; home?: s
       found.push({ name: environment.name, runtime: environment.kind, home: environment.home, loggedIn: health.loggedIn, quota: health.quota, reason: health.reason, login: source === 'default-home' ? null : health.login, source });
   };
   for (const environment of environments) await check(environment, 'environment');
-  for (const kind of environmentKinds) {
+  // A runtime's default home is the person's own login (~/.codex, ~/.local/share/opencode): adopted
+  // only when the operator asks (MAINWORKS_HOST_LOGINS=on), never just because it is logged in.
+  for (const kind of (options.defaultHomes ?? setting('HOST_LOGINS') === 'on') ? environmentKinds : []) {
     const location = runtimeAdapter(kind)!.home!.default(home);
     if (await loginAlreadyFound(found, kind, location)) continue;
     const name = found.some(entry => entry.name === kind) ? `${kind}-default` : kind;

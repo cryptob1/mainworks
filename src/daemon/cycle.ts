@@ -256,6 +256,9 @@ export async function runCycle(config: MasterConfig, state: DaemonState, effects
   await step('persist', async () => {
     if (effects.recordedMasterMemory) state.projectMemory = reconcileMasterMemory(state.projectMemory, await effects.recordedMasterMemory());
     if (!config.forPerson) await lessonsToCode(state.projectMemory, read.snapshot.work, clock, effects.mergeWriter?.createWork, log);
+    if (!config.forPerson && effects.fileSchedules) await effects.fileSchedules()
+      .then(({ filed }) => { for (const entry of filed) log(`[mainworks-master] schedule "${entry.schedule}": ${entry.item ? `filed ${entry.item}` : `could not file: ${entry.error}`}`); })
+      .catch(error => log(`[mainworks-master] scheduled work was not filed and is tried again next cycle: ${message(error)}`));
     state.projectMemory = await syncProjectMemory({ existing: state.projectMemory, work: read.snapshot.work, now: clock });
     if (!config.forPerson) {
       await yardAlertStep(cycle);

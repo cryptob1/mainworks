@@ -14,6 +14,8 @@ import ScenarioLibrary from '../scenarios';
 import ReleasesView from '../releases';
 import TestsPage from './tests';
 import ProductPage from './product';
+import SchedulesPage from './schedules';
+import PlansPage from './plans';
 import { DeliveryDefaults } from '../components/delivery-slices';
 import { WhereItRuns } from '../components/where-it-runs';
 import { CheckInOwner } from '../components/check-in-owner';
@@ -64,6 +66,10 @@ const configured = (value: boolean | null | undefined) => value !== false;
 export const views: readonly View[] = [
   { id: 'home', icon: '⌂', label: 'Home', section: 'home', render: dashboard => <HomePage {...dashboard}/> },
   { id: 'work', icon: '▥', label: 'Work', section: 'work', render: dashboard => <WorkPage {...dashboard}/> },
+  // Scheduled work: a goal the owner states once, filed as a new item at each due time.
+  { id: 'schedules', icon: '↻', label: 'Schedules', section: 'work', adminOnly: true, render: dashboard => <SchedulesPage api={dashboard.api}/> },
+  // A pasted plan filed as chained tasks, then followed as one chain per goal.
+  { id: 'plans', icon: '☰', label: 'Plans', section: 'work', adminOnly: true, render: dashboard => <PlansPage {...dashboard}/> },
   { id: 'needs-you', icon: '☝', label: 'Needs you', section: 'work', inlineOnly: true, render: dashboard => <HumanRequestsPage {...dashboard}/> },
   { id: 'releases', icon: '⇈', label: 'Releases', section: 'work', advanced: true, visible: dashboard => configured(dashboard.features.releases), render: dashboard => <ReleasesView api={dashboard.api} work={dashboard.work}/> },
   { id: 'tests', icon: '⚗', label: 'Tests', section: 'work', visible: dashboard => role(dashboard) !== 'operator-agent', render: dashboard => <TestsPage api={dashboard.api} canEdit={role(dashboard) === 'admin'} setView={dashboard.setView} openItem={dashboard.setSelected}/> },

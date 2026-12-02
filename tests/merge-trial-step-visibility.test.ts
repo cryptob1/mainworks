@@ -124,7 +124,7 @@ test('unit:merge-trial-step-and-elapsed-reported — a trial advancing between s
   assert.deepEqual(stalledCards([work], now), [], 'an advancing trial is never stalled');
   assert.deepEqual(actionlessCards([work], now).flatMap(card => card.movedBy ? [card.movedBy] : []), ['the merge writer\'s trial (tests: test:browser)']);
   const screen = text(renderToStaticMarkup(createElement(WorkPage, workList(work, now))));
-  assert.match(screen, /Merging: tests: test:browser, 25m/);
+  assert.match(screen, /Merging: tests: test:browser · 25:00/, 'the activity line: the step and its live clock');
   assert.doesNotMatch(screen, /PR #\d+/, 'a control-plane candidate names no pull request');
 });
 

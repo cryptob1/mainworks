@@ -563,17 +563,18 @@ test('unit:allocated-checkout-re-exposed — a reviewer or producer launched fro
   const claudeConfinement = await sessionConfinement('claude', [], options, root);
   assert.ok(claudeConfinement, 'the launch carries a confinement');
   assert.equal(claudeConfinement.mechanism, 'read-only-mount');
-  const rootIdx = claudeConfinement.wrapper.indexOf(root);
-  assert.ok(rootIdx > 0 && claudeConfinement.wrapper[rootIdx - 1] === '--ro-bind' && claudeConfinement.wrapper[rootIdx + 1] === root, 'the checkout the session starts in is bound read-only');
-  const allocatedIdx = claudeConfinement.wrapper.indexOf(allocated);
-  assert.ok(allocatedIdx > 0 && claudeConfinement.wrapper[allocatedIdx - 1] === '--bind' && claudeConfinement.wrapper[allocatedIdx + 1] === allocated, 'the allocated checkout is re-exposed writable');
+  // The wrapper names real paths (macOS's temporary directory sits behind the /var symlink).
+  const realRoot = realpathSync(root), rootIdx = claudeConfinement.wrapper.indexOf(realRoot);
+  assert.ok(rootIdx > 0 && claudeConfinement.wrapper[rootIdx - 1] === '--ro-bind' && claudeConfinement.wrapper[rootIdx + 1] === realRoot, 'the checkout the session starts in is bound read-only');
+  const realAllocated = realpathSync(allocated), allocatedIdx = claudeConfinement.wrapper.indexOf(realAllocated);
+  assert.ok(allocatedIdx > 0 && claudeConfinement.wrapper[allocatedIdx - 1] === '--bind' && claudeConfinement.wrapper[allocatedIdx + 1] === realAllocated, 'the allocated checkout is re-exposed writable');
   // The sandbox never claims a session whose workspace root is the checkout itself: a codex
   // reviewer or producer would grant the checkout writable through its own working directory,
   // so it carries the mount wrapper like every other runtime.
   const codexConfinement = await sessionConfinement('codex', ['--sandbox', 'workspace-write'], options, root);
   assert.ok(codexConfinement, 'the codex launch carries a confinement');
   assert.equal(codexConfinement.mechanism, 'read-only-mount', 'a codex session started from the checkout is mount-confined, not sandbox-confined');
-  assert.ok(codexConfinement.wrapper.includes(allocated), 'the codex mount also re-exposes the allocated checkout');
+  assert.ok(codexConfinement.wrapper.includes(realAllocated), 'the codex mount also re-exposes the allocated checkout');
   // Prove it with a real shell: a command typed at the coordinator root cannot write the
   // checkout, while the allocated checkout takes the session's writes.
   const probe = [
@@ -687,7 +688,7 @@ test('integration:launch-carries-confinement — a session launch types the conf
     assert.ok(typed, 'the launch typed a command line');
     const words = expandTypedCommand(typed!).words;
     assert.ok(words[0]?.endsWith('/bwrap') || words[0] === 'bwrap', `the typed line wraps the runtime in bubblewrap (${words[0]})`);
-    for (const expected of ['--unshare-pid', '--proc', '/proc', '--ro-bind', root, worktree, '--']) {
+    for (const expected of ['--unshare-pid', '--proc', '/proc', '--ro-bind', realpathSync(root), realpathSync(worktree), '--']) {
       assert.ok(words.includes(expected), `the typed line carries ${expected}`);
     }
     assert.equal(expandTypedCommand(typed!).kind, 'pi', 'the runtime still follows the wrapper as the first command');

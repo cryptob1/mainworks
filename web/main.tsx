@@ -21,6 +21,7 @@ import { ShippedToast, finishedGoal } from './fun';
 import { applyTheme } from './theme';
 import { boot } from './boot';
 import KeyboardNav from './keyboard';
+import { glance, markSeen, notices, visitSince, type Glance } from './attention';
 
 applyTheme();
 boot();
@@ -138,6 +139,25 @@ function App() {
   // GY-4072: before sign-in the install still names itself, so a password manager keeps one entry per install.
   const [install, setInstall] = useState<string | null>(null);
   useEffect(() => { void readInstall().then(setInstall); }, []);
+  // When the owner looked away (the Work page's summary and dots), recorded as the tab is hidden or closed.
+  useEffect(() => {
+    visitSince();
+    const leave = () => { if (document.visibilityState === 'hidden') markSeen(); }, close = () => markSeen();
+    document.addEventListener('visibilitychange', leave); window.addEventListener('pagehide', close);
+    return () => { document.removeEventListener('visibilitychange', leave); window.removeEventListener('pagehide', close); };
+  }, []);
+  // Desktop notifications, once allowed: a task that needs the owner, finished or got stuck since the last read.
+  const lastGlance = useRef<Glance | null>(null);
+  useEffect(() => {
+    if (!board || !work.length) return;
+    const now = glance(work, board), before = lastGlance.current;
+    lastGlance.current = now;
+    if (!before || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    for (const notice of notices(before, now, work)) {
+      const note = new Notification(`${notice.title}: ${notice.body}`.slice(0, 120), { tag: notice.id });
+      note.onclick = () => { window.focus(); setSelected(notice.id); };
+    }
+  }, [work, board]);
   const project = typeof status?.repository === 'string' && status.repository ? status.repository : install;
   useEffect(() => { document.title = pageTitle(project); }, [project]);
   useEffect(() => { setEvents([]); setEditingRequirements(false); window.scrollTo?.(0, 0); }, [selected, token]);

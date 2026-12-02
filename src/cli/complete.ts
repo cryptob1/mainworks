@@ -21,6 +21,7 @@ import { stateDirectory } from '../install/layout.js';
 import { foreignAuthor, type CheckInOwner } from '../check-in-author.js';
 import { parseCase, parseStepFile } from '../e2e/case.js';
 import { extractChangedAssertions, validateAssertionRulings } from '../model/changed-assertions.js';
+import { outcomeTextSchema } from '../model/outcome.js';
 
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
 const retryBoundText = (ms: number) => ms % 60_000 === 0 ? `${Math.round(ms / 60_000)} minutes` : `${Math.round(ms / 1000)} seconds`;
@@ -99,24 +100,28 @@ export function worktreeHead(root: string): string {
 }
 
 /** Validate `complete GY-N EPOCH [--head [SHA]]` arguments before touching any worktree or control plane. */
-export function completeArgs(args: readonly string[]): { epoch: number; head?: string } {
-  const rest: string[] = []; let head: string | undefined;
+export function completeArgs(args: readonly string[]): { epoch: number; head?: string; outcome?: string } {
+  const rest: string[] = []; let head: string | undefined, outcome: string | undefined;
   for (let index = 0; index < args.length; index++) {
     const argument = args[index];
+    // What the change makes true, in one owner-facing sentence (model/outcome.ts); its text may itself start with a dash.
+    if (argument === '--outcome') { outcome = args[++index]; continue; }
+    if (argument.startsWith('--outcome=')) { outcome = argument.slice('--outcome='.length); continue; }
     if (argument === '--head') { const next = args[index + 1]; if (next !== undefined && !next.startsWith('-')) { head = next; index++; } else head = undefined; continue; }
     if (argument.startsWith('--head=')) { head = argument.slice('--head='.length); continue; }
     rest.push(argument);
   }
   const { positionals } = parseArgs({ args: rest, options: {}, allowPositionals: true });
   if (positionals[1] !== undefined) throw new Error(`complete submits a commit, never a pull request number: drop ${positionals[1]} and run complete GY-N EPOCH --head [SHA]`);
-  return { epoch: Number(positionals[0]), head };
+  return { epoch: Number(positionals[0]), head, ...(outcome?.trim() ? { outcome: outcome.trim() } : {}) };
 }
 
-export function completionBody(args: readonly string[], headOf: () => string): { epoch: number; head: string } {
-  const { epoch, head } = completeArgs(args);
+export function completionBody(args: readonly string[], headOf: () => string): { epoch: number; head: string; outcome?: string } {
+  const { epoch, head, outcome } = completeArgs(args);
   const sha = (head ?? headOf()).trim();
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`--head takes a 40-hex commit, or none for the worktree's HEAD; ${JSON.stringify(sha)} is neither`);
-  return { epoch, head: sha };
+  if (outcome !== undefined && !outcomeTextSchema.safeParse(outcome).success) throw new Error('--outcome takes one line of at most 200 characters: what the product does now');
+  return { epoch, head: sha, ...(outcome !== undefined ? { outcome } : {}) };
 }
 
 /** Failing test files named by the item's latest merge-writer refusal (`trial failed: tests ...`), filtered to existing files under `root`. */

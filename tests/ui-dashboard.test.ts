@@ -253,8 +253,8 @@ test('unit:ui-pr-steps — every moving item shows the four states from its gate
     assert.ok(row.includes(words.charAt(0).toUpperCase() + words.slice(1)), `${key} row says ${words}: ${row}`);
     const detail = firstScreen(itemPage(key));
     // GY-3599: the item page shows the pipeline row, one stage current.
-    assert.match(detail, /aria-label="Pipeline"/);
-    assert.equal((detail.match(/data-stage="/g) ?? []).length, 5, `${key} item page`);
+    assert.match(detail, /aria-label="Flow"/);
+    assert.equal((detail.match(/data-stage="/g) ?? []).length, 4, `${key} item page: Builder, Review, Checks, Done without pull-request delivery`);
   }
   const css = readdirSync(new URL('web/', root)).includes('style.css');
   assert.ok(css);

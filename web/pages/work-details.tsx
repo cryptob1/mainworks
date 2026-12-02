@@ -35,6 +35,7 @@ import StatusAge from '../components/status-age';
 import { RequestCard } from './human-requests';
 import type { Dashboard } from './dashboard';
 import type { ItemPreview, ItemPreviewState } from '../../src/project-previews';
+import { doneLine, oneLine } from '../outcome-line';
 
 const marker: Record<string, { symbol: string; word: string; tone: string }> = {
   passed: { symbol: '✓', word: 'passed', tone: 'pass' }, failed: { symbol: '×', word: 'failed', tone: 'fail' }, revoked: { symbol: '×', word: 'withdrawn', tone: 'fail' },
@@ -43,7 +44,6 @@ const marker: Record<string, { symbol: string; word: string; tone: string }> = {
 /** A sentence without its pull request mention: the plate names no pull request (GY-3392). */
 const withoutPr = (sentence: string) => sentence.replace(/\s*(?:of|on|in)?\s*PR #\d+/g, '').replace(/\s+—/, ' —');
 /** The first sentence, capped: the plain meaning on one line; the whole text stays in the tooltip and in the details. */
-const oneLine = (text: string) => { const first = text.split(/(?<=[.;:])\s/)[0]; return first.length > 90 ? `${first.slice(0, 88).replace(/\s+\S*$/, '')}…` : first; };
 
 const previewWords: Record<ItemPreviewState, string> = { starting: 'Starting', running: 'Running', failed: 'Failed', cleaned: 'Cleaned up' };
 const productWords: Record<string, string> = { approved: 'Approved', 'changes-requested': 'Changes requested', rejected: 'Rejected', 'could-not-run': 'Could not run' };
@@ -298,6 +298,7 @@ export default function WorkDetails({ item, work, status, token, observedAt, job
   const inState = closed ? null : trialFailed ? statusDuration(trial?.finishedAt ?? item.stageEnteredAt, now)
     : group && timedGroups.has(group) ? held : statusDuration(entered, now, true);
   const add = files?.reduce((sum, file) => sum + file.additions, 0), del = files?.reduce((sum, file) => sum + file.deletions, 0);
+  const done = doneLine(item);
   const panel = (name: typeof tabs[number], content: React.ReactNode) => <div role="tabpanel" aria-label={name} className="task-panel" hidden={tab !== name}>{content}</div>;
   return <article className="item-page" aria-label={item.title}>
     <button type="button" className="text-button back" autoFocus onClick={() => setSelected(null)}>← Back</button>
@@ -309,6 +310,7 @@ export default function WorkDetails({ item, work, status, token, observedAt, job
           {act && <button type="button" disabled={busy} onClick={act.run}>{act.label}</button>}
         </div>
       </div>
+      {done && <p className="outcome-line" data-outcome>Done. {done.text}<span className="muted">{done.worked ? ` · Worked ${done.worked}` : ''} · {done.at}</span></p>}
       <div className="item-meta">
         <span data-task-state>{trialFailed ? <StatusBadge group="blocked">Stuck</StatusBadge> : group && <StatusBadge group={group}/>} <strong>{trialFailed ? 'Test merge failed' : stageLabel(item, now, release, serve)}</strong>{inState && <> · <StatusAge held={inState}/></>}</span>
         {builderName && <span data-builder title={builder!}>Builder {builderName}</span>}
@@ -326,7 +328,7 @@ export default function WorkDetails({ item, work, status, token, observedAt, job
         answer={(text, post) => action(row.id, row.answer.post.command, { ...post, [row.answer.post.field]: text })} send={body => action(row.id, row.answer.post.command, body)}/>)}
       {item.violations.map(v => <div className="notice danger" key={v}>{shortShas(v)}</div>)}
     </section>
-    {!closed && <PipelineRow item={item} timings={timings} median={status?.pipelineTime?.median ?? null} now={now}/>}
+    {!closed && <PipelineRow item={item} timings={timings} deploys={status?.deploys} median={status?.pipelineTime?.median ?? null} now={now}/>}
     <div role="tablist" aria-label="Task evidence" className="task-tabs">{tabs.map(name => <button key={name} type="button" role="tab" aria-selected={tab === name} onClick={() => setTab(name)}>{name}</button>)}</div>
     {panel('Checks and diff', <>
       <div className="task-evidence"><Checks trial={trial} output={refusal ?? trial?.output ?? null}/><ChangedFiles item={item} files={files} api={api}/></div>

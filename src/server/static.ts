@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { resolve, extname } from 'node:path';
@@ -9,6 +10,8 @@ import { save } from '../store.js';
 import { itemDocument } from '../store/bounded-snapshot.js';
 import type { Services } from './routes.js';
 import { setting } from '../setting.js';
+/** The built dashboard beside this checkout's src/, wherever the server runs from: the local provider's supervisor starts it in the install directory. */
+const dashboardRoot = fileURLToPath(new URL('../../dist', import.meta.url));
 
 const plain = (res: ServerResponse, status: number, text: string) => { res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end(`${text}\n`); return Sent; };
 
@@ -106,7 +109,7 @@ export const staticRoutes = defineRoutes('static', [
       demand(req.method === 'GET' || req.method === 'HEAD', 'Method not allowed', 405);
       // The preview origin serves previews only: a dashboard there would keep its sign-in where preview code runs.
       if (onPreviewHost(req, previewOrigin())) return plain(res, 404, 'This origin serves previews only');
-      const root = resolve('dist');
+      const root = dashboardRoot;
       const path = resolve(root, `.${decodeURIComponent(url.pathname)}`);
       demand(path.startsWith(root + '/') || path === root, 'Invalid path', 400);
       let file: Buffer; let extension = extname(path);

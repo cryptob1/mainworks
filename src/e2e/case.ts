@@ -84,6 +84,12 @@ export const caseSchema = z.object({
   required: z.boolean().default(false),
   /** Secrets the operator keeps for this case (GY-1536), exposed to its steps only as variables and `{{secret:NAME}}`. */
   secrets: z.array(variable.max(100)).max(20).default([]),
+  /**
+   * How the browser steps start signed in to an app whose login no browser can drive (Google, SSO):
+   * a shell command, run in the checkout with the case's secrets and TARGET_URL in its environment,
+   * whose last output line is a Playwright storage state (cookies and local storage) as JSON.
+   */
+  signIn: z.object({ command: z.string().min(1).max(1500), timeoutSeconds: z.number().int().min(1).max(600).default(60) }).strict().optional(),
   steps: z.array(step).min(1).max(50),
   /** GY-3296: where the app under test runs — `local` (the trial's serve or application), or a name graphyard.json's e2e.environments declares. */
   environment: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/, 'an environment name is lower-case letters, digits and -').default('local'),

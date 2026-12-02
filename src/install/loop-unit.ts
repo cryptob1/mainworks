@@ -16,6 +16,7 @@ import { ensureInstallLauncher, installLauncherPath, unitLauncherFault, writeIns
 import { canonical, temporaryDirectories, underTestRunner } from '../runtime-environment.js';
 import { stateDirectory } from './layout.js';
 import { launchdSystemctl, launchdUnit } from './launchd.js';
+import { confinementOff } from '../master/confinement.js';
 const detail = (error: unknown) => (error instanceof Error ? error.message : String(error)).replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, 200);
 
 // --- The master loop's own supervisor ----------------------------------------
@@ -259,7 +260,7 @@ StartLimitIntervalSec=0
 [Service]
 Type=simple
 WorkingDirectory=${unitDirectoryValue(input.root, 'checkout')}
-ExecStart=${unitValue(execPath, 'Node executable')} ${unitValue(cliPath, 'CLI path')} master run
+${confinementOff() ? '# The operator runs sessions without the OS sandbox (mainworks up with MAINWORKS_SANDBOX=off).\nEnvironment=MAINWORKS_SANDBOX=off\n' : ''}ExecStart=${unitValue(execPath, 'Node executable')} ${unitValue(cliPath, 'CLI path')} master run
 # The loop persists its cursor before and after every action, so a restart resumes rather than
 # repeating. Give it time to finish the action in flight before SIGKILL.
 Restart=always
@@ -343,6 +344,8 @@ export async function repointDeployUnit(input: { unitPath: string; installDir: s
 /** `unreachable`: the platform has systemd, but this process's `systemctl --user` probe could not reach the user manager (GY-1400). */
 export function supervisorSupport(host: LoopSupervisorHost = {}): { supported: boolean; reason: string | null; unreachable?: boolean } {
   const platform = host.platform ?? process.platform;
+  // The operator may run without a background service: the loop and the server then run as plain processes.
+  if ((host.env ?? process.env).MAINWORKS_SUPERVISOR === 'none' || (host.env ?? process.env).GRAPHYARD_SUPERVISOR === 'none') return { supported: false, reason: 'the operator chose no background service (MAINWORKS_SUPERVISOR=none)' };
   if (platform === 'darwin') return host.run || existsSync('/bin/launchctl') ? { supported: true, reason: null } : { supported: false, reason: 'this Mac has no /bin/launchctl to load the LaunchAgent' };
   if (platform !== 'linux') return { supported: false, reason: `Mainworks supervises the loop with a systemd user unit (a launchd LaunchAgent on macOS), and this host reports ${platform}` };
   try { supervisorRun(host)('systemctl', ['--user', 'show-environment']); return { supported: true, reason: null }; }
@@ -542,7 +545,7 @@ export function loopSupervisionAttention(supervision: LoopSupervision, evidence?
 export const loopUnitPattern = /^(?:graphyard|mainworks)-master(?:[@.-][A-Za-z0-9@._:-]*)?\.service$/;
 export function detectLoopSupervisorUnit(options: { cgroup?: string | null } = {}): string | null {
   let cgroup = options.cgroup;
-  if (cgroup === undefined) { try { cgroup = readFileSync('/proc/self/cgroup', 'utf8'); } catch { cgroup = null; } }
+  if (cgroup === undefined) { try { cgroup = readFileSync('/proc/self/cgroup', 'utf8'); } catch { const unit = launchdUnit(); return unit && loopUnitPattern.test(unit) ? unit : null; } }
   const match = cgroup?.match(/\/((?:graphyard|mainworks)-master[^/\s]*\.service)(?:\/|$)/m);
   if (match && loopUnitPattern.test(match[1])) return match[1];
   const unit = cgroup === null ? launchdUnit() : null;
