@@ -1,3 +1,4 @@
+import { oldLoopUnit } from '../bin/legacy-names.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -99,7 +100,7 @@ test('integration:master-recover-repins-and-records — master recover repins th
     const master = { repository: 'owner/project', cliPath: join(root, 'bin', 'mainworks.mjs'), run: { intervalSeconds: 60 } };
     const host = { home, platform: 'linux' as const, temporaryDirectories: [join(home, 'tmp-elsewhere')], run: (_command: string, args: string[]) => args[1] === 'is-enabled' ? 'enabled' : args[1] === 'is-active' ? 'active' : '' };
     const restarts: string[] = [];
-    writeFileSync(join(unitDirectory, 'mainworks-master.service'), loopUnitText({ root, cliPath: master.cliPath, repository: master.repository, intervalSeconds: 60, installDir }));
+    writeFileSync(join(unitDirectory, oldLoopUnit), loopUnitText({ root, cliPath: master.cliPath, repository: master.repository, intervalSeconds: 60, installDir }));
     const effects = { run: w.run, host, restart: async (unit: string) => { restarts.push(unit); } };
     const pin = { installDir, repository: root };
     await pinKnownGood(pin, w.shas[0], w.run); await pinKnownGood(pin, w.shas[1], w.run);

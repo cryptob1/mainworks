@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -57,7 +58,8 @@ test('integration:database-bound-from-headroom — install plans a database boun
   const store = await withDatabase('database-bound-from-headroom');
   t.after(() => store.close());
   await store.init();
-  const deployed = { MAINWORKS_DATABASE_MAX_BYTES: planned.MAINWORKS_DATABASE_MAX_BYTES!, MAINWORKS_DATABASE_MAX_BYTES_REASON: planned.MAINWORKS_DATABASE_MAX_BYTES_REASON! };
+  // An install deployed under the old names keeps its installer-written bound under the old prefix.
+  const deployed = { [legacyPrefix + "_DATABASE_MAX_BYTES"]: planned.MAINWORKS_DATABASE_MAX_BYTES!, [legacyPrefix + "_DATABASE_MAX_BYTES_REASON"]: planned.MAINWORKS_DATABASE_MAX_BYTES_REASON! };
   const reading = await withEnv(deployed, () => readDatabaseCapacity(store.pool));
   const line = databaseSizeLine(reading)!;
   assert.match(line, /^[\d.]+ GB of 25\.5 GB \(\d+%\)/, `lead status shows the sized bound: ${line}`);

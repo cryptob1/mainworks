@@ -1,3 +1,4 @@
+import { legacyName } from '../bin/legacy-names.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -8,7 +9,7 @@ import { resumeCommand } from '../src/install/index.js';
 import { hostAddCommand } from '../src/hosts.js';
 
 // GY-3836 AC-1: every line Mainworks prints that begins 'Run this in a terminal:' or tells the
-// owner to run a `mainworks` (or legacy `mainworks`) CLI command starts with a command whose first
+// owner to run a `mainworks` (or the old command name) CLI command starts with a command whose first
 // word is the launcher installed on PATH.
 
 const proof = 'unit:printed-owner-commands-are-runnable';
@@ -37,7 +38,7 @@ function collectOwnerCommands(file: string, source: string): CollectedCommand[] 
   const found: CollectedCommand[] = [];
   const lines = source.split('\n');
   const terminalPattern = /Run this in a terminal:\s*([^\n`'"]+)/g;
-  const runCommandPattern = /\b(?:[Rr]erun|[Rr]un)\s+['"`]?((?:mainworks)\s+[a-z][a-z0-9-]*(?:\s+[^\n`'"]*)?)/g;
+  const runCommandPattern = new RegExp(`\\b(?:[Rr]erun|[Rr]un)\\s+['"\`]?((?:mainworks|${legacyName})\\s+[a-z][a-z0-9-]*(?:\\s+[^\\n\`'"]*)?)`, 'g');
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index]!;
     if (/^\s*\/\//.test(line) || /^\s*\*/.test(line)) continue;
@@ -77,7 +78,7 @@ test(`${proof} — every printed 'Run this in a terminal:' or owner CLI command 
   );
 
   // Sanity check: the collector catches a command whose first word is not the launcher.
-  const broken = collectOwnerCommands('synthetic.ts', "throw new Error('Run this in a terminal: mainworks host add vish@box');");
+  const broken = collectOwnerCommands('synthetic.ts', `throw new Error('Run this in a terminal: ${legacyName} host add vish@box');`);
   assert.equal(broken.length, 1);
   assert.notEqual(broken[0]!.firstWord, launcherName);
 });

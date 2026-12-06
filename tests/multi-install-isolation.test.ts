@@ -1,3 +1,4 @@
+import { oldLoopUnit } from '../bin/legacy-names.mjs';
 import { installedMaster } from './helpers/installed-master.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -29,7 +30,7 @@ import { withEnv } from './helpers/env.js';
 const units = () => import('../src/install/units.js');
 const loopUnitOf = (root: string, unitDirectory?: string, home?: string) => (supervisorModule as unknown as { loopUnitOf: (root: string, unitDirectory?: string, home?: string) => string }).loopUnitOf(root, unitDirectory, home);
 const scope = herdrModule as unknown as { scopeHerdr: (workspace: string | null) => void };
-const legacyLoopUnit = 'mainworks-master.service';
+const legacyLoopUnit = oldLoopUnit;
 const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 
 /** A coordinator checkout of REPOSITORY: a git repository holding the master configuration both installers read. */
@@ -251,13 +252,13 @@ test('unit:harness-own-units-only — the generated master harness allows restar
   const pilotPlan = masterHarness(pilot, config('cryptob1/mainworks-game-pilot'), 'claude', { unitDirectory });
   for (const verb of ['restart', 'start', 'stop', 'status', 'enable --now']) assert.equal(decide(pilotPlan, `systemctl --user ${verb} mainworks-master-cryptob1-mainworks-game-pilot.service`), 'allow', verb);
   for (const command of [
-    'systemctl --user restart mainworks-master.service', 'systemctl --user restart mainworks-master', 'systemctl --user stop mainworks-master.service',
+    `systemctl --user restart ${oldLoopUnit}`, `systemctl --user restart ${oldLoopUnit.replace(/\.service$/, '')}`, `systemctl --user stop ${oldLoopUnit}`,
     'systemctl --user restart mainworks-master-cryptob1-mainworks-game.service',
   ]) assert.equal(decide(pilotPlan, command), 'deny', command);
 
   // Production's master (the legacy alias): its own legacy unit, never the per-install units beside it.
   const productionPlan = masterHarness(production, config('cryptob1/mainworks'), 'claude', { unitDirectory });
-  assert.equal(decide(productionPlan, 'systemctl --user restart mainworks-master.service'), 'allow');
+  assert.equal(decide(productionPlan, `systemctl --user restart ${oldLoopUnit}`), 'allow');
   for (const command of ['systemctl --user restart mainworks-master-cryptob1-mainworks-game-pilot.service', 'systemctl --user stop mainworks-master-cryptob1-mainworks-game.service'])
     assert.equal(decide(productionPlan, command), 'deny', command);
 
