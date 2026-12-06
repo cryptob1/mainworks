@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import { withEnv } from './helpers/env.js';
 import assert from 'node:assert/strict';
@@ -21,7 +22,7 @@ async function sessionTestRun(file: string) {
   const home = await temporaryDirectory('heavy-slot-home'), slots = join(home, '.local/share/mainworks/heavy-jobs');
   mkdirSync(slots, { recursive: true });
   writeFileSync(join(slots, 'limit'), '1\n');
-  const { NODE_TEST_CONTEXT: _context, MAINWORKS_DATA_HOME: _data, MAINWORKS_DATA_HOME: _renamed, ...environment } = process.env;
+  const { NODE_TEST_CONTEXT: _context, [`${legacyPrefix}_DATA_HOME`]: _data, MAINWORKS_DATA_HOME: _renamed, ...environment } = process.env;
   const child = spawn(process.execPath, ['--import', 'tsx', '--test', file], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...environment, HOME: home, [slotsDirectoryVariable]: slots, MAINWORKS_HEAVY_JOB_PROJECT: 'owner/host' } });
   let output = ''; child.stdout.on('data', chunk => { output += chunk; }); child.stderr.on('data', chunk => { output += chunk; });

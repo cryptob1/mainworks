@@ -1,3 +1,4 @@
+import { legacyName } from '../../bin/legacy-names.mjs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
@@ -120,7 +121,7 @@ export async function runProof(root: string, proof: string, files: string[], por
  */
 export const testSide = (file: string) => /(^|\/)(tests?|__tests__|fixtures?)\//.test(file) || /\.test\.(ts|mts|js|mjs|cjs)$/.test(file);
 /** Mainworks's own state in a worktree (records, the base scratch tree): never part of the change. */
-const mainworksState = (file: string) => file.startsWith('.mainworks/') || file.startsWith('.mainworks/');
+const mainworksState = (file: string) => file.startsWith(`.${legacyName}/`) || file.startsWith('.mainworks/');
 
 /** The commit the change is measured from: the merge base of HEAD with the base branch's remote tip, or null when it cannot be resolved here. */
 export function changeBase(root: string, baseBranch = 'main') {

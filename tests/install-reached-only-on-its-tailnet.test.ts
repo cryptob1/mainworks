@@ -1,4 +1,3 @@
-import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -88,7 +87,7 @@ test('e2e:install-reached-only-on-its-tailnet — no public link, invite or team
     // AC-1, AC-2: the CLI has no invite, team-access or public-link command.
     // Run the 4 CLI checks concurrently on the in-process compile-cache path, with handover retry off (GY-4733).
     // A check that has not exited by cliExitBoundMs fails as that check, naming itself: never a step that times out with no output.
-    const env = { ...process.env, NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE ?? join(directory, 'compile-cache'), [legacyPrefix + "_RELEASE_HANDOVER_MS"]: '0', MAINWORKS_URL: install.base, MAINWORKS_TOKEN: install.operator };
+    const env = { ...process.env, NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE ?? join(directory, 'compile-cache'), MAINWORKS_RELEASE_HANDOVER_MS: '0', MAINWORKS_URL: install.base, MAINWORKS_TOKEN: install.operator };
     const run = async (args: string[]) => {
       const label = `cli:${args.join(' ')}`;
       phase(`${label}:start`);

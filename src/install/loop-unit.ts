@@ -178,7 +178,7 @@ function assertCoordinatorCheckout(root: string, host: LoopSupervisorHost) {
   // fixture host the line above has refused it already, and a remote shard keeps the suite's
   // temporary directory inside its run under ~/.mainworks/runs, which is no fixture's worktree.
   const own = canonical(tmpdir());
-  if ((within(checkout, own) ? relative(own, checkout) : checkout).split(sep).some(part => part === '.mainworks' || part === '.mainworks')) throw new LoopSupervisorRefusal(`the loop's WorkingDirectory ${root} is inside a managed .mainworks directory (an assignment worktree or session checkout), never the coordinator checkout`, operator);
+  if ((within(checkout, own) ? relative(own, checkout) : checkout).split(sep).some(part => part === `.${legacyName}` || part === '.mainworks')) throw new LoopSupervisorRefusal(`the loop's WorkingDirectory ${root} is inside a managed .mainworks directory (an assignment worktree or session checkout), never the coordinator checkout`, operator);
   if (!existsSync(join(stateDirectory(checkout), 'master.json'))) throw new LoopSupervisorRefusal(`the loop's WorkingDirectory ${root} is not the configured coordinator checkout: it holds no .mainworks/master.json`, operator);
 }
 /**

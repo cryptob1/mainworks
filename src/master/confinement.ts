@@ -1,3 +1,4 @@
+import { legacyName } from '../../bin/legacy-names.mjs';
 // Concern: OS-level host filesystem and coordinator confinement for every launched role.
 import { PRODUCT_NAME } from '../model/product.js';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
@@ -136,7 +137,7 @@ export interface CredentialMask {
 
 /** Default host user personal credentials, package-manager tokens (GY-3248), and cursor sign-in (GY-3329). */
 export const hostCredentialPaths = (home = homedir()): string[] =>
-  ['.config/mainworks/login-home.token', '.config/mainworks/login-home.token', '.ssh', '.config/gh', '.config/cursor', '.cursor', '.git-credentials', '.netrc', '.docker/config.json', '.aws', '.config/gcloud', '.azure', '.kube', '.railway', '.config/railway',
+  ['.config/mainworks/login-home.token', `.config/${legacyName}/login-home.token`, '.ssh', '.config/gh', '.config/cursor', '.cursor', '.git-credentials', '.netrc', '.docker/config.json', '.aws', '.config/gcloud', '.azure', '.kube', '.railway', '.config/railway',
     '.npmrc', '.yarnrc', '.yarnrc.yml', '.pypirc', '.gem/credentials', '.cargo/credentials', '.cargo/credentials.toml'].map(path => join(home, path));
 
 type MaskConfig = { cliPath?: string; credentialFile?: string; confinement?: { maskPaths?: readonly string[] }; environments?: readonly { home: string }[]; run?: { mergeWriter?: { deployKeyFile?: string; tokenFile?: string } }; upstream?: { url?: string; credentialFile?: string }; loginHome?: { tokenFile?: string } };

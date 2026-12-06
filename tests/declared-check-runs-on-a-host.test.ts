@@ -1,4 +1,3 @@
-import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { after, describe, test } from 'node:test';
 import { patchEnv, withEnv } from './helpers/env.js';
 import assert from 'node:assert/strict';
@@ -33,7 +32,7 @@ import { freePort } from './helpers/http-server.js';
 const proof = 'integration:declared-check-runs-on-a-host';
 const image = 'mainworks-trial:declared-check', imageDigest = `sha256:${'3645'.repeat(16)}`, target = 'gy-compute@box';
 const lockRoot = await temporaryDirectory('declared-check-locks');
-after(patchEnv({ MAINWORKS_TRIAL_IMAGE: image, MAINWORKS_PROBE_SAMPLE_SECONDS: '0', [legacyPrefix + "_LOCK_ROOT"]: lockRoot, [heldLocksVariable]: imageLock }));
+after(patchEnv({ MAINWORKS_TRIAL_IMAGE: image, MAINWORKS_PROBE_SAMPLE_SECONDS: '0', MAINWORKS_LOCK_ROOT: lockRoot, [heldLocksVariable]: imageLock }));
 
 /** Isolated host, Compose stand-in, repository and runner for one scenario so cases share no mutable state. */
 async function createFixture(label: string) {

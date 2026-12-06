@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -161,7 +162,7 @@ test('unit:e2e-runner-results — e2e run runs passing and failing cases against
   assert.ok(cases.every(entry => entry.definition.steps.every(step => step.kind === 'http' || step.kind === 'command')));
   await syncCases(apiAs(operator), cases);
   const report = join(dir, 'report.json');
-  const { MAINWORKS_TOKEN_FILE: _file, MAINWORKS_TOKEN_FILE: _mwFile, MAINWORKS_URL: _mwUrl, MAINWORKS_TOKEN: _mwToken, ...inherited } = process.env;
+  const { [`${legacyPrefix}_TOKEN_FILE`]: _file, MAINWORKS_TOKEN_FILE: _mwFile, MAINWORKS_URL: _mwUrl, MAINWORKS_TOKEN: _mwToken, ...inherited } = process.env;
   const env = { ...inherited, MAINWORKS_URL: url, MAINWORKS_TOKEN: tokens.get(operator.id)!, MAINWORKS_REPOSITORY_ROOT: dir };
   const runCli = (...args: string[]) => new Promise<{ code: number; stdout: string; stderr: string }>(resolve =>
     execFile(process.execPath, [cli, 'e2e', 'run', ...args], { cwd: dir, env, timeout: 120_000 }, (error, stdout, stderr) => resolve({ code: error ? Number((error as any).code ?? 1) : 0, stdout, stderr })));

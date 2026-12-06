@@ -3,6 +3,7 @@
 // GY-4733: a module keeps its own source path (import.meta.url and import.meta.dirname), so a test
 // that finds the repository from its file runs unchanged, and the suite's data home is the one a
 // directly-run test file uses (tests/helpers/temp-dirs.ts), never the real ~/.local/share.
+import { legacyPrefix } from '../../bin/legacy-names.mjs';
 import { build } from 'esbuild';
 import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -19,7 +20,7 @@ if (files.length === 0) {
 }
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
-if (!process.env.MAINWORKS_DATA_HOME && !process.env.MAINWORKS_DATA_HOME) process.env.MAINWORKS_DATA_HOME = join(repoRoot, '.mainworks', 'test-data');
+if (!process.env.MAINWORKS_DATA_HOME && !process.env[`${legacyPrefix}_DATA_HOME`]) process.env.MAINWORKS_DATA_HOME = join(repoRoot, '.mainworks', 'test-data');
 const outdir = mkdtempSync(join(tmpdir(), 'gy-fast-test-'));
 try {
   symlinkSync(join(repoRoot, 'node_modules'), join(outdir, 'node_modules'));

@@ -391,7 +391,7 @@ async function unusedImages(run: ChildRun, warmInUse?: string, protectedImages?:
     // another tag of that image belongs to a container (including a stopped container).
     const containers = await docker(['ps', '--all', '--quiet']);
     const usedIds = new Set(containers.length ? await docker(['inspect', '--format', '{{.Image}}', ...containers]) : []);
-    for (const repository of warmOnly ? ['mainworks-warm'] : ['mainworks-trial', 'mainworks-trial', 'mainworks-warm']) {
+    for (const repository of warmOnly ? ['mainworks-warm'] : ['mainworks-trial', `${legacyName}-trial`, 'mainworks-warm', `${legacyName}-warm`]) {
       const images = (await docker(['images', repository, '--format', '{{.CreatedAt}}\t{{.Repository}}:{{.Tag}}']))
         .sort().map(line => line.split('\t').at(-1)!).filter(image => image.startsWith(`${repository}:`) && !image.endsWith(':<none>'));
       const sizes = new Map<string, number>();

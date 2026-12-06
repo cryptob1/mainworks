@@ -1,4 +1,3 @@
-import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -280,7 +279,7 @@ test('e2e:older-host-helper-refreshed — registers a build machine with an olde
   const olderDigest = 'a'.repeat(64);
   await writeFile(own, installed.replace(hostShimDigest, olderDigest));
   await writeFile(hosts.shim, `#!/bin/sh
-exec /usr/bin/env -i MAINWORKS_PROBE_SAMPLE_SECONDS=0 HOME="$HOME" PATH="$PATH" SSH_ORIGINAL_COMMAND="$SSH_ORIGINAL_COMMAND" ${legacyPrefix}_SHIM="$HOME/.mainworks/shims/mainworks-host-shim-" /bin/sh "$HOME/.mainworks/shims/mainworks-host-shim-" "$@"
+exec /usr/bin/env -i MAINWORKS_PROBE_SAMPLE_SECONDS=0 HOME="$HOME" PATH="$PATH" SSH_ORIGINAL_COMMAND="$SSH_ORIGINAL_COMMAND" MAINWORKS_SHIM="$HOME/.mainworks/shims/mainworks-host-shim-" /bin/sh "$HOME/.mainworks/shims/mainworks-host-shim-" "$@"
 `);
 
   const run: ChildRun = (command, args, options) => {

@@ -1,4 +1,3 @@
-import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import { patchEnv } from './helpers/env.js';
 import assert from 'node:assert/strict';
@@ -18,7 +17,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 test('integration:warm-commit-takes-image-lock — warm build and commit exclude deploy builds; a second install waits and reuses the first install’s tag', { timeout: 30_000 }, async t => {
   const locks = await temporaryDirectory('warm-commit-locks');
   const from = 'a'.repeat(40), commit = 'b'.repeat(40), image = 'mainworks-trial:fixture';
-  patchEnv({ [legacyPrefix + "_LOCK_ROOT"]: locks, MAINWORKS_VERSION: '2026.11.28', MAINWORKS_BUILD_REVISION: commit }, t);
+  patchEnv({ MAINWORKS_LOCK_ROOT: locks, MAINWORKS_VERSION: '2026.11.28', MAINWORKS_BUILD_REVISION: commit }, t);
   const images = new Set([image]), events: string[] = [], overlaps: string[] = [], unlocked: string[] = [];
   let writing = '';
   let committed!: () => void, built!: () => void;

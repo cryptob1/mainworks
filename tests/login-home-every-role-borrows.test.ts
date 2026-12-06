@@ -1,3 +1,4 @@
+import { legacyName } from '../bin/legacy-names.mjs';
 import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -127,7 +128,7 @@ for (const native of [false, true]) test(`integration:login-home-every-role-borr
   const dir = await temporaryDirectory('login-home-token-mask');
   const parent = dirname(dir);
   const home = join(dir, 'home'), checkout = join(dir, 'checkout'), configHome = join(home, '.config', 'installation');
-  const defaults = [join(home, '.config', 'mainworks', 'login-home.token'), join(home, '.config', 'mainworks', 'login-home.token')];
+  const defaults = [join(home, '.config', 'mainworks', 'login-home.token'), join(home, '.config', legacyName, 'login-home.token')];
   const override = join(home, 'external', 'login-home.token'), configured = join(home, 'configured', 'login-home.token');
   // The worker token sits in the checkout, which the session keeps wherever it lives.
   const own = join(checkout, 'worker', 'token'), blank = join(dir, 'blank');

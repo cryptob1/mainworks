@@ -113,7 +113,7 @@ test(`${proof} — two real factories record themselves on the shared machine li
     workers: [],
     run: { intervalSeconds: 30 },
   } as unknown as MasterConfig;
-  await withEnv({ [legacyPrefix + "_CONFIG_HOME"]: configHome, MAINWORKS_CONFIG_HOME: undefined, [slotsDirectoryVariable]: heavyDir }, async () => {
+  await withEnv({ MAINWORKS_CONFIG_HOME: configHome, [legacyPrefix + "_CONFIG_HOME"]: undefined, [slotsDirectoryVariable]: heavyDir }, async () => {
     const state = emptyDaemonState(master);
     state.hosts = readings as typeof state.hosts;
     await writeDaemonState(master, state);

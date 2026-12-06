@@ -1,4 +1,3 @@
-import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -27,7 +26,7 @@ import { warmImageTag, warmLockHash, warmInUseDirectory } from '../src/merge-wri
 test('integration:disk-reclaim-bounds-cache-and-warm-images — scheduled reclaim bounds both caches, preserves uses and current tips, records bytes and retries refusals', async t => {
   const directory = await temporaryDirectory('bounded-docker');
   const slots = await temporaryDirectory('bounded-slots');
-  patchEnv({ HOME: directory, XDG_CONFIG_HOME: directory, [legacyPrefix + "_LOCK_ROOT"]: directory, MAINWORKS_VERIFICATION_SLOTS_DIR: slots, [legacyPrefix + "_CONFIG_HOME"]: directory }, t);
+  patchEnv({ HOME: directory, XDG_CONFIG_HOME: directory, MAINWORKS_LOCK_ROOT: directory, MAINWORKS_VERIFICATION_SLOTS_DIR: slots, MAINWORKS_CONFIG_HOME: directory }, t);
   // Answer fake docker commands in-process through the ChildRun seam instead of spawning a Node subprocess per call.
   const fakeDocker: {
     images: Record<string, { id: string; size: number; created: number }>;

@@ -53,7 +53,7 @@ after(() => {
 });
 
 const withConfig = <T>(configDir: string, fn: () => Promise<T>): Promise<T> =>
-  withEnv({ [legacyPrefix + "_CONFIG_HOME"]: configDir, MAINWORKS_CONFIG_HOME: undefined }, fn);
+  withEnv({ MAINWORKS_CONFIG_HOME: configDir, [legacyPrefix + "_CONFIG_HOME"]: undefined }, fn);
 
 const probeOnce = { MAINWORKS_PROBE_SAMPLE_SECONDS: '0' };
 
@@ -310,16 +310,16 @@ test(`${proof} — removeHost and lowering setHostSessions persist when both leg
   };
 
   // Lowering sessions from 3 to 1 persists across both config homes.
-  await withEnv({ HOME: home, [legacyPrefix + "_CONFIG_HOME"]: mainworksDir, MAINWORKS_CONFIG_HOME: undefined, [legacyPrefix + "_CLUSTER_HOME"]: undefined, MAINWORKS_CLUSTER_HOME: undefined }, async () => {
+  await withEnv({ HOME: home, MAINWORKS_CONFIG_HOME: mainworksDir, [legacyPrefix + "_CONFIG_HOME"]: undefined, MAINWORKS_CLUSTER_HOME: undefined, [legacyPrefix + "_CLUSTER_HOME"]: undefined }, async () => {
     await setHostSessions('gy-compute@box', 1, { run: sessionReadyRun });
     assert.equal((await readHosts()).find(h => h.target === 'gy-compute@box')?.sessions, 1, 'lowering sessions to 1 persists');
   });
-  await withEnv({ HOME: home, [legacyPrefix + "_CONFIG_HOME"]: legacyDir, MAINWORKS_CONFIG_HOME: undefined, [legacyPrefix + "_CLUSTER_HOME"]: undefined, MAINWORKS_CLUSTER_HOME: undefined }, async () => {
+  await withEnv({ HOME: home, MAINWORKS_CONFIG_HOME: legacyDir, [legacyPrefix + "_CONFIG_HOME"]: undefined, MAINWORKS_CLUSTER_HOME: undefined, [legacyPrefix + "_CLUSTER_HOME"]: undefined }, async () => {
     assert.equal((await readHosts()).find(h => h.target === 'gy-compute@box')?.sessions, 1, 'legacy config sees lowered sessions');
   });
 
   // Closing a host to sessions (0) persists even when sibling previously held a higher value.
-  await withEnv({ HOME: home, [legacyPrefix + "_CONFIG_HOME"]: mainworksDir, MAINWORKS_CONFIG_HOME: undefined, [legacyPrefix + "_CLUSTER_HOME"]: undefined, MAINWORKS_CLUSTER_HOME: undefined }, async () => {
+  await withEnv({ HOME: home, MAINWORKS_CONFIG_HOME: mainworksDir, [legacyPrefix + "_CONFIG_HOME"]: undefined, MAINWORKS_CLUSTER_HOME: undefined, [legacyPrefix + "_CLUSTER_HOME"]: undefined }, async () => {
     await setHostSessions('gy-compute@box', 0);
     assert.equal((await readHosts()).find(h => h.target === 'gy-compute@box')?.sessions, 0, 'closing host to sessions (0) persists');
   });
@@ -328,17 +328,17 @@ test(`${proof} — removeHost and lowering setHostSessions persist when both leg
   await writeFile(mainworksFile, JSON.stringify([
     { target: 'gy-compute@box', addedAt: '2026-11-28T00:00:00.000Z', sessions: 5 },
   ], null, 2) + '\n');
-  await withEnv({ HOME: home, [legacyPrefix + "_CONFIG_HOME"]: legacyDir, MAINWORKS_CONFIG_HOME: undefined, [legacyPrefix + "_CLUSTER_HOME"]: undefined, MAINWORKS_CLUSTER_HOME: undefined }, async () => {
+  await withEnv({ HOME: home, MAINWORKS_CONFIG_HOME: legacyDir, [legacyPrefix + "_CONFIG_HOME"]: undefined, MAINWORKS_CLUSTER_HOME: undefined, [legacyPrefix + "_CLUSTER_HOME"]: undefined }, async () => {
     assert.equal((await readHosts()).find(h => h.target === 'gy-compute@box')?.sessions, 0, 'primary sessions=0 is not overridden by sibling sessions=5');
   });
 
   // Removing a host removes it from the merged list so it does not reappear from the sibling file.
-  await withEnv({ HOME: home, [legacyPrefix + "_CONFIG_HOME"]: mainworksDir, MAINWORKS_CONFIG_HOME: undefined, [legacyPrefix + "_CLUSTER_HOME"]: undefined, MAINWORKS_CLUSTER_HOME: undefined }, async () => {
+  await withEnv({ HOME: home, MAINWORKS_CONFIG_HOME: mainworksDir, [legacyPrefix + "_CONFIG_HOME"]: undefined, MAINWORKS_CLUSTER_HOME: undefined, [legacyPrefix + "_CLUSTER_HOME"]: undefined }, async () => {
     const res = await removeHost('gy-compute@box');
     assert.equal(res.removed, true);
     assert.deepEqual((await readHosts()).map(h => h.target), ['gy-compute@keep'], 'removed host does not reappear from sibling hosts.json');
   });
-  await withEnv({ HOME: home, [legacyPrefix + "_CONFIG_HOME"]: legacyDir, MAINWORKS_CONFIG_HOME: undefined, [legacyPrefix + "_CLUSTER_HOME"]: undefined, MAINWORKS_CLUSTER_HOME: undefined }, async () => {
+  await withEnv({ HOME: home, MAINWORKS_CONFIG_HOME: legacyDir, [legacyPrefix + "_CONFIG_HOME"]: undefined, MAINWORKS_CLUSTER_HOME: undefined, [legacyPrefix + "_CLUSTER_HOME"]: undefined }, async () => {
     assert.deepEqual((await readHosts()).map(h => h.target), ['gy-compute@keep'], 'legacy config also sees host removed');
   });
 });

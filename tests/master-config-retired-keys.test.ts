@@ -79,7 +79,7 @@ test('unit:config-with-removed-settings-still-loads — a master.json and a unit
   for (const flag of ['--dispatch-interval', '--deployment-url', '--deployment-sha-field']) await assert.rejects(masterInit(invocation([flag]), root), /Unknown option/);
 
   // The units record: one that still names its executor template loads, per-install and legacy alias alike.
-  const legacy = { version: 1, slug: null, master: 'mainworks-master.service', alias: true }, perInstall = { version: 1, slug: 'owner-project', master: 'mainworks-master-owner-project.service', alias: false };
+  const legacy = { version: 1, slug: null, master: oldLoopUnit, alias: true }, perInstall = { version: 1, slug: 'owner-project', master: 'mainworks-master-owner-project.service', alias: false };
   for (const [units, executorTemplate] of [[legacy, 'mainworks-executor@.service'], [perInstall, 'mainworks-executor-owner-project@.service']] as const) {
     await writeFile(join(root, '.mainworks/units.json'), JSON.stringify({ ...units, executorTemplate }, null, 2), { mode: 0o600 });
     assert.deepEqual(readInstallUnits(root), units);
