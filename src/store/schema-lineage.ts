@@ -117,6 +117,8 @@ export const schemaGenerations: readonly (string | null)[] = [
   'sha256:74be1e5ab22fc0200614367c2c249254d77cd246a2fee438598a086d1480c036',
   // GY-4980: rulings on an architecture map's inferred links (keyed by evidence fingerprint) and the investigator asks behind them.
   'sha256:e3bcbb88177a08ab1e291729f27261f3add94a6d442f6d86187264807bd269c6',
+  // GY-5025: rename schema metadata and SQL functions while retaining generation history.
+  'sha256:9de93d3b3aa6dd56de6a0cd078bca78e66e6fc9817ff21892ac13e89433870c1',
 ];
 /** The schema generation the code in this process expects: its table definitions' place in the lineage. */
 export const schemaVersion = schemaGenerations.length - 1;

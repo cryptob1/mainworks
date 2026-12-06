@@ -7,7 +7,7 @@ import { loopConfig } from './helpers/loop-fixture.js';
 // GY-3249: a red trial caused by the trial host (its network, disk, or a tool its image lacks) is a
 // Mainworks fault; the master is told so, and told never to change the managed repository around it.
 
-const config = loopConfig({ cliPath: '/bin/graphyard', repository: 'owner/game', masterAgentName: 'graphyard-master-game' });
+const config = loopConfig({ cliPath: '/bin/mainworks', repository: 'owner/game', masterAgentName: 'mainworks-master-game' });
 
 test('unit:tests/master-upstream-rule.test.ts — the master prompt names trial-host faults (network, disk, missing trial-image tool) as upstream faults and forbids changing the managed repository around them', () => {
   const prompt = masterPrompt(config);

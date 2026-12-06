@@ -17,8 +17,8 @@ const trialRun = (overrides: Partial<RemoteShardRun> = {}): RemoteShardRun => ({
   celsius: 65,
   hosts: [
     { name: 'vishrog', away: false, celsius: 65, freeCores: 12 },
-    { name: 'gy-compute@vish-msi-compute', away: true, reason: 'graphyard-host-shim refuses: run-shard trial-abc 1', celsius: 70, freeCores: 20 },
-    { name: 'gy-compute@omarchypc-compute', away: true, reason: 'graphyard-host-shim refuses: run-shard trial-def 2', celsius: 54, freeCores: 32 },
+    { name: 'gy-compute@vish-msi-compute', away: true, reason: 'mainworks-host-shim refuses: run-shard trial-abc 1', celsius: 70, freeCores: 20 },
+    { name: 'gy-compute@omarchypc-compute', away: true, reason: 'mainworks-host-shim refuses: run-shard trial-def 2', celsius: 54, freeCores: 32 },
   ],
   ...overrides,
 });
@@ -61,7 +61,7 @@ test(`${proof} — raises one attention line naming the placement reason after t
     trialRun({ shards: 99, remote: 0 }),
   ], readyProbes);
   assert.equal(attention.length, 1, `expected exactly one attention line: ${JSON.stringify(attention)}`);
-  assert.match(attention[0]!.text, /graphyard-host-shim refuses: run-shard/);
+  assert.match(attention[0]!.text, /mainworks-host-shim refuses: run-shard/);
 
   // 6. Clears as soon as the next >10-shard merge trial places at least one shard remotely.
   assert.deepEqual(

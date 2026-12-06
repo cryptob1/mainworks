@@ -1,3 +1,4 @@
+import { legacyPrefix } from '../../bin/legacy-names.mjs';
 // Concern: worker, reviewer and producer profiles, the master config schema, and profile session naming.
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -15,7 +16,7 @@ export { checkoutGitDirectory, checkoutGitProblem, checkoutWorktreeAdminDirector
 
 const safeEnvironment = z.record(
   z.string().regex(/^[A-Z_][A-Z0-9_]*$/)
-    .refine(name => !/^(GRAPHYARD_|MAINWORKS_)/.test(name), 'GRAPHYARD_ variables are owned by the launcher and cannot be set in a worker profile')
+    .refine(name => !new RegExp(`^(${legacyPrefix}_|MAINWORKS_)`).test(name), 'MAINWORKS_ variables are owned by the launcher and cannot be set in a worker profile')
     .refine(name => !/(TOKEN|SECRET|PASSWORD|PRIVATE|API_KEY|CREDENTIAL)/.test(name), 'Put secrets in the worker credential file or the agent runtime login, not master profile environment'),
   z.string().min(1).refine(value => !/[\u0000-\u001f\u007f]/.test(value), 'Profile environment values cannot contain control characters'),
 ).default({}).superRefine((values, context) => {
@@ -240,7 +241,7 @@ export const masterRunSchema = z.object({
   proofWorkflow: z.string().trim().min(1).max(200).regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, 'Name the trusted producer workflow file, such as acceptance.yml').optional(),
   // The deployment provider's whole name for the production environment, read from GitHub
   // deployments. Railway names it `<project> / production`
-  // (`mainworks / production`); unset, GRAPHYARD_PRODUCTION_ENVIRONMENT or `production` applies.
+  // (`mainworks / production`); unset, MAINWORKS_PRODUCTION_ENVIRONMENT or `production` applies.
   productionEnvironment: z.string().trim().min(1).max(100).optional(),
   smokeWorkflow: z.string().trim().min(1).max(200).regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, 'Name the trusted post-deployment smoke workflow file, such as deploy-smoke.yml').optional(),
   // GY-3101: the stalled-yard alert. The operator's webhook — any receiver that takes a POST
@@ -367,7 +368,7 @@ export const masterConfigSchema = forwardTolerant(z.object({
   // and at the nearest directory that holds it; the session's own credential stays readable.
   // GY-3228: the host user's personal credentials (~/.ssh, ~/.config/gh, ~/.netrc, ...), other
   // installs and other agent accounts are masked by default; a repository adds its own extras as
-  // `confinement.maskPaths` in graphyard.json (absolute or ~/ paths).
+  // `confinement.maskPaths` in mainworks.json (absolute or ~/ paths).
   confinement: z.object({
     maskPaths: z.array(z.string().trim().min(1).max(1000).refine(isAbsolute, 'maskPaths entries must be absolute paths')).max(100),
   }).strict().optional(),
@@ -463,11 +464,11 @@ export function assertMasterBinding(config: MasterConfig, status: any) {
 // a coordinator checkout holding uncommitted work, because that is how unreviewed half-finished
 // files reach the live loop (workers wrote them there by absolute path, and a restart loaded
 // them). The checkout a process runs from is derived from the configured CLI launcher exactly as
-// repository-setup links the plugin: `<root>/bin/graphyard.mjs`. `dirty` here means tracked
+// repository-setup links the plugin: `<root>/bin/mainworks.mjs`. `dirty` here means tracked
 // files that differ from HEAD, or untracked files under the source paths — a scratch or ignored
 // file is nobody's code.
 
-/** The coordinator checkout the CLI launcher at `cliPath` runs from: `<root>/bin/graphyard.mjs`. */
+/** The coordinator checkout the CLI launcher at `cliPath` runs from: `<root>/bin/mainworks.mjs`. */
 export const coordinatorCheckoutRoot = (cliPath: string) => dirname(dirname(cliPath));
 /** The checkout areas whose files the loop and the executors load; untracked files under them are uncommitted source, not scratch. */
 const coordinatorSourcePrefixes = ['src/', 'scripts/', 'bin/', 'tests/', 'docs/'];
@@ -496,11 +497,11 @@ function parseCoordinatorCheckout(root: string, commitRead: string, status: stri
 }
 const checkoutGitRun: CheckoutRun = (command, args) => defaultChildRun(command, args).then(output => String(output));
 
-// GY-3271: AGENTS.md's managed `<!-- graphyard -->` block (repository-setup.ts renders it) is
+// GY-3271: AGENTS.md's managed `<!-- mainworks -->` block (repository-setup.ts renders it) is
 // Mainworks's own writing — the refresh step rewrites the committed block (GY-2240) — and a change
 // Mainworks itself writes must never block Mainworks. The checkout guard and the loop's release
 // reading both ignore a diff confined to that block; a change outside it still refuses as before.
-const managedBlockStart = '<!-- graphyard -->', managedBlockEnd = '<!-- /graphyard -->';
+const managedBlockStart = '<!-- mainworks -->', managedBlockEnd = '<!-- /mainworks -->';
 /** AGENTS.md's text outside its managed block, or null when its markers are malformed — never judged confined. */
 function outsideManagedBlock(text: string): string | null {
   const starts = text.split(managedBlockStart).length - 1, ends = text.split(managedBlockEnd).length - 1;

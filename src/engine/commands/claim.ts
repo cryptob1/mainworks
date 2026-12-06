@@ -18,7 +18,7 @@ export async function run(c: Ctx) {
   demand(!work.submission || work.reworkRequested, 'Implementation is submitted; an operator must request rework before reassignment');
   // A replacement claim over a lapsed lease records how that assignment ended, exactly as reconciliation would have.
   if (work.lease) {
-    await record(db, work, 'graphyard', 'lease.expired', { details: { owner: work.lease.owner, epoch: work.lease.epoch, expiresAt: work.lease.expiresAt, submission: work.submission, at: now.toISOString() } });
+    await record(db, work, 'mainworks', 'lease.expired', { details: { owner: work.lease.owner, epoch: work.lease.epoch, expiresAt: work.lease.expiresAt, submission: work.submission, at: now.toISOString() } });
     endLapsedAttempt(work, work.lease, now);
     work.lease = null;
   }
@@ -65,7 +65,7 @@ export async function prepare({ engine, actor, id, key }: Prepare) {
     if (!work.observationWindow) return;
     engine.evaluate(work, all, now);
     await recordDispatch(db, work, now);
-    await save(db, work, 'graphyard', 'observation-window', now, { observationWindow: work.observationWindow });
+    await save(db, work, 'mainworks', 'observation-window', now, { observationWindow: work.observationWindow });
   // It is part of the claim, so it takes the claim's lease pool (GY-274): a busy request pool never stalls a claim.
   }, { lane: 'lease', itemLock: id });
 }

@@ -15,7 +15,7 @@ import { composeProjectPrefix, tcpAcceptProbe, type startCheckServices } from '.
 
 // GY-3209: a pre-merge check can declare Compose services the trial starts beside it.
 
-const nested = existsSync('/etc/graphyard-trial');
+const nested = existsSync('/etc/mainworks-trial');
 const services = [{ file: 'compose.yml', service: 'db', port: 5432 }, { file: 'compose.yml', service: 'cache-store', port: 6379 }];
 const check = (extra: Record<string, unknown> = {}) => ({ check: 'db', command: 'node query.mjs', source: 'script', reason: 'fixture', services, ...extra });
 const changed = ['tests/a.test.ts', 'tests/b.test.ts', 'tests/c.test.ts'];
@@ -28,7 +28,7 @@ const policy = (preMerge: unknown[]) => JSON.stringify({ delivery: { mergeGate: 
 
 /** A trial whose children are faked (git runs for real) and whose services start is a fake recording each start and removal. */
 async function fakeTrial(preMerge: unknown[], options: { fail?: boolean; probeFails?: boolean; startFails?: boolean } = {}) {
-  const fixture = await repository({ 'graphyard.json': policy(preMerge) });
+  const fixture = await repository({ 'mainworks.json': policy(preMerge) });
   const calls: { argv: string[]; env: Record<string, string>; wrapper: readonly string[] }[] = [];
   const started: Parameters<typeof startCheckServices>[0][] = [];
   let closed = 0;
@@ -73,10 +73,10 @@ test('unit:tests/premerge-check-services.test.ts — a check with services runs 
   assert.deepEqual(calls[probe]!.argv.slice(3), ['db:5432', 'cache-store:6379']);
   for (const call of [calls[probe]!, calls[query]!]) {
     assert.ok(joins(call.wrapper, 'container:fake-db'), 'the child joins the services\' network');
-    assert.equal(call.env.GRAPHYARD_SERVICE_DB_HOST, 'db');
-    assert.equal(call.env.GRAPHYARD_SERVICE_DB_PORT, '5432');
-    assert.equal(call.env.GRAPHYARD_SERVICE_CACHE_STORE_HOST, 'cache-store');
-    assert.equal(call.env.GRAPHYARD_SERVICE_CACHE_STORE_PORT, '6379');
+    assert.equal(call.env.MAINWORKS_SERVICE_DB_HOST, 'db');
+    assert.equal(call.env.MAINWORKS_SERVICE_DB_PORT, '5432');
+    assert.equal(call.env.MAINWORKS_SERVICE_CACHE_STORE_HOST, 'cache-store');
+    assert.equal(call.env.MAINWORKS_SERVICE_CACHE_STORE_PORT, '6379');
   }
   assert.equal(closed(), 1);
 });
@@ -89,7 +89,7 @@ test('unit:tests/premerge-check-services.test.ts — a selection check with serv
   assert.equal(started.length, 1);
   for (const shard of shards) {
     assert.ok(joins(shard.wrapper, 'container:fake-db'));
-    assert.equal(shard.env.GRAPHYARD_SERVICE_DB_HOST, 'db');
+    assert.equal(shard.env.MAINWORKS_SERVICE_DB_HOST, 'db');
   }
   assert.equal(closed(), 1);
 });
@@ -114,7 +114,7 @@ test('unit:tests/premerge-check-services.test.ts — a check without services ru
   assert.equal(started.length, 0);
   assert.deepEqual(calls.map(call => call.argv), [['node', 'lint.mjs']]);
   assert.ok(joins(calls[0]!.wrapper, 'bridge'));
-  assert.equal(Object.keys(calls[0]!.env).some(name => name.startsWith('GRAPHYARD_SERVICE_')), false);
+  assert.equal(Object.keys(calls[0]!.env).some(name => name.startsWith('MAINWORKS_SERVICE_')), false);
 });
 
 test('unit:tests/premerge-check-services.test.ts — the TCP readiness wait connects until each port accepts, and fails naming one that never does', { timeout: 30_000 }, async () => {
@@ -162,7 +162,7 @@ const lookup = dns.lookup;
 dns.lookup = (host, options, callback) => lookup(host === 'db' ? '127.0.0.1' : host, options, callback);
 `);
     const query = (sql: string) => `import net from 'node:net';
-const socket = net.connect({ host: process.env.GRAPHYARD_SERVICE_DB_HOST, port: Number(process.env.GRAPHYARD_SERVICE_DB_PORT) });
+const socket = net.connect({ host: process.env.MAINWORKS_SERVICE_DB_HOST, port: Number(process.env.MAINWORKS_SERVICE_DB_PORT) });
 let answer = '';
 socket.on('data', chunk => { answer += chunk; });
 socket.on('end', () => { console.log(answer.trim()); process.exit(answer.startsWith('ERROR') ? 1 : 0); });
@@ -170,7 +170,7 @@ socket.write(${JSON.stringify(sql)});
 `;
     const fixture = await repository({
       'compose.yml': 'services:\n  db:\n    image: postgres:16-alpine\n',
-      'graphyard.json': policy([{ check: 'db', command: 'node query.mjs', source: 'script', reason: 'fixture', services: [{ file: 'compose.yml', service: 'db', port }] }]),
+      'mainworks.json': policy([{ check: 'db', command: 'node query.mjs', source: 'script', reason: 'fixture', services: [{ file: 'compose.yml', service: 'db', port }] }]),
       'query.mjs': query('select 1 as answer'),
     });
     const wrappers: (readonly string[])[] = [];
@@ -199,14 +199,14 @@ socket.write(${JSON.stringify(sql)});
   } finally { process.execPath = execPath; await close(); }
 });
 
-// AC-3: the same against a real Docker engine and a stock postgres service, run by hand post-deploy with GRAPHYARD_SERVICES_E2E=1.
+// AC-3: the same against a real Docker engine and a stock postgres service, run by hand post-deploy with MAINWORKS_SERVICES_E2E=1.
 const installedModules = resolve(dirname(createRequire(import.meta.url).resolve('tsx/package.json')), '..');
 test('live:premerge-check-services — a real trial starts a postgres service beside the check: a passing query passes, a failing one fails, and no container is left', {
-  timeout: 900_000, skip: process.env.GRAPHYARD_SERVICES_E2E === '1' ? false : 'needs Docker: GRAPHYARD_SERVICES_E2E=1 on a Docker host',
+  timeout: 900_000, skip: process.env.MAINWORKS_SERVICES_E2E === '1' ? false : 'needs Docker: MAINWORKS_SERVICES_E2E=1 on a Docker host',
 }, async () => {
   assert.equal(nested, false, 'runs on a Docker host');
   const query = (sql: string) => `import pg from 'pg';
-const client = new pg.Client({ host: process.env.GRAPHYARD_SERVICE_DB_HOST, port: Number(process.env.GRAPHYARD_SERVICE_DB_PORT), user: 'postgres', password: 'fixture', database: 'postgres' });
+const client = new pg.Client({ host: process.env.MAINWORKS_SERVICE_DB_HOST, port: Number(process.env.MAINWORKS_SERVICE_DB_PORT), user: 'postgres', password: 'fixture', database: 'postgres' });
 await client.connect();
 try { console.log(JSON.stringify((await client.query(${JSON.stringify(sql)})).rows)); } finally { await client.end(); }
 `;
@@ -215,7 +215,7 @@ try { console.log(JSON.stringify((await client.query(${JSON.stringify(sql)})).ro
     'package.json': JSON.stringify({ name: 'fixture', private: true, scripts: {} }),
     'package-lock.json': '{"lockfileVersion":3}\n',
     'compose.yml': 'services:\n  db:\n    image: postgres:16-alpine\n    environment:\n      POSTGRES_PASSWORD: fixture\n',
-    'graphyard.json': policy([{ check: 'db', command: 'node query.mjs', source: 'script', reason: 'fixture', services: [{ file: 'compose.yml', service: 'db', port: 5432 }] }]),
+    'mainworks.json': policy([{ check: 'db', command: 'node query.mjs', source: 'script', reason: 'fixture', services: [{ file: 'compose.yml', service: 'db', port: 5432 }] }]),
     'query.mjs': query('select 1 as answer'),
   });
   symlinkSync(installedModules, join(fixture.root, 'node_modules'));

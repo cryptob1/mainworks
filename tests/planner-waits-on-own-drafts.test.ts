@@ -31,7 +31,7 @@ function plannerDraft(key: string, overrides: Partial<Work> = {}): Work {
 
 async function makeConfig(overrides: Partial<MasterConfig['run']> = {}) {
   const directory = await temporaryDirectory('planner-waits-on-own-drafts');
-  await mkdir(join(directory, '.graphyard'), { recursive: true });
+  await mkdir(join(directory, '.mainworks'), { recursive: true });
   return plannerMasterConfig(directory, {
     repository: 'owner/planner-waits-on-own-drafts',
     run: overrides,

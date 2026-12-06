@@ -61,7 +61,7 @@ const launcher = join(import.meta.dirname, 'helpers', 'heavy-job-launcher.ts');
 test('e2e:heavy-slot-fairness — two installs\' loops on one host submit merge trials at limit 2; both installs\' trials start before either runs a second at once, and master status lists holders from both', { timeout: 180_000 }, async () => {
   const scratch = await temporaryDirectory('heavy-slot-fairness-e2e'), data = join(scratch, 'data'), log = join(scratch, 'runs.log'), go = join(scratch, 'go');
   writeFileSync(log, '');
-  const base = { PATH: process.env.PATH, HOME: process.env.HOME, GRAPHYARD_DATA_HOME: data, RUN_GO: go, RUN_LOG: log };
+  const base = { PATH: process.env.PATH, HOME: process.env.HOME, MAINWORKS_DATA_HOME: data, RUN_GO: go, RUN_LOG: log };
   const directory = hostHeavyJobsDirectory(base);
   mkdirSync(directory, { recursive: true });
   writeFileSync(join(directory, 'limit'), '2\n');
@@ -96,7 +96,7 @@ test('e2e:heavy-slot-fairness — two installs\' loops on one host submit merge 
   const projectOf = (id: string) => jobs.find(job => job.id === id)!.project;
   assert.deepEqual(events().map(([, id]) => projectOf(id)).sort(), ['acme/app', 'acme/site'], `one trial from each install runs: ${JSON.stringify(events())}`);
 
-  const master = loopConfig({ cliPath: '/bin/graphyard', repository: 'acme/app', hostId: 'loop-host', masterAgentName: 'graphyard-master-fairness' });
+  const master = loopConfig({ cliPath: '/bin/mainworks', repository: 'acme/app', hostId: 'loop-host', masterAgentName: 'mainworks-master-fairness' });
   await withEnv({ [slotsDirectoryVariable]: directory }, async () => {
     const report = await masterStatusReport(await temporaryDirectory('heavy-slot-fairness-status'), master, async () => ({ work: [], now: new Date().toISOString() }), async () => { throw new Error('no git in the fixture'); });
     assert.equal(report.heavyJobs.limit, 2);

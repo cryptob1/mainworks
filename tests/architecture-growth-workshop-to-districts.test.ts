@@ -11,7 +11,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 // GY-4977: `mainworks architecture layout` run through the real launcher across 7 growing revisions
 // from workshop to courtyard, campus and districts, persisting anchors on disk.
-const cli = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const cli = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const run = promisify(execFile);
 const env = { ...process.env, MAINWORKS_URL: 'http://127.0.0.1:9' };
 

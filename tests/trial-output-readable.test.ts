@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -117,7 +118,7 @@ test('integration:trial-output-readable — Builder reads latest failed trial st
     body: { kind: 'refused', head: headSha, reason: '1 test file failed: browser-tests/pane-change.spec.ts', cause: 'trial-failed' },
   });
 
-  const workerEnv = { MAINWORKS_URL: url, MAINWORKS_TOKEN: tokenOf(worker), GRAPHYARD_URL: undefined, GRAPHYARD_TOKEN: undefined, MAINWORKS_TOKEN_FILE: undefined, GRAPHYARD_TOKEN_FILE: undefined };
+  const workerEnv = { [legacyPrefix + "_URL"]: url, [legacyPrefix + "_TOKEN"]: tokenOf(worker), MAINWORKS_URL: undefined, MAINWORKS_TOKEN: undefined, [legacyPrefix + "_TOKEN_FILE"]: undefined, MAINWORKS_TOKEN_FILE: undefined };
   // Builder runs `mainworks trial GY-4602` from a remote machine (only URL + worker token, no local trial-runs dir).
   const out = await withEnv(workerEnv, () =>
     captureStdout(() => runCli(['trial', work.key])));
@@ -148,7 +149,7 @@ test('integration:trial-output-readable — prints clean message when no trial i
   const mergeSha = 'f'.repeat(40);
   const work = await insert(submittedWork('GY-4699', headSha, baseSha));
 
-  const workerEnv = { MAINWORKS_URL: url, MAINWORKS_TOKEN: tokenOf(worker), GRAPHYARD_URL: undefined, GRAPHYARD_TOKEN: undefined, MAINWORKS_TOKEN_FILE: undefined, GRAPHYARD_TOKEN_FILE: undefined };
+  const workerEnv = { [legacyPrefix + "_URL"]: url, [legacyPrefix + "_TOKEN"]: tokenOf(worker), MAINWORKS_URL: undefined, MAINWORKS_TOKEN: undefined, [legacyPrefix + "_TOKEN_FILE"]: undefined, MAINWORKS_TOKEN_FILE: undefined };
   const emptyOut = await withEnv(workerEnv, () =>
     captureStdout(() => runCli(['trial', work.key])));
   assert.match(emptyOut, /No merge trial recorded for GY-4699/i);

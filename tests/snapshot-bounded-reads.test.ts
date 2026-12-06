@@ -37,7 +37,7 @@ setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocki
  */
 
 const execFile = promisify(execFileCallback);
-const launcher = new URL('../bin/graphyard.mjs', import.meta.url).pathname;
+const launcher = new URL('../bin/mainworks.mjs', import.meta.url).pathname;
 const hex = (letter: string) => letter.repeat(40);
 const operator: Principal = { id: 'human-operator', role: 'admin', sessionKind: 'human' };
 const credentials = [operator].map(principal => ({ ...principal, token: `bounded-${principal.id}-${'x'.repeat(32)}` }));
@@ -60,7 +60,7 @@ test('unit:cli-reads-bounded-snapshot — CLI commands read bounded snapshot or 
     const cwd = await temporaryDirectory('bounded-reads-sync');
     const originRepo = join(cwd, 'origin'), clone = join(cwd, 'clone');
     const commit = (repo: string, message: string) => { git(repo, 'add', '-A'); git(repo, 'commit', '-q', '-m', message); };
-    const task = { id: 'task', key: 'GY-1', workspaces: [{ epoch: 1, host: hostname(), path: clone, branch: 'graphyard/gy-1-1' }] };
+    const task = { id: 'task', key: 'GY-1', workspaces: [{ epoch: 1, host: hostname(), path: clone, branch: 'mainworks/gy-1-1' }] };
     const syncServer = createServer((request: IncomingMessage, response: ServerResponse) => {
       const [path] = (request.url ?? '').split('?');
       response.setHeader('Content-Type', 'application/json');
@@ -87,14 +87,14 @@ test('unit:cli-reads-bounded-snapshot — CLI commands read bounded snapshot or 
       // the clone carries its own identity: a runner without a global git config would otherwise
       // fail the merge before the attribution read is ever issued.
       git(clone, 'config', 'user.name', 't'); git(clone, 'config', 'user.email', 't@t');
-      git(clone, 'checkout', '-q', '-b', 'graphyard/gy-1-1');
+      git(clone, 'checkout', '-q', '-b', 'mainworks/gy-1-1');
       await writeFile(join(clone, 'shared.txt'), 'mine\n');
       commit(clone, 'Mine');
       await writeFile(join(originRepo, 'shared.txt'), 'theirs\n');
       commit(originRepo, 'Theirs');
       // The loop fetches the shared object store; sync itself fetches nothing.
       git(clone, 'fetch', '-q', 'origin');
-      const sync = execFile(process.execPath, [launcher, 'sync', 'GY-1'], { cwd: clone, env: { ...process.env, GRAPHYARD_URL: syncOrigin, GRAPHYARD_TOKEN: 'fixture' } });
+      const sync = execFile(process.execPath, [launcher, 'sync', 'GY-1'], { cwd: clone, env: { ...process.env, MAINWORKS_URL: syncOrigin, MAINWORKS_TOKEN: 'fixture' } });
       const outcome = await sync.then(() => ({ code: 0, output: '' }), (error: { code?: number | string; stdout?: string; stderr?: string }) =>
         ({ code: error.code, output: `stdout: ${error.stdout ?? ''}\nstderr: ${error.stderr ?? ''}`.trim() }));
       assert.equal(outcome.code, 1, `sync reports the conflict and exits non-zero\n${outcome.output}`);

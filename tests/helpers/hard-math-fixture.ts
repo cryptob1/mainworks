@@ -6,7 +6,7 @@ import { temporaryDirectory } from './temp-dirs.js';
 
 /** One controlled-executor run on its own scratch control plane, for the hard-math test files. */
 export async function runFixture(python:string,label:string,options:Parameters<typeof fixtureExecutor>[1]={},maxAgentSeconds=1000,mode:'team'|'single'='team',executor:Parameters<typeof execute>[1]=c=>fixtureExecutor(c,options)) {
-  const testRoot=join(process.cwd(),'.graphyard','hard-math-fixtures');
+  const testRoot=join(process.cwd(),'.mainworks','hard-math-fixtures');
   await mkdir(testRoot,{recursive:true});
   const parent=await temporaryDirectory(`hard-math-${label}`,testRoot);
   // Only controlled scheduling changes; frozen math and actual-agent limits are unchanged.

@@ -32,7 +32,7 @@ import { workFixture } from './helpers/work-fixture.js';
  * define is refused (GY-3030: the registry is the only authority, the local profile no fallback).
  */
 
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const coordinatorToken = 'coordinator-token-'.padEnd(40, 'x'), approverToken = 'approver-token-'.padEnd(40, 'x');
 const coordinatorStatus = (async () => new Response(JSON.stringify({ actor: { id: 'master', role: 'coordinator' }, repository: 'owner/project', baseBranch: 'main', githubAppId: 1234 }))) as typeof fetch;
 const durable: FilesystemProbe = async path => ({ probed: path, volatile: null, freeBytes: 200e9 });
@@ -46,11 +46,11 @@ async function installation() {
   const root = join(scratch, `repository-${crypto.randomUUID().slice(0, 8)}`), credentials = join(root, '..', `credentials-${crypto.randomUUID().slice(0, 8)}`);
   await mkdir(credentials, { mode: 0o700 });
   (await gitRepo({ root, files: { 'README.md': 'registry launches\n' }, message: 'initial' })).git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
-  await setupMaster(root, { url: 'https://graphyard.example', token: coordinatorToken, cliPath: launcher, credentialDirectory: credentials, herdrWorkspace: 'workspace', run: { worktreeRoot: join(root, '..', 'worktrees') } }, coordinatorStatus, { probe: durable });
+  await setupMaster(root, { url: 'https://mainworks.example', token: coordinatorToken, cliPath: launcher, credentialDirectory: credentials, herdrWorkspace: 'workspace', run: { worktreeRoot: join(root, '..', 'worktrees') } }, coordinatorStatus, { probe: durable });
   const approverFile = join(credentials, 'approver.token');
   await writeFile(approverFile, approverToken, { mode: 0o600 });
-  const file = join(root, '.graphyard/master.json'), config = JSON.parse(await readFile(file, 'utf8'));
-  config.approver = { id: 'graphyard-approver-project', credentialFile: approverFile };
+  const file = join(root, '.mainworks/master.json'), config = JSON.parse(await readFile(file, 'utf8'));
+  config.approver = { id: 'mainworks-approver-project', credentialFile: approverFile };
   // The local configuration names a Pi wrapper and model of its own: a role the registry defines never uses them.
   config.run = { ...config.run, runtimes: { approver: 'pi' }, pi: { command: 'pi-local-profile', model: 'local/profile-model' } };
   await writeFile(file, JSON.stringify(loopConfig(config), null, 2), { mode: 0o600 });
@@ -123,7 +123,7 @@ test('integration:registry-drives-launch — a producer role on a pi account run
   await writeFile(producerFile, 'producer-token-'.padEnd(40, 'x'), { mode: 0o600 });
   await saveProducerProfile(root, { name: 'producer-a', principal: 'proof-runner', agentName: 'produce-a', kind: 'codex', credentialFile: producerFile }, async () => ({ actor: { id: 'proof-runner', role: 'producer', proofs: ['unit:*', 'integration:*'] } }));
   const profile = (await loadMasterConfig(root)).producers[0];
-  const H = 'c'.repeat(40), B = 'd'.repeat(40), candidate = { sha: H, baseSha: B, pr: 397, branch: 'graphyard/gy-721-1', author: 'implementer' };
+  const H = 'c'.repeat(40), B = 'd'.repeat(40), candidate = { sha: H, baseSha: B, pr: 397, branch: 'mainworks/gy-721-1', author: 'implementer' };
   const request = { id: 'request-GY-721-integration', kind: 'producer', sha: H, baseSha: B, policyRevision: 1, pr: 397, group: 'integration', proofs: ['integration:registry-drives-launch'], state: 'requested', requestedAt: new Date().toISOString(), reason: 'r' };
   const work = { ...item('GY-721'), candidate, submission: { epoch: 1, pr: 397 }, implementers: ['implementer'], autoDispatch: { review: null, producers: [request], history: [] },
     observation: { at: new Date().toISOString(), candidate, checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: true, files: [], scopeFiles: [], prState: 'open', draft: false } } as unknown as Work;

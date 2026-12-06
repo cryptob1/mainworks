@@ -14,17 +14,17 @@ const proof = 'unit:planner-status-visible';
 test(`${proof} — master status includes the daemon state planner record (at, filedAt, result, failures, nextAt) under planner`, async () => {
   const scratch = await temporaryDirectory('planner-status-visible');
   const root = join(scratch, 'repo');
-  mkdirSync(join(root, '.graphyard'), { recursive: true });
+  mkdirSync(join(root, '.mainworks'), { recursive: true });
   await gitRepo({ root });
   const coordinatorFile = join(scratch, 'coordinator.token');
   writeFileSync(coordinatorFile, 'coordinator-token-'.padEnd(40, 'y'));
   chmodSync(coordinatorFile, 0o600);
 
   const config: MasterConfig = plannerMasterConfig(root, {
-    url: 'https://graphyard.example',
+    url: 'https://mainworks.example',
     repository: 'owner/planner-status-visible',
     credentialFile: coordinatorFile,
-    cliPath: resolve('bin/graphyard.mjs'),
+    cliPath: resolve('bin/mainworks.mjs'),
   });
 
   const readStatus = (cfg: MasterConfig = config) =>

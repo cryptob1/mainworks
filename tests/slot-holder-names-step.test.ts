@@ -49,7 +49,7 @@ async function seedHostBins(fixture: ShardHostsFixture, names: readonly string[]
 }
 
 const makeRun = (selectedFiles: string[], fixture: ShardHostsFixture): ChildRun => async (command, args, options) => {
-  const env = { ...process.env, ...options?.env, PATH: `${fixture.bin}:${process.env.PATH}`, ...(command === 'sh' ? { GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' } : {}) };
+  const env = { ...process.env, ...options?.env, PATH: `${fixture.bin}:${process.env.PATH}`, ...(command === 'sh' ? { MAINWORKS_PROBE_SAMPLE_SECONDS: '0' } : {}) };
   if (command === 'npm' && args[0] === 'run' && args[1] === 'build') {
     return defaultChildRun('sh', ['scripts/build.mjs'], { ...options, env, wrapper: undefined });
   }
@@ -86,7 +86,7 @@ for (const proof of ['integration:local-only-tests-slot-wait', 'integration:slot
       scripts: { build: 'sh scripts/build.mjs', test: 'sh scripts/tests.mjs' },
     }),
     'package-lock.json': defaultLockText,
-    'graphyard.json': shellConfigJson,
+    'mainworks.json': shellConfigJson,
     'scripts/select.mjs': `printf "${files.join('\\n')}\\n"\n`,
     'scripts/build.mjs': '#!/bin/sh\nprintf "built\\n" > built.marker\n',
     'scripts/tests.mjs': `#!/bin/sh
@@ -123,15 +123,15 @@ done < "$files_from"
     cliPath: process.execPath,
     repository: 'acme/app',
     hostId: 'lead-box',
-    masterAgentName: 'graphyard-master-app',
+    masterAgentName: 'mainworks-master-app',
     credentialFile: join(hosts.root, 'cred.json'),
     run: { intervalSeconds: 20, worktreeRoot: base },
   });
 
   const restore = patchEnv({
     [slotsDirectoryVariable]: slots,
-    GRAPHYARD_TRIAL_IMAGE: image,
-    GRAPHYARD_VERIFICATION_POLL_MS: '15',
+    MAINWORKS_TRIAL_IMAGE: image,
+    MAINWORKS_VERIFICATION_POLL_MS: '15',
   });
   const blocker = await acquireVerificationSlot({ directory: slots, slots: 1, label: 'test merge GY-OLD' });
   const steps: string[] = [];

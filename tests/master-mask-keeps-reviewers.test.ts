@@ -39,8 +39,8 @@ test('unit:master-mask-keeps-reviewers — the master mask keeps its granted rev
 test('e2e:master-mask-keeps-reviewers — under real bwrap a confined master launches after a review created the reviewers directory, writes there, and cannot read another install', async () => {
   // The fixture lives in this checkout: the sandbox replaces /tmp with its own scratch.
   const checkout = dirname(dirname(fileURLToPath(import.meta.url)));
-  mkdirSync(join(checkout, '.graphyard'), { recursive: true });
-  const f = await fixture(await temporaryDirectory('master-mask-reviewers-e2e', join(checkout, '.graphyard')));
+  mkdirSync(join(checkout, '.mainworks'), { recursive: true });
+  const f = await fixture(await temporaryDirectory('master-mask-reviewers-e2e', join(checkout, '.mainworks')));
   assert.ok(await sessionMountNamespaceWorks(), 'mount namespaces work on this host');
   const { wrapper } = await launch(f);
   const hostProbe: MaskProbe = (command, args) => execFileSync(command, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });

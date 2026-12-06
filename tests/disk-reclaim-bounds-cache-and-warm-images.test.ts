@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -26,7 +27,7 @@ import { warmImageTag, warmLockHash, warmInUseDirectory } from '../src/merge-wri
 test('integration:disk-reclaim-bounds-cache-and-warm-images — scheduled reclaim bounds both caches, preserves uses and current tips, records bytes and retries refusals', async t => {
   const directory = await temporaryDirectory('bounded-docker');
   const slots = await temporaryDirectory('bounded-slots');
-  patchEnv({ HOME: directory, XDG_CONFIG_HOME: directory, MAINWORKS_LOCK_ROOT: directory, GRAPHYARD_VERIFICATION_SLOTS_DIR: slots, MAINWORKS_CONFIG_HOME: directory }, t);
+  patchEnv({ HOME: directory, XDG_CONFIG_HOME: directory, [legacyPrefix + "_LOCK_ROOT"]: directory, MAINWORKS_VERIFICATION_SLOTS_DIR: slots, [legacyPrefix + "_CONFIG_HOME"]: directory }, t);
   // Answer fake docker commands in-process through the ChildRun seam instead of spawning a Node subprocess per call.
   const fakeDocker: {
     images: Record<string, { id: string; size: number; created: number }>;
@@ -56,7 +57,7 @@ test('integration:disk-reclaim-bounds-cache-and-warm-images — scheduled reclai
     }
     else if (a[0] === 'run') { fakeDocker.containers[flag('--name')] = a.at(-1)!; }
     else if (a[0] === 'rm') { delete fakeDocker.containers[a.at(-1)!]; }
-    else if (a[0] === 'untag') { fakeDocker.images['graphyard-warm:<none>'] = fakeDocker.images[a[1]!]!; delete fakeDocker.images[a[1]!]; }
+    else if (a[0] === 'untag') { fakeDocker.images['mainworks-warm:<none>'] = fakeDocker.images[a[1]!]!; delete fakeDocker.images[a[1]!]; }
     else if (a[0] === 'vanish-on-inspect') { fakeDocker.vanish = a[1]; fakeDocker.vanishFormat = a[2]; }
     else if (a[0] === 'clock') { fakeDocker.clock += +a[1]!; }
     else if (a[0] === 'release-cache') { fakeDocker.cache.forEach(i => { i.used = false; }); }
@@ -113,7 +114,7 @@ test('integration:disk-reclaim-bounds-cache-and-warm-images — scheduled reclai
   const otherCurrent = warmImageTag(digest, warmLockHash(otherLock), other.head);
   const marked = warmImageTag(digest, warmLockHash('{}'), 'd'.repeat(40));
   await mkdir(warmInUseDirectory(), { recursive: true });
-  const marker = join(warmInUseDirectory(), `${marked.slice('graphyard-warm:'.length)}.${process.pid}.active`);
+  const marker = join(warmInUseDirectory(), `${marked.slice('mainworks-warm:'.length)}.${process.pid}.active`);
   await writeFile(marker, '');
   const old = warmImageTag(digest, warmLockHash('{}'), 'a'.repeat(40));
   const refused = warmImageTag(digest, warmLockHash('{}'), 'b'.repeat(40));
@@ -194,12 +195,12 @@ test('integration:disk-reclaim-bounds-cache-and-warm-images — scheduled reclai
       await docker('clock', '48');
       let unit: string | undefined, peerCurrent: string | undefined;
       if (failure === 'dangling') {
-        await docker('commit', '--size', '1', 'graphyard-warm:untag-me');
-        await docker('untag', 'graphyard-warm:untag-me');
+        await docker('commit', '--size', '1', 'mainworks-warm:untag-me');
+        await docker('untag', 'mainworks-warm:untag-me');
       } else if (failure.startsWith('vanished-')) {
         // A listed tag disappears during size or ID inspection; later tags still reclaim.
-        await docker('commit', '--size', String(large), 'graphyard-warm:000-vanishing');
-        await docker('vanish-on-inspect', 'graphyard-warm:000-vanishing', failure === 'vanished-size' ? '{{.Size}}' : '{{.Id}}');
+        await docker('commit', '--size', String(large), 'mainworks-warm:000-vanishing');
+        await docker('vanish-on-inspect', 'mainworks-warm:000-vanishing', failure === 'vanished-size' ? '{{.Size}}' : '{{.Id}}');
         await docker('commit', '--size', String(large), obsolete);
       } else {
         const peer = await gitRepo({ label: failure, ...(failure !== 'missing-refs' ? { files: { 'package-lock.json': '{}' } } : {}) });
@@ -235,7 +236,7 @@ test('integration:disk-reclaim-bounds-cache-and-warm-images — scheduled reclai
         await docker('build', '--builder', 'default', '--size', String(large), failure);
         await docker('clock', '48');
         if (failure.startsWith('vanished-')) {
-          await docker('commit', '--size', String(large), 'graphyard-warm:000-vanishing');
+          await docker('commit', '--size', String(large), 'mainworks-warm:000-vanishing');
           await docker('commit', '--size', String(large), obsolete);
         }
         await pass(true);
@@ -243,10 +244,10 @@ test('integration:disk-reclaim-bounds-cache-and-warm-images — scheduled reclai
         assert.equal(remaining.images[obsolete], undefined, failure + ': low-disk reclaim continues');
         assert.ok(!remaining.cache.some(i => i.id === failure), failure + ': low-disk cache prune continues');
         if (peerCurrent) assert.ok(remaining.images[peerCurrent], 'low-disk reclaim keeps the readable peer tip');
-        if (failure === 'dangling') assert.ok(!remaining.calls.some(a => a[1] === 'inspect' && a.at(-1) === 'graphyard-warm:<none>'), 'never inspect an unaddressable dangling tag');
+        if (failure === 'dangling') assert.ok(!remaining.calls.some(a => a[1] === 'inspect' && a.at(-1) === 'mainworks-warm:<none>'), 'never inspect an unaddressable dangling tag');
       } finally {
         if (unit) await rm(unit);
-        if (failure === 'dangling') await docker('image', 'rm', 'graphyard-warm:<none>');
+        if (failure === 'dangling') await docker('image', 'rm', 'mainworks-warm:<none>');
       }
     });
   }

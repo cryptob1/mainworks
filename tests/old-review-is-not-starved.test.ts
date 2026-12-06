@@ -31,7 +31,7 @@ const M3 = shaOf('main-3');
 
 function featureItem(key: string, head: string, base: string, requestedAt: Date): Work {
   const at = requestedAt.toISOString();
-  const candidate = { sha: head, baseSha: base, pr: 1, branch: `graphyard/${key.toLowerCase()}-1`, author: 'worker-1' };
+  const candidate = { sha: head, baseSha: base, pr: 1, branch: `mainworks/${key.toLowerCase()}-1`, author: 'worker-1' };
   const work = workFixture({
     id: randomUUID(), key, title: `Feature ${key}`, priority: 1, criteria: [{ id: 'AC-1', text: 'Works end to end', proofs: ['e2e:smoke'] }], stage: 'review', revision: 3,
     createdAt: at, updatedAt: at, stageEnteredAt: at, epoch: 1, workspaces: [{ host: 'h', path: `/w/${key}`, branch: candidate.branch, epoch: 1, owner: 'worker-1' }],

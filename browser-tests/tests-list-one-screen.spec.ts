@@ -38,7 +38,7 @@ async function written(writes: (() => Promise<Response>)[]) {
 async function seed(url: string, root: string) {
   const post = (path: string, body: unknown, key?: string) => fetch(url + path, { method: 'POST', headers: { ...operator, ...(key ? { 'Idempotency-Key': key } : {}) }, body: JSON.stringify(body) });
   const definition = ({ id, group, n }: { id: string; group: string; n: number }) => ({ id, title: `The ${group} case ${n} runs as its file says`, purpose: 'One case of the Tests list fixture.', steps: ['run the case'], expected: ['the case passes'],
-    environment: 'any', runner: 'graphyard-e2e', testPath: `e2e/cases/${id}.json`, tags: [group], required: false });
+    environment: 'any', runner: 'mainworks-e2e', testPath: `e2e/cases/${id}.json`, tags: [group], required: false });
   const run = (id: string, outcome: 'pass' | 'fail') => ({ revision: 1, runId: `one-screen:${id}`, baseUrl: 'http://127.0.0.1:4310', sha: 'c'.repeat(40), environment: 'local', durationMs: 1200, outcome, executed: 1,
     failingStep: outcome === 'fail' ? { index: 0, name: 'run the case', reason: 'expected status 200, got 500' } : null });
   const ran = cases.filter(entry => !neverRun.includes(entry.id));
@@ -77,7 +77,7 @@ test('e2e:tests-list-one-screen — at 1280x800, 600 cases in 6 groups read as s
   await page.setViewportSize(viewport);
   const { url, close } = await openLivePlane(context, 'tests_list_one_screen', { repository });
   const root = await temporaryDirectory('tests-list-one-screen');
-  const restoreEnv = patchEnv({ GRAPHYARD_REPOSITORY_ROOT: root });
+  const restoreEnv = patchEnv({ MAINWORKS_REPOSITORY_ROOT: root });
   try {
     await seed(url, root);
     const { code } = await (await fetch(`${url}/api/sign-in-links`, { method: 'POST', headers: operator })).json() as { code: string };

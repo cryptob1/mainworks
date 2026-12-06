@@ -163,7 +163,7 @@ export async function runCaretaker(
       const started = await startHeadlessWorker({ name: 'caretaker', work: 'caretaker', subject: 'Caretaker checklist', epoch: 1, principal: 'caretaker', account: launch.account,
         ...(launch.loginHome ? { loginHome: { ...launch.loginHome, cliPath: config.cliPath } } : {}),
         kind: launch.kind!, args: launch.args, contract: launch.contract, credentialMask, directory: root, supervisor: [], coordinatorRoot: deps.coordinatorRoot,
-        environment: { ...launch.environment, GRAPHYARD_URL: config.url, GRAPHYARD_TOKEN_FILE: tokenFile, GRAPHYARD_HOST_ID: config.hostId, GRAPHYARD_CARETAKER_PROBE_URL: probeServer.url },
+        environment: { ...launch.environment, MAINWORKS_URL: config.url, MAINWORKS_TOKEN_FILE: tokenFile, MAINWORKS_HOST_ID: config.hostId, MAINWORKS_CARETAKER_PROBE_URL: probeServer.url },
         prompt: caretakerPrompt(`node ${config.cliPath}`), root, exec: deps.headless ?? defaultHeadlessExec(), timeoutMs: headlessRunMs, settle: async ended => settle(ended) });
       return started.ended ?? await done;
     } finally {

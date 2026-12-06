@@ -8,11 +8,11 @@ import { guideText, guideTopicList } from '../src/guide.js';
 import { publishedPackage } from '../src/publish-verified.js';
 
 // GY-3230: the unscoped npm name `mainworks` belongs to someone else, so Mainworks publishes as
-// @cryptob1/graphyard and nothing a user reads may tell them to run the unscoped package.
+// @cryptob1/mainworks and nothing a user reads may tell them to run the unscoped package.
 const root = fileURLToPath(new URL('..', import.meta.url));
 const read = (path: string) => readFileSync(join(root, path), 'utf8');
 const help = (...args: string[]) => execFileSync(process.execPath, ['--import', 'tsx', join(root, 'src/cli.ts'), ...args], { encoding: 'utf8' });
-const unscoped = /npx\s+(?:(?:--yes|-y)\s+)?(?:graphyard|mainworks)\b/;
+const unscoped = /npx\s+(?:(?:--yes|-y)\s+)?(?:mainworks)\b/;
 const negativeAssertion = /\b(?:not\.toContainText|doesNotMatch)\b/;
 const textFile = /\.(md|ts|tsx|js|mjs|json|html|txt|ya?ml)$/;
 
@@ -24,16 +24,16 @@ function repositoryTexts(): string[] {
   return tracked.filter(path => textFile.test(path) && path !== self).map(path => join(root, path));
 }
 
-test('unit:tests/npm-package-name.test.ts — package.json names mainworks with the mainworks bin and the old command shim, and publishes as @cryptob1/graphyard', () => {
+test('unit:tests/npm-package-name.test.ts — package.json names mainworks with only the mainworks bin, and publishes as @cryptob1/mainworks', () => {
   const manifest = JSON.parse(read('package.json'));
   assert.equal(manifest.name, 'mainworks');
-  assert.deepEqual(manifest.bin, { mainworks: './bin/mainworks.mjs', graphyard: './bin/graphyard.mjs' });
-  assert.equal(publishedPackage(manifest, 'abc', '2026.1.1').name, '@cryptob1/graphyard');
+  assert.deepEqual(manifest.bin, { mainworks: './bin/mainworks.mjs' });
+  assert.equal(publishedPackage(manifest, 'abc', '2026.1.1').name, '@cryptob1/mainworks');
 });
 
-test('unit:tests/npm-package-name.test.ts — the README omits the unpublished npx line while guide setup uses @cryptob1/graphyard', () => {
+test('unit:tests/npm-package-name.test.ts — the README omits the unpublished npx line while guide setup uses @cryptob1/mainworks', () => {
   assert.doesNotMatch(read('README.md'), /\bnpx\b/i, 'README has no unpublished npx line');
-  assert.match(guideText('setup'), /npx @cryptob1\/graphyard/);
+  assert.match(guideText('setup'), /npx @cryptob1\/mainworks/);
 });
 
 test('unit:tests/npm-package-name.test.ts — repository files, guide text and printed help never say unscoped npx mainworks', () => {

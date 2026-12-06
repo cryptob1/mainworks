@@ -8,7 +8,7 @@ import { mergeOne, nextToMerge } from '../src/merge-writer/executor.ts';
 
 const token = process.argv[2], url = process.env.TARGET_URL;
 assert.ok(token && url, 'Run this case through the E2E runner against scripts/e2e-serve.mjs');
-const { delivery } = JSON.parse(await readFile(`.graphyard/e2e-serve-${new URL(process.env.TARGET_URL).port}.json`, 'utf8'));
+const { delivery } = JSON.parse(await readFile(`.mainworks/e2e-serve-${new URL(process.env.TARGET_URL).port}.json`, 'utf8'));
 const { root, origin, workerToken, coordinatorToken } = delivery;
 const git = async (...args) => (await defaultChildRun('git', ['-C', root, ...args])).trim();
 const call = async (path, credential, body) => {
@@ -34,7 +34,7 @@ const work = `work/${item.id}`;
 await call(`${work}/ready`, token, {});
 const claim = await call('assignments/claim', workerToken, { work: item.id });
 assert.equal(claim.assigned?.id, item.id, JSON.stringify(claim));
-const epoch = claim.assigned.epoch, branch = `graphyard/${item.key.toLowerCase()}-${epoch}`;
+const epoch = claim.assigned.epoch, branch = `mainworks/${item.key.toLowerCase()}-${epoch}`;
 const trials = join(root, '..', 'trials');
 await mkdir(trials, { recursive: true });
 const events = [];

@@ -29,7 +29,7 @@ test('e2e:hot-host-budget — at 96C with three sessions running, master status 
     id: `run-${index}`, events: [], onEvent: () => () => {}, cancel: () => {}, result: async () => ({ ok: false as const, failure: { reason: 'no-payload' as const, detail: 'fixture' }, payloads: [] }),
   } as never });
   const credentials = await temporaryDirectory('hot-host-budget');
-  const config = cycleConfig({ url: 'http://127.0.0.1:9', credentialFile: join(credentials, 'coordinator.token'), repository: 'owner/hot-host', hostId: 'hot-host', masterAgentName: 'graphyard-master-hot' });
+  const config = cycleConfig({ url: 'http://127.0.0.1:9', credentialFile: join(credentials, 'coordinator.token'), repository: 'owner/hot-host', hostId: 'hot-host', masterAgentName: 'mainworks-master-hot' });
   const state = emptyDaemonState(config), now = () => Date.parse('2030-01-01T00:00:00Z'), snapshot = { work: [], now: new Date(now()).toISOString() };
   const ports = mergeWriterReadsFixture({ now, fetch: async () => 'a'.repeat(40), merge: async () => { throw new Error('nothing to merge'); }, trial: async () => { throw new Error('nothing to trial'); }, parallel: 4, cores: 24 });
   const effects = loopEffects({ cpuPressure: async () => ({ pressure: 'some avg10=20.00 avg60=20.00 avg300=20.00 total=1\n', stat: null, celsius: 96 }), mergeWriter: ports });

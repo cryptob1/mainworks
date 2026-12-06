@@ -41,10 +41,10 @@ async function install(label: string) {
   await writeFile(join(binary, 'claude'), `#!/bin/sh\nexec '${process.execPath}' '${runtimeFixture}' "$@"\n`, { mode: 0o700 });
   // A pass-through bwrap stub runs the command after the wrapper's `--`, so hosts that cannot nest namespaces run it too.
   await writeFile(join(binary, 'bwrap'), '#!/bin/sh\nwhile [ "$#" -gt 0 ]; do if [ "$1" = "--" ]; then shift; exec "$@"; fi; shift; done\nexit 1\n', { mode: 0o700 });
-  const config = loopConfig({ repository: 'owner/sandboxed', hostId: 'test-host', credentialFile: join(credentials, 'coordinator.token'), cliPath: fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url)), githubAppId: 1, masterAgentName: 'sandboxed-lead', run: { launchStartSeconds: 10 } });
+  const config = loopConfig({ repository: 'owner/sandboxed', hostId: 'test-host', credentialFile: join(credentials, 'coordinator.token'), cliPath: fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url)), githubAppId: 1, masterAgentName: 'sandboxed-lead', run: { launchStartSeconds: 10 } });
   await writeFile(join(credentials, 'coordinator.token'), 't'.repeat(40), { mode: 0o600 });
-  await mkdir(join(root, '.graphyard'), { recursive: true });
-  await writeFile(join(root, '.graphyard', 'master.json'), JSON.stringify(config), { mode: 0o600 });
+  await mkdir(join(root, '.mainworks'), { recursive: true });
+  await writeFile(join(root, '.mainworks', 'master.json'), JSON.stringify(config), { mode: 0o600 });
   return { scratch, root, binary, home };
 }
 
@@ -59,7 +59,7 @@ async function launchLead(root: string, binary: string, home: string, config: Ma
     return { selected: true, reason: 'fixture account', skipped: [], session, account, runtime: fleetRuntime, model: registry.models[0], revision: 1 };
   } };
   const panes = new Map<string, { env: NodeJS.ProcessEnv; command?: string; child?: ChildProcess }>();
-  const resultFile = (pane: string) => join(root, '.graphyard', `${pane}.result.json`);
+  const resultFile = (pane: string) => join(root, '.mainworks', `${pane}.result.json`);
   let paneId = 0;
   const run: ChildRun = async (_command, args) => {
     const json = (result: unknown) => JSON.stringify({ result });
@@ -101,10 +101,10 @@ const sandboxLine = async (root: string) => ((await masterStatusReport(root, awa
 
 const wrapped = (command: string) => new RegExp(`\\bbwrap'? '?--setenv'? '?${masterConfinementVariable}'? '?master\\b`).test(command);
 
-test('integration:lead-unconfined-setting — with leadSandbox=off the Lead launches with no sandbox wrapper and no GRAPHYARD_CONFINEMENT, seeing host processes; absent or back on, the launch is the confined one byte for byte, and lead status follows the running Lead', { timeout: 180_000 }, async t => {
+test('integration:lead-unconfined-setting — with leadSandbox=off the Lead launches with no sandbox wrapper and no MAINWORKS_CONFINEMENT, seeing host processes; absent or back on, the launch is the confined one byte for byte, and lead status follows the running Lead', { timeout: 180_000 }, async t => {
   if (process.platform !== 'linux') return;
   const { scratch, root, binary, home } = await install('lead-unconfined');
-  patchEnv({ [masterConfinementVariable]: undefined, GRAPHYARD_CONFIG_HOME: join(scratch, 'config'), GRAPHYARD_DATA_HOME: join(scratch, 'data'), PATH: `${binary}:${process.env.PATH}` }, t);
+  patchEnv({ [masterConfinementVariable]: undefined, MAINWORKS_CONFIG_HOME: join(scratch, 'config'), MAINWORKS_DATA_HOME: join(scratch, 'data'), PATH: `${binary}:${process.env.PATH}` }, t);
 
   // A real install already holds its machine folder, which the confinement masks.
   await mkdir(join(scratch, 'config', 'machine'), { recursive: true });
@@ -120,7 +120,7 @@ test('integration:lead-unconfined-setting — with leadSandbox=off the Lead laun
   const unconfined = await launchLead(root, binary, home, off);
   assert.ok(!unconfined.command.includes('bwrap') && !unconfined.command.includes('sandbox-exec'), `no bwrap or Seatbelt wrapper: ${unconfined.command}`);
   assert.ok(!unconfined.command.includes(masterConfinementVariable) && unconfined.env[masterConfinementVariable] === undefined, 'no confinement variable in the command or the tab');
-  assert.equal(unconfined.seen.confinement, null, 'the runtime itself has no GRAPHYARD_CONFINEMENT');
+  assert.equal(unconfined.seen.confinement, null, 'the runtime itself has no MAINWORKS_CONFINEMENT');
   assert.equal(unconfined.seen.hostPidVisible, true, 'the runtime sees a host process');
   assert.ok(unconfined.seen.request.includes('Handover: continue from master status.'), 'the Lead runtime really started on its request');
   assert.equal(await sandboxLine(root), 'The Lead runs unconfined (leadSandbox=off)');
@@ -138,7 +138,7 @@ test('integration:lead-unconfined-setting — with leadSandbox=off the Lead laun
 
 test('integration:lead-unconfined-setting — builder, reviewer, planner and caretaker launches stay confined whatever the setting says', async t => {
   const { scratch, root, binary } = await install('lead-unconfined-others');
-  patchEnv({ [masterConfinementVariable]: undefined, GRAPHYARD_CONFIG_HOME: join(scratch, 'config'), GRAPHYARD_DATA_HOME: join(scratch, 'data'), PATH: `${binary}:${process.env.PATH}` }, t);
+  patchEnv({ [masterConfinementVariable]: undefined, MAINWORKS_CONFIG_HOME: join(scratch, 'config'), MAINWORKS_DATA_HOME: join(scratch, 'data'), PATH: `${binary}:${process.env.PATH}` }, t);
   await saveMasterSettings(root, masterSettingsFromArgs(['leadSandbox=off']));
   // Only the two Lead launchers read the setting, and they launch with the master confinement.
   for (const file of ['src/master/master-session.ts', 'src/master/harness.ts'])
@@ -157,7 +157,7 @@ test('integration:lead-unconfined-setting — builder, reviewer, planner and car
 
 test('integration:lead-unconfined-setting — an unconfined Lead restarts directly, lead status says what the running Lead has, and the sandboxed Lead cannot lift its own sandbox', async t => {
   const { scratch, root } = await install('lead-unconfined-restart');
-  patchEnv({ GRAPHYARD_CONFIG_HOME: join(scratch, 'config'), GRAPHYARD_DATA_HOME: join(scratch, 'data') }, t);
+  patchEnv({ MAINWORKS_CONFIG_HOME: join(scratch, 'config'), MAINWORKS_DATA_HOME: join(scratch, 'data') }, t);
   await saveMasterSettings(root, masterSettingsFromArgs(['leadSandbox=off']));
   const master = await loadStoredMasterConfig(root);
   const printed: unknown[] = [];

@@ -27,14 +27,14 @@ const lines = ['What do you need from me?', 'The release check is stuck again.']
 test('e2e:lead-unattached-says-so — after 15 s with no Lead session the Lead page says so and queues the owner’s messages, then delivers them when the Lead attaches, at 1280x800', async ({ browser }, testInfo) => {
   test.setTimeout(240_000);
   const site = await temporaryDirectory('lead-unattached');
-  await symlink(process.env.GRAPHYARD_BROWSER_DIST!, join(site, 'dist'));
+  await symlink(process.env.MAINWORKS_BROWSER_DIST!, join(site, 'dist'));
   const database = await signInDatabase();
   // The Lead's pane exists on its host the whole time (the stub's daemon state); only the page's terminal never reaches it.
   const stateFile = join(site, 'master.daemon.json');
   await saveMasterState(stateFile, { master: { agentName: 'master', pane: 'w1:master', account: 'test-account', runtime: 'codex' }, status: 'working', since: new Date().toISOString() });
   const logFile = join(site, 'herdr.log');
   const child = fork(resolve('tests/helpers/terminal-server.ts'), [database.url, site], { execArgv: ['--import', 'tsx'], stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-    env: { ...process.env, PATH: `${resolve('fixtures/herdr-terminal-stub')}${delimiter}${process.env.PATH}`, HOME: site, HERDR_STUB_LOG: logFile, HERDR_STUB_STATE: stateFile, GRAPHYARD_TEST_BRIDGE_STATE: stateFile, GRAPHYARD_HERDR_CONFIG_HOME: '', GRAPHYARD_HERDR_SESSION: '' } });
+    env: { ...process.env, PATH: `${resolve('fixtures/herdr-terminal-stub')}${delimiter}${process.env.PATH}`, HOME: site, HERDR_STUB_LOG: logFile, HERDR_STUB_STATE: stateFile, MAINWORKS_TEST_BRIDGE_STATE: stateFile, MAINWORKS_HERDR_CONFIG_HOME: '', MAINWORKS_HERDR_SESSION: '' } });
   const [{ url }] = await once(child, 'message') as [{ url: string }];
   const terminals = async (type: 'hold-terminals' | 'release-terminals') => {
     const answered = once(child, 'message'); child.send({ type });

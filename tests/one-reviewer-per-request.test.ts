@@ -45,13 +45,13 @@ setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocki
 
 const sha40 = (label: string) => label.replace(/[^a-f0-9]/g, '0').padEnd(40, 'f').slice(0, 40);
 const H = sha40('c1'), B = sha40('b1');
-const reviewer = 'graphyard-reviewer[bot]';
+const reviewer = 'mainworks-reviewer[bot]';
 
 function work(overrides: Partial<Work> = {}): Work {
-  const candidate = { sha: H, baseSha: B, pr: 119, branch: 'graphyard/gy-114-1', author: 'implementer' };
+  const candidate = { sha: H, baseSha: B, pr: 119, branch: 'mainworks/gy-114-1', author: 'implementer' };
   return workFixture({ id: 'work-114', key: 'GY-114', title: 'Supervisor install', priority: 0,
     criteria: [{ id: 'AC-1', text: 'Review', proofs: ['unit:x'] }], policy: { checks: [], review: true } as never, stage: 'review', revision: 7, policyRevision: 3, epoch: 1,
-    workspaces: [{ host: 'h', path: '/w/gy-114', branch: 'graphyard/gy-114-1', epoch: 1, owner: 'implementer' }], candidate, submission: { epoch: 1, pr: 119 },
+    workspaces: [{ host: 'h', path: '/w/gy-114', branch: 'mainworks/gy-114-1', epoch: 1, owner: 'implementer' }], candidate, submission: { epoch: 1, pr: 119 },
     observation: observationFixture(candidate), gates: [{ name: 'ready', passed: true, reasons: [] }, { name: 'build', passed: true, reasons: [] }, { name: 'review', passed: false, reasons: ['Independent approval of the current commit is required'] }], ...overrides });
 }
 
@@ -303,7 +303,7 @@ let store: Store, engine: Engine;
 useTestStore('one-reviewer-per-request', {}, async ctx => {
   ({ store, engine } = ctx);
   process.env[hostMemoryVariable] = 'unreadable';
-  process.env.GRAPHYARD_DATA_HOME = await temporaryDirectory('gy124-data');
+  process.env.MAINWORKS_DATA_HOME = await temporaryDirectory('gy124-data');
   engine = new Engine(store, 120, 'owner/project'); engine.principals = [operator, implementer, producer];
 });
 
@@ -316,7 +316,7 @@ async function sessionProviderContract() {
   assert.equal(item.policy.reviewProvider, undefined, 'the omitted provider uses session review');
   item = await engine.execute(operator, 'ready', item.id, {}, randomUUID());
   item = await engine.execute(implementer, 'claim', item.id, {}, randomUUID());
-  item = await engine.execute(implementer, 'workspace', item.id, { epoch: 1, host: 'machine-a', path: `/tmp/gy124/${item.id}`, branch: `graphyard/${item.key.toLowerCase()}-1` }, randomUUID());
+  item = await engine.execute(implementer, 'workspace', item.id, { epoch: 1, host: 'machine-a', path: `/tmp/gy124/${item.id}`, branch: `mainworks/${item.key.toLowerCase()}-1` }, randomUUID());
   item = await engine.execute(implementer, 'submit', item.id, { epoch: 1, pr: 121 }, randomUUID());
   const candidate = { sha: H, baseSha: B, pr: 121, branch: item.workspaces[0].branch, author: implementer.id };
   item = await engine.observe(item.id, item.revision, observationFixture(candidate, { source: 'control-plane', files: ['src/store/pools.ts'] }));

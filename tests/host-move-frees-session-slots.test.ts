@@ -25,7 +25,7 @@ import { registryApplyFixture } from './helpers/registry-fixture.js';
 // temporary control plane on a real Postgres.
 
 const proof = 'e2e:host-move-frees-session-slots';
-const MASTER = 'graphyard-master-host-move';
+const MASTER = 'mainworks-master-host-move';
 const operator: Principal = { id: 'human-operator', role: 'admin', sessionKind: 'human' };
 const coordinator: Principal = { id: 'master-loop', role: 'coordinator', sessionKind: 'ai' };
 const credentials = [operator, coordinator].map(principal => ({ ...principal, token: `move-${principal.id}-${'x'.repeat(32)}` }));
@@ -37,7 +37,7 @@ const api = async (bearer: string, path: string, body?: unknown) => {
   if (status >= 300) throw Object.assign(new Error(`${path} answered ${status}: ${JSON.stringify(json)}`), { status });
   return json;
 };
-const coordinationSnapshot = () => apiOk(url, token(coordinator.id), 'work-snapshot', { headers: { 'X-Graphyard-View': 'coordination' } }) as Promise<{ work: never[]; now: string }>;
+const coordinationSnapshot = () => apiOk(url, token(coordinator.id), 'work-snapshot', { headers: { 'X-Mainworks-View': 'coordination' } }) as Promise<{ work: never[]; now: string }>;
 /** The registry with its one account placed on `host`: master (one slot), worker (three) and reviewer roles. */
 const placeOn = (host: string) => api(token(operator.id), 'agent-registry/apply', registryApplyFixture({ host, accounts: ['claude-fixture'], roles: { master: 1, worker: 3, reviewer: 2 }, reason: `account placed on ${host}` }));
 const select = (role: string, host: string, principal: string | null = null) => api(token(coordinator.id), 'agent-registry/select', { role, host, principal });
@@ -45,7 +45,7 @@ const select = (role: string, host: string, principal: string | null = null) => 
 useTestStore('host-move-frees-session-slots', { leaseSeconds: 7200, repository: 'owner/host-move', credentials: credentials }, ctx => { ({ url } = ctx); });
 
 test(`${proof} — one loop cycle on host 'new' ends the master and worker sessions recorded on 'old', launches the master into the freed slot, frees the worker slots and leaves this host's live session alone`, async () => {
-  const { config } = await loopConfigWithToken('host-move', { url, cliPath: '/bin/graphyard', repository: 'owner/host-move', hostId: 'new', masterAgentName: MASTER }, token(coordinator.id));
+  const { config } = await loopConfigWithToken('host-move', { url, cliPath: '/bin/mainworks', repository: 'owner/host-move', hostId: 'new', masterAgentName: MASTER }, token(coordinator.id));
   const fleet = httpFleetClient({ url, credentialFile: config.credentialFile });
 
   // Before the move: a master and three workers run on 'old'.

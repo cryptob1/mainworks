@@ -9,7 +9,7 @@ import { priorityServer } from './helpers/priority-server.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
 
-const cli = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const cli = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 
 const failingClaude = `#!/usr/bin/env node
 process.getBuiltinModule('node:fs').readFileSync(0, 'utf8');
@@ -28,8 +28,8 @@ test('integration:mainworks-ask-investigator-failure-detail — investigator.fai
     writeFileSync(join(bin, 'claude'), failingClaude, { mode: 0o755 });
     symlinkSync(process.execPath, join(bin, 'node')); // the stand-ins' node, without the host's other runtimes beside it
     const env: NodeJS.ProcessEnv = { ...process.env, PATH: [bin, '/usr/bin', '/bin'].join(':'), NODE_COMPILE_CACHE: join(bin, 'compile-cache'),
-      GRAPHYARD_URL: f.url, GRAPHYARD_TOKEN: f.tokens.worker, GRAPHYARD_ASK_RUNTIME: 'claude' };
-    delete env.GRAPHYARD_TOKEN_FILE; delete env.CLAUDE_CONFIG_DIR;
+      MAINWORKS_URL: f.url, MAINWORKS_TOKEN: f.tokens.worker, MAINWORKS_ASK_RUNTIME: 'claude' };
+    delete env.MAINWORKS_TOKEN_FILE; delete env.CLAUDE_CONFIG_DIR;
 
     const { stdout } = await promisify(execFile)(process.execPath, [cli, 'ask', item.key, 'Where is the readme?'], { cwd: repo, env });
     const printed = JSON.parse(stdout);

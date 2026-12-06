@@ -4,7 +4,7 @@ import { awaitRuntimeStart, observeStart, paneForeground } from '../src/master/l
 import { workspaceCommands } from '../src/cli/workspace.js';
 import type { CliContext } from '../src/cli/context.js';
 
-const command = 'GY=/w/.graphyard/launch/graphyard-claude-1; mainworks watch GY-1023 4 -- claude "$(cat "$GY.request")"';
+const command = 'GY=/w/.mainworks/launch/mainworks-claude-1; mainworks watch GY-1023 4 -- claude "$(cat "$GY.request")"';
 const echo = `vish@vishrog GY-1023-4 ❯ ${command}`;
 
 test('manual:review-followups-triaged GY-1053.1: observeStart calls pane process-info at most once per observation when output is printed and command still running (Findings 1, 9, 13, 14, 15)', async () => {
@@ -59,7 +59,7 @@ function listedPane(screen: string, processes: { pid: number; name: string; argv
     return json({});
   };
 }
-const supervisorProcess = { pid: 5200, name: 'node', argv: ['/usr/bin/node', '/w/bin/graphyard.mjs', 'watch', 'GY-1023', '4', '--', 'claude', 'go'] };
+const supervisorProcess = { pid: 5200, name: 'node', argv: ['/usr/bin/node', '/w/bin/mainworks.mjs', 'watch', 'GY-1023', '4', '--', 'claude', 'go'] };
 
 test('manual:review-followups-triaged GY-1184.1: a foreground Herdr lists as an unrelated job is absent and refused at the bound, while the listed supervisor or runtime is starting (Findings 5, 8, 12)', async () => {
   const unrelated = listedPane(`${echo}\n`, [{ pid: 5200, name: 'vim', argv: ['vim', 'notes.txt'] }]);

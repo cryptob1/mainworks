@@ -76,7 +76,7 @@ test(`${proof} — plannerStep skips filing drafts above default WIP cap (25), r
 test(`${proof} — plannerWipCap is configurable via master config (tighter cap skips, higher cap allows and passes all open items to prompt)`, async () => {
   const scratch = await temporaryDirectory('planner-wip-cap-config');
   const repo = join(scratch, 'repo');
-  await mkdir(join(repo, '.graphyard'), { recursive: true });
+  await mkdir(join(repo, '.mainworks'), { recursive: true });
   await gitRepo({ root: repo });
   const credentialFile = join(scratch, 'coordinator.token');
   await writeFile(credentialFile, 'coordinator-token-'.padEnd(40, 'x'), { mode: 0o600 });
@@ -84,9 +84,9 @@ test(`${proof} — plannerWipCap is configurable via master config (tighter cap 
     repository: 'owner/planner-wip-cap-config',
     workers: 4,
     credentialFile,
-    cliPath: resolve('bin/graphyard.mjs'),
+    cliPath: resolve('bin/mainworks.mjs'),
   });
-  await writeFile(join(repo, '.graphyard', 'master.json'), JSON.stringify(initialConfig, null, 2));
+  await writeFile(join(repo, '.mainworks', 'master.json'), JSON.stringify(initialConfig, null, 2));
 
   // Set tighter cap (5) via masterSettingsFromArgs + saveMasterSettings.
   const tightSettings = masterSettingsFromArgs(['plannerWipCap=5']);

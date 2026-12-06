@@ -57,14 +57,14 @@ async function install() {
   const port = await freePort();
   const repo = await gitRepo({ label: 'lead-diagnose', origin: true, files: { 'README.md': 'loop code\n' } });
   const loopCommit = repo.head;
-  writeFileSync(join(repo.root, 'graphyard.json'), JSON.stringify({ e2e: { serve: { command: 'node scripts/e2e-serve.mjs', url: `http://127.0.0.1:${port}/healthz?ready`, readySeconds: 30 } } }));
+  writeFileSync(join(repo.root, 'mainworks.json'), JSON.stringify({ e2e: { serve: { command: 'node scripts/e2e-serve.mjs', url: `http://127.0.0.1:${port}/healthz?ready`, readySeconds: 30 } } }));
   repo.git('add', '-A'); repo.git('commit', '-qm', 'main moves on'); repo.git('push', '-q', 'origin', 'main');
   const mainTip = repo.git('rev-parse', 'HEAD');
   const credentialFile = join(await temporaryDirectory('lead-diagnose-credential'), 'coordinator.token');
   writeFileSync(credentialFile, coordinatorToken); chmodSync(credentialFile, 0o600);
-  const config = plannerMasterConfig(repo.root, { url: serverUrl, repository, credentialFile, cliPath: resolve('bin/graphyard.mjs'), run: { planner: { enabled: false, by: 'test', at: new Date().toISOString() } } });
-  mkdirSync(join(repo.root, '.graphyard'), { recursive: true });
-  writeFileSync(join(repo.root, '.graphyard', 'master.json'), JSON.stringify(config, null, 2)); chmodSync(join(repo.root, '.graphyard', 'master.json'), 0o600);
+  const config = plannerMasterConfig(repo.root, { url: serverUrl, repository, credentialFile, cliPath: resolve('bin/mainworks.mjs'), run: { planner: { enabled: false, by: 'test', at: new Date().toISOString() } } });
+  mkdirSync(join(repo.root, '.mainworks'), { recursive: true });
+  writeFileSync(join(repo.root, '.mainworks', 'master.json'), JSON.stringify(config, null, 2)); chmodSync(join(repo.root, '.mainworks', 'master.json'), 0o600);
   const f = await plannerCycleFixture({ directory: repo.root, config, start: Date.now() });
   // The release the running loop recorded loading at its start, as its cursor keeps it.
   f.state.release = { commit: loopCommit, dirty: false };
@@ -157,7 +157,7 @@ test(`${proof} — each trial host's load and running trial containers with age 
   await chmod(docker, 0o755);
   const hostsFile = join(await temporaryDirectory('lead-diagnose-hosts-file'), 'hosts.json');
   await writeFile(hostsFile, JSON.stringify([{ target: 'gy-compute@build1', addedAt: '2026-12-04T00:00:00.000Z' }]));
-  const run: ChildRun = (command, args, options) => defaultChildRun(command, args, { ...options, env: { ...process.env, ...options?.env, PATH: `${fixture.bin}:${process.env.PATH}`, GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' } });
+  const run: ChildRun = (command, args, options) => defaultChildRun(command, args, { ...options, env: { ...process.env, ...options?.env, PATH: `${fixture.bin}:${process.env.PATH}`, MAINWORKS_PROBE_SAMPLE_SECONDS: '0' } });
 
   const { root, f } = await install();
   f.effects.hostReadings = previous => readHostReadings(previous, { file: hostsFile, run, local: 'coordinator' });

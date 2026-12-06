@@ -52,13 +52,13 @@ test('unit:test-postgres-helper — concurrent test files share one runner clust
 });
 
 test('unit:test-postgres-helper — cluster construction stays in the helper and fixtures have no Postgres port overrides', async () => {
-  assert.deepEqual(testPortEnvironment(15438), { GRAPHYARD_TEST_PORT: '15438' }, 'no per-file port overrides reach the suite');
+  assert.deepEqual(testPortEnvironment(15438), { MAINWORKS_TEST_PORT: '15438' }, 'no per-file port overrides reach the suite');
   const root = new URL('.', import.meta.url);
   for (const file of await readdir(root, { recursive: true })) {
     if (!file.endsWith('.ts') || file === 'helpers/postgres.ts') continue;
     const source = await readFile(new URL(file, root), 'utf8');
     assert.ok(!source.includes(['Embedded', 'Postgres'].join('')), `${file} constructs its own cluster`);
-    assert.doesNotMatch(source, /process\.env\.GRAPHYARD_\w+_TEST_PORT/, file);
-    assert.doesNotMatch(source, /Number\(process\.env\.GRAPHYARD_TEST_PORT[^;\n]*\)\s*\+\s*\d/, file);
+    assert.doesNotMatch(source, /process\.env\.MAINWORKS_\w+_TEST_PORT/, file);
+    assert.doesNotMatch(source, /Number\(process\.env\.MAINWORKS_TEST_PORT[^;\n]*\)\s*\+\s*\d/, file);
   }
 });

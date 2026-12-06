@@ -78,7 +78,7 @@ test('unit:cli-checkout-moves-after-server-serves — a deploy pass builds and r
 
 test('unit:deploy-builds-from-its-own-worktree — a watch pass over a fixture install redeploys from the install\'s build worktree at the new commit while the watched checkout still holds the old one, then publishes the ready CLI without moving or npm-ci-ing the watched checkout', async () => {
   const fixture = await harness({ provider: 'compose', serverUrl: 'http://127.0.0.1:4310' });
-  const restoreEnv = patchEnv({ GRAPHYARD_CONFIG_HOME: fixture.configHome, GRAPHYARD_TEST_CLI: process.env.GRAPHYARD_TEST_CLI, GRAPHYARD_TEST_REDEPLOY_LOG: process.env.GRAPHYARD_TEST_REDEPLOY_LOG });
+  const restoreEnv = patchEnv({ MAINWORKS_CONFIG_HOME: fixture.configHome, MAINWORKS_TEST_CLI: process.env.MAINWORKS_TEST_CLI, MAINWORKS_TEST_REDEPLOY_LOG: process.env.MAINWORKS_TEST_REDEPLOY_LOG });
   try {
     const session = await prepareInstall(fixture.root, installRequestFromArgs(['--provider', 'compose', '--repo', 'owner/project', '--apply']).request, fixture.deps, 'apply');
     await applyInstall(session, await buildPlan(session));
@@ -94,20 +94,20 @@ test('unit:deploy-builds-from-its-own-worktree — a watch pass over a fixture i
       await writeFile(join(pusher, 'vendor/tsx/package.json'), JSON.stringify({ name: 'tsx', version: '1.0.0', type: 'module', exports: './index.mjs' }));
       await writeFile(join(pusher, 'vendor/tsx/index.mjs'), '');
       await mkdir(join(pusher, 'bin'), { recursive: true });
-      await writeFile(join(pusher, 'bin/graphyard.mjs'), await readFile(new URL('../bin/graphyard.mjs', import.meta.url)));
       await writeFile(join(pusher, 'bin/mainworks.mjs'), await readFile(new URL('../bin/mainworks.mjs', import.meta.url)));
+      await writeFile(join(pusher, 'bin/legacy-names.mjs'), await readFile(new URL('../bin/legacy-names.mjs', import.meta.url)));
       await mkdir(join(pusher, 'src'), { recursive: true });
       await writeFile(join(pusher, 'src', 'cli.ts'), `import { appendFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-const cliHead = () => { try { return execFileSync('git', ['-C', process.env.GRAPHYARD_TEST_CLI, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(); } catch { return 'unreadable'; } };
-appendFileSync(process.env.GRAPHYARD_TEST_REDEPLOY_LOG, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(), cliHead: cliHead(), root: fileURLToPath(new URL('../', import.meta.url)) }) + '\\n');
+const cliHead = () => { try { return execFileSync('git', ['-C', process.env.MAINWORKS_TEST_CLI, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(); } catch { return 'unreadable'; } };
+appendFileSync(process.env.MAINWORKS_TEST_REDEPLOY_LOG, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(), cliHead: cliHead(), root: fileURLToPath(new URL('../', import.meta.url)) }) + '\\n');
 `);
       execFileSync('npm', ['install', '--package-lock-only', '--ignore-scripts'], { cwd: pusher, stdio: 'ignore' });
     });
     const log = join(await temporaryDirectory('deploy-build-log'), 'redeploys.jsonl');
-    process.env.GRAPHYARD_TEST_CLI = checkout;
-    process.env.GRAPHYARD_TEST_REDEPLOY_LOG = log;
+    process.env.MAINWORKS_TEST_CLI = checkout;
+    process.env.MAINWORKS_TEST_REDEPLOY_LOG = log;
     const b = await commit('B');
 
     const { url, close } = await listen((request, response) => {
@@ -125,7 +125,7 @@ appendFileSync(process.env.GRAPHYARD_TEST_REDEPLOY_LOG, JSON.stringify({ args: p
       assert.equal(readDeployRecord(file)?.tip, b, 'the new tip is recorded as served');
       assert.equal(readDeployRecord(file)?.reason, null, 'deployment succeeded without falling through schema-aware failure handling');
       assert.equal(head(checkout), a, 'the watched checkout retains its original source');
-      assert.equal(await realpath(join(checkout, '.graphyard/cli-current')), build, 'the ready CLI is published after health');
+      assert.equal(await realpath(join(checkout, '.mainworks/cli-current')), build, 'the ready CLI is published after health');
       assert.equal(await ports.head(), b, 'deployment reads the published CLI commit');
       assert.ok(existsSync(join(build, '.git')), 'the build worktree exists under the install directory');
       assert.equal(head(build), b, 'the build worktree holds the deployed commit');
@@ -139,7 +139,7 @@ appendFileSync(process.env.GRAPHYARD_TEST_REDEPLOY_LOG, JSON.stringify({ args: p
         assert.equal(invocation.args[invocation.args.indexOf('--source-root') + 1], build, 'the image builds from the install\'s build worktree, never from the watched checkout');
       }
       assert.ok(redeploys[1].args.includes('--apply'), 'the second invocation applies');
-      execFileSync(process.execPath, [join(checkout, 'bin/graphyard.mjs'), 'status'], { cwd: checkout, env: process.env });
+      execFileSync(process.execPath, [join(checkout, 'bin/mainworks.mjs'), 'status'], { cwd: checkout, env: process.env });
       const published = JSON.parse((await readFile(log, 'utf8')).trim().split('\n').at(-1)!);
       assert.equal(published.root, build + '/', 'the watched launcher loads the published source and its isolated loader');
     } finally { await close(); }

@@ -74,7 +74,7 @@ export async function startDeployWatchHarness(label: string) {
   git(checkout, 'config', 'core.compression', '0');
   await Promise.all([
     ...['src', 'bin', 'scripts', 'fixtures'].map(name => cp(join(source, name), join(checkout, name), { recursive: true })),
-    ...['package.json', 'package-lock.json', 'graphyard.json', 'README.md', ...['fixture-static-home', 'fixture-compose-app', 'create-work-item', 'smoke'].map(name => `e2e/cases/${name}.json`)].map(name => cp(join(source, name), join(checkout, name))),
+    ...['package.json', 'package-lock.json', 'mainworks.json', 'README.md', ...['fixture-static-home', 'fixture-compose-app', 'create-work-item', 'smoke'].map(name => `e2e/cases/${name}.json`)].map(name => cp(join(source, name), join(checkout, name))),
   ]);
   const upgradeSource = await readFile(join(checkout, 'src', 'cli', 'upgrade.ts'), 'utf8');
   const fastWatch = upgradeSource
@@ -91,7 +91,7 @@ export async function startDeployWatchHarness(label: string) {
   const fastHandover = launcherSource.replace('500 * 2 ** retries++', '50 * 2 ** retries++');
   assert.notEqual(fastHandover, launcherSource, 'the fixture shortens the release-handover backoff');
   await writeFile(join(checkout, 'bin', 'mainworks.mjs'), fastHandover);
-  await writeFile(join(checkout, '.gitignore'), 'node_modules/\n.graphyard/\n');
+  await writeFile(join(checkout, '.gitignore'), 'node_modules/\n.mainworks/\n');
   // The launcher's bundle is built from the checkout while Git commits it (GY-4465: they took ~250 ms each).
   const [initialBundle] = await Promise.all([
     bundleFixtureCli(checkout),
@@ -139,14 +139,14 @@ exit 0\n`, { mode: 0o755 });
 
   // A recorded compose installation on the fixture's port, as a first apply leaves it.
   await mkdir(join(install, 'compose'), { recursive: true });
-  await writeFile(join(install, 'compose', 'compose.yaml'), `name: graphyard-owner-project\nservices:\n  server:\n    ports: ["127.0.0.1:${port}:4310"]\n`);
+  await writeFile(join(install, 'compose', 'compose.yaml'), `name: mainworks-owner-project\nservices:\n  server:\n    ports: ["127.0.0.1:${port}:4310"]\n`);
   await writeFile(join(install, 'install.json'), `${JSON.stringify({ version: 1, installId: 'owner-project', repository, provider: 'compose', baseBranch: 'main', url,
     deployment: { local: false, port, image: 'mainworks-local:owner-project' }, createdAt: '2026-11-05T00:00:00.000Z', updatedAt: '2026-11-05T00:00:00.000Z' }, null, 2)}\n`);
   await writeFile(join(base, 'master.token'), 'fixture-master-token-0123456789abcdef\n', { mode: 0o600 });
-  const masterConfig = { version: 1, url, credentialFile: join(base, 'master.token'), cliPath: join(launcherRoot, 'bin', 'graphyard.mjs'),
-    repository, baseBranch: 'main', hostId: 'fixture-host', masterAgentName: 'graphyard-master', workers: [], run: { intervalSeconds: 5 } };
-  await mkdir(join(checkout, '.graphyard'), { recursive: true });
-  await writeFile(join(checkout, '.graphyard', 'master.json'), `${JSON.stringify(masterConfig, null, 2)}\n`, { mode: 0o600 });
+  const masterConfig = { version: 1, url, credentialFile: join(base, 'master.token'), cliPath: join(launcherRoot, 'bin', 'mainworks.mjs'),
+    repository, baseBranch: 'main', hostId: 'fixture-host', masterAgentName: 'mainworks-master', workers: [], run: { intervalSeconds: 5 } };
+  await mkdir(join(checkout, '.mainworks'), { recursive: true });
+  await writeFile(join(checkout, '.mainworks', 'master.json'), `${JSON.stringify(masterConfig, null, 2)}\n`, { mode: 0o600 });
   await writeGateRecord(gateRecordPath(checkout), bootstrapGate(repository, initialCommit));
 
   git(checkout, 'worktree', 'add', '--detach', '--quiet', launcherRoot, initialCommit);
@@ -156,10 +156,10 @@ exit 0\n`, { mode: 0o755 });
   const watch = { out: '', err: '' };
   // The watch gets the environment the unit gives it: no Mainworks variables of the enclosing run.
   const clean: Record<string, string> = {};
-  for (const [name, value] of Object.entries(process.env)) if (!name.startsWith('GRAPHYARD_') && !name.startsWith('HERDR_') && value !== undefined) clean[name] = value;
-  const child = spawn(process.execPath, [join(launcherRoot, 'bin', 'graphyard.mjs'), 'upgrade', '--watch', '--checkout', deploySrc], {
+  for (const [name, value] of Object.entries(process.env)) if (!name.startsWith('MAINWORKS_') && !name.startsWith('HERDR_') && value !== undefined) clean[name] = value;
+  const child = spawn(process.execPath, [join(launcherRoot, 'bin', 'mainworks.mjs'), 'upgrade', '--watch', '--checkout', deploySrc], {
     cwd: checkout, detached: true, stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...clean, PATH: `${shim}:${clean.PATH}`, GRAPHYARD_CONFIG_HOME: configHome, GRAPHYARD_REPOSITORY_ROOT: checkout, GRAPHYARD_VERIFICATION_SLOTS_DIR: join(base, 'heavy-jobs'), XDG_DATA_HOME: join(base, 'data'), NODE_TEST_CONTEXT: '1' },
+    env: { ...clean, PATH: `${shim}:${clean.PATH}`, MAINWORKS_CONFIG_HOME: configHome, MAINWORKS_REPOSITORY_ROOT: checkout, MAINWORKS_VERIFICATION_SLOTS_DIR: join(base, 'heavy-jobs'), XDG_DATA_HOME: join(base, 'data'), NODE_TEST_CONTEXT: '1' },
   });
   child.stdout!.on('data', data => { watch.out += data; });
   child.stderr!.on('data', data => { watch.err += data; });
@@ -170,13 +170,13 @@ exit 0\n`, { mode: 0o755 });
 
   /** The release tree the watch's build step would create, prepared in advance so no install runs. */
   const seedRelease = async (sha: string, reuseBundle?: Uint8Array): Promise<Uint8Array> => {
-    const release = join(launcherRoot, '.graphyard', 'cli-releases', sha);
+    const release = join(launcherRoot, '.mainworks', 'cli-releases', sha);
     git(checkout, 'worktree', 'add', '--detach', '--quiet', release, sha);
     await dependencies(release);
     const bundle = reuseBundle ?? await bundleFixtureCli(release);
     await writeFixtureCli(release, bundle);
-    await mkdir(join(release, '.graphyard'), { recursive: true });
-    await writeFile(join(release, '.graphyard', 'cli-ready'), sha);
+    await mkdir(join(release, '.mainworks'), { recursive: true });
+    await writeFile(join(release, '.mainworks', 'cli-ready'), sha);
     return bundle;
   };
 

@@ -28,8 +28,8 @@ async function runProbeWithInjectedHang(hangOn: 'info' | 'ps' | 'ps-marked' | nu
   const dir = await temporaryDirectory('probe-hang-order');
   const bin = join(dir, 'bin'), home = join(dir, 'home'), shim = join(dir, 'shim'), log = join(dir, 'calls.log');
   await mkdir(bin, { recursive: true });
-  await mkdir(join(home, '.graphyard'), { recursive: true });
-  if (hangOn === 'ps-marked') await writeFile(join(home, '.graphyard', 'docker-hung'), '');
+  await mkdir(join(home, '.mainworks'), { recursive: true });
+  if (hangOn === 'ps-marked') await writeFile(join(home, '.mainworks', 'docker-hung'), '');
   await writeFile(shim, hostShimScript, { mode: 0o755 });
   // Test seam: fake `timeout` injects exit 124 immediately for the chosen Docker subcommand, with zero wall-clock wait.
   await writeFile(join(bin, 'timeout'), `#!/bin/sh
@@ -54,7 +54,7 @@ exec "$@"
       HOME: home,
       PATH: `${bin}:/usr/bin:/bin`,
       SSH_ORIGINAL_COMMAND: 'probe',
-      GRAPHYARD_PROBE_SAMPLE_SECONDS: '0',
+      MAINWORKS_PROBE_SAMPLE_SECONDS: '0',
     },
     timeout: 10_000,
   });

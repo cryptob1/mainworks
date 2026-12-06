@@ -31,7 +31,7 @@ async function trialFixture(runnerScript: string) {
   };
   const files: Record<string, string> = {
     '.gitignore': 'node_modules\n',
-    'graphyard.json': readFileSync(new URL('../graphyard.json', import.meta.url), 'utf8'),
+    'mainworks.json': readFileSync(new URL('../mainworks.json', import.meta.url), 'utf8'),
     'package.json': JSON.stringify({ name: 'fixture', scripts: { build: 'node -e ""' } }),
     'package-lock.json': '{"lockfileVersion":3}\n',
     'scripts/ci-tests.mjs': "const [, ...files] = process.argv.slice(2); console.log('affected: selected'); for (const file of files) if (file.startsWith('tests/')) console.log(file);\n",

@@ -15,8 +15,8 @@ const proof = 'integration:retried-session-keeps-the-live-container';
 test(`${proof} — a retried run-session for a live container leaves it running`, async () => {
   const root = await temporaryDirectory('retried-session'), home = join(root, 'home'), bin = join(root, 'bin'), containers = join(root, 'containers');
   const run = 'trial-abc123';
-  await Promise.all([mkdir(join(home, '.graphyard', 'runs', run, 'repo'), { recursive: true }), mkdir(bin), mkdir(containers)]);
-  await writeFile(join(home, '.graphyard', 'runs', run, 'image'), 'mainworks-session:1\n');
+  await Promise.all([mkdir(join(home, '.mainworks', 'runs', run, 'repo'), { recursive: true }), mkdir(bin), mkdir(containers)]);
+  await writeFile(join(home, '.mainworks', 'runs', run, 'image'), 'mainworks-session:1\n');
   // A Docker CLI whose containers are files: create refuses a name in use, as Docker does.
   await writeFile(join(bin, 'docker'), `#!/bin/sh
 C='${containers}'
@@ -31,7 +31,7 @@ esac
   await chmod(join(bin, 'docker'), 0o755);
   const live = join(containers, 'mainworks-session-abc123');
   await writeFile(live, '');
-  const shim = join(root, 'graphyard-host-shim');
+  const shim = join(root, 'mainworks-host-shim');
   await writeFile(shim, hostShimScript);
   const retried = spawnSync('sh', [shim], { input: `${JSON.stringify({ argv: ['codex'], env: {}, cwd: '/work', homes: [] })}\n`, encoding: 'utf8',
     env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home, SSH_ORIGINAL_COMMAND: `run-session ${run}` } });

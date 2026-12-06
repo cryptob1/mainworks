@@ -74,7 +74,7 @@ test('unit:upgrade-backup-before-checkout-pinned — streamed backup, verify and
   }
 
   const runCli = (dbUrl: string, args: string[]) =>
-    execFileAsync(process.execPath, [join(repositoryRoot, 'bin/graphyard.mjs'), ...args], {
+    execFileAsync(process.execPath, [join(repositoryRoot, 'bin/mainworks.mjs'), ...args], {
       cwd: repositoryRoot,
       encoding: 'utf8',
       maxBuffer: 64_000_000,

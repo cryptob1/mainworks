@@ -50,7 +50,7 @@ test('integration:complete-refuses-invalid-case — complete refuses smoke.json 
     const { root, head: badHead } = await preflightRepo({
       label: 'complete-invalid-case-51',
       baseFiles: { 'e2e/cases/smoke.json': smokeJson(fifty) },
-      branch: 'graphyard/gy-4524-1',
+      branch: 'mainworks/gy-4524-1',
       headFiles: { 'e2e/cases/smoke.json': fiftyOne },
       headMessage: 'grow smoke to 51 steps\n\nAC-1 — met: updated smoke',
     });
@@ -87,7 +87,7 @@ test('integration:complete-refuses-invalid-case — complete refuses smoke.json 
     const { root, baseSha, head } = await preflightRepo({
       label: 'complete-invalid-case-merged',
       baseFiles: { 'e2e/cases/smoke.json': smokeJson(fortyNine) },
-      branch: 'graphyard/gy-4524-merged',
+      branch: 'mainworks/gy-4524-merged',
       headFiles: { 'e2e/cases/smoke.json': smokeJson([...fortyNine, stepLine(51)]) },
       headMessage: 'add step at end\n\ne2e/cases/smoke.json:55 — kept meaning: added trailing comma for new step\nAC-1 — met: added step',
       mainAdvance: { 'e2e/cases/smoke.json': smokeJson([stepLine(1), ...fortyNine]) },
@@ -113,7 +113,7 @@ test('integration:complete-refuses-invalid-case — complete refuses smoke.json 
     const { root } = await preflightRepo({
       label: 'complete-invalid-case-added',
       baseFiles: { 'e2e/cases/preexisting-broken.json': '{"id":"preexisting-broken"}\n' },
-      branch: 'graphyard/gy-4524-added',
+      branch: 'mainworks/gy-4524-added',
     });
 
     // Unrelated change passes despite preexisting-broken.json on base.

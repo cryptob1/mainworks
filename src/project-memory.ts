@@ -14,7 +14,7 @@ export { recordNoteInMemory, type MemoryNote, type ProjectMemory, type ProductBr
 export const projectMemoryPath = (root: string) => resolve(stateDirectory(root), 'project-memory.json');
 
 /**
- * What the master session wrote to `.graphyard/project-memory.json` (GY-3274) — its lessons and the
+ * What the master session wrote to `.mainworks/project-memory.json` (GY-3274) — its lessons and the
  * product brief — or null when that file is absent or unreadable: the loop reads them back from the
  * file rather than trusting its own older copy.
  */
@@ -74,7 +74,7 @@ export async function syncProjectMemory(
 
 /**
  * GY-3399: the week's batch-gate reverts beside the week's removed gates (lessons turned into code),
- * read from the checkout's `.graphyard/main-gate.json` and `.graphyard/project-memory.json` — what
+ * read from the checkout's `.mainworks/main-gate.json` and `.mainworks/project-memory.json` — what
  * `master status` and the dashboard header both show.
  */
 export async function thisWeekReport(root: string, now: number): Promise<ThisWeek> {

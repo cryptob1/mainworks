@@ -33,7 +33,7 @@ export async function masterInit(context: CliContext, root: string) {
   chooseInstallLayout(root); // GY-3711: the one install-time choice of names, before anything is written.
   const run = { ...(values.interval ? { intervalSeconds: Number(values.interval) } : {}), ...(values['proof-workflow'] ? { proofWorkflow: values['proof-workflow'] } : {}), ...(values['smoke-workflow'] ? { smokeWorkflow: values['smoke-workflow'] } : {}),
     ...(values['reviewer-profile'] ? { reviewerProfile: values['reviewer-profile'] } : {}), ...(values['producer-timeout'] ? { producerTimeoutMinutes: Number(values['producer-timeout']) } : {}) };
-  // GY-1641: with no --url, GRAPHYARD_URL or connection file, the server master.json records (the port the install bound), not the default one.
+  // GY-1641: with no --url, MAINWORKS_URL or connection file, the server master.json records (the port the install bound), not the default one.
   const url = values.url ?? (setting('URL') || connection ? base : await recordedMasterUrl(root) ?? base);
   const installed = await setupMaster(root, { url, token: masterToken, cliPath: resolve(values['cli-path'] ?? await context.activeCliPath()), hostId: values['host-id'] ?? context.individualHostId(), herdrWorkspace: values['herdr-workspace'], ...(Object.keys(run).length ? { run } : {}), installSupervisor: true, replaceSupervisor: !!values['replace-supervisor'] });
   const fleet = await initialFleetProposal(await loadMasterConfig(root), masterToken);

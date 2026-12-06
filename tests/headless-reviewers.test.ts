@@ -28,19 +28,19 @@ import { until } from './helpers/until.js';
 import { withEnv } from './helpers/env.js';
 
 const execFileAsync = promisify(execFile);
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
 const coordinatorToken = `${coordinator.id}-token-${'x'.repeat(32)}`;
 const reviewer = 'independent-reviewer';
 const now = () => new Date().toISOString();
 let store: Store, registry: AgentRegistry, masterConfig: Awaited<ReturnType<typeof loadMasterConfig>>;
 let root: string, scratch: string, bin: string, base: string, head: string, url: string, hostId: string;
 const homes = new Map<string, string>();
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 
 const repoReady = (async () => {
   // Visible under confinement (which mounts its own temporary filesystem).
-  await mkdir(join(process.cwd(), '.graphyard'), { recursive: true });
-  const scratchDir = await temporaryDirectory('headless-reviewers', join(process.cwd(), '.graphyard'));
+  await mkdir(join(process.cwd(), '.mainworks'), { recursive: true });
+  const scratchDir = await temporaryDirectory('headless-reviewers', join(process.cwd(), '.mainworks'));
   const [rootDir, binDir, credentialDirectory, worktreeRoot] = await Promise.all([
     temporaryDirectory('coordinator', scratchDir),
     temporaryDirectory('bin', scratchDir),
@@ -70,10 +70,10 @@ useTestStore('headless-reviewers', { credentials: [{ ...coordinator, token: coor
 const stored = async (id: string) => (await store.pool.query('SELECT document FROM work_items WHERE id=$1', [id])).rows[0].document as Work;
 const insert = async (work: Work) => { await store.pool.query('INSERT INTO work_items(id, document) VALUES ($1,$2)', [work.id, JSON.stringify(work)]); return work; };
 function reviewItem(key: string): Work {
-  const candidate = { sha: head, baseSha: base, pr: 7, branch: 'graphyard/gy-7-1', author: 'graphyard-claude-1' };
+  const candidate = { sha: head, baseSha: base, pr: 7, branch: 'mainworks/gy-7-1', author: 'mainworks-claude-1' };
   return workFixture({ id: randomUUID(), key, title: `Item ${key}`, priority: 1, criteria: [{ id: 'AC-1', text: 'The flag reads held', proofs: ['unit:works'] }],
     stage: 'review', revision: 3, createdAt: now(), updatedAt: now(), stageEnteredAt: now(), epoch: 1,
-    workspaces: [{ host: 'h', path: '/w', branch: candidate.branch, epoch: 1, owner: 'graphyard-claude-1' }], candidate, submission: { epoch: 1, pr: 7 }, gates: [], implementers: ['graphyard-claude-1'],
+    workspaces: [{ host: 'h', path: '/w', branch: candidate.branch, epoch: 1, owner: 'mainworks-claude-1' }], candidate, submission: { epoch: 1, pr: 7 }, gates: [], implementers: ['mainworks-claude-1'],
     observation: { source: 'control-plane', at: now(), candidate, checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: false,
       files: ['Dockerfile'], scopeFiles: [{ path: 'Dockerfile', status: 'added', sha: head, additions: 1, deletions: 0, binary: false }], baseTip: base, baseTipContained: true } as never });
 }
@@ -106,7 +106,7 @@ printf '%s\\0' "$@" > "$RUNTIME_HOME/started.args"
 {
   printf '%s\\n' "$RUNTIME_HOME"
   readlink /proc/self/ns/mnt
-  printf '%s\\n' "\${GRAPHYARD_TOKEN:-}"
+  printf '%s\\n' "\${MAINWORKS_TOKEN:-}"
   [ -e ${shellQuote(masterConfig.credentialFile)} ] && echo 1 || echo 0
   [ -t 1 ] && echo 1 || echo 0
 } > "$RUNTIME_HOME/started.meta.tmp"
@@ -158,12 +158,12 @@ const runCommand = async (command: string, args: string[], options?: { cwd?: str
 async function dispatch(work: Work, options: { confined?: boolean; only?: string; headless?: HeadlessExec; headlessStartupMs?: HeadlessSession<unknown>['startupMs'] } = {}) {
   const { confined = false, only, headless = spawnHeadless, headlessStartupMs } = options;
   const config = masterConfig;
-  const request = { id: randomUUID(), kind: 'review' as const, provider: 'github' as const, reason: 'fixture needs independent review', pr: 7, sha: head, baseSha: base, policyRevision: 1, state: 'requested' as const, requestedAt: now(), requestedBy: 'graphyard', attempts: 0 };
+  const request = { id: randomUUID(), kind: 'review' as const, provider: 'github' as const, reason: 'fixture needs independent review', pr: 7, sha: head, baseSha: base, policyRevision: 1, state: 'requested' as const, requestedAt: now(), requestedBy: 'mainworks', attempts: 0 };
   work.autoDispatch = { review: request, producers: [], history: [] };
   await insert(work);
   const mutate = (path: string, body: unknown) => apiOk(url, coordinatorToken, path, { body });
   if (confined) {
-    await withEnv({ GRAPHYARD_CONFINEMENT: 'master' }, async () => {
+    await withEnv({ MAINWORKS_CONFINEMENT: 'master' }, async () => {
       const queued = await registeredReview(config, [work.key, 'reviewer'], { work: [work] }, mutate, async () => assert.fail('confined caller attempted a launch'));
       assert.equal(queued.queued, true);
       assert.equal((queued as { previous?: string }).previous, request.id, 'master review renews the request');

@@ -23,7 +23,7 @@ const H = 'a'.repeat(40), B = 'b'.repeat(40);
 function load(role?: string) {
   const tools = new Map<string, ToolDefinition>(), handlers = new Map<string, ((event: any, ctx: any) => unknown)[]>(), prompted: string[] = [];
   const api: ExtensionApi = { registerTool: tool => { tools.set(tool.name, tool); }, on: (event, handler) => { handlers.set(event, [...handlers.get(event) ?? [], handler]); } };
-  withEnv({ GRAPHYARD_PI_ROLE: role }, () => mainworks(api));
+  withEnv({ MAINWORKS_PI_ROLE: role }, () => mainworks(api));
   const ui = new Proxy({}, { get: (_target, name) => { prompted.push(String(name)); return () => { throw new Error(`the extension asked the user through ui.${String(name)}`); }; } });
   const ctx = (cwd: string) => ({ cwd, hasUI: false, ui });
   const emit = async (event: string, payload: any, cwd = process.cwd()) => { let answer: unknown; for (const handler of handlers.get(event) ?? []) answer = await handler(payload, ctx(cwd)) ?? answer; return answer; };
@@ -35,8 +35,8 @@ const evidence = { proof: 'unit:pi-mainworks-tools', sha: H, baseSha: B, policyR
 
 test('unit:pi-mainworks-tools the extension registers typed Mainworks tools whose schemas accept a valid call and reject a malformed one', async () => {
   const { tools } = load();
-  assert.deepEqual([...tools.keys()].sort(), ['graphyard_submit_evidence']);
-  const submit = tools.get('graphyard_submit_evidence')!;
+  assert.deepEqual([...tools.keys()].sort(), ['mainworks_submit_evidence']);
+  const submit = tools.get('mainworks_submit_evidence')!;
   assert.deepEqual(submit.parameters.required, ['proof', 'sha', 'baseSha', 'policyRevision', 'result', 'executed', 'skipped', 'exercise']);
 
   // A valid call passes: its details are the payload the runner hands back, and Mainworks's own
@@ -47,14 +47,14 @@ test('unit:pi-mainworks-tools the extension registers typed Mainworks tools whos
   // Malformed calls are rejected with every reason, so the agent can correct the call.
   const { tools: fresh } = load();
   const rejects = (tool: string, input: unknown, reason: RegExp) => assert.rejects(fresh.get(tool)!.execute('call-x', input), reason);
-  await rejects('graphyard_submit_evidence', { ...evidence, merge: true }, /input\.merge is not a field of this tool/);
-  await rejects('graphyard_submit_evidence', { ...evidence, sha: 'abc' }, /input\.sha must match/);
-  await rejects('graphyard_submit_evidence', { ...evidence, result: 'passed' }, /input\.result must be one of pass, fail/);
-  await rejects('graphyard_submit_evidence', { ...evidence, executed: 2.5 }, /input\.executed must be an integer/);
-  await rejects('graphyard_submit_evidence', { ...evidence, skipped: -1 }, /input\.skipped must be at least 0/);
-  await rejects('graphyard_submit_evidence', { ...evidence, exercise: { result: 'fail' } }, /input\.exercise\.behaviour is required/);
+  await rejects('mainworks_submit_evidence', { ...evidence, merge: true }, /input\.merge is not a field of this tool/);
+  await rejects('mainworks_submit_evidence', { ...evidence, sha: 'abc' }, /input\.sha must match/);
+  await rejects('mainworks_submit_evidence', { ...evidence, result: 'passed' }, /input\.result must be one of pass, fail/);
+  await rejects('mainworks_submit_evidence', { ...evidence, executed: 2.5 }, /input\.executed must be an integer/);
+  await rejects('mainworks_submit_evidence', { ...evidence, skipped: -1 }, /input\.skipped must be at least 0/);
+  await rejects('mainworks_submit_evidence', { ...evidence, exercise: { result: 'fail' } }, /input\.exercise\.behaviour is required/);
   const { exercise: _dropped, ...unexercised } = evidence;
-  await rejects('graphyard_submit_evidence', unexercised, /input\.exercise is required/);
+  await rejects('mainworks_submit_evidence', unexercised, /input\.exercise is required/);
   // Mainworks's own schema refuses the same malformed payloads independently of the extension.
   assert.throws(() => evidencePayloadSchema.parse({ ...evidence, sha: 'abc' }));
 
@@ -63,7 +63,7 @@ test('unit:pi-mainworks-tools the extension registers typed Mainworks tools whos
 
   // A role session gets only its own tool.
   assert.deepEqual([...load('decomposition').tools.keys()], []);
-  assert.deepEqual([...load('producer').tools.keys()], ['graphyard_submit_evidence']);
+  assert.deepEqual([...load('producer').tools.keys()], ['mainworks_submit_evidence']);
 });
 
 test('unit:pi-session-autonomous the extension puts the autonomy contract in the system prompt, registers no tool that asks the user, and the runner launches Pi non-interactively', async () => {
@@ -74,7 +74,7 @@ test('unit:pi-session-autonomous the extension puts the autonomy contract in the
     assert.ok(systemPromptSection.includes(phrase), phrase);
   const sections: Record<string, string> = {};
   await emit('before_agent_start', { prompt: 'p', systemPromptOptions: { sections } });
-  assert.equal(sections.graphyard_autonomy, systemPromptSection);
+  assert.equal(sections.mainworks_autonomy, systemPromptSection);
   const replaced = await emit('before_agent_start', { prompt: 'p', systemPrompt: 'You are a coding agent.' }) as { systemPrompt: string };
   assert.ok(replaced.systemPrompt.startsWith('You are a coding agent.') && replaced.systemPrompt.includes(autonomyContract));
 
@@ -102,7 +102,7 @@ test('unit:pi-session-autonomous the extension puts the autonomy contract in the
   assert.equal(args[args.indexOf('--mode') + 1], 'json');
   let stdio: unknown, detached: unknown, script = '';
   piRunner({ containment: 'setsid', spawn: ((_command: string, args: string[], options: { stdio: unknown; detached: unknown }) => { stdio = options.stdio; detached = options.detached; script = args[1]; throw new Error('not started'); }) as any })
-    .start('p', { cwd: process.cwd(), tool: 'graphyard_submit_evidence', validate: value => value, timeoutMs: 1_000 }).cancel();
+    .start('p', { cwd: process.cwd(), tool: 'mainworks_submit_evidence', validate: value => value, timeoutMs: 1_000 }).cancel();
   // GY-453: the run is detached, with its output in its run directory rather than a pipe to the launcher.
   assert.deepEqual(stdio, ['ignore', 'ignore', 'ignore'], 'stdin is closed: nothing can wait on a person');
   assert.equal(detached, true);

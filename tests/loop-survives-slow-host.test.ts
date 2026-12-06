@@ -36,7 +36,7 @@ function doneItem(index: number): Work {
   const marker = (n: number) => `settled-history:${key} attempt ${n}`;
   return workFixture({ id, key, title: `Delivered ${key}`, description: `The history of ${key}, kept on the ledger.`, criteria: [{ id: 'AC-1', text: 'It works', proofs: ['unit:item-works'] }],
     stage: 'done', revision: 3, createdAt: at, updatedAt: at, stageEnteredAt: at, ready: false, epoch: 2,
-    candidate: { sha: head, baseSha: sha('base'), pr: 1000 + index, branch: `graphyard/gy-${index + 1}-2`, author: 'worker-a' },
+    candidate: { sha: head, baseSha: sha('base'), pr: 1000 + index, branch: `mainworks/gy-${index + 1}-2`, author: 'worker-a' },
     evidence: [{ id: randomUUID(), proof: 'unit:item-works', sha: head, baseSha: sha('base'), policyRevision: 1, producer: 'proof-runner', trusted: true, result: 'pass', executed: 3, skipped: 0, at, environment: 'node', url: `https://ci.example/${index}` },
       { id: randomUUID(), proof: 'e2e:item-e2e', sha: head, baseSha: sha('base'), policyRevision: 1, producer: 'proof-runner', trusted: true, result: 'pass', executed: 1, skipped: 0, at, environment: 'node', url: `https://ci.example/${index}-e2e` }],
     observation: { source: 'control-plane', candidate: { sha: head, baseSha: sha('base') }, files: [`src/module-${index}.ts`], checks: [{ name: 'test', conclusion: 'success' }], reviews: [], merged: true, mergeSha: sha(`${index.toString(16)}m`, 'm'), mergeable: true, protected: false, baseTip: sha('base'), baseTipContained: true, at },
@@ -52,7 +52,7 @@ function openItem(index: number, dependencies: string[] = []): Work {
   const head = sha(`${index.toString(16)}o`, 'o');
   return workFixture({ id, key, title: `Open ${key}`, description: `Work in flight.`, priority: index % 3, dependencies,
     criteria: [{ id: 'AC-1', text: 'It works', proofs: ['unit:item-works'] }], stage, revision: 2, createdAt: at, updatedAt: at, stageEnteredAt: at, epoch: 1,
-    candidate: stage === 'ready' ? null : { sha: head, baseSha: sha('base'), pr: 2000 + index, branch: `graphyard/gy-${index + 900}-1`, author: 'worker-a' } });
+    candidate: stage === 'ready' ? null : { sha: head, baseSha: sha('base'), pr: 2000 + index, branch: `mainworks/gy-${index + 900}-1`, author: 'worker-a' } });
 }
 
 useTestStore('loop-cycle-cost', { credentials: [{ id: 'coordinator', role: 'coordinator', token: coordinatorToken }] }, async ctx => {

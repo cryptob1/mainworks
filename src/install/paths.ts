@@ -1,5 +1,6 @@
+import { legacyName, installedMasterUnit } from "../../bin/legacy-names.mjs";
 // Concern: GY-4125 — print every real path an install uses, each read from where the code uses it,
-// whether the install lives under ~/.config/mainworks or ~/.config/graphyard.
+// whether the install lives under ~/.config/mainworks or ~/.config/mainworks.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -54,7 +55,7 @@ const git = (cwd: string, ...args: string[]): string | null => {
 };
 const unitNamesFor = (install: string, record: InstallRecord | null): string[] => {
   const slug = record?.repository ? installSlug(record.repository) : install;
-  return [`mainworks-master-${slug}.service`, `graphyard-master-${slug}.service`];
+  return [`mainworks-master-${slug}.service`, `${legacyName}-master-${slug}.service`];
 };
 
 function throwInstallNotFound(homes: string[], available: string[], confined: boolean, name?: string): never {
@@ -65,13 +66,13 @@ function throwInstallNotFound(homes: string[], available: string[], confined: bo
   throw new Error(`No install ${scope}found under ${homes.join(' or ')}${available.length ? ` (available: ${available.join(', ')})` : '; run mainworks up --repo OWNER/NAME'}`);
 }
 
-/** The config homes checked for installs: CONFIG_HOME when set, else ~/.config/mainworks then ~/.config/graphyard. */
+/** The config homes checked for installs: CONFIG_HOME when set, else ~/.config/mainworks then ~/.config/mainworks. */
 export function installConfigHomes(options: Pick<ResolveInstallPathsOptions, 'home' | 'configHome' | 'env'> = {}): string[] {
   const env = options.env ?? process.env;
   const override = options.configHome ?? setting('CONFIG_HOME', env);
   if (override) return [resolve(override)];
   const home = options.home ?? (env.HOME?.trim() || homedir());
-  return [resolve(home, '.config', 'mainworks'), resolve(home, '.config', 'graphyard')];
+  return [resolve(home, '.config', 'mainworks'), resolve(home, '.config', legacyName)];
 }
 
 function discoverInstalls(homes: string[]): { name: string; dir: string }[] {
@@ -94,7 +95,7 @@ function checkoutFromCwd(cwd: string): string | null {
   const top = git(cwd, 'rev-parse', '--show-toplevel');
   if (top) return resolve(top);
   for (let current = resolve(cwd); ; current = dirname(current)) {
-    if (['.mainworks', '.graphyard'].some(dir => existsSync(join(current, dir, 'master.json')) || existsSync(join(current, dir, 'connection.json')))) return current;
+    if (['.mainworks', `.${legacyName}`].some(dir => existsSync(join(current, dir, 'master.json')) || existsSync(join(current, dir, 'connection.json')))) return current;
     if (dirname(current) === current) return null;
   }
 }
@@ -123,7 +124,7 @@ function findConfigDirByName(name: string, homes: string[]): { install: string; 
 function findCheckoutInUnits(install: string, record: InstallRecord | null, unitDirectory: string, home: string): { checkout: string; loopUnit: string } | null {
   const expected = new Set(unitNamesFor(install, record));
   for (const name of readDir(unitDirectory)) {
-    if (!/^(?:graphyard|mainworks)-master[A-Za-z0-9@._-]*\.service$/.test(name)) continue;
+    if (!installedMasterUnit.test(name)) continue;
     const text = readText(join(unitDirectory, name));
     const working = text ? unitCheckout(text, home).workingDirectory : null;
     if (!working || !existsSync(working)) continue;
@@ -209,7 +210,7 @@ export async function resolveInstallPaths(options: ResolveInstallPathsOptions = 
   const homes = installConfigHomes({ home, configHome: options.configHome, env });
 
   const cwdCheckout = checkoutFromCwd(cwd);
-  const confined = Boolean((cwdCheckout && (isDir(join(cwdCheckout, '.mainworks')) || isDir(join(cwdCheckout, '.graphyard')))) || setting('CONFINEMENT', env)?.trim());
+  const confined = Boolean((cwdCheckout && (isDir(join(cwdCheckout, '.mainworks')) || isDir(join(cwdCheckout, `.${legacyName}`)))) || setting('CONFINEMENT', env)?.trim());
   let { target, checkout } = resolveTarget(options.install, cwdCheckout, homes, confined);
   const record = target.configDir ? await readInstallRecord(target.configDir).catch(() => null) : null;
 

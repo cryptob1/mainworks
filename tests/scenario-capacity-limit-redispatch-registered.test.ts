@@ -35,7 +35,7 @@ let store: Store, url: string;
 
 // The shipped scenarios are Mainworks's own repository's cases (GY-2964): this install manages
 // that repository, which is the one whose fresh install materializes them.
-useTestStore('scenario-capacity-limit-redispatch-registered', { repository: 'cryptob1/graphyard', credentials: [{ ...operator, token: tokens.get(operator.id)! }] }, ctx => { ({ store, url } = ctx); });
+useTestStore('scenario-capacity-limit-redispatch-registered', { repository: 'cryptob1/mainworks', credentials: [{ ...operator, token: tokens.get(operator.id)! }] }, ctx => { ({ store, url } = ctx); });
 
 const api = (path: string, data?: unknown, key?: string) => apiOk(url, tokens.get(operator.id)!, path, { body: data, key });
 
@@ -45,7 +45,7 @@ test('unit:scenario-capacity-limit-redispatch-registered — revision 1 ships in
   const shipped = shippedScenario(id);
   assert.ok(shipped, 'src/scenarios.ts ships revision 1');
   assert.equal(shipped.revision, 1);
-  assert.equal(shipped.runner, 'graphyard-e2e');
+  assert.equal(shipped.runner, 'mainworks-e2e');
   assert.equal(shipped.testPath, `e2e/cases/${id}.json`);
   assert.equal(capacityLimitRedispatchRevision().hash, shipped.hash);
 

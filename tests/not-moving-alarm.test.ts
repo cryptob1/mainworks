@@ -83,8 +83,8 @@ test('unit:not-moving-is-judged-by-time-and-owner-not-cause — stale blocker, l
     actionQueue: {
       actions: [{
         id: 'act-1', kind: 'merge', work: 'w-backoff', key: 'GY-104', state: 'pending', claim: null, attempts: 2,
-        retryAt: at(-10 * min), requestedAt: at(-50 * min), requestedBy: 'graphyard', binding: 'b', gate: null, refusal: null, reason: 'retry',
-        inputs: {} as never, history: [{ at: at(-40 * min), event: 'failed', requester: 'graphyard', executor: 'loop', result: null, reason: 'transient' }],
+        retryAt: at(-10 * min), requestedAt: at(-50 * min), requestedBy: 'mainworks', binding: 'b', gate: null, refusal: null, reason: 'retry',
+        inputs: {} as never, history: [{ at: at(-40 * min), event: 'failed', requester: 'mainworks', executor: 'loop', result: null, reason: 'transient' }],
       }],
       history: [],
     },
@@ -194,7 +194,7 @@ test('integration:not-moving-items-reach-status-wake-and-lead-page — oldest fi
 
   // Wire into masterStatusReport and runCycle.
   const directory = await temporaryDirectory('not-moving-integration');
-  const config = loopConfig({ credentialFile: join(directory, 'coordinator.token'), cliPath: '/bin/graphyard', hostId: 'test-host', masterAgentName: 'master', run: { masterHeartbeatMinutes: 240 }, githubAppId: undefined });
+  const config = loopConfig({ credentialFile: join(directory, 'coordinator.token'), cliPath: '/bin/mainworks', hostId: 'test-host', masterAgentName: 'master', run: { masterHeartbeatMinutes: 240 }, githubAppId: undefined });
   const state = emptyDaemonState(config);
   let clock = now;
   let currentNotMoving = items;
@@ -258,7 +258,7 @@ test('integration:held-item-not-alarmed — held item with reason is shown as he
   const holdReason = 'waiting on the caretaker for a key hash';
   const heldItem = workFixture({
     id: 'w-held-reason', key: 'GY-4010', title: 'Register caretaker key hash', stage: 'ready', ready: true,
-    hold: true, holdReason, heldBy: 'cryptob1-graphyard-operator',
+    hold: true, holdReason, heldBy: 'cryptob1-mainworks-operator',
     stageEnteredAt: at(-90 * min), sessions: [],
   });
   const stalledItem = workFixture({
@@ -280,7 +280,7 @@ test('integration:held-item-not-alarmed — held item with reason is shown as he
   // 2. Multiple alarm passes within an hour: never alarms on the held item, and repeats the other item at most hourly
   //    even if a flow read briefly fails or the item's owner/stage flips.
   const directory = await temporaryDirectory('held-item-not-alarmed');
-  const config = loopConfig({ credentialFile: join(directory, 'coordinator.token'), cliPath: '/bin/graphyard', hostId: 'test-host', masterAgentName: 'master', run: { masterHeartbeatMinutes: 240 }, githubAppId: undefined });
+  const config = loopConfig({ credentialFile: join(directory, 'coordinator.token'), cliPath: '/bin/mainworks', hostId: 'test-host', masterAgentName: 'master', run: { masterHeartbeatMinutes: 240 }, githubAppId: undefined });
   const state = emptyDaemonState(config);
   let clock = now;
   let flowResult: { notMoving: NotMovingItem[] } | null = { notMoving: derived.notMoving };

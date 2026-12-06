@@ -70,7 +70,7 @@ test('integration:compaction-deletes-expired-rows-behind-the-cursor — expired 
   const db = await store.pool.connect();
   try {
     await db.query('BEGIN');
-    await db.query("SET LOCAL graphyard.ledger_compaction = 'on'");
+    await db.query("SET LOCAL mainworks.ledger_compaction = 'on'");
     await assert.rejects(db.query("DELETE FROM events WHERE work_id=$1 AND kind='stage'", [id]), /append-only/);
   } finally {
     await db.query('ROLLBACK');
@@ -200,8 +200,8 @@ test('integration:compaction-removes-bounded-whole-saves — deleting expired wh
   assert.deepEqual((await store.events(id))[0].payload.work, newestBefore, 'the item resolves to the exact same document');
   for (const seq of [blockedSeq, recentHb1, recentGh2]) {
     const expected = resolvedBefore.get(seq)!;
-    const atRev = (await store.pool.query('SELECT graphyard_work_at_revision($1, $2) AS work', [id, String(expected.revision)])).rows[0].work;
-    assert.deepEqual(atRev, expected, `revision ${expected.revision} still resolves identically via graphyard_work_at_revision`);
+    const atRev = (await store.pool.query('SELECT mainworks_work_at_revision($1, $2) AS work', [id, String(expected.revision)])).rows[0].work;
+    assert.deepEqual(atRev, expected, `revision ${expected.revision} still resolves identically via mainworks_work_at_revision`);
   }
 });
 

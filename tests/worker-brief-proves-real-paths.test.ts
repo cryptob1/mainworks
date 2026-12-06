@@ -10,9 +10,9 @@ import { workerPrompt } from '../src/master/dispatch.js';
 
 test('unit:worker-brief-proves-real-paths — workerPrompt instructs Builders to prove real writes, failures, inverse actions and full workloads', () => {
   const brief = workerPrompt(
-    { cliPath: '/bin/graphyard.mjs', kind: 'claude' },
+    { cliPath: '/bin/mainworks.mjs', kind: 'claude' },
     { key: 'GY-4270', title: 'Example', type: 'bug' },
-    { principal: 'graphyard-worker-1' },
+    { principal: 'mainworks-worker-1' },
     1,
   );
   assert.match(brief, /Prove real writes, failures, inverse actions and full workloads—never hand-seeded or happy-path-only fixtures\./);

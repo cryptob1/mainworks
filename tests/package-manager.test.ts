@@ -64,7 +64,7 @@ test('unit:tests/package-manager.test.ts — pnpm install paths: a pnpm checkout
   assert.deepEqual(served, [[...pnpm10, 'install', '--frozen-lockfile']]);
 
   // The trial: installs afresh even though the root holds a node_modules, then builds and tests through pnpm.
-  const { git, head: base } = await gitRepo({ root, files: { '.gitignore': 'node_modules\n.graphyard\n' } });
+  const { git, head: base } = await gitRepo({ root, files: { '.gitignore': 'node_modules\n.mainworks\n' } });
   mkdirSync(join(root, 'node_modules'));
   write(root, { 'apps/one/build.mjs': '// changed\n' }); git('commit', '-q', '-am', 'change');
   const merged = await trialMerge(async args => git(...args), { head: git('rev-parse', 'HEAD'), baseTip: base });
@@ -116,7 +116,7 @@ test('unit:tests/package-manager.test.ts — turbo build and test: with turbo.js
 test('unit:tests/package-manager.test.ts — local and build-machine trials run identical install, build and test commands for the same pnpm workspace inputs', async () => {
   const image = 'mainworks-trial:cmd-parity';
   const fixture = await shardHosts('cmd-parity', ['host-a'], { [image]: `sha256:${'4411'.repeat(16)}` });
-  const restore = patchEnv({ GRAPHYARD_TRIAL_IMAGE: image });
+  const restore = patchEnv({ MAINWORKS_TRIAL_IMAGE: image });
   try {
     const remoteLog = join(fixture.root, 'remote-npm.jsonl');
     const fakeNpm = join(fixture.root, 'hosts', 'host-a', 'bin', 'npm');
@@ -125,7 +125,7 @@ test('unit:tests/package-manager.test.ts — local and build-machine trials run 
 
     const root = await temporaryDirectory('package-manager-parity', tmpdir());
     writePnpmWorkspace(root, {
-      '.gitignore': 'node_modules\n.graphyard\n',
+      '.gitignore': 'node_modules\n.mainworks\n',
       'turbo.json': '{}',
       'package.json': JSON.stringify({ name: 'w', packageManager: 'pnpm@10.34.9+sha512.abc', scripts: { test: 'echo ok' } }),
     });
@@ -149,7 +149,7 @@ test('unit:tests/package-manager.test.ts — local and build-machine trials run 
 
     const remoteRun: ChildRun = (command, args, options) => defaultChildRun(command, args, {
       ...options,
-      env: { ...process.env, ...options?.env, PATH: `${fixture.bin}:${process.env.PATH}`, ...(command === 'sh' ? { GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' } : {}) },
+      env: { ...process.env, ...options?.env, PATH: `${fixture.bin}:${process.env.PATH}`, ...(command === 'sh' ? { MAINWORKS_PROBE_SAMPLE_SECONDS: '0' } : {}) },
     });
     const remoteTrial = await runTrial({
       root, base: await temporaryDirectory('parity-remote', tmpdir()), mergeSha: merged.mergeSha, baseTip: base,

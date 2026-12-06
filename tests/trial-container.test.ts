@@ -131,7 +131,7 @@ for (const signal of ['SIGTERM', 'SIGKILL'] as const) test(`integration:worker-h
     assert.ok(existsSync(beat), 'the background writer started before cancellation');
   } finally { child.kill(signal); await closed; }
   await assertWriterStopped(beat);
-  if (!existsSync('/etc/graphyard-trial')) {
+  if (!existsSync('/etc/mainworks-trial')) {
     const id = await readFile(join(allocation, 'container-id'), 'utf8');
     await until(async () => {
       try { await defaultChildRun('docker', ['--host', 'unix:///var/run/docker.sock', 'inspect', id]); return false; }

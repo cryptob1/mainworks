@@ -18,16 +18,16 @@ import { Store } from '../src/store.js';
 
 // GY-3496: a flat-plan account on a model nobody priced reads 'flat plan', not 'price unknown', and
 // the sessions an unmetered runtime ran collapse to one line per account, outside the totals.
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
 const token = `coordinator-token-${'y'.repeat(32)}`;
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 let store: Store, url: string, root: string;
 
 useTestStore('usage-counted-or-flat', { credentials: [{ ...coordinator, token }] }, async ctx => {
   ({ store, url } = ctx);
   ctx.engine.gitRunner = null;
-  await mkdir(join(process.cwd(), '.graphyard'), { recursive: true });
-  const scratch = await temporaryDirectory('usage-counted-or-flat', join(process.cwd(), '.graphyard'));
+  await mkdir(join(process.cwd(), '.mainworks'), { recursive: true });
+  const scratch = await temporaryDirectory('usage-counted-or-flat', join(process.cwd(), '.mainworks'));
   root = await temporaryDirectory('coordinator', scratch);
   (await gitRepo({ root })).git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
   await setupMaster(root, { url, token, cliPath: launcher, credentialDirectory: await temporaryDirectory('credentials', scratch), run: { worktreeRoot: await temporaryDirectory('checkouts', scratch) } });

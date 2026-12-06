@@ -8,7 +8,7 @@ import { openSetting, settingOf } from './settings-row';
 
 const brief = { markdown: '# Mainworks\n\n## Problem\n\nShipping needs a coordinator.\n\n- a bullet\n- another bullet\n\n## Users\n\nThe owner.', updatedAt: new Date(NOW).toISOString(), history: [] };
 const delivery = { previews: 'local', candidateMaxChanges: null, productionVerification: false, mode: 'local-compose', applications: [], cases: {} };
-const app = { url: null, refused: null, missing: 'No app address set: add "app": { "url": "https://..." } to graphyard.json with the tailnet or public address teammates open', machine: 'vishrog', commit: null, deployedAt: null };
+const app = { url: null, refused: null, missing: 'No app address set: add "app": { "url": "https://..." } to mainworks.json with the tailnet or public address teammates open', machine: 'vishrog', commit: null, deployedAt: null };
 
 async function open(page: Page) {
   await page.clock.setFixedTime(new Date(NOW));
@@ -58,7 +58,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
   await expect(main.getByText('No app to preview yet.', { exact: true })).toBeVisible();
   const deliveryText = await main.innerText();
   expect(deliveryText).not.toContain('delivery.applications');
-  await expect(main.locator('[data-app-missing]')).toContainText('graphyard.json');
+  await expect(main.locator('[data-app-missing]')).toContainText('mainworks.json');
   await expect(main.locator('dt', { hasText: /^Mode$/ })).toHaveCount(0);
   // GY-4551: an install is reached only locally or on its owner's tailnet: no public link setting.
   await expect(main.getByRole('region', { name: 'Public link' })).toHaveCount(0);

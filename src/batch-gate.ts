@@ -1,6 +1,6 @@
 // Concern: the batch gate on main (GY-3119). Merged work is verified together, one batch at a time,
 // in the private trial container before anything serves it. Passing commits are recorded in
-// .graphyard/main-gate.json; failing checks are re-run once (passes file flakes; open flaky items
+// .mainworks/main-gate.json; failing checks are re-run once (passes file flakes; open flaky items
 // exempt without rerun, and spare smoke its rerun, GY-4950), known-red checks are probed on the verified commit, and confirmed failures
 // bisect by halving prefixes and revert the culprit (preferring a forward fix on newest main, GY-4337; GY-4900: smoke is judged by its failing step against the verified commit and never excused as flaky).
 // A loop restart adopts the in-flight batch as cut (GY-3135). The verdict blocks only on the build and the
@@ -83,7 +83,7 @@ type OwnedLanding = ServeLanding & { item: Work };
 
 /** GY-3840: a release check's items and the test files it caught failing (that failed again and pass on the verified commit). */
 export interface ReleaseSweep { at: string; /** The batch tip the check ran on. */ tip?: string; items: string[]; failed: string[] }
-/** The gate's persisted state in `.graphyard/main-gate.json`. */
+/** The gate's persisted state in `.mainworks/main-gate.json`. */
 export interface GateRecord {
   repository: string | null;
   verified: string | null;
@@ -300,7 +300,7 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
   if (tip === verified) return { outcome: 'idle' };
   const held = record.held, serving = ports.servingCommit?.() ?? null, rerun = !!ports.servingCommit && !!held && masterFault(held.reason) && held.serving !== serving;
   if (held && held.tip === tip && !timeoutHold(held) && !rerun) return { outcome: 'idle' };
-  if (held) { record.held = null; record.attempt = { recuts: 0, timeouts: 0 }; if (rerun) delete record.results[verified]?.['e2e:graphyard-feature-map']; }
+  if (held) { record.held = null; record.attempt = { recuts: 0, timeouts: 0 }; if (rerun) delete record.results[verified]?.['e2e:mainworks-feature-map']; }
   if (!adopted && gateFailedNamingNoTest(record, tip) && ports.now() - Date.parse(record.lastOutcome!.finishedAt) < gateNoTestRetryMs) return { outcome: 'idle' };
   const at = () => iso(ports.now());
   const landings = await ports.landings(verified, tip), files = adopted?.files?.length ? adopted.files : await ports.files(verified, tip);
@@ -425,10 +425,10 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
         smoke = judgeSmoke(failsThere.includes(smokeProof) ? stepAt(verified, smokeProof) : null, stepAt(tip, smokeProof));
       }
       const probed: string[] = [];
-      for (const check of again) if (check === 'e2e:graphyard-feature-map' || check.startsWith('test:') || (check.startsWith('e2e:') && !(await mustPass()).has(check))) probed.push(check);
+      for (const check of again) if (check === 'e2e:mainworks-feature-map' || check.startsWith('test:') || (check.startsWith('e2e:') && !(await mustPass()).has(check))) probed.push(check);
       await probe(probed);
       for (const check of again) ((check === smokeProof ? !!smoke?.known : probed.includes(check) && !!record.results[verified]![check]) ? knownRed : confirmed).push(check);
-      if (knownRed.includes('e2e:graphyard-feature-map')) return hold(`Master fault: ${record.repository}'s real application feature check already fails on the verified commit; repair its serve and feature map before verifying this batch.`);
+      if (knownRed.includes('e2e:mainworks-feature-map')) return hold(`Master fault: ${record.repository}'s real application feature check already fails on the verified commit; repair its serve and feature map before verifying this batch.`);
       await fileWithHostCauses(ports, record, at, knownRed, seenAssertion, `The batch gate on ${short(tip)} and verified commit ${short(verified)}`, rest =>
         rest.map(check => checkFailure('known-red', check, `${check.startsWith('test:') ? `The test ${check.slice(5)}` : `The E2E case ${check.slice(4)}`} fails on the verified commit ${short(verified)} and on ${short(tip)}. The batch gate exempts it until it is fixed.${failureAt(tip, check)}`)));
     }

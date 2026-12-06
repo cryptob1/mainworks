@@ -40,7 +40,7 @@ useTestStore('release-recorded-hold-edit', { leaseSeconds: 300, repository: repo
 test('integration:release-recorded-hold-edit — the loop releases an unheld item as "loop" with a reason, skips a held one until an identity releases it, and a description edit is history and reaches the leased worker', async () => {
   const free = await file('Free item'), held = await file('Held item', { hold: true });
   const profile = { name: 'one', principal: worker.id, agentName: 'agent-one', mode: 'launch', kind: 'claude', credentialFile: '/srv/one.token', agentArgs: [], approvals: 'auto', environment: {} } as WorkerProfile;
-  const config = loopConfig({ url, credentialFile: '/outside/c.token', cliPath: '/outside/graphyard.mjs', repository, hostId: 'h', masterAgentName: 'm', autoMerge: true, mergeMethod: 'merge', operatorAgent: { id: loopId, credentialFile: '/outside/o.token' }, workers: [profile, { ...profile, name: 'two', agentName: 'agent-two' }] });
+  const config = loopConfig({ url, credentialFile: '/outside/c.token', cliPath: '/outside/mainworks.mjs', repository, hostId: 'h', masterAgentName: 'm', autoMerge: true, mergeMethod: 'merge', operatorAgent: { id: loopId, credentialFile: '/outside/o.token' }, workers: [profile, { ...profile, name: 'two', agentName: 'agent-two' }] });
   const effects = loopEffects({
     snapshot: async () => { const snapshot = await call(token(coordinator.id), 'GET', 'work-snapshot'); return { work: snapshot.work as Work[], now: snapshot.now }; },
     release: (item, reason) => call(agentToken, 'POST', `work/${item.id}/ready`, { expectedRevision: item.revision, reason, by: 'loop' }),

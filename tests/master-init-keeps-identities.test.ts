@@ -7,17 +7,17 @@ import { fileURLToPath } from 'node:url';
 import { atomicPrivateWrite, loadStoredMasterConfig, setupMaster } from '../src/master/config.js';
 import { loopConfig } from './helpers/loop-fixture.js';
 
-// GY-1918: `master init` rebuilt .graphyard/master.json field by field and dropped every field its
+// GY-1918: `master init` rebuilt .mainworks/master.json field by field and dropped every field its
 // own list did not name — the operator-agent and approver identities `master autonomy --apply`
 // records among them — and `up`'s master-loop step reruns `master init` on every start, after
 // master-autonomy has run, so every rerun unprovisioned the identities and the loop's acceptance
 // step returned silently, stranding every goal in acceptance-drafting with no attention item.
 // setupMaster now keeps every field of the previous config it does not itself set.
 
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const coordinatorToken = 'coordinator-token-'.padEnd(40, 'x');
 const rerunToken = 'rerun-token-'.padEnd(40, 'y');
-const config = (root: string) => join(root, '.graphyard/master.json');
+const config = (root: string) => join(root, '.mainworks/master.json');
 
 const coordinatorStatus = (overrides: Record<string, unknown> = {}) => async () =>
   new Response(JSON.stringify({ actor: { id: 'master', role: 'coordinator' }, repository: 'owner/project', baseBranch: 'main', githubAppId: 1234, ...overrides }));
@@ -26,8 +26,8 @@ const coordinatorStatus = (overrides: Record<string, unknown> = {}) => async () 
 async function applyAutonomyIdentities(root: string, credentials: string, extra: Record<string, unknown> = {}) {
   const stored = await loadStoredMasterConfig(root);
   await atomicPrivateWrite(config(root), loopConfig({ ...stored, supervision: 'autonomous',
-    operatorAgent: { id: 'graphyard-master-project-operator', credentialFile: join(credentials, 'masters', 'operator.token') },
-    approver: { id: 'graphyard-approver-project', credentialFile: join(credentials, 'masters', 'approver.token') }, ...extra }));
+    operatorAgent: { id: 'mainworks-master-project-operator', credentialFile: join(credentials, 'masters', 'operator.token') },
+    approver: { id: 'mainworks-approver-project', credentialFile: join(credentials, 'masters', 'approver.token') }, ...extra }));
 }
 
 test('unit:master-init-keeps-identities — a master init rerun keeps the operator-agent identity byte-equal while updating the fields init owns', async () => {
@@ -35,12 +35,12 @@ test('unit:master-init-keeps-identities — a master init rerun keeps the operat
   await applyAutonomyIdentities(root, credentials);
   const before = JSON.parse(await readFile(config(root), 'utf8'));
   assert.equal(before.supervision, 'autonomous');
-  assert.deepEqual(before.operatorAgent, { id: 'graphyard-master-project-operator', credentialFile: join(credentials, 'masters', 'operator.token') });
+  assert.deepEqual(before.operatorAgent, { id: 'mainworks-master-project-operator', credentialFile: join(credentials, 'masters', 'operator.token') });
 
   // The rerun `up`'s master-loop step makes: fresh coordinator credential, another launcher, and a
   // control plane reporting a different base branch and GitHub App id.
   const secondLauncher = join(credentials, 'launcher-b.mjs'); await writeFile(secondLauncher, 'export {}\n');
-  await setupMaster(root, { url: 'https://graphyard.example', token: rerunToken, cliPath: secondLauncher, credentialDirectory: credentials, hostId: 'machine-b' }, coordinatorStatus({ baseBranch: 'develop', githubAppId: 5678 }) as typeof fetch);
+  await setupMaster(root, { url: 'https://mainworks.example', token: rerunToken, cliPath: secondLauncher, credentialDirectory: credentials, hostId: 'machine-b' }, coordinatorStatus({ baseBranch: 'develop', githubAppId: 5678 }) as typeof fetch);
   const after = JSON.parse(await readFile(config(root), 'utf8'));
   const kept = await loadStoredMasterConfig(root);
   assert.equal(JSON.stringify(after.operatorAgent), JSON.stringify(before.operatorAgent), 'the operator-agent identity survives byte-equal');
@@ -64,14 +64,14 @@ test('unit:master-init-keeps-unowned-fields — every previous field init does n
     supervision: 'supervised' as const, operatorLogin: 'vish',
     environments: [{ name: 'host-claude', kind: 'claude' as const, home: '/opt/agent-home/claude' }],
     herdrInstance: { configHome: '/opt/herdr-config', session: 'gy' },
-    upstream: { url: 'https://upstream.example', credentialFile: '/opt/graphyard/upstream.token' },
+    upstream: { url: 'https://upstream.example', credentialFile: '/opt/mainworks/upstream.token' },
     invariants: loopConfig({ invariants: {} }).invariants,
     deliverySpeed: { readyToMergedP90Ms: 7_200_000, mergedToProductionP90Ms: 28_800_000 },
     reviewRoundCap: 3, mergeQueue: { rerunFailedChecks: 2 },
   };
   await applyAutonomyIdentities(root, credentials, unowned);
   const before = JSON.parse(await readFile(config(root), 'utf8'));
-  await setupMaster(root, { url: 'https://graphyard.example', token: coordinatorToken, cliPath: launcher, credentialDirectory: credentials }, coordinatorStatus() as typeof fetch);
+  await setupMaster(root, { url: 'https://mainworks.example', token: coordinatorToken, cliPath: launcher, credentialDirectory: credentials }, coordinatorStatus() as typeof fetch);
   const after = JSON.parse(await readFile(config(root), 'utf8'));
   for (const field of Object.keys(unowned)) assert.deepEqual(after[field], before[field], `${field} survives the re-init unchanged`);
   assert.deepEqual(after.operatorAgent, before.operatorAgent, 'the operator-agent identity survives beside them');

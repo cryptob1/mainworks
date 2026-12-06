@@ -299,7 +299,7 @@ test('mobile sign out is reachable and removes the session', async ({ page }) =>
   await page.locator('details.account-menu > summary').click();
   await expect(signOut).toBeVisible(); await signOut.click();
   await expect(page.getByLabel('Access token')).toBeVisible();
-  expect(await page.evaluate(() => sessionStorage.getItem('graphyard-token'))).toBeNull();
+  expect(await page.evaluate(() => sessionStorage.getItem('mainworks-token'))).toBeNull();
 });
 
 async function checkDialog(page: Page, trigger: ReturnType<Page['getByRole']>) {
@@ -538,7 +538,7 @@ test('releases view labels verification precisely, shows membership and reports 
     coverage: {}, verification: { generation: 2, status: 'mismatched', reasons: ['Instance api-1 of api runs sha256:ffff instead of sha256:1111'], interval: null, evaluatedAt: '2026-01-01T00:01:00Z', verifiedAt: null },
     incidents: [{ id: 'incident', generation: 1, releaseId: 'release-0', releaseRevision: 1, at: '2025-12-31T01:00:00Z', observationId: 'obs', reasons: ['Instance api-1 of api is unhealthy'] }], cursor: 9, lastNotification: { at: '2026-01-01T00:00:30Z', provider: 'railway', payloadHash: 'x' } };
   const rollback = { id: 'rollback-1', environmentId: 'production', environmentRevision: 1, generation: 2, failed: { releaseId: 'release-0', releaseRevision: 1, generation: 1, manifestHash: 'g', incidentIds: ['incident'] }, target: { releaseId: 'release-1', releaseRevision: 1, manifestHash: 'h', approvalId: null, verifiedAt: '2025-12-30T00:00:00Z' },
-    reason: 'Incident', automatic: true, requestedBy: 'graphyard', requestedAt: '2026-01-01T00:00:00Z', repairWorkId: null, state: 'applied', verifiedAt: null, interval: null, history: [],
+    reason: 'Incident', automatic: true, requestedBy: 'mainworks', requestedAt: '2026-01-01T00:00:00Z', repairWorkId: null, state: 'applied', verifiedAt: null, interval: null, history: [],
     operation: { id: 'op-12345678', registration: { id: 'rollback', revision: 1 }, principal: 'railway-rollback', epoch: 1, fencing: 'provider', claimedAt: '2026-01-01T00:00:10Z', precondition: { environment: 'production', generation: 2, expectedRunning: 'g', token: 't' }, outcome: 'applied', settledAt: '2026-01-01T00:00:40Z', providerOperationId: 'dep-9', detail: null, resolvedBy: null, evidence: null, reports: [] } };
   await page.route('**/api/delivery', route => route.fulfill(fail ? { status: 503, json: { error: 'Delivery state unavailable' } } : { json: { environments: [environment], releases: [release], rollbacks: [rollback], now: '2026-01-01T00:02:00Z' } }));
   await login(page); await openPage(page, 'Work', 'Releases');

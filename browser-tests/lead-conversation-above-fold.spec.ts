@@ -11,7 +11,7 @@ import { openSetting } from './settings-row';
 test('e2e:lead-conversation-above-fold', async ({ browser }, info) => {
   test.setTimeout(900_000);
   const site = await temporaryDirectory('lead-viewport');
-  await symlink(process.env.GRAPHYARD_BROWSER_DIST!, join(site, 'dist'));
+  await symlink(process.env.MAINWORKS_BROWSER_DIST!, join(site, 'dist'));
   const child = fork(resolve('tests/helpers/lead-viewport-server.ts'), [site], { execArgv: ['--import', 'tsx'], stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
   const ready = once(child, 'message');
   const failed = once(child, 'exit').then(([code]) => { throw new Error(`Workload server exited: ${code}`); });

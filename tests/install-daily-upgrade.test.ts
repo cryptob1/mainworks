@@ -21,7 +21,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 // the latest batch-gate-verified commit at least daily, on the deploy watch's own pass. The unit
 // cases prove the record, the failed upgrade's behaviour and what master status and the daily
 // diagnostics read; the e2e case runs the real loop for Mainworks's own repository (the gate
-// publishing refs/graphyard/verified) and a second install's watch upgrading to exactly that
+// publishing refs/mainworks/verified) and a second install's watch upgrading to exactly that
 // commit, never an unverified main tip.
 
 const a = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', b = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', c = 'cccccccccccccccccccccccccccccccccccccccc';
@@ -53,7 +53,7 @@ test('unit:tests/install-daily-upgrade.test.ts — an install for another reposi
   assert.equal(outcome, 'deployed');
   assert.equal(readDeployRecord(deployRecordPath(root))?.tip, b, 'the verified commit is served');
   const control = readControlPlaneRecord(controlPlaneRecordPath(root));
-  assert.ok(control, 'the watch writes .graphyard/control-plane.json');
+  assert.ok(control, 'the watch writes .mainworks/control-plane.json');
   assert.deepEqual(
     { commit: control!.commit, verified: control!.verified, failedStep: control!.failedStep, checked: !!control!.checkedAt, updated: !!control!.updatedAt, seen: !!control!.verifiedSeenAt },
     { commit: b, verified: b, failedStep: null, checked: true, updated: true, seen: true },
@@ -68,8 +68,8 @@ test('unit:tests/install-daily-upgrade.test.ts — an install for another reposi
 
   // An install gating Mainworks itself keeps following its own gate's verified commit (GY-3119).
   const own = await temporaryDirectory('install-daily-upgrade-own');
-  await mkdir(join(own, '.graphyard'), { recursive: true });
-  await writeFile(join(own, '.graphyard', 'main-gate.json'), JSON.stringify({ repository: mainworksRepository, verified: c, verifiedAt: new Date().toISOString(), inFlight: null, attempt: { recuts: 0, timeouts: 0 }, held: null, lastOutcome: null, results: {}, merges: [], catalogMs: null, diagnosticsAt: null, at: new Date().toISOString() }));
+  await mkdir(join(own, '.mainworks'), { recursive: true });
+  await writeFile(join(own, '.mainworks', 'main-gate.json'), JSON.stringify({ repository: mainworksRepository, verified: c, verifiedAt: new Date().toISOString(), inFlight: null, attempt: { recuts: 0, timeouts: 0 }, held: null, lastOutcome: null, results: {}, merges: [], catalogMs: null, diagnosticsAt: null, at: new Date().toISOString() }));
   assert.equal(await deployOnce(deployRecordPath(own), ports({ head: a, verified: b, fetched: unverified }), () => {}, mainworksRepository), 'deployed');
   assert.equal(readDeployRecord(deployRecordPath(own))?.tip, c, 'the gate\'s verified commit wins over both the upstream ref and the fetched tip');
 });
@@ -143,7 +143,7 @@ test('unit:tests/install-daily-upgrade.test.ts — master status shows the contr
   const root = await temporaryDirectory('install-daily-upgrade-status');
   await writeControlPlaneRecord(controlPlaneRecordPath(root), record({ verified: c, verifiedSeenAt: hoursAgo(26) }));
   const config = { url: 'http://127.0.0.1:5', repository: 'owner/game', credentialFile: join(root, 'coordinator.token'), hostId: 'test-host', baseBranch: 'main', workers: [], run: { intervalSeconds: 30 } } as unknown as MasterConfig;
-  await mkdir(join(root, '.graphyard'), { recursive: true });
+  await mkdir(join(root, '.mainworks'), { recursive: true });
   await writeFile(daemonStatePath(config), JSON.stringify(emptyDaemonState(config)));
   const report = await masterStatusReport(root, config, async () => ({ work: [], now: new Date().toISOString() }), async () => `${b}\n`);
   assert.equal(report.controlPlaneUpdate?.commit, b.slice(0, 12), 'master status shows the control plane\'s Mainworks commit');
@@ -203,7 +203,7 @@ test('e2e:install-daily-upgrade — an install for another repository upgrades i
     await cycleUntil(loop, 'the gate verifies it', () => readGateRecord(gateRecordPath(yard.checkout))?.verified === yard.main());
     const verified = yard.main();
     assert.notEqual(verified, yard.base, 'the verified commit is the landed merge, not the rollout base');
-    assert.equal(verifiedRef(), verified, 'the batch gate publishes its verified commit at refs/graphyard/verified');
+    assert.equal(verifiedRef(), verified, 'the batch gate publishes its verified commit at refs/mainworks/verified');
     loop.gating(false);
     const second = await yard.submit('An unverified main tip', { 'site/index.html': '<!doctype html><title>unverified</title>\n' });
     await cycleUntil(loop, `${second.key} lands unverified`, async () => (await yard.work()).find(item => item.id === second.id)?.stage === 'done');

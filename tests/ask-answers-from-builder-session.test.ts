@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -168,19 +169,19 @@ test('integration:ask-answers-from-builder-session — ask from a confined Build
       XDG_CONFIG_HOME: readonlyConfig,
       XDG_STATE_HOME: readonlyState,
       NODE_COMPILE_CACHE: compileCache,
-      MAINWORKS_URL: url,
-      MAINWORKS_TOKEN: tokens.worker,
-      MAINWORKS_HOST_ID: HOST,
-      GRAPHYARD_HERDR_AGENT_KIND: 'agy',
+      [legacyPrefix + "_URL"]: url,
+      [legacyPrefix + "_TOKEN"]: tokens.worker,
+      [legacyPrefix + "_HOST_ID"]: HOST,
+      MAINWORKS_HERDR_AGENT_KIND: 'agy',
     };
     for (const key of [
-      'GRAPHYARD_URL',
-      'GRAPHYARD_TOKEN',
-      'GRAPHYARD_TOKEN_FILE',
-      'GRAPHYARD_HOST_ID',
-      'GRAPHYARD_ASK_RUNTIME',
+      'MAINWORKS_URL',
+      'MAINWORKS_TOKEN',
       'MAINWORKS_TOKEN_FILE',
+      'MAINWORKS_HOST_ID',
       'MAINWORKS_ASK_RUNTIME',
+      (legacyPrefix + "_TOKEN_FILE"),
+      (legacyPrefix + "_ASK_RUNTIME"),
       'CLAUDE_CONFIG_DIR',
       'CODEX_HOME',
       'CURSOR_CONFIG_DIR',

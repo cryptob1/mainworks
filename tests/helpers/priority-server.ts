@@ -30,7 +30,7 @@ export async function priorityServer() {
 export async function nextPriorityDispatch(f: Awaited<ReturnType<typeof priorityServer>>) {
   const directory = await temporaryDirectory('priority-dispatch');
   const credential = join(directory, 'worker.token'); await writeFile(credential, f.tokens.worker, { mode: 0o600 });
-  const cli = fileURLToPath(new URL('../../bin/graphyard.mjs', import.meta.url));
+  const cli = fileURLToPath(new URL('../../bin/mainworks.mjs', import.meta.url));
   const master = masterConfigSchema.parse({ version: 1, url: f.url, credentialFile: credential, cliPath: cli, repository: 'owner/project', baseBranch: 'main', githubAppId: 1234, hostId: 'test-host', masterAgentName: 'test-master', workers: [{ name: 'only-worker', principal: 'worker', agentName: 'worker', mode: 'launch', kind: 'codex', credentialFile: credential }] });
   const launched: string[] = [];
   const launcher = new Launcher();

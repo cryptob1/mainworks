@@ -39,7 +39,7 @@ test('e2e:reclaim-unregistered-worktree — the loop removes an ended attempt\'s
     const filed = await ok(operator, 'work', { why: 'w', simplest: 's', title, type: 'chore',
       criteria: [{ id: 'AC-1', text: 'Works', proofs: ['e2e:reclaim-unregistered-worktree'] }] }) as Work;
     await ok(operator, `work/${filed.id}/ready`, {});
-    const branch = `graphyard/${filed.key.toLowerCase()}-1`;
+    const branch = `mainworks/${filed.key.toLowerCase()}-1`;
     const directory = path(filed.key);
     await mkdir(dirname(directory), { recursive: true });
     git(['worktree', 'add', '-q', '-b', branch, directory]);
@@ -54,7 +54,7 @@ test('e2e:reclaim-unregistered-worktree — the loop removes an ended attempt\'s
     await ok(worker, `work/${filed.id}/workspace`, { epoch: claimed.epoch, host: HOST, path: directory, branch });
     return { filed, directory };
   };
-  const root = join(install, '.graphyard', 'worktrees');
+  const root = join(install, '.mainworks', 'worktrees');
   const ended = await prepare('Ended attempt', key => join(root, `${key}-1`));
   const outside = await prepare('Outside root', key => join(install, 'elsewhere', `${key}-1`));
   // Git forgets the ended attempt's and the outside path's worktrees, leaving their directories.
@@ -63,8 +63,8 @@ test('e2e:reclaim-unregistered-worktree — the loop removes an ended attempt\'s
   await new Promise(resolve => setTimeout(resolve, 1_200)); // the one-second leases lapse: those attempts have ended
   const live = await prepare('Live attempt', key => join(root, `${key}-1`));
 
-  const config = loopConfig({ url, credentialFile: join(install, 'coordinator.token'), cliPath: '/bin/graphyard', repository: 'owner/reclaim-unregistered', hostId: HOST, masterAgentName: 'graphyard-master-reclaim', githubAppId: undefined });
-  const snapshot = () => apiOk(url, token(coordinator), 'work-snapshot', { headers: { 'X-Graphyard-View': 'coordination' } }) as Promise<{ work: Work[]; now: string }>;
+  const config = loopConfig({ url, credentialFile: join(install, 'coordinator.token'), cliPath: '/bin/mainworks', repository: 'owner/reclaim-unregistered', hostId: HOST, masterAgentName: 'mainworks-master-reclaim', githubAppId: undefined });
+  const snapshot = () => apiOk(url, token(coordinator), 'work-snapshot', { headers: { 'X-Mainworks-View': 'coordination' } }) as Promise<{ work: Work[]; now: string }>;
   const real = daemonEffects(install, config, { snapshot, mutate: async () => undefined });
   const effects = { ...real, ...loopEffects({
     snapshot: real.snapshot, persist: real.persist, dispatchTick: async () => {}, sweepCheckouts: async () => {},

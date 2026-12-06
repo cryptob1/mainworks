@@ -20,7 +20,7 @@ function held(reason = failure()): Work {
     mergeLedger: { key: 'GY-1', state: 'refused', head, baseTip: base, mergeSha: 'c'.repeat(40), risk: null, intentAt: at, pushedAt: null, observedTip: null, refusal: { kind: 'merge', reason }, events: 3 } });
 }
 async function fixture(visible = true) {
-  const { directory, config } = await loopConfigWithToken('master-stalled-wake', { cliPath: '/bin/graphyard', hostId: 'test-host', masterAgentName: 'master' });
+  const { directory, config } = await loopConfigWithToken('master-stalled-wake', { cliPath: '/bin/mainworks', hostId: 'test-host', masterAgentName: 'master' });
   const prompts: string[] = [], launches: string[] = [];
   let work = [held()], fail = false, now = Date.parse(at);
   let external: ReturnType<typeof dispatchCauses> = [];

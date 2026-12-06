@@ -195,19 +195,19 @@ async function readFacts(git: Git, wanted: Map<string, string>, cacheDir: string
 }
 
 interface Override { name: string; paths?: string[]; kind?: Component['kind']; responsibility?: string; service?: string }
-/** The graphyard.json `architecture` block; each malformed part is a warning and is ignored. */
+/** The mainworks.json `architecture` block; each malformed part is a warning and is ignored. */
 function readOverrides(text: string | undefined, warnings: string[]): { components: Override[]; exclude: string[] } {
   const result = { components: [] as Override[], exclude: [] as string[] };
   if (text === undefined) return result;
   let config: unknown;
-  try { config = JSON.parse(text); } catch { warnings.push('graphyard.json is not valid JSON; the architecture block is ignored'); return result; }
+  try { config = JSON.parse(text); } catch { warnings.push('mainworks.json is not valid JSON; the architecture block is ignored'); return result; }
   const block = (config as { architecture?: unknown })?.architecture;
   if (block === undefined) return result;
-  if (!block || typeof block !== 'object' || Array.isArray(block)) { warnings.push('graphyard.json architecture must be an object; it is ignored'); return result; }
+  if (!block || typeof block !== 'object' || Array.isArray(block)) { warnings.push('mainworks.json architecture must be an object; it is ignored'); return result; }
   const { components = [], exclude = [] } = block as { components?: unknown; exclude?: unknown };
-  if (!Array.isArray(exclude) || exclude.some(entry => typeof entry !== 'string')) warnings.push('graphyard.json architecture.exclude must be a list of paths; it is ignored');
+  if (!Array.isArray(exclude) || exclude.some(entry => typeof entry !== 'string')) warnings.push('mainworks.json architecture.exclude must be a list of paths; it is ignored');
   else result.exclude = exclude.map(entry => entry.replace(/\/+$/, ''));
-  if (!Array.isArray(components)) { warnings.push('graphyard.json architecture.components must be a list; it is ignored'); return result; }
+  if (!Array.isArray(components)) { warnings.push('mainworks.json architecture.components must be a list; it is ignored'); return result; }
   components.forEach((entry: any, index) => {
     const problem = !entry || typeof entry !== 'object' ? 'must be an object'
       : typeof entry.name !== 'string' || !entry.name.trim() ? 'name must be a non-empty string'
@@ -215,7 +215,7 @@ function readOverrides(text: string | undefined, warnings: string[]): { componen
       : entry.kind !== undefined && !['module', 'library'].includes(entry.kind) ? 'kind must be module or library'
       : entry.responsibility !== undefined && typeof entry.responsibility !== 'string' ? 'responsibility must be a string'
       : entry.service !== undefined && typeof entry.service !== 'string' ? 'service must be a string' : null;
-    if (problem) warnings.push(`graphyard.json architecture.components[${index}]: ${problem}; it is ignored`);
+    if (problem) warnings.push(`mainworks.json architecture.components[${index}]: ${problem}; it is ignored`);
     else result.components.push({ ...entry, paths: entry.paths?.map((path: string) => path.replace(/\/+$/, '')) });
   });
   return result;
@@ -255,7 +255,7 @@ export interface ExtractOptions {
 const kept = (path: string) => !path.split('/').slice(0, -1).some(segment => skippedSegment.test(segment));
 /** GY-4976: whether a change to this path can change the document; a merge touching none of them maps to the previous revision's. */
 export const affectsArchitecture = (path: string) => kept(path) && (posix.basename(path) === 'package.json' || /(^|\/)readme\.md$/i.test(path)
-  || (sourcePattern.test(path) && !testPattern.test(path)) || path === 'graphyard.json' || path === 'pnpm-workspace.yaml'
+  || (sourcePattern.test(path) && !testPattern.test(path)) || path === 'mainworks.json' || path === 'pnpm-workspace.yaml'
   || defaultExtractors.some(extractor => extractor.files?.(path)));
 
 export async function extractArchitecture(options: ExtractOptions & { maxReads: number }): Promise<ArchitectureDocument | PartialExtraction>;
@@ -274,14 +274,14 @@ export async function extractArchitecture(options: ExtractOptions): Promise<Arch
   const readmes = [...paths].filter(path => /(^|\/)readme\.md$/i.test(path) && kept(path));
   const extractors = options.extractors ?? defaultExtractors;
   const deployFiles = new Map(extractors.map(extractor => [extractor, [...paths].filter(path => extractor.files?.(path) && kept(path) && !sourcePattern.test(path))]));
-  const wanted = new Map([...manifests, ...sources, ...readmes, ...[...deployFiles.values()].flat(), 'graphyard.json', 'pnpm-workspace.yaml'].filter(path => tree.has(path)).map(path => [path, tree.get(path)!]));
+  const wanted = new Map([...manifests, ...sources, ...readmes, ...[...deployFiles.values()].flat(), 'mainworks.json', 'pnpm-workspace.yaml'].filter(path => tree.has(path)).map(path => [path, tree.get(path)!]));
   const { facts, stats, remaining } = await readFacts(git, wanted, options.cacheDir, extractors, options.maxReads);
   if (remaining) return { schema: 'mainworks.architecture/1', revision, partial: true, stats: { ...stats, blobs_remaining: remaining } };
   const text = (path: string) => tree.has(path) ? (facts(path) as { text: string }).text : undefined;
   const source = (path: string) => facts(path) as SourceFacts;
 
   const warnings: string[] = [];
-  const overrides = readOverrides(text('graphyard.json'), warnings);
+  const overrides = readOverrides(text('mainworks.json'), warnings);
   const json = (path: string) => { try { return JSON.parse(text(path) ?? 'null'); } catch { warnings.push(`${path} is not valid JSON; it is read as no manifest`); return null; } };
   const rootManifest = json('package.json');
   const globs = workspaceGlobs(rootManifest, text('pnpm-workspace.yaml'));

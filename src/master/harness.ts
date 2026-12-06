@@ -1,3 +1,5 @@
+import { legacyPrefix } from '../../bin/legacy-names.mjs';
+import { legacyName } from '../../bin/legacy-names.mjs';
 export { humanOnlyDecisions } from '../model/human-request.js';
 // Concern: session and worker harness permissions, and starting the master session.
 import { itemLeadBrief } from '../review-prompt.js';
@@ -42,7 +44,7 @@ function withMasterOwnedRules(plan: HarnessPlan, config: MasterConfig, root: str
   const workflows = [config.run.proofWorkflow, config.run.smokeWorkflow].filter((name): name is string => !!name);
   const units = installUnitRules(root, unitDirectory);
   const owned: HarnessRule[] = [
-    { rule: 'Read(./.graphyard/master.json)', why: 'Read the master configuration the loop runs from: profiles, agent environments, run settings. It holds paths to credentials, never their values. Changing it goes through master config, which writes only the fields the master owns.' },
+    { rule: 'Read(./.mainworks/master.json)', why: 'Read the master configuration the loop runs from: profiles, agent environments, run settings. It holds paths to credentials, never their values. Changing it goes through master config, which writes only the fields the master owns.' },
     ...units.allow,
     // Railway deploys each application from git on its own; Mainworks observes each app's versionUrl.
     { rule: 'Bash(railway status:*)', why: 'Railway deploys from git and Mainworks observes each app\'s versionUrl: read which release a service serves when master status names it lagging or failed.' },
@@ -80,12 +82,12 @@ function installUnitRules(root: string, unitDirectory: string): { allow: Harness
     { rule: `Bash(journalctl --user -u ${master}:*)`, why: 'Read the loop\'s launch, failover and refusal log; the unit is pinned to the loop\'s own.' },
   ];
   const why = 'Another Mainworks installation on this host owns this unit; restarting, stopping or enabling it would disrupt that install\'s loop (GY-1441).';
-  const shapes = units.alias ? ['graphyard-master-*'] : [`${legacyLoopUnit}*`, 'graphyard-master'];
+  const shapes = units.alias ? ['mainworks-master-*'] : [`${legacyLoopUnit}*`, 'mainworks-master'];
   const others: string[] = [];
   try {
     for (const name of readdirSync(unitDirectory)) {
       if (name === master) continue;
-      if (/^(?:graphyard|mainworks)-master[A-Za-z0-9._-]*\.service$/.test(name)) others.push(name, `${name} *`, name.replace(/\.service$/, ''));
+      if (new RegExp("^(?:" + legacyName + "|mainworks)-master[A-Za-z0-9._-]*\\.service$", "").test(name)) others.push(name, `${name} *`, name.replace(/\.service$/, ''));
     }
   } catch { /* no unit directory: only the structural shapes apply */ }
   const own = allow.map(entry => /^Bash\((.*)\)$/.exec(entry.rule)![1].replace(/:\*$/, ''));
@@ -113,9 +115,9 @@ export function sessionHarnessPlan(input: SessionHarnessInput): HarnessPlan {
   const cli = `node ${input.cliPath}`;
   const secrets: HarnessRule[] = [
     ...[...new Set(input.credentialDirectories)].sort().map(directory => ({ rule: `Read(/${directory}/**)`, why: 'Mainworks credentials live here; the session uses its own through the CLI and never reads their bytes.' })),
-    { rule: 'Read(./.graphyard/connection.json)', why: 'Holds an individual Mainworks credential.' },
-    { rule: 'Read(./.graphyard/credentials.json)', why: 'Holds local principal credentials.' },
-    { rule: 'Read(./.graphyard/github-app.json)', why: 'Holds the control-plane App private key.' },
+    { rule: 'Read(./.mainworks/connection.json)', why: 'Holds an individual Mainworks credential.' },
+    { rule: 'Read(./.mainworks/credentials.json)', why: 'Holds local principal credentials.' },
+    { rule: 'Read(./.mainworks/github-app.json)', why: 'Holds the control-plane App private key.' },
     // GY-3711: a fresh install keeps the same files in .mainworks.
     { rule: 'Read(./.mainworks/connection.json)', why: 'Holds an individual Mainworks credential.' },
     { rule: 'Read(./.mainworks/credentials.json)', why: 'Holds local principal credentials.' },
@@ -257,7 +259,7 @@ export async function startMaster(root: string, kind: WorkerProfile['kind'], age
   if (!kind) throw new Error('Choose a supported master agent kind');
   const config = await loadMasterConfig(root);
   const memory = await readProjectMemory(root).catch(() => null);
-  const masterRetry = `mainworks master start ${kind}, once masterAgentName in .graphyard/master.json is a name Herdr can launch`;
+  const masterRetry = `mainworks master start ${kind}, once masterAgentName in .mainworks/master.json is a name Herdr can launch`;
   const name = nameForLaunch(masterRetry, () => config.masterAgentName);
   if (agents.some(agent => agent.name === name)) throw new Error(`Master agent ${name} is already visible in Herdr; the loop supervises the live master session (master status, daemon.master) — close it there or in Herdr before starting another`);
   // Installation, not operator memory: the harness the master runs under learns the master's own
@@ -287,8 +289,8 @@ export async function startMaster(root: string, kind: WorkerProfile['kind'], age
     // with the product brief and then the master's own recorded lessons (GY-3274) after it.
     // The master is confined like every other launched session (GY-1658): its configuration,
     // administration and browser-flow commands run from the coordinator root with the checkout
-    // read-only, its managed .graphyard state writable; a host that cannot confine it refuses.
-    ({ delivery } = await launchSession({ name, kind, args: launch.args, text: masterPrompt(config) + masterBriefSection(memory) + masterLessonsSection(memory), workspace: config.herdrWorkspace, label: `Mainworks master · ${config.repository}`, environment: { GRAPHYARD_MASTER: '1', ...launch.environment }, run, onPane: (nextPane, nextTab) => { pane = nextPane; tabId = nextTab; }, start: { directory: root, confirm: 'follow', retry: masterRetry, environment: launch.environment, confinement: 'master', unconfined: config.run.leadSandbox === 'off', masterStateDirectory: dirname(config.credentialFile), stateDirectories, credentialMask: masterCredentialMask(config, runtimeLoginHomes(launch.environment, null, launch.kind)), herdrPaths: herdrSessionPaths(config) } }));
+    // read-only, its managed .mainworks state writable; a host that cannot confine it refuses.
+    ({ delivery } = await launchSession({ name, kind, args: launch.args, text: masterPrompt(config) + masterBriefSection(memory) + masterLessonsSection(memory), workspace: config.herdrWorkspace, label: `Mainworks master · ${config.repository}`, environment: { MAINWORKS_MASTER: '1', ...launch.environment }, run, onPane: (nextPane, nextTab) => { pane = nextPane; tabId = nextTab; }, start: { directory: root, confirm: 'follow', retry: masterRetry, environment: launch.environment, confinement: 'master', unconfined: config.run.leadSandbox === 'off', masterStateDirectory: dirname(config.credentialFile), stateDirectories, credentialMask: masterCredentialMask(config, runtimeLoginHomes(launch.environment, null, launch.kind)), herdrPaths: herdrSessionPaths(config) } }));
   } catch (error) {
     const malformedTab = (error as any)?.herdrTab as string | undefined;
     if (pane || tabId || malformedTab) try { await stopCreatedHerdrTab(pane, tabId ?? malformedTab, run); }
@@ -309,14 +311,14 @@ export function autonomyPlan(config: MasterConfig) {
   const directory = dirname(config.credentialFile), stem = basename(config.credentialFile, '.token');
   const scope = { repositories: [config.repository], workItems: ['*'] };
   return {
-    operatorAgent: { id: config.operatorAgent?.id ?? `graphyard-master-${name}-operator`.slice(0, 100), displayName: `Mainworks master for ${config.repository}`.slice(0, 100), capabilities: [...masterOperatorCapabilities], scope,
+    operatorAgent: { id: config.operatorAgent?.id ?? `mainworks-master-${name}-operator`.slice(0, 100), displayName: `Mainworks master for ${config.repository}`.slice(0, 100), capabilities: [...masterOperatorCapabilities], scope,
       credentialFile: config.operatorAgent?.credentialFile ?? resolve(directory, `${stem}-operator.token`), role: 'Applies every decision the master makes (create, release, unblock, requirements, rework, close, attest) under its own name' },
   };
 }
 
 /** Rules every master session gets on top of its loop rules: it cannot borrow another identity. */
 const autonomyDeny = (credentialHome: string): HarnessRule[] => [
-  { rule: 'Bash(*GRAPHYARD_TOKEN_FILE=*)', why: 'The master acts only as its own identities; pointing a command at a worker\'s or producer\'s credential file would let it borrow another identity.' },
+  { rule: `Bash(*${legacyPrefix}_TOKEN_FILE=*)`, why: 'The master acts only as its own identities; pointing a command at a worker\'s or producer\'s credential file would let it borrow another identity.' },
   { rule: 'Bash(*MAINWORKS_TOKEN_FILE=*)', why: 'The master acts only as its own identities; pointing a command at a worker\'s or producer\'s credential file would let it borrow another identity.' },
   { rule: `Edit(//${credentialHome}/**)`, why: 'Agent credentials are issued by onboarding and rotated through the API, never edited in place.' },
 ];
@@ -353,7 +355,7 @@ export const emptySourceStarts = [...'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOP
  * That checkout runs the loop, and worker sessions once wrote their
  * half-finished work there by absolute path; a restart then loaded it. Every area the loaded
  * code lives in is denied in both files the worker reads — its worktree's settings and its role
- * file — while the worktree itself, and the managed state beside it under `.graphyard/`, stay
+ * file — while the worktree itself, and the managed state beside it under `.mainworks/`, stay
  * its to write. A harness rule is a prompt policy; the lease, the worktree's own Git isolation
  * and branch protection remain the enforcement.
  */
@@ -419,7 +421,7 @@ export function workerHarnessPlan(input: { cliPath: string; branch: string; base
     { rule: 'Bash(git rebase:*)', why: 'sync merges the base branch; a rebase would re-resolve files already merged.' },
     { rule: 'Bash(gh pr merge:*)', why: 'Workers never merge; the control plane\'s merge gate decides.' },
     { rule: 'Bash(gh pr review:*)', why: 'Workers never review their own work.' },
-    { rule: 'Bash(*GRAPHYARD_TOKEN_FILE=*)', why: 'A worker acts only as its own principal.' },
+    { rule: `Bash(*${legacyPrefix}_TOKEN_FILE=*)`, why: 'A worker acts only as its own principal.' },
     { rule: 'Bash(*MAINWORKS_TOKEN_FILE=*)', why: 'A worker acts only as its own principal.' },
     { rule: `Read(//${input.credentialHome}/**)`, why: 'Credentials are used through the CLI, never read into a transcript.' },
     { rule: 'Read(**/*.token)', why: 'Token files are never read into a session transcript.' },
@@ -436,7 +438,7 @@ export async function installWorkerHarness(config: MasterConfig, profile: Worker
   if (profile.kind !== 'claude') return { applied: false, reason: `No generated worker rules for ${profile.kind}` };
   try { await defaultChildRun('git', ['check-ignore', '--quiet', '--', '.claude/settings.local.json'], { cwd: prepared.path }); }
   catch { return { applied: false, reason: 'The worktree does not ignore .claude/settings.local.json, so no rules were written into it' }; }
-  const plan = workerHarnessPlan({ cliPath: config.cliPath, branch: `graphyard/${key.toLowerCase()}-${prepared.epoch}`, baseBranch: config.baseBranch, credentialHome: dirname(dirname(config.credentialFile)) });
+  const plan = workerHarnessPlan({ cliPath: config.cliPath, branch: `mainworks/${key.toLowerCase()}-${prepared.epoch}`, baseBranch: config.baseBranch, credentialHome: dirname(dirname(config.credentialFile)) });
   const written = await writeHarnessPermissions(prepared.path, plan, true);
   return { applied: written.applied, reason: null, added: written.added.length };
 }

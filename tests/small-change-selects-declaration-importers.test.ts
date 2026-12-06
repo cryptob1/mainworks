@@ -106,7 +106,7 @@ test('unit:small-change-selects-declaration-importers — the bound proof file a
     if (command === 'git' && args.includes('worktree') && args.includes('add')) {
       const worktree = args[args.indexOf('--detach') + 1]!;
       await mkdir(join(worktree, 'scripts'), { recursive: true });
-      await writeFile(join(worktree, 'graphyard.json'), readFileSync(new URL('../graphyard.json', import.meta.url), 'utf8'));
+      await writeFile(join(worktree, 'mainworks.json'), readFileSync(new URL('../mainworks.json', import.meta.url), 'utf8'));
     }
     if (command === 'node' && args[0]?.endsWith('scripts/ci-tests.mjs')) { selectionEnv = options?.env ?? {}; return 'affected: selected 1 of 7 reachable: the change is confined to function bodies or non-exported code of 1 file(s)\ntests/widen.test.ts\n'; }
     if (command === 'node' && args.includes('tests/helpers/run-tests.ts')) {
@@ -117,7 +117,7 @@ test('unit:small-change-selects-declaration-importers — the bound proof file a
     return '';
   };
   await runMergeTrial({ root: base, base, mergeSha: 'a'.repeat(40), baseTip: 'b'.repeat(40), changedFiles: ['src/common.ts'], proofs: ['unit:widen-proof'], proofFiles: ['tests/proof.test.ts'], timeoutMs: 60_000, key: 'GY-1', temporaryRoots: [await temporaryDirectory('declaration-importers-tmp')], checkoutRoots: [], run: run as never, remove: async () => {}, cores: 2 });
-  assert.equal(selectionEnv.GRAPHYARD_SELECTION_IMPORTERS, '1', "an item's trial asks for the narrowed selection");
+  assert.equal(selectionEnv.MAINWORKS_SELECTION_IMPORTERS, '1', "an item's trial asks for the narrowed selection");
   assert.deepEqual(listed.sort(), ['tests/proof.test.ts', 'tests/widen.test.ts'], 'the narrowed selection plus the bound proof file');
 });
 
@@ -131,7 +131,7 @@ test('unit:small-change-selects-declaration-importers — a rerun of a failing f
     if (command === 'git' && args.includes('worktree') && args.includes('add')) {
       const worktree = args[args.indexOf('--detach') + 1]!;
       await mkdir(join(worktree, 'scripts'), { recursive: true });
-      await writeFile(join(worktree, 'graphyard.json'), readFileSync(new URL('../graphyard.json', import.meta.url), 'utf8'));
+      await writeFile(join(worktree, 'mainworks.json'), readFileSync(new URL('../mainworks.json', import.meta.url), 'utf8'));
     }
     if (command === 'node' && args[0]?.endsWith('scripts/ci-tests.mjs')) { envs.push(options?.env ?? {}); return 'affected: selected 1 of 7 reachable: the change is confined to function bodies or non-exported code of 1 file(s)\ntests/widen.test.ts\n'; }
     if (command === 'node' && args.includes('tests/helpers/run-tests.ts')) {
@@ -146,5 +146,5 @@ test('unit:small-change-selects-declaration-importers — a rerun of a failing f
   };
   await runMergeTrial({ root: base, base, mergeSha: 'a'.repeat(40), baseTip: 'b'.repeat(40), changedFiles: ['src/common.ts'], proofs: ['unit:widen-proof'], proofFiles: ['tests/proof.test.ts'], timeoutMs: 60_000, key: 'GY-1', temporaryRoots: [await temporaryDirectory('declaration-importers-tmp')], checkoutRoots: [], run: run as never, remove: async () => {}, cores: 2 });
   assert.ok(runs > 1, 'the failing file was rerun');
-  assert.deepEqual(envs.map(env => env.GRAPHYARD_SELECTION_IMPORTERS), ['1'], 'the rerun runs the failing file with no selection of its own (GY-3787)');
+  assert.deepEqual(envs.map(env => env.MAINWORKS_SELECTION_IMPORTERS), ['1'], 'the rerun runs the failing file with no selection of its own (GY-3787)');
 });

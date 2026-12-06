@@ -41,8 +41,8 @@ test('integration:architecture-overlay-paths — a live worktree\'s uncommitted 
   const proofs = ['integration:fixture', 'e2e:fixture'];
   const local = await lifecycle(engine, operator, { type: 'feature', title: 'Teach the merge writer to retry', criteria: [{ id: 'AC-1', text: 'Retries', proofs }] }, { claim: worker });
   const space = join(await temporaryDirectory('overlay-worktree'), `${local.key}-1`);
-  repo.git('worktree', 'add', '-q', '-b', `graphyard/${local.key.toLowerCase()}-1`, space, 'main');
-  await engine.execute(worker, 'workspace', local.id, { epoch: local.epoch, host: 'machine-a', path: space, branch: `graphyard/${local.key.toLowerCase()}-1` }, `ws-${local.id}`);
+  repo.git('worktree', 'add', '-q', '-b', `mainworks/${local.key.toLowerCase()}-1`, space, 'main');
+  await engine.execute(worker, 'workspace', local.id, { epoch: local.epoch, host: 'machine-a', path: space, branch: `mainworks/${local.key.toLowerCase()}-1` }, `ws-${local.id}`);
   // One commit not on the base (unpushed) and one uncommitted edit, both under src/merge-writer.
   mkdirSync(join(space, 'src/merge-writer'), { recursive: true });
   writeFileSync(join(space, 'src/merge-writer/retry.ts'), 'export const retry = 1;\n');

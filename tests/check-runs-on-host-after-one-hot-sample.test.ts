@@ -33,7 +33,7 @@ let port: number;
 let ran: string;
 let sensor: string;
 let sampleWaits: string;
-after(patchEnv({ GRAPHYARD_TRIAL_IMAGE: image }));
+after(patchEnv({ MAINWORKS_TRIAL_IMAGE: image }));
 
 before(async () => {
   hosts = await shardHosts('gy-3948-check-host', ['box'], { [image]: `sha256:${'3948'.repeat(16)}` });
@@ -45,11 +45,11 @@ before(async () => {
   await writeFile(join(hosts.root, 'hosts', 'box', 'bin', 'sleep'), `#!/bin/sh\necho "$1" >> ${JSON.stringify(sampleWaits)}\n`);
   await chmod(join(hosts.root, 'hosts', 'box', 'bin', 'sleep'), 0o755);
   repository = await shardRepository('gy-3948-check-repo', [], {
-    'graphyard.json': mergeGateConfigFixture([{ check: 'db', command: 'node scripts/needs-postgres.mjs', services: [{ file: 'compose.json', service: 'postgres', port }] }]),
+    'mainworks.json': mergeGateConfigFixture([{ check: 'db', command: 'node scripts/needs-postgres.mjs', services: [{ file: 'compose.json', service: 'postgres', port }] }]),
     'compose.json': JSON.stringify({ services: { postgres: { image: 'postgres:16', expose: [port] } } }),
     'scripts/needs-postgres.mjs': `import { connect } from 'node:net';
 import { appendFileSync } from 'node:fs';
-const host = process.env.GRAPHYARD_SERVICE_POSTGRES_HOST, port = Number(process.env.GRAPHYARD_SERVICE_POSTGRES_PORT);
+const host = process.env.MAINWORKS_SERVICE_POSTGRES_HOST, port = Number(process.env.MAINWORKS_SERVICE_POSTGRES_PORT);
 connect({ host, port }).once('connect', () => {
   appendFileSync(${JSON.stringify(ran)}, JSON.stringify({ cwd: process.cwd(), host, port }) + '\\n');
   console.log('postgres answered at ' + host + ':' + port);
@@ -70,7 +70,7 @@ async function runCheckWithTemperatures(sequence: number[]) {
     if (command === 'npm') return '';
     if (command === 'node') { local.push(args); return 'ok'; }
     // This machine's own probe (sh) samples its real sensors without waiting between samples.
-    const probe = command === 'sh' ? { GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' } : {};
+    const probe = command === 'sh' ? { MAINWORKS_PROBE_SAMPLE_SECONDS: '0' } : {};
     return defaultChildRun(command, args, { ...options, env: { ...process.env, ...options?.env, ...probe, PATH: `${hosts.bin}:${process.env.PATH}` } });
   };
   const services: typeof startCheckServices = async request => {
@@ -105,7 +105,7 @@ test(`${proof} — a host whose first probe is hot and second is cool runs the d
   assert.deepEqual(result.tests, { passed: 1, failed: [], files: 1 }, result.logTail);
   assert.equal(probeCall, 2, 'coordinator re-read the hot host once');
   assert.equal(lines.length, 1, result.logTail);
-  assert.ok(lines[0]!.cwd.startsWith(join(hosts.home('box'), '.graphyard', 'runs', 'trial-')), `check ran on host: ${lines[0]!.cwd}`);
+  assert.ok(lines[0]!.cwd.startsWith(join(hosts.home('box'), '.mainworks', 'runs', 'trial-')), `check ran on host: ${lines[0]!.cwd}`);
   assert.deepEqual(localCheck, [], 'check did not fall back to coordinator');
   assert.deepEqual(started, [], 'no local Compose services started');
   assert.ok(dockerCalls(hosts.state('box')).includes('compose up postgres'), 'the host started the check\'s services');

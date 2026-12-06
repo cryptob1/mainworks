@@ -66,16 +66,16 @@ function startProbe(pool: any): DatabaseProbe {
   return probe;
 }
 /**
- * Why the checkout the server observes submitted heads from (GRAPHYARD_REPOSITORY_ROOT) cannot be
+ * Why the checkout the server observes submitted heads from (MAINWORKS_REPOSITORY_ROOT) cannot be
  * read, or null when it is unset or readable. A compose server once mounted a linked worktree that a
  * rework later reclaimed (GY-2054): every observation then refused as a commit missing from the
  * object store while health stayed green, so the outage is a health cause instead.
  */
 export async function repositoryRootCause(root = setting('REPOSITORY_ROOT')?.trim()): Promise<string | null> {
   if (!root) return null;
-  if (!existsSync(root)) return `repository root ${root} (GRAPHYARD_REPOSITORY_ROOT) is missing; submitted heads cannot be observed`;
+  if (!existsSync(root)) return `repository root ${root} (MAINWORKS_REPOSITORY_ROOT) is missing; submitted heads cannot be observed`;
   const inside = await new Promise<string | null>(resolve => execFile('git', ['-C', root, 'rev-parse', '--is-inside-work-tree'], { encoding: 'utf8', timeout: healthCheckWaitMs }, (error, stdout) => resolve(error ? null : String(stdout).trim())));
-  return inside === 'true' ? null : `repository root ${root} (GRAPHYARD_REPOSITORY_ROOT) is not a readable Git work tree; submitted heads cannot be observed`;
+  return inside === 'true' ? null : `repository root ${root} (MAINWORKS_REPOSITORY_ROOT) is not a readable Git work tree; submitted heads cannot be observed`;
 }
 export const healthRoutes = defineRoutes('health', [
   { method: '*', path: '/healthz', handle: async ({ services, send, url }) => {

@@ -85,9 +85,9 @@ fs.writeFileSync('change.txt', 'built by pi\\n');
 execFileSync('git', ['add', 'change.txt']);
 execFileSync('git', ['-c', 'user.name=w', '-c', 'user.email=w@example.invalid', 'commit', '-qm', 'pi work']);
 const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-const response = await fetch(process.env.GRAPHYARD_URL + '/api/work/' + key + '/submit', {
+const response = await fetch(process.env.MAINWORKS_URL + '/api/work/' + key + '/submit', {
   method: 'POST',
-  headers: { Authorization: 'Bearer ' + process.env.GRAPHYARD_TOKEN, 'Content-Type': 'application/json', 'Idempotency-Key': key + ':' + epoch },
+  headers: { Authorization: 'Bearer ' + process.env.MAINWORKS_TOKEN, 'Content-Type': 'application/json', 'Idempotency-Key': key + ':' + epoch },
   body: JSON.stringify({ epoch: Number(epoch), head }),
 });
 console.log('submitted ' + head + ' ' + response.status);`
@@ -112,7 +112,7 @@ export async function writePiScenarioStub(dir: string): Promise<string> {
   const script = join(dir, 'fake-pi.mjs');
   await writeFile(script, `import { readFileSync, writeFileSync } from 'node:fs';
 const [scenarioFile, ...args] = process.argv.slice(2), raw = JSON.parse(readFileSync(scenarioFile, 'utf8')), steps = Array.isArray(raw) ? raw.map(line => ({ line })) : raw.steps;
-if (!Array.isArray(raw) && raw.argsFile) writeFileSync(raw.argsFile, JSON.stringify({ args, cwd: process.cwd(), stdinTTY: !!process.stdin.isTTY, env: Object.keys(process.env).filter(name => /^(GRAPHYARD_|HERDR_|FAKE_)/.test(name)) }));
+if (!Array.isArray(raw) && raw.argsFile) writeFileSync(raw.argsFile, JSON.stringify({ args, cwd: process.cwd(), stdinTTY: !!process.stdin.isTTY, env: Object.keys(process.env).filter(name => /^(MAINWORKS_|HERDR_|FAKE_)/.test(name)) }));
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 for (const step of steps) { if (step.delay) await sleep(step.delay); if (step.line !== undefined) process.stdout.write((typeof step.line === 'string' ? step.line : JSON.stringify(step.line)) + '\\n'); if (step.stderr) process.stderr.write(step.stderr); if (step.hang) { setInterval(() => {}, 1000); await new Promise(() => {}); } if (step.exit !== undefined) process.exit(step.exit); }
 `);
@@ -129,7 +129,7 @@ const args = process.argv.slice(2);
 const scenario = JSON.parse(readFileSync(process.env.FAKE_PI_SCENARIO, 'utf8'));
 const git = (...words) => { try { return execFileSync('git', words, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return null; } };
 const clone = process.cwd() + '/checkout';
-writeFileSync(process.env.FAKE_PI_SCENARIO + '.launched', JSON.stringify({ args, cwd: process.cwd(), role: process.env.GRAPHYARD_PI_ROLE ?? null, tokenFile: process.env.GRAPHYARD_TOKEN_FILE ?? null,
+writeFileSync(process.env.FAKE_PI_SCENARIO + '.launched', JSON.stringify({ args, cwd: process.cwd(), role: process.env.MAINWORKS_PI_ROLE ?? null, tokenFile: process.env.MAINWORKS_TOKEN_FILE ?? null,
   clone: existsSync(clone + '/README.md') ? { remotes: git('-C', clone, 'remote'), branch: git('-C', clone, 'symbolic-ref', '-q', 'HEAD'), toplevel: git('-C', clone, 'rev-parse', '--show-toplevel') } : null }));
 const out = record => process.stdout.write(JSON.stringify(record) + '\\n');
 const tools = new Map(), handlers = {};
@@ -165,6 +165,6 @@ export async function piE2eCheckClient(base: string, url: string) {
   const [operator, coordinator] = piE2eCredentials, apiCall = (bearer: string, path: string, body?: unknown) => apiOk(url, bearer, path, { body });
   const credentialFile = join(base, 'coordinator.token');
   await writeFile(credentialFile, `${coordinator.token}\n`, { mode: 0o600 });
-  const cfg = masterConfigSchema.parse({ version: 1, url, credentialFile, cliPath: fileURLToPath(new URL('../../bin/graphyard.mjs', import.meta.url)), repository: 'owner/e2e-pi-key', baseBranch: 'main', githubAppId: 1234, hostId: 'e2e-host', masterAgentName: 'graphyard-master-e2e', workers: [] });
+  const cfg = masterConfigSchema.parse({ version: 1, url, credentialFile, cliPath: fileURLToPath(new URL('../../bin/mainworks.mjs', import.meta.url)), repository: 'owner/e2e-pi-key', baseBranch: 'main', githubAppId: 1234, hostId: 'e2e-host', masterAgentName: 'mainworks-master-e2e', workers: [] });
   return { cfg, apply: (body: unknown) => apiCall(operator.token, 'agent-registry/apply', body), read: (path: string) => apiCall(coordinator.token, path), checkApi: { read: (path: string) => apiCall(coordinator.token, path), write: (path: string, data: unknown) => apiCall(coordinator.token, path, data) } };
 }

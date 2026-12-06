@@ -3,7 +3,7 @@
 // the control plane until it claims, which is what removes central runtime-health tracking:
 // nothing has to know this session exists, or is alive, for work to reach it.
 //
-//   GRAPHYARD_URL=… GRAPHYARD_TOKEN=… node scripts/graphyard-pull.mjs [--watch] [--host HOST] [--work GY-N]
+//   MAINWORKS_URL=… MAINWORKS_TOKEN=… node scripts/mainworks-pull.mjs [--watch] [--host HOST] [--work GY-N]
 //
 // Without `--watch` it asks once and exits non-zero when there is nothing to take. With it, it
 // keeps asking at the published poll interval until there is, so the wait for an assignment is one
@@ -38,9 +38,9 @@ export function parseArguments(argv) {
 }
 
 async function readToken(env) {
-  if (env.GRAPHYARD_TOKEN_FILE) return (await readFile(resolve(env.GRAPHYARD_TOKEN_FILE), 'utf8')).trim();
-  if (env.GRAPHYARD_TOKEN) return env.GRAPHYARD_TOKEN;
-  throw new Error('Set GRAPHYARD_TOKEN or GRAPHYARD_TOKEN_FILE to this session\'s worker credential');
+  if (env.MAINWORKS_TOKEN_FILE) return (await readFile(resolve(env.MAINWORKS_TOKEN_FILE), 'utf8')).trim();
+  if (env.MAINWORKS_TOKEN) return env.MAINWORKS_TOKEN;
+  throw new Error('Set MAINWORKS_TOKEN or MAINWORKS_TOKEN_FILE to this session\'s worker credential');
 }
 
 /** The pull loop is TypeScript (src/dispatch/worker-pull.ts); tsx is a runtime dependency already. */
@@ -78,10 +78,10 @@ export async function pullOnce(ask, options = {}) {
 
 export async function main(argv = process.argv.slice(2), env = process.env) {
   const options = parseArguments(argv);
-  const base = env.GRAPHYARD_URL;
-  if (!base) throw new Error('Set GRAPHYARD_URL to the control plane origin');
+  const base = env.MAINWORKS_URL;
+  if (!base) throw new Error('Set MAINWORKS_URL to the control plane origin');
   const token = await readToken(env);
-  const body = { host: options.host ?? env.GRAPHYARD_HOST_ID ?? hostname(), ...(options.work ? { work: options.work } : {}) };
+  const body = { host: options.host ?? env.MAINWORKS_HOST_ID ?? hostname(), ...(options.work ? { work: options.work } : {}) };
   const { runWorkerPull, workerPullIntervalMs } = await loadLoop();
 
   const ask = async key => {

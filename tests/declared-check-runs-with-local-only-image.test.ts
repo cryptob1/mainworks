@@ -27,7 +27,7 @@ const missingImage = 'local-private-oracle:missing-everywhere';
 const target = 'gy-compute@box';
 
 let hosts: ShardHostsFixture, repository: { root: string; sha: string }, port: number, ran: string;
-after(patchEnv({ GRAPHYARD_TRIAL_IMAGE: trialImage }));
+after(patchEnv({ MAINWORKS_TRIAL_IMAGE: trialImage }));
 const accepts = () => new Promise<boolean>(resolve => { const socket = connect({ host: '127.0.0.1', port }); socket.once('connect', () => { socket.destroy(); resolve(true); }).once('error', () => resolve(false)); });
 
 before(async () => {
@@ -43,11 +43,11 @@ before(async () => {
   port = await freePort();
   ran = join(hosts.root, 'ran.jsonl');
   repository = await shardRepository('declared-check-local-image-repo', [], {
-    'graphyard.json': mergeGateConfigFixture([{ check: 'compare', command: 'node scripts/check-oracle.mjs', services: [{ file: 'compose.json', service: 'oracle', port }] }]),
+    'mainworks.json': mergeGateConfigFixture([{ check: 'compare', command: 'node scripts/check-oracle.mjs', services: [{ file: 'compose.json', service: 'oracle', port }] }]),
     'compose.json': JSON.stringify({ services: { oracle: { image: privateImage, expose: [port] } } }),
     'scripts/check-oracle.mjs': `import { connect } from 'node:net';
 import { appendFileSync } from 'node:fs';
-const host = process.env.GRAPHYARD_SERVICE_ORACLE_HOST, port = Number(process.env.GRAPHYARD_SERVICE_ORACLE_PORT);
+const host = process.env.MAINWORKS_SERVICE_ORACLE_HOST, port = Number(process.env.MAINWORKS_SERVICE_ORACLE_PORT);
 connect({ host, port }).once('connect', () => {
   appendFileSync(${JSON.stringify(ran)}, JSON.stringify({ cwd: process.cwd(), host, port }) + '\\n');
   console.log('oracle answered at ' + host + ':' + port);
@@ -77,14 +77,14 @@ async function trial(sha = repository.sha) {
 
 const state = () => hosts.state('box');
 const projects = () => JSON.parse(readFileSync(join(state(), 'state.json'), 'utf8')).projects ?? {};
-const runs = () => readdirSync(join(hosts.home('box'), '.graphyard', 'runs'));
+const runs = () => readdirSync(join(hosts.home('box'), '.mainworks', 'runs'));
 
 test(`${proof} — locally built service image is sent once to the compute host, service answers there, and second run skips transfer`, { timeout: 300_000 }, async () => {
   const first = await trial();
   assert.equal(first.result.build, 'pass', first.result.logTail);
   assert.deepEqual(first.result.tests, { passed: 1, failed: [], files: 1 }, first.result.logTail);
   assert.equal(first.lines.length, 1, first.result.logTail);
-  assert.ok(first.lines[0]!.cwd.startsWith(join(hosts.home('box'), '.graphyard', 'runs', 'trial-')), `ran on host: ${first.lines[0]!.cwd}`);
+  assert.ok(first.lines[0]!.cwd.startsWith(join(hosts.home('box'), '.mainworks', 'runs', 'trial-')), `ran on host: ${first.lines[0]!.cwd}`);
   assert.deepEqual({ host: first.lines[0]!.host, port: first.lines[0]!.port }, { host: 'oracle', port });
   assert.deepEqual(first.localCheck, [], 'did not run on coordinator');
   assert.deepEqual(first.started, [], 'no services started on coordinator');

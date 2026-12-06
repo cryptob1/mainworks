@@ -75,17 +75,17 @@ export function readinessChecklist(profile: CompletionProfile, facts: ReadinessF
   item({ id: 'server', title: 'Control plane reachable with an individual credential', profiles: all,
     status: server === null ? 'unknown' : server.reachable ? 'ready' : 'missing',
     detail: server === null ? 'no connection was attempted' : server.reachable ? `${server.url} answered as role ${server.role ?? 'unknown'}` : `${server.url}: ${server.failure ?? 'not reachable'}`,
-    recovery: server?.reachable ? null : 'Set GRAPHYARD_URL and GRAPHYARD_TOKEN to your own role-scoped credential (never a shared one); `mainworks init --url SERVER --token-stdin` stores them for this clone' });
+    recovery: server?.reachable ? null : 'Set MAINWORKS_URL and MAINWORKS_TOKEN to your own role-scoped credential (never a shared one); `mainworks init --url SERVER --token-stdin` stores them for this clone' });
   item({ id: 'credential-role', title: 'Credential can perform setup', profiles: all,
     status: !server?.reachable ? 'unknown' : ['admin', 'coordinator'].includes(server.role ?? '') ? 'ready' : 'missing',
     detail: !server?.reachable ? 'depends on the control plane' : `credential role is ${server.role ?? 'unknown'}`,
-    recovery: !server?.reachable ? scanFirst.server : ['admin', 'coordinator'].includes(server?.role ?? '') ? null : 'Setup and proof configuration need an operator (admin) credential; workers cannot revise requirements. Use the operator entry from GRAPHYARD_PRINCIPALS, and keep it away from implementation agents' });
+    recovery: !server?.reachable ? scanFirst.server : ['admin', 'coordinator'].includes(server?.role ?? '') ? null : 'Setup and proof configuration need an operator (admin) credential; workers cannot revise requirements. Use the operator entry from MAINWORKS_PRINCIPALS, and keep it away from implementation agents' });
 
   const setup = facts.setup ?? null;
   item({ id: 'setup-proposal', title: 'Delivery workflow proposed, reviewed and applied', profiles: all,
     status: setup === null ? 'unknown' : setup.unreadable.length ? 'missing' : setup.appliedAt && !setup.drift.length ? 'ready' : 'missing',
     detail: setup === null ? 'local setup state was not read' : setup.unreadable.length ? `unreadable: ${setup.unreadable.join(', ')}` : setup.appliedAt ? (setup.drift.length ? `applied ${setup.appliedAt}; drift: ${setup.drift.join('; ')}` : `applied ${setup.appliedAt}`) : setup.proposal ? `${setup.proposal} is stored but not applied` : 'no proposal stored',
-    recovery: setup === null ? 'Run `mainworks doctor` inside the repository clone' : setup.unreadable.length ? 'Delete or repair the unreadable file under .graphyard/, then rerun `mainworks init --scan`' : setup.appliedAt && !setup.drift.length ? null : setup.proposal ? (setup.drift.length ? 'Rerun `mainworks init --scan`, review the refreshed proposal it prints, then `mainworks init --scan --apply --url SERVER_URL`' : 'Run `mainworks init --scan --apply --url SERVER_URL`') : 'Run `mainworks init --scan`, review the proposal it prints, then apply it with `mainworks init --scan --apply --url SERVER_URL`' });
+    recovery: setup === null ? 'Run `mainworks doctor` inside the repository clone' : setup.unreadable.length ? 'Delete or repair the unreadable file under .mainworks/, then rerun `mainworks init --scan`' : setup.appliedAt && !setup.drift.length ? null : setup.proposal ? (setup.drift.length ? 'Rerun `mainworks init --scan`, review the refreshed proposal it prints, then `mainworks init --scan --apply --url SERVER_URL`' : 'Run `mainworks init --scan --apply --url SERVER_URL`') : 'Run `mainworks init --scan`, review the proposal it prints, then apply it with `mainworks init --scan --apply --url SERVER_URL`' });
 
   // GY-2010: the control plane is the only merge writer and holds no GitHub App, so the App, its
   // permissions and the main guard's revert approver are not required; they pass in the same words the Setup checklist uses.
@@ -117,7 +117,7 @@ export function readinessChecklist(profile: CompletionProfile, facts: ReadinessF
   item({ id: 'e2e-suite', title: 'Playwright end-to-end suite', profiles: beyondMerge,
     status: proposal === null ? 'unknown' : e2e.includes('@playwright/test') ? 'ready' : 'missing',
     detail: proposal === null ? 'no proposal to read' : e2e.includes('@playwright/test') ? '@playwright/test is declared' : e2e.length ? `${e2e.join(', ')} is not a supported end-to-end runner` : 'no end-to-end framework was detected',
-    recovery: proposal === null ? scanFirst.proposal : e2e.includes('@playwright/test') ? null : 'Add repository e2e cases and configure e2e.serve in graphyard.json; mainworks e2e run executes those cases against the served application' });
+    recovery: proposal === null ? scanFirst.proposal : e2e.includes('@playwright/test') ? null : 'Add repository e2e cases and configure e2e.serve in mainworks.json; mainworks e2e run executes those cases against the served application' });
 
   const workers = proposal?.profiles.workers.length ?? null;
   item({ id: 'worker-profiles', title: 'At least one worker profile with its own credential', profiles: all,

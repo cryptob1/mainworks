@@ -140,13 +140,13 @@ function unexercisedItem(options: { finding?: boolean } = {}): Work {
   const finding = exerciseRefusal({ key: 'GY-421', criteria: [{ id: 'AC-3', text: 'x', proofs: [UNIT] }] } as unknown as Work, [], { proof: UNIT, result: 'pass', exercise: { criterion: 'AC-3', behaviour: MUTATION, result: 'pass', executed: 3 } })!;
   const record = { id: '00000000-0000-4000-8000-000000000001', proof: UNIT, sha: head, baseSha: base, policyRevision: 1, producer: 'proof-runner', trusted: false, result: 'pass', executed: 3, skipped: 0, at: ago(5),
     exercise: { criterion: 'AC-3', behaviour: MUTATION, result: 'pass', executed: 3 }, unexercised: finding } as Evidence;
-  const observation: Observation = { clockOffset: { min: 0, max: 0 }, candidate: { sha: head, baseSha: base, pr: 421, branch: 'graphyard/gy-421-1', author: 'implementer' },
+  const observation: Observation = { clockOffset: { min: 0, max: 0 }, candidate: { sha: head, baseSha: base, pr: 421, branch: 'mainworks/gy-421-1', author: 'implementer' },
     checks: [{ name: 'test', result: 'success', appId: CI_APP }, { name: 'typecheck', result: 'success', appId: CI_APP }], reviews: [], protected: true, mergeable: true, merged: false, mergeSha: null,
     files: ['src/tmp.ts'], scopeFiles: [], at: ago(1), prState: 'open', draft: false, baseTip: base, baseTipContained: true } as Observation;
   const work = workFixture({ id: '22222222-3333-4444-8555-666666666666', key: 'GY-421', title: 'Unexercised fixture', type: 'bug', systemDriven: undefined, stage: 'build', revision: 5, epoch: 1,
     criteria: [{ id: 'AC-3', text: 'An old tsx directory is reclaimed', proofs: [UNIT] }], policy: { checks: ['test', 'typecheck'], review: true }, producerProofs: [], gates: [],
     createdAt: ago(120), updatedAt: ago(5), stageEnteredAt: ago(60), implementers: ['agent-a'], lastAssignment: { owner: 'agent-a', epoch: 1 }, candidate: observation.candidate, submission: { epoch: 1, pr: 421 },
-    workspaces: [{ host: 'machine-a', path: '/tmp/gy-421', branch: 'graphyard/gy-421-1', epoch: 1, owner: 'agent-a' }], evidence: options.finding === false ? [] : [record], observation, queue: null, queueSequence: 0, queueHistory: [] });
+    workspaces: [{ host: 'machine-a', path: '/tmp/gy-421', branch: 'mainworks/gy-421-1', epoch: 1, owner: 'agent-a' }], evidence: options.finding === false ? [] : [record], observation, queue: null, queueSequence: 0, queueHistory: [] });
   const graded = evaluate(work, [work], clock);
   const copy = structuredClone({ ...work, stage: graded.stage, gates: graded.gates, violations: graded.violations });
   // The unit request GY-421 held. Since GY-1235 the reconciler opens none (proofs gate nothing), so

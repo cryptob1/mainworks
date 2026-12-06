@@ -122,7 +122,7 @@ export const producerRecordSchema = z.object({
 export type ProducerRecord = z.infer<typeof producerRecordSchema>;
 const producerLedgerSchema = z.object({ version: z.literal(1), producers: z.array(producerRecordSchema).default([]) }).strict();
 export type ProducerLedger = z.infer<typeof producerLedgerSchema>;
-const producerLedgerSpec: SessionLedgerSpec = { name: 'producer ledger', path: '.graphyard/producers.json', role: 'producer', idleGraceMs: 5 * 60_000 };
+const producerLedgerSpec: SessionLedgerSpec = { name: 'producer ledger', path: '.mainworks/producers.json', role: 'producer', idleGraceMs: 5 * 60_000 };
 
 export async function readProducerLedger(root: string): Promise<ProducerLedger> {
   const client = await loopStateClient(root);
@@ -250,7 +250,7 @@ export function producerPrompt(config: Pick<MasterConfig, 'repository' | 'cliPat
   return producerRequest(config, binding, profile.principal, [], checkout, memory, cliEvidenceSubmit(config.cliPath, binding.key, checkout.directory, binding.proofs[0]));
 }
 
-/** A headless (`pi`) producer's request: the same request, submitting through its graphyard_submit_evidence tool. */
+/** A headless (`pi`) producer's request: the same request, submitting through its mainworks_submit_evidence tool. */
 export function piProducerPrompt(config: { repository: string; cliPath?: string }, binding: Pick<ProducerBinding, 'key' | 'pr' | 'sha' | 'baseSha' | 'policyRevision' | 'proofs'> & { group: string },
   criteria: { id: string; text: string; proofs: string[] }[], checkout: { directory: string; worktree: string }, memory?: ProjectMemory | null, principal?: string) {
   return producerRequest(config, binding, principal, criteria, checkout, memory, toolEvidenceSubmit(binding));
@@ -259,9 +259,9 @@ export function piProducerPrompt(config: { repository: string; cliPath?: string 
 /** How a CLI producer session submits each proof: an evidence file passed to `mainworks evidence`. */
 export const cliEvidenceSubmit = (cliPath: string, key: string, directory: string, proof: string) =>
   `Write each proof's evidence JSON at ${resolve(directory, `${proof.replace(/[^a-zA-Z0-9]+/g, '-')}.evidence.json`)} (node ${cliPath} guide proof names the fields) and submit it with node ${cliPath} evidence ${key} FILE. `;
-/** How a headless producer submits each proof: its graphyard_submit_evidence tool, which Mainworks submits as the producer principal. */
+/** How a headless producer submits each proof: its mainworks_submit_evidence tool, which Mainworks submits as the producer principal. */
 export const toolEvidenceSubmit = (binding: Pick<ProducerBinding, 'sha' | 'baseSha' | 'policyRevision'>) =>
-  `Submit each proof with the graphyard_submit_evidence tool: proof, sha "${binding.sha}", baseSha "${binding.baseSha}", policyRevision ${binding.policyRevision}, result, executed, skipped, and exercise {criterion, behaviour, result, executed} from the stripped run. `;
+  `Submit each proof with the mainworks_submit_evidence tool: proof, sha "${binding.sha}", baseSha "${binding.baseSha}", policyRevision ${binding.policyRevision}, result, executed, skipped, and exercise {criterion, behaviour, result, executed} from the stripped run. `;
 
 /**
  * The one producer request every runtime receives (GY-3492): only `submit`, how the session hands
@@ -269,15 +269,15 @@ export const toolEvidenceSubmit = (binding: Pick<ProducerBinding, 'sha' | 'baseS
  */
 export function producerRequest(config: { repository: string; cliPath?: string }, binding: Pick<ProducerBinding, 'key' | 'pr' | 'sha' | 'baseSha' | 'policyRevision' | 'proofs'>,
   principal: string | undefined, criteria: { id: string; text: string; proofs: string[] }[], checkout: { directory: string; worktree: string }, memory: ProjectMemory | null | undefined, submit: string) {
-  const cli = config.cliPath ?? 'graphyard', { key, sha } = binding, worktree = checkout.worktree, stripped = resolve(checkout.directory, 'exercise');
+  const cli = config.cliPath ?? 'mainworks', { key, sha } = binding, worktree = checkout.worktree, stripped = resolve(checkout.directory, 'exercise');
   const attached = criteria.filter(criterion => criterion.proofs.some(proof => binding.proofs.includes(proof)));
   return `You are an independent Mainworks proof producer for ${config.repository}${principal ? `, principal ${principal}` : ''}. Produce trusted evidence for work item ${key} (pull request #${binding.pr}) at head ${sha} on base ${binding.baseSha}, policy revision ${binding.policyRevision}: ${binding.proofs.join(', ')}. `
     + (projectMemoryDigest(memory, 'producer', { baseSha: binding.baseSha }) || '')
     + (attached.length ? `The criteria these proofs establish: ${attached.map(criterion => `${criterion.id} (${criterion.proofs.filter(proof => binding.proofs.includes(proof)).join(', ')}): ${criterion.text}`).join(' ')} ` : '')
-    + `Your Mainworks credential is the file named by GRAPHYARD_TOKEN_FILE, for node ${cli} only; never print, copy, cat, or echo it or any other credential, or read .graphyard/connection.json, .graphyard/credentials.json, .env or ~/.config. `
+    + `Your Mainworks credential is the file named by MAINWORKS_TOKEN_FILE, for node ${cli} only; never print, copy, cat, or echo it or any other credential, or read .mainworks/connection.json, .mainworks/credentials.json, .env or ~/.config. `
     + liveInstallGuidance(binding.proofs, checkout.directory, key, sha)
     + `Work only in a detached worktree at the allocated path, never under a temporary directory: git fetch --no-write-fetch-head origin ${sha} && git worktree add --detach ${worktree} ${sha}. `
-    + `Build there and run each proof's tests and the criteria from node ${cli} status ${key}, with GRAPHYARD_* and HERDR_* unset and a free GRAPHYARD_TEST_PORT; node ${cli} guide proof names the runner, the title rule and the manual: judging. `
+    + `Build there and run each proof's tests and the criteria from node ${cli} status ${key}, with MAINWORKS_* and HERDR_* unset and a free MAINWORKS_TEST_PORT; node ${cli} guide proof names the runner, the title rule and the manual: judging. `
     + 'Never change the candidate, claim work, review, or weaken, skip or narrow a test. '
     + `A proof that passes against an unchanged tree proves nothing: if it passes, run it again with the behaviour removed — in git worktree add --detach ${stripped} ${sha}, revert or stub exactly the lines that implement its criterion. `
     + submit + 'Submit a failing or incomplete run as result fail, never omit it. '
@@ -294,8 +294,8 @@ async function prepareProducerCheckout(root: string, config: MasterConfig, bindi
 
 function producerEnvironment(config: MasterConfig, profile: ProducerProfile, binding: ProducerBinding, base: Record<string, string>, extra: Record<string, string> = {}) {
   return {
-    ...base, ...extra, GRAPHYARD_URL: config.url, GRAPHYARD_TOKEN_FILE: profile.credentialFile, GRAPHYARD_HOST_ID: config.hostId,
-    GRAPHYARD_PRODUCER: `${binding.key}@${binding.sha}`, GRAPHYARD_PRODUCER_BINDING: `${binding.key}@${binding.sha}@${binding.baseSha}@${binding.policyRevision}`,
+    ...base, ...extra, MAINWORKS_URL: config.url, MAINWORKS_TOKEN_FILE: profile.credentialFile, MAINWORKS_HOST_ID: config.hostId,
+    MAINWORKS_PRODUCER: `${binding.key}@${binding.sha}`, MAINWORKS_PRODUCER_BINDING: `${binding.key}@${binding.sha}@${binding.baseSha}@${binding.policyRevision}`,
   };
 }
 

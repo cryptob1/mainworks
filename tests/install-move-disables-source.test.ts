@@ -119,7 +119,7 @@ test('integration:install-move-disables-source — successful --start disables s
 
   const scratch = await temporaryDirectory('move-disables-source');
   const xdgConfig = join(scratch, 'xdg');
-  const configHome = join(xdgConfig, 'graphyard');
+  const configHome = join(xdgConfig, 'mainworks');
   const sourceBin = join(scratch, 'source-bin');
   const installId = installIdFor('owner/project');
   const { root, directory, units, recorded } = await moveFixture(scratch, { url, admin, token, configHome, units: join(xdgConfig, 'systemd', 'user') });
@@ -172,7 +172,7 @@ test('integration:install-move-disables-source — successful --start disables s
     const composeDir = join(directory, 'compose');
     const composeFile = join(composeDir, 'compose.yaml');
     await mkdir(composeDir, { recursive: true });
-    const initialCompose = `name: graphyard-${installId}
+    const initialCompose = `name: mainworks-${installId}
 services:
   db:
     image: postgres:17-alpine
@@ -213,7 +213,7 @@ services:
       const disabled = (result as { disabled?: string[] }).disabled ?? [];
       assert.ok(disabled.includes(recorded.master), `disabled output must name loop unit: ${JSON.stringify(disabled)}`);
       assert.ok(disabled.includes(deploySvc), `disabled output must name deploy unit: ${JSON.stringify(disabled)}`);
-      assert.ok(disabled.some(entry => entry.includes(`graphyard-${installId}`)), `disabled output must name compose control plane: ${JSON.stringify(disabled)}`);
+      assert.ok(disabled.some(entry => entry.includes(`mainworks-${installId}`)), `disabled output must name compose control plane: ${JSON.stringify(disabled)}`);
     }
   });
 });

@@ -1,5 +1,5 @@
 // Concern: GY-3434 — where the managed repository's app runs, so owners and teammates open and share
-// it without asking an agent. The repository declares one field in graphyard.json on main,
+// it without asking an agent. The repository declares one field in mainworks.json on main,
 // `app.url`: the address anyone on the tailnet or the internet opens. Master status and
 // /api/status report it beside what the serving report already knows — the served commit, when it
 // was deployed — and the machine it runs on. A loopback address opens only on that machine, so it
@@ -7,7 +7,7 @@
 import { configJsonAt, type GitRead, type ServingReport } from './deploy-watch.js';
 
 /** What master status and the dashboard say while main declares no app.url. */
-const appUrlMissing = 'No app address set: add "app": { "url": "https://..." } to graphyard.json with the tailnet or public address teammates open';
+const appUrlMissing = 'No app address set: add "app": { "url": "https://..." } to mainworks.json with the tailnet or public address teammates open';
 
 /** Why a declared app.url cannot be shared, or null when it can. */
 function appUrlRefusal(url: string): string | null {
@@ -33,11 +33,11 @@ export interface AppRelease {
   deployedAt: string | null;
 }
 
-/** app.url from graphyard.json at main's tip, with the serving report's commit and deploy time. */
+/** app.url from mainworks.json at main's tip, with the serving report's commit and deploy time. */
 export async function appRelease(git: GitRead | null, serving: ServingReport, machine: string): Promise<AppRelease> {
   let declared: unknown = null;
   if (git && serving.main) {
-    try { declared = (JSON.parse(await configJsonAt(git, serving.main)) as { app?: { url?: unknown } } | null)?.app?.url ?? null; } catch { /* main holds no parseable graphyard.json: nothing declared */ }
+    try { declared = (JSON.parse(await configJsonAt(git, serving.main)) as { app?: { url?: unknown } } | null)?.app?.url ?? null; } catch { /* main holds no parseable mainworks.json: nothing declared */ }
   }
   const text = typeof declared === 'string' ? declared.trim() : '';
   const refused = text ? appUrlRefusal(text) : null;

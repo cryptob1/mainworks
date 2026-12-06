@@ -18,12 +18,12 @@ import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
 const homeCase = { id: 'home-served', title: 'The home page answers', target: 'any', required: false,
   steps: [{ kind: 'http', method: 'GET', path: '/', status: 200, expect: [{ path: 'message', equals: 'served' }] }] };
 
-const config = loopConfig({ cliPath: '/bin/graphyard', run: { mergeWriter: { deployKeyFile: '/keys/deploy' } } });
+const config = loopConfig({ cliPath: '/bin/mainworks', run: { mergeWriter: { deployKeyFile: '/keys/deploy' } } });
 
 async function fixture() {
   const { root, head: baseTip } = await gitRepo({ label: 'reproduce-round-only', files: {
     'package.json': JSON.stringify({ name: 'fixture' }),
-    'graphyard.json': mergeGateConfigFixture([{ check: 'lint', command: 'node checks/lint.mjs' }], {
+    'mainworks.json': mergeGateConfigFixture([{ check: 'lint', command: 'node checks/lint.mjs' }], {
       top: { e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } },
       delivery: { mode: 'local', candidateSchedule: null, deploy: { adapter: 'command', uat: null, production: null } },
     }),

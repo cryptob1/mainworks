@@ -44,7 +44,7 @@ test(`${proof} — host authorized only with the machine default SSH key authent
   const signingKeyFile = helperSigningKeyFile(config);
   assert.notEqual(machinePubKey, helperPubKey, 'machine default key and helper signing key are distinct');
 
-  patchEnv({ HOME: home, GRAPHYARD_CONFIG_HOME: config }, t);
+  patchEnv({ HOME: home, MAINWORKS_CONFIG_HOME: config }, t);
 
   // 1. Verify real OpenSSH (`ssh -G`) keeps the machine default identity AND offers the helper signing key.
   const identityArgs = sshIdentityArgs(config);
@@ -84,7 +84,7 @@ test(`${proof} — host authorized only with the machine default SSH key authent
   const envPatch = {
     PATH: `${hosts.bin}:${process.env.PATH}`,
     HOME: home,
-    GRAPHYARD_CONFIG_HOME: config,
+    MAINWORKS_CONFIG_HOME: config,
     FAKE_CHECK_KEY: '1',
   };
   patchEnv(envPatch, t);

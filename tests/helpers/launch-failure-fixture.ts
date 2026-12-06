@@ -23,7 +23,7 @@ export async function launchFailureFixture() {
   await writeFile(token, 'coordinator-token-'.padEnd(40, 'x'), { mode: 0o600 });
   await writeFile(workerToken, 'worker-token-'.padEnd(40, 'x'), { mode: 0o600 });
   const profiles = ['a', 'b'].map(name => ({ name: `worker-${name}`, principal: `worker-${name}`, agentName: `agent-${name}`, mode: 'launch', kind: 'claude', credentialFile: workerToken, agentArgs: [], environment: {} }) as unknown as WorkerProfile);
-  const config = masterConfigSchema.parse({ version: 1, url: 'https://graphyard.example', credentialFile: token, cliPath: '/bin/graphyard',
+  const config = masterConfigSchema.parse({ version: 1, url: 'https://mainworks.example', credentialFile: token, cliPath: '/bin/mainworks',
     repository: 'owner/project', baseBranch: 'main', hostId: 'machine-a', masterAgentName: 'master', workers: profiles });
   const registry: Pick<AgentRegistry, 'runtimes' | 'accounts' | 'roles'> = {
     runtimes: ['opencode', 'claude'].map(name => ({ name, launch: { kind: name, environment: {} } }) as unknown as FleetRuntime),

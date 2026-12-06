@@ -11,7 +11,7 @@ import { HELPER_TEXT, LOGIN_USERNAME, LoginView, REJECTED_NOTICE, VERIFY_TIMEOUT
 
 const root = new URL('..', import.meta.url);
 const noop = () => {};
-const HOST = 'graphyard.example:4319';
+const HOST = 'mainworks.example:4319';
 const props = (state: LoginState, error = '', linked = false): LoginViewProps => ({ state, error, draftToken: '', setDraftToken: noop, submit: noop, retry: noop, useAnotherToken: noop, linked });
 const markup = (state: LoginState, error = '') => renderToStaticMarkup(createElement(LoginView, props(state, error)));
 

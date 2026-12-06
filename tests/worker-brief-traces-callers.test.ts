@@ -9,9 +9,9 @@ import { workerPrompt } from '../src/master/dispatch.js';
 
 test('unit:worker-brief-traces-callers — workerPrompt instructs Builders to trace callers, sibling paths, consumers and fallbacks and test the real entrypoint', () => {
   const brief = workerPrompt(
-    { cliPath: '/bin/graphyard.mjs', kind: 'claude' },
+    { cliPath: '/bin/mainworks.mjs', kind: 'claude' },
     { key: 'GY-4217', title: 'Example', type: 'bug' },
-    { principal: 'graphyard-worker-1' },
+    { principal: 'mainworks-worker-1' },
     1,
   );
   assert.match(brief, /Trace every caller, sibling path, consumer and fallback of what you change; test the real entrypoint\./);

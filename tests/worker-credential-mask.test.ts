@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import { withEnv } from './helpers/env.js';
 import assert from 'node:assert/strict';
@@ -30,9 +31,9 @@ const ownToken = 'worker-own-token-'.padEnd(40, 'x');
 /** A coordinator checkout with a linked assignment worktree, an operator config home holding the install's credentials, and the recorded credential paths — under `beside`, outside the checkout's parent, whose sibling entries GY-3384 masks without a mask of its own. */
 async function fixture(base: string, beside: string) {
   const { root, git: run } = await gitRepo({ root: join(base, 'coordinator'), files: { 'src/loop.ts': 'export const loop = 1;\n' } });
-  const worktree = join(root, '.graphyard', 'worktrees', 'gy-1856-1');
+  const worktree = join(root, '.mainworks', 'worktrees', 'gy-1856-1');
   mkdirSync(dirname(worktree), { recursive: true });
-  run('worktree', 'add', '-b', 'graphyard/gy-1856-1', worktree, 'main');
+  run('worktree', 'add', '-b', 'mainworks/gy-1856-1', worktree, 'main');
   // The fixture repository's own test command, committed, so a confined `npm test` runs it.
   writeFileSync(join(worktree, 'package.json'), JSON.stringify({ name: 'fixture', private: true, scripts: { test: 'node test.js' } }, null, 2));
   writeFileSync(join(worktree, 'test.js'), 'console.log(\'the fixture test passes\');\n');
@@ -79,21 +80,21 @@ test('unit:credential-mask-covers-recorded-credential-locations — the mask gat
   assert.deepEqual(mask.own, [join(configHome, 'workers', 'own.token'), join(base, 'home')], 'the session\'s own token and runtime login are kept');
   // GY-2995: a launcher under the config home keeps its deploy checkout read-only; one outside keeps nothing.
   const deployCheckout = join(configHome, 'acme', 'deploy', 'build');
-  mkdirSync(dirname(join(deployCheckout, 'bin', 'graphyard.mjs')), { recursive: true });
-  writeFileSync(join(deployCheckout, 'bin', 'graphyard.mjs'), '#!/usr/bin/env node\n');
-  assert.deepEqual(credentialMaskFor({ cliPath: join(deployCheckout, 'bin', 'graphyard.mjs') }, {}, configHome).cli, [deployCheckout], 'a launcher under the config home keeps its checkout root');
+  mkdirSync(dirname(join(deployCheckout, 'bin', 'mainworks.mjs')), { recursive: true });
+  writeFileSync(join(deployCheckout, 'bin', 'mainworks.mjs'), '#!/usr/bin/env node\n');
+  assert.deepEqual(credentialMaskFor({ cliPath: join(deployCheckout, 'bin', 'mainworks.mjs') }, {}, configHome).cli, [deployCheckout], 'a launcher under the config home keeps its checkout root');
   assert.deepEqual(credentialMaskFor({ cliPath: deployed }, {}, configHome).cli, [], 'a launcher outside the config home keeps nothing');
-  assert.deepEqual(credentialMaskFor({ cliPath: join(configHome, 'gone', 'bin', 'graphyard.mjs') }, {}, configHome).cli, [join(configHome, 'gone')], 'the checkout root is named whether or not it exists (the refusal check judges reachability)');
+  assert.deepEqual(credentialMaskFor({ cliPath: join(configHome, 'gone', 'bin', 'mainworks.mjs') }, {}, configHome).cli, [join(configHome, 'gone')], 'the checkout root is named whether or not it exists (the refusal check judges reachability)');
   // A relative own path is never kept.
   assert.deepEqual(credentialMaskFor({}, { credentialFile: 'relative/token' }, configHome).own, [], 'a relative own path is not kept');
-  // Without an override, the operator config home comes from MAINWORKS_CONFIG_HOME / GRAPHYARD_CONFIG_HOME,
-  // else defaultConfigHome() (~/.config/mainworks when present, otherwise ~/.config/graphyard).
+  // Without an override, the operator config home comes from MAINWORKS_CONFIG_HOME / MAINWORKS_CONFIG_HOME,
+  // else defaultConfigHome() (~/.config/mainworks when present, otherwise ~/.config/mainworks).
   const emptyHome = join(base, 'empty-home');
   mkdirSync(emptyHome, { recursive: true });
-  withEnv({ HOME: emptyHome, MAINWORKS_CONFIG_HOME: undefined, GRAPHYARD_CONFIG_HOME: join(base, 'from-env') }, () => {
-    assert.equal(credentialMaskFor({}, {}).configHome, join(base, 'from-env'), 'GRAPHYARD_CONFIG_HOME names the config home');
-    delete process.env.GRAPHYARD_CONFIG_HOME;
-    assert.equal(credentialMaskFor({}, {}).configHome, join(emptyHome, '.config', 'graphyard'), 'the default is ~/.config/graphyard when ~/.config/mainworks is absent');
+  withEnv({ HOME: emptyHome, [legacyPrefix + "_CONFIG_HOME"]: undefined, MAINWORKS_CONFIG_HOME: join(base, 'from-env') }, () => {
+    assert.equal(credentialMaskFor({}, {}).configHome, join(base, 'from-env'), 'MAINWORKS_CONFIG_HOME names the config home');
+    delete process.env.MAINWORKS_CONFIG_HOME;
+    assert.equal(credentialMaskFor({}, {}).configHome, join(emptyHome, '.config', 'mainworks'), 'the default is ~/.config/mainworks when ~/.config/mainworks is absent');
     mkdirSync(join(emptyHome, '.config', 'mainworks'), { recursive: true });
     assert.equal(credentialMaskFor({}, {}).configHome, join(emptyHome, '.config', 'mainworks'), 'the default is ~/.config/mainworks when it exists');
   });
@@ -117,7 +118,7 @@ test('unit:credential-mask-words — a location that exists is masked at the dir
   assert.deepEqual(credentialMaskWords({ configHome: join(base, 'missing'), extraPaths: [], own: [], cli: [] }, []), [], 'a missing config home masks nothing');
   assert.deepEqual(credentialMaskWords({ configHome: '/', extraPaths: ['/'], own: [], cli: [] }, []), [], '/ is never masked');
   // The schema accepts the per-install list and refuses a relative entry.
-  const master = { version: 1, url: 'https://graphyard.example', credentialFile: token, cliPath: '/bin/graphyard.mjs', repository: 'owner/project', baseBranch: 'main', githubAppId: 0, hostId: 'h', masterAgentName: 'graphyard-master-project' };
+  const master = { version: 1, url: 'https://mainworks.example', credentialFile: token, cliPath: '/bin/mainworks.mjs', repository: 'owner/project', baseBranch: 'main', githubAppId: 0, hostId: 'h', masterAgentName: 'mainworks-master-project' };
   assert.deepEqual(masterConfigSchema.parse({ ...master, confinement: { maskPaths: [outside] } }).confinement, { maskPaths: [outside] }, 'master.json parses the per-install mask list');
   assert.throws(() => masterConfigSchema.parse({ ...master, confinement: { maskPaths: ['relative/token'] } }), /absolute/, 'a relative mask path is refused');
 });
@@ -140,9 +141,9 @@ test('unit:worker-wrapper-masks-credentials — the read-only mount hides the cr
   assert.equal(masked.at(-1), '--');
   // GY-2995: a session whose install runs its CLI from a checkout under the config home keeps that checkout read-only, after the masks.
   const deployCheckout = join(f.configHome, 'install-a', 'deploy', 'build');
-  mkdirSync(dirname(join(deployCheckout, 'bin', 'graphyard.mjs')), { recursive: true });
-  writeFileSync(join(deployCheckout, 'bin', 'graphyard.mjs'), '#!/usr/bin/env node\n');
-  const withCli = readOnlyMountWrapper({ coordinatorRoot: f.root, sessionDirectory: f.worktree, bwrap: 'bwrap', credentialMask: credentialMaskFor({ cliPath: join(deployCheckout, 'bin', 'graphyard.mjs') }, {}, f.configHome) });
+  mkdirSync(dirname(join(deployCheckout, 'bin', 'mainworks.mjs')), { recursive: true });
+  writeFileSync(join(deployCheckout, 'bin', 'mainworks.mjs'), '#!/usr/bin/env node\n');
+  const withCli = readOnlyMountWrapper({ coordinatorRoot: f.root, sessionDirectory: f.worktree, bwrap: 'bwrap', credentialMask: credentialMaskFor({ cliPath: join(deployCheckout, 'bin', 'mainworks.mjs') }, {}, f.configHome) });
   const cliIdx = withCli.indexOf(deployCheckout);
   assert.ok(cliIdx > withCli.indexOf(f.configHome) && withCli[cliIdx - 1] === '--ro-bind', 'the install\'s own CLI checkout is re-exposed read-only after the config-home tmpfs');
   // The master session carries no mask: it acts as the coordinator identity and reads its credential.
@@ -213,7 +214,7 @@ test('integration:worker-own-credentials-work — under the same confinement the
     // runs from this checkout, whose node_modules carry tsx; everything it writes goes to the
     // worktree and its admin directory.
     'cd "$5" || exit 9',
-    'WORKER_TREE="$1" WORKER_KEY=GY-1856 WORKER_BRANCH=graphyard/gy-1856-1 node --import tsx "' + join(f.worktree, 'sync-driver.mjs') + '" || echo SYNC-FAILED',
+    'WORKER_TREE="$1" WORKER_KEY=GY-1856 WORKER_BRANCH=mainworks/gy-1856-1 node --import tsx "' + join(f.worktree, 'sync-driver.mjs') + '" || echo SYNC-FAILED',
     // The repository's test command, in the worktree, inside the confinement.
     'cd "$1" || exit 9',
     'HOME="$1/.npm-home" npm_config_cache="$1/.npm-cache" npm_config_update_notifier=false npm_config_fund=false npm_config_audit=false npm test || echo TEST-COMMAND-FAILED',

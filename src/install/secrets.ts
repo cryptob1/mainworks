@@ -67,7 +67,7 @@ export const installRecordSchema = z.object({
   noGithubApp: z.boolean().default(false),
   /**
    * GY-1901: the merger this installation chose, `control-plane` for one a non-observe install
-   * created, so a retry before graphyard.json is committed still proposes the local mode. Null on a
+   * created, so a retry before mainworks.json is committed still proposes the local mode. Null on a
    * record that predates it: that installation keeps the delivery model it had.
    */
   merger: z.enum(['control-plane', 'github']).nullable().default(null),
@@ -160,7 +160,7 @@ export async function writeInstallRecord(directory: string, record: z.input<type
 
 /** A principal's own fields, in one order, so two entries compare by content. */
 const principalFields = (principal: RosterPrincipal) => ({ id: principal.id, role: principal.role, ...(principal.sessionKind ? { sessionKind: principal.sessionKind } : {}), ...(principal.proofs?.length ? { proofs: principal.proofs } : {}), ...(principal.grants?.length ? { grants: principal.grants } : {}) });
-/** The exact value of GRAPHYARD_PRINCIPALS, matching the server's principal schema. */
+/** The exact value of MAINWORKS_PRINCIPALS, matching the server's principal schema. */
 export function principalsVariable(principals: RosterPrincipal[], tokens: Map<string, string>) {
   return JSON.stringify(principals.map(principal => ({ ...principalFields(principal), token: tokens.get(principal.id) ?? '' })));
 }
@@ -267,7 +267,7 @@ export const e2ePrincipalId = (installId: string) => `${installId}-e2e`;
 export function plannedPrincipals(installId: string, options: { workers?: number; producerProofs?: string[] } = {}): PlannedPrincipal[] {
   const workers = Math.min(Math.max(options.workers ?? 1, 1), 20);
   const proofs = [...new Set(options.producerProofs ?? [])].sort();
-  // The declared kind travels with the principal into GRAPHYARD_PRINCIPALS: the operator is a
+  // The declared kind travels with the principal into MAINWORKS_PRINCIPALS: the operator is a
   // human session — an undeclared admin is refused every human-only answer (delegation.ts
   // `sessionKind`), which would strand the needs-you requests the loop parks for the operator —
   // and every agent principal is ai. The operator attests manual proofs through its roster pattern.

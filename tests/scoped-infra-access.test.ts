@@ -55,13 +55,13 @@ async function infraInstall(label: string) {
   const engine = new Engine(store, 120, `owner/${label}`);
   engine.gitRunner = null;
   const owner = `owner-token-${label}-0123456789abcdefghijklmnopqrstuvwxyz`, master = `master-token-${label}-0123456789abcdefghijklmnopqrstuvwxyz`;
-  const env = { GRAPHYARD_INFRA_GITHUB_TOKEN: githubToken, GRAPHYARD_INFRA_GITHUB_API: providers.url, GRAPHYARD_INFRA_GIT_URL: gitRoot, GRAPHYARD_INFRA_RAILWAY_TOKEN: railwayToken, GRAPHYARD_INFRA_RAILWAY_API: `${providers.url}/graphql` };
+  const env = { MAINWORKS_INFRA_GITHUB_TOKEN: githubToken, MAINWORKS_INFRA_GITHUB_API: providers.url, MAINWORKS_INFRA_GIT_URL: gitRoot, MAINWORKS_INFRA_RAILWAY_TOKEN: railwayToken, MAINWORKS_INFRA_RAILWAY_API: `${providers.url}/graphql` };
   const { url: base, close } = await listen(server(engine, [{ id: 'owner', role: 'admin', sessionKind: 'human', token: owner }, { id: 'master', role: 'admin', sessionKind: 'ai', token: master }], { env }));
-  const { git } = await gitRepo({ root: checkout, files: { '.gitignore': '.graphyard/\n', 'README.md': '# new app\n' }, message: 'first' });
+  const { git } = await gitRepo({ root: checkout, files: { '.gitignore': '.mainworks/\n', 'README.md': '# new app\n' }, message: 'first' });
   // Everything the CLI prints and the server logs, to show the credential is in none of it.
   const output: string[] = [];
   const cli = async (token: string, ...args: string[]) => {
-    const env = { ...process.env, GRAPHYARD_URL: base, GRAPHYARD_TOKEN: token, GRAPHYARD_TOKEN_FILE: undefined, GRAPHYARD_REQUEST_ID: undefined, GRAPHYARD_REPOSITORY_ROOT: checkout };
+    const env = { ...process.env, MAINWORKS_URL: base, MAINWORKS_TOKEN: token, MAINWORKS_TOKEN_FILE: undefined, MAINWORKS_REQUEST_ID: undefined, MAINWORKS_REPOSITORY_ROOT: checkout };
     try {
       const { stdout, stderr } = await promisify(execFile)('node', ['--import', 'tsx', join(root, 'src/cli.ts'), 'infra', ...args], { cwd: root, env, encoding: 'utf8' });
       output.push(stdout, stderr);
@@ -83,7 +83,7 @@ async function approvedAndTaken(install: Awaited<ReturnType<typeof infraInstall>
   assert.equal((await install.cli(install.master, 'approve', 'acme/other', '--project', 'other')).stderr.trim().endsWith('Only the owner approves infra access."}'), true, 'the master cannot approve its own task');
   const taken = await install.cli(install.master, 'take');
   assert.equal(taken.code, 0, taken.stderr);
-  const file = join(install.checkout, '.graphyard', 'infra-credential');
+  const file = join(install.checkout, '.mainworks', 'infra-credential');
   const credential = JSON.parse(await readFile(file, 'utf8'));
   return { credential, file, taken };
 }
@@ -113,8 +113,8 @@ test('integration:scoped-infra-access — the confined master creates and pushes
     // credential file stays out of Git (here and in Mainworks's own checkout), and no output, server log or ledger row carries it.
     const secret = credential.token as string;
     for (const repo of [pushed, install.checkout]) assert.ok(!execFileSync('git', ['-C', repo, 'log', '--all', '-p'], { encoding: 'utf8' }).includes(secret));
-    assert.equal(install.git('status', '--porcelain').trim(), '', 'nothing to commit: .graphyard is ignored');
-    execFileSync('git', ['-C', root, 'check-ignore', '-q', '.graphyard/infra-credential']);
+    assert.equal(install.git('status', '--porcelain').trim(), '', 'nothing to commit: .mainworks is ignored');
+    execFileSync('git', ['-C', root, 'check-ignore', '-q', '.mainworks/infra-credential']);
     const ledger = (await install.store.pool.query<{ row: string }>("SELECT actor || kind || payload::text AS row FROM events WHERE kind LIKE 'infra.%'")).rows.map(row => row.row).join('\n');
     for (const text of [install.output.join('\n'), install.logged.join('\n'), ledger]) {
       assert.ok(!text.includes(secret), 'the infra credential appears nowhere');
@@ -138,7 +138,7 @@ test('integration:scoped-infra-access — the credential is refused for any othe
     // A credential not issued here is refused as well, and a credential is no Mainworks identity.
     const forged = await api(install.base, 'gyi_forged', 'infra/act', { body: { action: 'repo.create', repository: 'acme/new-app' } });
     assert.equal(forged.status, 401);
-    const credential = JSON.parse(await readFile(join(install.checkout, '.graphyard', 'infra-credential'), 'utf8')).token;
+    const credential = JSON.parse(await readFile(join(install.checkout, '.mainworks', 'infra-credential'), 'utf8')).token;
     assert.equal((await api(install.base, credential, 'work-snapshot')).status, 401);
   } finally { await install.close(); }
 });

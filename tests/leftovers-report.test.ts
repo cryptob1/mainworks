@@ -15,7 +15,7 @@ import type { Work } from '../src/model.js';
 
 // Imported in each test, so a base without the module fails each case rather than the file.
 const leftovers = () => import('../src/daemon/leftovers.js');
-const config = loopConfig({ cliPath: '/bin/graphyard', run: { diskFloorGb: 30 } });
+const config = loopConfig({ cliPath: '/bin/mainworks', run: { diskFloorGb: 30 } });
 const disk = { trialRuns: 10, worktrees: 20, trialCheckouts: null, trialImages: 4_000_000_000, buildCache: 500 };
 
 function fixture() {
@@ -88,12 +88,12 @@ test('unit:tests/leftovers-report.test.ts — master status shows the latest rep
   const { leftoverDisk } = await leftovers();
   const { root } = await gitRepo({ label: 'leftovers-status-root' });
   const { config: status } = await loopConfigWithToken('leftovers-status-credentials', { url: 'http://127.0.0.1:5', run: { diskFloorGb: 30 } });
-  const kept = join(root, '.graphyard/trial-runs/run-1/log');
+  const kept = join(root, '.mainworks/trial-runs/run-1/log');
   mkdirSync(join(kept, '..'), { recursive: true });
   writeFileSync(kept, 'z'.repeat(2048));
   const { effects, tick, log } = fixture();
   effects.persist = current => writeDaemonState(status, current);
-  effects.leftoverDisk = () => leftoverDisk({ trialRuns: join(root, '.graphyard/trial-runs'), worktrees: join(root, '.graphyard/worktrees'), trialCheckouts: join(root, 'no-trials') }, () => { throw new Error('docker: not found'); });
+  effects.leftoverDisk = () => leftoverDisk({ trialRuns: join(root, '.mainworks/trial-runs'), worktrees: join(root, '.mainworks/worktrees'), trialCheckouts: join(root, 'no-trials') }, () => { throw new Error('docker: not found'); });
   const state = emptyDaemonState(status);
   await runCycle(status, state, effects, Date.now, undefined, log);
   const unreachable = async () => { throw new TypeError('fetch failed'); };

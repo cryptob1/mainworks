@@ -19,7 +19,7 @@ if (files.length === 0) {
 }
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
-if (!process.env.MAINWORKS_DATA_HOME && !process.env.GRAPHYARD_DATA_HOME) process.env.GRAPHYARD_DATA_HOME = join(repoRoot, '.graphyard', 'test-data');
+if (!process.env.MAINWORKS_DATA_HOME && !process.env.MAINWORKS_DATA_HOME) process.env.MAINWORKS_DATA_HOME = join(repoRoot, '.mainworks', 'test-data');
 const outdir = mkdtempSync(join(tmpdir(), 'gy-fast-test-'));
 try {
   symlinkSync(join(repoRoot, 'node_modules'), join(outdir, 'node_modules'));

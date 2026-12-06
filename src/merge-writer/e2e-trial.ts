@@ -63,7 +63,7 @@ export async function keptScreenshot(outcome: Pick<CaseOutcome, 'attemptResults'
 }
 
 /** Why a case cannot run and the trial refuses the head: the declaration to add. */
-const noServeRefusal = 'no way to serve the head: declare "e2e": { "serve": { "command", "url", "readySeconds" } } in graphyard.json, or declare a previewable application in delivery.applications';
+const noServeRefusal = 'no way to serve the head: declare "e2e": { "serve": { "command", "url", "readySeconds" } } in mainworks.json, or declare a previewable application in delivery.applications';
 
 /** GY-3343: the file a serve command's whole output is kept in, beside the trial's run. */
 export const serveOutputName = (id: string, sha: string) => `serve-${id}-${sha.slice(0, 12)}.log`;
@@ -71,7 +71,7 @@ export const serveOutputName = (id: string, sha: string) => `serve-${id}-${sha.s
 /** What serves the head while the cases run, and how it is stopped. */
 interface Served { origin: string; close(): Promise<void>; ended?(): string | null }
 
-/** The checkout's own declarations parsed from its graphyard.json text (null when absent). */
+/** The checkout's own declarations parsed from its mainworks.json text (null when absent). */
 export function declaredServeFromText(text: string | null): { serve: CommandApplication | null; applications: PreviewableApplication[]; bindings: Record<string, string>; environments: Record<string, AppEnvironment> } {
   const environments = declaredEnvironments(text);
   let serve: CommandApplication | null = null;
@@ -85,10 +85,10 @@ export function declaredServeFromText(text: string | null): { serve: CommandAppl
   return { serve, applications: [], bindings: {}, environments };
 }
 
-/** The checkout's own declarations, read from its graphyard.json and never from the process's: its `e2e.serve` read as a command application (its migration source). */
+/** The checkout's own declarations, read from its mainworks.json and never from the process's: its `e2e.serve` read as a command application (its migration source). */
 export function declaredServe(worktree: string): { serve: CommandApplication | null; applications: PreviewableApplication[]; bindings: Record<string, string>; environments: Record<string, AppEnvironment> } {
   let serve: CommandApplication | null = null, text: string | null = null;
-  try { text = readFileSync(join(worktree, 'graphyard.json'), 'utf8'); } catch { /* no declaration */ }
+  try { text = readFileSync(join(worktree, 'mainworks.json'), 'utf8'); } catch { /* no declaration */ }
   const environments = declaredEnvironments(text);
   try { const declared = checkoutRepositoryPolicy(worktree).e2e.serve; serve = declared ? commandApplication(declared) : null; } catch { /* a policy the head broke: no serve, the case run names it */ }
   try {
@@ -159,7 +159,7 @@ export async function runTrialE2eCases(input: {
     const declaration = await caseDeclaration(input.worktree, name);
     if (declaration.environment !== localEnvironment) {
       if (declared.environments[declaration.environment]) input.log(`left out ${proof}: it runs in environment ${declaration.environment}, which the batch gate provisions`);
-      else cases.push({ proof, case: name, executed: 0, failed: 1, failingStep: `case ${name} names environment "${declaration.environment}", which graphyard.json e2e.environments does not declare: declare it with up and down commands, or remove "environment" to run on local` });
+      else cases.push({ proof, case: name, executed: 0, failed: 1, failingStep: `case ${name} names environment "${declaration.environment}", which mainworks.json e2e.environments does not declare: declare it with up and down commands, or remove "environment" to run on local` });
       continue;
     }
     if (!declared.serve && !declared.applications.length) {
@@ -211,13 +211,13 @@ export async function runTrialE2eGroup(target: ServedApplication, proofs: readon
   const cases: TrialE2eCase[] = [];
   const loadBefore = loadavg()[0] ?? 0;
   let served: Served | null = null;
-  // The cases' bearer token, handed to a serve command as GRAPHYARD_E2E_TOKEN so the head it serves can accept it.
+  // The cases' bearer token, handed to a serve command as MAINWORKS_E2E_TOKEN so the head it serves can accept it.
   const token = `trial-${randomUUID()}`;
   try {
     if (origin) served = { origin, close: async () => {} };
     else {
       // The cases' token reaches the head's processes, so a serve command's application can accept it.
-      const serving = serveHead(input.worktree, target, { sha: input.mergeSha, env: { ...input.env, GRAPHYARD_E2E_TOKEN: token }, budgetMs: input.budgetMs, wrapper: input.wrapper, log: input.log,
+      const serving = serveHead(input.worktree, target, { sha: input.mergeSha, env: { ...input.env, MAINWORKS_E2E_TOKEN: token }, budgetMs: input.budgetMs, wrapper: input.wrapper, log: input.log,
         outputFile: join(input.scratch, serveOutputName(target.id, input.mergeSha)), scratch: join(input.scratch, `compose-${target.id}`), project: composeProjectName(`trial-e2e-${target.id}`, input.mergeSha) });
       // Whatever started is closed whatever happened while it came up: `served` holds it first.
       served = { origin: '', close: serving.close, ended: serving.ended };

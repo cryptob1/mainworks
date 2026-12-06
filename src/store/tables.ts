@@ -20,4 +20,4 @@ export const defineTable = (definition: TableDefinition) => definition;
 
 /** The append-only trigger every ledger table installs; the function itself is created once by the schema preamble. */
 export const appendOnly = (table: string) => `DROP TRIGGER IF EXISTS immutable_${table} ON ${table};
-CREATE TRIGGER immutable_${table} BEFORE UPDATE OR DELETE ON ${table} FOR EACH ROW EXECUTE FUNCTION graphyard_immutable();`;
+CREATE TRIGGER immutable_${table} BEFORE UPDATE OR DELETE ON ${table} FOR EACH ROW EXECUTE FUNCTION mainworks_immutable();`;

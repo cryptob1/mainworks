@@ -39,7 +39,7 @@ test('integration:account-readiness-probes — a claude account with .credential
 test('integration:account-readiness-probes — a home a confined session masks reads unknown there, never logged out', async () => {
   const home = join(scratch, 'claude-masked'); await mkdir(home);
   assert.equal((await observe('claude-masked', 'claude', home)).loggedIn, false, 'outside confinement an empty home is logged out');
-  await withEnv({ GRAPHYARD_CONFINEMENT: 'master' }, async () => {
+  await withEnv({ MAINWORKS_CONFINEMENT: 'master' }, async () => {
     assert.equal((await observe('claude-masked', 'claude', home)).loggedIn, null);
     assert.equal((await observe('cursor-masked', 'cursor', home)).loggedIn, null);
   });

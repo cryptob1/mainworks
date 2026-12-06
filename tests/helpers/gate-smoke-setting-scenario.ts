@@ -51,7 +51,7 @@ export async function cycles(loop: Loop, what: string, done: () => boolean | Pro
 const gateTrials = (trials: readonly Trial[], mark: number, commit: string) => trials.slice(mark).filter(run => run.key === 'batch-gate' && run.verdict && run.commit === commit);
 
 /**
- * This install's lead checkout: the world's checkout holding the lead's own `.graphyard/master.json`,
+ * This install's lead checkout: the world's checkout holding the lead's own `.mainworks/master.json`,
  * with its coordinator and operator-agent credentials beside it. `write` is the file a fresh install
  * holds, with or without an operator-agent identity; `config` runs the real `mainworks lead config`.
  */
@@ -59,16 +59,16 @@ async function leadInstall(world: World) {
   const credentials = await temporaryDirectory('gate-smoke-setting-credentials');
   const token = (name: string, value: string) => { const file = join(credentials, name); writeFileSync(file, value, { mode: 0o600 }); chmodSync(file, 0o600); return file; };
   const coordinatorFile = token('coordinator.token', coordinatorToken), operatorFile = token('operator-agent.token', `gate-smoke-setting-operator-${'z'.repeat(32)}`);
-  mkdirSync(join(world.checkout, '.graphyard'), { recursive: true });
-  const file = join(world.checkout, '.graphyard', 'master.json');
+  mkdirSync(join(world.checkout, '.mainworks'), { recursive: true });
+  const file = join(world.checkout, '.mainworks', 'master.json');
   const write = (identity: boolean) => {
-    const config = loopConfig({ ...world.config, credentialFile: coordinatorFile, cliPath: resolve('bin/graphyard.mjs'), ...(identity ? { operatorAgent: { id: operator, credentialFile: operatorFile } } : {}) });
+    const config = loopConfig({ ...world.config, credentialFile: coordinatorFile, cliPath: resolve('bin/mainworks.mjs'), ...(identity ? { operatorAgent: { id: operator, credentialFile: operatorFile } } : {}) });
     writeFileSync(file, JSON.stringify(config, null, 2), { mode: 0o600 }); chmodSync(file, 0o600);
   };
   const stored = () => loadStoredMasterConfig(world.checkout);
   /** The real `mainworks lead config FIELD=VALUE`, as the lead session runs it; what it printed. */
   const config = async (args: string[]) => {
-    const printed = await fleetCommand({ id: 'config', args, root: world.checkout, master: await stored(), print: (value: unknown) => value, coordinator: { actor: { id: 'graphyard-master-app' } } } as never);
+    const printed = await fleetCommand({ id: 'config', args, root: world.checkout, master: await stored(), print: (value: unknown) => value, coordinator: { actor: { id: 'mainworks-master-app' } } } as never);
     return printed as { changed?: string[] };
   };
   /** The real `mainworks lead status`, with real git over the checkout and the plane a request away. */

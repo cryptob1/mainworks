@@ -133,7 +133,7 @@ const write = async (root: string, files: Record<string, string>) => {
 /** A repository at `root` whose base holds `files` (the turbo workspace by default) and whose head applies `change`; answers both commits. */
 async function repository(root: string, change: Record<string, string>, files: Record<string, string> = turboWorkspace) {
   const { head: base } = await gitRepo({ root, files });
-  git(root, 'checkout', '-q', '-b', 'graphyard/gy-1-1');
+  git(root, 'checkout', '-q', '-b', 'mainworks/gy-1-1');
   await write(root, change);
   git(root, 'add', '-A'); git(root, 'commit', '-q', '-m', 'change');
   const head = git(root, 'rev-parse', 'HEAD');

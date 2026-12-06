@@ -14,7 +14,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 import { freePort, listen } from './helpers/http-server.js';
 
-// GY-2877: the continuous deploy runs in its own unit, graphyard-deploy.service, beside the loop's.
+// GY-2877: the continuous deploy runs in its own unit, mainworks-deploy.service, beside the loop's.
 
 const foreground = (): LocalSupervisor => ({ systemd: null, reason: 'no systemd user manager answers (test host)', systemctl: async () => { throw new Error('no systemd'); }, detach: async () => { throw new Error('a plan starts nothing'); }, kill: async () => {} });
 
@@ -29,7 +29,7 @@ async function repositories() {
   return { checkout, commit, a };
 }
 
-test('unit:deploy-unit-watches-main — install --plan lists graphyard-deploy.service beside graphyard-master.service for compose and local; upgrade --watch once against an origin that moved builds, restarts, checks /healthz and records the tip, and on a failing health check rolls back to the previous tip; the loop restarts onto the recorded tip, and its cycle holds no deploy step', async () => {
+test('unit:deploy-unit-watches-main — install --plan lists mainworks-deploy.service beside mainworks-master.service for compose and local; upgrade --watch once against an origin that moved builds, restarts, checks /healthz and records the tip, and on a failing health check rolls back to the previous tip; the loop restarts onto the recorded tip, and its cycle holds no deploy step', async () => {
   for (const provider of ['compose', 'local'] as const) {
     const fixture = await harness({ provider });
     try {
@@ -37,8 +37,8 @@ test('unit:deploy-unit-watches-main — install --plan lists graphyard-deploy.se
       const plan = await buildPlan(await prepareInstall(fixture.root, { repository: 'owner/project', provider, ...(provider === 'local' ? { port: await freePort() } : {}) }, deps, 'plan'));
       const units = plan.actions.find(action => action.id === 'local.units');
       assert.ok(units, `the ${provider} plan lists the units`);
-      assert.match(units.title, /graphyard-master\.service .*graphyard-deploy\.service \(upgrade --watch/);
-      assert.deepEqual(units.values?.map(value => value.value), ['graphyard-master-owner-project.service', 'graphyard-deploy-owner-project.service']);
+      assert.match(units.title, /mainworks-master\.service .*mainworks-deploy\.service \(upgrade --watch/);
+      assert.deepEqual(units.values?.map(value => value.value), ['mainworks-master-owner-project.service', 'mainworks-deploy-owner-project.service']);
     } finally { await fixture.cleanup(); }
   }
 
@@ -72,7 +72,7 @@ test('unit:deploy-unit-watches-main — install --plan lists graphyard-deploy.se
     assert.equal(git(checkout, 'rev-parse', 'HEAD'), b, 'the checkout is on the new tip');
     assert.equal(readDeployRecord(file)?.tip, b, 'the served tip is recorded');
     // The loop restarts itself onto the tip the deploy unit serves.
-    const config = { credentialFile: join(root, 'coordinator.token'), cliPath: join(checkout, 'bin', 'graphyard.mjs') }, head = () => git(checkout, 'rev-parse', 'HEAD');
+    const config = { credentialFile: join(root, 'coordinator.token'), cliPath: join(checkout, 'bin', 'mainworks.mjs') }, head = () => git(checkout, 'rev-parse', 'HEAD');
     assert.match(restartCause(config, root, a, head) ?? '', new RegExp(`serves ${b.slice(0, 12)}, not ${a.slice(0, 12)}`));
     assert.equal(restartCause(config, root, b, head), null);
     assert.equal(restartCause(config, root, a, () => a), null, 'a checkout that does not hold the served tip is no restart: the restart would load the same commit again');
@@ -166,11 +166,11 @@ test('unit:deploy-prunes-old-images — one upgrade --watch pass whose health ch
   assert.deepEqual(removed, [], 'nothing is removed when the health check fails');
 });
 
-test('unit:deploy-unit — src/install/loop-unit.ts writes graphyard-deploy.service running upgrade --watch on the install\'s deploy checkout, restarting always', async () => {
+test('unit:deploy-unit — src/install/loop-unit.ts writes mainworks-deploy.service running upgrade --watch on the install\'s deploy checkout, restarting always', async () => {
   const { deployUnitText, deployCheckoutOf } = await import('../src/install/loop-unit.js');
-  const text = deployUnitText({ root: '/home/op/repo', cliPath: '/home/op/repo/bin/graphyard.mjs', repository: 'owner/repo', execPath: '/usr/bin/node', installDir: '/home/op/.config/graphyard/owner-repo' });
+  const text = deployUnitText({ root: '/home/op/repo', cliPath: '/home/op/repo/bin/mainworks.mjs', repository: 'owner/repo', execPath: '/usr/bin/node', installDir: '/home/op/.config/mainworks/owner-repo' });
   assert.match(text, /^WorkingDirectory=\/home\/op\/repo$/m);
-  assert.ok(text.includes(`ExecStart=/usr/bin/node /home/op/repo/bin/graphyard.mjs upgrade --watch --checkout ${deployCheckoutOf('/home/op/.config/graphyard/owner-repo')}`));
+  assert.ok(text.includes(`ExecStart=/usr/bin/node /home/op/repo/bin/mainworks.mjs upgrade --watch --checkout ${deployCheckoutOf('/home/op/.config/mainworks/owner-repo')}`));
   assert.match(text, /^Restart=always$/m);
   assert.match(text, /Description=Mainworks continuous deploy \(owner\/repo\)/);
 });

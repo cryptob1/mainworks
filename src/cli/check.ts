@@ -26,10 +26,10 @@ async function requestBuilderTrial(context: Pick<CliContext, 'api' | 'repository
   finally { clearInterval(progress); }
 }
 
-/** The item of an assigned `graphyard/<key>-<epoch>` branch. */
+/** The item of an assigned `mainworks/<key>-<epoch>` branch. */
 const branchItem = (root: string) => {
   const branch = execFileSync('git', ['branch', '--show-current'], { cwd: root, encoding: 'utf8' }).trim();
-  const key = /^graphyard\/([a-z]+-\d+)-\d+$/i.exec(branch)?.[1];
+  const key = /^mainworks\/([a-z]+-\d+)-\d+$/i.exec(branch)?.[1];
   if (!key) throw new Error(`Name the item: mainworks check NAME GY-N (branch ${branch || '(detached)'} names none)`);
   return key.toUpperCase();
 };

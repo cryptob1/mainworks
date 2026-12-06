@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import { patchEnv, withEnv } from './helpers/env.js';
 import assert from 'node:assert/strict';
@@ -27,7 +28,7 @@ const reserved = `0-${Math.max(0, Math.min(3, cpus(online()).length - 3))}`;
 const others = () => cpus(online()).filter(cpu => !cpus(reserved).includes(cpu));
 const allowedByKernel = (status: string | undefined) => status?.split('\t')[1]?.trim() ?? '';
 
-const withReserved = <T>(value: string | undefined, body: () => Promise<T>) => withEnv({ MAINWORKS_RESERVED_CPUS: value }, body);
+const withReserved = <T>(value: string | undefined, body: () => Promise<T>) => withEnv({ [legacyPrefix + "_RESERVED_CPUS"]: value }, body);
 
 /** Stand-in claude: exits 1 with Claude's own message if its --settings file is unreadable; prints its settings marker and Cpus_allowed_list. */
 const standInClaude = `#!/bin/sh
@@ -53,7 +54,7 @@ const renewal = () => ({ updatedAt: new Date().toISOString(), lease: { epoch: 1,
 test(`${proof} — local claude builder through session-watch reads its --settings file and keeps reserved-CPU affinity`, async () => {
   const base = await temporaryDirectory('gy4034-local');
   const claude = join(base, 'claude');
-  const settingsFile = join(base, '.graphyard', 'harness', 'worker-claude.json');
+  const settingsFile = join(base, '.mainworks', 'harness', 'worker-claude.json');
   await mkdir(dirname(settingsFile), { recursive: true });
   await writeFile(settingsFile, '{"permissions":{"allow":["Bash(git status)"]}}', { mode: 0o600 });
   await writeFile(claude, standInClaude, { mode: 0o755 });
@@ -84,7 +85,7 @@ test(`${proof} — local claude builder through session-watch reads its --settin
 });
 
 test(`${proof} — remote claude builder through session-watch hands over its --settings file and keeps reserved-CPU affinity`, { timeout: 120_000 }, async () => {
-  const image = 'graphyard-trial:gy4034';
+  const image = 'mainworks-trial:gy4034';
   const target = 'gy-compute@buildhost';
   const hosts = await shardHosts('gy4034-remote', ['buildhost'], { [image]: `sha256:${'c403'.repeat(16)}` });
   const repository = await shardRepository('gy4034-repo', [], { 'bin/claude': standInClaude });
@@ -93,11 +94,11 @@ test(`${proof} — remote claude builder through session-watch hands over its --
   git(repository.root, 'config', 'user.name', 'Worker');
   git(repository.root, 'config', 'user.email', 'worker@example.com');
   const worktree = join(await temporaryDirectory('gy4034-worktrees'), 'GY-4034-1');
-  git(repository.root, 'worktree', 'add', '-q', '-b', 'graphyard/gy-4034-1', worktree);
+  git(repository.root, 'worktree', 'add', '-q', '-b', 'mainworks/gy-4034-1', worktree);
   const account = await temporaryDirectory('gy4034-account');
   await writeFile(join(account, '.credentials.json'), '{"claudeAiOauth":{}}', { mode: 0o600 });
   const tools = await temporaryDirectory('gy4034-cli');
-  const fakeCli = join(tools, 'bin', 'graphyard.mjs');
+  const fakeCli = join(tools, 'bin', 'mainworks.mjs');
   await mkdir(join(tools, 'bin'));
   await writeFile(fakeCli, 'console.log("ok");\n');
 
@@ -116,12 +117,12 @@ exec ${JSON.stringify(realSsh)} "$@"
 `, { mode: 0o755 });
   await chmod(join(shimBin, 'ssh'), 0o755);
 
-  const harnessDir = join(await temporaryDirectory('gy4034-harness'), '.graphyard', 'harness');
+  const harnessDir = join(await temporaryDirectory('gy4034-harness'), '.mainworks', 'harness');
   await mkdir(harnessDir, { recursive: true });
 
   const restoreEnv = patchEnv({
     PATH: `${shimBin}:${hosts.bin}:${worktree}/bin:${dirname(process.execPath)}:${process.env.PATH}`,
-    GRAPHYARD_TRIAL_IMAGE: image,
+    MAINWORKS_TRIAL_IMAGE: image,
     GY4034_HIDE_SETTINGS: process.env.GY4034_HIDE_SETTINGS,
   });
   const previousCwd = process.cwd();

@@ -95,7 +95,7 @@ test('unit:e2e-smoke-pinned — shardedCatalog lists .d files in one ls-tree and
           return args[4] === 'e2e/cases/case-0.d/' ? 'e2e/cases/case-0.d/local.json' : '';
         }
         const spec = args[1] ?? '';
-        if (spec.endsWith(':graphyard.json')) return '{}';
+        if (spec.endsWith(':mainworks.json')) return '{}';
         if (spec.endsWith(':tests/helpers/timing-baseline.json')) return '{"files":{}}';
         if (spec.endsWith(':e2e/cases/case-0.d/local.json')) return '{"kind":"command","run":"docker run"}';
         return '{"steps":[{"kind":"command","run":"true"}]}';

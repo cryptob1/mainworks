@@ -61,9 +61,9 @@ test('unit:tests/up-base-branch.test.ts — up passes --base-branch to install; 
   assert.equal(override.inputs.baseBranch, 'main', 'an explicit choice overrides the record');
 
   await writeFile(join(root, 'AGENTS.md'), '# Coordination\n');
-  await writeFile(join(root, '.gitignore'), '.graphyard/\n');
-  await writeFile(join(root, 'graphyard.json'), '{}\n');
-  await withEnv({ GRAPHYARD_CONFIG_HOME: configHome }, async () => {
+  await writeFile(join(root, '.gitignore'), '.mainworks/\n');
+  await writeFile(join(root, 'mainworks.json'), '{}\n');
+  await withEnv({ MAINWORKS_CONFIG_HOME: configHome }, async () => {
     const run = (program: string, args: string[], env?: Record<string, string>) => {
       assert.equal(program, 'git', 'the installed branch needs no GitHub default-branch lookup');
       return execFileSync(program, args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env } });

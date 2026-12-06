@@ -26,10 +26,10 @@ import { patchEnv } from './helpers/env.js';
 // commits authored with the current owner, the owner recorded on the attempt at its claim, or the
 // install default; a running local session's next commit is authored with the new owner.
 
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const ada = { name: 'Ada Lovelace', email: 'ada@example.com' }, grace = { name: 'Grace Hopper', email: 'grace@example.com' };
 const form = (owner: { name: string; email: string }) => ({ GIT_AUTHOR_NAME: `${owner.name} (Mainworks)`, GIT_AUTHOR_EMAIL: owner.email });
-const agent = 'graphyard-codex-9';
+const agent = 'mainworks-codex-9';
 const clean = () => Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/.test(name))) as Record<string, string>;
 
 async function repository(label: string) {

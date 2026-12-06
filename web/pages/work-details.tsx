@@ -427,7 +427,7 @@ export default function WorkDetails({ item, work, status, token, observedAt, job
         {item.candidate ? <dl className="facts">
           <div><dt><Term term="commit" focusable={false}>Commit</Term></dt><dd className="candidate-details"><CandidateSha repository={status?.repository} sha={item.candidate.sha} workKey={item.key}/></dd></div>
           {item.observation?.files && <div><dt>Changes</dt><dd>{item.observation.files.length} {item.observation.files.length === 1 ? 'file' : 'files'}</dd></div>}
-          <div><dt>Risk</dt><dd className="risk-details">{risk.risk}{risk.reasons.length ? <small> · {risk.reasons.join(' · ')}</small> : <small> · no sensitive path in the merge delta</small>}</dd>{risk.estimated && <dd className="risk-estimate"><small>Read here by the generic default rules; the gates use this repository's <code>graphyard.json</code> policy (<code>mainworks work {item.key}</code>).</small></dd>}</div>
+          <div><dt>Risk</dt><dd className="risk-details">{risk.risk}{risk.reasons.length ? <small> · {risk.reasons.join(' · ')}</small> : <small> · no sensitive path in the merge delta</small>}</dd>{risk.estimated && <dd className="risk-estimate"><small>Read here by the generic default rules; the gates use this repository's <code>mainworks.json</code> policy (<code>mainworks work {item.key}</code>).</small></dd>}</div>
           <div><dt>Checks</dt><dd>{checks.length ? checks.map(check => `${check.name} ${check.state}`).join(' · ') : 'none required'}</dd></div>
           <div><dt>Review</dt><dd>{!item.policy.review ? 'not required' : review}</dd></div>
         </dl> : <p className="muted">No change submitted yet.</p>}
@@ -478,7 +478,7 @@ export default function WorkDetails({ item, work, status, token, observedAt, job
       <h3>Evidence ({item.evidence.length})</h3>{item.evidence.map(e => <div className="criterion evidence-row" key={e.id}><strong>{e.revocation ? '⦸' : e.result === 'pass' ? '✓' : '×'} {e.proof}</strong><p>{e.trusted ? 'Trusted producer' : 'Worker assertion'} · {e.producer} · {e.sha.slice(0, 8)} · {e.executed} executed / {e.skipped} skipped</p>{e.reason && <p>Attested: {e.reason}</p>}{e.revocation && <p className="amber">Revoked by {e.revocation.actor}: {shortShas(e.revocation.reason)}</p>}{e.reuse && <p className="muted">Reused from the pass observed {new Date(e.reuse.observedAt).toLocaleString()} on {e.reuse.sourceSha.slice(0, 8)} (attempt sequence {e.reuse.sequence}, policy {e.reuse.policy.id} r{e.reuse.policy.revision}); a newer live attempt supersedes it.</p>}<EvidenceArtifacts evidence={e} token={token} observedAt={observedAt}/></div>)}
       {/* A change the control plane observed itself is never pushed: its head lives only in the install's object store, so it is checked out by its commit into a worktree of the install's checkout under /tmp, which leaves that checkout — the control plane's own files — as it is. */}
       {(builderRun || item.candidate) && <div className="task-commands muted"><span>From your terminal:</span>
-        {builderRun && <code>tail -f .graphyard/worker-runs/{transcriptRun(builderRun.transcript)}/log.jsonl</code>}
+        {builderRun && <code>tail -f .mainworks/worker-runs/{transcriptRun(builderRun.transcript)}/log.jsonl</code>}
         {item.candidate && (item.observation?.source === 'control-plane'
           ? timings?.checkout && <code>git -C {timings.checkout} worktree add /tmp/{item.key} {item.candidate.sha}</code>
           : <code>git fetch origin {item.candidate.branch} && git checkout FETCH_HEAD</code>)}
