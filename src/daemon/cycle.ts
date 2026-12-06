@@ -23,6 +23,7 @@ import { iso } from './cycle-actions.js';
 import { actionDetailMax, actionLine, cycleMetricsSchema, message, pruneDaemonState, storeAction, touchStanding, type DaemonAction, type DaemonState } from './state.js';
 import { normalizeFailureReason } from './repeated-failure.js';
 import { reconcilePendingActions } from './reconcile.js';
+import { herdrEnvironmentCause } from '../master/herdr.js';
 
 /** How many session launches the launcher runs at once when master.json sets no `run.launchConcurrency` (GY-616). */
 export const defaultLaunchConcurrency = 3;
@@ -34,6 +35,8 @@ export type CycleStep = typeof cycleSteps[number] | 'architecture';
 export const stepFailureThreshold = 10;
 /** The cursor key of one step's standing repeated-failure line. */
 export const stepFailureKey = (step: string) => `step-failure:${step}`;
+/** GY-5087: standing attention key when the loop's Herdr snapshot fails. */
+export const herdrSnapshotKey = 'herdr:snapshot';
 const stuckStepBoundMs = 10 * 60_000;
 const runningSteps = new WeakMap<DaemonState, Map<CycleStep, { startedAt: number; stuck?: NodeJS.Timeout }>>();
 /** Standing step-failure and still-running lines on the cursor, newest first. */
@@ -83,7 +86,7 @@ export class Launcher {
 export interface Cycle {
   config: MasterConfig; state: DaemonState; effects: DaemonEffects; now: () => number;
   snapshot: Awaited<ReturnType<DaemonEffects['snapshot']>>; clock: number;
-  herdr: { agents: RuntimeSession[]; available: boolean };
+  herdr: { agents: RuntimeSession[]; available: boolean; error?: string };
   credentials: Awaited<ReturnType<DaemonEffects['credentials']>>;
   performed: DaemonAction[]; launcher: Launcher; reservedProfiles: Set<string>;
   /** GY-3225: roles whose launches this cycle's checkout-trust check refuses; absent when none. */
@@ -168,10 +171,21 @@ export async function runCycle(config: MasterConfig, state: DaemonState, effects
   };
 
   const read = (await step('snapshot', async () => {
-    const [snapshot, herdr] = await Promise.all([effects.snapshot(), Promise.resolve(effects.inventory ? effects.inventory().then(inventory => ({ agents: sessionAgents(inventory), available: inventory.available })) : effects.herdr ? effects.herdr() : effects.agents()).then(read => Array.isArray(read) ? { agents: read, available: true } : read)]);
+    const [snapshot, herdr] = await Promise.all([effects.snapshot(), Promise.resolve(effects.inventory ? effects.inventory().then(inventory => ({ agents: sessionAgents(inventory), available: inventory.available, ...(inventory.error ? { error: inventory.error } : {}) })) : effects.herdr ? effects.herdr() : effects.agents()).then((result): Cycle['herdr'] => Array.isArray(result) ? { agents: result, available: true } : result)]);
     return { snapshot, herdr, credentials: await effects.credentials(config.workers) };
   }))!;
   const observed = Date.parse(read.snapshot.now), clock = Number.isFinite(observed) ? observed : now();
+  if (read.herdr.available) {
+    if (state.actions[herdrSnapshotKey]) { delete state.actions[herdrSnapshotKey]; persistQuietly(); }
+  } else if (read.herdr.error) {
+    const cause = herdrEnvironmentCause(read.herdr.error);
+    if (cause || /^herdr\b/.test(read.herdr.error)) {
+      const detail = (cause ? `Herdr snapshot failed (${cause.missing} missing): ${read.herdr.error}` : `Herdr snapshot failed: ${read.herdr.error}`).slice(0, actionDetailMax);
+      const at = iso(clock);
+      if (state.actions[herdrSnapshotKey]?.state === 'failed' && state.actions[herdrSnapshotKey].detail === detail) touchStanding(state, herdrSnapshotKey, at);
+      else { log(actionLine(state.cycle, storeStepAttention(herdrSnapshotKey, detail, at))); persistQuietly(); }
+    }
+  }
   const performed: DaemonAction[] = launches.drain();
   // A launch still in flight settles its own `started` entry; any other one is a restart's leftover, reconciled against the snapshot.
   const inFlight = launches.keys().flatMap(key => state.actions[key]?.state === 'started' ? [[key, state.actions[key]] as const] : []);

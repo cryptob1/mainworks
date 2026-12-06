@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import WorkPage from '../web/pages/work.js';
+import '../web/pages/index.js';
+import SettingsPage from '../web/pages/settings.js';
 import { workFixture } from './helpers/work-fixture.js';
 import type { Dashboard } from '../web/pages/dashboard.js';
 
@@ -77,5 +79,20 @@ test('unit:e2e-project-name-header-pinned — the 390px step checks the brand ma
     } else {
       assert.match(step.run!, /locator\('\.brand'\)\)\.toBeVisible/, `${step.name} checks the brand name at ${width}px`);
     }
+  }
+});
+
+// GY-5139: since GY-4959 Settings switches views with role="tab" buttons, so both steps timed out
+// waiting for getByRole('button',{name:'Workers'}). The case clicks the Workers tab by its role.
+test('unit:e2e-project-name-header-pinned — the case opens Settings › Workers by its tab role, as Settings renders it', () => {
+  const html = renderToStaticMarkup(createElement(SettingsPage, {
+    work: [], status: {}, observedAt: NOW, view: 'settings', setView: () => {}, features: {},
+  } as unknown as Dashboard));
+  assert.match(html, /<button type="button" role="tab"[^>]*>Workers<\/button>/, 'Settings renders Workers as a tab');
+
+  const steps = JSON.parse(readFileSync('e2e/cases/project-name-header.json', 'utf8')).steps as { kind: string; name: string; run?: string }[];
+  for (const step of steps.filter(entry => entry.kind === 'command')) {
+    assert.doesNotMatch(step.run!, /getByRole\('button',\{name:'Workers'/, `${step.name} must not wait for a Workers button`);
+    assert.match(step.run!, /getByRole\('tab',\{name:'Workers',exact:true\}\)\.click\(\)/, `${step.name} clicks the Workers tab`);
   }
 });

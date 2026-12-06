@@ -1,7 +1,7 @@
 import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
-import { herdrCall, type HerdrInstance } from './master/herdr.js';
+import { formatHerdrError, herdrCall, type HerdrInstance } from './master/herdr.js';
 import { defaultChildRun, type ChildRun } from './child-runner.js';
 import { atomicPrivateWrite } from './private-file.js';
 import { installIdFor } from './install/types.js';
@@ -16,7 +16,8 @@ export async function migrateHerdr(root: string, run: ChildRun = defaultChildRun
   const instance: HerdrInstance | undefined = config.herdrInstance;
   if (!instance) return;
   const json = async (args: string[], target: HerdrInstance | null) => {
-    const parsed = JSON.parse(await herdrCall(run, args, undefined, target));
+    const raw = await Promise.resolve().then(() => herdrCall(run, args, undefined, target)).catch(error => { throw formatHerdrError(args, error); });
+    const parsed = JSON.parse(raw);
     if (parsed.error) throw new Error(parsed.error.message);
     return parsed.result ?? parsed;
   };

@@ -1,6 +1,6 @@
 import { legacyPrefix } from '../../bin/legacy-names.mjs';
 // Concern: the Herdr runtime adapter — the instance every herdr call targets, workspace health, agent inventory, panes and tabs.
-import { existsSync } from 'node:fs';
+import { accessSync, constants, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, delimiter, dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -26,11 +26,26 @@ export const herdrInstanceEnv = { configHome: 'MAINWORKS_HERDR_CONFIG_HOME', ses
 let processInstance: HerdrInstance | null = null;
 export function targetHerdr(instance: HerdrInstance | null | undefined) { processInstance = instance ?? null; }
 export const herdrTarget = () => processInstance;
-/** The herdr binary: on PATH, else where Herdr's own installer puts it (~/.local/bin), which a user unit's PATH may lack. */
-function herdrBinary(env: NodeJS.ProcessEnv = process.env, home: string = homedir()) {
+const isExecutable = (path: string) => { try { accessSync(path, constants.X_OK); return true; } catch { return false; } };
+/** Absolute path to the herdr binary: MAINWORKS_HERDR_BIN, on PATH, else standard user install locations, or null if absent. */
+export function resolveHerdrBinary(env: NodeJS.ProcessEnv = process.env, home: string = env.HOME?.trim() || homedir()): string | null {
+  const configured = setting('HERDR_BIN', env)?.trim();
+  if (configured && isExecutable(configured)) return configured;
+  for (const directory of (env.PATH ?? '').split(delimiter).filter(Boolean)) {
+    const candidate = join(directory, 'herdr');
+    if (isExecutable(candidate)) return candidate;
+  }
+  for (const candidate of [join(home, '.local', 'bin', 'herdr'), join(home, '.cargo', 'bin', 'herdr'), '/opt/homebrew/bin/herdr', '/usr/local/bin/herdr']) {
+    if (isExecutable(candidate)) return candidate;
+  }
+  return null;
+}
+/** The herdr binary: configured MAINWORKS_HERDR_BIN, on PATH, else standard user install locations. */
+function herdrBinary(env: NodeJS.ProcessEnv = process.env, home: string = env.HOME?.trim() || homedir()) {
+  const configured = setting('HERDR_BIN', env)?.trim();
+  if (configured && isExecutable(configured)) return configured;
   if ((env.PATH ?? '').split(delimiter).some(directory => directory && existsSync(join(directory, 'herdr')))) return 'herdr';
-  const installed = join(home, '.local', 'bin', 'herdr');
-  return existsSync(installed) ? installed : 'herdr';
+  return resolveHerdrBinary(env, home) ?? 'herdr';
 }
 export const isHerdrCommand = (command: string) => command === 'herdr' || command.endsWith('/herdr');
 /** A herdr call's own arguments, without the `--session NAME` herdrInvocation puts before them. */
@@ -41,22 +56,23 @@ export const herdrSubcommand = (args: string[]) => args[0] === '--session' ? arg
  * instance, the arguments unchanged. Every herdr spawn in src/ goes through here or herdrCall.
  */
 /** Whether `socket` is the host's main Herdr server socket (`~/.config/herdr/herdr.sock`), not a private instance's or an old pane's. */
-const mainHerdrSocket = (socket: string) => basename(socket) === 'herdr.sock' && basename(dirname(socket)) === 'herdr';
-export function herdrInvocation(args: string[], instance: HerdrInstance | null = processInstance, command: string = herdrBinary()): { command: string; args: string[]; env?: NodeJS.ProcessEnv } {
+export const mainHerdrSocket = (socket: string) => basename(socket) === 'herdr.sock' && basename(dirname(socket)) === 'herdr';
+export function herdrInvocation(args: string[], instance: HerdrInstance | null = processInstance, command?: string, baseEnv: NodeJS.ProcessEnv = process.env): { command: string; args: string[]; env?: NodeJS.ProcessEnv } {
+  const bin = command ?? herdrBinary(baseEnv);
   if (!instance) {
     // A caller inside an old pane can retain its socket after the install has moved to the main server.
     // The main server's own socket is kept (GY-3237): the confined master session's HOME is a scratch
     // home, so a herdr client without it would look for the main server where none listens.
-    if (!setting('HERDR_CONFIG_HOME') && (!process.env.HERDR_SOCKET_PATH || mainHerdrSocket(process.env.HERDR_SOCKET_PATH))) return { command, args };
-    const { HERDR_SOCKET_PATH: _socket, [`${legacyPrefix}_HERDR_CONFIG_HOME`]: _home, [`${legacyPrefix}_HERDR_SESSION`]: _session, MAINWORKS_HERDR_CONFIG_HOME: _newHome, MAINWORKS_HERDR_SESSION: _newSession, ...env } = process.env;
-    return { command, args, env: { ...env, ...(setting('HERDR_CONFIG_HOME') ? { XDG_CONFIG_HOME: join(homedir(), '.config') } : {}) } };
+    if (!setting('HERDR_CONFIG_HOME', baseEnv) && (!baseEnv.HERDR_SOCKET_PATH || mainHerdrSocket(baseEnv.HERDR_SOCKET_PATH))) return { command: bin, args };
+    const { HERDR_SOCKET_PATH: _socket, [`${legacyPrefix}_HERDR_CONFIG_HOME`]: _home, [`${legacyPrefix}_HERDR_SESSION`]: _session, MAINWORKS_HERDR_CONFIG_HOME: _newHome, MAINWORKS_HERDR_SESSION: _newSession, ...env } = baseEnv;
+    return { command: bin, args, env: { ...env, ...(setting('HERDR_CONFIG_HOME', baseEnv) ? { XDG_CONFIG_HOME: join(baseEnv.HOME?.trim() || homedir(), '.config') } : {}) } };
   }
-  const { HERDR_SOCKET_PATH: _socket, MAINWORKS_HERDR_CONFIG_HOME: _newHome, MAINWORKS_HERDR_SESSION: _newSession, ...env } = process.env;
-  return { command, args: ['--session', instance.session, ...args], env: { ...env, XDG_CONFIG_HOME: instance.configHome, [herdrInstanceEnv.configHome]: instance.configHome, [herdrInstanceEnv.session]: instance.session } };
+  const { HERDR_SOCKET_PATH: _socket, MAINWORKS_HERDR_CONFIG_HOME: _newHome, MAINWORKS_HERDR_SESSION: _newSession, ...env } = baseEnv;
+  return { command: bin, args: ['--session', instance.session, ...args], env: { ...env, XDG_CONFIG_HOME: instance.configHome, [herdrInstanceEnv.configHome]: instance.configHome, [herdrInstanceEnv.session]: instance.session } };
 }
 /** Runs herdr ARGS through RUN (a ChildRun, or a synchronous stub) against INSTANCE. */
 export function herdrCall<R>(run: (command: string, args: string[], options?: ChildRunOptions) => R, args: string[], options?: ChildRunOptions, instance: HerdrInstance | null = processInstance): R {
-  const call = herdrInvocation(args, instance);
+  const call = herdrInvocation(args, instance, undefined, options?.env ?? process.env);
   if (!call.env) return options ? run(call.command, call.args, options) : run(call.command, call.args);
   return run(call.command, call.args, { ...options, env: { ...call.env, ...options?.env, XDG_CONFIG_HOME: call.env.XDG_CONFIG_HOME } });
 }
@@ -143,11 +159,69 @@ function assertHerdrScope(target: string, scope: string | null = processScope) {
  * every child, and it sits above every inner wait Herdr is asked for (a 30s `agent start`, three
  * 20s prompt deliveries), so it can only fire on a runtime that has stopped answering.
  */
+const oneLineText = (value: unknown) => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, 400) : '';
+/**
+ * GY-5087: format a failed herdr child invocation on one line with its exit code (or signal / spawn
+ * cause) and stderr, never a bare `Command failed: herdr …`, while preserving stdout/stderr/status
+ * fields for callers that inspect them.
+ */
+export function formatHerdrError(args: string[], error: unknown): Error {
+  const err = error as { message?: string; status?: number | null; signal?: string | null; stdout?: string; stderr?: string; timedOut?: boolean; cause?: unknown } | null;
+  if (err?.timedOut) return error instanceof Error ? error : new Error(String(error));
+  const invocation = `herdr ${args.join(' ')}`.trim();
+  let formatted: string | null = null;
+  if (typeof err?.status === 'number') {
+    const detail = oneLineText(err.stderr) || oneLineText(err.stdout) || 'no stderr';
+    formatted = `${invocation} exited ${err.status}: ${detail}`;
+  } else if (typeof err?.signal === 'string' && err.signal) {
+    const detail = oneLineText(err.stderr) || oneLineText(err.stdout);
+    formatted = `${invocation} killed by ${err.signal}${detail ? `: ${detail}` : ''}`;
+  } else if (err?.cause !== undefined) {
+    const reason = err.cause instanceof Error ? err.cause.message : String(err.cause);
+    formatted = `${invocation} could not be started: ${oneLineText(reason)}`;
+  }
+  if (!formatted) return error instanceof Error ? error : new Error(String(error));
+  return Object.assign(new Error(formatted), {
+    ...(err?.stdout !== undefined ? { stdout: err.stdout } : {}),
+    ...(err?.stderr !== undefined ? { stderr: err.stderr } : {}),
+    ...(err?.status !== undefined ? { status: err.status } : {}),
+    ...(err?.signal !== undefined ? { signal: err.signal } : {}),
+    ...(err?.cause !== undefined ? { cause: err.cause } : {}),
+  });
+}
+
+/** GY-5087: classify a Herdr failure's missing environment piece and its one-line fix, or null. */
+export function herdrEnvironmentCause(text: string): { key: string; missing: string; fix: string } | null {
+  if (/spawn\s+\S*herdr\s+ENOENT|herdr: command not found|command not found: herdr/.test(text)) {
+    return {
+      key: 'missing tool herdr',
+      missing: 'herdr binary',
+      fix: 'Install herdr on the host (or set MAINWORKS_HERDR_BIN in the loop unit) and restart the loop unit',
+    };
+  }
+  const envVar = /\b(HERDR_SOCKET_PATH|XDG_RUNTIME_DIR)\b/.exec(text)?.[1];
+  if (envVar) {
+    return {
+      key: `missing ${envVar}`,
+      missing: envVar,
+      fix: `Provide ${envVar} in the loop unit environment and restart the loop unit`,
+    };
+  }
+  if (/herdr\.sock|cannot connect to herdr|socket.*(?:ENOENT|ECONNREFUSED|not found|No such file|missing|unset)|(?:ENOENT|ECONNREFUSED|No such file).*socket/i.test(text)) {
+    return {
+      key: 'herdr socket unavailable',
+      missing: 'Herdr socket',
+      fix: 'Start the Herdr server and ensure HERDR_SOCKET_PATH or XDG_RUNTIME_DIR is set in the loop unit, then restart the loop unit',
+    };
+  }
+  return null;
+}
+
 export async function herdrJson(args: string[], run: ChildRun = defaultChildRun) {
   // A refusal arrives as the JSON body or, from a call that exits non-zero, inside the failure's text.
   const output = await Promise.resolve().then(() => herdrCall(run, args)).catch(error => {
     if (/"code"\s*:\s*"workspace_not_found"/.test([error?.message, error?.stdout, error?.stderr].join('\n'))) workspaceRefused = true;
-    throw error;
+    throw formatHerdrError(args, error);
   });
   const parsed = JSON.parse(output);
   if (parsed.error) {
@@ -156,7 +230,9 @@ export async function herdrJson(args: string[], run: ChildRun = defaultChildRun)
   }
   return parsed.result ?? parsed;
 }
-export async function herdrRun(args: string[], run: ChildRun = defaultChildRun) { await herdrCall(run, args); }
+export async function herdrRun(args: string[], run: ChildRun = defaultChildRun) {
+  await Promise.resolve().then(() => herdrCall(run, args)).catch(error => { throw formatHerdrError(args, error); });
+}
 // Only the Herdr source; session-inventory.ts composes it with headless observations.
 export async function listHerdrAgents(run?: ChildRun, scope: string | null = processScope): Promise<HerdrAgent[]> {
   let listed: any;

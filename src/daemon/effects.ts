@@ -54,7 +54,7 @@ export interface DaemonEffects {
   /** Herdr's agent inventory: an empty list when Herdr cannot be read. */
   agents: () => RuntimeSession[] | Promise<RuntimeSession[]>;
   /** The same inventory with whether it could be read at all. */
-  herdr?: () => { agents: RuntimeSession[]; available: boolean } | Promise<{ agents: RuntimeSession[]; available: boolean }>;
+  herdr?: () => { agents: RuntimeSession[]; available: boolean; error?: string } | Promise<{ agents: RuntimeSession[]; available: boolean; error?: string }>;
   credentials: (profiles: WorkerProfile[]) => Promise<Record<string, { available: boolean; reason: string | null; accounts?: ProfileAccountHealth[] }>>;
   closeSession: (pane: string) => void | Promise<void>;
   /** Records a session's handle on its item: the launch writes it running, the close step finished. */

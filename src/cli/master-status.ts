@@ -6,7 +6,7 @@ import type { pendingWorkerVerifications } from '../server/worker-verification-q
 import { latestReleaseNote, releaseNotesPath } from '../release-notes.js';
 import { type MasterConfig } from '../master/profiles.js';
 import { inspectWorkerCredentials } from '../master/config.js';
-import { observeHerdrAgents } from '../master/herdr.js';
+import { herdrEnvironmentCause, observeHerdrAgents } from '../master/herdr.js';
 import { readSessionScreenOrError } from '../master/prompt-delivery.js';
 import type { Work } from '../model/work.js';
 import { type ChildRun, defaultChildRun } from '../child-runner.js';
@@ -15,7 +15,7 @@ import { cycleFailureIncident } from '../daemon/liveness.js';
 import { diskHeadroomSummary } from '../daemon/disk-headroom.js';
 import { emptyMasterSession, masterSummary, readDaemonState, type DaemonAction, type DaemonState } from '../daemon/state.js';
 import { deployReleaseAttention } from '../daemon/deploy-release.js';
-import { standingStepFailures } from '../daemon/cycle.js';
+import { herdrSnapshotKey, standingStepFailures } from '../daemon/cycle.js';
 import { testQueueStatus, workerGrowthKey } from '../daemon/cycle-dispatch.js';
 import { masterLaunchKey, masterLaunchBackoffAfter, nextHeartbeatLine } from '../daemon/cycle-master.js';
 import { fetchRefusalKey, gateStallKey } from '../daemon/cycle-batch-gate.js';
@@ -424,7 +424,7 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
     }),
     // GY-3095: the pipeline has stopped where a role cannot launch; each line names the role, the refusal, how long it has lasted and the next command.
     // GY-3204: and each application whose versionUrl lags main or fails to answer.
-    attention: [...cycleFailureAttention, ...signoffAttention(open, now), ...plannerDrafts, ...humanAttention, ...reworkCaps, ...leaseLosses, ...blockerAttention, ...staleHoldAttention(open, now), ...drained, ...fixedLimitAttention, ...imbalanceAttention, ...growth, ...trialImageFault, ...leadRepairAttention(state), ...gateHostCauseAttention(state), ...unconfirmedWriteAttention(state?.mergeWriter, now), ...trialFloorAttention(), ...trialMemoryAttention(), ...stopped, ...launchFailures, ...reworked, ...couldNotRunReviews, ...containedFailureAttention, ...(cursor ? reviewLaunchAttention(open, cursor, now, reviews) : []), ...(cursor ? hostCauseAttention(cursor) : []), ...backedOff, ...unlaunchableWorkerAttention(fleet), ...unspecifiedModelAttention(fleet), ...loggedOutAttention(fleet), ...brokenShellAttention(fleet), ...wrongModelAttention(fleet), ...checkFaultAttention(fleet), ...allowanceAttention(fleet, now), ...applicationAttention(observed), ...(declarationError ? [{ subject: 'delivery.applications', text: `Applications not observed: ${declarationError}`, next: `Fix ${declarationFile} delivery on ${master.baseBranch}` }] : []), ...stepFailureAttention, ...messageAttention, ...fetchRefused, ...launchBackoff, ...heldGateAttention, ...loopBehindAttention, ...outdatedShimAttention(stateHosts, listedMachines), ...benchedHostAttention(stateHosts), ...connectionResetAttention(remoteRuns), ...zeroRemoteShareAttention(remoteRuns, stateHosts), ...gateStalled, ...deployReleaseAttention(state, now), ...controlPlaneUpdateAttention(controlRecord), ...overloadAttention, ...loadWaitAttention, ...flowAttention, ...databaseAttention, ...slowReconcileAttention(lastReconcile, now), ...slowQueryAttention(slowest, now), ...lockHoldAttention(slowRead.lockHold ?? null, now), ...ownerAttention, ...(bench?.attention ? [bench.attention] : []), ...slowPullAttention(readImagePulls()), ...repeatedFailureAttention(snapshot.work, now),
+    attention: [...cycleFailureAttention, ...herdrSnapshotAttention(state), ...signoffAttention(open, now), ...plannerDrafts, ...humanAttention, ...reworkCaps, ...leaseLosses, ...blockerAttention, ...staleHoldAttention(open, now), ...drained, ...fixedLimitAttention, ...imbalanceAttention, ...growth, ...trialImageFault, ...leadRepairAttention(state), ...gateHostCauseAttention(state), ...unconfirmedWriteAttention(state?.mergeWriter, now), ...trialFloorAttention(), ...trialMemoryAttention(), ...stopped, ...launchFailures, ...reworked, ...couldNotRunReviews, ...containedFailureAttention, ...(cursor ? reviewLaunchAttention(open, cursor, now, reviews) : []), ...(cursor ? hostCauseAttention(cursor) : []), ...backedOff, ...unlaunchableWorkerAttention(fleet), ...unspecifiedModelAttention(fleet), ...loggedOutAttention(fleet), ...brokenShellAttention(fleet), ...wrongModelAttention(fleet), ...checkFaultAttention(fleet), ...allowanceAttention(fleet, now), ...applicationAttention(observed), ...(declarationError ? [{ subject: 'delivery.applications', text: `Applications not observed: ${declarationError}`, next: `Fix ${declarationFile} delivery on ${master.baseBranch}` }] : []), ...stepFailureAttention, ...messageAttention, ...fetchRefused, ...launchBackoff, ...heldGateAttention, ...loopBehindAttention, ...outdatedShimAttention(stateHosts, listedMachines), ...benchedHostAttention(stateHosts), ...connectionResetAttention(remoteRuns), ...zeroRemoteShareAttention(remoteRuns, stateHosts), ...gateStalled, ...deployReleaseAttention(state, now), ...controlPlaneUpdateAttention(controlRecord), ...overloadAttention, ...loadWaitAttention, ...flowAttention, ...databaseAttention, ...slowReconcileAttention(lastReconcile, now), ...slowQueryAttention(slowest, now), ...lockHoldAttention(slowRead.lockHold ?? null, now), ...ownerAttention, ...(bench?.attention ? [bench.attention] : []), ...slowPullAttention(readImagePulls()), ...repeatedFailureAttention(snapshot.work, now),
       // GY-4070: observation polling slowed at the share of the hourly GitHub limit.
       ...(github?.slowed ? [{ subject: 'GitHub API', text: github.detail!, next: 'Nothing is owed: polling speeds up as the hour drains. To give this install more of the token, mainworks lead config githubCallSharePercent=N; the rest stays for whoever shares it' }] : []), ...(report.onboarding.fault ? [{ subject: 'e2e.serve', text: `${report.onboarding.fault} Master fault: ${master.repository} is not onboarded.`, next: 'The Master must declare the real application serve and feature map on main.' }] : [])] as (Partial<StoppedRole> & Pick<StoppedRole, 'subject' | 'text' | 'next'>)[],
     // GY-3199: the control plane's own update record — the Mainworks commit this install runs, its
@@ -555,6 +555,17 @@ const staleHoldAttention = (open: readonly Work[], now: number) => open
 export const hostCauseAttention = (cursor: Pick<DispatchCursor, 'hostCauses' | 'failures'>) => standingHostCauses(cursor).map(cause => ({ subject: 'this host',
   text: `${cause.key[0]!.toUpperCase()}${cause.key.slice(1)} blocks ${cause.items.length} item${cause.items.length === 1 ? '' : 's'} (${cause.items.join(', ')}); their retries are paused`,
   next: cause.tool ? `${cause.fix}, or mainworks master host-causes clear once fixed` : cause.fix }));
+/** GY-5087: one standing attention line when the loop's Herdr snapshot failed, naming the missing piece and its fix. */
+export const herdrSnapshotAttention = (state: Pick<DaemonState, 'actions'> | null | undefined) => {
+  const action = state?.actions?.[herdrSnapshotKey];
+  if (!action || action.state !== 'failed') return [];
+  const cause = herdrEnvironmentCause(action.detail);
+  return [{
+    subject: 'Herdr',
+    text: action.detail,
+    next: cause?.fix ?? 'Fix the Herdr error named above and restart the loop unit; this clears on the next cycle Herdr answers',
+  }];
+};
 /** GY-5085: a host cause the batch gate or its diagnostics hit on another repository's install, standing as the fault reporter's line: filed nowhere for want of an upstream, or refused by one that is asked again later. */
 export const gateHostCauseAttention = (state: Pick<DaemonState, 'actions'> | null | undefined) =>
   Object.entries(state?.actions ?? {}).filter(([key, action]) => key.startsWith('host-cause:') && action.state === 'failed')
