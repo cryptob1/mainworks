@@ -9,6 +9,7 @@ import type { MasterConfig } from '../src/master/profiles.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { untilWritten } from './helpers/until.js';
+import { oldLoopUnit } from '../bin/legacy-names.mjs';
 
 /**
  * GY-1616: `master restart` goes through this install's unit only when the unit's effective
@@ -17,7 +18,8 @@ import { untilWritten } from './helpers/until.js';
  * CLI is passed over: the command names the mismatch and takes the detached restart.
  */
 
-const unit = 'mainworks-master.service';
+// An install that records no units reuses its pre-GY-1441 loop unit under the name it was installed with.
+const unit = oldLoopUnit;
 
 async function install() {
   const { root } = await gitRepo({ label: 'execstart-root' }), home = await temporaryDirectory('execstart-home');
