@@ -1,3 +1,4 @@
+import { legacyPrefix } from '../../bin/legacy-names.mjs';
 // Concern: worker, reviewer and producer profiles, the master config schema, and profile session naming.
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -15,7 +16,7 @@ export { checkoutGitDirectory, checkoutGitProblem, checkoutWorktreeAdminDirector
 
 const safeEnvironment = z.record(
   z.string().regex(/^[A-Z_][A-Z0-9_]*$/)
-    .refine(name => !/^(MAINWORKS_|MAINWORKS_)/.test(name), 'MAINWORKS_ variables are owned by the launcher and cannot be set in a worker profile')
+    .refine(name => !new RegExp(`^(${legacyPrefix}_|MAINWORKS_)`).test(name), 'MAINWORKS_ variables are owned by the launcher and cannot be set in a worker profile')
     .refine(name => !/(TOKEN|SECRET|PASSWORD|PRIVATE|API_KEY|CREDENTIAL)/.test(name), 'Put secrets in the worker credential file or the agent runtime login, not master profile environment'),
   z.string().min(1).refine(value => !/[\u0000-\u001f\u007f]/.test(value), 'Profile environment values cannot contain control characters'),
 ).default({}).superRefine((values, context) => {

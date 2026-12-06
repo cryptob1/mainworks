@@ -14,3 +14,4 @@ export function installedComposeNames(text: string, installId: string): { projec
 export function retireInstalledLauncher(directory: string): Promise<void>;
 export function prepareForwardHandover(root: string): Promise<boolean>;
 export function migrateBrowserStorage(storage: Storage): void;
+export function installedConfigPath(root: string, exists: (path: string) => boolean): string;

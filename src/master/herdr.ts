@@ -1,3 +1,4 @@
+import { legacyPrefix } from '../../bin/legacy-names.mjs';
 // Concern: the Herdr runtime adapter — the instance every herdr call targets, workspace health, agent inventory, panes and tabs.
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -47,7 +48,7 @@ export function herdrInvocation(args: string[], instance: HerdrInstance | null =
     // The main server's own socket is kept (GY-3237): the confined master session's HOME is a scratch
     // home, so a herdr client without it would look for the main server where none listens.
     if (!setting('HERDR_CONFIG_HOME') && (!process.env.HERDR_SOCKET_PATH || mainHerdrSocket(process.env.HERDR_SOCKET_PATH))) return { command, args };
-    const { HERDR_SOCKET_PATH: _socket, MAINWORKS_HERDR_CONFIG_HOME: _home, MAINWORKS_HERDR_SESSION: _session, MAINWORKS_HERDR_CONFIG_HOME: _newHome, MAINWORKS_HERDR_SESSION: _newSession, ...env } = process.env;
+    const { HERDR_SOCKET_PATH: _socket, [`${legacyPrefix}_HERDR_CONFIG_HOME`]: _home, [`${legacyPrefix}_HERDR_SESSION`]: _session, MAINWORKS_HERDR_CONFIG_HOME: _newHome, MAINWORKS_HERDR_SESSION: _newSession, ...env } = process.env;
     return { command, args, env: { ...env, ...(setting('HERDR_CONFIG_HOME') ? { XDG_CONFIG_HOME: join(homedir(), '.config') } : {}) } };
   }
   const { HERDR_SOCKET_PATH: _socket, MAINWORKS_HERDR_CONFIG_HOME: _newHome, MAINWORKS_HERDR_SESSION: _newSession, ...env } = process.env;

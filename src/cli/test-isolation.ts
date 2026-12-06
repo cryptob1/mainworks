@@ -1,3 +1,4 @@
+import { legacyPrefix } from '../../bin/legacy-names.mjs';
 
 import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readlinkSync, realpathSync } from 'node:fs';
@@ -36,7 +37,7 @@ export function isolatedTestEnvironment(environment: NodeJS.ProcessEnv = process
   const kept = Object.entries(environment).filter((entry): entry is [string, string] => {
     const [name, value] = entry;
     if (value === undefined || name === 'NODE_TEST_CONTEXT') return false;
-    return !/^(MAINWORKS_|MAINWORKS_|HERDR_)/.test(name) || (passedTestControls as readonly string[]).includes(name.replace(/^MAINWORKS_/, 'MAINWORKS_'));
+    return !new RegExp(`^(${legacyPrefix}_|MAINWORKS_|HERDR_)`).test(name) || (passedTestControls as readonly string[]).includes(name.replace(new RegExp(`^${legacyPrefix}_`), 'MAINWORKS_'));
   });
   return { ...Object.fromEntries(kept), ...set };
 }
@@ -184,7 +185,7 @@ export function npmCiEnvironment(env: NodeJS.ProcessEnv = process.env): NodeJS.P
  * or Herdr variable (MAINWORKS_TOKEN_FILE and every other credential or control among them) and no
  * GitHub token. npm's own registry settings stay: they are what the install needs.
  */
-const withheldFromInstall = /^(MAINWORKS_|MAINWORKS_|HERDR_|GH_TOKEN$|GITHUB_TOKEN$|GH_ENTERPRISE_TOKEN$|GITHUB_ENTERPRISE_TOKEN$)/;
+const withheldFromInstall = new RegExp(`^(${legacyPrefix}_|MAINWORKS_|HERDR_|GH_TOKEN$|GITHUB_TOKEN$|GH_ENTERPRISE_TOKEN$|GITHUB_ENTERPRISE_TOKEN$)`);
 
 /** Whether `path` is `parent` or lies inside it. */
 const within = (path: string, parent: string) => { const from = relative(parent, path); return from !== '..' && !from.startsWith('../') && !isAbsolute(from); };

@@ -118,3 +118,9 @@ export function migrateBrowserStorage(storage) {
         storage.removeItem(key);
     }
 }
+
+/** A managed repository can keep its committed policy until its own rename lands. */
+export function installedConfigPath(root, exists) {
+    const current = `${root}/mainworks.json`, previous = `${root}/${oldRepositoryConfigName}`;
+    return exists(current) || !exists(previous) ? current : previous;
+}

@@ -1,3 +1,4 @@
+import { oldLoopUnit } from '../bin/legacy-names.mjs';
 import { launchReview, pendingHeadless } from './helpers/pending-review.js';
 import { after, before } from 'node:test';
 import { test } from './helpers/loop-state.js';
@@ -425,7 +426,7 @@ test('integration:max-autonomy-permissions — every launched agent gets its run
   // the loop's systemd unit is exact, and no rule lets curl take arbitrary arguments.
   const plan = masterHarness(root, config, 'claude');
   const allow = plan.allow.map(entry => entry.rule), deny = plan.deny.map(entry => entry.rule);
-  for (const rule of ['Read(./.mainworks/master.json)', 'Bash(systemctl --user restart mainworks-master.service)', 'Bash(systemctl --user stop mainworks-master.service)', 'Bash(journalctl --user -u mainworks-master.service:*)', 'Bash(railway redeploy:*)', 'Bash(railway deployment:*)', 'Bash(gh run rerun:*)', 'Bash(gh workflow run deploy-smoke.yml:*)', `Bash(node ${config.cliPath} master:*)`]) assert.ok(allow.includes(rule), `${rule} is the master's own`);
+  for (const rule of ['Read(./.mainworks/master.json)', `Bash(systemctl --user restart ${oldLoopUnit})`, `Bash(systemctl --user stop ${oldLoopUnit})`, `Bash(journalctl --user -u ${oldLoopUnit}:*)`, 'Bash(railway redeploy:*)', 'Bash(railway deployment:*)', 'Bash(gh run rerun:*)', 'Bash(gh workflow run deploy-smoke.yml:*)', `Bash(node ${config.cliPath} master:*)`]) assert.ok(allow.includes(rule), `${rule} is the master's own`);
   for (const entry of plan.allow) assert.ok(entry.why.length > 30, `${entry.rule} explains itself`);
   for (const rule of allow) assert.doesNotMatch(rule, /merge|access_tokens|reviews|graphql|\.pem|\.token|credential|cookies/i);
   for (const rule of allow.filter(rule => rule.includes('master.json'))) assert.match(rule, /^Read\(/, `${rule} must not write the master's configuration file; the owned fields go through master config`);

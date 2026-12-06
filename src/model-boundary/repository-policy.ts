@@ -1,3 +1,4 @@
+import { installedConfigPath } from '../../bin/legacy-names.mjs';
 import { z } from 'zod';
 import { setting } from '../setting.js';
 import { pendingOutcomeRules, releaseFailureActions, type RepositoryPolicy, type SensitiveEntry, defaultRepositoryPolicy, genericSensitiveRules, type Source, policySections, repositoryPolicyVariable, gitToplevel, configFile } from '../model/repository-policy.js';
@@ -124,7 +125,7 @@ function loadRepositoryPolicy(env?: Record<string, string | undefined>, root?: s
   if (!fs || !path) return { policy: defaultRepositoryPolicy, source: 'default' };
   let text: string;
   const checkout = root ?? (variables && setting('REPOSITORY_ROOT', variables)?.trim() ? path.resolve(setting('REPOSITORY_ROOT', variables)!.trim()) : gitToplevel(fs, path, path.resolve(cwd ?? host!.cwd())));
-  try { text = fs.readFileSync(path.resolve(checkout, configFile), 'utf8'); } catch (error: any) {
+  try { text = fs.readFileSync(installedConfigPath(checkout, fs.existsSync), 'utf8'); } catch (error: any) {
     if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return { policy: defaultRepositoryPolicy, source: 'default' };
     throw error;
   }

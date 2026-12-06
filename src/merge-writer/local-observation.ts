@@ -1,3 +1,4 @@
+import { oldRepositoryConfigName } from '../../bin/legacy-names.mjs';
 // Concern: the merge writer's local observation (GY-1523) — a submitted head read from the coordinator's own object store, never from GitHub.
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -101,7 +102,7 @@ export async function observeHead(git: GitRunner, input: HeadObservationInput): 
       if (file.previousPath) file.previousBaseSha = blobs.get(file.previousPath) ?? null;
     }
   }
-  const configFile = scopeFiles.find(file => file.path === 'mainworks.json' || file.previousPath === 'mainworks.json');
+  const configFile = scopeFiles.find(file => ['mainworks.json', oldRepositoryConfigName].includes(file.path) || (file.previousPath !== null && file.previousPath !== undefined && ['mainworks.json', oldRepositoryConfigName].includes(file.previousPath)));
   if (configFile) {
     const show = async (rev: string, path: string) => {
       const res = await git(['show', `${rev}:${path}`]);

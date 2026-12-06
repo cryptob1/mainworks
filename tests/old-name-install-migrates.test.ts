@@ -42,7 +42,7 @@ import { gitRunnerFor } from '../src/merge-writer/local-observation.js';
 import { mergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
 import { mergeOne } from '../src/merge-writer/executor.js';
 import { defaultChildRun } from '../src/child-runner.js';
-import { repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
+import { checkoutRepositoryPolicy, repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
 import type { Engine } from '../src/engine.js';
 import type { Work } from '../src/model.js';
 
@@ -212,6 +212,7 @@ test('unit:old-name-install-migrates — the pinned local installer keeps its da
   };
   try {
     const session = await previous.prepareInstall(fixture.root, { repository: 'owner/project', provider: 'local', port }, { ...fixture.deps, localSupervisor: supervisor }, 'apply');
+    assert.equal(checkoutRepositoryPolicy(fixture.root).e2e.serve?.command, 'true', 'the new reader preserves the managed repository’s old policy');
     await previous.materializeInstall(session);
     await session.adapter.provision(session.context, await session.adapter.observe(session.context));
     await session.adapter.setEnv(session.context, previous.coreEnv(session));

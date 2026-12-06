@@ -1,3 +1,5 @@
+import { installedConfigPath } from '../../bin/legacy-names.mjs';
+import { existsSync as installedPathExists } from 'node:fs';
 import { installedComposeNames } from "../../bin/legacy-names.mjs";
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
@@ -174,7 +176,7 @@ export const installMerger = (record: InstallRecord | null, observeOnly: boolean
 /** Committed delivery policy, or what `init --scan` proposes for this checkout under `merger` (GY-1901). */
 export async function repositoryDelivery(root: string, merger: string | null = null): Promise<{ policy: DeliveryPolicy; committed: boolean }> {
   let text: string | null = null;
-  try { text = await readFile(resolve(root, repositoryConfigFile), 'utf8'); } catch (error: any) { if (error.code !== 'ENOENT') throw error; }
+  try { text = await readFile(installedConfigPath(root, installedPathExists), 'utf8'); } catch (error: any) { if (error.code !== 'ENOENT') throw error; }
   let committed: DeliveryPolicy | undefined;
   try { committed = text === null ? undefined : parseRepositoryConfig(text).delivery; }
   catch (error: any) { throw new Error(Array.isArray(error?.issues) ? error.issues.map((issue: any) => `${issue.path.join('.')}: ${issue.message}`).join('; ') : error.message); }
@@ -233,7 +235,7 @@ export async function prepareInstall(cwd: string, rawInputs: InstallRequest & Ob
   catch (error: any) { generatedFiles = { assignment: null, error: error.message }; }
   let repositoryPolicy: InstallSession['repositoryPolicy'];
   try {
-    const text = await readFile(resolve(root, repositoryConfigFile), 'utf8').catch((error: any) => { if (error.code === 'ENOENT') return null; throw error; });
+    const text = await readFile(installedConfigPath(root, installedPathExists), 'utf8').catch((error: any) => { if (error.code === 'ENOENT') return null; throw error; });
     repositoryPolicy = { assignment: repositoryPolicyAssignment(text === null ? null : JSON.parse(text)), error: null };
   } catch (error: any) { repositoryPolicy = { assignment: null, error: `${repositoryConfigFile}'s risk, review and e2e policy does not parse: ${error.message}` }; }
   const reviewPolicy = 'agent' as const;

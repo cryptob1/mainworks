@@ -1,3 +1,4 @@
+import { legacyPrefix } from '../../bin/legacy-names.mjs';
 import { reservedCpuPrefix, reservedCpuProperties } from '../reserved-cpus.js';
 import { sessionNice, sessionScopeProperties } from '../session-share.js';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
@@ -47,7 +48,7 @@ export function piArgs(prompt: string, options: { model: string; extension?: str
 /** Inherited variables a run never sees: the loop's own Mainworks and Herdr identity. What a run may hold is passed in `env`. */
 export function runEnvironment(base: NodeJS.ProcessEnv, extra: Record<string, string> = {}) {
   const env: Record<string, string> = {};
-  for (const [name, value] of Object.entries(base)) if (value !== undefined && !/^(MAINWORKS_|MAINWORKS_|HERDR_)/.test(name)) env[name] = value;
+  for (const [name, value] of Object.entries(base)) if (value !== undefined && !new RegExp(`^(${legacyPrefix}_|MAINWORKS_|HERDR_)`).test(name)) env[name] = value;
   return { ...env, ...extra };
 }
 

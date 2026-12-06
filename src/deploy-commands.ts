@@ -1,3 +1,5 @@
+import { installedConfigPath } from '../bin/legacy-names.mjs';
+import { existsSync as installedPathExists } from 'node:fs';
 // Concern: a project's declared deploy commands (GY-4116): after the release check verifies a main
 // commit, the loop on the host runs deploy.uat, then the UAT e2e cases, then deploy.production.
 import { spawn } from 'node:child_process';
@@ -90,7 +92,7 @@ async function checkRunning(release: ReleaseStageCall, stage: 'test' | 'live', c
 
 /** The loop's port: the checkout's declared commands for `commit`, the install's env file, and its uat-targeted cases against MAINWORKS_UAT_URL (falling back to MAINWORKS_UAT_URL). */
 export async function deployProject(root: string, installDirectory: string, commit: string, release?: ReleaseStageCall, fetcher: typeof fetch = fetch): Promise<DeployAttempt> {
-  const declared = JSON.parse(readFileSync(join(root, 'mainworks.json'), 'utf8')).delivery?.deploy;
+  const declared = JSON.parse(readFileSync(installedConfigPath(root, installedPathExists), 'utf8')).delivery?.deploy;
   if (declared?.adapter !== 'command') return { commit, runs: [], problem: null };
   const stage = release ? (await release('release-stage/loop', {})).settings : null;
   const attempt = await runDeployCommands({ deploy: declared, commit, root, envFile: deployEnvFile(installDirectory), stages: stage?.enabled ? ['uat'] : undefined, uatCases: async env => {
@@ -120,7 +122,7 @@ const failedLive = new Set<string>();
 export async function promoteApproved(root: string, installDirectory: string, release: ReleaseStageCall, fetcher: typeof fetch = fetch): Promise<DeployAttempt | null> {
   const view = await release('release-stage/loop', {}), approval = view.waiting?.approval;
   if (!view.settings.enabled || !approval || failedLive.has(approval.commit)) return null;
-  const declared = JSON.parse(readFileSync(join(root, 'mainworks.json'), 'utf8')).delivery?.deploy;
+  const declared = JSON.parse(readFileSync(installedConfigPath(root, installedPathExists), 'utf8')).delivery?.deploy;
   const attempt = await runDeployCommands({ deploy: declared, commit: approval.commit, root, envFile: deployEnvFile(installDirectory), stages: ['production'], uatCases: async () => null });
   if (attempt.runs[0]?.exitCode !== 0) failedLive.add(approval.commit);
   else {

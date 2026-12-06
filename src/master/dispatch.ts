@@ -1,3 +1,4 @@
+import { legacyPrefix } from '../../bin/legacy-names.mjs';
 // Concern: dispatching a worker — dispatchability, the worker launch, its prompt and environment.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, resolve } from 'node:path';
@@ -429,7 +430,7 @@ function resumedAttempt(work: Partial<Pick<Work, 'capacity' | 'humanRequests'>>)
 function workerEnvironment(config: MasterConfig, profile: WorkerProfile) {
   const env: NodeJS.ProcessEnv = { ...process.env, MAINWORKS_URL: config.url, MAINWORKS_TOKEN_FILE: profile.credentialFile, MAINWORKS_HOST_ID: config.hostId };
   delete env.MAINWORKS_TOKEN; delete env.MAINWORKS_MASTER_TOKEN; delete env.MAINWORKS_REQUEST_ID;
-  for (const name of ['TOKEN', 'MASTER_TOKEN', 'REQUEST_ID', 'URL', 'TOKEN_FILE', 'HOST_ID']) delete env[`MAINWORKS_${name}`];
+  for (const name of ['TOKEN', 'MASTER_TOKEN', 'REQUEST_ID', 'URL', 'TOKEN_FILE', 'HOST_ID']) delete env[`${legacyPrefix}_${name}`];
   return env;
 }
 export const workerLaunchTimeoutMs = 600_000;
