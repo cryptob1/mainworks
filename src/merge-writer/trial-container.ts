@@ -83,6 +83,10 @@ if guardian == 0:
     removed = False
     try:
         created = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        if created.returncode != 0 and spec['image'] == '${trialContainerImage}':
+            lower = (created.stderr or '').lower()
+            if ('unable to find image' in lower or 'no such image:' in lower) and subprocess.run(docker + ['tag', '${legacyTrialContainerImage}', spec['image']], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+                created = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         if created.returncode != 0:
             if created.stderr:
                 sys.stderr.write(created.stderr)

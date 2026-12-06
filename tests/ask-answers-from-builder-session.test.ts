@@ -175,11 +175,11 @@ test('integration:ask-answers-from-builder-session — ask from a confined Build
       MAINWORKS_HERDR_AGENT_KIND: 'agy',
     };
     for (const key of [
-      'MAINWORKS_URL',
-      'MAINWORKS_TOKEN',
       'MAINWORKS_TOKEN_FILE',
-      'MAINWORKS_HOST_ID',
       'MAINWORKS_ASK_RUNTIME',
+      (legacyPrefix + "_URL"),
+      (legacyPrefix + "_TOKEN"),
+      (legacyPrefix + "_HOST_ID"),
       (legacyPrefix + "_TOKEN_FILE"),
       (legacyPrefix + "_ASK_RUNTIME"),
       'CLAUDE_CONFIG_DIR',
