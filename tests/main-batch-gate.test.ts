@@ -14,7 +14,6 @@ import { emptyDaemonState } from '../src/daemon/state.js';
 import { deployOnce, deployRecordPath } from '../src/deploy-watch.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
 import type { ServeLanding } from '../src/merge-writer/serve-revert.js';
-import { batchGateCauses } from '../src/daemon/master-stalled-delivery.js';
 import { checkoutRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
 import type { Work } from '../src/model.js';
 import { deployPorts } from './helpers/deploy-ports.js';
@@ -325,7 +324,7 @@ function gatePorts(landings: ServeLanding[], fails: (commit: string, check: stri
 const sha = (n: number) => `${n}`.repeat(40).slice(0, 40);
 const landing = (n: number): ServeLanding => ({ sha: sha(n), before: sha(n - 1), subject: `Merge GY-${n}`, item: item(`GY-${n}`, [`e2e:case-${n}`]) });
 
-test('integration:main-batch-gate-failures — bound and core cases must pass outright; an affected test never blocks the verdict; a smoke step failing on the verified commit too is a filed known red (GY-4900); a re-run pass is a filed flake; a confirmed failure reverts the smallest failing prefix\'s last item and recuts; a failing recut or a second timeout holds and wakes the master', async () => {
+test('integration:main-batch-gate-failures — a check red on tip and verified tip is a base break (GY-5071); an affected test never blocks the verdict; a smoke step failing on the verified commit too is a filed known red (GY-4900); a re-run pass is a filed flake; a tip-only failure reverts the smallest failing prefix\'s last item and recuts; a second timeout never holds', async () => {
   const verified = sha(1), batch = [landing(2), landing(3), landing(4)], tip = sha(4);
   const fresh = () => bootstrapGate(repository, verified);
 
@@ -367,13 +366,13 @@ test('integration:main-batch-gate-failures — bound and core cases must pass ou
     assert.deepEqual(reverted, []);
     assert.equal(record.verified, tip);
   }
-  // A confirmed failure re-runs only that check on the prefixes in merge order; the smallest failing prefix names the culprit.
+  // A tip-only failure re-runs only that check on the prefixes in merge order; the smallest failing prefix names the culprit.
   {
-    const { ports, reverted, runs } = gatePorts(batch, (commit, check) => check === 'e2e:case-3' && commit !== sha(2));
+    const { ports, reverted, runs } = gatePorts(batch, (commit, check) => check === 'e2e:case-3' && commit !== verified && commit !== sha(2));
     const record = fresh();
     const outcome = await runGate(ports, record);
     assert.deepEqual(outcome, { outcome: 'reverted', tip, check: 'e2e:case-3', culprit: 'GY-3', revertSha: `${'e'.repeat(39)}1` });
-    assert.deepEqual(runs.slice(2).map(entry => [entry.commit, entry.checks]), [[sha(2), ['e2e:case-3']], [sha(3), ['e2e:case-3']]], 'only the failing check, on the prefixes in merge order');
+    assert.deepEqual(runs.filter(entry => entry.checks.join() === 'e2e:case-3' && entry.commit !== tip && entry.commit !== verified).map(entry => [entry.commit, entry.checks]), [[sha(2), ['e2e:case-3']], [sha(3), ['e2e:case-3']]], 'only the failing check, on the prefixes in merge order');
     assert.deepEqual(reverted, ['GY-3']);
     assert.deepEqual(record.reverts?.map(entry => entry.item), ['GY-3'], 'the revert is kept with its time for the week\'s count (GY-3399)');
     assert.equal(record.verified, verified, 'nothing is verified yet');
@@ -384,17 +383,17 @@ test('integration:main-batch-gate-failures — bound and core cases must pass ou
     assert.equal(record.verified, `${'f'.repeat(39)}1`);
     assert.deepEqual(record.merges.map(merge => [merge.item, merge.reverted]), [['GY-3', true], ['GY-2', false], ['GY-4', false]]);
   }
-  // A recut that still fails holds the last verified commit served and wakes the master.
+  // GY-5071: a core/bound check red on tip and verified tip is a base break — filed once, batch verifies, no hold.
   {
-    const { ports } = gatePorts(batch, (_, check) => check === 'e2e:case-4');
+    const { ports, filed, reverted } = gatePorts(batch, (_, check) => check === 'e2e:case-4');
     const record = fresh();
-    assert.equal((await runGate(ports, record)).outcome, 'reverted');
     const outcome = await runGate(ports, record);
-    assert.equal(outcome.outcome, 'held');
-    assert.equal(record.verified, verified);
-    assert.ok(gateCauses(record).some(cause => cause.key === 'batch-gate'), 'the held batch wakes the master');
-    assert.equal(batchGateCauses(record)[0]!.key, 'batch-gate');
-    assert.equal((await runGate(ports, record)).outcome, 'idle', 'a held tip is not gated again until main moves');
+    assert.equal(outcome.outcome, 'verified', JSON.stringify(outcome));
+    assert.deepEqual(outcome.outcome === 'verified' && outcome.knownRed, ['e2e:case-4']);
+    assert.deepEqual(filed, ['known-red:e2e:case-4']);
+    assert.deepEqual(reverted, []);
+    assert.equal(record.held, null);
+    assert.equal(record.verified, tip);
   }
   // A gate past 45 minutes is a timeout: no culprit search, and a timeout never holds (GY-3444): every one recuts.
   {
@@ -443,11 +442,14 @@ test('e2e:batch-gate-timeout-retry — a timeout hold an older loop wrote clears
 
   // A hold for a failing case never reruns its tip: it waits for main to move.
   {
-    const world = gatePorts(batch, (_, check) => check === 'e2e:case-3', { clock });
+    const world = gatePorts(batch, (commit, check) => check === 'e2e:case-3' && commit !== verified, { clock });
     world.ports.now = () => clock;
     const record = bootstrapGate(repository, verified);
     assert.equal((await runGate(world.ports, record)).outcome, 'reverted');
-    assert.equal((await runGate(world.ports, record)).outcome, 'held');
+    // After the tip-only revert, pin fetch and a hold on that tip as a recut would.
+    const heldTip = `${'f'.repeat(39)}1`;
+    world.ports.fetch = async () => heldTip;
+    record.held = { tip: heldTip, reason: `the recut batch ${heldTip.slice(0, 12)} still fails e2e:case-3; ${verified.slice(0, 12)} stays served`, at: new Date(clock).toISOString() };
     assert.ok(!timeoutHold(record.held), 'a failing-case hold is not a timeout hold');
     clock += 2 * 60 * 60_000;
     assert.equal((await runGate(world.ports, record)).outcome, 'idle', 'hours later, a failing-case hold still waits for main');
@@ -465,8 +467,8 @@ test('e2e:batch-gate-timeout-retry — a timeout hold an older loop wrote clears
 
 test('integration:batch-gate-revert-fallback — a case a batch landing added is searched from that landing, since earlier prefixes lack it, and when the culprit\'s revert does not apply the gate reverts the landing that added the case instead of holding, and master status says so (GY-3409)', async () => {
   const verified = sha(1), batch = [landing(2), landing(3), landing(4)];
-  // GY-3 adds case-3; GY-4 breaks it. The trial fails a case a commit does not hold, so sha(2) fails it too.
-  const { ports, reverted } = gatePorts(batch, (commit, check) => check === 'e2e:case-3' && commit !== sha(3));
+  // GY-3 adds case-3; GY-4 breaks it. The trial fails a case a commit does not hold, so sha(2) fails it too; the verified tip still passes.
+  const { ports, reverted } = gatePorts(batch, (commit, check) => check === 'e2e:case-3' && commit !== verified && commit !== sha(3));
   ports.catalog = async commit => [sha(3), sha(4)].includes(commit) ? ['case-3'] : [];
   const revert = ports.revert;
   ports.revert = async (culprit, gated, check) => culprit.item.key === 'GY-4'
@@ -640,7 +642,7 @@ test('unit:batch-gate-outcome-visible — every settled run is the record\'s las
   }
   // A reverted run names its failing check and the culprit it reverted.
   {
-    const { ports } = gatePorts(batch, (commit, check) => check === 'e2e:case-3' && commit !== sha(2), { clock: Date.parse(at) });
+    const { ports } = gatePorts(batch, (commit, check) => check === 'e2e:case-3' && commit !== verified && commit !== sha(2), { clock: Date.parse(at) });
     const record = bootstrapGate(repository, verified);
     await runGate(ports, record);
     assert.deepEqual([record.lastOutcome!.outcome, record.lastOutcome!.reason], ['reverted', 'reverted GY-3 for failing e2e:case-3']);
@@ -820,7 +822,7 @@ test('unit:batch-gate-filing-idempotent — a known red or diagnostic failure wh
   }
 });
 
-test('unit:gate-catalog-known-red — a catalog-only e2e case (not smoke, not gate.core, not bound by a batch item) is no gate check, while gate.core and bound cases stay strict and blame their culprit, and smoke is judged by its failing step against the verified commit (GY-3147, GY-4900)', async () => {
+test('unit:gate-catalog-known-red — a catalog-only e2e case (not smoke, not gate.core, not bound by a batch item) is no gate check, while gate.core and bound cases red on the verified tip are base breaks (GY-5071) and tip-only fails still blame their culprit; smoke is judged by its failing step against the verified commit (GY-3147, GY-4900)', async () => {
   const verified = sha(1), batch = [landing(2), landing(3)];
   const catalog = ['create-work-item', 'smoke', 'case-2', 'case-3', 'other'];
   // 'other' is catalog-only.
@@ -838,13 +840,19 @@ test('unit:gate-catalog-known-red — a catalog-only e2e case (not smoke, not ga
     assert.ok(!world.runs.some(entry => entry.checks.includes('e2e:other')), 'the catalog-only case is not a gate check');
     assert.deepEqual(world.filed, []);
   }
-  // gate.core and the batch's bound cases stay strict: red on every commit, each still blames its culprit and is never compared with the verified commit.
+  // GY-5071: gate.core and bound cases red on every commit are base breaks — probed, filed once, batch verifies.
   for (const check of ['e2e:create-work-item', 'e2e:case-3']) {
     const world = wholeWorld((_, failing) => failing === check);
-    assert.equal((await runGate(world.ports, measured())).outcome, 'reverted', `${check} must pass outright`);
-    assert.ok(!world.runs.some(entry => entry.commit === verified), `${check} is never probed on the verified commit`);
-    assert.deepEqual(world.filed, []);
-    assert.deepEqual(world.reverted, ['GY-2'], `${check} still blames its culprit`);
+    assert.equal((await runGate(world.ports, measured())).outcome, 'verified', `${check} red on the verified tip is a base break`);
+    assert.ok(world.runs.some(entry => entry.commit === verified && entry.checks.includes(check)), `${check} is probed on the verified commit`);
+    assert.deepEqual(world.filed, [`known-red:${check}`]);
+    assert.deepEqual(world.reverted, []);
+  }
+  // Tip-only core/bound fails still blame their culprit.
+  for (const check of ['e2e:create-work-item', 'e2e:case-3']) {
+    const world = wholeWorld((commit, failing) => failing === check && commit !== verified);
+    assert.equal((await runGate(world.ports, measured())).outcome, 'reverted', `${check} tip-only still blames its culprit`);
+    assert.deepEqual(world.reverted, ['GY-2']);
   }
   // GY-4900: smoke is judged against the verified commit. Red on every commit, it is a filed known red and reverts nothing; red on the batch alone, it blames its culprit.
   for (const [redOnVerified, outcome] of [[true, 'verified'], [false, 'reverted']] as const) {
@@ -954,20 +962,25 @@ test('unit:gate-flake-filing-names-failure — a gate case that fails, then pass
   assert.match(flake.description, /The last lines of its output:\n\n```\nRunning 15 tests\n✘ work-list\.spec\.ts:68:1 › Timeout 30000ms exceeded\n```/);
 });
 
-// A project that was never onboarded needs a repair, not a revert of an unrelated merge.
-test('integration:real-app-onboarding — a pre-existing feature-map fault holds; a new regression reverts', async () => {
+// GY-5071: a pre-existing feature-map fault is a base break (verify + file); a new regression reverts.
+test('integration:real-app-onboarding — a pre-existing feature-map fault verifies as a base break; a new regression reverts', async () => {
   const verified = sha(1), check = 'e2e:mainworks-feature-map';
   for (const alreadyBroken of [true, false]) {
-    const { ports, reverted } = gatePorts([landing(2)], (commit, name) => name === check && (alreadyBroken || commit !== verified));
+    const { ports, reverted, filed } = gatePorts([landing(2)], (commit, name) => name === check && (alreadyBroken || commit !== verified));
     ports.core = async () => ['mainworks-feature-map'];
     const record = bootstrapGate(repository, verified);
     const result = await runGate(ports, record);
-    assert.equal(result.outcome, alreadyBroken ? 'held' : 'reverted');
-    assert.equal(record.verified, verified);
-    assert.deepEqual(reverted, alreadyBroken ? [] : ['GY-2']);
     if (alreadyBroken) {
-      assert.match(record.held!.reason, /Master fault: owner\/project/);
-      assert.equal((await runGate(ports, record)).outcome, 'idle', 'one standing fault until main changes');
+      assert.equal(result.outcome, 'verified');
+      assert.equal(record.verified, landing(2).sha);
+      assert.deepEqual(reverted, []);
+      assert.deepEqual(result.outcome === 'verified' && result.knownRed, [check]);
+      assert.deepEqual(filed, [`known-red:${check}`]);
+      assert.equal(record.held, null);
+    } else {
+      assert.equal(result.outcome, 'reverted');
+      assert.equal(record.verified, verified);
+      assert.deepEqual(reverted, ['GY-2']);
     }
   }
 });

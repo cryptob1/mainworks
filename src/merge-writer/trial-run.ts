@@ -12,7 +12,9 @@ import { readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { detachedLaunch, processIdentity, readRunMeta, runAlive, runContainment, runEnvironment, runFiles, signalRun, type RunMeta } from '../runner/pi.js';
-import { reclaimTrialCheckouts, setTrialAttempts, trialCheckoutRoots, trialErrorDiagnostics, TrialCancelledError, TrialTimeoutError, TrialRunnerError, type TrialNoVerdict, type TrialStepReport } from './trial.js';
+import { reclaimTrialCheckouts } from './trial-checkouts.js';
+import { setTrialAttempts, trialErrorDiagnostics, TrialCancelledError, TrialTimeoutError, TrialRunnerError, type TrialNoVerdict, type TrialStepReport } from './trial-log.js';
+import { trialCheckoutRoots } from './trial-environment.js';
 import { TrialHeatError } from './trial-load.js';
 import { harnessModules, trialImage } from './trial-container.js';
 import { heldJobEnvironment } from '../master/verification-slots.js';
@@ -29,7 +31,7 @@ export interface TrialRunRequest { key: string; head: string; mergeSha: string; 
 export interface TrialRunSpec extends TrialRunRequest { version: 1; root: string; base: string; hidden: string[]; startedAt: string }
 
 /** The run's verdict or its own failure, as the run records it for whichever loop reads it. */
-type TrialRunOutcome = { ok: true; run: MergeTrialRun } | { ok: false; error: SerializedTrialError };
+export type TrialRunOutcome = { ok: true; run: MergeTrialRun } | { ok: false; error: SerializedTrialError };
 /** A run's failure as it crosses the process boundary: the error's class, message and fields, with every attempt the run made (GY-1832). */
 export interface SerializedTrialError { name: string; message: string; attempts: TrialNoVerdict[]; host?: string; cpu?: string[];
   phase?: TrialPhaseText; durationMs?: number; logTail?: string; status?: number | null; signal?: string | null; files?: string[]; finished?: number; outputTail?: string; mergeSha?: string; reason?: string; step?: string; seconds?: number }
@@ -220,7 +222,7 @@ const writeStopped = async (directory: string, reason: string) => {
 };
 
 /** The verdict a run recorded, or null while it has none. */
-async function readOutcome(directory: string): Promise<TrialRunOutcome | null> {
+export async function readOutcome(directory: string): Promise<TrialRunOutcome | null> {
   try { return JSON.parse(await readFile(trialRunFiles(directory).result, 'utf8')) as TrialRunOutcome; } catch { return null; }
 }
 

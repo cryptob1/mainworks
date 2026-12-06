@@ -1,3 +1,4 @@
+import './work.css';
 import { useEffect, useState, type ReactNode } from 'react';
 import { isClosed, type Work } from '../../src/model';
 import { mergedAt, releasedAt, timedGroups, type BoardItem, type Group } from '../groups';
@@ -9,7 +10,7 @@ import TaskKey from '../components/task-key';
 import { stepHeld } from '../../src/model/pr-steps';
 import { Agent, BuildLine, failedTrial } from '../fun';
 import Term from '../components/term';
-import { workState } from '../work-state';
+import { workState } from '../../src/model/work-state';
 import { goalName } from '../../src/model/project-memory';
 import { EmptyState } from '../components/page-layout';
 import type { Dashboard } from './dashboard';

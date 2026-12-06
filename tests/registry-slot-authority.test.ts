@@ -11,6 +11,7 @@ import { recordObservedExhaustion, selectAccount, readEnvironmentLog } from '../
 import { loopConfigWithToken } from './helpers/loop-fixture.js';
 import type { FleetClient } from '../src/fleet.js';
 import { listen } from './helpers/http-server.js';
+import { claudeAccountsWithOwnHomes } from './helpers/registry-slot-fixture.js';
 
 const actor = { id: 'executor', role: 'coordinator' as const }, hostId = 'registry-test-host';
 let store: Store, registry: AgentRegistry, root: string;
@@ -20,7 +21,7 @@ useTestStore('registry-slot-authority', {}, async ctx => {
   registry = new AgentRegistry(store);
   await registry.mutate(actor, 'apply', {
     runtimes: proposedRuntimes.filter(runtime => runtime.name === 'claude'), models: [{ name: 'opus', id: 'opus' }],
-    accounts: ['account-a', 'account-b'].map(name => ({ name, runtime: 'claude', model: 'opus', credential: { host: hostId, home: null } })),
+    accounts: await claudeAccountsWithOwnHomes(root, hostId, ['account-a', 'account-b']),
     roles: [{ name: 'worker', accounts: ['account-a', 'account-b'], concurrency: 1 }], reason: 'slot test',
   }, randomUUID());
 });

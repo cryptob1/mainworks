@@ -50,16 +50,17 @@ test('e2e:login-home-once — one sign-in into a runtime login home starts Build
     execFileSync('sh', ['-c', line!.next.replace(/^run /, '').replace(/ there$/, '')], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
     const loginHome = join(ownerHome, '.codex');
 
-    // A Builder on the Lead launches on that home itself.
-    const lead = (await selectFleetSession({ credentialFile: tokenFile, hostId: 'lead-a' }, 'worker', { name: 'builder' }, probe))!;
+    // A Builder on the Lead launches on that home itself (borrowing through the local login-home lease).
+    const lead = (await selectFleetSession({ credentialFile: tokenFile, hostId: 'lead-a', loginHome: { tokenFile } }, 'worker', { name: 'builder' }, probe))!;
     const launch = accountLaunch(profile, lead.account);
     assert.equal(launch.environment.CODEX_HOME, loginHome);
     assert.match(await readFile(join(launch.environment.CODEX_HOME!, 'auth.json'), 'utf8'), /signed-in-once/);
     assert.deepEqual(loggedOutAttention(fleetView(mem.current(), Date.now())), []);
 
-    // The same Builder sent to a build machine hands that home's login over (the session reads every --home it is given).
-    const words = remoteSessionWords('build-1', '/opt/mainworks.mjs', { kind: 'codex', environment: launch.environment, contract: launch.contract, wrapper: [] }, null, join(dir, 'record.json'));
-    assert.deepEqual(words.slice(words.indexOf('--home'), words.indexOf('--home') + 2), ['--home', loginHome]);
+    // The same Builder sent to a build machine borrows through --login-home-* instead of copying --home (GY-5056).
+    const words = remoteSessionWords('build-1', '/opt/mainworks.mjs', { kind: 'codex', environment: launch.environment, contract: launch.contract, loginHome: { ...lead.account.loginHome!, cliPath: '/opt/mainworks.mjs' }, wrapper: [] }, null, join(dir, 'record.json'));
+    assert.equal(words.includes('--home'), false, 'build-machine session never uses the deleted --home copy path');
+    assert.deepEqual(words.slice(words.indexOf('--login-home-dir'), words.indexOf('--login-home-dir') + 2), ['--login-home-dir', '~/.codex']);
     await lead.release('done');
 
     // A Builder on another Lead machine borrows the same home from the login-home service on lead-a.

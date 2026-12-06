@@ -1,5 +1,3 @@
-import { installedConfigPath } from '../../bin/legacy-names.mjs';
-import { existsSync as installedPathExists } from 'node:fs';
 import { installedComposeNames } from "../../bin/legacy-names.mjs";
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
@@ -11,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { collectScanInput, detectDeploy, detectStack, discover, proposeDelivery } from '../onboarding.js';
 import { parseRepositoryConfig } from '../model-boundary/documentation.js';
-import { repositoryConfigFile } from '../model/documentation.js';
+import { configName, configPath } from '../model/repository-policy.js';
 import { requiredPullRequestChecks, type DeliveryPolicy } from '../model/delivery-policy.js';
 import { adapterFor, carriesCredential, databaseBoundFromHeadroom, databaseVolumeFreeBytes, publishedPort, readRemote, variableMarker, type AdapterContext, type AdapterObservation, type DatabaseBound, type ProviderAdapter } from './adapters.js';
 import { orgDeployKeysPreflight } from './org-deploy-keys.js';
@@ -176,7 +174,7 @@ export const installMerger = (record: InstallRecord | null, observeOnly: boolean
 /** Committed delivery policy, or what `init --scan` proposes for this checkout under `merger` (GY-1901). */
 export async function repositoryDelivery(root: string, merger: string | null = null): Promise<{ policy: DeliveryPolicy; committed: boolean }> {
   let text: string | null = null;
-  try { text = await readFile(installedConfigPath(root, installedPathExists), 'utf8'); } catch (error: any) { if (error.code !== 'ENOENT') throw error; }
+  try { text = await readFile(configPath({ existsSync }, { join }, root), 'utf8'); } catch (error: any) { if (error.code !== 'ENOENT') throw error; }
   let committed: DeliveryPolicy | undefined;
   try { committed = text === null ? undefined : parseRepositoryConfig(text).delivery; }
   catch (error: any) { throw new Error(Array.isArray(error?.issues) ? error.issues.map((issue: any) => `${issue.path.join('.')}: ${issue.message}`).join('; ') : error.message); }
@@ -233,14 +231,15 @@ export async function prepareInstall(cwd: string, rawInputs: InstallRequest & Ob
   let generatedFiles: InstallSession['generatedFiles'];
   try { generatedFiles = { assignment: generatedFilesAssignment(root), error: null }; }
   catch (error: any) { generatedFiles = { assignment: null, error: error.message }; }
+  const declarationFile = configName({ existsSync }, { join }, root);
   let repositoryPolicy: InstallSession['repositoryPolicy'];
   try {
-    const text = await readFile(installedConfigPath(root, installedPathExists), 'utf8').catch((error: any) => { if (error.code === 'ENOENT') return null; throw error; });
+    const text = await readFile(join(root, declarationFile), 'utf8').catch((error: any) => { if (error.code === 'ENOENT') return null; throw error; });
     repositoryPolicy = { assignment: repositoryPolicyAssignment(text === null ? null : JSON.parse(text)), error: null };
-  } catch (error: any) { repositoryPolicy = { assignment: null, error: `${repositoryConfigFile}'s risk, review and e2e policy does not parse: ${error.message}` }; }
+  } catch (error: any) { repositoryPolicy = { assignment: null, error: `${declarationFile}'s risk, review and e2e policy does not parse: ${error.message}` }; }
   const reviewPolicy = 'agent' as const;
   const merger = installMerger(record, !!rawInputs.observeOnly);
-  const delivery = await repositoryDelivery(root, merger).catch((error: any) => { throw new Error(`${repositoryConfigFile}'s delivery policy cannot be installed: ${error.message}. Correct it, then rerun`); });
+  const delivery = await repositoryDelivery(root, merger).catch((error: any) => { throw new Error(`${declarationFile}'s delivery policy cannot be installed: ${error.message}. Correct it, then rerun`); });
   let detectedBase = rawInputs.baseBranch ?? record?.baseBranch;
   if (!detectedBase && existsSync(resolve(root, '.git'))) detectedBase = detectedBaseBranch(gitIn(root, 'branch', '-r')) ?? undefined;
   const pushAuth = rawInputs.pushAuth ?? (rawInputs.mergeToken ? undefined : record?.pushAuth);
@@ -516,7 +515,7 @@ export async function buildPlan(session: InstallSession): Promise<InstallPlan> {
   preflight.push(session.generatedFiles.error
     ? { name: 'Generated-file manifest', ok: false, detail: session.generatedFiles.error, fix: `Fix ${generatedManifestScript} so \`node ${generatedManifestScript} --manifest\` prints the generated files as JSON, then rerun` }
     : { name: 'Generated-file manifest', ok: true, detail: session.generatedFiles.assignment ? `declares ${session.generatedFiles.assignment.value}` : 'the repository declares no generated files' });
-  if (session.repositoryPolicy?.error) preflight.push({ name: 'Repository policy', ok: false, detail: session.repositoryPolicy.error, fix: `Correct the risk, review and e2e sections of ${repositoryConfigFile}, then rerun` });
+  if (session.repositoryPolicy?.error) preflight.push({ name: 'Repository policy', ok: false, detail: session.repositoryPolicy.error, fix: `Correct the risk, review and e2e sections of ${configName({ existsSync }, { join }, session.root)}, then rerun` });
   const herdr = await herdrAction(session);
   const observation = preflight.every(item => item.ok) ? await adapter.observe(context) : { installed: false, compute: false, database: false, app: false, url: null, variables: {}, detail: ['provider preflight is incomplete; the installation was not inspected'] } as AdapterObservation;
   const core = coreEnv(session);

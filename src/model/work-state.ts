@@ -1,11 +1,12 @@
-import { isClosed, type HoldUntil, type Work } from '../src/model';
-import { assignment } from '../src/model/assignment';
-import { mergeWriterTrialPattern, unobservedCandidateRefusal } from '../src/model/gates';
-import { parkedOnHuman } from '../src/model/human-request';
-import { currentMergeStep, isReworkCause } from '../src/model/merge-ledger';
-import { reworkCapHeld } from '../src/model/rework-ground';
-import { settledPurpose } from '../src/model/session-state';
-import type { Group } from './groups';
+import { isClosed } from './closure.js';
+import type { HoldUntil, Work } from './work.js';
+import { assignment } from './assignment.js';
+import { mergeWriterTrialPattern, unobservedCandidateRefusal } from './gates.js';
+import { parkedOnHuman } from './human-request.js';
+import { currentMergeStep, isReworkCause } from './merge-ledger.js';
+import { reworkCapHeld } from './rework-ground.js';
+import { settledPurpose } from './session-state.js';
+import type { Group } from './board.js';
 
 const stageWord: Partial<Record<Work['stage'], string>> = {
   ready: 'Starting',

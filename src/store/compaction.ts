@@ -30,6 +30,8 @@ const vacuumAfterRows = 1_000, vacuumAfterBytes = 50 * 1e6, vacuumStatementTimeo
 const maxDependents = 100, deleteEventsChunk = 25;
 const ledgerCompactionBudgetMs = 60_000, ledgerCompactionBatches = 20, ledgerCompactionPauseMs = 100;
 const expiringBatch = 1_000;
+// A one-row batch cannot shrink, so its cancellations are host stalls: retry it this many times in a row (GY-5067).
+const oneRowRetries = 3;
 const bookkeepingKinds = ['loop-state.saved', 'loop-state.migrated'] as const;
 const boundedSet = new Set<string>(boundedKinds);
 // Clear delta-only routine kinds before reconciled so expired deltas go before their whole bases.
@@ -239,7 +241,7 @@ async function runBoundedBatches(
   targetList: Target[],
   opts: { batch: number; maxBatches: number; budgetMs: number; pauseMs: number; actor: string; progressRetentionMs?: number; record?: boolean },
 ) {
-  let batch = opts.batch, total = 0, totalBytes = 0, ran = 0, inspected = 0, slowestBatchMs = 0, nowMs: number | null = null;
+  let batch = opts.batch, oneRowCancels = 0, total = 0, totalBytes = 0, ran = 0, inspected = 0, slowestBatchMs = 0, nowMs: number | null = null;
   let loadedProgress = false, lastSeq = '0', stoppedEarly = false;
   let cursor: { index: number; afterAt: string | null; keptAtSame: string[] } = { index: 0, afterAt: null, keptAtSame: [] };
   const startedAt = Date.now(), removed: Record<string, number> = {}, bytes: Record<string, number> = {};
@@ -297,7 +299,7 @@ async function runBoundedBatches(
         return { busy: false as const, next, candidates: candidates.length, rowsCount: rows.length, tally, lastSeq: batchLastSeq };
       });
     } catch (error) {
-      if ((error as { code?: string }).code !== '57014' || batch === 1) {
+      if ((error as { code?: string }).code !== '57014' || (batch === 1 && ++oneRowCancels > oneRowRetries)) {
         const wrapped = new Error(`${ctx.step} on ${ctx.kind} (batch ${ctx.batch}): ${error instanceof Error ? error.message : String(error)}`, { cause: error });
         if (error && typeof error === 'object' && 'code' in error) (wrapped as { code?: unknown }).code = (error as { code?: unknown }).code;
         throw wrapped;
@@ -307,6 +309,7 @@ async function runBoundedBatches(
     }
 
     if (step.busy) return { busy: true as const, removed, bytes, total, totalBytes, ran, stoppedEarly, nowMs: nowMs ?? startedAt, lastSeq, slowestBatchMs };
+    oneRowCancels = 0;
     cursor = step.next; lastSeq = step.lastSeq;
     if (step.candidates) {
       addTotals(removed, step.tally.removed); addTotals(bytes, step.tally.bytes);
@@ -320,7 +323,7 @@ async function runBoundedBatches(
   return { busy: false as const, removed, bytes, total, totalBytes, ran, stoppedEarly, nowMs: nowMs ?? startedAt, lastSeq, slowestBatchMs };
 }
 
-/** Compact expired ledger rows in bounded resumable batches; retries at half batch size on statement timeout. */
+/** Compact expired ledger rows in bounded resumable batches; retries at half batch size on statement timeout, and a one-row batch as is. */
 export async function compactLedger(pool: pg.Pool, options: CompactionOptions = {}): Promise<LedgerCompaction> {
   const retentionMs = Math.max(0, Math.floor(options.retentionMs ?? ledgerRetentionMs));
   const boundedMs = Math.min(retentionMs, expiringRetentionMs);

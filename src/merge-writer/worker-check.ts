@@ -4,7 +4,8 @@
 // GY-4908: `mainworks check trial` runs the whole head as its merge trial would, on a build machine,
 // without stopping at the first failure; it records no proof and the merge trial still decides.
 import { defaultChildRun } from '../child-runner.js';
-import { runTrial, trialHiddenPaths } from './trial.js';
+import { runTrial } from './trial.js';
+import { trialHiddenPaths } from './trial-environment.js';
 import { workerVerificationTimeoutMs } from './worker-verification.js';
 import { checkProofsOf, criterionProofs, e2eProofsOf, proofTestFiles, runMergeTrial } from './executor.js';
 import { heavyJobsDirectory, projectVariable, readMachines, tryTakeIdleHostTrialSlot } from '../master/verification-slots.js';

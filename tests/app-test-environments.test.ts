@@ -276,7 +276,7 @@ test('e2e:app-test-environments — secrets are 0600 and masked from candidate, 
   assert.deepEqual(await loose.calls(), [], 'nothing ran with a loose secrets file');
 
   // The secrets live under the install's config home, which every trial child and agent session masks.
-  const { trialHiddenPaths } = await import('../src/merge-writer/trial.js');
+  const { trialHiddenPaths } = await import('../src/merge-writer/trial-environment.js');
   const { credentialMaskWords } = await import('../src/master/confinement.js');
   assert.ok(trialHiddenPaths(undefined, { MAINWORKS_CONFIG_HOME: loose.configHome }).some(path => loose.secretsFile.startsWith(`${path}/`)), 'candidate trial children never read it');
   const words = credentialMaskWords({ configHome: loose.configHome, extraPaths: [], own: [], cli: [] } as never, []);

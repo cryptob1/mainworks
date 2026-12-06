@@ -3,6 +3,7 @@
 import { existsSync, globSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { npmCiArgs } from './cli/test-isolation.js';
+import { configPath } from './model/repository-policy.js';
 
 export type PackageManager = { name: 'npm' } | { name: 'pnpm'; version: string; workspace: boolean; turbo: boolean };
 
@@ -127,9 +128,9 @@ export function declaredBuildArgvFromText(text: string | null | undefined, manag
   return manager.name === 'pnpm' && parts[0] === 'pnpm' ? pnpm(manager.version, ...parts.slice(1)) : parts;
 }
 
-/** GY-4247: the build command declared in `<root>/mainworks.json`, or null when absent or undeclared. */
+/** GY-4247: the build command declared in the repository's declaration file, or null when absent or undeclared. */
 export function declaredBuildArgv(root: string, manager: PackageManager): string[] | null {
-  try { return declaredBuildArgvFromText(readFileSync(join(root, 'mainworks.json'), 'utf8'), manager); } catch { return null; }
+  try { return declaredBuildArgvFromText(readFileSync(configPath({ existsSync }, { join }, root), 'utf8'), manager); } catch { return null; }
 }
 
 const textOf = (value: unknown) => value == null ? '' : Buffer.isBuffer(value) ? value.toString('utf8') : String(value);

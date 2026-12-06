@@ -6,8 +6,6 @@ import { formatAge } from './model/duration.js';
 import type { GateRecord } from './batch-gate.js';
 
 export const timeoutHold = (held: GateRecord['held']): boolean => !!held && /timed out twice/.test(held.reason);
-/** GY-4726: a hold blaming a master (Mainworks) fault, not the project's own change, so it also clears under a new Mainworks commit. */
-export const masterFault = (reason: string) => reason.startsWith('Master fault:');
 
 const bisectCapPrefix = 'Release check stopped bisecting ';
 const codeSizeWindow = 30, dayMs = 24 * 60 * 60_000;
@@ -62,13 +60,12 @@ export function gateInFlightSummary(flight: GateRecord['inFlight']) {
 export function gateHoldAttention(record: Pick<GateRecord, 'held'> | null, now: number): { subject: string; text: string; next: string }[] {
   const held = record?.held;
   if (!held) return [];
-  const clears = masterFault(held.reason) ? 'the Mainworks commit changes or a merge moves main off the held tip' : 'a merge moves main off the held tip';
   return [{
     subject: 'the batch gate',
     text: `The batch gate is held on ${held.tip.slice(0, 12)} (for ${formatAge(held.at, now)}): ${held.reason}`,
     next: timeoutHold(held)
       ? 'A timeout is the host, not the change: the gate retries on the newest main within one cycle'
-      : `The hold clears when ${clears}: repair what the reason names`,
+      : 'The hold clears when a merge moves main off the held tip: repair what the reason names',
   }];
 }
 

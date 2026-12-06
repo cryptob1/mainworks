@@ -140,6 +140,34 @@ test('unit:master-session-limit-fails-over — a quoted limit leaves a live mast
   assert.equal(state.master.lastEnd, null);
 });
 
+/**
+ * GY-5091: a prior failed live check on the shared Claude login home (credential.home null →
+ * ~/.claude) was reused for the next master notice, so a pane that only quoted the limit still
+ * failed over even when its own request would pass. The seed writes that host hold; the second
+ * cycle must keep the pane when the request passes.
+ */
+test('unit:e2e-master-limit-failover-pinned — a quoted limit leaves a live master running when its own request passes after a prior failed host check on the same login home', async () => {
+  const seed = await config(), seedRegistry = registryFixture(), seedObserved = fixture();
+  seedObserved.screen = limitScreen;
+  const seedAgents = [{ name: MASTER, pane_id: 'pSeed', agent_status: 'working' }];
+  const seedState = loopState(seed);
+  seedState.master = { ...seedState.master, agentName: MASTER, pane: 'pSeed', runtime: 'claude', account: 'claude-c', session: 'session-claude-c', startedAt: iso(clock - 3_600_000) };
+  await runCycle(seed, seedState, await effectsFor(seed, seedAgents, seedObserved, seedRegistry), () => clock);
+  assert.deepEqual(seedObserved.closed, ['pSeed'], 'the seed holds the account after a real failed request');
+
+  const master = await config(), registry = registryFixture(), observed = fixture();
+  observed.screen = limitScreen;
+  observed.passing = true;
+  const agents = [{ name: MASTER, pane_id: 'pM', agent_status: 'working' }];
+  const state = loopState(master);
+  state.master = { ...state.master, agentName: MASTER, pane: 'pM', runtime: 'claude', account: 'claude-c', session: 'session-claude-c', startedAt: iso(clock - 3_600_000) };
+  await runCycle(master, state, await effectsFor(master, agents, observed, registry), () => clock);
+  assert.deepEqual(observed.closed, [], 'a passing live request must not close the pane after a stale host hold');
+  assert.deepEqual(observed.launched, []);
+  assert.equal(state.master.agentName, MASTER);
+  assert.equal(state.master.lastEnd, null);
+});
+
 test('unit:master-status-shows-master-session-state — master status reads the session limited until the hold\'s instant while it stands, and absent once the pane is closed and the hold has lapsed', async () => {
   const master = await config(), registry = registryFixture(), observed = fixture();
   observed.screen = limitScreen;

@@ -10,7 +10,7 @@ import { until } from './helpers/until.js';
 import { defaultChildRun } from '../src/child-runner.js';
 import { confinedSession } from '../src/e2e/steps.js';
 import { trialContainerWords } from '../src/merge-writer/trial-container.js';
-import { trialEnvironment, trialHomeVariables } from '../src/merge-writer/trial.js';
+import { trialEnvironment, trialHomeVariables } from '../src/merge-writer/trial-environment.js';
 
 test('integration:worker-host-filesystem-isolation integration:worker-control-socket-isolation — the real outer container excludes host home, unrelated projects and launch sockets while nested sandboxes work', async () => {
   const base = await temporaryDirectory('outer-trial', process.cwd());

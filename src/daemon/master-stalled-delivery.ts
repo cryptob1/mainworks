@@ -11,6 +11,7 @@ import { reworkCapCause } from '../model/rework-ground.js';
 import { formatNotMovingLine, isEmptyBoardAlarm, isHeldWithReason, isP0LoopAlarm, isThroughputStallAlarm, stallAlarmKey, type NotMovingItem } from './stall-alarm.js';
 import { unproducedManualProofs } from '../model/unproduced-attestation.js';
 import { stableCliPath } from '../install/cli-release.js';
+import { bottleneckWake, type Bottleneck } from '../model/overview-bottleneck.js';
 
 /** GY-3770: repeat a sign-off wait wake every 30 minutes while the item remains unchanged. */
 const signoffWakeRepeatMs = 30 * 60_000;
@@ -20,6 +21,12 @@ const emptyBoardWakeRepeatMs = 30 * 60_000;
 export const notMovingWakeRepeatMs = 60 * 60_000;
 /** GY-4029: an attention action no one has claimed for this long launches or wakes the master, which answers it. */
 export const unclaimedAttentionMs = 30 * 60_000;
+/** GY-5082: a worker slot wait older than this wakes the master once with its reason. */
+export const capacityWaitWakeMs = 2 * 60 * 60_000;
+/** GY-5082: the loop's record of a dispatch that waits only for a worker slot (src/daemon/cycle.ts). */
+export const isSlotWait = (detail: string) => /^Dispatch of \S+ waits for a worker slot \(/.test(detail);
+/** GY-5082: lead status's line for a standing slot wait — the wait and its earliest slot or reset, without the registry's account list. */
+export const slotWaitLine = (detail: string) => /^Dispatch of \S+ (waits for a worker slot \([^)]*\))/.exec(detail)?.[1] ?? detail;
 
 /** GY-4029: open items' pending attention actions no executor claimed for over 30 minutes. */
 export function unclaimedAttention(work: readonly Work[], now: number) {
@@ -81,9 +88,12 @@ const subject = (kind: string, id: string) => `${kind}:${createHash('sha1').upda
  * item in a run of repeated equal failures (GY-3104) wakes the master by its run's one cause; its
  * per-failure causes are kept quiet.
  */
-export function masterCauses(work: readonly Work[], actions: DaemonState['actions'] = {}, runs: DaemonState['failureRuns'] = {}, now = Date.now(), notMoving: readonly NotMovingItem[] = [], paused: { heavy?: boolean; builders?: boolean; checks?: readonly string[] } = {}, answered: readonly string[] = []): MasterCause[] {
+export function masterCauses(work: readonly Work[], actions: DaemonState['actions'] = {}, runs: DaemonState['failureRuns'] = {}, now = Date.now(), notMoving: readonly NotMovingItem[] = [], paused: { heavy?: boolean; builders?: boolean; checks?: readonly string[] } = {}, answered: readonly string[] = [], bottleneck: Bottleneck | null = null): MasterCause[] {
   const open = work.filter(item => item.stage !== 'done');
   const causes: MasterCause[] = stalledDelivery(open, answered);
+  // GY-5123: the Overview's bottleneck wakes the Lead once it has stood 30 minutes, and again hourly while it stands.
+  const wake = bottleneckWake(bottleneck, now);
+  if (wake) causes.push({ ...cause('bottleneck', wake), digest: cause('bottleneck', `${bottleneck!.title}:${bottleneck!.item?.key ?? ''}:${bottleneck!.at}`).digest, repeatMs: notMovingWakeRepeatMs });
   const heldKeys = new Set(open.filter(isHeldWithReason).map(item => item.key));
   const activeNotMoving = notMoving.filter(item => {
     if (heldKeys.has(item.key)) return false;
@@ -121,8 +131,17 @@ export function masterCauses(work: readonly Work[], actions: DaemonState['action
   for (const { item, action, detail } of unclaimedAttention(open, now))
     causes.push(quiet(item, cause(subject('attention', action.id), `${item.key} attention ${action.id.slice(0, 8)} has waited unclaimed since ${action.requestedAt}: ${detail}`)));
   for (const [key, action] of Object.entries(actions)) {
-    // GY-3122: a disk shortage the loop could not reclaim names no item, and holds every trial and worker.
-    if (key === 'disk-headroom') { if (action.state === 'failed') causes.push(cause('disk-headroom', action.detail)); continue; }
+    // GY-3122, GY-5070: a disk shortage the loop could not reclaim holds every trial and worker. It wakes the master
+    // once per episode (its subject drops when room returns), and once more for each item whose next step it holds.
+    if (key === 'disk-headroom') {
+      if (action.state !== 'failed') continue;
+      causes.push({ ...cause(key, action.detail), digest: 'episode' });
+      for (const item of open) {
+        const step = item.hold || item.blocker ? null : item.stage === 'ready' && item.ready || item.stage === 'build' ? 'build' : item.stage === 'test' ? 'trial' : item.stage === 'merge' ? 'merge' : null;
+        if (step) causes.push({ ...cause(`disk-headroom:${item.id}`, `${item.key}'s ${step} waits on the disk floor`), digest: 'waiting' });
+      }
+      continue;
+    }
     // GY-3778, GY-4783: wake the Lead on empty-board, zero-merge throughput stall, and looping P0 repair alarms (at most once per 30 minutes).
     if (key === stallAlarmKey) {
       if (isEmptyBoardAlarm(action.detail)) {
@@ -138,6 +157,13 @@ export function masterCauses(work: readonly Work[], actions: DaemonState['action
     const item = open.find(item => item.key === action.work);
     const earlyExit = key.startsWith('early-exit:');
     if (!item || (!earlyExit && action.epoch !== null && action.epoch !== item.epoch)) continue;
+    // GY-5082: a worker slot wait is normal queueing and wakes nobody, until it has stood for two hours: then once.
+    if (action.state === 'waiting' && action.kind === 'dispatch' && isSlotWait(action.detail)) {
+      const since = Date.parse(action.since ?? action.at);
+      if (Number.isFinite(since) && now - since > capacityWaitWakeMs)
+        causes.push(quiet(item, { ...cause(subject('cursor', key), `${action.work} ${action.kind}: ${action.detail}; waiting since ${new Date(since).toISOString()}`), digest: 'slot-wait' }));
+      continue;
+    }
     if ((action.state === 'failed' || action.state === 'indeterminate') && ['dispatch', 'review', 'proof', 'attention'].includes(action.kind)) {
       const entry = cause(subject('cursor', key), `${action.work} ${action.kind}: ${action.detail}`);
       // An unchanged crash on a new lease is the same incident; its prompt still names the exact epoch.

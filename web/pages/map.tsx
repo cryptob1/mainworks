@@ -1,3 +1,4 @@
+import './map.css';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { ArchitectureDocument, Component } from '../../src/architecture/extract';
 import type { ArchitectureView, AskView, RuledEdge, Ruling } from '../../src/architecture/rulings';
@@ -6,7 +7,7 @@ import type { Work } from '../../src/model';
 import type { Figure, Overlays } from '../../src/architecture/overlays';
 import { shippedCounts } from '../../src/model/board';
 import type { Dashboard } from './dashboard';
-import { EmptyState, PageHeader } from '../components/page-layout';
+import { EmptyState, MoreDetails, PageHeader } from '../components/page-layout';
 
 /** Pipeline stations the factory building shows, from the same work snapshot Work reads. */
 export const lineStations = ['Ready', 'Build', 'Review', 'Merge', 'Gate', 'Live'] as const;
@@ -22,6 +23,8 @@ type ArchitectureReply = {
   rolledBackFrom: string | null;
   main: string | null;
   graph: ArchitectureDocument | null;
+  readError?: string | null;
+  emptyReason?: string | null;
   rulings?: Ruling[];
   asks?: AskView[];
   view?: ArchitectureView | null;
@@ -84,11 +87,27 @@ function shortRev(sha: string) {
 
 /** Header line for what the map shows vs what serves; empty while no map is shown. */
 export function mapHeaderLabel(reply: Pick<ArchitectureReply, 'shown' | 'pending' | 'rolledBackFrom'>): string {
-  if (!reply.shown) return reply.pending ? `update pending for ${shortRev(reply.pending)}` : '';
+  if (!reply.shown) return '';
   const shown = shortRev(reply.shown);
   if (reply.pending) return `map of ${shown} · update pending for ${shortRev(reply.pending)}`;
   if (reply.rolledBackFrom) return `map of ${shown} · rolled back from ${shortRev(reply.rolledBackFrom)}`;
   return `map of ${shown}`;
+}
+
+const MAX_READ_ERROR_DETAIL = 240;
+
+/** Plain empty-state explanation when no graph exists for the repository yet. */
+export function mapEmptyMessage(reply: Pick<ArchitectureReply, 'emptyReason' | 'readError'>): string {
+  if (reply.readError) return 'Could not read the main branch — check that main exists and the loop can fetch it.';
+  if (reply.emptyReason) return reply.emptyReason;
+  return 'The map appears here once the main branch has been read.';
+}
+
+/** Shortened raw read error for the collapsed Details disclosure, or null when none. */
+export function mapReadErrorDetail(reply: Pick<ArchitectureReply, 'readError'>): string | null {
+  const raw = reply.readError?.trim();
+  if (!raw) return null;
+  return raw.length > MAX_READ_ERROR_DETAIL ? `${raw.slice(0, MAX_READ_ERROR_DETAIL - 1)}…` : raw;
 }
 
 /** A list over five rows shows five and a count that expands. */
@@ -293,7 +312,10 @@ export default function MapPage(dashboard: Dashboard) {
     <PageHeader title="Map" fact={<span data-map-header>{error || (reply ? mapHeaderLabel(reply) : 'Reading the map…')}</span>}
       actions={zoom.kind === 'district' && <button type="button" onClick={() => go({ kind: 'campus' }, null)}>Campus</button>}/>
     <div className="map-stage" data-map-stage>
-      {reply && !reply.graph && <EmptyState title="No map yet">The map appears here once the main branch has been read.</EmptyState>}
+      {reply && !reply.graph && <EmptyState title="No map yet" action={(() => {
+        const detail = mapReadErrorDetail(reply);
+        return detail ? <MoreDetails summary="Details"><pre className="map-source" data-map-read-error>{detail}</pre></MoreDetails> : undefined;
+      })()}>{mapEmptyMessage(reply)}</EmptyState>}
       {layout && view && <CampusCanvas
         layout={layout}
         graph={view}

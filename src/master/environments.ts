@@ -1,4 +1,5 @@
 import { detectLoggedOut } from './runtime-prompt.js';
+import { shellFailurePrefix } from '../model/account-quota.js';
 import { PRODUCT_NAME } from '../model/product.js';
 import { registryToolsArgs } from '../registry-tools.js';
 // Concern: agent environments and accounts — discovery, health, quota, selection and the launch plan.
@@ -236,9 +237,11 @@ export async function recordObservedExhaustion(config: Pick<MasterConfig, 'crede
   if (!account || !runtime) throw new Error(`Cannot check unregistered account ${environment}`);
   const recentPass = account.quota.state === 'available' && account.quota.since && now - Date.parse(account.quota.since) < accountCheckIntervalMs;
   const model = document?.models.find(model => model.name === account.model)?.id;
-  // A live master pane is read every cycle; an ended worker/reviewer is checked once per run.
-  const quota = observed.role === 'master'
-    ? (await observeAccount(recentPass ? account : { ...account, quota: { ...account.quota, state: 'exhausted' } }, runtime, { smoke: report?.smoke, now: () => now, quota: false, opencodeAuth: null, opencodeModels: null }, document!.accounts, model ?? undefined)).quota
+  // A live master pane is read every cycle: reuse a recent pass, else run a fresh request. An ended
+  // worker/reviewer is always checked once. observeAccount's host-check cache of a prior failure
+  // must not skip that request — a pane that only quotes a limit still needs its own pass (GY-5091).
+  const quota = observed.role === 'master' && recentPass
+    ? (await observeAccount(account, runtime, { smoke: report?.smoke, now: () => now, quota: false, opencodeAuth: null, opencodeModels: null }, document!.accounts, model ?? undefined)).quota
     : await checkAccountLive(account, runtime, { smoke: report?.smoke, now: () => now }, model);
   await registry.observe({ host: config.hostId, observations: [{ account: environment, quota }] });
   // GY-3561: a live check that can only guess a reset never erases the one the notice itself named —
@@ -250,6 +253,16 @@ export async function recordLoggedOut(config: Pick<MasterConfig, 'credentialFile
   const client = registry ?? (config.url ? httpFleetClient({ url: config.url, credentialFile: config.credentialFile }) : null);
   if (!client?.observe || !config.hostId) throw new Error('Holding a logged-out account requires the control-plane registry');
   await client.observe({ host: config.hostId, observations: [{ account, quota: { loggedIn: false, state: 'unknown', usage: [], resetsAt: null, reason: reason.slice(0, 500), session: 'login', since: new Date(now).toISOString() } }] });
+}
+
+/** GY-5055: a session's shell failed before running commands, so every account of its runtime on its host is broken until a live check runs a shell command. */
+export async function recordRuntimeBroken(config: Pick<MasterConfig, 'credentialFile'> & Partial<Pick<MasterConfig, 'url' | 'hostId'>>, account: string, line: string, registry?: Pick<FleetClient, 'observe' | 'document'>, now = Date.now()) {
+  const client = registry ?? (config.url ? httpFleetClient({ url: config.url, credentialFile: config.credentialFile }) : null);
+  if (!client?.observe || !config.hostId) throw new Error('Holding a broken runtime requires the control-plane registry');
+  const accounts = (await client.document()).accounts, failed = accounts.find(entry => entry.name === account);
+  if (!failed) return;
+  const quota = { loggedIn: true, state: 'broken' as const, usage: [], resetsAt: null, reason: `${shellFailurePrefix}${line}`.slice(0, 500), since: new Date(now).toISOString() };
+  await client.observe({ host: failed.credential.host, observations: accounts.filter(entry => entry.runtime === failed.runtime && entry.credential.host === failed.credential.host).map(entry => ({ account: entry.name, quota })) });
 }
 
 /** Current exhaustion is read from the registry, never from the executor's environment log. */

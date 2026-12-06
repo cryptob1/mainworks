@@ -4,7 +4,8 @@ import { copyFile, mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ChildProcessError, defaultChildRun } from '../src/child-runner.js';
-import { trialEnvironment, trialHomeVariables, failureTail } from '../src/merge-writer/trial.js';
+import { trialEnvironment, trialHomeVariables } from '../src/merge-writer/trial-environment.js';
+import { failureTail } from '../src/merge-writer/trial-log.js';
 import { trialContainerWords } from '../src/merge-writer/trial-container.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 

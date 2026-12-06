@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { defaultChildRun } from '../child-runner.js';
 import { proofTestFiles, runMergeTrial } from './executor.js';
 import { serializeTrialError, trialRunFiles, type TrialRunSpec } from './trial-run.js';
-import { TrialCancelledError } from './trial.js';
+import { TrialCancelledError } from './trial-log.js';
 import { ensureTrialImage } from '../install/trial-image.js';
 
 const directory = process.argv[2];
@@ -39,7 +39,7 @@ try {
   await writeFile(`${files.result}.tmp`, `${JSON.stringify({ ok: true, run } as const)}\n`);
 } catch (error) {
   // The trial's own failure is the run's outcome (GY-1832): every attempt it made travels with it.
-  const { trialAttempts } = await import('./trial.js');
+  const { trialAttempts } = await import('./trial-log.js');
   await writeFile(`${files.result}.tmp`, `${JSON.stringify({ ok: false, error: serializeTrialError(error, trialAttempts(error)) } as const)}\n`);
 }
 await rename(`${files.result}.tmp`, files.result);

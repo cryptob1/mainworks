@@ -1,3 +1,4 @@
+import './goals.css';
 import { useState } from 'react';
 import Dialog from '../dialog';
 import type { Dashboard } from './dashboard';

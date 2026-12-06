@@ -42,7 +42,7 @@ await Promise.all(Array.from({ length: Math.min(breadth, files.length) }, async 
     // The bound is named to the file it bounds, so a test whose execution cannot fit it (the
     // slow-tick receipt's twenty sequential runs) defers to an unbounded run instead of dying at
     // the deadline.
-    const child = spawn(process.execPath, [...(built ? [] : ['--import', import.meta.resolve('tsx')]), '--require', fileURLToPath(new URL('./closed-stdin.cjs', import.meta.url)), '--require', fileURLToPath(new URL('./file-host-accounts.cjs', import.meta.url)), '--test', ...reporter, ...flags, built ?? file], {
+    const child = spawn(process.execPath, [...(built ? [] : ['--import', import.meta.resolve('tsx'), '--import', new URL('./ignore-css.mjs', import.meta.url).href]), '--require', fileURLToPath(new URL('./closed-stdin.cjs', import.meta.url)), '--require', fileURLToPath(new URL('./file-host-accounts.cjs', import.meta.url)), '--test', ...reporter, ...flags, built ?? file], {
       detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...(Number.isFinite(timeoutMs) ? { MAINWORKS_FILE_TIMEOUT_MS: String(timeoutMs) } : {}) },
     });
     children.add(child);

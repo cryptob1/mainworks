@@ -74,7 +74,7 @@ test('e2e:mainworks-install-layout — a fresh home gets only the Mainworks name
     assert.ok(files.some(entry => entry.startsWith('code/project/.mainworks/units.json ')), 'the checkout has a .mainworks directory recording its units');
     assert.ok(files.some(entry => entry.startsWith('code/project/.mainworks/connection.json 600')), 'local credentials live in .mainworks');
     const units = (await readdir(join(freshHome, '.config', 'systemd', 'user'))).sort();
-    assert.deepEqual(units, [`mainworks-deploy-${INSTALL}.service`, `mainworks-master-${INSTALL}.service`], 'the units are named mainworks-*');
+    assert.deepEqual(units, [`mainworks-deploy-${INSTALL}.service`, 'mainworks-login-home.service', `mainworks-master-${INSTALL}.service`], 'the units are named mainworks-*');
     assert.match(await readFile(join(freshRoot, '.gitignore'), 'utf8'), /^\.mainworks\/$/m, 'Git ignores .mainworks');
     const freshStatus = await status(freshRoot, freshHome);
     assert.equal(freshStatus.code, 0, `status runs in the fresh install: ${freshStatus.stderr}`);
@@ -98,7 +98,7 @@ test('e2e:mainworks-install-layout — a fresh home gets only the Mainworks name
     const after = await tree(oldHome);
     assert.ok(after.some(entry => entry.startsWith('code/project/.mainworks ')), 'the current state name reuses the existing directory');
     for (const entry of before) assert.ok(after.includes(entry), `${entry} is still where it was`);
-    assert.deepEqual((await readdir(join(oldHome, '.config', 'systemd', 'user'))).sort(), [`${legacyName}-deploy-${INSTALL}.service`, `${legacyName}-master-${INSTALL}.service`], ("the units keep their " + legacyName + "-* names"));
+    assert.deepEqual((await readdir(join(oldHome, '.config', 'systemd', 'user'))).sort(), [`${legacyName}-deploy-${INSTALL}.service`, `${legacyName}-master-${INSTALL}.service`, 'mainworks-login-home.service'], 'the existing install units keep their ' + legacyName + '-* names beside the new login-home service');
     const again = await status(oldRoot, oldHome);
     assert.equal(again.code, 0, `status still runs after the upgrade: ${again.stderr}`);
     assert.ok(relative(oldHome, oldDirectory).startsWith((".config/" + legacyName)));

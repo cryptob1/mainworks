@@ -12,7 +12,7 @@ const noSideScroll = (page: Page) => page.evaluate(() => document.scrollingEleme
 
 // GY-5034: on an empty project the Lead page's History says no SRE action yet; once the control plane
 // records two, they are listed newest first, one line each with what changed, why, the expected number
-// and its before and after. The owner turns SRE actions off in Settings › More: the Lead page says so,
+// and its before, after and the change. The owner turns SRE actions off in Settings › More: the Lead page says so,
 // the flip is listed as the owner's, and an action is refused. The heading counts every row listed, and
 // over five rows the list shows five and a count that expands — at 1280 px and 390 px with no horizontal scroll.
 test('unit:sre-action-log — the Lead page lists SRE actions newest first in one line each with an empty state, and the owner\'s off switch in Settings shows there as off', async ({ browser }) => {
@@ -47,7 +47,7 @@ test('unit:sre-action-log — the Lead page lists SRE actions newest first in on
     const rows = list.locator('li');
     await expect(rows).toHaveCount(2, settled);
     await expect(rows.nth(0).locator('span').first()).toHaveText('Reviewer concurrency 1 → 2 · Reviews wait an hour · Approval to live (minutes) 42 → …');
-    await expect(rows.nth(1).locator('span').first()).toHaveText('Builder concurrency 2 → 3 · Builders queue for 40 minutes · Merges an hour 8.5 → 9.5');
+    await expect(rows.nth(1).locator('span').first()).toHaveText('Builder concurrency 2 → 3 · Builders queue for 40 minutes · Merges an hour 8.5 → 9.5 (+1)');
     for (const row of await rows.all()) expect((await row.boundingBox())!.height, 'one line').toBeLessThan(40);
     expect(await noSideScroll(page), 'no horizontal page scroll at 1280 px').toBe(true);
 
@@ -90,7 +90,7 @@ test('unit:sre-action-log — the Lead page lists SRE actions newest first in on
     await expect(list.locator('li').nth(2).locator('span').first()).toHaveText('SRE actions turned on by the owner');
     await list.getByRole('button', { name: 'Show 1 more' }).click();
     await expect(list.locator('li')).toHaveCount(6);
-    await expect(list.locator('li').last().locator('span').first()).toHaveText('Builder concurrency 2 → 3 · Builders queue for 40 minutes · Merges an hour 8.5 → 9.5');
+    await expect(list.locator('li').last().locator('span').first()).toHaveText('Builder concurrency 2 → 3 · Builders queue for 40 minutes · Merges an hour 8.5 → 9.5 (+1)');
     await list.getByRole('button', { name: 'Show fewer' }).click();
     await expect(list.locator('li')).toHaveCount(5);
     expect(await noSideScroll(small), 'no horizontal page scroll at 390 px with the list expanded').toBe(true);

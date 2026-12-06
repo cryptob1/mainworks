@@ -47,7 +47,7 @@ const hex64 = z.string().regex(/^[0-9a-f]{64}$/);
 const identifier = z.string().trim().min(1).max(120).regex(/^[A-Za-z0-9][A-Za-z0-9._:@/-]*(?:\[bot\])?$/);
 const instant = z.string().max(64).refine(value => Number.isFinite(Date.parse(value)), 'an ISO 8601 instant');
 const changedAssertionSchema = z.object({ path: z.string().min(1).max(1000), line: z.number().int().positive(), before: z.string().max(1000), after: z.string().max(1000).optional() }).strict();
-export const reviewLaunchBodySchema = z.object({ reviewer: identifier, head: sha, baseTip: sha, tokenHash: hex64, expiresAt: instant, postMerge: z.boolean().default(false), product: z.boolean().default(false), changedAssertions: z.array(changedAssertionSchema).max(200).optional() }).strict();
+export const reviewLaunchBodySchema = z.object({ reviewer: identifier, head: sha, baseTip: sha, tokenHash: hex64, expiresAt: instant, postMerge: z.boolean().default(false), product: z.boolean().default(false), mainSha: sha.optional(), changedAssertions: z.array(changedAssertionSchema).max(200).optional() }).strict();
 /**
  * A screenshot a product reviewer captured (GY-2989), uploaded with the verdict: the name its body's
  * `Screenshot:` line gives it and the image itself, kept by the control plane and served on the item
@@ -62,7 +62,7 @@ export const productScreenshotBodyLimit = productScreenshotsMax * Math.ceil(prod
 const reviewVerdictBodySchema = z.object({ event: z.enum(reviewEvents), body: z.string().trim().min(1).max(65_536), sha, token: hex64, screenshots: z.array(screenshotUpload).max(productScreenshotsMax).optional() }).strict();
 /** The hand-recorded product review (GY-2989): the operator or the loop's coordinator records one itself, without a launched session. */
 const productReviewBodySchema = z.object({
-  reviewer: identifier, sha, baseSha: sha,
+  reviewer: identifier, sha, baseSha: sha, mainSha: sha.optional(),
   verdict: z.enum(productVerdicts),
   findings: z.string().trim().min(1).max(65_536),
   /** Each an http(s) link to an image hosted elsewhere, or an image uploaded with the verdict. */
@@ -157,7 +157,7 @@ export async function recordReviewLaunch(services: Services, actor: Principal, i
     }
     // One launch stands per review kind (code, product, post-merge): a relaunch replaces only its own kind's registration and withdraws its token.
     const expiresAt = new Date(Math.min(Date.parse(data.expiresAt), now.getTime() + launchTokenBoundMs)).toISOString();
-    const launch: ControlPlaneReviewLaunch = { id: randomUUID(), reviewer: data.reviewer, requester: actor.id, head: data.head, baseTip: data.baseTip, policyRevision: work!.policyRevision, tokenHash: data.tokenHash, at: now.toISOString(), expiresAt, postMerge: data.postMerge, ...(data.product ? { product: true } : {}), ...(data.changedAssertions?.length ? { changedAssertions: data.changedAssertions } : {}), verdict: null };
+    const launch: ControlPlaneReviewLaunch = { id: randomUUID(), reviewer: data.reviewer, requester: actor.id, head: data.head, baseTip: data.baseTip, policyRevision: work!.policyRevision, tokenHash: data.tokenHash, at: now.toISOString(), expiresAt, postMerge: data.postMerge, ...(data.product ? { product: true } : {}), ...(data.mainSha ? { mainSha: data.mainSha } : {}), ...(data.changedAssertions?.length ? { changedAssertions: data.changedAssertions } : {}), verdict: null };
     work!.reviewLaunches = { ...(work!.reviewLaunch ? { [reviewLaunchKind(work!.reviewLaunch)]: work!.reviewLaunch } : {}), ...work!.reviewLaunches, [reviewLaunchKind(launch)]: launch };
     work!.reviewLaunch = launch;
     await db.query('INSERT INTO events(work_id,actor,kind,payload) VALUES($1,$2,$3,$4)', [work!.id, actor.id, reviewLaunchEvent, JSON.stringify({ key: work!.key, ...launch })]);
@@ -281,7 +281,7 @@ export async function recordReviewVerdict(services: Services, actor: Principal, 
       observation.reviewIds = [...(observation.reviewIds ?? []), reviewId];
     }
     writeLaunch({ ...launch!, verdict });
-    if (product) work!.productReview = { sha: launch!.head, baseSha, verdict: productVerdict!, reviewer: launch!.reviewer, findings: data.body, screenshots: await keepProductScreenshots(db, work!.id, data.screenshots ?? [], productScreenshots(data.body)), at: submittedAt };
+    if (product) work!.productReview = { sha: launch!.head, baseSha, ...(launch!.mainSha ? { mainSha: launch!.mainSha } : {}), verdict: productVerdict!, reviewer: launch!.reviewer, findings: data.body, screenshots: await keepProductScreenshots(db, work!.id, data.screenshots ?? [], productScreenshots(data.body)), at: submittedAt };
     if (product && productVerdict !== 'could-not-run') work!.containedFailures = clearContainedFailures(work!.containedFailures, 'review');
     if (launch!.postMerge) work!.postMergeReview = 'reviewed';
     if (work!.stage !== 'done') {
@@ -316,7 +316,7 @@ export async function recordProductReviewByHand(services: Services, actor: Princ
     const submittedAt = now.toISOString();
     const uploads = data.screenshots.filter((entry): entry is ScreenshotUpload => typeof entry !== 'string');
     const named = [...data.screenshots.filter((entry): entry is string => typeof entry === 'string'), ...productScreenshots(data.findings)];
-    const productReview: ProductReview = { sha: data.sha, baseSha: data.baseSha, verdict: data.verdict, reviewer: data.reviewer, findings: data.findings, screenshots: await keepProductScreenshots(db, work!.id, uploads, named), at: submittedAt };
+    const productReview: ProductReview = { sha: data.sha, baseSha: data.baseSha, ...(data.mainSha ? { mainSha: data.mainSha } : {}), verdict: data.verdict, reviewer: data.reviewer, findings: data.findings, screenshots: await keepProductScreenshots(db, work!.id, uploads, named), at: submittedAt };
     await db.query('INSERT INTO events(work_id,actor,kind,payload) VALUES($1,$2,$3,$4)', [work!.id, actor.id, productReviewVerdictEvent, JSON.stringify({ key: work!.key, reviewer: data.reviewer, sha: data.sha, baseSha: data.baseSha, verdict: data.verdict, by: actor.id })]);
     work!.productReview = productReview;
     if (data.containedStep) {

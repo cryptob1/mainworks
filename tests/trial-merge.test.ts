@@ -8,7 +8,10 @@ import { createRequire } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { defaultChildRun } from '../src/child-runner.js';
-import { credentialTrialVariable, groupTestFiles, mergeSubject, runnerDiagnosticTailLength, runTrial, trialAuthor, trialEnvironment, trialMerge, trialRef, lookupPoisoned, trialLookupEntries, trialCheckoutPrefix, trialCheckoutRoot, trialCheckoutRoots, trialExcludedRoots, reclaimTrialCheckouts, clearTrialCheckout, durableTemporaryRoot, trialTemporaryPrefix, trialTemporaryRoot, trialTemporaryRoots, trialTemporaryVariables, trialTestGroupSize, TrialCleanupError, TrialEnvironmentError, TrialRunnerError, TrialTimeoutError, withheldTrialVariables, type RunTrialInput } from '../src/merge-writer/trial.js';
+import { credentialTrialVariable, trialEnvironment, lookupPoisoned, trialLookupEntries, trialCheckoutRoot, trialCheckoutRoots, trialExcludedRoots, durableTemporaryRoot, trialTemporaryPrefix, trialTemporaryRoot, trialTemporaryRoots, trialTemporaryVariables, withheldTrialVariables } from '../src/merge-writer/trial-environment.js';
+import { groupTestFiles, mergeSubject, runTrial, trialAuthor, trialMerge, trialRef, trialTestGroupSize, type RunTrialInput } from '../src/merge-writer/trial.js';
+import { runnerDiagnosticTailLength, TrialCleanupError, TrialEnvironmentError, TrialRunnerError, TrialTimeoutError } from '../src/merge-writer/trial-log.js';
+import { trialCheckoutPrefix, reclaimTrialCheckouts, clearTrialCheckout } from '../src/merge-writer/trial-checkouts.js';
 import { listTestFiles } from '../scripts/ci-tests.mjs';
 import { until } from './helpers/until.js';
 import { checkoutKinds, sessionCheckoutName } from '../src/install/worktree-root.js';
@@ -923,7 +926,7 @@ test('unit:trial-merge — a failed trial grounds a rework for the candidate and
   // must parse to usable preMerge declarations with a test selection. Imported dynamically — the
   // declarations exist only with this change, and this case must fail as a case against a tree
   // without it, never as a module crash.
-  const { declaredPreMerge } = await import('../src/merge-writer/trial.js');
+  const { declaredPreMerge } = await import('../src/merge-writer/trial-environment.js');
   const declared = declaredPreMerge(readFileSync(new URL('../mainworks.json', import.meta.url), 'utf8'));
   if ('refusal' in declared) assert.fail(`Mainworks's own declarations are refused: ${declared.refusal}`);
   assert.ok(declared.preMerge?.some(check => check.selection), "Mainworks's own mainworks.json declares its test selection");
@@ -956,7 +959,7 @@ test('unit:trial-merge — a failed trial grounds a rework for the candidate and
 test('unit:trial-declared-policy-refusal — a head whose mainworks.json is malformed, fails the delivery schema, declares an empty selection command or a selection pattern that is no regular expression is refused naming mainworks.json, never retried as a host failure', async () => {
   // Imported here, not at the top: declaredPreMerge exists only with this change, and a static
   // import would fail the whole file against a tree without it — this case must fail as a case.
-  const { declaredPreMerge } = await import('../src/merge-writer/trial.js');
+  const { declaredPreMerge } = await import('../src/merge-writer/trial-environment.js');
   const policy = (check: Record<string, unknown>) => JSON.stringify({ delivery: { mergeGate: { preMerge: [{ check: 'test', command: 'npm test', source: 'script', reason: 'r', ...check }], perCandidate: [] } } });
   const refusal = (text: string) => { const declared = declaredPreMerge(text); return 'refusal' in declared ? declared.refusal : null; };
   assert.match(refusal('{ not json')!, /mainworks\.json is not valid JSON/);

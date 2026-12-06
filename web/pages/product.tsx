@@ -1,3 +1,4 @@
+import './product.css';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { ProductBrief } from '../../src/model/project-memory';
 import { EmptyState } from '../components/page-layout';

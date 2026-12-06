@@ -113,14 +113,25 @@ test('integration:review-rework-top-cause — complete refuses a head that only 
     return true;
   });
 
-  // Moving the bound pin into its own new *-pinned.test.ts file satisfies complete.
+  // Moving the bound pin into its own new *-pinned.test.ts that fails on the base tip satisfies
+  // complete (GY-5073: a pin that still passes on base is refused).
   await writeFile(
     join(root, 'tests/reviews-launch-side-by-side.test.ts'),
     "import { test } from 'node:test';\ntest('side by side', () => { /* deterministic gate */ });\n",
   );
   await writeFile(
     join(root, 'tests/reviews-launch-side-by-side-pinned.test.ts'),
-    "import { test } from 'node:test';\ntest('unit:reviews-launch-side-by-side-pinned', () => {});\n",
+    [
+      "import { test } from 'node:test';",
+      "import assert from 'node:assert/strict';",
+      "import { readFileSync } from 'node:fs';",
+      "import { fileURLToPath } from 'node:url';",
+      "test('unit:reviews-launch-side-by-side-pinned', () => {",
+      "  const text = readFileSync(fileURLToPath(new URL('./reviews-launch-side-by-side.test.ts', import.meta.url)), 'utf8');",
+      "  assert.match(text, /deterministic gate/);",
+      '});',
+      '',
+    ].join('\n'),
   );
   git('add', 'tests/reviews-launch-side-by-side.test.ts', 'tests/reviews-launch-side-by-side-pinned.test.ts');
   git('commit', '-qm', 'GY-2: move pin to separate *-pinned.test.ts file');

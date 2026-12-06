@@ -13,6 +13,12 @@
       "name": "move what serves through B and back to A and read the map's revision fields",
       "run": "node --import tsx tests/helpers/run-tests.ts tests/architecture-served-revision-rollback.test.ts",
       "timeoutSeconds": 180
+    },
+    {
+      "kind": "command",
+      "name": "the Architecture world fixture served back and forth: the shown revision follows the serve record",
+      "run": "node --import tsx tests/helpers/run-tests.ts tests/architecture-world-rollback.test.ts",
+      "timeoutSeconds": 240
     }
   ]
 }

@@ -1,3 +1,4 @@
+import './create-work.css';
 import { useState, type ChangeEvent } from 'react';
 import Dialog from '../dialog';
 import Term from '../components/term';

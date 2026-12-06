@@ -1,0 +1,11 @@
+/* GY-4959: Settings — five tabs, each a short list of rows that unfold the page they stand for. */
+.settings-page{display:flex;flex-direction:column;gap:var(--space-3);min-width:0}
+.settings-rows{display:flex;flex-direction:column;gap:var(--space-2);min-width:0}
+.settings-row{padding:0;gap:0;min-width:0}
+.settings-row>summary{display:flex;justify-content:space-between;align-items:center;gap:var(--space-3);padding:12px 16px;cursor:pointer;list-style:none}
+.settings-row>summary::-webkit-details-marker{display:none}
+.settings-row>summary::after{content:'›';color:var(--text-2)}.settings-row[open]>summary::after{content:'⌄'}
+.settings-label{font-weight:500}.settings-status{margin-left:auto;color:var(--text-2);font-size:13px;white-space:nowrap}
+.settings-body{display:flex;flex-direction:column;gap:var(--space-3);padding:0 var(--space-3) var(--space-3);min-width:0}
+.settings-actions{flex-direction:row;flex-wrap:wrap;align-items:center}
+.settings-body .page-heading h1{font-size:18px}.settings-body .page-fact{font-size:14px}

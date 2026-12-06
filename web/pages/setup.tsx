@@ -1,3 +1,4 @@
+import './setup.css';
 import { PRODUCT_NAME } from '../../src/model/product';
 import { useEffect, useState } from 'react';
 import { checklistGreen, paneServer, requestedView, setupChecklist, statusSupervised, type SetupItem } from '../../src/model/setup-checklist';

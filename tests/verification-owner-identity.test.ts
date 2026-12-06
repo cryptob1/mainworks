@@ -8,7 +8,8 @@ import { join } from 'node:path';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { until } from './helpers/until.js';
 import { acquireVerificationSlot, declareSlotFiles, heldSlots, othersDeclaredFiles } from '../src/master/verification-slots.js';
-import { declareTrialFiles, trialAffordableFiles, trialEnvironment, trialShardBreadth } from '../src/merge-writer/trial.js';
+import { declareTrialFiles, trialAffordableFiles, trialShardBreadth } from '../src/merge-writer/trial.js';
+import { trialEnvironment } from '../src/merge-writer/trial-environment.js';
 import { trialContainerWords } from '../src/merge-writer/trial-container.js';
 
 const root = join(import.meta.dirname, '..');

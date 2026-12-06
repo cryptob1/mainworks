@@ -1,3 +1,4 @@
+import './settings.css';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { Dashboard } from './dashboard';
 import WorkersPage from './workers';

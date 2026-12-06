@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { parseArgs } from 'node:util';
-import { chmod, mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { delimiter, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -15,7 +15,7 @@ import { leadingProof } from '../model/flake-ledger.js';
 import { trialTimeoutMinutes } from '../master/merge-writer-settings.js';
 import { workerFastGates, workerFastGatesPresent } from '../master/worker-fast-gates.js';
 import { criterionProofs, e2eProofsOf, featureCaseFailure, proofTestFiles, requiredProofFailure, trialFailureReason } from '../merge-writer/executor.js';
-import { trialHomeVariables, trialTemporaryMode, trialTemporaryVariables } from '../merge-writer/trial.js';
+import { trialHomeVariables, trialTemporaryMode, trialTemporaryVariables } from '../merge-writer/trial-environment.js';
 import { setting } from '../setting.js';
 import { stateDirectory } from '../install/layout.js';
 import { foreignAuthor, type CheckInOwner } from '../check-in-author.js';
@@ -425,6 +425,51 @@ async function validateBoundProofFiles(git: Git, head: string, baseFrom: string,
     + '\nStub or inject the transport/binary so the proof runs in the trial container, or add a line "PATH — trial-safe: WHY" to a commit message if it is stubbed/gated, then complete again.';
 }
 
+/**
+ * GY-5073: refuse a newly added bound `*-pinned.test.ts` that still passes when overlaid on the
+ * base tip (GY-5053's shape among the five criterion-unmet refusals). The shared miss is claiming
+ * a criterion met after fixing only the primary path while a sibling caller, fallback,
+ * inverse/abort path, or the fixed test a new pin should exercise stays unmet.
+ */
+async function validateNewPinnedProofsFailOnBase(
+  git: Git,
+  root: string,
+  head: string,
+  baseTip: string,
+  baseFrom: string,
+  boundFiles: ReadonlySet<string>,
+  run: ChildRun,
+): Promise<string | null> {
+  const changed = await changedFiles(git, baseFrom, head);
+  const newPins = changed
+    .filter(([status, path]) => status === 'A' && boundFiles.has(path) && /^tests\/[^/]+-pinned\.test\.ts$/.test(path))
+    .map(([, path]) => path);
+  if (!newPins.length) return null;
+  let scratch: string;
+  try {
+    await mkdir(join(stateDirectory(root), 'verify'), { recursive: true });
+    scratch = await mkdtemp(join(stateDirectory(root), 'verify', 'pin-base-'));
+  } catch { return null; }
+  const tree = join(scratch, 'tree');
+  try {
+    await mkdir(tree);
+    const extract = spawnSync('sh', ['-c', 'git archive --format=tar "$1" | tar -x -C "$2"', 'sh', baseTip, tree], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'ignore', 'pipe'] });
+    if (extract.status !== 0 || extract.error) return null;
+    try { await symlink(await realpath(join(root, 'node_modules')), join(tree, 'node_modules')); } catch { /* no dependencies installed */ }
+    for (const path of newPins) {
+      const content = await showFile(git, head, path);
+      if (!content) return null;
+      const full = join(tree, path);
+      await mkdir(dirname(full), { recursive: true });
+      await writeFile(full, content);
+    }
+    const result = await rerunTrialFiles(tree, newPins, run);
+    if (!result.ok) return null;
+    return `complete refused: new bound pin(s) ${newPins.join(', ')} pass on the base tip ${baseTip.slice(0, 12)} without this change, so they show nothing the change does.\n`
+      + 'Make each pin fail on the base tip by exercising the fixed test or path (not only an unchanged module with hardcoded expected values), then complete again.';
+  } finally { await rm(scratch, { recursive: true, force: true }); }
+}
+
 /** Require a chronological commit-message ruling "AC-N — met: HOW" for each non-bootstrap criterion. */
 function validateCriteriaRulings(commitMessages: string, criteria: readonly { id: string; text?: string; bootstrap?: unknown }[]): string | null {
   const lines = commitMessages.split('\n');
@@ -523,7 +568,10 @@ export async function completePreflight(
       const passed = [...activeCriteria.flatMap(entry => entry.proofs).filter(proof => /^e2e:/.test(proof)), ...found.filter(([, files]) => files.length).map(([proof]) => proof)];
       refuse(requiredProofFailure({ criteria: criteria as any }, { proofs: Object.fromEntries(passed.map(proof => [proof, { executed: 1, failed: 0, skipped: 0 }])) }));
       const boundProofFiles = new Set(found.flatMap(([, files]) => files));
-      if (baseFrom && boundProofFiles.size) refuse(await validateBoundProofFiles(git, head, baseFrom, boundProofFiles, commitMessages));
+      if (baseFrom && boundProofFiles.size) {
+        refuse(await validateBoundProofFiles(git, head, baseFrom, boundProofFiles, commitMessages));
+        if (baseTip) refuse(await validateNewPinnedProofsFailOnBase(git, root, head, baseTip, baseFrom, boundProofFiles, run));
+      }
     }
     if (work.type === 'feature' && e2eProofsOf({ criteria: criteria as any }).length)
       refuse(featureCaseFailure({ type: 'feature', criteria: criteria as any }, addedOrModified));

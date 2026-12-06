@@ -7,12 +7,13 @@
 //   2 storage     parts kept between stations                     3
 //   3 services    HTTP services and a scheduler that calls them  5
 //   4 growth      assembly, painting, packing, shipping, quality,
-//                inventory and the web pages: the districts      13
+//                inventory, billing, maintenance and the web
+//                pages: the districts                            15
 //   5 dependency change and docs-only commit: a branch adds an import from
-//     packing to storage, then a docs-only commit; main merges it     13, one new edge
+//     packing to storage, then a docs-only commit; main merges it     15, one new edge
 //   6 shrink      assembly and painting become one finishing cell (a merge),
-//                quality is let go (a removal), services is renamed gateway  11
-//   7 rollback    the shrink is reverted                          13
+//                quality is let go (a removal), services is renamed gateway  13
+//   7 rollback    the shrink is reverted                          15
 //
 // Every commit is made with a fixed identity and fixed dates, so the same source builds the same
 // trees and the same commit ids on every run. Run it (`node make-revisions.mjs DIR`) to build
@@ -55,13 +56,13 @@ const services = {
   'src/main.ts': "import { assemble } from './workshop/index.js';\nimport { routes } from './services/index.js';\n\nassemble([]);\nroutes({ get: (_path, handler) => handler() });\n",
 };
 
-/** Growth: the districts — assembly, painting, packing, shipping with a README, quality, inventory, and the web pages. */
+/** Growth: the districts — assembly, painting, packing, shipping with a README, quality, inventory, billing, maintenance, and the web pages. */
 const growth = {
   'src/assembly/index.ts': '/** Assembles panels into products. */\nexport * from \'./line.js\';\nexport * from \'./cells.js\';\nexport * from \'./jigs.js\';\n',
   'src/assembly/line.ts': "import { assemble } from '../workshop/index.js';\nimport type { Order } from '../workshop/order.js';\n\n/** Runs the bench's assembly along the line. */\nexport const runLine = (orders: Order[]) => assemble(orders);\n",
   'src/assembly/cells.ts': "/** The assembly cells fed by the line. */\nexport const cells = ['A', 'B', 'C'];\n",
   'src/assembly/jigs.ts': '/** Jigs each cell keeps. */\nexport const jigs = (cell: string) => [`${cell}-1`, `${cell}-2`];\n',
-  'src/painting/index.ts': '/** Paints assembled products. */\nexport * from \'./booth.js\';\nexport * from \'./paint.js\';\nexport * from \'./drying.js\';\n',
+  'src/painting/index.ts': '/** Paints assembled products. */\nexport * from \'./booth.js\';\nexport * from \'./paint.js\';\nexport * from \'./drying.js\';\nexport * from \'./cure.js\';\n',
   'src/painting/booth.ts': "import { cells } from '../assembly/index.js';\n\n/** One booth per assembly cell. */\nexport const booths = cells.length;\n",
   'src/painting/paint.ts': "/** The colours the booths spray. */\nexport const colours = ['blue', 'green'];\n",
   'src/painting/drying.ts': '/** Drying racks after the booths. */\nexport const racks = 4;\n',
@@ -80,6 +81,12 @@ const growth = {
   'src/inventory/count.ts': "import { bins } from '../storage/index.js';\n\n/** How many bins the floor holds. */\nexport const count = () => Object.keys(bins).length;\n",
   'src/inventory/ledger.ts': '/** The ledger of counted parts. */\nexport const ledger: Record<string, number> = {};\n',
   'src/inventory/alerts.ts': '/** Alerts raised when a bin runs low. */\nexport const alerts: string[] = [];\n',
+  'src/billing/index.ts': '/** Invoices shipped orders. */\nexport * from \'./invoice.js\';\nexport * from \'./rates.js\';\n',
+  'src/billing/invoice.ts': "import { label } from '../packing/index.js';\n\n/** The invoice of one shipped box. */\nexport const invoice = (id: string) => ({ id: label(id) });\n",
+  'src/billing/rates.ts': '/** What each part costs. */\nexport const rates: Record<string, number> = { panel: 12, screw: 1 };\n',
+  'src/maintenance/index.ts': '/** Keeps the benches and booths running. */\nexport * from \'./repairs.js\';\nexport * from \'./rota.js\';\n',
+  'src/maintenance/repairs.ts': "import { jigs } from '../assembly/index.js';\n\n/** Jigs due for repair. */\nexport const repairs = (cell: string) => jigs(cell);\n",
+  'src/maintenance/rota.ts': '/** Who services the floor each shift. */\nexport const rota: string[] = [];\n',
   'web/pages/index.tsx': '/** The floor\'s pages. */\nexport * from \'./Floor.js\';\nexport * from \'./Shipments.js\';\n',
   'web/pages/Floor.tsx': "import { cells } from '../../src/assembly/index.js';\n\n/** The floor page: one card per assembly cell. */\nexport const Floor = () => cells.length;\n",
   'web/pages/Shipments.tsx': '/** The shipments page. */\nexport const Shipments = () => null;\n',
@@ -96,11 +103,13 @@ const dependencyChange = {
 
 /** Growth as the shrink leaves it: finishing is assembly and painting in one cell, quality is gone, gateway is services renamed. */
 const shrink = {
-  'src/finishing/index.ts': '/** Finishing: assembly and painting in one cell. */\nexport * from \'./line.js\';\nexport * from \'./cells.js\';\nexport * from \'./jigs.js\';\nexport * from \'./booth.js\';\nexport * from \'./paint.js\';\nexport * from \'./drying.js\';\n',
+  'src/finishing/index.ts': '/** Finishing: assembly and painting in one cell. */\nexport * from \'./line.js\';\nexport * from \'./cells.js\';\nexport * from \'./jigs.js\';\nexport * from \'./booth.js\';\nexport * from \'./paint.js\';\nexport * from \'./drying.js\';\nexport * from \'./cure.js\';\n',
   'src/finishing/booth.ts': "import { cells } from './cells.js';\n\n/** One booth per assembly cell. */\nexport const booths = cells.length;\n",
   'src/finishing/drying.ts': '/** Drying racks after the booths. */\nexport const racks = 4;\n',
+  'src/finishing/cure.ts': "import { racks } from './drying.js';\n\n/** Curing after the racks, now that one cell does both jobs. */\nexport const cure = () => racks * 2;\n",
   'src/packing/index.ts': "import { bins } from '../storage/index.js';\n\n/** Packs finished products for shipping. */\nexport * from './boxes.js';\nexport * from './labels.js';\nexport const packed = Object.keys(bins).length;\n",
   'src/main.ts': "import { assemble } from './workshop/index.js';\nimport { routes } from './gateway/index.js';\n\nassemble([]);\nroutes({ get: (_path, handler) => handler() });\n",
+  'src/maintenance/repairs.ts': "import { jigs } from '../finishing/index.js';\n\n/** Jigs due for repair. */\nexport const repairs = (cell: string) => jigs(cell);\n",
   'web/pages/Floor.tsx': "import { cells } from '../../src/finishing/index.js';\n\n/** The floor page: one card per assembly cell. */\nexport const Floor = () => cells.length;\n",
 };
 
@@ -145,7 +154,7 @@ export function makeRevisions(directory) {
   write(root, services);
   revisions.push(named(revisionNames[2], commit('Services: the floor calls for orders and parts', day(3))));
   write(root, growth);
-  revisions.push(named(revisionNames[3], commit('Growth: assembly, painting, packing, shipping, quality, inventory and the web pages', day(4))));
+  revisions.push(named(revisionNames[3], commit('Growth: assembly, painting, packing, shipping, quality, inventory, billing, maintenance and the web pages', day(4))));
 
   // The branch: a dependency change, then a docs-only commit; main merges both.
   git(root, day(4, 10), 'checkout', '-q', '-b', 'walkthrough-docs');

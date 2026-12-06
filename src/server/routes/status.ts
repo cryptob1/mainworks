@@ -44,6 +44,7 @@ import { boundedHistoryRead } from '../history-reads.js';
 import { longestLockHold, slowestQuery } from '../../store/slow-queries.js';
 import { checkInOwner } from '../../store/check-in-owner.js';
 import { setting } from '../../setting.js';
+import { overviewBottleneck } from '../../model/overview-bottleneck.js';
 import type { Engine } from '../../engine.js';
 
 
@@ -139,7 +140,7 @@ export const statusRoutes = defineRoutes('status', [
       const timed = pipelineItems(visibleWork);
       const gate = servingRoot ? readGateRecord(gateRecordPath(servingRoot)) : null;
       const released = new Map<string, number>((await engine.store.pool.query("SELECT work_id, min(created_at) AS at FROM events WHERE kind='ready' AND work_id = ANY($1::uuid[]) GROUP BY work_id", [timed.map(item => item.id)])).rows.map(row => [row.work_id, (row.at as Date).getTime()]));
-      return { workerVerifications: pendingWorkerVerifications(services, actor, visibleWork), actor, humanOnly, app, delegation: delegationSnapshot(principals.map(p => p.actor), visibleWork, observedAt.getTime(), limits), repository: repository || null,
+      const status = { workerVerifications: pendingWorkerVerifications(services, actor, visibleWork), actor, humanOnly, app, delegation: delegationSnapshot(principals.map(p => p.actor), visibleWork, observedAt.getTime(), limits), repository: repository || null,
         baseBranch: engine.baseBranch, starvedJobs, jobs, deploy, serving,
         deliveryStatus: actor.role === 'operator-agent' ? null : deliveryStatus(deliveryMain, observed, gate?.repository?.toLowerCase() === repository?.toLowerCase() ? gate : null), live: live && { ...live, weeklyWaiting: shippedCounts(visibleWork, live, observedAt.getTime()).waiting.length }, pipelineTime: pipelineTime(timed, released, observedAt.getTime()),
         // GY-3399: the week's batch-gate reverts beside the week's gates removed, each naming its items, for the header.
@@ -205,6 +206,8 @@ export const statusRoutes = defineRoutes('status', [
         // GY-4490: the server's last reconciliation tick time, so status flags CPU starvation past 10 s.
         lastReconcile: (tick => tick ? { at: tick.at, ms: tick.ms } : null)(engine.reconcileTicks.at(-1)),
         now: observedAt.toISOString(), release: releaseInfo(), schema: schemaVersion };
+      // GY-5123: the Overview's bottleneck, the same one the loop wakes the Lead with once it has stood 30 minutes.
+      return { ...status, bottleneck: overviewBottleneck(status, visibleWork, observedAt.getTime()) };
     },
   },
   {

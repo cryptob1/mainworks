@@ -73,10 +73,18 @@
     },
     {
       "kind": "browser",
-      "name": "open the delivery view",
+      "name": "open Settings' Delivery tab",
       "action": "click",
-      "role": "button",
-      "text": "Delivery"
+      "role": "tab",
+      "text": "Delivery",
+      "exact": true
+    },
+    {
+      "kind": "browser",
+      "name": "open the Environments row, which shows the delivery defaults",
+      "action": "click",
+      "text": "Environments",
+      "exact": true
     },
     {
       "kind": "browser",

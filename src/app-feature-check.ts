@@ -4,12 +4,14 @@ import { appOnboarding } from './model/onboarding-work.js';
 import { caseDirectory, loadCases, parseCase, type CaseFile } from './e2e/case.js';
 import { runCases } from './e2e/runner.js';
 import type { ServeCheck } from './serve-app.js';
+import { configName } from './model/repository-policy.js';
 
 /** Run by the batch gate when the repository declares a serve or feature map, even with no case catalog. */
 export const featureMapCaseId = 'mainworks-feature-map';
 export function readAppOnboarding(root: string) {
-  try { return appOnboarding(JSON.parse(readFileSync(join(root, 'mainworks.json'), 'utf8'))); }
-  catch { return appOnboarding(null); }
+  const file = configName({ existsSync }, { join }, root);
+  try { return appOnboarding(JSON.parse(readFileSync(join(root, file), 'utf8')), file); }
+  catch { return appOnboarding(null, file); }
 }
 export function featureMapCase(root: string): CaseFile {
   const app = readAppOnboarding(root);

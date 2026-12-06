@@ -21,7 +21,7 @@ import { trialScreenshotBytesMax, trialScreenshotCasesMax } from '../merge-write
 import { mergeCandidateObsolete, mergeRecordKinds, orphanRefusal, unpushedIntentReason } from '../merge-writer/executor.js';
 import { keepTestRunScreenshots, keepTrialScreenshots } from './trial-screenshots.js';
 import { runStepEvidenceSchema } from '../scenarios.js';
-import { trialPhases, type TrialPhase } from '../merge-writer/trial.js';
+import { trialPhases, type TrialPhase } from '../merge-writer/trial-log.js';
 import type { Engine } from '../engine.js';
 import { recordDispatch } from '../engine/evaluate.js';
 import type { Services } from './routes.js';

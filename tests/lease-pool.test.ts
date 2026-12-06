@@ -112,6 +112,27 @@ test('unit:lease-pool-isolated — renewal, claim, complete, blocked and defer o
   } finally { await http.close(); await store.close(); }
 });
 
+test('unit:lease-pool-pinned — claim prepare reads on the lease pool so claiming never stalls on an exhausted general pool', async () => {
+  const store = new Store(connection, { max: 2, connectionTimeoutMs: 500 });
+  const engine = engineOn(store);
+  const http = await listening(engine);
+  try {
+    const open = await ready(engine, 'pinned-claim-prepare');
+    const held = await exhaust(store.pool);
+    try {
+      const claim = await timed(() => http.post(rival, `work/${open.id}/claim`, {}));
+      assert.equal(claim.value.status, 200, JSON.stringify(claim.value.body));
+      assert.ok(claim.ms < 2000, `claim completed in ${Math.round(claim.ms)} ms`);
+      assert.equal(claim.value.body.lease?.owner, rival.id);
+      assert.equal(claim.value.body.epoch, 1);
+      const conflict = await timed(() => http.post(engineer, `work/${open.id}/claim`, {}));
+      assert.equal(conflict.value.status, 409, JSON.stringify(conflict.value.body));
+      assert.match(conflict.value.body.error, /active owner/);
+      assert.ok(conflict.ms < 2000, `claim refusal completed in ${Math.round(conflict.ms)} ms`);
+    } finally { for (const client of held) client.release(); }
+  } finally { await http.close(); await store.close(); }
+});
+
 test('integration:minted-worker-heartbeat-uses-the-lease-pool — with the general pool exhausted, a loop-minted worker renews its lease within one second', async () => {
   const store = new Store(connection, { max: 2, connectionTimeoutMs: 500 });
   const engine = engineOn(store);

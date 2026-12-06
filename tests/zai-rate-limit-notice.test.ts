@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { detectRuntimeExhaustion } from '../src/master/runtime-prompt.js';
 import { providerLimit, zaiRateLimitHoldMs } from '../src/model/capacity.js';
@@ -50,7 +51,7 @@ test('unit:zai-rate-limit-is-a-limit-notice — Z.AI\'s 429 "Rate limit reached"
   const worker = { name: 'builder', principal: 'worker-a', agentName: 'agent-builder', mode: 'launch', kind: 'claude', credentialFile: join(root, 'builder.token') } as unknown as WorkerProfile;
   const config = loopConfig({ credentialFile, cliPath: 'mainworks', githubAppId: 1, masterAgentName: 'gy-master', workers: [worker] });
   let clock = now;
-  const fleet = zaiRegistry('machine-a', ['pi-a', 'pi-b'], () => clock);
+  const fleet = await zaiRegistry('machine-a', ['pi-a', 'pi-b'], join(root, 'fleet-logins'), () => clock);
   const probe = (client: FleetClient) => ({ registry: client, quota: false, cacheMs: 0, now: () => clock, work: 'GY-31', smoke: async () => ({ ok: true, error: null }) });
   await recordObservedExhaustion(config, 'pi-a', { at: new Date(now).toISOString(), resetsAt: signal.resetsAt, reason: signal.reason, role: 'worker', profile: 'builder', work: 'GY-31' }, now, { registry: fleet.client, smoke: async () => ({ ok: false, error: `${signal.reason}; resets at ${signal.resetsAt}` }) });
   const reported = (await fleet.client.document()).accounts.find(account => account.name === 'pi-a')!.quota;
@@ -60,19 +61,25 @@ test('unit:zai-rate-limit-is-a-limit-notice — Z.AI\'s 429 "Rate limit reached"
   const chosen = await selectAccount(config, 'worker', config.workers[0], probe(fleet.client));
   assert.equal(chosen.account?.name, 'pi-b', "the fleet's next selection fails over to the healthy account");
   await chosen.release!('test');
-  const solo = zaiRegistry('machine-a', ['pi-a'], () => clock);
+  const solo = await zaiRegistry('machine-a', ['pi-a'], join(root, 'solo-logins'), () => clock);
   await recordObservedExhaustion(config, 'pi-a', { at: new Date(now).toISOString(), resetsAt: signal.resetsAt, reason: signal.reason, role: 'worker', profile: 'builder', work: 'GY-31' }, now, { registry: solo.client, smoke: async () => ({ ok: false, error: `${signal.reason}; resets at ${signal.resetsAt}` }) });
   await assert.rejects(selectAccount(config, 'worker', config.workers[0], probe(solo.client)), /No healthy agent account for worker profile builder: .*pi-a/, 'a role with only the held account waits for its reset');
   clock = Date.parse(signal.resetsAt!) + 1;
   assert.equal((await selectAccount(config, 'worker', config.workers[0], probe(solo.client))).account?.name, 'pi-a', 'after the 15-minute reset the account is free again');
 });
 
-/** An in-memory registry with one claude account per name, all in the worker role, that folds the observations it is sent as the control plane does. */
-function zaiRegistry(host: string, names: string[], clock: () => number) {
+/** An in-memory registry with one claude account per name, each on its own login home (GY-5004, GY-5127), all in the worker role, that folds the observations it is sent as the control plane does. */
+async function zaiRegistry(host: string, names: string[], homesRoot: string, clock: () => number) {
+  const accounts = await Promise.all(names.map(async name => {
+    const home = join(homesRoot, name);
+    await mkdir(home, { recursive: true });
+    await writeFile(join(home, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: `${name}-token`, refreshToken: 'r', expiresAt: clock() + 5 * 3_600_000, subscriptionType: 'max' } }), { mode: 0o600 });
+    return { name, runtime: 'claude', model: 'default', credential: { host, home } };
+  }));
   const mem = memoryRegistry(undefined, { now: clock, actor: host });
   mem.mutate('apply', {
     runtimes: proposedRuntimes.filter(runtime => runtime.name === 'claude'), models: [{ name: 'default', id: null }],
-    accounts: names.map(name => ({ name, runtime: 'claude', model: 'default', credential: { host, home: null } })),
+    accounts,
     roles: [{ name: 'worker', accounts: names, concurrency: 4 }], reason: 'fixture',
   });
   return { client: mem.client };

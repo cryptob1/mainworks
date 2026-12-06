@@ -75,8 +75,8 @@ test('unit:login-single-column the brand, heading, tagline, status or form and h
     assert.ok(html.lastIndexOf('</button>') < html.indexOf(HELPER_TEXT), `${state.kind}: the helper follows every button`);
     assert.doesNotMatch(html, /<small/, `${state.kind}: no inline <small> helper`);
   }
-  // web/style.css sets the layout: a single column with one max width; the brand drops the sidebar's inset; the helper is a block.
-  const css = readFileSync(new URL('web/style.css', root), 'utf8');
+  // web/pages/login.css sets the layout: a single column with one max width; the brand drops the sidebar's inset; the helper is a block.
+  const css = readFileSync(new URL('web/pages/login.css', root), 'utf8');
   const rule = (selector: string) => { const matches = [...css.matchAll(new RegExp(`(?:^|})${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\{([^}]*)\\}`, 'gm'))]; assert.ok(matches.length, `${selector} is styled`); return matches.at(-1)![1]; };
   const login = rule('.login');
   for (const declaration of ['display:flex', 'flex-direction:column', 'max-width:450px']) assert.ok(login.includes(declaration), `.login sets ${declaration}`);
@@ -217,7 +217,7 @@ test('unit:login-secondary-escapewhile verifying, Use another token is a link-st
   assert.equal(escape.props.type, 'button');
   const primary = buttons(page).filter(button => !classes(button).includes('text-button'));
   assert.deepEqual(primary.map(text), [], 'no primary-styled button in the pending verifying state');
-  const css = readFileSync(new URL('web/style.css', root), 'utf8');
+  const css = `${readFileSync(new URL('web/style.css', root), 'utf8')}\n${readFileSync(new URL('web/pages/login.css', root), 'utf8')}`;
   assert.match(css, /\.login \.login-escape\{[^}]*text-decoration:underline/, 'styled as a link');
   assert.match(css, /button\.text-button,\.text-button\{[^}]*background:none;border:0/, 'text-button has no button fill');
 });

@@ -17,6 +17,18 @@ interface SharedServer {
   dropTerminals(): Promise<void>;
 }
 
+/** Waits for the server's initial dashboard-ready responses before looking for the Lead heading (GY-4423, GY-5089). */
+async function gotoDashboardReady(page: Page, targetUrl: string) {
+  const [status, snapshot] = await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname === '/api/status'),
+    page.waitForResponse(response => new URL(response.url()).pathname === '/api/work-snapshot'),
+    page.waitForResponse(response => new URL(response.url()).pathname === '/api/board'),
+    page.goto(targetUrl),
+  ]);
+  expect(status.ok(), `/api/status returned ${status.status()}`).toBe(true);
+  expect(snapshot.ok(), `/api/work-snapshot returned ${snapshot.status()}`).toBe(true);
+}
+
 const test = base.extend<{}, { server: SharedServer }>({
   server: [async ({ browser }, use, workerInfo) => {
     const parsed = JSON.parse(process.env.MASTER_UX_SHARED_SERVERS!) as { controlUrl: string; slots: { site: string; url: string }[] };
@@ -44,7 +56,7 @@ const test = base.extend<{}, { server: SharedServer }>({
         .observe(document, { subtree: true, attributes: true, attributeFilter: ['data-terminal'] });
     });
     const { code } = await apiOk(url, 'test-human-operator', 'sign-in-links', { method: 'POST' }) as { code: string };
-    await page.goto(`${url}/#sign-in=${code}&master`);
+    await gotoDashboardReady(page, `${url}/#sign-in=${code}&master`);
     await expect(page.getByRole('heading', { name: 'Lead', exact: true })).toBeVisible(settled);
     const sessionToken = await page.evaluate(() => localStorage.getItem('mainworks-token'));
     try {
@@ -68,7 +80,7 @@ for (let run = 0; run < repeatCount; run++) {
     const save = () => saveMasterState(join(site, 'master.daemon.json'), current);
     await save();
     await server.reset(join(site, `herdr-${randomUUID()}.log`));
-    await page.goto(`${url}/#master`);
+    await gotoDashboardReady(page, `${url}/#master`);
     await expect(page.getByRole('heading', { name: 'Lead', exact: true })).toBeVisible(settled);
     await page.evaluate(() => { location.hash = '#master/live'; });
     await expect(page.locator('.xterm-rows')).toContainText('screen of w1:master', settled);

@@ -1,3 +1,4 @@
+import './master.css';
 import { useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
 import type { Dashboard } from './dashboard';
 import { isClosed, type Work } from '../../src/model';

@@ -1,21 +1,23 @@
-import { legacyName } from '../bin/legacy-names.mjs';
+import { installedMasterUnit, legacyName } from '../bin/legacy-names.mjs';
 // Concern: GY-4086 — one machine as the login home. Factories on other Lead machines ask it over
 // the tailnet for an account's login for one session, through the same file handover remote sessions
 // use; refreshed tokens go back only to the login home, under one refresh lease per account.
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import type { ChildRun } from './child-runner.js';
 import { readHosts, shareHostKeySigned, sshEd25519PublicKeyPattern, type ClusterJoinResult } from './hosts.js';
 import { loginFiles } from './remote-session.js';
-import { expandLoginHome } from './model/login-homes.js';
+import { expandLoginHome, runtimeDefaultHome } from './model/login-homes.js';
+import { installConfigHomes } from './install/paths.js';
+import { unitCheckout } from './install/units.js';
 
 // Only resumable runtime state travels with a work item; login files stay under the account lease.
 export const conversationPaths = ['projects', 'sessions', 'archived_sessions', 'session_index.jsonl', 'opencode/storage', 'opencode/opencode.db', 'opencode/opencode.db-wal', 'opencode/opencode.db-shm'];
 // '.local/share' is OpenCode's default login home (XDG_DATA_HOME), lent like any other runtime's (GY-5004).
-const standardLoginDirs = ['.coding_agents', '.claude', '.codex', '.config/opencode', '.local/share', '.cursor', '.pi', '.agy', '.muse'];
+const standardLoginDirs = ['.coding_agents', '.claude', '.codex', '.config/opencode', '.local/share', '.cursor', '.pi', '.agy', '.gemini/antigravity-cli', '.muse'];
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 const field = (value: unknown) => String(value ?? '').trim();
 const trimSlash = (url: string) => url.replace(/\/+$/, '');
@@ -23,16 +25,52 @@ const conversationPath = (name: string) => !name.split('/').some(part => part ==
   && conversationPaths.some(root => name === root || name.startsWith(`${root}/`));
 const conversationHome = (home: string, conversation: string) => join(home, '.mainworks-conversations', createHash('sha256').update(conversation).digest('hex'));
 
-function readConversationFiles(home: string): Record<string, string> {
-  const files: Record<string, string> = {};
+function conversationSizes(home: string): Record<string, number> {
+  const sizes: Record<string, number> = {};
   const visit = (name: string) => {
     const path = join(home, name), stat = lstatSync(path, { throwIfNoEntry: false });
     if (stat?.isDirectory()) for (const child of readdirSync(path)) visit(`${name}/${child}`);
-    else if (stat?.isFile()) files[name] = readFileSync(path).toString('base64');
+    else if (stat?.isFile()) sizes[name] = stat.size;
   };
   for (const name of conversationPaths) visit(name);
-  return files;
+  return sizes;
 }
+const readConversationFiles = (home: string): Record<string, string> =>
+  Object.fromEntries(Object.keys(conversationSizes(home)).map(name => [name, readFileSync(join(home, name)).toString('base64')]));
+
+/** GY-5122: conversation files are lent only up to this many bytes in all; a larger history stays on the login home. */
+export const conversationLendLimitBytes = 256 * 1024 * 1024;
+const megabytes = (bytes: number) => `${Math.round(bytes / 1024 / 1024)} MB`;
+export const sha256Hex = (data: Buffer) => createHash('sha256').update(data).digest('hex');
+/** The conversation part of a lend: whole files with each one's size and hash, or why none were lent. */
+function lendConversation(dir: string): Pick<LendResponse, 'conversationFiles' | 'conversationDigests' | 'conversationSkipped'> {
+  const total = Object.values(conversationSizes(dir)).reduce((sum, size) => sum + size, 0);
+  if (total > conversationLendLimitBytes) return { conversationFiles: {}, conversationSkipped: `its conversation files are ${megabytes(total)}, over the ${megabytes(conversationLendLimitBytes)} lending limit` };
+  const conversationFiles = readConversationFiles(dir);
+  const conversationDigests = Object.fromEntries(Object.entries(conversationFiles).map(([name, data]) => {
+    const bytes = Buffer.from(data, 'base64');
+    return [name, { size: bytes.length, sha256: sha256Hex(bytes) }];
+  }));
+  return { conversationFiles, conversationDigests };
+}
+/** The lent conversation files whose bytes differ from the size and hash the login home sent; empty when all arrived whole. */
+export const incompleteConversationFiles = (lent: Pick<LendResponse, 'conversationFiles' | 'conversationDigests'>): string[] =>
+  Object.entries(lent.conversationDigests ?? {}).filter(([name, digest]) => {
+    const data = lent.conversationFiles?.[name], bytes = typeof data === 'string' ? Buffer.from(data, 'base64') : null;
+    return !bytes || bytes.length !== digest.size || sha256Hex(bytes) !== digest.sha256;
+  }).map(([name]) => name);
+
+/** Lend a login, lending again once when a conversation file arrived incomplete; the second miss is an unavailable login, never a strike. */
+export async function lendWhole(client: LoginHomeClient, request: LendRequest): Promise<LendResponse> {
+  for (let attempt = 1; ; attempt++) {
+    const lent = await client.lend(request), broken = incompleteConversationFiles(lent);
+    if (!broken.length) return lent;
+    if (lent.canRefresh && lent.leaseId) await client.release({ account: request.account, leaseId: lent.leaseId }).catch(() => {});
+    if (attempt >= 2) throw new LoginUnavailableError(`no usable login for ${request.account}: ${broken.join(', ')} arrived incomplete from login home ${client.host}`);
+  }
+}
+/** The session-log line for a lend whose conversation stayed home. */
+export const conversationSkippedLine = (account: string, reason: string) => `${account}: ${reason}, so they stay home and this session starts a fresh conversation store.\n`;
 
 function writePrivateFile(path: string, base64: string) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
@@ -70,10 +108,43 @@ export function ensureLoginHomeTokenFile(file = defaultLoginHomeTokenFile()): { 
   return { path: file, token: readFileSync(file, 'utf8').trim(), created };
 }
 
-/** Standard agent login directories on a host, filtered to those that exist (or ~/.coding_agents). */
+/** Default port, loopback URL, and systemd unit name for every install's local login-home lease service (GY-5056). */
+export const defaultLoginHomePort = 4395;
+export const defaultLoginHomeUrl = `http://127.0.0.1:${defaultLoginHomePort}`;
+export const loginHomeUnitName = 'mainworks-login-home.service';
+
+const loginUnavailablePattern = /login home unreachable|login home token file .* is missing|no usable login|login home [^\n]+ answered (?:401|403|404|5\d\d)|is outside allowed login homes/i;
+const refusedHomePattern = /\bhome\s+([^\s'"]+)\s+is outside allowed login homes/i;
+export const extractRefusedLoginHome = (text: string): string | null => refusedHomePattern.exec(text)?.[1] ?? null;
+/** Raised when a session cannot borrow a usable login; callers wait or try another account without recording a strike (GY-5056). */
+export class LoginUnavailableError extends Error {
+  readonly loginUnavailable = true;
+  constructor(message: string, options?: ErrorOptions) { super(message, options); this.name = 'LoginUnavailableError'; }
+}
+/** Raised when the login-home service refuses a home with HTTP 403 (a host fault, never a worker or account failure; GY-5115). */
+export class LoginHomeRefusedError extends LoginUnavailableError {
+  readonly hostFault = true;
+  readonly home: string;
+  constructor(home: string, message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'LoginHomeRefusedError';
+    this.home = home;
+  }
+}
+export const isLoginUnavailableMessage = (text: string): boolean => loginUnavailablePattern.test(text);
+export const isLoginUnavailableError = (error: unknown): boolean =>
+  error instanceof LoginUnavailableError
+  || (typeof error === 'object' && error !== null && (error as { loginUnavailable?: unknown }).loginUnavailable === true)
+  || (error instanceof Error && isLoginUnavailableMessage(error.message));
+export const isLoginHomeRefusalError = (error: unknown): error is LoginHomeRefusedError =>
+  error instanceof LoginHomeRefusedError
+  || (typeof error === 'object' && error !== null
+    && (error as { hostFault?: unknown }).hostFault === true
+    && (error as { loginUnavailable?: unknown }).loginUnavailable === true);
+
+/** Standard agent login directories on a host. */
 export function defaultLoginHomeDirs(home = homedir()): string[] {
-  const candidates = standardLoginDirs.map(dir => join(home, dir)), existing = candidates.filter(existsSync);
-  return existing.length ? existing : [candidates[0]!];
+  return standardLoginDirs.map(dir => join(home, dir));
 }
 
 /** Systemd user unit for a persistent login-home service across reboots. */
@@ -101,17 +172,19 @@ function stripRefreshTokens(data: Buffer, fileName: string): Buffer {
 }
 
 type LendRequest = { account: string; home: string; sessionId: string; holder: string; conversation?: string; factory?: string; ttlMs?: number };
-type LendResponse = { ok: true; account: string; home: string; files: Record<string, string>; conversationFiles?: Record<string, string>; canRefresh: boolean; leaseId: string | null; expiresAt: string | null };
+type ConversationDigest = { size: number; sha256: string };
+type LendResponse = { ok: true; account: string; home: string; files: Record<string, string>; conversationFiles?: Record<string, string>; conversationDigests?: Record<string, ConversationDigest>; conversationSkipped?: string; canRefresh: boolean; leaseId: string | null; expiresAt: string | null };
 type ReturnRequest = { account: string; home: string; leaseId: string; files: Record<string, string>; conversation?: string; conversationFiles?: Record<string, string> };
 type ReturnResponse = { ok: true; accepted: boolean; written: string[]; reason?: string };
 type RefreshLease = { leaseId: string; account: string; holder: string; sessionId: string; expiresAt: number };
-type LoginHomeServerOptions = { host: string; token: string; allowedHomes: string[]; bind?: string; port?: number; leaseTtlMs?: number; hostsFile?: string; knownHosts?: string; configHome?: string; run?: ChildRun };
+type LoginHomeServerOptions = { host: string; token: string; allowedHomes: string[]; bind?: string; port?: number; leaseTtlMs?: number; hostsFile?: string; knownHosts?: string; configHome?: string; home?: string; fetch?: typeof fetch; registryHomes?: () => Promise<string[]>; run?: ChildRun };
 type RouteResult = [number, unknown];
 
 export interface LoginHomeReachability { host: string; reachable: boolean; error: string | null; factories?: string[] }
 export interface LoginHomeClient {
   host: string;
   probe(): Promise<LoginHomeReachability>;
+  checkHome(home: string): Promise<void>;
   lend(request: LendRequest): Promise<LendResponse>;
   renew(request: { account: string; leaseId: string; ttlMs?: number }): Promise<{ ok: boolean; expiresAt?: string }>;
   returnFiles(request: ReturnRequest): Promise<ReturnResponse>;
@@ -136,6 +209,77 @@ async function readJsonBody(req: IncomingMessage, limit = 64 * 1024 * 1024): Pro
   return chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
 }
 
+/** Discover control-plane registry endpoints from this machine's installs and read every registered account's login home (GY-5115). */
+export async function readRegisteredLoginHomes(options: { configHome?: string; home?: string; fetch?: typeof fetch; timeoutMs?: number } = {}): Promise<string[]> {
+  const userHome = options.home ?? homedir();
+  const sources = new Map<string, string>();
+  const addSource = (url: unknown, tokenPath: unknown) => {
+    if (typeof url !== 'string' || !url.trim() || typeof tokenPath !== 'string' || !tokenPath.trim()) return;
+    const normalized = trimSlash(url.trim());
+    if (sources.has(normalized)) return;
+    try {
+      const token = readFileSync(tokenPath, 'utf8').trim();
+      if (token) sources.set(normalized, token);
+    } catch { /* unreadable token */ }
+  };
+  for (const base of installConfigHomes({ configHome: options.configHome, home: options.home })) {
+    let entries: string[] = [];
+    try { entries = readdirSync(base); } catch { continue; }
+    for (const name of entries) {
+      if (name === 'machine' || name === 'masters') continue;
+      const dir = join(base, name);
+      try { if (!statSync(dir).isDirectory()) continue; } catch { continue; }
+      try {
+        const record = JSON.parse(readFileSync(join(dir, 'install.json'), 'utf8')) as { url?: unknown; principals?: { id?: unknown; role?: unknown }[] };
+        const principal = Array.isArray(record.principals)
+          ? record.principals.find(entry => (entry?.role === 'coordinator' || entry?.role === 'admin') && typeof entry?.id === 'string')
+          : undefined;
+        if (principal && typeof principal.id === 'string') addSource(record.url, join(dir, 'tokens', `${principal.id}.token`));
+      } catch { /* no readable install.json */ }
+    }
+  }
+  // When no explicit configHome was given, also discover installs from local master systemd units (master init without install.json).
+  if (!options.configHome) {
+    const unitDir = join(userHome, '.config', 'systemd', 'user');
+    let units: string[] = [];
+    try { units = readdirSync(unitDir); } catch { /* no unit dir */ }
+    for (const name of units) {
+      if (!installedMasterUnit.test(name)) continue;
+      try {
+        const working = unitCheckout(readFileSync(join(unitDir, name), 'utf8'), userHome).workingDirectory;
+        if (!working) continue;
+        for (const stateDir of ['.mainworks', `.${legacyName}`]) {
+          const masterFile = join(working, stateDir, 'master.json');
+          if (!existsSync(masterFile)) continue;
+          const master = JSON.parse(readFileSync(masterFile, 'utf8')) as { url?: unknown; credentialFile?: unknown };
+          addSource(master.url, master.credentialFile);
+        }
+      } catch { /* skip unreadable unit */ }
+    }
+  }
+  if (!sources.size) return [];
+  const fetcher = options.fetch ?? fetch;
+  const timeoutMs = options.timeoutMs ?? 5_000;
+  const homes = new Set<string>();
+  await Promise.all([...sources.entries()].map(async ([url, token]) => {
+    try {
+      const response = await fetcher(`${url}/api/agent-registry/document`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!response.ok) return;
+      const doc = await response.json() as { runtimes?: { name?: string; launch?: { kind?: string } }[]; accounts?: { runtime?: string; credential?: { home?: string | null } }[] };
+      const runtimes = Array.isArray(doc.runtimes) ? doc.runtimes : [];
+      for (const account of Array.isArray(doc.accounts) ? doc.accounts : []) {
+        const kind = runtimes.find(r => r.name === account.runtime)?.launch?.kind ?? account.runtime ?? '';
+        const raw = account.credential?.home ?? runtimeDefaultHome(kind);
+        if (raw) homes.add(resolve(expandLoginHome(raw, userHome)));
+      }
+    } catch { /* unreachable registry: fall back to --home roots */ }
+  }));
+  return [...homes];
+}
+
 /** Start the login-home HTTP service: lends logins in memory per session with one refresh lease per account. */
 export async function startLoginHomeServer(options: LoginHomeServerOptions) {
   const allowedRoots = options.allowedHomes.map(entry => resolve(entry));
@@ -157,8 +301,16 @@ export async function startLoginHomeServer(options: LoginHomeServerOptions) {
     return current && current.leaseId === leaseId ? current : null;
   };
   // GY-5004: a `~/` home is the runtime's default login home on this machine.
-  const onDisk = (home: string) => expandLoginHome(home, homedir());
-  const forbiddenHome = (home: string): RouteResult | null => isAllowedHome(onDisk(home), allowedRoots) ? null : [403, { error: `home ${home} is outside allowed login homes` }];
+  const userHome = options.home ?? homedir();
+  const onDisk = (home: string) => expandLoginHome(home, userHome);
+  const forbiddenHome = async (home: string): Promise<RouteResult | null> => {
+    const target = onDisk(home);
+    if (isAllowedHome(target, allowedRoots)) return null;
+    const registered = await (options.registryHomes
+      ? options.registryHomes()
+      : readRegisteredLoginHomes({ configHome: options.configHome, home: options.home, fetch: options.fetch })).catch(() => []);
+    return isAllowedHome(target, registered) ? null : [403, { error: `home ${home} is outside allowed login homes` }];
+  };
 
   const postRoutes: Record<string, (body: any, req: IncomingMessage, now: number) => Promise<RouteResult> | RouteResult> = {
     '/hosts/join': async (body, req) => {
@@ -177,10 +329,17 @@ export async function startLoginHomeServer(options: LoginHomeServerOptions) {
       }
       return [200, { ok: true, host: options.host, hosts, results }];
     },
-    '/lend': (body, req, now) => {
+    '/check': async (body) => {
+      const home = field(body.home);
+      if (!home) return [400, { error: 'home is required' }];
+      const denied = await forbiddenHome(home);
+      if (denied) return denied;
+      return [200, { ok: true, home }];
+    },
+    '/lend': async (body, req, now) => {
       const account = field(body.account), home = field(body.home), sessionId = field(body.sessionId), holder = field(body.holder);
       if (!account || !home || !sessionId || !holder) return [400, { error: 'account, home, sessionId and holder are required' }];
-      const denied = forbiddenHome(home);
+      const denied = await forbiddenHome(home);
       if (denied) return denied;
       noteFactory(body.factory ?? req.headers['x-mainworks-factory']);
       const existing = activeLease(account, now);
@@ -189,8 +348,8 @@ export async function startLoginHomeServer(options: LoginHomeServerOptions) {
         : null;
       if (grant) leases.set(account, grant);
       const files = readLoginFiles(onDisk(home), home, grant ? undefined : stripRefreshTokens);
-      const conversationFiles = typeof body.conversation === 'string' ? readConversationFiles(conversationHome(onDisk(home), body.conversation)) : undefined;
-      return [200, { ok: true, account, home, files, conversationFiles, canRefresh: Boolean(grant), leaseId: grant?.leaseId ?? null, expiresAt: grant ? new Date(grant.expiresAt).toISOString() : null } satisfies LendResponse];
+      const conversation = typeof body.conversation === 'string' ? lendConversation(conversationHome(onDisk(home), body.conversation)) : {};
+      return [200, { ok: true, account, home, files, ...conversation, canRefresh: Boolean(grant), leaseId: grant?.leaseId ?? null, expiresAt: grant ? new Date(grant.expiresAt).toISOString() : null } satisfies LendResponse];
     },
     '/renew': (body, _req, now) => {
       const existing = matchingLease(field(body.account), field(body.leaseId), now);
@@ -198,10 +357,10 @@ export async function startLoginHomeServer(options: LoginHomeServerOptions) {
       existing.expiresAt = now + clampTtl(body.ttlMs);
       return [200, { ok: true, expiresAt: new Date(existing.expiresAt).toISOString() }];
     },
-    '/return': (body, _req, now) => {
+    '/return': async (body, _req, now) => {
       const account = field(body.account), home = field(body.home);
       if (!account || !home) return [400, { error: 'account and home are required' }];
-      const denied = forbiddenHome(home);
+      const denied = await forbiddenHome(home);
       if (denied) return denied;
       // Conversations are per work item, independent of which session can rotate the account login.
       if (typeof body.conversation === 'string' && body.conversationFiles && typeof body.conversationFiles === 'object') {
@@ -284,16 +443,45 @@ export function createLoginHomeClient(options: { url: string; token: string; hos
       });
     } catch (error) {
       const detail = errorMessage(error);
-      throw new Error(`login home unreachable (${options.host})${detail ? `: ${detail}` : ''}`);
+      throw new LoginUnavailableError(`login home unreachable (${options.host})${detail ? `: ${detail}` : ''}`);
     }
     let parsed: any = null;
     try { parsed = JSON.parse(await response.text()); } catch { /* non-json */ }
-    if (!response.ok || !parsed) throw new Error(`login home ${options.host} answered ${response.status}${parsed?.error ? `: ${parsed.error}` : ''}`);
+    if (!response.ok || !parsed) {
+      const detail = `login home ${options.host} answered ${response.status}${parsed?.error ? `: ${parsed.error}` : ''}`;
+      if (response.status === 403) {
+        const refusedHome = extractRefusedLoginHome(String(parsed?.error ?? '')) ?? String((body as { home?: unknown })?.home ?? '');
+        throw new LoginHomeRefusedError(refusedHome, detail);
+      }
+      throw new LoginUnavailableError(detail);
+    }
     return parsed as T;
   };
   return {
     host: options.host,
     probe: () => probeLoginHome(base, options.host, { token: options.token, fetch: fetcher, timeoutMs }),
+    checkHome: async (home: string) => {
+      let response: Response;
+      try {
+        response = await fetcher(`${base}/check`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${options.token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ home }),
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+      } catch (error) {
+        const detail = errorMessage(error);
+        throw new LoginUnavailableError(`login home unreachable (${options.host})${detail ? `: ${detail}` : ''}`);
+      }
+      if (response.status === 404) return;
+      let parsed: any = null;
+      try { parsed = JSON.parse(await response.text()); } catch { /* non-json */ }
+      if (!response.ok || !parsed) {
+        const detail = `login home ${options.host} answered ${response.status}${parsed?.error ? `: ${parsed.error}` : ''}`;
+        if (response.status === 403) throw new LoginHomeRefusedError(extractRefusedLoginHome(String(parsed?.error ?? '')) ?? home, detail);
+        throw new LoginUnavailableError(detail);
+      }
+    },
     lend: request => post<LendResponse>('/lend', request),
     renew: request => post('/renew', request),
     returnFiles: request => post<ReturnResponse>('/return', request),
@@ -306,9 +494,14 @@ export async function withBorrowedLogin<T>(
   client: LoginHomeClient,
   request: LendRequest,
   fn: (borrowed: { memoryHome: string; files: Record<string, string>; canRefresh: boolean; leaseId: string | null }) => Promise<T>,
-  options: { memoryRoot?: string } = {},
+  options: { memoryRoot?: string; log?: (line: string) => void } = {},
 ): Promise<T> {
-  const lent = await client.lend(request);
+  const lent = await lendWhole(client, request);
+  if (lent.conversationSkipped) (options.log ?? (line => process.stderr.write(line)))(conversationSkippedLine(request.account, lent.conversationSkipped));
+  if (!Object.keys(lent.files).length) {
+    if (lent.canRefresh && lent.leaseId) await client.release({ account: request.account, leaseId: lent.leaseId }).catch(() => {});
+    throw new LoginUnavailableError(`no usable login files for ${request.account} from login home ${client.host}`);
+  }
   const memoryHome = mkdtempSync(join(options.memoryRoot ?? (existsSync('/dev/shm') ? '/dev/shm' : tmpdir()), 'mainworks-login-'));
   let returned = false, prepared = false;
   const timer = lent.canRefresh && lent.leaseId
@@ -325,7 +518,7 @@ export async function withBorrowedLogin<T>(
     try {
       if (prepared) {
         const changed = Object.fromEntries(Object.entries(lent.canRefresh ? readLoginFiles(memoryHome, request.home) : {}).filter(([path, data]) => data !== lent.files[path]));
-        const conversationFiles = request.conversation ? readConversationFiles(memoryHome) : undefined;
+        const conversationFiles = request.conversation && !lent.conversationSkipped ? readConversationFiles(memoryHome) : undefined;
         if (Object.keys(changed).length || conversationFiles) {
           returned = (await client.returnFiles({ account: request.account, home: request.home, leaseId: lent.leaseId ?? '', files: changed, conversation: request.conversation, conversationFiles })).accepted;
         }
@@ -351,4 +544,33 @@ export function injectMemoryHomeIntoBwrap(command: string, args: readonly string
   const named = home ? new Set([home, expandLoginHome(home, homedir())]) : new Set<string>();
   const pinned = args.slice(0, sep).map((word, index, words) => index >= 2 && words[index - 2] === '--setenv' && named.has(word) ? memoryHome : word);
   return [...pinned, '--bind', memoryHome, memoryHome, ...(homeVar ? ['--setenv', homeVar, memoryHome] : []), ...args.slice(sep)];
+}
+
+export interface LoginHomeRunOptions {
+  url: string;
+  host: string;
+  account: string;
+  home: string;
+  tokenFile: string;
+  sessionId: string;
+  holder: string;
+  cliPath: string;
+  factory?: string;
+  conversation?: string;
+  conversationDir?: string;
+  homeVariable?: string | null;
+}
+
+/** Command prefix that runs any local session through the login-home refresh lease (GY-4086, GY-5056). */
+export function loginHomeRunPrefix(loginHome: LoginHomeRunOptions): string[] {
+  return [
+    process.execPath, loginHome.cliPath, 'host', 'login-home', 'run',
+    '--url', loginHome.url, '--host', loginHome.host, '--account', loginHome.account,
+    '--home', loginHome.home, '--token-file', loginHome.tokenFile, '--session-id', loginHome.sessionId, '--holder', loginHome.holder,
+    ...(loginHome.factory ? ['--factory', loginHome.factory] : []),
+    ...(loginHome.conversation ? ['--conversation', loginHome.conversation] : []),
+    ...(loginHome.conversationDir ? ['--conversation-dir', loginHome.conversationDir] : []),
+    ...(loginHome.homeVariable ? ['--home-var', loginHome.homeVariable] : []),
+    '--',
+  ];
 }

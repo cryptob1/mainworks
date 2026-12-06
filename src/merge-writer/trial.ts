@@ -1,50 +1,31 @@
-import { installedConfigPath } from '../../bin/legacy-names.mjs';
-import { existsSync as installedPathExists } from 'node:fs';
-import { legacyPrefix } from '../../bin/legacy-names.mjs';
+import { configFiles } from '../model/repository-policy.js';
 import { trialCpuLines, trialCpuMonitor, trialOverloadFault, type TrialCpuReading } from './trial-cpu.js';
 // Concern: the merge writer's trial merge — the exact merge commit of a head onto main, and its build and affected tests in a credential-free checkout.
-import { randomUUID } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, realpathSync, statfsSync } from 'node:fs';
-import { chmod, cp, lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
-import { availableParallelism, constants, homedir, hostname, tmpdir } from 'node:os';
-import { benchHost, localBenchKey } from '../hosts.js';
-import { basename, delimiter, dirname, join, matchesGlob, relative, isAbsolute, resolve } from 'node:path';
-import { defaultChildRun, inheritedVariables, type ChildRun } from '../child-runner.js';
-import { allocateSessionCheckout, defaultWorktreeRootMinFreeGb, removeSessionCheckout, removeTree, verifyWorktreeRoot, volatileFilesystem, type FilesystemProbe } from '../install/worktree-root.js';
-import { isolatedTestEnvironment, npmCiEnvironment } from '../cli/test-isolation.js';
-import { affectedPackages, affectedPackagesFrom, buildArgv, buildStepFailure, declaredBuildArgvFromText, installArgv, packageManager, packageManagerFrom, pnpm, testArgv, type PackageManager } from '../package-manager.js';
-import { pinnedNodePath } from '../node-pin.js';
-import { readTempOwner, tempOwnerGone, tempOwnerMarker, writeTempOwner } from '../tmp-reclaim.js';
-import { clearTrialCheckout, keptBuildPlacePrefix, keptPlaceEntry, reclaimTrialCheckouts, trialCheckoutPrefix } from './trial-checkouts.js';
-export { clearTrialCheckout, reclaimTrialCheckouts, trialCheckoutPrefix, unownedCheckoutAgeMs } from './trial-checkouts.js';
-import { gitleaksIgnorePath, runSecretScan, secretScanArgv, secretScanCacheDirectory, type SecretScanInput, type SecretScanResult } from './secret-scan.js';
+import { existsSync } from 'node:fs';
+import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { hostname } from 'node:os';
+import { join } from 'node:path';
+import { defaultChildRun, type ChildRun } from '../child-runner.js';
+import { allocateSessionCheckout, defaultWorktreeRootMinFreeGb, removeSessionCheckout, type FilesystemProbe } from '../install/worktree-root.js';
+import { pnpm, testArgv, type PackageManager } from '../package-manager.js';
+import { type SecretScanInput, type SecretScanResult } from './secret-scan.js';
 import { machineName } from '../model/machine-load.js';
 import { reproductionCommit, type TrialE2eCase } from './e2e-trial.js';
-import { underTestRunner } from '../runtime-environment.js';
 import type { HostMemoryReading } from '../master/host-memory.js';
-import { parseFailedTests } from '../model/base-failure.js';
-import { readOnlyTrialBlocker } from '../model/merge-queue.js';
-import { trialAssertionBound } from '../model/merge-ledger.js';
-import { assertIsolatableHostControlEndpoints, bwrapOnPath, credentialMaskWords, hostFilesystemWords, hostProcessLaunchTargets, processLaunchMaskWords } from '../master/confinement.js';
-import { socketConfinementWords } from '../master/socket-confinement.js';
-import { configHome } from '../install/secrets.js';
-import { mergeGateSchema } from '../model-boundary/delivery-policy.js';
-import type { GateCheck } from '../model/delivery-policy.js';
-import { containerTrialE2e, trialContainerBoundary, trialContainerDependencies, trialImage } from './trial-container.js';
-import { cachedPasses, commitDependencies, dependencyKey, recordPasses, testResultKeys, testResultKeysFromGit, warmDependencies } from './trial-caches.js';
+import { containerTrialE2e, trialContainerBoundary, trialImage } from './trial-container.js';
+import { cachedPasses, recordPasses, testResultKeys, testResultKeysFromGit } from './trial-caches.js';
 import { shellQuote } from '../shell-quote.js';
 import { smokeProof } from '../model/proof.js';
-import { supportsCheckImages, supportsNetworkedE2e } from '../host-shim.js';
 import { hostTrialSteps, slotsDirectoryVariable, projectVariable, testMergeLabel, type HeldSlot } from '../master/verification-slots.js';
-import { HostBusyError, HostDroppedError, isBrowserTestFile, isLoadTestFile, isOverloadedHost, overloadedHostReason, readShardHosts, recordHeatFallback, rereadHotHosts, shardSshSession, type ShardSshSession, runShardsOnHosts, realFreeCores, recordRemoteShardRun, remoteSelectionTimeoutMs, remoteShardSession, shardHosts, hostableTrialCase, trialE2eOnHosts, splitLocalOnlyTests, trialImageHasBrowser, underHeatLimit, underLoadLimit, readyHost, hostNotReadyReason, type HostReading, type PlacedHost } from './remote-shards.js';
-import { repositoryTrialImage, trialDockerfile, TrialRepositoryImageError } from './repository-trial-image.js';
-import { addressPoolsSpent, checkServiceVariables, dockerEnvironment, previewNetworkCount, startCheckServices, tcpAcceptProbe, type CheckServices } from '../compose-preview.js';
-import { diskFloorBytes, gateTrialKey, trialFileTimeoutMs, heatWaitSeconds, TrialHeatError, trialContainerFault, missingImageFault, trialLoad, trialShardLanes, trialStartOwner } from './trial-load.js';
-import { nestedSandboxDenied, trialAppArmorFix } from './trial-apparmor.js';
+import { HostBusyError, HostDroppedError, isBrowserTestFile, isLoadTestFile, isOverloadedHost, overloadedHostReason, shardSshSession, type ShardSshSession, runShardsOnHosts, realFreeCores, recordRemoteShardRun, remoteSelectionTimeoutMs, remoteShardSession, shardHosts, hostableTrialCase, trialE2eOnHosts, splitLocalOnlyTests, trialImageHasBrowser, underHeatLimit, underLoadLimit, readyHost, type HostReading, type PlacedHost } from './remote-shards.js';
+import { TrialRepositoryImageError } from './repository-trial-image.js';
+import { startCheckServices } from '../compose-preview.js';
+import { gateTrialKey, trialFileTimeoutMs, trialShardLanes } from './trial-load.js';
 import { maskSecrets } from '../redaction.js';
 import { setting } from '../setting.js';
 import { loopAuthorEnvironment } from '../check-in-author.js';
-import { stateDirectory } from '../install/layout.js';
+import { type TrialPhaseDurations, type TrialNoVerdict, type TrialStepReport, TrialCleanupError, trialNoVerdict, TrialReadOnlyError, TrialHostFaultError, TrialNetworkPoolError, TrialSandboxFaultError, setTrialAttempts, tailLength, type TrialPhase, TrialTimeoutError, repositoryCheckFailure, TrialRunnerError, failureTail, errorMessage, networkPoolFault, checkoutDurations, runnerRecords, failingFilesInLog, slowestFile, runningFiles, durationRecords, refreshDurations, attemptContext, TrialEnvironmentError, type TrialAttempt, trialAttemptLog, type Ended } from './trial-log.js';
+import { trialTemporaryRoots, keptBaseBuild, trialCheckoutRoot, trialCheckoutRoots, lookupPoisoned, trialAttemptEnvironment, type RepositoryTrialCheck, noTestCheckConfigured, checkCommandArgv, type TrialCheckDeclaration, declaredPreMerge, repositoryTrialChecks } from './trial-environment.js';
 
 /** One git call in the coordinator's object store: the arguments after `git -C <root>`, the child's stdout. */
 export type TrialGit = (args: string[], env?: Record<string, string>) => Promise<string>;
@@ -56,31 +37,7 @@ export const trialRef = (head: string) => `refs/mainworks/trial/${head}`;
 /** A trial's test outcome as the merge record accepts it (src/server/merge-record.ts): at most 100 failed files of at most 300 characters, so a mass failure is still recorded instead of refused. */
 export const recordedTests = (tests: { passed: number; failed: string[]; files: number }) => ({ ...tests, failed: tests.failed.slice(0, 100).map(file => file.slice(0, 300)) });
 const fullSha = /^[0-9a-f]{40}$/;
-
-// A trial keeps FORCE_COLOR, so the runner's summary may carry ANSI escapes before every line it prints.
-export const ansiEscape = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
-/**
- * The line a trial's log tail puts where it cut a failing group's output (GY-1639): what follows may
- * be the middle of a `failing tests:` summary whose heading was cut, so it reopens summary reading.
- */
-const trialCutLine = "… (this group's earlier output was cut)";
-/**
- * The runner's last `failing tests:` summary in one group's output (GY-1645): its heading through
- * the last line of its entries (each `test at` line, its `✖` test and the indented error), or null
- * when the output carries none. ANSI escapes are ignored when reading where it starts and ends.
- */
-function failingSummary(output: string): string | null {
-  const lines = output.split('\n'), plain = lines.map(line => line.replace(ansiEscape, ''));
-  // Only the runner's own heading, at column zero: a child run's summary a failing test printed is indented under it.
-  const start = plain.findLastIndex(line => /^✖ failing tests:\s*$/.test(line));
-  if (start < 0) return null;
-  let end = start + 1;
-  while (end < lines.length && (!plain[end]!.trim() || /^\s/.test(plain[end]!) || /^(test at |✖ )/.test(plain[end]!))) end++;
-  return lines.slice(start, end).join('\n').replace(/\n+$/, '');
-}
 const exitOf = (error: unknown) => error as { status?: number | null; stdout?: unknown };
-const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
-const dropOwned = async (directory: string) => { await rm(directory, { recursive: true, force: true }).catch(() => {}); await rm(tempOwnerMarker(directory), { force: true }).catch(() => {}); };
 
 /**
  * Whether `ref`'s first-parent history holds `sha`, exactly and unbounded: the first-parent walk
@@ -115,13 +72,15 @@ export const mergeSubject = (item: { key: string; title?: string | null }) => `M
  * no remote and no checkout is touched. A conflicting merge gives the conflicted paths and writes
  * no commit. Retention: one ref per tried head, overwritten by that head's next trial and never
  * pruned here, so a recorded verdict's mergeSha keeps resolving, and nothing deletes them.
+ * `ref: null` writes no ref: product review (GY-5068) builds the same commit without touching the trial's.
  */
-export async function trialMerge(git: TrialGit, input: { head: string; baseTip: string; subject?: string }): Promise<TrialMergeResult> {
+export async function trialMerge(git: TrialGit, input: { head: string; baseTip: string; subject?: string; ref?: null }): Promise<TrialMergeResult> {
   const head = input.head.toLowerCase(), baseTip = input.baseTip.toLowerCase();
+  const record = (sha: string) => input.ref === null ? Promise.resolve('') : git(['update-ref', trialRef(head), sha]);
   if (!fullSha.test(head) || !fullSha.test(baseTip)) throw new Error('A trial merge names the head and the base tip by their full 40-hex shas');
   if (await firstParentHolds(args => git(args), head, baseTip)) {
     const tree = (await git(['rev-parse', `${head}^{tree}`])).trim().toLowerCase();
-    await git(['update-ref', trialRef(head), head]);
+    await record(head);
     return { mergeSha: head, tree };
   }
   let out: string;
@@ -143,241 +102,9 @@ export async function trialMerge(git: TrialGit, input: { head: string; baseTip: 
   // author is the owner's 'NAME (Mainworks)'; the committer stays the merge writer, which gates read.
   const mergeSha = (await git(['commit-tree', tree, '-p', baseTip, '-p', head, '-m', input.subject ?? `Merge ${head.slice(0, 12)}`],
     { ...loopAuthorEnvironment(), GIT_COMMITTER_NAME: trialAuthor, GIT_COMMITTER_EMAIL: email, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date })).trim().toLowerCase();
-  await git(['update-ref', trialRef(head), mergeSha]);
+  await record(mergeSha);
   return { mergeSha, tree };
 }
-
-/**
- * The variables a trial child never sees by name, besides every MAINWORKS_* and HERDR_* one and
- * every credential-bearing name (`credentialTrialVariable`): the gh/ssh helpers, and the host's
- * temporary-directory overrides (GY-1549: the loop's systemd unit inherits TMPDIR=/var/tmp from
- * environment.d). runTrial sets its own in their place (`trialTemporaryRoot`).
- */
-export const withheldTrialVariables = ['GH_CONFIG_DIR', 'GH_TOKEN', 'GITHUB_TOKEN', 'SSH_AUTH_SOCK', 'GIT_SSH_COMMAND', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'TMPDIR', 'TMP', 'TEMP'] as const;
-/**
- * Whether a variable name is credential-bearing and must not reach the trial child (GY-1548): the
- * named helpers above, plus any name carrying a token, secret, password, private key, API key,
- * access key or credential (so AWS_SECRET_ACCESS_KEY, NPM_TOKEN and the like never ride into the
- * child or its diagnostic record when a runner echoes its environment).
- */
-export const credentialTrialVariable = (name: string) =>
-  (withheldTrialVariables as readonly string[]).includes(name)
-  || /(?:TOKEN|SECRET|PASSWORD|PASSWD|PRIVATE_KEY|API_KEY|ACCESS_KEY|CREDENTIAL)/i.test(name);
-/** The trial child's environment: the isolated test one, with every credential and Mainworks control removed and git's global configuration off. */
-export function trialEnvironment(environment: NodeJS.ProcessEnv = process.env): Record<string, string> {
-  const kept = Object.fromEntries(Object.entries(isolatedTestEnvironment(environment)).filter(([name]) => !new RegExp(`^(${legacyPrefix}_|MAINWORKS_|HERDR_|LC_)`).test(name) && name !== 'LANG' && !credentialTrialVariable(name)));
-  // Use the running Node installation before host version-manager shims: the trial's empty
-  // home intentionally cannot supply the host's mise trust/configuration to those shims.
-  // The private image supplies C.UTF-8, not the service manager's host locales.
-  // Normalize every inherited category before builds, tests and E2E start.
-  return { ...kept, LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8', PATH: [dirname(process.execPath), kept.PATH].filter(Boolean).join(delimiter), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' };
-}
-
-/**
- * GY-2997: the trial child's home and caches belong to its allocation. The
- * installed Chromium lives in the read-only image, while its profiles use scratch. Preserve
- * explicit host mise resolution for launcher tooling; candidate commands use the
- * private container's toolchain without mounting the host home.
- */
-export function trialHomeVariables(home: string, host: NodeJS.ProcessEnv = process.env, installedBrowsers = existsSync('/etc/mainworks-trial')): Record<string, string> {
-  const shared: Record<string, string> = {};
-  for (const [kind, base, fallback] of [
-    ['CONFIG', 'XDG_CONFIG_HOME', '.config'], ['CACHE', 'XDG_CACHE_HOME', '.cache'],
-    ['DATA', 'XDG_DATA_HOME', '.local/share'], ['STATE', 'XDG_STATE_HOME', '.local/state'],
-  ] as const) {
-    const name = `MISE_${kind}_DIR`;
-    const directory = host[base] ?? (host.HOME ? join(host.HOME, fallback) : undefined);
-    if (host[name] !== undefined) shared[name] = host[name];
-    else if (directory) shared[name] = join(directory, 'mise');
-  }
-  return { ...shared, npm_config_cache: join(home, '.npm'), PLAYWRIGHT_BROWSERS_PATH: installedBrowsers ? '/opt/mainworks-browsers' : join(home, '.cache', 'ms-playwright'), HOME: home, XDG_CONFIG_HOME: join(home, '.config'), XDG_CACHE_HOME: join(home, '.cache'), XDG_DATA_HOME: join(home, '.local', 'share'), XDG_STATE_HOME: join(home, '.local', 'state') };
-}
-/** GY-3269: the operator's gh config directory (GH_CONFIG_DIR, else XDG_CONFIG_HOME/gh, else ~/.config/gh) — the gh login that, under --push-auth gh, is itself the merge writer's credential, and is no trial's to read even when a deploy key is. */
-export const ghConfigDirectory = (environment: NodeJS.ProcessEnv = process.env) =>
-  environment.GH_CONFIG_DIR || join(environment.XDG_CONFIG_HOME || join(environment.HOME ?? homedir(), '.config'), 'gh');
-/** GY-2997: what a trial child must not read by its absolute path: the operator config home (coordinator credentials, the deploy key's default place), the operator's gh config directory (the gh login), the deploy key wherever it is configured, and the loop's runtime directory (its session bus and sockets). */
-export const trialHiddenPaths = (credentialFile: string | undefined, environment: NodeJS.ProcessEnv = process.env, uid = process.getuid?.()): string[] =>
-  [...new Set([configHome(setting('CONFIG_HOME', environment)), ghConfigDirectory(environment), credentialFile, environment.XDG_RUNTIME_DIR, uid === undefined ? undefined : `/run/user/${uid}`].filter((path): path is string => !!path && isAbsolute(path)))];
-/**
- * The bubblewrap words every trial child runs under: a read-only host, private devices and
- * scratch, host launch sockets hidden, credential masks, then only the trial's allocated
- * directories bound writable. The child sees only
- * its own processes and dies with the runner, so a killed trial leaves nothing behind.
- */
-export function trialConfinement(hidden: readonly string[], reexposed: readonly (string | null)[], bwrap = bwrapOnPath() ?? 'bwrap', readable: readonly string[] = [], environment: NodeJS.ProcessEnv = process.env): string[] {
-  const masks = credentialMaskWords({ configHome: '', extraPaths: hidden, own: [], cli: [] }, []);
-  const binds = [...new Set(reexposed.filter((path): path is string => !!path && existsSync(path)).map(path => realpathSync(path)))];
-  // Its own PID namespace and a fresh /proc, so no host process's /proc/<pid>/root leads back past the masks.
-  const scratch = binds.at(-1);
-  if (!scratch) throw new Error('A trial sandbox requires an allocated writable directory');
-  // Keep the short allocated temporary path in the child: nested trials and cleanup
-  // must refer to their own allocation, including through the namespace aliases.
-  return [bwrap, '--die-with-parent', ...hostFilesystemWords(scratch, environment, binds),
-    ...masks, ...readable.filter(existsSync).map(path => realpathSync(path)).flatMap(path => ['--ro-bind', path, path]),
-    ...binds.flatMap(path => ['--bind', path, path]),
-    ...processLaunchMaskWords({ ...hostProcessLaunchTargets(undefined, environment), secretsBus: null }, []), '--',
-    ...socketConfinementWords(binds)];
-}
-
-export const trialLookupEntries = ['node_modules', '.git', 'package.json'] as const;
-export const durableTemporaryRoot = (home = homedir()) => join(home, '.gy', 'tmp');
-export const trialTemporaryRoots = (own = tmpdir(), home = homedir()): string[] => [...new Set(['/tmp', own, durableTemporaryRoot(home)])];
-export function lookupPoisoned(directory: string, exists: (path: string) => boolean = existsSync): boolean {
-  for (let at = directory; ; at = dirname(at)) {
-    if (trialLookupEntries.some(entry => exists(join(at, entry)))) return true;
-    if (dirname(at) === at) return false;
-  }
-}
-export const trialTemporaryRoot = (sessionDirectory: string, roots: readonly string[] = trialTemporaryRoots(), exists: (path: string) => boolean = existsSync,
-  volatile: (path: string) => string | null = volatileFilesystem) =>
-  roots.find(root => exists(root) && !volatile(root) && !lookupPoisoned(root, exists)) ?? sessionDirectory;
-export function trialTemporaryRootReport(root: string, { roots = trialTemporaryRoots(), exists = existsSync, volatile = volatileFilesystem,
-  size = path => { try { const info = statfsSync(path); return Number(info.blocks) * Number(info.bsize); } catch { return null; } } }: {
-  roots?: readonly string[]; exists?: (path: string) => boolean; volatile?: (path: string) => string | null; size?: (path: string) => number | null } = {}) {
-  const floor = diskFloorBytes({ run: (() => { try { return JSON.parse(readFileSync(join(stateDirectory(root), 'master.json'), 'utf8')).run ?? {}; } catch { return {}; } })() });
-  const chosen = trialTemporaryRoot('the trial session directory', roots, exists, volatile);
-  const skipped = roots.filter(path => exists(path) && volatile(path)).map(path => `${path} is a ${volatile(path)}, so trials do not use it`);
-  const bytes = exists(chosen) ? size(chosen) : null;
-  const fits = bytes === null || bytes >= floor;
-  return { path: chosen, skipped, status: fits ? 'pass' as const : 'fail' as const,
-    ...(fits ? {} : { fix: `${chosen} holds ${(bytes! / 1e9).toFixed(1)} GB in all, under the ${(floor / 1e9).toFixed(1)} GB disk floor, so trials there would wait forever: move ${durableTemporaryRoot()} to a larger durable volume, or lower run.diskFloorGb in .mainworks/master.json` }) };
-}
-export const trialCheckoutRoots = (home = homedir()): string[] => [join(home, '.gy', 'trials')];
-export const trialExcludedRoots = (own = tmpdir(), home = homedir()): string[] => [...new Set(['/tmp', '/var/tmp', own, durableTemporaryRoot(home)])];
-const within = (path: string, root: string) => { const to = relative(root, path); return to === '' || !to.startsWith('..') && !isAbsolute(to); };
-export async function trialCheckoutRoot(roots: readonly string[], minFreeBytes: number, probe?: FilesystemProbe, excluded: readonly string[] = trialExcludedRoots(),
-  reclaim: (root: string) => Promise<string[]> = reclaimTrialCheckouts): Promise<string | null> {
-  for (const root of roots) {
-    if (excluded.some(temporary => within(root, temporary))) continue;
-    try {
-      const taking = reclaim(root);
-      const choose = async (): Promise<string | null> => {
-        await verifyWorktreeRoot(root, { minFreeBytes, ...(probe ? { probe } : {}) });
-        await mkdir(root, { recursive: true });
-        return lookupPoisoned(root) ? null : root;
-      };
-      const first = await choose().catch(() => null);
-      if (first) return first;
-      await taking.catch(() => []);
-      const retried = await choose().catch(() => null);
-      if (retried) return retried;
-    } catch { /* the next root */ }
-  }
-  return null;
-}
-export const trialTemporaryPrefix = 'gy-t';
-/** GY-3589/GY-3640: commit-keyed kept built tree under the trial worktree root, reused across passes. */
-const keptBaseBuildPrefix = 'mainworks-base-build-';
-export const keptBuildLimit = 4;
-export const keptBaseBuild = (base: string, sha: string) => join(base, `${keptBaseBuildPrefix}${sha.toLowerCase()}`);
-export const keptBaseBuildMarker = (directory: string) => `${directory}.built`;
-export const keptBaseBuildSha = (name: string): string | null =>
-  new RegExp(`^${keptBaseBuildPrefix}([0-9a-f]{40})(?:\\.built|(?:\\.lock|\\.use-[0-9a-f-]+)(?:\\.owner)?)?$`).exec(name)?.[1] ?? null;
-const ownerLive = async (directory: string) => { const owner = await readTempOwner(directory).catch(() => null); return !owner || !tempOwnerGone(owner); };
-const lockLive = async (entry: string) => existsSync(`${entry}.lock`) && await ownerLive(`${entry}.lock`);
-const claimKeptUse = async (entry: string) => {
-  const use = `${entry}.use-${randomUUID()}`;
-  try { await mkdir(use, { recursive: true }); await writeTempOwner(use); } catch (error) { await dropOwned(use); throw error; }
-  return { use, release: () => dropOwned(use) };
-};
-const takeKeptLock = async (entry: string): Promise<string | null> => {
-  const lock = `${entry}.lock`;
-  try { await mkdir(lock); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || await ownerLive(lock)) return null;
-    await dropOwned(lock);
-    try { await mkdir(lock); } catch { return null; }
-  }
-  await writeTempOwner(lock).catch(() => {});
-  return lock;
-};
-async function keptBuildUses(entry: string, own: string | null = null): Promise<string[]> {
-  const live: string[] = [];
-  for (const name of await readdir(dirname(entry)).catch(() => [] as string[])) {
-    const use = join(dirname(entry), name);
-    if (!name.startsWith(`${basename(entry)}.use-`) || name.endsWith('.owner') || use === own) continue;
-    if (await ownerLive(use)) live.push(use);
-    else await dropOwned(use);
-  }
-  return live;
-}
-/** GY-3679: hold commit `sha`'s kept built tree for a preview, or null if not built and idle. */
-export async function useKeptBaseBuild(base: string, sha: string): Promise<{ tree: string; release(): Promise<void> } | null> {
-  const entry = keptBaseBuild(base, sha);
-  if (!existsSync(keptBaseBuildMarker(entry))) return null;
-  const held = await claimKeptUse(entry);
-  if (!existsSync(keptBaseBuildMarker(entry)) || await lockLive(entry)) { await held.release(); return null; }
-  return { tree: await realpath(entry), release: held.release };
-}
-const keptLockWaiters = new Map<string, Set<() => void>>();
-const notifyKeptLock = (entry: string) => { const set = keptLockWaiters.get(entry); if (!set) return; keptLockWaiters.delete(entry); for (const wake of set) wake(); };
-const waitKeptLock = (entry: string, signal?: AbortSignal) => new Promise<void>(resolve => {
-  const set = keptLockWaiters.get(entry) ?? keptLockWaiters.set(entry, new Set()).get(entry)!, done = () => { clearTimeout(timer); signal?.removeEventListener('abort', done); set.delete(done); if (!set.size) keptLockWaiters.delete(entry); resolve(); };
-  set.add(done); const timer = setTimeout(done, 500); signal?.addEventListener('abort', done, { once: true });
-});
-async function acquireKeptBaseBuild(options: {
-  base: string; sha: string; entry: string; needsExclusive: boolean; deadline: number; now: () => number; signal?: AbortSignal;
-  nearRoot: () => Promise<string | null>; gitAt: (cwd: string, args: string[], signal?: AbortSignal) => Promise<string>; gitRoot: (args: string[], signal?: AbortSignal) => Promise<string>;
-  onTimeout: (detail: string) => Error; onWait?: () => void;
-}): Promise<{ tree: string; reused: boolean; releaseLock(): Promise<void>; releaseUse(): Promise<void> } | null> {
-  const { base, sha, entry, needsExclusive, deadline, now, signal, nearRoot, gitAt, gitRoot, onTimeout, onWait } = options;
-  const takeBack = async (target: string) => {
-    await rm(keptBaseBuildMarker(target), { force: true }).catch(() => {});
-    const tree = await readlink(target).catch(() => target);
-    try { await gitRoot(['worktree', 'remove', '--force', tree]); } catch { /* not registered or gone */ }
-    await removeTree(tree === target ? tree : dirname(tree)).catch(() => {});
-    if (tree !== target) await rm(keptPlaceEntry(dirname(tree)), { force: true }).catch(() => {});
-    await rm(target, { recursive: true, force: true }).catch(() => {});
-  };
-  const shas = new Set((await readdir(base).catch(() => [] as string[])).flatMap(name => { const found = keptBaseBuildSha(name); return found && found !== sha ? [found] : []; }));
-  const idle: { entry: string; usedAt: number }[] = [];
-  for (const other of shas) {
-    const target = keptBaseBuild(base, other);
-    if (await lockLive(target) || (await keptBuildUses(target)).length) continue;
-    idle.push({ entry: target, usedAt: await stat(keptBaseBuildMarker(target)).then(found => found.mtimeMs, () => 0) });
-  }
-  for (const { entry: target } of [...idle.filter(tree => tree.usedAt).sort((a, b) => b.usedAt - a.usedAt).slice(keptBuildLimit), ...idle.filter(tree => !tree.usedAt)]) {
-    await takeBack(target);
-    await dropOwned(`${target}.lock`);
-  }
-  let lock: string | null = null, heldUse: { use: string; release: () => Promise<void> } | null = null, reused = false;
-  const releaseLock = async () => { if (!lock) return; const held = lock; lock = null; await dropOwned(held); notifyKeptLock(entry); };
-  const releaseUse = async () => { if (heldUse) await heldUse.release(); heldUse = null; };
-  const ready = async () => {
-    if (!existsSync(keptBaseBuildMarker(entry)) || (lock === null && await lockLive(entry))) return false;
-    try { return (await gitAt(entry, ['rev-parse', 'HEAD'])).trim().toLowerCase() === sha && (await gitAt(entry, ['status', '--porcelain'])).trim() === ''; }
-    catch { return false; }
-  };
-  try {
-    for (;;) {
-      if (!needsExclusive && existsSync(keptBaseBuildMarker(entry)) && !await lockLive(entry)) {
-        heldUse = await claimKeptUse(entry);
-        if (await ready()) { reused = true; break; }
-        await releaseUse();
-      }
-      if ((lock = await takeKeptLock(entry))) {
-        if (!needsExclusive && await ready()) { heldUse = await claimKeptUse(entry); await releaseLock(); reused = true; break; }
-        if ((await keptBuildUses(entry)).length) { await releaseLock(); return null; }
-        heldUse = await claimKeptUse(entry);
-        if (await ready()) { if (!needsExclusive) await releaseLock(); reused = true; break; }
-        await takeBack(entry);
-        const near = await nearRoot();
-        if (near) await symlink(join(await mkdtemp(join(near, keptBuildPlacePrefix)), 'checkout'), entry);
-        await gitRoot(['worktree', 'add', '--detach', near ? await readlink(entry) : entry, sha], signal);
-        break;
-      }
-      if (now() >= deadline) throw onTimeout(`waited for another pass to build ${sha.slice(0, 12)}`);
-      signal?.throwIfAborted();
-      onWait?.(); await waitKeptLock(entry, signal);
-    }
-    const tree = await realpath(entry);
-    if (basename(dirname(tree)).startsWith(keptBuildPlacePrefix)) await writeFile(keptPlaceEntry(dirname(tree)), entry).catch(() => {});
-    if (reused) { const at = new Date(); await utimes(keptBaseBuildMarker(entry), at, at).catch(() => {}); }
-    return { tree, reused, releaseLock, releaseUse };
-  } catch (error) { await releaseLock(); await releaseUse(); throw error; }
-}
-export const trialTemporaryMode = 0o1700;
-export const trialTemporaryVariables = (directory: string) => ({ TMPDIR: directory, TMP: directory, TEMP: directory, TURBO_CACHE_DIR: join(directory, 'turbo') });
 
 export interface TrialRun {
   build: 'pass' | 'fail'; tests: { passed: number; failed: string[]; files: number }; durationMs: number; logTail: string; runnerExit?: number | null; groups?: TrialGroup[];
@@ -390,24 +117,14 @@ export interface TrialRun {
   checks?: Record<string, 'pass' | 'fail'>;
   testCache?: { cached: number; ran: number }; host?: string; cpu?: string[];
 }
-export const trialPhases = ['install', 'build', 'selection', 'tests'] as const;
-export type TrialPhase = typeof trialPhases[number];
-export type TrialPhaseDurations = Record<TrialPhase, number>;
-export type TrialNoVerdictOutcome = 'timeout' | 'cancelled' | 'host-failure';
-export interface TrialNoVerdict { outcome: TrialNoVerdictOutcome; phase: TrialPhase; reason: string; phases: TrialPhaseDurations }
-const trialCancelSignals: readonly string[] = ['SIGTERM', 'SIGINT', 'SIGHUP'];
-export class TrialCancelledError extends Error {
-  constructor(readonly reason: string) { super(`The trial was cancelled: ${reason}`); this.name = 'TrialCancelledError'; }
-}
 const trialRetries = 1;
-interface TrialGroup { files: string[]; status: number | null; signal: string | null; failed: string[] }
+export interface TrialGroup { files: string[]; status: number | null; signal: string | null; failed: string[] }
 export const trialTestGroupSize = 40;
 export function groupTestFiles(files: readonly string[], size = trialTestGroupSize): string[][] {
   const bound = Math.max(1, Math.floor(size)), groups: string[][] = [];
   for (let at = 0; at < files.length; at += bound) groups.push(files.slice(at, at + bound));
   return groups;
 }
-export { trialShardLanes };
 export function trialShardBreadth(cores: number, shards: number, affordableFiles: number | null = null): { lanes: number; breadth: number } {
   let lanes = Math.max(1, Math.min(trialShardLanes(cores), shards));
   let breadth = Math.max(1, Math.floor(cores / lanes));
@@ -446,175 +163,8 @@ export function shardTestFiles(files: readonly string[], lanes: number, duration
   }
   return shards.map(shard => shard.files).filter(shard => shard.length);
 }
-export const refreshedDurationsPath = (root: string, path: string) => join(stateDirectory(root), basename(path));
-const durationsIn = (text: string): Record<string, number> => { try { const files = (JSON.parse(text) as { files?: unknown } | null)?.files; return files && typeof files === 'object' ? files as Record<string, number> : {}; } catch { return {}; } };
-function durationRecords(records: string): { file: string; durationMs: number }[] {
-  const entries: { file: string; durationMs: number }[] = [];
-  for (const line of records.split('\n')) {
-    try { const record = JSON.parse(line) as { file?: unknown; durationMs?: unknown }; if (typeof record.file === 'string' && typeof record.durationMs === 'number' && Number.isFinite(record.durationMs)) entries.push({ file: record.file, durationMs: record.durationMs }); } catch { /* not a record */ }
-  }
-  return entries;
-}
-const checkoutDurations = async (worktree: string | null, root: string, path?: string, options?: { baseTip?: string; mergeSha?: string; selectorApproved?: boolean; run?: ChildRun }): Promise<Record<string, number>> => {
-  if (!path) return {};
-  const gitRev = options?.baseTip && !options.selectorApproved ? options.baseTip : !worktree ? options?.mergeSha : undefined;
-  const baselinePromise = gitRev && options?.run
-    ? Promise.resolve(options.run('git', ['-C', root, 'show', `${gitRev}:${path}`])).then(text => durationsIn(String(text)), () => ({}))
-    : worktree ? readFile(join(worktree, path), 'utf8').then(durationsIn, () => ({})) : Promise.resolve({});
-  const refreshedPromise = readFile(refreshedDurationsPath(root, path), 'utf8').then(durationsIn, () => ({}));
-  return Object.assign({}, ...await Promise.all([baselinePromise, refreshedPromise]));
-};
-async function refreshDurations(root: string, path: string, records: string, ran: readonly string[]): Promise<void> {
-  const file = refreshedDurationsPath(root, path), files = durationsIn(await readFile(file, 'utf8').catch(() => ''));
-  for (const record of durationRecords(records)) if (ran.includes(record.file)) files[record.file] = record.durationMs;
-  await mkdir(dirname(file), { recursive: true });
-  const temporary = `${file}.${randomUUID().slice(0, 8)}`;
-  await writeFile(temporary, `${JSON.stringify({ files }, null, 2)}\n`);
-  await rename(temporary, file);
-}
-export function slowestFile(records: string): { file: string; durationMs: number } | null {
-  let slowest: { file: string; durationMs: number } | null = null;
-  for (const record of durationRecords(records)) {
-    if (record.durationMs > (slowest?.durationMs ?? -1)) slowest = { file: record.file.slice(0, 300), durationMs: Math.round(record.durationMs) };
-  }
-  return slowest;
-}
-interface TrialCounts { passed: number; failed: number; files: number; slowest?: { file: string; durationMs: number } }
-export interface TrialStepReport { output?: string; tests?: TrialCounts }
-export const runnerDiagnosticTailLength = 1200;
-/** GY-4773: the test files a per-file runner's output (tests/helpers/bounded-tests.mjs) shows started and not ended. */
-export function runningFiles(out: string): string[] {
-  const running = new Set<string>();
-  for (const line of out.split('\n')) {
-    const mark = /^mainworks: test file (started|ended): (.+)$/.exec(line.trim());
-    if (mark?.[1] === 'started') running.add(mark[2]!); else if (mark) running.delete(mark[2]!);
-  }
-  return [...running];
-}
-export class TrialTimeoutError extends Error {
-  /** `running`: each test file still running at the deadline, as `file (shard N on host)` (GY-4773). */
-  constructor(readonly phase: 'install' | 'build' | 'selection' | 'tests', readonly durationMs: number, readonly logTail: string, readonly running: readonly string[] = []) {
-    super(`The trial timed out during its ${phase} after ${Math.round(durationMs / 1000)}s${running.length ? `; still running at the deadline: ${running.join(', ')}` : ''}`); this.name = 'TrialTimeoutError';
-  }
-}
-const runnerErrorLine = /\b(?:[A-Z]\w*)?Error(?:\s+\[[A-Z0-9_]+\])?:|\b(?:ERR_[A-Z0-9_]+|E(?:ACCES|ADDRINUSE|ADDRNOTAVAIL|AGAIN|AI_[A-Z0-9_]+|BADF|BUSY|CANCELED|CONN[A-Z]+|EXIST|FAULT|FBIG|HOST[A-Z]+|INTR|INVAL|IO|ISDIR|LOOP|MFILE|NAMETOOLONG|NET[A-Z]+|NFILE|NOENT|NOMEM|NOSPC|NOSYS|NOTCONN|NOTDIR|NOTEMPTY|NOTFOUND|NOTSUP|OVERFLOW|PERM|PIPE|PROTO[A-Z]*|RANGE|ROFS|TIMEDOUT|TXTBSY|WOULDBLOCK|XDEV)):/;
-const firstRunnerErrorLine = (outputTail: string): string | null => {
-  for (const raw of outputTail.replace(ansiEscape, '').split('\n')) {
-    const line = maskSecrets(raw).trim();
-    if (line && runnerErrorLine.test(line)) return line.slice(0, 300);
-  }
-  return null;
-};
-export class TrialRunnerError extends Error {
-  constructor(readonly phase: 'install' | 'build' | 'selection' | 'tests', readonly status: number | null, readonly signal: string | null, readonly files: string[], readonly finished: number, readonly outputTail: string, readonly mergeSha: string, readonly durationMs: number) {
-    const cause = phase === 'tests' && finished === 0 ? firstRunnerErrorLine(outputTail) : null;
-    super(`The trial's ${phase} runner exited (${signal ? `signal ${signal}` : `status ${status ?? 'unknown'}`}) naming no failing test${files.length ? `; ${finished} of its ${files.length} file(s) finished` : ''}${cause ? `: ${cause}` : ''}`); this.name = 'TrialRunnerError';
-  }
-}
-export class TrialReadOnlyError extends Error {
-  constructor(phase: string, readonly path: string) {
-    super(`${readOnlyTrialBlocker}: the trial's ${phase} could not write ${path}. This is a host or checkout-layout fault, not the head's: make it writable, then unblock the item`); this.name = 'TrialReadOnlyError';
-  }
-}
-export const trialHostFaultPrefix = 'Trial-host fault';
-export class TrialHostFaultError extends Error {
-  constructor(readonly phase: string, readonly host: string | null, reading?: string) {
-    super(host ? `${trialHostFaultPrefix}: the trial's ${phase} step could not fetch from ${host}, rerun included; this is the trial host's network, not the head's`
-      : `${trialHostFaultPrefix}: the trial's ${phase} step could not start its container: ${reading}; this is the trial host's load, not the head's`); this.name = 'TrialHostFaultError';
-  }
-}
-const trialSandboxFaultLead = `${trialHostFaultPrefix}: a nested sandbox could not start in the trial container`;
-export class TrialSandboxFaultError extends Error {
-  constructor(readonly phase: string, readonly line: string) {
-    super(`${trialSandboxFaultLead} during the ${phase} step (${line}); this is the trial host's AppArmor, not the head's: ${trialAppArmorFix}`); this.name = 'TrialSandboxFaultError';
-  }
-}
-export const trialSandboxFault = (error: unknown) => error instanceof Error && error.message.startsWith(trialSandboxFaultLead);
-export const trialHostFaultHost = (error: unknown): string | null =>
-  new RegExp(`^${trialHostFaultPrefix}: .* could not fetch from (\\S+), rerun included`).exec(error instanceof Error ? error.message : '')?.[1] ?? null;
-export class TrialNetworkPoolError extends Error {
-  constructor(readonly networks: number | null) {
-    super(`${trialHostFaultPrefix}: Docker could not create the trial's network (${addressPoolsSpent}); ${networks ?? 'an unknown number of'} Mainworks preview networks are on the trial host`); this.name = 'TrialNetworkPoolError';
-  }
-}
-export const trialNetworkPoolFault = (error: unknown): string | null =>
-  new RegExp(`^${trialHostFaultPrefix}: Docker could not create the trial's network .*; (.+) Mainworks preview networks`).exec(error instanceof Error ? error.message : '')?.[1] ?? null;
-const networkPoolFault = async (error: unknown, env: Record<string, string>) => (error instanceof Error ? error.message : String(error)).includes(addressPoolsSpent)
-  ? new TrialNetworkPoolError((error as { previewNetworks?: number | null }).previewNetworks ?? await previewNetworkCount(dockerEnvironment(env, { DOCKER_HOST: 'unix:///var/run/docker.sock' }))) : null;
-const localHost = /^(?:localhost|127\.[\d.]+|0\.0\.0\.0|::1|\[::1\])$/i;
-export function networkFaultHost(out: string): string | null {
-  const flat = out.replace(ansiEscape, '');
-  const marker = /\b(?:ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|ECONNREFUSED)\b|Failed to fetch|An error occurred in `next\/font`\.[^]{0,120}?\bTypeError:/.exec(flat);
-  if (!marker) return null;
-  const named = /\b(?:ENOTFOUND|EAI_AGAIN)\s+([\w.-]+)|\b(?:ECONNREFUSED|ETIMEDOUT|ECONNRESET)\s+([\w.-]+|\[[\da-f:]+\]):\d+/i.exec(flat);
-  const nearest = [...flat.matchAll(/https?:\/\/([\w.-]+)/g)].sort((a, b) => Math.abs(a.index! - marker.index) - Math.abs(b.index! - marker.index))[0]?.[1];
-  const host = named?.[1] ?? named?.[2] ?? (/Google Fonts|next\/font/.test(flat) ? 'fonts.googleapis.com' : nearest);
-  return host && !localHost.test(host) ? host : null;
-}
-export function readOnlyPath(out: string): string | null {
-  const flat = out.replace(ansiEscape, '').replace(/\n[ \t]*[|`]?(?:->)?[ \t]*/g, '');
-  const at = flat.search(/read-only file system/i);
-  if (at < 0) return null;
-  const from = Math.max(0, at - 600), phraseFrom = at - from, phraseTo = phraseFrom + 'read-only file system'.length;
-  return [...flat.slice(from, at + 300).matchAll(/[`'"](\/[^`'"\s]+)[`'"]/g)]
-    .map(match => ({ path: match[1]!, distance: match.index! + match[0].length <= phraseFrom ? phraseFrom - (match.index! + match[0].length) : match.index! - phraseTo }))
-    .sort((a, b) => a.distance - b.distance)[0]?.path ?? null;
-}
-export class TrialCleanupError extends Error {
-  constructor(readonly directory: string, readonly verdict: TrialRun | null, readonly cause: unknown, outcome: string) {
-    super(`The trial checkout ${directory} was not removed (${cause instanceof Error ? cause.message : String(cause)}); ${outcome}`); this.name = 'TrialCleanupError';
-  }
-}
-export class TrialEnvironmentError extends Error {
-  constructor(readonly root: string) {
-    super(`The trial's temporary root ${root} gained a node_modules, .git or package.json in or above it during the trial, so the trial's answer is no verdict`); this.name = 'TrialEnvironmentError';
-  }
-}
-export const noTestCheckConfigured = 'no test check configured';
-export type TrialCheckDeclaration = Pick<GateCheck, 'check' | 'command' | 'paths' | 'selection' | 'services'>;
-export type RepositoryTrialCheck = { check: string; argv: string[]; paths?: string[]; selection?: GateCheck['selection']; services?: GateCheck['services'] };
 const touchesPaths = (files: readonly string[], paths: readonly string[]) =>
   files.some(file => paths.some(path => file === path || (path.endsWith('/') && file.startsWith(path))));
-const checkCommandArgv = (command: string): string[] | null => {
-  const parts = command.trim().split(/\s+/).filter(Boolean);
-  return parts.length ? parts : null;
-};
-export function declaredPreMerge(text: string): { preMerge: TrialCheckDeclaration[] | null } | { refusal: string } {
-  let config: { delivery?: { mergeGate?: { preMerge?: unknown } } };
-  try { config = JSON.parse(text); } catch (error) { return { refusal: `mainworks.json is not valid JSON: ${error instanceof Error ? error.message : String(error)}` }; }
-  const declared = config?.delivery?.mergeGate?.preMerge;
-  if (declared === undefined || declared === null) return { preMerge: null };
-  const parsed = mergeGateSchema.shape.preMerge.safeParse(declared);
-  if (!parsed.success) return { refusal: `mainworks.json delivery.mergeGate.preMerge is invalid: ${parsed.error.issues.slice(0, 3).map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; ')}` };
-  for (const entry of parsed.data) {
-    if (!entry.selection) continue;
-    if (!checkCommandArgv(entry.selection.command)) return { refusal: `mainworks.json check ${entry.check} declares an empty selection command` };
-    try { new RegExp(entry.selection.pattern); } catch { return { refusal: `mainworks.json check ${entry.check} declares selection pattern ${JSON.stringify(entry.selection.pattern)}, which is no regular expression` }; }
-  }
-  return { preMerge: parsed.data };
-}
-export function repositoryTrialChecks(input: { preMerge?: readonly TrialCheckDeclaration[] | null; scripts?: Record<string, unknown> | null; manager?: { test: string[]; run: string[] } }): RepositoryTrialCheck[] {
-  const fromPolicy = (input.preMerge ?? [])
-    .filter(entry => entry.command && !/^(?:build|compile)$/i.test(entry.check))
-    .flatMap(entry => {
-      const argv = checkCommandArgv(entry.command!);
-      return argv ? [{ check: entry.check, argv, ...(entry.paths ? { paths: entry.paths } : {}), ...(entry.selection ? { selection: entry.selection } : {}), ...(entry.services ? { services: entry.services } : {}) }] : [];
-    });
-  if (fromPolicy.length) return fromPolicy;
-  const scripts = input.scripts ?? {}, fallback: RepositoryTrialCheck[] = [];
-  const { test, run } = input.manager ?? { test: ['npm', 'test'], run: ['npm', 'run'] };
-  if (typeof scripts.test === 'string') fallback.push({ check: 'test', argv: test });
-  if (typeof scripts.typecheck === 'string') fallback.push({ check: 'typecheck', argv: [...run, 'typecheck'] });
-  if (typeof scripts['test:browser'] === 'string') fallback.push({ check: 'test:browser', argv: [...run, 'test:browser'] });
-  return fallback;
-}
-export function trialTestGateStatus(root: string): { configured: true; via: 'checks'; checks: string[] } | { configured: false; detail: typeof noTestCheckConfigured } {
-  let preMerge: TrialCheckDeclaration[] | null = null, scripts: Record<string, unknown> | null = null;
-  try { preMerge = (JSON.parse(readFileSync(installedConfigPath(root, installedPathExists), 'utf8')) as { delivery?: { mergeGate?: { preMerge?: TrialCheckDeclaration[] } } }).delivery?.mergeGate?.preMerge ?? null; } catch { /* absent */ }
-  try { scripts = (JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { scripts?: Record<string, unknown> }).scripts ?? null; } catch { /* absent */ }
-  const checks = repositoryTrialChecks({ preMerge, scripts });
-  return checks.length ? { configured: true, via: 'checks', checks: checks.map(entry => entry.check) } : { configured: false, detail: noTestCheckConfigured };
-}
 export interface TrialRunMetrics {
   shardsPerHost: Record<string, number>;
   hostTemperatures: Record<string, number | null>;
@@ -676,198 +226,6 @@ export interface RunTrialInput {
   /** GY-4969: a check trial's build-machine slot, given up while a local part waits for this machine and taken back before the run goes on. */
   yieldHost?: { release: (line: string) => void; retake: () => Promise<void> };
 }
-const tailLength = 4000;
-/**
- * The log tail of a trial whose test groups named failing files and whose whole log outgrew the
- * tail (GY-1639): each failing group's own output, its command line and the end of what it printed
- * (the runner's `failing tests:` summary and the exit) after `trialCutLine`, sharing `tailLength` evenly. The whole
- * log's last characters are the last group's, and in a full selection that group passed, so they
- * named no failing cause. A group whose output carries a summary keeps that summary and its exit
- * line, not whatever it printed after (GY-1645), and a summary cut to its share starts at a whole
- * entry, its `test at` line, so the first test it names keeps its file whatever the command's length.
- */
-export function failureTail(outputs: readonly string[], length = tailLength): string {
-  const share = Math.floor((length - (outputs.length - 1)) / Math.max(1, outputs.length)), cut = `${trialCutLine}\n`;
-  return outputs.map(output => {
-    if (output.length <= share) return output;
-    const line = output.slice(0, output.indexOf('\n') + 1), command = line.length < share / 2 ? line : '';
-    const summary = failingSummary(output), exit = /\n(\[exit [^\n]*\])\s*$/.exec(output)?.[1];
-    const end = exit ? `\n${exit}` : '', room = Math.max(0, share - command.length - cut.length - end.length);
-    if (summary && summary.length <= room) return `${command}${cut}${summary}${end}`;
-    // Keep each test's name and first assertion/child error, before its long stack.
-    // Taking the end of the summary loses exactly the asset-startup diagnosis we need.
-    if (summary) {
-      const entries = summary.replace(ansiEscape, '').split(/(?=^test at )/m).filter(entry => /^test at /m.test(entry));
-      const perEntry = Math.floor((room - Math.max(0, entries.length - 1)) / Math.max(1, entries.length));
-      return `${command}${cut}${entries.map(entry => {
-        // node's spec reporter prints ChildProcessError's entire invocation before its
-        // stderr, then repeats the arguments in inspected properties after the stack.
-        // Read the stderr property independently so inline scripts cannot consume the share.
-        const childAt = entry.search(/\n  (?:ChildProcessError|Error \[ChildProcessError\]):/);
-        const stderr = /^    stderr: (?!'',?$)([\s\S]*?)(?=^    \w+:|^  }\s*$)/m.exec(entry)?.[1];
-        const useful = childAt >= 0 && stderr
-          ? `${entry.slice(0, childAt)}\n  ChildProcessError stderr: ${stderr.trim()}`
-          : entry;
-        return useful.slice(0, Math.max(0, perEntry)).trimEnd();
-      }).join('\n')}${end}`;
-    }
-    // GY-3305: a Playwright run keeps each failing test's heading, its error's first line and the
-    // run's counts — never the end of its output, which the web server's teardown noise owns. Whole
-    // entries in failure order, the earliest cut only when it alone outgrows the share.
-    const browser = playwrightFailures(output);
-    if (browser.length) {
-      const counts = output.split('\n').map(line => line.replace(ansiEscape, '')).findLast(line => playwrightCounts.test(line))?.trim() ?? '';
-      const entries = browser.map(failure => `${failure.file}:${failure.line} › ${failure.title}${failure.error ? `\n  ${failure.error.replace(/\n/g, '\n  ')}` : ''}`);
-      const roomForEntries = share - command.length - cut.length - end.length - (counts ? counts.length + 1 : 0);
-      const kept: string[] = [];
-      let used = 0;
-      for (const entry of entries) {
-        const left = roomForEntries - used - kept.length;
-        if (left <= 0) break;
-        kept.push(entry.length <= left ? entry : entry.slice(0, left - 1).trimEnd());
-        used += Math.min(entry.length, left);
-        if (entry.length > left) break;
-      }
-      return `${command}${cut}${kept.join('\n')}${counts ? `\n${counts}` : ''}${end}`;
-    }
-    const errorAt = output.search(/^.*(?:Error(?: \[[^\]]+\])?:|error:|bwrap:).*$/m);
-    if (errorAt >= 0) {
-      const first = output.slice(errorAt, errorAt + Math.floor(room / 2));
-      const last = output.slice(-Math.max(0, room - first.length - 1));
-      return `${command}${cut}${first}\n${last}`;
-    }
-    const kept = output.slice(-room), whole = kept.slice(kept.indexOf('\n') + 1);
-    return `${command}${cut}${whole}${end}`;
-  }).join('\n').slice(-length);
-}
-const testFile = /[\w./-]+\.(?:test|spec)\.[cm]?[jt]sx?/g;
-/** A Playwright failure summary heading: `  2) [chromium] › browser-tests/x.spec.ts:10:1 › title`. */
-const playwrightHeading = /^\s*\d+\)\s+(?:\[[^\]]+\]\s+›\s+)?([\w./-]+\.(?:spec|test)\.[cm]?[jt]sx?):(\d+):\d+\s+›\s+(.+?)\s*$/;
-/** Playwright's end-of-run count line: `  89 passed, 2 failed (2.1m)`. */
-const playwrightCounts = /^\s*\d+ (?:passed|failed|flaky|skipped|interrupted|did not run)\b/;
-/**
- * One failure a Playwright run's output names (GY-3305): the spec file and line its summary heading
- * carries, the test title, and the first line of the error block that follows the heading — the
- * identity a browser run must keep in its verdict and records when its teardown noise (web-server
- * shutdown warnings, pool-end errors) crowds the log's tail. Only the numbered summary headings
- * name the file; the run's `✘` progress lines carry the title alone.
- */
-interface PlaywrightFailure { file: string; line: number; title: string; error: string | null }
-/** Every failure a Playwright run's output names, in log order, deduplicated by file, line and title. */
-function playwrightFailures(log: string): PlaywrightFailure[] {
-  const lines = log.split('\n').map(line => line.replace(ansiEscape, ''));
-  const failures: PlaywrightFailure[] = [];
-  for (let at = 0; at < lines.length; at++) {
-    const heading = playwrightHeading.exec(lines[at]!);
-    if (!heading) continue;
-    // The error block sits between the heading and the next heading or the counts line; keep the
-    // full multiline assertion message (Error, Locator, Expected, Received, spec line) up to the cap (GY-4089).
-    const block: string[] = [];
-    for (let next = at + 1; next < lines.length; next++) {
-      const line = lines[next]!;
-      if (playwrightHeading.test(line) || playwrightCounts.test(line)) break;
-      block.push(line.trimEnd());
-    }
-    const first = block.findIndex(line => line.trim().length > 0);
-    let error: string | null = null;
-    if (first >= 0) {
-      let last = block.length - 1;
-      while (last > first && !block[last]!.trim()) last--;
-      const slice = block.slice(first, last + 1);
-      const baseIndent = Math.min(...slice.filter(line => line.trim()).map(line => line.length - line.trimStart().length));
-      error = slice.map(line => (line ? line.slice(baseIndent) : '')).join('\n').slice(0, trialAssertionBound).trimEnd();
-    }
-    const failure = { file: heading[1]!, line: Number(heading[2]), title: heading[3]!, error };
-    if (!failures.some(seen => seen.file === failure.file && seen.line === failure.line && seen.title === failure.title)) failures.push(failure);
-  }
-  return failures;
-}
-/**
- * The failing files a runner log names, for a runner whose records are missing. A file-level
- * failure is a `not ok`/`✖` line carrying the path; a failing case inside a file is reported as
- * `✖ <case title>` and its file only on the `test at example.test.ts:line:col` line that follows,
- * so both are read (GY-1549: reading only the first kind counted every such file as passed). Given
- * the files the runner ran, only those count (GY-1645): a name printed inside a test's own output,
- * such as a fixture's `test at example.test.ts:1:1` in an assertion message, is no failing file.
- */
-function failingFilesInLog(out: string, ran?: readonly string[]): string[] {
-  const files = new Set<string>();
-  for (const line of out.split('\n')) {
-    if (/not ok|✖|FAIL/.test(line)) for (const file of line.match(testFile) ?? []) files.add(file);
-    const located = /^\s*test at ([\w./-]+\.(?:test|spec)\.[cm]?[jt]sx?):\d+:\d+/.exec(line);
-    if (located) files.add(located[1]!);
-  }
-  return [...new Set([...files].flatMap(file => ran ? ran.filter(path => file === path || file.endsWith(`/${path}`)) : [file]))];
-}
-const fileLevelFailure = /^[\w./-]+\.(?:test|spec)\.[cm]?[jt]sx?$/;
-const timeoutFailure = /timed?\s*out|Timeout of \d+m?s exceeded/i;
-/**
- * GY-2960: the failing files and cases a repository check's node:test / TAP output names — up to
- * ten files (`test at file:line`, `✖`/`not ok` carrying a path), the first failing case in log
- * order, and whether every named case's nearby output is only a time-out (load, not a regression).
- */
-export function repositoryCheckFailure(log: string): { files: string[]; cases: string[]; firstCase: string | null; timedOut: boolean } {
-  // GY-3305: a browser run's failures arrive as Playwright's summary headings, each with its error
-  // block — read as test identities, so the failing spec and its error ride in the verdict's own
-  // fields and survive whatever the log's tail ends up holding.
-  const browser = playwrightFailures(log);
-  const files = [...new Set([...failingFilesInLog(log), ...browser.map(failure => failure.file)])].slice(0, 10);
-  const node = parseFailedTests(log).filter(name => !fileLevelFailure.test(name));
-  const cases = [...new Set([...node, ...browser.map(failure => `${failure.file}:${failure.line} › ${failure.title}`)])];
-  let firstCase: string | null = null;
-  for (const raw of log.split('\n')) {
-    const line = raw.replace(ansiEscape, '').trimEnd();
-    const spec = /^\s*✖ (.+?) \(\d+(?:\.\d+)?m?s\)(?:\s+#.*)?$/.exec(line);
-    const tap = /^\s*not ok \d+ - (.+?)(\s+#\s+(?:TODO|SKIP)\b.*)?$/i.exec(line);
-    const name = (spec?.[1] ?? (tap && !tap[2] ? tap[1] : null))?.trim() ?? null;
-    if (name && name.length <= 500 && !fileLevelFailure.test(name)) { firstCase = name; break; }
-  }
-  if (firstCase === null && browser.length) {
-    const first = browser[0]!;
-    firstCase = `${first.file}:${first.line} › ${first.title}${first.error ? `: ${first.error}` : ''}`.slice(0, trialAssertionBound);
-  }
-  // A browser failure is a time-out only when its own error block says so: an assertion whose call
-  // log merely mentions a wait timeout is a failure, not load.
-  const timedOut = (node.length > 0 || browser.length > 0)
-    && node.every(name => {
-      const at = log.indexOf(name);
-      return timeoutFailure.test(at < 0 ? name : log.slice(Math.max(0, at - 80), at + 400));
-    })
-    && browser.every(failure => failure.error !== null && timeoutFailure.test(failure.error.split('\n')[0]!));
-  return { files, cases, firstCase, timedOut };
-}
-/** The runner's per-file records (`--durations FILE`, the runner records): one JSON line per file that ran, with whether it passed. */
-export function runnerRecords(text: string): { file: string; passed: boolean }[] {
-  return text.split('\n').flatMap(line => {
-    try { const record = JSON.parse(line) as { file?: unknown; passed?: unknown }; return typeof record.file === 'string' ? [{ file: record.file, passed: record.passed !== false }] : []; }
-    catch { return []; }
-  });
-}
-
-/** What a failed attempt's error was, beyond its own fields: the phase it ended in and every phase's time so far (GY-1832). */
-const attemptContext = new WeakMap<object, { phase: TrialPhase; phases: TrialPhaseDurations; attempts?: TrialNoVerdict[]; host?: string; cpu?: string[] }>();
-/**
- * The outcome of a trial attempt that rejected (GY-1832): a timeout, a cancelled runner child or a
- * host failure, with the phase it was in, the reason and the phases' times. A runner child ended
- * by `trialCancelSignals` is cancelled; every other rejection, whatever its class, is the host's.
- */
-function trialNoVerdict(error: unknown): TrialNoVerdict {
-  const context = typeof error === 'object' && error ? attemptContext.get(error) : undefined;
-  const phases = context?.phases ?? { install: 0, build: 0, selection: 0, tests: 0 }, reason = errorMessage(error).slice(0, 900);
-  if (error instanceof TrialTimeoutError) return { outcome: 'timeout', phase: error.phase, reason, phases };
-  if (error instanceof TrialCancelledError) return { outcome: 'cancelled', phase: context?.phase ?? 'tests', reason, phases };
-  if (error instanceof TrialRunnerError) return { outcome: error.signal && trialCancelSignals.includes(error.signal) ? 'cancelled' : 'host-failure', phase: error.phase, reason, phases };
-  return { outcome: 'host-failure', phase: context?.phase ?? 'install', reason, phases };
-}
-/** Every attempt of a trial that ended with `error` and reached no verdict, oldest first (GY-1832); one entry for an error no retry wrapped. */
-export const trialAttempts = (error: unknown): TrialNoVerdict[] => (typeof error === 'object' && error ? attemptContext.get(error)?.attempts : undefined) ?? [trialNoVerdict(error)];
-export const trialErrorDiagnostics = (error: unknown): { host?: string; cpu?: string[] } => { const ctx = typeof error === 'object' && error ? attemptContext.get(error) : undefined; return { ...(ctx?.host ? { host: ctx.host } : {}), ...(ctx?.cpu?.length ? { cpu: ctx.cpu } : {}) }; };
-/** Attaches `attempts` (and any host/cpu diagnostics) to a trial error so its record carries every attempt the run made (GY-3159, GY-4621). */
-export function setTrialAttempts(error: unknown, attempts: TrialNoVerdict[], diagnostics?: { host?: string; cpu?: string[] }): void {
-  if (typeof error !== 'object' || !error || !attempts.length) return;
-  const last = attempts.at(-1)!;
-  attemptContext.set(error, { ...(attemptContext.get(error) ?? { phase: last.phase, phases: last.phases }), attempts, ...(diagnostics?.host ? { host: diagnostics.host } : {}), ...(diagnostics?.cpu?.length ? { cpu: diagnostics.cpu } : {}) });
-}
 
 /** Runs `runTrialAttempt`, retrying once (`trialRetries`) on host/timeout/cancel no-verdict errors (GY-1832). */
 export async function runTrial(given: RunTrialInput): Promise<TrialRun> {
@@ -915,7 +273,57 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
   let env: Record<string, string>, wrapper: string[], unqueued: string[] | undefined, boundary: ReturnType<typeof trialContainerBoundary>, runImage: string | undefined;
   let dependencies: string | null = null, warm: string | null = null, caches = '';
   let localPrepared = false, localDepsReady = false, localBuilt = false;
-  const makeGate = () => { let wait: Promise<void> | null = null; return async (fn: () => Promise<void>) => { while (wait) await wait; let done!: () => void; wait = new Promise<void>(resolve => { done = resolve; }); try { await fn(); } finally { wait = null; done(); } }; };
+  // GY-5079: the attempt's runner output and environment steps live beside their concerns; they share this attempt's state through `attempt`.
+  const attempt: TrialAttempt = {
+    get input() { return input; }, get run() { return run; }, get now() { return now; }, get startedAt() { return startedAt; },
+    get deadline() { return deadline; }, get signal() { return signal; }, set signal(value) { signal = value; },
+    get joined() { return joined; }, set joined(value) { joined = value; }, get log() { return log; }, get e2e() { return e2e; },
+    get testCache() { return testCache; }, set testCache(value) { testCache = value; }, get remaining() { return remaining; },
+    get tail() { return tail; }, get isTimedOut() { return isTimedOut; }, get enter() { return enter; }, get timeoutError() { return timeoutError; },
+    get hostSteps() { return hostSteps; }, get stepLabel() { return stepLabel; }, set stepLabel(value) { stepLabel = value; },
+    get stepAt() { return stepAt; }, set stepAt(value) { stepAt = value; }, get e2eStep() { return e2eStep; }, set e2eStep(value) { e2eStep = value; },
+    get closeStep() { return closeStep; }, get stepSeconds() { return stepSeconds; }, get imageWait() { return imageWait; },
+    get enterStep() { return enterStep; }, get checkout() { return checkout; }, set checkout(value) { checkout = value; }, get roots() { return roots; },
+    get home() { return home; }, set home(value) { home = value; }, get temporary() { return temporary; }, set temporary(value) { temporary = value; },
+    get place() { return place; }, set place(value) { place = value; }, get worktree() { return worktree; }, set worktree(value) { worktree = value; },
+    get guarded() { return guarded; }, set guarded(value) { guarded = value; }, get env() { return env; }, set env(value) { env = value; },
+    get wrapper() { return wrapper; }, set wrapper(value) { wrapper = value; },
+    get unqueued() { return unqueued; }, set unqueued(value) { unqueued = value; },
+    get boundary() { return boundary; }, set boundary(value) { boundary = value; },
+    get runImage() { return runImage; }, set runImage(value) { runImage = value; },
+    get dependencies() { return dependencies; }, set dependencies(value) { dependencies = value; },
+    get warm() { return warm; }, set warm(value) { warm = value; }, get caches() { return caches; }, set caches(value) { caches = value; },
+    get localPrepared() { return localPrepared; }, set localPrepared(value) { localPrepared = value; },
+    get localDepsReady() { return localDepsReady; }, set localDepsReady(value) { localDepsReady = value; },
+    get localBuilt() { return localBuilt; }, set localBuilt(value) { localBuilt = value; }, get slotGate() { return slotGate; },
+    get readyGate() { return readyGate; },
+    get localFallbackSlot() { return localFallbackSlot; }, set localFallbackSlot(value) { localFallbackSlot = value; },
+    get localFallbackSlotDepth() { return localFallbackSlotDepth; }, set localFallbackSlotDepth(value) { localFallbackSlotDepth = value; },
+    get localFallbackPreviousStep() { return localFallbackPreviousStep; }, set localFallbackPreviousStep(value) { localFallbackPreviousStep = value; },
+    get hostYielded() { return hostYielded; }, set hostYielded(value) { hostYielded = value; },
+    get firstRemoteStepIndex() { return firstRemoteStepIndex; },
+    get remoteTrial() { return remoteTrial; }, set remoteTrial(value) { remoteTrial = value; },
+    get trialRunHost() { return trialRunHost; }, set trialRunHost(value) { trialRunHost = value; }, get stepLabelFor() { return stepLabelFor; },
+    get onRemoteLog() { return onRemoteLog; }, get gitAt() { return gitAt; }, get gitRoot() { return gitRoot; }, get gitShow() { return gitShow; },
+    get readCheckoutFile() { return readCheckoutFile; }, get keptSha() { return keptSha; }, get keptEntry() { return keptEntry; },
+    get kept() { return kept; }, set kept(value) { kept = value; }, get reused() { return reused; }, set reused(value) { reused = value; },
+    get releaseKeptLock() { return releaseKeptLock; }, set releaseKeptLock(value) { releaseKeptLock = value; },
+    get releaseKeptUse() { return releaseKeptUse; }, set releaseKeptUse(value) { releaseKeptUse = value; },
+    get e2eOverlay() { return e2eOverlay; }, set e2eOverlay(value) { e2eOverlay = value; },
+    get proofOverlay() { return proofOverlay; }, set proofOverlay(value) { proofOverlay = value; },
+    get needsExclusive() { return needsExclusive; }, set needsExclusive(value) { needsExclusive = value; }, get diffFromE2e() { return diffFromE2e; },
+    get editedProofFiles() { return editedProofFiles; }, get nearCheckoutRoot() { return nearCheckoutRoot; }, get child() { return child; },
+    get hostEnded() { return hostEnded; }, get toolchainStartFailed() { return toolchainStartFailed; }, get readOnly() { return readOnly; },
+    get fetching() { return fetching; }, get runnerFailure() { return runnerFailure; }, get failBuild() { return failBuild; },
+    get holds() { return holds; }, get remoteEnded() { return remoteEnded; }, get remoteStep() { return remoteStep; },
+    get packageScripts() { return packageScripts; }, set packageScripts(value) { packageScripts = value; },
+    get nodePackage() { return nodePackage; }, set nodePackage(value) { nodePackage = value; },
+    get manager() { return manager; }, set manager(value) { manager = value; },
+    get affected() { return affected; }, set affected(value) { affected = value; }, get ensureLocalReady() { return ensureLocalReady; },
+    get cpu() { return cpu; }
+  };
+  const { output, exitCode, endedOf, child, hostEnded, toolchainStartFailed, readOnly, fetching, runnerFailure, finish, failBuild, holds, remoteEnded, remoteStep, scan, finishTests, withRestoredOverlay } = trialAttemptLog(attempt);
+  const { makeGate, readHostsFor, rereadHot, openRemoteSession, recordHeat, clear, withLocalFallbackSlot, runLocalFallback, prepare, image, prepareRemote, installAndBuild, ensureLocalReady, withServices, remoteTrialReady, onHost } = trialAttemptEnvironment(attempt);
   const slotGate = makeGate(), readyGate = makeGate();
   let localFallbackSlot: HeldSlot | null = null, localFallbackSlotDepth = 0, localFallbackPreviousStep = stepLabel, hostYielded = false;
   // GY-4176: step indices start at 9001 (within 1..9999) so step record files never collide with shard files.
@@ -923,22 +331,6 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
   let remoteTrial: { host: string; shortHost: string; reading: HostReading; transport: ShardSshSession; session: ReturnType<typeof remoteShardSession>; stepIndex: number } | null = null, trialRunHost = machineName(hostname()), shardTransport: ShardSshSession | undefined; // GY-4839: the tests step's shard transport, closed by the trial too when the step throws before its own end
   const stepLabelFor = (label: string, localOnly = false) => remoteTrial && !localOnly ? `${label} on ${remoteTrial.shortHost}` : label;
   const onRemoteLog = (line: string) => { log.push(line); input.onLog?.(line); };
-  const readHostsFor = (transport: ShardSshSession, cores = cpu.cores(), hostsFile?: string) =>
-    (named: readonly string[]) => (input.remote?.read ?? ((targets, shared) => readShardHosts(targets, run, cores, shared, hostsFile)))(named, transport);
-  const rereadHot = (readHosts: (named: readonly string[]) => Promise<HostReading[]>, initial: readonly HostReading[], eligible?: (reading: HostReading) => boolean) =>
-    rereadHotHosts(initial, async named => (await readHosts(named)).slice(1), { delayMs: input.remote?.heatRereadMs, sleep: input.remote?.heatSleep, ...(eligible ? { eligible } : {}), signal });
-  const readRemoteHost = async (transport: ShardSshSession, target: string, shortHost: string, extra?: (reading: HostReading) => string | null): Promise<{ reading: HostReading } | { why: string }> => {
-    const reading = (await readHostsFor(transport)([target]))[1];
-    const why = !reading ? 'away' : !readyHost(reading) ? hostNotReadyReason(reading) : extra?.(reading) ?? null;
-    if (!why) return { reading: reading! };
-    if (reading && isOverloadedHost(reading)) input.onTiming?.(`placement: skipped ${shortHost} (${overloadedHostReason(reading)})`, 0);
-    return { why };
-  };
-  const openRemoteSession = (transport: ShardSshSession | undefined, hosts: HostReading[], extra: Partial<Parameters<typeof remoteShardSession>[0]> = {}) =>
-    remoteShardSession({ root: input.root, sha: input.mergeSha, baseTip: input.baseTip, image: runImage ?? trialImage(), run, deadline, signal, transport, hosts, onWait: imageWait, silenceMs: input.remote?.silenceMs, silencePollMs: input.remote?.silencePollMs, hostsFile: input.remote?.hostsFile,
-      withHostStep: (target, body) => hostSteps.run(target, stepLabel, body), ...extra });
-  const recordHeat = (kind: 'check' | 'shard', count: number, hosts: string[]) =>
-    recordHeatFallback(input.root, { kind, count, at: new Date().toISOString(), hosts }).catch(() => {});
   const gitAt = (cwd: string, args: string[], signal?: AbortSignal) =>
     Promise.resolve(run('git', ['-C', cwd, ...args], { timeoutMs: remaining(), ...(signal ? { signal } : {}) })).then(String);
   const gitRoot = (args: string[], signal?: AbortSignal) => gitAt(input.root, args, signal);
@@ -947,14 +339,6 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
   const readCheckoutFile = (path: string, fromGit = !localPrepared) => fromGit ? gitShow(path) : readFile(join(worktree, path), 'utf8');
   const resultKeys = (targetFiles: readonly string[]) =>
     localPrepared ? testResultKeys(worktree, targetFiles, dependencies!) : testResultKeysFromGit(input.root, input.mergeSha, targetFiles, dependencies!);
-  const initDependencyCache = async (chosenImage: string, withWarm: boolean) => {
-    if (!input.caches) return;
-    const lockfile = await gitShow('package-lock.json').catch(() => gitShow('pnpm-lock.yaml')).catch(() => null);
-    if (lockfile === null) return;
-    caches = resolve(input.root, (await gitRoot(['rev-parse', '--git-common-dir'])).trim());
-    dependencies = dependencyKey(chosenImage, lockfile);
-    if (withWarm) warm = warmDependencies(caches, dependencies);
-  };
   // GY-3640: a caching trial runs in its commit's kept built tree (keptBaseBuild), reused by later passes.
   const keptSha = input.caches ? input.mergeSha.toLowerCase() : null;
   const keptEntry = keptSha ? keptBaseBuild(input.base, keptSha) : null;
@@ -965,501 +349,11 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     : [];
   const editedProofFiles = (cwd: string) => diffFromE2e(cwd, input.candidateProofFiles ?? [], 'M');
   const nearCheckoutRoot = () => trialCheckoutRoot(input.checkoutRoots ?? trialCheckoutRoots(), input.minFreeBytes ?? defaultWorktreeRootMinFreeGb * 1e9, input.probe, input.checkoutRoots ? [] : undefined);
-  const enterKeptTree = async (): Promise<boolean> => {
-    e2eOverlay = input.e2eProofs?.length ? await diffFromE2e(input.root, ['e2e/', 'tests/']) : [];
-    proofOverlay = await editedProofFiles(input.root);
-    needsExclusive = e2eOverlay.length > 0 || proofOverlay.length > 0;
-    let waited = false; const held = await acquireKeptBaseBuild({ base: input.base, sha: keptSha!, entry: keptEntry!, needsExclusive, deadline, now, signal, nearRoot: nearCheckoutRoot, gitAt, gitRoot, onTimeout: detail => timeoutError('install', detail), onWait: () => { if (!waited) { waited = true; input.onStep?.('waiting for base build'); } } });
-    if (waited) input.onStep?.(stepLabel);
-    if (!held) { needsExclusive = false; e2eOverlay = []; proofOverlay = []; return false; }
-    ({ tree: worktree, reused, releaseLock: releaseKeptLock, releaseUse: releaseKeptUse } = held);
-    kept = worktree;
-    return true;
-  };
-  const clear = async (directory: string) => {
-    if (directory === place) return clearTrialCheckout(directory);
-    try { await removeTree(directory); } finally { await rm(tempOwnerMarker(directory), { force: true }).catch(() => {}); }
-  };
-  // GY-4176: acquire a Lead heavy-job slot only for local-only parts or host-drop fallbacks of a remote trial.
-  const withLocalFallbackSlot = async <T>(step: string, part: () => Promise<T>): Promise<T> => {
-    if (!input.trialHost) return part();
-    const slots = await import('../master/verification-slots.js');
-    await slotGate(async () => {
-      if (localFallbackSlotDepth > 0) { localFallbackSlotDepth++; return; }
-      localFallbackPreviousStep = stepLabel;
-      const directory = input.slotsDirectory ?? setting(slots.slotsDirectoryVariable);
-      if (directory) {
-        localFallbackSlot = input.keepGoing ? await slots.takeIdleSlot(directory, input.localSlot ?? 'builder trial check', setting(slots.projectVariable), signal, undefined,
-          { onWait: line => { if (!hostYielded && input.yieldHost) { hostYielded = true; input.yieldHost.release(line); } } }) : await slots.acquireVerificationSlot({
-          directory, label: slots.testMergeLabel(input.key ?? input.mergeSha.slice(0, 12)), project: setting(slots.projectVariable), step,
-          onWait: () => enterStep(slots.waitStep(directory)),
-          signal, drainable: true,
-        });
-      }
-      enterStep(`${step} on this machine`);
-      localFallbackSlotDepth++;
-    });
-    let finished = false;
-    try { const result = await (localFallbackSlot ? inheritedVariables.run({ ...inheritedVariables.getStore(), [slots.heldVariable]: '1' }, part) : part()); finished = true; return result; } // a nested heavy job takes no second slot
-    finally {
-      if (--localFallbackSlotDepth === 0) {
-        localFallbackSlot?.release(); localFallbackSlot = null; enterStep(localFallbackPreviousStep);
-        // The build machine is taken back only when the run goes on there: not after a host-drop fallback finished it here, a failure or an abort.
-        if (hostYielded) { hostYielded = false; if (finished && step !== 'host-drop fallback' && !input.signal?.aborted) await input.yieldHost!.retake(); }
-      }
-    }
-  };
-  const runLocalFallback = <T>(build: boolean, step: string, part: () => Promise<T>) =>
-    withLocalFallbackSlot(step, async () => { await ensureLocalReady({ build }); return part(); });
-  const prepare = async () => {
-    if (localPrepared) return;
-    checkout ??= await allocateSessionCheckout(input.base, 'trial', input.key ?? 'trial', input.mergeSha, randomUUID());
-    worktree = checkout.worktree;
-    if (!input.temporaryRoots) await mkdir(durableTemporaryRoot(), { recursive: true }).catch(() => {});
-    const root = trialTemporaryRoot(checkout.directory, roots);
-    if (root !== checkout.directory) guarded = root;
-    temporary = await mkdtemp(join(root, trialTemporaryPrefix)); await chmod(temporary, trialTemporaryMode); await writeTempOwner(temporary);
-    home = await mkdtemp(join(root, 'gy-h')); await writeTempOwner(home);
-    const { XDG_RUNTIME_DIR: _runtime, DBUS_SESSION_BUS_ADDRESS: _bus, ...hostEnv } = trialEnvironment(input.environment);
-    env = { ...hostEnv, ...trialTemporaryVariables(temporary!), ...trialHomeVariables(home, input.environment, true) };
-    assertIsolatableHostControlEndpoints({ ...process.env, ...input.environment });
-    if (!keptEntry || !await enterKeptTree()) {
-      const near = await nearCheckoutRoot();
-      if (near) { place = await mkdtemp(join(near, trialCheckoutPrefix)); await writeTempOwner(place); worktree = join(place, 'checkout'); }
-      await gitRoot(['worktree', 'add', '--detach', worktree, input.mergeSha], signal);
-    }
-    localPrepared = true;
-  };
-  // GY-3275, GY-3420: build repository trial Dockerfile image (base tip, or head when introducing/replacing/gating).
-  const image = async (options?: { keepStep?: boolean }): Promise<TrialRun | undefined> => {
-    const buildImg = (tip: string) => repositoryTrialImage({ root: input.root, tip, scratch: temporary!, env, run, timeoutMs: remaining(),
-      log: line => log.push(line), ...(options?.keepStep ? {} : { onStep: (label: string) => enterStep(label) }) });
-    const changed = input.changedFiles.includes(trialDockerfile);
-    let own: string | null = null;
-    if (changed) {
-      try { own = await buildImg(input.mergeSha); }
-      catch (error) {
-        if (!(error instanceof TrialRepositoryImageError)) throw error;
-        log.push(`this head's ${trialDockerfile} does not build: ${error.detail}`);
-        enter('build');
-        return failBuild([trialDockerfile]);
-      }
-    }
-    const deleted = changed && own === null;
-    let imageTip = input.key === gateTrialKey ? input.mergeSha : deleted ? null : input.baseTip ?? null;
-    if (imageTip === null && !deleted) imageTip = (await gitRoot(['rev-parse', '--verify', '--quiet', `${input.mergeSha}^1`]).catch(() => '')).trim().toLowerCase() || null;
-    let chosen: string | null = null;
-    try { chosen = (imageTip ? await buildImg(imageTip) : null) ?? own; }
-    catch (error) {
-      if (!changed || !(error instanceof TrialRepositoryImageError)) throw error;
-      log.push(`the base tip's ${trialDockerfile} does not build and this head replaces it: the trial runs in this head's image`);
-      chosen = own;
-    }
-    await initDependencyCache(chosen ?? trialImage(), true);
-    // GY-4226: give concurrent local trials sharing a kept tree their own private .mainworks bind mount.
-    const keptOverlays: [string, string][] = kept ? [[await mkdtemp(join(checkout!.directory, 'state-')), join(kept, '.mainworks')]] : [];
-    if (kept) await mkdir(join(kept, '.mainworks'), { recursive: true });
-    boundary = trialContainerBoundary([checkout!.directory, place, kept, temporary, home], [...trialContainerDependencies(input.root), ...(warm ? [warm] : [])], Date.now() + remaining(), { ...await trialLoad(input.root, input.key === gateTrialKey ? 'gate' : 'merge', cpu.cores(), input.cores ?? availableParallelism()), owner: trialStartOwner(input.root, input.mergeSha) }, chosen ?? undefined, keptOverlays);
-    wrapper = boundary(); unqueued = boundary(undefined, false); runImage = chosen ?? undefined;
-  };
-  const output = (error: unknown) => { const f = error as { stdout?: unknown; stderr?: unknown; message?: string }; return `${typeof f.stdout === 'string' ? f.stdout : ''}${typeof f.stderr === 'string' ? f.stderr : ''}` || String(f.message ?? error); };
-  const ending = (error: unknown) => { const f = error as { status?: number | null; signal?: string | null; cause?: unknown }; const cause = f.cause instanceof Error ? f.cause.message : f.cause === undefined ? null : String(f.cause); return `[exit ${f.signal ? `signal ${f.signal}` : `status ${f.status ?? 'unknown'}`}${cause ? `: ${cause}` : ''}]`; };
-  const exitCode = (ended: { status: number | null; signal: string | null; cause: unknown }) =>
-    ended.cause !== undefined ? -1 : typeof ended.status === 'number' ? ended.status : ended.signal ? 128 + (constants.signals[ended.signal as NodeJS.Signals] ?? 0) : -1;
-  type Ended = { ok: boolean; out: string; status: number | null; signal: string | null; cause: unknown };
-  const endedOf = (error: unknown, out: string): Ended => {
-    const failed = error as { status?: number | null; signal?: string | null; cause?: unknown };
-    let status = typeof failed.status === 'number' ? failed.status : null, signal: string | null = failed.signal ?? null;
-    if (signal === null && status !== null && status > 128 && status < 160) {
-      const name = (Object.entries(constants.signals) as [string, number][]).find(([, value]) => value === status! - 128)?.[0] ?? null;
-      if (name) { signal = name; status = null; }
-    }
-    return { ok: false, out, status, signal, cause: failed.cause };
-  };
-  const child = async (phase: TrialTimeoutError['phase'], command: string, args: string[], options: { env?: NodeJS.ProcessEnv; entries?: string[]; wrapper?: string[]; imageResent?: boolean } = {}): Promise<Ended> => {
-    const entries = options.entries ?? log, cpuBefore = cpu.sample();
-    let out: string;
-    if (signal?.aborted) throw signal.reason;
-    try { out = String(await run(command, args, { group: true, cwd: worktree, env: (options.env ?? env) as Record<string, string>, timeoutMs: remaining(), ...(options.wrapper ?? wrapper ? { wrapper: options.wrapper ?? wrapper } : {}), ...(signal ? { signal } : {}) })); }
-    catch (error) {
-      const out = output(error), ended = endedOf(error, out);
-      const timedOut = isTimedOut(error) || now() >= deadline || repositoryCheckFailure(out).timedOut || /Timed out waiting \d+ms from config\.webServer|file timed out|file timeout/i.test(out);
-      cpu.finish(stepLabel, cpuBefore, timedOut, line => entries.push(line));
-      if (timedOut && heatWaitSeconds(out) > 60) { entries.push(`$ ${command} ${args.join(' ')}\n${out}`); throw new TrialHeatError(stepLabel, heatWaitSeconds(out)); }
-      entries.push(`$ ${command} ${args.join(' ')}\n${out}\n${ending(ended)}`);
-      if (isTimedOut(error) || now() >= deadline) throw timeoutError(phase);
-      const missing = missingImageFault(out);
-      if (missing && !options.imageResent) {
-        entries.push(`[rerun] the ${phase} step found ${missing.reason}; provisioning it and running the step once more`);
-        await input.ensureTrialImage?.().catch(() => {});
-        return child(phase, command, args, { ...options, imageResent: true });
-      }
-      if (missing) { const reason = `${missing.reason} on ${hostname()}`; await benchHost(localBenchKey, reason, missing.image ? { image: missing.image } : {}).catch(() => {}); throw new TrialHostFaultError(phase, null, reason); }
-      const fault = trialContainerFault(out);
-      if (fault) throw new TrialHostFaultError(phase, null, fault.slice(fault.indexOf(': ') + 2));
-      const denied = nestedSandboxDenied.exec(out.replace(ansiEscape, ''));
-      if (denied) throw new TrialSandboxFaultError(phase, denied[0]);
-      return ended;
-    }
-    cpu.finish(stepLabel, cpuBefore, now() >= deadline, line => entries.push(line));
-    entries.push(`$ ${command} ${args.join(' ')}\n${out}`);
-    if (now() >= deadline) throw timeoutError(phase);
-    return remoteEnded({ ok: true, out, status: 0 });
-  };
-  const hostEnded = (ended: Ended) => !ended.ok && (ended.signal !== null || ended.cause !== undefined);
-  const wrapperExecFailed = /^bwrap: execvp (?:node|npm|npx): No such file or directory\s*$/m;
-  const toolchainStartFailed = (ended: Ended) => !ended.ok && (() => {
-    const diagnostic = ended.out.replace(ansiEscape, '');
-    return wrapperExecFailed.test(diagnostic) || /^(?:mise ERROR (?:Config files in .+ are not trusted|No version is set for tool (?:node|npm|npx))\s*$|.*(?:env:|sh:)\s+(?:(?:line )?\d+:\s+)?['‘"]?(?:node|npm|npx)['’"]?:\s+(?:command not found|not found|No such file or directory)\s*$)/m.test(diagnostic);
-  })();
-  const readOnly = (phase: string, ended: Ended) => {
-    if (ended.ok) return;
-    const path = readOnlyPath(ended.out), granted = [checkout?.directory ?? null, place, kept, temporary, home].filter((directory): directory is string => !!directory);
-    if (path && granted.some(directory => path === directory || path.startsWith(`${directory}/`))) throw new TrialReadOnlyError(phase, path);
-  };
-  const fetching = async (phase: string, step: () => Promise<Ended>): Promise<Ended> => {
-    const first = await step();
-    if (first.ok || !networkFaultHost(first.out)) return first;
-    log.push(`[rerun] the ${phase} step failed fetching from ${networkFaultHost(first.out)}; running it once more`);
-    const again = await step(), host = again.ok ? null : networkFaultHost(again.out);
-    if (host) throw new TrialHostFaultError(phase, host);
-    return again;
-  };
-  const runnerFailure = (phase: TrialRunnerError['phase'], ended: Ended, files: string[] = [], finished = 0) =>
-    new TrialRunnerError(phase, ended.status, ended.signal, files, finished, failureTail([`${ended.out}\n${ending(ended)}`], runnerDiagnosticTailLength), input.mergeSha, Math.max(0, now() - startedAt));
-  const finish = async (build: TrialRun['build'], tests: TrialRun['tests'], runnerExit: number | null = null, groups?: TrialGroup[], logTail?: string, detail?: { failingCase?: string | null; timedOut?: boolean }): Promise<TrialRun> => {
-    const last = stepLabel || e2eStep.label, line = stepLabel ? `[step] ${stepLabel} took ${stepSeconds(now() - stepAt)}` : ''; closeStep(); await joined; const closed = enter(); if (line) log.push(line); // GY-4881: the lane run beside is in before the verdict; its own last step wrote its line when it ended
-    const failedE2e = e2e.some(entry => entry.failed > 0 || entry.missing || entry.executed === 0);
-    const heat = build === 'fail' || tests.failed.length ? heatWaitSeconds(log.join('\n')) : 0;
-    if (heat > 60) throw new TrialHeatError(last, heat, build === 'fail' || failedE2e ? [] : tests.failed);
-    const cpuLines = trialCpuLines(log);
-    return { build, tests, durationMs: Math.max(0, now() - startedAt), logTail: logTail === undefined ? tail() : `${logTail}${line ? `\n${line}` : ''}`, runnerExit, ...(groups ? { groups } : {}), phases: closed, host: remoteTrial?.shortHost ?? trialRunHost, ...(cpuLines.length ? { cpu: cpuLines } : {}),
-      ...(detail?.failingCase ? { failingCase: detail.failingCase } : {}), ...(detail?.timedOut ? { timedOut: true } : {}), ...(testCache.cached + testCache.ran ? { testCache } : {}), ...(e2e.length ? { e2e } : {}) };
-  };
-  const failBuild = (failed: string[] = [], detail?: { failingCase?: string | null; timedOut?: boolean }) =>
-    finish('fail', { passed: 0, failed, files: 0 }, null, undefined, undefined, detail);
-  const holds = async (path: string) => {
-    try { await gitRoot(['cat-file', '-e', `${input.mergeSha}:${path}`]); return true; }
-    catch { /* absent, or unreadable: the listing below tells them apart */ }
-    let listing: string;
-    try { listing = await gitRoot(['ls-tree', '--name-only', input.mergeSha, '--', path]); }
-    catch (error) {
-      const out = output(error);
-      log.push(`$ git ls-tree --name-only ${input.mergeSha} -- ${path}\n${out}\n${ending(error)}`);
-      if (isTimedOut(error) || now() >= deadline) throw timeoutError('install');
-      const ended = endedOf(error, out);
-      throw runnerFailure('install', { ...ended, cause: ended.cause ?? `could not read ${path} from ${input.mergeSha.slice(0, 12)}` });
-    }
-    return listing.split('\n').some(line => line.trim() === path);
-  };
-  const remoteEnded = (ended: { ok: boolean; out: string; status: number | null }): Ended => ({ ok: ended.ok, out: ended.out, status: ended.status, signal: null, cause: undefined });
-  const remoteStep = async (stepPhase: TrialTimeoutError['phase'], argv: readonly string[], extraEnv?: Record<string, string>, options?: { network?: boolean; timeoutMs?: number }): Promise<Ended> => {
-    const active = remoteTrial!;
-    const fullArgv = extraEnv && Object.keys(extraEnv).length ? ['/usr/bin/env', ...Object.entries(extraEnv).map(([k, v]) => `${k}=${v}`), ...argv] : argv;
-    for (;;) {
-      if (signal?.aborted) throw signal.reason;
-      try {
-        const ended = await active.session.step(active.host, active.stepIndex++, fullArgv, Math.max(1, Math.floor(active.reading.cores)), options);
-        log.push(`$ [${active.shortHost}] ${argv.join(' ')}\n${ended.out}`);
-        if (ended.verdictError) throw runnerFailure(stepPhase, { ok: false, out: ended.out, status: ended.status, signal: null, cause: ended.verdictError });
-        if (now() >= deadline) throw timeoutError(stepPhase);
-        return remoteEnded(ended);
-      } catch (error) {
-        if (error instanceof HostBusyError) { if (now() >= deadline) throw timeoutError(stepPhase); await new Promise(done => setTimeout(done, 250)); continue; }
-        if (isTimedOut(error) && options?.timeoutMs !== undefined && now() < deadline) throw error;
-        if (isTimedOut(error) || now() >= deadline) throw timeoutError(stepPhase);
-        throw error;
-      }
-    }
-  };
-  const prepareRemote = async (): Promise<TrialRun | boolean> => {
-    const target = input.trialHost!, shortHost = machineName(target);
-    enterStep(`checkout on ${shortHost}`);
-    const transport = input.remote?.transport ?? shardSshSession(run);
-    let session: ReturnType<typeof remoteShardSession> | null = null;
-    const closeTransport = () => (session ? session.close() : !input.remote?.transport ? transport.close() : Promise.resolve()).catch(() => {});
-    try {
-      const checked = await readRemoteHost(transport, target, shortHost, reading => supportsNetworkedE2e(reading.verbs) ? null : 'helper lacks run-e2e:1');
-      if ('why' in checked) { log.push(`[remote] trial host ${target} is not ready (${checked.why}); falling back to this machine`); await closeTransport(); return false; }
-      if (input.changedFiles.includes(trialDockerfile) || await holds(trialDockerfile)) {
-        const imaged = await withLocalFallbackSlot('trial image build', async () => { await prepare(); return image(); });
-        if (imaged) { await closeTransport(); return imaged; }
-      } else await initDependencyCache(runImage ?? trialImage(), false);
-      session = openRemoteSession(transport, [checked.reading], { onLog: onRemoteLog });
-      await session.ready(target);
-      remoteTrial = { host: target, shortHost, reading: checked.reading, transport, session, stepIndex: firstRemoteStepIndex }; trialRunHost = shortHost;
-      return true;
-    } catch (error) {
-      await closeTransport();
-      if (error instanceof HostDroppedError) { log.push(`[remote] trial host ${target} dropped checkout (${error.reason}); falling back to this machine`); return false; }
-      throw error;
-    }
-  };
-  const scan = async (): Promise<TrialRun | undefined> => {
-    const scanFn = input.secretScan === false ? null : input.secretScan ?? (underTestRunner() ? null : runSecretScan);
-    if (!scanFn) return;
-    enterStep(stepLabelFor('scan'));
-    const badScanStatus = (ended: Ended) => runnerFailure('install', { ...ended, cause: ended.cause ?? (ended.signal ? undefined : `gitleaks exited with status ${ended.status ?? 'unknown'}, not its findings status`) });
-    const secretFound = () => { enter('build'); return failBuild(['secret-scan']); };
-    if (remoteTrial && scanFn === runSecretScan) {
-      const args = secretScanArgv('.', 'gitleaks', await holds(gitleaksIgnorePath), input.baseTip);
-      const remote = await remoteStep('install', ['/bin/sh', '-c', 'command -v gitleaks >/dev/null 2>&1 || exit 127; exec "$@"', 'sh', ...args]);
-      if (remote.ok) return;
-      if (remote.status === 1) return secretFound();
-      if (remote.status !== 127) throw badScanStatus(remote);
-    }
-    const useRoot = !!(remoteTrial && !localPrepared), scanCwd = useRoot ? input.root : worktree;
-    const scanned = await scanFn({ worktree: scanCwd, ...(useRoot ? { head: input.mergeSha } : {}), cacheDirectory: secretScanCacheDirectory(input.base), run, timeoutMs: remaining(), ...(input.baseTip ? { baseTip: input.baseTip } : {}) });
-    if (!scanned.ok) {
-      log.push(`$ ${secretScanArgv(scanCwd, undefined, undefined, input.baseTip, useRoot ? input.mergeSha : 'HEAD').join(' ')}\n${scanned.detail}`);
-      if (scanned.unavailable) throw runnerFailure('install', { ok: false, out: scanned.detail, status: null, signal: null, cause: scanned.detail });
-      if (scanned.execution) {
-        if (scanned.execution.timedOut || now() >= deadline) throw timeoutError('install');
-        throw badScanStatus(endedOf(scanned.execution, scanned.detail));
-      }
-      return secretFound();
-    }
-  };
   let packageScripts: Record<string, unknown> | undefined;
   let nodePackage = false;
   let manager: PackageManager = { name: 'npm' };
   let affected: string[] | null = null;
-  const cachedPnpmBin = (version: string): string | null => {
-    for (const cache of [env.npm_config_cache, ...(input.run ? [input.environment?.npm_config_cache] : [])]) {
-      if (!cache) continue;
-      const npx = join(cache, '_npx');
-      try {
-        for (const entry of readdirSync(npx)) {
-          const bin = join(npx, entry, 'node_modules', '.bin', 'pnpm');
-          const pkg = join(npx, entry, 'node_modules', 'pnpm', 'package.json');
-          if (existsSync(bin) && existsSync(pkg) && JSON.parse(readFileSync(pkg, 'utf8')).version === version) return bin;
-        }
-      } catch { /* cache missing or unreadable */ }
-    }
-    return null;
-  };
-  const resolvePnpmArgv = (argv: readonly string[], baseEnv: NodeJS.ProcessEnv = env, allowTurbo = false) => {
-    if (manager.name === 'pnpm' && argv[0] === 'npm' && argv[1] === 'exec' && argv[2] === '--yes' && argv[3] === '--' && argv[4] === `pnpm@${manager.version}`) {
-      const cached = cachedPnpmBin(manager.version);
-      if (cached) {
-        const rest = argv.slice(5), nextEnv = { ...baseEnv, PATH: `${dirname(cached)}${delimiter}${baseEnv.PATH}` };
-        const turboBin = allowTurbo && rest[0] === 'exec' && rest[1] === 'turbo' ? join(worktree, 'node_modules', '.bin', 'turbo') : null;
-        return turboBin && existsSync(turboBin) ? { command: turboBin, args: rest.slice(2), env: nextEnv } : { command: cached, args: rest, env: nextEnv };
-      }
-    }
-    return { command: argv[0]!, args: argv.slice(1), env: baseEnv };
-  };
-  const affectedFromGit = async () => {
-    const yaml = await gitShow('pnpm-workspace.yaml').catch(() => '');
-    const tree = (await gitRoot(['ls-tree', '-r', '--name-only', input.mergeSha]).catch(() => '')).split('\n').filter(f => f === 'package.json' || f.endsWith('/package.json'));
-    let pkgDirs: string[] = [];
-    const manifests = new Map<string, Record<string, unknown>>();
-    const initial = affectedPackagesFrom(input.changedFiles, yaml, patterns => {
-      const pos = patterns.filter(p => !p.startsWith('!')).map(p => `${p.replace(/\/+$/, '')}/package.json`);
-      const neg = ['**/node_modules/**', ...patterns.filter(p => p.startsWith('!')).map(p => `${p.slice(1).replace(/\/+$/, '')}/package.json`)];
-      return (pkgDirs = tree.filter(f => pos.some(p => matchesGlob(f, p)) && !neg.some(n => matchesGlob(f, n))).map(dirname));
-    }, dir => manifests.get(dir) ?? {});
-    if (!pkgDirs.length) return initial;
-    await Promise.all(pkgDirs.map(async dir => { try { manifests.set(dir, JSON.parse(await gitShow(`${dir}/package.json`)) ?? {}); } catch { manifests.set(dir, {}); } }));
-    return affectedPackagesFrom(input.changedFiles, yaml, () => pkgDirs, dir => manifests.get(dir) ?? {});
-  };
-  const installAndBuild = async (options: { remote?: boolean; build?: boolean; keepStep?: boolean } = {}): Promise<TrialRun | undefined> => {
-    const remote = !!options.remote, wantBuild = options.build !== false, keepStep = !!options.keepStep;
-    const runStep = async (stepPhase: 'install' | 'build', argv: readonly string[], baseEnv: NodeJS.ProcessEnv, allowTurbo = false) => {
-      const ran = await fetching(stepPhase, remote
-        ? () => remoteStep(stepPhase, argv, undefined, { network: true })
-        : () => { const resolved = resolvePnpmArgv(argv, baseEnv, allowTurbo); return child(stepPhase, resolved.command, resolved.args, { env: resolved.env }); });
-      if (!remote) {
-        if (hostEnded(ran) || toolchainStartFailed(ran)) throw runnerFailure(stepPhase, ran);
-        readOnly(stepPhase, ran);
-      }
-      if (!ran.ok) return failBuild([], { failingCase: buildStepFailure(`the ${stepPhase} step ${argv.join(' ')}`, ran).failingStep });
-    };
-    if (remote || !localDepsReady) {
-      if (!keepStep) enterStep(stepLabelFor('install', !remote));
-      nodePackage = await holds('package.json');
-      if (nodePackage) {
-        const manifest = await readCheckoutFile('package.json', remote).catch(() => undefined);
-        manager = remote
-          ? packageManagerFrom({ pnpmLock: await holds('pnpm-lock.yaml'), workspace: await holds('pnpm-workspace.yaml'), turboJson: await holds('turbo.json'), manifest })
-          : packageManager(worktree);
-        if (manager.name === 'pnpm' && manager.workspace) {
-          const selected = remote ? await affectedFromGit() : affectedPackages(worktree, input.changedFiles);
-          log.push(`affected packages: ${selected.summary}`);
-          affected = selected.packages;
-        }
-        const scriptsParsed = () => { try { packageScripts = manifest === undefined ? undefined : JSON.parse(manifest)?.scripts; return true; } catch { enter('build'); return false; } };
-        if (remote && !scriptsParsed()) return failBuild();
-        if (!remote) env = { ...env, PATH: (await pinnedNodePath(worktree, env.PATH, async (command, args) => { const ran = await child('install', command, args, { env: npmCiEnvironment(env) }); if (!ran.ok) throw runnerFailure('install', ran); return ran.out; }))! };
-        if (!remote && reused) {
-          log.push(`build of ${input.mergeSha.slice(0, 12)} reused: an earlier pass already built this commit`);
-          if (!keepStep) { enter('build'); enterStep('build: reused'); }
-          localBuilt = true;
-        } else {
-          const hasNpmLock = manager.name === 'npm' && await holds('package-lock.json');
-          let skippedLocal = false;
-          if (!remote && manager.name === 'npm') {
-            const lockfile = (dir: string) => readFile(join(dir, 'package-lock.json'), 'utf8').catch(() => null);
-            const [own, merged] = await Promise.all([lockfile(input.root), lockfile(worktree)]);
-            if (!kept && existsSync(join(input.root, 'node_modules')) && own !== null && own === merged) { await symlink(join(input.root, 'node_modules'), join(worktree, 'node_modules')); skippedLocal = true; }
-            else if (warm) {
-              await (kept ? cp(warm, join(worktree, 'node_modules'), { recursive: true, verbatimSymlinks: true }) : symlink(warm, join(worktree, 'node_modules')));
-              log.push(`dependency image ${dependencies!.slice(0, 12)} reused: the same trial image and lockfile installed before, so nothing is installed`);
-              skippedLocal = true;
-            }
-          }
-          if (remote && hasNpmLock) log.push('dependency image reused in warm image');
-          else if (!skippedLocal && (manager.name === 'pnpm' || hasNpmLock)) {
-            const failed = await runStep('install', installArgv(manager), npmCiEnvironment(env));
-            if (failed) return failed;
-            if (!remote && manager.name === 'npm' && dependencies) {
-              await commitDependencies(caches, dependencies, join(worktree, 'node_modules'))
-                .then(() => log.push(`dependency image ${dependencies!.slice(0, 12)} committed for later trials with the same trial image and lockfile`),
-                  error => log.push(`the dependency image was not committed (the next trial installs again): ${errorMessage(error)}`));
-            }
-          }
-        }
-        if (!remote && !scriptsParsed()) return failBuild();
-      }
-      if (!remote) localDepsReady = true;
-    }
-    if (!wantBuild || (!remote && localBuilt)) return;
-    if (nodePackage && (remote || !reused)) {
-      const declaredBuild = declaredBuildArgvFromText(await readCheckoutFile('mainworks.json', remote).catch(() => null), manager);
-      const argv = declaredBuild ?? buildArgv(manager, !remote && kept ? null : affected);
-      if (argv && (declaredBuild || packageScripts === undefined || packageScripts?.build || (manager.name === 'pnpm' && manager.workspace))) {
-        if (!keepStep) { enter('build'); enterStep(stepLabelFor('build', !remote)); }
-        const failed = await runStep('build', argv, env, true);
-        if (failed) return failed;
-      }
-    }
-    if (!remote) {
-      if (kept && !reused) { await writeFile(keptBaseBuildMarker(keptEntry!), `${new Date().toISOString()}\n`).catch(() => {}); if (!needsExclusive) await releaseKeptLock(); }
-      localBuilt = true;
-    }
-  };
-  const ensureLocalReady = async (options?: { build?: boolean }) => {
-    const wantBuild = options?.build !== false;
-    if (localDepsReady && (!wantBuild || localBuilt)) return;
-    await readyGate(async () => {
-      if (localDepsReady && (!wantBuild || localBuilt)) return;
-      const keepStep = remoteTrial !== null;
-      await prepare();
-      if (!boundary) await image({ keepStep });
-      await installAndBuild({ remote: false, build: wantBuild, keepStep });
-    });
-  };
-  const finishTests = async (...verdict: Parameters<typeof finish>) => {
-    if (input.countProofs) {
-      const proofGit: ChildRun = (command, args) => run(command, args, { timeoutMs: remaining() });
-      const reports = new Map<string, string>();
-      await input.countProofs(remoteTrial ? {
-        root: input.root, rev: input.mergeSha, scratch: '/tmp', git: proofGit,
-        readReport: async report => reports.get(report) ?? null,
-        runner: async (command, args) => {
-          enterStep(stepLabelFor('tests: proof runner'));
-          const reportArg = args.find(arg => arg.startsWith('--outputFile=') || arg.startsWith('--junitxml='));
-          const reportPath = reportArg ? reportArg.slice(reportArg.indexOf('=') + 1) : '';
-          const marker = `GY-PROOF-REPORT-${randomUUID()}`, start = `---${marker}-START---`, end = `---${marker}-END---`;
-          const script = 'report="$1"; start="$2"; end="$3"; shift 3; if [ -n "$report" ]; then rm -f "$report"; fi; "$@"; status=$?; if [ -n "$report" ] && [ -f "$report" ]; then printf "\\n%s\\n" "$start"; cat "$report"; printf "\\n%s\\n" "$end"; fi; exit "$status"';
-          const ran = await remoteStep('tests', ['/bin/sh', '-c', script, 'sh', reportPath, start, end, command, ...args]);
-          if (reportPath) {
-            const from = ran.out.indexOf(`${start}\n`), to = from >= 0 ? ran.out.indexOf(`\n${end}`, from + start.length + 1) : -1;
-            if (from >= 0 && to >= 0) reports.set(reportPath, ran.out.slice(from + start.length + 1, to));
-          }
-        },
-      } : {
-        root: worktree, scratch: temporary!, git: proofGit,
-        runner: async (command, args) => { enterStep('tests: proof runner'); const ran = await child('tests', command, args); if (hostEnded(ran)) throw runnerFailure('tests', ran); },
-      });
-    }
-    return finish(...verdict);
-  };
-  // GY-3209: run a check beside its declared Compose services, tearing the project down afterwards.
-  const withServices = async <T>(check: RepositoryTrialCheck, body: () => Promise<T>): Promise<T | { services: string }> => {
-    if (!check.services?.length) return body();
-    enterStep(`services: ${check.check}`);
-    let started: CheckServices;
-    try { started = await (input.services ?? startCheckServices)({ checkout: worktree, services: check.services, scratch: temporary!, env, key: input.key ?? 'trial', timeoutMs: remaining() }); }
-    catch (error) {
-      const fault = await networkPoolFault(error, env);
-      if (fault) throw fault;
-      const why = `the services of check ${check.check} did not start: ${errorMessage(error)}`;
-      log.push(why);
-      return { services: why };
-    }
-    const outer = { env, wrapper };
-    try {
-      env = { ...env, ...checkServiceVariables(check.services) };
-      wrapper = boundary(started.network);
-      const [command, ...args] = tcpAcceptProbe(check.services.map(({ service, port }) => ({ host: service, port })), Math.min(120_000, remaining()));
-      const ready = await child('tests', command!, args);
-      if (hostEnded(ready)) throw runnerFailure('tests', ready);
-      if (!ready.ok) return { services: `the services of check ${check.check} accepted no TCP connection: ${ready.out.trim().slice(-300)}` };
-      return await body();
-    } finally { ({ env, wrapper } = outer); await started.close(); }
-  };
-  const remoteTrialReady = async (checkLabel: string): Promise<boolean> => {
-    if (!remoteTrial) return false;
-    const checked = await readRemoteHost(remoteTrial.transport, remoteTrial.host, remoteTrial.shortHost);
-    if ('why' in checked) { log.push(`[remote] check ${checkLabel} runs on this machine: ${remoteTrial.host} is ${checked.why}`); return false; }
-    remoteTrial.reading = checked.reading;
-    return true;
-  };
-  // GY-3645: run a Compose-service check without selection whole on a ready compute host, else fall back locally.
-  const onHost = async (check: RepositoryTrialCheck): Promise<Ended | null> => {
-    const here = (reason: string, from: readonly string[] = []) => {
-      log.push(`[remote] check ${check.check} runs on this machine: ${reason}`);
-      for (const host of from) input.onHostCheck?.({ check: check.check, host, fallback: reason.slice(0, 500) });
-      return null;
-    };
-    const runCheckOnHost = async (session: ReturnType<typeof remoteShardSession>, hostName: string, stepHost: string, hostCores: number): Promise<Ended | null> => {
-      try {
-        enterStep(`tests: ${check.check} on ${stepHost}`);
-        const services = check.services!.map(({ service, port }) => ({ service, port }));
-        const probe = tcpAcceptProbe(services.map(({ service, port }) => ({ host: service, port })), 120_000);
-        const ended = await session.check(hostName, { file: check.services![0]!.file, services, cpus: Math.max(1, hostCores),
-          argv: ['/bin/sh', '-c', `${probe.map(shellQuote).join(' ')} && exec ${check.argv.map(shellQuote).join(' ')}`] });
-        input.onHostCheck?.({ check: check.check, host: hostName });
-        for (const { step, ms } of ended.steps) input.onTiming?.(`${step}: ${check.check} on ${hostName}`, ms);
-        log.push(`[remote] check ${check.check} ran on ${hostName}: ${ended.steps.map(({ step, ms }) => `${step} ${stepSeconds(ms)}`).join(', ')}`, `$ [${hostName}] ${check.argv.join(' ')}\n${ended.out}`);
-        return remoteEnded({ ok: ended.status === 0, out: ended.out, status: ended.status });
-      } catch (error) {
-        if (error instanceof HostDroppedError) { if (/CPU sensor|too hot/i.test(error.reason)) await recordHeat('check', 1, [error.host]); return here(error.message, [error.host]); }
-        if (isTimedOut(error)) throw timeoutError('tests');
-        throw error;
-      }
-    };
-    if (remoteTrial?.reading.compose) return await remoteTrialReady(check.check) ? runCheckOnHost(remoteTrial.session, remoteTrial.host, remoteTrial.shortHost, remoteTrial.reading.cores) : null;
-    const hosts = input.remote?.hosts ?? await shardHosts();
-    if (!hosts.length) return here('no compute host is added');
-    const transport = input.remote?.transport ?? shardSshSession(run);
-    let session: ReturnType<typeof remoteShardSession> | null = null;
-    try {
-      const readHosts = readHostsFor(transport);
-      const readings = await rereadHot(readHosts, (await readHosts(hosts)).slice(1), reading => Boolean(reading.compose));
-      session = openRemoteSession(transport, readings, { onLog: onRemoteLog });
-      const host = readings.filter(reading => readyHost(reading) && reading.compose)
-        .sort((a, b) => Number(supportsCheckImages(b.verbs)) - Number(supportsCheckImages(a.verbs)) || realFreeCores(b) - realFreeCores(a))[0];
-      if (!host) {
-        const hotHosts = readings.filter(reading => !reading.away && reading.compose && !underHeatLimit(reading)).map(reading => reading.name);
-        if (hotHosts.length) await recordHeat('check', 1, hotHosts);
-        return here(`no host is ready (${readings.map(reading => `${reading.name}: ${reading.away ? reading.reason ?? 'away' : !reading.compose ? 'no Docker Compose plugin: install docker-compose-plugin there' : isOverloadedHost(reading) ? overloadedHostReason(reading) : reading.reason ?? 'too hot'}`).join('; ')})`, readings.map(reading => reading.name));
-      }
-      return await runCheckOnHost(session, host.name, host.name, host.cores);
-    } finally { await (session ? session.close() : transport.close()); }
-  };
   const onThisMachine = input.localSlot ? (await import('../master/verification-slots.js')).sharedHeavyJob(input.localSlot, { strictOnly: true, step: 'local-only tests' }) : <T>(part: () => Promise<T>) => part();
-  const withRestoredOverlay = async <T>(files: readonly string[], releaseLock: boolean, body: () => Promise<T>): Promise<T> => {
-    if (!files.length) return body();
-    await ensureLocalReady({ build: true });
-    await gitAt(worktree, ['restore', '--source', input.e2eFrom!, '--staged', '--worktree', '--', ...files]);
-    try { return await body(); }
-    finally {
-      try { await gitAt(worktree, ['restore', '--source', input.mergeSha, '--staged', '--worktree', '--', ...files]); }
-      finally { if (releaseLock) await releaseKeptLock(); }
-    }
-  };
   const runChecks = async (checks: RepositoryTrialCheck[]): Promise<TrialRun> => {
     const cases = async () => { if (input.e2eProofs?.length && !e2eDone) { enter('tests'); enterStep(stepLabelFor('tests: e2e')); e2eStep = { label: stepLabel, at: stepAt };
       const overlay = kept ? e2eOverlay : await diffFromE2e(localPrepared ? worktree : input.root, ['e2e/', 'tests/']), cpuBefore = cpu.sample();
@@ -1800,11 +694,13 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     const early = await scan() ?? await installAndBuild({ remote: remoteTrial !== null });
     if (early) return early;
     let preMerge: TrialCheckDeclaration[] | null = null;
-    if (await holds('mainworks.json')) {
-      const declared = declaredPreMerge(await readCheckoutFile('mainworks.json', remoteTrial !== null));
+    let declaration: string | null = null;
+    for (const name of configFiles) if (!declaration && await holds(name)) declaration = name;
+    if (declaration) {
+      const declared = declaredPreMerge(await readCheckoutFile(declaration, remoteTrial !== null), declaration);
       if ('refusal' in declared) {
         log.push(declared.refusal);
-        return finish('pass', { passed: 0, failed: ['mainworks.json'], files: 0 }, null, undefined, undefined, { failingCase: declared.refusal });
+        return finish('pass', { passed: 0, failed: [declaration], files: 0 }, null, undefined, undefined, { failingCase: declared.refusal });
       }
       preMerge = declared.preMerge;
     }

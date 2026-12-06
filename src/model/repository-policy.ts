@@ -79,8 +79,28 @@ export const globSurface = (pattern: string) => {
 export const repositoryPolicyVariable = 'MAINWORKS_REPOSITORY_POLICY' as const;
 /** The committed file the policy is read from when the variable is unset. */
 export const configFile = 'mainworks.json';
+/** The committed declaration files in reading order; the first a repository has is its declaration. An
+ * install's earlier declaration name is appended by src/model-boundary/repository-policy.ts. */
+export const configFiles: string[] = [configFile];
+export type ConfigFileName = string;
+/** The declaration file name in force for `root`: the first of `configFiles` present, else mainworks.json. */
+export const configName = (fs: { existsSync: (p: string) => boolean }, path: { join: (...parts: string[]) => string }, root: string): ConfigFileName =>
+  configFiles.find(name => fs.existsSync(path.join(root, name))) ?? configFile;
+/** The path of `root`'s declaration file: the first of `configFiles` present, else mainworks.json (present or not). */
+export const configPath = (fs: any, path: any, root: string): string =>
+  path.join(root, configName(fs, path, root));
+/** Like `readConfig`, also returning which declaration file was read; rejects when none reads. */
+export const readConfigWithName = async <T>(read: (file: string) => T | Promise<T>): Promise<{ file: ConfigFileName; value: T }> => {
+  let failure: unknown;
+  for (const file of configFiles) {
+    try { return { file, value: await read(file) }; } catch (error) { failure = error; }
+  }
+  throw failure;
+};
+/** The declaration text `read` returns for the first of `configFiles` that reads; rejects when none reads. */
+export const readConfig = async <T>(read: (file: string) => T | Promise<T>): Promise<T> => (await readConfigWithName(read)).value;
 
-export type Source = 'environment' | 'mainworks.json' | 'default';
+export type Source = 'environment' | ConfigFileName | 'default';
 
 /** The `risk`, `e2e`, `release` and `product` sections of a parsed mainworks.json. */
 export const policySections = (config: Record<string, unknown> | null | undefined) =>

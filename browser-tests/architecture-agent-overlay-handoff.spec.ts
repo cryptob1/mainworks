@@ -72,11 +72,17 @@ test('e2e:architecture-agent-overlay-handoff — figures at their buildings, mar
     if (shots) { mkdirSync(shots, { recursive: true }); await page.screenshot({ path: new URL('architecture-overlays-1280.jpg', shots).pathname, fullPage: true, quality: 70 }); }
 
     // AC-3: Ada's lease lapses; Edsger claims the item.
+    const figure = tile(page, 'src/merge-writer').locator(`[data-figure="${one.key}"]`);
+    const corner = async () => { const box = (await figure.boundingBox())!; return [Math.round(box.x), Math.round(box.y)]; };
+    const before = { at: await corner(), building: (await tile(page, 'src/merge-writer').boundingBox())! };
     await expect.poll(() => Date.now() > Date.parse(one.lease!.expiresAt), { timeout: 10_000 }).toBe(true);
     const handed = await map.claimedBy(one, edsger);
-    const figure = tile(page, 'src/merge-writer').locator(`[data-figure="${one.key}"]`);
     await expect(figure).toContainText('Builder Edsger Dijkstra', onePoll);
     await expect(figure).toContainText('previously Ada Lovelace');
+    // GY-4981 AC-2: relabelled in place: still one figure, at the same corner of the same, unmoved building.
+    await expect(page.locator(`[data-figure="${one.key}"]`)).toHaveCount(1);
+    expect(await corner(), 'the figure keeps its place').toEqual(before.at);
+    expect(await tile(page, 'src/merge-writer').boundingBox(), 'the building does not move').toEqual(before.building);
 
     // AC-3: Edsger submits, a reviewer takes the head, the loop merges it.
     const submitted = await map.submittedBy(handed, edsger, { 'src/merge-writer/a.ts': source('retried') });

@@ -8,7 +8,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { containerTrialE2e, trialContainerWords } from '../src/merge-writer/trial-container.js';
 import { defaultChildRun } from '../src/child-runner.js';
-import { trialEnvironment, trialHomeVariables } from '../src/merge-writer/trial.js';
+import { trialEnvironment, trialHomeVariables } from '../src/merge-writer/trial-environment.js';
 import { composeLeftovers, composeProjectPrefix } from '../src/compose-preview.js';
 
 test('Compose bound E2E uses trusted orchestration and private-root case commands with no host mounts', { timeout: 120_000 }, async () => {

@@ -59,7 +59,7 @@ export async function prepare({ engine, actor, id, key }: Prepare) {
   // Only a claim the main transaction would judge writes it: a caller without claim authority, or a key that
   // already has a receipt (a replay or a mismatched reuse), leaves the item and its history untouched.
   if (!id || !(actor.role === 'worker' || actor.role === 'admin')) return;
-  const candidate = await workDocument(engine.store.pool, id);
+  const candidate = await workDocument(engine.store.leasePool, id);
   if (!candidate || candidate.stage === 'done' || candidate.observationWindow || !followUpRequest(candidate)) return;
   await engine.store.transaction(async (db, now) => {
     if (await readReceipt(db, actor, key)) return;

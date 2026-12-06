@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { freePort } from '../../src/cli/test-isolation.js';
-import { trialEnvironment } from '../../src/merge-writer/trial.js';
+import { trialEnvironment } from '../../src/merge-writer/trial-environment.js';
 import { mergeWriterReads } from '../../src/daemon/cycle-merge-writer.js';
 import { operatorCapabilities } from '../../src/model.js';
 import { shellQuote } from '../../src/install/transport.js';

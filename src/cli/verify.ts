@@ -1,9 +1,11 @@
 import { legacyName } from '../../bin/legacy-names.mjs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
+import { existsSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { defaultChildRun } from '../child-runner.js';
 import { countByRunner, countProofCases } from '../proof-runner.js';
 import { mechanicalProof } from '../model/dispatch.js';
@@ -99,7 +101,8 @@ export async function runProof(root: string, proof: string, files: string[], por
   const scratch = await mkdtemp(join(tmpdir(), 'mainworks-proof-'));
   try {
     const needsTsx = files.some(file => /\.(ts|mts)$/.test(file));
-    const run = files.length ? spawn(process.execPath, [...(needsTsx ? ['--import', import.meta.resolve('tsx')] : []), '--test', '--test-reporter=tap', ...files]) : null;
+    const cssHook = join(root, 'tests', 'helpers', 'ignore-css.mjs');
+    const run = files.length ? spawn(process.execPath, [...(needsTsx ? ['--import', import.meta.resolve('tsx'), ...(existsSync(cssHook) ? ['--import', pathToFileURL(cssHook).href] : [])] : []), '--test', '--test-reporter=tap', ...files]) : null;
     const tap = String(run?.stdout ?? ''), { executed, failed, skipped } = countProofCases(tap, proof);
     // GY-3170: what TAP counted nothing for, the repository's own runner counts, as the merge trial does.
     if (!executed && !skipped) {

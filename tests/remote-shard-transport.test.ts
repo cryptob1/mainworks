@@ -4,7 +4,7 @@ import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { defaultChildRun } from '../src/child-runner.js';
 import { HostDroppedError, mirrorName, remoteShardSession } from '../src/merge-writer/remote-shards.js';
-import { runnerRecords } from '../src/merge-writer/trial.js';
+import { runnerRecords } from '../src/merge-writer/trial-log.js';
 import { commitFile, dockerCalls, dockerCount, dockerCreates, git, shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';
 
 // GY-3412: a shard reaches a host only through mainworks-host-shim. The commit goes into the host's

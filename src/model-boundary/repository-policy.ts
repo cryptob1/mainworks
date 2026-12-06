@@ -1,7 +1,10 @@
-import { installedConfigPath } from '../../bin/legacy-names.mjs';
 import { z } from 'zod';
 import { setting } from '../setting.js';
-import { pendingOutcomeRules, releaseFailureActions, type RepositoryPolicy, type SensitiveEntry, defaultRepositoryPolicy, genericSensitiveRules, type Source, policySections, repositoryPolicyVariable, gitToplevel, configFile } from '../model/repository-policy.js';
+import { pendingOutcomeRules, releaseFailureActions, type RepositoryPolicy, type SensitiveEntry, defaultRepositoryPolicy, genericSensitiveRules, type Source, type ConfigFileName, policySections, repositoryPolicyVariable, gitToplevel, configFile, configFiles, configName } from '../model/repository-policy.js';
+import { oldRepositoryConfigName } from '../../bin/legacy-names.mjs';
+
+// A repository installed before the rename may still commit its declaration under the earlier name.
+if (!configFiles.includes(oldRepositoryConfigName)) configFiles.push(oldRepositoryConfigName);
 // ---- Per-repository policy (GY-1843) -------------------------------------------------------------
 
 /**
@@ -103,9 +106,19 @@ export function repositoryPolicyAssignment(config: Record<string, unknown> | nul
   return { variable: repositoryPolicyVariable, value, line: `${repositoryPolicyVariable}=${value}` };
 }
 
+/** The declaration file name in force for `root` (or the current checkout); falls back to `configFile` in browser contexts. */
+export function currentConfigName(root?: string, env?: Record<string, string | undefined>, cwd?: string): ConfigFileName {
+  const host = (globalThis as { process?: { env: Record<string, string | undefined>; cwd(): string; getBuiltinModule?(name: string): any } }).process;
+  const fs = host?.getBuiltinModule?.('node:fs'), path = host?.getBuiltinModule?.('node:path');
+  if (!fs || !path) return configFile;
+  const variables = env ?? host?.env;
+  const checkout = root ?? (variables && setting('REPOSITORY_ROOT', variables)?.trim() ? path.resolve(setting('REPOSITORY_ROOT', variables)!.trim()) : gitToplevel(fs, path, path.resolve(cwd ?? host!.cwd())));
+  return configName(fs, path, checkout);
+}
+
 /**
  * Reads the policy a process serves: MAINWORKS_REPOSITORY_POLICY when set (the control plane's
- * deployment, whose image carries no repository), else the mainworks.json at the root of the managed
+ * deployment, whose image carries no repository), else the declaration file at the root of the managed
  * checkout (the CLI, loop, coordinator and E2E runner all run in it), else the default. The root is
  * `root` when given, else MAINWORKS_REPOSITORY_ROOT, else the Git toplevel holding `cwd` (the nearest
  * directory with a `.git`), the same root the CLI's commands resolve, so a launch from a
@@ -118,29 +131,30 @@ function loadRepositoryPolicy(env?: Record<string, string | undefined>, root?: s
   const raw = (variables && setting(repositoryPolicyVariable, variables))?.trim();
   if (raw) {
     let value: unknown;
-    try { value = JSON.parse(raw); } catch { throw new Error(`${repositoryPolicyVariable} must be JSON of mainworks.json's risk, e2e and release sections, e.g. {"e2e":{"pendingOutcomes":"blocking"}}`); }
+    try { value = JSON.parse(raw); } catch { throw new Error(`${repositoryPolicyVariable} must be JSON of ${configFile}'s risk, e2e and release sections, e.g. {"e2e":{"pendingOutcomes":"blocking"}}`); }
     return { policy: resolveRepositoryPolicy(value), source: 'environment' };
   }
   const fs = host?.getBuiltinModule?.('node:fs'), path = host?.getBuiltinModule?.('node:path');
   if (!fs || !path) return { policy: defaultRepositoryPolicy, source: 'default' };
   let text: string;
   const checkout = root ?? (variables && setting('REPOSITORY_ROOT', variables)?.trim() ? path.resolve(setting('REPOSITORY_ROOT', variables)!.trim()) : gitToplevel(fs, path, path.resolve(cwd ?? host!.cwd())));
-  try { text = fs.readFileSync(installedConfigPath(checkout, fs.existsSync), 'utf8'); } catch (error: any) {
+  const file = configName(fs, path, checkout);
+  try { text = fs.readFileSync(path.join(checkout, file), 'utf8'); } catch (error: any) {
     if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return { policy: defaultRepositoryPolicy, source: 'default' };
     throw error;
   }
-  return { policy: parseRepositoryPolicyText(text), source: 'mainworks.json' };
+  return { policy: parseRepositoryPolicyText(text, file), source: file };
 }
 
-/** Parse a repository's mainworks.json text into its resolved policy. */
-export function parseRepositoryPolicyText(text: string): RepositoryPolicy {
+/** Parse a repository's declaration text into its resolved policy. */
+export function parseRepositoryPolicyText(text: string, file: string = configFile): RepositoryPolicy {
   let config: unknown;
-  try { config = JSON.parse(text); } catch (error: any) { throw new Error(`${configFile} is not JSON: ${error.message}`); }
+  try { config = JSON.parse(text); } catch (error: any) { throw new Error(`${file} is not JSON: ${error.message}`); }
   return resolveRepositoryPolicy(policySections(config as Record<string, unknown>));
 }
 
 /**
- * The policy a checkout itself declares, read from its own mainworks.json and never from the
+ * The policy a checkout itself declares, read from its own declaration file and never from the
  * process's MAINWORKS_REPOSITORY_POLICY: a release candidate's checkout at its exact SHA is the
  * policy that candidate is validated under, though the plane validating it was installed with
  * another (an older declaration, or Mainworks's own).
@@ -150,7 +164,7 @@ export const checkoutRepositoryPolicy = (root: string): RepositoryPolicy => load
 /** The policy this process judges every change by, read once (`loadRepositoryPolicy`). */
 export const repositoryPolicy = (): RepositoryPolicy => (inForce ??= loadRepositoryPolicy()).policy;
 /** Replaces the policy in force (a test, or a host that reads it elsewhere); null reads it again on next use. */
-export function setRepositoryPolicy(policy: RepositoryPolicy | null, source: Source = 'mainworks.json') {
+export function setRepositoryPolicy(policy: RepositoryPolicy | null, source: Source = configFile) {
   inForce = policy ? { policy, source } : null;
 }
 

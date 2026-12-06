@@ -39,9 +39,9 @@ export const hostsFile = (home?: string) => join(ownerMachineDirectory(home), 'h
 export const hostKnownHostsFile = (home?: string) => join(ownerMachineDirectory(home), 'known_hosts');
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
 const ensureParent = (path: string) => mkdir(dirname(path), { recursive: true });
-export interface SessionCooldown { reason: string; until: string }
+export interface SessionCooldown { reason: string; until: string; step?: string }
 export interface HostBench { reason: string; image?: string; until: string }
-export const hostBenchMs = 30 * 60_000, localBenchKey = 'local';
+export const hostBenchMs = 30 * 60_000, remoteLaunchCooldownMs = 15 * 60_000, localBenchKey = 'local';
 const timedFile = (prefix: string, target: string, file = hostsFile()) => join(dirname(file), `${prefix}-${sha256(target)}.json`);
 async function readTimed<T extends { until: string }>(prefix: string, target: string, file?: string): Promise<T | null> {
   const entry = JSON.parse(await readFile(timedFile(prefix, target, file), 'utf8').catch(() => 'null')) as T | null;
@@ -52,7 +52,21 @@ async function writeTimed<T extends { until: string }>(prefix: string, target: s
   await ensureParent(path); await atomicPrivateWrite(path, record); return record;
 }
 export const sessionCooldown = (target: string, file?: string) => readTimed<SessionCooldown>('session-cooldown', target, file);
-export const coolSessionHost = async (target: string, reason: string, file?: string): Promise<void> => { await writeTimed('session-cooldown', target, { reason: reason.slice(-500), until: new Date(Date.now() + hostBenchMs).toISOString() }, file); };
+export const coolSessionHost = async (
+  target: string,
+  reason: string,
+  file?: string,
+  options: { durationMs?: number; step?: string; now?: number } = {},
+): Promise<SessionCooldown> => writeTimed(
+  'session-cooldown',
+  target,
+  {
+    reason: reason.slice(-500),
+    ...(options.step ? { step: options.step } : {}),
+    until: new Date((options.now ?? Date.now()) + (options.durationMs ?? hostBenchMs)).toISOString(),
+  },
+  file,
+);
 export const hostBench = (target: string, file?: string) => readTimed<HostBench>('host-bench', target, file);
 export const benchHost = (target: string, reason: string, options: { image?: string; file?: string; durationMs?: number } = {}) =>
   writeTimed<HostBench>('host-bench', target, { reason: reason.replace(/\s+/g, ' ').trim().slice(0, 300), ...(options.image ? { image: options.image } : {}), until: new Date(Date.now() + (options.durationMs ?? hostBenchMs)).toISOString() }, options.file);

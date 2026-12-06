@@ -1,3 +1,4 @@
+import './slack.css';
 import { useEffect, useState } from 'react';
 import type { Dashboard } from './dashboard';
 import { PageHeader } from '../components/page-layout';

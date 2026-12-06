@@ -56,6 +56,7 @@ syncBuiltinESMExports();
       process.execPath,
       [
         '--import', 'tsx',
+        '--import', new URL('./helpers/ignore-css.mjs', import.meta.url).href,
         '--import', preload,
         '--test',
         '--test-isolation=none',

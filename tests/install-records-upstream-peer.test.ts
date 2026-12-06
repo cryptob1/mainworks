@@ -1,0 +1,126 @@
+import { after, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { applyInstall, buildPlan, materializeInstall, prepareInstall } from '../src/install/index.js';
+import { readToken } from '../src/install/secrets.js';
+import { loadMasterConfig, setupMaster } from '../src/master/config.js';
+import { peerTokenDirectory } from '../src/master/confinement.js';
+import { runCycle } from '../src/daemon/cycle.js';
+import { upstreamFiler } from '../src/daemon/control-plane.js';
+import { controlPlaneRecordPath, writeControlPlaneRecord } from '../src/deploy-watch.js';
+import { Engine } from '../src/engine.js';
+import { server } from '../src/server.js';
+import type { Store } from '../src/store.js';
+import type { Principal } from '../src/model.js';
+import { withDatabase } from './helpers/postgres.js';
+import { harness } from './install-harness.js';
+import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { gitRepo } from './helpers/git-repo.js';
+import { freePort, listen } from './helpers/http-server.js';
+import { apiOk } from './helpers/api.js';
+import { patchEnv } from './helpers/env.js';
+import { loopEffects, loopState } from './helpers/loop-fixture.js';
+import { mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
+
+// GY-5088: installing a project on a host that runs Mainworks's own install records that install
+// as the project's upstream and peers the two Leads through `master peer issue`, so the project's
+// loop files Mainworks faults to Mainworks. An install with no upstream fails one doctor line.
+
+const exec = promisify(execFile);
+const checkout = fileURLToPath(new URL('..', import.meta.url));
+const launcher = join(checkout, 'bin', 'mainworks.mjs');
+const token = (principal: Principal) => `${principal.id}-token-${'x'.repeat(32)}`;
+const closers: (() => Promise<void>)[] = [];
+after(async () => { for (const close of closers.reverse()) await close(); });
+
+/** A real control plane on its own temporary Postgres, serving PRINCIPALS (each with its token). */
+async function controlPlane(name: string, repository: string, principals: (Principal & { token: string })[], port?: number) {
+  const store: Store = await withDatabase(`install_upstream_peer_${name}`);
+  await store.init();
+  const engine = new Engine(store, 120, repository);
+  const { url, close } = await listen(server(engine, principals), port);
+  closers.push(async () => { await close(); await store.close(); });
+  return { url, store };
+}
+
+test('e2e:install-records-upstream-peer — installing a project beside Mainworks\'s install records it as upstream, peers both Leads, and the loop\'s host fault arrives on Mainworks', { timeout: 600_000 }, async t => {
+  // HOME and worktrees live under this checkout, never a tmpfs the worktree root refuses; the
+  // systemd user directory stays under the system temporary directory, the only one tests read units from.
+  mkdirSync(join(checkout, '.mainworks'), { recursive: true });
+  const home = await temporaryDirectory('upstream-peer-home', join(checkout, '.mainworks'));
+  const configHome = join(home, '.config', 'mainworks');
+  const xdg = await temporaryDirectory('upstream-peer-xdg');
+  patchEnv({ HOME: home, MAINWORKS_CONFIG_HOME: configHome, XDG_CONFIG_HOME: xdg }, t);
+
+  // Mainworks's own install on this host: its control plane, checkout, master.json and loop unit.
+  const mainworksCoordinator: Principal = { id: 'cryptob1-mainworks-master', role: 'coordinator' };
+  const mainworks = await controlPlane('mainworks', 'cryptob1/mainworks', [{ ...mainworksCoordinator, token: token(mainworksCoordinator) }]);
+  const mainworksRoot = await temporaryDirectory('upstream-peer-mainworks', home);
+  (await gitRepo({ root: mainworksRoot, files: { 'README.md': 'Mainworks.\n' } })).git('remote', 'add', 'origin', 'https://github.com/cryptob1/mainworks.git');
+  await setupMaster(mainworksRoot, { url: mainworks.url, token: token(mainworksCoordinator), cliPath: launcher, hostId: 'fixture-host',
+    credentialDirectory: join(configHome, 'cryptob1-mainworks'), run: { worktreeRoot: await temporaryDirectory('upstream-peer-mainworks-worktrees', home) } });
+  const registerMainworksLoop = () => {
+    const units = join(xdg, 'systemd', 'user');
+    mkdirSync(units, { recursive: true });
+    writeFileSync(join(units, 'mainworks-master-cryptob1-mainworks.service'), `[Service]\nWorkingDirectory=${mainworksRoot}\nExecStart=${process.execPath} ${launcher} master run\n`);
+  };
+
+  // The second project's install, through the real install --apply, against its own real control plane.
+  const fixture = await harness({ provider: 'compose', configHome });
+  closers.push(() => fixture.cleanup());
+  const port = await freePort();
+  const deps = { ...fixture.deps, detectHerdr: async () => ({ available: false, version: null, reason: 'no herdr in this fixture' }) };
+  delete deps.registerProfiles;
+  let project: { url: string; store: Store } | undefined;
+  const install = async () => {
+    const session = await prepareInstall(fixture.root, { repository: 'owner/project', provider: 'compose', port }, deps, 'apply');
+    await materializeInstall(session);
+    if (!project) project = await controlPlane('project', 'owner/project', await Promise.all(session.principals.map(async principal => ({ id: principal.id, role: principal.role, token: await readToken(session.directory, principal.id) }) as Principal & { token: string })), port);
+    const summary = await applyInstall(session, await buildPlan(session));
+    assert.equal(summary.profiles.master.configured, true, summary.profiles.master.detail);
+    return { session, summary };
+  };
+
+  // With no Mainworks install on the host, the project records no upstream, and doctor fails one line naming the fix.
+  await install();
+  assert.equal((await loadMasterConfig(fixture.root)).upstream, undefined);
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, XDG_CONFIG_HOME: xdg, MAINWORKS_CONFIG_HOME: configHome };
+  for (const key of ['MAINWORKS_URL', 'MAINWORKS_TOKEN', 'MAINWORKS_TOKEN_FILE']) delete env[key];
+  const doctorLines = async () => JSON.parse((await exec(process.execPath, [launcher, 'doctor'], { cwd: fixture.root, env, timeout: 180_000 })).stdout).setupFromZero.lines as string[];
+  const failing = (await doctorLines()).filter(line => /^(PASS|FAIL) upstream:/.test(line));
+  assert.equal(failing.length, 1, `doctor prints exactly one upstream line: ${failing.join(' | ')}`);
+  assert.match(failing[0]!, /^FAIL upstream: .*\(fix: rerun this install's mainworks install --apply on the host that runs Mainworks's own install.*\)$/);
+
+  // Mainworks's install runs on this host: the next install --apply (the fix doctor names) records it as upstream and peers both sides.
+  registerMainworksLoop();
+  const { session, summary } = await install();
+  const projectConfig = await loadMasterConfig(fixture.root);
+  const reporterToken = join(peerTokenDirectory(session.directory), 'mainworks.token');
+  assert.deepEqual(projectConfig.upstream, { url: mainworks.url, credentialFile: reporterToken }, summary.profiles.master.detail);
+  assert.ok(existsSync(reporterToken), `the reporter token is under the project's config directory: ${reporterToken}`);
+  assert.equal(statSync(reporterToken).mode & 0o777, 0o600, 'the reporter token has mode 0600');
+  assert.match(readFileSync(reporterToken, 'utf8'), /^gyr_/);
+  assert.deepEqual(projectConfig.peers?.map(peer => [peer.name, peer.url]), [['mainworks', mainworks.url]], 'the project peers Mainworks');
+  const mainworksConfig = await loadMasterConfig(mainworksRoot);
+  assert.deepEqual(mainworksConfig.peers?.map(peer => [peer.name, peer.url]), [['project', project!.url]], 'Mainworks peers the project');
+  assert.ok(existsSync(join(peerTokenDirectory(join(configHome, 'cryptob1-mainworks')), 'project.token')), 'Mainworks holds the project\'s reporter token');
+  assert.equal(mainworksConfig.upstream, undefined, 'Mainworks itself has no upstream');
+  assert.ok((await doctorLines()).includes(`PASS upstream: Mainworks faults go to ${mainworks.url}`), 'doctor passes the upstream line once recorded');
+
+  // The project's loop sees a host fault (a stuck control-plane upgrade) and files it to Mainworks as an item.
+  await writeControlPlaneRecord(controlPlaneRecordPath(fixture.root), { commit: 'b'.repeat(40), verified: 'c'.repeat(40), verifiedSeenAt: new Date().toISOString(), failedStep: 'health', failedReason: 'health failed: /healthz reports the server unhealthy', failedAt: new Date().toISOString() });
+  const local: string[] = [];
+  const effects = loopEffects({ fileUpstream: upstreamFiler(projectConfig.upstream!),
+    mergeWriter: mergeWriterReadsFixture({ gate: { root: fixture.root, repository: 'owner/project' }, createWork: async (_input, key) => { local.push(key); return { key: 'GY-1' }; } }) });
+  const state = loopState(projectConfig);
+  await runCycle(projectConfig, state, effects, Date.now, undefined, () => {});
+  assert.deepEqual(local, [], 'nothing is filed into the project');
+  assert.match(state.actions['control-plane-upgrade:health']?.detail ?? '', /Filed GY-\d+ to the upstream install/);
+  const items = await apiOk(mainworks.url, token(mainworksCoordinator), 'work') as { key: string; title: string; reportedBy?: string }[];
+  const filed = items.filter(item => item.reportedBy === 'project');
+  assert.equal(filed.length, 1, `one item on Mainworks reported by the project: ${JSON.stringify(items.map(item => item.title))}`);
+});

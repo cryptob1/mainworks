@@ -1,3 +1,4 @@
+import './scenarios.css';
 import { useEffect, useState } from 'react';
 import type { EnvironmentDelivery, Release, RollbackRequest } from '../src/delivery';
 import type { Work } from '../src/model';

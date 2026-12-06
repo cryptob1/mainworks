@@ -23,7 +23,7 @@ test('unit:where-things-run-docs-pinned — loopWhereReport honors explicit conf
   const runTarget = (extraEnv: Record<string, string>) =>
     promisify(execFile)(
       process.execPath,
-      ['--import', 'tsx', '--test', '--test-reporter=tap', '--test-name-pattern=the loop reports its install', target],
+      ['--import', 'tsx', '--import', new URL('./helpers/ignore-css.mjs', import.meta.url).href, '--test', '--test-reporter=tap', '--test-name-pattern=the loop reports its install', target],
       { cwd: repoRoot, env: { ...rest, ...extraEnv } },
     )
       .then(({ stdout, stderr }) => ({ ok: true, stdout, stderr }))

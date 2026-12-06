@@ -19,7 +19,7 @@ import { parseCase } from '../src/e2e/case.js';
 import { projectCaseSuite } from '../src/release-project.js';
 import { runCases, type E2eReport } from '../src/e2e/runner.js';
 import { runProcess, type ProcessRunner } from '../src/e2e/steps.js';
-import { trialEnvironment } from '../src/merge-writer/trial.js';
+import { trialEnvironment } from '../src/merge-writer/trial-environment.js';
 import { remoteableTestFile } from '../src/merge-writer/remote-shards.js';
 import { freePort } from './helpers/http-server.js';
 import { api, apiOk } from './helpers/api.js';

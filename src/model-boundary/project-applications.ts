@@ -1,4 +1,4 @@
-import { installedConfigPath } from '../../bin/legacy-names.mjs';
+import { configFile, configFiles, configName, type ConfigFileName } from '../model/repository-policy.js';
 import { z } from 'zod';
 import { previewModes, maxCandidateChanges, boundCaseId, applicationProblems, declarationKeys, projectDeliveryVariable, type ProjectDelivery, effectiveDelivery } from '../model/project-applications.js';
 import { setting } from '../setting.js';
@@ -68,26 +68,29 @@ export function loadProjectDelivery(env: Record<string, string | undefined> = pr
   const raw = setting(projectDeliveryVariable, env)?.trim();
   if (raw) {
     let value: unknown;
-    try { value = JSON.parse(raw); } catch { throw new Error(`${projectDeliveryVariable} must be JSON of mainworks.json's delivery mode, previews, candidateMaxChanges, productionVerification, applications and cases`); }
+    try { value = JSON.parse(raw); } catch { throw new Error(`${projectDeliveryVariable} must be JSON of ${configFile}'s delivery mode, previews, candidateMaxChanges, productionVerification, applications and cases`); }
     return effectiveDelivery(checked(value, projectDeliveryVariable), 'environment');
   }
   const host = (globalThis as { process?: { cwd(): string; getBuiltinModule?(name: string): any } }).process;
   const fs = host?.getBuiltinModule?.('node:fs'), path = host?.getBuiltinModule?.('node:path');
   if (!fs || !path) return effectiveDelivery(null);
   let text: string;
-  try { text = fs.readFileSync(installedConfigPath(path.resolve(root ?? setting('REPOSITORY_ROOT', env)?.trim() ?? host!.cwd()), fs.existsSync), 'utf8'); } catch (error: any) {
+  const checkout = path.resolve(root ?? setting('REPOSITORY_ROOT', env)?.trim() ?? host!.cwd());
+  const file = configName(fs, path, checkout);
+  try { text = fs.readFileSync(path.join(checkout, file), 'utf8'); } catch (error: any) {
     if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return effectiveDelivery(null);
     throw error;
   }
-  return parseProjectDelivery(text);
+  return parseProjectDelivery(text, file);
 }
 
-/** The delivery a mainworks.json text declares (the defaults when it declares none); refuses with every invalid field named. */
-export function parseProjectDelivery(text: string, where = 'mainworks.json'): ProjectDelivery {
+/** The delivery a declaration text declares (the defaults when it declares none); refuses with every invalid field named. */
+export function parseProjectDelivery(text: string, where: string = configFile): ProjectDelivery {
   let delivery: Record<string, any> | undefined;
   try { delivery = (JSON.parse(text) as Record<string, any> | null)?.delivery; } catch (error: any) { throw new Error(`${where} is not JSON: ${error?.message ?? error}`); }
   if (!delivery) return effectiveDelivery(null);
-  return effectiveDelivery(checked(Object.fromEntries(declarationKeys.filter(key => delivery[key] !== undefined).map(key => [key, delivery[key]])), `${where} delivery`));
+  const source: ConfigFileName = (configFiles as readonly string[]).includes(where) ? where as ConfigFileName : configFile;
+  return effectiveDelivery(checked(Object.fromEntries(declarationKeys.filter(key => delivery[key] !== undefined).map(key => [key, delivery[key]])), `${where} delivery`), source);
 }
 
 let inForce: ProjectDelivery | null = null;

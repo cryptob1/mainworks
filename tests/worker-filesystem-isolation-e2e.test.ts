@@ -6,7 +6,7 @@ import { parseCase } from '../src/e2e/case.js';
 import { runCases } from '../src/e2e/runner.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { trialContainerDependencies, trialContainerWords } from '../src/merge-writer/trial-container.js';
-import { trialEnvironment } from '../src/merge-writer/trial.js';
+import { trialEnvironment } from '../src/merge-writer/trial-environment.js';
 import { confinedSession } from '../src/e2e/steps.js';
 
 for (const id of ['worker-filesystem-isolation', 'worker-reparenting'])

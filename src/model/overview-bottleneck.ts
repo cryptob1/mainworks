@@ -1,0 +1,66 @@
+// GY-5123: the Overview's one bottleneck, computed once on the server. `/api/status` serves it for the
+// banner and the loop wakes the Lead with it once it has stood 30 minutes, so the owner never sees a
+// problem the Lead was not woken for.
+import type { Work } from './work.js';
+import { isClosed } from './closure.js';
+import { classify } from './board.js';
+import { workState } from './work-state.js';
+import { formatDuration } from './duration.js';
+import { incidentsFromStatus, type StatusSnapshot } from './incidents.js';
+
+export interface Bottleneck {
+  title: string;
+  /** Since when it has stood, null when unknown. */
+  at: string | null;
+  /** Who recovers it: the Lead, the caretaker, or the worker whose live lease holds the item. */
+  owner: string;
+  /** The worker id when `owner` is a live lease's worker, for the page to name it. */
+  worker: string | null;
+  count: number;
+  /** The Overview list holding the affected work. */
+  list: 'Awaiting release' | 'Held' | 'Queued' | 'Work';
+  item: { id: string; key: string; title: string } | null;
+  next: string;
+}
+
+/** The Lead is woken once a bottleneck has stood this long. */
+const bottleneckWakeMs = 30 * 60_000;
+
+const incidentNames = { 'release-check': 'Release delayed', 'not-pushed': 'Push delayed', accounts: 'Builder accounts held', 'machine-away': 'Test machine offline', 'no-merge': 'Merges delayed', 'repeated-failure': 'Repeated failure', 'loop-failing': 'Loop stopped', login: 'Account signed out' } as const;
+
+type Status = StatusSnapshot & { setup?: { stallAlarm?: string | null; cycleFailure?: string | null } | null; releaseCheck?: { since?: string; note?: string } | null };
+
+export function overviewBottleneck(status: Status, work: readonly Work[], now: number): Bottleneck | null {
+  const list = [...work], open = list.filter(item => item.stage !== 'done' && !isClosed(item));
+  const live = (item: Work | undefined) => item?.lease && Date.parse(item.lease.expiresAt) > now ? item.lease.owner : null;
+  const subject = (item: Work | undefined) => item ? { id: item.id, key: item.key, title: item.title } : null;
+  const incident = incidentsFromStatus(status, list, now)[0];
+  if (incident?.kind === 'release-check' && status.releaseCheck?.since)
+    return { title: 'Release delayed', at: status.releaseCheck.since, owner: 'Lead', worker: null, count: Array.isArray(status.live?.waiting) ? status.live.waiting.length : 0, list: 'Awaiting release', item: null, next: 'Fix the release check on main so finished work can go live' };
+  // A Lead's hold is deliberate: only a real blocker on an unheld item raises the banner, aged by the oldest one.
+  const groups = classify(list, now).byGroup;
+  const grouped = new Map(Object.entries(groups).flatMap(([group, items]) => items.map(item => [item.id, group] as const)));
+  const blocked = open.filter(item => !item.hold && workState(item, (grouped.get(item.id) ?? null) as Parameters<typeof workState>[1], now).blocked)
+    .sort((a, b) => (a.blockedAt ?? a.stageEnteredAt).localeCompare(b.blockedAt ?? b.stageEnteredAt));
+  if (blocked.length) {
+    const first = blocked[0]!, worker = live(first);
+    return { title: 'Work blocked', at: first.blockedAt ?? first.stageEnteredAt, owner: worker ? 'Builder' : 'Lead', worker, count: blocked.length, list: 'Held', item: subject(first),
+      next: `Clear the blocker on ${first.key}, or hold it until the item it waits for merges` };
+  }
+  if (status.setup?.stallAlarm) return { title: 'Work stalled', at: null, owner: 'Lead', worker: null, count: open.length, list: 'Queued', item: null, next: status.setup.stallAlarm };
+  if (!incident) return null;
+  const item = list.find(entry => entry.id === incident.action?.item), worker = live(item);
+  const host = status.hosts?.find(host => host.away && !host.update);
+  return { title: incidentNames[incident.kind], at: item?.stageEnteredAt ?? (incident.kind === 'machine-away' ? host?.since ?? host?.at ?? null : null),
+    owner: worker ? 'Builder' : ['accounts', 'login'].includes(incident.kind) ? 'Caretaker' : 'Lead', worker, count: open.length, list: 'Work', item: subject(item), next: incident.broke };
+}
+
+/** The banner's line: what stands and for how long. */
+export const bottleneckLine = (bottleneck: Pick<Bottleneck, 'title' | 'at'>, now: number) =>
+  `${bottleneck.title} · ${bottleneck.at ? formatDuration(Math.max(0, now - Date.parse(bottleneck.at)) / 60000) : 'Age unknown'}`;
+
+/** The Lead's wake for a bottleneck that has stood 30 minutes: the banner's line, the item and the next action. Null before then. */
+export function bottleneckWake(bottleneck: Bottleneck | null | undefined, now: number): string | null {
+  if (!bottleneck?.at || now - Date.parse(bottleneck.at) < bottleneckWakeMs) return null;
+  return `The Overview shows "${bottleneckLine(bottleneck, now)}"${bottleneck.item ? ` for ${bottleneck.item.key} (${bottleneck.item.title})` : ''}, ${bottleneck.count} affected. Next action: ${bottleneck.next}.`;
+}

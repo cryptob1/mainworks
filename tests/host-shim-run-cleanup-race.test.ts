@@ -9,7 +9,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { defaultChildRun } from '../src/child-runner.js';
 import { readHostReadings, sessionCooldown } from '../src/hosts.js';
 import { mirrorName, remoteShardSession } from '../src/merge-writer/remote-shards.js';
-import { runnerRecords } from '../src/merge-writer/trial.js';
+import { runnerRecords } from '../src/merge-writer/trial-log.js';
 import { encodeLoopHosts, loopHosts } from '../src/model/loop-presence.js';
 import WorkersPage from '../web/pages/workers.js';
 import { shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';

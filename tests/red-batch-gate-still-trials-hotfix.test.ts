@@ -11,7 +11,7 @@ import { mergeWriterIdle, mergeWriterSummary } from '../src/daemon/cycle-merge-w
 import { emptyDaemonState } from '../src/daemon/state.js';
 import { batchGateFlights } from '../src/daemon/trial-slots.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
-import { TrialRunnerError } from '../src/merge-writer/trial.js';
+import { TrialRunnerError } from '../src/merge-writer/trial-log.js';
 import { loopConfig, loopEffects } from './helpers/loop-fixture.js';
 import { mergeTrialRunFixture, mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 import { slotsDirectoryVariable } from '../src/master/verification-slots.js';

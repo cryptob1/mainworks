@@ -1,9 +1,10 @@
 import { legacyName } from '../bin/legacy-names.mjs';
 import { execFileSync } from 'node:child_process';
 import { runChild } from './child-runner.js';
-import { accessSync, constants as fsConstants } from 'node:fs';
+import { accessSync, constants as fsConstants, existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { basename, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
+import { configFile, configFiles, configName, configPath } from './model/repository-policy.js';
 import { z } from 'zod';
 import { configHome, installDirectory, readInstallRecord } from './install/secrets.js';
 import { sessionNameField, suffixedSessionName } from './session-name.js';
@@ -51,7 +52,7 @@ const scanInteresting: RegExp[] = [
   /^(?:.+\/)?package\.json$/, /^pnpm-workspace\.yaml$/, /^pyproject\.toml$/, /^requirements(?:-dev)?\.txt$/, /^setup\.(?:py|cfg)$/, /^Pipfile$/, /^tox\.ini$/,
   /^Dockerfile(?:\.[^/]*)?$/, /^(?:docker-)?compose\.ya?ml$/, /^railway\.(?:json|toml)$/, /^vercel\.json$/, /^fly\.toml$/, /^netlify\.toml$/,
   /^\.nojekyll$/, /^CNAME$/, /^index\.html$/, /^\.env\.example$/, /^pytest\.ini$/, /^conftest\.py$/,
-  workflowFile, /^mainworks\.json$/, /^e2e\/cases\/[^/]+\.json$/,
+  workflowFile, /^mainworks\.json$/, /^mainworks\.json$/, /^e2e\/cases\/[^/]+\.json$/,
 ];
 const scanLimits = { files: 5000, depth: 6, bytes: 262_144, plainFilesPerDirectory: 500 };
 
@@ -282,30 +283,31 @@ function renderDeliveryWorkflow(stack: Pick<StackDetection, 'name' | 'frameworks
 type DeployTarget = 'railway' | 'vercel' | 'fly' | 'github-pages' | 'container-registry' | 'none';
 export interface DeployDetection { target: DeployTarget; evidence: string[]; verification: string; proofName: string }
 
-const deployVerification: Record<DeployTarget, string> = {
-  railway: 'Railway deploys each application from git on its own; Mainworks deploys nothing there. Declare each app\'s versionUrl in mainworks.json delivery.applications (an endpoint answering the commit it serves, such as RAILWAY_GIT_COMMIT_SHA); Mainworks observes it and master status names an app that lags main or fails to answer.',
+const deployVerification = (target: DeployTarget, declaration: string = configFile): string => ({
+  railway: `Railway deploys each application from git on its own; Mainworks deploys nothing there. Declare each app's versionUrl in ${declaration} delivery.applications (an endpoint answering the commit it serves, such as RAILWAY_GIT_COMMIT_SHA); Mainworks observes it and master status names an app that lags main or fails to answer.`,
   vercel: 'Inspect the Vercel deployment for the candidate (VERCEL_GIT_COMMIT_SHA in its build metadata or the deployments API) and compare it with the candidate SHA before recording deploy evidence.',
   fly: 'Run fly status (or the releases API) for the application and confirm the active release was built from the candidate SHA before recording deploy evidence.',
   'github-pages': 'Publish a versioned artifact (for example version.json containing the commit SHA) during the Pages build, then fetch it from the deployed site and compare it with the candidate SHA before recording deploy evidence.',
   'container-registry': 'Tag the candidate image with its SHA (and org.opencontainers.image.revision), resolve the pushed digest in the registry, and verify the deployed runtime reports that digest before recording deploy evidence.',
   none: 'No deploy target was detected. Record deploy verification as an explicit manual proof or add a target before treating a merged change as deployed.',
-};
+})[target];
 
-const deployResult = (target: DeployTarget, evidence: string[]): DeployDetection => ({
-  target, evidence, verification: deployVerification[target], proofName: 'manual:deployed-sha',
+const deployResult = (target: DeployTarget, evidence: string[], declaration: string = configFile): DeployDetection => ({
+  target, evidence, verification: deployVerification(target, declaration), proofName: 'manual:deployed-sha',
 });
 
 export function detectDeploy(input: ScanInput, stack: StackDetection, workspaces = discoverWorkspaces(input)): DeployDetection {
+  const declaration = configFiles.find(name => input.files.includes(name)) ?? configFile;
   const find = (name: string) => input.files.find(file => file === name || file.startsWith(`${name}.`));
   const platform = (['railway', 'vercel', 'fly'] as const).find(name => find(name));
-  if (platform) return deployResult(platform, [find(platform)!]);
+  if (platform) return deployResult(platform, [find(platform)!], declaration);
   const railway = workspaces.railway.map(entry => entry.file);
-  if (railway.length) return deployResult('railway', railway);
+  if (railway.length) return deployResult('railway', railway, declaration);
   const containerFiles = input.files.some(file => /^Dockerfile(?:\.[^/]*)?$|^(?:docker-)?compose\.ya?ml$/.test(file));
   if (input.files.includes('.nojekyll') || input.files.includes('CNAME') || (stack.name === 'static' && !containerFiles))
-    return deployResult('github-pages', [input.files.includes('.nojekyll') ? '.nojekyll' : input.files.includes('CNAME') ? 'CNAME' : 'static site without a server runtime']);
-  if (containerFiles) return deployResult('container-registry', [input.files.find(file => /^Dockerfile/.test(file)) ?? 'compose.yaml']);
-  return deployResult('none', []);
+    return deployResult('github-pages', [input.files.includes('.nojekyll') ? '.nojekyll' : input.files.includes('CNAME') ? 'CNAME' : 'static site without a server runtime'], declaration);
+  if (containerFiles) return deployResult('container-registry', [input.files.find(file => /^Dockerfile/.test(file)) ?? 'compose.yaml'], declaration);
+  return deployResult('none', [], declaration);
 }
 
 const databaseHint = /postgres|mysql|mongo|redis|cockroach|mariadb|mssql|sqlserver/i;
@@ -348,13 +350,14 @@ const checkLike = /^(?:build|typecheck|type-check|lint|test|check|e2e|integratio
 
 /** Splits checks into fast pre-merge checks and per-candidate long suites. */
 function classifyChecks(input: ScanInput, stack: StackDetection = detectStack(input), prJobs = workflowCheckNames(input, { onlyPullRequest: true })): MergeGate {
+  const declaration = configFiles.find(name => input.files.includes(name)) ?? configFile;
   const preMerge: GateCheck[] = [], perCandidate: GateCheck[] = [], seen = new Set<string>();
   const place = (check: string, command: string | null, source: GateCheck['source']) => {
     if (seen.has(check)) return;
     seen.add(check);
     if (longSuite.test(`${check} ${command ?? ''}`)) perCandidate.push({ check, command, source, reason: 'an integration, end-to-end or soak suite: it runs against the pinned candidate SHA' });
     else if (fastCheck.test(check)) preMerge.push({ check, command, source, reason: 'build, typecheck, lint or fast unit check: required on every pull request' });
-    else perCandidate.push({ check, command, source, reason: 'not recognisably fast, so it runs per candidate; move it to preMerge in mainworks.json to require it on pull requests' });
+    else perCandidate.push({ check, command, source, reason: `not recognisably fast, so it runs per candidate; move it to preMerge in ${declaration} to require it on pull requests` });
   };
   const pkg = parseJson(input, 'package.json');
   if (stack.name === 'node' && pkg && typeof pkg === 'object') {
@@ -378,12 +381,13 @@ export function proposeDelivery(
   prJobs?: string[],
 ): DeliveryPolicy {
   let committed: DeliveryPolicy | null = null;
-  const declared = parseJson(input, 'mainworks.json')?.delivery;
+  const declaration = configFiles.find(name => input.files.includes(name)) ?? configFile;
+  const declared = parseJson(input, declaration)?.delivery;
   const parsed = deliveryPolicySchema.safeParse(declared);
   if (parsed.success) committed = parsed.data;
   else if (declared !== undefined) {
     const declarations = parsed.error.issues.filter(issue => ['applications', 'cases'].includes(String(issue.path[0])));
-    if (declarations.length) throw new Error(`mainworks.json delivery declares applications or case bindings Mainworks cannot use: ${declarations.map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; ')}. Correct them, then rescan`);
+    if (declarations.length) throw new Error(`repository delivery declares applications or case bindings Mainworks cannot use: ${declarations.map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; ')}. Correct them, then rescan`);
   }
   const unknownCases = committed ? applicationProblems(committed, caseIdsOf(input.files)).filter(problem => problem.includes('does not exist')) : [];
   if (unknownCases.length) throw new Error(`${unknownCases.join('; ')}`);
@@ -541,7 +545,7 @@ export async function installedOnboarding(root: string, repository: string, url:
 
 export async function onboardingChecks(root: string): Promise<string[] | null> {
   let delivery: unknown;
-  try { delivery = JSON.parse(await readFile(resolve(root, 'mainworks.json'), 'utf8'))?.delivery; } catch { return null; }
+  try { delivery = JSON.parse(await readFile(configPath({ existsSync }, { join }, root), 'utf8'))?.delivery; } catch { return null; }
   const policy = deliveryPolicySchema.safeParse(delivery);
   const checks = policy.success ? [...new Set(requiredPullRequestChecks(policy.data))].slice(0, 30) : [];
   return checks.length ? checks : null;
@@ -574,7 +578,7 @@ export async function fileOnboardingWork(filing: OnboardingFiling, fetcher: type
     if (!response.ok) throw new Error(`the control plane refused the onboarding item's ${step}: ${String(answer?.error ?? answer?.message ?? response.status).slice(0, 300)}`);
     return answer;
   };
-  const created = await call('work', 'create', onboardingWorkRequest(filing.commit, filing.checks, filing.caseId));
+  const created = await call('work', 'create', onboardingWorkRequest(filing.commit, filing.checks, filing.caseId, configName({ existsSync }, { join }, filing.path)));
   const id = typeof created?.id === 'string' ? created.id : '', key = typeof created?.key === 'string' ? created.key : '';
   if (!id || !key) throw new Error('the control plane named no work item for the onboarding change');
   await call(`work/${id}/ready`, 'ready', {});

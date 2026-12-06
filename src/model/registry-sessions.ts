@@ -1,7 +1,7 @@
 import { PRODUCT_NAME } from './product.js';
 import type { Work } from './work.js';
 import { fleetRoles, remoteRuntimeKinds, rolePolicy, roleRuntimeRefusal } from './registry.js';
-import { allowanceHold, exhaustionEvidence, foldObservation, utcClock } from './account-quota.js';
+import { allowanceHold, exhaustionEvidence, foldObservation, shellBroken, utcClock } from './account-quota.js';
 import type { AccountSmoke, AgentRegistry, AvailableLogin, FleetAccount, FleetModel, FleetRefusal, FleetRoleName, FleetRuntime, FleetSession, LoginHome, ObservedQuota, RolePolicy, RunOutcome, SelectionRequest, SessionSkip } from './registry.js';
 import { accountProvider, busyDifferentProvider, sameProviderFallback, sharedProviderSkip, type ReviewDiversity } from './review-diversity.js';
 import { workerOrder, planSpreadOrder, fleetOrder, roleUnsupported } from './worker-preference.js';
@@ -156,6 +156,7 @@ export function accountIneligibility(registry: AgentRegistry, account: FleetAcco
   const pi = registry.runtimes.some(runtime => runtime.name === account.runtime && smokeTestedKinds.includes(runtime.launch.kind));
   if (account.smoke?.result === 'fail' && !(options.expiredSmokeRetestable && pi && smokeFailureDue(account, now))) return `${account.name} failed its smoke test${account.smoke.reason ? `: ${account.smoke.reason}` : ''}; it is tested again after ${smokeRetestMs / 60_000} minutes, or at once when the account is changed (master registry account set)`;
   if (account.quota.state === 'broken' && account.quota.reason?.startsWith('ran on ')) return `${account.name} is broken: it ${account.quota.reason}; checked again within 30 minutes`;
+  if (shellBroken(account.quota)) return `${account.name} is broken: its ${account.quota.reason}; checked again within 30 minutes`;
   if (account.quota.state === 'broken') return `${account.name} is broken: its live request failed${account.quota.reason ? ` (${account.quota.reason})` : ''}; checked again within 30 minutes`;
   if (exhaustionEvidence(account.quota, now)) {
     // A limit-list window's sentence already names its window and reset: one plain sentence, nothing twice (GY-3497).

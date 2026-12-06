@@ -373,7 +373,7 @@ export async function runTests(options: RunOptions = {}): Promise<RunResult> {
       : null;
     const [command, commandArgs] = options.browser || !selection
       ? [process.execPath, [fileURLToPath(import.meta.resolve('@playwright/test/cli')), 'test', ...(browserWorkers ? [`--workers=${browserWorkers}`] : []), ...args]]
-      : [process.execPath, [...(selection.bounded && !options.holdWhenHot ? [] : ['--import', import.meta.resolve('tsx')]), '--require', fileURLToPath(new URL('./file-host-accounts.cjs', import.meta.url)), ...(selection.bounded ? [fileURLToPath(new URL('./bounded-tests.mjs', import.meta.url))] : selection.ordered ? [fileURLToPath(new URL('./ordered-tests.mjs', import.meta.url))] : ['--test']),
+      : [process.execPath, [...(selection.bounded && !options.holdWhenHot ? [] : ['--import', import.meta.resolve('tsx'), '--import', new URL('./ignore-css.mjs', import.meta.url).href]), '--require', fileURLToPath(new URL('./file-host-accounts.cjs', import.meta.url)), ...(selection.bounded ? [fileURLToPath(new URL('./bounded-tests.mjs', import.meta.url))] : selection.ordered ? [fileURLToPath(new URL('./ordered-tests.mjs', import.meta.url))] : ['--test']),
         // The breadth the host's memory affords (GY-1821). A caller's own flag stands; a shard's
         // order is ordered-tests.mjs's own concurrency, which stays node's default as CI has it.
         ...(selection.ordered || options.breadth === undefined || !Number.isFinite(options.breadth) || options.breadth < 1 || runnerOptions(args).rest.some(argument => argument.startsWith('--test-concurrency')) ? [] : [`--test-concurrency=${Math.floor(options.breadth)}`]),

@@ -10,6 +10,7 @@ import { lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path';
 import type { z } from 'zod';
 import { appEnvironmentsSchema, type appEnvironmentSchema } from './model-boundary/repository-policy.js';
+import { configPath } from './model/repository-policy.js';
 import { stateDirectory } from './install/layout.js';
 
 export type AppEnvironment = z.infer<typeof appEnvironmentSchema>;
@@ -221,7 +222,7 @@ export interface EnvironmentRow {
  */
 export function environmentRows(root: string, gate: { outcome: string; tip: string | null; finishedAt: string; reason: string | null } | null): EnvironmentRow[] {
   let text: string | null = null;
-  try { text = readFileSync(join(root, 'mainworks.json'), 'utf8'); } catch { /* none declared */ }
+  try { text = readFileSync(configPath({ existsSync }, { join }, root), 'utf8'); } catch { /* none declared */ }
   const state = readEnvironmentState(environmentStatePath(root));
   const local: EnvironmentRow = { name: localEnvironment, where: 'On this host, inside the trial: the app is served from e2e.serve or the declared application', when: 'Every merge trial and batch gate',
     limit: null, inUse: 0, lifecycle: null,

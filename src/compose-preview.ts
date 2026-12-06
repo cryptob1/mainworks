@@ -9,6 +9,7 @@ import { allowedCpus } from './reserved-cpus.js';
 import { processPidNamespace, processStartTicks, tempOwnerGone, tempOwnerJudgeable, tmpReclaimMinAgeMs, type TempOwner } from './tmp-reclaim.js';
 import { imageLock, withHostLock } from './host-lock.js';
 import { setting } from './setting.js';
+import { dockerBytes } from './daemon/leftovers.js';
 
 // ---------------------------------------------------------------------------
 // A declared Compose application (project-applications.ts) is previewed as its own Compose project:
@@ -29,10 +30,9 @@ export const composeOwnerLabel = 'mainworks.preview.owner';
 /**
  * GY-3679: the one label every image a preview builds carries. Its value never changes between
  * runs, so a second build of the same commit finds every layer cached; teardown keeps the images
- * and `sweepComposePreviews` removes those older than `composeImageKeepHours`.
+ * and the host clean (GY-5100) removes those no container uses.
  */
 export const composeImageLabel = 'mainworks.preview.image';
-export const composeImageKeepHours = 24;
 /** The labels a preview's build adds to the file's own: nothing that names the run, its project or its owner. */
 export const composeBuildLabels = (declared: Record<string, unknown> = {}): Record<string, unknown> => ({ ...declared, [composeImageLabel]: 'kept' });
 /** How a preview's project is taken down: its containers, volumes and networks go; its images stay for the next build's cache. */
@@ -414,10 +414,11 @@ export async function composeLeftovers(project: string, options: { docker?: Dock
   return { containers: lines(containers), volumes: lines(volumes), networks: lines(networks) };
 }
 
-/** GY-4151: prune old preview images under the host image lock so Docker GC never removes content during a deploy or image build. */
-export async function pruneComposePreviewImages(options: { docker?: Docker; env?: Record<string, string> } = {}): Promise<void> {
+/** GY-4151, GY-5100: prune preview images no container uses, under the host image lock so Docker GC never removes content during a deploy or image build. Answers the bytes freed. */
+export async function pruneComposePreviewImages(options: { docker?: Docker; env?: Record<string, string> } = {}): Promise<number> {
   const docker = options.docker ?? defaultDocker, env = options.env ?? dockerEnvironment({ PATH: process.env.PATH ?? '' });
-  await withHostLock(imageLock, () => docker(['image', 'prune', '--all', '--force', '--filter', `label=${composeImageLabel}`, '--filter', `until=${composeImageKeepHours}h`], { env, timeoutMs: 120_000 }), { holder: 'preview image cleanup' }).catch(() => '');
+  const output = await withHostLock(imageLock, () => docker(['image', 'prune', '--all', '--force', '--filter', `label=${composeImageLabel}`], { env, timeoutMs: 120_000 }), { holder: 'preview image cleanup' }).catch(() => '');
+  return dockerBytes(/^Total reclaimed space:\s*(.+)$/im.exec(String(output))?.[1]);
 }
 
 /**
@@ -425,7 +426,7 @@ export async function pruneComposePreviewImages(options: { docker?: Docker; env?
  * gone — or one this reader cannot judge and older than `tmpReclaimMinAgeMs` — removed with its
  * volumes and networks. A project whose owner still runs is left serving, and one naming no owner is
  * not known to be Mainworks's, so it is left alone (GY-3291). Answers the removed projects.
- * GY-3679: it also removes the images previews built more than `composeImageKeepHours` ago that no container uses.
+ * GY-3679: it also removes the preview images no container uses.
  */
 export async function sweepComposePreviews(options: { docker?: Docker; env?: Record<string, string>; procRoot?: string; now?: () => number; pruneImages?: boolean } = {}): Promise<string[]> {
   const docker = options.docker ?? defaultDocker, env = options.env ?? dockerEnvironment({ PATH: process.env.PATH ?? '' }), procRoot = options.procRoot ?? '/proc';

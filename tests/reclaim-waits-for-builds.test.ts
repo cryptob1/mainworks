@@ -51,7 +51,7 @@ test('integration:reclaim-waits-for-builds — a reclaim pass while a build hold
   await new Promise(done => setTimeout(done, 300));
   assert.equal(started, false, 'a build started during the reclaim waits for it');
   releaseRemoval();
-  assert.deepEqual([...await reclaim], ['trial build cache older than a day (8GB)', 'image mainworks-trial:stale']);
+  assert.deepEqual([...await reclaim], ['trial build cache older than 12 hours (8GB)', 'image mainworks-trial:stale']);
   (await next).release();
   assert.equal(started, true);
 });

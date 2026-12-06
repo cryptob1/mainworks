@@ -88,8 +88,8 @@ export const planeStallMs = 60_000;
  * and well past the retry the grace exists for.
  */
 export const stallRenewalWindowMs = 30_000;
-/** How long past a server downtime a builder's renewal may reclaim a lease that lapsed during that downtime, provided the item's epoch is unchanged and nobody else claimed it (GY-3785). */
-const downtimeRenewalWindowMs = 5 * 60_000;
+/** How long past a server downtime a builder's renewal may reclaim a lease that lapsed during that downtime, provided the item's epoch is unchanged and nobody else claimed it (GY-3785). Matches the supervisor's unreachable retry (GY-5083). */
+export const downtimeRenewalWindowMs = 5 * 60_000;
 
 /** The recorded plane stalls plus this process's own startup restart gap, if any (GY-3785). */
 async function planeDowntimes(engine: Engine, db: { query: (text: string, values: unknown[]) => Promise<{ rows: any[] }> }, fromMs: number, untilMs: number): Promise<PlaneStall[]> {
@@ -214,9 +214,12 @@ export async function restoreDowntimeLease(engine: Engine, db: PoolClient, work:
   if (!Number.isFinite(expires)) return false;
   const leaseMs = engine.leaseSeconds * 1000;
   const downtimes = await planeDowntimes(engine, db, expires - leaseMs, now.getTime());
+  // GY-5083: the supervisor retries unreachable renewals for downtimeRenewalWindowMs; a lease that
+  // expires after a short stall (past stallRenewalWindowMs) but while that retry is still live must
+  // restore, or the Builder is refused and the attempt ends as an unnamed lapse.
   const covered = downtimes.find(d => {
     const from = Date.parse(d.from), to = Date.parse(d.to);
-    return expires >= from && expires <= to + stallRenewalWindowMs && now.getTime() <= to + downtimeRenewalWindowMs;
+    return expires >= from && expires <= to + downtimeRenewalWindowMs && now.getTime() <= to + downtimeRenewalWindowMs;
   });
   if (!covered) return false;
   work.lease = { owner: actor.id, epoch, expiresAt: new Date(now.getTime() + leaseMs).toISOString() };

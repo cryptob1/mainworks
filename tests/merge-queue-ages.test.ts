@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mergeQueue } from '../src/merge-writer/executor.js';
 import { effectivePriority } from '../src/model/merge-queue.js';
 import { livenessOf } from '../src/model-boundary/liveness.js';
+import { evaluate } from '../src/model-boundary/gates.js';
 import type { Work } from '../src/model.js';
 import { workFixture } from './helpers/work-fixture.js';
 
@@ -40,10 +41,14 @@ test('unit:merge-queue-ages — equal effective priority falls back to oldest fi
   assert.deepEqual(queue.map(entry => [entry.waitingMs, entry.priority]), [[70 * minute, 1], [10 * minute, 1], [0, 1]]);
 });
 
-test('unit:merge-queue-ages — a queued head (trial, its proofs and push still owed) is a wait on the merge writer that goes stale only after 2 hours', () => {
-  const item = { ...head(1, 2, start), stage: 'review', epoch: 1, criteria: [{ id: 'AC-1', text: 'Specified work', proofs: ['e2e:fixture'] }], policy: { checks: [], review: true } } as Work, sha = item.candidate!.sha.slice(0, 12);
-  item.gates.push({ name: 'test', passed: false, reasons: [`merge writer has not trialled ${sha} on bbbbbbbbbbbb`] },
-    { name: 'acceptance', passed: false, reasons: ['AC-1: e2e:fixture needs trusted passing evidence, with executed > 0 and skipped = 0, for this candidate and policy'] },
+test('unit:merge-queue-ages — a queued head (push still owed, its e2e proof judged on main by the batch gate) is a wait on the merge writer that goes stale only after 2 hours', () => {
+  const base = head(1, 2, start);
+  const item = { ...base, observation: { ...base.observation!, reviews: [] }, stage: 'review', epoch: 1, criteria: [{ id: 'AC-1', text: 'Specified work', proofs: ['e2e:fixture'] }], policy: { checks: [], review: true } } as Work, sha = item.candidate!.sha.slice(0, 12);
+  // GY-5129: the acceptance gate is the real one. No trial runs a head before it lands, so an e2e: proof never refuses acceptance
+  // on a control-plane head; a hand-written refusal for it made the head look stuck on a proof no producer may run.
+  const acceptance = evaluate(item, [item], new Date(start)).gates.find(gate => gate.name === 'acceptance')!;
+  assert.deepEqual([acceptance.passed, acceptance.reasons], [true, []]);
+  item.gates.push({ name: 'test', passed: false, reasons: [`merge writer has not trialled ${sha} on bbbbbbbbbbbb`] }, acceptance,
     { name: 'merge', passed: false, reasons: [`merge writer has not pushed ${sha}`] });
   const at = (minutes: number) => livenessOf(item, [item], new Date(start + minutes * minute));
   assert.deepEqual([at(61).obligation?.owner, at(61).obligation?.dueAt, at(61).violation], ['merge-writer', iso(start + 120 * minute), null], JSON.stringify(at(61)));

@@ -17,6 +17,7 @@ import { runtimeStateRoots } from './runtimes.js';
 import { checkoutGitDirectory, checkoutGitProblem, checkoutWorktreeAdminDirectory, gitPointerAdminDirectory } from './checkout-git.js';
 import { setting } from '../setting.js';
 import { stateDirectory, defaultConfigHome } from '../install/layout.js';
+import { configPath } from '../model/repository-policy.js';
 
 // Every runtime carries the same outer read-only host namespace; only allocated work/Git/runtime
 // state and private scratch are writable, with coordinator and credential masks inside that boundary.
@@ -254,10 +255,10 @@ export async function assertCredentialsMasked(wrapper: readonly string[], input:
 const sessionMask = (root: string, mask: CredentialMask | undefined): CredentialMask | undefined =>
   mask && { ...mask, hostPaths: [...(mask.hostPaths ?? []), ...repositoryConfinementPaths(root, 'maskPaths')] };
 
-/** Absolute or `~/` paths declared under `confinement.<key>` in the repository's `mainworks.json`; unreadable adds none (GY-3228, GY-3384). */
+/** Absolute or `~/` paths declared under `confinement.<key>` in the repository's declaration file; unreadable adds none (GY-3228, GY-3384). */
 const repositoryConfinementPaths = (root: string, key: 'maskPaths' | 'readonlyPaths'): string[] => {
   try {
-    const declared = JSON.parse(readFileSync(join(root, 'mainworks.json'), 'utf8'))?.confinement?.[key];
+    const declared = JSON.parse(readFileSync(configPath({ existsSync }, { join }, root), 'utf8'))?.confinement?.[key];
     return (Array.isArray(declared) ? declared : []).filter((path): path is string => typeof path === 'string')
       .map(path => path.startsWith('~/') ? join(homedir(), path.slice(2)) : path).filter(isAbsolute);
   } catch { return []; }

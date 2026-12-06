@@ -149,7 +149,7 @@ else throw new Error('Unexpected fixture CLI call: ' + command);
     return JSON.stringify({ result: { agents: [] } });
   };
   const snapshot = () => Promise.resolve({ work: [item], now: new Date().toISOString() });
-  const effects = daemonEffects(root, config, { coordinatorRoot: root, snapshot, run, headless, mutate: async () => ({}) });
+  const effects = daemonEffects(root, config, { coordinatorRoot: root, snapshot, run, headless, mutate: async () => ({}), leadLoad: () => ({ host: 'lead', load: 0, cores: 1 }) });
   const argv1 = process.argv[1];
   process.argv[1] = resolve('benchmarks/hard-math/runner.ts');
   try {

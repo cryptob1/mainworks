@@ -78,7 +78,7 @@ export async function openSignedIn(page: Page, options: ApiFixtureOptions = {}) 
   await signIn(page, options.hash ?? '#work', options.token ?? FIXTURE_TOKEN);
 }
 
-/** Starts a real temporary control plane and proxies context /api/* requests to it. */
+/** Starts a real temporary control plane and proxies context /api/* requests to it, and the reference designs it serves at /reference/. */
 export async function openLivePlane(context: BrowserContext, label: string, options: {
   repository?: string; gitRunner?: Engine['gitRunner'] | 'default'; principals?: Parameters<typeof server>[1]; configure?: (engine: Engine) => void;
 } = {}) {
@@ -100,7 +100,7 @@ export async function openLivePlane(context: BrowserContext, label: string, opti
   const url = `http://127.0.0.1:${(http.address() as { port: number }).port}`;
   await context.route('**/*', async route => {
     const { pathname, search } = new URL(route.request().url());
-    await route.fetch(pathname.startsWith('/api/') ? { url: url + pathname + search } : {})
+    await route.fetch(pathname.startsWith('/api/') || pathname.startsWith('/reference/') ? { url: url + pathname + search } : {})
       .then(response => route.fulfill({ response }), () => route.abort('connectionrefused')).catch(() => {});
   });
   const close = async () => { await context.unrouteAll(); http.closeAllConnections(); await new Promise<void>(resolve => http.close(() => resolve())); await store.close(); };

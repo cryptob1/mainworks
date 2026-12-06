@@ -5,9 +5,10 @@
 // was deployed — and the machine it runs on. A loopback address opens only on that machine, so it
 // is refused with the reason.
 import { configJsonAt, type GitRead, type ServingReport } from './deploy-watch.js';
+import { configFile, readConfigWithName } from './model/repository-policy.js';
 
 /** What master status and the dashboard say while main declares no app.url. */
-const appUrlMissing = 'No app address set: add "app": { "url": "https://..." } to mainworks.json with the tailnet or public address teammates open';
+const appUrlMissing = (file: string = configFile) => `No app address set: add "app": { "url": "https://..." } to ${file} with the tailnet or public address teammates open`;
 
 /** Why a declared app.url cannot be shared, or null when it can. */
 function appUrlRefusal(url: string): string | null {
@@ -36,10 +37,17 @@ export interface AppRelease {
 /** app.url from mainworks.json at main's tip, with the serving report's commit and deploy time. */
 export async function appRelease(git: GitRead | null, serving: ServingReport, machine: string): Promise<AppRelease> {
   let declared: unknown = null;
+  let declarationFile: string = configFile;
   if (git && serving.main) {
-    try { declared = (JSON.parse(await configJsonAt(git, serving.main)) as { app?: { url?: unknown } } | null)?.app?.url ?? null; } catch { /* main holds no parseable mainworks.json: nothing declared */ }
+    try {
+      const read = await readConfigWithName(file => git(['show', `${serving.main}:${file}`]));
+      declarationFile = read.file;
+      declared = (JSON.parse(read.value) as { app?: { url?: unknown } } | null)?.app?.url ?? null;
+    } catch {
+      try { declared = (JSON.parse(await configJsonAt(git, serving.main)) as { app?: { url?: unknown } } | null)?.app?.url ?? null; } catch { /* main holds no parseable declaration: nothing declared */ }
+    }
   }
   const text = typeof declared === 'string' ? declared.trim() : '';
   const refused = text ? appUrlRefusal(text) : null;
-  return { url: text && !refused ? text : null, refused, missing: text ? null : appUrlMissing, machine, commit: serving.commit, deployedAt: serving.deployedAt };
+  return { url: text && !refused ? text : null, refused, missing: text ? null : appUrlMissing(declarationFile), machine, commit: serving.commit, deployedAt: serving.deployedAt };
 }

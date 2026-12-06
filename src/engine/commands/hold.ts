@@ -20,4 +20,6 @@ export function run({ actor, work, data, now }: Ctx) {
   const named = data.reason.match(new RegExp(`\\b${work.key.split('-')[0]}-\\d+\\b`, 'g'))?.find((key: string) => key !== work.key);
   if (data.until) work.holdUntil = data.until;
   else if (named) work.holdUntil = { kind: 'item', key: named };
+  // GY-5123: a hold that waits on another item replaces the item's blocker: what it waits for is now named.
+  if (work.holdUntil?.kind === 'item') { work.blocker = null; work.blockedAt = null; }
 }

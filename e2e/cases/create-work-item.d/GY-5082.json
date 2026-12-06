@@ -1,0 +1,6 @@
+{
+  "kind": "command",
+  "name": "a dispatch that waits only on session limits, known resets or already-broken accounts wakes nobody and lead status shows the slot wait, any other refusal still wakes and a two-hour wait wakes once (GY-5082)",
+  "run": "test ! -e tests/capacity-wait-no-wake.test.ts || node --import tsx tests/helpers/run-tests.ts tests/capacity-wait-no-wake.test.ts",
+  "timeoutSeconds": 180
+}

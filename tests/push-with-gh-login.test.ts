@@ -9,7 +9,7 @@ import { serveGitHttp } from './helpers/git-http-remote.js';
 import { harness } from './install-harness.js';
 import { applyInstall, buildPlan, installRequestFromArgs, prepareInstall, resumeCommand, type ProfileRequest } from '../src/install/index.js';
 import { pushEnvironment } from '../src/merge-writer/executor.js';
-import { ghConfigDirectory, trialHiddenPaths } from '../src/merge-writer/trial.js';
+import { ghConfigDirectory, trialHiddenPaths } from '../src/merge-writer/trial-environment.js';
 import { installDirectory, readInstallRecord } from '../src/install/secrets.js';
 import { mergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
 import { defaultChildRun } from '../src/child-runner.js';

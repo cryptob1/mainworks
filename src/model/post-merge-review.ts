@@ -36,6 +36,8 @@ export interface ControlPlaneReviewLaunch {
   at: string; expiresAt: string; postMerge: boolean; policyRevision?: number;
   /** GY-2989: a product review's launch; its verdict is recorded on the item's product review, never as a code review. */
   product?: boolean;
+  /** GY-5068: the main commit a product review merged the head onto before building it. */
+  mainSha?: string;
   /** GY-3635: removed or modified assertion lines in existing tests/cases that an APPROVE verdict must rule on. */
   changedAssertions?: ChangedAssertion[];
   verdict: ControlPlaneVerdict | null;

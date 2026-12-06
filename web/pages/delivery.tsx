@@ -1,3 +1,4 @@
+import './delivery.css';
 import type { Dashboard } from './dashboard';
 import { PageHeader } from '../components/page-layout';
 import ReleasesView from '../releases';

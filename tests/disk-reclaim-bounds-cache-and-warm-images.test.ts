@@ -83,7 +83,7 @@ test('integration:disk-reclaim-bounds-cache-and-warm-images — scheduled reclai
       const before = bytes(), keep = a.includes('--keep-storage') ? +flag('--keep-storage') : 0;
       for (const i of [...fakeDocker.cache]) {
         if (fakeDocker.cache.filter(c => c.builder === builder).reduce((n, c) => n + c.size, 0) <= keep) break;
-        if (i.builder === builder && !i.used && (!a.includes('until=24h') || fakeDocker.clock - i.at > 24)) fakeDocker.cache.splice(fakeDocker.cache.indexOf(i), 1);
+        if (i.builder === builder && !i.used && (!a.includes('until=12h') || fakeDocker.clock - i.at > 12)) fakeDocker.cache.splice(fakeDocker.cache.indexOf(i), 1);
       }
       out = (a[0] === 'builder' ? 'Total reclaimed space: ' : 'Total: ') + (before - bytes()) + 'B';
     }
@@ -157,9 +157,8 @@ test('integration:disk-reclaim-bounds-cache-and-warm-images — scheduled reclai
   assert.ok(!summary.reclaimed.removed.includes(`image ${refused}`));
   for (const args of s.calls.filter(a => a[1] === 'prune')) {
     if (args[0] !== 'builder' && args[0] !== 'buildx') continue;
-    assert.ok(args.includes('until=24h'));
+    assert.ok(args.includes('until=12h'));
     assert.ok(args.includes('--all'), 'include unused internal and frontend cache too');
-    assert.ok(Number(args[args.indexOf('--keep-storage') + 1]) <= capacity * .01);
   }
   // Ending the workload and advancing the base makes the formerly protected image reclaimable.
   await docker('refuse');

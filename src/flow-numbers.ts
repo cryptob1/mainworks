@@ -283,3 +283,16 @@ export function flowAttention(flow: FlowNumbers): { subject: string; text: strin
 
 /** "75%", or a dash when nothing ended. */
 export const percent = (fraction: number | null) => fraction === null ? '—' : `${Math.round(fraction * 100)}%`;
+
+/** GY-5078: the flow numbers an SRE action may name, by the name the owner reads; percentages as 0–100. */
+const namedNumbers: Record<string, (flow: FlowNumbers) => number | null | undefined> = {
+  'merges an hour': flow => flow.mergesPerHour,
+  'attempts an hour': flow => flow.attemptsPerHour,
+  'attempts per merge': flow => flow.merges ? flow.attempts / flow.merges : null,
+  'first-pass yield': flow => flow.firstPassYield === null ? null : flow.firstPassYield * 100,
+  'approval to live': flow => flow.mergeToLive ? flow.mergeToLive.median / 60_000 : null,
+  'flaky rate': flow => flow.flakyRate === null ? null : flow.flakyRate * 100,
+  reverts: flow => flow.reverts,
+};
+/** The reader of the number an SRE action's metric names, such as "Merges an hour" or "Approval to live (minutes)"; undefined when it names none. */
+export const namedFlowNumber = (metric: string) => namedNumbers[metric.toLowerCase().replace(/\(.*?\)|%/g, '').trim()];

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { networkFaultHost } from '../src/merge-writer/trial.js';
+import { networkFaultHost } from '../src/merge-writer/trial-log.js';
 
 // GY-3249: Huck's merge trials failed at next/font fetching from Google Fonts, each counted a red
 // head. A failure fetching from an external host is read as the host's, not the head's.

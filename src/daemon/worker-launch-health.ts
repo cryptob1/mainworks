@@ -10,7 +10,8 @@ import { record } from './effects.js';
 import { clearLaunchFailures, recordLaunchFailure } from './sessions.js';
 
 import { earlyExitKey, leaseLossReason } from './repeated-failure.js';
-import { detectLoggedOut, detectPaneLoggedOut } from '../master/runtime-prompt.js';
+import { detectLoggedOut, detectPaneLoggedOut, detectShellFailure } from '../master/runtime-prompt.js';
+import { extractRefusedLoginHome, isLoginUnavailableMessage } from '../login-home.js';
 export { earlyExitKey };
 /** How long a launched Builder session may stay silent with no run log line before it is ended as a failed launch (GY-4719). */
 export const silentLaunchMs = 5 * 60_000;
@@ -47,12 +48,26 @@ export async function workerLaunchHealth(cycle: Cycle, item: Work, session: Sess
   const exit = end?.cause?.match(/the agent process exited \((code (-?\d+)|SIG[A-Z0-9]+)\) while its lease was live/);
   // A clean exit is read from its last lines only: a sign-out it printed while working stays in its tail.
   const cleanExit = exit?.[2] === '0';
+  if (!cleanExit && isLoginUnavailableMessage(screen)) {
+    if (epoch === item.epoch) recovered();
+    const refusedHome = extractRefusedLoginHome(screen);
+    return refusedHome
+      ? `Host fault: login-home refused ${refusedHome}`
+      : `The ${runtime ?? 'Builder'} session waited for a usable login`;
+  }
   const login = !exit ? null : cleanExit ? detectPaneLoggedOut(screen)?.reason ?? null : detectLoggedOut(screen);
   if (login) {
     await effects.holdSignedOutWorker?.(session, login, end?.endedAt ? Date.parse(end.endedAt) : clock);
     if (epoch === item.epoch) recovered();
     // Close also records this for an already-finished handle, so later cycles do not report it again.
     return `The ${runtime ?? 'Builder'} account is signed out: ${login}`;
+  }
+  // GY-5055: a shell that never started fails every command on this host; the runtime is held there, not the item.
+  const shell = exit ? detectShellFailure(maskedTail(screen, profile?.environment, 20)) : null;
+  if (shell) {
+    await effects.holdBrokenRuntime?.(session, shell, end?.endedAt ? Date.parse(end.endedAt) : clock);
+    if (epoch === item.epoch) recovered();
+    return `The ${runtime ?? 'Builder'} runtime cannot start its shell on this host: ${shell}`;
   }
   // A successful process exit can still be an abandoned assignment: the agent stopped on a
   // lease refusal. Do not forgive it for running longer or preserving a commit first.

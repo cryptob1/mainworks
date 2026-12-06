@@ -13,6 +13,12 @@
       "name": "run shrink, merge, rename and 10-revision lot proof through mainworks CLI",
       "run": "node --import tsx tests/helpers/run-tests.ts tests/architecture-shrink-merge-rename.test.ts",
       "timeoutSeconds": 180
+    },
+    {
+      "kind": "command",
+      "name": "serve the Architecture world fixture's shrink: merged_into, lots, a hall, the rename in place, then the rollback",
+      "run": "node --import tsx tests/helpers/run-tests.ts tests/architecture-world-shrink.test.ts",
+      "timeoutSeconds": 240
     }
   ]
 }

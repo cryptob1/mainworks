@@ -13,7 +13,8 @@ import { cycleFailureIncident } from '../../daemon/liveness.js';
 import { cpuWaiting } from '../../daemon/cpu-pressure.js';
 import { encodeLoopWhere, loopWhereHeader } from '../../model/where-things-run.js';
 import { loopWhereReport } from '../../master/where.js';
-import { checkoutTrustKey, standingStepFailures, workerGrowthKey } from '../../daemon/cycle.js';
+import { standingStepFailures } from '../../daemon/cycle.js';
+import { checkoutTrustKey, workerGrowthKey } from '../../daemon/cycle-dispatch.js';
 import { fetchRefusalKey } from '../../daemon/cycle-batch-gate.js';
 import { stallAlarmKey } from '../../daemon/stall-alarm.js';
 import { herdrServerSeen, herdrTarget } from '../../master/herdr.js';
@@ -31,6 +32,7 @@ import { heavyJobBudget, heavyJobsDirectory, hostsWithSlots, joinHostHeavyBudget
 import { lastHostFallbacks } from '../../merge-writer/trial-run.js';
 import { recordLoopOwner } from '../../check-in-author.js';
 import { runSlackBridge, syncSlackSetup } from '../../master/slack.js';
+import { ensureLoginHomeService } from '../../install/loop-unit.js';
 import { deployLines, promoteApproved } from '../../deploy-commands.js';
 
 /** The Herdr server the loop names on each read (GY-1511): the instance its herdr calls target, its host, whether it last answered, and the master's pane (GY-3211). */
@@ -54,6 +56,8 @@ export async function loopCommand(session: MasterSession): Promise<unknown> {
     }
     // GY-3290: everything heavy this loop runs or launches shares the host's budget with every other Mainworks project here.
     joinHostHeavyBudget(master.repository);
+    // GY-5056: ensure the local login-home lease service is installed and running on upgrade/start.
+    if (!values.once) await ensureLoginHomeService({ root, cliPath: master.cliPath, repository: master.repository, intervalSeconds: master.run.intervalSeconds }).catch(() => {});
     const state = await readDaemonState(root, master);
     // The deploy unit pins new tips while this loop still runs from its own pin; it keeps the one recorded here.
     try { recordRunningPin(installDirectory(installIdFor(master.repository))); } catch { /* no install directory: no pin to keep */ }
@@ -93,11 +97,17 @@ export async function loopCommand(session: MasterSession): Promise<unknown> {
     };
     const effects = { ...daemonEffects(root, current, { snapshot: retriedSnapshot(ownedSnapshot), sessionHistory: async work => (await masterApi(`work/${work.id}`, masterToken)).sessions ?? [], mutate: masterMutation,
       messages: async () => (await masterApi('master/messages', masterToken)).messages ?? [],
-      flow: async () => masterApi('not-moving', masterToken).catch(() => null),
+      // GY-5123: and the Overview's bottleneck as /api/status serves it, so the Lead is woken for what the owner sees.
+      flow: async () => {
+        const [moving, status] = await Promise.all([masterApi('not-moving', masterToken).catch(() => null), masterApi('status', masterToken).catch(() => null)]);
+        return moving || status ? { ...moving, bottleneck: status?.bottleneck ?? null } : null;
+      },
       pendingRepairs: async () => (await masterApi('lead/repairs?state=pending', masterToken)).repairs ?? [],
       // GY-4070: the merge writer's GitHub API calls are counted on this loop's cursor.
       github: { state } }),
       reportCycleFailure: async () => { await coordinationSnapshot(5_000).catch(() => {}); },
+      // GY-5078: and records each SRE action's after value once its 6-hour window elapsed.
+      sreActions: { read: () => masterApi('sre-actions', masterToken), flow: () => masterApi('flow', masterToken), record: (action: number, after: number) => masterMutation('sre-actions/after', { action, after }) },
     };
     // GY-1603: a stopped loop's process exits within its unit's stop bound, whatever handle is left open.
     const exit = exitWhenStopped();

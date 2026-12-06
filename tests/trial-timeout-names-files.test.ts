@@ -6,7 +6,8 @@ import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { adoptTrialRun, serializeTrialError, trialRunFiles } from '../src/merge-writer/trial-run.js';
-import { runTrial, trialAttempts, TrialTimeoutError } from '../src/merge-writer/trial.js';
+import { runTrial } from '../src/merge-writer/trial.js';
+import { trialAttempts, TrialTimeoutError } from '../src/merge-writer/trial-log.js';
 import { directTrialRunner, timingsFixtureRepo } from './helpers/merge-writer-cycle.js';
 
 const boundedTests = fileURLToPath(new URL('./helpers/bounded-tests.mjs', import.meta.url));

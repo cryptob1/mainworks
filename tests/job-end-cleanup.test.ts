@@ -13,7 +13,7 @@ import { reclaimJobLeftovers } from '../src/daemon/disk-headroom.js';
 import { trialContainerLaunch } from '../src/merge-writer/trial-container.js';
 import { runWorkerVerification } from '../src/merge-writer/worker-verification.js';
 import { trialBuilder, trialImageBuildArgs } from '../src/install/trial-image.js';
-import { composeImageKeepHours, composeImageLabel } from '../src/compose-preview.js';
+import { composeImageLabel } from '../src/compose-preview.js';
 import { processPidNamespace, processStartTicks } from '../src/tmp-reclaim.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { until } from './helpers/until.js';
@@ -90,7 +90,7 @@ test('unit:tests/job-end-cleanup.test.ts — a verification run that fails leave
   assert.deepEqual(await readdir(parent), []);
 });
 
-test('unit:tests/job-end-cleanup.test.ts — the sweep removes leftovers whose owner is gone, keeps a running one\'s, and prunes only Mainworks\'s trial build cache older than a day', async () => {
+test('unit:tests/job-end-cleanup.test.ts — the sweep removes leftovers whose owner is gone, keeps a running one\'s, and prunes only Mainworks\'s trial build cache older than 12 hours', async () => {
   const root = await temporaryDirectory('job-end-sweep');
   const temporary = join(root, 'tmp'), checkouts = join(root, 'checkouts'), verification = join(root, 'trials');
   const gone = 2 ** 22 + 12345;
@@ -112,9 +112,9 @@ test('unit:tests/job-end-cleanup.test.ts — the sweep removes leftovers whose o
   assert.ok(docker.some(args => args.join(' ') === 'rm --volumes mainworks-trial-ended'), 'a stopped trial container goes with its volumes');
   const prunes = docker.filter(args => args.includes('prune'));
   assert.deepEqual(prunes, [
-    ['image', 'prune', '--all', '--force', '--filter', `label=${composeImageLabel}`, '--filter', `until=${composeImageKeepHours}h`],
-    ['buildx', 'prune', '--builder', trialBuilder, '--filter', 'until=24h', '--force'],
-  ], 'only Mainworks\'s own preview images and trial builder\'s cache older than a day are pruned');
+    ['image', 'prune', '--all', '--force', '--filter', `label=${composeImageLabel}`],
+    ['buildx', 'prune', '--builder', trialBuilder, '--filter', 'until=12h', '--force'],
+  ], 'only Mainworks\'s own unused preview images and trial builder\'s cache older than 12 hours are pruned');
   assert.ok(trialImageBuildArgs('/src', '/tmp/image.tar').join(' ').includes(`buildx build --builder ${trialBuilder} --output type=docker,dest=/tmp/image.tar`), 'trial images build on that builder');
-  assert.ok(removed.includes('trial build cache older than a day (2GB)'));
+  assert.ok(removed.includes('trial build cache older than 12 hours (2GB)'));
 });

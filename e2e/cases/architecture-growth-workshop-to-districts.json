@@ -13,6 +13,12 @@
       "name": "run seven-revision workshop-to-districts growth proof through mainworks CLI",
       "run": "node --import tsx tests/helpers/run-tests.ts tests/architecture-growth-workshop-to-districts.test.ts",
       "timeoutSeconds": 180
+    },
+    {
+      "kind": "command",
+      "name": "replay the Architecture world fixture through the launcher and the serve pass: workshop, courtyard, districts",
+      "run": "node --import tsx tests/helpers/run-tests.ts tests/architecture-world-growth.test.ts",
+      "timeoutSeconds": 240
     }
   ]
 }

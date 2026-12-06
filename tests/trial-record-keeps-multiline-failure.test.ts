@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { assertionsByFile } from '../src/merge-writer/executor.js';
-import { repositoryCheckFailure } from '../src/merge-writer/trial.js';
+import { repositoryCheckFailure } from '../src/merge-writer/trial-log.js';
 import { mergeRecordBodySchema } from '../src/server/merge-record.js';
 import { foldMergeLedger } from '../src/model-boundary/merge-ledger.js';
 import { mergeLedgerKinds, mergeTrialKind } from '../src/model/merge-ledger.js';

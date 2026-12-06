@@ -60,6 +60,9 @@ export const masterCommands = defineCommands([
       '  lead emblem [set FILE]        Show whether the project has an emblem (who drew it, when), or',
       '                                store its SVG (one <svg> root, at most 8 KB), shown beside',
       '                                the project name and as the favicon',
+      '  lead reference list | approve GOAL --note TEXT | changes GOAL --note TEXT',
+      '                                Show each goal\'s reference design and its state, or record',
+      '                                the owner\'s decision on one, given in chat',
       '  lead usage [--days N]         The tokens the project\'s agents spent and their cost at the price',
       '                                sheet\'s rates: today, 7 days, 30 days, all time; by role, model',
       '                                and account; per shipped item; flat plans as API-equivalent',
@@ -129,6 +132,7 @@ export const masterCommands = defineCommands([
         { peerCommand },
         { fleetCommand },
         { emblemCommand },
+        { referenceCommand },
         { confinedMaster, operationsCommand },
         { lessonsCommand },
         { briefCommand },
@@ -140,6 +144,7 @@ export const masterCommands = defineCommands([
         import('./master/peers.js'),
         import('./master/fleet.js'),
         import('./master/emblem.js'),
+        import('./master/reference.js'),
         import('./master/operations.js'),
         import('./master/lessons.js'),
         import('./master/brief.js'),
@@ -149,7 +154,7 @@ export const masterCommands = defineCommands([
       const session = await openMasterSession(context, root);
       // Each concern under ./master/ answers its own subcommands; the first that knows the id handles it.
       // A confined master's `restart` is operations' loop request (GY-1658), not an act on the host's systemd it cannot reach.
-      const concerns = id === 'restart' && confinedMaster() ? [operationsCommand] : [intentCommand, peerCommand, fleetCommand, emblemCommand, usageCommand, lessonsCommand, briefCommand, operationsCommand, loopCommand];
+      const concerns = id === 'restart' && confinedMaster() ? [operationsCommand] : [intentCommand, peerCommand, fleetCommand, emblemCommand, referenceCommand, usageCommand, lessonsCommand, briefCommand, operationsCommand, loopCommand];
       for (const command of concerns) if (await command(session) !== unhandled) return;
       throw new Error(`There is no lead ${id}; use lead guide for the subcommands`);
     },

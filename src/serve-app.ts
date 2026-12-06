@@ -24,18 +24,19 @@ import { installArgv, packageManager } from './package-manager.js';
 import { pinnedNodePath } from './node-pin.js';
 import type { Application } from './project-applications.js';
 import { stateDirectory } from './install/layout.js';
+import { configFile } from './model/repository-policy.js';
 
 /** The application the serve pass serves: the first node application main's mainworks.json declares. */
 export type ServeDeclaration = Extract<Application, { kind: 'node' }>;
 
-/** The first node application a mainworks.json declares, or null when it declares none; a malformed one names why. */
-export function servedApplication(source: string): ServeDeclaration | null {
+/** The first node application a declaration declares, or null when it declares none; a malformed one names why. */
+export function servedApplication(source: string, file: string = configFile): ServeDeclaration | null {
   let raw: any;
-  try { raw = JSON.parse(source); } catch (error) { throw new Error(`mainworks.json is not valid JSON: ${(error as Error).message}`); }
+  try { raw = JSON.parse(source); } catch (error) { throw new Error(`${file} is not valid JSON: ${(error as Error).message}`); }
   const declared = (Array.isArray(raw?.delivery?.applications) ? raw.delivery.applications : []).find((application: any) => application?.kind === 'node');
   if (!declared) return null;
   const parsed = nodeApplicationSchema.safeParse(declared);
-  if (!parsed.success) throw new Error(`mainworks.json delivery.applications ${JSON.stringify(declared.id ?? '')}: ${parsed.error.issues.map(issue => `${issue.path.join('.') || '(application)'} ${issue.message}`).join('; ')}`);
+  if (!parsed.success) throw new Error(`${file} delivery.applications ${JSON.stringify(declared.id ?? '')}: ${parsed.error.issues.map(issue => `${issue.path.join('.') || '(application)'} ${issue.message}`).join('; ')}`);
   return parsed.data;
 }
 

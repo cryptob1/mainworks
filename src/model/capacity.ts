@@ -175,6 +175,8 @@ export type PartialWork = z.infer<typeof partialWorkSchema>;
 export const blockedAttemptMarker = 'blocked on epoch ';
 /** Early end: `quota` (default) or `interrupted` (killed/gone without submit; GY-105). */
 export const attemptEndCauses = ['quota', 'interrupted'] as const;
+/** GY-5019: the ending an attempt records when its provider's limit ended it, whether the loop (capacity.exhausted) or its watch supervisor ended the lease (GY-5065). */
+export const quotaExhaustedEnding = 'the worker ran out of quota';
 export type ExhaustionReport = z.infer<typeof exhaustionReportSchema>;
 export type CapacityAccount = z.infer<typeof capacityAccountSchema>;
 

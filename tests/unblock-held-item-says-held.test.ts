@@ -91,7 +91,8 @@ test('integration:unblock-held-item-says-held — master unblock and caretaker u
     policy: { checks: ['test'], review: true },
   }) as Promise<Work>;
 
-  const holdReason = 'Waits for GY-4089 to land first';
+  // A plain hold naming no item keeps the blocker (GY-5123: a hold that waits on another item clears it).
+  const holdReason = 'Paused until the owner reorders goals';
   const heldMaster = await file('Held item unblocked by master');
   const heldCaretaker = await file('Held item unblocked by caretaker');
   const unheld = await file('Unheld item unblocked by master');

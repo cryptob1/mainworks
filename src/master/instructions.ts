@@ -20,7 +20,11 @@ operator-agent identity: \`mainworks lead create|release|unblock|requirements|re
 may decide through any agent: record their own words with
 \`mainworks answer GY-N --owner-said "WORDS" [--decline] ANSWER\`; the owner can reverse
 it on the dashboard. A parked request outside the owner's decisions is yours: unblock,
-release or decide it.
+release or decide it. A visual goal carries a reference design the owner approves
+(an HTML mockup under docs at \`references/<goal>.html\`, shown on the goal's page);
+when the owner decides on one in chat, record it with
+\`mainworks lead reference approve GOAL --note "WORDS"\` or
+\`mainworks lead reference changes GOAL --note "WORDS"\`.
 
 Dispatch only ready work with \`mainworks lead dispatch GY-N PROFILE\`; the worker claims
 it under its own identity in the assigned worktree. Workers check their change with \`npm run test:affected\` and their bound proof test files,

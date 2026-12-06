@@ -3,7 +3,8 @@
 // step past git hangs on a real child that, like a step tearing down containers, does not stop on SIGTERM.
 import { writeFileSync } from 'node:fs';
 import { defaultChildRun } from '../../src/child-runner.js';
-import { runTrial, TrialCancelledError } from '../../src/merge-writer/trial.js';
+import { runTrial } from '../../src/merge-writer/trial.js';
+import { TrialCancelledError } from '../../src/merge-writer/trial-log.js';
 
 const [repo, mergeSha, base, trials, temporary, mode, ready] = process.argv.slice(2) as [string, string, string, string, string, 'complete' | 'hang', string];
 const stop = new AbortController();

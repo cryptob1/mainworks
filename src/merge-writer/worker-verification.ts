@@ -6,7 +6,7 @@ import { homedir } from 'node:os';
 import { defaultChildRun, type ChildProcessError, type ChildRunOptions } from '../child-runner.js';
 import { trialContainerDependencies, trialContainerWords, trialHarness } from './trial-container.js';
 import { launcherLines, trialContainerFault, trialLoad } from './trial-load.js';
-import { trialEnvironment, trialHomeVariables, trialTemporaryVariables } from './trial.js';
+import { trialEnvironment, trialHomeVariables, trialTemporaryVariables } from './trial-environment.js';
 import { tempOwnerMarker, writeTempOwner } from '../tmp-reclaim.js';
 import { npmCiEnvironment } from '../cli/test-isolation.js';
 import { installArgv, packageManager } from '../package-manager.js';

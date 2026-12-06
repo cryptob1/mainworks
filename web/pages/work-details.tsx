@@ -1,3 +1,4 @@
+import './work-details.css';
 import { PRODUCT_NAME } from '../../src/model/product';
 import { useEffect, useState } from 'react';
 import { ItemCostsView } from './costs';
@@ -28,7 +29,7 @@ import { plainStatus, statusSince } from '../../src/model/plain-status';
 import { mergeQueuePositions, queuedSentence } from '../../src/model/actionless';
 import { stageLabel, serveView } from '../../src/model/plain-stage';
 import { groupWithin, nextActor, releasedAt, timedGroups, type Group } from '../groups';
-import { workState } from '../work-state';
+import { workState } from '../../src/model/work-state';
 import { checkStates, prSteps, stepHeld } from '../../src/model/pr-steps';
 import { releaseView } from '../../src/model/release';
 import { shownRisk } from '../../src/model-boundary/risk-class.js';

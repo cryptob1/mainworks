@@ -15,6 +15,8 @@ import type { CheckoutTrustFleet, CheckoutTrustRefusal } from '../harness.js';
 import type { MasterSessionEffects } from '../master/master-session.js';
 import type { MasterMessage } from './master-stalled-delivery.js';
 import type { NotMovingItem } from './stall-alarm.js';
+import type { SreActionsView } from '../server/routes/sre-actions.js';
+import type { FlowNumbers } from '../flow-numbers.js';
 import { type DaemonState, type DiskKind, type LeftoverDisk, type LoopRelease, record } from './state.js';
 import type { MergeWriterReads } from './cycle-merge-writer.js';
 import type { AdoptedRun } from './run-adoption.js';
@@ -61,6 +63,8 @@ export interface DaemonEffects {
   sessionScreen?: (session: Pick<SessionHandle, 'pane' | 'agentName'> & { transcript?: string | null }) => string | null | Promise<string | null>;
   /** Holds the account named by an ended Builder's durable run record, including adopted runs. */
   holdSignedOutWorker?: (session: SessionHandle, reason: string, endedAt: number) => Promise<void>;
+  /** GY-5055: marks the ended Builder's runtime broken on its host, with the shell failure line as the reason. */
+  holdBrokenRuntime?: (session: SessionHandle, line: string, endedAt: number) => Promise<void>;
   /** Whether a launched headless worker session has written at least one run log line; null when not a local headless run (GY-4719). */
   sessionHasLog?: (session: Pick<SessionHandle, 'agentName' | 'transcript'>) => boolean | null | Promise<boolean | null>;
   /** Ends a silent Builder launch: cancels its live run and releases its lease on the control plane (GY-4719). */
@@ -131,7 +135,7 @@ export interface DaemonEffects {
   stopOrphanedProcesses?: () => Promise<string[]>;
   /** Stops running trial containers whose checkout is gone or that outlived twice the trial deadline (GY-3186), answering what was stopped. */
   stopOrphanTrials?: () => Promise<string[]>;
-  /** Takes back what ended jobs left: owner-gone trial and verification scratch, stopped trial containers with their volumes, and trial build cache older than a day (GY-3188), answering what was removed. */
+  /** Takes back what ended jobs left: owner-gone trial and verification scratch, stopped trial containers with their volumes, unused warm and preview images and build cache older than 12 hours (GY-3188, GY-5100), answering what was removed. */
   /** Null when the hourly sweep is not due. */
   reclaimJobLeftovers?: () => Promise<import('./disk-headroom.js').Reclaimed | null>;
   /** Removes the install's CLI release copies nothing uses (GY-3334), answering what went, the bytes freed and the copies left with why. */
@@ -202,8 +206,10 @@ export interface DaemonEffects {
   planner?: (input: import('./planner.js').PlannerInput) => Promise<import('./planner.js').PlannerOutcome>;
   /** GY-3345: the messages to this install's Master (`GET master/messages`); each unanswered one from another install wakes the session once. Absent, none is read. */
   masterMessages?: () => Promise<MasterMessage[]>;
-  /** GY-4000: the control plane's flow read (`GET flow`), carrying not-moving open items. Absent, none are read. */
-  flow?: () => Promise<{ notMoving?: NotMovingItem[] } | null>;
+  /** GY-4000: the control plane's flow read (`GET flow`), carrying not-moving open items, and (GY-5123) the Overview's bottleneck `GET status` serves. Absent, none are read. */
+  flow?: () => Promise<{ notMoving?: NotMovingItem[]; bottleneck?: import('../model/overview-bottleneck.js').Bottleneck | null } | null>;
+  /** GY-5078: the SRE action log (`GET sre-actions`), the current flow numbers (`GET flow`) and an action's after value (`POST sre-actions/after`). Absent, none is measured. */
+  sreActions?: { read: () => Promise<SreActionsView>; flow: () => Promise<Record<'6h', FlowNumbers>>; record: (action: number, after: number) => Promise<unknown> };
   personalMasterSession?: (config: MasterConfig) => MasterSessionEffects;
   /** The control-plane merge executor's reads (cycle-merge-writer.ts); absent, the merge writer does nothing. */
   mergeWriter?: MergeWriterReads | null;

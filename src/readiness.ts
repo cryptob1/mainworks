@@ -1,4 +1,5 @@
 import { reportFormats, type ReportFormat } from './report-adapters.js';
+import { currentConfigName } from './model-boundary/repository-policy.js';
 import type { SetupProposal } from './onboarding.js';
 import type { LoopCodeReading } from './repository-setup.js';
 
@@ -117,7 +118,7 @@ export function readinessChecklist(profile: CompletionProfile, facts: ReadinessF
   item({ id: 'e2e-suite', title: 'Playwright end-to-end suite', profiles: beyondMerge,
     status: proposal === null ? 'unknown' : e2e.includes('@playwright/test') ? 'ready' : 'missing',
     detail: proposal === null ? 'no proposal to read' : e2e.includes('@playwright/test') ? '@playwright/test is declared' : e2e.length ? `${e2e.join(', ')} is not a supported end-to-end runner` : 'no end-to-end framework was detected',
-    recovery: proposal === null ? scanFirst.proposal : e2e.includes('@playwright/test') ? null : 'Add repository e2e cases and configure e2e.serve in mainworks.json; mainworks e2e run executes those cases against the served application' });
+    recovery: proposal === null ? scanFirst.proposal : e2e.includes('@playwright/test') ? null : `Add repository e2e cases and configure e2e.serve in ${currentConfigName()}; mainworks e2e run executes those cases against the served application` });
 
   const workers = proposal?.profiles.workers.length ?? null;
   item({ id: 'worker-profiles', title: 'At least one worker profile with its own credential', profiles: all,

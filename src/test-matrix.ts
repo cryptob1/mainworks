@@ -44,10 +44,11 @@ export async function placedRuns(db: Queryable, withdrawn: string[]): Promise<Ma
 export function gateCells(gate: GateRecord | null, id: string, ranNightly: boolean, items: ReadonlyMap<string, string>): CaseMatrix {
   if (!gate) return {};
   const cells: CaseMatrix = {}, check = `e2e:${id}`;
-  const filedKey = gate.filed?.[`diagnostic:${check}`]?.item ?? null, filed = filedKey && items.has(filedKey) ? { item: items.get(filedKey)!, key: filedKey } : null;
+  const failure = gate.diagnosticFailures?.[check];
+  const filedKey = gate.filed?.[`diagnostic:${check}`]?.item ?? (failure?.filedKey ? gate.filed?.[failure.filedKey]?.item ?? null : null);
+  const filed = filedKey && items.has(filedKey) ? { item: items.get(filedKey)!, key: filedKey } : null;
   const main = gate.lastOutcome?.cases?.[id];
   if (main && gate.lastOutcome) cells.main = { result: main, at: gate.lastOutcome.finishedAt, link: null, detail: gate.lastOutcome.tip ? `gated ${gate.lastOutcome.tip.slice(0, 12)}` : null };
-  const failure = gate.diagnosticFailures?.[check];
   const preview = gate.previewCases?.[id];
   if (preview) cells.nightly = { result: preview.verdict === 'passed' ? 'pass' : preview.verdict === 'failed' ? 'fail' : 'skipped', at: preview.at, link: filed, detail: preview.detail };
   else if (gate.diagnosticsAt && (failure || ranNightly)) cells.nightly = { result: failure ? 'fail' : 'pass', at: failure?.at ?? gate.diagnosticsAt,
@@ -57,7 +58,7 @@ export function gateCells(gate: GateRecord | null, id: string, ranNightly: boole
 
 /** The ids of the items the gate filed its nightly failures as, by key, so a cell opens the item. */
 export async function filedItems(db: Queryable, gate: GateRecord | null): Promise<Map<string, string>> {
-  const keys = Object.entries(gate?.filed ?? {}).filter(([key, entry]) => key.startsWith('diagnostic:e2e:') && entry.item).map(([, entry]) => entry.item!);
+  const keys = Object.entries(gate?.filed ?? {}).filter(([key, entry]) => (key.startsWith('diagnostic:e2e:') || key.startsWith('diagnostic:assertion:')) && entry.item).map(([, entry]) => entry.item!);
   if (!keys.length) return new Map();
   const rows = (await db.query(`SELECT id::text AS id, key FROM work_index WHERE key = ANY($1::text[])`, [keys])).rows;
   return new Map(rows.map(row => [row.key, row.id]));

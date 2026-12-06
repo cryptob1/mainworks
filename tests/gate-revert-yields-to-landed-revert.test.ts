@@ -8,7 +8,7 @@ import { daemonStateSchema } from '../src/daemon/state.js';
 import type { MergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
 import { revertMergeCommit } from '../src/merge-writer/serve-revert.js';
-import { TrialCancelledError } from '../src/merge-writer/trial.js';
+import { TrialCancelledError } from '../src/merge-writer/trial-log.js';
 import type { Work } from '../src/model.js';
 import { git } from './helpers/git-repo.js';
 import { gateWorld, passingTrial as passing } from './helpers/gate-world.js';

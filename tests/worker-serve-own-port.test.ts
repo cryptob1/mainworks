@@ -8,7 +8,7 @@ import { after, test } from 'node:test';
 import { startHeadlessWorker } from '../src/headless-session.js';
 import { checkoutRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
 import { commandApplication, serveHead } from '../src/merge-writer/serve-head.js';
-import { trialEnvironment } from '../src/merge-writer/trial.js';
+import { trialEnvironment } from '../src/merge-writer/trial-environment.js';
 import { clearRuns } from '../src/runner/registry.js';
 import { freePort } from '../src/serve-app.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';

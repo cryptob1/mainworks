@@ -131,7 +131,7 @@ test('integration:setup-installs-supervisor — setup writes, enables and starts
 
   // It is enabled (so it returns after a reboot), started now, and this user lingers.
   assert.deepEqual(changes(first.calls),
-    [['systemctl', '--user', 'daemon-reload'], ['systemctl', '--user', 'enable', '--now', loopUnit], ['systemctl', '--user', 'daemon-reload'], ['systemctl', '--user', 'enable', '--now', deployUnit], ['loginctl', 'enable-linger']]);
+    [['systemctl', '--user', 'daemon-reload'], ['systemctl', '--user', 'enable', '--now', loopUnit], ['systemctl', '--user', 'daemon-reload'], ['systemctl', '--user', 'enable', '--now', deployUnit], ['systemctl', '--user', 'daemon-reload'], ['systemctl', '--user', 'enable', '--now', 'mainworks-login-home.service'], ['loginctl', 'enable-linger']]);
   assert.deepEqual({ installed: setup.supervisor!.installed, enabled: setup.supervisor!.enabled, active: setup.supervisor!.active, linger: setup.supervisor!.linger },
     { installed: true, enabled: true, active: true, linger: true });
   // It reports what it installed, in the words of the commands it ran.
@@ -159,7 +159,7 @@ test('integration:setup-installs-supervisor — setup writes, enables and starts
   assert.equal(rewritten.supervisor!.state, 'updated');
   assert.match(await readFile(unitPath, 'utf8'), new RegExp(`^WatchdogSec=${loopWatchdogSeconds(120)}$`, 'm'));
   assert.deepEqual(changes(retuned.calls).map(call => call.slice(0, 3)),
-    [['systemctl', '--user', 'daemon-reload'], ['systemctl', '--user', 'enable'], ['systemctl', '--user', 'enable'], ['systemctl', '--user', 'restart'], ['loginctl', 'enable-linger']], 'a rewritten unit is reloaded, enabled (beside the deploy unit) and restarted, in that order');
+    [['systemctl', '--user', 'daemon-reload'], ['systemctl', '--user', 'enable'], ['systemctl', '--user', 'enable'], ['systemctl', '--user', 'enable'], ['systemctl', '--user', 'restart'], ['loginctl', 'enable-linger']], 'a rewritten unit is reloaded, enabled (beside the deploy and login-home units) and restarted, in that order');
   assert.ok(rewritten.supervisor!.performed.includes(`systemctl --user restart ${loopUnit}`), 'and setup says the loop was restarted');
 });
 
@@ -356,7 +356,7 @@ test('integration:supervisor-install-explicit-only — the unit is written only 
     const replacement = await installLoopSupervisor(unit(other), replaced.host, { replace: true });
     assert.equal(replacement.wrote, 'updated');
     assert.match(await readFile(unitPath, 'utf8'), new RegExp(`^WorkingDirectory=${other}$`, 'm'));
-    assert.deepEqual(changes(replaced.calls).map(call => call.slice(0, 3)), [['systemctl', '--user', 'daemon-reload'], ['systemctl', '--user', 'enable'], ['systemctl', '--user', 'daemon-reload'], ['systemctl', '--user', 'enable'], ['systemctl', '--user', 'restart'], ['systemctl', '--user', 'restart'], ['loginctl', 'enable-linger']], 'a rewritten deploy unit restarts too (GY-2942)');
+    assert.deepEqual(changes(replaced.calls).map(call => call.slice(0, 3)), [['systemctl', '--user', 'daemon-reload'], ['systemctl', '--user', 'enable'], ['systemctl', '--user', 'daemon-reload'], ['systemctl', '--user', 'enable'], ['systemctl', '--user', 'restart'], ['systemctl', '--user', 'enable'], ['systemctl', '--user', 'restart'], ['loginctl', 'enable-linger']], 'a rewritten deploy unit restarts too (GY-2942)');
 
     // 5. The shared test guard: under the test runner, a home outside the system temporary
     //    directory is refused at the installer, whatever the test passed and before it reads or

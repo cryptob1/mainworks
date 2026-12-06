@@ -1,7 +1,9 @@
 import { once } from './store/mutations.js';
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { configPath } from './model/repository-policy.js';
 import type pg from 'pg';
 import { z } from 'zod';
 import { admin, demand, type Principal } from './model.js';
@@ -495,7 +497,7 @@ function mapCaseToFeatures(
 
 async function readDeclaredFeatures(root: string): Promise<DeclaredFeature[]> {
   try {
-    const raw = JSON.parse(await readFile(join(root, 'mainworks.json'), 'utf8')) as { featureMap?: unknown };
+    const raw = JSON.parse(await readFile(configPath({ existsSync }, { join }, root), 'utf8')) as { featureMap?: unknown };
     if (!Array.isArray(raw?.featureMap)) return [];
     return raw.featureMap
       .filter((entry): entry is DeclaredFeature => !!entry && typeof entry === 'object' && typeof (entry as any).name === 'string' && (entry as any).name.trim().length > 0)

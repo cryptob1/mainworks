@@ -7,14 +7,9 @@ import { defaultChildRun } from '../src/child-runner.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
 import { attributeFailures,baseTipCheckCacheLimit,clearBaseTipCheckCache,failureIsBase,trialFailureReason,type MergeTrialRun } from '../src/merge-writer/executor.js';
 import { cycleConfig } from './helpers/merge-writer-cycle.js';
-import {
-noTestCheckConfigured,
-repositoryCheckFailure,
-repositoryTrialChecks,
-runTrial,
-trialMerge,
-trialTestGateStatus,
-} from '../src/merge-writer/trial.js';
+import { noTestCheckConfigured, repositoryTrialChecks, trialTestGateStatus } from '../src/merge-writer/trial-environment.js';
+import { runTrial, trialMerge } from '../src/merge-writer/trial.js';
+import { repositoryCheckFailure } from '../src/merge-writer/trial-log.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git as gitIn,gitRepo } from './helpers/git-repo.js';
 

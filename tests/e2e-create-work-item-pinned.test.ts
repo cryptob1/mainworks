@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
-import { keptBaseBuild, runTrialAttempt } from '../src/merge-writer/trial.js';
+import { keptBaseBuild } from '../src/merge-writer/trial-environment.js';
+import { runTrialAttempt } from '../src/merge-writer/trial.js';
 import { stateDirectory } from '../src/install/layout.js';
 
 const identity = { GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.com', GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.com' };

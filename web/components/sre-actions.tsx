@@ -4,11 +4,13 @@ import type { SreAction, SreActionsView } from '../../src/server/routes/sre-acti
 import { formatAge } from '../../src/model/duration';
 
 const number = (value: number | null) => value === null ? '…' : String(Number(value.toFixed(2)));
+/** GY-5078: the change from before to after, signed, once both are known. */
+const change = (before: number | null, after: number | null) => before === null || after === null ? '' : ` (${after >= before ? '+' : '−'}${number(Math.abs(after - before))})`;
 
-/** GY-5034: one SRE action in one line — what changed, why, the number it expects to move, before and after. */
+/** GY-5034: one SRE action in one line — what changed, why, the number it expects to move, before, after and the change. */
 export function sreActionLine(action: SreAction) {
   if (action.kind === 'switch') return `SRE actions turned ${action.to} by the owner`;
-  return `${action.setting} ${action.from} → ${action.to} · ${action.reason} · ${action.metric} ${number(action.before)} → ${number(action.after)}`;
+  return `${action.setting} ${action.from} → ${action.to} · ${action.reason} · ${action.metric} ${number(action.before)} → ${number(action.after)}${change(action.before, action.after)}`;
 }
 
 /** GY-5034: the Lead page's list of SRE actions, newest first, and whether they are off. */

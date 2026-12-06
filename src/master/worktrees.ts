@@ -1,4 +1,4 @@
-import { writeFailure } from '../disk-space.js';
+import { failureText, writeFailure } from '../disk-space.js';
 // Concern: removing ended attempts' worktrees, managed checkouts and shared installs, and preparing assignment worktrees: the dispatch cycle's one shared base fetch.
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -191,6 +191,20 @@ function trimCycleFetches() {
   }
 }
 /**
+ * GY-5105: a fetch of origin/main that failed. It is the host's step, not the chosen account's:
+ * the loop backs off no runtime or account for it and retries the item next pass.
+ */
+export class BaseFetchError extends Error { readonly name = 'BaseFetchError'; }
+/** One base fetch per checkout at a time, so this process's dispatches never race each other on the ref lock. */
+const checkoutFetches = new Map<string, Promise<unknown>>();
+const oneFetchPerCheckout = <T>(root: string, step: () => Promise<T>): Promise<T> => {
+  const next = (checkoutFetches.get(root) ?? Promise.resolve()).then(step, step);
+  checkoutFetches.set(root, next.catch(() => {}));
+  return next;
+};
+/** Another process (a worker's sync, the merge writer) holding the same ref lock: wait and fetch again. */
+const lockRace = /cannot lock ref|Unable to create '.*\.lock'/;
+/**
  * The tip of `baseBranch` that one fetch of origin holds. A preparation without a cycle fetches
  * for itself, exactly as it always did (a hand dispatch is its own cycle). On a dispatcher's
  * snapshot instant, the cycle's first preparation fetches and the rest await the same promise — one
@@ -200,12 +214,20 @@ function trimCycleFetches() {
  * it, instead of every launch of the cycle failing on one outage.
  */
 export function cycleBaseTip(root: string, baseBranch: string, cycle: string | undefined, run: PrepareRun, env?: NodeJS.ProcessEnv): Promise<string> {
-  const fetch = async () => {
-    await Promise.resolve(run('git', ['fetch', '--quiet', '--no-tags', 'origin', `+refs/heads/${baseBranch}:refs/remotes/origin/${baseBranch}`], { cwd: root, env, stdio: ['ignore', 'ignore', 'inherit'] }));
+  const fetchOnce = () => Promise.resolve(run('git', ['fetch', '--quiet', '--no-tags', 'origin', `+refs/heads/${baseBranch}:refs/remotes/origin/${baseBranch}`], { cwd: root, env, stdio: ['ignore', 'ignore', 'pipe'] }));
+  const fetch = () => oneFetchPerCheckout(resolve(root), async () => {
+    for (let attempt = 1; ; attempt += 1) {
+      try { await fetchOnce(); break; }
+      catch (error) {
+        const text = `${String((error as { stderr?: unknown } | null)?.stderr ?? '').trim()} ${failureText(error)}`.trim();
+        if (attempt < 5 && lockRace.test(text)) { await new Promise(done => setTimeout(done, 100 * attempt)); continue; }
+        throw new BaseFetchError(`Fetching origin/${baseBranch} failed on this host: ${text.split('\n').filter(Boolean).join(' ').slice(0, 400)}`, { cause: error });
+      }
+    }
     const base = String(await Promise.resolve(run('git', ['rev-parse', '--verify', `refs/remotes/origin/${baseBranch}`], { cwd: root, env }))).trim();
-    if (!/^[0-9a-f]{40}$/i.test(base)) throw new Error('Worker launcher could not resolve the current managed base branch');
+    if (!/^[0-9a-f]{40}$/i.test(base)) throw new BaseFetchError('Worker launcher could not resolve the current managed base branch');
     return base;
-  };
+  });
   if (!cycle) return fetch();
   const key = `${resolve(root)}\n${baseBranch}\n${cycle}`;
   const held = cycleBaseFetches.get(key);

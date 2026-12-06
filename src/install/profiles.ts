@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { loadMasterConfig, saveWorkerProfile, setupMaster } from '../master/config.js';
 import { setupRepository } from '../repository-setup.js';
 import type { ProfileRegistration, ProfileRequest } from './index.js';
+import { peerWithMainworks } from './upstream-peer.js';
 
 /**
  * Registers the operating profiles on this machine. Each session receives exactly one
@@ -32,6 +33,12 @@ export async function registerLocalProfiles(request: ProfileRequest): Promise<Pr
       ...(request.pushAuth ? { run: { mergeWriter: { pushAuth: request.pushAuth } } } : {}) });
     registration.master = { configured: true, kind: request.masterKind, detail: request.masterKind ? `configured for ${request.masterKind}` : 'no authenticated agent runtime was detected for the master session' };
   } catch (error: any) { registration.master = { configured: false, kind: request.masterKind, detail: `master setup did not complete: ${error.message}` }; }
+
+  // GY-5088: beside Mainworks's own install, record it as upstream and peer the two Leads.
+  if (registration.master.configured) {
+    const upstream = await peerWithMainworks(request.root).catch((error: Error) => `upstream not recorded: ${error.message}`);
+    registration.master.detail = `${registration.master.detail}; ${upstream}`;
+  }
 
   if (registration.master.configured) {
     let existing: string[] = [];

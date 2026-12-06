@@ -1,5 +1,3 @@
-import { installedConfigPath } from '../bin/legacy-names.mjs';
-import { existsSync as installedPathExists } from 'node:fs';
 // Concern: a project's declared deploy commands (GY-4116): after the release check verifies a main
 // commit, the loop on the host runs deploy.uat, then the UAT e2e cases, then deploy.production.
 import { spawn } from 'node:child_process';
@@ -10,6 +8,7 @@ import { projectCaseSuite } from './release-project.js';
 import { setting } from './setting.js';
 import { servedCommit } from './production-watch.js';
 import type { ReleaseStageView } from './server/routes/release-stage.js';
+import { configFile, configName, configPath } from './model/repository-policy.js';
 
 export interface DeployRun { stage: 'uat' | 'production'; commit: string; startedAt: string; endedAt: string; exitCode: number | null; tail: string[] }
 /** What the loop recorded for one verified commit: each command it ran, or the one line naming what to add. */
@@ -29,9 +28,9 @@ export function readDeployEnv(file: string): Record<string, string> {
 }
 
 /** The one line naming what to add before anything deploys; null when both commands and the env file are there. */
-export function deployProblem(deploy: { uat?: string | null; production?: string | null } | null | undefined, envFile: string): string | null {
-  if (!deploy?.uat) return 'Add delivery.deploy.uat to mainworks.json: the command that deploys $MAINWORKS_CANDIDATE_SHA to UAT.';
-  if (!deploy.production) return 'Add delivery.deploy.production to mainworks.json: the command that deploys $MAINWORKS_CANDIDATE_SHA to production.';
+export function deployProblem(deploy: { uat?: string | null; production?: string | null } | null | undefined, envFile: string, file: string = configFile): string | null {
+  if (!deploy?.uat) return `Add delivery.deploy.uat to ${file}: the command that deploys $MAINWORKS_CANDIDATE_SHA to UAT.`;
+  if (!deploy.production) return `Add delivery.deploy.production to ${file}: the command that deploys $MAINWORKS_CANDIDATE_SHA to production.`;
   if (!existsSync(envFile)) return `Add ${envFile} (mode 0600) with the variables the deploy commands need.`;
   if ((statSync(envFile).mode & 0o077) !== 0) return `Run chmod 600 ${envFile}: the deploy env file holds secrets.`;
   return null;
@@ -61,7 +60,7 @@ export async function runDeployCommands(input: { deploy: { uat?: string | null; 
   uatCases: (env: Record<string, string>) => Promise<string | null>; shell?: DeployShell; now?: () => Date;
   /** GY-4901: the stages to run; both unless the Release test stage runs one at a time. */
   stages?: readonly DeployRun['stage'][] }): Promise<DeployAttempt> {
-  const problem = deployProblem(input.deploy, input.envFile);
+  const problem = deployProblem(input.deploy, input.envFile, configName({ existsSync }, { join }, input.root));
   if (problem) return { commit: input.commit, runs: [], problem };
   const fileEnv = readDeployEnv(input.envFile), values = Object.values(fileEnv), now = input.now ?? (() => new Date()), run = input.shell ?? shell;
   const env = { ...process.env, ...fileEnv, MAINWORKS_CANDIDATE_SHA: input.commit };
@@ -92,7 +91,7 @@ async function checkRunning(release: ReleaseStageCall, stage: 'test' | 'live', c
 
 /** The loop's port: the checkout's declared commands for `commit`, the install's env file, and its uat-targeted cases against MAINWORKS_UAT_URL (falling back to MAINWORKS_UAT_URL). */
 export async function deployProject(root: string, installDirectory: string, commit: string, release?: ReleaseStageCall, fetcher: typeof fetch = fetch): Promise<DeployAttempt> {
-  const declared = JSON.parse(readFileSync(installedConfigPath(root, installedPathExists), 'utf8')).delivery?.deploy;
+  const declared = JSON.parse(readFileSync(configPath({ existsSync }, { join }, root), 'utf8')).delivery?.deploy;
   if (declared?.adapter !== 'command') return { commit, runs: [], problem: null };
   const stage = release ? (await release('release-stage/loop', {})).settings : null;
   const attempt = await runDeployCommands({ deploy: declared, commit, root, envFile: deployEnvFile(installDirectory), stages: stage?.enabled ? ['uat'] : undefined, uatCases: async env => {
@@ -122,7 +121,7 @@ const failedLive = new Set<string>();
 export async function promoteApproved(root: string, installDirectory: string, release: ReleaseStageCall, fetcher: typeof fetch = fetch): Promise<DeployAttempt | null> {
   const view = await release('release-stage/loop', {}), approval = view.waiting?.approval;
   if (!view.settings.enabled || !approval || failedLive.has(approval.commit)) return null;
-  const declared = JSON.parse(readFileSync(installedConfigPath(root, installedPathExists), 'utf8')).delivery?.deploy;
+  const declared = JSON.parse(readFileSync(configPath({ existsSync }, { join }, root), 'utf8')).delivery?.deploy;
   const attempt = await runDeployCommands({ deploy: declared, commit: approval.commit, root, envFile: deployEnvFile(installDirectory), stages: ['production'], uatCases: async () => null });
   if (attempt.runs[0]?.exitCode !== 0) failedLive.add(approval.commit);
   else {

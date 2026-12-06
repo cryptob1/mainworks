@@ -1,4 +1,5 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { defineCommands } from './registry.js';
 
 /** GY-3407: lend a spare machine's compute, nothing else; merge trials send it test shards (GY-3412). */
@@ -43,7 +44,7 @@ export const hostCommands = defineCommands([{
       console.log(remove ? `Unshared ${host} from ${name}.` : `Shared ${host} with ${name}: that install can now run mainworks host add ${host}.`);
       return;
     }
-    const [{ addHost, hostBench, hostPrepareScript, localPublicKey, probeHost, readHosts, removeHost, sessionHelperProblem, setHostSessions, sessionCooldown, syncClusterHosts }, { runRemoteSession }, { createLoginHomeClient, defaultLoginHomeDirs, defaultLoginHomeTokenFile, ensureLoginHomeTokenFile, injectMemoryHomeIntoBwrap, borrowedEnvironment, loginHomeUnitContent, startLoginHomeServer, withBorrowedLogin }, { stripHostAdd }, { setting }, { loadMasterConfig }] = await Promise.all([
+    const [{ addHost, hostBench, hostPrepareScript, localPublicKey, probeHost, readHosts, removeHost, sessionHelperProblem, setHostSessions, sessionCooldown, syncClusterHosts }, { runRemoteSession }, { createLoginHomeClient, defaultLoginHomeDirs, defaultLoginHomeTokenFile, ensureLoginHomeTokenFile, injectMemoryHomeIntoBwrap, borrowedEnvironment, LoginUnavailableError, loginHomeUnitContent, startLoginHomeServer, withBorrowedLogin }, { stripHostAdd }, { setting }, { loadMasterConfig }] = await Promise.all([
       import('../hosts.js'), import('../remote-session.js'), import('../login-home.js'), import('../model/machine-load.js'), import('../setting.js'), import('../master/config.js'),
     ]);
     const currentFactory = async () => setting('REPOSITORY') ?? (await loadMasterConfig(process.cwd()).catch(() => null))?.repository ?? undefined;
@@ -72,14 +73,14 @@ export const hostCommands = defineCommands([{
       const confine = values('--confine')[0];
       const local = values('--local')[0], record = values('--record')[0], noLocal = flags.includes('--no-local'), account = values('--account')[0] ?? values('--login-home-account')[0];
       const lhUrl = values('--login-home-url')[0], lhHost = values('--login-home-host')[0], lhAccount = values('--login-home-account')[0], lhTokenFile = values('--login-home-token-file')[0];
-      const homes = values('--home');
-      const lhDir = values('--login-home-dir')[0] ?? homes[0];
+      const lhDir = values('--login-home-dir')[0];
       const lhHomeVar = values('--login-home-var')[0];
       const lhFactory = values('--factory')[0];
+      if (lhUrl && lhTokenFile && !existsSync(lhTokenFile)) throw new LoginUnavailableError(`login home token file ${lhTokenFile} is missing`);
       const loginHome = lhUrl && lhHost && lhAccount && lhTokenFile && lhDir
         ? { client: createLoginHomeClient({ url: lhUrl, host: lhHost, token: readFileSync(lhTokenFile, 'utf8').trim() }), account: lhAccount, home: lhDir, sessionId: values('--session-id')[0] ?? `session-${process.pid}`, holder: values('--holder')[0] ?? 'lead', conversation: values('--conversation')[0], ...(lhFactory ? { factory: lhFactory } : {}), ...(lhHomeVar ? { homeVariable: lhHomeVar } : {}) }
         : undefined;
-      process.exitCode = await runRemoteSession({ target, ...(account ? { account } : {}), worktree: process.cwd(), homes: loginHome ? [] : homes, ...(loginHome ? { loginHome } : {}), cli, argv: context.args.slice(separator + 1), env, confine: confine ? JSON.parse(confine) as string[] : [], ...(local ? { localArgv: JSON.parse(local) as string[] } : {}), ...(noLocal ? { noLocal: true } : {}), onLocal: () => {
+      process.exitCode = await runRemoteSession({ target, ...(account ? { account } : {}), worktree: process.cwd(), homes: [], ...(loginHome ? { loginHome } : {}), cli, argv: context.args.slice(separator + 1), env, confine: confine ? JSON.parse(confine) as string[] : [], ...(local ? { localArgv: JSON.parse(local) as string[] } : {}), ...(noLocal ? { noLocal: true } : {}), onLocal: () => {
         if (record) {
           const session = JSON.parse(readFileSync(record, 'utf8'));
           delete session.host;
@@ -104,10 +105,18 @@ export const hostCommands = defineCommands([{
         const unitDir = join(homedir(), '.config', 'systemd', 'user');
         mkdirSync(unitDir, { recursive: true, mode: 0o700 });
         const unitFile = join(unitDir, 'mainworks-login-home.service');
-        writeFileSync(unitFile, loginHomeUnitContent({ execPath: process.execPath, cliPath: process.argv[1]!, host, tokenFile: tokenResult.path, homes: allowedHomes, bind, port }), { mode: 0o644 });
-        execFileSync('systemctl', ['--user', 'daemon-reload'], { stdio: 'inherit' });
+        const existing = existsSync(unitFile) ? readFileSync(unitFile, 'utf8') : null;
+        const content = loginHomeUnitContent({ execPath: process.execPath, cliPath: process.argv[1]!, host, tokenFile: tokenResult.path, homes: allowedHomes, bind, port });
+        const changed = existing !== content;
+        if (changed) {
+          writeFileSync(unitFile, content, { mode: 0o644 });
+          execFileSync('systemctl', ['--user', 'daemon-reload'], { stdio: 'inherit' });
+        }
         execFileSync('systemctl', ['--user', 'enable', '--now', 'mainworks-login-home.service'], { stdio: 'inherit' });
-        console.log(`Installed and started mainworks-login-home.service (${host}) on http://${bind}:${port}. Token file: ${tokenResult.path}${tokenResult.created ? ' (created mode 0600)' : ''}.`);
+        if (existing !== null && changed) {
+          execFileSync('systemctl', ['--user', 'restart', 'mainworks-login-home.service'], { stdio: 'inherit' });
+        }
+        console.log(`${existing !== null && changed ? 'Updated and restarted' : 'Installed and started'} mainworks-login-home.service (${host}) on http://${bind}:${port}. Token file: ${tokenResult.path}${tokenResult.created ? ' (created mode 0600)' : ''}.`);
         return;
       }
       const started = await startLoginHomeServer({ host, token: tokenResult.token, allowedHomes, bind, port });
@@ -121,11 +130,19 @@ export const hostCommands = defineCommands([{
       const { spawn } = await import('node:child_process');
       const separator = context.args.indexOf('--'), flags = context.args.slice(1, separator);
       const val = (flag: string) => { const at = flags.indexOf(flag); return at >= 0 ? flags[at + 1] : undefined; };
-      const url = val('--url'), host = val('--host'), account = val('--account'), home = val('--home'), tokenFile = val('--token-file') ?? defaultLoginHomeTokenFile(), homeVar = val('--home-var'), factory = val('--factory');
+      const url = val('--url'), host = val('--host'), account = val('--account'), home = val('--home'), tokenFile = val('--token-file') ?? defaultLoginHomeTokenFile(), homeVar = val('--home-var'), factory = val('--factory'), conversationDir = val('--conversation-dir');
       const command = context.args[separator + 1], args = context.args.slice(separator + 2);
       if (separator < 0 || !url || !host || !account || !home || !command) throw new Error('Usage: mainworks host login-home run --url URL --host HOST --account NAME --home DIR [--token-file FILE] [--home-var VAR] -- COMMAND ARGS');
+      if (!existsSync(tokenFile)) throw new LoginUnavailableError(`login home token file ${tokenFile} is missing`);
       const client = createLoginHomeClient({ url, host, token: readFileSync(tokenFile, 'utf8').trim() });
       process.exitCode = await withBorrowedLogin(client, { account, home, sessionId: val('--session-id') ?? `session-${process.pid}`, holder: val('--holder') ?? 'lead', conversation: val('--conversation'), ...(factory ? { factory } : {}) }, ({ memoryHome }) => new Promise<number>((resolve, reject) => {
+        if (conversationDir) {
+          for (const sub of ['projects', 'sessions', 'archived_sessions']) {
+            const linked = join(conversationDir, sub);
+            mkdirSync(linked, { recursive: true, mode: 0o700 });
+            try { symlinkSync(linked, join(memoryHome, sub)); } catch { /* already present */ }
+          }
+        }
         const env = borrowedEnvironment({ ...process.env }, home, memoryHome);
         if (homeVar) env[homeVar] = memoryHome;
         const spawnArgs = injectMemoryHomeIntoBwrap(command, args, memoryHome, homeVar, home);

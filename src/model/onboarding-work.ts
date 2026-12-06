@@ -7,6 +7,7 @@
  * step from the same reading (onboardingWait). Browser-safe: the Setup page imports it.
  */
 import { COMMAND_NAME, PRODUCT_NAME } from './product.js';
+import { configFile, configFiles } from './repository-policy.js';
 
 /** The branch `mainworks up` publishes the onboarding files on, and the workspace its work item registers. */
 export const onboardingBranch = 'mainworks/onboarding';
@@ -30,29 +31,35 @@ export const onboardingCasePath = `e2e/cases/${onboardingCaseId}.json`;
  * but onboarding's own first one against it, and master status names it, until the repository
  * declares the serve that runs its application.
  */
+/** The placeholder serve command, answering with `file`; onboarding writes it for the declaration file. */
+const placeholderServeCommand = (file: string) => `node -e "require('http').createServer((request,response)=>{response.setHeader('content-type','application/json');response.end(require('fs').readFileSync('${file}'))}).listen(43911,'127.0.0.1')"`;
+/** The form written while a repository could hold either declaration name. */
+const eitherNamePlaceholderCommand = (current: string, earlier: string) => `node -e "const fs=require('fs');require('http').createServer((request,response)=>{response.setHeader('content-type','application/json');response.end(fs.readFileSync(fs.existsSync('${current}')?'${current}':'${earlier}'))}).listen(43911,'127.0.0.1')"`;
 export const onboardingServe = {
-  command: `node -e "require('http').createServer((request,response)=>{response.setHeader('content-type','application/json');response.end(require('fs').readFileSync('mainworks.json'))}).listen(43911,'127.0.0.1')"`,
+  command: placeholderServeCommand(configFile),
   url: 'http://127.0.0.1:43911/',
   readySeconds: 60,
 };
-/** Whether `serve` is the placeholder onboarding wrote, unchanged. */
-export const isPlaceholderServe = (serve: { command?: string } | null | undefined) => serve?.command === onboardingServe.command;
+/** Whether `serve` is the placeholder onboarding wrote, unchanged, under any declaration name. */
+export const isPlaceholderServe = (serve: { command?: string } | null | undefined) =>
+  !!serve?.command && configFiles.some(file => serve.command === placeholderServeCommand(file) || serve.command === eitherNamePlaceholderCommand(configFile, file));
 /** Why a case cannot run against the placeholder, and what to declare instead. */
-export const placeholderServeRefusal = 'e2e.serve is onboarding\'s placeholder serve, which answers with mainworks.json and runs none of the application: declare the command that serves the application in mainworks.json "e2e": { "serve": { "command", "url", "readySeconds" } }, or a previewable application in delivery.applications';
+export const placeholderServeRefusalFor = (file: string = configFile) =>
+  `e2e.serve is onboarding's placeholder serve, which answers with ${file} and runs none of the application: declare the command that serves the application in ${file} "e2e": { "serve": { "command", "url", "readySeconds" } }, or a previewable application in delivery.applications`;
 
 /** The application's short map: a URL on the served app or a command, plus known traps. */
 interface AppFeature { name: string; url?: string; command?: string; traps: string[] }
 export interface AppOnboarding { onboarded: boolean; fault: string | null; features: AppFeature[] }
-export function appOnboarding(config: any): AppOnboarding {
+export function appOnboarding(config: any, file: string = configFile): AppOnboarding {
   const serve = config?.e2e?.serve;
   const features = config?.featureMap;
-  const fault = isPlaceholderServe(serve) ? `Placeholder serve: ${placeholderServeRefusal}`
-    : !serve?.command?.trim() || !serve?.url ? 'Declare e2e.serve in mainworks.json to start the real application.'
+  const fault = isPlaceholderServe(serve) ? `Placeholder serve: ${placeholderServeRefusalFor(file)}`
+    : !serve?.command?.trim() || !serve?.url ? `Declare e2e.serve in ${file} to start the real application.`
     : !Array.isArray(features) || !features.length || features.some(feature =>
       !feature || typeof feature.name !== 'string' || !feature.name.trim()
       || (typeof feature.url !== 'string' || !feature.url.startsWith('/')) && (typeof feature.command !== 'string' || !feature.command.trim())
       || !Array.isArray(feature.traps) || feature.traps.some((trap: unknown) => typeof trap !== 'string'))
-      ? 'Declare a nonempty featureMap in mainworks.json: each feature needs a name, a URL path or command, and traps (an empty list when none are known).'
+      ? `Declare a nonempty featureMap in ${file}: each feature needs a name, a URL path or command, and traps (an empty list when none are known).`
       : null;
   return { onboarded: !fault, fault, features: fault ? [] : features };
 }
@@ -64,13 +71,13 @@ export function appOnboarding(config: any): AppOnboarding {
  * plane merges it. Its e2e proof names `caseId` — the repository's first case, the one this commit
  * wrote or an existing one — which the merge trial runs against the served head (GY-3037).
  */
-export function onboardingWorkRequest(commit: string, checks: string[] | null, caseId: string | null) {
+export function onboardingWorkRequest(commit: string, checks: string[] | null, caseId: string | null, file: string = configFile) {
   return {
     title: onboardingWorkTitle, type: 'chore' as const, priority: 0,
     why: `Lands the onboarding files so ${PRODUCT_NAME} can start delivering this repository's work.`,
     simplest: `It merges only the files ${COMMAND_NAME} up wrote; nothing else changes.`,
-    description: `${commit.slice(0, 12)} on ${onboardingBranch}\n\nThe commit ${COMMAND_NAME} up published with the files it wrote while onboarding this repository: coordination instructions (AGENTS.md), configuration (mainworks.json) and, when the repository had no E2E case, the first one (${onboardingCasePath}). It changes nothing else. Filed by ${COMMAND_NAME} up so the loop reviews and merges it under the normal gates (GY-1478).`,
-    criteria: [{ id: 'AC-1', text: `The change adds only ${PRODUCT_NAME}'s onboarding files (AGENTS.md, .gitignore, mainworks.json and, when written, ${onboardingCasePath}); no .github/workflows file is written.`, proofs: caseId ? [`e2e:${caseId}`] : [] }],
+    description: `${commit.slice(0, 12)} on ${onboardingBranch}\n\nThe commit ${COMMAND_NAME} up published with the files it wrote while onboarding this repository: coordination instructions (AGENTS.md), configuration (${file}) and, when the repository had no E2E case, the first one (${onboardingCasePath}). It changes nothing else. Filed by ${COMMAND_NAME} up so the loop reviews and merges it under the normal gates (GY-1478).`,
+    criteria: [{ id: 'AC-1', text: `The change adds only ${PRODUCT_NAME}'s onboarding files (AGENTS.md, .gitignore, ${file} and, when written, ${onboardingCasePath}); no .github/workflows file is written.`, proofs: caseId ? [`e2e:${caseId}`] : [] }],
     policy: { checks: checks?.length ? checks : ['test', 'typecheck'], review: true },
   };
 }

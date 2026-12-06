@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { checkoutRepositoryPolicy, parseRepositoryPolicyText } from '../src/model-boundary/repository-policy.js';
 import { commandApplication, serveHead } from '../src/merge-writer/serve-head.js';
 import { serveReviewHead } from '../src/review-serve.js';
-import { trialEnvironment } from '../src/merge-writer/trial.js';
+import { trialEnvironment } from '../src/merge-writer/trial-environment.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';

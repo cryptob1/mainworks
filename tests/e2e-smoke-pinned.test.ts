@@ -23,6 +23,8 @@ import { mergeTrialRunFixture, mergeWriterReadsFixture } from './helpers/merge-w
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { withEnv } from './helpers/env.js';
 import { listen } from './helpers/http-server.js';
+import { withDatabase } from './helpers/postgres.js';
+import { compactLedger } from '../src/store/compaction.js';
 
 const file = fileURLToPath(new URL('./two-installs-deploy-builds-take-turns.test.ts', import.meta.url));
 
@@ -177,4 +179,34 @@ test('unit:e2e-smoke-pinned — a step relayed to a build machine that queues it
     assert.equal(outcome.verdict, 'passed', JSON.stringify(outcome.failingStep));
     assert.equal(outcome.executed, 2);
   } finally { await target.close(); }
+});
+
+// GY-5067: e2e:smoke's compaction step failed "writeAudit on session (batch 1): canceling statement due to statement
+// timeout" on 2d087d8ab8c3 and passed on its re-run. Compaction halves its batch on each cancelled statement; once the
+// batch was 1 it threw on the next cancellation, so one host stall of a one-row statement failed the round. The injected
+// condition: the audit write of a one-row batch is cancelled once by PostgreSQL's real statement timeout.
+test('unit:e2e-smoke-pinned — compaction retries a one-row batch whose audit write is cancelled once', { timeout: 60_000 }, async t => {
+  const store = await withDatabase('smoke-pinned-compaction');
+  t.after(() => store.close());
+  await store.init();
+  await store.pool.query(`INSERT INTO events(work_id, actor, kind, payload, created_at)
+    SELECT NULL, 'fixture', 'loop-state.saved', '{}'::jsonb, now() - interval '40 days' FROM generate_series(1, 3)`);
+  let cancelled = 0;
+  store.pool.on('acquire', (client: any) => {
+    if (client.stallOnce) return;
+    client.stallOnce = true;
+    const query = client.query.bind(client);
+    client.query = async (...args: any[]) => {
+      if (!cancelled && typeof args[0] === 'string' && args[0].startsWith('INSERT INTO events(work_id,actor,kind,payload) VALUES(NULL')) {
+        cancelled++;
+        await query("SET LOCAL statement_timeout = '1ms'");
+        return query('SELECT pg_sleep(1)');
+      }
+      return query(...args);
+    };
+  });
+  const round = await compactLedger(store.pool, { batch: 1, pauseMs: 0 });
+  assert.equal(cancelled, 1, 'the audit write was cancelled once');
+  assert.equal(round.removed['loop-state.saved'], 3);
+  assert.equal(Number((await store.pool.query(`SELECT count(*) FROM events WHERE kind = 'loop-state.saved'`)).rows[0].count), 0);
 });

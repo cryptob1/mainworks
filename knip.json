@@ -16,14 +16,16 @@
   // uses. Without this it would also list several hundred exports production calls in their own
   // file that tests import as well, and those cannot be deleted.
   "ignoreExportsUsedInFile": true,
-  // The 13 exports kept for tests alone, each with its reason. knip's ignore is per file: these
+  // The 15 exports kept for tests alone, each with its reason. knip's ignore is per file: these
   // files carry exactly these unused exports today, so nothing else is hidden.
   "ignoreIssues": {
     "src/daemon/cycle-merge-writer.ts": ["exports"], // mergeWriterIdle: the idle writer state about 48 test files start from.
     "src/install/transport.ts": ["exports"], // fakeTransport: the install tests' stand-in for SSH to a host.
     "src/master/runtimes.ts": ["exports"], // opencodeAuthList, opencodeModels: the real opencode probes tests inject in place of the runner's null probe.
     "src/merge-writer/executor.ts": ["exports"], // clearBaseTipCheckCache: resets the module cache between tests reusing one base tip.
-    "src/merge-writer/trial.ts": ["exports"], // trialConfinement: the trial sandbox wrapper, tested directly and used by the hard-math benchmark.
+    "src/merge-writer/trial.ts": ["exports"], // recordedTests: the merge record's bound on failed files, tested directly.
+    "src/merge-writer/trial-environment.ts": ["exports"], // trialConfinement: the trial sandbox wrapper, tested directly and used by the hard-math benchmark.
+    "src/merge-writer/trial-log.ts": ["exports"], // trialHostFaultHost: reads the fetch host back out of a trial-host fault in the trial image tests.
     "src/model-boundary/project-applications.ts": ["exports"], // setProjectDelivery: pins the delivery config, as setRepositoryPolicy does.
     "src/model/actions.ts": ["exports"], // claimAction, settleAction: how seven test files set up claimed action rows.
     "src/model/registry-sessions.ts": ["exports"], // supersededByRequest: the in-memory registry fakes in four tests rely on it.

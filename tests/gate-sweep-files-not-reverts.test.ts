@@ -43,8 +43,8 @@ test('unit:gate-sweep-files-not-reverts — a batch whose build and smoke pass i
 
   const second = await batchGateStep(cycle);
   await second!.gate; await second!.diagnostics;
-  assert.deepEqual(trials.slice(1).map(trial => trial.files), [['app.ts'], []], 'the sweep runs the tests the change affects, then the catalog');
-  assert.deepEqual(filed, ['diagnostic:test:tests/app.test.ts'], 'the failing test is filed once');
+  assert.deepEqual(trials.slice(1).map(trial => trial.files), [['app.ts'], [], ['tests/app.test.ts']], 'the sweep runs the tests the change affects, then the catalog, then reruns the failing test');
+  assert.deepEqual(filed, ['diagnostic:test:tests/app.test.ts'], 'the test failing twice is filed once');
   const record = readGateRecord(file)!;
   assert.equal(record.verified, head);
   assert.equal(record.swept, head);
@@ -52,15 +52,15 @@ test('unit:gate-sweep-files-not-reverts — a batch whose build and smoke pass i
   assert.ok(!record.merges.some(merge => merge.reverted), 'nothing is reverted');
 });
 
-test('unit:gate-sweep-wakes-lead-on-journey — a diagnostics E2E case that fails again on its rerun wakes the Lead naming the case and the verified commit; a unit test failure and a case that passes its rerun only file', async () => {
+test('unit:gate-sweep-wakes-lead-on-journey — a diagnostics E2E case that fails again on its rerun wakes the Lead naming the case and the verified commit; a unit test failing twice only files, and a case that passes its rerun files nothing', async () => {
   const verified = 'c'.repeat(40), filed: string[] = [], reruns: string[][] = [];
   const record = bootstrapGate(repository, verified);
   const ports = (again: string[]) => ({ now: () => Date.now(), file: async (input: { key: string }) => { filed.push(input.key); return { item: null }; },
     diagnose: async () => ({ failed: ['e2e:board', 'e2e:login', 'test:tests/unit.test.ts'], catalogMs: 1 }),
     run: async (_commit: string, checks: readonly string[]) => { reruns.push([...checks]); return again; } });
-  await runDiagnostics(ports(['e2e:board']), record);
-  assert.deepEqual(reruns, [['e2e:board', 'e2e:login']], 'only the E2E cases rerun');
-  assert.deepEqual(filed.sort(), ['diagnostic:e2e:board', 'diagnostic:e2e:login', 'diagnostic:test:tests/unit.test.ts'], 'every failure is filed');
+  await runDiagnostics(ports(['e2e:board', 'test:tests/unit.test.ts']), record);
+  assert.deepEqual(reruns, [['e2e:board', 'e2e:login', 'test:tests/unit.test.ts']], 'every failure reruns once');
+  assert.deepEqual(filed.sort(), ['diagnostic:e2e:board', 'diagnostic:test:tests/unit.test.ts'], 'only the failures that failed again are filed');
   const wakes = gateCauses(record);
   assert.deepEqual(wakes.map(cause => cause.key), ['journey:e2e:board'], 'only the case that failed again wakes the Lead');
   assert.match(wakes[0]!.detail, /e2e:board.*cccccccccccc/, 'naming the case and the verified commit');

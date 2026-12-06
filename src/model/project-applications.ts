@@ -1,3 +1,4 @@
+import { configFile, type Source } from './repository-policy.js';
 import type { z } from 'zod';
 import type { applicationSchema } from '../model-boundary/project-applications.js';
 export type Application = z.infer<typeof applicationSchema>;
@@ -87,8 +88,8 @@ export interface ProjectDelivery {
   productionVerification: boolean;
   applications: Application[];
   cases: Record<string, string>;
-  /** Where the declaration came from: the deployment variable, the checkout's mainworks.json, or none (the defaults). */
-  source: 'environment' | 'mainworks.json' | 'default';
+  /** Where the declaration came from: the deployment variable, the checkout's declaration file, or none (the defaults). */
+  source: Source;
 }
 
 /**
@@ -97,7 +98,7 @@ export interface ProjectDelivery {
  * and per-PR modes keep their own behaviour (no previews; candidates of any size, or none) unless
  * they declare a field.
  */
-export function effectiveDelivery(declared: Record<string, any> | null | undefined, source: ProjectDelivery['source'] = 'mainworks.json'): ProjectDelivery {
+export function effectiveDelivery(declared: Record<string, any> | null | undefined, source: ProjectDelivery['source'] = configFile): ProjectDelivery {
   const mode = typeof declared?.mode === 'string' ? declared.mode : 'local';
   const rapid = mode === 'local';
   return {

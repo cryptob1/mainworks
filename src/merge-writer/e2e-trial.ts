@@ -1,7 +1,8 @@
-import { featureMapCaseId, featureMapCase, readAppOnboarding } from '../app-feature-check.js';
 // Concern: GY-2965 — the merge trial serves the head and runs its bound E2E cases (AC-2).
+import { configFile, configName, configPath } from '../model/repository-policy.js';
+import { featureMapCaseId, featureMapCase, readAppOnboarding } from '../app-feature-check.js';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { availableParallelism, loadavg, tmpdir } from 'node:os';
 import { declaredEnvironments, localEnvironment, type AppEnvironment } from '../app-environments.js';
 import { join } from 'node:path';
@@ -16,7 +17,7 @@ import { composeProjectName } from '../compose-preview.js';
 import { checkoutRepositoryPolicy, parseRepositoryPolicyText } from '../model-boundary/repository-policy.js';
 import { loadProjectDelivery, parseProjectDelivery } from '../model-boundary/project-applications.js';
 import { previewable, type PreviewableApplication } from '../project-applications.js';
-import { isPlaceholderServe, onboardingCaseId, placeholderServeRefusal } from '../model/onboarding-work.js';
+import { isPlaceholderServe, onboardingCaseId, placeholderServeRefusalFor } from '../model/onboarding-work.js';
 import { commandApplication, serveHead, ServeCommandError, type CommandApplication, type ServedApplication } from './serve-head.js';
 
 /** How one bound case came out of the trial's run against the served head. */
@@ -63,7 +64,7 @@ export async function keptScreenshot(outcome: Pick<CaseOutcome, 'attemptResults'
 }
 
 /** Why a case cannot run and the trial refuses the head: the declaration to add. */
-const noServeRefusal = 'no way to serve the head: declare "e2e": { "serve": { "command", "url", "readySeconds" } } in mainworks.json, or declare a previewable application in delivery.applications';
+const noServeRefusal = (file: string = configFile) => `no way to serve the head: declare "e2e": { "serve": { "command", "url", "readySeconds" } } in ${file}, or declare a previewable application in delivery.applications`;
 
 /** GY-3343: the file a serve command's whole output is kept in, beside the trial's run. */
 export const serveOutputName = (id: string, sha: string) => `serve-${id}-${sha.slice(0, 12)}.log`;
@@ -88,7 +89,7 @@ export function declaredServeFromText(text: string | null): { serve: CommandAppl
 /** The checkout's own declarations, read from its mainworks.json and never from the process's: its `e2e.serve` read as a command application (its migration source). */
 export function declaredServe(worktree: string): { serve: CommandApplication | null; applications: PreviewableApplication[]; bindings: Record<string, string>; environments: Record<string, AppEnvironment> } {
   let serve: CommandApplication | null = null, text: string | null = null;
-  try { text = readFileSync(join(worktree, 'mainworks.json'), 'utf8'); } catch { /* no declaration */ }
+  try { text = readFileSync(configPath({ existsSync }, { join }, worktree), 'utf8'); } catch { /* no declaration */ }
   const environments = declaredEnvironments(text);
   try { const declared = checkoutRepositoryPolicy(worktree).e2e.serve; serve = declared ? commandApplication(declared) : null; } catch { /* a policy the head broke: no serve, the case run names it */ }
   try {
@@ -135,6 +136,7 @@ export async function runTrialE2eCases(input: {
   }
   if (!pending.length) return cases;
   const declared = declaredServe(input.worktree);
+  const declarationFile = configName({ existsSync }, { join }, input.worktree);
   if (pending.includes(`e2e:${featureMapCaseId}`)) {
     const app = readAppOnboarding(input.worktree);
     if (app.fault) {
@@ -159,11 +161,11 @@ export async function runTrialE2eCases(input: {
     const declaration = await caseDeclaration(input.worktree, name);
     if (declaration.environment !== localEnvironment) {
       if (declared.environments[declaration.environment]) input.log(`left out ${proof}: it runs in environment ${declaration.environment}, which the batch gate provisions`);
-      else cases.push({ proof, case: name, executed: 0, failed: 1, failingStep: `case ${name} names environment "${declaration.environment}", which mainworks.json e2e.environments does not declare: declare it with up and down commands, or remove "environment" to run on local` });
+      else cases.push({ proof, case: name, executed: 0, failed: 1, failingStep: `case ${name} names environment "${declaration.environment}", which ${declarationFile} e2e.environments does not declare: declare it with up and down commands, or remove "environment" to run on local` });
       continue;
     }
     if (!declared.serve && !declared.applications.length) {
-      cases.push({ proof, case: name, executed: 0, failed: 1, failingStep: noServeRefusal });
+      cases.push({ proof, case: name, executed: 0, failed: 1, failingStep: noServeRefusal(declarationFile) });
       continue;
     }
     const bound = name === featureMapCaseId ? undefined : declared.applications.find(application => application.id === declared.bindings[name]);
@@ -190,7 +192,7 @@ export async function runTrialE2eCases(input: {
     // GY-3208: onboarding's placeholder serve runs none of the application, so only onboarding's own
     // first case (the head answers) may pass against it; every other case fails naming it.
     if (id === 'serve' && isPlaceholderServe(declared.serve) && name !== onboardingCaseId) {
-      cases.push({ proof, case: name, executed: 0, failed: 1, failingStep: placeholderServeRefusal });
+      cases.push({ proof, case: name, executed: 0, failed: 1, failingStep: placeholderServeRefusalFor(declarationFile) });
       continue;
     }
     if (!target) {

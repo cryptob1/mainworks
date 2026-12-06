@@ -1,5 +1,7 @@
 import { resolve } from 'node:path';
 import { defineConfig } from '@playwright/test';
+// Browser specs import helpers/constants from web/pages/*.tsx, which import their own .css sheets for Vite.
+import './tests/helpers/ignore-css.mjs';
 // `npm run test:browser` (tests/helpers/run-tests.ts --browser) reserves a free port for the server.
 // The suite runs against the built bundle, not the dev server: a cold dev server transforms on first
 // request, so a fresh checkout (every merge trial) timed tests out before the first page rendered.

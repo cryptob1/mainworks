@@ -13,7 +13,7 @@
     {
       "kind": "command",
       "name": "one cycle: attention line and master prompt; the blocker stays the Master's; unblock clears both",
-      "run": "node --import tsx --test tests/blocker-escalates.test.ts",
+      "run": "node --import tsx tests/helpers/run-tests.ts tests/blocker-escalates.test.ts",
       "timeoutSeconds": 600
     },
     {
@@ -111,6 +111,13 @@
       "action": "click",
       "role": "link",
       "text": "Lead",
+      "exact": false
+    },
+    {
+      "kind": "browser",
+      "name": "open the Lead page's Not moving fold",
+      "action": "click",
+      "text": "Not moving",
       "exact": false
     },
     {

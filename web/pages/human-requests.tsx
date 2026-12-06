@@ -1,3 +1,4 @@
+import './human-requests.css';
 import { useRef, useState } from 'react';
 import { hostOwnerAddKind, humanDecisionLabel, humanOnlyRefusal, humanProofRule, itemHumanOnlyRows, openHumanOnly, recommendedFirst, type HumanOnlyChoice, type HumanOnlyPost, type HumanRequestRow } from '../../src/model/human-request';
 import { formatDuration } from '../../src/model/duration';

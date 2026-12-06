@@ -9,7 +9,7 @@ import { installDirectory } from '../src/install/secrets.js';
 import { writeMergeToken } from '../src/install/merge-token.js';
 import { defaultMergeWriterParallel, defaultMergeTokenFile, mergeWriterSettings, mergeWriterSettingsSchema } from '../src/master/merge-writer-settings.js';
 import { mergeAskpassName, mergeWriterRemote, pushArgs, pushEnvironment } from '../src/merge-writer/executor.js';
-import { trialHiddenPaths } from '../src/merge-writer/trial.js';
+import { trialHiddenPaths } from '../src/merge-writer/trial-environment.js';
 import { credentialMaskFor } from '../src/master/confinement.js';
 import { harness } from './install-harness.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';

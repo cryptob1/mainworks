@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { mkdir, readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { chromium } from '@playwright/test';
-import { trialConfinement, trialEnvironment } from '../../src/merge-writer/trial.js';
+import { trialConfinement, trialEnvironment } from '../../src/merge-writer/trial-environment.js';
 import { freePort } from '../../src/cli/test-isolation.js';
 import { command } from './process.js';
 import { generate } from './generator.js';

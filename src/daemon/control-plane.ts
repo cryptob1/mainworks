@@ -1,10 +1,12 @@
 // Concern: GY-3199, GY-3233, GY-3249, GY-3693 — the control plane's own faults, as the loop sees them. The deploy
 // watch keeps .mainworks/control-plane.json; this step reads it each cycle, and the cycle hands it
-// the steps that ran past their timeout; the merge writer hands it trial-host faults. A fault belongs to Mainworks, not to the managed
+// the steps that ran past their timeout; the merge writer hands it trial-host faults; the batch gate hands it
+// the host causes its runs hit (GY-5085). A fault belongs to Mainworks, not to the managed
 // repository: it is filed once to the configured upstream install (`upstream` in master.json),
 // into this install only when it manages Mainworks itself (adding an observation note to any open
 // or recently done item with the same faultKey instead of filing a duplicate), and otherwise raised
 // as one attention line — never filed again per cycle. Once a day it reports the staleness the record shows.
+import { readConfig } from '../model/repository-policy.js';
 import { randomUUID } from 'node:crypto';
 import { controlPlaneRecordPath, controlPlaneStaleLines, readControlPlaneRecord, type ControlPlaneRecord } from '../deploy-watch.js';
 import type { Work } from '../model.js';
@@ -165,9 +167,11 @@ export function redactUpstreamFault(text: string, config: MasterConfig, work: re
  * Reports one fault: filed upstream when one is configured, into this install (through
  * `fileLoopFault`, adding an observation note to any open or recently done item with the same
  * `faultKey`) only when it manages Mainworks's own repository, otherwise one attention line. A
- * failed upstream filing stands as its attention line and is asked again an hour later.
+ * failed upstream filing stands as its attention line and is asked again an hour later. The batch
+ * gate's host causes come here too (GY-5085); a caller that reports on every run that hits a fault
+ * leaves the once-ness to the standing row.
  */
-async function reportFault(cycle: FaultCycle, item: FaultItem, fault: string) {
+export async function reportFault(cycle: FaultCycle, item: FaultItem, fault: string) {
   const key = item.faultKey, row = cycle.state.actions[key], upstream = cycle.effects.fileUpstream;
   const note = (state: 'done' | 'failed', detail: string) => {
     const entry = storeAction(cycle.state, key, { kind: 'attention', work: null, principal: null, state, detail: detail.slice(0, 1900), attempts: (row?.attempts ?? 0) + 1, epoch: null, cycle: cycle.state.cycle, at: new Date(cycle.clock).toISOString() });
@@ -284,7 +288,7 @@ export async function readProjectCapabilities(git: (args: string[]) => Promise<s
   const resolved = (await git(['rev-parse', '--verify', ref]).catch(() => git(['rev-parse', '--verify', 'HEAD']).catch(() => ''))).trim();
   const target = resolved || ref;
   const [projectConfigJson, packageJson, pytestOut] = await Promise.all([
-    git(['show', `${target}:mainworks.json`]).catch(() => null),
+    readConfig(file => git(['show', `${target}:${file}`])).catch(() => null),
     git(['show', `${target}:package.json`]).catch(() => null),
     git(['grep', '-l', '-F', '-e', 'def test_', target, '--', '*.py']).catch(() => ''),
   ]);

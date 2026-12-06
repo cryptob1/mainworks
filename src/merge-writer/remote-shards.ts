@@ -1,4 +1,5 @@
 import { legacyName } from '../../bin/legacy-names.mjs';
+import { readConfig } from '../model/repository-policy.js';
 // Concern: GY-3412 — a trial's test shards fanned out across hosts over SSH via mainworks-host-shim
 // (src/host-shim.ts). A host that drops or turns away a shard has it re-queued elsewhere: capacity, never a fault.
 import { createHash, randomUUID } from 'node:crypto';
@@ -444,9 +445,9 @@ async function checkServiceImages(root: string, sha: string, file: string, servi
 }
 
 export function remoteCheckEnd(target: string, out: string): RemoteCheckEnd {
-  const exit = new RegExp("\\n(?:" + legacyName + "|mainworks)-check exit (\\d+)\\n?$", "").exec(out), fault = trialContainerFault(out);
+  const exit = new RegExp("\\n(?:" + legacyName + "|mainworks)-check exit (\\d+)\\n?$").exec(out), fault = trialContainerFault(out);
   if (!exit || fault) throw new HostDroppedError(target, fault ?? (out.slice(-300).trim() || 'the check ended without an exit code'));
-  return { out: out.replace(new RegExp("\\n(?:(?:" + legacyName + "|mainworks)-check .*\\n?)+$", ""), '\n'), status: Number(exit[1]), steps: [...out.matchAll(new RegExp("^(?:" + legacyName + "|mainworks)-check (services|command|teardown) (\\d+)$", "gm"))].map(match => ({ step: match[1]!, ms: Number(match[2]) })) };
+  return { out: out.replace(new RegExp("\\n(?:(?:" + legacyName + "|mainworks)-check .*\\n?)+$"), '\n'), status: Number(exit[1]), steps: [...out.matchAll(new RegExp("^(?:" + legacyName + "|mainworks)-check (services|command|teardown) (\\d+)$", "gm"))].map(match => ({ step: match[1]!, ms: Number(match[2]) })) };
 }
 
 const readStateArray = <T>(root: string, file: string): T[] => { try { const items = JSON.parse(readFileSync(join(stateDirectory(root), file), 'utf8')); return Array.isArray(items) ? items : []; } catch { return []; } };
@@ -563,10 +564,12 @@ export async function localOnlyTrialCaseReason(worktree: string, name: string, r
   try { def = read ? parseCase(`e2e/cases/${name}.json`, await readSource(`e2e/cases/${name}.json`)) : (await loadCase(worktree, `e2e/cases/${name}.json`)).definition; } catch { return 'case file could not be read or parsed'; }
   const reason = def.environment !== localEnvironment ? `targets host-provisioned environment "${def.environment}"` : def.tags.map(tag => localOnlyTagReasons[tag]).find(Boolean) ?? (def.secrets.length ? 'declares install secrets withheld from build machines' : null);
   if (reason) return reason;
-  const declared = read ? declaredServeFromText(await readSource('mainworks.json').catch(() => null)) : declaredServe(worktree);
-  const application = declared.applications.find(entry => entry.id === declared.bindings[name]) ?? (declared.serve ? null : declared.applications.length === 1 ? declared.applications[0]! : null);
-  return application?.kind === 'compose' ? localOnlyTagReasons.compose! : null;
+  const declared = read ? declaredServeFromText(await readConfig(readSource).catch(() => null)) : declaredServe(worktree);
+  return servedApplication(declared, name)?.kind === 'compose' ? localOnlyTagReasons.compose! : null;
 }
+/** The application a case is served as when it binds none: its binding, else the only declared application when no serve is declared — as e2e-trial.ts `runTrialE2eCases` serves it. The daily catalog places cases by it too (GY-5086). */
+export const servedApplication = (declared: ReturnType<typeof declaredServeFromText>, name: string) =>
+  declared.applications.find(entry => entry.id === declared.bindings[name]) ?? (declared.serve ? null : declared.applications.length === 1 ? declared.applications[0]! : null);
 export const hostableTrialCase = async (worktree: string, name: string, read?: (path: string) => Promise<string>): Promise<boolean> => (await localOnlyTrialCaseReason(worktree, name, read)) === null;
 
 /** Run hostable e2e proofs spread round-robin over the ready catalog hosts (most free cores first); host faults come back in `here` to run on this machine. */

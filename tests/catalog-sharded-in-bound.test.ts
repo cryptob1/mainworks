@@ -78,11 +78,11 @@ test('integration:catalog-sharded-in-bound — with no host added, this machine 
   assert.deepEqual(cases.sort(), ['e2e:other', 'e2e:smoke']);
 });
 
-test('integration:catalog-sharded-in-bound — a Compose-bound case stays on this machine, a left-out case is no failure, and an empty shard goes to no host', async () => {
-  const config = JSON.stringify({ delivery: { applications: [{ id: 'app', kind: 'compose' }], cases: { 'compose-case': 'app' } } });
+/** The diagnostics over a repository declaring `config`, whose catalog holds `ids`, with `hosts` ready test machines; this machine's lane in `local`, each host's shard in `remote`, every shard answering no result for its cases. */
+async function placed(config: string, ids: readonly string[], hosts = 2) {
   const local: string[] = [], remote: Record<string, string[]> = {};
   const reads = mergeWriterReadsFixture({
-    git: async args => args[0] === 'ls-tree' ? 'compose-case.json\nleft-out.json' : args[1]?.endsWith(':mainworks.json') ? config : '',
+    git: async args => args[0] === 'ls-tree' ? ids.map(id => `${id}.json`).join('\n') : args[1]?.endsWith(':mainworks.json') ? config : args[0] === 'show' ? Promise.reject(new Error('fatal: path does not exist')) : '',
     trial: async (_commit, files, item) => {
       const proofs = item.criteria.flatMap(criterion => criterion.proofs);
       local.push(...proofs);
@@ -90,7 +90,7 @@ test('integration:catalog-sharded-in-bound — a Compose-bound case stays on thi
     },
     gate: {
       root: '/nowhere', repository: 'o/r',
-      catalogHosts: async () => ({ hosts: [reading('host-a'), reading('host-b')], close: async () => {},
+      catalogHosts: async () => ({ hosts: ['host-a', 'host-b'].slice(0, hosts).map(reading), close: async () => {},
         run: async (host, _index, cases) => {
           if (!cases.length) throw new Error('run-shard refuses an empty shard');
           remote[host] = [...cases];
@@ -99,7 +99,22 @@ test('integration:catalog-sharded-in-bound — a Compose-bound case stays on thi
     },
   });
   const result = await batchGatePorts({ ...reads, git: reads.git! }, []).diagnose('b'.repeat(40));
-  assert.deepEqual(local, ['e2e:compose-case'], 'the Compose-bound case runs on this machine');
-  assert.deepEqual(Object.values(remote), [['e2e:left-out']], 'one host runs the other case and the empty shard is sent nowhere');
+  return { local, remote, result };
+}
+
+test('integration:catalog-sharded-in-bound — a Compose-bound case and every case falling back to the only Compose application stay on this machine, and no shard is sent', async () => {
+  // GY-5086: the catalog places Compose cases as the merge trial does (remote-shards.ts `servedApplication`): a case bound to one, or falling back to the only declared application with no serve, as hello-huck/huck's pm cases do.
+  const config = JSON.stringify({ delivery: { mode: 'local', applications: [{ id: 'app', kind: 'compose', file: 'compose.json', service: 'web', port: 3000 }], cases: { 'compose-case': 'app' } } });
+  const { local, remote, result } = await placed(config, ['compose-case', 'falls-back', 'left-out']);
+  assert.deepEqual(local, ['e2e:compose-case', 'e2e:falls-back', 'e2e:left-out'], 'the Compose-bound case and the ones falling back to the only Compose application run on this machine');
+  assert.deepEqual(remote, {}, 'no shard is sent: a compute host has no Docker');
+  assert.deepEqual(result.failed, []);
+});
+
+test('integration:catalog-sharded-in-bound — a case the shard leaves out is no failure, and an empty shard goes to no host', async () => {
+  const config = JSON.stringify({ delivery: { mode: 'local', applications: [{ id: 'site', kind: 'static', directory: 'public', build: null }], cases: { 'bound': 'site' } } });
+  const { local, remote, result } = await placed(config, ['left-out'], 1);
+  assert.deepEqual(local, [], 'a static application\'s case runs anywhere');
+  assert.deepEqual(Object.values(remote), [['e2e:left-out']], 'one host runs the case and the empty shard is sent nowhere');
   assert.deepEqual(result.failed, [], 'a case the shard leaves out is no failure');
 });

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, mkdir, cp } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { trialContainerWords } from '../src/merge-writer/trial-container.js';
-import { trialEnvironment, trialHomeVariables } from '../src/merge-writer/trial.js';
+import { trialEnvironment, trialHomeVariables } from '../src/merge-writer/trial-environment.js';
 import { command, git } from '../benchmarks/hard-math/process.js';
 import { prepareWorkerLaunch } from '../src/master/dispatch.js';
 import { loopConfig } from './helpers/loop-fixture.js';

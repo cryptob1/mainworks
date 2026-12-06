@@ -10,7 +10,7 @@ import { mergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
 import type { Work } from '../src/model.js';
 import { buildStaticSite, groupBuildShell } from '../src/release-project.js';
 import { confinedSession } from '../src/e2e/steps.js';
-import { trialConfinement, trialHiddenPaths } from '../src/merge-writer/trial.js';
+import { trialConfinement, trialHiddenPaths } from '../src/merge-writer/trial-environment.js';
 import { runCases } from '../src/e2e/runner.js';
 import { parseCase } from '../src/e2e/case.js';
 import { cycleConfig, gitIdentity, trialPolicy } from './helpers/merge-writer-cycle.js';

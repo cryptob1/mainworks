@@ -1,7 +1,9 @@
+import { existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { DeliveryMode } from '../model/delivery-policy.js';
+import { configName } from '../model/repository-policy.js';
 import type { InstallDependencies } from '../install/index.js';
 import type { rosterEntry } from '../install/secrets.js';
 import { defineCommands } from './registry.js';
@@ -218,7 +220,7 @@ export const installCommands = defineCommands([
           applied: applied ? { at: applied.appliedAt, githubApp: applied.artifacts.githubApp } : null,
           drift: setupDrift(applied, fresh),
           wroteNothing: true,
-          next: 'Review the proposal and the mergeGate split above (move a check by editing delivery.mergeGate in mainworks.json and rescanning), then rerun init --scan --apply --url SERVER_URL to apply it' });
+          next: `Review the proposal and the mergeGate split above (move a check by editing delivery.mergeGate in ${configName({ existsSync }, { join }, root)} and rescanning), then rerun init --scan --apply --url SERVER_URL to apply it` });
       }
       let workerToken = await context.individualToken();
       if (values['token-stdin']) {

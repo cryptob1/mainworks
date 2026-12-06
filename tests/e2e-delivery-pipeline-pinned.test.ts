@@ -8,7 +8,8 @@ import { join } from 'node:path';
 import { gitRepo } from './helpers/git-repo.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
-import { keptBaseBuild, runTrialAttempt } from '../src/merge-writer/trial.js';
+import { keptBaseBuild } from '../src/merge-writer/trial-environment.js';
+import { runTrialAttempt } from '../src/merge-writer/trial.js';
 // @ts-expect-error the scripts are plain ESM without declarations
 import { deliveryFixture, scratchTrial } from '../scripts/e2e-delivery-fixture.mjs';
 // @ts-expect-error the scripts are plain ESM without declarations

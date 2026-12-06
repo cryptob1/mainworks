@@ -89,14 +89,27 @@ export interface RuntimeSandbox {
 }
 
 /** Only after the outer OS boundary is installed: Landlock forbids subsequent mounts, so
- * Codex must not try to construct a second bubblewrap sandbox inside that boundary. */
+ * Codex and Muse must not try to construct a second bubblewrap sandbox inside that boundary. */
 export function confinedRuntimeArgs(command: string, args: readonly string[]): string[] {
-  if (basename(command) !== 'codex') return [...args];
-  const kept = args.flatMap((arg, index) => {
-    if (arg === '--sandbox' || arg === '-s' || args[index - 1] === '--sandbox' || args[index - 1] === '-s' || arg.startsWith('--sandbox=')) return [];
-    return [arg];
-  });
-  return [...kept, '--sandbox', 'danger-full-access'];
+  const runtime = basename(command);
+  if (runtime === 'codex') {
+    const kept = args.flatMap((arg, index) => {
+      if (arg === '--sandbox' || arg === '-s' || args[index - 1] === '--sandbox' || args[index - 1] === '-s' || arg.startsWith('--sandbox=')) return [];
+      return [arg];
+    });
+    return [...kept, '--sandbox', 'danger-full-access'];
+  }
+  if (runtime === 'muse') {
+    const separator = args.indexOf('--');
+    const head = separator === -1 ? args : args.slice(0, separator);
+    const tail = separator === -1 ? [] : args.slice(separator);
+    const kept = head.flatMap((arg, index) => {
+      if (arg === '--disable-sandbox' || arg === '--sandbox-network' || head[index - 1] === '--sandbox-network' || arg.startsWith('--sandbox-network=')) return [];
+      return [arg];
+    });
+    return [...kept, '--disable-sandbox', ...tail];
+  }
+  return [...args];
 }
 
 const flagValue = (args: string[], ...flags: string[]) => {

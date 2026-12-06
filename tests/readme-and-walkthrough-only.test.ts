@@ -18,8 +18,9 @@ function mp4Seconds(bytes: Buffer) {
   return duration / scale;
 }
 
-test('unit:readme-and-walkthrough-only — docs/ holds only the walkthrough media, its re-render steps, the where-things-run diagram, the README media (GY-3926) the UX findings (GY-3962) the Release test-stage guide (GY-4901) the owner Factory UI handoff and Delivery review captures (GY-5052), README is one short page embedding them with setup steps, and the video shows the current roles and delivery flow', () => {
-  const tracked = execFileSync('git', ['ls-files', '--', 'docs'], { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean).sort();
+test('unit:readme-and-walkthrough-only — docs/ holds only the walkthrough media, its re-render steps, the where-things-run diagram, the README media (GY-3926) the UX findings (GY-3962) the Release test-stage guide (GY-4901) the owner Factory UI handoff and Delivery review captures (GY-5052) and the goal reference designs (GY-5107), README is one short page embedding them with setup steps, and the video shows the current roles and delivery flow', () => {
+  // GY-5107: a goal's reference design (docs/references/<goal>.html) is a picture a work item adds for its goal, not a documentation page; every other file under docs/ is listed here.
+  const tracked = execFileSync('git', ['ls-files', '--', 'docs'], { cwd: root, encoding: 'utf8' }).split('\n').filter(path => path && !path.startsWith('docs/references/')).sort();
   const deliveryCaptures = ['cases-admin', 'cases-reader', 'controls-admin', 'controls-reader', 'failed', 'stale',
     'workload-failed-releases', 'workload-failed-scenarios', 'workload-failed-tests',
     'workload-stale-releases', 'workload-stale-scenarios', 'workload-stale-tests']

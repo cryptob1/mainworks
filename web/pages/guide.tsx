@@ -1,3 +1,4 @@
+import './guide.css';
 import { COMMAND_NAME, PRODUCT_NAME } from '../../src/model/product';
 import { useEffect, useState, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';

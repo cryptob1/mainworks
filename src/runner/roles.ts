@@ -11,6 +11,7 @@ import { headlessConfinementWrapper, launcherCoordinatorRoot } from '../master/l
 import { bwrapOnPath, type CredentialMask } from '../master/confinement.js';
 import { acceptedFlags, accountHomeEnvironment, openCodeConfig, withModel, zaiLimitSentence } from '../master/runtimes.js';
 import type { FleetLaunchAccount } from '../fleet.js';
+import { loginHomeRunPrefix } from '../login-home.js';
 import { registryToolsArgs } from '../registry-tools.js';
 import { claimRunWatch, liveRun, runsDirectory, superviseRun, writeRunOwner, type Applied } from './registry.js';
 import { evidencePayloadSchema, mainworksTools, piRuntimeSchema, type EvidencePayload } from './payloads.js';
@@ -168,9 +169,12 @@ export async function piKeyEnvironment(home: string | null, modelId: string | nu
 }
 
 /** A registry account's headless runner: every run reads the account's key afresh, into its own environment only, and every run is confined at its spawn (GY-888). Extra arguments after the account's own narrow the session further (the doctor's tool set). */
-export function registryRunner(account: FleetLaunchAccount, extraArgs: string[] = [], credentialMask?: CredentialMask, coordinatorRoot?: string): Runner {
+export function registryRunner(account: FleetLaunchAccount, extraArgs: string[] = [], credentialMask?: CredentialMask, coordinatorRoot?: string, cliPath?: string): Runner {
   const launch = registryHeadlessLaunch(account);
-  return { name: 'pi', start: (prompt, options) => piRunner({ command: launch.command, model: launch.model, args: [...launch.args, ...extraArgs], environment: { ...launch.environment, ...accountKeyEnvironment(account) }, confine: runConfinement({ credentialMask, coordinatorRoot }) }).start(prompt, options) };
+  const baseConfine = runConfinement({ credentialMask, coordinatorRoot });
+  const prefix = account.loginHome && cliPath ? loginHomeRunPrefix({ ...account.loginHome, cliPath }) : [];
+  const confine = prefix.length ? (cwd: string | undefined, env: NodeJS.ProcessEnv) => [...prefix, ...(baseConfine?.(cwd, env) ?? [])] : baseConfine;
+  return { name: 'pi', start: (prompt, options) => piRunner({ command: launch.command, model: launch.model, args: [...launch.args, ...extraArgs], environment: { ...launch.environment, ...accountKeyEnvironment(account) }, confine }).start(prompt, options) };
 }
 /** The JSON events in a print-mode run's output that report a failure. */
 const failureEvents = (output: string) => output.split('\n').flatMap(line => {
@@ -225,19 +229,24 @@ function smokeScratch(prefix: string) {
  * The one-prompt smoke test of a registry account (GY-446): its runtime, login home, key and model,
  * none of a role's policy. A key file that cannot be read fails the test with that reason.
  */
-export async function smokeRegistryAccount(account: FleetLaunchAccount, options: { cwd?: string; timeoutMs?: number; command?: string; commandArgs?: string[] } = {}): Promise<SmokeResult> {
+/** GY-5055: the shell check's request: only a shell that runs can print the variable's value. */
+export const shellCheckVariable = 'MAINWORKS_SHELL_CHECK';
+const shellCheckRequest = `Run the shell command echo "$${shellCheckVariable}" and reply with exactly what it printed.`;
+export async function smokeRegistryAccount(account: FleetLaunchAccount, options: { cwd?: string; timeoutMs?: number; command?: string; commandArgs?: string[]; shell?: boolean } = {}): Promise<SmokeResult> {
+  if (options.shell && (account.kind === 'agy' || account.kind === 'pi')) return { ok: false, error: `the ${account.kind} live check runs no shell command` };
   if (account.kind === 'agy') return agySmoke(account, options);
   const launch = registryHeadlessLaunch({ ...account, fleet: { ...account.fleet, policy: undefined } });
   let key: Record<string, string>;
   try { key = accountKeyEnvironment(account); } catch (error) { return { ok: false, error: error instanceof Error ? error.message : String(error) }; }
   if (account.kind !== 'pi') {
-    const env = runEnvironment(process.env, { ...launch.environment, ...key });
+    const nonce = options.shell ? randomUUID() : null;
+    const env = runEnvironment(process.env, { ...launch.environment, ...key, ...nonce ? { [shellCheckVariable]: nonce } : {} });
     try {
       // GY-3592: `opencode run` takes --model though its contract names no flag (the TUI refuses it); unnamed, OpenCode answers on its free model.
       // GY-3749: Cursor's check trusts the folder as its sessions do (the recipe's flags), from the install's checkout.
       const cursor = account.kind === 'cursor';
       const args = withModel(account.kind, cursor ? launchPlan('cursor', 'auto', launch.args).args : launch.args, account.fleet.contract, account.fleet.modelId);
-      const [command, ...argv] = await headlessArgv({ kind: account.kind, args, contract: account.fleet.contract }, 'Reply with the single word OK.', env);
+      const [command, ...argv] = await headlessArgv({ kind: account.kind, args, contract: account.fleet.contract }, nonce ? shellCheckRequest : 'Reply with the single word OK.', env);
       // GY-3819 / GY-3823: OpenCode's log carries the provider's answer its own error event may leave out.
       const logs = account.kind === 'opencode' && !account.fleet.contract.headlessArgs
         ? await acceptedFlags(options.command ?? command!, ['run'], ['--print-logs'], env)
@@ -249,9 +258,9 @@ export async function smokeRegistryAccount(account: FleetLaunchAccount, options:
       // Print-mode runtimes can report provider errors with exit zero (OpenCode).
       const combined = [output, stderr].filter(Boolean).join('\n');
       const failure = failureEvents(output).length > 0;
-      const answered = /\bOK\b/i.test(output);
+      const answered = nonce ? output.includes(nonce) : /\bOK\b/i.test(output);
       if (answered && !failure && planModelUnused(output, account.fleet.modelId)) return { ok: false, error: wrongModelBanner.exec(output)![0] };
-      return { output, ok: answered && !failure, error: failure ? Object.values(key).reduce((text, secret) => text.replaceAll(secret, '[redacted]'), smokeFailureReason(combined)) : answered ? null : 'The smoke request returned no answer' };
+      return { output, ok: answered && !failure, error: failure ? Object.values(key).reduce((text, secret) => text.replaceAll(secret, '[redacted]'), smokeFailureReason(combined)) : answered ? null : nonce ? 'The shell check printed no output from a shell command' : 'The smoke request returned no answer' };
     } catch (error) {
       const message = error instanceof ChildProcessError ? [error.stdout, error.stderr].filter(Boolean).join('\n') || error.message : String(error);
       return { ok: false, error: Object.values(key).reduce((text, secret) => text.replaceAll(secret, '[redacted]'), smokeFailureReason(message)) };

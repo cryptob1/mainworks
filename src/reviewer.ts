@@ -4,6 +4,7 @@ import { atomicPrivateWrite, readCredentialFile } from './private-file.js';
 import { writeFailure } from './disk-space.js';
 import { postDeployReviewSection, singleCaseReviewSection, criteriaVerdictRule, reviewStandard, reviewStandards, type ReviewCriterion } from './review-prompt.js';
 import { pageShotsFor, touchedPages, type PageShots } from './review-page-shots.js';
+import { referenceCheckFor, referenceFindings, referenceRefusal, referenceScreenshots, referenceSection, type ReferenceCheck } from './review-reference.js';
 export type { ReviewCriterion };
 import { extractChangedAssertions, type ChangedAssertion } from './model/changed-assertions.js';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -16,6 +17,7 @@ import { consentAnswerSchema } from './consent-prompt.js';
 import { defaultChildRun, type ChildRun } from './child-runner.js';
 import { acknowledgeLaunch, acknowledgementMs, deliverPrompt, launcherCoordinatorRoot, markReprompted, readSessionScreen, screenDigest, sessionConfinement, sessionWords, settlementDue, settlementReason, type PromptDelivery, type StartBounds, type RequestDelivery } from './master/launch.js';
 import { accountLaunch, NoHealthyAccountError, profileAccount, recordObservedExhaustion, agentLaunchPlan, onSelectedSession, registrySessionOf, selectAccount, sharedGitDirectory } from './master/environments.js';
+import { mergeSubject, trialMerge } from './merge-writer/trial.js';
 import { allocateManagedCheckout, lockfiles, settleCheckout, shareDependencies } from './master/worktrees.js';
 import { containedInstall, npmCiEnvironment } from './cli/test-isolation.js';
 import { buildArgv, declaredBuildArgv, installArgv, packageManager } from './package-manager.js';
@@ -47,7 +49,7 @@ import { readProjectMemory } from './project-memory.js';
 import { conflictingVerdictStates } from './model/review-conflict.js';
 import { reviewLaunchKind, reviewLaunchesOf, type ControlPlaneReviewLaunch } from './model/post-merge-review.js';
 import { resolveRepositoryPolicy } from './model-boundary/repository-policy.js';
-import { type E2eServe, policySections } from './model/repository-policy.js';
+import { type E2eServe, policySections, readConfig } from './model/repository-policy.js';
 import { servingReport } from './deploy-watch.js';
 import { serveReviewHead, stopReviewServe } from './review-serve.js';
 import { runEnvironment } from './runner/pi.js';
@@ -335,10 +337,13 @@ async function postWorkRoute(config: Pick<MasterConfig, 'url' | 'credentialFile'
   const token = await readCredentialFile(config.credentialFile);
   return fetch(`${config.url}/api/work/${encodeURIComponent(work.id)}/${route}`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey }, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000) });
 }
-export async function recordCouldNotRunReview(config: Pick<MasterConfig, 'url' | 'credentialFile'>, work: Work, review: { reviewer: string; sha: string; baseSha: string; reason: string; containedStep?: ContainedStepInput }) {
-  const key = `product-could-not-run:${review.sha}:${createHash('sha256').update(review.reason).digest('hex').slice(0, 16)}`;
-  const response = await postWorkRoute(config, work, 'product-review', key, { reviewer: review.reviewer, sha: review.sha, baseSha: review.baseSha, verdict: 'could-not-run', findings: review.reason.slice(0, 65_536), screenshots: [], ...(review.containedStep ? { containedStep: preparedContainedStepPayload(review.containedStep) } : {}) });
-  if (!response.ok) throw new Error(`The control plane refused the could-not-run record for ${work.key} (${response.status})`);
+export const recordCouldNotRunReview = (config: Pick<MasterConfig, 'url' | 'credentialFile'>, work: Work, review: { reviewer: string; sha: string; baseSha: string; reason: string; containedStep?: ContainedStepInput }) =>
+  recordProductVerdict(config, work, { ...review, verdict: 'could-not-run' });
+/** A product verdict the launcher itself records, with no session: a review that could not run, or a head that conflicts with main (GY-5068) or is clearly not its goal's approved reference (GY-5107). */
+async function recordProductVerdict(config: Pick<MasterConfig, 'url' | 'credentialFile'>, work: Work, review: { reviewer: string; sha: string; baseSha: string; mainSha?: string; verdict: 'could-not-run' | 'changes-requested'; reason: string; containedStep?: ContainedStepInput; screenshots?: { name: string; mediaType: 'image/png'; bytes: string }[] }) {
+  const key = `product-${review.verdict}:${review.sha}:${createHash('sha256').update(review.reason).digest('hex').slice(0, 16)}`;
+  const response = await postWorkRoute(config, work, 'product-review', key, { reviewer: review.reviewer, sha: review.sha, baseSha: review.baseSha, ...(review.mainSha ? { mainSha: review.mainSha } : {}), verdict: review.verdict, findings: review.reason.slice(0, 65_536), screenshots: review.screenshots ?? [], ...(review.containedStep ? { containedStep: preparedContainedStepPayload(review.containedStep) } : {}) });
+  if (!response.ok) throw new Error(`The control plane refused the ${review.verdict} record for ${work.key} (${response.status})`);
 }
 export function failedStepTail(error: unknown, elapsedMs: number, lines = 40): string {
   const { stdout = '', stderr = '', status, code, signal, timedOut, message = String(error) } = (error ?? {}) as { stdout?: string; stderr?: string; status?: number | null; code?: unknown; signal?: string | null; timedOut?: boolean; message?: string };
@@ -360,12 +365,12 @@ node -e ${quote(wait)} "$url" "$seconds" >&2 || exit 1
 }
 
 export async function headServeDeclaration(root: string, sha: string, run: ChildRun = defaultChildRun): Promise<E2eServe | null> {
-  try { return resolveRepositoryPolicy(policySections(JSON.parse(String(await run('git', ['-C', root, 'show', `${sha}:mainworks.json`]))))).e2e.serve; }
+  try { return resolveRepositoryPolicy(policySections(JSON.parse(String(await readConfig(file => run('git', ['-C', root, 'show', `${sha}:${file}`])))))).e2e.serve; }
   catch { return null; }
 }
 
 /** Control-plane review prompt inputs: head/base SHAs, optional post-merge or product walkthrough context, and headless answer format. */
-export interface ControlPlanePrompt { head: string; baseTip: string; postMerge?: { mergeSha: string }; product?: boolean; previewUrl?: string; servedUrl?: string; trialEvidence?: string; noApp?: boolean; answer?: string; changedAssertions?: readonly ChangedAssertion[]; pageShots?: PageShots }
+export interface ControlPlanePrompt { head: string; baseTip: string; postMerge?: { mergeSha: string }; product?: boolean; mainSha?: string; previewUrl?: string; servedUrl?: string; trialEvidence?: string; noApp?: boolean; answer?: string; changedAssertions?: readonly ChangedAssertion[]; pageShots?: PageShots; reference?: ReferenceCheck | null }
 
 const reviewReadSection = (cliPath: string, head: string) =>
   `Read snapshot paths: git show ${head}:PATH; surrounding code: rg, cat. node ${cliPath} --help lists commands; node ${cliPath} guide review is supported and needs no worker or coordinator credential. No mainworks show command. `;
@@ -405,9 +410,11 @@ export function reviewPrompt(config: Pick<MasterConfig, 'repository'> & Partial<
   const standards = !plane || plane.product ? reviewStandards({ key: binding.key, criteria, scenarioRequirements }, head, plane ? undefined : files) : null;
   if (plane?.product) {
     return `${intro}${productVerdictChoices}Work item ${binding.key} is user-facing: its head ${head} (judged against base ${plane.baseTip}, policy revision ${binding.policyRevision}) was observed by the control plane. `
+      + (plane.mainSha ? `The app you walk is built from that head merged onto main ${plane.mainSha}, the merge Mainworks lands. ` : '')
       + `Judge the change as a product, in the whole app's context — not only whether the diff is correct. ${standards!.criteria}${criteriaVerdictRule}`
       + (plane.trialEvidence ?? `No trial evidence recorded for head ${head}. `) + read + productWalkSection(plane)
       + (plane.pageShots ? pageShotsSection(plane.pageShots) : '')
+      + (plane.reference ? referenceSection(plane.reference) : '')
       + `Then judge: ${standards!.product}${standards!.ux}${standards!.pages}Request changes on any violation of this UX standard, with a screenshot of it. `
       + (plane.answer ? readOnlySession + plane.answer
         : `Post exactly one verdict, only through Mainworks, with the body on standard input: node ${cli} review post --event EVENT <<'EOF' … EOF (--event APPROVE, --event REQUEST_CHANGES, --event REJECT, or --event COULD_NOT_RUN). `
@@ -467,10 +474,13 @@ const headlessVerdictEvents = { APPROVE: 'APPROVE', REJECT: 'REJECT', COULD_NOT_
 export function headlessVerdictPost(answer: z.infer<typeof headlessVerdictSchema>) {
   return { event: headlessVerdictEvents[answer.verdict], body: [answer.body, ...answer.findings.map(finding => `BLOCKING: ${finding.replace(/^BLOCKING:\s*/i, '')}`)].join('\n') };
 }
-export type HeadlessReviewContext = { id: string; sha: string; reviewer: string; kind: string; cliPath: string; GH_CONFIG_DIR: string; MAINWORKS_REVIEW: string; MAINWORKS_URL: string; screenshots?: string; serve?: string };
+export type HeadlessReviewContext = { id: string; sha: string; reviewer: string; kind: string; cliPath: string; GH_CONFIG_DIR: string; MAINWORKS_REVIEW: string; MAINWORKS_URL: string; screenshots?: string; serve?: string; /** GY-5107: the measured comparison with the goal's approved reference, closed into the verdict body. */ reference?: string };
 export function postHeadlessReview(root: string, context: HeadlessReviewContext, output: string, run: ChildRun = defaultChildRun) {
   const environment = { GH_CONFIG_DIR: context.GH_CONFIG_DIR, MAINWORKS_REVIEW: context.MAINWORKS_REVIEW, MAINWORKS_URL: context.MAINWORKS_URL };
-  return postReview({ ...headlessVerdictPost(jsonAnswer(output, headlessVerdictSchema)), cliPath: context.cliPath, environment, screenshotDirectory: context.screenshots }, { run: (command, args) => run(command, args, { cwd: root }) });
+  const posted = headlessVerdictPost(jsonAnswer(output, headlessVerdictSchema));
+  // The reference check's measurements ride under the reviewer's own words, whatever it decided.
+  if (context.reference) posted.body = `${posted.body}\n\n${context.reference}`;
+  return postReview({ ...posted, cliPath: context.cliPath, environment, screenshotDirectory: context.screenshots }, { run: (command, args) => run(command, args, { cwd: root }) });
 }
 export async function settleHeadlessReview(root: string, context: HeadlessReviewContext, outcome: Awaited<ReturnType<typeof postReview>> | string, dependencies: { run?: ChildRun; now?: () => Date } = {}) {
   const now = dependencies.now ?? (() => new Date());
@@ -614,6 +624,17 @@ export async function launchReview(root: string, work: Work, profileName: string
   const binding = postMerge ? await postMergeBinding(root, work, postMerge, dependencies.run) : assertReviewCandidate(work, observedAt, dependencies.request);
   const reviewerIdentity = profile.agentName;
   if (spec.checkImplementer && implementerIdentities(work).includes(reviewerIdentity)) throw new Error(`${reviewerIdentity} implemented ${work.key}; an identity cannot independently review its own work`);
+  // GY-5068: a product review builds the head merged onto current main — the merge writer's own merge, with no ref
+  // written — so a build fix main gained after the head was cut never sends the head back; a conflict does, naming its files.
+  const mainSha = product ? work.observation?.baseTip ?? binding.baseSha : null;
+  const onMain = mainSha ? await trialMerge(async (args, env) => String(await run('git', ['-C', root, ...args], env ? { env: { ...process.env, ...env } } : undefined)),
+    { head: binding.sha, baseTip: mainSha, subject: mergeSubject(work), ref: null }) : null;
+  if (onMain && 'conflict' in onMain) {
+    const reason = `Head ${binding.sha.slice(0, 12)} conflicts with main ${mainSha!.slice(0, 12)} in ${onMain.conflict.join(', ')}; merge main into the head and resolve them.`;
+    await recordProductVerdict(config, work, { reviewer: reviewerIdentity, sha: binding.sha, baseSha: binding.baseSha, mainSha: mainSha!, verdict: 'changes-requested', reason });
+    throw new Error(`The product review of ${work.key} sent it back: ${reason}`);
+  }
+  const reviewedSha = onMain?.mergeSha ?? binding.sha;
   const verdictToken = randomBytes(32).toString('hex');
   const verdictTokenHash = createHash('sha256').update(verdictToken, 'utf8').digest('hex');
   const id = randomUUID(), sessionDirectory = resolve(reviewerCredentialDirectory(config), 'sessions', id), requestId = dependencies.requestId;
@@ -690,7 +711,7 @@ export async function launchReview(root: string, work: Work, profileName: string
           mode: 'control-plane' as const, head: binding.sha, baseTip: binding.baseSha, verdictToken,
           ...(spec.trackEarlierRound && reservation.record.reviewRound?.previousHead ? { previousHead: reservation.record.reviewRound.previousHead, ...(earlierPaths.length ? { earlierPaths } : {}) } : {}),
           ...(changedAssertions.length ? { changedAssertions } : {}) });
-        registered = await (dependencies.registerLaunch ?? registerControlPlaneLaunch(config))(work, { reviewer: reviewerIdentity, head: binding.sha, baseTip: binding.baseSha, tokenHash: verdictTokenHash, expiresAt: tokenExpiresAt, ...spec.launchFlags, ...(changedAssertions.length ? { changedAssertions } : {}) });
+        registered = await (dependencies.registerLaunch ?? registerControlPlaneLaunch(config))(work, { reviewer: reviewerIdentity, head: binding.sha, baseTip: binding.baseSha, tokenHash: verdictTokenHash, expiresAt: tokenExpiresAt, ...spec.launchFlags, ...(mainSha ? { mainSha } : {}), ...(changedAssertions.length ? { changedAssertions } : {}) });
       } catch (error) { await cleanupSession(); throw error; }
       const writable = await sessionWritable(root, config, checkout.directory);
       const prepareAccountLaunch = async (account: Parameters<typeof accountLaunch>[1]) => {
@@ -705,7 +726,7 @@ export async function launchReview(root: string, work: Work, profileName: string
         };
       };
       const patchRecord = (patch: (record: ReviewRecord) => void) => updateReviewLedger(root, ledger => { const record = ledger.reviews.find(entry => entry.id === id); if (record) patch(record); });
-      const ensureWorktree = () => !existsSync(checkout.worktree) ? run('git', ['-C', root, 'worktree', 'add', '--detach', checkout.worktree, binding.sha]) : Promise.resolve();
+      const ensureWorktree = () => !existsSync(checkout.worktree) ? run('git', ['-C', root, 'worktree', 'add', '--detach', checkout.worktree, reviewedSha]) : Promise.resolve();
       /** One step of a review checkout's install or build; a failure is recorded as the review's environment failing, never the head's. */
       const runStep = async (worktree: string, labelArgv: string[], command: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number) => {
         const startedAt = Date.now();
@@ -761,7 +782,7 @@ export async function launchReview(root: string, work: Work, profileName: string
           Object.assign(prepared.environment, { PATH: [dirname(tool!), prepared.environment.PATH ?? process.env.PATH ?? ''].filter(Boolean).join(':'), MAINWORKS_URL: config.url, MAINWORKS_CLI: cli });
           const report = work.preview?.state === 'running' ? null : await servingReport(root, config.repository, config.baseBranch, args => Promise.resolve(run('git', ['-C', root, ...args])).then(String)).catch(() => null);
           if (work.preview?.state !== 'running' && !report?.serve?.url) {
-            const declared = await headServeDeclaration(root, binding.sha, dependencies.run);
+            const declared = await headServeDeclaration(root, reviewedSha, dependencies.run);
             if (!declared) noApp = true;
             else {
               const prepareLocalServe = async () => {
@@ -799,9 +820,29 @@ export async function launchReview(root: string, work: Work, profileName: string
             throw new Error(reason);
           } finally { await removeSessionCheckout(root, dirname(base.directory), base.directory, run).catch(() => {}); }
         }
+        // GY-5107: a change captured on a page, in a goal with an approved reference design, is
+        // judged against it. The reference is rendered beside the change's screenshots and compared
+        // cell by cell; a change that is clearly not the reference at every width is refused here,
+        // the differences named, and no reviewer session is spent on it. A nearer one goes to the
+        // reviewer with the picture.
+        let reference: ReferenceCheck | null = null;
+        if (product && pageShots && work.goal) {
+          try { reference = await referenceCheckFor({ config, goal: work.goal, run, cwd: root, sha: reviewedSha, out: join(headlessContext.screenshots!, 'reference'), pages: pageShots }); }
+          catch (error) {
+            const reason = `the approved reference design of the goal "${work.goal}" could not be read or compared: ${errorMessage(error)}`;
+            await couldNotRun(reason);
+            throw new Error(reason);
+          }
+          if (reference && !reference.alike) {
+            const reason = referenceRefusal(reference);
+            await recordProductVerdict(config, work, { reviewer: reviewerIdentity, sha: binding.sha, baseSha: binding.baseSha, mainSha: mainSha!, verdict: 'changes-requested', reason, screenshots: await referenceScreenshots(reference, pageShots) });
+            throw new Error(`The product review of ${work.key} sent it back: ${reason}`);
+          }
+          if (reference) headlessContext.reference = referenceFindings(reference);
+        }
         const memory = await readProjectMemory(root).catch(() => null);
         const maps = await (dependencies.verificationMaps ?? ((r, b) => readVerificationMaps(r, b, dependencies.run)))(root, config.baseBranch).catch(() => []);
-        const request = (answer?: string) => reviewPrompt(config, binding, checkout, undefined, reservation.record.reviewInputs!.criteria, reservation.record.reviewRound, work.observation?.candidate.sha === binding.sha ? work.observation.files : null, null, memory, { maps, paths: [...new Set([work.description, ...work.criteria.map(criterion => criterion.text)].flatMap(namedPaths))] }, { head: binding.sha, baseTip: binding.baseSha, ...(postMerge ? { postMerge: { mergeSha: postMerge.mergeSha } } : {}), ...(changedAssertions.length ? { changedAssertions } : {}), ...(product ? { product: true, trialEvidence: productTrialEvidence(work, binding.sha), ...(work.preview?.state === 'running' ? { previewUrl: `${config.url}${work.preview.path}/` } : {}), ...(serving ? { servedUrl: serving.url } : remoteServe ? { servedUrl: remoteServe.url } : {}), ...(noApp ? { noApp: true } : {}), ...(pageShots ? { pageShots } : {}) } : {}), ...(answer ? { answer } : {}) }, reservation.record.reviewInputs?.scenarioRequirements);
+        const request = (answer?: string) => reviewPrompt(config, binding, checkout, undefined, reservation.record.reviewInputs!.criteria, reservation.record.reviewRound, work.observation?.candidate.sha === binding.sha ? work.observation.files : null, null, memory, { maps, paths: [...new Set([work.description, ...work.criteria.map(criterion => criterion.text)].flatMap(namedPaths))] }, { head: binding.sha, baseTip: binding.baseSha, ...(postMerge ? { postMerge: { mergeSha: postMerge.mergeSha } } : {}), ...(mainSha ? { mainSha } : {}), ...(changedAssertions.length ? { changedAssertions } : {}), ...(product ? { product: true, trialEvidence: productTrialEvidence(work, binding.sha), ...(work.preview?.state === 'running' ? { previewUrl: `${config.url}${work.preview.path}/` } : {}), ...(serving ? { servedUrl: serving.url } : remoteServe ? { servedUrl: remoteServe.url } : {}), ...(noApp ? { noApp: true } : {}), ...(pageShots ? { pageShots } : {}), ...(reference ? { reference } : {}) } : {}), ...(answer ? { answer } : {}) }, reservation.record.reviewInputs?.scenarioRequirements);
         const moveAccount = moveOffLoggedOutAccount(config, profile, work.key, on, dependencies.probe, next => prepareAccountLaunch(next.account));
         const diffAndAnswer = `${await reviewDiff(root, binding.baseSha, binding.sha, dependencies.run)}\n${headlessReviewAnswer(binding.key, product, headlessContext.screenshots)}`;
         ({ transcript } = await startHeadlessSession({ name: agentName, work: binding.key, subject: id, kind: prepared.kind, account: activeAccount(), args: prepared.args, environment: prepared.environment, directory: host ? checkout.worktree : checkout.directory,
@@ -855,7 +896,7 @@ export async function launchReview(root: string, work: Work, profileName: string
   } catch (error) { await release(); throw error; }
 }
 
-export interface ControlPlaneLaunchInput { reviewer: string; head: string; baseTip: string; tokenHash: string; expiresAt: string; postMerge: boolean; product?: boolean; changedAssertions?: ChangedAssertion[] }
+export interface ControlPlaneLaunchInput { reviewer: string; head: string; baseTip: string; tokenHash: string; expiresAt: string; postMerge: boolean; product?: boolean; mainSha?: string; changedAssertions?: ChangedAssertion[] }
 function earlierBindingPaths(findings: readonly string[] | undefined): string[] {
   return [...new Set((findings ?? []).map(finding => findingLocation(finding)?.path).filter((path): path is string => !!path))].slice(0, 10);
 }

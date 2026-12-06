@@ -6,7 +6,8 @@ import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
-import { runTrial, trialMerge, trialTemporaryVariables } from '../src/merge-writer/trial.js';
+import { runTrial, trialMerge } from '../src/merge-writer/trial.js';
+import { trialTemporaryVariables } from '../src/merge-writer/trial-environment.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
 

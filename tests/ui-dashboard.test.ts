@@ -298,7 +298,7 @@ test('unit:ui-workers-page — Workers is one compact table of agent sessions (a
   for (const term of ['principal', 'handle', 'liveness', 'sweep', 'epoch', 'lease', 'pane', 'reconcil']) assert.ok(!new RegExp(term, 'i').test(words), `"${term}" on the first screen: ${words}`);
   assert.doesNotMatch(words, /An agent never reviews or approves its own work/);
   // No column is cut off: the table fills its width, the title truncates in its cell, and on a phone each agent is one card.
-  const css = await read('web/style.css');
+  const css = `${await read('web/style.css')}\n${await read('web/pages/workers.css')}`;
   assert.match(css, /\.sessions-table\{width:100%;/);
   assert.match(css, /\.sessions-table td,\.sessions-table th\[scope=row\]\{[^}]*overflow-wrap:anywhere/);
   assert.match(css, /\.sessions-table\.workers tr\[data-session\] th\[scope=row\],\.sessions-table\.workers tr\[data-session\] td\{height:44px/);
@@ -350,7 +350,7 @@ test('unit:ui-workers-finish — agent names and roles never break mid-word, Hea
   assert.match(html, /3 agent sessions open\. 1 not seen recently\. \d+ ended\./);
   assert.doesNotMatch(row('s12'), /running|Active|Seen /);
   // Names and roles never break mid-word: they do not wrap, and the copy links wrap below the name instead of squeezing it.
-  const css = await read('web/style.css');
+  const css = `${await read('web/style.css')}\n${await read('web/pages/workers.css')}`;
   assert.match(css, /\.sessions-table th\[scope=row\]\[data-label=Agent\],\.sessions-table td\[data-label=Role\]\{overflow-wrap:normal;word-break:keep-all\}/);
   assert.match(css, /\.sessions-table \.agent-name,\.sessions-table td\[data-label=Role\]\{white-space:nowrap\}/);
   assert.match(css, /\.sessions-table \.attach\{display:flex;[^}]*flex-wrap:wrap\}/); assert.match(css, /\.sessions-table \.copy\{[^}]*white-space:nowrap/);

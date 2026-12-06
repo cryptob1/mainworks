@@ -1,7 +1,7 @@
 {
   "id": "tests-page",
   "title": "The Tests page lists the test cases and their history",
-  "description": "GET /api/tests answers every case with its window of recent runs, and the dashboard's Tests page renders after sign-in. In its By item and criterion view a case linked by many items shows the count, the latest three and an 'and N more items' summary.",
+  "description": "GET /api/tests answers every case with its window of recent runs, and the dashboard's Tests tab, under Delivery, renders after sign-in. In its By item and criterion view a case linked by many items shows the count, the latest three and an 'and N more items' summary.",
   "tags": [
     "dashboard",
     "tests"
@@ -186,20 +186,36 @@
     },
     {
       "kind": "browser",
+      "name": "open Delivery, the destination the Tests tab lives under",
+      "action": "click",
+      "role": "link",
+      "text": "Delivery"
+    },
+    {
+      "kind": "browser",
       "action": "click",
       "role": "button",
       "text": "Tests"
     },
     {
       "kind": "browser",
+      "name": "the Tests tab opens under Delivery",
       "action": "expectText",
-      "role": "heading",
-      "text": "Tests"
+      "text": "Latest test runs",
+      "exact": false
     },
     {
       "kind": "browser",
+      "name": "open the Tests tab's fold of runs",
+      "action": "click",
+      "text": "Latest test runs",
+      "exact": false
+    },
+    {
+      "kind": "browser",
+      "name": "the fold shows where each case runs",
       "action": "expectText",
-      "text": "tracked.",
+      "text": "Where each case runs",
       "exact": false
     },
     {

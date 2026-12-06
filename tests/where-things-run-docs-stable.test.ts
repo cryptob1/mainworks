@@ -20,7 +20,7 @@ test('integration:where-things-run-docs-stable — tests/where-things-run-docs.t
   const home = await temporaryDirectory('where-things-run-docs-stable');
   mkdirSync(join(home, '.config', 'mainworks'), { recursive: true });
   const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== 'NODE_TEST_CONTEXT' && !key.endsWith('_CONFIG_HOME'))), HOME: home };
-  const result = await promisify(execFile)(process.execPath, ['--import', 'tsx', '--test', '--test-reporter=tap', 'tests/where-things-run-docs.test.ts'], { cwd: root, env, maxBuffer: 16 * 1024 * 1024 })
+  const result = await promisify(execFile)(process.execPath, ['--import', 'tsx', '--import', new URL('./helpers/ignore-css.mjs', import.meta.url).href, '--test', '--test-reporter=tap', 'tests/where-things-run-docs.test.ts'], { cwd: root, env, maxBuffer: 16 * 1024 * 1024 })
     .then(({ stdout }) => ({ ok: true, stdout }), (error: any) => ({ ok: false, stdout: `${error.stdout ?? ''}\n${error.stderr ?? ''}` }));
   assert.ok(result.ok, `tests/where-things-run-docs.test.ts failed:\n${result.stdout.slice(-4_000)}`);
   assert.match(result.stdout, /^# pass 5$/m, 'passed all five tests');

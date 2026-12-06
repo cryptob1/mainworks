@@ -10,7 +10,8 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { gateCheckSchema } from '../src/model-boundary/delivery-policy.js';
-import { declaredPreMerge, repositoryTrialChecks, runTrial } from '../src/merge-writer/trial.js';
+import { declaredPreMerge, repositoryTrialChecks } from '../src/merge-writer/trial-environment.js';
+import { runTrial } from '../src/merge-writer/trial.js';
 import { composeProjectPrefix, tcpAcceptProbe, type startCheckServices } from '../src/compose-preview.js';
 
 // GY-3209: a pre-merge check can declare Compose services the trial starts beside it.

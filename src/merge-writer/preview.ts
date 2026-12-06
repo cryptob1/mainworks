@@ -9,7 +9,7 @@ import { loadCases, type CaseFile } from '../e2e/case.js';
 import type { E2eLauncher, E2eReport } from '../e2e/runner.js';
 import { hostPassthrough } from '../e2e/steps.js';
 import { serveHead } from './serve-head.js';
-import { useKeptBaseBuild } from './trial.js';
+import { useKeptBaseBuild } from './trial-environment.js';
 import { projectCaseSuite, type StaticBuildShell } from '../release-project.js';
 import { composeBounds, composeLeftovers, composeProjectName, dockerEnvironment, snapshotComposeSite, sweepComposePreviews, type ComposeBounds, type Docker } from '../compose-preview.js';
 import { previewIdleMs, stopIdleStacks, type PreviewActivity } from '../idle-stacks.js';

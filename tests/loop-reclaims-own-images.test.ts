@@ -19,7 +19,7 @@ test('integration:loop-reclaims-own-images — low Docker space removes only sta
   const current = trialImage(), stale = ['mainworks-warm:stale', 'mainworks-trial:stale'];
   const images = new Set([current, ...stale, 'huck-engineer:latest', flight, 'mainworks-trial:container-used']);
   const removed: string[] = [], removalAttempts: string[][] = [], prunes: string[][] = [];
-  const cache = [{ builder: trialBuilder, age: 48 }, { builder: trialBuilder, age: 12 }, { builder: 'huck', age: 48 }];
+  const cache = [{ builder: trialBuilder, age: 48 }, { builder: trialBuilder, age: 6 }, { builder: 'huck', age: 48 }];
   let free = 58 * GB;
   const run: ChildRun = async (command, args) => {
     assert.equal(command, 'docker');
@@ -35,9 +35,9 @@ test('integration:loop-reclaims-own-images — low Docker space removes only sta
       assert.ok(images.delete(image)); removed.push(image); free += 10 * GB; return '';
     }
     if (args[0] === 'buildx') {
-      assert.deepEqual(args, ['buildx', 'prune', '--builder', trialBuilder, '--filter', 'until=24h', '--force']);
+      assert.deepEqual(args, ['buildx', 'prune', '--builder', trialBuilder, '--filter', 'until=12h', '--force']);
       prunes.push(args);
-      const index = cache.findIndex(entry => entry.builder === args[3] && entry.age > 24);
+      const index = cache.findIndex(entry => entry.builder === args[3] && entry.age > 12);
       if (index < 0) return 'Total: 0B';
       cache.splice(index, 1); free += 8 * GB; return 'Total: 8GB';
     }
@@ -59,7 +59,7 @@ test('integration:loop-reclaims-own-images — low Docker space removes only sta
   assert.deepEqual(removalAttempts.map(args => args.join(' ')).sort(), stale.map(image => `image rm ${image}`).sort(), 'only stale images are even offered for deletion');
   assert.deepEqual([...images].sort(), [current, 'huck-engineer:latest', flight, 'mainworks-trial:container-used'].sort());
   assert.equal(prunes.length, 1, 'only the dedicated builder cache is pruned');
-  assert.deepEqual(cache, [{ builder: trialBuilder, age: 12 }, { builder: 'huck', age: 48 }], 'recent cache and every other builder remain');
+  assert.deepEqual(cache, [{ builder: trialBuilder, age: 6 }, { builder: 'huck', age: 48 }], 'recent cache and every other builder remain');
   const status = diskHeadroomSummary(state.diskHeadroom, state.diskUse) as any;
   assert.equal(status.freeBytes, 86 * GB);
   assert.equal(status.reclaimed.bytes, 28 * GB);

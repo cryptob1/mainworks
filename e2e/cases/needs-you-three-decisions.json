@@ -131,16 +131,23 @@
     },
     {
       "kind": "browser",
+      "name": "open the Lead's Not moving list",
+      "action": "click",
+      "text": "Not moving",
+      "exact": false
+    },
+    {
+      "kind": "browser",
       "name": "the Lead page shows the ordinary blocker",
       "action": "expectText",
-      "text": "GY-EOBLOCK Export fails on the staging database",
+      "text": "Export fails on the staging database",
       "exact": false
     },
     {
       "kind": "browser",
       "name": "the Lead page shows the review escalation",
       "action": "expectText",
-      "text": "GY-EREVIEW Review of the export change will not start",
+      "text": "Review of the export change will not start",
       "exact": false
     }
   ]

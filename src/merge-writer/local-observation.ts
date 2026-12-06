@@ -1,5 +1,5 @@
-import { oldRepositoryConfigName } from '../../bin/legacy-names.mjs';
 // Concern: the merge writer's local observation (GY-1523) — a submitted head read from the coordinator's own object store, never from GitHub.
+import { configFiles } from '../model/repository-policy.js';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { demand, type Observation } from '../model.js';
@@ -102,15 +102,19 @@ export async function observeHead(git: GitRunner, input: HeadObservationInput): 
       if (file.previousPath) file.previousBaseSha = blobs.get(file.previousPath) ?? null;
     }
   }
-  const configFile = scopeFiles.find(file => ['mainworks.json', oldRepositoryConfigName].includes(file.path) || (file.previousPath !== null && file.previousPath !== undefined && ['mainworks.json', oldRepositoryConfigName].includes(file.previousPath)));
-  if (configFile) {
-    const show = async (rev: string, path: string) => {
-      const res = await git(['show', `${rev}:${path}`]);
-      return res.status === 0 ? res.stdout : null;
+  const configScope = scopeFiles.filter(file => [file.path, file.previousPath].some(path => (configFiles as readonly (string | undefined)[]).includes(path)));
+  if (configScope.length) {
+    // GY-5075: the declaration in force at each end — mainworks.json, else mainworks.json — so a
+    // mainworks.json added beside mainworks.json is compared with the file it now overrides.
+    const declared = async (rev: string) => {
+      for (const name of configFiles) {
+        const res = await git(['show', `${rev}:${name}`]);
+        if (res.status === 0) return res.stdout;
+      }
+      return null;
     };
-    const before = configFile.status === 'added' ? null : await show(mergeBase, configFile.previousPath ?? configFile.path);
-    const after = configFile.status === 'removed' ? null : await show(head, configFile.path);
-    configFile.checksChanged = mainworksChecksChanged(before, after);
+    const checksChanged = mainworksChecksChanged(await declared(mergeBase), await declared(head));
+    for (const configFile of configScope) configFile.checksChanged = checksChanged;
   }
   return {
     source: 'control-plane',

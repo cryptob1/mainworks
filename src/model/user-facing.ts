@@ -2,6 +2,8 @@
 
 
 
+import { configFile, configFiles, type ConfigFileName } from './repository-policy.js';
+
 /**
  * Why create or requirements refuses an item's criteria, or null: every item, of every type, must
  * carry at least one criterion with an `e2e:` proof — a new case or an existing one, which the
@@ -16,7 +18,7 @@ export function e2eProofRefusal(input: { type: string; description?: string | nu
 /** The sentences the filing validation words, so a reader can tell one from any other refusal. */
 const filingRefusals = (['feature', 'bug', 'chore'] as const)
   .map(type => e2eProofRefusal({ type, description: null, criteria: [] }))
-  .concat([e2eServeRefusal({ criteria: [{ proofs: ['e2e:name'] }], serve: false, previewable: false })])
+  .concat(configFiles.map(file => e2eServeRefusal({ criteria: [{ proofs: ['e2e:name'] }], serve: false, previewable: false, file })))
   .filter((refusal): refusal is string => refusal !== null);
 /** Whether a refusal is the filing validation's, so the attention that carries it names its one answer. */
 export const isFilingRefusal = (refusal: string): boolean => filingRefusals.includes(refusal);
@@ -27,10 +29,10 @@ export const isFilingRefusal = (refusal: string): boolean => filingRefusals.incl
  * readySeconds }`, or a previewable application (`delivery.applications`), which the trial serves
  * the way a preview does.
  */
-export function e2eServeRefusal(input: { criteria: readonly { proofs: readonly string[] }[]; serve: boolean; previewable: boolean }): string | null {
+export function e2eServeRefusal(input: { criteria: readonly { proofs: readonly string[] }[]; serve: boolean; previewable: boolean; file?: ConfigFileName }): string | null {
   const proofs = [...new Set(input.criteria.flatMap(criterion => criterion.proofs.filter(proof => proof.startsWith('e2e:'))))];
   if (!proofs.length || input.serve || input.previewable) return null;
-  return `${proofs[0]} has no way to serve a head: declare "e2e": { "serve": { "command", "url", "readySeconds" } } in mainworks.json, or declare a previewable application in delivery.applications`;
+  return `${proofs[0]} has no way to serve a head: declare "e2e": { "serve": { "command", "url", "readySeconds" } } in ${input.file ?? configFile}, or declare a previewable application in delivery.applications`;
 }
 
 const unboundedFileGroup = /\b(?:the|all|every|each)\s+(?:[a-z0-9_-]+\s+){0,5}(?:test\s+)?(?:files?|tests?|specs?|modules?|callers?|routes?|handlers?|scripts?)\b/i;

@@ -40,6 +40,7 @@ function install() {
   const cycle = () => ({
     ...batchGatePorts(reads, items.filter(item => item.stage !== 'done' || clock - Date.parse(item.delivery?.mergedAt ?? '') < diagnosticsIntervalMs)),
     diagnose: async () => ({ failed: ['e2e:catalog'], catalogMs: 1 }),
+    run: async (_commit: string, checks: readonly string[]) => [...checks], // GY-5101: it fails its rerun too
   });
   const diagnose = async (ports: ReturnType<typeof cycle>) => { assert.deepEqual(await runDiagnostics(ports, record), ['e2e:catalog']); };
   return {

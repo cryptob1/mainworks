@@ -1,5 +1,8 @@
 // Concern: the master-agent operating guide `mainworks master guide` prints after the role instructions.
 import { itemLeadRule } from '../review-prompt.js';
+import { currentConfigName } from '../model-boundary/repository-policy.js';
+
+const declarationFile = currentConfigName();
 
 /** The complete master operating loop; the CLI is its only home (GY-3109 removed the docs pages). */
 export const masterGuide = `# Lead-agent operating mode
@@ -15,6 +18,8 @@ Run \`lead status\` and act until scoped work is Done or blocked and serving is 
 Lessons: after a recurring fault, a refused command or an owner correction, record one with \`lead lesson add TEXT\` (\`--for workers\` when workers should see it) and prune stale ones with \`lead lesson remove ID\`; every lead launch prompt carries them, newest first. One a lint rule, type or test could enforce takes \`--enforceable\`: the loop files an item to turn it into code and removes the lesson once delivered (\`lead status\` → \`thisWeek\`). An owner taste that sends a delivery back becomes a follow-up item proposing the note as a lesson; a taste gates nothing.
 
 Keep the product brief with \`lead brief set FILE REASON\`: at most 800 words — problem, users, what success looks like with measurable signals, current bets, open questions.
+
+Give a visual goal a reference design the owner approves: one HTML mockup the repository keeps under docs at \`references/<goal>.html\` (the goal's name in lower case, joined with dashes), added through a work item. The goal's page shows it with Approve and Request changes, and \`lead reference list\` names each file and its state. When the owner decides in chat, record their words with \`lead reference approve GOAL --note "WORDS"\` or \`lead reference changes GOAL --note "WORDS"\`: it writes the same history entry the page writes. The product review of an item in that goal compares its screenshots with the approved reference and refuses a change that does not look like it.
 
 \`mainworks answer\` from the Lead is refused with the item's dashboard link (install URL + \`/#GY-N\`): give the owner that link so they answer signed in with one click, recorded as theirs, even when they approved in the Lead chat.
 
@@ -32,11 +37,11 @@ Leads on different installs talk through Mainworks, never through each other's p
 
 1. **Snapshot:** read work, headless runs and the Lead's Herdr pane.
 2. **Close:** end obsolete sessions, preserve uncommitted work from expired attempts for the next worker, reconcile leases and remove ended worktrees.
-3. **Dispatch:** release eligible backlog up to capacity, highest priority first and oldest on ties. Launch workers, reviewers, producers and an absent lead session; return unmergeable heads for rework. Parked work stays held, and so does an item on \`lead hold GY-N REASON\` until \`lead release GY-N REASON\`. Only \`now\` items start: file work that must wait with \`"horizon": "next"\` or \`"later"\`, and move it with \`lead horizon GY-N now|next|later REASON\`. \`lead message GY-N TEXT\` reaches the item's worker at its next sync.
+3. **Dispatch:** release eligible backlog up to capacity, highest priority first and oldest on ties. Launch workers, reviewers, producers and an absent lead session; return unmergeable heads for rework. Parked work stays held, and so does an item on \`lead hold GY-N REASON\` until \`lead release GY-N REASON\`. A hold with a resume time names it: \`lead hold GY-N --until ISO REASON\`. The loop lifts it once that instant passes and dispatches the item on its next pass; a time written only in the reason is never acted on, and a hold with no condition older than 12 hours is one attention line in \`lead status\`. Only \`now\` items start: file work that must wait with \`"horizon": "next"\` or \`"later"\`, and move it with \`lead horizon GY-N now|next|later REASON\`. \`lead message GY-N TEXT\` reaches the item's worker at its next sync.
 4. **Merge writer:** land every build- and review-passed head onto main's tip in queue order, with no trial; if main moved it is re-merged, and a conflict returns it for rework naming the paths. The batch gate then tests main's tip and reverts a head that breaks it. Test shards fan out over SSH to the hosts \`mainworks host add\` recorded (\`mainworks guide infra\`; \`lead status\` → \`remoteShards\`).
 5. **Persist:** save the loop cursor.
 
-A project is onboarded only when main's \`mainworks.json\` declares a real \`e2e.serve\` and a nonempty \`featureMap\`. Missing declarations are a Lead fault: file implementation to replace them, never a human task. The batch gate runs the map against the served app and deploy checks against the deployed URL; a failure already on the verified commit holds the batch for the Lead to repair.
+A project is onboarded only when main's \`${declarationFile}\` declares a real \`e2e.serve\` and a nonempty \`featureMap\`. Missing declarations are a Lead fault: file implementation to replace them, never a human task. The batch gate runs the map against the served app and deploy checks against the deployed URL; a failure already on the verified commit holds the batch for the Lead to repair.
 
 Every Mainworks project of one user on one host shares one budget of heavy jobs (session suites, trials, preview and deploy builds): one per six cores of each ready machine, plus one reserved slot for batch gates and deploys. Waiters queue oldest first across installs; a waiting job's line names the holders. \`~/.local/share/mainworks/heavy-jobs/limit\` (under \`MAINWORKS_DATA_HOME\` when set) overrides the budget; \`mainworks lead config hostHeavyJobs=auto\` (operator-agent) removes it.
 

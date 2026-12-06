@@ -95,6 +95,16 @@ test('integration:builder-web-lesson AC-2 — a diff that changes no web/ file g
   assert.equal(lessons(moved.stdout).length, 1, 'a page moved out of web/ still changes web/');
 });
 
+test('unit:builder-ui-preflight — review self sends the Builder to check the list inside each disclosure before submit', async t => {
+  const run = await reviewSelf(t, { 'web/pages/home.tsx': 'changed\n' });
+  assert.equal(run.code, 0, run.stderr);
+  const lesson = lessons(run.stdout)[0]!;
+  assert.match(lesson, /a disclosure does not exempt its contents from page rules/i);
+  assert.match(lesson, /checkBuilderList/);
+  assert.match(lesson, /25 queued items.*5 rows.*Show 20 more.*25.*Show fewer.*5/);
+  assert.match(lesson, /npm run test:browser/);
+});
+
 test('integration:builder-web-lesson AC-2 — no reviewer\'s request gains the Builder\'s sentence, so no review rule moves', () => {
   const head = 'a'.repeat(40), base = 'b'.repeat(40), cli = '/bin/mainworks.mjs';
   const files = ['web/pages/home.tsx'];

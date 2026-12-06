@@ -1,3 +1,4 @@
+import './home.css';
 import { useEffect, useState, type ReactNode } from 'react';
 import { goalName } from '../../src/model/project-memory';
 import { isClosed, type Work } from '../../src/model';
@@ -5,10 +6,10 @@ import type { Dashboard } from './dashboard';
 import { PageHeader } from '../components/page-layout';
 import { hostOwnerAddKind, itemHumanOnlyRows, openHumanOnly } from '../../src/model/human-request';
 import { humanAsk } from '../../src/model/human-ask';
-import { incidentsFromStatus } from '../../src/model/incidents';
+import { bottleneckLine, type Bottleneck } from '../../src/model/overview-bottleneck';
 import { formatDuration } from '../../src/model/duration';
 import { classify } from '../groups';
-import { workState } from '../work-state';
+import { workState } from '../../src/model/work-state';
 import HomeBrief from '../components/home-brief';
 import { HomeStatus } from '../components/home';
 import { hasMergedWork } from '../../src/model/first-run';
@@ -68,17 +69,9 @@ export default function HomePage(dashboard: Dashboard) {
     else lists.Queued.push(item);
   }
   const goals = [...new Set(open.flatMap(item => item.goal ? [goalName(item.goal)] : []))].sort().map(goal => ({ goal, verifiedLive: 0, ...(counts.goals[goal] ?? { shipped: 0, total: 0 }) }));
-  // A Lead's hold is deliberate: only a real blocker raises the banner, aged by the oldest one.
-  const held = lists.Held.filter(item => label(item).blocked).sort((a, b) => (a.blockedAt ?? a.stageEnteredAt).localeCompare(b.blockedAt ?? b.stageEnteredAt));
-  const incident = incidentsFromStatus(status ?? {}, work, now)[0];
-  const releaseSince = incident?.kind === 'release-check' ? status?.releaseCheck?.since : null;
-  const incidentItem = work.find(item => item.id === incident?.action?.item);
-  const incidentNames = { 'release-check': 'Release delayed', 'not-pushed': 'Push delayed', accounts: 'Builder accounts held', 'machine-away': 'Test machine offline', 'no-merge': 'Merges delayed', 'repeated-failure': 'Repeated failure', 'loop-failing': 'Loop stopped', login: 'Account signed out' };
-  const incidentHost = status?.hosts?.find((host: { away?: boolean; update?: boolean }) => host.away && !host.update);
-  const bottleneck = releaseSince ? { title: 'Release delayed', at: releaseSince, owner: 'Lead', count: waitingCount, list: 'Awaiting release' }
-    : held.length ? { title: 'Work blocked', at: held[0].blockedAt ?? held[0].stageEnteredAt,
-      owner: held[0].lease && Date.parse(held[0].lease.expiresAt) > now ? friendlyName(held[0].lease.owner) ?? held[0].lease.owner : 'Lead', count: held.length, list: 'Held' }
-    : status?.setup?.stallAlarm ? { title: 'Work stalled', at: null, owner: 'Lead', count: open.length, list: 'Queued' } : incident ? { title: incidentNames[incident.kind], at: incidentItem?.stageEnteredAt ?? (incident.kind === 'machine-away' ? incidentHost?.since ?? incidentHost?.at : null), owner: incidentItem?.lease && Date.parse(incidentItem.lease.expiresAt) > now ? friendlyName(incidentItem.lease.owner) ?? incidentItem.lease.owner : ['accounts', 'login'].includes(incident.kind) ? 'Caretaker' : 'Lead', count: open.length, list: 'Work' } : null;
+  // GY-5123: the server computes the bottleneck once; the Lead is woken with the same one.
+  const bottleneck = (status?.bottleneck ?? null) as Bottleneck | null;
+  const bottleneckOwner = bottleneck ? bottleneck.worker ? friendlyName(bottleneck.worker) ?? bottleneck.worker : bottleneck.owner : '';
 
   useEffect(() => {
     if (detail !== 'Awaiting release' && !detail?.startsWith('goal:')) return;
@@ -98,7 +91,7 @@ export default function HomePage(dashboard: Dashboard) {
   const itemRows = (items: Work[]) => <OverviewItems key={detail} items={items} renderItem={item => <li key={item.id}><button type="button" className="overview-row" onClick={() => setSelected(item.id)}><span>{item.title}</span><span>{label(item).label} · {age(item.stageEnteredAt)} ›</span></button></li>}/>;
   return <div className="overview-console">
     <PageHeader title="Overview" fact=""/>
-    {bottleneck && <div role="alert"><button type="button" className="overview-alert overview-row" data-overview-alert onClick={() => setDetail('Recovery')}><span>{bottleneck.title} · {bottleneck.at ? age(bottleneck.at) : 'Age unknown'}</span><span>{bottleneck.owner} · {bottleneck.count} affected ›</span></button></div>}
+    {bottleneck && <div role="alert"><button type="button" className="overview-alert overview-row" data-overview-alert onClick={() => setDetail('Recovery')}><span>{bottleneckLine(bottleneck, now)}</span><span>{bottleneckOwner} · {bottleneck.count} affected ›</span></button></div>}
     <section className="overview-stations" aria-label="Changes by state">{states.map(state => <button type="button" key={state} aria-pressed={detail === state} onClick={() => setDetail(state)}><strong>{state === 'Awaiting release' ? waitingCount : lists[state].length}</strong> {state}</button>)}</section>
     <section aria-label="Human decisions" className="overview-decisions">
       {requests.length ? <>{requests.slice(0, 3).map(row => <button key={row.request.id} type="button" className="overview-row" onClick={() => setSelected(row.id)}><span>{humanAsk(row.request)}</span><span>Decision · {formatDuration(row.waitedMs / 60000)} ›</span></button>)}<button type="button" className="text-button" onClick={() => setView('needs-you')}>Open all requests ({requests.length})</button></> : <button type="button" className="overview-row" onClick={() => setView('needs-you')}><span>Human decisions</span><span>0 open ›</span></button>}
@@ -112,7 +105,7 @@ export default function HomePage(dashboard: Dashboard) {
       {(outdated.length > 0 || ownerAdds.length > 0) && <button type="button" aria-pressed={detail === 'Machines'} onClick={() => setDetail('Machines')}>Machine setup</button>}
     </div>
     <section className="overview-details" aria-label="Details" hidden={!detail}>{detail && <h2>{detail.startsWith('goal:') ? detail.slice(5) : detail}</h2>}
-      {detail === 'Recovery' && bottleneck && <><dl className="facts"><dt>Recovery owner</dt><dd>{bottleneck.owner}</dd><dt>Affected work</dt><dd>{bottleneck.count}</dd></dl>{status?.setup?.stallAlarm && <p>{status.setup.stallAlarm}</p>}<div className="overview-actions"><button type="button" onClick={() => setView('lead')}>Open Lead</button><button type="button" onClick={() => setDetail(bottleneck.list)}>Open affected work</button></div></>}
+      {detail === 'Recovery' && bottleneck && <><dl className="facts"><dt>Recovery owner</dt><dd>{bottleneckOwner}</dd><dt>Affected work</dt><dd>{bottleneck.count}</dd>{bottleneck.item && <><dt>Change</dt><dd>{bottleneck.item.title}</dd></>}<dt>Next action</dt><dd data-bottleneck-next>{bottleneck.next}</dd></dl><div className="overview-actions"><button type="button" onClick={() => setView('lead')}>Open Lead</button><button type="button" onClick={() => setDetail(bottleneck.list)}>Open affected work</button></div></>}
       {rows && <>{needsClosed && loading ? <p role="status">Loading work…</p> : needsClosed && failed ? <p role="status">Could not load work. Close Details and reopen to retry.</p> : rows.length ? itemRows(rows) : <p className="muted">No changes.</p>}</>}
       {detail === 'Diagnostics' && <HomeStatus counts={dashboard.counts} work={work} status={status} now={now} flow={flow} setView={setView} setSelected={setSelected}/>}
       {detail === 'Work' && <><div className="overview-actions"><button type="button" onClick={() => { setFilter('in-flight'); setView('work'); }}>View active work</button><button type="button" onClick={() => { setFilter('blocked'); setView('work'); }}>Open blocked work</button></div>{itemRows(open)}</>}

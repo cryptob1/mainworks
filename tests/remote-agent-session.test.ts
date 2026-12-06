@@ -9,6 +9,7 @@ import { remoteWorkerRuns, startHeadlessWorker } from '../src/headless-session.j
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { setHostSessions } from '../src/hosts.js';
 import { remoteSessionHost } from '../src/remote-session.js';
+import { ensureLoginHomeTokenFile, startLoginHomeServer } from '../src/login-home.js';
 import { clearRuns } from '../src/runner/registry.js';
 import { patchEnv } from './helpers/env.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
@@ -82,13 +83,20 @@ test(`${proof} — a host opened to sessions takes a worker of a runtime its ima
 });
 
 test(`${proof} — the worker session runs on the added host and completes its item; its run names where it ran`, { timeout: 300_000 }, async () => {
+  const lhTokenFile = join(await temporaryDirectory('remote-agent-lh'), 'login-home.token');
+  const { token: lhToken } = ensureLoginHomeTokenFile(lhTokenFile);
+  const lhServer = await startLoginHomeServer({ host: 'lead-a', token: lhToken, allowedHomes: [account] });
   const words = [process.execPath, '--import', createRequire(join(repo, 'package.json')).resolve('tsx'), join(repo, 'src', 'cli.ts'), 'host', 'session', target,
-    '--home', account, '--env', 'PI_CODING_AGENT_DIR', '--env', 'PATH', ...['NAME', 'EMAIL'].flatMap(part => ['--env', `GIT_AUTHOR_${part}`, '--env', `GIT_COMMITTER_${part}`]), '--cli', cli, '--'];
+    '--login-home-url', lhServer.url, '--login-home-host', 'lead-a', '--login-home-account', 'pi-a', '--login-home-dir', account, '--login-home-token-file', lhTokenFile, '--login-home-var', 'PI_CODING_AGENT_DIR',
+    '--env', 'PI_CODING_AGENT_DIR', '--env', 'PATH', ...['NAME', 'EMAIL'].flatMap(part => ['--env', `GIT_AUTHOR_${part}`, '--env', `GIT_COMMITTER_${part}`]), '--cli', cli, '--'];
   let printed = '';
-  const started = await startHeadlessWorker({ name: 'eng-pi', work: 'GY-7', subject: 'GY-7: remote work', epoch: 1, principal: 'worker-a', account: null, kind: 'pi', args: [],
-    environment: { PATH: process.env.PATH!, MAINWORKS_TRIAL_IMAGE: image, PI_CODING_AGENT_DIR: account, GIT_AUTHOR_NAME: 'Worker', GIT_AUTHOR_EMAIL: 'worker@example.com', GIT_COMMITTER_NAME: 'Worker', GIT_COMMITTER_EMAIL: 'worker@example.com' },
-    directory: worktree, supervisor: [], prompt: 'Implement GY-7.', root, timeoutMs: 240_000, startupMs: 240_000, remote: { host: target, words },
-    exec: async (command, args, options) => { try { return printed = await exec(command, args, options); } catch (error) { printed = String((error as { output?: string }).output); throw error; } } });
+  let started: Awaited<ReturnType<typeof startHeadlessWorker>>;
+  try {
+    started = await startHeadlessWorker({ name: 'eng-pi', work: 'GY-7', subject: 'GY-7: remote work', epoch: 1, principal: 'worker-a', account: null, kind: 'pi', args: [],
+      environment: { PATH: process.env.PATH!, MAINWORKS_TRIAL_IMAGE: image, PI_CODING_AGENT_DIR: account, GIT_AUTHOR_NAME: 'Worker', GIT_AUTHOR_EMAIL: 'worker@example.com', GIT_COMMITTER_NAME: 'Worker', GIT_COMMITTER_EMAIL: 'worker@example.com' },
+      directory: worktree, supervisor: [], prompt: 'Implement GY-7.', root, timeoutMs: 240_000, startupMs: 240_000, remote: { host: target, words },
+      exec: async (command, args, options) => { try { return printed = await exec(command, args, options); } catch (error) { printed = String((error as { output?: string }).output); throw error; } } });
+  } finally { await lhServer.close(); }
   assert.deepEqual(started.ended && { ok: started.ended.ok }, { ok: true }, printed);
   const head = git(worktree, 'rev-parse', 'HEAD');
   assert.equal(git(worktree, 'log', '-1', '--format=%s'), 'the item\'s work', 'the commit made on the host is in the worktree');

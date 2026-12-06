@@ -1,3 +1,4 @@
+import './workers.css';
 import { useEffect, useRef, useState } from 'react';
 import type { Work } from '../../src/model';
 import { sessionState, workersView, type PrincipalSummary, type SessionRoleKind, type WorkerRow } from '../workers-view';

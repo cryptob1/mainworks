@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { homedir, hostname, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { deployUnitOf, installUnitsPath, proposedInstallUnits, readInstallUnits, resolveInstallUnits, systemdCommandLineWords } from './units.js';
 import { knownGoodCli, knownGoodState } from '../master/known-good.js';
@@ -17,6 +17,7 @@ import { ensureInstallLauncher, installLauncherPath, unitLauncherFault, writeIns
 import { canonical, temporaryDirectories, underTestRunner } from '../runtime-environment.js';
 import { stateDirectory } from './layout.js';
 import { launchdSystemctl, launchdUnit } from './launchd.js';
+import { defaultLoginHomeDirs, defaultLoginHomePort, defaultLoginHomeTokenFile, ensureLoginHomeTokenFile, loginHomeUnitContent, loginHomeUnitName } from '../login-home.js';
 const detail = (error: unknown) => (error instanceof Error ? error.message : String(error)).replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, 200);
 
 // --- The master loop's own supervisor ----------------------------------------
@@ -467,6 +468,8 @@ export async function installLoopSupervisor(input: LoopUnitInput, host: LoopSupe
   performed.push(`systemctl --user enable --now ${deployUnit}`);
   // A rewritten deploy unit (GY-2942: its own checkout) runs only once the watch restarts from it.
   if (deployExisting !== null && deployExisting !== deployText) { run('systemctl', ['--user', 'restart', deployUnit]); performed.push(`systemctl --user restart ${deployUnit}`); }
+  // GY-5056: every install runs the local login-home lease service by default, without clobbering a custom unit.
+  await ensureLoginHomeUnit(input, host, unitDirectory, run, performed);
   // A rewritten unit takes effect only when the service starts from it: `enable --now` leaves a
   // running loop on the old ExecStart and watchdog window, so it is restarted, and resumes from
   // the cursors it persists before and after every action.
@@ -482,6 +485,46 @@ export async function installLoopSupervisor(input: LoopUnitInput, host: LoopSupe
   return { supported: true, unit: loopUnit, unitPath, installed: true, enabled: observed.enabled, active: observed.active, linger,
     wrote, refused: null, performed, instruction: null,
     reason: [unreadable ? `systemd did not report whether the unit is ${unreadable}` : null, lingerReason].filter(Boolean).join('; ') || null };
+}
+
+/**
+ * GY-5056: install and enable the local login-home lease service (`mainworks-login-home.service`)
+ * when missing, without clobbering an existing custom unit (e.g. bound to a tailnet address).
+ */
+async function ensureLoginHomeUnit(input: LoopUnitInput, host: LoopSupervisorHost, unitDirectory: string, run: NonNullable<LoopSupervisorHost['run']>, performed: string[]) {
+  const home = host.home ?? ((host.env ?? process.env).HOME?.trim() || homedir());
+  const lhPath = join(unitDirectory, loginHomeUnitName);
+  const tokenResult = ensureLoginHomeTokenFile(defaultLoginHomeTokenFile(home));
+  if (!existsSync(lhPath)) {
+    const lhText = loginHomeUnitContent({
+      execPath: input.execPath ?? process.execPath,
+      cliPath: unitCliPath(input),
+      host: hostname(),
+      tokenFile: tokenResult.path,
+      homes: defaultLoginHomeDirs(home),
+      bind: '127.0.0.1',
+      port: defaultLoginHomePort,
+    });
+    await mkdir(unitDirectory, { recursive: true });
+    const temporary = `${lhPath}.${randomUUID()}.tmp`;
+    await writeFile(temporary, lhText, { mode: 0o644, flag: 'wx' });
+    await rename(temporary, lhPath);
+    run('systemctl', ['--user', 'daemon-reload']);
+    performed.push(`wrote ${lhPath}`);
+  }
+  run('systemctl', ['--user', 'enable', '--now', loginHomeUnitName]);
+  performed.push(`systemctl --user enable --now ${loginHomeUnitName}`);
+}
+
+/** Ensure the local login-home lease service is installed and running on this host (no-op without systemd). */
+export async function ensureLoginHomeService(input: LoopUnitInput, host: LoopSupervisorHost = {}): Promise<boolean> {
+  const unitDirectory = loopUnitDirectory(host);
+  testSuiteHomeGuard(unitDirectory);
+  const support = supervisorSupport(host);
+  if (!support.supported) return false;
+  const run = host.run ?? supervisorRun(host);
+  await ensureLoginHomeUnit(input, host, unitDirectory, run, []);
+  return true;
 }
 
 /**
@@ -507,11 +550,14 @@ export async function alignLoopUnit(input: LoopUnitInput, host: LoopSupervisorHo
   const wanted = loopUnitText(input);
   // An install upgraded past GY-2877 has a matching loop unit and no deploy unit, or (GY-2942) one
   // that deploys from a shared checkout: install or rewrite it too.
+  // An install upgraded past GY-5056 also needs its local login-home lease service.
   const deployPath = join(loopUnitDirectory(host), deployUnitOf({ master: basename(unitPath) }));
   const deployStale = await readFile(deployPath, 'utf8').catch(() => null) !== deployUnitText(input);
-  if (existing === wanted && !deployStale) return { wrote: 'unchanged', reason: null, unitPath };
+  const lhPath = join(loopUnitDirectory(host), loginHomeUnitName);
+  const lhMissing = !existsSync(lhPath);
+  if (existing === wanted && !deployStale && !lhMissing) return { wrote: 'unchanged', reason: null, unitPath };
   const installed = await installLoopSupervisor(input, host, { restart: false });
-  if (deployStale && installed.wrote === 'unchanged') return { wrote: 'created', reason: `wrote ${deployPath}`, unitPath };
+  if ((deployStale || lhMissing) && installed.wrote === 'unchanged') return { wrote: 'created', reason: `wrote ${deployStale ? deployPath : lhPath}`, unitPath };
   // GY-1790: a refused rewrite says whether the installed unit still starts a launcher other than
   // the one it must — the checkout's under a snapshot's pin, a snapshot's once the pin is lifted —
   // which withholds the restart that would go through it; a refusal over any other setting does not.

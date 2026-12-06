@@ -1,3 +1,4 @@
+import './release.css';
 import { useEffect, useState } from 'react';
 import type { Dashboard } from './dashboard';
 import { PageHeader, PageSection } from '../components/page-layout';

@@ -5,7 +5,7 @@ import { readGateRecord } from '../src/batch-gate.js';
 import { batchGateStep, noteBatchGateStopping } from '../src/daemon/cycle-batch-gate.js';
 import type { MergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
-import { TrialTimeoutError } from '../src/merge-writer/trial.js';
+import { TrialTimeoutError } from '../src/merge-writer/trial-log.js';
 import { until } from './helpers/until.js';
 import { gateWorld, passingTrial as passing } from './helpers/gate-world.js';
 

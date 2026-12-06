@@ -12,7 +12,7 @@ import type { MasterConfig } from '../src/master/profiles.js';
 import { batchGateStep } from '../src/daemon/cycle-batch-gate.js';
 import type { MergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
 import { emptyDaemonState } from '../src/daemon/state.js';
-import { TrialRunnerError } from '../src/merge-writer/trial.js';
+import { TrialRunnerError } from '../src/merge-writer/trial-log.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
 import { onboardingCase, type OnboardingRun } from '../src/onboarding-time.js';
 import { mergeTrialRunFixture, mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';

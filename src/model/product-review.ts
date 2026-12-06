@@ -6,6 +6,8 @@ export type ProductVerdict = typeof productVerdicts[number];
 /** One product review, bound to the exact head (and its merge base) the session judged. */
 export interface ProductReview {
   sha: string; baseSha: string;
+  /** GY-5068: the main commit the head was merged onto before it was built and walked. */
+  mainSha?: string;
   verdict: ProductVerdict;
   reviewer: string;
   /** The reviewer's whole verdict body: the findings of a change request, the reason for a reject. */

@@ -9,6 +9,7 @@ import { save } from '../store.js';
 import { itemDocument } from '../store/bounded-snapshot.js';
 import type { Services } from './routes.js';
 import { setting } from '../setting.js';
+import { serveGoalReference } from './goal-references.js';
 
 const plain = (res: ServerResponse, status: number, text: string) => { res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end(`${text}\n`); return Sent; };
 
@@ -84,6 +85,14 @@ export const staticRoutes = defineRoutes('static', [
       res.writeHead(200, { 'Content-Type': found.media_type, 'Cache-Control': 'no-store' });
       res.end(req.method === 'HEAD' ? undefined : found.bytes);
       return Sent;
+    },
+  },
+  {
+    // GY-5107: a goal's reference design (docs/references/<goal>.html at the base tip), framed by the Goals page.
+    method: '*', path: /^\/reference\/([a-z0-9][a-z0-9-]{0,119})\.html$/,
+    async handle(context, [slug]) {
+      if (onPreviewHost(context.req, previewOrigin())) return plain(context.res, 404, 'This origin serves previews only');
+      return serveGoalReference(context, slug!);
     },
   },
   {

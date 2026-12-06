@@ -1,3 +1,4 @@
+import './tests.css';
 import { useEffect, useRef, useState } from 'react';
 import Term from '../components/term';
 import type { CaseRun, CoverageSummary, FeatureCoverage, TrackedCase } from '../../src/scenarios';

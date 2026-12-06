@@ -106,7 +106,7 @@ test('unit:fleet-panel-marks-stale-probe — each card shows when its quota was 
   assert.equal(probeStatus({ observedAt: iso(-quotaStaleThresholdMs - 1), smoke: null, quotaSource: 'probe' }, now).tone, 'stale');
   // Visually distinguished in the stylesheet: the stale mark and the failed mark draw different
   // tokens, and neither is the plain text a healthy account reads as.
-  const css = readFileSync(new URL('../web/style.css', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../web/pages/fleet.css', import.meta.url), 'utf8');
   assert.match(css, /\.probe\.stale\{color:var\(--needs-you\)\}/);
   assert.match(css, /\.probe\.failed\{color:var\(--blocked\)\}/);
   assert.match(css, /\.probe\{color:var\(--text-2\)\}/);

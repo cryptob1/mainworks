@@ -72,11 +72,11 @@ test('integration:prune-local-warm-images — the leftovers sweep keeps the curr
   const roots = { temporary: [], checkouts: [], verification: [], warmInUse };
   const removed = await reclaimJobLeftovers(docker.run, roots);
   assert.deepEqual(docker.warm(), [`${old[0]}-${lock(1)}`, `${old[1]}-${lock(2)}`, running, `${current}-${lock(3)}`].sort(), 'only the kept warm images stay');
-  assert.deepEqual(removed.sort(), [`image mainworks-warm:${old[2]}-${lock(4)}`, `image mainworks-warm:${old[4]}-${lock(5)}`].sort());
+  assert.deepEqual([...removed].sort(), [`image mainworks-warm:${old[2]}-${lock(4)}`, `image mainworks-warm:${old[4]}-${lock(5)}`].sort());
   assert.deepEqual(readdirSync(warmInUse), [`${running}.${process.pid}.a1b2c3d4`], 'the gone process\'s marker is dropped');
   // A second sweep, the trial ended: its warm image goes too; nothing else does.
   rmSync(join(warmInUse, `${running}.${process.pid}.a1b2c3d4`));
-  assert.deepEqual(await reclaimJobLeftovers(docker.run, roots), [`image mainworks-warm:${running}`]);
+  assert.deepEqual([...await reclaimJobLeftovers(docker.run, roots)], [`image mainworks-warm:${running}`]);
   assert.deepEqual(docker.warm(), [`${old[0]}-${lock(1)}`, `${old[1]}-${lock(2)}`, `${current}-${lock(3)}`].sort());
 });
 

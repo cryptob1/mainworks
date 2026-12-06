@@ -87,8 +87,11 @@ const clearCursor = () => document.querySelectorAll('[data-row].kb-cursor').forE
  * of React's effect scheduling: a key pressed the instant the page paints still lands.
  */
 const current: { dashboard?: Dashboard; setPalette?(open: boolean): void; setSheet?(open: boolean): void } = {};
-/** When the last bare 'g' landed, for the g w / g m / g s jumps that follow one. */
-let gAt = 0;
+/**
+ * A bare 'g' arms the g w / g m / g s jumps for the next key alone. No clock: a loaded machine can take
+ * seconds to deliver the second key, and a timed window dropped the jump (GY-5096).
+ */
+let afterG = false;
 
 const typing = (target: EventTarget | null) => target instanceof HTMLElement && (target.isContentEditable || !!target.closest('input, textarea, select, [role="dialog"]'));
 
@@ -96,6 +99,7 @@ if (typeof document !== 'undefined') document.addEventListener('keydown', (event
   const { dashboard, setPalette, setSheet } = current;
   if (!dashboard || !setPalette || !setSheet) return;
   const { setSelected, setView, status } = dashboard;
+  const chord = afterG; afterG = false;
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); if (!document.querySelector('[role="dialog"]')) { setSelected(null); setPalette(true); } return; }
   if (typing(event.target) || document.querySelector('[role="dialog"]')) return;
   const move = (delta: number) => {
@@ -114,11 +118,8 @@ if (typeof document !== 'undefined') document.addEventListener('keydown', (event
   }
   if (event.key === 'Escape') { clearCursor(); return; }
   if (event.key === '?') { event.preventDefault(); setSheet(true); return; }
-  if (event.key === 'g' && !event.ctrlKey && !event.metaKey && !event.altKey) { gAt = Date.now(); return; }
-  // A two-second window: enough for a loaded machine to deliver the next key, short enough that a
-  // stray later 'w' does not jump.
-  if (gAt && Date.now() - gAt < 2000) {
-    gAt = 0;
+  if (event.key === 'g' && !event.ctrlKey && !event.metaKey && !event.altKey) { afterG = true; return; }
+  if (chord) {
     if (event.key === 'w') { event.preventDefault(); go('work'); }
     if (event.key === 'm') { event.preventDefault(); go('lead'); }
     if (event.key === 's' && status?.actor?.role === 'admin') { event.preventDefault(); go('setup'); }

@@ -4,17 +4,17 @@ import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { composeBounds, composeBuildLabels, composeDownArgs, composeImageKeepHours, composeImageLabel, composeOwnerLabel, composePreviewConfig, composeProjectName, removeComposeProject, sweepComposePreviews, type Docker } from '../src/compose-preview.js';
+import { composeBounds, composeBuildLabels, composeDownArgs, composeImageLabel, composeOwnerLabel, composePreviewConfig, composeProjectName, removeComposeProject, sweepComposePreviews, type Docker } from '../src/compose-preview.js';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { openPreview } from '../src/merge-writer/preview.js';
-import { keptBaseBuild, keptBaseBuildMarker } from '../src/merge-writer/trial.js';
+import { keptBaseBuild, keptBaseBuildMarker } from '../src/merge-writer/trial-environment.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 
 // GY-3679: a preview reuses what was already built. A static preview serves the trial's kept built
 // tree of its commit, with no second checkout or build. A Compose preview's build carries no label
 // that changes between runs, so a second preview of the same commit finds every layer cached; its
-// teardown keeps the images, and the periodic sweep removes those older than a day.
+// teardown keeps the images, and the periodic sweep removes those no container uses.
 
 const proof = 'unit:compose-preview-keeps-its-layers';
 const file = { services: { web: { build: { context: '.', labels: { team: 'site' } }, labels: { tier: 'web' } }, db: { image: 'postgres:16' } } };
@@ -31,7 +31,7 @@ test(`${proof} — two runs of one preview build with the same labels: the file'
   assert.equal(first.services.db.build, undefined);
 });
 
-test(`${proof} — teardown keeps the images and the sweep removes those older than 24 hours`, async () => {
+test(`${proof} — teardown keeps the images and the sweep removes those no container uses`, async () => {
   const project = composeProjectName('GY-1', '11111111-run'), calls: string[][] = [];
   const docker: Docker = async args => { calls.push(args); return ''; };
   assert.deepEqual(composeDownArgs(project), ['compose', '-p', project, 'down', '--volumes', '--remove-orphans', '--timeout', '5']);
@@ -40,9 +40,8 @@ test(`${proof} — teardown keeps the images and the sweep removes those older t
   assert.ok(!calls.flat().includes('--rmi') && !calls.some(args => args[0] === 'image'), `teardown removes no image: ${JSON.stringify(calls)}`);
 
   calls.length = 0;
-  assert.equal(composeImageKeepHours, 24);
   assert.deepEqual(await sweepComposePreviews({ docker, env: {} }), []);
-  assert.deepEqual(calls.filter(args => args[0] === 'image'), [['image', 'prune', '--all', '--force', '--filter', `label=${composeImageLabel}`, '--filter', 'until=24h']]);
+  assert.deepEqual(calls.filter(args => args[0] === 'image'), [['image', 'prune', '--all', '--force', '--filter', `label=${composeImageLabel}`]]);
 });
 
 

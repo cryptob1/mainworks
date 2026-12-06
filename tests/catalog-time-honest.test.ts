@@ -7,7 +7,7 @@ import { bootstrapGate, gateLimitMs, gateRecordPath, readGateRecord, runDiagnost
 import { batchGateStep } from '../src/daemon/cycle-batch-gate.js';
 import { emptyDaemonState } from '../src/daemon/state.js';
 import type { MergeTrialRun } from '../src/merge-writer/executor.js';
-import { TrialTimeoutError } from '../src/merge-writer/trial.js';
+import { TrialTimeoutError } from '../src/merge-writer/trial-log.js';
 import { mergeTrialRunFixture, mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';

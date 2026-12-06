@@ -5,7 +5,7 @@
 // smoke pins step: two heads pinning at once merge with no conflict and keep the step count.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { loadCases } from '../src/e2e/case.js';
@@ -87,6 +87,11 @@ test('unit:base-moved-top-file-pinned — a pin naming no test file, or with no 
   pinHead(repo, base, 'GY-9021', 'not-a-test.txt');
   await assert.rejects(() => loadCases(repo), /e2e\/cases\/smoke\.d\/GY-9021\.json: pin/);
   git(repo, 'checkout', '-q', '-B', 'no-pins-step', base);
+  // Isolate the pin whose diagnostic this negative case checks. Real smoke pins
+  // otherwise fail first when their destination step is removed below.
+  for (const name of readdirSync(join(repo, 'e2e/cases/smoke.d'))) {
+    if (JSON.parse(readFileSync(join(repo, 'e2e/cases/smoke.d', name), 'utf8')).pin) git(repo, 'rm', '-q', `e2e/cases/smoke.d/${name}`);
+  }
   git(repo, 'rm', '-q', 'e2e/cases/smoke.d/pins.json');
   git(repo, 'commit', '-qm', 'drop the pins step');
   pinHead(repo, git(repo, 'rev-parse', 'HEAD'), 'GY-9022', 'tests/pinned-c.test.ts');

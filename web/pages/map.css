@@ -1,0 +1,38 @@
+/* GY-4978: Map — campus canvas and building panel above the fold at 1280. */
+.map-page{display:flex;flex-direction:column;gap:10px;min-width:0;max-width:100%}
+.map-stage{display:grid;grid-template-columns:minmax(0,1fr) minmax(220px,320px);gap:12px;align-items:start;min-width:0}
+.map-canvas{width:100%;height:min(520px,58vh);background:var(--surface);border:1px solid var(--border);border-radius:10px;min-width:0}
+.map-panel{min-width:0;max-height:min(520px,58vh);overflow:auto}
+.map-panel h3{margin:0 0 4px;font-size:var(--type-small)}
+.map-panel p{margin:0}
+.map-zone{fill:color-mix(in srgb, var(--accent) 12%, var(--surface));stroke:var(--border);stroke-width:2}
+.map-zone-label{fill:var(--text);font-size:56px;font-weight:600}
+.map-zone-meta{fill:var(--text-2);font-size:40px}
+.map-footprint{stroke:var(--border);stroke-width:2}
+.map-shed{fill:color-mix(in srgb, var(--up-next) 35%, var(--surface))}
+.map-house{fill:color-mix(in srgb, var(--accent) 35%, var(--surface))}
+.map-hall{fill:color-mix(in srgb, var(--blocked) 28%, var(--surface))}
+.map-tower{fill:color-mix(in srgb, var(--accent) 55%, var(--surface))}
+.map-factory-body{fill:color-mix(in srgb, var(--up-next) 45%, var(--surface))}
+.map-building.selected .map-footprint,.map-factory.selected .map-footprint{stroke:var(--accent);stroke-width:3}
+.map-building-label{fill:var(--text);font-size:12px}
+.map-road{stroke:var(--text-2);stroke-opacity:.7;stroke-width:4}
+.map-road-inferred{stroke-dasharray:8 6}
+.map-edge-row{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px}
+.map-edges [data-evidence]{display:block;color:var(--text-2)}
+.map-sources,.map-edges,.map-line-stations{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.map-source{margin:8px 0 0;padding:8px;max-height:240px;overflow:auto;font-size:var(--type-small);white-space:pre-wrap;overflow-wrap:anywhere;background:var(--surface);border-radius:6px}
+@media(max-width:575px){
+  .map-stage{grid-template-columns:1fr}
+  .map-canvas{height:min(360px,46vh)}
+  .map-panel{max-height:none}
+}
+/* GY-4979: agents at a building sit under its name; they never move or resize its footprint. */
+.map-figure-box{overflow:hidden}
+.map-figures{display:flex;flex-direction:column;width:100%;text-align:center}
+.map-figure-line{color:var(--text);font-size:8px;line-height:1.3;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.map-figure .map-figure-note{font-weight:400;color:var(--text-2)}
+.map-figure .contested{color:var(--needs-you)}
+.map-marker{color:var(--text-3);font-size:7.5px;font-weight:400}
+.map-working{list-style:none;padding:0;margin:0 0 8px}.map-working li{padding:6px 0;border-bottom:1px solid var(--border);font-size:var(--type-small);overflow-wrap:anywhere}.map-working .contested{color:var(--needs-you)}
+.map-lobby{margin-top:var(--space-3)}.map-lobby h2{margin:0 0 4px;font-size:var(--type-small)}

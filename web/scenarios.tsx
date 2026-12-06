@@ -1,3 +1,4 @@
+import './scenarios.css';
 import { useEffect, useState, useRef } from 'react';
 import Dialog from './dialog';
 import Term from './components/term';

@@ -14,7 +14,7 @@ Paths: src/master/**, src/master.ts, src/daemon/**, src/reviewer.ts
 - `tests/five-step-cycle.test.ts`: snapshot, close, dispatch, merge writer, persist.
 - `tests/trial-merge.test.ts`: failed trials rework candidates without base-break waits.
 - `tests/deploy-unit.test.ts`: mainworks-deploy.service (`upgrade --watch`); loop restarts onto served tip.
-- `tests/main-batch-gate.test.ts`, `tests/publish-verified.test.ts`, `tests/diagnostic-filing-carries-output.test.ts`, `tests/browser-trial-failure-diagnosis.test.ts`: batch gate, diagnostics; browser failures preserve test/error across teardown in verdict, revert, gate.
+- `tests/main-batch-gate.test.ts`, `tests/publish-verified.test.ts`, `tests/diagnostic-filing-carries-output.test.ts`, `tests/browser-trial-failure-diagnosis.test.ts`, `tests/host-cause-files-upstream.test.ts`: batch gate, diagnostics; browser failures preserve test/error across teardown in verdict, revert, gate; a host cause on another repository's install goes to the upstream install, never its backlog.
 - `tests/worker-credit-handoff.test.ts`: limit stops preserve work and commit for next account; `e2e:worker-credit-handoff`.
 
 ## Drive

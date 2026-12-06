@@ -6,7 +6,7 @@ import { setting } from '../setting.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { accessSync, constants, existsSync, type Dirent } from 'node:fs';
-import { homedir } from 'node:os';
+import { cpus, homedir, hostname, loadavg } from 'node:os';
 import { workerVerificationPump, moveBranchToHead } from './worker-verification.js';
 import { investigatorAskPump } from './investigator-ask.js';
 import { basename, delimiter, dirname, join } from 'node:path';
@@ -35,7 +35,7 @@ import { inspectWorkerCredentials } from '../master/config.js';
 import { dispatchWork } from '../master/dispatch.js';
 import { removeAttemptWorktree, worktreesDirectory } from '../master/worktrees.js';
 import { stopOrphansOfRemovedWorktrees } from '../session-processes.js';
-import { recordLoggedOut, recordObservedExhaustion } from '../master/environments.js';
+import { recordLoggedOut, recordObservedExhaustion, recordRuntimeBroken } from '../master/environments.js';
 import { type DaemonState, writeDaemonState } from './state.js';
 import { writeProjectMemory, recordedMasterMemory } from '../project-memory.js';
 import { mergeCandidateHoldCause } from '../merge-writer/executor.js';
@@ -71,7 +71,7 @@ import { trialRunsDirectory } from '../merge-writer/trial-run.js';
 import { deployRecordPath, readDeployRecord } from '../deploy-watch.js';
 import { mainworksVolumes, measureDiskUseByKind, reclaimMainworksLeftovers, reclaimJobLeftovers, stopOrphanTrialContainers, trialContainerMaxAgeMs } from './disk-headroom.js';
 import { dataDirectory } from '../install/worktree-root.js';
-import { durableTemporaryRoot, trialCheckoutRoots } from '../merge-writer/trial.js';
+import { durableTemporaryRoot, trialCheckoutRoots } from '../merge-writer/trial-environment.js';
 import { catalogHosts, warmCommitOnHosts } from '../merge-writer/remote-shards.js';
 import { installDirectory, readInstallRecord } from '../install/secrets.js';
 import { installIdFor } from '../install/types.js';
@@ -105,6 +105,8 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
   pendingRepairs?: () => Promise<import('../model/lead-repair.js').QueuedLeadRepair[]>;
   /** GY-4070: the loop's cursor, on which the merge writer's reads count the GitHub API calls they make. */
   github?: GithubCallsOptions;
+  /** GY-5074: this machine's one-minute load and cores; a test's fixed reading, or the operating system's. */
+  leadLoad?: () => { host: string; load: number; cores: number };
 }): DaemonEffects {
   const current = typeof source === 'function' ? source : () => source;
   const slackDirectory = () => installDirectory(installIdFor(current().repository));
@@ -184,6 +186,11 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
       const id = transcriptRun(session.transcript);
       const account = id && readWorkerRecord(join(workerRunsDirectory(root), id))?.account;
       if (account) await recordLoggedOut(current(), account, reason, undefined, endedAt);
+    },
+    holdBrokenRuntime: async (session, line, endedAt) => {
+      const id = transcriptRun(session.transcript);
+      const account = id && readWorkerRecord(join(workerRunsDirectory(root), id))?.account;
+      if (account) await recordRuntimeBroken(current(), account, line, undefined, endedAt);
     },
     // GY-4719: whether a headless worker run on this host has written any run log line yet, and its silent-launch stop.
     sessionHasLog: session => {
@@ -268,7 +275,7 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     reclaimDisk: () => reclaimMainworksLeftovers(run, { repository: { root, baseBranch: current().baseBranch ?? 'main' } }),
     // GY-4976: the base checkout's map and this host's worktree overlays, posted as the loop's own identity: supervised and unpromoted installs have no operator agent.
     architecture: { repo: root, ref: `refs/remotes/origin/${current().baseBranch ?? 'main'}`, repository: current().repository, cacheDir: join(root, '.mainworks', 'architecture'),
-      postGraph: body => mutate('architecture/graphs', body, `architecture:${body.repository}:${body.revision}:${'partial' in body ? body.counts.read : 'whole'}`),
+      postGraph: body => mutate('architecture/graphs', body, 'error' in body ? undefined : `architecture:${body.repository}:${body.revision}:${'partial' in body ? body.counts.read : 'whole'}`),
       postOverlays: body => mutate('architecture/overlays', body),
       investigate: body => mutate('architecture/investigate', body) },
     // GY-3553: the readings that clear environment blockers, the stamp repair, and the unblock itself.
@@ -367,7 +374,7 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
       const directory = installDirectory(installIdFor(current().repository));
       return (await readInstallRecord(directory).catch(() => null))?.provider === 'compose' ? composeServer(join(directory, 'compose'), run) : null;
     },
-    dispatch: (work, profile, _agents, snapshot, launch) => dispatchWork(root, work, profile, { allWork: snapshot.work, observedAt: snapshot.now, coordinatorRoot: deps.coordinatorRoot, headless: deps.headless, capacity: event => mutate(`work/${work.id}/capacity`, event, randomUUID()), ...launch }),
+    dispatch: (work, profile, _agents, snapshot, launch) => dispatchWork(root, work, profile, { allWork: snapshot.work, observedAt: snapshot.now, coordinatorRoot: deps.coordinatorRoot, headless: deps.headless, capacity: event => mutate(`work/${work.id}/capacity`, event, randomUUID()), leadLoad: deps.leadLoad ?? (() => ({ host: hostname(), load: loadavg()[0] ?? 0, cores: cpus().length })), ...launch }),
     registry: () => fleetRequest(current() as Parameters<typeof fleetRequest>[0], 'agent-registry/document'),
     // GY-3593: the install's caretaker pass, every 30 minutes (daemon/caretaker.ts).
     caretaker: () => runCaretaker(root, current(), { headless: deps.headless, coordinatorRoot: deps.coordinatorRoot }),

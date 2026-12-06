@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { defaultChildRun } from '../src/child-runner.js';
 import { trialContainerDependencies, trialContainerWords } from '../src/merge-writer/trial-container.js';
-import { trialEnvironment, trialHomeVariables } from '../src/merge-writer/trial.js';
+import { trialEnvironment, trialHomeVariables } from '../src/merge-writer/trial-environment.js';
 
 test('integration:vite-private-cache — actual project config starts cold and warm with read-only dependencies; prior config fails on the read-only cache', { timeout: 90_000 }, async () => {
   const root = join(import.meta.dirname, '..');

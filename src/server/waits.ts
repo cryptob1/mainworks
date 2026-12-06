@@ -6,7 +6,7 @@ import type pg from 'pg';
 import { z } from 'zod';
 import { activeLease, demand, operatorScopeIncludes, type Principal, type Work } from '../model.js';
 import { capacityEventSchema } from '../model-boundary/capacity.js';
-import { capacityRetryAt, capacitySignature, retainedExhaustions, type CapacityState, type ExhaustionRecord } from '../model/capacity.js';
+import { capacityRetryAt, capacitySignature, quotaExhaustedEnding, retainedExhaustions, type CapacityState, type ExhaustionRecord } from '../model/capacity.js';
 import { describeHumanRequest, humanDecisionLabel, humanOnlyRefusal, humanOnlyRows, humanProofRule, humanRequestBlocker, parkRefusal, parkRule, recommendationIssues, retainedHumanRequests, type HumanOnlySubject, type HumanRequest } from '../model/human-request.js';
 import { loopRegistry } from '../model/loop-presence.js';
 import { humanRequestSchema } from '../model-boundary/human-request.js';
@@ -45,7 +45,7 @@ async function commit(services: Services, db: Db, now: Date, work: Work, all: Wo
   return work;
 }
 /** GY-5019: the reason each lease end here records on the attempt, so the flow groups it. */
-const endedBy: Record<string, string> = { 'human.requested': 'the worker parked the item on a human decision', 'capacity.interrupted': 'the worker was interrupted', 'capacity.exhausted': 'the worker ran out of quota' };
+const endedBy: Record<string, string> = { 'human.requested': 'the worker parked the item on a human decision', 'capacity.interrupted': 'the worker was interrupted', 'capacity.exhausted': quotaExhaustedEnding };
 /** An attempt that stops without finishing ends on the record as released, never as a silent lapse. */
 async function endLease(services: Services, db: Db, work: Work, all: Work[], epoch: number, now: Date, by: string) {
   endAttempt(work, epoch, 'released', now, endedBy[by] ?? by);

@@ -18,9 +18,9 @@ import { loopEffects } from './helpers/loop-fixture.js';
 import { emptyDaemonState } from '../src/daemon/state.js';
 import { earlyExitKey } from '../src/daemon/worker-launch-health.js';
 import { loadMasterConfig, setupMaster } from '../src/master/config.js';
-import { dispatchWork, prepareWorkerLaunch, workerCommand } from '../src/master/dispatch.js';
+import { dispatchWork } from '../src/master/dispatch.js';
 import { gitRunnerFor } from '../src/merge-writer/local-observation.js';
-import { spawnHeadless } from '../src/headless-session.js';
+import type { HeadlessExec } from '../src/headless-session.js';
 import { clearRuns, liveRuns } from '../src/runner/registry.js';
 import type { Principal, Work } from '../src/model.js';
 import { Store } from '../src/store.js';
@@ -33,7 +33,7 @@ const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url))
 const minute = 60_000;
 
 let store: Store, registry: AgentRegistry;
-let root: string, scratch: string, bin: string, url: string;
+let root: string, scratch: string, checkouts: string, bin: string, url: string, hostId: string, baseSha: string;
 const homes = new Map<string, string>();
 
 useTestStore('silent-launch-relaunched', { leaseSeconds: 7200, credentials: [{ ...coordinator, token: token(coordinator) }] }, async ctx => {
@@ -41,31 +41,24 @@ useTestStore('silent-launch-relaunched', { leaseSeconds: 7200, credentials: [{ .
   await mkdir(join(process.cwd(), '.mainworks'), { recursive: true });
   scratch = await temporaryDirectory('silent-launch', join(process.cwd(), '.mainworks'));
   root = await temporaryDirectory('coordinator', scratch);
+  checkouts = await temporaryDirectory('checkouts', scratch);
   bin = await temporaryDirectory('bin', scratch);
   ctx.engine.gitRunner = gitRunnerFor(root);
   const { git } = await gitRepo({ root, files: { 'README.md': 'Fixture.\n' } });
   git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
-  git('update-ref', 'refs/remotes/origin/main', git('rev-parse', 'HEAD'));
+  baseSha = git('rev-parse', 'HEAD');
+  git('update-ref', 'refs/remotes/origin/main', baseSha);
   process.env.PATH = `${bin}:${process.env.PATH}`;
   const credentials = await temporaryDirectory('credentials', scratch);
-  await setupMaster(root, { url, token: token(coordinator), cliPath: launcher, credentialDirectory: credentials, run: { worktreeRoot: await temporaryDirectory('checkouts', scratch) } });
+  await setupMaster(root, { url, token: token(coordinator), cliPath: launcher, credentialDirectory: credentials, run: { worktreeRoot: checkouts } });
   registry = new AgentRegistry(store);
-  const hostId = (await loadMasterConfig(root)).hostId;
+  hostId = (await loadMasterConfig(root)).hostId;
 
   const silentHome = await temporaryDirectory('silent-rt', scratch); homes.set('silent-rt', silentHome);
-  await writeFile(join(bin, 'silent-rt'), `#!${process.execPath}
-import fs from 'node:fs';
-fs.writeFileSync(process.env.RUNTIME_HOME + '/started', String(process.pid));
-setInterval(() => {}, 1000);
-`, { mode: 0o755 });
+  await writeFile(join(bin, 'silent-rt'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
 
   const loggedHome = await temporaryDirectory('logged-rt', scratch); homes.set('logged-rt', loggedHome);
-  await writeFile(join(bin, 'logged-rt'), `#!${process.execPath}
-import fs from 'node:fs';
-console.log('builder started');
-fs.writeFileSync(process.env.RUNTIME_HOME + '/started', String(process.pid));
-setInterval(() => {}, 1000);
-`, { mode: 0o755 });
+  await writeFile(join(bin, 'logged-rt'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
 
   const runtimes = ['silent-rt', 'logged-rt'].map(name => ({
     name,
@@ -86,6 +79,28 @@ test('integration:silent-launch-relaunched — a silent Builder session is ended
   await store.pool.query('INSERT INTO work_items(id, document) VALUES ($1,$2)', [work.id, JSON.stringify(work)]);
 
   let now = Date.now();
+  const sessionLogs = new Map<string, boolean>();
+  const logReads: Array<{ transcript: string | null | undefined; hasLog: boolean | null }> = [];
+  const cancelled: string[] = [];
+  const headlessExec: HeadlessExec = (_command, _args, options) => new Promise<string>((_resolve, reject) => {
+    const runtime = [...homes.entries()].find(([, home]) => home === options.env.RUNTIME_HOME)?.[0] ?? 'unknown';
+    const abort = () => {
+      cancelled.push(runtime);
+      reject(new Error('cancelled'));
+    };
+    if (options.signal?.aborted) { abort(); return; }
+    options.signal?.addEventListener('abort', abort, { once: true });
+  });
+  const prepareInProcess = async (target: Work, profile: { credentialFile?: string }) => {
+    const workerToken = (await readFile(profile.credentialFile!, 'utf8')).trim();
+    const claimed = await apiOk(url, workerToken, `work/${target.id}/claim`, { method: 'POST', body: {} }) as Work;
+    const epoch = claimed.epoch;
+    const branch = `mainworks/${target.key.toLowerCase()}-${epoch}`;
+    const path = join(checkouts, `${target.key}-${epoch}`);
+    await mkdir(path, { recursive: true });
+    await apiOk(url, workerToken, `work/${target.id}/workspace`, { method: 'POST', body: { epoch, path, branch, host: hostId } });
+    return { epoch, path, base: baseSha, branch, work: claimed };
+  };
   const snapshot = async () => {
     const snap = await api('GET', 'work-snapshot') as { work: Work[]; now: string };
     return { work: snap.work, now: new Date(now).toISOString() };
@@ -94,47 +109,50 @@ test('integration:silent-launch-relaunched — a silent Builder session is ended
   const cycle = async () => {
     const config = await loadMasterConfig(root);
     const mutate = (path: string, data: unknown) => api('POST', path, data);
-    const production = daemonEffects(root, () => config, { snapshot, mutate, headless: spawnHeadless });
+    const production = daemonEffects(root, () => config, { snapshot, mutate, headless: headlessExec });
     const effects = loopEffects({
-      ...production,
       snapshot,
-      agents: () => [],
-      dispatchTick: undefined,
-      mergeWriter: undefined,
-      masterSession: undefined,
-      caretaker: undefined,
-      planner: undefined,
-      diskVolumes: undefined,
-      diskUseByKind: undefined,
-      cpuPressure: undefined,
-      hostReadings: undefined,
-      persist: async () => {},
+      herdr: async () => ({ agents: liveRuns().filter(entry => entry.role === 'worker').map(entry => ({ name: entry.name, agent: entry.agent, agent_status: 'working' as const })), available: true }),
+      credentials: production.credentials,
+      recordSession: production.recordSession,
+      registry: production.registry,
+      growWorkers: production.growWorkers,
+      endSilentLaunch: production.endSilentLaunch,
+      sessionHasLog: session => {
+        const hasLog = session.transcript && sessionLogs.has(session.transcript) ? sessionLogs.get(session.transcript)! : null;
+        logReads.push({ transcript: session.transcript, hasLog });
+        return hasLog;
+      },
       dispatch: (item, profile, _agents, read, launch) => dispatchWork(root, item, profile, {
-        allWork: read.work, observedAt: read.now, headless: spawnHeadless, startupMs: 500,
-        prepare: (at, key, name, _run, claimBy, keep, fetched) => prepareWorkerLaunch(at, key, name, (command, args, options) => command === 'git' && args[0] === 'fetch' ? '' : workerCommand(command, args, options), claimBy, keep, fetched),
+        allWork: read.work, observedAt: read.now, headless: headlessExec, startupMs: 0, remoteHost: async () => null, verificationMaps: async () => [],
+        prepare: () => prepareInProcess(item, profile),
         capacity: event => mutate(`work/${item.id}/capacity`, event), ...launch,
       }),
     });
     await runCycle(config, state, effects, () => now, undefined, () => {});
   };
   const item = async () => (await snapshot()).work.find(entry => entry.id === work.id)!;
-  // The launch bounds count from the session's own start, so the clock follows that, not this test's start: a slow
-  // first cycle must not decide whether the launch looks silent.
-  const startedAt = async (epoch: number) => {
-    const session = (await item()).sessions?.find(entry => entry.kind === 'implementation' && entry.id.endsWith(`:${epoch}`));
-    return Date.parse(session?.runtimeStartedAt ?? session?.startedAt ?? '');
+  // The silence check counts from the loop's recorded dispatch start timestamp, so the virtual clock
+  // aligns with that timestamp instead of racing real launch wall time.
+  const dispatchStartedAt = (epoch: number) => {
+    const dispatch = state.actions[`dispatch:${work.id}:${epoch - 1}`];
+    assert.equal(dispatch?.state, 'done', `dispatch action for epoch ${epoch} is recorded done`);
+    const started = Date.parse(dispatch.since ?? dispatch.at);
+    assert.ok(Number.isFinite(started), `dispatch start timestamp for epoch ${epoch} is finite`);
+    return started;
   };
 
-  // Dispatch epoch 1 onto silent-rt (which never writes a run log line).
+  // Dispatch epoch 1 onto silent-rt and inject a silent run-log state through the sessionHasLog seam.
   for (let i = 0; i < 4 && !(await item()).lease; i++) await cycle();
   const epoch1 = await item();
   assert.equal(epoch1.epoch, 1, 'epoch 1 was claimed');
   assert.ok(epoch1.lease, 'epoch 1 holds the lease');
-  await until(async () => (await readFile(join(homes.get('silent-rt')!, 'started'), 'utf8').catch(() => '')).trim().length > 0, 'silent-rt stub process started', 30_000, 50);
-  const silentPid = Number((await readFile(join(homes.get('silent-rt')!, 'started'), 'utf8')).trim());
+  const epoch1Session = epoch1.sessions?.find(entry => entry.kind === 'implementation' && entry.id.endsWith(':1'));
+  assert.ok(epoch1Session?.transcript, 'epoch 1 session has a transcript');
+  sessionLogs.set(epoch1Session.transcript, false);
 
   // At 4 minutes (inside the 5-minute bound), the session is still running.
-  now = await startedAt(1) + 4 * minute;
+  now = dispatchStartedAt(1) + 4 * minute;
   await cycle();
   const atFour = await item();
   assert.equal(atFour.epoch, 1);
@@ -142,7 +160,7 @@ test('integration:silent-launch-relaunched — a silent Builder session is ended
   assert.equal(atFour.sessions?.find(entry => entry.kind === 'implementation')?.state, 'running');
 
   // Past 5 minutes with no run log line, the session is ended as a failed launch naming the silence.
-  now = await startedAt(1) + 5 * minute + 5_000;
+  now = dispatchStartedAt(1) + 5 * minute + 5_000;
   await cycle();
   const afterBound = await item();
   assert.equal(afterBound.lease, null, 'the silent session lease is released after 5 minutes');
@@ -151,23 +169,28 @@ test('integration:silent-launch-relaunched — a silent Builder session is ended
   assert.match(firstSession?.outcome ?? '', /no run log line|silent/i, 'the finished outcome names the silence');
   assert.equal(state.launchBackoff[`silent-rt:${work.id}`]?.failures, 1, 'the silent runtime backs off as a failed launch');
   assert.equal(state.actions[earlyExitKey(work)]?.state, 'failed', 'the launch failure incident is recorded');
+  assert.ok(logReads.some(entry => entry.transcript === epoch1Session.transcript && entry.hasLog === false), 'the silence check read the silent log state for epoch 1');
+  assert.deepEqual(cancelled, ['silent-rt'], 'the silent worker run was cancelled');
   await until(() => !liveRuns().some(entry => entry.role === 'worker'), 'silent worker run removed from liveRuns', 10_000, 25);
-  await until(() => { try { process.kill(silentPid, 0); return false; } catch { return true; } }, 'silent-rt stub process exited', 10_000, 25);
 
-  // In the next cycle, the item is redispatched fresh onto logged-rt (which logs a line).
+  // In the next cycle, the item is redispatched fresh onto logged-rt, with a logged run-log state injected.
   now += 1_000;
   await cycle();
   const epoch2 = await item();
   assert.equal(epoch2.epoch, 2, 'the item was redispatched in the next cycle');
   assert.ok(epoch2.lease, 'epoch 2 holds the lease');
-  await until(async () => (await readFile(join(homes.get('logged-rt')!, 'started'), 'utf8').catch(() => '')).trim().length > 0, 'logged-rt stub process started', 30_000, 50);
+  const epoch2Session = epoch2.sessions?.find(entry => entry.kind === 'implementation' && entry.id.endsWith(':2'));
+  assert.ok(epoch2Session?.transcript, 'epoch 2 session has a transcript');
+  sessionLogs.set(epoch2Session.transcript, true);
 
   // Past another 6 minutes, the session that logged a line is unaffected.
-  now = await startedAt(2) + 6 * minute;
+  now = dispatchStartedAt(2) + 6 * minute;
   await cycle();
   const stillRunning = await item();
   assert.equal(stillRunning.epoch, 2, 'logged session stays on epoch 2');
   assert.ok(stillRunning.lease, 'logged session keeps its lease past 5 minutes');
   const secondSession = stillRunning.sessions?.find(entry => entry.id.endsWith(':2'));
   assert.equal(secondSession?.state, 'running', 'logged session stays running');
+  assert.ok(logReads.some(entry => entry.transcript === epoch2Session.transcript && entry.hasLog === true), 'the silence check read the logged state for epoch 2');
+  assert.deepEqual(cancelled, ['silent-rt'], 'the logged worker run was not cancelled');
 });

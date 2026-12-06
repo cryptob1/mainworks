@@ -32,7 +32,7 @@ export interface StatusSnapshot {
   /** Merged items the live commit does not carry yet, by key. */
   live?: { commit?: unknown; waiting?: unknown } | null;
   /** The fleet as the registry holds it: each account's roles, health and quota, each role's live sessions and limit. */
-  fleet?: { accounts?: StatusAccount[]; roles?: { role: string; live: number; limit: number; next?: string | null; blocked?: string | null }[] } | null;
+  fleet?: { accounts?: StatusAccount[]; roles?: { role: string; live: number; limit?: number; next?: string | null; blocked?: string | null }[] } | null;
   /** The test machines the loop reads; `since` is when an away machine stopped answering. */
   hosts?: { host: string; away: boolean; update?: boolean; at?: string; since?: string }[];
   /** When the live commit was deployed. */

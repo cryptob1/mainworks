@@ -1,3 +1,4 @@
+import './first-run.css';
 import { useEffect, useState, type ReactNode } from 'react';
 import { firstRunState, firstTaskInput, type FirstRunIssue } from '../../src/model/first-run';
 import { prSteps } from '../../src/model/pr-steps';

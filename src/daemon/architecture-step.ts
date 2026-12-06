@@ -26,8 +26,13 @@ export interface ArchitectureEffects {
   investigate?: (body: { repository: string; revision: string }) => Promise<unknown>;
 }
 
-export type GraphPost = { repository: string; revision: string }
-  & ({ document: ArchitectureDocument } | { sameAs: string } | { partial: true; counts: { blobs: number; read: number; remaining: number } });
+export type GraphPost = { repository: string; revision?: string }
+  & (
+    | { revision: string; document: ArchitectureDocument }
+    | { revision: string; sameAs: string }
+    | { revision: string; partial: true; counts: { blobs: number; read: number; remaining: number } }
+    | { error: string }
+  );
 export interface Overlay { work: string; key: string; host: string; paths: string[]; components: { id: string; name: string }[] }
 export interface OverlayPost { repository: string; host: string; overlays: Overlay[] }
 
@@ -46,26 +51,23 @@ async function writeSaved(dir: string, file: string, saved: Saved) {
   await rename(`${file}.tmp`, file);
 }
 
-/** The base tip's graph: posted once per revision, as same_as when the merge touched nothing the document reads, else re-extracted on cached blob facts within the pass bound. */
-async function graphPass(effects: ArchitectureEffects, saved: Saved, git: Git): Promise<Saved> {
+/** The base tip's graph to post: same_as when the merge touched nothing the document reads, else re-extracted on cached blob facts within the pass bound. */
+async function planGraph(effects: ArchitectureEffects, saved: Saved, git: Git): Promise<{ post: GraphPost; next: Saved } | null> {
   // A checkout that has not fetched its base yet has nothing to map.
   const tip = (await git(['rev-parse', '--verify', '-q', `${effects.ref}^{commit}`]).catch(() => '')).trim();
-  if (!tip || tip === saved.posted) return saved;
+  if (!tip || tip === saved.posted) return null;
   const base = { repository: effects.repository, revision: tip };
   if (saved.document) {
     const changed = (await git(['diff', '--name-only', '-z', saved.document.revision, tip])).split('\0').filter(Boolean);
     if (!changed.some(affectsArchitecture)) {
-      await effects.postGraph({ ...base, sameAs: saved.document.revision });
-      return { ...saved, posted: tip };
+      return { post: { ...base, sameAs: saved.document.revision }, next: { ...saved, posted: tip } };
     }
   }
   const result = await extractArchitecture({ repo: effects.repo, revision: tip, previous: saved.document, cacheDir: effects.cacheDir, maxReads: effects.maxReads ?? architecturePassReads, git });
   if ('partial' in result) {
-    await effects.postGraph({ ...base, partial: true, counts: { blobs: result.stats.blobs, read: result.stats.blobs - result.stats.blobs_remaining, remaining: result.stats.blobs_remaining } });
-    return saved;
+    return { post: { ...base, partial: true, counts: { blobs: result.stats.blobs, read: result.stats.blobs - result.stats.blobs_remaining, remaining: result.stats.blobs_remaining } }, next: saved };
   }
-  await effects.postGraph({ ...base, document: result });
-  return { posted: tip, document: result };
+  return { post: { ...base, document: result }, next: { posted: tip, document: result } };
 }
 
 /** Where a path lands: the component whose modules hold it, else the one whose directory holds it most closely. */
@@ -113,8 +115,21 @@ async function architecturePass(cycle: Cycle) {
   const gitFor = effects.git ?? defaultGit, file = join(effects.cacheDir, 'posted.json');
   const saved = await readSaved(file);
   let next = saved, failure: unknown = null;
-  try { next = await graphPass(effects, saved, gitFor(effects.repo)); }
-  catch (error) { failure = error; }
+  let plan: { post: GraphPost; next: Saved } | null = null;
+  try { plan = await planGraph(effects, saved, gitFor(effects.repo)); }
+  catch (error) {
+    failure = error;
+    const message = error instanceof Error ? error.message : String(error);
+    await effects.postGraph({ repository: effects.repository, error: message.slice(0, 2000) }).catch(() => {});
+  }
+  if (plan) {
+    try {
+      await effects.postGraph(plan.post);
+      next = plan.next;
+    } catch (error) {
+      failure = error;
+    }
+  }
   if (next !== saved) await writeSaved(effects.cacheDir, file, next);
   if (effects.investigate && next.document && investigatedRevision.get(effects) !== next.document.revision && next.document.edges.some(edge => edge.confidence === 'inferred')) {
     try {

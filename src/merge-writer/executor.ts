@@ -10,7 +10,8 @@ import { maskSecrets } from '../redaction.js';
 import { leadingProof } from '../model/flake-ledger.js';
 import { smokeProof } from '../model/proof.js';
 import { defaultChildRun, type ChildRun } from '../child-runner.js';
-import { runTrial, TrialCleanupError, ansiEscape, type RunTrialInput, type TrialNoVerdict, type TrialNoVerdictOutcome, type TrialPhase, type TrialPhaseDurations, type TrialRun, type TrialStepReport } from './trial.js';
+import { runTrial, type RunTrialInput, type TrialRun } from './trial.js';
+import { TrialCleanupError, ansiEscape, type TrialNoVerdict, type TrialNoVerdictOutcome, type TrialPhase, type TrialPhaseDurations, type TrialStepReport } from './trial-log.js';
 import { trialScreenshotCasesMax, type TrialE2eCase } from './e2e-trial.js';
 import type { ItemPreview, PreviewSiteFile } from '../project-previews.js';
 
@@ -616,7 +617,7 @@ export interface MergePorts {
   merge(head: string, baseTip: string, item?: { key: string; title?: string | null }): Promise<MergeOutcomeOfTrial>;
   /** The build and tests on `mergeSha` (`runMergeTrial`), `files` being what the merge changes against `baseTip`: the batch gate's and the reverts' trials, never a head's own before it lands. `share` is how
    * many trials run at once: each takes that share of the host's cores. Aborting `signal` stops the trial's children (GY-3099). `timeoutMs` bounds the whole trial; absent, `trialTimeoutMinutes`. */
-  trial(mergeSha: string, files: readonly string[], item: Pick<Work, 'key' | 'criteria'> & { type?: Work['type']; /** GY-3296: case id → URL of the named app environment the batch gate provisioned for it. */ environments?: Record<string, string>; /** GY-4880: keep a shardedCatalog local lane on this machine instead of sending it back to a build machine. */ localOnly?: boolean }, baseTip?: string, onStep?: (step: string, report?: TrialStepReport) => void, onTiming?: (step: string, durationMs: number) => void, heads?: { key: string; head: string }[], share?: number, signal?: AbortSignal, timeoutMs?: number): Promise<MergeTrialRun>;
+  trial(mergeSha: string, files: readonly string[], item: Pick<Work, 'key' | 'criteria'> & { type?: Work['type']; /** GY-3296: case id → URL of the named app environment the batch gate provisioned for it. */ environments?: Record<string, string>; /** GY-4880: keep a shardedCatalog local lane on this machine instead of sending it back to a build machine. */ localOnly?: boolean; /** GY-5101: a diagnostics rerun keeps its own detached lane so it never adopts the first run's finished verdict. */ rerun?: boolean }, baseTip?: string, onStep?: (step: string, report?: TrialStepReport) => void, onTiming?: (step: string, durationMs: number) => void, heads?: { key: string; head: string }[], share?: number, signal?: AbortSignal, timeoutMs?: number): Promise<MergeTrialRun>;
   /** The leased push of `mergeSha` onto `baseTip`; `rejected` when the remote reported a stale lease (`staleLeaseRejection`), any other failure thrown. */
   push(mergeSha: string, baseTip: string): Promise<'pushed' | 'rejected'>;
   /** Whether the base branch's first-parent history holds `sha`, as last fetched. */

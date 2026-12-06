@@ -32,6 +32,7 @@ import { narrowRoleRuntime, piRuntimeSchema, type EvidencePayload } from './runn
 import { liveRun, liveRuns, registeredRun, unendedRunOnDisk, type RunAdopter } from './runner/registry.js';
 import { withVerificationPath } from './master/verification-slots.js';
 import { liveInstallGuidance, liveInstallProof, liveInstallRequiredEnv, liveInstallSshKeyEnv, narrowRunner, producerRunOptions, registryRunner, runOutcome, startNarrowRun, submitEvidence } from './runner/roles.js';
+import { loginHomeRunPrefix } from './login-home.js';
 import { runRecordSchema, type RunRecord, type Runner } from './runner/types.js';
 import { projectMemoryDigest, type ProjectMemory } from './model/project-memory.js';
 import { readProjectMemory } from './project-memory.js';
@@ -395,7 +396,7 @@ export async function launchProducer(root: string, work: Work, request: Dispatch
     if (headless) {
       const pi = piRuntimeSchema.parse(config.run.pi ?? {});
       const credentialMask = credentialMaskFor(config, { credentialFile: profile.credentialFile, runtimeHomes: registry?.account.home ? [registry.account.home] : [] });
-      const runner = dependencies.runner ?? (registry ? registryRunner(registry.account, [], credentialMask, dependencies.coordinatorRoot) : narrowRunner(pi, credentialMask, dependencies.coordinatorRoot));
+      const runner = dependencies.runner ?? (registry ? registryRunner(registry.account, [], credentialMask, dependencies.coordinatorRoot, config.cliPath) : narrowRunner(pi, credentialMask, dependencies.coordinatorRoot));
       const via = registry ? `${registry.account.fleet.runtime} ${registry.account.fleet.modelId ?? registry.account.fleet.model} on ${registry.account.name}` : `pi ${pi.model} via ${pi.command}`;
       const checkout = await prepareProducerCheckout(root, config, binding, id, dependencies.filesystem);
       const requestedAt = now();
@@ -442,7 +443,10 @@ export async function launchProducer(root: string, work: Work, request: Dispatch
       const credentialMask = credentialMaskFor(config, { credentialFile: profile.credentialFile, runtimeHomes: runtimeLoginHomes(launch.environment, launch.contract?.homeVariable, launch.kind) });
       await verifySessionSandbox('producer', { ...launch, args: [...launch.args, ...harness.args] }, checkout.directory, writable, dependencies.sandbox, false, credentialMask, dependencies.coordinatorRoot);
       const environment = producerEnvironment(config, profile, binding, withVerificationPath(harness.environment, launch.environment));
-      const prefix = await producerSecretsPrefix(checkout.directory, producerEnv);
+      const prefix = [
+        ...await producerSecretsPrefix(checkout.directory, producerEnv),
+        ...(launch.loginHome ? loginHomeRunPrefix({ ...launch.loginHome, cliPath: config.cliPath }) : []),
+      ];
       const memory = await readProjectMemory(root).catch(() => null);
       ({ delivery, consent } = await launchSession({ name: agentName, kind: launch.kind!, args: [...launch.args, ...harness.args], text: producerPrompt(config, binding, profile, checkout, memory), workspace: config.herdrWorkspace, label: `${binding.key} ${binding.group} proofs · ${agentName}`, run: dependencies.run, onPane: (nextPane, nextTab) => { pane = nextPane; tabId = nextTab; }, start: { ...dependencies.prompt, ...dependencies.start, timeoutMs: dependencies.start?.timeoutMs ?? launchStartMs(config), directory: checkout.directory, cwd: checkout.directory, environment, prefix, role: harness.role, contract: launch.contract, coordinatorRoot: dependencies.coordinatorRoot, credentialMask } }));
     } catch (error) {

@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { builtEntry } from '../bin/built-entry.mjs';
 import { runRemoteSession } from '../src/remote-session.js';
+import { createLoginHomeClient, startLoginHomeServer } from '../src/login-home.js';
 import { supervise } from '../src/session-watch.js';
 import { patchEnv } from './helpers/env.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
@@ -92,13 +93,18 @@ async function runningCheckout(said: () => string = () => '') {
 test(`${proof} — a session on an added host uses its account, no login file is on the host's disk during or after it, and its work and complete come back here`, { timeout: 300_000 }, async () => {
   const output: string[] = [];
   const sink = { write: (text: string) => { output.push(String(text)); return true; } } as unknown as NodeJS.WritableStream;
-  const session = runRemoteSession({ target, worktree, homes: [account], cli, argv: [join(worktree, 'bin', 'codex')], env: env(), image, output: sink, errors: sink });
-  const checkout = await runningCheckout(() => output.join(''));
-  assert.deepEqual(filesHolding(token), [], 'while the session runs, no file on the host holds the login');
-  assert.equal(readFileSync(join(checkout, 'work.txt'), 'utf8').trim(), createHash('sha256').update(token).digest('hex'), 'the session read its account\'s login');
-  assert.equal(await mirrored(checkout, 'work.txt'), '?? work.txt', 'while it runs, its uncommitted work is here too, so the loop sees its progress');
-  await writeFile(join(checkout, '.go'), '');
-  const code = await session;
+  const lhServer = await startLoginHomeServer({ host: 'lead-a', token: 'test-token', allowedHomes: [account] });
+  const lhClient = createLoginHomeClient({ url: lhServer.url, host: 'lead-a', token: 'test-token' });
+  let code: number;
+  try {
+    const session = runRemoteSession({ target, worktree, homes: [], loginHome: { client: lhClient, account: 'codex-a', home: account, sessionId: 'sess-remote-1', holder: 'lead-a', homeVariable: 'CODEX_HOME' }, cli, argv: [join(worktree, 'bin', 'codex')], env: env(), image, output: sink, errors: sink });
+    const checkout = await runningCheckout(() => output.join(''));
+    assert.deepEqual(filesHolding(token), [], 'while the session runs, no file on the host holds the login');
+    assert.equal(readFileSync(join(checkout, 'work.txt'), 'utf8').trim(), createHash('sha256').update(token).digest('hex'), 'the session read its account\'s login');
+    assert.equal(await mirrored(checkout, 'work.txt'), '?? work.txt', 'while it runs, its uncommitted work is here too, so the loop sees its progress');
+    await writeFile(join(checkout, '.go'), '');
+    code = await session;
+  } finally { await lhServer.close(); }
   assert.equal(code, 0, output.join(''));
   assert.match(output.join(''), /the runtime finished/);
   assert.match(output.join(''), /half a line, no newline yet\n/, 'what the runtime wrote before its call, unfinished line and all, is shown whole');

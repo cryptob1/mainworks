@@ -4,7 +4,8 @@ import { execFileSync } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
-import { runTrial, TrialTimeoutError } from '../src/merge-writer/trial.js';
+import { runTrial } from '../src/merge-writer/trial.js';
+import { TrialTimeoutError } from '../src/merge-writer/trial-log.js';
 import { directTrialRunner, timingsFixtureRepo } from './helpers/merge-writer-cycle.js';
 
 for (const stop of ['timeout', 'abort'] as const) test(`integration:trial-shard-grandchild-cannot-hang — ${stop} closes a shard whose exited parent left stdout open`, { timeout: 30_000 }, async () => {

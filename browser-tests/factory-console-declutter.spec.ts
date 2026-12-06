@@ -3,6 +3,7 @@ import { openSignedIn } from './signed-in';
 import { serveXterm } from './xterm';
 import { dashboardCounts } from '../src/model/dashboard-snapshot';
 import { statusLine } from '../src/model/incidents';
+import { overviewBottleneck } from '../src/model/overview-bottleneck';
 
 // e2e:factory-console-declutter — GY-4763 (AC-1 to AC-5):
 // Verifies Home, Work and Lead as an engineer-first factory console at 1440x900 and 390x844, and Home at
@@ -210,7 +211,8 @@ async function openConsole(page: Page, hash: string, { withOwnerAsk = true, view
     work,
     now: NOW_ISO,
     // The week's reverts and gates removed, which the header lists everywhere but Home.
-    status: crowded ? { ...statusFixture, thisWeek: { reverts: 2, revertedItems: ['GY-501', 'GY-502'], gatesRemoved: 1, gatesRemovedItems: ['GY-504'] } } : statusFixture,
+    // GY-5123: the server computes the Overview's bottleneck; the fixture serves what it would.
+    status: { ...statusFixture, ...(crowded ? { thisWeek: { reverts: 2, revertedItems: ['GY-501', 'GY-502'], gatesRemoved: 1, gatesRemovedItems: ['GY-504'] } } : {}), bottleneck: overviewBottleneck(statusFixture as never, (openOnly ? every : work) as never[], NOW) },
     hash,
     onRoute: (route, path, url, fallback) => {
       if (path === 'flow') return route.fulfill({ json: flowFixture });
@@ -298,7 +300,10 @@ test('e2e:factory-console-declutter — AC-1: Overview keeps human decisions com
   // Overview keeps state and recovery above the fold; the health metrics remain in Details.
   await expect(page.getByRole('region', { name: 'Changes by state' }).getByRole('button')).toHaveCount(5);
   await expect(page.locator('[data-overview-alert]')).toHaveCount(1);
-  await page.locator('.overview-more summary').click();
+  // GY-5123: the banner opens Recovery, naming the server's next action — the one the Lead is woken with.
+  await page.locator('[data-overview-alert]').click();
+  await expect(page.locator('[data-bottleneck-next]')).toHaveText(/\S/);
+  for (const width of [390, 1440]) { await page.setViewportSize({ width, height: 900 }); await expect(page.locator('[data-bottleneck-next]')).toBeVisible(); await noSideScroll(page); }
   await page.getByRole('button', { name: 'Incidents and health' }).click();
   for (const kpi of ['throughput', 'yield', 'release', 'fleet']) await expect(page.locator(`[data-kpi="${kpi}"]`)).toBeVisible();
   await expect(page.locator('[data-kpi="yield"]')).toContainText('72%');

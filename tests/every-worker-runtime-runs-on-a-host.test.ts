@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { setHostSessions } from '../src/hosts.js';
 import { remoteRuntimes, remoteSessionHost, runRemoteSession } from '../src/remote-session.js';
+import { createLoginHomeClient, startLoginHomeServer } from '../src/login-home.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { dockerCreates, git, shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';
 
@@ -87,7 +88,12 @@ for (const runtime of runtimes) {
     const output: string[] = [];
     const sink = { write: (text: string) => { output.push(String(text)); return true; } } as unknown as NodeJS.WritableStream;
     const env = { PATH: process.env.PATH!, ...Object.fromEntries(runtime.variables.map(variable => [variable, account])) };
-    const code = await runRemoteSession({ target, worktree, homes: [account], cli, argv: [join(worktree, 'bin', runtime.program)], env, image, output: sink, errors: sink });
+    const lhServer = await startLoginHomeServer({ host: 'lead-a', token: 'test-token', allowedHomes: [account] });
+    const lhClient = createLoginHomeClient({ url: lhServer.url, host: 'lead-a', token: 'test-token' });
+    let code: number;
+    try {
+      code = await runRemoteSession({ target, worktree, homes: [], loginHome: { client: lhClient, account: `${runtime.kind}-acct`, home: account, sessionId: `sess-${runtime.kind}`, holder: 'lead-a', homeVariable: runtime.variables[0] ?? null }, cli, argv: [join(worktree, 'bin', runtime.program)], env, image, output: sink, errors: sink });
+    } finally { await lhServer.close(); }
     assert.equal(code, 0, output.join(''));
     const session = (await dockerCreates(hosts.state('buildhost'))).slice(created).find(words => words.some(word => word.startsWith('mainworks-session-')));
     assert.ok(session, `the ${runtime.kind} session ran in a container on the host`);

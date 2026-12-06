@@ -1,4 +1,4 @@
-import type { RepositoryPolicy, CompiledRule } from './repository-policy.js';
+import { type RepositoryPolicy, type CompiledRule, configFiles } from './repository-policy.js';
 import type { Work } from './work.js';
 // ---- Risk class from the merge delta (GY-1521) ---------------------------------------------------
 
@@ -111,7 +111,7 @@ export function checkIntegrityReasons(files: readonly DeltaFile[]): string[] {
     for (const path of ends) {
       if (isTestSelectorPath(path)) { reasons.push(sensitiveReason(path, 'test selector')); continue; }
       if (isTestHelperPath(path)) { reasons.push(sensitiveReason(path, 'test helper')); continue; }
-      if (path === 'mainworks.json') {
+      if ((configFiles as readonly string[]).includes(path)) {
         if (file.checksChanged === true || (file.checksChanged === undefined && existedOnBase(file))) {
           reasons.push(sensitiveReason(path, 'trial checks'));
         }

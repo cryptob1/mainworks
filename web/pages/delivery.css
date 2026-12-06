@@ -1,0 +1,20 @@
+/* Delivery: three independent facts, then the owner's compact disclosures. */
+.delivery-page { width: 100%; max-width: 1000px; margin-inline: auto; min-width: 0; }
+.delivery-facts { display: grid; grid-template-columns: 1fr; gap: 6px; margin: 16px 0; }
+.delivery-facts > div { display: flex; justify-content: space-between; align-items: center; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+.delivery-facts dt { font-size: 13px; }
+.delivery-facts dd { margin: 0; text-align: right; font-size: 16px; font-weight: 600; }
+.delivery-facts small { display: block; font-size: 12px; font-weight: 400; margin-top: 6px; }
+.delivery-row { border-bottom: 1px solid var(--border); padding: 12px 0; min-width: 0; overflow-wrap: anywhere; }
+.delivery-row > summary { display: flex; justify-content: space-between; align-items: center; gap: 12px; cursor: pointer; min-height: 36px; }
+.delivery-row > summary::after { content: '›'; }
+.delivery-row[open] > summary::after { content: '⌄'; }
+.delivery-row > summary > span { margin-left: auto; font-size: 12px; }
+.delivery-row > summary > strong { font-size: 14px; }
+.delivery-actions { margin-top: 12px; }
+@media (max-width: 600px) {
+  .delivery-facts { grid-template-columns: 1fr; gap: 6px; }
+  .delivery-facts > div { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; }
+  .delivery-facts dd { margin: 0; text-align: right; font-size: 16px; }
+  .delivery-facts small { font-size: 11px; margin-top: 2px; }
+}

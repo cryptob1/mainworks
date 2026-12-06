@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { defineRoutes, parseJson, type Services } from '../routes.js';
 import { demand } from '../../model.js';
+import { mainworksRepository } from '../../scenarios.js';
 import { servingReport } from '../../deploy-watch.js';
 import { stateDirectory } from '../../install/layout.js';
 import { servingCheckout } from './status.js';
@@ -16,17 +17,26 @@ import { investigate, listRulings, readRulings } from '../architecture-rulings.j
 const sha = z.string().regex(/^[0-9a-f]{40}$/);
 const postSchema = z.object({
   repository: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
-  revision: sha,
+  revision: sha.optional(),
   document: z.object({ schema: z.literal('mainworks.architecture/1'), components: z.array(z.object({ id: z.string(), name: z.string(), paths: z.array(z.string()) }).passthrough()) }).passthrough().optional(),
   sameAs: sha.optional(),
   /** GY-4976: a loop pass that met its read bound: how far the first extraction has read; nothing is stored. */
   partial: z.literal(true).optional(),
   counts: z.object({ blobs: z.number().int().min(0), read: z.number().int().min(0), remaining: z.number().int().min(0) }).strict().optional(),
-}).refine(body => [body.document, body.sameAs, body.partial].filter(Boolean).length === 1 && !body.partial === !body.counts, 'Send one of document, sameAs, or partial with counts');
+  /** GY-5057: the loop's last read failure for this repository, shown in the empty state until a graph is posted. */
+  error: z.string().min(1).max(2000).optional(),
+}).refine(
+  body => [body.document, body.sameAs, body.partial, body.error].filter(Boolean).length === 1
+    && !body.partial === !body.counts
+    && (body.error !== undefined || body.revision !== undefined),
+  'Send one of document, sameAs, partial with counts (with revision), or error',
+);
 
 /** How far back from the served revision the map looks for a stored graph. */
 const ancestorWindow = 1000;
 const sameRepository = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+const defaultEmptyReason = 'The map appears here once the main branch has been read.';
+const readFailedEmptyReason = 'Could not read the main branch — check that main exists and the loop can fetch it.';
 
 /** The serve history's last commit other than `served` — a rollback when `served` is its ancestor. */
 function previousServed(root: string, served: string): string | null {
@@ -42,22 +52,29 @@ function previousServed(root: string, served: string): string | null {
 export async function shownArchitecture(services: Services, repository: string) {
   const { engine } = services;
   const own = sameRepository(repository, services.repository);
+  const isMainworks = sameRepository(repository, mainworksRepository);
   const { servingRoot, read } = servingCheckout(engine);
   const serving = own ? await servingReport(servingRoot, repository, engine.baseBranch, read && (async args => (await read(args)).trim())) : null;
-  const watched = own ? services.production?.status() : null;
+  // ProductionWatch observes the Mainworks control plane's own release, never another connected repository's.
+  const watched = own && isMainworks ? services.production?.status() : null;
   const served = serving?.commit ?? (watched?.observedAt && !watched.error ? watched.serving ?? null : null);
+  const target = served ?? serving?.main ?? null;
   const pool = engine.store.pool;
   let row: { revision: string; document: ArchitectureDocument | null; same_as: string | null } | undefined;
-  if (served && read) {
-    const ancestors = (await read(['rev-list', `--max-count=${ancestorWindow}`, served]).catch(() => '')).split('\n').map(line => line.trim()).filter(Boolean);
-    const rows = (await pool.query('SELECT revision, document, same_as FROM architecture_graphs WHERE repository = $1 AND revision = ANY($2)', [repository, ancestors])).rows;
-    const byRevision = new Map(rows.map(entry => [entry.revision, entry]));
-    row = ancestors.map(revision => byRevision.get(revision)).find(Boolean);
-  } else {
+  let ancestors: string[] = [];
+  if (target && read) {
+    ancestors = (await read(['rev-list', `--max-count=${ancestorWindow}`, target]).catch(() => '')).split('\n').map(line => line.trim()).filter(Boolean);
+    if (ancestors.length) {
+      const rows = (await pool.query('SELECT revision, document, same_as FROM architecture_graphs WHERE repository = $1 AND revision = ANY($2)', [repository, ancestors])).rows;
+      const byRevision = new Map(rows.map(entry => [entry.revision, entry]));
+      row = ancestors.map(revision => byRevision.get(revision)).find(Boolean);
+    }
+  }
+  if (!row && (!served || !ancestors.length)) {
     row = (await pool.query('SELECT revision, document, same_as FROM architecture_graphs WHERE repository = $1 ORDER BY created_at DESC LIMIT 1', [repository])).rows[0];
   }
   const graph: ArchitectureDocument | null = row ? row.document ?? (await pool.query('SELECT document FROM architecture_graphs WHERE repository = $1 AND revision = $2', [repository, row.same_as])).rows[0]?.document ?? null : null;
-  return { servingRoot, read, serving, served, row, graph };
+  return { own, servingRoot, read, serving, served, target, ancestors, row, graph };
 }
 
 export const architectureRoutes = defineRoutes('architecture', [
@@ -65,8 +82,20 @@ export const architectureRoutes = defineRoutes('architecture', [
     const { actor, services } = context;
     demand(actor.role === 'operator-agent' || actor.role === 'coordinator' || actor.role === 'admin', 'Architecture graphs are posted by the loop', 403);
     const body = postSchema.parse(await parseJson(context, 64_000_000));
-    if (body.partial) return { repository: body.repository, revision: body.revision, stored: false, partial: true, counts: body.counts };
     const pool = services.engine.store.pool;
+    if (body.error) {
+      await pool.query(
+        `INSERT INTO loop_state(scope, kind, id, data) VALUES ('architecture', 'error', $1, $2::jsonb)
+         ON CONFLICT (scope, kind, id) DO UPDATE SET data = EXCLUDED.data`,
+        [body.repository.toLowerCase(), JSON.stringify({ repository: body.repository, revision: body.revision ?? null, error: body.error, at: new Date().toISOString() })],
+      );
+      return { repository: body.repository, revision: body.revision ?? null, stored: false, error: body.error };
+    }
+    const revision = body.revision!;
+    if (body.partial) {
+      await pool.query("DELETE FROM loop_state WHERE scope = 'architecture' AND kind = 'error' AND id = $1", [body.repository.toLowerCase()]);
+      return { repository: body.repository, revision, stored: false, partial: true, counts: body.counts };
+    }
     let sameAs = body.sameAs ?? null;
     if (sameAs) {
       const target = (await pool.query('SELECT same_as FROM architecture_graphs WHERE repository = $1 AND revision = $2', [body.repository, sameAs])).rows[0];
@@ -74,26 +103,35 @@ export const architectureRoutes = defineRoutes('architecture', [
       sameAs = target.same_as ?? sameAs;
     }
     const inserted = await pool.query(`INSERT INTO architecture_graphs(repository, revision, document, same_as) VALUES ($1, $2, $3, $4)
-      ON CONFLICT (repository, revision) DO NOTHING RETURNING revision`, [body.repository, body.revision, body.document ? JSON.stringify(body.document) : null, sameAs]);
+      ON CONFLICT (repository, revision) DO NOTHING RETURNING revision`, [body.repository, revision, body.document ? JSON.stringify(body.document) : null, sameAs]);
+    await pool.query("DELETE FROM loop_state WHERE scope = 'architecture' AND kind = 'error' AND id = $1", [body.repository.toLowerCase()]);
     if (inserted.rowCount && body.document) {
       const components = body.document.components;
       await pool.query(`INSERT INTO architecture_components(repository, id, name, roots, first_revision, last_revision)
         SELECT $1, c.id, c.name, c.roots, $2, $2 FROM jsonb_to_recordset($3::jsonb) AS c(id text, name text, roots jsonb)
         ON CONFLICT (repository, id) DO UPDATE SET name = EXCLUDED.name, roots = EXCLUDED.roots, last_revision = EXCLUDED.last_revision`,
-      [body.repository, body.revision, JSON.stringify(components.map(component => ({ id: component.id, name: component.name, roots: component.paths })))]);
+      [body.repository, revision, JSON.stringify(components.map(component => ({ id: component.id, name: component.name, roots: component.paths })))]);
     }
-    return { repository: body.repository, revision: body.revision, stored: inserted.rowCount === 1 };
+    return { repository: body.repository, revision, stored: inserted.rowCount === 1 };
   } },
   { method: 'GET', path: '/api/architecture', async handle({ url, services }) {
     const repository = url.searchParams.get('repository') || services.repository;
-    const { servingRoot, read, serving, served, row, graph } = await shownArchitecture(services, repository);
+    const { servingRoot, read, serving, served, target, ancestors, row, graph } = await shownArchitecture(services, repository);
+    let readError: string | null = null;
+    if (!graph) {
+      const errorRow = (await services.engine.store.pool.query("SELECT data->>'error' AS error FROM loop_state WHERE scope = 'architecture' AND kind = 'error' AND id = $1", [repository.toLowerCase()])).rows[0];
+      readError = typeof errorRow?.error === 'string' && errorRow.error ? errorRow.error : null;
+    }
     const previous = served && servingRoot ? previousServed(servingRoot, served) : null;
     const rolledBackFrom = previous && read && await read(['merge-base', '--is-ancestor', served!, previous]).then(() => true, () => false) ? previous : null;
     const { rulings, asks } = await readRulings(services, repository);
+    const inAncestors = !!row && ancestors.includes(row.revision);
     return {
       repository, main: serving?.main ?? null, served, shown: row?.revision ?? null,
-      pending: served && row?.revision !== served ? served : null, rolledBackFrom,
-      sameAs: row?.same_as ?? null, graph, rulings, asks,
+      pending: row && target && row.revision !== target && (served || inAncestors) ? target : null, rolledBackFrom,
+      sameAs: row?.same_as ?? null, graph, readError,
+      emptyReason: graph ? null : (readError ? readFailedEmptyReason : defaultEmptyReason),
+      rulings, asks,
       view: graph ? applyRulings(graph, rulings, asks) : null,
     };
   } },

@@ -1,8 +1,8 @@
 // Concern: restarting the master loop — through its supervising unit when one runs it (GY-1603), detached otherwise — and the loop's own exit once stopped.
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { readFile, rename, writeFile } from 'node:fs/promises';
+import { homedir, hostname } from 'node:os';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { localDirectory } from '../onboarding.js';
 import { loopStopTimeoutSeconds, loopUnitDirectory, loopUnitOf, testSuiteHomeGuard, type LoopSupervisorHost } from '../install/loop-unit.js';
@@ -15,6 +15,7 @@ import { installDirectory } from '../install/secrets.js';
 import { installIdFor } from '../install/types.js';
 import { launchdSystemctl } from '../install/launchd.js';
 import { installLauncherPath, resolvedLauncher } from '../install/cli-release.js';
+import { defaultLoginHomeDirs, defaultLoginHomePort, defaultLoginHomeTokenFile, ensureLoginHomeTokenFile, loginHomeUnitContent, loginHomeUnitName } from '../login-home.js';
 
 /** `systemctl --user ARGS`, returning stdout and throwing on a failed command; through the bounded asynchronous runner, since the loop reaches this module (GY-125). */
 export type UserSystemctl = (args: string[], timeoutMs?: number) => Promise<string> | string;
@@ -193,6 +194,27 @@ export async function restartMasterLoop(root: string, config: MasterConfig, lock
     const unsupervised = holder !== null && holder !== found.mainPid ? { pid: holder, result: await stopProcess(holder, timeoutMs) } : null;
     // Blocking: systemd stops the loop (SIGTERM, SIGKILL past TimeoutStopSec) and starts the next before it returns.
     try {
+      // GY-5056: an existing install upgraded via `mainworks upgrade` (`master restart`) starts its login-home lease service.
+      if (canEditUnitDirectory(unitDirectory)) {
+        const home = options.host?.home ?? ((options.host?.env ?? process.env).HOME?.trim() || homedir());
+        const lhPath = join(unitDirectory, loginHomeUnitName);
+        if (!existsSync(lhPath)) {
+          const tokenResult = ensureLoginHomeTokenFile(defaultLoginHomeTokenFile(home));
+          const lhText = loginHomeUnitContent({
+            execPath: process.execPath,
+            cliPath: desiredCli ?? preferredCli(config),
+            host: hostname(),
+            tokenFile: tokenResult.path,
+            homes: defaultLoginHomeDirs(home),
+            bind: '127.0.0.1',
+            port: defaultLoginHomePort,
+          });
+          await mkdir(unitDirectory, { recursive: true });
+          await writeUnitFile(lhPath, lhText);
+          await systemctl(['daemon-reload']);
+          await systemctl(['enable', '--now', loginHomeUnitName]);
+        }
+      }
       await systemctl(['restart', found.unit], (loopStopTimeoutSeconds + 60) * 1000);
       const after = await unitProperties(systemctl, found.unit);
       const started = Number(after.MainPID) || null;

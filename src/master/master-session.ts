@@ -29,6 +29,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { worktreeRoot } from '../install/worktree-root.js';
 import type { MasterSessionState } from '../daemon/state.js';
 import { localLoginHome } from '../model/login-homes.js';
+import { loginHomeRunPrefix } from '../login-home.js';
 import { homedir } from 'node:os';
 import { stateDirectory } from '../install/layout.js';
 import { stableCliPath } from '../install/cli-release.js';
@@ -119,7 +120,9 @@ export async function launchMasterSession(root: string, config: MasterConfig, he
     // Confined exactly as `master start` launches it (GY-1658): the checkout read-only at the OS
     // level, its managed .mainworks state and the shared Git areas writable. A host that cannot
     // apply the confinement refuses the launch; the master is never started unconfined.
-    ({ delivery } = await launchSession({ name, kind, args: [...plan.args, ...(native ? conversationArgs(kind, nativeId, resume) : [])], text: request, workspace: config.herdrWorkspace, label: `Mainworks master · ${config.repository}`, environment: { MAINWORKS_MASTER: '1', ...(config.forPerson ? { MAINWORKS_FOR_PERSON: config.forPerson } : {}), MAINWORKS_URL: config.url, MAINWORKS_HOST_ID: config.hostId, ...plan.environment }, run: watched.run, onPane: (nextPane, nextTab) => { pane = nextPane; tabId = nextTab; }, start: { ...watched.start, directory: root, coordinatorRoot: root, retry, contract: plan.contract, environment: plan.environment, timeoutMs: launchStartMs(config), confinement: 'master', unconfined: config.run.leadSandbox === 'off', masterStateDirectory: dirname(config.credentialFile), stateDirectories, credentialMask: masterCredentialMask(config, runtimeLoginHomes(plan.environment, plan.contract?.homeVariable, plan.kind)), herdrPaths: herdrSessionPaths(config) } }));
+    const conversationDir = native ? (plan.environment[plan.contract?.homeVariable ?? (kind === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME')] ?? plan.home ?? undefined) : undefined;
+    const prefix = plan.loginHome ? loginHomeRunPrefix({ ...plan.loginHome, cliPath: config.cliPath, ...(conversationDir ? { conversationDir } : {}) }) : undefined;
+    ({ delivery } = await launchSession({ name, kind, args: [...plan.args, ...(native ? conversationArgs(kind, nativeId, resume) : [])], text: request, workspace: config.herdrWorkspace, label: `Mainworks master · ${config.repository}`, environment: { MAINWORKS_MASTER: '1', ...(config.forPerson ? { MAINWORKS_FOR_PERSON: config.forPerson } : {}), MAINWORKS_URL: config.url, MAINWORKS_HOST_ID: config.hostId, ...plan.environment }, run: watched.run, onPane: (nextPane, nextTab) => { pane = nextPane; tabId = nextTab; }, start: { ...watched.start, directory: root, coordinatorRoot: root, retry, contract: plan.contract, environment: plan.environment, ...(prefix ? { prefix } : {}), timeoutMs: launchStartMs(config), confinement: 'master', unconfined: config.run.leadSandbox === 'off', masterStateDirectory: dirname(config.credentialFile), stateDirectories, credentialMask: masterCredentialMask(config, runtimeLoginHomes(plan.environment, plan.contract?.homeVariable, plan.kind)), herdrPaths: herdrSessionPaths(config) } }));
     if (native) {
       const discovered = await awaitConversation(kind, plan.environment, root, since, nativeId, launchStartMs(config), request);
       const conversation = { launch, runtime: kind, account: selected.account.name, ...discovered,

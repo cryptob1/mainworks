@@ -8,6 +8,7 @@ import { NOW, board, dashboard } from './helpers/dashboard-fixture.js';
 import WorkPage, { workFilters } from '../web/pages/work.js';
 import WorkDetails from '../web/pages/work-details.js';
 import HomePage from '../web/pages/home.js';
+import { overviewBottleneck } from '../src/model/overview-bottleneck.js';
 import GuidePage from '../web/pages/guide.js';
 import FirstTimeChecklist, { showChecklist } from '../web/components/home-checklist.js';
 
@@ -247,7 +248,7 @@ test('unit:work-state-labels — a Lead hold reads as a plain wait with no overd
   assert.equal(stuckOf(page, 'GY-511'), 'true');
 
   // Overview: holds alone raise no banner; a real blocker does, aged by the oldest blocker.
-  const overview = (list: Work[]) => renderToStaticMarkup(createElement(HomePage, dashboard({ work: list, board: buildBoard(list, NOW) })));
+  const overview = (list: Work[]) => renderToStaticMarkup(createElement(HomePage, dashboard({ work: list, board: buildBoard(list, NOW), status: { bottleneck: overviewBottleneck({}, list, NOW) } })));
   assert.doesNotMatch(visibleText(overview([held, timed])), /Work (blocked|held)/);
   assert.match(visibleText(overview([blocked, held, timed])), /Work blocked · 20m Lead · 1 affected/);
 });
