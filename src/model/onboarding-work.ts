@@ -36,7 +36,8 @@ const placeholderServeCommand = (file: string) => `node -e "require('http').crea
 /** The form written while a repository could hold either declaration name. */
 const eitherNamePlaceholderCommand = (current: string, earlier: string) => `node -e "const fs=require('fs');require('http').createServer((request,response)=>{response.setHeader('content-type','application/json');response.end(fs.readFileSync(fs.existsSync('${current}')?'${current}':'${earlier}'))}).listen(43911,'127.0.0.1')"`;
 export const onboardingServe = {
-  command: placeholderServeCommand(configFile),
+  /** Reads whichever declaration the repository holds when an earlier name is still accepted. */
+  get command() { return configFiles[1] ? eitherNamePlaceholderCommand(configFile, configFiles[1]) : placeholderServeCommand(configFile); },
   url: 'http://127.0.0.1:43911/',
   readySeconds: 60,
 };
