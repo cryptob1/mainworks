@@ -34,7 +34,7 @@ import { livePostmasters, liveServersUnder, stopServersUnder } from '../../src/p
 const inTestFile = /\.test\.[cm]?[jt]s$/.test(process.argv[1] ?? '');
 
 if (inTestFile) {
-  for (const prefix of ['MAINWORKS', 'MAINWORKS'])
+  for (const prefix of ['MAINWORKS', legacyPrefix])
     for (const name of ['VERIFICATION_SLOTS_DIR', 'HEAVY_JOB_PROJECT', 'VERIFICATION_SLOT_HELD']) delete process.env[`${prefix}_${name}`];
   if (!process.env[legacyPrefix + "_DATA_HOME"] && !process.env.MAINWORKS_DATA_HOME) process.env.MAINWORKS_DATA_HOME = resolve(import.meta.dirname, '../../.mainworks/test-data');
 }

@@ -9,7 +9,6 @@ import { git, gitRepo } from './git-repo.js';
 
 const exec = promisify(execFile);
 const defaultLauncher = fileURLToPath(new URL('../../bin/mainworks.mjs', import.meta.url));
-const legacyLauncher = fileURLToPath(new URL('../../bin/mainworks.mjs', import.meta.url));
 
 /** Write relative file paths under `root`, creating parent directories as needed. */
 export async function writeFiles(root: string, files: Record<string, string>) {
@@ -90,10 +89,10 @@ export interface RunCompleteOptions {
   legacy?: boolean;
 }
 
-/** Run `mainworks complete` (or the legacy CLI alias) in `root` with a clean control-plane env. */
+/** Run `mainworks complete` with current or legacy settings in `root` with a clean control-plane env. */
 export async function runComplete(options: RunCompleteOptions) {
   const env: NodeJS.ProcessEnv = { ...process.env };
-  for (const prefix of ['MAINWORKS', 'MAINWORKS']) {
+  for (const prefix of ['MAINWORKS', legacyPrefix]) {
     delete env[`${prefix}_URL`];
     delete env[`${prefix}_TOKEN`];
     delete env[`${prefix}_TOKEN_FILE`];
@@ -101,13 +100,13 @@ export async function runComplete(options: RunCompleteOptions) {
     delete env[`${prefix}_REPOSITORY_ROOT`];
   }
   if (options.legacy) {
-    env.MAINWORKS_URL = options.url;
-    env.MAINWORKS_TOKEN = options.token;
-  } else {
     env[legacyPrefix + "_URL"] = options.url;
     env[legacyPrefix + "_TOKEN"] = options.token;
+  } else {
+    env.MAINWORKS_URL = options.url;
+    env.MAINWORKS_TOKEN = options.token;
   }
-  const bin = options.legacy ? legacyLauncher : defaultLauncher;
+  const bin = defaultLauncher;
   try {
     const out = await exec(process.execPath, [bin, 'complete', options.key, String(options.epoch), '--head', options.head], {
       cwd: options.root,
