@@ -101,7 +101,7 @@ export async function observeHead(git: GitRunner, input: HeadObservationInput): 
       if (file.previousPath) file.previousBaseSha = blobs.get(file.previousPath) ?? null;
     }
   }
-  const configFile = scopeFiles.find(file => file.path === 'graphyard.json' || file.previousPath === 'graphyard.json');
+  const configFile = scopeFiles.find(file => file.path === 'mainworks.json' || file.previousPath === 'mainworks.json');
   if (configFile) {
     const show = async (rev: string, path: string) => {
       const res = await git(['show', `${rev}:${path}`]);

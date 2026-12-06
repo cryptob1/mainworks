@@ -17,7 +17,7 @@ useTestStore('lead-rework-reasons', { repository: 'owner/game', credentials: [] 
   engine.operatorAuthorizer = async (_db, _now, actor) => actor;
 });
 
-const lead: Principal = { id: 'graphyard-master-game-operator', role: 'operator-agent', scope: { repositories: ['owner/game'], workItems: ['*'] } };
+const lead: Principal = { id: 'mainworks-master-game-operator', role: 'operator-agent', scope: { repositories: ['owner/game'], workItems: ['*'] } };
 const tail = '. The verdict stands against the current head, so the item returns to a worker for the next round.';
 
 async function readyItem(title: string) {

@@ -11,7 +11,7 @@ engine.baseBranch = 'main';
 const http = server(engine, [
   { id: 'operator', role: 'admin', sessionKind: 'human', token: 'test-human-operator' },
   { id: 'implementer', role: 'worker', token: 'test-worker-operator' },
-  { id: 'graphyard-merge-writer', role: 'coordinator', token: 'test-merge-writer-operator' },
+  { id: 'mainworks-merge-writer', role: 'coordinator', token: 'test-merge-writer-operator' },
 ]);
 const { url, close } = await listen(http);
 process.send!({ url });

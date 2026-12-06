@@ -47,7 +47,7 @@ test('e2e:ui-overview — full workload, operator and viewer controls, failure a
     const workload = await overviewWorkload(plane.engine);
     const verification = await verifyOverviewDelivery(plane.engine, workload.recent);
     expect((await verification.observe(false)).verification.status).not.toBe('verified');
-    const snapshot = await apiOk(plane.url, 'test-human-operator', 'work-snapshot', { headers: { 'X-Graphyard-View': 'dashboard' } });
+    const snapshot = await apiOk(plane.url, 'test-human-operator', 'work-snapshot', { headers: { 'X-Mainworks-View': 'dashboard' } });
     expect(snapshot.counts.delivered).toBe(4000);
     for (const token of ['test-human-operator', 'test-viewer']) {
       await workload.heartbeat();

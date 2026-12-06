@@ -17,7 +17,7 @@ const H = '5006aaaaaaaa'.padEnd(40, 'a'), B = 'b'.repeat(40);
 const at = '2026-12-05T17:00:00.000Z', now = new Date('2026-12-05T18:00:00.000Z');
 
 function approvedRepair(key: string, proofs: string[]): Work {
-  const candidate = { sha: H, baseSha: B, pr: 0, branch: `graphyard/${key.toLowerCase()}-1`, author: 'worker-1' };
+  const candidate = { sha: H, baseSha: B, pr: 0, branch: `mainworks/${key.toLowerCase()}-1`, author: 'worker-1' };
   const item = workFixture({
     id: randomUUID(), key, title: `Base branch main fails test test: ${key}`, type: 'bug', priority: 1, stage: 'test', revision: 3, epoch: 1,
     criteria: [{ id: 'AC-1', text: 'The test passes', proofs: ['unit:fix'] }, { id: 'AC-2', text: 'The batch gate passes again', proofs }],

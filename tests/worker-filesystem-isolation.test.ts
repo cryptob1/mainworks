@@ -61,7 +61,7 @@ async function fixture(maskedCoordinator = false) {
   writeFileSync(join(config, 'operator.token'), 'operator-secret');
   writeFileSync(join(runtime, 'login'), 'own-login');
   writeFileSync(join(config, 'worker.token'), 'own-token');
-  writeFileSync(join(root, '.gitignore'), '.graphyard/\n');
+  writeFileSync(join(root, '.gitignore'), '.mainworks/\n');
   writeFileSync(join(root, 'package.json'), JSON.stringify({ scripts: {
     build: `node -e "require('fs').writeFileSync('built', 'built')"`,
     test: `node -e "if(require('fs').readFileSync('built','utf8') !== 'built') process.exit(1)"`,
@@ -70,8 +70,8 @@ async function fixture(maskedCoordinator = false) {
   appendFileSync(join(root, '.git', 'config'), '[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false\n');
   await gitAsync(root, 'add', '-A');
   await gitAsync(root, 'commit', '-q', '-m', 'base');
-  const worktree = join(root, '.graphyard', 'worktrees', 'worker');
-  await gitAsync(root, 'worktree', 'add', '-qb', 'graphyard/gy-3045-1', worktree);
+  const worktree = join(root, '.mainworks', 'worktrees', 'worker');
+  await gitAsync(root, 'worktree', 'add', '-qb', 'mainworks/gy-3045-1', worktree);
   prepareConfinedGitPaths(root);
   const mask = { configHome: config, extraPaths: [], own: [join(config, 'worker.token'), runtime], cli: [] };
   const wrapper = readOnlyMountWrapper({ coordinatorRoot: root, sessionDirectory: worktree, credentialMask: mask, secretsBus: null, writable: [slots] });
@@ -290,7 +290,7 @@ test('integration:worker-home-deletion-regression — cold-cache dashboard trial
   writeFileSync(join(f.root, 'browser.cjs'), `
     const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
     assert.equal(fs.readFileSync('built', 'utf8'), 'built');
-    assert.equal(process.env.PLAYWRIGHT_BROWSERS_PATH, '/opt/graphyard-browsers');
+    assert.equal(process.env.PLAYWRIGHT_BROWSERS_PATH, '/opt/mainworks-browsers');
     assert.throws(() => fs.writeFileSync(path.join(process.env.PLAYWRIGHT_BROWSERS_PATH, 'write-probe'), 'bad'), error => error.code === 'EROFS');
     assert.equal(process.env.npm_config_cache, path.join(process.env.HOME, '.npm'));
     const profile = path.join(process.env.XDG_CACHE_HOME, 'browser-profile');
@@ -576,8 +576,8 @@ describe('master-start', { concurrency: true }, () => {
       `);
       chmodSync(executable, 0o700);
       await gitAsync(f.root, 'remote', 'add', 'origin', 'https://github.com/owner/project.git');
-      await installedMaster('worker-filesystem-isolation', { root: f.root, input: { url: 'https://graphyard.example', token: 'fixture-token-'.padEnd(40, 'x'),
-        cliPath: join(process.cwd(), 'bin/graphyard.mjs'), credentialDirectory: f.config } });
+      await installedMaster('worker-filesystem-isolation', { root: f.root, input: { url: 'https://mainworks.example', token: 'fixture-token-'.padEnd(40, 'x'),
+        cliPath: join(process.cwd(), 'bin/mainworks.mjs'), credentialDirectory: f.config } });
       prepared.set(key, { f, variable, login, bin });
     }));
   });

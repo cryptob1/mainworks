@@ -140,4 +140,3 @@ mainworks lead slack connect CHANNEL-ID YOUR-SLACK-ID
 - [Running several projects on one server](docs/shared-server.md)
 - [Contributing](AGENTS.md) · [Apache 2.0](LICENSE)
 
-Mainworks was previously called Graphyard; the `graphyard` command and settings still work.

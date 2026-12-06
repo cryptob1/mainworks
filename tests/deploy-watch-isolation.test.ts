@@ -54,9 +54,9 @@ test('unit:deploy-health-expects-deployed-commit — a checkout whose HEAD anoth
 test('unit:deploy-unit-has-own-checkout — the deploy unit names a checkout under its install\'s own directory, never the operator\'s source checkout, and two installs on one host get two', async () => {
   const { deployUnitText } = await import('../src/install/loop-unit.js');
   const home = await temporaryDirectory('deploy-unit-home'), source = await temporaryDirectory('deploy-unit-source');
-  withEnv({ GRAPHYARD_CONFIG_HOME: home }, () => {
+  withEnv({ MAINWORKS_CONFIG_HOME: home }, () => {
     const checkouts = ['owner/one', 'owner/two'].map(repository => {
-      const text = deployUnitText({ root: source, cliPath: join(source, 'bin', 'graphyard.mjs'), repository });
+      const text = deployUnitText({ root: source, cliPath: join(source, 'bin', 'mainworks.mjs'), repository });
       const checkout = /^ExecStart=.* upgrade --watch --checkout (\S+)$/m.exec(text)?.[1];
       // Short refusal: dumping the unit text against the base fills spawnSync's pipe and deadlocks verify.
       assert.ok(checkout, 'deploy unit ExecStart must name --checkout');

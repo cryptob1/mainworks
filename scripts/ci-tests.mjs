@@ -9,7 +9,7 @@
 // modules it imports (static and literal dynamic imports), and through each only on the top-level
 // declarations the names it takes reach — a class method once reached code reads its name — and on
 // the paths a test or test helper reads as data (`'../docs/x.md'`, `join(root, 'e2e/cases')`). With
-// a base revision (GRAPHYARD_SELECTION_BASE), a changed file selects only the tests needing the
+// a base revision (MAINWORKS_SELECTION_BASE), a changed file selects only the tests needing the
 // declarations its diff touches.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -683,10 +683,10 @@ function selectWhole(changed, map, tests, declarations) {
 if (isMainThread && process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [command, ...args] = process.argv.slice(2);
   if (command === 'affected') {
-    // GRAPHYARD_SELECTION_BASE (the merge writer's trial sets its base tip) narrows each changed file to the declarations its diff touches.
-    const base = process.env.GRAPHYARD_SELECTION_BASE;
-    // GRAPHYARD_SELECTION_IMPORTERS (an item's trial, never the batch gate) narrows the selection to the tests importing a changed file directly.
-    const tests = listTestFiles(), selection = selectAffected(args, dependencyMap(repositoryRoot, tests, args), tests, base ? changedDeclarations(args, base) : undefined, base && process.env.GRAPHYARD_SELECTION_IMPORTERS ? changedExports(args, base) : undefined);
+    // MAINWORKS_SELECTION_BASE (the merge writer's trial sets its base tip) narrows each changed file to the declarations its diff touches.
+    const base = process.env.MAINWORKS_SELECTION_BASE;
+    // MAINWORKS_SELECTION_IMPORTERS (an item's trial, never the batch gate) narrows the selection to the tests importing a changed file directly.
+    const tests = listTestFiles(), selection = selectAffected(args, dependencyMap(repositoryRoot, tests, args), tests, base ? changedDeclarations(args, base) : undefined, base && process.env.MAINWORKS_SELECTION_IMPORTERS ? changedExports(args, base) : undefined);
     // The files follow in both modes, so the merge writer's trial runs exactly this selection; an empty one runs nothing.
     console.log(`${selection.mode}: ${selection.reason}`); if (selection.files.length) console.log(selection.files.join('\n'));
   } else {

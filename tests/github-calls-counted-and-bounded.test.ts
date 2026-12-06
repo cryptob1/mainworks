@@ -74,7 +74,7 @@ async function fixture(label: string, credential: 'token' | 'deploy key', run: R
 function countedReads(f: Awaited<ReturnType<typeof fixture>>, state: DaemonState, url: string, waits: number[],
   options: { run?: typeof defaultChildRun; environment?: Record<string, string | undefined>; now?: () => number; sleep?: (ms: number) => Promise<void> } = {}) {
   return mergeWriterReads(f.config, f.checkout, options.run ?? defaultChildRun, { base: join(f.directory, 'managed'), record: async () => {},
-    environment: options.environment ?? { PATH: process.env.PATH!, GRAPHYARD_MERGE_WRITER_GIT_URL: url }, now: options.now,
+    environment: options.environment ?? { PATH: process.env.PATH!, MAINWORKS_MERGE_WRITER_GIT_URL: url }, now: options.now,
     github: { state, sleep: options.sleep ?? (async ms => { waits.push(ms); }) }, githubApi: url });
 }
 

@@ -26,7 +26,7 @@ useTestStore('move_checks_cli_path', {
 test('integration:install-move-checks-cli-path — checks config.cliPath on target when outside copied directories before stopping anything', async () => {
   const scratch = await temporaryDirectory('move-checks-cli-path');
   const xdgConfig = join(scratch, 'xdg');
-  const configHome = join(xdgConfig, 'graphyard');
+  const configHome = join(xdgConfig, 'mainworks');
   const units = join(xdgConfig, 'systemd', 'user');
   const sshBin = join(scratch, 'ssh-bin');
 
@@ -34,7 +34,7 @@ test('integration:install-move-checks-cli-path — checks config.cliPath on targ
   await mkdir(join(directory, 'postgres'), { recursive: true });
   await standInSource(sshBin);
 
-  const masterFile = join(root, '.graphyard', 'master.json');
+  const masterFile = join(root, '.mainworks', 'master.json');
   const writeMaster = async (cliPath: string) => {
     await atomicPrivateWrite(masterFile, { ...JSON.parse(await readFile(masterFile, 'utf8')), cliPath });
   };
@@ -45,7 +45,7 @@ test('integration:install-move-checks-cli-path — checks config.cliPath on targ
 
   // 1. cliPath outside copied directories and missing on target: --plan, move, and move --start
   // refuse in one line naming the path and fix, with no unit stopped and no account re-pointed.
-  const externalCliPath = join(scratch, 'external-cli', 'bin', 'graphyard.mjs');
+  const externalCliPath = join(scratch, 'external-cli', 'bin', 'mainworks.mjs');
   await writeMaster(externalCliPath);
 
   const stoppedMissing = stopRecorder();
@@ -79,7 +79,6 @@ test('integration:install-move-checks-cli-path — checks config.cliPath on targ
       FAKE_TARGET_BIN: readyBin,
       XDG_CONFIG_HOME: xdgConfig,
       MAINWORKS_CONFIG_HOME: configHome,
-      GRAPHYARD_CONFIG_HOME: configHome,
     };
     const { stdout: planStdout } = await execFileAsync(process.execPath, [launcher, 'install', 'move', '--to', 'target-host', '--plan'], { cwd: root, env: cliEnv });
     assert.ok(planStdout.includes(externalCliPath), `CLI --plan output must name ${externalCliPath}: ${planStdout}`);
@@ -115,8 +114,8 @@ test('integration:install-move-checks-cli-path — checks config.cliPath on targ
 
   // 4. cliPath inside copied directories (checkout root or install directory) is NOT checked on the target.
   for (const [label, insideCliPath] of [
-    ['root', join(root, 'bin', 'graphyard.mjs')],
-    ['install-dir', join(directory, 'deploy', 'build', 'bin', 'graphyard.mjs')],
+    ['root', join(root, 'bin', 'mainworks.mjs')],
+    ['install-dir', join(directory, 'deploy', 'build', 'bin', 'mainworks.mjs')],
   ] as const) {
     await writeMaster(insideCliPath);
     const sshLog = join(scratch, `ssh-inside-${label}.log`);

@@ -13,7 +13,7 @@ import { listen } from './helpers/http-server.js';
 // link. The launcher answers a subcommand's help flag itself, so neither command runs.
 
 const exec = promisify(execFile);
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 
 test("unit:tests/cli-subcommand-help.test.ts — login --help and open -h print the command's help and never call signInLink", async () => {
   // signInLink mints its link with POST /api/sign-in-links, so any request this stub receives is
@@ -29,7 +29,7 @@ test("unit:tests/cli-subcommand-help.test.ts — login --help and open -h print 
   const bin = join(cwd, 'bin');
   await mkdir(bin);
   for (const opener of ['xdg-open', 'open']) { const path = join(bin, opener); await writeFile(path, '#!/bin/sh\nexit 1\n'); await chmod(path, 0o755); }
-  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, GRAPHYARD_TOKEN: 'fixture', GRAPHYARD_URL: url };
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, MAINWORKS_TOKEN: 'fixture', MAINWORKS_URL: url };
   const helpOf = (name: string) => commands.find(entry => entry.name === name)!.help.join('\n');
   try {
     const login = await exec(process.execPath, [launcher, 'login', '--help'], { cwd, env });

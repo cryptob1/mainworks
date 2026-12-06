@@ -174,7 +174,6 @@ test('integration:install-move-start-and-roll-back — --start starts target ove
       FAKE_TARGET_BIN: targetBin,
       FAKE_TARGET_LOG: targetLog,
       MAINWORKS_CONFIG_HOME: configHome,
-      GRAPHYARD_CONFIG_HOME: configHome,
     }, () => execFileAsync(process.execPath, [launcher, 'install', 'move', '--to', 'target-host', '--plan', '--start'], { cwd: root }));
     const parsed = JSON.parse(stdout);
     assert.equal(parsed.applied, false);

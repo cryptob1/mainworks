@@ -31,7 +31,7 @@ const execStartLauncher = (unitText: string) => {
 test('integration:loop-unit-pins-own-cli — writing or refreshing a second install created from the first install\'s CLI pins ExecStart under its own config directory, and release cleanup keeps any release a loop unit names', async t => {
   const scratch = realpathSync(await temporaryDirectory('loop-unit-pins-own-cli'));
   const home = join(scratch, 'home');
-  const configHome = join(home, '.config', 'graphyard');
+  const configHome = join(home, '.config', 'mainworks');
   const unitDirectory = join(home, '.config', 'systemd', 'user');
   const installA = join(configHome, 'cryptob1-cortex');
   const installB = join(configHome, 'hello-huck-ohuck');
@@ -43,8 +43,7 @@ test('integration:loop-unit-pins-own-cli — writing or refreshing a second inst
   patchEnv({
     HOME: home,
     XDG_CONFIG_HOME: join(home, '.config'),
-    GRAPHYARD_CONFIG_HOME: configHome,
-    MAINWORKS_CONFIG_HOME: undefined,
+    MAINWORKS_CONFIG_HOME: configHome,
   }, t);
 
 
@@ -54,25 +53,25 @@ test('integration:loop-unit-pins-own-cli — writing or refreshing a second inst
   const commits: string[] = [];
   for (let index = 1; index <= 4; index += 1) {
     mkdirSync(join(source, 'bin'), { recursive: true });
-    writeFileSync(join(source, 'bin', 'graphyard.mjs'), `#!/usr/bin/env node\n// release ${index}\n`);
-    git(source, 'add', 'bin/graphyard.mjs');
+    writeFileSync(join(source, 'bin', 'mainworks.mjs'), `#!/usr/bin/env node\n// release ${index}\n`);
+    git(source, 'add', 'bin/mainworks.mjs');
     git(source, 'commit', '--quiet', '-m', `release ${index}`);
     commits.push(git(source, 'rev-parse', 'HEAD'));
   }
 
-  const storeA = join(installA, 'deploy', 'build', '.graphyard', 'cli-releases');
+  const storeA = join(installA, 'deploy', 'build', '.mainworks', 'cli-releases');
   mkdirSync(storeA, { recursive: true });
   const copiesA = commits.map((commit, index) => {
     const path = join(storeA, commit);
     git(source, 'worktree', 'add', '--detach', '--quiet', path, commit);
-    mkdirSync(join(path, '.graphyard'), { recursive: true });
-    writeFileSync(join(path, '.graphyard', 'cli-ready'), commit);
+    mkdirSync(join(path, '.mainworks'), { recursive: true });
+    writeFileSync(join(path, '.mainworks', 'cli-ready'), commit);
     const readyAt = 1_700_000_000 + index * 3_600;
-    utimesSync(join(path, '.graphyard', 'cli-ready'), readyAt, readyAt);
+    utimesSync(join(path, '.mainworks', 'cli-ready'), readyAt, readyAt);
     return path;
   });
   await publishCliRelease(installA, source, commits[3]!);
-  const cliFromA = join(copiesA[3]!, 'bin', 'graphyard.mjs');
+  const cliFromA = join(copiesA[3]!, 'bin', 'mainworks.mjs');
 
   const stubHost = () => ({
     home,
@@ -81,8 +80,8 @@ test('integration:loop-unit-pins-own-cli — writing or refreshing a second inst
   });
 
   // 2. Writing install B's loop unit from install A's CLI pins ExecStart under install B's own directory.
-  await mkdir(join(rootB, '.graphyard'), { recursive: true });
-  await writeFile(join(rootB, '.graphyard', 'master.json'), JSON.stringify({ repository: 'hello-huck/ohuck', cliPath: cliFromA }));
+  await mkdir(join(rootB, '.mainworks'), { recursive: true });
+  await writeFile(join(rootB, '.mainworks', 'master.json'), JSON.stringify({ repository: 'hello-huck/ohuck', cliPath: cliFromA }));
   const created = await installLoopSupervisor(
     { root: rootB, cliPath: cliFromA, repository: 'hello-huck/ohuck', intervalSeconds: 20, execPath: '/usr/bin/node', installDir: installB },
     stubHost(),
@@ -110,10 +109,10 @@ test('integration:loop-unit-pins-own-cli — writing or refreshing a second inst
 
   // 3. Refreshing a second install whose unit was originally created pointing at install A's CLI
   //    rewrites ExecStart onto a CLI release under its own config directory.
-  await mkdir(join(rootBRefresh, '.graphyard'), { recursive: true });
-  await writeFile(join(rootBRefresh, '.graphyard', 'master.json'), JSON.stringify({ repository: 'hello-huck/ohuck-refresh', cliPath: cliFromA }));
+  await mkdir(join(rootBRefresh, '.mainworks'), { recursive: true });
+  await writeFile(join(rootBRefresh, '.mainworks', 'master.json'), JSON.stringify({ repository: 'hello-huck/ohuck-refresh', cliPath: cliFromA }));
   const refreshUnits = perInstallUnits('hello-huck/ohuck-refresh');
-  await writeFile(join(rootBRefresh, '.graphyard', 'units.json'), JSON.stringify(refreshUnits));
+  await writeFile(join(rootBRefresh, '.mainworks', 'units.json'), JSON.stringify(refreshUnits));
   const refreshUnitPath = join(unitDirectory, refreshUnits.master);
   await mkdir(unitDirectory, { recursive: true });
   await writeFile(
@@ -144,8 +143,8 @@ test('integration:loop-unit-pins-own-cli — writing or refreshing a second inst
 
   // 4. Release cleanup never removes a release that any loop unit on the machine names,
   //    while still removing older releases nothing names.
-  const pinnedUnitPath = join(unitDirectory, 'graphyard-master-pinned-other.service');
-  await writeFile(pinnedUnitPath, `[Service]\nWorkingDirectory=${scratch}\nExecStart=/usr/bin/node ${join(copiesA[0]!, 'bin', 'graphyard.mjs')} master run\n`);
+  const pinnedUnitPath = join(unitDirectory, 'mainworks-master-pinned-other.service');
+  await writeFile(pinnedUnitPath, `[Service]\nWorkingDirectory=${scratch}\nExecStart=/usr/bin/node ${join(copiesA[0]!, 'bin', 'mainworks.mjs')} master run\n`);
   const swept = await sweepCliReleases(installA, run);
   assert.equal(existsSync(copiesA[0]!), true, 'release named by a loop unit on the machine must be kept');
   assert.equal(existsSync(copiesA[1]!), false, 'old release not named by any unit or live process is removed');

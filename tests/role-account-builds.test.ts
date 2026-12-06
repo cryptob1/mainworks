@@ -27,9 +27,9 @@ import { apiOk } from './helpers/api.js';
 // all; a stub-runtime account placed first in the worker role takes the first ready item through
 // the real control plane, registry, loop cycle, claim and headless dispatch. The only substitute is
 // the runtime's model executable, which records its start and submits its head.
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
 const token = (principal: Principal) => `${principal.id}-token-${'x'.repeat(32)}`;
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const accounts = ['stub-a', 'other-b'];
 let store: Store, registry: AgentRegistry;
 let root: string, scratch: string, bin: string, url: string;
@@ -37,8 +37,8 @@ const homes = new Map<string, string>();
 
 useTestStore('role-account-builds', { credentials: [{ ...coordinator, token: token(coordinator) }] }, async ctx => {
   ({ store, url } = ctx);
-  await mkdir(join(process.cwd(), '.graphyard'), { recursive: true });
-  scratch = await temporaryDirectory('role-account-builds', join(process.cwd(), '.graphyard'));
+  await mkdir(join(process.cwd(), '.mainworks'), { recursive: true });
+  scratch = await temporaryDirectory('role-account-builds', join(process.cwd(), '.mainworks'));
   root = await temporaryDirectory('coordinator', scratch);
   bin = await temporaryDirectory('bin', scratch);
   ctx.engine.gitRunner = gitRunnerFor(root);
@@ -62,7 +62,7 @@ fs.writeFileSync('change.txt', 'done\\n');
 execFileSync('git', ['add', '-A']);
 execFileSync('git', ['-c', 'user.name=w', '-c', 'user.email=w@example.invalid', 'commit', '-qm', 'work']);
 const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-await fetch(process.env.GRAPHYARD_URL + '/api/work/' + key + '/submit', { method: 'POST', headers: { Authorization: 'Bearer ' + fs.readFileSync(process.env.GRAPHYARD_TOKEN_FILE, 'utf8').trim(), 'Content-Type': 'application/json', 'Idempotency-Key': key + ':' + epoch }, body: JSON.stringify({ epoch: Number(epoch), head }) });
+await fetch(process.env.MAINWORKS_URL + '/api/work/' + key + '/submit', { method: 'POST', headers: { Authorization: 'Bearer ' + fs.readFileSync(process.env.MAINWORKS_TOKEN_FILE, 'utf8').trim(), 'Content-Type': 'application/json', 'Idempotency-Key': key + ':' + epoch }, body: JSON.stringify({ epoch: Number(epoch), head }) });
 `, { mode: 0o755 });
     runtimes.push({ name, launch: { kind: name, args: [], headlessArgs: ['one-task', '--prompt', '{request}'], environment: { PATH: `${bin}:/usr/bin:/bin`, HOME: home }, homeVariable: 'RUNTIME_HOME', modelFlag: '--model' } });
     fleet.push({ enabled: true, maxSessions: null, name, runtime: name, model: 'fixture', credential: { host: hostId, home } });

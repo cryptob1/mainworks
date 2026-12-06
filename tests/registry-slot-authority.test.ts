@@ -31,7 +31,7 @@ const client = (): FleetClient => ({
   observe: request => registry.observe(actor, request, randomUUID()),
 });
 async function executor(label: string) {
-  return (await loopConfigWithToken(label, { url: 'https://unused.example', hostId, cliPath: join(root, 'graphyard.mjs'), masterAgentName: 'master', githubAppId: undefined }, 'fixture-token')).config;
+  return (await loopConfigWithToken(label, { url: 'https://unused.example', hostId, cliPath: join(root, 'mainworks.mjs'), masterAgentName: 'master', githubAppId: undefined }, 'fixture-token')).config;
 }
 
 test('unit:registry-slot-authority — independent loops racing for the last slot launch once; local names and logs grant no capacity', async () => {

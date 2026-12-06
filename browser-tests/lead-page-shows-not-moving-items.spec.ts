@@ -44,8 +44,8 @@ for (const width of [390, 1280]) {
       return route.fulfill({ json: demoAnswer(state, url.pathname.slice('/api/'.length), url.searchParams) });
     });
     await page.addInitScript(() => {
-      localStorage.setItem('graphyard.theme', 'daylight');
-      localStorage.setItem('graphyard-token', 'demo-token');
+      localStorage.setItem('mainworks.theme', 'daylight');
+      localStorage.setItem('mainworks-token', 'demo-token');
     });
 
     await page.goto('/#lead');
@@ -137,8 +137,8 @@ test('e2e:lead-page-shows-not-moving-items — 5+ not-moving items at 390x844 ne
     return route.fulfill({ json: body });
   });
   await page.addInitScript(() => {
-    localStorage.setItem('graphyard.theme', 'daylight');
-    localStorage.setItem('graphyard-token', 'demo-token');
+    localStorage.setItem('mainworks.theme', 'daylight');
+    localStorage.setItem('mainworks-token', 'demo-token');
   });
 
   await page.goto('/#lead');

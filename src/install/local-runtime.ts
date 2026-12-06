@@ -1,3 +1,4 @@
+import { installedDatabaseIdentity } from './legacy-names.js';
 // The local provider's supervised process (GY-1500): the control plane on this machine against an
 // embedded Postgres cluster, with no Docker. One process owns both: it starts the cluster under the
 // install directory, migrates through the same Store `mainworks db migrate` uses, then serves. On
@@ -18,10 +19,10 @@ import { pathToFileURL } from 'node:url';
 import pg from 'pg';
 import { Store } from '../store.js';
 
-export const LOCAL_DATABASE = 'graphyard';
-export const LOCAL_USER = 'graphyard';
+export const LOCAL_DATABASE = 'mainworks';
+export const LOCAL_USER = 'mainworks';
 
-/** Everything the local provider keeps under the install directory (~/.config/graphyard/INSTALL). */
+/** Everything the local provider keeps under the install directory (~/.config/mainworks/INSTALL). */
 export interface LocalPaths {
   directory: string;
   /** 0700: the cluster's data directory, its password file and its port. */
@@ -144,12 +145,12 @@ export async function startCluster(paths: LocalPaths, port: number, binaries?: P
 }
 
 /** Creates the mainworks database on a fresh cluster, as a copy of `template` when named; an existing one is kept. */
-export async function ensureDatabase(password: string, port: number, template?: string) {
-  const client = new pg.Client({ host: '127.0.0.1', port, user: LOCAL_USER, password, database: 'postgres' });
+export async function ensureDatabase(password: string, port: number, template?: string, identity = installedDatabaseIdentity()) {
+  const client = new pg.Client({ host: '127.0.0.1', port, user: identity.user, password, database: 'postgres' });
   await client.connect();
   try {
-    const found = await client.query('SELECT 1 FROM pg_database WHERE datname = $1', [LOCAL_DATABASE]);
-    if (!found.rowCount) await client.query(`CREATE DATABASE ${LOCAL_DATABASE}${template ? ` TEMPLATE ${client.escapeIdentifier(template)}` : ''}`);
+    const found = await client.query('SELECT 1 FROM pg_database WHERE datname = $1', [identity.database]);
+    if (!found.rowCount) await client.query(`CREATE DATABASE ${client.escapeIdentifier(identity.database)}${template ? ` TEMPLATE ${client.escapeIdentifier(template)}` : ''}`);
   } finally { await client.end(); }
 }
 
@@ -201,7 +202,7 @@ export async function startLocalRuntime(directory: string, options: { serve?: Se
   await initialiseCluster(paths, binaries);
   const cluster = await startCluster(paths, port, binaries, options.log);
   try {
-    await ensureDatabase(password, port, options.template);
+    await ensureDatabase(password, port, options.template, installedDatabaseIdentity(environment.DATABASE_URL));
     const databaseUrl = environment.DATABASE_URL ?? localDatabaseUrl(password, port);
     await migrate(databaseUrl);
     const served = await (options.serve ?? serveControlPlane)({ ...environment, DATABASE_URL: databaseUrl });

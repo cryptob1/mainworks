@@ -17,7 +17,7 @@ import { untilWritten } from './helpers/until.js';
  * CLI is passed over: the command names the mismatch and takes the detached restart.
  */
 
-const unit = 'graphyard-master.service';
+const unit = 'mainworks-master.service';
 
 async function install() {
   const { root } = await gitRepo({ label: 'execstart-root' }), home = await temporaryDirectory('execstart-home');

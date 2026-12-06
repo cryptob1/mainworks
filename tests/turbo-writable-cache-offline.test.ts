@@ -7,7 +7,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 // GY-4418: tests/turbo-writable-cache.test.ts must make no network request, even with a cold npm
 // cache and an unreachable registry. Pre-creating empty _npx and pnpm-store directories also
-// prevents the pre-GY-4418 code from masking a network fetch by copying /opt/graphyard-pnpm-cache.
+// prevents the pre-GY-4418 code from masking a network fetch by copying /opt/mainworks-pnpm-cache.
 test('unit:turbo-writable-cache-offline — tests/turbo-writable-cache.test.ts passes with the npm registry unreachable and a cold cache', async () => {
   const cache = await temporaryDirectory('turbo-writable-cache-offline-cache');
   await mkdir(join(cache, '_npx'), { recursive: true });

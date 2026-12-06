@@ -39,8 +39,8 @@ test('e2e:reclaim-readonly-worktree — the loop removes an ended attempt\'s wor
   await ok(operator, `work/${filed.id}/ready`, {});
 
   const { git } = await gitRepo({ root: install, files: { '.gitignore': 'scratch/\n' } });
-  const branch = `graphyard/${filed.key.toLowerCase()}-1`;
-  const worktree = join(install, '.graphyard', 'worktrees', `${filed.key}-1`);
+  const branch = `mainworks/${filed.key.toLowerCase()}-1`;
+  const worktree = join(install, '.mainworks', 'worktrees', `${filed.key}-1`);
   await mkdir(dirname(worktree), { recursive: true });
   git('worktree', 'add', '-q', '-b', branch, worktree);
   // An npm install the attempt left under its ignored scratch: nested directories at 0555, with files.
@@ -59,8 +59,8 @@ test('e2e:reclaim-readonly-worktree — the loop removes an ended attempt\'s wor
   await ok(worker, `work/${filed.id}/workspace`, { epoch: claimed.epoch, host: HOST, path: worktree, branch });
   await new Promise(resolve => setTimeout(resolve, 1_200)); // the one-second lease lapses: the attempt has ended
 
-  const config = loopConfig({ url, credentialFile: join(install, 'coordinator.token'), cliPath: '/bin/graphyard', repository: 'owner/reclaim-readonly', hostId: HOST, masterAgentName: 'graphyard-master-reclaim', githubAppId: undefined });
-  const snapshot = () => apiOk(url, token(coordinator), 'work-snapshot', { headers: { 'X-Graphyard-View': 'coordination' } }) as Promise<{ work: Work[]; now: string }>;
+  const config = loopConfig({ url, credentialFile: join(install, 'coordinator.token'), cliPath: '/bin/mainworks', repository: 'owner/reclaim-readonly', hostId: HOST, masterAgentName: 'mainworks-master-reclaim', githubAppId: undefined });
+  const snapshot = () => apiOk(url, token(coordinator), 'work-snapshot', { headers: { 'X-Mainworks-View': 'coordination' } }) as Promise<{ work: Work[]; now: string }>;
   const real = daemonEffects(install, config, { snapshot, mutate: async () => undefined });
   let removals = 0;
   const effects = {

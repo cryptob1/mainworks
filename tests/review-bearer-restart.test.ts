@@ -15,7 +15,7 @@ const fresh = () => randomBytes(32).toString('hex');
 const now = () => new Date().toISOString();
 const expiresAt = () => new Date(Date.now() + 3_600_000).toISOString();
 function item(key: string): Work {
-  const candidate = { sha: H, baseSha: B, pr: 7, branch: 'graphyard/gy-7-1', author: 'implementer' };
+  const candidate = { sha: H, baseSha: B, pr: 7, branch: 'mainworks/gy-7-1', author: 'implementer' };
   return workFixture({ id: randomUUID(), key, priority: 1, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:works'] }],
     stage: 'review', revision: 3, createdAt: now(), updatedAt: now(), stageEnteredAt: now(), epoch: 1, candidate, submission: { epoch: 1, pr: 7 }, gates: [], implementers: ['implementer'],
     observation: { source: 'control-plane', at: now(), candidate, checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: false,

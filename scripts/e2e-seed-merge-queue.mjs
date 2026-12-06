@@ -4,13 +4,13 @@
 //   node --import tsx scripts/e2e-seed-merge-queue.mjs
 //
 // Run from the checkout scripts/e2e-serve.mjs serves: it reads the database URL that serve wrote to
-// .graphyard/e2e-serve-PORT.json. Re-running refreshes the flight's step instant.
+// .mainworks/e2e-serve-PORT.json. Re-running refreshes the flight's step instant.
 import { readFile } from 'node:fs/promises';
 import pg from 'pg';
 import { mergeOne, mergeRecordKinds } from '../src/merge-writer/executor.ts';
 import { foldMergeLedger } from '../src/model-boundary/merge-ledger.ts';
 
-const { databaseUrl } = JSON.parse(await readFile(`.graphyard/e2e-serve-${new URL(process.env.TARGET_URL ?? 'http://127.0.0.1:4391').port}.json`, 'utf8'));
+const { databaseUrl } = JSON.parse(await readFile(`.mainworks/e2e-serve-${new URL(process.env.TARGET_URL ?? 'http://127.0.0.1:4391').port}.json`, 'utf8'));
 const now = new Date().toISOString(), filed = '2020-01-01T00:00:00.000Z', base = 'b'.repeat(40);
 const head = n => String(n).repeat(40);
 const item = (n, key, fields = {}) => ({
@@ -22,10 +22,10 @@ const item = (n, key, fields = {}) => ({
   // A real submitted head: its workspace and a current control-plane observation over a normal-risk
   // delta, so the control plane's own evaluation keeps the build and review gates passing and the
   // head stays in the merge queue instead of being dropped as unsubmitted.
-  workspaces: [{ host: 'e2e', path: '/tmp/graphyard-e2e/merge-queue', branch: `graphyard/e2e-${n}`, epoch: 1, owner: 'e2e-worker' }],
-  candidate: { sha: head(n), baseSha: base, pr: n, branch: `graphyard/e2e-${n}`, author: 'e2e-worker', createdAt: filed },
+  workspaces: [{ host: 'e2e', path: '/tmp/mainworks-e2e/merge-queue', branch: `mainworks/e2e-${n}`, epoch: 1, owner: 'e2e-worker' }],
+  candidate: { sha: head(n), baseSha: base, pr: n, branch: `mainworks/e2e-${n}`, author: 'e2e-worker', createdAt: filed },
   submission: { epoch: 1, sha: head(n), at: filed },
-  observation: { source: 'control-plane', candidate: { sha: head(n), baseSha: base, pr: n, branch: `graphyard/e2e-${n}`, author: 'e2e-worker', createdAt: filed },
+  observation: { source: 'control-plane', candidate: { sha: head(n), baseSha: base, pr: n, branch: `mainworks/e2e-${n}`, author: 'e2e-worker', createdAt: filed },
     checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: false, files: ['src/change.mjs'], at: filed },
   gates: [{ name: 'ready', passed: true, reasons: [] }, { name: 'build', passed: true, reasons: [] }, { name: 'review', passed: true, reasons: [] },
     { name: 'test', passed: false, reasons: [`merge writer has not trialled ${head(n).slice(0, 12)} on ${base.slice(0, 12)}`] }],

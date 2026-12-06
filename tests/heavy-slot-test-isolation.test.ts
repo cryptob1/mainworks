@@ -18,12 +18,12 @@ const root = join(import.meta.dirname, '..');
 
 /** Run a test file as a session does — bare, carrying the host's slot directory — and answer every holder label the directory ever showed. */
 async function sessionTestRun(file: string) {
-  const home = await temporaryDirectory('heavy-slot-home'), slots = join(home, '.local/share/graphyard/heavy-jobs');
+  const home = await temporaryDirectory('heavy-slot-home'), slots = join(home, '.local/share/mainworks/heavy-jobs');
   mkdirSync(slots, { recursive: true });
   writeFileSync(join(slots, 'limit'), '1\n');
-  const { NODE_TEST_CONTEXT: _context, GRAPHYARD_DATA_HOME: _data, MAINWORKS_DATA_HOME: _renamed, ...environment } = process.env;
+  const { NODE_TEST_CONTEXT: _context, MAINWORKS_DATA_HOME: _data, MAINWORKS_DATA_HOME: _renamed, ...environment } = process.env;
   const child = spawn(process.execPath, ['--import', 'tsx', '--test', file], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...environment, HOME: home, [slotsDirectoryVariable]: slots, GRAPHYARD_HEAVY_JOB_PROJECT: 'owner/host' } });
+    env: { ...environment, HOME: home, [slotsDirectoryVariable]: slots, MAINWORKS_HEAVY_JOB_PROJECT: 'owner/host' } });
   let output = ''; child.stdout.on('data', chunk => { output += chunk; }); child.stderr.on('data', chunk => { output += chunk; });
   const seen = new Set<string>();
   const watch = setInterval(() => { for (const holder of slotHolders(slots)) seen.add(holder.label); }, 2);

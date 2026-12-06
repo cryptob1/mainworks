@@ -33,9 +33,9 @@ let configA1: string;
 let hosts1: Awaited<ReturnType<typeof fakeHosts>>;
 before(async () => {
   dir = await temporaryDirectory('second-lead-joins');
-  // Prepare Test 1's fake host before both tests run concurrently so neither mutates GRAPHYARD_CONFIG_HOME during the other.
+  // Prepare Test 1's fake host before both tests run concurrently so neither mutates MAINWORKS_CONFIG_HOME during the other.
   configA1 = join(dir, 'lead-a-config');
-  const restore = patchEnv({ GRAPHYARD_CONFIG_HOME: configA1, GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' });
+  const restore = patchEnv({ MAINWORKS_CONFIG_HOME: configA1, MAINWORKS_PROBE_SAMPLE_SECONDS: '0' });
   try {
     helperSigner(configA1);
     hosts1 = await fakeHosts('second-lead-fake', [{ name: 'box', hwmon: false }]);
@@ -63,11 +63,11 @@ test(`${proof} — second Lead machine discovers prepared build machines and add
   const hosts = hosts1;
   const runA: ChildRun = (command, args, options) => defaultChildRun(command, args, {
     ...options,
-    env: { ...process.env, ...options?.env, PATH: `${hosts.bin}:${basePath}`, GRAPHYARD_CONFIG_HOME: configA, GRAPHYARD_PROBE_SAMPLE_SECONDS: '0', FAKE_SSH_KEY: undefined },
+    env: { ...process.env, ...options?.env, PATH: `${hosts.bin}:${basePath}`, MAINWORKS_CONFIG_HOME: configA, MAINWORKS_PROBE_SAMPLE_SECONDS: '0', FAKE_SSH_KEY: undefined },
   });
   const runB: ChildRun = (command, args, options) => defaultChildRun(command, args, {
     ...options,
-    env: { ...process.env, ...options?.env, PATH: `${hosts.bin}:${basePath}`, GRAPHYARD_CONFIG_HOME: configB, FAKE_SSH_KEY: keyB, GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' },
+    env: { ...process.env, ...options?.env, PATH: `${hosts.bin}:${basePath}`, MAINWORKS_CONFIG_HOME: configB, FAKE_SSH_KEY: keyB, MAINWORKS_PROBE_SAMPLE_SECONDS: '0' },
   });
 
   // Lead A records box and opens it to 2 sessions.
@@ -155,7 +155,7 @@ test(`${proof} — second Lead machine discovers prepared build machines and add
     // gy-compute's authorized_keys on box now binds Lead B's key to the restricted shim with its own state dir.
     const keysText = await readFile(join(hosts.home('box'), '.ssh', 'authorized_keys'), 'utf8');
     const lineB = keysText.split('\n').find(entry => entry.includes(blobB)) ?? '';
-    assert.match(lineB, new RegExp(`^restrict,command="graphyard-host-shim-${hostShimDigest} --home ${join(hosts.home('box'), '.graphyard', 'installs')}/[0-9a-f]{12}" ssh-ed25519 ${blobB.replace(/[+/]/g, '\\$&')} lead-b$`));
+    assert.match(lineB, new RegExp(`^restrict,command="mainworks-host-shim-${hostShimDigest} --home ${join(hosts.home('box'), '.mainworks', 'installs')}/[0-9a-f]{12}" ssh-ed25519 ${blobB.replace(/[+/]/g, '\\$&')} lead-b$`));
 
     // Zero new sudo calls on box.
     const sudoCountAfterJoin = (await readFile(join(hosts.host('box'), 'log'), 'utf8').catch(() => ''))
@@ -171,7 +171,7 @@ test(`${proof} — second Lead machine discovers prepared build machines and add
     // Lead B's shared key cannot call share-key itself.
     const sharedEscalate = callBox('share-key', signWith(`${keyB}\n`, helperSigningKeyFile(configA)) + `${keyB}\n`, keyB);
     assert.equal(sharedEscalate.status, 1);
-    assert.equal(sharedEscalate.stderr, 'graphyard-host-shim refuses: share-key\n');
+    assert.equal(sharedEscalate.stderr, 'mainworks-host-shim refuses: share-key\n');
 
     // A second sync when already joined sends no extra share-key requests.
     const secondSync = await syncClusterHosts({
@@ -229,11 +229,11 @@ test(`${proof} — after joining, Lead B runs both trial shards and a Builder se
   const hostsFileB = join(configB, 'machine', 'hosts.json');
   const knownHostsB = join(configB, 'machine', 'known_hosts');
 
-  patchEnv({ GRAPHYARD_CONFIG_HOME: configA }, t);
+  patchEnv({ MAINWORKS_CONFIG_HOME: configA }, t);
   helperSigner(configA);
   const shards = await shardHosts('second-lead-run', ['box'], { [image]: `sha256:${'4244'.repeat(16)}` });
   await mkdir(join(shards.home('box'), '.ssh'), { recursive: true });
-  await writeFile(join(shards.home('box'), '.ssh', 'authorized_keys'), `restrict,command="graphyard-host-shim-${hostShimDigest}" ${keyA}\n`);
+  await writeFile(join(shards.home('box'), '.ssh', 'authorized_keys'), `restrict,command="mainworks-host-shim-${hostShimDigest}" ${keyA}\n`);
   await writeFile(shards.shim, fixtureShim(hostShimScript, shards.root));
   await mkdir(join(configA, 'machine'), { recursive: true });
   await writeFile(hostsFileA, JSON.stringify([{ target, addedAt: new Date().toISOString(), sessions: 2 }]));
@@ -244,7 +244,7 @@ test(`${proof} — after joining, Lead B runs both trial shards and a Builder se
 
   const runA: ChildRun = (command, args, options) => defaultChildRun(command, args, {
     ...options,
-    env: { ...process.env, ...options?.env, PATH: `${shards.bin}:${basePath}`, GRAPHYARD_CONFIG_HOME: configA },
+    env: { ...process.env, ...options?.env, PATH: `${shards.bin}:${basePath}`, MAINWORKS_CONFIG_HOME: configA },
   });
   const tokenFile = join(dir, 'run-login-home.token');
   const { token } = ensureLoginHomeTokenFile(tokenFile);
@@ -291,9 +291,9 @@ git add work.txt && git commit -qm "lead B builder work"
 
     restoreEnv = patchEnv({
       PATH: `${shards.bin}:${basePath}`,
-      GRAPHYARD_CONFIG_HOME: configB,
-      GRAPHYARD_TRIAL_IMAGE: image,
-      GRAPHYARD_PROBE_SAMPLE_SECONDS: '0',
+      MAINWORKS_CONFIG_HOME: configB,
+      MAINWORKS_TRIAL_IMAGE: image,
+      MAINWORKS_PROBE_SAMPLE_SECONDS: '0',
       [slotsDirectoryVariable]: join(shards.root, 'slots'),
     });
     const runB: ChildRun = async (command, args, options) => {
@@ -304,7 +304,7 @@ git add work.txt && git commit -qm "lead B builder work"
         : args;
       return defaultChildRun(command, effectiveArgs, {
         ...options,
-        env: { ...process.env, ...options?.env, PATH: `${shards.bin}:${basePath}`, GRAPHYARD_CONFIG_HOME: configB, FAKE_SSH_KEY: keyB, GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' },
+        env: { ...process.env, ...options?.env, PATH: `${shards.bin}:${basePath}`, MAINWORKS_CONFIG_HOME: configB, FAKE_SSH_KEY: keyB, MAINWORKS_PROBE_SAMPLE_SECONDS: '0' },
         ...(command === 'node' ? { wrapper: undefined } : {}),
       });
     };
@@ -317,8 +317,8 @@ git add work.txt && git commit -qm "lead B builder work"
       temporaryDirectory('second-lead-cli'),
     ]);
     const worktree = join(worktreeRoot, 'GY-4244-builder');
-    git(repository.root, 'worktree', 'add', '-q', '-b', 'graphyard/builder-b', worktree);
-    const fakeCli = join(cliDir, 'graphyard.mjs');
+    git(repository.root, 'worktree', 'add', '-q', '-b', 'mainworks/builder-b', worktree);
+    const fakeCli = join(cliDir, 'mainworks.mjs');
     await writeFile(fakeCli, 'console.log("ok");\n');
 
     const idleRunB: ChildRun = async (command, args, options) =>
@@ -357,9 +357,9 @@ git add work.txt && git commit -qm "lead B builder work"
     assert.equal(trial.build, 'pass', trial.logTail);
     const creates = await dockerCreates(shards.state('box'));
     assert.ok(creates.some(argv => argv.some(arg => arg.startsWith('mainworks-trial-'))), 'Lead B trial shards ran on box');
-    const installsDir = join(shards.home('box'), '.graphyard', 'installs');
+    const installsDir = join(shards.home('box'), '.mainworks', 'installs');
     const [ownInstall] = existsSync(installsDir) ? await readdir(installsDir) : [];
-    assert.ok(ownInstall && existsSync(join(installsDir, ownInstall, '.graphyard', 'mirrors')), 'Lead B state lives in its own install dir');
+    assert.ok(ownInstall && existsSync(join(installsDir, ownInstall, '.mainworks', 'mirrors')), 'Lead B state lives in its own install dir');
 
     assert.equal(chosenHost, target, 'Lead B places Builder session on box');
     assert.equal(fellBackLocally, false, 'Builder session ran on box and did not fall back locally');

@@ -49,7 +49,7 @@ import { observationFixture } from './helpers/observation-fixture.js';
 // integration:loop-missing-worktree, integration:role-scoped-harness-rules,
 // integration:principal-rotation-safety and unit:autonomous-session-prompts.
 
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const sha40 = (label: string) => label.replace(/[^a-f0-9]/g, '0').padEnd(40, 'f').slice(0, 40);
 const H = sha40('a1'), B = sha40('b1');
 const at = '2026-09-19T10:00:00.000Z';
@@ -58,11 +58,11 @@ const iso = (offsetMs: number) => new Date(clock + offsetMs).toISOString();
 const coordinatorToken = 'coordinator-token-'.padEnd(40, 'x');
 
 function work(overrides: Partial<Work> = {}): Work {
-  const candidate = { sha: H, baseSha: B, pr: 69, branch: 'graphyard/gy-69-1', author: 'implementer' };
+  const candidate = { sha: H, baseSha: B, pr: 69, branch: 'mainworks/gy-69-1', author: 'implementer' };
   return workFixture({ id: 'work-69', key: 'GY-69', title: 'Master loop resilience', type: 'bug', priority: 0,
     criteria: [{ id: 'AC-1', text: 'Retry', proofs: ['integration:producer-session-retry', 'unit:autonomous-session-prompts'] }],
     policy: { checks: ['test'], review: true, reviewProvider: 'github' }, stage: 'review', revision: 7, createdAt: at, updatedAt: at, stageEnteredAt: at, epoch: 1,
-    workspaces: [{ host: 'h', path: '/w/gy-69', branch: 'graphyard/gy-69-1', epoch: 1, owner: 'implementer' }], candidate, submission: { epoch: 1, pr: 69 },
+    workspaces: [{ host: 'h', path: '/w/gy-69', branch: 'mainworks/gy-69-1', epoch: 1, owner: 'implementer' }], candidate, submission: { epoch: 1, pr: 69 },
     observation: observationFixture(candidate), gates: [{ name: 'ready', passed: true, reasons: [] }, { name: 'build', passed: true, reasons: [] }, { name: 'review', passed: false, reasons: ['Independent approval of the current commit is required'] }], ...overrides });
 }
 /**
@@ -170,7 +170,7 @@ test('integration:producer-session-retry — a failed or expired producer sessio
   const directory = await temporaryDirectory('resilience-loop');
   {
     const coordinator = join(directory, 'coordinator.token'); await writeFile(coordinator, coordinatorToken, { mode: 0o600 });
-    const config = masterConfig(coordinator, { reviewer: { appId: 5678, installationId: 91011, slug: 'graphyard-reviewer', credentialFile: join(directory, 'reviewer.json'), boundAt: at }, reviewers: [{ name: 'claude-reviewer', agentName: 'review-claude-1', kind: 'claude', agentArgs: [], approvals: 'auto', environment: {} }] });
+    const config = masterConfig(coordinator, { reviewer: { appId: 5678, installationId: 91011, slug: 'mainworks-reviewer', credentialFile: join(directory, 'reviewer.json'), boundAt: at }, reviewers: [{ name: 'claude-reviewer', agentName: 'review-claude-1', kind: 'claude', agentArgs: [], approvals: 'auto', environment: {} }] });
     const item = requested();
     const log: string[] = [];
     // GY-3030: each launch takes its slot from the registry, one live session per role here; a
@@ -212,7 +212,7 @@ nodeTest('integration:master-config-reload — a running loop adopts master.json
   const { root, token } = await installedMaster('resilience', { input: { herdrWorkspace: 'wE' } });
   const initial = await loadMasterConfig(root);
   const live = liveMasterConfig(root, initial);
-  const file = join(root, '.graphyard/master.json');
+  const file = join(root, '.mainworks/master.json');
   const write = async (change: (config: any) => void) => { const config = JSON.parse(await readFile(file, 'utf8')); change(config); await writeFile(file, JSON.stringify(config, null, 2), { mode: 0o600 }); await chmod(file, 0o600); };
   assert.deepEqual((await live.reload()).changed, [], 'an unchanged file changes nothing');
   const credential = await token('producer-b');
@@ -225,7 +225,7 @@ nodeTest('integration:master-config-reload — a running loop adopts master.json
   await write(config => { config.url = 'https://elsewhere.example'; config.baseBranch = 'release'; config.autoMerge = true; });
   const refused = await live.reload();
   assert.match(refused.refused!, /master\.json changes baseBranch, url, which a running master loop is bound to; restart master run to adopt them/);
-  assert.equal(live.current.url, 'https://graphyard.example');
+  assert.equal(live.current.url, 'https://mainworks.example');
   await writeFile(file, '{ not json', { mode: 0o600 });
   assert.match((await live.reload()).refused!, /could not be reloaded .*keeps the settings it last loaded/);
   assert.deepEqual(masterConfigChanges(initial, { ...initial, run: { ...initial.run, intervalSeconds: 30 } }), { changed: ['run.intervalSeconds'], bound: [] });
@@ -240,8 +240,8 @@ nodeTest('integration:master-config-reload — a running loop adopts master.json
   const reloads = [
     { config: manual, changed: [], refused: null, at: iso(0) },
     { config: automatic, changed: ['herdrWorkspace'], refused: null, at: iso(1000) },
-    { config: automatic, changed: [], refused: '.graphyard/master.json changes url, which a running master loop is bound to; restart master run to adopt it', at: iso(2000) },
-    { config: automatic, changed: [], refused: '.graphyard/master.json changes url, which a running master loop is bound to; restart master run to adopt it', at: iso(3000) },
+    { config: automatic, changed: [], refused: '.mainworks/master.json changes url, which a running master loop is bound to; restart master run to adopt it', at: iso(2000) },
+    { config: automatic, changed: [], refused: '.mainworks/master.json changes url, which a running master loop is bound to; restart master run to adopt it', at: iso(3000) },
   ];
   const state = loopState(manual);
   // Cycles are counted at the reload that opens each one, not per snapshot read.
@@ -277,7 +277,7 @@ nodeTest('integration:master-profile-management — producer profiles can be rep
   // Reviewer profiles: removing the automatic one clears the setting that named it.
   await saveReviewerProfile(root, { name: 'claude-reviewer', agentName: 'review-claude-1', kind: 'claude' });
   await saveReviewerProfile(root, { name: 'cursor-reviewer', agentName: 'review-cursor-1', kind: 'cursor' });
-  const file = join(root, '.graphyard/master.json'); const config = JSON.parse(await readFile(file, 'utf8')); config.run.reviewerProfile = 'claude-reviewer'; await writeFile(file, JSON.stringify(config), { mode: 0o600 });
+  const file = join(root, '.mainworks/master.json'); const config = JSON.parse(await readFile(file, 'utf8')); config.run.reviewerProfile = 'claude-reviewer'; await writeFile(file, JSON.stringify(config), { mode: 0o600 });
   const reviewer = await removeReviewerProfile(root, 'claude-reviewer');
   assert.deepEqual([reviewer.removed, reviewer.clearedAutomatic, reviewer.automatic], ['claude-reviewer', true, 'cursor-reviewer']);
   assert.equal((await loadMasterConfig(root)).run.reviewerProfile, undefined);
@@ -290,7 +290,7 @@ nodeTest('integration:master-profile-management — producer profiles can be rep
 nodeTest('unit:master-restart-supervised — master restart goes through this install\'s active unit and reports its new MainPID, a stopped loop\'s process exits within its bound, and a holder outside the unit is named in status', async () => {
   const { restartMasterLoop, supervisingUnit, recordLockRefusal, readLockRefusal } = await import('../src/master/loop-restart.js');
   const { spawn } = await import('node:child_process');
-  const unit = 'graphyard-master.service';
+  const unit = 'mainworks-master.service';
   // A fake user manager: the unit's state, and every command it was given.
   const systemd = (cliPath: string, state: { active: string; directory: string; mainPid: number; next?: number; reachable?: boolean; jobs?: string; command?: string }) => {
     const calls: string[][] = [];
@@ -372,7 +372,7 @@ nodeTest('unit:master-restart-supervised — master restart goes through this in
       assert.equal(await supervisingUnit(root, config, { systemctl: unreachable.systemctl, host, platform: 'linux' }), null, 'no unit file: the detached restart stands');
       await mkdir(join(home, '.config/systemd/user'), { recursive: true });
       await writeFile(join(home, '.config/systemd/user', unit), `[Service]\nWorkingDirectory=${root}\nExecStart=node cli.mjs master run\n`);
-      await assert.rejects(restartMasterLoop(root, config, null, { systemctl: unreachable.systemctl, host, platform: 'linux' }), /could not be asked about graphyard-master\.service.*systemctl --user restart graphyard-master\.service/);
+      await assert.rejects(restartMasterLoop(root, config, null, { systemctl: unreachable.systemctl, host, platform: 'linux' }), /could not be asked about mainworks-master\.service.*systemctl --user restart mainworks-master\.service/);
       assert.equal(existsSync(launched), false);
 
       // Without a unit of this install — another checkout's unit is not it (GY-3337): the detached
@@ -426,31 +426,31 @@ test('integration:loop-missing-worktree — the loop survives a registered workt
   const { root, credentials } = await installedMaster('resilience', { input: { herdrWorkspace: 'wE' } });
   const outside = await temporaryDirectory('resilience-proof');
   git(root, 'commit', '-q', '--allow-empty', '-m', 'init');
-  const missing = join(outside, 'graphyard-proof-gy-69-missing'), hiddenParent = join(outside, 'private'), hidden = join(hiddenParent, 'graphyard-proof-gy-69-hidden');
+  const missing = join(outside, 'mainworks-proof-gy-69-missing'), hiddenParent = join(outside, 'private'), hidden = join(hiddenParent, 'mainworks-proof-gy-69-hidden');
   execFileSync('git', ['worktree', 'add', '-q', '--detach', missing], { cwd: root });
   await mkdir(hiddenParent);
   execFileSync('git', ['worktree', 'add', '-q', '--detach', hidden], { cwd: root });
   await rm(missing, { recursive: true, force: true });
   await chmod(hiddenParent, 0o000);
   try {
-    assert.match(execFileSync('git', ['worktree', 'list', '--porcelain'], { cwd: root, encoding: 'utf8' }), /graphyard-proof-gy-69-missing/, 'git still registers the removed worktree');
+    assert.match(execFileSync('git', ['worktree', 'list', '--porcelain'], { cwd: root, encoding: 'utf8' }), /mainworks-proof-gy-69-missing/, 'git still registers the removed worktree');
     // Everything the loop reads at start and on every cycle resolves the worktree inventory.
     const config = await loadMasterConfig(root);
     assert.equal((await readDaemonState(root, config)).cycle, 0);
     assert.equal((await readDispatchCursor(root, config)).ticks, 0);
     await assertOutsideWorktrees(root, credentials, 'Credential directory');
     // A target inside an existing worktree is still refused.
-    await assert.rejects(assertOutsideWorktrees(root, join(root, '.graphyard'), 'Credential directory'), /must be outside every worktree/);
+    await assert.rejects(assertOutsideWorktrees(root, join(root, '.mainworks'), 'Credential directory'), /must be outside every worktree/);
   } finally { await chmod(hiddenParent, 0o700); }
-  const unit = await readFile(new URL('../examples/master/graphyard-master.service', import.meta.url), 'utf8');
+  const unit = await readFile(new URL('../examples/master/mainworks-master.service', import.meta.url), 'utf8');
   assert.doesNotMatch(unit, /^PrivateTmp=yes/m, 'a private /tmp would hide every proof worktree from the loop');
   assert.match(unit, /^PrivateTmp=no$/m);
 });
 
 test('integration:role-scoped-harness-rules — worker, reviewer and producer sessions launch with their own role rules and never load the master\'s: a worker may push its branch, the master may not', async () => {
   // The plans: the master denies every push; a worker may push exactly its assigned branch.
-  const input = { cliPath: launcher, repository: 'owner/project', baseBranch: 'main', credentialHome: '/home/x/.config/graphyard', credentialDirectories: ['/home/x/.config/graphyard/masters'] };
-  const worker = sessionHarnessPlan({ ...input, role: 'worker', kind: 'claude', branch: 'graphyard/gy-69-4' });
+  const input = { cliPath: launcher, repository: 'owner/project', baseBranch: 'main', credentialHome: '/home/x/.config/mainworks', credentialDirectories: ['/home/x/.config/mainworks/masters'] };
+  const worker = sessionHarnessPlan({ ...input, role: 'worker', kind: 'claude', branch: 'mainworks/gy-69-4' });
   const reviewer = sessionHarnessPlan({ ...input, role: 'reviewer', kind: 'claude', pr: 69 });
   const producer = sessionHarnessPlan({ ...input, role: 'producer', kind: 'claude' });
   const rules = (plan: { allow: { rule: string }[]; deny: { rule: string }[] }, list: 'allow' | 'deny') => plan[list].map(entry => entry.rule);
@@ -461,12 +461,12 @@ test('integration:role-scoped-harness-rules — worker, reviewer and producer se
     return new RegExp(`^${body.split('*').map(part => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`).test(command);
   };
   const denied = (deny: string[], command: string) => deny.some(rule => matches(rule, command));
-  assert.ok(rules(worker, 'allow').includes('Bash(git push origin graphyard/gy-69-4)'));
-  assert.equal(denied(rules(worker, 'deny'), 'git push origin graphyard/gy-69-4'), false, 'nothing in the worker rules blocks its own push');
+  assert.ok(rules(worker, 'allow').includes('Bash(git push origin mainworks/gy-69-4)'));
+  assert.equal(denied(rules(worker, 'deny'), 'git push origin mainworks/gy-69-4'), false, 'nothing in the worker rules blocks its own push');
   assert.equal(denied(rules(worker, 'deny'), 'git push origin main'), true);
-  assert.equal(denied(rules(worker, 'deny'), 'git push --force origin graphyard/gy-69-4'), true);
-  assert.equal(denied(rules(reviewer, 'deny'), 'git push origin graphyard/gy-69-4'), true);
-  assert.equal(denied(rules(producer, 'deny'), 'git push origin graphyard/gy-69-4'), true);
+  assert.equal(denied(rules(worker, 'deny'), 'git push --force origin mainworks/gy-69-4'), true);
+  assert.equal(denied(rules(reviewer, 'deny'), 'git push origin mainworks/gy-69-4'), true);
+  assert.equal(denied(rules(producer, 'deny'), 'git push origin mainworks/gy-69-4'), true);
   assert.ok(rules(reviewer, 'allow').includes(`Bash(node ${input.cliPath} review post:*)`));
   // The merge deny names merge endpoints, so a verdict body that mentions merging is not refused.
   assert.equal(denied(rules(reviewer, 'deny'), `node ${input.cliPath} review post --event APPROVE --body safe to merge`), false);
@@ -481,7 +481,7 @@ test('integration:role-scoped-harness-rules — worker, reviewer and producer se
   const config = await loadMasterConfig(root);
   const master = masterHarness(root, config, 'claude');
   const masterDeny = rules(master, 'deny');
-  assert.equal(denied(masterDeny, 'git push origin graphyard/gy-69-4'), true, 'the master cannot push');
+  assert.equal(denied(masterDeny, 'git push origin mainworks/gy-69-4'), true, 'the master cannot push');
   assert.equal(denied(masterDeny, `gh api --method POST repos/owner/project/pulls/69/reviews -f commit_id=${H} -f event=APPROVE`), true, 'the master cannot post a verdict');
   // An ancestor's settings also require isolation, even before this repository has its own.
   const inherited = await prepareSessionHarness(root, config, { role: 'producer', kind: 'claude', profile: 'p' });
@@ -492,10 +492,10 @@ test('integration:role-scoped-harness-rules — worker, reviewer and producer se
   // Worker: launched under watch with only user settings plus its own file.
   {
     const credential = await token('worker');
-    const profile: WorkerProfile = { name: 'claude-worker', principal: 'graphyard-claude-1', agentName: 'engineering-claude-1', mode: 'launch', kind: 'claude', credentialFile: credential, agentArgs: [], approvals: 'auto', environment: {} };
+    const profile: WorkerProfile = { name: 'claude-worker', principal: 'mainworks-claude-1', agentName: 'engineering-claude-1', mode: 'launch', kind: 'claude', credentialFile: credential, agentArgs: [], approvals: 'auto', environment: {} };
     const worker = recordedRuns();
     await dispatchWork(root, work({ stage: 'ready', submission: null, candidate: null, observation: null, gates: [{ name: 'ready', passed: true, reasons: [] }] }), profile,
-      { prepare: async () => ({ epoch: 4, path: join(root, 'assigned'), base: 'c'.repeat(40), branch: 'graphyard/gy-69-4' }), release: async () => {}, headless: worker.exec, probe: fleet() });
+      { prepare: async () => ({ epoch: 4, path: join(root, 'assigned'), base: 'c'.repeat(40), branch: 'mainworks/gy-69-4' }), release: async () => {}, headless: worker.exec, probe: fleet() });
     const workerFile = sessionHarnessFile(root, 'worker', 'claude-worker');
     const [run] = worker.runs;
     // GY-93: the one-task run loads only user settings plus its own file; its request opens with the
@@ -504,13 +504,13 @@ test('integration:role-scoped-harness-rules — worker, reviewer and producer se
     assert.deepEqual(run!.args.slice(run!.args.indexOf('--setting-sources'), run!.args.indexOf('--setting-sources') + 4), ['--setting-sources', 'user', '--settings', workerFile]);
     assert.ok(run!.request.includes(launchAuthorization.replace(/\s+/g, ' ')), 'the launch authorization leads the request'); assert.match(run!.request, /Implement GY-69: /);
     const workerSettings = JSON.parse(await readFile(workerFile, 'utf8'));
-    assert.ok(workerSettings.permissions.allow.includes('Bash(git push origin graphyard/gy-69-4)'));
-    assert.equal(denied(workerSettings.permissions.deny, 'git push origin graphyard/gy-69-4'), false, 'the only deny rules the worker loads cannot block its push');
-    const blocking = masterDeny.filter(rule => matches(rule, 'git push origin graphyard/gy-69-4'));
+    assert.ok(workerSettings.permissions.allow.includes('Bash(git push origin mainworks/gy-69-4)'));
+    assert.equal(denied(workerSettings.permissions.deny, 'git push origin mainworks/gy-69-4'), false, 'the only deny rules the worker loads cannot block its push');
+    const blocking = masterDeny.filter(rule => matches(rule, 'git push origin mainworks/gy-69-4'));
     assert.deepEqual(blocking, ['Bash(git push:*)']);
     for (const rule of blocking) assert.equal(workerSettings.permissions.deny.includes(rule), false, `the master's ${rule} never reaches the worker`);
     assert.ok(workerSettings.permissions.deny.some((rule: string) => rule.startsWith('Read(') && rule.includes(credentials)), 'credentials stay unreadable');
-    assert.deepEqual(workerSettings.permissions.allow, workerHarnessPlan({ cliPath: launcher, branch: 'graphyard/gy-69-4', baseBranch: 'main', credentialHome: credentials }).allow.map(entry => entry.rule), 'the worker role file carries the worker rules the worktree gets');
+    assert.deepEqual(workerSettings.permissions.allow, workerHarnessPlan({ cliPath: launcher, branch: 'mainworks/gy-69-4', baseBranch: 'main', credentialHome: credentials }).allow.map(entry => entry.rule), 'the worker role file carries the worker rules the worktree gets');
 
     // Reviewer: its own file allows exactly the verdict the master's rules deny.
     await saveReviewerProfile(root, { name: 'claude-reviewer', agentName: 'review-claude-1', kind: 'claude' });
@@ -539,8 +539,8 @@ test('integration:role-scoped-harness-rules — worker, reviewer and producer se
     const producerSettings = JSON.parse(await readFile(producerFile, 'utf8'));
     assert.ok(producerSettings.permissions.allow.includes(`Bash(node ${launcher} evidence:*)`));
     assert.ok(producerSettings.permissions.deny.includes('Bash(git push:*)'));
-    // Each file lives under the ignored .graphyard directory, never in a worktree it is launched for.
-    for (const file of [workerFile, reviewerFile, producerFile]) assert.ok(file.startsWith(join(root, '.graphyard/harness/')));
+    // Each file lives under the ignored .mainworks directory, never in a worktree it is launched for.
+    for (const file of [workerFile, reviewerFile, producerFile]) assert.ok(file.startsWith(join(root, '.mainworks/harness/')));
   }
   // A runtime that does not read Claude settings is launched with its profile arguments unchanged.
   await saveReviewerProfile(root, { name: 'cursor-reviewer', agentName: 'review-cursor-1', kind: 'cursor' });
@@ -555,8 +555,8 @@ test('integration:role-scoped-harness-rules — worker, reviewer and producer se
 
 test('unit:autonomous-session-prompts — reviewer, producer and worker sessions are told to decide and act on their own, and one that ends waiting on input is recorded as failed with the reason', async () => {
   const config = loopConfig({ credentialFile: '/outside/masters/c.token', cliPath: launcher, hostId: 'h', masterAgentName: 'm' });
-  const binding = { key: 'GY-69', id: 'work-69', pr: 69, sha: H, baseSha: B, policyRevision: 1, author: 'implementer', branch: 'graphyard/gy-69-1', group: 'unit' as const, proofs: ['unit:autonomous-session-prompts'], requestId: 'r' };
-  const prompts = { reviewer: reviewPrompt(config, binding), producer: producerPrompt(config, binding, { principal: 'proof-runner' }), worker: workerPrompt(config, { key: 'GY-69', title: 'Resilience' }, { principal: 'graphyard-claude-1' }, 4) };
+  const binding = { key: 'GY-69', id: 'work-69', pr: 69, sha: H, baseSha: B, policyRevision: 1, author: 'implementer', branch: 'mainworks/gy-69-1', group: 'unit' as const, proofs: ['unit:autonomous-session-prompts'], requestId: 'r' };
+  const prompts = { reviewer: reviewPrompt(config, binding), producer: producerPrompt(config, binding, { principal: 'proof-runner' }), worker: workerPrompt(config, { key: 'GY-69', title: 'Resilience' }, { principal: 'mainworks-claude-1' }, 4) };
   for (const fragment of ['Decide and act on your own', 'Never stop to ask a human for confirmation', 'never end your turn with a question', 'never offer a menu of options', 'naming the exact command that was blocked and its error', 'A session that ends waiting on input is recorded as failed']) assert.ok(prompts.producer.includes(fragment), `the producer prompt states: ${fragment}`);
   // GY-3489: the worker brief states autonomy once, positively.
   assert.ok(prompts.worker.includes('You decide and act on your own; end with complete or a recorded blocker naming the command and its error'), 'the worker prompt states autonomy');

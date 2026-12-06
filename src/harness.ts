@@ -58,7 +58,7 @@ export async function repositoryClaudeConfig(folder: string, environment: Record
 
 const trustLockStaleMs = 30_000;
 async function withConfigLock<T>(file: string, body: () => Promise<T>, waitMs = 10_000): Promise<T> {
-  const lock = `${file}.graphyard.lock`, deadline = Date.now() + waitMs;
+  const lock = `${file}.mainworks.lock`, deadline = Date.now() + waitMs;
   await mkdir(dirname(file), { recursive: true, mode: 0o700 });
   for (;;) {
     try { await mkdir(lock, { mode: 0o700 }); break; }
@@ -129,9 +129,9 @@ async function createCodexProtectedPaths(folder: string) {
 }
 
 /** A managed session checkout's leaf, by the name install/worktree-root.ts `sessionCheckoutName` gives its directory, under any root. */
-const managedCheckout = /[\\/]graphyard-(proof|review|approval)-[a-z0-9][a-z0-9-]{0,39}-[0-9a-f]{7}-[0-9a-f]{8}[\\/]checkout$/;
+const managedCheckout = /[\\/]mainworks-(proof|review|approval)-[a-z0-9][a-z0-9-]{0,39}-[0-9a-f]{7}-[0-9a-f]{8}[\\/]checkout$/;
 const removedMainworksWorktree = (entry: unknown) => typeof entry === 'string'
-  && (['.graphyard', '.mainworks'].some(name => entry.includes(`${sep}${name}${sep}worktrees${sep}`)) || managedCheckout.test(entry)) && !existsSync(entry);
+  && (['.mainworks', '.mainworks'].some(name => entry.includes(`${sep}${name}${sep}worktrees${sep}`)) || managedCheckout.test(entry)) && !existsSync(entry);
 
 type TrustKind = 'claude' | 'codex' | 'agy';
 type MasterHarnessInput = { harness: string; root: string; cliPath: string; repository: string; baseBranch: string; credentialHome: string };
@@ -194,9 +194,9 @@ const harnessRuntimes: Record<TrustKind, HarnessRuntimeSpec> = {
         { rule: 'Bash(gh api user)', why: 'Name the GitHub identity an audit entry attributes an administration action to.' },
         { rule: 'Bash(gh api apps/*)', why: 'Read the permissions a public App record requests, to verify an App permission update.' },
         { rule: 'Bash(jq:*)', why: 'Filter the JSON that the commands above print, without leaving the session.' },
-        { rule: 'Read(./.graphyard/master-actions/**)', why: 'Read the master\'s administration records, the promotion audit included.' },
-        { rule: 'Write(./.graphyard/profiles/**)', why: 'Write the worker and reviewer profile files the master installs with master worker add and master reviewer add.' },
-        { rule: 'Edit(./.graphyard/profiles/**)', why: 'Revise those profile files; they contain no credential, only a path to one.' },
+        { rule: 'Read(./.mainworks/master-actions/**)', why: 'Read the master\'s administration records, the promotion audit included.' },
+        { rule: 'Write(./.mainworks/profiles/**)', why: 'Write the worker and reviewer profile files the master installs with master worker add and master reviewer add.' },
+        { rule: 'Edit(./.mainworks/profiles/**)', why: 'Revise those profile files; they contain no credential, only a path to one.' },
       ];
       const deny: HarnessRule[] = [
         { rule: 'Bash(gh pr merge:*)', why: 'GitHub merges a candidate whose build, review and required checks pass on its head; no agent merges by hand.' },
@@ -216,7 +216,7 @@ const harnessRuntimes: Record<TrustKind, HarnessRuntimeSpec> = {
         { rule: 'Bash(agent-browser *)', why: 'The operator\'s browser profile is their identity: its cookies, state, restore, and auth-vault commands would export the operator\'s login, and no Mainworks flow drives it.' },
         { rule: 'Bash(git push:*)', why: 'The master implements nothing and pushes nothing.' },
         { rule: `Read(//${input.credentialHome}/**)`, why: 'Coordinator, worker, and reviewer credentials live here; the master uses them through the CLI and never reads their bytes.' },
-        ...(['.graphyard', '.mainworks'] as const).flatMap(dir => [
+        ...(['.mainworks', '.mainworks'] as const).flatMap(dir => [
           { rule: `Read(./${dir}/connection.json)`, why: 'Holds an individual Mainworks credential.' },
           { rule: `Read(./${dir}/credentials.json)`, why: 'Holds local principal credentials.' },
           { rule: `Read(./${dir}/github-app.json)`, why: 'Holds the control-plane App private key.' },
@@ -292,7 +292,7 @@ async function trustFolder(kind: TrustKind, directory: string, environment: Reco
       const recorded = await withConfigLock(file, async () => {
         const state = await spec.read(file, folder, refuse);
         if (!state.needsWrite) return false;
-        const staged = `${file}.graphyard-${randomUUID()}`;
+        const staged = `${file}.mainworks-${randomUUID()}`;
         await writeFile(staged, state.serialize(), { mode: 0o600 });
         await rename(staged, file);
         return !state.trusted;

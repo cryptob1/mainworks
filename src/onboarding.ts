@@ -42,15 +42,15 @@ export function assertRepository(repository: string | null, configured: unknown)
 export interface ScanInput { files: string[]; contents: Record<string, string>; truncated?: { seen: number; skipped: number } }
 
 const workflowFile = /^\.github\/workflows\/[^/]+\.ya?ml$/;
-const deliveryWorkflowFile = '.github/workflows/graphyard-delivery.yml';
-const deliveryGateJob = 'graphyard-gate';
+const deliveryWorkflowFile = '.github/workflows/mainworks-delivery.yml';
+const deliveryGateJob = 'mainworks-gate';
 // Skip runtime/build/VCS directories so bounded scans never choke on .claude worktrees or dependencies.
-const scanExcluded = new Set(['.git', '.graphyard', '.mainworks', '.claude', 'node_modules', 'dist', 'build', 'coverage', 'vendor', 'venv', '.venv', '__pycache__', 'test-results', 'playwright-report']);
+const scanExcluded = new Set(['.git', '.mainworks', '.mainworks', '.claude', 'node_modules', 'dist', 'build', 'coverage', 'vendor', 'venv', '.venv', '__pycache__', 'test-results', 'playwright-report']);
 const scanInteresting: RegExp[] = [
   /^(?:.+\/)?package\.json$/, /^pnpm-workspace\.yaml$/, /^pyproject\.toml$/, /^requirements(?:-dev)?\.txt$/, /^setup\.(?:py|cfg)$/, /^Pipfile$/, /^tox\.ini$/,
   /^Dockerfile(?:\.[^/]*)?$/, /^(?:docker-)?compose\.ya?ml$/, /^railway\.(?:json|toml)$/, /^vercel\.json$/, /^fly\.toml$/, /^netlify\.toml$/,
   /^\.nojekyll$/, /^CNAME$/, /^index\.html$/, /^\.env\.example$/, /^pytest\.ini$/, /^conftest\.py$/,
-  workflowFile, /^graphyard\.json$/, /^e2e\/cases\/[^/]+\.json$/,
+  workflowFile, /^mainworks\.json$/, /^e2e\/cases\/[^/]+\.json$/,
 ];
 const scanLimits = { files: 5000, depth: 6, bytes: 262_144, plainFilesPerDirectory: 500 };
 
@@ -282,7 +282,7 @@ type DeployTarget = 'railway' | 'vercel' | 'fly' | 'github-pages' | 'container-r
 export interface DeployDetection { target: DeployTarget; evidence: string[]; verification: string; proofName: string }
 
 const deployVerification: Record<DeployTarget, string> = {
-  railway: 'Railway deploys each application from git on its own; Mainworks deploys nothing there. Declare each app\'s versionUrl in graphyard.json delivery.applications (an endpoint answering the commit it serves, such as RAILWAY_GIT_COMMIT_SHA); Mainworks observes it and master status names an app that lags main or fails to answer.',
+  railway: 'Railway deploys each application from git on its own; Mainworks deploys nothing there. Declare each app\'s versionUrl in mainworks.json delivery.applications (an endpoint answering the commit it serves, such as RAILWAY_GIT_COMMIT_SHA); Mainworks observes it and master status names an app that lags main or fails to answer.',
   vercel: 'Inspect the Vercel deployment for the candidate (VERCEL_GIT_COMMIT_SHA in its build metadata or the deployments API) and compare it with the candidate SHA before recording deploy evidence.',
   fly: 'Run fly status (or the releases API) for the application and confirm the active release was built from the candidate SHA before recording deploy evidence.',
   'github-pages': 'Publish a versioned artifact (for example version.json containing the commit SHA) during the Pages build, then fetch it from the deployed site and compare it with the candidate SHA before recording deploy evidence.',
@@ -353,7 +353,7 @@ function classifyChecks(input: ScanInput, stack: StackDetection = detectStack(in
     seen.add(check);
     if (longSuite.test(`${check} ${command ?? ''}`)) perCandidate.push({ check, command, source, reason: 'an integration, end-to-end or soak suite: it runs against the pinned candidate SHA' });
     else if (fastCheck.test(check)) preMerge.push({ check, command, source, reason: 'build, typecheck, lint or fast unit check: required on every pull request' });
-    else perCandidate.push({ check, command, source, reason: 'not recognisably fast, so it runs per candidate; move it to preMerge in graphyard.json to require it on pull requests' });
+    else perCandidate.push({ check, command, source, reason: 'not recognisably fast, so it runs per candidate; move it to preMerge in mainworks.json to require it on pull requests' });
   };
   const pkg = parseJson(input, 'package.json');
   if (stack.name === 'node' && pkg && typeof pkg === 'object') {
@@ -367,7 +367,7 @@ function classifyChecks(input: ScanInput, stack: StackDetection = detectStack(in
   return { preMerge: preMerge.slice(0, 20), perCandidate: perCandidate.slice(0, 20) };
 }
 
-/** Proposes delivery policy from committed graphyard.json, classified checks, deploy target, and overrides. */
+/** Proposes delivery policy from committed mainworks.json, classified checks, deploy target, and overrides. */
 export function proposeDelivery(
   input: ScanInput,
   deploy: DeployDetection,
@@ -377,12 +377,12 @@ export function proposeDelivery(
   prJobs?: string[],
 ): DeliveryPolicy {
   let committed: DeliveryPolicy | null = null;
-  const declared = parseJson(input, 'graphyard.json')?.delivery;
+  const declared = parseJson(input, 'mainworks.json')?.delivery;
   const parsed = deliveryPolicySchema.safeParse(declared);
   if (parsed.success) committed = parsed.data;
   else if (declared !== undefined) {
     const declarations = parsed.error.issues.filter(issue => ['applications', 'cases'].includes(String(issue.path[0])));
-    if (declarations.length) throw new Error(`graphyard.json delivery declares applications or case bindings Mainworks cannot use: ${declarations.map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; ')}. Correct them, then rescan`);
+    if (declarations.length) throw new Error(`mainworks.json delivery declares applications or case bindings Mainworks cannot use: ${declarations.map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; ')}. Correct them, then rescan`);
   }
   const unknownCases = committed ? applicationProblems(committed, caseIdsOf(input.files)).filter(problem => problem.includes('does not exist')) : [];
   if (unknownCases.length) throw new Error(`${unknownCases.join('; ')}`);
@@ -540,7 +540,7 @@ export async function installedOnboarding(root: string, repository: string, url:
 
 export async function onboardingChecks(root: string): Promise<string[] | null> {
   let delivery: unknown;
-  try { delivery = JSON.parse(await readFile(resolve(root, 'graphyard.json'), 'utf8'))?.delivery; } catch { return null; }
+  try { delivery = JSON.parse(await readFile(resolve(root, 'mainworks.json'), 'utf8'))?.delivery; } catch { return null; }
   const policy = deliveryPolicySchema.safeParse(delivery);
   const checks = policy.success ? [...new Set(requiredPullRequestChecks(policy.data))].slice(0, 30) : [];
   return checks.length ? checks : null;

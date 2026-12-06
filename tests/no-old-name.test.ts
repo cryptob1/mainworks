@@ -15,10 +15,10 @@ const allowed = entries.filter(line => !line.startsWith('path ')).map(line => ne
 
 /** Every line of a tracked text file that says the old name outside an allowlisted name. */
 export function oldNameLines(): string[] {
-  const out = execFileSync('git', ['grep', '-I', '-n', '-i', 'graphyard', '--', '.', `:!${allowlist}`, ...recorded], { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28 });
+  const out = execFileSync('git', ['grep', '-I', '-n', '-i', 'mainworks', '--', '.', `:!${allowlist}`, ...recorded], { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28 });
   return out.split('\n').filter(Boolean).filter(match => {
     const line = match.replace(/^[^:]*:\d+:/, '');
-    return /graphyard/i.test(allowed.reduce((rest, pattern) => rest.replace(pattern, ''), line));
+    return /mainworks/i.test(allowed.reduce((rest, pattern) => rest.replace(pattern, ''), line));
   });
 }
 

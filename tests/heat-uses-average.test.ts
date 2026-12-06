@@ -10,7 +10,7 @@ import { loopConfig, loopEffects, loopState } from './helpers/loop-fixture.js';
 // latest sample; with fewer than 4 samples the latest still decides. Since GY-3501 the rule halves
 // trials and holds no launch.
 
-const config = loopConfig({ url: 'http://127.0.0.1:9', repository: 'owner/heat', hostId: 'heat-host', masterAgentName: 'graphyard-master-heat' });
+const config = loopConfig({ url: 'http://127.0.0.1:9', repository: 'owner/heat', hostId: 'heat-host', masterAgentName: 'mainworks-master-heat' });
 const pressure = 'some avg10=20.00 avg60=20.00 avg300=20.00 total=1\n';
 const start = Date.parse('2030-01-01T00:00:00Z');
 

@@ -29,8 +29,8 @@ before(async () => {
   slots = join(hosts.root, 'heavy-jobs'); answers = join(hosts.root, 'answers.jsonl'); go = join(hosts.root, 'go');
   mkdirSync(slots, { recursive: true });
   // The host asked every install to back off: one heavy job at a time, and worker verifications take a slot too.
-  setStrictCap(slots, { value: 1, until: new Date(Date.now() + 3600_000).toISOString() }, 'graphyard-master-app');
-  restoreEnv = patchEnv({ [slotsDirectoryVariable]: slots, GRAPHYARD_TRIAL_IMAGE: image });
+  setStrictCap(slots, { value: 1, until: new Date(Date.now() + 3600_000).toISOString() }, 'mainworks-master-app');
+  restoreEnv = patchEnv({ [slotsDirectoryVariable]: slots, MAINWORKS_TRIAL_IMAGE: image });
 });
 after(() => restoreEnv?.());
 
@@ -90,7 +90,7 @@ test('e2e:verification-uses-remote-hosts — master status shows a worker verifi
   await writeFile(`${go}.wait`, ''); await rm(go, { force: true });
   const running = verification('verification-beside-trial', plain);
   try {
-    await until(() => existsSync(join(hosts.home('host-a'), '.graphyard', 'runs')) || existsSync(join(hosts.home('host-b'), '.graphyard', 'runs')), 'a remote host starts its verification shard', 60_000, 50);
+    await until(() => existsSync(join(hosts.home('host-a'), '.mainworks', 'runs')) || existsSync(join(hosts.home('host-b'), '.mainworks', 'runs')), 'a remote host starts its verification shard', 60_000, 50);
     await new Promise(done => setTimeout(done, 500));
     // While its shards run on the hosts, the strict cap's one slot is free: a merge trial starts at once (on a cool CPU reading).
     assert.deepEqual(slotHolders(slots), [], 'the worker verification holds no slot while its shards run elsewhere');

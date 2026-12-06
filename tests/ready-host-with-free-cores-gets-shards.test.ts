@@ -40,8 +40,8 @@ test(`${proof} — a ready host offering every trial verb (current, update-shim:
   const imageDigest = `sha256:${'c'.repeat(64)}`;
   const lockfile = '{"lockfileVersion":3}';
   const lockHash = warmLockHash(lockfile);
-  const v1Tag = `graphyard-warm:${'c'.repeat(12)}-${lockHash.slice(0, 12)}`;
-  const v2Tag = `graphyard-warm:${'c'.repeat(12)}-${lockHash.slice(0, 12)}-${baseTip.slice(0, 12)}`;
+  const v1Tag = `mainworks-warm:${'c'.repeat(12)}-${lockHash.slice(0, 12)}`;
+  const v2Tag = `mainworks-warm:${'c'.repeat(12)}-${lockHash.slice(0, 12)}-${baseTip.slice(0, 12)}`;
 
   const cases = [
     { name: 'gy-compute@modern-v2', shim: 'a'.repeat(64), verbs: liveModernVerbs, refusesNonce: true },
@@ -61,7 +61,7 @@ test(`${proof} — a ready host offering every trial verb (current, update-shim:
       if (command === 'git') return lockfile;
       if (command === 'docker') {
         if (args[0] === 'image' && args[1] === 'inspect') return args.at(-1) === image ? imageDigest : `sha256:${'d'.repeat(64)}`;
-        if (args[0] === 'images') return [...localImages].filter(tag => tag.startsWith('graphyard-warm:')).join('\n');
+        if (args[0] === 'images') return [...localImages].filter(tag => tag.startsWith('mainworks-warm:')).join('\n');
         return '';
       }
       if (command === 'ssh') {
@@ -79,8 +79,8 @@ test(`${proof} — a ready host offering every trial verb (current, update-shim:
         if (script.includes('run-shard ')) {
           const hasNonce = /"nonce"\s*:/.test(script);
           if (hostCase.refusesNonce && hasNonce) {
-            throw Object.assign(new Error('graphyard-host-shim refuses: run-shard trial-ready01 1'), {
-              stderr: 'graphyard-host-shim refuses: run-shard trial-ready01 1\n',
+            throw Object.assign(new Error('mainworks-host-shim refuses: run-shard trial-ready01 1'), {
+              stderr: 'mainworks-host-shim refuses: run-shard trial-ready01 1\n',
               stdout: '',
               status: 1,
             });

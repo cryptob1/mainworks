@@ -1,5 +1,5 @@
 // GY-3405, GY-4004, GY-4343: agent sessions on added compute hosts. Runs the runtime in a container via
-// graphyard-host-shim `run-session`, streaming login files in memory only, mirroring checkout state back to
+// mainworks-host-shim `run-session`, streaming login files in memory only, mirroring checkout state back to
 // this worktree, relaying `mainworks` CLI calls here, and delegating SSH spawn/env/cleanup to src/hosts.ts.
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -86,9 +86,9 @@ def send():
         if not work: return
         bundle = None
         if work != start:
-            git('update-ref', 'refs/graphyard/work', work)
+            git('update-ref', 'refs/mainworks/work', work)
             path = os.path.join(session, 'work.bundle')
-            if git('bundle', 'create', path, 'refs/graphyard/work', '^' + start, *(['^' + sent['head']] if sent.get('head') else [])).returncode == 0:
+            if git('bundle', 'create', path, 'refs/mainworks/work', '^' + start, *(['^' + sent['head']] if sent.get('head') else [])).returncode == 0:
                 bundle = base64.b64encode(open(path, 'rb').read()).decode()
         payload = {'head': head, 'work': work, 'bundle': bundle, **({'mergeHead': merge_head, 'unmerged': unmerged, 'mergeMsg': merge_msg} if merge_head else {})}
         say('work', json.dumps(payload))
@@ -277,12 +277,12 @@ async function runOnHost(input: RemoteSession): Promise<number> {
       finally { await rm(path, { force: true }); }
     };
     const priorAttempts = async () => {
-      const match = /^graphyard\/(.+)-(\d+)$/.exec(await git('rev-parse', '--abbrev-ref', 'HEAD').catch(() => ''));
+      const match = /^mainworks\/(.+)-(\d+)$/.exec(await git('rev-parse', '--abbrev-ref', 'HEAD').catch(() => ''));
       const epoch = match ? Number(match[2]) : 0;
       if (!match || epoch <= 1) return undefined;
       const refs: Record<string, string> = {};
-      for (const line of (await git('for-each-ref', '--format=%(refname) %(objectname)', `refs/heads/graphyard/${match[1]}-*`).catch(() => '')).split('\n')) {
-        const [ref, oid] = line.split(' '), prior = ref && /^refs\/heads\/graphyard\/(.+)-(\d+)$/.exec(ref);
+      for (const line of (await git('for-each-ref', '--format=%(refname) %(objectname)', `refs/heads/mainworks/${match[1]}-*`).catch(() => '')).split('\n')) {
+        const [ref, oid] = line.split(' '), prior = ref && /^refs\/heads\/mainworks\/(.+)-(\d+)$/.exec(ref);
         if (prior && prior[1] === match[1] && oid && Number(prior[2]) >= 1 && Number(prior[2]) < epoch) refs[ref] = oid;
       }
       const names = Object.keys(refs);

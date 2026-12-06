@@ -38,7 +38,7 @@ async function queuedMerge(pusher: string, onto: string, branch: string) {
 
 test('integration:revert-lands-before-merges — merges that would push while the batch gate has a revert pending wait for it: the revert lands first, then they push in queue order, and status names them', { timeout: 60_000 }, async () => {
   const base = await temporaryDirectory('revert-lands-before-merges'), coordinator = join(base, 'coordinator');
-  const { root: pusher, origin } = await gitRepo({ root: join(base, 'pusher'), origin: true, files: { 'graphyard.json': '{}' } });
+  const { root: pusher, origin } = await gitRepo({ root: join(base, 'pusher'), origin: true, files: { 'mainworks.json': '{}' } });
   const verified = git(pusher, 'rev-parse', 'HEAD');
   git(pusher, 'checkout', '-q', '-b', 'gy-2');
   await writeFile(join(pusher, 'a.ts'), 'broken\n');
@@ -52,7 +52,7 @@ test('integration:revert-lands-before-merges — merges that would push while th
 
   const pushes: { sha: string; result: 'pushed' | 'rejected' }[] = [];
   // The loop's state: its merge pushes wait on it while the gate holds a revert pending.
-  const state = daemonStateSchema.parse({ version: 1, url: 'https://graphyard.example', repository }), held: (string[] | null)[] = [];
+  const state = daemonStateSchema.parse({ version: 1, url: 'https://mainworks.example', repository }), held: (string[] | null)[] = [];
   let writerPushes: Promise<unknown> = Promise.resolve();
   const reads = mergeWriterReadsFixture({ fetch: async () => { git(coordinator, 'fetch', '-q', 'origin', 'main'); return git(coordinator, 'rev-parse', 'origin/main'); },
     git: async (args: string[], extra?: Record<string, string>) => execFileSync('git', ['-C', coordinator, ...args], { encoding: 'utf8', env: { ...env, ...extra } }),

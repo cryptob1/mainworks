@@ -11,7 +11,7 @@ import { repositoryTrialImage, repositoryTrialImageTag, trialDockerfile, TrialRe
 import { trialImage } from '../src/merge-writer/trial-container.js';
 import { gateTrialKey } from '../src/merge-writer/trial-load.js';
 
-// GY-3275: a managed repository commits graphyard.trial.Dockerfile to extend the trial image with
+// GY-3275: a managed repository commits mainworks.trial.Dockerfile to extend the trial image with
 // its own toolchain. The merge writer builds it from the base tip, caches it by the file's digest and
 // the base image, and runs that repository's trials in it; a repository without the file changes
 // nothing, and a base tip's build failure is a trial-host fault. A head that edits the file builds
@@ -20,12 +20,12 @@ import { gateTrialKey } from '../src/merge-writer/trial-load.js';
 
 process.env.MAINWORKS_LOCK_ROOT = await temporaryDirectory('repo-trial-image-locks');
 
-const nested = existsSync('/etc/graphyard-trial');
+const nested = existsSync('/etc/mainworks-trial');
 const check = { check: 'gofake', command: 'gofake verify', source: 'script', reason: 'fixture' };
 const policy = () => JSON.stringify({ delivery: { mergeGate: { perCandidate: [], preMerge: [check] } } });
 /** The base tip's Dockerfile: it layers a stub Go toolchain, `gofake`, over the trial image. */
-const baseDockerfile = `ARG GRAPHYARD_TRIAL_IMAGE
-FROM \${GRAPHYARD_TRIAL_IMAGE}
+const baseDockerfile = `ARG MAINWORKS_TRIAL_IMAGE
+FROM \${MAINWORKS_TRIAL_IMAGE}
 COPY gofake /usr/local/bin/gofake
 `;
 const gofake = '#!/bin/sh\n[ "$1" = verify ] && exit 0\nexit 1\n';
@@ -91,14 +91,14 @@ test('unit:tests/repository-trial-image.test.ts — the image tag keys on the Do
 });
 
 test('unit:tests/repository-trial-image.test.ts — a repository without the file answers null and no docker is called; one with the file reuses a built image without building again', { timeout: 60_000 }, async () => {
-  const bare = await repository({ 'README.md': 'no trial image\n', 'graphyard.json': policy() });
+  const bare = await repository({ 'README.md': 'no trial image\n', 'mainworks.json': policy() });
   const calls: string[][] = [];
   const none = await repositoryTrialImage({ root: bare.root, tip: bare.tip, scratch: bare.base, env: { PATH: process.env.PATH! }, timeoutMs: 30_000,
     run: (command, args, options = {}) => { calls.push([command, ...args]); return defaultChildRun(command, args, options); } });
   assert.equal(none, null);
   assert.equal(calls.some(([command]) => command === 'docker'), false, 'a repository without the file touches no docker');
 
-  const fixture = await repository({ [trialDockerfile]: baseDockerfile, gofake, 'graphyard.json': policy() });
+  const fixture = await repository({ [trialDockerfile]: baseDockerfile, gofake, 'mainworks.json': policy() });
   const run: ChildRun = (command, args, options = {}) => {
     calls.push([command, ...args]);
     if (command === 'docker') return ''; // `image inspect`: the image is present
@@ -110,7 +110,7 @@ test('unit:tests/repository-trial-image.test.ts — a repository without the fil
 });
 
 test('unit:tests/repository-trial-image.test.ts — a first build checks out the tip as its context, builds over the base image, and removes the worktree', { timeout: 60_000 }, async () => {
-  const fixture = await repository({ [trialDockerfile]: baseDockerfile, gofake, 'graphyard.json': policy() });
+  const fixture = await repository({ [trialDockerfile]: baseDockerfile, gofake, 'mainworks.json': policy() });
   const calls: string[][] = [];
   const steps: string[] = [];
   const run: ChildRun = (command, args, options = {}) => {
@@ -125,7 +125,7 @@ test('unit:tests/repository-trial-image.test.ts — a first build checks out the
   assert.equal(built, repositoryTrialImageTag(fixture.root, trialImage(), baseDockerfile));
   const build = calls.find(([command, first]) => command === 'docker' && first === 'build')!;
   assert.ok(build, 'the image is built');
-  assert.deepEqual(build.slice(2, 5), ['--build-arg', `GRAPHYARD_TRIAL_IMAGE=${trialImage()}`, '--file']);
+  assert.deepEqual(build.slice(2, 5), ['--build-arg', `MAINWORKS_TRIAL_IMAGE=${trialImage()}`, '--file']);
   assert.equal(build[6], '--tag');
   assert.equal(build[7], built);
   const worktreeAdd = calls.find(([command, , , first, second]) => command === 'git' && first === 'worktree' && second === 'add');
@@ -138,7 +138,7 @@ test('unit:tests/repository-trial-image.test.ts — a first build checks out the
 });
 
 test('unit:tests/repository-trial-image.test.ts — a build that fails is a trial-host fault naming its output, and never a fetch fault', { timeout: 60_000 }, async () => {
-  const fixture = await repository({ [trialDockerfile]: baseDockerfile, gofake, 'graphyard.json': policy() });
+  const fixture = await repository({ [trialDockerfile]: baseDockerfile, gofake, 'mainworks.json': policy() });
   const run: ChildRun = (command, args, options = {}) => {
     if (command === 'docker' && args[0] === 'image') throw Object.assign(new Error('no such image'), { status: 1, stdout: '', stderr: 'No such image' });
     if (command === 'docker' && args[0] === 'build') throw Object.assign(new Error('build failed'), { status: 1, stdout: '', stderr: 'failed to solve: no such file or directory' });
@@ -156,14 +156,14 @@ test('unit:tests/repository-trial-image.test.ts — a build that fails is a tria
 // built and still runs the base tip's image, a broken edit is refused; a repository without the file
 // builds nothing and runs the standard image; a base tip build that fails is a trial-host fault the
 // head is not refused for, unless the head fixes the file, which then passes in its own image.
-test('e2e:repository-trial-image — a fixture with graphyard.trial.Dockerfile passes its merge trial in its own image, built once for two trials; a candidate edit is built yet keeps the base tip\'s image; a broken edit is refused; a repository without the file builds nothing; a failing base build is a trial-host fault; a head fixing a broken base copy passes in its own image', { timeout: 300_000 }, async () => {
+test('e2e:repository-trial-image — a fixture with mainworks.trial.Dockerfile passes its merge trial in its own image, built once for two trials; a candidate edit is built yet keeps the base tip\'s image; a broken edit is refused; a repository without the file builds nothing; a failing base build is a trial-host fault; a head fixing a broken base copy passes in its own image', { timeout: 300_000 }, async () => {
   const failMarker = join(await temporaryDirectory('trial-image-fail'), 'fail');
   const stub = await dockerStub(failMarker);
   const execPath = process.execPath;
   symlinkSync(process.execPath, join(stub.stub, 'node'));
   process.execPath = join(stub.stub, 'node');
   try {
-    const fixture = await repository({ [trialDockerfile]: baseDockerfile, gofake, 'graphyard.json': policy(), 'README.md': 'base\n' });
+    const fixture = await repository({ [trialDockerfile]: baseDockerfile, gofake, 'mainworks.json': policy(), 'README.md': 'base\n' });
     const expected = repositoryTrialImageTag(fixture.root, trialImage(), baseDockerfile);
     const wrappers: (readonly string[])[] = [];
     const trial = (mergeSha: string, onStep?: (step: string) => void, changedFiles = ['README.md']) => runTrial({ root: fixture.root, base: fixture.base, mergeSha, baseTip: fixture.tip,
@@ -203,7 +203,7 @@ test('e2e:repository-trial-image — a fixture with graphyard.trial.Dockerfile p
     const beforeBare = stub.lines(stub.dockerLog).length;
 
     // A repository without the file runs the standard image and builds nothing.
-    const bare = await repository({ 'graphyard.json': policy(), 'README.md': 'no trial image\n' });
+    const bare = await repository({ 'mainworks.json': policy(), 'README.md': 'no trial image\n' });
     const bareWrappers: (readonly string[])[] = [];
     const bareTrial = await runTrial({ root: bare.root, base: bare.base, mergeSha: head(bare.root, 'no image', root => writeFileSync(join(root, 'README.md'), 'changed\n')),
       baseTip: bare.tip, changedFiles: ['README.md'], timeoutMs: 120_000, key: 'GY-3275', retries: 0, environment: { PATH: process.env.PATH! }, run: recordingRun(bareWrappers) });
@@ -216,7 +216,7 @@ test('e2e:repository-trial-image — a fixture with graphyard.trial.Dockerfile p
     // A build that fails is a trial-host fault, not a red head: no verdict, no retry, the head neither refused nor reworked.
     writeFileSync(failMarker, '');
     let attempts = 0;
-    const broken = await repository({ [trialDockerfile]: baseDockerfile, gofake, 'graphyard.json': policy() });
+    const broken = await repository({ [trialDockerfile]: baseDockerfile, gofake, 'mainworks.json': policy() });
     const fault = await runTrial({ root: broken.root, base: broken.base, mergeSha: head(broken.root, 'a head to try', root => writeFileSync(join(root, 'README.md'), 'changed\n')),
       baseTip: broken.tip, changedFiles: ['README.md'], timeoutMs: 120_000, key: 'GY-3275', environment: { PATH: process.env.PATH! }, run: recordingRun([]), onAttempt: () => { attempts++; } }).then(() => null, (error: unknown) => error);
     assert.ok(fault instanceof TrialRepositoryImageError, `a trial-host fault, not a red verdict: ${String(fault)}`);
@@ -225,7 +225,7 @@ test('e2e:repository-trial-image — a fixture with graphyard.trial.Dockerfile p
 
     rmSync(failMarker);
     // A base tip whose Dockerfile no longer builds does not freeze the repository: a head that fixes the file runs in its own image and passes.
-    const frozen = await repository({ [trialDockerfile]: `${baseDockerfile}RUN false\n`, gofake, 'graphyard.json': policy() });
+    const frozen = await repository({ [trialDockerfile]: `${baseDockerfile}RUN false\n`, gofake, 'mainworks.json': policy() });
     const fixWrappers: (readonly string[])[] = [];
     const fixed = await runTrial({ root: frozen.root, base: frozen.base, mergeSha: head(frozen.root, 'fixes the dockerfile', root => writeFileSync(join(root, trialDockerfile), baseDockerfile)),
       baseTip: frozen.tip, changedFiles: [trialDockerfile], timeoutMs: 120_000, key: 'GY-3275', retries: 0, environment: { PATH: process.env.PATH! }, run: recordingRun(fixWrappers) });
@@ -237,12 +237,12 @@ test('e2e:repository-trial-image — a fixture with graphyard.trial.Dockerfile p
 });
 
 // AC-2's shape on a real Docker host: the image the trial builds really adds the tool, and the
-// repository's check only passes inside it. Run by hand post-deploy with GRAPHYARD_TRIAL_IMAGE_E2E=1.
+// repository's check only passes inside it. Run by hand post-deploy with MAINWORKS_TRIAL_IMAGE_E2E=1.
 test('live:repository-trial-image — a real trial builds the image and runs the repository\'s check in it, cleaning the image up after', {
-  timeout: 900_000, skip: process.env.GRAPHYARD_TRIAL_IMAGE_E2E === '1' ? false : 'needs Docker: GRAPHYARD_TRIAL_IMAGE_E2E=1 on a Docker host',
+  timeout: 900_000, skip: process.env.MAINWORKS_TRIAL_IMAGE_E2E === '1' ? false : 'needs Docker: MAINWORKS_TRIAL_IMAGE_E2E=1 on a Docker host',
 }, async () => {
   assert.equal(nested, false, 'runs on a Docker host');
-  const fixture = await repository({ [trialDockerfile]: baseDockerfile, gofake, 'graphyard.json': policy(), 'README.md': 'base\n' });
+  const fixture = await repository({ [trialDockerfile]: baseDockerfile, gofake, 'mainworks.json': policy(), 'README.md': 'base\n' });
   const trial = await runTrial({ root: fixture.root, base: fixture.base, mergeSha: head(fixture.root, 'a head', root => writeFileSync(join(root, 'README.md'), 'changed\n')),
     baseTip: fixture.tip, changedFiles: ['README.md'], timeoutMs: 600_000, key: 'GY-3275-LIVE', retries: 0, environment: { PATH: process.env.PATH! } });
   assert.deepEqual(trial.tests, { passed: 1, failed: [], files: 1 }, trial.logTail);
@@ -253,8 +253,8 @@ test('live:repository-trial-image — a real trial builds the image and runs the
 
 // GY-3420: docker reads --file against its working directory, not the context, so a relative name
 // found the file only where the merge writer's own checkout happened to carry it.
-test('integration:trial-dockerfile-path — a head that first introduces graphyard.trial.Dockerfile builds it from the path inside the context worktree', { timeout: 60_000 }, async () => {
-  const fixture = await repository({ 'README.md': 'no trial image yet\n', 'graphyard.json': policy() });
+test('integration:trial-dockerfile-path — a head that first introduces mainworks.trial.Dockerfile builds it from the path inside the context worktree', { timeout: 60_000 }, async () => {
+  const fixture = await repository({ 'README.md': 'no trial image yet\n', 'mainworks.json': policy() });
   const tip = head(fixture.root, 'adds the trial image', root => writeFileSync(join(root, trialDockerfile), baseDockerfile));
   assert.equal(existsSync(trialDockerfile), false, 'the process working directory carries no Dockerfile');
   let file: string | null = null;
@@ -288,7 +288,7 @@ const builds = (stub: Awaited<ReturnType<typeof dockerStub>>) => existsSync(stub
 test('integration:trial-image-follows-commit — a commit deleting the Dockerfile runs the standard image and never builds the base copy; adding or editing builds its own copy; unchanged uses the base copy', { timeout: 300_000 }, async () => {
   await withStubs(async stub => {
     // Deleted at the trialled commit: the base tip's copy is neither built nor used.
-    const deleting = await repository({ [trialDockerfile]: baseDockerfile, gofake, 'graphyard.json': policy() });
+    const deleting = await repository({ [trialDockerfile]: baseDockerfile, gofake, 'mainworks.json': policy() });
     const deleteWrappers: (readonly string[])[] = [];
     const deleted = await trialOf(deleting, head(deleting.root, 'deletes the dockerfile', root => rmSync(join(root, trialDockerfile))), [trialDockerfile], deleteWrappers);
     assert.equal(deleted.build, 'pass', deleted.logTail);
@@ -297,7 +297,7 @@ test('integration:trial-image-follows-commit — a commit deleting the Dockerfil
 
     // Unchanged: the base copy is built and used.
     const unchangedWrappers: (readonly string[])[] = [];
-    const keeping = await repository({ [trialDockerfile]: baseDockerfile, gofake, 'graphyard.json': policy(), 'README.md': 'base\n' });
+    const keeping = await repository({ [trialDockerfile]: baseDockerfile, gofake, 'mainworks.json': policy(), 'README.md': 'base\n' });
     const kept = await trialOf(keeping, head(keeping.root, 'readme', root => writeFileSync(join(root, 'README.md'), 'changed\n')), ['README.md'], unchangedWrappers);
     assert.deepEqual(kept.tests, { passed: 1, failed: [], files: 1 }, kept.logTail);
     const baseTag = repositoryTrialImageTag(keeping.root, trialImage(), baseDockerfile);
@@ -312,7 +312,7 @@ test('integration:trial-image-follows-commit — a commit deleting the Dockerfil
     assert.ok(builds(stub).some(line => line.includes(`--tag ${repositoryTrialImageTag(keeping.root, trialImage(), edited)}`)), 'the edited copy is built');
 
     // Added: the head's own copy is built and runs the trial.
-    const adding = await repository({ gofake, 'graphyard.json': policy() });
+    const adding = await repository({ gofake, 'mainworks.json': policy() });
     const addWrappers: (readonly string[])[] = [];
     const added = await trialOf(adding, head(adding.root, 'adds the dockerfile', root => writeFileSync(join(root, trialDockerfile), baseDockerfile)), [trialDockerfile], addWrappers);
     assert.deepEqual(added.tests, { passed: 1, failed: [], files: 1 }, added.logTail);
@@ -322,13 +322,13 @@ test('integration:trial-image-follows-commit — a commit deleting the Dockerfil
   });
 });
 
-test('e2e:trial-image-first-introduction — a fixture whose head first adds graphyard.trial.Dockerfile runs its trial checks in the built image', { timeout: 300_000 }, async () => {
+test('e2e:trial-image-first-introduction — a fixture whose head first adds mainworks.trial.Dockerfile runs its trial checks in the built image', { timeout: 300_000 }, async () => {
   await withStubs(async stub => {
-    const fixture = await repository({ gofake, 'graphyard.json': policy(), 'README.md': 'no trial image yet\n' });
+    const fixture = await repository({ gofake, 'mainworks.json': policy(), 'README.md': 'no trial image yet\n' });
     const wrappers: (readonly string[])[] = [];
-    const trial = await trialOf(fixture, head(fixture.root, 'adds the trial image', root => writeFileSync(join(root, trialDockerfile), `${baseDockerfile}ENV GRAPHYARD_FIXTURE_IMAGE=1\n`)), [trialDockerfile], wrappers);
+    const trial = await trialOf(fixture, head(fixture.root, 'adds the trial image', root => writeFileSync(join(root, trialDockerfile), `${baseDockerfile}ENV MAINWORKS_FIXTURE_IMAGE=1\n`)), [trialDockerfile], wrappers);
     assert.deepEqual(trial.tests, { passed: 1, failed: [], files: 1 }, trial.logTail);
-    const tag = repositoryTrialImageTag(fixture.root, trialImage(), `${baseDockerfile}ENV GRAPHYARD_FIXTURE_IMAGE=1\n`);
+    const tag = repositoryTrialImageTag(fixture.root, trialImage(), `${baseDockerfile}ENV MAINWORKS_FIXTURE_IMAGE=1\n`);
     assert.equal(builds(stub).filter(line => line.includes(`--tag ${tag}`)).length, 1, 'the head\'s image is built once');
     const confined = confinedWrappers(wrappers);
     assert.equal(confined.length, 1);
@@ -342,7 +342,7 @@ test('e2e:trial-image-first-introduction — a fixture whose head first adds gra
 const brokenDockerfile = `${baseDockerfile}RUN false\n`;
 /** A fixture whose base commit's Dockerfile does not build and whose tip repairs it; the gate's changed files do not name the file. */
 async function repairedTip() {
-  const fixture = await repository({ [trialDockerfile]: brokenDockerfile, gofake, 'graphyard.json': policy(), 'README.md': 'base\n' });
+  const fixture = await repository({ [trialDockerfile]: brokenDockerfile, gofake, 'mainworks.json': policy(), 'README.md': 'base\n' });
   const tip = head(fixture.root, 'repairs the dockerfile', root => { writeFileSync(join(root, trialDockerfile), baseDockerfile); writeFileSync(join(root, 'README.md'), 'repaired\n'); });
   return { fixture, tip };
 }
@@ -360,7 +360,7 @@ test('integration:gate-image-from-trialled-commit — a gate trial builds its im
     assert.ok(confinedWrappers(wrappers).every(wrapper => runsIn(wrapper, tag)), 'the gate runs in the gated commit\'s image');
 
     // A merge trial of a head that leaves the Dockerfile alone still builds the base tip's copy: a broken one is a trial-host fault.
-    const broken = await repository({ [trialDockerfile]: brokenDockerfile, gofake, 'graphyard.json': policy(), 'README.md': 'base\n' });
+    const broken = await repository({ [trialDockerfile]: brokenDockerfile, gofake, 'mainworks.json': policy(), 'README.md': 'base\n' });
     const fault = await trialOf(broken, head(broken.root, 'readme', root => writeFileSync(join(root, 'README.md'), 'changed\n')), ['README.md'], [])
       .then(() => null, (error: unknown) => error);
     assert.ok(fault instanceof TrialRepositoryImageError, `the base tip's copy is built: ${String(fault)}`);

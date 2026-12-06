@@ -61,7 +61,6 @@ test('integration:install-move-checks-linger — refuses before stopping anythin
     PATH: `${sourceBin}:${basePath}`,
     XDG_CONFIG_HOME: xdgConfig,
     MAINWORKS_CONFIG_HOME: configHome,
-    GRAPHYARD_CONFIG_HOME: configHome,
     FAKE_TARGET_BIN: lingerOffBin,
     FAKE_STOP_LOG: stopLog,
     FAKE_COPY_LOG: copyLog,

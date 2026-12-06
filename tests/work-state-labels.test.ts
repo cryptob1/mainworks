@@ -50,7 +50,7 @@ function stateScenario(): Work[] {
     ...fields,
   }) as Work;
   const candidate = (n: number, seed: string) => ({
-    sha: sha(seed), baseSha: sha('b'), pr: 500 + n, branch: `graphyard/gy-${n}-1`, author: 'worker', createdAt: at(-30 * minute),
+    sha: sha(seed), baseSha: sha('b'), pr: 500 + n, branch: `mainworks/gy-${n}-1`, author: 'worker', createdAt: at(-30 * minute),
   });
 
   // 1. Blocked: recorded blocker

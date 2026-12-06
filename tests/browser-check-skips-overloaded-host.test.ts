@@ -54,7 +54,7 @@ test('integration:browser-check-skips-overloaded-host — browser-tests/ avoids 
       message: 'fixture',
       files: {
         'package.json': JSON.stringify({ name: 'fixture', scripts: { build: 'true' } }),
-        'graphyard.json': browserCheckRepoConfig(),
+        'mainworks.json': browserCheckRepoConfig(),
         'web/main.tsx': 'export const ok = true;\n',
         'scripts/browser-check.sh': `pwd >> ${JSON.stringify(remoteMarker)}\necho 'browser-check ok'\n`,
       },
@@ -70,7 +70,7 @@ test('integration:browser-check-skips-overloaded-host — browser-tests/ avoids 
     return { hosts, loadControl, remoteMarker, root, sha, run, base };
   }
 
-  await withEnv({ GRAPHYARD_TRIAL_IMAGE: image, GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' }, async () => {
+  await withEnv({ MAINWORKS_TRIAL_IMAGE: image, MAINWORKS_PROBE_SAMPLE_SECONDS: '0' }, async () => {
     await Promise.all([
       // Case 1: omarchy starts healthy at checkout (load 2 on 32 cores), then spikes to load 50.41 before browser-tests/.
       (async () => {

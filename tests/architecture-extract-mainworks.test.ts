@@ -69,7 +69,7 @@ test('integration:architecture-extract-mainworks — import edges daemon→merge
   assert.ok(web.evidence.some(entry => entry.path === 'web/components/home.tsx' && entry.line === 1), 'web/components/home.tsx:1 is evidence');
 });
 
-test('integration:architecture-extract-mainworks — docs/reference.md documents the component kinds, size-signal exclusions, responsibility chain and the graphyard.json architecture block', async () => {
+test('integration:architecture-extract-mainworks — docs/reference.md documents the component kinds, size-signal exclusions, responsibility chain and the mainworks.json architecture block', async () => {
   const reference = readFileSync(new URL('../docs/reference.md', import.meta.url), 'utf8');
   const section = reference.split('\n## Architecture map\n')[1]?.split('\n## ')[0] ?? '';
   assert.ok(section, 'docs/reference.md has an Architecture map section');
@@ -82,13 +82,13 @@ test('integration:architecture-extract-mainworks — docs/reference.md documents
   for (const rule of rules) assert.match(section, new RegExp(`\`${rule}\``), `emitted responsibility rule ${rule} is documented`);
 });
 
-test('integration:architecture-extract-mainworks — the graphyard.json architecture block groups and describes components; a malformed one is a warning, never a failed extraction', async () => {
+test('integration:architecture-extract-mainworks — the mainworks.json architecture block groups and describes components; a malformed one is a warning, never a failed extraction', async () => {
   const files = {
     'package.json': JSON.stringify({ name: 'app' }),
     'lib/core/a.ts': "export const a = 1;\n",
     'lib/core/b.ts': "import { a } from './a.js';\nexport const b = a;\n",
     'lib/extra/c.ts': "import { b } from '../core/b.js';\nexport const c = b;\n",
-    'graphyard.json': JSON.stringify({ architecture: { components: [{ name: 'engine', paths: ['lib/core'], responsibility: 'Runs the core.' }, { name: 7 }, { name: 'lib/extra', kind: 'planet' }, { name: 'lib/extra', responsibility: 'Extras.' }] } }),
+    'mainworks.json': JSON.stringify({ architecture: { components: [{ name: 'engine', paths: ['lib/core'], responsibility: 'Runs the core.' }, { name: 7 }, { name: 'lib/extra', kind: 'planet' }, { name: 'lib/extra', responsibility: 'Extras.' }] } }),
   };
   const repo = await gitRepo({ label: 'architecture-override', files });
   const doc = await extractArchitecture({ repo: repo.root, revision: repo.head });
@@ -100,12 +100,12 @@ test('integration:architecture-extract-mainworks — the graphyard.json architec
   assert.match(doc.warnings[1]!, /architecture\.components\[2\]/);
 
   for (const broken of ['{ "architecture": ', JSON.stringify({ architecture: [1] }), JSON.stringify({ architecture: { components: 'lib' } })]) {
-    writeFileSync(join(repo.root, 'graphyard.json'), broken);
+    writeFileSync(join(repo.root, 'mainworks.json'), broken);
     repo.git('commit', '-qam', 'broken override');
     const head = repo.git('rev-parse', 'HEAD');
     const result = await extractArchitecture({ repo: repo.root, revision: head });
     assert.equal(result.warnings.length, 1, `${broken}: ${result.warnings.join('\n')}`);
-    assert.match(result.warnings[0]!, /graphyard\.json/);
+    assert.match(result.warnings[0]!, /mainworks\.json/);
     assert.ok(component(result, 'lib/core') && component(result, 'lib/extra'), 'extraction still yields the directory components');
   }
 });

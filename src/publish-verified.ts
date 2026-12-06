@@ -1,6 +1,6 @@
 // What the release workflow publishes for each verified and deployed commit, so
-// `npx @cryptob1/graphyard up` works on a host that holds no checkout: the control-plane and trial images,
-// by commit, and the npm package `@cryptob1/graphyard` — the launcher alone, naming the commit it fetches.
+// `npx @cryptob1/mainworks up` works on a host that holds no checkout: the control-plane and trial images,
+// by commit, and the npm package `@cryptob1/mainworks` — the launcher alone, naming the commit it fetches.
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,8 +13,8 @@ import { setting } from './setting.js';
 
 /** The published package.json: the launcher and no dependency, since everything else is fetched from the upstream it names, at the commit it names. */
 export function publishedPackage(source: Record<string, unknown>, commit: string, version: string) {
-  return { name: '@cryptob1/graphyard', version, description: source.description, license: source.license, type: source.type, bin: source.bin,
-    graphyardCommit: commit, graphyardUpstream: mainworksUpstreamUrl, files: ['bin/mainworks.mjs', 'bin/graphyard.mjs', 'bin/bootstrap.mjs', 'bin/cli-release.mjs'], engines: { node: '>=24' },
+  return { name: '@cryptob1/mainworks', version, description: source.description, license: source.license, type: source.type, bin: source.bin,
+    mainworksCommit: commit, mainworksUpstream: mainworksUpstreamUrl, files: ['bin/mainworks.mjs', 'bin/bootstrap.mjs', 'bin/cli-release.mjs'], engines: { node: '>=24' },
     repository: { type: 'git', url: `git+${mainworksUpstreamUrl}.git` } };
 }
 
@@ -37,7 +37,7 @@ export async function publishVerified(commit: string, ports: { root: string; run
     const registry = images.server.split('/')[0]!, owner = images.server.split('/')[1]!;
     // Docker receives the Actions token on stdin, never as a command argument.
     await run('sh', ['-c', 'printf %s "$GITHUB_TOKEN" | docker login "$0" --username "$1" --password-stdin', registry, env.GITHUB_ACTOR || owner]);
-    const stamp = ['--build-arg', `GRAPHYARD_VERSION=unreleased ${commit.slice(0, 12)}`, '--build-arg', `GRAPHYARD_BUILD_REVISION=${commit}`, '--build-arg', `GRAPHYARD_BUILD_SHA=${commit}`];
+    const stamp = ['--build-arg', `MAINWORKS_VERSION=unreleased ${commit.slice(0, 12)}`, '--build-arg', `MAINWORKS_BUILD_REVISION=${commit}`, '--build-arg', `MAINWORKS_BUILD_SHA=${commit}`];
     await run('docker', ['build', ...stamp, ...tags(images.server).flatMap(tag => ['--tag', tag]), tree]);
     for (const tag of tags(images.server)) await run('docker', ['image', 'push', tag]);
     // Pushed, the image needs no name on this host: none piles up here, one per verified commit.
@@ -58,6 +58,6 @@ export async function publishVerified(commit: string, ports: { root: string; run
 // Built by `node scripts/build-publisher.mjs`; both Actions and the offline install proof run this entry point.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const commit = setting('PUBLISH_COMMIT');
-  if (!commit) throw new Error('GRAPHYARD_PUBLISH_COMMIT is required');
+  if (!commit) throw new Error('MAINWORKS_PUBLISH_COMMIT is required');
   console.log(JSON.stringify(await publishVerified(commit, { root: process.cwd(), run: defaultChildRun, provenance: process.argv.includes('--provenance') })));
 }

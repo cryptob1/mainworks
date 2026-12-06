@@ -64,7 +64,7 @@ exit 1
     repo,
     { bwrap: 'bwrap', platform: 'linux', mountNamespaceWorks: true },
     [join(installDir, 'masters')],
-    { GRAPHYARD_CONFIG_HOME: config },
+    { MAINWORKS_CONFIG_HOME: config },
     mask,
   );
   const signingKey = helperSigningKeyFile(config);
@@ -108,9 +108,9 @@ exit 1
 
   const envPatch = {
     PATH: `${confinedBin}:${hosts.bin}:${process.env.PATH}`,
-    GRAPHYARD_CONFIG_HOME: config,
-    GRAPHYARD_CONFINEMENT: 'master',
-    GRAPHYARD_PROBE_SAMPLE_SECONDS: '0',
+    MAINWORKS_CONFIG_HOME: config,
+    MAINWORKS_CONFINEMENT: 'master',
+    MAINWORKS_PROBE_SAMPLE_SECONDS: '0',
     HOME: scratchHome,
     FAKE_CHECK_KEY: '1',
   };
@@ -184,7 +184,7 @@ exit 1
 
 test(`${proof} — stand-in hosts on pre-GY-3879 launcher and GY-3891+ helper update with no sudo, while GY-3879..GY-3890 without AcceptEnv raises one host add ask`, { timeout: 120_000 }, async t => {
   const config = await temporaryDirectory('pre-3891-config');
-  patchEnv({ GRAPHYARD_CONFIG_HOME: config, GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' }, t);
+  patchEnv({ MAINWORKS_CONFIG_HOME: config, MAINWORKS_PROBE_SAMPLE_SECONDS: '0' }, t);
 
   const hosts = await shardHosts('pre-3891-forced', ['oldbox', 'gy3891box', 'brokenbox'], {});
   const oldTarget = 'gy-compute@oldbox';
@@ -206,7 +206,7 @@ test(`${proof} — stand-in hosts on pre-GY-3879 launcher and GY-3891+ helper up
   //    behind an sshd with NO AcceptEnv MAINWORKS_SIGNERS.
   const pre3891Launcher = `#!/bin/sh
 if [ -z "$MAINWORKS_SHIM" ]; then
-  export MAINWORKS_SHIM="$HOME/.graphyard/shims/graphyard-host-shim-"
+  export MAINWORKS_SHIM="$HOME/.mainworks/shims/mainworks-host-shim-"
   [ ! -f "$MAINWORKS_SHIM" ] || exec sh "$MAINWORKS_SHIM" "$@"
 fi
 case "$SSH_ORIGINAL_COMMAND" in
@@ -227,7 +227,7 @@ asked = os.environ.get('SSH_ORIGINAL_COMMAND', '')
 digest = asked.split(' ')[1]
 content = sys.stdin.buffer.read(1 << 20)
 if hashlib.sha256(content).hexdigest() != digest:
-    sys.exit('graphyard-host-shim refuses the update')
+    sys.exit('mainworks-host-shim refuses the update')
 own = os.environ['MAINWORKS_SHIM']
 os.makedirs(os.path.dirname(own), exist_ok=True)
 with tempfile.NamedTemporaryFile(dir=os.path.dirname(own), delete=False) as f:
@@ -236,7 +236,7 @@ os.replace(f.name, own)
 PY
 )" ;;
   *)
-    echo "graphyard-host-shim refuses: $SSH_ORIGINAL_COMMAND" >&2
+    echo "mainworks-host-shim refuses: $SSH_ORIGINAL_COMMAND" >&2
     exit 1
     ;;
 esac
@@ -244,10 +244,10 @@ esac
 
   // 2) GY-3891-or-later helper copy on gy3891box: speaks update-shim:2, falls back to own + '.signers'
   //    when MAINWORKS_SIGNERS is unset (no AcceptEnv MAINWORKS_SIGNERS required).
-  const gy3891ShimsDir = join(hosts.home('gy3891box'), '.graphyard', 'shims');
+  const gy3891ShimsDir = join(hosts.home('gy3891box'), '.mainworks', 'shims');
   await mkdir(gy3891ShimsDir, { recursive: true });
-  await writeFile(join(gy3891ShimsDir, 'graphyard-host-shim-.signers'), `mainworks-helper namespaces="mainworks-helper" ${helperSigner(config)}\n`);
-  await writeFile(join(gy3891ShimsDir, 'graphyard-host-shim-'), `#!/bin/sh
+  await writeFile(join(gy3891ShimsDir, 'mainworks-host-shim-.signers'), `mainworks-helper namespaces="mainworks-helper" ${helperSigner(config)}\n`);
+  await writeFile(join(gy3891ShimsDir, 'mainworks-host-shim-'), `#!/bin/sh
 case "$SSH_ORIGINAL_COMMAND" in
   probe)
     echo "shim ${oldDigest}"
@@ -266,7 +266,7 @@ asked = os.environ.get('SSH_ORIGINAL_COMMAND', '')
 digest = asked.split(' ')[1]
 signature, signed, content = sys.stdin.buffer.read(1 << 20).partition(b'-----END SSH SIGNATURE-----\\n')
 if not signed or hashlib.sha256(content).hexdigest() != digest:
-    sys.exit('graphyard-host-shim refuses the update')
+    sys.exit('mainworks-host-shim refuses the update')
 own = os.environ['MAINWORKS_SHIM']
 signers = os.environ.get('MAINWORKS_SIGNERS') or (own + '.signers')
 with tempfile.NamedTemporaryFile() as sig_file:
@@ -274,23 +274,23 @@ with tempfile.NamedTemporaryFile() as sig_file:
     sig_file.flush()
     v = subprocess.run(['ssh-keygen', '-Y', 'verify', '-f', signers, '-I', 'mainworks-helper', '-n', 'mainworks-helper', '-s', sig_file.name], input=content, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 if v.returncode != 0 or b'Good "mainworks-helper" signature' not in v.stdout:
-    sys.exit('graphyard-host-shim refuses the update: bad signature')
+    sys.exit('mainworks-host-shim refuses the update: bad signature')
 with tempfile.NamedTemporaryFile(dir=os.path.dirname(own), delete=False) as f:
     f.write(content.replace(b'/sys/class/hwmon', (own + '.hwmon').encode()))
 os.replace(f.name, own)
 PY
 )" ;;
   *)
-    echo "graphyard-host-shim refuses: $SSH_ORIGINAL_COMMAND" >&2
+    echo "mainworks-host-shim refuses: $SSH_ORIGINAL_COMMAND" >&2
     exit 1
     ;;
 esac
 `);
 
   // 3) Broken GY-3879..GY-3890 shim copy on brokenbox: advertises update-shim:2 only and indexes os.environ['MAINWORKS_SIGNERS'].
-  const brokenShimsDir = join(hosts.home('brokenbox'), '.graphyard', 'shims');
+  const brokenShimsDir = join(hosts.home('brokenbox'), '.mainworks', 'shims');
   await mkdir(brokenShimsDir, { recursive: true });
-  await writeFile(join(brokenShimsDir, 'graphyard-host-shim-'), `#!/bin/sh
+  await writeFile(join(brokenShimsDir, 'mainworks-host-shim-'), `#!/bin/sh
 case "$SSH_ORIGINAL_COMMAND" in
   probe)
     echo "shim ${oldDigest}"
@@ -309,16 +309,16 @@ asked = os.environ.get('SSH_ORIGINAL_COMMAND', '')
 digest = asked.split(' ')[1]
 signature, signed, content = sys.stdin.buffer.read(1 << 20).partition(b'-----END SSH SIGNATURE-----\\n')
 if not signed or hashlib.sha256(content).hexdigest() != digest:
-    sys.exit('graphyard-host-shim refuses the update')
+    sys.exit('mainworks-host-shim refuses the update')
 signers = os.environ['MAINWORKS_SIGNERS']
-if signers == '/etc/ssh/graphyard_helper_signers':
+if signers == '/etc/ssh/mainworks_helper_signers':
     signers = ${JSON.stringify(signersFile)}
 with tempfile.NamedTemporaryFile() as sig_file:
     sig_file.write(signature + signed)
     sig_file.flush()
     v = subprocess.run(['ssh-keygen', '-Y', 'verify', '-f', signers, '-I', 'mainworks-helper', '-n', 'mainworks-helper', '-s', sig_file.name], input=content, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 if v.returncode != 0 or b'Good "mainworks-helper" signature' not in v.stdout:
-    sys.exit('graphyard-host-shim refuses the update: bad signature')
+    sys.exit('mainworks-host-shim refuses the update: bad signature')
 own = os.environ['MAINWORKS_SHIM']
 with tempfile.NamedTemporaryFile(dir=os.path.dirname(own), delete=False) as f:
     f.write(content.replace(b'/sys/class/hwmon', (own + '.hwmon').encode()))
@@ -326,7 +326,7 @@ os.replace(f.name, own)
 PY
 )" ;;
   *)
-    echo "graphyard-host-shim refuses: $SSH_ORIGINAL_COMMAND" >&2
+    echo "mainworks-host-shim refuses: $SSH_ORIGINAL_COMMAND" >&2
     exit 1
     ;;
 esac
@@ -388,7 +388,7 @@ esac
 
   // Part D: once brokenbox's sshd config explicitly has AcceptEnv MAINWORKS_SIGNERS, SetEnv is forwarded and update succeeds with NO sudo.
   await mkdir(join(hosts.root, 'hosts', 'brokenbox', 'etc', 'ssh'), { recursive: true });
-  await writeFile(join(hosts.root, 'hosts', 'brokenbox', 'etc', 'ssh', 'sshd_graphyard_config'), 'AcceptEnv MAINWORKS_SIGNERS\n');
+  await writeFile(join(hosts.root, 'hosts', 'brokenbox', 'etc', 'ssh', 'sshd_mainworks_config'), 'AcceptEnv MAINWORKS_SIGNERS\n');
   const sudoBeforePartD = sudoInvoked;
   const acceptedError = await refreshHostHelper(brokenTarget, { run, knownHosts, login: 'vish@brokenbox' });
   assert.equal(acceptedError, null, `sshd with AcceptEnv MAINWORKS_SIGNERS updates with no sudo, got: ${acceptedError}`);

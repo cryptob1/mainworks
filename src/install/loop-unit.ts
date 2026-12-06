@@ -175,10 +175,10 @@ function assertCoordinatorCheckout(root: string, host: LoopSupervisorHost) {
   if (temporary) throw new LoopSupervisorRefusal(`the loop's WorkingDirectory ${root} is under the temporary directory ${temporary}: a unit rooted there outlives its checkout and crash-loops once the directory is gone`, operator);
   // A checkout under the process's own temporary directory is judged by its path below it: outside a
   // fixture host the line above has refused it already, and a remote shard keeps the suite's
-  // temporary directory inside its run under ~/.graphyard/runs, which is no fixture's worktree.
+  // temporary directory inside its run under ~/.mainworks/runs, which is no fixture's worktree.
   const own = canonical(tmpdir());
-  if ((within(checkout, own) ? relative(own, checkout) : checkout).split(sep).some(part => part === '.graphyard' || part === '.mainworks')) throw new LoopSupervisorRefusal(`the loop's WorkingDirectory ${root} is inside a managed .graphyard directory (an assignment worktree or session checkout), never the coordinator checkout`, operator);
-  if (!existsSync(join(stateDirectory(checkout), 'master.json'))) throw new LoopSupervisorRefusal(`the loop's WorkingDirectory ${root} is not the configured coordinator checkout: it holds no .graphyard/master.json`, operator);
+  if ((within(checkout, own) ? relative(own, checkout) : checkout).split(sep).some(part => part === '.mainworks' || part === '.mainworks')) throw new LoopSupervisorRefusal(`the loop's WorkingDirectory ${root} is inside a managed .mainworks directory (an assignment worktree or session checkout), never the coordinator checkout`, operator);
+  if (!existsSync(join(stateDirectory(checkout), 'master.json'))) throw new LoopSupervisorRefusal(`the loop's WorkingDirectory ${root} is not the configured coordinator checkout: it holds no .mainworks/master.json`, operator);
 }
 /**
  * One setting of a unit file, with systemd's `%h` (the user's home, as the packaged example spells
@@ -328,7 +328,7 @@ export async function repointDeployUnit(input: { unitPath: string; installDir: s
   try { text = await readFile(input.unitPath, 'utf8'); }
   catch (error: any) { return error?.code === 'ENOENT' ? null : `${unit} could not be read: ${detail(error)}`; }
   const line = /^ExecStart=(.*)$/m.exec(text);
-  const old = line ? systemdCommandLineWords(line[1]!).find(word => /bin\/(?:graphyard|mainworks)\.mjs$/.test(word)) : undefined;
+  const old = line ? systemdCommandLineWords(line[1]!).find(word => /bin\/(?:mainworks|mainworks)\.mjs$/.test(word)) : undefined;
   if (!line || !old || !unitLauncherFault({ unit, launcher: old, installDir: input.installDir })) return null;
   try {
     const launcher = await writeInstallLauncher(input.installDir);
@@ -541,11 +541,11 @@ export function loopSupervisionAttention(supervision: LoopSupervision, evidence?
 }
 
 /** The supervisor unit the loop itself runs under, when systemd supervises it: read from the process's own cgroup, like an executor's. */
-export const loopUnitPattern = /^(?:graphyard|mainworks)-master(?:[@.-][A-Za-z0-9@._:-]*)?\.service$/;
+export const loopUnitPattern = /^(?:mainworks|mainworks)-master(?:[@.-][A-Za-z0-9@._:-]*)?\.service$/;
 export function detectLoopSupervisorUnit(options: { cgroup?: string | null } = {}): string | null {
   let cgroup = options.cgroup;
   if (cgroup === undefined) { try { cgroup = readFileSync('/proc/self/cgroup', 'utf8'); } catch { cgroup = null; } }
-  const match = cgroup?.match(/\/((?:graphyard|mainworks)-master[^/\s]*\.service)(?:\/|$)/m);
+  const match = cgroup?.match(/\/((?:mainworks|mainworks)-master[^/\s]*\.service)(?:\/|$)/m);
   if (match && loopUnitPattern.test(match[1])) return match[1];
   const unit = cgroup === null ? launchdUnit() : null;
   return unit && loopUnitPattern.test(unit) ? unit : null;

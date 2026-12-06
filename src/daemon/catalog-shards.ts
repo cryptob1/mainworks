@@ -103,7 +103,7 @@ export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullabl
     // GY-3542's timing baseline: a case weighs its start and the recorded time of the tests it names, as a trial's shards weigh their files.
     let durations: Record<string, number> = {};
     const [configRaw, baselineRaw, treeRaw] = await Promise.all([
-      reads.git(['show', `${commit}:graphyard.json`]).catch(() => ''),
+      reads.git(['show', `${commit}:mainworks.json`]).catch(() => ''),
       reads.git(['show', `${commit}:tests/helpers/timing-baseline.json`]).catch(() => ''),
       reads.git(['ls-tree', '-r', '--name-only', commit, '--', 'e2e/cases/']).catch(() => ''),
     ]);
@@ -111,7 +111,7 @@ export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullabl
       const delivery = JSON.parse(configRaw).delivery ?? {};
       const kinds = new Map<string, string>((delivery.applications ?? []).map((application: { id: string; kind: string }) => [application.id, application.kind]));
       compose = new Set(Object.entries<string>(delivery.cases ?? {}).filter(([, app]) => kinds.get(app) === 'compose').map(([id]) => `e2e:${id}`));
-    } catch { /* no graphyard.json binds a case */ }
+    } catch { /* no mainworks.json binds a case */ }
     try { durations = JSON.parse(baselineRaw).files ?? {}; } catch { /* no baseline: every case weighs its start */ }
     const extrasByCase = new Map<string, string[]>();
     for (const file of lines(treeRaw)) {

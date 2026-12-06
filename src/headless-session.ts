@@ -318,7 +318,7 @@ export async function startHeadlessSession<T>(input: HeadlessSession<T>): Promis
 
 /** GY-3405, GY-4131: `mainworks host session` words that run a session on an added host with optional local fallback. */
 export function remoteSessionWords(host: string, cli: string, launch: Pick<HeadlessAccountLaunch, 'kind' | 'environment' | 'contract' | 'loginHome'> & { wrapper: readonly string[] }, localArgv: string[] | null, record: string): string[] {
-  const forwarded = Object.keys(launch.environment).filter(name => !['GRAPHYARD_TOKEN_FILE', 'GRAPHYARD_TOKEN', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'PATH'].includes(name));
+  const forwarded = Object.keys(launch.environment).filter(name => !['MAINWORKS_TOKEN_FILE', 'MAINWORKS_TOKEN', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'PATH'].includes(name));
   const loginFlags = launch.loginHome
     ? ['--login-home-url', launch.loginHome.url, '--login-home-host', launch.loginHome.host, '--login-home-account', launch.loginHome.account, '--login-home-dir', launch.loginHome.home, '--login-home-token-file', launch.loginHome.tokenFile, '--session-id', launch.loginHome.sessionId, '--holder', launch.loginHome.holder, ...(launch.loginHome.factory ? ['--factory', launch.loginHome.factory] : []), ...(launch.loginHome.homeVariable ? ['--login-home-var', launch.loginHome.homeVariable] : [])]
     : runtimeLoginHomes(launch.environment, launch.contract?.homeVariable, launch.kind).flatMap(home => ['--home', home]);
@@ -419,7 +419,7 @@ export async function startHeadlessWorker(input: HeadlessWorker): Promise<{ id: 
   const launch = await prepareHeadlessRun({ ...input, ...(input.loginHome && persistConversation ? { loginHome: { ...input.loginHome, conversation: `${input.loginHome.factory ?? input.loginHome.holder}:${input.work}` } } : {}) }, input.prompt, input.directory, input.coordinatorRoot, false, input.cores);
   const id = randomUUID(), directory = resolve(workerRunsDirectory(input.root), id);
   mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const env = runEnvironment(process.env, { ...launch.environment, GRAPHYARD_RUN_LOG: join(directory, runLogName), GRAPHYARD_E2E_SERVE_PORT: String(await freePort()) });
+  const env = runEnvironment(process.env, { ...launch.environment, MAINWORKS_RUN_LOG: join(directory, runLogName), MAINWORKS_E2E_SERVE_PORT: String(await freePort()) });
   const request = input.session ? input.prompt : launch.request;
   const { stdin, promptFile } = promptDelivery(launch, request, directory);
   const remoteBase = input.remote && stdin === undefined && !promptFile

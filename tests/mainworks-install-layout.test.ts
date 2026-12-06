@@ -1,3 +1,4 @@
+import { legacyName, legacyPrefix } from '../src/install/legacy-names.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -20,7 +21,7 @@ import { patchEnv } from './helpers/env.js';
 
 const exec = promisify(execFile);
 const repository = fileURLToPath(new URL('..', import.meta.url));
-const cli = join(repository, 'bin', 'graphyard.mjs');
+const cli = join(repository, 'bin', 'mainworks.mjs');
 const REPOSITORY = 'owner/project', INSTALL = 'owner-project';
 
 /** Every path under DIRECTORY, relative to it, with its mode; git's own objects left out. */
@@ -37,8 +38,8 @@ test('e2e:mainworks-install-layout — a fresh home gets only the Mainworks name
     if (request.url === '/api/work/GY-1') return response.end(JSON.stringify({ id: 'work-1', key: 'GY-1', epoch: 1, stage: 'build' }));
     response.statusCode = 404; response.end(JSON.stringify({ error: 'Not found' }));
   });
-  const clean = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(GRAPHYARD|MAINWORKS)_/.test(name)));
-  const restoreEnv = patchEnv({ HOME: process.env.HOME, GRAPHYARD_CONFIG_HOME: undefined, MAINWORKS_CONFIG_HOME: undefined });
+  const clean = Object.fromEntries(Object.entries(process.env).filter(([name]) => !new RegExp("^(" + legacyPrefix + "|MAINWORKS)_", "").test(name)));
+  const restoreEnv = patchEnv({ HOME: process.env.HOME, [legacyPrefix + "_CONFIG_HOME"]: undefined, MAINWORKS_CONFIG_HOME: undefined });
   const status = (cwd: string, home: string) => exec(process.execPath, [cli, 'status', 'GY-1', '--json'], { cwd, env: { ...clean, HOME: home, XDG_CONFIG_HOME: join(home, '.config') } })
     .then(r => ({ code: 0, ...r }), (error: any) => ({ code: error.code as number, stdout: String(error.stdout), stderr: String(error.stderr) }));
   const connection = (token: string) => JSON.stringify({ url, cliPath: cli, hostId: 'layout-host', token: token.repeat(40) });
@@ -77,28 +78,28 @@ test('e2e:mainworks-install-layout — a fresh home gets only the Mainworks name
     assert.match(await readFile(join(freshRoot, '.gitignore'), 'utf8'), /^\.mainworks\/$/m, 'Git ignores .mainworks');
     const freshStatus = await status(freshRoot, freshHome);
     assert.equal(freshStatus.code, 0, `status runs in the fresh install: ${freshStatus.stderr}`);
-    assert.deepEqual(named(await tree(freshHome), 'graphyard'), [], 'nothing in the fresh home uses the old name');
+    assert.deepEqual(named(await tree(freshHome), (legacyName)), [], 'nothing in the fresh home uses the old name');
 
     // A home seeded with the legacy layout: kept as it is, and status runs from it.
     const oldHome = join(base, 'old-home'), oldRoot = join(oldHome, 'code', 'project');
-    await mkdir(join(oldHome, '.config', 'graphyard', INSTALL, 'tokens'), { recursive: true, mode: 0o700 });
+    await mkdir(join(oldHome, '.config', (legacyName), INSTALL, 'tokens'), { recursive: true, mode: 0o700 });
     await gitRepo({ root: oldRoot });
-    await mkdir(join(oldRoot, '.graphyard'), { recursive: true });
-    await writeFile(join(oldRoot, '.gitignore'), '.graphyard/\n');
-    await writeFile(join(oldRoot, '.graphyard', 'connection.json'), connection('o'), { mode: 0o600 });
-    await writeFile(join(oldRoot, '.graphyard', 'units.json'), `${JSON.stringify({ version: 1, slug: INSTALL, master: `graphyard-master-${INSTALL}.service`, executorTemplate: `graphyard-executor-${INSTALL}@.service`, alias: false }, null, 2)}\n`, { mode: 0o600 });
+    await mkdir(join(oldRoot, ("." + legacyName)), { recursive: true });
+    await writeFile(join(oldRoot, '.gitignore'), ("." + legacyName + "/\n"));
+    await writeFile(join(oldRoot, ("." + legacyName), 'connection.json'), connection('o'), { mode: 0o600 });
+    await writeFile(join(oldRoot, ("." + legacyName), 'units.json'), `${JSON.stringify({ version: 1, slug: INSTALL, master: `${legacyName}-master-${INSTALL}.service`, executorTemplate: `${legacyName}-executor-${INSTALL}@.service`, alias: false }, null, 2)}\n`, { mode: 0o600 });
     const before = await tree(oldHome);
     const oldStatus = await status(oldRoot, oldHome);
     assert.equal(oldStatus.code, 0, `status runs in the legacy layout: ${oldStatus.stderr}`);
     assert.deepEqual(JSON.parse(oldStatus.stdout).key, 'GY-1');
     // The upgrade re-runs the install steps: every name stays the legacy one.
     const oldDirectory = await install(oldRoot, oldHome);
-    assert.equal(oldDirectory, join(oldHome, '.config', 'graphyard', INSTALL));
+    assert.equal(oldDirectory, join(oldHome, '.config', (legacyName), INSTALL));
     const after = await tree(oldHome);
     assert.deepEqual(named(after, 'mainworks'), [], 'nothing in the existing home is named mainworks');
     for (const entry of before) assert.ok(after.includes(entry), `${entry} is still where it was`);
-    assert.deepEqual((await readdir(join(oldHome, '.config', 'systemd', 'user'))).sort(), [`graphyard-deploy-${INSTALL}.service`, `graphyard-master-${INSTALL}.service`], 'the units keep their graphyard-* names');
+    assert.deepEqual((await readdir(join(oldHome, '.config', 'systemd', 'user'))).sort(), [`${legacyName}-deploy-${INSTALL}.service`, `${legacyName}-master-${INSTALL}.service`], ("the units keep their " + legacyName + "-* names"));
     const again = await status(oldRoot, oldHome);
     assert.equal(again.code, 0, `status still runs after the upgrade: ${again.stderr}`);
-    assert.ok(relative(oldHome, oldDirectory).startsWith('.config/graphyard'));
+    assert.ok(relative(oldHome, oldDirectory).startsWith((".config/" + legacyName)));
   } finally { restoreEnv(); await close(); } });

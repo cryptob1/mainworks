@@ -17,8 +17,8 @@ setRepositoryPolicy({
 
 const repository = 'owner/project';
 const operator: Principal = { id: 'human-operator', role: 'admin', sessionKind: 'human' };
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
-const worker: Principal = { id: 'graphyard-claude-1', role: 'worker' };
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
+const worker: Principal = { id: 'mainworks-claude-1', role: 'worker' };
 const principals = [operator, coordinator, worker];
 const credentials = principals.map(principal => ({ ...principal, token: `${principal.id}-token-${'x'.repeat(32)}` }));
 const tokenOf = (principal: Principal) => credentials.find(entry => entry.id === principal.id)!.token;
@@ -84,7 +84,7 @@ async function createSubmittedWithLaunch(label: string) {
   }, randomUUID());
   work = await engine.execute(operator, 'ready', work.id, {}, randomUUID());
   work = await engine.execute(worker, 'claim', work.id, {}, randomUUID());
-  const branch = `graphyard/${work.key.toLowerCase()}-1`;
+  const branch = `mainworks/${work.key.toLowerCase()}-1`;
   work = await engine.execute(worker, 'workspace', work.id, { epoch: 1, host: 'machine-a', path: `/tmp/${work.key.toLowerCase()}/${work.id}`, branch }, randomUUID());
   work = await engine.execute(worker, 'submit', work.id, { epoch: 1, head: h1 }, randomUUID(), {
     observation: planeObservation(h1, branch, 1),

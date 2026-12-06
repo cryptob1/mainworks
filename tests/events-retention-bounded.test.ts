@@ -35,7 +35,7 @@ const sha = (c: string) => c.repeat(40);
 test('e2e:events-retention-bounded — one retention pass over 200,000 events deletes in bounded batches with short statements while healthz and /api/events answer, and keeps only rows inside the retention rule', async t => {
   // GY-4312: this test enforces a strict 2,000 ms wall-clock bound on every statement and
   // concurrent read over 200,000 events, so it runs on its own dedicated warm Postgres cluster
-  // rather than the shard's shared GRAPHYARD_TEST_DATABASE_URL cluster.
+  // rather than the shard's shared MAINWORKS_TEST_DATABASE_URL cluster.
   const cluster = await startPostgres();
   let close: (() => Promise<void>) | undefined;
   let retention: pg.Pool | undefined;
@@ -51,7 +51,7 @@ test('e2e:events-retention-bounded — one retention pass over 200,000 events de
 
   // One row of each seeded kind through its real writer: a loop-state save of four review records, and a routine heartbeat save.
   const reviews = Array.from({ length: 4 }, (_, i) => reviewRecordSchema.parse({ id: randomUUID(), key: `GY-${i + 1}`, pr: i + 1, sha: sha('a'), baseSha: sha('b'), policyRevision: 1,
-    profile: 'claude-reviewer', agentName: `review-${i}`, pane: null, sessionDirectory: '/var/lib/graphyard/sessions/review', requestedAt: new Date().toISOString(),
+    profile: 'claude-reviewer', agentName: `review-${i}`, pane: null, sessionDirectory: '/var/lib/mainworks/sessions/review', requestedAt: new Date().toISOString(),
     tokenExpiresAt: new Date(Date.now() + 3_600_000).toISOString(), requestId: randomUUID(), attempt: 1, state: 'pending' }));
   await storedLoopState(store, { id: 'fixture-coordinator', role: 'coordinator' }, 'scope-a').write('reviews', reviews);
   const sampleId = randomUUID();
@@ -59,9 +59,9 @@ test('e2e:events-retention-bounded — one retention pass over 200,000 events de
   await store.pool.query('INSERT INTO work_items(id, document) VALUES($1,$2)', [sampleId, JSON.stringify(work)]);
   const db = await store.pool.connect();
   try {
-    await save(db, work, 'graphyard', 'create', new Date());
+    await save(db, work, 'mainworks', 'create', new Date());
     work.lease = { epoch: 1, owner: 'implementer', expiresAt: new Date(Date.now() + 60_000).toISOString() } as Work['lease'];
-    await save(db, work, 'graphyard', 'heartbeat', new Date());
+    await save(db, work, 'mainworks', 'heartbeat', new Date());
   } finally { db.release(); }
   const sample = async (kind: string) => (await store.pool.query('SELECT payload FROM events WHERE kind=$1 ORDER BY seq DESC LIMIT 1', [kind])).rows[0].payload;
   const loopPayload = await sample('loop-state.saved'), heartbeatPayload = await sample('heartbeat');
@@ -79,12 +79,12 @@ test('e2e:events-retention-bounded — one retention pass over 200,000 events de
     ),
     created AS (
       INSERT INTO events(work_id, actor, kind, payload, created_at)
-      SELECT id, 'graphyard', 'create', jsonb_build_object('work', document), now() - interval '30 days'
+      SELECT id, 'mainworks', 'create', jsonb_build_object('work', document), now() - interval '30 days'
       FROM seeded
       RETURNING work_id, seq
     )
     INSERT INTO events(work_id, actor, kind, payload, created_at)
-    SELECT c.work_id, 'graphyard', 'heartbeat',
+    SELECT c.work_id, 'mainworks', 'heartbeat',
       jsonb_set(jsonb_set($2::jsonb, '{delta,base}', to_jsonb(c.seq::bigint)), '{delta,revision}', to_jsonb(d)),
       CASE WHEN d > $3::int THEN now() - interval '1 hour' ELSE now() - interval '30 days' + d * interval '1 second' END
     FROM created c

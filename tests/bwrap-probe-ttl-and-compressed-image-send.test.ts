@@ -13,7 +13,7 @@ import { withEnv } from './helpers/env.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 const proof = 'unit:bwrap-probe-ttl-and-compressed-image-send';
-const warmTag = `graphyard-warm:${'a'.repeat(12)}-${'b'.repeat(12)}-${'c'.repeat(12)}`;
+const warmTag = `mainworks-warm:${'a'.repeat(12)}-${'b'.repeat(12)}-${'c'.repeat(12)}`;
 
 async function makeFakeBwrap(root: string) {
   const bwrap = join(root, 'bwrap');
@@ -35,7 +35,7 @@ test(`${proof} — sessionMountNamespaceWorks retries failed bwrap probes after 
   const root = await temporaryDirectory('bwrap-probe-ttl');
   const { bwrap, count, setMode } = await makeFakeBwrap(root);
 
-  await withEnv({ GRAPHYARD_CONFINEMENT: undefined, MAINWORKS_CONFINEMENT: undefined }, async () => {
+  await withEnv({ MAINWORKS_CONFINEMENT: undefined }, async () => {
     t.mock.timers.enable({ apis: ['Date'] });
     try {
       assert.equal(await sessionMountNamespaceWorks(bwrap), false);
@@ -76,7 +76,7 @@ test(`${proof} — repeated bwrap failure re-arms the 5-minute TTL and coordinat
   spawnSync('git', ['init', '-q', repo], { stdio: 'inherit' });
   spawnSync('mkdir', ['-p', session]);
 
-  await withEnv({ GRAPHYARD_CONFINEMENT: undefined, MAINWORKS_CONFINEMENT: undefined }, async () => {
+  await withEnv({ MAINWORKS_CONFINEMENT: undefined }, async () => {
     t.mock.timers.enable({ apis: ['Date'] });
     try {
       const firstRefusal = await coordinatorConfinementRefusal({ kind: 'worker', args: [], coordinatorRoot: repo, sessionDirectory: session, platform: 'linux', bwrap });

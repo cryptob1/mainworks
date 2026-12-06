@@ -29,7 +29,7 @@ test('integration:local-view-without-login — local reads need no session; fore
     upstream.on('error', () => client.destroy());
     client.on('close', () => upstream.destroy());
   }));
-  const restoreEnv = patchEnv({ GRAPHYARD_LOCAL_VIEW_PORT: undefined });
+  const restoreEnv = patchEnv({ MAINWORKS_LOCAL_VIEW_PORT: undefined });
   try {
     const work = await engine.execute(operator, 'create', null, { type: 'chore', title: 'Visible without login', criteria: [{ id: 'AC-1', text: 'Shown', proofs: ['unit:shown', 'e2e:fixture'] }] }, randomUUID());
     assert.equal((await localRequest(`http://127.0.0.1:${publishedPort}`, '/api/board')).status, 401, 'undeclared publication cannot bypass the socket boundary');
@@ -38,8 +38,8 @@ test('integration:local-view-without-login — local reads need no session; fore
         const bundle = composeBundle({ workdir: '/fixture', installId: 'test', image: 'mainworks:test', port } as AdapterContext, []);
         const compose = bundle.find(file => file.path.endsWith('/compose.yaml'))!.content;
         assert.ok(compose.includes(`ports: ["127.0.0.1:${port}:4310"]`));
-        const configuredPort = /GRAPHYARD_LOCAL_VIEW_PORT: "(\d+)"/.exec(compose)![1];
-        process.env.GRAPHYARD_LOCAL_VIEW_PORT = configuredPort;
+        const configuredPort = /MAINWORKS_LOCAL_VIEW_PORT: "(\d+)"/.exec(compose)![1];
+        process.env.MAINWORKS_LOCAL_VIEW_PORT = configuredPort;
       }
       const url = `http://127.0.0.1:${port}`;
       for (const host of [`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`]) {
@@ -55,7 +55,7 @@ test('integration:local-view-without-login — local reads need no session; fore
       const snapshot = await localRequest(url, '/api/work-snapshot', { headers: { Authorization: 'Bearer' } });
       assert.ok(snapshot.body.work.some((item: { id: string }) => item.id === work.id));
 
-      for (const headers of [{ Host: `evil.example:${port}` }, { Host: `graphyard.tailnet.ts.net:${port}` }, { Host: `127.0.0.1:${port + 1}` }, { Host: `127.0.0.1:${port}`, 'X-Forwarded-For': '100.64.0.7' }, { Host: `127.0.0.1:${port}`, Forwarded: 'for=100.64.0.7' }] as Record<string, string>[]) {
+      for (const headers of [{ Host: `evil.example:${port}` }, { Host: `mainworks.tailnet.ts.net:${port}` }, { Host: `127.0.0.1:${port + 1}` }, { Host: `127.0.0.1:${port}`, 'X-Forwarded-For': '100.64.0.7' }, { Host: `127.0.0.1:${port}`, Forwarded: 'for=100.64.0.7' }] as Record<string, string>[]) {
         const refused = await localRequest(url, '/api/board', { headers });
         assert.equal(refused.status, 401, JSON.stringify(headers));
         assert.equal(refused.headers['access-control-allow-origin'], undefined);

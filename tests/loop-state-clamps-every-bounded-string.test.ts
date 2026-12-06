@@ -11,7 +11,7 @@ const iso = new Date(start).toISOString();
 const sha = (seed: string) => createHash('sha1').update(seed).digest('hex');
 
 test('unit:loop-state-clamps-every-bounded-string — a 5,000-character host reason and a 300-character merge-writer step are clamped and the cycle persists', async () => {
-  const { config } = await loopConfigWithToken('loop-state-clamps-cycle', { cliPath: '/bin/graphyard' });
+  const { config } = await loopConfigWithToken('loop-state-clamps-cycle', { cliPath: '/bin/mainworks' });
   const reason = `ssh refused ${'r'.repeat(4988)}`, step = `running remote shard ${'s'.repeat(279)}`;
   assert.equal(reason.length, 5000);
   assert.equal(step.length, 300);
@@ -77,7 +77,7 @@ function boundedStrings(schema: any, value: unknown, path: string, out: Array<{ 
 }
 
 test('unit:loop-state-clamps-every-bounded-string — a state with every bounded string over its limit is clamped with an ellipsis and saves', async () => {
-  const { config } = await loopConfigWithToken('loop-state-clamps-every-field', { cliPath: '/bin/graphyard' });
+  const { config } = await loopConfigWithToken('loop-state-clamps-every-field', { cliPath: '/bin/mainworks' });
   const state = { ...(overLong(daemonStateSchema) as DaemonState), url: config.url, repository: config.repository };
   const before = boundedStrings(daemonStateSchema, state, 'state', []);
   assert.ok(before.length > 150, `expected the whole cursor to carry bounded strings, found ${before.length}`);

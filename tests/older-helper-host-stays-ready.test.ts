@@ -24,8 +24,8 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 const proof = 'unit:older-helper-host-stays-ready';
 const v1Verbs = 'probe:1 receive-pack:1 receive-image:1 prepare-run:1 run-shard:2 fetch-records:1 clean:1';
 const v2Verbs = hostShimVerbs.join(' ');
-const v1TagPattern = /^graphyard-warm:[0-9a-f]{12}-(?:[0-9a-f]{12}|none)$/;
-const v2TagPattern = /^graphyard-warm:[0-9a-f]{12}-(?:[0-9a-f]{12}|none)-[0-9a-f]{12}$/;
+const v1TagPattern = /^mainworks-warm:[0-9a-f]{12}-(?:[0-9a-f]{12}|none)$/;
+const v2TagPattern = /^mainworks-warm:[0-9a-f]{12}-(?:[0-9a-f]{12}|none)-[0-9a-f]{12}$/;
 
 const probeOutput = (shim: string, verbs: string) => [
   `shim ${shim}`,
@@ -90,8 +90,8 @@ test(`${proof} — placement uses both a v1 host and a v2 host, sending v1 calls
   const imageDigest = `sha256:${'c'.repeat(64)}`;
   const lockfile = '{"lockfileVersion":3}';
   const lockHash = warmLockHash(lockfile);
-  const expectedV1Tag = `graphyard-warm:${'c'.repeat(12)}-${lockHash.slice(0, 12)}`;
-  const expectedV2Tag = `graphyard-warm:${'c'.repeat(12)}-${lockHash.slice(0, 12)}-${baseTip.slice(0, 12)}`;
+  const expectedV1Tag = `mainworks-warm:${'c'.repeat(12)}-${lockHash.slice(0, 12)}`;
+  const expectedV2Tag = `mainworks-warm:${'c'.repeat(12)}-${lockHash.slice(0, 12)}-${baseTip.slice(0, 12)}`;
 
   const localImages = new Set<string>([image]);
   const hostImages: Record<string, Set<string>> = { [v1Host]: new Set(), [v2Host]: new Set() };
@@ -104,21 +104,21 @@ test(`${proof} — placement uses both a v1 host and a v2 host, sending v1 calls
     if (verb === 'probe') return target === v1Host ? probeOutput('1'.repeat(64), v1Verbs) : probeOutput(hostShimDigest, v2Verbs);
     if (verb.startsWith('prepare-run ')) {
       const [, , , tag] = verb.split(' ');
-      if (target === v1Host && !v1TagPattern.test(tag!)) throw Object.assign(new Error(`graphyard-host-shim refuses: ${verb}`), { stderr: `graphyard-host-shim refuses: ${verb}\n`, status: 1 });
-      if (target === v2Host && !v2TagPattern.test(tag!)) throw Object.assign(new Error(`graphyard-host-shim refuses: ${verb}`), { stderr: `graphyard-host-shim refuses: ${verb}\n`, status: 1 });
+      if (target === v1Host && !v1TagPattern.test(tag!)) throw Object.assign(new Error(`mainworks-host-shim refuses: ${verb}`), { stderr: `mainworks-host-shim refuses: ${verb}\n`, status: 1 });
+      if (target === v2Host && !v2TagPattern.test(tag!)) throw Object.assign(new Error(`mainworks-host-shim refuses: ${verb}`), { stderr: `mainworks-host-shim refuses: ${verb}\n`, status: 1 });
       if (!hostImages[target]!.has(tag!)) return 'need-image\n';
       return `run trial-${target === v1Host ? 'v1run01' : 'v2run01'}\n`;
     }
     if (verb.startsWith('receive-image ')) {
       const [, tag] = verb.split(' ');
-      if (target === v1Host && !v1TagPattern.test(tag!)) throw Object.assign(new Error(`graphyard-host-shim refuses: ${verb}`), { stderr: `graphyard-host-shim refuses: ${verb}\n`, status: 1 });
-      if (target === v2Host && !v2TagPattern.test(tag!)) throw Object.assign(new Error(`graphyard-host-shim refuses: ${verb}`), { stderr: `graphyard-host-shim refuses: ${verb}\n`, status: 1 });
+      if (target === v1Host && !v1TagPattern.test(tag!)) throw Object.assign(new Error(`mainworks-host-shim refuses: ${verb}`), { stderr: `mainworks-host-shim refuses: ${verb}\n`, status: 1 });
+      if (target === v2Host && !v2TagPattern.test(tag!)) throw Object.assign(new Error(`mainworks-host-shim refuses: ${verb}`), { stderr: `mainworks-host-shim refuses: ${verb}\n`, status: 1 });
       hostImages[target]!.add(tag!);
       return '';
     }
     if (verb.startsWith('run-shard ')) {
       if (target === v1Host) {
-        if (/"nonce"\s*:/.test(pipeline ?? '')) throw Object.assign(new Error(`graphyard-host-shim refuses: ${verb}`), { stderr: `graphyard-host-shim refuses: ${verb}\n`, status: 1 });
+        if (/"nonce"\s*:/.test(pipeline ?? '')) throw Object.assign(new Error(`mainworks-host-shim refuses: ${verb}`), { stderr: `mainworks-host-shim refuses: ${verb}\n`, status: 1 });
         return 'ok\n';
       }
       const nonce = /"nonce":"([0-9a-f]+)"/.exec(pipeline ?? '')?.[1] ?? '';
@@ -143,7 +143,7 @@ test(`${proof} — placement uses both a v1 host and a v2 host, sending v1 calls
         if (!localImages.has(tag)) throw new Error(`No such image: ${tag}`);
         return tag === image ? imageDigest : `sha256:${'d'.repeat(64)}`;
       }
-      if (args[0] === 'images') return [...localImages].filter(tag => tag.startsWith('graphyard-warm:')).join('\n');
+      if (args[0] === 'images') return [...localImages].filter(tag => tag.startsWith('mainworks-warm:')).join('\n');
       if (args[0] === 'commit') { localImages.add(args.at(-1)!); return ''; }
       // GY-3936: the checked candidate is tagged as the warm image.
       if (args[0] === 'tag') {
@@ -165,7 +165,7 @@ test(`${proof} — placement uses both a v1 host and a v2 host, sending v1 calls
     }
     if (command === 'sh') {
       const script = args[1] ?? '';
-      if (script.includes('docker run -i --name graphyard-warm-')) {
+      if (script.includes('docker run -i --name mainworks-warm-')) {
         pendingBuildScript = script;
         return '';
       }

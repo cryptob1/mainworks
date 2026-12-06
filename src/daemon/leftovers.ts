@@ -70,7 +70,7 @@ export async function dockerLeftoverBytes(run: ChildRun): Promise<{ trialImages:
   try {
     const df = JSON.parse(String(await run('docker', ['system', 'df', '-v', '--format', 'json'], { timeoutMs: 60_000 })));
     const sum = (rows: { Size?: string }[] = []) => rows.reduce((total, row) => total + dockerBytes(row.Size), 0);
-    return { trialImages: sum((df.Images ?? []).filter((image: { Repository?: string }) => /^(graphyard|mainworks)-trial/.test(image.Repository ?? ''))), buildCache: sum(df.BuildCache) };
+    return { trialImages: sum((df.Images ?? []).filter((image: { Repository?: string }) => /^(mainworks|mainworks)-trial/.test(image.Repository ?? ''))), buildCache: sum(df.BuildCache) };
   } catch { return { trialImages: null, buildCache: null }; }
 }
 

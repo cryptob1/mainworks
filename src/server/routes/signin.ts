@@ -7,7 +7,7 @@ import { setting } from '../../setting.js';
 const signinClaimedEvent = 'signin.claimed';
 const claimHashOf = (code: string) => createHash('sha256').update(code).digest('hex');
 
-/** The deployed claim (GRAPHYARD_SIGNIN_CLAIM, a SHA-256) and the admin credential it yields; null when none is deployed. */
+/** The deployed claim (MAINWORKS_SIGNIN_CLAIM, a SHA-256) and the admin credential it yields; null when none is deployed. */
 export function signinClaimFromEnv(env: NodeJS.ProcessEnv, credentials: Credential[]) {
   const hash = String(setting('SIGNIN_CLAIM', env) ?? '').trim().toLowerCase();
   const admin = credentials.find(credential => credential.role === 'admin');
@@ -16,7 +16,7 @@ export function signinClaimFromEnv(env: NodeJS.ProcessEnv, credentials: Credenti
 
 /**
  * The single-use admin sign-in of a self-contained host (GY-717 AC-4). The installer prints a link
- * carrying a random claim and deploys only its SHA-256 (GRAPHYARD_SIGNIN_CLAIM); the dashboard
+ * carrying a random claim and deploys only its SHA-256 (MAINWORKS_SIGNIN_CLAIM); the dashboard
  * trades the claim for the admin credential here, once. The spend is recorded on the ledger inside
  * the coordination transaction, so a second use — or a race of two — is refused, and a restart or a
  * restored backup does not revive it. Nobody reads a token file or logs into the host to sign in.

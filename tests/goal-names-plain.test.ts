@@ -34,7 +34,7 @@ test(`${proof} — the startup migration and the planner each turn Bet N and Bet
   const world = await pipelineWorld('goal-names-plain');
   try {
     // The brief reaches the plane the way `master brief set` publishes it.
-    const published = { markdown: brief, updatedAt: new Date().toISOString(), by: 'graphyard-master', why: 'the standing brief', history: [] };
+    const published = { markdown: brief, updatedAt: new Date().toISOString(), by: 'mainworks-master', why: 'the standing brief', history: [] };
     assert.equal((await apiOk(world.url, coordinatorToken, 'product-brief', { body: published })).saved, true);
 
     // The owner's Work page on 12-04: three spellings of two goals, beside goals that are already plain
@@ -54,7 +54,7 @@ test(`${proof} — the startup migration and the planner each turn Bet N and Bet
     const before = at(byKey['Cut the trial fixtures']), untouched = at(byKey['Keep planner drafts small']);
 
     // A database this release has not migrated: the real startup migration runs, as a deploy runs it.
-    await world.store.pool.query('COMMENT ON TABLE graphyard_schema IS NULL');
+    await world.store.pool.query('COMMENT ON TABLE mainworks_schema IS NULL');
     await world.store.init();
     assert.deepEqual(await goals(), {
       [byKey['Cut the trial fixtures']]: 'Shrink the code base',

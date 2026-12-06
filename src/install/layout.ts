@@ -10,12 +10,14 @@ import { setting } from '../setting.js';
 /** A checkout's own state directory: `.mainworks` once a fresh install chose it, else the existing state directory. */
 export function stateDirectory(root: string) {
   const fresh = resolve(root, '.mainworks');
-  return existsSync(fresh) ? fresh : resolve(root, `.${legacyName}`);
+  const old = resolve(root, `.${legacyName}`);
+  return existsSync(fresh) || !existsSync(old) ? fresh : old;
 }
 /** The default config home: `~/.config/mainworks` once a fresh install chose it, else the existing config home. */
 export function defaultConfigHome(home = homedir()) {
   const fresh = resolve(home, '.config', 'mainworks');
-  return existsSync(fresh) ? fresh : resolve(home, '.config', legacyName);
+  const old = resolve(home, '.config', legacyName);
+  return existsSync(fresh) || !existsSync(old) ? fresh : old;
 }
 /**
  * If `configDir` is `<home>/.config/mainworks` or the existing config home, returns both

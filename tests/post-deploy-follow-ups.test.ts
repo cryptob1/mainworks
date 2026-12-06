@@ -21,7 +21,7 @@ const rate = { id: 'AC-1', text: 'below 3 per 7 days', proofs: ['manual:post-dep
 const delivered = (overrides: Partial<Work> = {}): Work => workFixture({
   id: gy1685Id, key: 'GY-1685', title: 'Recurring escalation interventions at the build stage: 3 in 7 days', type: 'bug', priority: 1, criteria: [rate],
   policy: { checks: ['test', 'typecheck'], review: true }, systemDriven: undefined, stage: 'done', revision: 40, createdAt: '2026-10-11T02:07:11.287Z', updatedAt: mergedAt, stageEnteredAt: mergedAt,
-  epoch: 1, workspaces: [{ host: 'vishrog', path: '/w', branch: 'graphyard/gy-1685-1', epoch: 1, owner: 'graphyard-codex-2' }], submission: { epoch: 1, pr: 1110 }, gates: [],
+  epoch: 1, workspaces: [{ host: 'vishrog', path: '/w', branch: 'mainworks/gy-1685-1', epoch: 1, owner: 'mainworks-codex-2' }], submission: { epoch: 1, pr: 1110 }, gates: [],
   delivery: { mergeSha, mergedAt, evidenceAsOf: mergedAt, authorizationRevision: 334 } as never, ...overrides,
 });
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -32,7 +32,7 @@ const iso = (ms: number) => new Date(ms).toISOString();
 // before GY-1684's merge plus 7 days; the 24-hour one before the release was first observed serving
 // GY-1700 plus 24 hours — "24-hour" and "24h" named no window the filer recognised.
 const gy1700 = delivered({ id: 'e03bc94f-82f4-481d-a443-4b4e6abe9eb6', key: 'GY-1700', criteria: [
-  { id: 'AC-2', text: 'A 24-hour window of live GitHub activity on cryptob1/graphyard shows zero failed webhook deliveries (no 5xx, no connection failures) in the App\'s advanced delivery log at github.com/settings/apps/mainworks-cryptob1-graphyard/advanced.', proofs: ['manual:post-deploy/webhook-deliveries-clean-24h'] },
+  { id: 'AC-2', text: 'A 24-hour window of live GitHub activity on cryptob1/mainworks shows zero failed webhook deliveries (no 5xx, no connection failures) in the App\'s advanced delivery log at github.com/settings/apps/mainworks-cryptob1-mainworks/advanced.', proofs: ['manual:post-deploy/webhook-deliveries-clean-24h'] },
   { id: 'AC-3', text: 'The github-budget attention row in mainworks master status clears when a delivery arrives and does not re-fire during 24h of live repository activity while at least one pull request is open.', proofs: ['manual:post-deploy/github-budget-attention-row-clears'] }],
   delivery: { mergeSha: 'a14965e4ad9ad52069ce7dc0c5d5aabdbf4f8b43', mergedAt: '2026-10-11T15:08:24Z', evidenceAsOf: '2026-10-11T15:08:24Z', authorizationRevision: 1 } as never });
 

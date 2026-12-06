@@ -35,7 +35,7 @@ test('unit:production-watch-build-serving — the configured Railway adapter sup
   const env = { RAILWAY_SERVICE_ID: 'service', RAILWAY_ENVIRONMENT_ID: 'environment' };
   const observe = async (provider: ReturnType<typeof productionProvider>) => {
     const { store } = memoryStore([]);
-    return new ProductionWatch(store, { provider, build: buildIdentity({ GRAPHYARD_BUILD_SHA: sha(1) }), baseBranch: 'main', now: () => T0 }).tick(true);
+    return new ProductionWatch(store, { provider, build: buildIdentity({ MAINWORKS_BUILD_SHA: sha(1) }), baseBranch: 'main', now: () => T0 }).tick(true);
   };
   const unconfigured = productionProvider(env, fetcher);
   assert.equal(unconfigured, null);
@@ -76,7 +76,7 @@ const deployment = (id: string, status: 'success' | 'failed' | 'building', commi
 function watchOf({ built, work = [], deployments = [] as ReturnType<typeof deployment>[], now = T0 }: { built: number | null; work?: Work[]; deployments?: ReturnType<typeof deployment>[]; now?: number }) {
   const { store, events } = memoryStore(work);
   const provider = deployments.length || built === null ? { name: 'railway', description: 'stub', list: async () => deployments } : null;
-  const watch = new ProductionWatch(store, { provider, build: buildIdentity(built === null ? {} : { GRAPHYARD_BUILD_SHA: sha(built) }), baseBranch: 'main', now: () => now });
+  const watch = new ProductionWatch(store, { provider, build: buildIdentity(built === null ? {} : { MAINWORKS_BUILD_SHA: sha(built) }), baseBranch: 'main', now: () => now });
   return { watch, events };
 }
 
@@ -108,9 +108,9 @@ test('unit:production-watch-build-serving — the watch observes the serving com
       assert.equal((await store.pool.query("SELECT count(*)::int AS count FROM events WHERE kind='production.environment'")).rows[0].count, 0, 'the retired route writes no environment ledger value');
       // An old installation may retain the ledger value the deleted route once wrote.
       // Status must work both without that record and with a conflicting historical value.
-      await store.pool.query('INSERT INTO events(work_id,actor,kind,payload) VALUES(NULL,$1,$2,$3)', ['graphyard', 'production.environment', JSON.stringify({ environment: 'legacy-production' })]);
-      await store.pool.query('INSERT INTO events(work_id,actor,kind,payload) VALUES(NULL,$1,$2,$3)', ['graphyard', 'release.candidate.promotion', JSON.stringify({
-        candidate: 'legacy-candidate', promotion: { environment: 'production', releaseId: 'legacy-release', sourceSha: sha(2), artifact: 'sha256:legacy', at: new Date(T0).toISOString(), by: 'graphyard' },
+      await store.pool.query('INSERT INTO events(work_id,actor,kind,payload) VALUES(NULL,$1,$2,$3)', ['mainworks', 'production.environment', JSON.stringify({ environment: 'legacy-production' })]);
+      await store.pool.query('INSERT INTO events(work_id,actor,kind,payload) VALUES(NULL,$1,$2,$3)', ['mainworks', 'release.candidate.promotion', JSON.stringify({
+        candidate: 'legacy-candidate', promotion: { environment: 'production', releaseId: 'legacy-release', sourceSha: sha(2), artifact: 'sha256:legacy', at: new Date(T0).toISOString(), by: 'mainworks' },
       })]);
       await readStatus();
       assert.deepEqual((await apiOk(url, credential.token, 'delivery')).environments, [], 'historical candidate promotions do not manufacture delivery environments or expected releases');

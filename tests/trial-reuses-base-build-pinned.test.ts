@@ -22,7 +22,7 @@ test(`${proof} — a waiting pass that acquires the kept-tree lock right after t
     label: 'base-build-race-pinned',
     files: {
       'package.json': JSON.stringify({ name: 'fixture', scripts: { build: 'true', test: 'node test.js' } }),
-      'graphyard.json': JSON.stringify({ delivery: trialPolicy }),
+      'mainworks.json': JSON.stringify({ delivery: trialPolicy }),
       'test.js': `console.log('ok 1 - pass');\n`,
     },
   });

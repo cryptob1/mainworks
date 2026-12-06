@@ -39,5 +39,5 @@ export function pullLine(pulls: ImagePull[], since: number): string | null {
 export function slowPullAttention(pulls: ImagePull[]) {
   const slow = pulls.filter(pull => pull.ms > slowPullMs);
   return slow.length ? [{ subject: 'image pull', text: `${slow.map(pull => `${repository(pull.image)} took ${duration(pull.ms)} to pull`).join('; ')}, over 5 minutes: its layers were not reused.`,
-    next: 'Check the publish build reuses its registry cache (graphyard-trial:buildcache); this clears on the next pull under 5 minutes' }] : [];
+    next: 'Check the publish build reuses its registry cache (mainworks-trial:buildcache); this clears on the next pull under 5 minutes' }] : [];
 }

@@ -11,7 +11,7 @@ import { commandFailure, type CommandResult } from './transport.js';
 /** The private key's name under the install directory; `merge-writer-settings.ts` reads it from the same place. */
 export const DEPLOY_KEY_FILE = 'deploy-key';
 /** The registered key's title names the host whose merge writer pushes with it. */
-/** GY-3872: a key registered before keeps its 'graphyard-merge-writer-<host>' title; registration matches keys by fingerprint, never title. */
+/** GY-3872: a key registered before keeps its 'mainworks-merge-writer-<host>' title; registration matches keys by fingerprint, never title. */
 export const deployKeyTitle = (host: string) => `mainworks-merge-writer-${host}`;
 
 export interface DeployKeyOptions {

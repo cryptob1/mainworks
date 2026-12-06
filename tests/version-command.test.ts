@@ -14,7 +14,7 @@ import { listen } from './helpers/http-server.js';
 
 // GY-1959: `mainworks version` names the CLI's release (the dated tag on its commit, else
 // `unreleased <sha>`) and the connected server's, which /healthz reports the same way.
-const launcher = resolve('bin/graphyard.mjs');
+const launcher = resolve('bin/mainworks.mjs');
 
 const repository = async () => (await gitRepo({ label: 'version-command', files: { a: '1' }, message: 'one' })).root;
 
@@ -34,35 +34,35 @@ test('unit:version-command — a checkout is the latest dated tag on its HEAD, e
 });
 
 test('unit:version-command — /healthz reports the version field the CLI reports, and a stamped image its date version', async t => {
-  patchEnv({ GRAPHYARD_VERSION: undefined, GRAPHYARD_BUILD_REVISION: process.env.GRAPHYARD_BUILD_REVISION }, t);
+  patchEnv({ MAINWORKS_VERSION: undefined, MAINWORKS_BUILD_REVISION: process.env.MAINWORKS_BUILD_REVISION }, t);
   const own = checkoutRelease(resolve('.'));
-    assert.deepEqual(releaseInfo(), { version: own.version, revision: process.env.GRAPHYARD_BUILD_REVISION || 'unknown' }, 'a checkout claims no served revision it was not stamped with');
+    assert.deepEqual(releaseInfo(), { version: own.version, revision: process.env.MAINWORKS_BUILD_REVISION || 'unknown' }, 'a checkout claims no served revision it was not stamped with');
     let answered: any;
     const client = { query: async () => ({}), release: () => {} };
     const services = { engine: { store: { pool: { waitingCount: 0, idleCount: 1, connect: async () => client } } }, github: null, build: { commit: 'c'.repeat(40), protocol: 1 }, readiness: false } as any;
     await healthRoutes.routes[0].handle({ services, url: new URL('http://plane/healthz?ready'), send: (_status: number, body: unknown) => { answered = body; return body; } } as any, []);
     assert.equal(answered.version, own.version);
-    process.env.GRAPHYARD_VERSION = '2026.10.17'; process.env.GRAPHYARD_BUILD_REVISION = 'a'.repeat(40);
+    process.env.MAINWORKS_VERSION = '2026.10.17'; process.env.MAINWORKS_BUILD_REVISION = 'a'.repeat(40);
     assert.deepEqual(releaseInfo(), { version: '2026.10.17', revision: 'a'.repeat(40) });
-    process.env.GRAPHYARD_VERSION = 'unreleased abcdef123456';
+    process.env.MAINWORKS_VERSION = 'unreleased abcdef123456';
     assert.equal(releaseInfo().version, 'unreleased abcdef123456', 'a candidate image under test reports itself unreleased');
-    process.env.GRAPHYARD_VERSION = '0.0.0-dev';
+    process.env.MAINWORKS_VERSION = '0.0.0-dev';
     assert.equal(releaseInfo().version, own.version, 'the Dockerfile\'s default stamp is no release');
-    process.env.GRAPHYARD_VERSION = '0.1.0'; process.env.GRAPHYARD_BUILD_REVISION = 'e'.repeat(40);
+    process.env.MAINWORKS_VERSION = '0.1.0'; process.env.MAINWORKS_BUILD_REVISION = 'e'.repeat(40);
     assert.deepEqual(releaseInfo(), { version: '0.1.0', revision: 'e'.repeat(40) }, 'a stamped image reports the version it was stamped with');
 });
 
 test('unit:version-command — an image without .git is the release its build stamped, for the command, /healthz and the install default alike', t => {
   const noRevision = () => { throw new Error('a stamped revision needs no checkout'); };
-  const dated = stampedRelease({ GRAPHYARD_VERSION: '2026.10.17.1', GRAPHYARD_BUILD_REVISION: 'a'.repeat(40) }, noRevision);
+  const dated = stampedRelease({ MAINWORKS_VERSION: '2026.10.17.1', MAINWORKS_BUILD_REVISION: 'a'.repeat(40) }, noRevision);
   assert.deepEqual(dated, { version: '2026.10.17.1', revision: 'a'.repeat(40), released: true });
-  const legacy = stampedRelease({ GRAPHYARD_VERSION: '0.1.0', GRAPHYARD_BUILD_REVISION: 'b'.repeat(40) }, noRevision);
+  const legacy = stampedRelease({ MAINWORKS_VERSION: '0.1.0', MAINWORKS_BUILD_REVISION: 'b'.repeat(40) }, noRevision);
   assert.deepEqual(legacy, { version: '0.1.0', revision: 'b'.repeat(40), released: true });
-  const candidate = stampedRelease({ GRAPHYARD_VERSION: 'unreleased abcdef123456', GRAPHYARD_BUILD_REVISION: 'c'.repeat(40) }, noRevision);
+  const candidate = stampedRelease({ MAINWORKS_VERSION: 'unreleased abcdef123456', MAINWORKS_BUILD_REVISION: 'c'.repeat(40) }, noRevision);
   assert.equal(candidate?.released, false);
-  for (const unstamped of [{}, { GRAPHYARD_VERSION: '' }, { GRAPHYARD_VERSION: '0.0.0-dev' }, { GRAPHYARD_VERSION: 'stable' }]) assert.equal(stampedRelease(unstamped, noRevision), null);
-  assert.equal(stampedRelease({ GRAPHYARD_VERSION: '2026.10.17' }, () => 'd'.repeat(40))?.revision, 'd'.repeat(40), 'without a stamped revision the checkout\'s names it');
-  patchEnv({ GRAPHYARD_VERSION: '2026.10.17.1', GRAPHYARD_BUILD_REVISION: 'a'.repeat(40) }, t);
+  for (const unstamped of [{}, { MAINWORKS_VERSION: '' }, { MAINWORKS_VERSION: '0.0.0-dev' }, { MAINWORKS_VERSION: 'stable' }]) assert.equal(stampedRelease(unstamped, noRevision), null);
+  assert.equal(stampedRelease({ MAINWORKS_VERSION: '2026.10.17' }, () => 'd'.repeat(40))?.revision, 'd'.repeat(40), 'without a stamped revision the checkout\'s names it');
+  patchEnv({ MAINWORKS_VERSION: '2026.10.17.1', MAINWORKS_BUILD_REVISION: 'a'.repeat(40) }, t);
   assert.deepEqual(cliRelease(), dated, 'mainworks version reports the stamp');
   assert.deepEqual(releaseInfo(), { version: dated!.version, revision: dated!.revision }, '/healthz reports the same release');
 });
@@ -91,12 +91,12 @@ test('unit:version-command — mainworks version prints the CLI release and the 
     const url = serverUrl;
     const cwd = await temporaryDirectory('version-cli');
     const own = checkoutRelease(resolve('.'));
-    const env = { ...process.env, GRAPHYARD_URL: url, GRAPHYARD_TOKEN: '' };
+    const env = { ...process.env, MAINWORKS_URL: url, MAINWORKS_TOKEN: '' };
     const { stdout } = await promisify(execFile)(process.execPath, [launcher, 'version', '--json'], { cwd, env });
     assert.deepEqual(JSON.parse(stdout), { cli: { version: own.version, commit: own.revision }, server: { url, version: '2026.10.17', commit: 'd'.repeat(40) } });
     const plain = await promisify(execFile)(process.execPath, [launcher, 'version'], { cwd, env });
     assert.equal(plain.stdout, `cli     ${own.version} (commit ${own.revision})\nserver  2026.10.17 (commit ${'d'.repeat(40)}) at ${url}\n${own.version === '2026.10.17' ? '' : 'note    the CLI and the server run different releases\n'}`);
-    const stamped = await promisify(execFile)(process.execPath, [launcher, 'version', '--json'], { cwd, env: { ...env, GRAPHYARD_VERSION: '2026.10.17', GRAPHYARD_BUILD_REVISION: 'd'.repeat(40) } });
+    const stamped = await promisify(execFile)(process.execPath, [launcher, 'version', '--json'], { cwd, env: { ...env, MAINWORKS_VERSION: '2026.10.17', MAINWORKS_BUILD_REVISION: 'd'.repeat(40) } });
     assert.deepEqual(JSON.parse(stamped.stdout).cli, { version: '2026.10.17', commit: 'd'.repeat(40) }, 'a stamped image\'s command reports its stamp, as its /healthz does');
     const help = await promisify(execFile)(process.execPath, [launcher, 'help'], { cwd, env });
     assert.match(help.stdout, /\n {2}version \[--json\]/);

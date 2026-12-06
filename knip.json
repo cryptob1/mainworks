@@ -4,11 +4,11 @@
   "entry": [
     "bin/*.mjs",
     "scripts/**/*.{mjs,ts}",
-    // Loaded by path through tsImport (scripts/build-publisher.mjs, scripts/graphyard-pull.mjs), which knip does not follow.
+    // Loaded by path through tsImport (scripts/build-publisher.mjs, scripts/mainworks-pull.mjs), which knip does not follow.
     "src/publish-verified.ts",
     "src/dispatch/worker-pull.ts",
     "src/watch.ts",
-    // Built by bin/built-entry.mjs and loaded by bin/graphyard-verify.mjs.
+    // Built by bin/built-entry.mjs and loaded by bin/mainworks-verify.mjs.
     "src/verify.ts"
   ],
   "project": ["src/**/*.{ts,tsx}", "web/**/*.{ts,tsx}", "bin/**/*.mjs", "scripts/**/*.{mjs,ts}"],

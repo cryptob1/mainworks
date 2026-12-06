@@ -128,7 +128,7 @@ test('unit:shared-identity-dispatch-replay — dispatch skips only the account w
   assert.equal(registry.accounts.find(account => account.name === 'claude-a')!.quota.state, 'exhausted', 'the registry holds claude-a before any launch asks');
 
   // GY-1571 is ready: the next worker launch asks the registry for a session. Usage is not read (claude's would say unknown).
-  const selected = await selectAccount(config, 'worker', { name: 'builder', principal: 'graphyard-claude-2' }, { registry: client, quota: false, cacheMs: 0, now: () => now, work: 'GY-1571' });
+  const selected = await selectAccount(config, 'worker', { name: 'builder', principal: 'mainworks-claude-2' }, { registry: client, quota: false, cacheMs: 0, now: () => now, work: 'GY-1571' });
   assert.equal(selected.account?.name, 'claude', 'the launch lands on a healthy login');
   const skipped = Object.fromEntries(selected.skipped.map(skip => [skip.environment, skip]));
   assert.deepEqual(Object.keys(skipped).sort(), ['claude-a']);

@@ -19,7 +19,7 @@ const fx = useProductReviewFixture('review-transcript-kept', {
   files: { 'README.md': 'Spec.\n' },
   headFiles: { 'feature.ts': 'export const kept = true;\n' },
   browserTool: false,
-  worktreeRoot: 'graphyard',
+  worktreeRoot: 'mainworks',
   criterionText: 'Keep the review transcript',
   file: 'feature.ts',
   fileStatus: 'added',

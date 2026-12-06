@@ -28,7 +28,7 @@ import { api as request } from './helpers/api.js';
 // free-usage notice is the account's exhaustion like any limit notice: held at once, before any
 // other item can select it, and the work moves to an eligible account. An account whose model has
 // no concrete id is flagged in master status and on the Agents page as running the runtime's default.
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
 const worker: Principal = { id: 'worker-a', role: 'worker' };
 const token = (principal: Principal) => `${principal.id}-token-${'x'.repeat(32)}`;
 const now = () => new Date().toISOString();
@@ -40,8 +40,8 @@ const git = (...args: string[]) => execFileSync('git', ['-C', root, ...args], { 
 
 useTestStore('free-usage-exhaustion', { credentials: [coordinator, worker].map(principal => ({ ...principal, token: token(principal) })) }, async ctx => {
   ({ store, engine, url } = ctx);
-  await mkdir(join(process.cwd(), '.graphyard'), { recursive: true });
-  scratch = await temporaryDirectory('free-usage-exhaustion', join(process.cwd(), '.graphyard'));
+  await mkdir(join(process.cwd(), '.mainworks'), { recursive: true });
+  scratch = await temporaryDirectory('free-usage-exhaustion', join(process.cwd(), '.mainworks'));
   root = await temporaryDirectory('coordinator', scratch);
   worktreeRoot = await temporaryDirectory('checkouts', scratch);
   bin = await temporaryDirectory('bin', scratch);
@@ -56,9 +56,9 @@ useTestStore('free-usage-exhaustion', { credentials: [coordinator, worker].map(p
 import { appendFileSync, readFileSync } from 'node:fs';
 const [, , , key, epochText, ...rest] = process.argv;
 const sep = rest.indexOf('--'), [cmd, ...cmdArgs] = rest.slice(sep + 1);
-const token = readFileSync(process.env.GRAPHYARD_TOKEN_FILE, 'utf8').trim();
-const env = { ...process.env, GRAPHYARD_TOKEN: token, MAINWORKS_TOKEN: token };
-const log = process.env.GRAPHYARD_RUN_LOG;
+const token = readFileSync(process.env.MAINWORKS_TOKEN_FILE, 'utf8').trim();
+const env = { ...process.env, MAINWORKS_TOKEN: token, MAINWORKS_TOKEN: token };
+const log = process.env.MAINWORKS_RUN_LOG;
 const child = spawn(cmd, cmdArgs, { env, stdio: ['inherit', 'pipe', 'pipe'] });
 for (const stream of ['stdout', 'stderr']) {
   let buf = '';
@@ -70,7 +70,7 @@ for (const stream of ['stdout', 'stderr']) {
   child[stream].on('end', () => { if (buf && log) appendFileSync(log, JSON.stringify({ at: new Date().toISOString(), stream, text: buf }) + '\\n'); });
 }
 child.on('close', async code => {
-  if (code) await fetch(process.env.GRAPHYARD_URL + '/api/work/' + key + '/release', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', 'Idempotency-Key': 'rel-' + key + '-' + epochText + '-' + Date.now() }, body: JSON.stringify({ epoch: Number(epochText) }) }).catch(() => {});
+  if (code) await fetch(process.env.MAINWORKS_URL + '/api/work/' + key + '/release', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', 'Idempotency-Key': 'rel-' + key + '-' + epochText + '-' + Date.now() }, body: JSON.stringify({ epoch: Number(epochText) }) }).catch(() => {});
   process.exit(code ?? 1);
 });
 `);
@@ -124,7 +124,7 @@ fs.writeFileSync('notes-' + epoch + '.txt', 'partial work of epoch ' + epoch + '
   execFileSync('git', ['add', '-A']);
   execFileSync('git', ['-c', 'user.name=w', '-c', 'user.email=w@example.invalid', 'commit', '-qm', 'work']);
   const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-  const response = await fetch(process.env.GRAPHYARD_URL + '/api/work/' + key + '/submit', { method: 'POST', headers: { Authorization: 'Bearer ' + process.env.GRAPHYARD_TOKEN, 'Content-Type': 'application/json', 'Idempotency-Key': key + ':' + epoch }, body: JSON.stringify({ epoch: Number(epoch), head }) });
+  const response = await fetch(process.env.MAINWORKS_URL + '/api/work/' + key + '/submit', { method: 'POST', headers: { Authorization: 'Bearer ' + process.env.MAINWORKS_TOKEN, 'Content-Type': 'application/json', 'Idempotency-Key': key + ':' + epoch }, body: JSON.stringify({ epoch: Number(epoch), head }) });
   console.log('submitted ' + head + ' ' + response.status);
 })();
 `, { mode: 0o755 });
@@ -153,7 +153,7 @@ async function dispatch(work: Work, startupMs?: number, agentName?: string) {
       const claimed = await engine.execute(worker, 'claim', work.id, {}, randomUUID());
       const epoch = claimed.lease!.epoch;
       const base = git('rev-parse', '--verify', 'refs/remotes/origin/main');
-      const branch = `graphyard/${key.toLowerCase()}-${epoch}`;
+      const branch = `mainworks/${key.toLowerCase()}-${epoch}`;
       const path = join(worktreeRoot, `${key}-${epoch}`);
       await addWorktree(branch, path, base);
       await engine.execute(worker, 'workspace', claimed.id, { epoch, host: hostId, path, branch }, randomUUID());

@@ -20,7 +20,7 @@ import { EventEmitter } from 'node:events';
 import type { RunResult } from '../src/runner/types.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 // GY-4006: the launch words these tests pin are the ones with no reserved CPUs, whatever the host reserves.
-delete process.env.MAINWORKS_RESERVED_CPUS; delete process.env.GRAPHYARD_RESERVED_CPUS;
+delete process.env.MAINWORKS_RESERVED_CPUS; delete process.env.MAINWORKS_RESERVED_CPUS;
 // Time-bomb allowance (GY-1694): the 2030-01-01 records are sessionRetry fixtures judged on the now handed beside them; Date.now() stamps only real-clock records.
 
 // GY-453. Headless Pi runs are detached from the process that launched them: a restart of the loop
@@ -33,9 +33,9 @@ const [scenarioFile] = process.argv.slice(2);
 const scenario = JSON.parse(readFileSync(scenarioFile, 'utf8'));
 const out = record => process.stdout.write(JSON.stringify(record) + '\\n');
 out({ type: 'session', version: 3, id: 'session-1' });
-out({ type: 'tool_execution_start', toolCallId: 'call-1', toolName: 'graphyard_submit_evidence', args: {} });
+out({ type: 'tool_execution_start', toolCallId: 'call-1', toolName: 'mainworks_submit_evidence', args: {} });
 while (!existsSync(scenario.release)) await new Promise(resolve => setTimeout(resolve, 50));
-out({ type: 'tool_execution_end', toolCallId: 'call-1', toolName: 'graphyard_submit_evidence', result: { content: [{ type: 'text', text: 'recorded' }], details: scenario.verdict }, isError: false });
+out({ type: 'tool_execution_end', toolCallId: 'call-1', toolName: 'mainworks_submit_evidence', result: { content: [{ type: 'text', text: 'recorded' }], details: scenario.verdict }, isError: false });
 out({ type: 'agent_settled' });
 process.exit(0);
 `;
@@ -81,15 +81,15 @@ async function fixture() {
 test('unit:headless-run-survives-restart a detached run survives a restart of its launcher, is adopted from the registry on disk, and has its result applied exactly once', async () => {
   const { root, start, applied, adopters, cleanup } = await fixture();
   try {
-    const { started, release, meta } = await start('run-1', 'graphyard-producer-gy-1');
+    const { started, release, meta } = await start('run-1', 'mainworks-producer-gy-1');
     assert.ok(meta.pid && runAlive(meta), 'the run is live');
     assert.equal(meta.containment, 'setsid');
     const owner = JSON.parse(await (await import('node:fs/promises')).readFile(join(started.run.directory!, 'owner.json'), 'utf8'));
-    assert.deepEqual([owner.name, owner.role, owner.work, owner.subject], ['graphyard-producer-gy-1', 'producer', 'GY-1', 'run-1'], 'the registry on disk names the run\'s owner');
+    assert.deepEqual([owner.name, owner.role, owner.work, owner.subject], ['mainworks-producer-gy-1', 'producer', 'GY-1', 'run-1'], 'the registry on disk names the run\'s owner');
 
     // The launching loop restarts: it stops watching and forgets every run, and signals none of them.
     assert.equal(detachRuns(), 1);
-    assert.equal(liveRun('graphyard-producer-gy-1'), null, 'the restarted process starts with an empty registry');
+    assert.equal(liveRun('mainworks-producer-gy-1'), null, 'the restarted process starts with an empty registry');
     await delay(200);
     assert.ok(runAlive(meta), 'the run survived its launcher\'s restart');
     // Its launcher being gone says nothing about it (the GY-496 launcher-pid rule): the unended run on disk is adoption's to judge.
@@ -97,15 +97,15 @@ test('unit:headless-run-survives-restart a detached run survives a restart of it
 
     // The restarted loop adopts it: it is registered again under its session name and watched until it ends.
     const adopted = await adoptRuns(root, adopters);
-    assert.deepEqual(adopted.map(run => [run.name, run.role, run.live]), [['graphyard-producer-gy-1', 'producer', true]]);
-    assert.ok(liveRun('graphyard-producer-gy-1'), 'the adopted run reads as a live session again');
+    assert.deepEqual(adopted.map(run => [run.name, run.role, run.live]), [['mainworks-producer-gy-1', 'producer', true]]);
+    assert.ok(liveRun('mainworks-producer-gy-1'), 'the adopted run reads as a live session again');
     assert.deepEqual(await adoptRuns(root, adopters), [], 'a run already watched is not adopted twice');
 
     await release();
     const record = await adopted[0].settled;
     assert.deepEqual(record.result, { ok: true, tool: mainworksTools.evidence, submitted: 1 });
     assert.deepEqual(applied, [{ subject: 'run-1', ok: true, reason: null }], 'the verdict was applied exactly once');
-    assert.equal(liveRun('graphyard-producer-gy-1'), null);
+    assert.equal(liveRun('mainworks-producer-gy-1'), null);
     assert.equal(unendedRunOnDisk(root, 'run-1'), false, 'once applied its record is on disk');
 
     // Nothing applies it again: not a further restart's adoption, not a stale watcher's late apply.
@@ -120,7 +120,7 @@ test('unit:headless-run-survives-restart a run that ended while unwatched is app
   const { root, start, applied, adopters, cleanup } = await fixture();
   try {
     // Ended between the restart and the adoption: its exit is on disk, and its result is applied once.
-    const finished = await start('run-2', 'graphyard-producer-gy-2');
+    const finished = await start('run-2', 'mainworks-producer-gy-2');
     detachRuns();
     await finished.release();
     await until(() => !runAlive(finished.meta), 'finished run exits while unwatched', 5_000, 50);
@@ -130,7 +130,7 @@ test('unit:headless-run-survives-restart a run that ended while unwatched is app
     assert.deepEqual(applied, [{ subject: 'run-2', ok: true, reason: null }]);
 
     // Killed from outside while unwatched, shell and all: no exit is recorded, so the run is lost.
-    const killed = await start('run-3', 'graphyard-producer-gy-3');
+    const killed = await start('run-3', 'mainworks-producer-gy-3');
     detachRuns();
     signalRun(killed.meta, 'SIGKILL');
     await until(() => !runAlive(killed.meta), 'killed run exits', 5_000, 50);
@@ -157,7 +157,7 @@ test('unit:headless-run-survives-restart an adopted run keeps its managed checko
   const { root, start, cleanup } = await fixture();
   try {
     const checkout = join(root, 'run-checkout');
-    const { meta } = await start('run-9', 'graphyard-producer-gy-9', checkout);
+    const { meta } = await start('run-9', 'mainworks-producer-gy-9', checkout);
     detachRuns();
 
     const settledCheckouts: string[] = [];
@@ -176,7 +176,7 @@ test('unit:headless-run-survives-restart an adopted run keeps its managed checko
 test('unit:headless-run-survives-restart a run another live process watches is left to it, and a dead watcher\'s run is taken over', async () => {
   const { root, start, applied, adopters, cleanup } = await fixture();
   try {
-    const { started, release } = await start('run-6', 'graphyard-producer-gy-6');
+    const { started, release } = await start('run-6', 'mainworks-producer-gy-6');
     detachRuns();
     const claim = join(started.run.directory!, 'watch.claim');
     // Another live process (here, this test's parent) holds the watch: nobody else adopts the run.
@@ -185,7 +185,7 @@ test('unit:headless-run-survives-restart a run another live process watches is l
     // The same pid under a different start time is a later process: its claim is stale.
     await writeFile(claim, `${process.ppid}:1:watch`);
     const [adopted] = await adoptRuns(root, adopters);
-    assert.equal(adopted?.name, 'graphyard-producer-gy-6', 'a claim whose process is gone is taken over');
+    assert.equal(adopted?.name, 'mainworks-producer-gy-6', 'a claim whose process is gone is taken over');
     await release();
     await adopted.settled;
     assert.deepEqual(applied, [{ subject: 'run-6', ok: true, reason: null }]);
@@ -195,9 +195,9 @@ test('unit:headless-run-survives-restart a run another live process watches is l
 test('unit:restart-leaves-runs the loop\'s shutdown signals no headless run, logs how many it left running, and the next loop adopts them', async () => {
   const { root, start, applied, adopters, cleanup } = await fixture();
   try {
-    const { release, meta } = await start('run-4', 'graphyard-producer-gy-4');
+    const { release, meta } = await start('run-4', 'mainworks-producer-gy-4');
     const lines: string[] = [];
-    const config = { url: 'https://graphyard.example', repository: 'owner/project', run: { intervalSeconds: 30 } } as never;
+    const config = { url: 'https://mainworks.example', repository: 'owner/project', run: { intervalSeconds: 30 } } as never;
     const persisted: unknown[] = [];
     const effects = loopEffects({ persist: async state => { persisted.push(state); }, snapshot: async () => { throw new Error('the control plane is offline'); } });
     // A planned restart: the loop is stopped by its signal, and its shutdown hook runs.
@@ -213,7 +213,7 @@ test('unit:restart-leaves-runs the loop\'s shutdown signals no headless run, log
     const adoptEffects = { ...effects, adoptRuns: () => adoptRuns(root, adopters) };
     const restarted = runDaemon(config, emptyDaemonState(config), adoptEffects, { once: true, intervalMs: 5, identity: { pid: process.pid, host: 'machine-a' }, signals: ['SIGUSR2'], log: line => next.push(line) });
     await restarted;
-    assert.ok(next.some(line => /adopted 1 headless run\(s\): graphyard-producer-gy-4 \(producer for GY-1\)/.test(line)), next.join('\n'));
+    assert.ok(next.some(line => /adopted 1 headless run\(s\): mainworks-producer-gy-4 \(producer for GY-1\)/.test(line)), next.join('\n'));
     // Its shutdown left the adopted run running too; a third watcher applies it.
     assert.ok(runAlive(meta));
     const [third] = await adoptRuns(root, adopters);
@@ -224,20 +224,20 @@ test('unit:restart-leaves-runs the loop\'s shutdown signals no headless run, log
 });
 
 test('unit:restart-leaves-runs a run launched from a systemd service gets its own transient scope, so a service restart never reaches it', () => {
-  assert.equal(runContainment({ cgroup: '0::/user.slice/user-1000.slice/user@1000.service/app.slice/graphyard-master.service', systemd: () => true }), 'systemd');
-  assert.equal(runContainment({ cgroup: '0::/user.slice/user-1000.slice/user@1000.service/app.slice/graphyard-watch-1-x.scope', systemd: () => true }), 'setsid');
+  assert.equal(runContainment({ cgroup: '0::/user.slice/user-1000.slice/user@1000.service/app.slice/mainworks-master.service', systemd: () => true }), 'systemd');
+  assert.equal(runContainment({ cgroup: '0::/user.slice/user-1000.slice/user@1000.service/app.slice/mainworks-watch-1-x.scope', systemd: () => true }), 'setsid');
   const logged: string[] = [];
-  assert.equal(runContainment({ cgroup: '0::/system.slice/graphyard-executor@a.service', systemd: () => false, log: line => logged.push(line) }), 'setsid', 'no user manager: its own session only');
+  assert.equal(runContainment({ cgroup: '0::/system.slice/mainworks-executor@a.service', systemd: () => false, log: line => logged.push(line) }), 'setsid', 'no user manager: its own session only');
   assert.equal(logged.length, 1, 'the setsid fallback inside a service is logged');
-  assert.match(logged[0], /graphyard-executor@a\.service get no transient scope .* still ends them/);
+  assert.match(logged[0], /mainworks-executor@a\.service get no transient scope .* still ends them/);
   // The user manager's own unit is no service a stop could take: a process directly under it needs no scope.
   assert.equal(cgroupService('0::/user.slice/user-1000.slice/user@1000.service'), null);
   assert.equal(cgroupService('0::/user.slice/user-1000.slice/user@1000.service/'), null);
   assert.equal(runContainment({ cgroup: '0::/user.slice/user-1000.slice/user@1000.service', systemd: () => { throw new Error('never asked'); } }), 'setsid');
   const scoped = detachedLaunch('/runs/r1', 'r1', 'pi', ['--mode', 'json'], 'systemd');
   assert.equal(scoped.file, 'systemd-run');
-  assert.deepEqual(scoped.args.slice(0, 5), ['--user', '--scope', '--quiet', '--collect', '--unit=graphyard-run-r1.scope']);
-  assert.equal(scoped.unit, 'graphyard-run-r1.scope');
+  assert.deepEqual(scoped.args.slice(0, 5), ['--user', '--scope', '--quiet', '--collect', '--unit=mainworks-run-r1.scope']);
+  assert.equal(scoped.unit, 'mainworks-run-r1.scope');
   const plain = detachedLaunch('/runs/r1', 'r1', 'pi', ['--mode', 'json'], 'setsid');
   assert.equal(plain.file, '/bin/sh');
   assert.match(plain.args[1], /trap : TERM INT HUP/);
@@ -253,9 +253,9 @@ test('unit:restart-leaves-runs a confined run keeps its scope and its shell outs
   // Every production headless run is confined (GY-888). The confinement masks the user bus and
   // systemd runtime directory, so a systemd-run inside it could never start a scope; and it binds
   // the coordinator checkout read-only, so a shell inside it could not write the run's output and
-  // exit to `.graphyard/runs/`. Only Pi is confined, inside the run's shell.
+  // exit to `.mainworks/runs/`. Only Pi is confined, inside the run's shell.
   const base = await temporaryDirectory('headless-scope');
-  const root = join(base, 'coordinator'), cwd = join(root, '.graphyard', 'worktrees', 'GY-1-1'), runs = runsDirectory(root);
+  const root = join(base, 'coordinator'), cwd = join(root, '.mainworks', 'worktrees', 'GY-1-1'), runs = runsDirectory(root);
   await mkdir(cwd, { recursive: true });
   const spawned: { command: string; args: readonly string[] }[] = [];
   const runner = piRunner({ command: 'pi', containment: 'systemd', spawn: capturingSpawn(spawned), confine: runConfinement({ coordinatorRoot: root, bwrap: 'bwrap' }), pollMs: 20 });
@@ -266,13 +266,13 @@ test('unit:restart-leaves-runs a confined run keeps its scope and its shell outs
   const [{ command, args }] = spawned;
   assert.equal(command, 'systemd-run', 'the transient scope is the outermost command, reachable to the user manager');
   const separator = args.indexOf('--');
-  assert.deepEqual(args.slice(0, 5), ['--user', '--scope', '--quiet', '--collect', `--unit=graphyard-run-${run.id}.scope`]);
+  assert.deepEqual(args.slice(0, 5), ['--user', '--scope', '--quiet', '--collect', `--unit=mainworks-run-${run.id}.scope`]);
   assert.match(args.slice(5, separator).join(' '), /^-p CPUWeight=100 -p IOWeight=100 -p CPUQuota=\d+% -p MemoryHigh=\d+$/, 'GY-3438: the scope carries the session share');
   assert.deepEqual(args.slice(separator + 1, separator + 3), ['/bin/sh', '-c'], 'the run\'s shell follows the scope, outside the confinement');
   const script = args[separator + 3];
   assert.match(script, /'bwrap' '--unshare-pid' .*'--ro-bind' '[^']*coordinator' .*'--' '\/usr\/bin\/python3' '-I' '-S' '-c' .*'--' "\$0" "\$@"/s, 'the mount and socket confinement wrap Pi alone, the coordinator read-only');
   assert.ok(script.includes(`'${cwd}'`), 'the run\'s own checkout is re-exposed');
-  assert.match(script, /"\$@" <\/dev\/null >'[^']*\.graphyard\/runs\/[^']*\/stdout\.jsonl'/, 'the shell, outside the confinement, writes the output under the coordinator checkout');
+  assert.match(script, /"\$@" <\/dev\/null >'[^']*\.mainworks\/runs\/[^']*\/stdout\.jsonl'/, 'the shell, outside the confinement, writes the output under the coordinator checkout');
   // A run without its own scope is its shell, with the same confinement inside it.
   spawned.length = 0;
   const plain = piRunner({ command: 'pi', containment: 'setsid', spawn: capturingSpawn(spawned), confine: runConfinement({ coordinatorRoot: root, bwrap: 'bwrap' }), pollMs: 20 })
@@ -294,7 +294,7 @@ test('unit:headless-run-survives-restart a confined run whose directory lies und
   const { root, cleanup } = await fixture();
   try {
     // The loop's real layout: the coordinator checkout, a managed worktree and the run registry inside it.
-    const cwd = join(root, '.graphyard', 'worktrees', 'GY-1-1'), release = join(root, 'release');
+    const cwd = join(root, '.mainworks', 'worktrees', 'GY-1-1'), release = join(root, 'release');
     await mkdir(cwd, { recursive: true });
     const verdict = evidence('run-c');
     await writeFile(join(root, 'scenario-c.json'), JSON.stringify({ release, verdict }));
@@ -345,7 +345,7 @@ test('unit:restart-leaves-runs a scratch run writes under the loop\'s checkout, 
     // Its output lies under the checkout it reads, which an over-quota /tmp does not reach.
     const spawned: { command: string; args: readonly string[]; detached?: boolean }[] = [];
     const run = piRunner({ command: 'pi', spawn: capturingSpawn(spawned), pollMs: 20, exitGraceMs: 1_000 }).start('Triage it', { tool: mainworksTools.evidence, validate: value => value, timeoutMs: 60_000, cwd: root });
-    assert.match(spawned[0].args[1], new RegExp(`>'${join(root, '.graphyard', 'scratch-runs')}/[^']+/stdout\\.jsonl'`));
+    assert.match(spawned[0].args[1], new RegExp(`>'${join(root, '.mainworks', 'scratch-runs')}/[^']+/stdout\\.jsonl'`));
     // Its bound holds without a watcher: coreutils' timeout past the watcher's own bound.
     // Nothing in it ignores TERM around its wait (GY-1432): only the instant it signals its own group.
     assert.ok(spawned[0].args[1].includes(`sleep ${61 + scratchBoundMarginSeconds} & nap=$!; wait "$nap"; trap '' TERM; kill -TERM -$$; trap 'exit 0' TERM; for grace in 1 2 3 4 5; do kill -0 $$ 2>/dev/null || exit 0; sleep 1; done; kill -KILL -$$ ) & watchdog=$!; `), spawned[0].args[1]);
@@ -353,7 +353,7 @@ test('unit:restart-leaves-runs a scratch run writes under the loop\'s checkout, 
     run.cancel('the test only inspects the launch');
     await run.result();
     // A checkout it cannot write to falls back to the temp directory.
-    assert.equal(scratchRunsDirectory('/proc'), join(tmpdir(), 'graphyard-runs'));
+    assert.equal(scratchRunsDirectory('/proc'), join(tmpdir(), 'mainworks-runs'));
     // A registry run carries no bound of its own: its adopter enforces it after a restart.
     assert.doesNotMatch(detachedLaunch('/runs/r1', 'r1', 'pi', [], 'setsid').args[1], /watchdog/);
     // The bound holds with no watcher at all: the watchdog stops the run's group and its shell records the exit.

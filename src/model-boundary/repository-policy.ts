@@ -4,12 +4,12 @@ import { pendingOutcomeRules, releaseFailureActions, type RepositoryPolicy, type
 // ---- Per-repository policy (GY-1843) -------------------------------------------------------------
 
 /**
- * What a repository declares about its own changes in `graphyard.json`, beside its documentation and
+ * What a repository declares about its own changes in `mainworks.json`, beside its documentation and
  * delivery policy: which paths are sensitive (`risk.sensitive`), whether a required E2E case bound to an outcome not yet
  * delivered blocks (`e2e.pendingOutcomes`), and what a failed release candidate does
  * (`release.onFailure`, `release.revertUnmatched`). Nothing here names Mainworks's own layout: a
  * repository that declares no `risk` gets `genericSensitiveRules`, common sensitive surfaces
- * anywhere in a tree, and Mainworks's own graphyard.json declares its list like any other repository.
+ * anywhere in a tree, and Mainworks's own mainworks.json declares its list like any other repository.
  *
  * A sensitive entry is one glob (documentation-glob syntax: `dir/` a tree, `*` within a segment,
  * `**` across segments) and the rule a reason cites; several entries may share a rule. A glob
@@ -27,7 +27,7 @@ const declaredEntrySchema = sensitiveEntrySchema.extend({ only: z.enum(['risk', 
  * GY-2965: how a head is served for end-to-end runs in the merge writer's trial — `command` run in
  * the trial checkout until `url` answers, waited for at most `readySeconds`.
  * A `{port}` in the URL or command allocates a free port per launch, supplied as PORT,
- * MAINWORKS_SERVE_PORT and GRAPHYARD_E2E_SERVE_PORT to the command. A repository that
+ * MAINWORKS_SERVE_PORT and MAINWORKS_E2E_SERVE_PORT to the command. A repository that
  * already declares a previewable application (delivery.applications) needs no `serve`: the trial
  * serves that application the way a preview does.
  */
@@ -38,8 +38,8 @@ export const e2eServeSchema = z.object({
 }).strict();
 /**
  * GY-3296: one named app test environment — where the app under test runs, not where the test
- * runner runs. `up` gets GRAPHYARD_COMMIT and GRAPHYARD_RUN_ID and prints, as its last stdout line,
- * `{"url":"…","instance":"…"}`; `down` gets the same identity plus GRAPHYARD_INSTANCE; the optional
+ * runner runs. `up` gets MAINWORKS_COMMIT and MAINWORKS_RUN_ID and prints, as its last stdout line,
+ * `{"url":"…","instance":"…"}`; `down` gets the same identity plus MAINWORKS_INSTANCE; the optional
  * `list` prints `[{"instance":"…","runId":"…"}]` of the instances it owns. `maxConcurrent` counts
  * instances until their `down` succeeds; `use` is when the loop provisions one (per batch gate).
  */
@@ -89,7 +89,7 @@ export function resolveRepositoryPolicy(input: unknown): RepositoryPolicy {
 let inForce: { policy: RepositoryPolicy; source: Source } | null = null;
 
 /**
- * The deployment value an installer sets from a parsed graphyard.json (null when the repository has
+ * The deployment value an installer sets from a parsed mainworks.json (null when the repository has
  * none): compact JSON of its `risk`, `e2e` and `release` sections, `{}` when it declares none, so a
  * redeploy also clears a declaration since removed. The runtime image carries no repository, so this
  * variable is how the deployed control plane judges changes by the committed policy. Refuses a
@@ -103,10 +103,10 @@ export function repositoryPolicyAssignment(config: Record<string, unknown> | nul
 }
 
 /**
- * Reads the policy a process serves: GRAPHYARD_REPOSITORY_POLICY when set (the control plane's
- * deployment, whose image carries no repository), else the graphyard.json at the root of the managed
+ * Reads the policy a process serves: MAINWORKS_REPOSITORY_POLICY when set (the control plane's
+ * deployment, whose image carries no repository), else the mainworks.json at the root of the managed
  * checkout (the CLI, loop, coordinator and E2E runner all run in it), else the default. The root is
- * `root` when given, else GRAPHYARD_REPOSITORY_ROOT, else the Git toplevel holding `cwd` (the nearest
+ * `root` when given, else MAINWORKS_REPOSITORY_ROOT, else the Git toplevel holding `cwd` (the nearest
  * directory with a `.git`), the same root the CLI's commands resolve, so a launch from a
  * subdirectory reads the root's declaration. A value or file that does not parse refuses, rather than
  * silently judging every change by the default. Browser-safe: with no process, the default.
@@ -117,7 +117,7 @@ function loadRepositoryPolicy(env?: Record<string, string | undefined>, root?: s
   const raw = (variables && setting(repositoryPolicyVariable, variables))?.trim();
   if (raw) {
     let value: unknown;
-    try { value = JSON.parse(raw); } catch { throw new Error(`${repositoryPolicyVariable} must be JSON of graphyard.json's risk, e2e and release sections, e.g. {"e2e":{"pendingOutcomes":"blocking"}}`); }
+    try { value = JSON.parse(raw); } catch { throw new Error(`${repositoryPolicyVariable} must be JSON of mainworks.json's risk, e2e and release sections, e.g. {"e2e":{"pendingOutcomes":"blocking"}}`); }
     return { policy: resolveRepositoryPolicy(value), source: 'environment' };
   }
   const fs = host?.getBuiltinModule?.('node:fs'), path = host?.getBuiltinModule?.('node:path');
@@ -128,10 +128,10 @@ function loadRepositoryPolicy(env?: Record<string, string | undefined>, root?: s
     if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return { policy: defaultRepositoryPolicy, source: 'default' };
     throw error;
   }
-  return { policy: parseRepositoryPolicyText(text), source: 'graphyard.json' };
+  return { policy: parseRepositoryPolicyText(text), source: 'mainworks.json' };
 }
 
-/** Parse a repository's graphyard.json text into its resolved policy. */
+/** Parse a repository's mainworks.json text into its resolved policy. */
 export function parseRepositoryPolicyText(text: string): RepositoryPolicy {
   let config: unknown;
   try { config = JSON.parse(text); } catch (error: any) { throw new Error(`${configFile} is not JSON: ${error.message}`); }
@@ -139,8 +139,8 @@ export function parseRepositoryPolicyText(text: string): RepositoryPolicy {
 }
 
 /**
- * The policy a checkout itself declares, read from its own graphyard.json and never from the
- * process's GRAPHYARD_REPOSITORY_POLICY: a release candidate's checkout at its exact SHA is the
+ * The policy a checkout itself declares, read from its own mainworks.json and never from the
+ * process's MAINWORKS_REPOSITORY_POLICY: a release candidate's checkout at its exact SHA is the
  * policy that candidate is validated under, though the plane validating it was installed with
  * another (an older declaration, or Mainworks's own).
  */
@@ -149,7 +149,7 @@ export const checkoutRepositoryPolicy = (root: string): RepositoryPolicy => load
 /** The policy this process judges every change by, read once (`loadRepositoryPolicy`). */
 export const repositoryPolicy = (): RepositoryPolicy => (inForce ??= loadRepositoryPolicy()).policy;
 /** Replaces the policy in force (a test, or a host that reads it elsewhere); null reads it again on next use. */
-export function setRepositoryPolicy(policy: RepositoryPolicy | null, source: Source = 'graphyard.json') {
+export function setRepositoryPolicy(policy: RepositoryPolicy | null, source: Source = 'mainworks.json') {
   inForce = policy ? { policy, source } : null;
 }
 

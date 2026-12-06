@@ -25,10 +25,10 @@ useTestStore(
 );
 
 const runCli = (actor: Principal, ...args: string[]) => {
-  const env: NodeJS.ProcessEnv = { ...process.env, MAINWORKS_URL: url, MAINWORKS_TOKEN: token(actor), GRAPHYARD_URL: url, GRAPHYARD_TOKEN: token(actor) };
+  const env: NodeJS.ProcessEnv = { ...process.env, MAINWORKS_URL: url, MAINWORKS_TOKEN: token(actor),  };
   delete env.MAINWORKS_TOKEN_FILE;
-  delete env.GRAPHYARD_TOKEN_FILE;
-  return promisify(execFile)(process.execPath, [resolve('bin/graphyard.mjs'), ...args], { env });
+  delete env.MAINWORKS_TOKEN_FILE;
+  return promisify(execFile)(process.execPath, [resolve('bin/mainworks.mjs'), ...args], { env });
 };
 
 const cliError = async (actor: Principal, ...args: string[]) => {

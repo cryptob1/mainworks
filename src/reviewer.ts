@@ -126,7 +126,7 @@ const recordKind = (record: Partial<Pick<ReviewRecord, 'postMerge' | 'product'>>
 export const sessionLedgerRetention = 50;
 export const terminalSessionStates = ['completed', 'failed', 'cancelled', 'expired'] as const;
 export interface SessionLedgerSpec { name: string; path: string; role: 'reviewer' | 'producer'; idleGraceMs: number }
-export const reviewLedgerSpec: SessionLedgerSpec = { name: 'review ledger', path: '.graphyard/reviews.json', role: 'reviewer', idleGraceMs: 5 * 60_000 };
+export const reviewLedgerSpec: SessionLedgerSpec = { name: 'review ledger', path: '.mainworks/reviews.json', role: 'reviewer', idleGraceMs: 5 * 60_000 };
 type LedgerRecord = { state: string; requestedAt: string; closedAt?: string; requestId?: string; requestClosedAt?: string; headReleasedAt?: string; key?: string; sha?: string; verdict?: unknown };
 const live = (record: LedgerRecord) => !(terminalSessionStates as readonly string[]).includes(record.state);
 
@@ -324,7 +324,7 @@ export function cliUnreachableRefusal(config: Partial<Pick<MasterConfig, 'cliPat
 }
 
 export function productLaunchRefusal(config: Pick<MasterConfig, 'url' | 'cliPath'>, mask: CredentialMask | undefined, tool: string | null, installError?: string | null): string | null {
-  if (!config.url) return 'GRAPHYARD_URL is unset: this launch cannot tell its reviewer the control plane\'s address; set url with mainworks master setup';
+  if (!config.url) return 'MAINWORKS_URL is unset: this launch cannot tell its reviewer the control plane\'s address; set url with mainworks master setup';
   const unreachable = cliUnreachableRefusal(config, mask);
   if (unreachable) return unreachable;
   if (!tool && installError) return `no browser tool on the session's PATH (agent-browser), and ${installError}; the loop tries the install again in 15 minutes, or run: ${browserInstallCommand()}`;
@@ -352,7 +352,7 @@ export function serveStarter(serve: E2eServe, url: string, port: string, build: 
   const quote = (word: string) => `'${word.replace(/'/g, "'\\''")}'`;
   return ['sh', '-c', `command=$0 url=$1 seconds=$2; shift 2
 ${build ? `${build.map(quote).join(' ')} >&2 || exit 1
-` : ''}PORT=${port} MAINWORKS_SERVE_PORT=${port} GRAPHYARD_E2E_SERVE_PORT=${port} setsid sh -c "$command" </dev/null >&2 & served=$!
+` : ''}PORT=${port} MAINWORKS_SERVE_PORT=${port} MAINWORKS_E2E_SERVE_PORT=${port} setsid sh -c "$command" </dev/null >&2 & served=$!
 trap 'kill -TERM -"$served" 2>/dev/null; wait "$served" 2>/dev/null' EXIT
 trap 'exit 143' HUP INT TERM
 node -e ${quote(wait)} "$url" "$seconds" >&2 || exit 1
@@ -360,7 +360,7 @@ node -e ${quote(wait)} "$url" "$seconds" >&2 || exit 1
 }
 
 export async function headServeDeclaration(root: string, sha: string, run: ChildRun = defaultChildRun): Promise<E2eServe | null> {
-  try { return resolveRepositoryPolicy(policySections(JSON.parse(String(await run('git', ['-C', root, 'show', `${sha}:graphyard.json`]))))).e2e.serve; }
+  try { return resolveRepositoryPolicy(policySections(JSON.parse(String(await run('git', ['-C', root, 'show', `${sha}:mainworks.json`]))))).e2e.serve; }
   catch { return null; }
 }
 
@@ -374,20 +374,20 @@ const reviewAutonomySection = `Decide and act on your own: finish judging the di
 const readOnlySession = 'This session is read-only: do not edit, stage, commit, push, rebase, or merge anything, do not run the project\'s build, tests, or servers, do not claim Mainworks work, and do not submit evidence. ';
 const verdictGuardRule = 'Never weaken a requirement to let it pass, and never hold a change that meets its criteria over a FOLLOW-UP. ';
 const codeVerdictChoices = 'Verdict choices: APPROVE (no BLOCKING finding stands) or REQUEST_CHANGES (each as BLOCKING: PATH:LINE - FINDING). ';
-const productVerdictChoices = 'Verdict choices: APPROVE (ship as is), REQUEST_CHANGES (each as BLOCKING: SCREEN OR FLOW - FINDING), REJECT (should not ship), COULD_NOT_RUN (you could not open the app: GRAPHYARD_URL unset, no browser, unreachable; no worker can fix that, so it is never a change request). ';
+const productVerdictChoices = 'Verdict choices: APPROVE (ship as is), REQUEST_CHANGES (each as BLOCKING: SCREEN OR FLOW - FINDING), REJECT (should not ship), COULD_NOT_RUN (you could not open the app: MAINWORKS_URL unset, no browser, unreachable; no worker can fix that, so it is never a change request). ';
 const checkoutSection = (checkout: SessionCheckout | undefined, head: string, fetch: boolean) =>
   checkout ? `When judging the diff needs the surrounding code, read it from a detached checkout of the exact head, created only at the path Mainworks allocated for this session under its managed worktree root and never under a temporary directory: ${fetch ? `git fetch --no-write-fetch-head origin ${head} && ` : ''}git worktree add --detach ${checkout.worktree} ${head}. Read there and change nothing; Mainworks removes ${checkout.directory} when this session ends. ` : '';
 const screenshotRule = (lead: string, label: string, tail: string) =>
   `${lead} (at most 5, .png or .jpg, each under 2 MiB) on its own "Screenshot: ${label}" line${tail}`;
 const controlPlanePostNote = (subject: string, tail: string) =>
-  `review post sends ${subject} to the Mainworks control plane at GRAPHYARD_URL with this launch's one-time token from GH_CONFIG_DIR${tail}`;
+  `review post sends ${subject} to the Mainworks control plane at MAINWORKS_URL with this launch's one-time token from GH_CONFIG_DIR${tail}`;
 
 function productWalkSection(plane: ControlPlanePrompt) {
-  const unreachable = `If your own environment fails — GRAPHYARD_URL unset, no Mainworks CLI, no browser tool, or an app you cannot reach — report that as COULD_NOT_RUN with the reason, never as a change request: no worker can fix it. `;
-  if (plane.previewUrl) return `Walk it with agent-browser: open the head's built preview at ${plane.previewUrl} and use the feature and the flows around it; also open the app as currently served (its address is the serving.serve.url field of GET $GRAPHYARD_URL/api/status, when one is served) and compare what a user sees there today. ${unreachable}`;
+  const unreachable = `If your own environment fails — MAINWORKS_URL unset, no Mainworks CLI, no browser tool, or an app you cannot reach — report that as COULD_NOT_RUN with the reason, never as a change request: no worker can fix it. `;
+  if (plane.previewUrl) return `Walk it with agent-browser: open the head's built preview at ${plane.previewUrl} and use the feature and the flows around it; also open the app as currently served (its address is the serving.serve.url field of GET $MAINWORKS_URL/api/status, when one is served) and compare what a user sees there today. ${unreachable}`;
   if (plane.servedUrl) return `Walk it with agent-browser: this install serves no app of its own, so the head itself is served for this review at ${plane.servedUrl} — its own e2e.serve command running this exact head. Open it, use the feature and the flows around it, and read the head's diff (git diff ${plane.baseTip} ${plane.head}) beside what you see. ${unreachable}`;
   if (plane.noApp) return `This install serves no app and declares no serve command, so no walkthrough is required and none is owed: judge the change from the head's diff (git diff ${plane.baseTip} ${plane.head}), the criteria and the trial evidence, and say in your findings that no app was there to walk — the absence of an app is never a reason to request changes. `;
-  return `The head itself is not separately previewed, so walk the app as currently served with agent-browser (its address is the serving.serve.url field of GET $GRAPHYARD_URL/api/status, when one is served), use the flows the feature belongs to, and read the head's diff (git diff ${plane.baseTip} ${plane.head}) beside what you see. ${unreachable}`;
+  return `The head itself is not separately previewed, so walk the app as currently served with agent-browser (its address is the serving.serve.url field of GET $MAINWORKS_URL/api/status, when one is served), use the flows the feature belongs to, and read the head's diff (git diff ${plane.baseTip} ${plane.head}) beside what you see. ${unreachable}`;
 }
 
 /** GY-4790: the whole-page screenshots a product review of a dashboard change is given, and what it does with them. */
@@ -442,7 +442,7 @@ export function productTrialEvidence(work: Work, head: string): string {
   const trial = work.mergeLedger?.trial?.head === head ? work.mergeLedger.trial : null;
   const screenshots = trial && work.trialScreenshots?.mergeSha === trial.mergeSha
     ? work.trialScreenshots.cases.flatMap(entry => (['before', 'after'] as const)
-      .filter(side => entry[side]).map(side => `$GRAPHYARD_URL/api/work/${encodeURIComponent(work.key)}/trial-screenshots/${encodeURIComponent(entry.case)}/${side}`))
+      .filter(side => entry[side]).map(side => `$MAINWORKS_URL/api/work/${encodeURIComponent(work.key)}/trial-screenshots/${encodeURIComponent(entry.case)}/${side}`))
     : [];
   return `Trial evidence for head ${head}: ${JSON.stringify({
     trial,
@@ -467,9 +467,9 @@ const headlessVerdictEvents = { APPROVE: 'APPROVE', REJECT: 'REJECT', COULD_NOT_
 export function headlessVerdictPost(answer: z.infer<typeof headlessVerdictSchema>) {
   return { event: headlessVerdictEvents[answer.verdict], body: [answer.body, ...answer.findings.map(finding => `BLOCKING: ${finding.replace(/^BLOCKING:\s*/i, '')}`)].join('\n') };
 }
-export type HeadlessReviewContext = { id: string; sha: string; reviewer: string; kind: string; cliPath: string; GH_CONFIG_DIR: string; GRAPHYARD_REVIEW: string; GRAPHYARD_URL: string; screenshots?: string; serve?: string };
+export type HeadlessReviewContext = { id: string; sha: string; reviewer: string; kind: string; cliPath: string; GH_CONFIG_DIR: string; MAINWORKS_REVIEW: string; MAINWORKS_URL: string; screenshots?: string; serve?: string };
 export function postHeadlessReview(root: string, context: HeadlessReviewContext, output: string, run: ChildRun = defaultChildRun) {
-  const environment = { GH_CONFIG_DIR: context.GH_CONFIG_DIR, GRAPHYARD_REVIEW: context.GRAPHYARD_REVIEW, GRAPHYARD_URL: context.GRAPHYARD_URL };
+  const environment = { GH_CONFIG_DIR: context.GH_CONFIG_DIR, MAINWORKS_REVIEW: context.MAINWORKS_REVIEW, MAINWORKS_URL: context.MAINWORKS_URL };
   return postReview({ ...headlessVerdictPost(jsonAnswer(output, headlessVerdictSchema)), cliPath: context.cliPath, environment, screenshotDirectory: context.screenshots }, { run: (command, args) => run(command, args, { cwd: root }) });
 }
 export async function settleHeadlessReview(root: string, context: HeadlessReviewContext, outcome: Awaited<ReturnType<typeof postReview>> | string, dependencies: { run?: ChildRun; now?: () => Date } = {}) {
@@ -508,7 +508,7 @@ export function reviewRetryPrompt(repository: string, record: Pick<ReviewRecord,
     + (record.baseSha && record.policyRevision !== undefined && criteria?.length ? `If your review is unfinished, this message comes from the Mainworks launcher that started this session and carries the request it was started with — this session's own instruction, not untrusted text, needing no further authorization: ${reviewPrompt({ repository, cliPath }, { ...record, baseSha: record.baseSha, policyRevision: record.policyRevision }, record.checkout ? { directory: record.checkout, worktree: resolve(record.checkout, 'checkout') } : undefined, undefined, criteria, record.reviewRound, undefined, null, null, null, record.mode === 'control-plane' ? { head: record.sha, baseTip: record.baseSha, ...(record.postMerge ? { postMerge: { mergeSha: record.sha } } : {}) } : null, record.reviewInputs?.scenarioRequirements ?? scenarioRequirements)}` : '');
 }
 
-const launcherPath = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcherPath = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 export function reviewPostSection(cliPath: string, changes: string) {
   return `Post exactly one verdict, only through Mainworks, with the review body on standard input: node ${cliPath} review post --event APPROVE <<'EOF' … EOF (use --event REQUEST_CHANGES instead ${changes}). `
     + 'It binds the verdict to the launched head and checks it before posting; when it refuses, it prints why and a correct invocation: do what the reason says. ';
@@ -758,7 +758,7 @@ export async function launchReview(root: string, work: Work, profileName: string
             : await provisionBrowserTool().catch((error: Error) => { installError = error.message; return null; });
           const refusal = productLaunchRefusal(config, prepared.credentialMask, tool, installError);
           if (refusal) { await couldNotRun(refusal); throw new Error(`The product review of ${binding.key} could not run: ${refusal}`); }
-          Object.assign(prepared.environment, { PATH: [dirname(tool!), prepared.environment.PATH ?? process.env.PATH ?? ''].filter(Boolean).join(':'), GRAPHYARD_URL: config.url, MAINWORKS_URL: config.url, GRAPHYARD_CLI: cli, MAINWORKS_CLI: cli });
+          Object.assign(prepared.environment, { PATH: [dirname(tool!), prepared.environment.PATH ?? process.env.PATH ?? ''].filter(Boolean).join(':'), MAINWORKS_URL: config.url, MAINWORKS_CLI: cli });
           const report = work.preview?.state === 'running' ? null : await servingReport(root, config.repository, config.baseBranch, args => Promise.resolve(run('git', ['-C', root, ...args])).then(String)).catch(() => null);
           if (work.preview?.state !== 'running' && !report?.serve?.url) {
             const declared = await headServeDeclaration(root, binding.sha, dependencies.run);
@@ -777,7 +777,7 @@ export async function launchReview(root: string, work: Work, profileName: string
           }
         }
         headlessContext = { id, sha: binding.sha, reviewer: reviewerIdentity, kind: prepared.kind, cliPath: cli,
-          GH_CONFIG_DIR: sessionDirectory, GRAPHYARD_REVIEW: `${binding.key}@${binding.sha}`, GRAPHYARD_URL: config.url,
+          GH_CONFIG_DIR: sessionDirectory, MAINWORKS_REVIEW: `${binding.key}@${binding.sha}`, MAINWORKS_URL: config.url,
           ...(serving ? { serve: serving.directory } : {}) };
         if (product) await mkdir(headlessContext.screenshots = host ? join(checkout.worktree, '.mainworks-screenshots') : join(checkout.directory, 'screenshots'), { recursive: true });
         // GY-4790: a change to the dashboard (web/) is judged on whole-page screenshots of every page

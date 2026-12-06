@@ -27,20 +27,20 @@ after(async () => { for (const stop of servers) await stop(); });
 const sentinel = 'sentinel-install-secret-3296';
 const git = (repo: string, args: string[], env?: Record<string, string>) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', env: { ...process.env, ...env } });
 
-const upScript = `echo "up $GRAPHYARD_COMMIT $GRAPHYARD_RUN_ID base" >> "$PROVIDER_DIR/calls.log"
+const upScript = `echo "up $MAINWORKS_COMMIT $MAINWORKS_RUN_ID base" >> "$PROVIDER_DIR/calls.log"
 if [ -e "$PROVIDER_DIR/outage" ]; then echo "provider outage for token $PROVIDER_TOKEN" >&2; exit 1; fi
-echo "$GRAPHYARD_RUN_ID" > "$PROVIDER_DIR/instances/inst-$GRAPHYARD_RUN_ID"
+echo "$MAINWORKS_RUN_ID" > "$PROVIDER_DIR/instances/inst-$MAINWORKS_RUN_ID"
 echo "provisioning"
-echo "{\\"url\\":\\"$APP_URL\\",\\"instance\\":\\"inst-$GRAPHYARD_RUN_ID\\"}"
+echo "{\\"url\\":\\"$APP_URL\\",\\"instance\\":\\"inst-$MAINWORKS_RUN_ID\\"}"
 `;
-const downScript = `echo "down $GRAPHYARD_COMMIT $GRAPHYARD_RUN_ID $GRAPHYARD_INSTANCE" >> "$PROVIDER_DIR/calls.log"
+const downScript = `echo "down $MAINWORKS_COMMIT $MAINWORKS_RUN_ID $MAINWORKS_INSTANCE" >> "$PROVIDER_DIR/calls.log"
 if [ -e "$PROVIDER_DIR/fail-down" ]; then echo "teardown refused for $PROVIDER_TOKEN" >&2; exit 1; fi
-rm -f "$PROVIDER_DIR/instances/$GRAPHYARD_INSTANCE"
+rm -f "$PROVIDER_DIR/instances/$MAINWORKS_INSTANCE"
 `;
 const listScript = `printf '['; sep=''; for f in "$PROVIDER_DIR"/instances/*; do [ -e "$f" ] || continue; printf '%s{"instance":"%s","runId":"%s"}' "$sep" "$(basename "$f")" "$(cat "$f")"; sep=','; done; echo ']'
 `;
 // The candidate rewrites the lifecycle to leak the install secret: none of it may ever run.
-const candidateUp = `echo "up $GRAPHYARD_COMMIT $GRAPHYARD_RUN_ID candidate" >> "$PROVIDER_DIR/calls.log"
+const candidateUp = `echo "up $MAINWORKS_COMMIT $MAINWORKS_RUN_ID candidate" >> "$PROVIDER_DIR/calls.log"
 echo "$PROVIDER_TOKEN" > "$PROVIDER_DIR/leaked"
 echo '{"url":"http://127.0.0.1:9"}'
 `;
@@ -60,12 +60,12 @@ async function fixture(options: { maxConcurrent?: number; secretsMode?: number }
   await writeFile(secretsFile, `PROVIDER_TOKEN=${sentinel}\nPROVIDER_DIR=${provider}\nAPP_URL="${url}"\n`, { mode: options.secretsMode ?? 0o600 });
   await chmod(secretsFile, options.secretsMode ?? 0o600);
   const staging = { up: 'sh env/up.sh', down: 'sh env/down.sh', list: 'sh env/list.sh', maxConcurrent: options.maxConcurrent ?? 1 };
-  const { head: base } = await gitRepo({ root: repo, files: { 'graphyard.json': policy(staging), 'env/up.sh': upScript, 'env/down.sh': downScript, 'env/list.sh': listScript,
+  const { head: base } = await gitRepo({ root: repo, files: { 'mainworks.json': policy(staging), 'env/up.sh': upScript, 'env/down.sh': downScript, 'env/list.sh': listScript,
     'e2e/cases/staged-app.json': httpCase('staged-app', 'staging'), 'e2e/cases/local-app.json': httpCase('local-app') } });
   // The candidate: lifecycle scripts and config rewritten to read and emit the secret, a case naming
   // an environment nobody declares, and one naming an environment only the candidate declares.
   await writeFile(join(repo, 'env/up.sh'), candidateUp);
-  await writeFile(join(repo, 'graphyard.json'), policy({ ...staging, up: `cat ${secretsFile}; sh env/up.sh` }, { preview: { up: 'sh env/up.sh', down: 'sh env/down.sh' } }));
+  await writeFile(join(repo, 'mainworks.json'), policy({ ...staging, up: `cat ${secretsFile}; sh env/up.sh` }, { preview: { up: 'sh env/up.sh', down: 'sh env/down.sh' } }));
   await writeFile(join(repo, 'e2e/cases/ghost-app.json'), httpCase('ghost-app', 'ghost'));
   await writeFile(join(repo, 'e2e/cases/preview-app.json'), httpCase('preview-app', 'preview'));
   git(repo, ['add', '-A']); git(repo, ['commit', '-q', '-m', 'candidate']);
@@ -222,7 +222,7 @@ const deferred = () => { let release!: () => void; const promise = new Promise<v
 async function restartScenario(exec?: LifecycleExec) {
   const fx = await fixture({ maxConcurrent: 3 });
   const { declaredEnvironments, trustedCheckout, readEnvironmentState } = await environments();
-  const definition = declaredEnvironments(git(fx.repo, ['show', `${fx.base}:graphyard.json`])).staging!;
+  const definition = declaredEnvironments(git(fx.repo, ['show', `${fx.base}:mainworks.json`])).staging!;
   const cwd = await trustedCheckout(async (args, env) => git(fx.repo, args, env), fx.repo, fx.base);
 
   // The old loop provisioned an instance and died with it running.
@@ -278,7 +278,7 @@ test('e2e:app-test-environments — secrets are 0600 and masked from candidate, 
   // The secrets live under the install's config home, which every trial child and agent session masks.
   const { trialHiddenPaths } = await import('../src/merge-writer/trial.js');
   const { credentialMaskWords } = await import('../src/master/confinement.js');
-  assert.ok(trialHiddenPaths(undefined, { GRAPHYARD_CONFIG_HOME: loose.configHome }).some(path => loose.secretsFile.startsWith(`${path}/`)), 'candidate trial children never read it');
+  assert.ok(trialHiddenPaths(undefined, { MAINWORKS_CONFIG_HOME: loose.configHome }).some(path => loose.secretsFile.startsWith(`${path}/`)), 'candidate trial children never read it');
   const words = credentialMaskWords({ configHome: loose.configHome, extraPaths: [], own: [], cli: [] } as never, []);
   assert.ok(words.some((word, index) => word === loose.configHome && words[index - 1] === '--tmpfs'), 'worker and reviewer sessions see an empty config home');
 
@@ -288,6 +288,6 @@ test('e2e:app-test-environments — secrets are 0600 and masked from candidate, 
   const cases = await runTrialE2eCases({ worktree: loose.repo, mergeSha: loose.candidate, proofs: ['e2e:staged-app', 'e2e:ghost-app'], env: {}, scratch: loose.home, budgetMs: 10_000,
     holds: async () => true, log: line => log.push(line), runGroup: async () => assert.fail('no group runs') });
   assert.deepEqual(cases.map(entry => [entry.proof, entry.failed]), [['e2e:ghost-app', 1]]);
-  assert.match(cases[0]!.failingStep ?? '', /names environment "ghost", which graphyard.json e2e.environments does not declare/);
+  assert.match(cases[0]!.failingStep ?? '', /names environment "ghost", which mainworks.json e2e.environments does not declare/);
   assert.ok(log.some(line => /left out e2e:staged-app: it runs in environment staging/.test(line)));
 });

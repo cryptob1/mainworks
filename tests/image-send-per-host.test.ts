@@ -39,7 +39,7 @@ cat > '${root}/received'
       return result;
     };
     const transport = { session: async <T>(target: string, use: (words: string[]) => T) => use([target]), close: async () => {} } as ShardSshSession;
-    const session = remoteShardSession({ root, sha: 'a'.repeat(40), image: 'trial', run, deadline: Date.now() + 900_000, transport, warm: async () => 'graphyard-warm:test', signal: abort.signal });
+    const session = remoteShardSession({ root, sha: 'a'.repeat(40), image: 'trial', run, deadline: Date.now() + 900_000, transport, warm: async () => 'mainworks-warm:test', signal: abort.signal });
     const stuck = session.ready('stuck').then(() => null, error => { finished = true; return error; });
     let good: Promise<string> | undefined;
     try {
@@ -77,7 +77,7 @@ cat > '${root}/received'
       assert.match(bench.reason, /no byte progress for 2 min/);
       await rm(join(dirname(hostsFile()), `host-bench-${createHash('sha256').update('stuck').digest('hex')}.json`));
       await writeFile(join(root, 'ssh'), `#!/bin/sh\ncat > '${root}/received'\n`, { mode: 0o755 });
-      const retry = remoteShardSession({ root, sha: 'a'.repeat(40), image: 'trial', run, deadline: Date.now() + 900_000, transport, warm: async () => 'graphyard-warm:test' });
+      const retry = remoteShardSession({ root, sha: 'a'.repeat(40), image: 'trial', run, deadline: Date.now() + 900_000, transport, warm: async () => 'mainworks-warm:test' });
       try { assert.equal(await retry.ready('stuck'), '/runs/1'); } finally { await retry.close(); }
     } finally {
       abort.abort();
@@ -102,7 +102,7 @@ test('integration:image-send-per-host — only byte progress renews the two-minu
       });
     };
     const transport = { session: async <T>(target: string, use: (words: string[]) => T) => use([target]), close: async () => {} } as ShardSshSession;
-    const session = remoteShardSession({ root, sha: 'a'.repeat(40), image: 'trial', run, deadline: Date.now() + 900_000, transport, warm: async () => 'graphyard-warm:test' });
+    const session = remoteShardSession({ root, sha: 'a'.repeat(40), image: 'trial', run, deadline: Date.now() + 900_000, transport, warm: async () => 'mainworks-warm:test' });
     const sending = session.ready('box');
     const rejected = assert.rejects(sending, /no byte progress for 2 min/);
     await waitFor(() => !!progress);
@@ -135,7 +135,7 @@ test('integration:image-send-per-host — two sessions sending to the same host 
         sending--; sent = true;
         return '';
       };
-      return remoteShardSession({ root, sha: 'a'.repeat(40), image: 'trial', run, deadline: Date.now() + 900_000, transport, warm: async () => 'graphyard-warm:test', onWait: reason => { if (reason) waiting = true; } });
+      return remoteShardSession({ root, sha: 'a'.repeat(40), image: 'trial', run, deadline: Date.now() + 900_000, transport, warm: async () => 'mainworks-warm:test', onWait: reason => { if (reason) waiting = true; } });
     };
     const first = open(), second = open();
     const one = first.ready('box');

@@ -68,7 +68,7 @@ export interface ProofRunnerInput {
  */
 export async function countByRunner({ root, rev, proofs, scratch, runner, readReport, git }: ProofRunnerInput): Promise<Record<string, RunnerCount>> {
   const grep = async (patterns: string[], paths: string[], word = false) => {
-    const args = ['-C', root, 'grep', '-l', ...(rev ? [] : ['--untracked']), ...(word ? ['-w'] : []), '-F', ...patterns.flatMap(pattern => ['-e', pattern]), ...(rev ? [rev] : []), '--', ...paths, ':(exclude).graphyard', ':(exclude).mainworks'];
+    const args = ['-C', root, 'grep', '-l', ...(rev ? [] : ['--untracked']), ...(word ? ['-w'] : []), '-F', ...patterns.flatMap(pattern => ['-e', pattern]), ...(rev ? [rev] : []), '--', ...paths, ':(exclude).mainworks', ':(exclude).mainworks'];
     const prefix = rev ? `${rev}:` : '';
     try { return String(await git('git', args)).split('\n').filter(Boolean).map(line => prefix && line.startsWith(prefix) ? line.slice(prefix.length) : line); }
     catch (error) { if ((error as { status?: number | null }).status === 1) return []; throw error; }

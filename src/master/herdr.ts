@@ -21,7 +21,7 @@ export function herdrSessionPaths(config: Pick<MasterConfig, 'herdrInstance'>, h
   return [...new Set([join(home, '.config', 'herdr'), ...(config.herdrInstance ? [join(config.herdrInstance.configHome, 'herdr')] : [])])];
 }
 /** The environment that names the instance to a process the install starts (a pane's supervisor inherits it from the instance's server). */
-export const herdrInstanceEnv = { configHome: 'GRAPHYARD_HERDR_CONFIG_HOME', session: 'GRAPHYARD_HERDR_SESSION' } as const;
+export const herdrInstanceEnv = { configHome: 'MAINWORKS_HERDR_CONFIG_HOME', session: 'MAINWORKS_HERDR_SESSION' } as const;
 let processInstance: HerdrInstance | null = null;
 export function targetHerdr(instance: HerdrInstance | null | undefined) { processInstance = instance ?? null; }
 export const herdrTarget = () => processInstance;
@@ -47,7 +47,7 @@ export function herdrInvocation(args: string[], instance: HerdrInstance | null =
     // The main server's own socket is kept (GY-3237): the confined master session's HOME is a scratch
     // home, so a herdr client without it would look for the main server where none listens.
     if (!setting('HERDR_CONFIG_HOME') && (!process.env.HERDR_SOCKET_PATH || mainHerdrSocket(process.env.HERDR_SOCKET_PATH))) return { command, args };
-    const { HERDR_SOCKET_PATH: _socket, GRAPHYARD_HERDR_CONFIG_HOME: _home, GRAPHYARD_HERDR_SESSION: _session, MAINWORKS_HERDR_CONFIG_HOME: _newHome, MAINWORKS_HERDR_SESSION: _newSession, ...env } = process.env;
+    const { HERDR_SOCKET_PATH: _socket, MAINWORKS_HERDR_CONFIG_HOME: _home, MAINWORKS_HERDR_SESSION: _session, MAINWORKS_HERDR_CONFIG_HOME: _newHome, MAINWORKS_HERDR_SESSION: _newSession, ...env } = process.env;
     return { command, args, env: { ...env, ...(setting('HERDR_CONFIG_HOME') ? { XDG_CONFIG_HOME: join(homedir(), '.config') } : {}) } };
   }
   const { HERDR_SOCKET_PATH: _socket, MAINWORKS_HERDR_CONFIG_HOME: _newHome, MAINWORKS_HERDR_SESSION: _newSession, ...env } = process.env;
@@ -91,7 +91,7 @@ export async function liveHerdrWorkspace(config: Pick<MasterConfig, 'herdrWorksp
   workspaceRefused = false;
   if (!from || !listed || listed.includes(from)) return null;
   if (config.repository) {
-    const label = `graphyard-${config.repository.toLowerCase().replace(/[^a-z0-9._-]/g, '-')}`;
+    const label = `mainworks-${config.repository.toLowerCase().replace(/[^a-z0-9._-]/g, '-')}`;
     const inventory = await herdrJson(['workspace', 'list'], run);
     const found = inventory.workspaces?.find((entry: any) => entry.label === label)?.workspace_id;
     const created = found ? null : await herdrJson(['workspace', 'create', '--cwd', config.root ?? process.cwd(), '--label', label, '--no-focus'], run);

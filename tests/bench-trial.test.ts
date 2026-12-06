@@ -32,7 +32,7 @@ async function fixtureRepo() {
     '.gitignore': 'node_modules\n',
     'package.json': JSON.stringify({ name: 'bench-fixture', scripts: { build: 'node -e ""' } }),
     'package-lock.json': '{"lockfileVersion":3}\n',
-    'graphyard.json': mergeGateConfigFixture([{ check: 'test', command: 'node scripts/run-tests.mjs', selection: { command: 'node scripts/select.mjs' } }]),
+    'mainworks.json': mergeGateConfigFixture([{ check: 'test', command: 'node scripts/run-tests.mjs', selection: { command: 'node scripts/select.mjs' } }]),
     'bench/trial-files.txt': [
       'tests/alpha.test.ts',
       'tests/beta.test.ts',
@@ -243,7 +243,7 @@ test('e2e:bench-shown-in-status — seeds eleven results with the last 40% slowe
     steps: { checkout: 5, build: 15, selection: 2, 'tests: shard 1': 100, 'tests: shard 2': 18, e2e: 0, browser: 0 },
   }));
 
-  const config = loopConfig({ url: 'http://127.0.0.1:9', credentialFile: join(credentials, 'coordinator.token'), cliPath: '/bin/graphyard', repository: 'owner/bench', hostId: 'bench-host', masterAgentName: 'graphyard-master-bench' });
+  const config = loopConfig({ url: 'http://127.0.0.1:9', credentialFile: join(credentials, 'coordinator.token'), cliPath: '/bin/mainworks', repository: 'owner/bench', hostId: 'bench-host', masterAgentName: 'mainworks-master-bench' });
   await writeFile(daemonStatePath(config), JSON.stringify(emptyDaemonState(config)));
   const snapshot = { work: [], now: new Date(t0 + 11 * 3_600_000).toISOString() };
   const run = async (command: string, args: string[]) =>

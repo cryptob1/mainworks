@@ -18,7 +18,7 @@ import { gitRepo } from './helpers/git-repo.js';
 // is proved in tests/review-verdict.test.ts, AC-3 (the worker request naming the command) in
 // tests/worker-prompt-gates.test.ts.
 
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 // The second criterion declares a post-deploy verification (GY-1660): the standard the reviewer
 // judges by gains the post-deploy rule, so review self must print it too — the worker on such an
 // item judges its own diff by the same pre-merge evidence rule, never by a standard without it.
@@ -28,7 +28,7 @@ test('unit:review-self-prints-standard — review self prints the reviewer stand
   // A local history with a fetched base: main, its origin/main ref, and a worker branch one commit ahead.
   const { root: work, head: base, git } = await gitRepo({ label: 'review-self', files: { 'README.md': 'base\n' } });
   git('update-ref', 'refs/remotes/origin/main', base);
-  git('checkout', '-b', 'graphyard/gy-1-1');
+  git('checkout', '-b', 'mainworks/gy-1-1');
   mkdirSync(join(work, 'src'), { recursive: true });
   writeFileSync(join(work, 'src', 'feature.ts'), 'export const feature = 1;\n');
   git('add', '--', 'src/feature.ts');
@@ -52,7 +52,7 @@ test('unit:review-self-prints-standard — review self prints the reviewer stand
   // control plane — a synchronous spawn would block the very server the child waits on.
   const child = spawn(process.execPath, [launcher, 'review', 'self', 'GY-1'], {
     cwd: work,
-    env: { ...process.env, GRAPHYARD_URL: `http://127.0.0.1:${port}`, GRAPHYARD_TOKEN: 'g'.repeat(40) },
+    env: { ...process.env, MAINWORKS_URL: `http://127.0.0.1:${port}`, MAINWORKS_TOKEN: 'g'.repeat(40) },
   });
   t.after(() => child.kill());
   const { code, stdout, stderr } = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {

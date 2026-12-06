@@ -43,7 +43,7 @@ const token = (id: string) => credentials.find(credential => credential.id === i
 
 let store: Store, url: string;
 const ok = (bearer: string, method: 'GET' | 'POST', path: string, body?: unknown) => apiOk(url, bearer, path, { method, body });
-const coordinationSnapshot = () => apiOk(url, token(coordinator.id), 'work-snapshot', { headers: { 'X-Graphyard-View': 'coordination' } }) as Promise<{ work: Work[]; now: string }>;
+const coordinationSnapshot = () => apiOk(url, token(coordinator.id), 'work-snapshot', { headers: { 'X-Mainworks-View': 'coordination' } }) as Promise<{ work: Work[]; now: string }>;
 const file = async (title: string) => ok(token(operator.id), 'POST', 'work', {
   title, why: 'w', simplest: 's', type: 'chore', priority: 1, criteria: [{ id: 'AC-1', text: 'Works', proofs: [proof, 'e2e:hot-reviews-first'] }], policy: { checks: ['test'], review: true },
 }) as Promise<Work>;
@@ -61,8 +61,8 @@ const gates = (passed: string[]) => ['ready', 'build', 'review', 'test', 'merge'
 const profile: WorkerProfile = { name: 'w1', principal: workerA.id, agentName: 'agent-w1', mode: 'launch', kind: 'claude', credentialFile: '/outside/w1.token', agentArgs: [], environment: {} } as unknown as WorkerProfile;
 
 let credentialsDirectory: string;
-const makeConfig = (): MasterConfig => loopConfig({ url, credentialFile: join(credentialsDirectory, 'coordinator.token'), cliPath: '/bin/graphyard',
-  repository, hostId: 'cpu-host', masterAgentName: 'graphyard-master-cpu', workers: [profile] });
+const makeConfig = (): MasterConfig => loopConfig({ url, credentialFile: join(credentialsDirectory, 'coordinator.token'), cliPath: '/bin/mainworks',
+  repository, hostId: 'cpu-host', masterAgentName: 'mainworks-master-cpu', workers: [profile] });
 
 /** The loop's effects over this control plane, with the host reading injected and every launch counted. */
 function effects(config: MasterConfig, herdr: { agents: HerdrAgent[] }, reading: () => Promise<{ pressure: string | null; stat: string | null; celsius: number | null } | null>) {
@@ -107,7 +107,7 @@ async function fixture() {
   const readyItem = await file('Ready');
   await ok(token(operator.id), 'POST', `work/${readyItem.id}/ready`, {});
   const submitted = await file('Submitted');
-  const candidate = { sha: sha('hot-head'), baseSha: tip, pr: 3, branch: 'graphyard/gy-3-1', author: workerA.id };
+  const candidate = { sha: sha('hot-head'), baseSha: tip, pr: 3, branch: 'mainworks/gy-3-1', author: workerA.id };
   await store.pool.query('UPDATE work_items SET document = document || $1::jsonb WHERE id = $2', [JSON.stringify({
     stage: 'build', ready: true, epoch: 1, submission: { epoch: 1, pr: 3 }, candidate, gates: gates(['ready', 'build', 'review', 'test']),
     observation: { source: 'control-plane', candidate, files: ['src/app.ts'], checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: false, baseTip: tip, baseTipContained: true, at: new Date().toISOString() },

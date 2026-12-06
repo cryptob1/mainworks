@@ -47,9 +47,9 @@ import { stateDirectory } from '../install/layout.js';
 export type TrialGit = (args: string[], env?: Record<string, string>) => Promise<string>;
 export type TrialMergeResult = { mergeSha: string; tree: string } | { conflict: string[] };
 
-/** GY-3872: the merge writer commits as Mainworks; history and branches made before keep 'graphyard-merge-writer', which no gate reads. */
+/** GY-3872: the merge writer commits as Mainworks; history and branches made before keep 'mainworks-merge-writer', which no gate reads. */
 export const trialAuthor = 'mainworks-merge-writer';
-export const trialRef = (head: string) => `refs/graphyard/trial/${head}`;
+export const trialRef = (head: string) => `refs/mainworks/trial/${head}`;
 /** A trial's test outcome as the merge record accepts it (src/server/merge-record.ts): at most 100 failed files of at most 300 characters, so a mass failure is still recorded instead of refused. */
 export const recordedTests = (tests: { passed: number; failed: string[]; files: number }) => ({ ...tests, failed: tests.failed.slice(0, 100).map(file => file.slice(0, 300)) });
 const fullSha = /^[0-9a-f]{40}$/;
@@ -108,7 +108,7 @@ export const mergeSubject = (item: { key: string; title?: string | null }) => `M
  * wraps a tree with no new change. Any other head gets the merge commit of head onto baseTip:
  * `git merge-tree --write-tree` computes the merged tree, `git commit-tree` (committed by
  * mainworks-merge-writer and authored by the owner (GY-3850), subject `input.subject`, dated by its parents so a repeat is identical) makes the commit with parents baseTip and head.
- * Either way the only ref written is `refs/graphyard/trial/<head>`. Nothing under `refs/heads/*`,
+ * Either way the only ref written is `refs/mainworks/trial/<head>`. Nothing under `refs/heads/*`,
  * no remote and no checkout is touched. A conflicting merge gives the conflicted paths and writes
  * no commit. Retention: one ref per tried head, overwritten by that head's next trial and never
  * pruned here, so a recorded verdict's mergeSha keeps resolving, and nothing deletes them.
@@ -145,7 +145,7 @@ export async function trialMerge(git: TrialGit, input: { head: string; baseTip: 
 }
 
 /**
- * The variables a trial child never sees by name, besides every GRAPHYARD_* and HERDR_* one and
+ * The variables a trial child never sees by name, besides every MAINWORKS_* and HERDR_* one and
  * every credential-bearing name (`credentialTrialVariable`): the gh/ssh helpers, and the host's
  * temporary-directory overrides (GY-1549: the loop's systemd unit inherits TMPDIR=/var/tmp from
  * environment.d). runTrial sets its own in their place (`trialTemporaryRoot`).
@@ -162,7 +162,7 @@ export const credentialTrialVariable = (name: string) =>
   || /(?:TOKEN|SECRET|PASSWORD|PASSWD|PRIVATE_KEY|API_KEY|ACCESS_KEY|CREDENTIAL)/i.test(name);
 /** The trial child's environment: the isolated test one, with every credential and Mainworks control removed and git's global configuration off. */
 export function trialEnvironment(environment: NodeJS.ProcessEnv = process.env): Record<string, string> {
-  const kept = Object.fromEntries(Object.entries(isolatedTestEnvironment(environment)).filter(([name]) => !/^(GRAPHYARD_|MAINWORKS_|HERDR_|LC_)/.test(name) && name !== 'LANG' && !credentialTrialVariable(name)));
+  const kept = Object.fromEntries(Object.entries(isolatedTestEnvironment(environment)).filter(([name]) => !/^(MAINWORKS_|MAINWORKS_|HERDR_|LC_)/.test(name) && name !== 'LANG' && !credentialTrialVariable(name)));
   // Use the running Node installation before host version-manager shims: the trial's empty
   // home intentionally cannot supply the host's mise trust/configuration to those shims.
   // The private image supplies C.UTF-8, not the service manager's host locales.
@@ -176,7 +176,7 @@ export function trialEnvironment(environment: NodeJS.ProcessEnv = process.env): 
  * explicit host mise resolution for launcher tooling; candidate commands use the
  * private container's toolchain without mounting the host home.
  */
-export function trialHomeVariables(home: string, host: NodeJS.ProcessEnv = process.env, installedBrowsers = existsSync('/etc/graphyard-trial')): Record<string, string> {
+export function trialHomeVariables(home: string, host: NodeJS.ProcessEnv = process.env, installedBrowsers = existsSync('/etc/mainworks-trial')): Record<string, string> {
   const shared: Record<string, string> = {};
   for (const [kind, base, fallback] of [
     ['CONFIG', 'XDG_CONFIG_HOME', '.config'], ['CACHE', 'XDG_CACHE_HOME', '.cache'],
@@ -187,7 +187,7 @@ export function trialHomeVariables(home: string, host: NodeJS.ProcessEnv = proce
     if (host[name] !== undefined) shared[name] = host[name];
     else if (directory) shared[name] = join(directory, 'mise');
   }
-  return { ...shared, npm_config_cache: join(home, '.npm'), PLAYWRIGHT_BROWSERS_PATH: installedBrowsers ? '/opt/graphyard-browsers' : join(home, '.cache', 'ms-playwright'), HOME: home, XDG_CONFIG_HOME: join(home, '.config'), XDG_CACHE_HOME: join(home, '.cache'), XDG_DATA_HOME: join(home, '.local', 'share'), XDG_STATE_HOME: join(home, '.local', 'state') };
+  return { ...shared, npm_config_cache: join(home, '.npm'), PLAYWRIGHT_BROWSERS_PATH: installedBrowsers ? '/opt/mainworks-browsers' : join(home, '.cache', 'ms-playwright'), HOME: home, XDG_CONFIG_HOME: join(home, '.config'), XDG_CACHE_HOME: join(home, '.cache'), XDG_DATA_HOME: join(home, '.local', 'share'), XDG_STATE_HOME: join(home, '.local', 'state') };
 }
 /** GY-3269: the operator's gh config directory (GH_CONFIG_DIR, else XDG_CONFIG_HOME/gh, else ~/.config/gh) — the gh login that, under --push-auth gh, is itself the merge writer's credential, and is no trial's to read even when a deploy key is. */
 export const ghConfigDirectory = (environment: NodeJS.ProcessEnv = process.env) =>
@@ -237,7 +237,7 @@ export function trialTemporaryRootReport(root: string, { roots = trialTemporaryR
   const bytes = exists(chosen) ? size(chosen) : null;
   const fits = bytes === null || bytes >= floor;
   return { path: chosen, skipped, status: fits ? 'pass' as const : 'fail' as const,
-    ...(fits ? {} : { fix: `${chosen} holds ${(bytes! / 1e9).toFixed(1)} GB in all, under the ${(floor / 1e9).toFixed(1)} GB disk floor, so trials there would wait forever: move ${durableTemporaryRoot()} to a larger durable volume, or lower run.diskFloorGb in .graphyard/master.json` }) };
+    ...(fits ? {} : { fix: `${chosen} holds ${(bytes! / 1e9).toFixed(1)} GB in all, under the ${(floor / 1e9).toFixed(1)} GB disk floor, so trials there would wait forever: move ${durableTemporaryRoot()} to a larger durable volume, or lower run.diskFloorGb in .mainworks/master.json` }) };
 }
 export const trialCheckoutRoots = (home = homedir()): string[] => [join(home, '.gy', 'trials')];
 export const trialExcludedRoots = (own = tmpdir(), home = homedir()): string[] => [...new Set(['/tmp', '/var/tmp', own, durableTemporaryRoot(home)])];
@@ -578,15 +578,15 @@ const checkCommandArgv = (command: string): string[] | null => {
 };
 export function declaredPreMerge(text: string): { preMerge: TrialCheckDeclaration[] | null } | { refusal: string } {
   let config: { delivery?: { mergeGate?: { preMerge?: unknown } } };
-  try { config = JSON.parse(text); } catch (error) { return { refusal: `graphyard.json is not valid JSON: ${error instanceof Error ? error.message : String(error)}` }; }
+  try { config = JSON.parse(text); } catch (error) { return { refusal: `mainworks.json is not valid JSON: ${error instanceof Error ? error.message : String(error)}` }; }
   const declared = config?.delivery?.mergeGate?.preMerge;
   if (declared === undefined || declared === null) return { preMerge: null };
   const parsed = mergeGateSchema.shape.preMerge.safeParse(declared);
-  if (!parsed.success) return { refusal: `graphyard.json delivery.mergeGate.preMerge is invalid: ${parsed.error.issues.slice(0, 3).map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; ')}` };
+  if (!parsed.success) return { refusal: `mainworks.json delivery.mergeGate.preMerge is invalid: ${parsed.error.issues.slice(0, 3).map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; ')}` };
   for (const entry of parsed.data) {
     if (!entry.selection) continue;
-    if (!checkCommandArgv(entry.selection.command)) return { refusal: `graphyard.json check ${entry.check} declares an empty selection command` };
-    try { new RegExp(entry.selection.pattern); } catch { return { refusal: `graphyard.json check ${entry.check} declares selection pattern ${JSON.stringify(entry.selection.pattern)}, which is no regular expression` }; }
+    if (!checkCommandArgv(entry.selection.command)) return { refusal: `mainworks.json check ${entry.check} declares an empty selection command` };
+    try { new RegExp(entry.selection.pattern); } catch { return { refusal: `mainworks.json check ${entry.check} declares selection pattern ${JSON.stringify(entry.selection.pattern)}, which is no regular expression` }; }
   }
   return { preMerge: parsed.data };
 }
@@ -607,7 +607,7 @@ export function repositoryTrialChecks(input: { preMerge?: readonly TrialCheckDec
 }
 export function trialTestGateStatus(root: string): { configured: true; via: 'checks'; checks: string[] } | { configured: false; detail: typeof noTestCheckConfigured } {
   let preMerge: TrialCheckDeclaration[] | null = null, scripts: Record<string, unknown> | null = null;
-  try { preMerge = (JSON.parse(readFileSync(join(root, 'graphyard.json'), 'utf8')) as { delivery?: { mergeGate?: { preMerge?: TrialCheckDeclaration[] } } }).delivery?.mergeGate?.preMerge ?? null; } catch { /* absent */ }
+  try { preMerge = (JSON.parse(readFileSync(join(root, 'mainworks.json'), 'utf8')) as { delivery?: { mergeGate?: { preMerge?: TrialCheckDeclaration[] } } }).delivery?.mergeGate?.preMerge ?? null; } catch { /* absent */ }
   try { scripts = (JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { scripts?: Record<string, unknown> }).scripts ?? null; } catch { /* absent */ }
   const checks = repositoryTrialChecks({ preMerge, scripts });
   return checks.length ? { configured: true, via: 'checks', checks: checks.map(entry => entry.check) } : { configured: false, detail: noTestCheckConfigured };
@@ -1053,9 +1053,9 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       chosen = own;
     }
     await initDependencyCache(chosen ?? trialImage(), true);
-    // GY-4226: give concurrent local trials sharing a kept tree their own private .graphyard bind mount.
-    const keptOverlays: [string, string][] = kept ? [[await mkdtemp(join(checkout!.directory, 'state-')), join(kept, '.graphyard')]] : [];
-    if (kept) await mkdir(join(kept, '.graphyard'), { recursive: true });
+    // GY-4226: give concurrent local trials sharing a kept tree their own private .mainworks bind mount.
+    const keptOverlays: [string, string][] = kept ? [[await mkdtemp(join(checkout!.directory, 'state-')), join(kept, '.mainworks')]] : [];
+    if (kept) await mkdir(join(kept, '.mainworks'), { recursive: true });
     boundary = trialContainerBoundary([checkout!.directory, place, kept, temporary, home], [...trialContainerDependencies(input.root), ...(warm ? [warm] : [])], Date.now() + remaining(), { ...await trialLoad(input.root, input.key === gateTrialKey ? 'gate' : 'merge', cpu.cores(), input.cores ?? availableParallelism()), owner: trialStartOwner(input.root, input.mergeSha) }, chosen ?? undefined, keptOverlays);
     wrapper = boundary(); unqueued = boundary(undefined, false); runImage = chosen ?? undefined;
   };
@@ -1322,7 +1322,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     }
     if (!wantBuild || (!remote && localBuilt)) return;
     if (nodePackage && (remote || !reused)) {
-      const declaredBuild = declaredBuildArgvFromText(await readCheckoutFile('graphyard.json', remote).catch(() => null), manager);
+      const declaredBuild = declaredBuildArgvFromText(await readCheckoutFile('mainworks.json', remote).catch(() => null), manager);
       const argv = declaredBuild ?? buildArgv(manager, !remote && kept ? null : affected);
       if (argv && (declaredBuild || packageScripts === undefined || packageScripts?.build || (manager.name === 'pnpm' && manager.workspace))) {
         if (!keepStep) { enter('build'); enterStep(stepLabelFor('build', !remote)); }
@@ -1461,7 +1461,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     const cases = async () => { if (input.e2eProofs?.length && !e2eDone) { enter('tests'); enterStep(stepLabelFor('tests: e2e')); e2eStep = { label: stepLabel, at: stepAt };
       const overlay = kept ? e2eOverlay : await diffFromE2e(localPrepared ? worktree : input.root, ['e2e/', 'tests/']), cpuBefore = cpu.sample();
       const here = (proofs: readonly string[], stepHosts?: Parameters<typeof containerTrialE2e>[0]['stepHosts']) => !proofs.length ? Promise.resolve([]) : runLocalFallback(true, input.e2eFrom ? 'reproduce on base' : 'local-only e2e', () => containerTrialE2e({
-        worktree, mergeSha: input.mergeSha, proofs, env: input.keepGoing ? { ...env, GRAPHYARD_E2E_KEEP_GOING: '1' } : env, wrapper: boundary.e2e(), origins: input.e2eOrigins,
+        worktree, mergeSha: input.mergeSha, proofs, env: input.keepGoing ? { ...env, MAINWORKS_E2E_KEEP_GOING: '1' } : env, wrapper: boundary.e2e(), origins: input.e2eOrigins,
         networkWrapper: boundary.e2e, runDirectory: input.runDirectory, scratch: temporary ?? checkout!.directory, budgetMs: remaining(), run, log: line => log.push(line), silenceMs: input.e2eSilenceMs, signal, stepHosts,
       }).catch(async error => { throw await networkPoolFault(error, env) ?? error; }));
       // GY-4951: smoke runs here and hands its independent command steps to the ready build machines' lanes, a step slot per four free cores there; a machine with fewer than four free cores gets no lane.
@@ -1576,7 +1576,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       const selectorIndex = input.baseTip && !input.selectorApproved ? selectorArgs.findIndex(arg => !arg.startsWith('-') && /\.(?:[cm]?js|ts)$/.test(arg)) : -1;
       const selectorScript = selectorIndex >= 0 ? selectorArgs[selectorIndex] : undefined;
       const narrow = input.key !== gateTrialKey && !input.rerun;
-      const selectionEnv = input.baseTip ? { GRAPHYARD_SELECTION_BASE: input.baseTip, ...(narrow ? { GRAPHYARD_SELECTION_IMPORTERS: '1' } : {}) } : undefined;
+      const selectionEnv = input.baseTip ? { MAINWORKS_SELECTION_BASE: input.baseTip, ...(narrow ? { MAINWORKS_SELECTION_IMPORTERS: '1' } : {}) } : undefined;
       let baseSelectorCache: string | null | undefined;
       const readBaseSelector = async () => baseSelectorCache !== undefined ? baseSelectorCache : (baseSelectorCache = await gitShowAt(input.baseTip!, selectorScript!).catch(() => null));
       const runSelectorRemotely = !!remoteTrial && !localOnly && !(selectorScript && await (async () => {
@@ -1797,11 +1797,11 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     const early = await scan() ?? await installAndBuild({ remote: remoteTrial !== null });
     if (early) return early;
     let preMerge: TrialCheckDeclaration[] | null = null;
-    if (await holds('graphyard.json')) {
-      const declared = declaredPreMerge(await readCheckoutFile('graphyard.json', remoteTrial !== null));
+    if (await holds('mainworks.json')) {
+      const declared = declaredPreMerge(await readCheckoutFile('mainworks.json', remoteTrial !== null));
       if ('refusal' in declared) {
         log.push(declared.refusal);
-        return finish('pass', { passed: 0, failed: ['graphyard.json'], files: 0 }, null, undefined, undefined, { failingCase: declared.refusal });
+        return finish('pass', { passed: 0, failed: ['mainworks.json'], files: 0 }, null, undefined, undefined, { failingCase: declared.refusal });
       }
       preMerge = declared.preMerge;
     }

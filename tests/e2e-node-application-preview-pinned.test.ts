@@ -27,7 +27,7 @@ createServer((request, response) => {
   response.end('{}');
 }).listen(${port}, '127.0.0.1');
 `);
-  await writeFile(join(worktree, 'graphyard.json'), JSON.stringify({ e2e: { serve: { command: 'node serve.mjs', url: `http://127.0.0.1:${port}/`, readySeconds: 20 } } }));
+  await writeFile(join(worktree, 'mainworks.json'), JSON.stringify({ e2e: { serve: { command: 'node serve.mjs', url: `http://127.0.0.1:${port}/`, readySeconds: 20 } } }));
   const quick = Array.from({ length: 200 }, (_, index) => `quick-${String(index).padStart(3, '0')}`);
   for (const id of quick) await writeFile(join(worktree, `e2e/cases/${id}.json`), JSON.stringify({ id, title: `Quick case ${id}`, tags: ['api'], target: 'any', required: false,
     steps: [{ kind: 'http', name: 'answers', method: 'GET', path: '/', status: 200 }] }));

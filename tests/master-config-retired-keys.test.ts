@@ -10,8 +10,8 @@ import { readInstallUnits } from '../src/install/units.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
-const base = { version: 1, url: 'https://graphyard.example', credentialFile: '/tmp/token', cliPath: '/tmp/graphyard.mjs',
-  repository: 'owner/project', baseBranch: 'main', githubAppId: 1234, hostId: 'host-a', masterAgentName: 'graphyard-master-project' };
+const base = { version: 1, url: 'https://mainworks.example', credentialFile: '/tmp/token', cliPath: '/tmp/mainworks.mjs',
+  repository: 'owner/project', baseBranch: 'main', githubAppId: 1234, hostId: 'host-a', masterAgentName: 'mainworks-master-project' };
 
 // A pre-control-plane master.json keeps loading while new installations omit the App ID.
 test('unit:master-config-retired-keys — old App and merge settings load and githubAppId is optional', async () => {
@@ -22,12 +22,12 @@ test('unit:master-config-retired-keys — old App and merge settings load and gi
   assert.equal(masterConfigSchema.parse(withoutApp).githubAppId, undefined);
   const directory = await temporaryDirectory('retired-master-config');
   const root = join(directory, 'repo');
-  await mkdir(join(root, '.graphyard'), { recursive: true });
+  await mkdir(join(root, '.mainworks'), { recursive: true });
   await gitRepo({ root });
   const credentialFile = join(directory, 'master.token');
   await writeFile(credentialFile, 'fixture-master-token-with-no-app-credentials', { mode: 0o600 });
-  const file = join(root, '.graphyard/master.json');
-  const config = { ...base, credentialFile, cliPath: resolve('bin/graphyard.mjs'), mergeMethod: 'squash' };
+  const file = join(root, '.mainworks/master.json');
+  const config = { ...base, credentialFile, cliPath: resolve('bin/mainworks.mjs'), mergeMethod: 'squash' };
   await writeFile(file, JSON.stringify(config), { mode: 0o600 });
   const loaded = await loadMasterConfig(root);
   assert.equal(loaded.githubAppId, 1234);
@@ -46,16 +46,16 @@ test('retired autoMerge loads and drops on rewrite', () => {
 // carrying them loads with every other field as stored, the two commands that wrote them take them no longer,
 // and a rewrite through the schema drops them and changes nothing else.
 test('unit:config-with-removed-settings-still-loads — a master.json and a units record still carrying the removed settings load, every other field as stored', async () => {
-  const removed = { dispatchIntervalSeconds: 30, deploymentUrl: 'https://graphyard.example/healthz', deploymentShaField: 'commit', deploymentReuseMinutes: 15, proofDispatchGraceMinutes: 5, promoteEveryMinutes: 60 };
+  const removed = { dispatchIntervalSeconds: 30, deploymentUrl: 'https://mainworks.example/healthz', deploymentShaField: 'commit', deploymentReuseMinutes: 15, proofDispatchGraceMinutes: 5, promoteEveryMinutes: 60 };
   const directory = await temporaryDirectory('removed-run-settings');
   const root = join(directory, 'repo');
-  await mkdir(join(root, '.graphyard'), { recursive: true });
+  await mkdir(join(root, '.mainworks'), { recursive: true });
   await gitRepo({ root });
   const credentialFile = join(directory, 'master.token');
   await writeFile(credentialFile, 'fixture-master-token-with-removed-run-settings', { mode: 0o600 });
-  const stored = { ...base, credentialFile, cliPath: resolve('bin/graphyard.mjs'), herdrWorkspace: 'wF', mergeMethod: 'squash',
+  const stored = { ...base, credentialFile, cliPath: resolve('bin/mainworks.mjs'), herdrWorkspace: 'wF', mergeMethod: 'squash',
     run: { intervalSeconds: 25, smokeWorkflow: 'deploy-smoke.yml', acknowledgementSeconds: 120, ...removed } };
-  const file = join(root, '.graphyard/master.json');
+  const file = join(root, '.mainworks/master.json');
   await writeFile(file, JSON.stringify(stored, null, 2), { mode: 0o600 });
 
   // It loads, a load rewrites nothing, and every other field is as stored.
@@ -72,15 +72,15 @@ test('unit:config-with-removed-settings-still-loads — a master.json and a unit
 
   // `master config` takes none of the six, by name on the command line or as a change handed to the writer.
   for (const key of Object.keys(removed)) assert.throws(() => masterSettingsFromArgs([`${key}=1`]), /changes only what the master owns/, `${key} is no setting master config takes`);
-  await assert.rejects(saveMasterSettings(root, { deploymentUrl: 'https://graphyard.example/healthz' } as never), /changes only what the master owns/);
+  await assert.rejects(saveMasterSettings(root, { deploymentUrl: 'https://mainworks.example/healthz' } as never), /changes only what the master owns/);
   // `master init` takes none of the flags that wrote them.
-  const invocation = (args: string[]) => ({ args, connection: null, base: 'https://graphyard.example', print: () => {} }) as unknown as CliContext;
+  const invocation = (args: string[]) => ({ args, connection: null, base: 'https://mainworks.example', print: () => {} }) as unknown as CliContext;
   for (const flag of ['--dispatch-interval', '--deployment-url', '--deployment-sha-field']) await assert.rejects(masterInit(invocation([flag]), root), /Unknown option/);
 
   // The units record: one that still names its executor template loads, per-install and legacy alias alike.
-  const legacy = { version: 1, slug: null, master: 'graphyard-master.service', alias: true }, perInstall = { version: 1, slug: 'owner-project', master: 'graphyard-master-owner-project.service', alias: false };
-  for (const [units, executorTemplate] of [[legacy, 'graphyard-executor@.service'], [perInstall, 'graphyard-executor-owner-project@.service']] as const) {
-    await writeFile(join(root, '.graphyard/units.json'), JSON.stringify({ ...units, executorTemplate }, null, 2), { mode: 0o600 });
+  const legacy = { version: 1, slug: null, master: 'mainworks-master.service', alias: true }, perInstall = { version: 1, slug: 'owner-project', master: 'mainworks-master-owner-project.service', alias: false };
+  for (const [units, executorTemplate] of [[legacy, 'mainworks-executor@.service'], [perInstall, 'mainworks-executor-owner-project@.service']] as const) {
+    await writeFile(join(root, '.mainworks/units.json'), JSON.stringify({ ...units, executorTemplate }, null, 2), { mode: 0o600 });
     assert.deepEqual(readInstallUnits(root), units);
   }
 });

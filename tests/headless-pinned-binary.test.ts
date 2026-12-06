@@ -10,7 +10,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 for (const sandbox of [false, true]) test(`e2e:headless-pinned-binary — reviews execute the runtime pin${sandbox ? ' inside the sandbox' : ''}, never the host shim`, async () => {
   // The sandbox hides /tmp: keep both installations on the repository's visible filesystem.
-  const parent = join(process.cwd(), '.graphyard');
+  const parent = join(process.cwd(), '.mainworks');
   await mkdir(parent, { recursive: true });
   const base = await temporaryDirectory('headless-pinned-binary', parent);
   const root = join(base, 'coordinator'), directory = join(base, 'session');

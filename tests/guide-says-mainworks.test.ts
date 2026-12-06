@@ -9,9 +9,9 @@ const renderGuide = (topic: string) =>
   execFileSync(process.execPath, ['--import', 'tsx', cli, 'guide', topic], { cwd: root, encoding: 'utf8' });
 
 function withoutCompatLine(text: string): string {
-  const compatLines = text.split('\n').filter(line => /graphyard.*still work|GRAPHYARD_\*.*still work/i.test(line));
+  const compatLines = text.split('\n').filter(line => /mainworks.*still work|MAINWORKS_\*.*still work/i.test(line));
   assert.ok(compatLines.length <= 1, `at most one compatibility line, found ${compatLines.length}`);
-  return text.split('\n').filter(line => !/graphyard.*still work|GRAPHYARD_\*.*still work/i.test(line)).join('\n');
+  return text.split('\n').filter(line => !/mainworks.*still work|MAINWORKS_\*.*still work/i.test(line)).join('\n');
 }
 
 test('unit:guide-says-mainworks — setup, master, runtimes and infra say Mainworks, use mainworks, describe the caretaker in master in at most 3 lines, and state tests run on compute machines first', () => {
@@ -24,7 +24,7 @@ test('unit:guide-says-mainworks — setup, master, runtimes and infra say Mainwo
   for (const topic of ['setup', 'master'] as const) {
     const text = renderGuide(topic);
     const cleaned = withoutCompatLine(text);
-    assert.doesNotMatch(cleaned, /\bGraphyard\b/, `guide ${topic} contains no 'Graphyard' outside the one compatibility line`);
+    assert.doesNotMatch(cleaned, /\bMainworks\b/, `guide ${topic} contains no 'Mainworks' outside the one compatibility line`);
   }
 
   const setup = renderGuide('setup');

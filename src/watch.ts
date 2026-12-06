@@ -22,7 +22,7 @@ export async function runWatch(context: CliContext) {
   const watchToken = await context.individualToken();
   // Under both names, so a MAINWORKS_* value this shell carried never shadows the worker's own (GY-3573).
   const own = { URL: base, TOKEN: watchToken, CLI: await context.activeCliPath(), HOST_ID: hostId };
-  for (const [name, value] of Object.entries(own)) process.env[`GRAPHYARD_${name}`] = process.env[`MAINWORKS_${name}`] = value;
+  for (const [name, value] of Object.entries(own)) process.env[`MAINWORKS_${name}`] = process.env[`MAINWORKS_${name}`] = value;
   // `complete` ends the lease, so the renewal after a submission is refused by design: say
   // so before the supervisor stops the session, so the stop reads as the end of the attempt
   // rather than as a lost assignment. A direct single-attempt fetch surfaces connection errors

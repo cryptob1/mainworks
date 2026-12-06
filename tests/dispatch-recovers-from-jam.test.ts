@@ -19,7 +19,7 @@ const observedAt = '2030-01-01T12:00:00.000Z';
 const at = (offsetMs: number) => new Date(Date.parse(observedAt) + offsetMs).toISOString();
 const jamSize = 10;
 const profiles = Array.from({ length: jamSize }, (_, index) => dispatchWorkerProfile(`worker-${index}`, {
-  principal: `principal-${index}`, agentName: `graphyard-worker-${index}`, kind: 'claude', credentialFile: `/srv/credentials/worker-${index}.token`,
+  principal: `principal-${index}`, agentName: `mainworks-worker-${index}`, kind: 'claude', credentialFile: `/srv/credentials/worker-${index}.token`,
 }));
 /**
  * The Herdr inventory of the jam: every profile's session, attempt ended, runtime still running.
@@ -38,7 +38,7 @@ const jamItems = () => Array.from({ length: jamSize }, (_, index) => item(`GY-${
 const waiting = () => item('GY-110');
 
 function daemon() {
-  const config = dispatchMasterConfig({ credentialFile: '/srv/graphyard/coordinator.token', cliPath: '/srv/graphyard/bin/graphyard.mjs', hostId: 'coordinator-host', workers: profiles });
+  const config = dispatchMasterConfig({ credentialFile: '/srv/mainworks/coordinator.token', cliPath: '/srv/mainworks/bin/mainworks.mjs', hostId: 'coordinator-host', workers: profiles });
   const state = emptyDaemonState(config);
   const dispatched: { key: string; profile: string }[] = [];
   let herdr = jamAgents;
@@ -83,7 +83,7 @@ test('unit:dispatch-recovers-from-jam — every profile held by an ended session
 test('unit:dispatch-recovers-from-jam — the launcher gate names every ended-session hold, and frees every profile once the names leave Herdr', () => {
   const credentials = Object.fromEntries(profiles.map(entry => [entry.name, { available: true, reason: null }]));
   const health = (agents: HerdrAgent[]) => profileHealth(profiles, credentials, agents, emptyDaemonState(dispatchMasterConfig({
-    credentialFile: '/srv/coordinator.token', cliPath: '/srv/bin/graphyard.mjs', githubAppId: 1, hostId: 'host', masterAgentName: 'm',
+    credentialFile: '/srv/coordinator.token', cliPath: '/srv/bin/mainworks.mjs', githubAppId: 1, hostId: 'host', masterAgentName: 'm',
   })), Date.parse(observedAt));
 
   // The jam at the seam both the loop and the executor read (profileHealth): every profile is
@@ -91,7 +91,7 @@ test('unit:dispatch-recovers-from-jam — the launcher gate names every ended-se
   const held = health(jamAgents());
   assert.deepEqual(held.map(entry => entry.healthy), profiles.map(() => false), 'no profile can take work while its ended session still holds its name');
   const refusal = `no worker profile can take GY-894: ${held.map(entry => `${entry.profile.name} (${entry.reason})`).join('; ')}`;
-  assert.match(refusal, /^no worker profile can take GY-894: worker-0 \(graphyard-worker-0 is running a worker\)/);
+  assert.match(refusal, /^no worker profile can take GY-894: worker-0 \(mainworks-worker-0 is running a worker\)/);
   for (const entry of profiles) assert.match(refusal, new RegExp(`${entry.name} \\(${entry.agentName} is running a worker\\)`));
 
   // The recovery: the same gate, once the ended sessions' names have left Herdr.

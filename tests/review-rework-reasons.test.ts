@@ -68,14 +68,14 @@ useTestStore('review-rework-reasons', { repository: 'owner/game', credentials: [
 
 test('e2e:review-rework-reasons — with one changes-requested review, master status shows its reason label beside the rework causes', async () => {
   const masterApi = (path: string) => apiOk(url, coordinatorToken, path, { signal: AbortSignal.timeout(30_000) });
-  const master: Principal = { id: 'graphyard-master-game-operator', role: 'operator-agent', scope: { repositories: ['owner/game'], workItems: ['*'] } };
+  const master: Principal = { id: 'mainworks-master-game-operator', role: 'operator-agent', scope: { repositories: ['owner/game'], workItems: ['*'] } };
   let work = await engine.execute(master, 'create', null, { reason: 'fixture', title: 'Reviewed change', type: 'chore', criteria: [{ id: 'AC-1', text: 'Works', proofs: ['e2e:review-rework-reasons'] }] }, randomUUID());
   work = await engine.execute(master, 'ready', work.id, { reason: 'fixture', expectedRevision: work.revision }, randomUUID());
   await engine.execute(master, 'rework', work.id, { previousWorkerStopped: true, binding: `${'a'.repeat(40)}:verdict:reviewer`,
     reason: `${work.key}: reviewer requested changes on aaaaaaaaaaaa: BLOCKING: tests/retry.test.ts:12 - no test covers the retry path${tail}` }, randomUUID());
 
   const directory = await temporaryDirectory('review-rework-reasons');
-  const config = loopConfig({ url, repository: 'owner/game', credentialFile: join(directory, 'coordinator.token'), cliPath: '/bin/graphyard', hostId: 'test-host', masterAgentName: 'master', run: { masterHeartbeatMinutes: 240 } });
+  const config = loopConfig({ url, repository: 'owner/game', credentialFile: join(directory, 'coordinator.token'), cliPath: '/bin/mainworks', hostId: 'test-host', masterAgentName: 'master', run: { masterHeartbeatMinutes: 240 } });
   const { root } = await gitRepo({ label: 'review-rework-reasons-root' });
   const status = await masterStatusReport(root, config, masterApi, async (command, args) => isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [] }) : '') : `${'b'.repeat(40)}\n`);
   assert.ok(status.flow, `flow is shown (${status.flowError})`);

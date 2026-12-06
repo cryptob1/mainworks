@@ -21,7 +21,7 @@ import { gitRepo } from './helpers/git-repo.js';
 // (5 of the 33 merges that changed web/ in the week to 12-04 name a web/ path in the item) and it is
 // at its 450-word budget (GY-3489).
 
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const criteria = [{ id: 'AC-1', text: 'The page shows each step once', proofs: ['e2e:page-steps'] }];
 /** How the lesson opens in `review self`: its own line, so a Builder finds it after the standard. */
 const lessonOpening = 'Your diff changes web/';
@@ -31,7 +31,7 @@ const lessons = (stdout: string) => stdout.split('\n').filter(line => line.start
 async function reviewSelf(t: TestContext, changes: Record<string, string | null>) {
   const { root: work, head: base, git } = await gitRepo({ label: 'builder-web-lesson', files: { 'README.md': 'base\n', 'src/feature.ts': 'base\n', 'web/pages/home.tsx': 'base\n' } });
   git('update-ref', 'refs/remotes/origin/main', base);
-  git('checkout', '-q', '-b', 'graphyard/gy-1-1');
+  git('checkout', '-q', '-b', 'mainworks/gy-1-1');
   for (const [name, text] of Object.entries(changes)) {
     if (text === null) git('rm', '-q', '--', name);
     else { mkdirSync(dirname(join(work, name)), { recursive: true }); writeFileSync(join(work, name), text); git('add', '--', name); }
@@ -48,7 +48,7 @@ async function reviewSelf(t: TestContext, changes: Record<string, string | null>
   // The command runs as a spawned child while this process's event loop keeps serving the fake control plane.
   const child = spawn(process.execPath, [launcher, 'review', 'self', 'GY-1'], {
     cwd: work,
-    env: { ...process.env, GRAPHYARD_URL: `http://127.0.0.1:${port}`, GRAPHYARD_TOKEN: 'g'.repeat(40) },
+    env: { ...process.env, MAINWORKS_URL: `http://127.0.0.1:${port}`, MAINWORKS_TOKEN: 'g'.repeat(40) },
   });
   t.after(() => child.kill());
   const { code, stdout, stderr } = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
@@ -96,7 +96,7 @@ test('integration:builder-web-lesson AC-2 — a diff that changes no web/ file g
 });
 
 test('integration:builder-web-lesson AC-2 — no reviewer\'s request gains the Builder\'s sentence, so no review rule moves', () => {
-  const head = 'a'.repeat(40), base = 'b'.repeat(40), cli = '/bin/graphyard.mjs';
+  const head = 'a'.repeat(40), base = 'b'.repeat(40), cli = '/bin/mainworks.mjs';
   const files = ['web/pages/home.tsx'];
   const code = reviewStandard({ key: 'GY-1', head, base }, criteria, files);
   assert.ok(code.includes('Show nothing twice.'), 'the code review of a web/ change still carries the UX standard');

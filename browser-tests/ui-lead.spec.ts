@@ -34,7 +34,7 @@ async function openAs(browser: Browser, url: string, token: string, hash: string
   const context = await browser.newContext({ viewport });
   await serveXterm(context);
   const page = await context.newPage();
-  await page.addInitScript(value => sessionStorage.setItem('graphyard-token', value), token);
+  await page.addInitScript(value => sessionStorage.setItem('mainworks-token', value), token);
   await page.goto(`${url}/${hash}`);
   return page;
 }
@@ -45,9 +45,9 @@ test('e2e:ui-lead — AC-2/3: steering, live session, history, product brief, go
   test.setTimeout(420_000);
   const database = await signInDatabase();
   const site = await temporaryDirectory('ui-lead');
-  await symlink(process.env.GRAPHYARD_BROWSER_DIST!, join(site, 'dist'));
+  await symlink(process.env.MAINWORKS_BROWSER_DIST!, join(site, 'dist'));
   const child = fork(resolve('tests/helpers/lead-conversation-server.ts'), [database.url, site], { execArgv: ['--import', 'tsx'], stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-    env: { ...process.env, PATH: `${resolve('fixtures/herdr-terminal-stub')}${delimiter}${process.env.PATH}`, HERDR_STUB_LOG: join(site, 'herdr.log'), HERDR_STUB_STATE: join(site, 'master.daemon.json'), GRAPHYARD_HERDR_CONFIG_HOME: '', GRAPHYARD_HERDR_SESSION: '' } });
+    env: { ...process.env, PATH: `${resolve('fixtures/herdr-terminal-stub')}${delimiter}${process.env.PATH}`, HERDR_STUB_LOG: join(site, 'herdr.log'), HERDR_STUB_STATE: join(site, 'master.daemon.json'), MAINWORKS_HERDR_CONFIG_HOME: '', MAINWORKS_HERDR_SESSION: '' } });
   const [{ url, items }] = await once(child, 'message') as [{ url: string; items: { watch: string; fix: string; fixKey: string } }];
   const post = (bearer: string, path: string, body: unknown) => fetch(`${url}/api/${path}`, { method: 'POST', headers: { Authorization: `Bearer ${bearer}`, 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID() }, body: JSON.stringify(body) });
   const read = async (path: string) => (await fetch(`${url}/api/${path}`, { headers: { Authorization: 'Bearer test-human-operator' } })).json() as Promise<any>;

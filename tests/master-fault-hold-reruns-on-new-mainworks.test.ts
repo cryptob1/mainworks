@@ -11,12 +11,12 @@ import { gateWorld, iso } from './helpers/gate-world.js';
 // hello-huck/huck held 8268e9b8 for two days on a fault GY-4528 had fixed. A hold blaming the project
 // still waits for main to move.
 
-const featureMap = 'e2e:graphyard-feature-map';
+const featureMap = 'e2e:mainworks-feature-map';
 const commit = (c: string) => c.repeat(40);
 
-test('integration:master-fault-hold-reruns-on-new-graphyard — a tip held on a master fault records the serving Mainworks commit; the next cycle after that commit changes runs the full gate on the same tip and verifies it, while the same commit reruns nothing; a hold an older loop wrote without the commit reruns once; a hold blaming the project still waits for the tip to move', async () => {
+test('integration:master-fault-hold-reruns-on-new-mainworks — a tip held on a master fault records the serving Mainworks commit; the next cycle after that commit changes runs the full gate on the same tip and verifies it, while the same commit reruns nothing; a hold an older loop wrote without the commit reruns once; a hold blaming the project still waits for the tip to move', async () => {
   const yard = await gateWorld('master-fault-hold', {
-    files: { 'graphyard.json': JSON.stringify({ featureMap: [] }), 'e2e/cases/smoke.json': '{}' },
+    files: { 'mainworks.json': JSON.stringify({ featureMap: [] }), 'e2e/cases/smoke.json': '{}' },
   });
   // The Mainworks build the loop runs decides the feature-map check's result, as its e2e harness does:
   // the fault is fixed under b. A project fault fails the check on the tip alone, whatever build runs.

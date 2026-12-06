@@ -22,7 +22,7 @@ import { repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/rep
 import { registryApplyFixture } from './helpers/registry-fixture.js';
 
 const exec = promisify(execFile);
-const launcher = resolve('bin/graphyard.mjs');
+const launcher = resolve('bin/mainworks.mjs');
 
 setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
 
@@ -108,7 +108,6 @@ test('integration:caretaker-dispatch-starts-or-refuses — caretaker dispatch pr
           ...process.env,
           MAINWORKS_URL: undefined, MAINWORKS_TOKEN: undefined, MAINWORKS_TOKEN_FILE: undefined, MAINWORKS_REQUEST_ID: undefined,
           ...options.env,
-          GRAPHYARD_TOKEN: undefined, GRAPHYARD_REQUEST_ID: undefined,
         },
       });
 

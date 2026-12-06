@@ -16,7 +16,7 @@ import { shardHosts, shardRepository, type ShardHostsFixture } from './helpers/s
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 // GY-4145: two trials starting together on a build machine race the old-run cleanup in
-// graphyard-host-shim's prepare-run verb. A run directory that vanishes between os.listdir(runs)
+// mainworks-host-shim's prepare-run verb. A run directory that vanishes between os.listdir(runs)
 // and os.path.getmtime must be skipped instead of dropping the shard and cooling down the host.
 
 const proof = 'integration:host-shim-run-cleanup-race';
@@ -65,7 +65,7 @@ const shim = (command: string) => spawnSync(hosts.shim, ['--home', hosts.home('b
     PATH: `${join(hosts.root, 'hosts', 'box', 'bin')}:/usr/bin:/bin`,
     HOME: hosts.home('box'),
     SSH_ORIGINAL_COMMAND: command,
-    GRAPHYARD_HOST_FLOOR_GB: '0',
+    MAINWORKS_HOST_FLOOR_GB: '0',
   },
 });
 
@@ -77,7 +77,7 @@ test(`${proof} — prepare-run skips a listed trial entry removed before its age
   await setup.close();
 
   const mirror = mirrorName(root);
-  const runs = join(hosts.home('box'), '.graphyard', 'runs');
+  const runs = join(hosts.home('box'), '.mainworks', 'runs');
   const vanished = join(runs, 'trial-vanished');
   const stale = join(runs, 'trial-stale01');
   const fresh = join(runs, 'trial-fresh01');
@@ -88,7 +88,7 @@ test(`${proof} — prepare-run skips a listed trial entry removed before its age
   await utimes(stale, twoDaysAgo, twoDaysAgo);
 
   const warmTag = JSON.parse(await import('node:fs/promises').then(fs => fs.readFile(join(hosts.state('box'), 'state.json'), 'utf8'))).images;
-  const tag = Object.keys(warmTag).find(name => name.startsWith('graphyard-warm:'))!;
+  const tag = Object.keys(warmTag).find(name => name.startsWith('mainworks-warm:'))!;
   assert.ok(tag, 'warm image is loaded on the host');
 
   const result = shim(`prepare-run ${mirror} ${sha} ${tag}`);
@@ -106,7 +106,7 @@ test(`${proof} — prepare-run skips a listed trial entry removed before its age
 
 test(`${proof} — two trials started together on one build machine both run and the host list shows the machine ready with no cooldown line`, { timeout: 90_000 }, async () => {
   const { root, sha } = await shardRepository('cleanup-race-concurrent', files);
-  const runs = join(hosts.home('box'), '.graphyard', 'runs');
+  const runs = join(hosts.home('box'), '.mainworks', 'runs');
   await mkdir(join(runs, 'trial-vanished'), { recursive: true });
 
   const one = remoteShardSession({ root, sha, image, run: defaultChildRun, deadline: Date.now() + 60_000 });

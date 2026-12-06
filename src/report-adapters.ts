@@ -5,5 +5,5 @@
  * never chosen by a runner input file or inferred from whatever bytes the boundary holds:
  * a report in a format the approval did not name is refused, not sniffed.
  */
-export const reportFormats = ['graphyard-playwright-v1', 'junit-xml-v1'] as const;
+export const reportFormats = ['mainworks-playwright-v1', 'junit-xml-v1'] as const;
 export type ReportFormat = (typeof reportFormats)[number];

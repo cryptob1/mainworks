@@ -29,13 +29,13 @@ import { commitFile, dockerCount, dockerCreates, shardHosts, type ShardHostsFixt
 // and the first start of the command line in a shard from the warm image uses under 0.6 CPU-seconds.
 
 const source = fileURLToPath(new URL('..', import.meta.url));
-const image = 'graphyard-trial:warm-head-fixture';
+const image = 'mainworks-trial:warm-head-fixture';
 const digest = `sha256:${'3627'.repeat(16)}`;
 const box = 'gy-compute@box';
 let restoreEnv: (() => void) | undefined;
 
 before(() => {
-  restoreEnv = patchEnv({ GRAPHYARD_STANDIN_NODE_MODULES: join(source, 'node_modules') });
+  restoreEnv = patchEnv({ MAINWORKS_STANDIN_NODE_MODULES: join(source, 'node_modules') });
 });
 
 after(() => restoreEnv?.());
@@ -47,8 +47,8 @@ const runWithHosts = (fixture: ShardHostsFixture): ChildRun => (command, args, o
       ...process.env,
       ...options?.env,
       PATH: `${fixture.bin}:${process.env.PATH}`,
-      GRAPHYARD_STANDIN_NODE_MODULES: join(source, 'node_modules'),
-      GRAPHYARD_PROBE_SAMPLE_SECONDS: '0',
+      MAINWORKS_STANDIN_NODE_MODULES: join(source, 'node_modules'),
+      MAINWORKS_PROBE_SAMPLE_SECONDS: '0',
     },
   });
 
@@ -61,7 +61,7 @@ async function cliRepository(label: string) {
   }
   const { root, git } = await gitRepo({ label });
   await mkdir(join(root, 'bin'), { recursive: true });
-  await Promise.all(['graphyard.mjs', 'mainworks.mjs', 'built-entry.mjs'].map(file => cp(join(source, 'bin', file), join(root, 'bin', file))));
+  await Promise.all(['mainworks.mjs', 'mainworks.mjs', 'built-entry.mjs'].map(file => cp(join(source, 'bin', file), join(root, 'bin', file))));
   await mkdir(join(root, 'src', 'cli'), { recursive: true });
   const cliIndex = [
     "import { pathToFileURL } from 'node:url';",
@@ -82,7 +82,7 @@ async function cliRepository(label: string) {
     writeFile(join(root, 'src', 'cli.ts'), "import './cli/index.js';\n"),
     ...['server', 'watch', 'verify'].map(entry => writeFile(join(root, 'src', `${entry}.ts`), `export const entry = '${entry}';\n`)),
     cp(join(source, 'package.json'), join(root, 'package.json')),
-    writeFile(join(root, 'package-lock.json'), `${JSON.stringify({ name: 'graphyard', lockfileVersion: 3, packages: {} })}\n`),
+    writeFile(join(root, 'package-lock.json'), `${JSON.stringify({ name: 'mainworks', lockfileVersion: 3, packages: {} })}\n`),
     mkdir(join(root, 'tests'), { recursive: true }).then(() => writeFile(join(root, 'tests', 'cli.test.ts'), 'export {};\n')),
   ]);
   git('add', '-A'); git('commit', '-qm', 'base');
@@ -103,12 +103,12 @@ test('integration:warm-image-serves-the-head — warm image is keyed to lockfile
   const signalsDone = (async () => {
     const launcher = await temporaryDirectory('warm-image-signals');
     await mkdir(join(launcher, 'bin'), { recursive: true }); await mkdir(join(launcher, 'src')); await mkdir(join(launcher, 'dist'));
-    for (const file of ['graphyard.mjs', 'mainworks.mjs']) await cp(join(source, 'bin', file), join(launcher, 'bin', file));
+    for (const file of ['mainworks.mjs', 'mainworks.mjs']) await cp(join(source, 'bin', file), join(launcher, 'bin', file));
     await writeFile(join(launcher, 'src', 'cli.ts'), '');
     await writeFile(join(launcher, 'bin', 'built-entry.mjs'), "import { join } from 'node:path';\nexport const builtEntry = (root, name) => join(root, 'dist', `${name}.mjs`);\n");
     await writeFile(join(launcher, 'dist', 'cli.mjs'), "console.log('waiting'); setInterval(() => {}, 1000);\n");
     await Promise.all((['SIGINT', 'SIGTERM'] as const).map(async signal => {
-      const child = spawn(process.execPath, [join(launcher, 'bin', 'graphyard.mjs')], { env: { ...process.env, NODE_COMPILE_CACHE: join(launcher, 'cache') }, stdio: ['ignore', 'pipe', 'inherit'] });
+      const child = spawn(process.execPath, [join(launcher, 'bin', 'mainworks.mjs')], { env: { ...process.env, NODE_COMPILE_CACHE: join(launcher, 'cache') }, stdio: ['ignore', 'pipe', 'inherit'] });
       await new Promise<void>(resolve => child.stdout!.on('data', chunk => { if (String(chunk).includes('waiting')) resolve(); }));
       child.kill(signal);
       const ended = await Promise.race([once(child, 'exit').then(([code, by]) => by ?? code), new Promise(resolve => setTimeout(() => resolve('still running'), 5_000).unref())]);
@@ -135,7 +135,7 @@ test('integration:warm-image-serves-the-head — warm image is keyed to lockfile
   const run = runWithHosts(hosts);
   const lockHash = warmLockHash((await readFile(join(root, 'package-lock.json'), 'utf8')).trim());
   const expectedTag = warmImageTag(digest, lockHash, base);
-  assert.match(expectedTag, /^graphyard-warm:362736273627-[0-9a-f]{12}-[0-9a-f]{12}$/, 'tag carries image digest, lockfile hash and commit');
+  assert.match(expectedTag, /^mainworks-warm:362736273627-[0-9a-f]{12}-[0-9a-f]{12}$/, 'tag carries image digest, lockfile hash and commit');
   assert.ok(expectedTag.endsWith(`-${base.slice(0, 12)}`), `tag ${expectedTag} ends with base commit ${base.slice(0, 12)}`);
 
   // Overlap host probing and git mirror seeding (head includes base and base2) with local warm-image build.
@@ -202,7 +202,7 @@ test('integration:warm-image-serves-the-head — warm image is keyed to lockfile
     const cacheEntries = cacheDir && existsSync(cacheDir) ? readdirSync(cacheDir, { recursive: true }).length : 0;
     const hasCli = existsSync('dist/cli.mjs');
     const hasServer = existsSync('dist/server.mjs');
-    const raw = execFileSync('/bin/sh', ['-c', '"$0" bin/graphyard.mjs --help >"$1" && times', process.execPath, 'help.out'], { encoding: 'utf8' });
+    const raw = execFileSync('/bin/sh', ['-c', '"$0" bin/mainworks.mjs --help >"$1" && times', process.execPath, 'help.out'], { encoding: 'utf8' });
     const [user, system] = [...raw.trim().split('\\n')[1].matchAll(/(\\d+)m([\\d.]+)s/g)].map(([, m, s]) => Number(m) * 60 + Number(s));
     const cpu = user + system;
     const help = readFileSync('help.out', 'utf8');
@@ -221,7 +221,7 @@ test('integration:warm-image-serves-the-head — warm image is keyed to lockfile
     writeFileSync('dist/.shard-${index}', 'ready');
     const other = 'dist/.shard-${index === 0 ? 1 : 0}';
     for (let waited = 0; waited < 2000 && !existsSync(other); waited += 5) await new Promise(resolve => setTimeout(resolve, 5));
-    const help = execFileSync(process.execPath, ['bin/graphyard.mjs', '--help'], { encoding: 'utf8' });
+    const help = execFileSync(process.execPath, ['bin/mainworks.mjs', '--help'], { encoding: 'utf8' });
     const hasMarker = help.includes(${JSON.stringify(marker)});
     console.log('HEAD_SEEN=' + hasMarker);
     console.log('DIST=' + before + '>' + seen());

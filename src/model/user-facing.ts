@@ -30,7 +30,7 @@ export const isFilingRefusal = (refusal: string): boolean => filingRefusals.incl
 export function e2eServeRefusal(input: { criteria: readonly { proofs: readonly string[] }[]; serve: boolean; previewable: boolean }): string | null {
   const proofs = [...new Set(input.criteria.flatMap(criterion => criterion.proofs.filter(proof => proof.startsWith('e2e:'))))];
   if (!proofs.length || input.serve || input.previewable) return null;
-  return `${proofs[0]} has no way to serve a head: declare "e2e": { "serve": { "command", "url", "readySeconds" } } in graphyard.json, or declare a previewable application in delivery.applications`;
+  return `${proofs[0]} has no way to serve a head: declare "e2e": { "serve": { "command", "url", "readySeconds" } } in mainworks.json, or declare a previewable application in delivery.applications`;
 }
 
 const unboundedFileGroup = /\b(?:the|all|every|each)\s+(?:[a-z0-9_-]+\s+){0,5}(?:test\s+)?(?:files?|tests?|specs?|modules?|callers?|routes?|handlers?|scripts?)\b/i;

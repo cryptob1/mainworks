@@ -28,7 +28,7 @@ const credentials = [{ ...operator, token: `fault-${'x'.repeat(40)}` }];
 const b = 'b'.repeat(40), c = 'c'.repeat(40);
 
 let url: string, credentialFile: string;
-useTestStore('loop-files-deploy-fault', { leaseSeconds: 7200, repository: 'cryptob1/graphyard', credentials: credentials }, async ctx => {
+useTestStore('loop-files-deploy-fault', { leaseSeconds: 7200, repository: 'cryptob1/mainworks', credentials: credentials }, async ctx => {
   ({ url } = ctx);
   credentialFile = join(await temporaryDirectory('loop-files-deploy-fault-credential'), 'upstream.token');
   await writeFile(credentialFile, credentials[0]!.token, { mode: 0o600 });
@@ -41,7 +41,7 @@ test('e2e:loop-files-deploy-fault — a deploy failing at restart is filed once 
   await writeControlPlaneRecord(controlPlaneRecordPath(root), { commit: b, verified: c, verifiedSeenAt: new Date().toISOString(), failedStep: 'restart', failedReason: 'restart failed: the server did not come back', failedAt: new Date().toISOString() });
   const upstream = { url, credentialFile };
   const { config, state, effects } = loopFixture({
-    config: { cliPath: '/bin/graphyard', repository: 'owner/game', masterAgentName: 'graphyard-master-game', upstream },
+    config: { cliPath: '/bin/mainworks', repository: 'owner/game', masterAgentName: 'mainworks-master-game', upstream },
     effects: {
       dispatch: async () => ({ pane: 'p1', epoch: 1 }),
       mergeWriter: mergeWriterReadsFixture({ gate: { root, repository: 'owner/game' } }),
@@ -69,8 +69,8 @@ test('e2e:loop-files-deploy-fault — every fault kind the loop files is built b
   const kinds = {
     'control-plane-upgrade': controlPlaneUpgradeItem(record as Parameters<typeof controlPlaneUpgradeItem>[0]),
     'loop-step-stall': stepStallItem('dispatch', 'owner/game'),
-    'flake': gateFiledItem({ key: 'flake:e2e:sign-in', title: 'Flaky check on main: e2e:sign-in', description: 'Flaky.' }, 'main', 'cryptob1/graphyard'),
-    'known-red': gateFiledItem({ key: 'known-red:test:tests/board.test.ts', title: 'Known red on main: test:tests/board.test.ts', description: 'Red.' }, 'main', 'cryptob1/graphyard'),
+    'flake': gateFiledItem({ key: 'flake:e2e:sign-in', title: 'Flaky check on main: e2e:sign-in', description: 'Flaky.' }, 'main', 'cryptob1/mainworks'),
+    'known-red': gateFiledItem({ key: 'known-red:test:tests/board.test.ts', title: 'Known red on main: test:tests/board.test.ts', description: 'Red.' }, 'main', 'cryptob1/mainworks'),
   };
   const file = upstreamFiler({ url, credentialFile });
   for (const [kind, item] of Object.entries(kinds)) {

@@ -12,7 +12,7 @@ import { DELIVERY_EVENT_PREDICATE } from './tables/production.js';
  * has a recent full snapshot: `base` (that snapshot's `seq`), the replay fields (`revision`,
  * `updatedAt`, `lease`, `submission`) and `ops`, the edits that turn the base into this
  * document. Deltas are always taken against the full snapshot, never chained, so any row is
- * one base lookup away from its document (`graphyard_event_work` in SQL).
+ * one base lookup away from its document (`mainworks_event_work` in SQL).
  *
  * A full snapshot is written for the first save, every `snapshotEvery` rows, when the delta
  * would exceed `deltaSizeFraction` of the document, when the stage or delivery changed (so
@@ -30,7 +30,7 @@ import { DELIVERY_EVENT_PREDICATE } from './tables/production.js';
  * A delta row also carries `stage`, the item's stage, so reading stages never resolves documents (GY-3766).
  *
  * Rows written before this generalisation carry a clock-only delta (`observation`, `lease`,
- * no `ops`); `graphyard_event_work` still resolves them.
+ * no `ops`); `mainworks_event_work` still resolves them.
  */
 export const snapshotEvery = 50;
 const deltaSizeFraction = 0.25;
@@ -84,7 +84,7 @@ export function workDiff(base: Work, next: Work): DeltaOp[] {
   diff(base, next, [], ops);
   return ops;
 }
-/** Apply a delta row's payload onto its base full snapshot in memory, mirroring `graphyard_event_work`. */
+/** Apply a delta row's payload onto its base full snapshot in memory, mirroring `mainworks_event_work`. */
 export function applyWorkDelta(base: Work, payload: Record<string, unknown>): Work | null {
   const d = payload.delta as Record<string, unknown> | undefined;
   if (!isObject(d)) return null;
@@ -120,13 +120,13 @@ function workDelta(baseSeq: number, base: Work, work: Work): WorkDelta {
 }
 
 /**
- * Installed with the events table: `graphyard_event_work` reads an event's full document
+ * Installed with the events table: `mainworks_event_work` reads an event's full document
  * from its own `payload`, whether it carries the document whole or a delta on a full snapshot.
- * `graphyard_work_at_revision` finds the document an item held at a revision: the exact full
+ * `mainworks_work_at_revision` finds the document an item held at a revision: the exact full
  * snapshot by index, else the delta row within `snapshotEvery` rows of its base, else — a routine
  * delta any distance from its base (GY-979) — the item's delta row carrying that revision.
  */
-export const eventWorkFunctions = `CREATE OR REPLACE FUNCTION graphyard_event_work(p_work uuid, p_payload jsonb) RETURNS jsonb
+export const eventWorkFunctions = `CREATE OR REPLACE FUNCTION mainworks_event_work(p_work uuid, p_payload jsonb) RETURNS jsonb
   LANGUAGE plpgsql STABLE PARALLEL SAFE AS $fn$
 DECLARE d jsonb; result jsonb; op jsonb; path text[];
 BEGIN
@@ -153,7 +153,7 @@ BEGIN
   IF jsonb_typeof(result->'lease')='object' AND jsonb_typeof(d->'lease')='object' THEN result := jsonb_set(result, '{lease,expiresAt}', d->'lease'->'expiresAt'); END IF;
   RETURN result;
 END $fn$;
-CREATE OR REPLACE FUNCTION graphyard_work_at_revision(p_work uuid, p_revision text) RETURNS jsonb
+CREATE OR REPLACE FUNCTION mainworks_work_at_revision(p_work uuid, p_revision text) RETURNS jsonb
   LANGUAGE plpgsql STABLE PARALLEL SAFE AS $fn$
 DECLARE found jsonb; base_seq bigint;
 BEGIN
@@ -161,11 +161,11 @@ BEGIN
   IF found IS NOT NULL OR p_revision IS NULL OR p_revision !~ '^[0-9]{1,15}$' THEN RETURN found; END IF;
   SELECT max(e.seq) INTO base_seq FROM events e WHERE e.work_id=p_work AND e.payload ? 'work'
     AND e.payload->'work'->>'revision' = ANY(ARRAY(SELECT (p_revision::bigint - g)::text FROM generate_series(1, ${snapshotEvery}) g));
-  IF base_seq IS NOT NULL THEN SELECT graphyard_event_work(x.work_id, x.payload) INTO found
+  IF base_seq IS NOT NULL THEN SELECT mainworks_event_work(x.work_id, x.payload) INTO found
     FROM (SELECT e.work_id, e.payload FROM events e WHERE e.work_id=p_work AND e.seq>base_seq ORDER BY e.seq LIMIT ${snapshotEvery}) x
     WHERE x.payload ? 'delta' AND x.payload->'delta'->>'revision'=p_revision LIMIT 1; END IF;
   IF found IS NOT NULL THEN RETURN found; END IF;
-  SELECT graphyard_event_work(e.work_id, e.payload) INTO found FROM events e
+  SELECT mainworks_event_work(e.work_id, e.payload) INTO found FROM events e
     WHERE e.work_id=p_work AND e.payload ? 'delta' AND e.payload->'delta'->>'revision'=p_revision ORDER BY e.seq DESC LIMIT 1;
   RETURN found;
 END $fn$;`;
@@ -173,7 +173,7 @@ END $fn$;`;
 /** Read the whole-row stage column before opening its document; delta stages live in the small payload. */
 export const eventStageSql = (alias = 'events') => `COALESCE(${alias}.stage, ${alias}.payload->>'stage', ${alias}.payload->'work'->>'stage', ${eventWorkSql(alias)}->>'stage')`;
 /** An event's full document in SQL, for a row of `events` under `alias`. */
-export const eventWorkSql = (alias = 'events') => `graphyard_event_work(${alias}.work_id, ${alias}.payload)`;
+export const eventWorkSql = (alias = 'events') => `mainworks_event_work(${alias}.work_id, ${alias}.payload)`;
 /** An event's payload with a delta replaced by the document it stands for: the shape every full row has. */
 export const resolvedPayloadSql = (alias = 'events') =>
   `CASE WHEN ${alias}.payload ? 'delta' THEN (${alias}.payload - 'delta' - 'stage') || jsonb_build_object('work', ${eventWorkSql(alias)}) ELSE ${alias}.payload END`;

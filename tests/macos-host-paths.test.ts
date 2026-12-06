@@ -135,10 +135,10 @@ test('unit:macos-host-paths — darwin writes and loads KeepAlive/RunAtLoad Laun
   const installCliPath = join(installHome, 'bin', 'mainworks.mjs');
   mkdirSync(join(installHome, 'bin'), { recursive: true });
   writeFileSync(installCliPath, '#!/usr/bin/env node\n');
-  mkdirSync(join(installRoot, '.graphyard'), { recursive: true });
-  writeFileSync(join(installRoot, '.graphyard', 'master.json'), '{}');
+  mkdirSync(join(installRoot, '.mainworks'), { recursive: true });
+  writeFileSync(join(installRoot, '.mainworks', 'master.json'), '{}');
   writeFileSync(
-    join(installRoot, '.graphyard', 'units.json'),
+    join(installRoot, '.mainworks', 'units.json'),
     JSON.stringify({ version: 1, slug: 'acme-app', master: 'mainworks-master-acme-app.service', alias: false }),
   );
   const installCalls: string[][] = [];

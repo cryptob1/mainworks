@@ -44,7 +44,7 @@ test('unit:unproduced-manual-proof-owned-by-loop — an unproduced manual proof 
   assert.notEqual(account.action?.kind, 'attention', 'no escalation to a person');
   // What stays a person's: a producer-runnable manual proof, a failed attestation, and anything else still refusing.
   assert.deepEqual(unproducedManualProofs(item(sha, { producerProofs: [proof] } as Partial<Work>), [], now), []);
-  const failed = item(sha, { evidence: [{ proof, result: 'fail', executed: 1, skipped: 0, sha, baseSha, policyRevision: 2, trusted: true, producer: 'graphyard-approver', at: iso(-60_000) }] } as unknown as Partial<Work>);
+  const failed = item(sha, { evidence: [{ proof, result: 'fail', executed: 1, skipped: 0, sha, baseSha, policyRevision: 2, trusted: true, producer: 'mainworks-approver', at: iso(-60_000) }] } as unknown as Partial<Work>);
   assert.deepEqual(unproducedManualProofs(failed, [failed], now), []);
   const mixed = item(sha, { gates: item().gates.map(gate => gate.name === 'acceptance' ? { ...gate, reasons: [refusal, 'AC-2: unit:other needs trusted passing evidence, with executed > 0 and skipped = 0, for this candidate and policy'] } : gate) } as Partial<Work>);
   assert.deepEqual(unproducedManualProofs(mixed, [mixed], now), []);

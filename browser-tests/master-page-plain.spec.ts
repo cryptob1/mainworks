@@ -20,9 +20,9 @@ test('e2e:master-page-plain — blockers and the terminal first, install message
   test.setTimeout(120_000);
   const database = await signInDatabase();
   const site = await temporaryDirectory('master-plain');
-  await symlink(process.env.GRAPHYARD_BROWSER_DIST!, join(site, 'dist'));
+  await symlink(process.env.MAINWORKS_BROWSER_DIST!, join(site, 'dist'));
   const child = fork(resolve('tests/helpers/terminal-server.ts'), [database.url, site], { execArgv: ['--import', 'tsx'], stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-    env: { ...process.env, PATH: `${resolve('fixtures/herdr-terminal-stub')}${delimiter}${process.env.PATH}`, HERDR_STUB_LOG: join(site, 'herdr.log'), GRAPHYARD_HERDR_CONFIG_HOME: '', GRAPHYARD_HERDR_SESSION: '' } });
+    env: { ...process.env, PATH: `${resolve('fixtures/herdr-terminal-stub')}${delimiter}${process.env.PATH}`, HERDR_STUB_LOG: join(site, 'herdr.log'), MAINWORKS_HERDR_CONFIG_HOME: '', MAINWORKS_HERDR_SESSION: '' } });
   const [{ url }] = await once(child, 'message') as [{ url: string }];
   const call = async (bearer: string, path: string, body?: unknown) => {
     const response = await fetch(`${url}/api/${path}`, { method: body === undefined ? 'GET' : 'POST', headers: { Authorization: `Bearer ${bearer}`, 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -36,8 +36,8 @@ test('e2e:master-page-plain — blockers and the terminal first, install message
     const fleet = await call('test-human-operator', 'work');
     const item = (fleet.work ?? fleet).find((entry: any) => entry.title === 'Watch a worker');
     await call('test-worker', `work/${item.id}/blocked`, { epoch: item.epoch, reason: blocker });
-    await call('test-coordinator', 'product-brief', { markdown: '## Problem\n\nShip faster.', updatedAt: '2026-11-13T08:00:00Z', by: 'graphyard-master', why: 'the standing brief',
-      history: [{ at: '2026-11-13T08:00:00Z', by: 'graphyard-master', why: 'the standing brief', words: 3 }] });
+    await call('test-coordinator', 'product-brief', { markdown: '## Problem\n\nShip faster.', updatedAt: '2026-11-13T08:00:00Z', by: 'mainworks-master', why: 'the standing brief',
+      history: [{ at: '2026-11-13T08:00:00Z', by: 'mainworks-master', why: 'the standing brief', words: 3 }] });
 
     for (const width of [1280, 390] as const) {
       const { code } = await call('test-human-operator', 'sign-in-links', {});
@@ -87,7 +87,7 @@ test('e2e:master-page-plain — blockers and the terminal first, install message
         copy.style.position = 'absolute'; document.body.append(copy);
         try { return copy.innerText; } finally { copy.remove(); }
       });
-      for (const id of ['w1:master', 'w1:worker', 'install-a', 'install-b', 'agent-a', 'executor-a', 'graphyard-master', 'test-account']) expect(visible, id).not.toContain(id);
+      for (const id of ['w1:master', 'w1:worker', 'install-a', 'install-b', 'agent-a', 'executor-a', 'mainworks-master', 'test-account']) expect(visible, id).not.toContain(id);
       for (const old of ['the Lead clears these', 'read-only: only the operator', 'The loop relaunches']) expect(visible).not.toContain(old);
 
       await messagesTab.click();
@@ -100,7 +100,7 @@ test('e2e:master-page-plain — blockers and the terminal first, install message
 
       // A viewer reads 'View only' on the Live session tab; signed out reads 'Sign in to see the terminal.'
       const viewer = await context.newPage();
-      await viewer.addInitScript(() => sessionStorage.setItem('graphyard-token', 'test-reader'));
+      await viewer.addInitScript(() => sessionStorage.setItem('mainworks-token', 'test-reader'));
       await viewer.goto(`${url}/#master/live`);
       await expect(viewer.getByRole('status')).toContainText('View only', settled);
 
@@ -108,7 +108,7 @@ test('e2e:master-page-plain — blockers and the terminal first, install message
       await page.goto(`${url}/#product`);
       await expect(page.getByText('Updated Nov 13 by the Lead.')).toBeVisible(settled);
       const product = await page.evaluate(() => document.body.innerText);
-      expect(product).not.toContain('graphyard-master'); expect(product).not.toContain('the standing brief');
+      expect(product).not.toContain('mainworks-master'); expect(product).not.toContain('the standing brief');
       expect(product).not.toContain('Kept by the master');
       await context.close();
     }

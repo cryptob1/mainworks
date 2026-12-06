@@ -18,7 +18,7 @@ import { flockCommand } from '../flock.js';
  * plus `gateSlot` (GY-3450), atomic `slot-N` dirs with flock-locked `owner.json` and fair `queue/` (GY-3460).
  */
 
-export const slotsDirectoryVariable = 'GRAPHYARD_VERIFICATION_SLOTS_DIR', projectVariable = 'GRAPHYARD_HEAVY_JOB_PROJECT', heldVariable = 'GRAPHYARD_VERIFICATION_SLOT_HELD';
+export const slotsDirectoryVariable = 'MAINWORKS_VERIFICATION_SLOTS_DIR', projectVariable = 'MAINWORKS_HEAVY_JOB_PROJECT', heldVariable = 'MAINWORKS_VERIFICATION_SLOT_HELD';
 /** How many heavy jobs a host runs at once unless its `limit` file says otherwise. */
 export const defaultHeavyJobs = 2;
 /** The one lock directory every Mainworks project of this user shares: under the data directory, outside every repository. */
@@ -819,7 +819,7 @@ export const pathWithout = (path: string | undefined, directory: string) => (pat
 export const onPathOf = (name: string, path: string) =>
   path.split(delimiter).map(dir => dir && join(dir, name)).find(file => !!file && existsSync(file)) ?? null;
 
-/** The wrapper directory a session's PATH starts with: `npm` and `pnpm` scripts running bin/graphyard-verify.mjs. */
+/** The wrapper directory a session's PATH starts with: `npm` and `pnpm` scripts running bin/mainworks-verify.mjs. */
 export const verificationBin = fileURLToPath(new URL('../../bin/verification', import.meta.url));
 const prependVerificationBin = (path: string | undefined) => [verificationBin, pathWithout(path, verificationBin)].filter(Boolean).join(delimiter);
 

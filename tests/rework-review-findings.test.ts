@@ -13,7 +13,7 @@ const head = 'c'.repeat(40), base = 'd'.repeat(40), at = '2026-10-24T04:30:00.00
 const finding = 'mission vehicle indexes go stale when parking.ts compacts the array; use stable identity';
 
 function item(review: { body?: string; blocking?: string[] }): Work {
-  const candidate = { sha: head, baseSha: base, pr: 64, branch: 'graphyard/gy-64-1', author: 'worker' };
+  const candidate = { sha: head, baseSha: base, pr: 64, branch: 'mainworks/gy-64-1', author: 'worker' };
   return workFixture({ id: 'gy-64', key: 'GY-64', title: 'Vehicle parking', type: 'bug', priority: 0,
     criteria: [{ id: 'AC-1', text: 'Specified work', proofs: ['e2e:fixture'] }], stage: 'review', revision: 4,
     createdAt: at, updatedAt: at, stageEnteredAt: at, epoch: 2, candidate, submission: { epoch: 2, pr: 64 }, gates: [],

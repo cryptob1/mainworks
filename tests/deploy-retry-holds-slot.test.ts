@@ -18,7 +18,7 @@ test('integration:deploy-retry-holds-slot — a reclaim pass during a lease-erro
   const [root, slots, warmInUse] = await Promise.all([temporaryDirectory('retry-slot'), temporaryDirectory('retry-slot-slots'), temporaryDirectory('retry-slot-warm')]);
   const pruned: string[] = [];
   const docker: ChildRun = async (_command, args) => {
-    if (args[0] === 'images') return args[1] === 'graphyard-trial' ? 'graphyard-trial:warm' : '';
+    if (args[0] === 'images') return args[1] === 'mainworks-trial' ? 'mainworks-trial:warm' : '';
     if ((args[0] === 'image' && args[1] === 'rm') || args[0] === 'buildx') pruned.push(args.join(' '));
     return '';
   };

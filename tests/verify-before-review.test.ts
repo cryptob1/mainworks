@@ -25,7 +25,7 @@ setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocki
 // integration:proofs-precede-review (AC-1) and integration:worker-self-verifies (AC-2).
 
 const run = promisify(execFile);
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const sha40 = (label: string) => label.replace(/[^a-f0-9]/g, '0').padEnd(40, 'f').slice(0, 40);
 const H = sha40('c1'), H2 = sha40('c2'), B = sha40('b1');
 
@@ -89,7 +89,7 @@ async function fixtureRepository(files: Record<string, string>) {
     for (const [path, text] of Object.entries(next)) { await mkdir(join(root, path, '..'), { recursive: true }); await writeFile(join(root, path), text); }
     git('add', '-A'); git('commit', '-q', '-m', message); return git('rev-parse', 'HEAD');
   };
-  const base = await commit({ '.gitignore': '.graphyard/\n', ...files }, 'base');
+  const base = await commit({ '.gitignore': '.mainworks/\n', ...files }, 'base');
   return { root, base, commit };
 }
 async function stubControlPlane(work: any, root: string) {
@@ -111,8 +111,8 @@ async function stubControlPlane(work: any, root: string) {
   return { url, submitted, close };
 }
 const cli = async (cwd: string, url: string, ...args: string[]) => {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(GRAPHYARD_|MAINWORKS_|HERDR_)/.test(name)));
-  try { const { stdout } = await run(process.execPath, [launcher, ...args], { cwd, env: { ...env, GRAPHYARD_URL: url, GRAPHYARD_TOKEN: 'worker-token' }, maxBuffer: 16 * 1024 * 1024 }); return { code: 0, output: JSON.parse(stdout) }; }
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(MAINWORKS_|MAINWORKS_|HERDR_)/.test(name)));
+  try { const { stdout } = await run(process.execPath, [launcher, ...args], { cwd, env: { ...env, MAINWORKS_URL: url, MAINWORKS_TOKEN: 'worker-token' }, maxBuffer: 16 * 1024 * 1024 }); return { code: 0, output: JSON.parse(stdout) }; }
   catch (error: any) { return { code: error.code as number, output: error.stdout?.trim() ? JSON.parse(error.stdout) : { error: error.stderr } }; }
 };
 const passing = (title: string) => `test(${JSON.stringify(title)}, () => {});\n`;
@@ -157,7 +157,7 @@ test('integration:worker-self-verifies — mainworks verify runs exactly the aut
     assert.equal(refreshed.selfVerification.state, 'stale');
     assert.equal(refreshed.submission.head, execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repository.root, encoding: 'utf8' }).trim());
     // A missing optional record does not prevent submission.
-    await rm(join(repository.root, '.graphyard'), { recursive: true });
+    await rm(join(repository.root, '.mainworks'), { recursive: true });
     assert.equal((await cli(repository.root, control.url, 'complete', 'GY-7', '1')).output.selfVerification.state, 'not-run');
   } finally { await control.close(); }
 });

@@ -137,14 +137,14 @@ async function gateEnvironments(reads: MergeWriterReads, commit: string, cases: 
     if (name !== localEnvironment) wanted.set(name, [...wanted.get(name) ?? [], `e2e:${path.slice('e2e/cases/'.length, -'.json'.length)}`]);
   }
   if (!wanted.size) return none;
-  const show = (at: string) => git(['show', `${at}:graphyard.json`]).catch(() => null);
+  const show = (at: string) => git(['show', `${at}:mainworks.json`]).catch(() => null);
   const definitions = base ? declaredEnvironments(await show(base)) : {};
   const atCommit = declaredEnvironments(await show(commit));
   const result = { ...none, named: new Map<string, string[]>(), definitions };
   for (const [name, proofs] of wanted) {
     if (definitions[name]) result.named.set(name, proofs);
     else if (atCommit[name]) result.untrusted.push(...proofs);
-    else for (const proof of proofs) result.unknown[proof] = `case ${proof.slice(4)} names environment "${name}", which graphyard.json e2e.environments does not declare: declare it with up and down commands, or remove "environment" to run on local`;
+    else for (const proof of proofs) result.unknown[proof] = `case ${proof.slice(4)} names environment "${name}", which mainworks.json e2e.environments does not declare: declare it with up and down commands, or remove "environment" to run on local`;
   }
   if (result.named.size) {
     result.cwd = await trustedCheckout(git, gate.root, base!);
@@ -240,7 +240,7 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
     catalog,
     core: async commit => {
       try {
-        const config = JSON.parse(await git(['show', `${commit}:graphyard.json`]));
+        const config = JSON.parse(await git(['show', `${commit}:mainworks.json`]));
         return [...new Set([...(config.e2e?.serve || config.featureMap ? [featureMapCaseId] : []), ...(config.gate?.core ?? [])])];
       } catch { return []; }
     },
@@ -496,7 +496,7 @@ export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'sn
       await publish(tip);
       base.published = tip;
       await clearVerifiedNote(base, tip);
-    }, error => note('batch-gate:verified-ref', 'failed', `Could not publish the verified commit ${tip.slice(0, 12)} at refs/graphyard/verified: ${message(error)}`), () => { verifiedPushes.delete(cycle.state); });
+    }, error => note('batch-gate:verified-ref', 'failed', `Could not publish the verified commit ${tip.slice(0, 12)} at refs/mainworks/verified: ${message(error)}`), () => { verifiedPushes.delete(cycle.state); });
     verifiedPushes.set(cycle.state, flight);
     let timer: NodeJS.Timeout | undefined;
     try { await Promise.race([flight, new Promise<void>(resolve => { timer = setTimeout(resolve, verifiedPushWaitMs); timer.unref?.(); })]); }

@@ -22,7 +22,7 @@ test('integration:review-rework-top-cause — complete refuses bound proofs that
     },
   });
   git('update-ref', 'refs/remotes/origin/main', 'HEAD');
-  git('checkout', '-qb', 'graphyard/gy-1-1');
+  git('checkout', '-qb', 'mainworks/gy-1-1');
 
   // Reproduces GY-4117 (localTransport() invoking real docker) and GY-4115 (execFileSync('mise', ...)).
   const dockerProof = 'tests/compose-deploy-pipe.test.ts';
@@ -92,7 +92,7 @@ test('integration:review-rework-top-cause — complete refuses a head that only 
     },
   });
   git('update-ref', 'refs/remotes/origin/main', 'HEAD');
-  git('checkout', '-qb', 'graphyard/gy-2-1');
+  git('checkout', '-qb', 'mainworks/gy-2-1');
 
   // Reproduces GY-4079: fixes the flake and puts the bound pin inside the same existing test file.
   await writeFile(

@@ -11,7 +11,7 @@ const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const target = fileURLToPath(new URL('./worker-credential-mask.test.ts', import.meta.url));
 
 // GY-4253: unit:credential-mask-covers-recorded-credential-locations asserted that the default
-// configHome ends in /.config/graphyard without isolating HOME or MAINWORKS_CONFIG_HOME. On any
+// configHome ends in /.config/mainworks without isolating HOME or MAINWORKS_CONFIG_HOME. On any
 // host whose HOME contains ~/.config/mainworks (the fresh layout GY-3711 selects in
 // defaultConfigHome()), or with MAINWORKS_CONFIG_HOME set, the test failed on that assertion.
 test('unit:worker-credential-mask-pinned — worker-credential-mask isolates HOME and MAINWORKS_CONFIG_HOME when testing the default config home', async () => {
@@ -33,7 +33,7 @@ test('unit:worker-credential-mask-pinned — worker-credential-mask isolates HOM
   assert.equal(withMainworksHome.ok, true, `worker-credential-mask.test.ts must isolate HOME:\n${withMainworksHome.stdout}\n${withMainworksHome.stderr}`);
   assert.match(withMainworksHome.stdout, /^ok 1 - unit:credential-mask-covers-recorded-credential-locations/m, withMainworksHome.stdout);
 
-  // 2. Inherited MAINWORKS_CONFIG_HOME must also be cleared when testing GRAPHYARD_CONFIG_HOME and default fallback.
+  // 2. Inherited MAINWORKS_CONFIG_HOME must also be cleared when testing MAINWORKS_CONFIG_HOME and default fallback.
   const withMainworksEnv = await runCase({ HOME: hostHome, MAINWORKS_CONFIG_HOME: join(hostHome, 'inherited-mainworks-config') });
   assert.equal(withMainworksEnv.ok, true, `worker-credential-mask.test.ts must isolate MAINWORKS_CONFIG_HOME:\n${withMainworksEnv.stdout}\n${withMainworksEnv.stderr}`);
   assert.match(withMainworksEnv.stdout, /^ok 1 - unit:credential-mask-covers-recorded-credential-locations/m, withMainworksEnv.stdout);

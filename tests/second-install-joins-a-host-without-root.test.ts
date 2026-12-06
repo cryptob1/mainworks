@@ -37,7 +37,7 @@ describe('share and unshare', () => {
 let hosts: Awaited<ReturnType<typeof fakeHosts>>, restoreEnv: (() => void) | undefined;
 before(async () => {
   hosts = await fakeHosts('second-install-joins', [{ name: 'box', hwmon: false }]);
-  restoreEnv = patchEnv({ PATH: `${hosts.bin}:${process.env.PATH}`, GRAPHYARD_CONFIG_HOME: join(hosts.root, 'config'), GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' });
+  restoreEnv = patchEnv({ PATH: `${hosts.bin}:${process.env.PATH}`, MAINWORKS_CONFIG_HOME: join(hosts.root, 'config'), MAINWORKS_PROBE_SAMPLE_SECONDS: '0' });
 });
 after(() => restoreEnv?.());
 
@@ -47,14 +47,14 @@ test(`${proof} — share binds the key to the same helper with its own state dir
 
   assert.match(await output(['host', 'share', 'box', ...keyB.split(' ')]), /^Shared gy-compute@box with install-b: that install can now run mainworks host add gy-compute@box\.$/);
   const line = (await readFile(keys, 'utf8')).split('\n').find(entry => entry.includes(blob))!;
-  assert.match(line, new RegExp(`^restrict,command="graphyard-host-shim-${hostShimDigest} --home ${join(hosts.home('box'), '.graphyard', 'installs')}/[0-9a-f]{12}" ssh-ed25519 ${blob.replace(/[+/]/g, '\\$&')} install-b$`), 'no shell, pty or forwarding; its own state directory');
+  assert.match(line, new RegExp(`^restrict,command="mainworks-host-shim-${hostShimDigest} --home ${join(hosts.home('box'), '.mainworks', 'installs')}/[0-9a-f]{12}" ssh-ed25519 ${blob.replace(/[+/]/g, '\\$&')} install-b$`), 'no shell, pty or forwarding; its own state directory');
 
   const b = await as(keyB, () => addHost('gy-compute@box', { file: join(hosts.root, 'b-hosts.json') }));
   assert.equal(b.added, true);
   assert.equal(b.probe?.shim, hostShimDigest, "B answers through A's helper");
   // A re-prepares at another helper release: the helper B's shared line names stays.
   await hosts.prepare('box', { shim: { script: hostShimScript.replace(hostShimDigest, 'c'.repeat(64)), digest: 'c'.repeat(64) } });
-  assert.ok(existsSync(join(hosts.host('box'), 'usr-local-bin', `graphyard-host-shim-${hostShimDigest}`)), "the helper a shared key names is kept");
+  assert.ok(existsSync(join(hosts.host('box'), 'usr-local-bin', `mainworks-host-shim-${hostShimDigest}`)), "the helper a shared key names is kept");
   assert.equal((await as(keyB, () => probeHost('gy-compute@box'))).ok, true, 'B still reaches the host');
   await hosts.prepare('box');
 
@@ -91,14 +91,14 @@ test(`${proof} — a shard run by the second install lands in its own state dire
     writeFile(join(shards.state('box'), 'images.tsv'), `${warmTag}\t${warmDigest}\n`),
     writeFile(join(shards.state('box'), 'image_ids.txt'), `${warmDigest}\n`),
   ]);
-  patchEnv({ GRAPHYARD_TRIAL_IMAGE: image, [slotsDirectoryVariable]: join(shards.root, 'slots') }, t);
+  patchEnv({ MAINWORKS_TRIAL_IMAGE: image, [slotsDirectoryVariable]: join(shards.root, 'slots') }, t);
   const runWith = (extraEnv: Record<string, string | undefined>): ChildRun => async (command, args, options) => {
     if (command === 'npm') return '';
     if (command === 'node' && args[0] === 'scripts/select.mjs') return files.join('\n');
     const rewritten = command === 'sh' && args[0] === '-c' && args[1]?.includes('/sys/class/hwmon')
       ? ['-c', args[1].replaceAll('/sys/class/hwmon', join(shards.root, 'hwmon')), ...args.slice(2)]
       : args;
-    const env: NodeJS.ProcessEnv = { ...process.env, ...options?.env, PATH: `${shards.bin}:${process.env.PATH}`, GRAPHYARD_PROBE_SAMPLE_SECONDS: '0', ...extraEnv };
+    const env: NodeJS.ProcessEnv = { ...process.env, ...options?.env, PATH: `${shards.bin}:${process.env.PATH}`, MAINWORKS_PROBE_SAMPLE_SECONDS: '0', ...extraEnv };
     if (extraEnv.FAKE_SSH_KEY === undefined) delete env.FAKE_SSH_KEY;
     return defaultChildRun(command, rewritten, { ...options, env, ...(command === 'node' ? { wrapper: undefined } : {}) });
   };
@@ -108,9 +108,9 @@ test(`${proof} — a shard run by the second install lands in its own state dire
     remote: { hosts: [target], read: async named => (await readShardHosts(named, runB, 2)).map(reading => ({ ...reading, cores: reading.away ? 0 : 2, busy: 0, steal: 0, celsius: null })) } });
   assert.equal(result.build, 'pass', result.logTail);
   assert.ok((await dockerCreates(shards.state('box'))).length > 0, 'the second install ran shards on the host');
-  const installs = join(shards.home('box'), '.graphyard', 'installs');
+  const installs = join(shards.home('box'), '.mainworks', 'installs');
   const [own] = existsSync(installs) ? await readdir(installs) : [];
-  assert.ok(own && existsSync(join(installs, own, '.graphyard', 'mirrors')), "the second install's state lives in its own directory");
-  assert.equal(existsSync(join(shards.home('box'), '.graphyard', 'mirrors')), false, "nothing in the first install's");
+  assert.ok(own && existsSync(join(installs, own, '.mainworks', 'mirrors')), "the second install's state lives in its own directory");
+  assert.equal(existsSync(join(shards.home('box'), '.mainworks', 'mirrors')), false, "nothing in the first install's");
 });
 });

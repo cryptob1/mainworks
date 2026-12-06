@@ -14,7 +14,7 @@ for (const width of [390, 1280]) {
     test.setTimeout(120_000);
     await page.setViewportSize({ width, height: 844 });
     const fixture = await fakeHosts(`host-away-${width}`, [{ name: 'box' }]);
-    const restore = patchEnv({ PATH: `${fixture.bin}:${process.env.PATH}`, GRAPHYARD_CONFIG_HOME: `${fixture.root}/config`, GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' });
+    const restore = patchEnv({ PATH: `${fixture.bin}:${process.env.PATH}`, MAINWORKS_CONFIG_HOME: `${fixture.root}/config`, MAINWORKS_PROBE_SAMPLE_SECONDS: '0' });
     const { url, close } = await openLivePlane(context, `host_away_${width}`);
     const report = async (hosts?: Awaited<ReturnType<typeof readHostReadings>>) => {
       const response = await fetch(`${url}/api/work-snapshot`, { headers: {

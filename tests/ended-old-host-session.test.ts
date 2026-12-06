@@ -28,7 +28,7 @@ const credentials = [operator, coordinator, workerA, workerB].map(principal => (
 const token = (principal: Principal) => credentials.find(credential => credential.id === principal.id)!.token;
 
 let store: Store, url: string;
-const ok = (principal: Principal, method: 'GET' | 'POST', path: string, body?: unknown) => apiOk(url, token(principal), path, { method, body, headers: { 'X-Graphyard-View': 'coordination' } });
+const ok = (principal: Principal, method: 'GET' | 'POST', path: string, body?: unknown) => apiOk(url, token(principal), path, { method, body, headers: { 'X-Mainworks-View': 'coordination' } });
 const claimed = async (worker: Principal, key: string, host: string) => {
   const filed = await ok(operator, 'POST', 'work', { why: 'w', simplest: 's', title: key, type: 'chore', criteria: [{ id: 'AC-1', text: 'Works', proofs: ['integration:ended-old-host-session', 'e2e:ended-old-host-session'] }] }) as Work;
   await ok(operator, 'POST', `work/${filed.id}/ready`, {});
@@ -51,7 +51,7 @@ test('integration:ended-old-host-session — a Done item\'s session left running
   // The current attempt: leased, running on this host.
   const live = await claimed(workerB, 'GY-82', 'loop-host');
 
-  const config = loopConfig({ cliPath: '/bin/graphyard', repository, hostId: 'loop-host', masterAgentName: 'graphyard-master-old-host' });
+  const config = loopConfig({ cliPath: '/bin/mainworks', repository, hostId: 'loop-host', masterAgentName: 'mainworks-master-old-host' });
   // This host's runtime lists only the live worker; the departed host answers nothing.
   const herdr = [{ name: 'worker-b', pane_id: 'pane-GY-82', agent_status: 'working', agent: 'claude' }];
   const closedPanes: string[] = [];

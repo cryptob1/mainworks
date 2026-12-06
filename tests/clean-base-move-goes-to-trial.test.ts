@@ -22,7 +22,7 @@ async function fixture(label: string) {
   const directory = await temporaryDirectory(label), other = join(directory, 'other');
   const { root: checkout, origin, head: baseTip } = await gitRepo({ root: join(directory, 'checkout'), files: { 'item.txt': 'base\n' }, origin: true });
   git(directory, 'clone', '-q', origin, other);
-  git(checkout, 'checkout', '-qb', 'graphyard/gy-1-1');
+  git(checkout, 'checkout', '-qb', 'mainworks/gy-1-1');
   await writeFile(join(checkout, 'item.txt'), 'the item\n');
   git(checkout, 'add', '.'); git(checkout, 'commit', '-qm', 'GY-1 change');
   const head = git(checkout, 'rev-parse', 'HEAD');
@@ -33,7 +33,7 @@ async function fixture(label: string) {
     git(other, 'add', '.'); git(other, 'commit', '-qm', `land ${path}`); git(other, 'push', '-q', 'origin', 'main');
     return git(other, 'rev-parse', 'HEAD');
   };
-  const candidate = { sha: head, baseSha: baseTip, pr: 0, branch: 'graphyard/gy-1-1', author: 'worker' };
+  const candidate = { sha: head, baseSha: baseTip, pr: 0, branch: 'mainworks/gy-1-1', author: 'worker' };
   const work = workFixture({ id: 'w1', key: 'GY-1', stage: 'review', epoch: 1, submission: { epoch: 1, pr: 0 }, candidate,
     criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:item-works'] }],
     observation: { source: 'control-plane', candidate, files: ['item.txt'], scopeFiles: [{ path: 'item.txt' }], checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: false, at: new Date().toISOString() } as unknown as Observation,

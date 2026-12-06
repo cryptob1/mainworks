@@ -64,7 +64,7 @@ async function install(host: ReturnType<typeof dockerHost>, name: string, from: 
     health: async commit => { if (state.serving !== commit) throw new Error(`/healthz answers ${state.serving.slice(0, 7)}`); },
     prune: keep => pruneImages(host.run, keep, line => log.push(line)),
   });
-  return { file: join(directory, '.graphyard', 'deploy.json'), ports, state, log, deploy: () => deployOnce(join(directory, '.graphyard', 'deploy.json'), ports, line => log.push(line)) };
+  return { file: join(directory, '.mainworks', 'deploy.json'), ports, state, log, deploy: () => deployOnce(join(directory, '.mainworks', 'deploy.json'), ports, line => log.push(line)) };
 }
 
 const local = (sha: string) => `mainworks-local:${sha.slice(0, 12)}`;
@@ -73,7 +73,7 @@ test('integration:image-lock-covers-provision — a deploy whose image exists pr
   const old = randomBytes(20).toString('hex'), from = randomBytes(20).toString('hex'), to = randomBytes(20).toString('hex'), other = randomBytes(20).toString('hex');
   // GY-4040: the test's own lock directory, so it never waits on or holds the host's image lock that real deploys take.
   const locks = await temporaryDirectory('image-lock-locks');
-  patchEnv({ GRAPHYARD_VERSION: '2026.11.23', GRAPHYARD_BUILD_REVISION: to, MAINWORKS_LOCK_ROOT: locks, MAINWORKS_HELD_LOCKS: undefined, GRAPHYARD_VERIFICATION_SLOTS_DIR: undefined, MAINWORKS_VERIFICATION_SLOTS_DIR: undefined }, t);
+  patchEnv({ MAINWORKS_VERSION: '2026.11.23', MAINWORKS_BUILD_REVISION: to, MAINWORKS_LOCK_ROOT: locks, MAINWORKS_HELD_LOCKS: undefined, MAINWORKS_VERIFICATION_SLOTS_DIR: undefined }, t);
   const host = dockerHost([local(old), local(from)]);
 
     // Huck's watch deploys the verified commit first: one build of its image.
@@ -93,12 +93,12 @@ test('integration:image-lock-covers-provision — a deploy whose image exists pr
 
     // A commit without an image is built once, and old-image removal waits for that build.
     host.images.add(local(old));
-    process.env.GRAPHYARD_BUILD_REVISION = other;
+    process.env.MAINWORKS_BUILD_REVISION = other;
     const third = await install(host, 'third', to, other);
     const gate = host.pauseBuild(local(other));
     const building = third.deploy();
     await gate.started;
-    assert.ok(existsSync(join(locks, 'graphyard-local-images.lock')), 'the build holds the image lock in the test\'s own lock directory');
+    assert.ok(existsSync(join(locks, 'mainworks-local-images.lock')), 'the build holds the image lock in the test\'s own lock directory');
     let pruneWaiting!: () => void;
     const waited = new Promise<void>(resolve => { pruneWaiting = resolve; });
     const pruning = pruneImages(host.run, [to, other], line => { if (line.includes('waiting for image lock')) pruneWaiting(); });

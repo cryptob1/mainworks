@@ -13,7 +13,7 @@ export const gateCheckSchema = z.object({
     pattern: z.string().min(1),
     durations: z.string().min(1).optional(),
   }).strict().optional(),
-  /** GY-3209: Compose services the trial starts beside the check, one project, reached at GRAPHYARD_SERVICE_<SERVICE>_HOST and _PORT. */
+  /** GY-3209: Compose services the trial starts beside the check, one project, reached at MAINWORKS_SERVICE_<SERVICE>_HOST and _PORT. */
   services: z.array(z.object({
     file: z.string().trim().min(1).max(300),
     service: z.string().trim().min(1).max(100),
@@ -44,7 +44,7 @@ export const deliveryPolicySchema = z.object({
     return rest.adapter === 'railway' ? { ...rest, adapter: 'command' } : rest;
   }, z.object({
     adapter: z.enum(deploymentAdapters),
-    /** Command adapter only: the command that deploys $GRAPHYARD_CANDIDATE_SHA to UAT, and to production. Never guessed. */
+    /** Command adapter only: the command that deploys $MAINWORKS_CANDIDATE_SHA to UAT, and to production. Never guessed. */
     uat: z.string().trim().min(1).max(1000).nullable().default(null),
     production: z.string().trim().min(1).max(1000).nullable().default(null),
   }).strict()),

@@ -26,7 +26,7 @@ test('unit:remote-session-login-pinned — mirrored uncommitted work never appea
   const remote = join(dir, 'remote');
   const account = join(dir, 'account');
   const bin = join(dir, 'bin');
-  const cli = join(dir, 'cli', 'graphyard.mjs');
+  const cli = join(dir, 'cli', 'mainworks.mjs');
   await mkdir(account, { recursive: true });
   await mkdir(bin, { recursive: true });
   await mkdir(dirname(cli), { recursive: true });
@@ -35,7 +35,7 @@ test('unit:remote-session-login-pinned — mirrored uncommitted work never appea
 
   const { head: base } = await gitRepo({ root: origin, files: { 'tracked.txt': 'original\n', 'removed.txt': 'gone-soon\n' } });
 
-  git(origin, 'worktree', 'add', '-q', '-b', 'graphyard/gy-pinned-1', worktree, base);
+  git(origin, 'worktree', 'add', '-q', '-b', 'mainworks/gy-pinned-1', worktree, base);
   git(dir, 'clone', '-q', origin, remote);
 
   // Build a snapshot commit + bundle matching what sessionBoot emits for uncommitted work:
@@ -46,9 +46,9 @@ test('unit:remote-session-login-pinned — mirrored uncommitted work never appea
   git(remote, 'add', '-A');
   const tree = git(remote, 'write-tree');
   const work = git(remote, 'commit-tree', tree, '-p', base, '-m', 'uncommitted work');
-  git(remote, 'update-ref', 'refs/graphyard/work', work);
+  git(remote, 'update-ref', 'refs/mainworks/work', work);
   const bundlePath = join(dir, 'work.bundle');
-  git(remote, 'bundle', 'create', bundlePath, 'refs/graphyard/work', `^${base}`);
+  git(remote, 'bundle', 'create', bundlePath, 'refs/mainworks/work', `^${base}`);
   const bundle = (await readFile(bundlePath)).toString('base64');
 
   // Minimal stand-in ssh & docker so runRemoteSession runs its real mirror() on `worktree` without nested bwrap.
@@ -96,7 +96,7 @@ exit 0
 
   const { options, output } = remoteSessionFixture({
     target: 'gy-compute@pinnedhost', worktree, homes: [account], cli, argv: ['codex'],
-    image: 'graphyard-trial:pinned', run: wrappedRun,
+    image: 'mainworks-trial:pinned', run: wrappedRun,
   });
   await withEnv({ PATH: `${bin}:${process.env.PATH}` }, async () => {
     const code = await runRemoteSession(options);
@@ -123,7 +123,7 @@ test('unit:remote-session-login-pinned — MAINWORKS_SESSION_SYNC_SECONDS contro
   const remote = join(dir, 'remote');
   const account = join(dir, 'account');
   const bin = join(dir, 'bin');
-  const cli = join(dir, 'cli', 'graphyard.mjs');
+  const cli = join(dir, 'cli', 'mainworks.mjs');
   const sessionDir = join(dir, 'session');
   await mkdir(account, { recursive: true });
   await mkdir(bin, { recursive: true });
@@ -140,7 +140,7 @@ while [ ! -e .go ]; do sleep 0.02; done
   git(origin, 'update-index', '--chmod=+x', 'bin/codex');
   git(origin, 'commit', '-qm', 'executable');
   const head = git(origin, 'rev-parse', 'HEAD');
-  git(origin, 'worktree', 'add', '-q', '-b', 'graphyard/gy-sync-1', worktree, head);
+  git(origin, 'worktree', 'add', '-q', '-b', 'mainworks/gy-sync-1', worktree, head);
   git(dir, 'clone', '-q', origin, remote);
 
   await writeFile(join(bin, 'docker'), `#!/bin/sh
@@ -175,7 +175,7 @@ elif last.startswith('run-session '):
 
   const { options, output } = remoteSessionFixture({
     target: 'gy-compute@synchost', worktree, hostsFile: join(dir, 'hosts.json'), homes: [account], cli,
-    argv: [join(worktree, 'bin', 'codex')], env: { PATH: `${remote}/bin:${process.env.PATH}` }, image: 'graphyard-trial:sync',
+    argv: [join(worktree, 'bin', 'codex')], env: { PATH: `${remote}/bin:${process.env.PATH}` }, image: 'mainworks-trial:sync',
   });
   let elapsedMs = 0;
   await withEnv({ PATH: `${bin}:${process.env.PATH}`, MAINWORKS_SESSION_SYNC_SECONDS: '0.1' }, async () => {

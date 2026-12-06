@@ -46,7 +46,7 @@ export const coordinationHistoryLimit = 20;
  */
 export const coordinationRecordLimit = 3, coordinationSessionLimit = 5;
 /** The view is chosen by `?view=coordination` or this header; a server without the view ignores both. */
-export const coordinationViewHeader = 'X-Graphyard-View';
+export const coordinationViewHeader = 'X-Mainworks-View';
 
 /** What the coordination view keeps of an open item's dropped pipeline timeline: the rework-round count (GY-1389) and the last attempt's end (GY-2956). */
 export type CoordinationRounds = { reworkRounds?: number; attemptCount?: number; attemptEnd?: { epoch: number | null; end: string | null; endedAt?: string | null; cause?: string } };

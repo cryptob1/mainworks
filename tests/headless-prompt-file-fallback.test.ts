@@ -22,8 +22,8 @@ import { until } from './helpers/until.js';
 // inlinePromptLimitBytes as a 0600 file in the run directory and a short pointer prompt on argv,
 // so spawn never fails with E2BIG.
 
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
 const coordinatorToken = `${coordinator.id}-token-${'x'.repeat(32)}`;
 const reviewer = 'review-pi-1';
 const now = () => new Date().toISOString();
@@ -83,8 +83,8 @@ console.log(JSON.stringify(seen));
 useTestStore('headless-prompt-file-fallback', { credentials: [{ ...coordinator, token: coordinatorToken }] }, async ctx => {
   ({ store, url } = ctx);
   ctx.engine.gitRunner = null;
-  await mkdir(join(process.cwd(), '.graphyard'), { recursive: true });
-  scratch = await temporaryDirectory('prompt-file-fallback', join(process.cwd(), '.graphyard'));
+  await mkdir(join(process.cwd(), '.mainworks'), { recursive: true });
+  scratch = await temporaryDirectory('prompt-file-fallback', join(process.cwd(), '.mainworks'));
   root = await temporaryDirectory('coordinator', scratch);
   bin = await temporaryDirectory('bin', scratch);
   credentials = await temporaryDirectory('credentials', scratch);
@@ -93,13 +93,13 @@ useTestStore('headless-prompt-file-fallback', { credentials: [{ ...coordinator, 
   await writeFile(join(bin, 'cursor-agent'), pointerStub, { mode: 0o755 });
   await writeFile(join(bin, 'muse'), pointerStub, { mode: 0o755 });
   await writeFile(join(bin, 'claude'), stdinStub, { mode: 0o755 });
-  const lines = Array.from({ length: 2400 }, (_, i) => `export const graphyardSymbol_${i} = "graphyard-value-${i}-${'a'.repeat(40)}";`).join('\n') + '\n';
+  const lines = Array.from({ length: 2400 }, (_, i) => `export const mainworksSymbol_${i} = "mainworks-value-${i}-${'a'.repeat(40)}";`).join('\n') + '\n';
   const repo = await gitRepo({ root, files: { 'README.md': 'Named spec file.\n', 'sweep.ts': lines } }), git = repo.git;
   base = repo.head;
   git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
   git('update-ref', 'refs/remotes/origin/main', base);
   await writeFile(join(root, 'a-marker.ts'), 'export const marker = "pi-large-diff-marker";\n');
-  await writeFile(join(root, 'sweep.ts'), lines.replaceAll('graphyard', 'mainworks'));
+  await writeFile(join(root, 'sweep.ts'), lines.replaceAll('mainworks', 'mainworks'));
   git('add', 'a-marker.ts', 'sweep.ts'); git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'rename sweep');
   head = git('rev-parse', 'HEAD');
   git('checkout', '-q', base);
@@ -130,7 +130,7 @@ test('integration:headless-prompt-file-fallback — pi, cursor and muse receive 
     assert.equal(large.source, 'file', `${kind}: a large prompt is delivered through a file pointer`);
     assert.ok(!large.args.includes('<long>'), `${kind}: the large prompt is not on argv`);
     assert.ok(large.argvMaxBytes < 512, `${kind}: argv carries only the short pointer prompt`);
-    assert.ok(large.filePath?.includes('.graphyard'), `${kind}: prompt file lives in the run directory`);
+    assert.ok(large.filePath?.includes('.mainworks'), `${kind}: prompt file lives in the run directory`);
     assert.equal(large.mode, 0o600, `${kind}: prompt file has mode 0600`);
     assert.ok(large.length >= Buffer.byteLength(largePrompt, 'utf8'), `${kind}: the file holds the whole prompt`);
     assert.ok(large.tail.includes('LARGE_PROMPT_END'), `${kind}: the prompt tail is intact`);
@@ -159,11 +159,11 @@ test('e2e:headless-prompt-file-fallback — a review of a change with a very lar
   await new AgentRegistry(store).observe(coordinator, { host: config.hostId, observations: [{ account: 'reviewer-pi', quota: { loggedIn: true, state: 'available' }, smoke: { result: 'pass', reason: null } }] }, randomUUID());
   await saveReviewerProfile(root, { name: 'reviewer-pi', agentName: reviewer, kind: 'pi', agentArgs: [] });
 
-  const candidate = { sha: head, baseSha: base, pr: 94, branch: 'graphyard/gy-3594-1', author: 'graphyard-claude-1' };
+  const candidate = { sha: head, baseSha: base, pr: 94, branch: 'mainworks/gy-3594-1', author: 'mainworks-claude-1' };
   const work = await insert(workFixture({ id: randomUUID(), key: 'GY-9717', title: 'Large rename sweep', priority: 1, systemDriven: undefined,
     criteria: [{ id: 'AC-1', text: `Rename sweep criterion: ${'every reference in module group updated cleanly without regression; '.repeat(1100)}`, proofs: ['unit:works'] }],
-    stage: 'review', revision: 3, createdAt: now(), updatedAt: now(), stageEnteredAt: now(), epoch: 1, candidate, submission: { epoch: 1, pr: 94 }, gates: [], implementers: ['graphyard-claude-1'],
-    workspaces: [{ host: 'h', path: '/w', branch: candidate.branch, epoch: 1, owner: 'graphyard-claude-1' }],
+    stage: 'review', revision: 3, createdAt: now(), updatedAt: now(), stageEnteredAt: now(), epoch: 1, candidate, submission: { epoch: 1, pr: 94 }, gates: [], implementers: ['mainworks-claude-1'],
+    workspaces: [{ host: 'h', path: '/w', branch: candidate.branch, epoch: 1, owner: 'mainworks-claude-1' }],
     observation: { source: 'control-plane', at: now(), candidate, checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: false,
       files: ['sweep.ts'], scopeFiles: [{ path: 'sweep.ts', status: 'modified', sha: head, additions: 2401, deletions: 2400, binary: false }], baseTip: base, baseTipContained: true },
   } as never));

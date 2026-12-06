@@ -27,7 +27,7 @@ const held: { release: () => void }[] = [];
 before(async () => {
   slots = join(await temporaryDirectory('trial-prefers-free-build-machine'), 'heavy-jobs');
   mkdirSync(slots, { recursive: true });
-  restore = patchEnv({ [slotsDirectoryVariable]: slots, GRAPHYARD_VERIFICATION_POLL_MS: '15' });
+  restore = patchEnv({ [slotsDirectoryVariable]: slots, MAINWORKS_VERIFICATION_POLL_MS: '15' });
   // omarchypc-compute is full: four whole trials (its 24 cores' four slots) while vish-msi-compute reads away.
   writeMachines(slots, machines({ away: true }));
   for (const key of ['GY-4514', 'GY-4515', 'GY-4518', 'GY-4519']) {

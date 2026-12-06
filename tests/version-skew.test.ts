@@ -28,11 +28,11 @@ import { gitRepo } from './helpers/git-repo.js';
 import { loopConfigWithToken } from './helpers/loop-fixture.js';
 
 const exec = promisify(execFile);
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const checkout = fileURLToPath(new URL('..', import.meta.url));
 const sha40 = (label: string) => label.replace(/[^a-f0-9]/g, '0').padEnd(40, '0');
 /** A config whose declared fields all parse; the fixtures add the unknown fields beside it. */
-const masterConfig = (credentialFile: string) => ({ version: 1, url: 'https://graphyard.example', credentialFile, cliPath: launcher, repository: 'owner/project', baseBranch: 'main', githubAppId: 1234, hostId: 'host-a', masterAgentName: 'graphyard-master-project', autoMerge: true, mergeMethod: 'merge', workers: [] });
+const masterConfig = (credentialFile: string) => ({ version: 1, url: 'https://mainworks.example', credentialFile, cliPath: launcher, repository: 'owner/project', baseBranch: 'main', githubAppId: 1234, hostId: 'host-a', masterAgentName: 'mainworks-master-project', autoMerge: true, mergeMethod: 'merge', workers: [] });
 async function writeCoordinatorCredential(label: string) {
   const directory = await temporaryDirectory(`${label}-credentials`);
   const file = join(directory, 'coordinator.token');
@@ -69,7 +69,7 @@ test('unit:version-skew — a CLI whose release differs from the server refuses 
     response.statusCode = 404;
     response.end(JSON.stringify({ error: 'Not found' }));
   }, t);
-  const failure = await exec(process.execPath, [launcher, 'status', 'GY-1'], { cwd, env: { ...process.env, GRAPHYARD_VERSION: '1.4.2', GRAPHYARD_TOKEN: 'test-only', GRAPHYARD_URL: url, GRAPHYARD_RELEASE_HANDOVER_MS: '3000' } }).then(() => null, (error: any) => error);
+  const failure = await exec(process.execPath, [launcher, 'status', 'GY-1'], { cwd, env: { ...process.env, MAINWORKS_VERSION: '1.4.2', MAINWORKS_TOKEN: 'test-only', MAINWORKS_URL: url, MAINWORKS_RELEASE_HANDOVER_MS: '3000' } }).then(() => null, (error: any) => error);
   assert.match(failure?.stderr, /CLI 1\.4\.2 and server 2\.0\.0 differ: run mainworks upgrade/);
   assert.match(failure?.stderr, /still serves another commit after 3s; giving up/, 'the bounded handover window ends by name');
   const retries = (failure?.stderr.match(/release handover: retry/g) ?? []).length;
@@ -87,7 +87,7 @@ test('unit:version-skew — equal versions behave as today: the release is read 
     response.statusCode = 404;
     response.end(JSON.stringify({ error: 'Not found' }));
   }, t);
-  const failure = await exec(process.execPath, [launcher, 'status', 'GY-1'], { cwd, env: { ...process.env, GRAPHYARD_VERSION: '2.0.0', GRAPHYARD_TOKEN: 'test-only', GRAPHYARD_URL: url } }).then(() => null, (error: any) => error);
+  const failure = await exec(process.execPath, [launcher, 'status', 'GY-1'], { cwd, env: { ...process.env, MAINWORKS_VERSION: '2.0.0', MAINWORKS_TOKEN: 'test-only', MAINWORKS_URL: url } }).then(() => null, (error: any) => error);
   assert.match(failure?.stderr, /Unknown work item GY-1/, 'the equal-version invocation reaches the server and fails as it always did');
   assert.deepEqual(requests, ['/healthz', '/api/work/GY-1']);
 });
@@ -104,9 +104,9 @@ test('unit:version-skew — an unreleased build compares commits: another commit
     response.statusCode = 404;
     response.end(JSON.stringify({ error: 'Not found' }));
   }, t);
-  const env = { ...process.env, GRAPHYARD_TOKEN: 'test-only', GRAPHYARD_URL: url } as Record<string, string | undefined>;
-  delete env.GRAPHYARD_VERSION; // an unreleased build: no stamped release, so the commit is what it compares
-  const behind = await exec(process.execPath, [launcher, 'status', 'GY-1'], { cwd, env: { ...env, GRAPHYARD_RELEASE_HANDOVER_MS: '3000' } }).then(() => null, (error: any) => error);
+  const env = { ...process.env, MAINWORKS_TOKEN: 'test-only', MAINWORKS_URL: url } as Record<string, string | undefined>;
+  delete env.MAINWORKS_VERSION; // an unreleased build: no stamped release, so the commit is what it compares
+  const behind = await exec(process.execPath, [launcher, 'status', 'GY-1'], { cwd, env: { ...env, MAINWORKS_RELEASE_HANDOVER_MS: '3000' } }).then(() => null, (error: any) => error);
   assert.match(behind?.stderr, new RegExp(`CLI commit ${head} and server commit ${servingCommit} differ: run mainworks upgrade`));
   const retries = (behind?.stderr.match(/release handover: retry/g) ?? []).length;
   assert.ok(retries >= 1);
@@ -120,7 +120,7 @@ test('unit:version-skew — an unreleased build compares commits: another commit
 
 test('unit:version-skew — an unstamped CLI on a dated checkout takes its release from the same source /healthz does, so the checkout\'s own tag with no commit proceeds and another release still refuses', async t => {
   // The dated checkout is staged with a git that answers `rev-parse HEAD` and `tag --points-at HEAD` in the
-  // install root: no GRAPHYARD_VERSION is set, so the CLI's identity comes from checkoutRelease — the same
+  // install root: no MAINWORKS_VERSION is set, so the CLI's identity comes from checkoutRelease — the same
   // source /healthz serves — and a server reporting that tag with `commit: null` (no build identity) must
   // not refuse, which the package version the CLI once fell back to could not know.
   const fakeBin = await temporaryDirectory('version-skew-dated-git');
@@ -137,14 +137,14 @@ test('unit:version-skew — an unstamped CLI on a dated checkout takes its relea
     response.statusCode = 404;
     response.end(JSON.stringify({ error: 'Not found' }));
   }, t);
-  const env = { ...process.env, PATH: `${fakeBin}:${process.env.PATH}`, GRAPHYARD_TOKEN: 'test-only', GRAPHYARD_URL: url } as Record<string, string | undefined>;
-  delete env.GRAPHYARD_VERSION; // unstamped: the checkout's own release is what both sides report
+  const env = { ...process.env, PATH: `${fakeBin}:${process.env.PATH}`, MAINWORKS_TOKEN: 'test-only', MAINWORKS_URL: url } as Record<string, string | undefined>;
+  delete env.MAINWORKS_VERSION; // unstamped: the checkout's own release is what both sides report
   const current = await exec(process.execPath, [launcher, 'status', 'GY-1'], { cwd, env }).then(() => null, (error: any) => error);
   assert.match(current?.stderr, /Unknown work item GY-1/, 'the checkout\'s own dated tag is the served release: the invocation proceeds with no commit named anywhere');
   assert.deepEqual(requests, ['/healthz', '/api/work/GY-1']);
   requests.length = 0;
   servingVersion = '2026.10.18';
-  const behind = await exec(process.execPath, [launcher, 'status', 'GY-1'], { cwd, env: { ...env, GRAPHYARD_RELEASE_HANDOVER_MS: '3000' } }).then(() => null, (error: any) => error);
+  const behind = await exec(process.execPath, [launcher, 'status', 'GY-1'], { cwd, env: { ...env, MAINWORKS_RELEASE_HANDOVER_MS: '3000' } }).then(() => null, (error: any) => error);
   assert.match(behind?.stderr, /CLI 2026\.10\.17 and server 2026\.10\.18 differ: run mainworks upgrade/);
   const retries = (behind?.stderr.match(/release handover: retry/g) ?? []).length;
   assert.ok(retries >= 1);
@@ -165,7 +165,7 @@ test('unit:version-skew — an Invalid input answer from a server at a different
     response.statusCode = 400;
     return response.end(JSON.stringify({ error: 'Invalid input', issues: [{ path: ['work'], message: 'older shape' }] }));
   }, t);
-  patchEnv({ GRAPHYARD_URL: url, GRAPHYARD_TOKEN: 'test-only', GRAPHYARD_VERSION: '1.0.0' }, t);
+  patchEnv({ MAINWORKS_URL: url, MAINWORKS_TOKEN: 'test-only', MAINWORKS_VERSION: '1.0.0' }, t);
   // The gate's own read could not name a release, the request met Invalid input, and the re-read names the other version: the skew, by its name.
     const unreadable = await createContext('status', 'GY-1', [], false);
     await assert.rejects(unreadable.api('work/GY-1'), /CLI 1\.0\.0 and server 9\.9\.0 differ: run mainworks upgrade/);
@@ -180,7 +180,7 @@ test('unit:version-skew — an Invalid input answer from a server at a different
 test('unit:state-files-forward-tolerant — master.json reads and writes an unknown top-level and nested field back unchanged', async () => {
   const root = await gitRepository('skew-master-config');
   const coordinatorToken = await writeCoordinatorCredential('skew-master-config');
-  const file = join(root, '.graphyard/master.json');
+  const file = join(root, '.mainworks/master.json');
   await mkdir(dirname(file), { recursive: true });
   const futureField = { addedBy: 'a newer version', at: 12 }, futureBrowser = { since: 'a newer version' };
   await writeFile(file, JSON.stringify({ ...masterConfig(coordinatorToken), futureField, browser: { profile: 'Default', futureBrowser }, run: { futureRun: true } }), { mode: 0o600 });
@@ -200,7 +200,7 @@ test('unit:state-files-forward-tolerant — master.json reads and writes an unkn
 
 test('unit:state-files-forward-tolerant — connection.json reads and writes an unknown field back unchanged', async () => {
   const root = await gitRepository('skew-connection');
-  const file = join(root, '.graphyard/connection.json');
+  const file = join(root, '.mainworks/connection.json');
   await mkdir(dirname(file), { recursive: true });
   const futureConnection = { addedBy: 'a newer CLI' };
   await writeFile(file, JSON.stringify({ url: 'http://127.0.0.1:4310', cliPath: launcher, hostId: 'host-a', token: 'worker-token-'.padEnd(40, 'x'), futureConnection }), { mode: 0o600 });

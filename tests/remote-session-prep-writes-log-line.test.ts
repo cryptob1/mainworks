@@ -16,7 +16,7 @@ test('integration:remote-session-prep-writes-log-line — a remote session says 
   const main = repo.head;
   repo.git('update-ref', 'refs/remotes/origin/main', main);
   repo.git('commit', '-q', '--allow-empty', '-m', 'branch work');
-  const head = repo.git('rev-parse', 'HEAD'), prefix = `graphyard-warm:${'ab'.repeat(6)}-none`;
+  const head = repo.git('rev-parse', 'HEAD'), prefix = `mainworks-warm:${'ab'.repeat(6)}-none`;
   let printed = '', atPrepare: string | null = null, prepared = '';
   const sink = { write(text: string) { printed += text; return true; } } as NodeJS.WritableStream;
   const run: ChildRun = async (command, args, options) => {

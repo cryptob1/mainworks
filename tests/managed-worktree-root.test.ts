@@ -45,7 +45,7 @@ const fleet = (role: 'producer' | 'reviewer') => registryFixture(hostname(), ['c
 // which is a tmpfs on some hosts, so the volume a launch sees is injected: a durable one unless a
 // case is about refusing a volatile one.
 
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const coordinatorToken = 'coordinator-token-'.padEnd(40, 'x');
 const H = 'a'.repeat(40), B = 'b'.repeat(40);
 const durable: FilesystemProbe = async path => ({ probed: path, volatile: null, freeBytes: 200e9 });
@@ -83,7 +83,7 @@ function request(proofs = ['integration:managed-worktree-root']) {
   return { id: `request-${++serial}`, kind: 'producer', sha: H, baseSha: B, policyRevision: 2, pr: 88, group: 'integration', proofs, state: 'requested', requestedAt: new Date().toISOString(), reason: 'r' } as any;
 }
 function work(key: string, overrides: Partial<Work> = {}): Work {
-  const candidate = { sha: H, baseSha: B, pr: 88, branch: `graphyard/${key.toLowerCase()}-1`, author: 'implementer' };
+  const candidate = { sha: H, baseSha: B, pr: 88, branch: `mainworks/${key.toLowerCase()}-1`, author: 'implementer' };
   return workFixture({ key, title: 'Managed worktree root', type: 'bug', priority: 1,
     criteria: [{ id: 'AC-1', text: 'Works', proofs: ['integration:managed-worktree-root'] }], stage: 'review', revision: 3, policyRevision: 2,
     epoch: 1, candidate, submission: { epoch: 1, pr: 88 }, gates: [], implementers: ['implementer'],
@@ -112,12 +112,12 @@ test('integration:managed-worktree-root — producer and reviewer checkouts are 
   const asked = request(), produceCalls: string[][] = [];
   const produced = await launchProducer(root, producing('GY-88', asked), asked, config.producers[0], [], new Date().toISOString(), { run: herdr(produceCalls), filesystem: durable, probe: fleet('producer') });
   assert.equal(dirname(produced.checkout), managed);
-  assert.match(produced.checkout, /\/graphyard-proof-gy-88-aaaaaaa-[0-9a-f]{8}$/);
+  assert.match(produced.checkout, /\/mainworks-proof-gy-88-aaaaaaa-[0-9a-f]{8}$/);
   assert.ok(existsSync(produced.checkout));
   assert.equal((await readProducerLedger(root)).producers[0].checkout, produced.checkout, 'the session record owns the checkout');
   const produceStart = launchOf(produceCalls).args;
   assert.deepEqual(produceStart.slice(produceStart.indexOf('--add-dir'), -1), ['--add-dir', produced.checkout, '--add-dir', await sharedGitDirectory(root) ?? '', '--add-dir', join(await sharedGitDirectory(root) ?? '', 'objects'), '--add-dir', join(await sharedGitDirectory(root) ?? '', 'worktrees'), '--add-dir', hostHeavyJobsDirectory()], 'the common Git directory (GY-2977: packed-refs lock) and the narrow paths beside it');
-  assert.equal(launchOf(produceCalls).stem, join(produced.checkout, `.graphyard/launch/${produced.agentName}`), 'the request file lives in the session\'s own checkout');
+  assert.equal(launchOf(produceCalls).stem, join(produced.checkout, `.mainworks/launch/${produced.agentName}`), 'the request file lives in the session\'s own checkout');
   const producerText = promptOf(produceCalls);
   assert.ok(producerText.includes(`git worktree add --detach ${join(produced.checkout, 'checkout')} ${H}`));
   assert.ok(producerText.includes(join(produced.checkout, 'integration-managed-worktree-root.evidence.json')));
@@ -128,7 +128,7 @@ test('integration:managed-worktree-root — producer and reviewer checkouts are 
   const reviewCalls: string[][] = []; let reviewStart: string[] = [];
   const reviewed = await launchReview(root, work('GY-89'), 'reviewer-a', [], new Date().toISOString(), { headless: (command, args, options) => { reviewStart = args; return pendingHeadless(command, args, options); }, headlessStartupMs: 0, run: herdr(reviewCalls), registerLaunch: async () => ({ launch: 'fixture-launch' }), filesystem: durable, probe: fleet('reviewer') });
   assert.equal(dirname(reviewed.checkout), managed);
-  assert.match(reviewed.checkout, /\/graphyard-review-gy-89-aaaaaaa-[0-9a-f]{8}$/);
+  assert.match(reviewed.checkout, /\/mainworks-review-gy-89-aaaaaaa-[0-9a-f]{8}$/);
   assert.equal((await readReviewLedger(root)).reviews[0].checkout, reviewed.checkout);
   assert.deepEqual(reviewStart.slice(reviewStart.indexOf('--add-dir'), reviewStart.indexOf('--skip-git-repo-check')), ['--add-dir', reviewed.checkout, '--add-dir', await sharedGitDirectory(root) ?? '', '--add-dir', join(await sharedGitDirectory(root) ?? '', 'objects'), '--add-dir', join(await sharedGitDirectory(root) ?? '', 'worktrees'), '--add-dir', hostHeavyJobsDirectory()], 'the common Git directory (GY-2977: packed-refs lock) and the narrow paths beside it');
   assert.ok(reviewStart.at(-1)!.includes(`git worktree add --detach ${join(reviewed.checkout, 'checkout')} ${H}`));
@@ -144,36 +144,36 @@ test('integration:managed-worktree-root — producer and reviewer checkouts are 
   // outside every worktree, the coordinator checkout included, with nothing checked out (a codex session's own empty .agents and .codex aside, GY-1717).
   for (const own of [produced.checkout, reviewed.checkout]) {
     await assertOutsideWorktrees(root, own, 'An ephemeral checkout');
-    assert.deepEqual(await readdir(own).then(entries => entries.filter(entry => !['.git', '.graphyard', '.agents', '.codex'].includes(entry))), [], `${own} has nothing checked out`);
+    assert.deepEqual(await readdir(own).then(entries => entries.filter(entry => !['.git', '.mainworks', '.agents', '.codex'].includes(entry))), [], `${own} has nothing checked out`);
   }
-  const assignment = join(root, '.graphyard/worktrees/GY-88-1');
-  git('worktree', 'add', '-q', '-b', 'graphyard/gy-88-1', assignment, 'HEAD');
+  const assignment = join(root, '.mainworks/worktrees/GY-88-1');
+  git('worktree', 'add', '-q', '-b', 'mainworks/gy-88-1', assignment, 'HEAD');
   await occupy(git, produced.checkout);
   for (const inside of [join(root, 'proofs'), join(assignment, 'proofs'), join(produced.checkout, 'checkout', 'nested')]) {
     const misplaced = { ...config, run: { ...config.run, worktreeRoot: inside } };
     await assert.rejects(allocateManagedCheckout(root, misplaced, 'proof', 'GY-88', H, randomUUID(), durable), /The managed worktree root must be outside every worktree of the repository/);
     assert.equal(existsSync(inside), false, 'a refused root is never created');
   }
-  await assert.rejects(setupMaster(root, { url: 'https://graphyard.example', token: coordinatorToken, cliPath: launcher, credentialDirectory: join(scratch, 'credentials'), run: { worktreeRoot: join(root, 'proofs') } }, coordinatorStatus, { probe: durable }), /outside every worktree/);
+  await assert.rejects(setupMaster(root, { url: 'https://mainworks.example', token: coordinatorToken, cliPath: launcher, credentialDirectory: join(scratch, 'credentials'), run: { worktreeRoot: join(root, 'proofs') } }, coordinatorStatus, { probe: durable }), /outside every worktree/);
   assert.throws(() => masterRunSchema.parse({ worktreeRoot: 'relative/root' }), /absolute path/);
 
   // The default: inside the installation's data directory, one root per installation, never
   // derived from the temporary directory or from a variable a session runtime repoints.
-  assert.equal(dataDirectory({}), resolve(homedir(), '.local/share/graphyard'));
-  assert.equal(dataDirectory({ GRAPHYARD_DATA_HOME: '/srv/graphyard', XDG_DATA_HOME: '/elsewhere', TMPDIR: '/elsewhere' }), '/srv/graphyard');
-  assert.equal(dataDirectory({ XDG_DATA_HOME: '/account/home', TMPDIR: '/scratch' }), resolve(homedir(), '.local/share/graphyard'));
-  assert.throws(() => dataDirectory({ GRAPHYARD_DATA_HOME: 'relative' }), /absolute path/);
-  const fallback = defaultWorktreeRoot(root, 'owner/project', { GRAPHYARD_DATA_HOME: '/srv/graphyard' });
-  assert.match(fallback, /^\/srv\/graphyard\/worktrees\/project-[0-9a-f]{12}$/);
-  assert.notEqual(fallback, defaultWorktreeRoot(join(scratch, 'second-clone'), 'owner/project', { GRAPHYARD_DATA_HOME: '/srv/graphyard' }), 'two clones never reclaim each other\'s checkouts');
-  assert.equal(worktreeRoot(root, { repository: 'owner/project', run: {} }, { GRAPHYARD_DATA_HOME: '/srv/graphyard' }), fallback);
+  assert.equal(dataDirectory({}), resolve(homedir(), '.local/share/mainworks'));
+  assert.equal(dataDirectory({ MAINWORKS_DATA_HOME: '/srv/mainworks', XDG_DATA_HOME: '/elsewhere', TMPDIR: '/elsewhere' }), '/srv/mainworks');
+  assert.equal(dataDirectory({ XDG_DATA_HOME: '/account/home', TMPDIR: '/scratch' }), resolve(homedir(), '.local/share/mainworks'));
+  assert.throws(() => dataDirectory({ MAINWORKS_DATA_HOME: 'relative' }), /absolute path/);
+  const fallback = defaultWorktreeRoot(root, 'owner/project', { MAINWORKS_DATA_HOME: '/srv/mainworks' });
+  assert.match(fallback, /^\/srv\/mainworks\/worktrees\/project-[0-9a-f]{12}$/);
+  assert.notEqual(fallback, defaultWorktreeRoot(join(scratch, 'second-clone'), 'owner/project', { MAINWORKS_DATA_HOME: '/srv/mainworks' }), 'two clones never reclaim each other\'s checkouts');
+  assert.equal(worktreeRoot(root, { repository: 'owner/project', run: {} }, { MAINWORKS_DATA_HOME: '/srv/mainworks' }), fallback);
 
   // Only exact input paths may contain /tmp: the source checkout, the configured
   // managed root and the environment's data directory (including a private HOME).
   // Check the expected allocation first, then exclude it from the hardcoded-path check.
   const checkoutRoot = dirname(dirname(launcher));
-  const binding: ProducerBinding = { key: 'GY-88', id: 'id', pr: 88, sha: H, baseSha: B, policyRevision: 2, group: 'integration', proofs: ['integration:managed-worktree-root'], requestId: 'request-1', branch: 'graphyard/gy-88-1' };
-  const elsewhere = sessionCheckout('/srv/graphyard/worktrees/project-0123456789ab', 'proof', 'GY-88', H, randomUUID());
+  const binding: ProducerBinding = { key: 'GY-88', id: 'id', pr: 88, sha: H, baseSha: B, policyRevision: 2, group: 'integration', proofs: ['integration:managed-worktree-root'], requestId: 'request-1', branch: 'mainworks/gy-88-1' };
+  const elsewhere = sessionCheckout('/srv/mainworks/worktrees/project-0123456789ab', 'proof', 'GY-88', H, randomUUID());
   const configured = sessionCheckout(managed, 'proof', 'GY-88', H, binding.requestId!);
   const defaultCheckout = sessionCheckout(defaultWorktreeRoot(process.cwd(), config.repository), 'proof', 'GY-88', H, binding.requestId!);
   const previews = [
@@ -202,7 +202,7 @@ test('integration:managed-worktree-root — producer and reviewer checkouts are 
   for (const own of [produced.checkout, reviewed.checkout]) {
     const wrapper = (await import('../src/master/confinement.js')).readOnlyMountWrapper({ coordinatorRoot: root, sessionDirectory: own });
     for (const alias of ['/tmp', '/var/tmp']) {
-      assert.ok(wrapper.some((word, index) => word === '--bind' && wrapper[index + 1] === join(own, '.graphyard', 'scratch') && wrapper[index + 2] === alias), 'temporary aliases bind only the allocated session scratch');
+      assert.ok(wrapper.some((word, index) => word === '--bind' && wrapper[index + 1] === join(own, '.mainworks', 'scratch') && wrapper[index + 2] === alias), 'temporary aliases bind only the allocated session scratch');
     }
   }
 });
@@ -252,14 +252,14 @@ test('integration:ephemeral-checkout-reclaim — every checkout is removed when 
     return launched.checkout;
   };
   const reviewState = async (checkout: string) => (await readReviewLedger(root)).reviews.find(record => record.checkout === checkout)!.state;
-  const verdict = { state: 'APPROVED', reviewer: 'graphyard-reviewer[bot]', reviewId: 7, submittedAt: new Date().toISOString() };
+  const verdict = { state: 'APPROVED', reviewer: 'mainworks-reviewer[bot]', reviewId: 7, submittedAt: new Date().toISOString() };
   const reconcile = (item: Work, options: { observe?: () => any; now?: number; agents?: any[] } = {}) => reconcileReviews(root, config, { run: herdr(), observe: options.observe ?? (() => null), work: [item], agents: options.agents ?? [{ name: 'review-a', agent_status: 'working' }] as any, now: () => new Date(options.now ?? Date.now()) });
 
   const approved = await review('GY-105');
   await reconcile(work('GY-105')); assert.equal(await reviewState(approved), 'pending'); assert.ok(existsSync(approved), 'a live review keeps its checkout');
   await reconcile(work('GY-105'), { observe: () => verdict }); assert.equal(await reviewState(approved), 'completed'); gone(approved);
   const stale = await review('GY-106');
-  await reconcile(work('GY-106', { candidate: { sha: 'c'.repeat(40), baseSha: B, pr: 88, branch: 'graphyard/gy-106-1', author: 'implementer' } } as any)); assert.equal(await reviewState(stale), 'cancelled'); gone(stale);
+  await reconcile(work('GY-106', { candidate: { sha: 'c'.repeat(40), baseSha: B, pr: 88, branch: 'mainworks/gy-106-1', author: 'implementer' } } as any)); assert.equal(await reviewState(stale), 'cancelled'); gone(stale);
   const silent = await review('GY-107');
   await reconcile(work('GY-107'), { agents: [] }); await reconcile(work('GY-107'), { agents: [], now: Date.now() + reviewIdleGraceMs + 1000 }); assert.equal(await reviewState(silent), 'failed'); gone(silent);
   const lapsed = await review('GY-108');
@@ -285,9 +285,9 @@ test('integration:ephemeral-checkout-reclaim — every checkout is removed when 
   assert.equal(records.length, 10); assert.ok(records.every(record => record.checkout));
   for (const record of records.filter(entry => entry.state !== 'pending')) gone(record.checkout!);
   const pending = records.filter(record => record.state === 'pending').map(record => record.checkout!);
-  assert.deepEqual((await readdir(managed)).filter(name => name.startsWith('graphyard-')).map(name => join(managed, name)), pending);
+  assert.deepEqual((await readdir(managed)).filter(name => name.startsWith('mainworks-')).map(name => join(managed, name)), pending);
   assert.deepEqual(pending, [live.checkout]);
-  assert.doesNotMatch(registered(git), /graphyard-(proof|review)-gy-1(0\d|1[0234])-(?!.*gy-111)/);
+  assert.doesNotMatch(registered(git), /mainworks-(proof|review)-gy-1(0\d|1[0234])-(?!.*gy-111)/);
   // And the last one goes when its session does, taking the emptied root with it.
   await settle({ ...producing('GY-111', live.asked), evidence: [passing] } as any);
   gone(live.checkout);
@@ -330,23 +330,23 @@ test('integration:worktree-root-preflight — setup refuses a tmpfs or a volume 
   const scratch = await realpath(await temporaryDirectory('root-preflight'));
   const root = join(scratch, 'repository'), credentialDirectory = join(scratch, 'credentials'), managed = join(scratch, 'data/worktrees');
   (await gitRepo({ root })).git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
-  const setup = (run: Partial<MasterRun>, probe: FilesystemProbe) => setupMaster(root, { url: 'https://graphyard.example', token: coordinatorToken, cliPath: launcher, credentialDirectory, run: { worktreeRoot: managed, ...run } }, coordinatorStatus, { probe });
+  const setup = (run: Partial<MasterRun>, probe: FilesystemProbe) => setupMaster(root, { url: 'https://mainworks.example', token: coordinatorToken, cliPath: launcher, credentialDirectory, run: { worktreeRoot: managed, ...run } }, coordinatorStatus, { probe });
 
   // A tmpfs is refused with the reason and the remedy, before setup writes anything.
   await assert.rejects(setup({}, memory), (error: Error) => {
     assert.match(error.message, new RegExp(`The managed worktree root ${managed} is on a tmpfs`));
     assert.match(error.message, /held in memory and lost at the next boot/);
-    assert.match(error.message, /Set run\.worktreeRoot in \.graphyard\/master\.json \(or GRAPHYARD_DATA_HOME\) to a directory on durable storage/);
+    assert.match(error.message, /Set run\.worktreeRoot in \.mainworks\/master\.json \(or MAINWORKS_DATA_HOME\) to a directory on durable storage/);
     return true;
   });
-  assert.equal(existsSync(join(root, '.graphyard/master.json')), false, 'a refused setup made no changes');
+  assert.equal(existsSync(join(root, '.mainworks/master.json')), false, 'a refused setup made no changes');
   assert.equal(existsSync(credentialDirectory), false);
 
   // Durable storage must also have the configured minimum free, and the minimum is configurable.
   assert.equal(worktreeRootMinFreeBytes({ run: {} }), 2e9); assert.equal(worktreeRootMinFreeBytes({ run: { worktreeRootMinFreeGb: 40 } }), 40e9);
   await assert.rejects(setup({}, free(1.2e9)), /has 1\.2 GB free, below the required 2\.0 GB\. Free space on that volume, point run\.worktreeRoot at a larger one, or lower run\.worktreeRootMinFreeGb/);
   await assert.rejects(setup({ worktreeRootMinFreeGb: 40 }, free(30e9)), /has 30\.0 GB free, below the required 40\.0 GB/);
-  assert.equal(existsSync(join(root, '.graphyard/master.json')), false);
+  assert.equal(existsSync(join(root, '.mainworks/master.json')), false);
   const accepted = await setup({ worktreeRootMinFreeGb: 1 }, free(1.2e9));
   assert.deepEqual(accepted.worktreeRoot, { path: managed, freeBytes: 1.2e9, minFreeBytes: 1e9, configured: true });
   assert.equal(existsSync(managed), false, 'setup verifies the root without creating it');
@@ -372,16 +372,16 @@ test('integration:worktree-root-preflight — setup refuses a tmpfs or a volume 
 });
 
 test('unit:disk-exhaustion-message — a write that failed for want of room is reported as disk exhaustion naming the path and the remedy, wherever in the loop it failed', async () => {
-  const quota = Object.assign(new Error("EDQUOT: disk quota exceeded, mkdir '/data/worktrees/graphyard-proof-gy-88-aaaaaaa-0123abcd'"), { code: 'EDQUOT', path: '/data/worktrees/graphyard-proof-gy-88-aaaaaaa-0123abcd' });
+  const quota = Object.assign(new Error("EDQUOT: disk quota exceeded, mkdir '/data/worktrees/mainworks-proof-gy-88-aaaaaaa-0123abcd'"), { code: 'EDQUOT', path: '/data/worktrees/mainworks-proof-gy-88-aaaaaaa-0123abcd' });
   const full = Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
   const child = Object.assign(new Error('Command failed: git worktree add'), { stderr: 'pwd: write error: Disk quota exceeded\n' });
   const unrelated = new Error('connect ECONNREFUSED 127.0.0.1:5432');
 
   // The message: the condition, the path, the remedy.
   assert.match(reclaimAdvice, /^free space on the volume, then retry/);
-  assert.equal(diskExhaustionMessage(quota), `the host's disk quota is exhausted (EDQUOT) at /data/worktrees/graphyard-proof-gy-88-aaaaaaa-0123abcd: ${reclaimAdvice}`);
+  assert.equal(diskExhaustionMessage(quota), `the host's disk quota is exhausted (EDQUOT) at /data/worktrees/mainworks-proof-gy-88-aaaaaaa-0123abcd: ${reclaimAdvice}`);
   assert.equal(diskExhaustionMessage(full, '/data/worktrees'), `the volume is full (ENOSPC) at /data/worktrees: ${reclaimAdvice}`, 'a caller that knows the path names it');
-  assert.equal(diskExhaustionMessage(child, '/repo/.graphyard/worktrees/GY-88-1'), `the host's disk quota is exhausted (EDQUOT) at /repo/.graphyard/worktrees/GY-88-1: ${reclaimAdvice}`, 'a child command\'s output is the same condition');
+  assert.equal(diskExhaustionMessage(child, '/repo/.mainworks/worktrees/GY-88-1'), `the host's disk quota is exhausted (EDQUOT) at /repo/.mainworks/worktrees/GY-88-1: ${reclaimAdvice}`, 'a child command\'s output is the same condition');
   assert.equal(diskExhaustionMessage(Object.assign(new Error('rename failed'), { code: 'ENOSPC', dest: '/data/ledger.json' })), `the volume is full (ENOSPC) at /data/ledger.json: ${reclaimAdvice}`);
   assert.equal(diskExhaustionMessage(full), `the volume is full (ENOSPC): ${reclaimAdvice}`);
   assert.equal(diskExhaustionMessage(unrelated), null); assert.equal(diskExhaustion(unrelated), null);
@@ -390,7 +390,7 @@ test('unit:disk-exhaustion-message — a write that failed for want of room is r
   const wrapped = writeFailure(quota, 'Allocating a proof checkout under the managed worktree root', '/data/worktrees') as Error & { code?: string; cause?: unknown };
   assert.equal(wrapped.message, `Allocating a proof checkout under the managed worktree root failed because the host's disk quota is exhausted (EDQUOT) at /data/worktrees: ${reclaimAdvice}`);
   assert.equal(wrapped.code, 'EDQUOT'); assert.equal(wrapped.cause, quota);
-  assert.match(writeFailure(quota, 'Removing the ephemeral checkout').message, /\(EDQUOT\) at \/data\/worktrees\/graphyard-proof-gy-88-aaaaaaa-0123abcd: /, 'the path the system call reported is named when the caller gives none');
+  assert.match(writeFailure(quota, 'Removing the ephemeral checkout').message, /\(EDQUOT\) at \/data\/worktrees\/mainworks-proof-gy-88-aaaaaaa-0123abcd: /, 'the path the system call reported is named when the caller gives none');
   assert.equal(writeFailure(unrelated, 'Writing the cursor'), unrelated);
 
   // A session launch that runs out of room — Herdr's own output says so, nothing else does — is
@@ -399,7 +399,7 @@ test('unit:disk-exhaustion-message — a write that failed for want of room is r
   const config = await loadMasterConfig(root), asked = request();
   const exhausted = (_command: string, args: string[]) => { if (args[0] === 'pane' && args[1] === 'run') throw Object.assign(new Error('Command failed: herdr pane run'), { stderr: 'write error: No space left on device\n' }); return herdr()(_command, args); };
   await assert.rejects(launchProducer(root, producing('GY-88', asked), asked, config.producers[0], [], new Date().toISOString(), { run: exhausted, filesystem: durable, probe: fleet('producer') }), (error: Error) => {
-    assert.match(error.message, new RegExp(`^Launching the GY-88 producer session \\(Command failed: herdr pane run; its Herdr pane pane-1 was closed\\) failed because the volume is full \\(ENOSPC\\) at ${managed}/graphyard-proof-gy-88-aaaaaaa-[0-9a-f]{8}: `));
+    assert.match(error.message, new RegExp(`^Launching the GY-88 producer session \\(Command failed: herdr pane run; its Herdr pane pane-1 was closed\\) failed because the volume is full \\(ENOSPC\\) at ${managed}/mainworks-proof-gy-88-aaaaaaa-[0-9a-f]{8}: `));
     assert.ok(error.message.endsWith(reclaimAdvice)); return true;
   });
   const refused = await launchReview(root, work('GY-88'), 'reviewer-a', [], new Date().toISOString(), { headless: async () => { throw new Error('write error: No space left on device'); }, run: herdr(), registerLaunch: async () => ({ launch: 'fixture-launch' }), filesystem: durable, probe: fleet('reviewer') });
@@ -413,7 +413,7 @@ test('unit:disk-exhaustion-message — a write that failed for want of room is r
   const credentials = await realpath(await temporaryDirectory('exhaustion-loop'));
   {
     const token = join(credentials, 'coordinator.token'); await writeFile(token, coordinatorToken, { mode: 0o600 });
-    const config = { version: 1, url: 'https://graphyard.example', credentialFile: token, cliPath: launcher, repository: 'owner/project', baseBranch: 'main', githubAppId: 1234, hostId: 'host', masterAgentName: 'master', autoMerge: true, mergeMethod: 'merge',
+    const config = { version: 1, url: 'https://mainworks.example', credentialFile: token, cliPath: launcher, repository: 'owner/project', baseBranch: 'main', githubAppId: 1234, hostId: 'host', masterAgentName: 'master', autoMerge: true, mergeMethod: 'merge',
       workers: [{ name: 'launch', principal: 'worker-a', agentName: 'eng-a', mode: 'launch', kind: 'codex', credentialFile: token, agentArgs: [], approvals: 'auto', environment: {} }], reviewers: [], producers: [], run: masterRunSchema.parse({}) } as any;
     const ready = work('GY-88', { ready: true, stage: 'ready', epoch: 0, candidate: null, submission: null, observation: null, gates: [{ name: 'ready', passed: true, reasons: [] }] } as any);
     const base = loopEffects({ snapshot: async () => ({ work: [ready], now: new Date().toISOString() }), credentials: async () => ({ launch: { available: true, reason: null } }) });
@@ -421,7 +421,7 @@ test('unit:disk-exhaustion-message — a write that failed for want of room is r
     const direct = await runCycle(config, emptyDaemonState(config), { ...base, dispatch: async () => { throw quota; } });
     const failed = direct.actions.find(action => action.kind === 'dispatch' && action.state === 'failed')!;
     assert.match(failed.detail, /Dispatch of GY-88 to launch failed/);
-    assert.ok(failed.detail.includes(`the host's disk quota is exhausted (EDQUOT) at /data/worktrees/graphyard-proof-gy-88-aaaaaaa-0123abcd: ${reclaimAdvice}`)); once(failed.detail);
+    assert.ok(failed.detail.includes(`the host's disk quota is exhausted (EDQUOT) at /data/worktrees/mainworks-proof-gy-88-aaaaaaa-0123abcd: ${reclaimAdvice}`)); once(failed.detail);
     const already = await runCycle(config, emptyDaemonState(config), { ...base, dispatch: async () => { throw wrapped; } });
     const reported = already.actions.find(action => action.kind === 'dispatch' && action.state === 'failed')!;
     assert.ok(reported.detail.includes('at /data/worktrees: ')); once(reported.detail);
@@ -454,10 +454,10 @@ test('unit:host-verification-slots — heavy verification runs started by a sess
   // It holds its slot until the test opens the gate, so how many runs wait never depends on how fast five wrappers start.
   await writeFile(join(fakeBin, 'npm'), `#!/bin/sh\necho "start $$" >> "$RUN_LOG"\nwhile [ ! -e "$RUN_GATE" ]; do sleep 0.05; done\necho "end $$" >> "$RUN_LOG"\n`);
   await chmod(join(fakeBin, 'npm'), 0o755);
-  const environment = verificationEnvironment('owner/project', { PATH: [fakeBin, process.env.PATH].join(delimiter), GRAPHYARD_DATA_HOME: managedRoot });
-  const directory = hostHeavyJobsDirectory({ GRAPHYARD_DATA_HOME: managedRoot });
-  assert.equal(environment.GRAPHYARD_VERIFICATION_SLOTS_DIR, directory);
-  assert.equal(environment.GRAPHYARD_HEAVY_JOB_PROJECT, 'owner/project');
+  const environment = verificationEnvironment('owner/project', { PATH: [fakeBin, process.env.PATH].join(delimiter), MAINWORKS_DATA_HOME: managedRoot });
+  const directory = hostHeavyJobsDirectory({ MAINWORKS_DATA_HOME: managedRoot });
+  assert.equal(environment.MAINWORKS_VERIFICATION_SLOTS_DIR, directory);
+  assert.equal(environment.MAINWORKS_HEAVY_JOB_PROJECT, 'owner/project');
   assert.equal(environment.PATH.split(delimiter)[0], verificationBin);
   assert.ok(existsSync(join(verificationBin, 'npm')) && existsSync(join(verificationBin, 'pnpm')));
   assert.ok(!existsSync(managedRoot), 'nothing is written until a run takes a slot');
@@ -505,7 +505,7 @@ async function fiveRunsTwoSlots(scratch: string, environment: Record<string, str
   const runs = 5, gate = join(scratch, 'gate'), stderrs: string[] = Array(runs).fill('');
   const waitPattern = /waits for a host heavy-job slot: every Mainworks project on this host shares 2 at once, held by npm test \(owner\/project\) \[pid \d+/;
   const finished = Promise.all(Array.from({ length: runs }, (_, index) => new Promise<{ code: number | null; stderr: string }>(done => {
-    const child = spawn('npm', ['test'], { cwd: scratch, env: { ...process.env, ...environment, GRAPHYARD_VERIFICATION_POLL_MS: '20', ...options.extraEnv, RUN_LOG: log, RUN_GATE: gate }, stdio: ['ignore', 'ignore', 'pipe'] });
+    const child = spawn('npm', ['test'], { cwd: scratch, env: { ...process.env, ...environment, MAINWORKS_VERIFICATION_POLL_MS: '20', ...options.extraEnv, RUN_LOG: log, RUN_GATE: gate }, stdio: ['ignore', 'ignore', 'pipe'] });
     child.stderr.on('data', chunk => { stderrs[index] += chunk; });
     child.on('close', code => done({ code, stderr: stderrs[index] }));
   })));
@@ -516,7 +516,7 @@ async function fiveRunsTwoSlots(scratch: string, environment: Record<string, str
     if (waiting && !waitersNotified && options.onWaitersReady) { waitersNotified = true; await options.onWaitersReady(); }
     return waiting && (await events()).length >= 2;
   }, 'three runs report waiting and both holders start', 30_000, 20);
-  const heldWhileWaiting = heldSlots(environment.GRAPHYARD_VERIFICATION_SLOTS_DIR).length;
+  const heldWhileWaiting = heldSlots(environment.MAINWORKS_VERIFICATION_SLOTS_DIR).length;
   await writeFile(gate, '');
   return { heldWhileWaiting, outcomes: await finished, events: await events(), waitPattern };
 }
@@ -535,7 +535,7 @@ test('unit:managed-worktree-root-pinned — a holder whose run starts late still
   await mkdir(fakeBin, { recursive: true });
   await writeFile(join(fakeBin, 'npm'), `#!/bin/sh\nif mkdir "$RUN_LOG.1" 2>/dev/null; then :; elif mkdir "$RUN_LOG.2" 2>/dev/null; then while [ ! -e "$RUN_STRAGGLER" ]; do sleep 0.02; done; fi\necho "start $$" >> "$RUN_LOG"\nwhile [ ! -e "$RUN_GATE" ]; do sleep 0.02; done\necho "end $$" >> "$RUN_LOG"\n`);
   await chmod(join(fakeBin, 'npm'), 0o755);
-  const environment = verificationEnvironment('owner/project', { PATH: [fakeBin, process.env.PATH].join(delimiter), GRAPHYARD_DATA_HOME: join(scratch, 'managed') });
+  const environment = verificationEnvironment('owner/project', { PATH: [fakeBin, process.env.PATH].join(delimiter), MAINWORKS_DATA_HOME: join(scratch, 'managed') });
   const { heldWhileWaiting, outcomes, events } = await fiveRunsTwoSlots(scratch, environment, log, {
     extraEnv: { RUN_STRAGGLER: straggler },
     onWaitersReady: async () => { await new Promise(done => setTimeout(done, 50)); await writeFile(straggler, ''); },
@@ -637,7 +637,7 @@ test('unit:host-verification-slots — a sandboxed session is granted the lock d
   // Codex under workspace-write refuses `mkdir slot-N` outside its grants, and the run would go
   // ahead unbounded: every session role grants the lock directory, created before launch.
   const worktree = join(scratch, 'worktree'), directory = join(scratch, 'heavy-jobs');
-  const grant = withEnv({ GRAPHYARD_VERIFICATION_SLOTS_DIR: directory }, () => sessionSlotsGrant());
+  const grant = withEnv({ MAINWORKS_VERIFICATION_SLOTS_DIR: directory }, () => sessionSlotsGrant());
   assert.deepEqual(grant, [directory], 'the host lock directory is the only path the budget grants');
   assert.ok(existsSync(directory), 'the lock directory exists before the sandbox is asked to grant it');
 

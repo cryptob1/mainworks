@@ -111,13 +111,13 @@ test('unit:dispatch-hands-planned-files — a real dispatch hands the item to th
   await mkdir(credentials, { mode: 0o700 });
   (await gitRepo({ root })).git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
   const coordinatorStatus = (async () => new Response(JSON.stringify({ actor: { id: 'master', role: 'coordinator' }, repository: 'owner/project', baseBranch: 'main', githubAppId: 1234 }))) as typeof fetch;
-  await setupMaster(root, { url: 'https://graphyard.example', token: 'coordinator-token-'.padEnd(40, 'x'), cliPath: fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url)), credentialDirectory: credentials, herdrWorkspace: 'w1V' }, coordinatorStatus);
+  await setupMaster(root, { url: 'https://mainworks.example', token: 'coordinator-token-'.padEnd(40, 'x'), cliPath: fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url)), credentialDirectory: credentials, herdrWorkspace: 'w1V' }, coordinatorStatus);
   const master = await loadMasterConfig(root), hostId = master.hostId ?? 'unknown-host';
   const workerDirectory = join(holder, 'worker-credentials'), credentialFile = join(workerDirectory, 'worker.token');
   await mkdir(workerDirectory, { mode: 0o700 });
   await writeFile(credentialFile, 'worker-token-'.padEnd(40, 'x'), { mode: 0o600 });
   await mkdir(join(root, 'assigned'), { recursive: true });
-  const profile: WorkerProfile = { name: 'registry-worker', principal: 'graphyard-worker-1', agentName: 'eng-pi', mode: 'launch', kind: 'pi', credentialFile, agentArgs: [], approvals: 'auto', environment: {} };
+  const profile: WorkerProfile = { name: 'registry-worker', principal: 'mainworks-worker-1', agentName: 'eng-pi', mode: 'launch', kind: 'pi', credentialFile, agentArgs: [], approvals: 'auto', environment: {} };
   const item = (key: string, lane: string, paths: string[]) => workFixture({ id: `work-${key}`, key, title: 'Preference by risk', ...naming(paths), priority: 1, lane, pipeline: { reworkRounds: 0, attempts: [] } as never,
     criteria: [{ id: 'AC-2', text: 'Dispatch hands the item to the preference', proofs: ['unit:dispatch-hands-planned-files'] }], createdAt: '', updatedAt: '', stageEnteredAt: '' }) as any;
 

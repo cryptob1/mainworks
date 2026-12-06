@@ -2,53 +2,256 @@
   "id": "create-work-item",
   "title": "An operator creates a work item, finds it in the work list and releases it",
   "description": "POST /api/work creates an item with its criteria, replaying the create under the same idempotency key returns the same item, GET /api/work lists it, and POST /api/work/:id/ready releases it from the backlog. When the target is a checkout's e2e serve, its seed file is keyed by its own port, so another serve in the checkout never overwrites or removes it (GY-3666). A waiter for a host heavy-job slot names who holds it (GY-3773). A second holder takes a free slot without waiting while the first holder's ticket is still in queue/ (GY-3868). Once startup has completed, the board master status reads lists the new item (GY-4001). A CLI launched while the server serves another commit waits for the matching release instead of exiting (GY-4003). Host add offers to keep turbo or boost off across reboots, and the host row shows whether it is off (GY-4008). The planner prompt drafts a mix from the brief's bets and open questions, 7-day source growth and daily-diagnostics failures (GY-4288). On an empty board with idle builders the planner drafts again after 30 minutes instead of 2 hours (GY-4292). The planner prompt lists trial critical-path files instead of raw slowest files and reads 7-day source growth from origin/main (GY-4297). A planner run with nothing buildable files nothing, drops placeholder drafts asking to be closed, and logs one line (GY-4303). The planner wakes whenever fewer than 4 items are ready or released-and-unclaimed with free builder slots (GY-4314). The planner renders a byte-identical prompt after its prompt sections and draft paths were merged (GY-4322). Creating or revising criteria with unbounded file-set wording is refused with one line saying how to bound it (GY-4478). The master role runs on agy: role set accepts it first, the loop launches it on its home with the handover, and its limit notice fails over (GY-4966). Builder trial checks hold at most half a build machine's slots and none while waiting, so merge trials start there (GY-4969).",
-  "tags": ["api", "work"],
+  "tags": [
+    "api",
+    "work"
+  ],
   "target": "uat",
   "required": true,
   "steps": [
-    {"kind": "command", "name": "a signed-out Builder account relaunches without a strike (GY-5014)", "run": "test ! -e tests/builder-signed-out-relaunches.test.ts || node --import tsx tests/helpers/run-tests.ts tests/builder-signed-out-relaunches.test.ts", "timeoutSeconds": 180},
-    {"kind": "command", "name": "an attempt that ends without a merge or rework shows in the flow by its recorded reason (GY-5019)", "run": "test ! -e tests/attempt-endings-top-cause-pinned.test.ts || node --import tsx tests/helpers/run-tests.ts tests/attempt-endings-top-cause-pinned.test.ts", "timeoutSeconds": 300},
-    {"kind": "command", "name": "a new repository lands its first release and lead status shows the event-based minutes (GY-5018)", "run": "test ! -e tests/first-item-minutes-in-status.test.ts || node --import tsx tests/helpers/run-tests.ts tests/first-item-minutes-in-status.test.ts", "timeoutSeconds": 300},
-    {"kind": "command", "name": "idle host slots admit waiting trials before remote startup completes and the stall alarm names holders (GY-4983, GY-5023)", "run": "test ! -e tests/idle-host-slots-reclaimed.test.ts || node --import tsx tests/helpers/run-tests.ts tests/idle-host-slots-reclaimed.test.ts tests/e2e-create-work-item-admission-pinned.test.ts", "timeoutSeconds": 300},
-    {"kind": "command", "name": "a stopped trial's checkout and unowned trial checkouts older than an hour are taken back (GY-4971)", "run": "test ! -e tests/trial-checkout-removed.test.ts || node --import tsx tests/helpers/run-tests.ts tests/trial-checkout-removed.test.ts", "timeoutSeconds": 300},
-    {"kind": "command", "name": "Builder checks hold at most half a build machine and no slot while waiting (GY-4969)", "run": "test ! -e tests/builder-check-slots-yield.test.ts || node --import tsx tests/helpers/run-tests.ts tests/builder-check-slots-yield.test.ts", "timeoutSeconds": 180},
-    {"kind": "command", "name": "the master role runs on agy and fails over on its limit notice (GY-4966)", "run": "test ! -e tests/master-role-runs-on-agy.test.ts || node --import tsx tests/helpers/run-tests.ts tests/master-role-runs-on-agy.test.ts", "timeoutSeconds": 300},
-    {"kind": "command", "name": "trial shards keep their fixture root visible to confinement and their Unix sockets short (GY-4882)", "run": "test ! -e tests/shard-root-fits-socket-paths.test.ts || node --import tsx tests/helpers/run-tests.ts tests/shard-root-fits-socket-paths.test.ts", "timeoutSeconds": 120},
-    {"kind": "command", "name": "pane-change workload waits for a delayed reconnect hello (GY-4583)", "run": "test ! -e tests/master-page-ux-pane-change-under-load-pinned.test.ts || node --import tsx tests/helpers/run-tests.ts tests/master-page-ux-pane-change-under-load-pinned.test.ts", "timeoutSeconds": 300},
     {
-      "kind": "http", "name": "create the item", "method": "POST", "path": "/api/work",
-      "body": {"why": "The E2E case files work as a person would.", "simplest": "One item with the fields the case needs.", 
+      "kind": "command",
+      "name": "an existing installation switches to the Mainworks launcher",
+      "run": "node --import tsx tests/helpers/run-tests.ts tests/old-name-install-migrates.test.ts",
+      "timeoutSeconds": 300
+    },
+    {
+      "kind": "command",
+      "name": "a signed-out Builder account relaunches without a strike (GY-5014)",
+      "run": "test ! -e tests/builder-signed-out-relaunches.test.ts || node --import tsx tests/helpers/run-tests.ts tests/builder-signed-out-relaunches.test.ts",
+      "timeoutSeconds": 180
+    },
+    {
+      "kind": "command",
+      "name": "an attempt that ends without a merge or rework shows in the flow by its recorded reason (GY-5019)",
+      "run": "test ! -e tests/attempt-endings-top-cause-pinned.test.ts || node --import tsx tests/helpers/run-tests.ts tests/attempt-endings-top-cause-pinned.test.ts",
+      "timeoutSeconds": 300
+    },
+    {
+      "kind": "command",
+      "name": "a new repository lands its first release and lead status shows the event-based minutes (GY-5018)",
+      "run": "test ! -e tests/first-item-minutes-in-status.test.ts || node --import tsx tests/helpers/run-tests.ts tests/first-item-minutes-in-status.test.ts",
+      "timeoutSeconds": 300
+    },
+    {
+      "kind": "command",
+      "name": "idle host slots admit waiting trials before remote startup completes and the stall alarm names holders (GY-4983, GY-5023)",
+      "run": "test ! -e tests/idle-host-slots-reclaimed.test.ts || node --import tsx tests/helpers/run-tests.ts tests/idle-host-slots-reclaimed.test.ts tests/e2e-create-work-item-admission-pinned.test.ts",
+      "timeoutSeconds": 300
+    },
+    {
+      "kind": "command",
+      "name": "a stopped trial's checkout and unowned trial checkouts older than an hour are taken back (GY-4971)",
+      "run": "test ! -e tests/trial-checkout-removed.test.ts || node --import tsx tests/helpers/run-tests.ts tests/trial-checkout-removed.test.ts",
+      "timeoutSeconds": 300
+    },
+    {
+      "kind": "command",
+      "name": "Builder checks hold at most half a build machine and no slot while waiting (GY-4969)",
+      "run": "test ! -e tests/builder-check-slots-yield.test.ts || node --import tsx tests/helpers/run-tests.ts tests/builder-check-slots-yield.test.ts",
+      "timeoutSeconds": 180
+    },
+    {
+      "kind": "command",
+      "name": "the master role runs on agy and fails over on its limit notice (GY-4966)",
+      "run": "test ! -e tests/master-role-runs-on-agy.test.ts || node --import tsx tests/helpers/run-tests.ts tests/master-role-runs-on-agy.test.ts",
+      "timeoutSeconds": 300
+    },
+    {
+      "kind": "command",
+      "name": "trial shards keep their fixture root visible to confinement and their Unix sockets short (GY-4882)",
+      "run": "test ! -e tests/shard-root-fits-socket-paths.test.ts || node --import tsx tests/helpers/run-tests.ts tests/shard-root-fits-socket-paths.test.ts",
+      "timeoutSeconds": 120
+    },
+    {
+      "kind": "command",
+      "name": "pane-change workload waits for a delayed reconnect hello (GY-4583)",
+      "run": "test ! -e tests/master-page-ux-pane-change-under-load-pinned.test.ts || node --import tsx tests/helpers/run-tests.ts tests/master-page-ux-pane-change-under-load-pinned.test.ts",
+      "timeoutSeconds": 300
+    },
+    {
+      "kind": "http",
+      "name": "create the item",
+      "method": "POST",
+      "path": "/api/work",
+      "body": {
+        "why": "The E2E case files work as a person would.",
+        "simplest": "One item with the fields the case needs.",
         "title": "E2E case {{case}} run {{run}}",
         "description": "Created by the create-work-item E2E case.",
-        "type": "chore", "priority": 3,
-        "criteria": [{ "id": "AC-1", "text": "The target accepts work created by an E2E case", "proofs": ["e2e:create-work-item"] }],
-        "policy": { "checks": ["test"], "review": true }
+        "type": "chore",
+        "priority": 3,
+        "criteria": [
+          {
+            "id": "AC-1",
+            "text": "The target accepts work created by an E2E case",
+            "proofs": [
+              "e2e:create-work-item"
+            ]
+          }
+        ],
+        "policy": {
+          "checks": [
+            "test"
+          ],
+          "review": true
+        }
       },
       "status": 200,
-      "expect": [{ "path": "title", "equals": "E2E case {{case}} run {{run}}" }, { "path": "stage", "equals": "backlog" }, { "path": "key", "type": "string" }],
-      "save": { "id": "id", "key": "key" }
+      "expect": [
+        {
+          "path": "title",
+          "equals": "E2E case {{case}} run {{run}}"
+        },
+        {
+          "path": "stage",
+          "equals": "backlog"
+        },
+        {
+          "path": "key",
+          "type": "string"
+        }
+      ],
+      "save": {
+        "id": "id",
+        "key": "key"
+      }
     },
-    { "kind": "http", "name": "list the work", "method": "GET", "path": "/api/work", "status": 200, "expect": [{ "path": "", "includes": { "id": "{{id}}", "key": "{{key}}" } }] },
-    { "kind": "http", "name": "read the board once startup has completed", "method": "GET", "path": "/api/work-snapshot", "status": 200, "expect": [{ "path": "work", "includes": { "id": "{{id}}", "key": "{{key}}" } }] },
     {
-      "kind": "http", "name": "release the item", "method": "POST", "path": "/api/work/{{id}}/ready",
-      "body": { "reason": "Released by the create-work-item E2E case." },
+      "kind": "http",
+      "name": "list the work",
+      "method": "GET",
+      "path": "/api/work",
       "status": 200,
-      "expect": [{ "path": "key", "equals": "{{key}}" }, { "path": "ready", "equals": true }]
+      "expect": [
+        {
+          "path": "",
+          "includes": {
+            "id": "{{id}}",
+            "key": "{{key}}"
+          }
+        }
+      ]
     },
-    {"kind": "command", "name": "the served head's seed is its own port's", "run": "node --input-type=module <<'JS'\nimport{existsSync,readFileSync} from 'node:fs';\nconst target=process.env.TARGET_URL;\nconst own='.graphyard/e2e-serve-'+new URL(target).port+'.json', shared='.graphyard/e2e-serve.json';\nconst accepted=async file=>(await fetch(new URL('/api/scenarios',target),{headers:{Authorization:'Bearer '+JSON.parse(readFileSync(file,'utf8')).delivery.coordinatorToken}})).status===200;\nif(existsSync(own)&&!await accepted(own)){console.error(own+' names another serve\\'s credentials');process.exit(1);}\nif(!existsSync(own)&&existsSync(shared)&&await accepted(shared)){console.error('the served head seeds the shared '+shared+', which another serve in this checkout overwrites or removes (GY-3666)');process.exit(1);}\nJS", "timeoutSeconds": 60},
-    {"kind": "command", "name": "the CLI guide prints a topic from its per-topic file", "run": "test ! -e bin/graphyard.mjs || node bin/graphyard.mjs guide claim | grep -q 'Renew ownership at least every 30 seconds'", "timeoutSeconds": 60},
-    {"kind": "command", "name": "a waiter's wait line names the slot holder (GY-3773)", "run": "test ! -e tests/managed-worktree-root.test.ts || node --import tsx --test --test-name-pattern=GY-3773 tests/managed-worktree-root.test.ts", "timeoutSeconds": 300},
-    {"kind": "command", "name": "session and trial launches exclude reserved host CPUs (GY-4006)", "run": "test ! -e tests/reserved-cpus-excluded.test.ts || node --import tsx --test --test-name-pattern=\"launch properties\" tests/reserved-cpus-excluded.test.ts", "timeoutSeconds": 60},
-    {"kind": "command", "name": "a second holder takes the free slot while the first holder's ticket is still queued (GY-3868)", "run": "test ! -e tests/managed-worktree-root.test.ts || node --import tsx --test --test-name-pattern=GY-3868 tests/managed-worktree-root.test.ts", "timeoutSeconds": 300},
-    {"kind": "command", "name": "a CLI launched mid-deploy waits for the matching release (GY-4003)", "run": "test ! -e tests/launch-waits-for-handover.test.ts || node --import tsx --test tests/launch-waits-for-handover.test.ts", "timeoutSeconds": 300},
-    {"kind": "command", "name": "host add offers to keep turbo or boost off across reboots (GY-4008)", "run": "test ! -e tests/host-keeps-boost-off.test.ts || node --import tsx --test tests/host-keeps-boost-off.test.ts", "timeoutSeconds": 300},
-    {"kind": "command", "name": "planner prompt drafts a mix from bets, open questions, source growth and diagnostics (GY-4288)", "run": "test ! -e tests/planner-drafts-a-mix.test.ts || node --import tsx --test tests/planner-drafts-a-mix.test.ts", "timeoutSeconds": 60},
-    {"kind": "command", "name": "planner drafts again at 30 minutes on an empty board with idle builders (GY-4292)", "run": "test ! -e tests/planner-paces-with-empty-board.test.ts || node --import tsx --test tests/planner-paces-with-empty-board.test.ts", "timeoutSeconds": 60},
-    {"kind": "command", "name": "planner reads origin/main source growth (GY-4297)", "run": "test ! -e tests/planner-uses-critical-path.test.ts || node --import tsx --test tests/planner-uses-critical-path.test.ts", "timeoutSeconds": 60},
-    {"kind": "command", "name": "planner files nothing when idle and drops placeholder drafts (GY-4303)", "run": "test ! -e tests/planner-files-nothing-when-idle.test.ts || node --import tsx --test tests/planner-files-nothing-when-idle.test.ts", "timeoutSeconds": 60},
-    {"kind": "command", "name": "planner wakes when fewer than 4 items are ready with free builder slots (GY-4314)", "run": "test ! -e tests/planner-wakes-below-four-ready.test.ts || node --import tsx --test tests/planner-wakes-below-four-ready.test.ts", "timeoutSeconds": 60},
-    {"kind": "command", "name": "planner prompt stays byte-identical after the planner shrank (GY-4322)", "run": "test ! -e tests/planner-prompt-byte-identical.test.ts || node --import tsx --test tests/planner-prompt-byte-identical.test.ts", "timeoutSeconds": 60},
-    {"kind": "command", "name": "requirements checker refuses unbounded file-set criteria wording with one line saying how to bound it (GY-4478)", "run": "test ! -e tests/unbounded-criteria-refusal.test.ts || node --import tsx --test tests/unbounded-criteria-refusal.test.ts", "timeoutSeconds": 60}
+    {
+      "kind": "http",
+      "name": "read the board once startup has completed",
+      "method": "GET",
+      "path": "/api/work-snapshot",
+      "status": 200,
+      "expect": [
+        {
+          "path": "work",
+          "includes": {
+            "id": "{{id}}",
+            "key": "{{key}}"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "http",
+      "name": "release the item",
+      "method": "POST",
+      "path": "/api/work/{{id}}/ready",
+      "body": {
+        "reason": "Released by the create-work-item E2E case."
+      },
+      "status": 200,
+      "expect": [
+        {
+          "path": "key",
+          "equals": "{{key}}"
+        },
+        {
+          "path": "ready",
+          "equals": true
+        }
+      ]
+    },
+    {
+      "kind": "command",
+      "name": "the served head's seed is its own port's",
+      "run": "node --input-type=module <<'JS'\nimport{existsSync,readFileSync} from 'node:fs';\nconst target=process.env.TARGET_URL;\nconst own='.mainworks/e2e-serve-'+new URL(target).port+'.json', shared='.mainworks/e2e-serve.json';\nconst accepted=async file=>(await fetch(new URL('/api/scenarios',target),{headers:{Authorization:'Bearer '+JSON.parse(readFileSync(file,'utf8')).delivery.coordinatorToken}})).status===200;\nif(existsSync(own)&&!await accepted(own)){console.error(own+' names another serve\\'s credentials');process.exit(1);}\nif(!existsSync(own)&&existsSync(shared)&&await accepted(shared)){console.error('the served head seeds the shared '+shared+', which another serve in this checkout overwrites or removes (GY-3666)');process.exit(1);}\nJS",
+      "timeoutSeconds": 60
+    },
+    {
+      "kind": "command",
+      "name": "the CLI guide prints a topic from its per-topic file",
+      "run": "test ! -e bin/mainworks.mjs || node bin/mainworks.mjs guide claim | grep -q 'Renew ownership at least every 30 seconds'",
+      "timeoutSeconds": 60
+    },
+    {
+      "kind": "command",
+      "name": "a waiter's wait line names the slot holder (GY-3773)",
+      "run": "test ! -e tests/managed-worktree-root.test.ts || node --import tsx --test --test-name-pattern=GY-3773 tests/managed-worktree-root.test.ts",
+      "timeoutSeconds": 300
+    },
+    {
+      "kind": "command",
+      "name": "session and trial launches exclude reserved host CPUs (GY-4006)",
+      "run": "test ! -e tests/reserved-cpus-excluded.test.ts || node --import tsx --test --test-name-pattern=\"launch properties\" tests/reserved-cpus-excluded.test.ts",
+      "timeoutSeconds": 60
+    },
+    {
+      "kind": "command",
+      "name": "a second holder takes the free slot while the first holder's ticket is still queued (GY-3868)",
+      "run": "test ! -e tests/managed-worktree-root.test.ts || node --import tsx --test --test-name-pattern=GY-3868 tests/managed-worktree-root.test.ts",
+      "timeoutSeconds": 300
+    },
+    {
+      "kind": "command",
+      "name": "a CLI launched mid-deploy waits for the matching release (GY-4003)",
+      "run": "test ! -e tests/launch-waits-for-handover.test.ts || node --import tsx --test tests/launch-waits-for-handover.test.ts",
+      "timeoutSeconds": 300
+    },
+    {
+      "kind": "command",
+      "name": "host add offers to keep turbo or boost off across reboots (GY-4008)",
+      "run": "test ! -e tests/host-keeps-boost-off.test.ts || node --import tsx --test tests/host-keeps-boost-off.test.ts",
+      "timeoutSeconds": 300
+    },
+    {
+      "kind": "command",
+      "name": "planner prompt drafts a mix from bets, open questions, source growth and diagnostics (GY-4288)",
+      "run": "test ! -e tests/planner-drafts-a-mix.test.ts || node --import tsx --test tests/planner-drafts-a-mix.test.ts",
+      "timeoutSeconds": 60
+    },
+    {
+      "kind": "command",
+      "name": "planner drafts again at 30 minutes on an empty board with idle builders (GY-4292)",
+      "run": "test ! -e tests/planner-paces-with-empty-board.test.ts || node --import tsx --test tests/planner-paces-with-empty-board.test.ts",
+      "timeoutSeconds": 60
+    },
+    {
+      "kind": "command",
+      "name": "planner reads origin/main source growth (GY-4297)",
+      "run": "test ! -e tests/planner-uses-critical-path.test.ts || node --import tsx --test tests/planner-uses-critical-path.test.ts",
+      "timeoutSeconds": 60
+    },
+    {
+      "kind": "command",
+      "name": "planner files nothing when idle and drops placeholder drafts (GY-4303)",
+      "run": "test ! -e tests/planner-files-nothing-when-idle.test.ts || node --import tsx --test tests/planner-files-nothing-when-idle.test.ts",
+      "timeoutSeconds": 60
+    },
+    {
+      "kind": "command",
+      "name": "planner wakes when fewer than 4 items are ready with free builder slots (GY-4314)",
+      "run": "test ! -e tests/planner-wakes-below-four-ready.test.ts || node --import tsx --test tests/planner-wakes-below-four-ready.test.ts",
+      "timeoutSeconds": 60
+    },
+    {
+      "kind": "command",
+      "name": "planner prompt stays byte-identical after the planner shrank (GY-4322)",
+      "run": "test ! -e tests/planner-prompt-byte-identical.test.ts || node --import tsx --test tests/planner-prompt-byte-identical.test.ts",
+      "timeoutSeconds": 60
+    },
+    {
+      "kind": "command",
+      "name": "requirements checker refuses unbounded file-set criteria wording with one line saying how to bound it (GY-4478)",
+      "run": "test ! -e tests/unbounded-criteria-refusal.test.ts || node --import tsx --test tests/unbounded-criteria-refusal.test.ts",
+      "timeoutSeconds": 60
+    }
   ]
 }

@@ -18,14 +18,14 @@ async function repository(branch: string) {
   const hook = join(work, '.git', 'hooks', 'pre-push');
   await writeFile(hook, `#!/bin/sh\nprintf 'attempt\\n' >> ${JSON.stringify(attempts)}\nexit 1\n`);
   await chmod(hook, 0o755);
-  await writeFile(join(work, '.gitignore'), '.graphyard/\n');
+  await writeFile(join(work, '.gitignore'), '.mainworks/\n');
   git('add', '.gitignore'); git('commit', '-q', '-m', 'two');
   return { attempts, head: git('rev-parse', 'HEAD'), work };
 }
 
 test('unit:complete-explicit-head-no-push — complete GY-N EPOCH --head SHA attempts no git push and submits the head even though every push would fail', async () => {
   const { completeCommand } = await import('../src/cli/complete.js');
-  const { attempts, head, work } = await repository('graphyard/gy-1-1');
+  const { attempts, head, work } = await repository('mainworks/gy-1-1');
   const calls: { path: string; body: unknown }[] = [], printed: any[] = [];
   const context = {
     args: ['1', '--head', head],

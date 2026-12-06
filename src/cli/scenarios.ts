@@ -15,7 +15,7 @@ function flags(args: string[]) {
     const arg = args[index];
     if (!arg.startsWith('--')) { positional.push(arg); continue; }
     const [name, inline] = arg.slice(2).split(/=(.*)/s, 2);
-    if (name === 'token') throw new Error('An E2E run never takes a token as an argument: set GRAPHYARD_TOKEN or pass --token-file FILE');
+    if (name === 'token') throw new Error('An E2E run never takes a token as an argument: set MAINWORKS_TOKEN or pass --token-file FILE');
     values.set(name, inline ?? (switches.has(name) ? 'true' : args[++index] ?? ''));
   }
   return { positional, one: (name: string) => values.get(name) };
@@ -56,12 +56,12 @@ async function e2e(context: CliContext) {
   if (!selected.length) throw new Error('No E2E case matches that selection');
   const tokenFile = options.one('token-file');
   const token = tokenFile ? await readCredentialFile(resolve(tokenFile)) : await context.individualToken();
-  if (!token) throw new Error('An E2E run needs the target\'s token: set GRAPHYARD_TOKEN or pass --token-file FILE');
+  if (!token) throw new Error('An E2E run needs the target\'s token: set MAINWORKS_TOKEN or pass --token-file FILE');
   const runId = randomUUID();
   const report = await runCases(selected, { url, token, runId, environment: options.one('environment'),
     stepTimeoutMs: count(options.one('step-timeout'), 'step-timeout', 30, 3600) * 1000, retries: count(options.one('retries'), 'retries', 0, 5) });
   if (options.one('no-record') === undefined) await recordRuns(api, selected, report);
-  const out = resolve(options.one('report') ?? join(tmpdir(), `graphyard-e2e-report-${runId}.json`));
+  const out = resolve(options.one('report') ?? join(tmpdir(), `mainworks-e2e-report-${runId}.json`));
   await writeFile(out, `${JSON.stringify(report, null, 2)}\n`);
   console.log(summarize(report));
   console.log(`Report: ${out}`);
@@ -82,7 +82,7 @@ export const scenarioCommands = defineCommands([
       '  e2e sync                     Register each case as a scenario revision (operator)',
       '  e2e run CASE|--tag TAG|--target uat|--all --url URL [--token-file FILE] [--retries N]',
       '          [--step-timeout SECONDS] [--environment NAME] [--report FILE] [--no-record]',
-      '                               Run cases against URL with GRAPHYARD_TOKEN or the token file,',
+      '                               Run cases against URL with MAINWORKS_TOKEN or the token file,',
       '                               write a JSON report, record each run; non-zero if any fails',
       '  e2e record REPORT.json       Sync the report\'s cases and record its runs (operator)',
     ],

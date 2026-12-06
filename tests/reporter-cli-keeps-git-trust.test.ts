@@ -15,11 +15,11 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 // command. The child environment now keeps the host's git trust; this pin fails without that.
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const cli = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const cli = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 
 test('unit:reporter-identity-pinned — the reporter test\'s CLI children keep the host\'s git trust, so on a shard the CLI still reads its own release', async () => {
   const file = await readFile(fileURLToPath(new URL('./reporter-identity.test.ts', import.meta.url)), 'utf8');
-  assert.match(file, /GRAPHYARD_TOKEN_FILE: tokenFile, \.\.\.hostGitTrust\(\)/, 'the reporter child environment keeps the host git trust');
+  assert.match(file, /MAINWORKS_TOKEN_FILE: tokenFile, \.\.\.hostGitTrust\(\)/, 'the reporter child environment keeps the host git trust');
 
   // The shard's condition, with git's own knob: a user that does not own the checkout, trusted only by the shim's environment.
   const home = await temporaryDirectory('reporter-pinned-home');

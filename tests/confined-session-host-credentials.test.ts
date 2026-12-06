@@ -23,10 +23,10 @@ const hostProbe: MaskProbe = (command, args) => execFileSync(command, args, { en
 
 async function fixture(home: string) {
   // The repository declares its own extra mask path, home-relative.
-  const { root } = await gitRepo({ root: join(home, 'code', 'project'), message: 'seed', files: { 'graphyard.json': JSON.stringify({ confinement: { maskPaths: ['~/.config/huck'] } }), '.gitignore': '.graphyard/\n', 'test.js': 'console.log(\'the fixture test passes\');\n' } });
-  const worktree = join(root, '.graphyard', 'worktrees', 'gy-1-1');
+  const { root } = await gitRepo({ root: join(home, 'code', 'project'), message: 'seed', files: { 'mainworks.json': JSON.stringify({ confinement: { maskPaths: ['~/.config/huck'] } }), '.gitignore': '.mainworks/\n', 'test.js': 'console.log(\'the fixture test passes\');\n' } });
+  const worktree = join(root, '.mainworks', 'worktrees', 'gy-1-1');
   mkdirSync(dirname(worktree), { recursive: true });
-  git(root, 'worktree', 'add', '-q', '-b', 'graphyard/gy-1-1', worktree, 'main');
+  git(root, 'worktree', 'add', '-q', '-b', 'mainworks/gy-1-1', worktree, 'main');
   for (const [key, value] of [['user.email', 'w@t'], ['user.name', 'Worker']]) git(worktree, 'config', key, value);
   // The base tip the worker's sync merges.
   writeFileSync(join(root, 'advance.md'), 'advanced on main\n');
@@ -35,7 +35,7 @@ async function fixture(home: string) {
   git(root, 'update-ref', 'refs/remotes/origin/main', git(root, 'rev-parse', 'HEAD'));
   prepareConfinedGitPaths(root);
 
-  const configHome = join(home, '.config', 'graphyard'), install = join(configHome, 'own-install');
+  const configHome = join(home, '.config', 'mainworks'), install = join(configHome, 'own-install');
   const masterToken = join(install, 'tokens', 'master.token'), workerToken = join(install, 'workers', 'worker.token');
   const reviewBinding = join(install, 'reviewers', 'sessions', 'review-1');
   const ownAccount = join(home, '.coding_agents', 'claude-a'), otherAccount = join(home, '.coding_agents', 'claude-b');
@@ -71,8 +71,8 @@ test('e2e:confined-session-host-credentials — under real bwrap a worker and a 
   // The fixture HOME lives in this checkout, not the host's tmpdir: the sandbox replaces /tmp with
   // its own scratch, which would hide the fixture's credentials whatever the mask did.
   const checkout = dirname(dirname(fileURLToPath(import.meta.url)));
-  mkdirSync(join(checkout, '.graphyard'), { recursive: true });
-  const home = await temporaryDirectory('confined-session-home', join(checkout, '.graphyard'));
+  mkdirSync(join(checkout, '.mainworks'), { recursive: true });
+  const home = await temporaryDirectory('confined-session-home', join(checkout, '.mainworks'));
   const restoreHome = patchEnv({ HOME: home });
   try {
     const f = await fixture(home);
@@ -95,8 +95,8 @@ test('e2e:confined-session-host-credentials — under real bwrap a worker and a 
       `import { completeCommand } from ${JSON.stringify(join(checkout, 'src', 'cli', 'complete.js'))};`,
       'const tree = process.env.WORKER_TREE;',
       'process.chdir(tree);',
-      'const token = readFileSync(process.env.GRAPHYARD_TOKEN_FILE, "utf8").trim();',
-      'const work = { id: "id-1", key: "GY-1", workspaces: [{ epoch: 1, branch: "graphyard/gy-1-1", host: "test-host", path: tree }], lease: { epoch: 1 } };',
+      'const token = readFileSync(process.env.MAINWORKS_TOKEN_FILE, "utf8").trim();',
+      'const work = { id: "id-1", key: "GY-1", workspaces: [{ epoch: 1, branch: "mainworks/gy-1-1", host: "test-host", path: tree }], lease: { epoch: 1 } };',
       'const printed = [];',
       'await syncWork({ api: async () => ({ baseBranch: "main" }), print: value => printed.push(value) }, work);',
       'console.log(`WORKER-SYNC ${JSON.stringify(printed.at(-1))}`);',
@@ -107,14 +107,14 @@ test('e2e:confined-session-host-credentials — under real bwrap a worker and a 
       'console.log(`WORKER-COMPLETE ${token.length} ${calls.join(",")}`);',
     ].join('\n'));
     const flow = [
-      'test "$(cat "$GRAPHYARD_TOKEN_FILE")" = "$3" && echo OWN-TOKEN-READABLE',
+      'test "$(cat "$MAINWORKS_TOKEN_FILE")" = "$3" && echo OWN-TOKEN-READABLE',
       'test -r "$2/.credentials.json" && touch "$2/launch-state" && echo LOGIN-USABLE',
       'printf \'worker change\\n\' > "$1/worker.txt" && git -C "$1" add worker.txt flow-driver.mjs && git -C "$1" commit -qm "the worker change" && echo GIT-COMMIT-OK',
       'cd "$4" && WORKER_TREE="$1" node --import tsx "$1/flow-driver.mjs" || echo FLOW-FAILED',
       'cd "$1" && node test.js',
     ].join('\n');
     const ran = spawnSync(worker.wrapper[0], [...worker.wrapper.slice(1), '/bin/sh', '-c', flow, 'sh', f.worktree, f.ownAccount, ownToken, checkout],
-      { encoding: 'utf8', timeout: 240_000, killSignal: 'SIGKILL', env: { ...process.env, GRAPHYARD_TOKEN_FILE: f.workerToken } });
+      { encoding: 'utf8', timeout: 240_000, killSignal: 'SIGKILL', env: { ...process.env, MAINWORKS_TOKEN_FILE: f.workerToken } });
     const output = ran.stdout + '\n' + ran.stderr;
     assert.equal(ran.status, 0, `the confined worker ran: ${output.slice(-800)}`);
     for (const marker of ['OWN-TOKEN-READABLE', 'LOGIN-USABLE', 'GIT-COMMIT-OK', 'the fixture test passes', `WORKER-COMPLETE ${ownToken.length} work/id-1/submit`])

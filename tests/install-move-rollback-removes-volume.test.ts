@@ -141,13 +141,13 @@ test('integration:install-move-rollback-removes-volume — rollback removes targ
   const targetContainers = join(scratch, 'target-containers');
   const installId = installIdFor('owner/project');
   const directory = installDirectory(installId, configHome);
-  const volume = `graphyard-${installId}_graphyard-data`;
+  const volume = `mainworks-${installId}_mainworks-data`;
   const movedPort = await reserveEphemeralPort();
 
   const { root, units, recorded, accountHost } = await moveFixture(scratch, { url, admin, token, configHome });
   const movedCommit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
   await mkdir(join(directory, 'compose'), { recursive: true });
-  await writeFile(join(directory, 'compose', 'compose.yaml'), `name: graphyard-${installId}
+  await writeFile(join(directory, 'compose', 'compose.yaml'), `name: mainworks-${installId}
 services:
   db:
     image: postgres:17-alpine
@@ -237,7 +237,6 @@ services:
     const { stdout: planStdout } = await withEnv({
       PATH: `${sourceBin}:${basePath}`,
       MAINWORKS_CONFIG_HOME: configHome,
-      GRAPHYARD_CONFIG_HOME: configHome,
       FAKE_TARGET_BIN: targetBin,
       FAKE_TARGET_LOG: retryLog,
       FAKE_TARGET_VOLUMES: targetVolumes,

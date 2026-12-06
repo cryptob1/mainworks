@@ -87,7 +87,7 @@ writeFileSync(join(home, '.credentials.json'), JSON.stringify(credentials));
 appendFileSync(${JSON.stringify(seen)}, JSON.stringify(home) + '\\n');
 console.log('[]');
 `, { mode: 0o755 });
-    const config = loopConfig({ url: plane.url, hostId: 'host-b', credentialFile: masterTokenFile, cliPath: fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url)), masterAgentName: 'master-b', loginHome: { tokenFile: loginHomeTokenFile } });
+    const config = loopConfig({ url: plane.url, hostId: 'host-b', credentialFile: masterTokenFile, cliPath: fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url)), masterAgentName: 'master-b', loginHome: { tokenFile: loginHomeTokenFile } });
     let calls = 0;
     let executionError: unknown;
     const headless: HeadlessExec = async (command, args, options) => {
@@ -126,7 +126,7 @@ for (const native of [false, true]) test(`integration:login-home-every-role-borr
   const dir = await temporaryDirectory('login-home-token-mask');
   const parent = dirname(dir);
   const home = join(dir, 'home'), checkout = join(dir, 'checkout'), configHome = join(home, '.config', 'installation');
-  const defaults = [join(home, '.config', 'mainworks', 'login-home.token'), join(home, '.config', 'graphyard', 'login-home.token')];
+  const defaults = [join(home, '.config', 'mainworks', 'login-home.token'), join(home, '.config', 'mainworks', 'login-home.token')];
   const override = join(home, 'external', 'login-home.token'), configured = join(home, 'configured', 'login-home.token');
   // The worker token sits in the checkout, which the session keeps wherever it lives.
   const own = join(checkout, 'worker', 'token'), blank = join(dir, 'blank');
@@ -136,8 +136,8 @@ for (const native of [false, true]) test(`integration:login-home-every-role-borr
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, path === own ? 'worker-token' : 'login-home-secret', { mode: path === blank ? 0 : 0o600 });
   }
-  for (const key of ['MAINWORKS_LOGIN_HOME_TOKEN_FILE', 'GRAPHYARD_LOGIN_HOME_TOKEN_FILE']) {
-    await withEnv({ HOME: home, MAINWORKS_LOGIN_HOME_TOKEN_FILE: undefined, GRAPHYARD_LOGIN_HOME_TOKEN_FILE: undefined, [key]: override }, async () => {
+  for (const key of ['MAINWORKS_LOGIN_HOME_TOKEN_FILE', 'MAINWORKS_LOGIN_HOME_TOKEN_FILE']) {
+    await withEnv({ HOME: home, MAINWORKS_LOGIN_HOME_TOKEN_FILE: undefined, [key]: override }, async () => {
       for (const config of [{}, { loginHome: { tokenFile: configured } }]) {
         const secrets = [...defaults, override, ...(config.loginHome ? [configured] : [])];
         const masks = [credentialMaskFor(config, { credentialFile: own }, configHome), masterCredentialMask(config, [], configHome)];

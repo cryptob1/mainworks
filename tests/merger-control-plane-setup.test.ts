@@ -51,12 +51,12 @@ test('unit:agents-block-control-plane — the AGENTS.md worker block says comple
   assert.match(guideText('complete'), /Make `complete` your last action: do not heartbeat or edit after it\./);
   assert.equal(managedInstructions(block), block, 'regenerating keeps it exactly once');
   const agents = await readFile(join(import.meta.dirname, '../AGENTS.md'), 'utf8');
-  assert.ok(!/uses Mainworks at \S+ for ownership/.test(agents), 'this repository\'s AGENTS.md names no server: the origin lives in ignored .graphyard/connection.json (GY-2240)');
+  assert.ok(!/uses Mainworks at \S+ for ownership/.test(agents), 'this repository\'s AGENTS.md names no server: the origin lives in ignored .mainworks/connection.json (GY-2240)');
   assert.equal(managedInstructions(agents), agents, 'this repository\'s AGENTS.md is the rendering, regenerated to match');
 });
 
 test('unit:agents-block-control-plane — master init (with no GitHub App), worker init and init --apply write the --head block whatever merger the status reports', async () => {
-  const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+  const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
   const expected = managedInstructions('');
   const repository = async (label: string) => {
     const { root, git } = await gitRepo({ label });
@@ -70,11 +70,11 @@ test('unit:agents-block-control-plane — master init (with no GitHub App), work
 
   const worker = await repository('merger-worker-init');
   const fetcher = (async () => new Response(JSON.stringify({ actor: { id: 'worker-a', role: 'worker' }, repository: 'owner/project', mergeWriter: { merger: 'github' } }))) as typeof fetch;
-  await setupRepository(worker, { url: 'https://graphyard.example', cliPath: launcher, hostId: 'host-a', token: 'worker-token-'.padEnd(40, 'x') }, { fetcher });
+  await setupRepository(worker, { url: 'https://mainworks.example', cliPath: launcher, hostId: 'host-a', token: 'worker-token-'.padEnd(40, 'x') }, { fetcher });
   assert.equal(await readFile(join(worker, 'AGENTS.md'), 'utf8'), expected, 'worker init writes the --head block');
 
   const applied = await repository('merger-apply');
-  const proposal = await scanProposal(applied, { url: 'https://graphyard.example', runtimes: [] });
-  await applyProposal(applied, proposal, { url: 'https://graphyard.example', installed: { directory: '/tmp/mainworks-install-fixture', githubApp: { appId: 1, slug: 'graphyard-owner-project' } } });
+  const proposal = await scanProposal(applied, { url: 'https://mainworks.example', runtimes: [] });
+  await applyProposal(applied, proposal, { url: 'https://mainworks.example', installed: { directory: '/tmp/mainworks-install-fixture', githubApp: { appId: 1, slug: 'mainworks-owner-project' } } });
   assert.equal(await readFile(join(applied, 'AGENTS.md'), 'utf8'), expected, 'init --apply writes the --head block');
 });

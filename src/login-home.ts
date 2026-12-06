@@ -56,7 +56,7 @@ function writeConversationFiles(dir: string, files: Record<string, unknown>, pru
 
 /** Default 0600 bearer token file shared between the login home and linked Lead machines. */
 export const defaultLoginHomeTokenFile = (home = homedir()) => {
-  const preferred = join(home, '.config', 'mainworks', 'login-home.token'), legacy = join(home, '.config', 'graphyard', 'login-home.token');
+  const preferred = join(home, '.config', 'mainworks', 'login-home.token'), legacy = join(home, '.config', 'mainworks', 'login-home.token');
   return !existsSync(preferred) && existsSync(legacy) ? legacy : preferred;
 };
 

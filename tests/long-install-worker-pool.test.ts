@@ -33,19 +33,19 @@ import { apiOk } from './helpers/api.js';
 // but growWorkerPool named the second profile's session inspecthoa-hwd-backend-claude-1-2, 33 characters,
 // which the profile schema refuses, so the pool stayed at one profile and the failure was only a journal line.
 setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
 const admin: Principal = { id: 'owner', role: 'admin', sessionKind: 'human' };
 const worker: Principal = { id: 'inspecthoa-hwd-backend-claude-1', role: 'worker' };
 const token = (principal: Principal) => `${principal.id}-token-${'x'.repeat(32)}`;
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const first = { name: 'claude-1', principal: worker.id, agentName: 'inspecthoa-hwd-backend-claude-1', mode: 'launch' as const, kind: 'claude' as const };
 const existing = { name: 'hand-configured', principal: 'hand-configured', agentName: 'hand-configured', mode: 'existing' as const };
 let store: Store, engine: Engine, root: string, url: string, credentialFile: string;
 
 useTestStore('long-install-worker-pool', { credentials: [coordinator, admin, worker].map(principal => ({ ...principal, token: token(principal) })) }, async ctx => {
   ({ store, engine, url } = ctx);
-  await mkdir(join(process.cwd(), '.graphyard'), { recursive: true });
-  const scratch = await temporaryDirectory('long-install-worker-pool', join(process.cwd(), '.graphyard'));
+  await mkdir(join(process.cwd(), '.mainworks'), { recursive: true });
+  const scratch = await temporaryDirectory('long-install-worker-pool', join(process.cwd(), '.mainworks'));
   root = await temporaryDirectory('coordinator', scratch);
   engine.gitRunner = gitRunnerFor(root);
   const { git } = await gitRepo({ root, files: { 'README.md': 'Fixture.\n' } });

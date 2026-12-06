@@ -92,7 +92,6 @@ exit 0`,
   //    names it in the summary, and leaves mappings for other ports untouched.
   const { stdout } = await withEnv({
     PATH: envPath,
-    GRAPHYARD_CONFIG_HOME: configHome,
     MAINWORKS_CONFIG_HOME: configHome,
     XDG_CONFIG_HOME: configHome,
     FAKE_TARGET_BIN: targetBin,

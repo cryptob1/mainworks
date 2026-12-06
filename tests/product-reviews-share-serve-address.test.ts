@@ -19,7 +19,7 @@ const fx = useProductReviewFixture('product-reviews-share-serve-address', {
   files: { 'README.md': 'project\n' },
   async setup({ root, commit }) {
     // Two heads, each served by its own command on the one address both declare.
-    await writeFile(join(root, 'graphyard.json'), JSON.stringify({ e2e: { serve: { command: 'node serve-it.mjs', url: serveUrl, readySeconds: 30 } } }, null, 2));
+    await writeFile(join(root, 'mainworks.json'), JSON.stringify({ e2e: { serve: { command: 'node serve-it.mjs', url: serveUrl, readySeconds: 30 } } }, null, 2));
     const serveIt = (marker: string) => `import { createServer } from 'node:http';
 createServer((request, response) => { response.writeHead(200, { 'content-type': 'text/html' }); response.end('<h1>candidate-marker: ${marker}</h1>'); }).listen(${servePort}, '127.0.0.1');
 `;

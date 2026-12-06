@@ -47,7 +47,7 @@ test('unit:ready-gate-applies-filing-rules — an unclaimed item filed before th
 });
 
 test('unit:ready-gate-applies-filing-rules — a claimed item keeps its lease and is not refused, and a submitted one is not touched', () => {
-  const lease = { owner: 'graphyard-claude-1', epoch: 1, expiresAt: new Date(now.getTime() + 60_000).toISOString() };
+  const lease = { owner: 'mainworks-claude-1', epoch: 1, expiresAt: new Date(now.getTime() + 60_000).toISOString() };
   const claimed = item({ epoch: 1, lease, stage: 'build' });
   assert.equal(readyGate(claimed).passed, true, 'a live lease is not refused mid-flight');
   assert.equal(readyGate(item({ submission: { epoch: 1, pr: 7 } })).passed, true, 'a submitted item is not touched');
@@ -71,7 +71,7 @@ test('unit:ready-gate-applies-filing-rules — the refusal reads plainly, and an
   const status = plainStatus(graded(item()), now.getTime());
   assert.match(status.sentence, /Stuck: the change owes an end-to-end proof/i);
   assert.equal(status.tone, 'stuck');
-  for (const reason of [readyGate(item()).reasons[0], 'e2e:home-shows-change has no way to serve a head: declare "e2e": { "serve": { "command", "url", "readySeconds" } } in graphyard.json, or declare a previewable application in delivery.applications']) {
+  for (const reason of [readyGate(item()).reasons[0], 'e2e:home-shows-change has no way to serve a head: declare "e2e": { "serve": { "command", "url", "readySeconds" } } in mainworks.json, or declare a previewable application in delivery.applications']) {
     const plain = plainReason(reason, 'ready', now.getTime());
     assert.equal(plain.known, true, `no plain reading for "${reason}"`);
     assert.equal(plain.stuck, true, `"${reason}" clears only when somebody answers it`);

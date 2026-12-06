@@ -29,7 +29,7 @@ export const askCommands = defineCommands([{
     const explicitKind = setting('ASK_RUNTIME') ?? null;
     const bound = Number(setting('ASK_TIMEOUT_SECONDS') ?? 600);
     if (explicitKind && !(explicitKind in investigatorReadOnlyArgs)) {
-      throw new Error(`GRAPHYARD_ASK_RUNTIME must be one of ${Object.keys(investigatorReadOnlyArgs).join(', ')}`);
+      throw new Error(`MAINWORKS_ASK_RUNTIME must be one of ${Object.keys(investigatorReadOnlyArgs).join(', ')}`);
     }
     const host = individualHostId();
 

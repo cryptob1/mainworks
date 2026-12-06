@@ -13,7 +13,7 @@ const moved = [
   'on an AppArmor host up loads the `mainworks-trial` profile with sudo',
   'Workers and reviewers run headless, logged per item (`mainworks guide runtimes`)',
   'Where a SAML organization or org policy blocks deploy keys, `--push-auth gh` pushes with your gh login instead of a deploy key',
-  'Verified deploys publish `@cryptob1/graphyard` with npm OIDC provenance plus both GHCR images via Actions — no host publish token',
+  'Verified deploys publish `@cryptob1/mainworks` with npm OIDC provenance plus both GHCR images via Actions — no host publish token',
 ];
 
 test('e2e:readme-landing-budget — README is at most 850 words, links the setup guide, and the guide carries every fact moved out of the README', () => {

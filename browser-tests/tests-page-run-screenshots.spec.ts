@@ -58,7 +58,7 @@ test('e2e:tests-page-run-screenshots — Tests page shows expandable Evidence & 
       steps: ['open checkout', 'verify confirmation'],
       expected: ['confirmation is shown'],
       environment: 'uat',
-      runner: 'graphyard-e2e',
+      runner: 'mainworks-e2e',
       testPath: 'e2e/cases/checkout-evidence.json',
       tags: ['ui'],
       required: true,

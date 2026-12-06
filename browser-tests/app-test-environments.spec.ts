@@ -44,8 +44,8 @@ test('e2e:app-test-environments — the Tests view\'s Where tests run block show
   });
   // The checkout the control plane serves: a declared environment, the loop's environment state and its batch gate record.
   const checkout = await temporaryDirectory('app-test-environments-ui');
-  mkdirSync(join(checkout, '.graphyard'), { recursive: true });
-  writeFileSync(join(checkout, 'graphyard.json'), JSON.stringify({ e2e: { environments: { staging: { up: 'sh env/up.sh', down: 'sh env/down.sh', list: 'sh env/list.sh', maxConcurrent: 2 } } } }));
+  mkdirSync(join(checkout, '.mainworks'), { recursive: true });
+  writeFileSync(join(checkout, 'mainworks.json'), JSON.stringify({ e2e: { environments: { staging: { up: 'sh env/up.sh', down: 'sh env/down.sh', list: 'sh env/list.sh', maxConcurrent: 2 } } } }));
   const at = new Date(FIXED_NOW - 5 * 60_000).toISOString();
   writeFileSync(environmentStatePath(checkout), JSON.stringify({
     instances: [{ environment: 'staging', runId: 'gy-stranded', instance: 'inst-stranded', commit, url: 'https://staging.example.test', loop: 'old', at }],

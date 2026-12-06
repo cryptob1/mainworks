@@ -95,7 +95,7 @@ useTestStore('lead-rework-cause-separate', { repository: 'owner/game', credentia
 });
 
 test('integration:lead-rework-cause-separate — real engine rework writes separate Lead rework from review verdict in readFlow', async () => {
-  const master: Principal = { id: 'graphyard-master-game-operator', role: 'operator-agent', scope: { repositories: ['owner/game'], workItems: ['*'] } };
+  const master: Principal = { id: 'mainworks-master-game-operator', role: 'operator-agent', scope: { repositories: ['owner/game'], workItems: ['*'] } };
   let work = await engine.execute(master, 'create', null, { reason: 'fixture', title: 'Lead vs review', type: 'bug', criteria: [{ id: 'AC-1', text: 'Works', proofs: ['integration:lead-rework-cause-separate', 'e2e:smoke'] }] }, randomUUID());
   work = await engine.execute(master, 'ready', work.id, { reason: 'fixture', expectedRevision: work.revision }, randomUUID());
   // Lead free-text rework (no binding)

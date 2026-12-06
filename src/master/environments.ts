@@ -314,10 +314,10 @@ export async function onSelectedSession<T>(selected: LaunchSelection, failed: st
 export const openCodeAllowAll = { '*': 'allow', edit: 'allow', bash: 'allow', webfetch: 'allow', external_directory: 'allow', doom_loop: 'allow' };
 /**
  * The external-directory permission a launch carries once its repository root is known (GY-2959):
- * the repository tree — every worktree beside the assigned one, its `.graphyard` tree included —
+ * the repository tree — every worktree beside the assigned one, its `.mainworks` tree included —
  * is granted, and everything outside the repository is denied, so a worker that bisects in a
  * second worktree or reads a sibling path never stops on the external-directory prompt for a
- * person. The explicit `.graphyard` entry keeps the grant readable beside the tree's, whichever
+ * person. The explicit `.mainworks` entry keeps the grant readable beside the tree's, whichever
  * glob rules a runtime applies to dot-directories.
  */
 export const openCodeRepositoryGrant = (root: string) => ({ [`${root}/**`]: 'allow', [`${stateDirectory(root)}/**`]: 'allow', '*': 'deny' });
@@ -576,7 +576,7 @@ export async function setupAgentEnvironments(root: string, input: { directory?: 
     counts: { environments: report.length, loggedIn: loggedIn.length, workers: parsed.workers.length, reviewers: parsed.reviewers.length, producers: parsed.producers.length },
     next: !report.length ? `No agent environments under ${directory}; rerun with --create claude (or codex, opencode, cursor) --apply, then log each one in`
       : !loggedIn.length ? `No environment is logged in; log in with: ${loggedOut.map(entry => entry.login).join(' ; ')}, then rerun master environments --apply`
-      : !input.apply ? 'Rerun with --apply to write these environments and profiles to .graphyard/master.json'
+      : !input.apply ? 'Rerun with --apply to write these environments and profiles to .mainworks/master.json'
       : loggedOut.length ? `Profiles use the ${loggedIn.length} logged-in environment(s). Log in the rest (${loggedOut.map(entry => entry.login).join(' ; ')}) and rerun master environments --apply to add them`
       : 'Every environment is logged in and every profile uses it; master run checks login and quota before each launch and fails over between them' };
 }

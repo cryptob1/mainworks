@@ -63,7 +63,7 @@ export function startDemoServer(dist) {
 
 /** Chromium from Playwright, else the system's. */
 export async function launchBrowser() {
-  if (existsSync('/etc/graphyard-trial')) process.env.PLAYWRIGHT_BROWSERS_PATH = '/opt/graphyard-browsers';
+  if (existsSync('/etc/mainworks-trial')) process.env.PLAYWRIGHT_BROWSERS_PATH = '/opt/mainworks-browsers';
   const { chromium } = await import('@playwright/test');
   try {
     return await chromium.launch();
@@ -96,8 +96,8 @@ export async function demoPage(browser, root, viewport, { signedIn = true } = {}
   });
   // Daylight skips the Night Yard boot veil.
   await page.addInitScript((token) => {
-    localStorage.setItem('graphyard.theme', 'daylight');
-    if (token) localStorage.setItem('graphyard-token', token);
+    localStorage.setItem('mainworks.theme', 'daylight');
+    if (token) localStorage.setItem('mainworks-token', token);
   }, signedIn ? 'demo-token' : null);
   return page;
 }

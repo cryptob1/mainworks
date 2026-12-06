@@ -1,13 +1,13 @@
 # The Mainworks control-plane image.
 #
-# Mainworks's batch gate publishes it for each commit it verifies as ghcr.io/cryptob1/graphyard:<sha>
+# Mainworks's batch gate publishes it for each commit it verifies as ghcr.io/cryptob1/mainworks:<sha>
 # (src/publish-verified.ts), which an install pulls; an install of an unpublished commit builds it
 # itself. The version and the Git revision are stamped into the image so a running deployment
 # reports which release it serves at /healthz; the same values are OCI labels on the image itself.
 #
-#   docker build --build-arg GRAPHYARD_VERSION=0.1.0 --build-arg GRAPHYARD_BUILD_REVISION=$(git rev-parse HEAD) -t mainworks:0.1.0 .
-ARG GRAPHYARD_VERSION=0.0.0-dev
-ARG GRAPHYARD_BUILD_REVISION=unknown
+#   docker build --build-arg MAINWORKS_VERSION=0.1.0 --build-arg MAINWORKS_BUILD_REVISION=$(git rev-parse HEAD) -t mainworks:0.1.0 .
+ARG MAINWORKS_VERSION=0.0.0-dev
+ARG MAINWORKS_BUILD_REVISION=unknown
 
 # The lockfile's install alone: the trial's browser layer mounts it, so only a lockfile change rebuilds that layer.
 FROM node:24-bookworm-slim AS deps
@@ -25,14 +25,14 @@ RUN npm run build
 # and the publish build reuses them from the registry cache, so an update pulls only what changed.
 FROM node:24-trixie-slim@sha256:af02d57b57719b9657a45199a79264a9437940cd55b3c7b3fc99615654f124a0 AS trial
 # Reverts require merge-tree --merge-base (Git >= 2.43); trixie supplies it.
-ENV PLAYWRIGHT_BROWSERS_PATH=/opt/graphyard-browsers
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/mainworks-browsers
 RUN apt-get update && apt-get install -y --no-install-recommends bubblewrap python3 python3-venv git ripgrep ca-certificates curl openssh-client openssh-server && rm -rf /var/lib/apt/lists/* \
     && ln -s /usr/local/bin/node /usr/bin/node && ln -s /usr/local/bin/npm /usr/bin/npm && ln -s /usr/local/bin/npx /usr/bin/npx \
-    && touch /etc/graphyard-trial
+    && touch /etc/mainworks-trial
 # Use the locked Playwright version for both Chromium and its Debian libraries.
 # The browser is read-only image content; sessions keep their profiles in scratch.
 RUN --mount=from=deps,source=/app/node_modules,target=/opt/browser-dependencies/node_modules \
-    PLAYWRIGHT_BROWSERS_PATH=/opt/graphyard-browsers node /opt/browser-dependencies/node_modules/playwright/cli.js install --with-deps chromium
+    PLAYWRIGHT_BROWSERS_PATH=/opt/mainworks-browsers node /opt/browser-dependencies/node_modules/playwright/cli.js install --with-deps chromium
 # Native workspace-sandbox regression tool; no login or account is copied in.
 RUN npm install --global @openai/codex@0.166.0
 RUN find /usr/local/lib/node_modules/@openai -type f -name codex -exec ln -s '{}' /usr/local/bin/codex-linux-sandbox ';'
@@ -50,39 +50,39 @@ RUN curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/g
     && chmod 0755 /usr/local/bin/gitleaks \
     && rm -f /tmp/gitleaks.tar.gz
 # GY-4397: pre-warmed pnpm@10.34.9 and turbo@2.11.10 cache for merge-trial workspace tests so trials do not fetch ~30 MB from the npm registry on every run.
-RUN mkdir -p /opt/graphyard-pnpm-cache /tmp/pnpm-warm \
+RUN mkdir -p /opt/mainworks-pnpm-cache /tmp/pnpm-warm \
     && printf '{"name":"warm","private":true,"packageManager":"pnpm@10.34.9","devDependencies":{"turbo":"2.11.10"}}\n' > /tmp/pnpm-warm/package.json \
-    && npm_config_cache=/opt/graphyard-pnpm-cache npm_config_store_dir=/opt/graphyard-pnpm-cache/pnpm-store npm_config_audit=false npm_config_fund=false npm_config_update_notifier=false \
-       npm exec --yes -- pnpm@10.34.9 install --dir /tmp/pnpm-warm --store-dir /opt/graphyard-pnpm-cache/pnpm-store --ignore-scripts \
-    && rm -rf /tmp/pnpm-warm /opt/graphyard-pnpm-cache/_cacache /opt/graphyard-pnpm-cache/_logs \
-    && chmod -R a+rX /opt/graphyard-pnpm-cache
+    && npm_config_cache=/opt/mainworks-pnpm-cache npm_config_store_dir=/opt/mainworks-pnpm-cache/pnpm-store npm_config_audit=false npm_config_fund=false npm_config_update_notifier=false \
+       npm exec --yes -- pnpm@10.34.9 install --dir /tmp/pnpm-warm --store-dir /opt/mainworks-pnpm-cache/pnpm-store --ignore-scripts \
+    && rm -rf /tmp/pnpm-warm /opt/mainworks-pnpm-cache/_cacache /opt/mainworks-pnpm-cache/_logs \
+    && chmod -R a+rX /opt/mainworks-pnpm-cache
 # Independent exact-math producer dependencies, immutable to the unprivileged trial.
 COPY benchmarks/hard-math/oracle/requirements.txt /opt/hard-math-requirements.txt
-RUN python3 -m venv /opt/graphyard-hard-math-oracle \
-    && /opt/graphyard-hard-math-oracle/bin/pip install --no-cache-dir -r /opt/hard-math-requirements.txt \
-    && chmod -R a-w /opt/graphyard-hard-math-oracle
-ENV HARD_MATH_PYTHON=/opt/graphyard-hard-math-oracle/bin/python
+RUN python3 -m venv /opt/mainworks-hard-math-oracle \
+    && /opt/mainworks-hard-math-oracle/bin/pip install --no-cache-dir -r /opt/hard-math-requirements.txt \
+    && chmod -R a-w /opt/mainworks-hard-math-oracle
+ENV HARD_MATH_PYTHON=/opt/mainworks-hard-math-oracle/bin/python
 # Writable by the non-root trial user (node, uid 1000) for unprivileged warm-image builds (GY-3914).
 RUN mkdir -p /deps /warm && chown node:node /deps /warm
 # Last, so a new commit rebuilds no layer above: the commit a published trial image was built from.
-ARG GRAPHYARD_BUILD_SHA=
-LABEL org.opencontainers.image.revision="${GRAPHYARD_BUILD_SHA}"
+ARG MAINWORKS_BUILD_SHA=
+LABEL org.opencontainers.image.revision="${MAINWORKS_BUILD_SHA}"
 USER node
 
 FROM node:24-bookworm-slim
-ARG GRAPHYARD_VERSION
-ARG GRAPHYARD_BUILD_REVISION
-ARG GRAPHYARD_BUILD_SHA=
+ARG MAINWORKS_VERSION
+ARG MAINWORKS_BUILD_REVISION
+ARG MAINWORKS_BUILD_SHA=
 WORKDIR /app
 ENV NODE_ENV=production
-ENV GRAPHYARD_VERSION=${GRAPHYARD_VERSION}
-ENV GRAPHYARD_BUILD_REVISION=${GRAPHYARD_BUILD_REVISION}
-ENV GRAPHYARD_BUILD_SHA=${GRAPHYARD_BUILD_SHA}
+ENV MAINWORKS_VERSION=${MAINWORKS_VERSION}
+ENV MAINWORKS_BUILD_REVISION=${MAINWORKS_BUILD_REVISION}
+ENV MAINWORKS_BUILD_SHA=${MAINWORKS_BUILD_SHA}
 LABEL org.opencontainers.image.title="Mainworks" \
       org.opencontainers.image.description="Evidence-backed coordination for distributed software agents" \
-      org.opencontainers.image.version="${GRAPHYARD_VERSION}" \
-      org.opencontainers.image.revision="${GRAPHYARD_BUILD_REVISION}" \
-      org.opencontainers.image.source="https://github.com/cryptob1/graphyard" \
+      org.opencontainers.image.version="${MAINWORKS_VERSION}" \
+      org.opencontainers.image.revision="${MAINWORKS_BUILD_REVISION}" \
+      org.opencontainers.image.source="https://github.com/cryptob1/mainworks" \
       org.opencontainers.image.licenses="Apache-2.0"
 # The land route fetches the base branch to judge a merge-writer landing (GY-1661), so the image carries git and openssh-client for SSH remotes.
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates openssh-client && rm -rf /var/lib/apt/lists/*

@@ -6,7 +6,7 @@
   "engines": {
     "node": ">=24"
   },
-  "description": "Give AI coding agents a goal. Get tested, reviewed, deployed code — on your own server.",
+  "description": "Give AI coding agents a goal. Get tested, reviewed, deployed code \u2014 on your own server.",
   "keywords": [
     "ai coding agents",
     "open source",
@@ -20,8 +20,7 @@
   ],
   "license": "Apache-2.0",
   "bin": {
-    "mainworks": "./bin/mainworks.mjs",
-    "graphyard": "./bin/graphyard.mjs"
+    "mainworks": "./bin/mainworks.mjs"
   },
   "scripts": {
     "dev": "tsx watch src/server.ts",

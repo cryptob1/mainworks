@@ -62,8 +62,8 @@ function evaluations() {
   return { evaluated, restore: () => { delete hooked.reconcileItem; } };
 }
 
-test('unit:reconcile-full-ms-default-and-bounds — the default configuration full-evaluates no more often than every 300 s, and GRAPHYARD_RECONCILE_FULL_MS still overrides it within its bounds', t => {
-  patchEnv({ GRAPHYARD_RECONCILE_FULL_MS: undefined }, t);
+test('unit:reconcile-full-ms-default-and-bounds — the default configuration full-evaluates no more often than every 300 s, and MAINWORKS_RECONCILE_FULL_MS still overrides it within its bounds', t => {
+  patchEnv({ MAINWORKS_RECONCILE_FULL_MS: undefined }, t);
   assert.equal(configuredReconcileFullMs(), 300_000, 'the default full-evaluation interval is 300 s');
     assert.equal(configuredReconcileFullMs('5000'), 5000, 'the environment overrides inside the bounds');
     assert.equal(configuredReconcileFullMs('2000'), 2000, 'the floor stands');
@@ -71,7 +71,7 @@ test('unit:reconcile-full-ms-default-and-bounds — the default configuration fu
     assert.equal(configuredReconcileFullMs('1999'), 300_000, 'below the floor the default stands');
     assert.equal(configuredReconcileFullMs('300001'), 300_000, 'past the ceiling the default stands');
     assert.equal(configuredReconcileFullMs('soon'), 300_000, 'a non-number takes the default');
-    process.env.GRAPHYARD_RECONCILE_FULL_MS = '7000';
+    process.env.MAINWORKS_RECONCILE_FULL_MS = '7000';
     assert.equal(configuredReconcileFullMs(), 7000, 'the environment is still read');
 });
 
@@ -167,7 +167,7 @@ test('unit:reconcile-due-times-match-full-evaluation — the default full pass i
     row.attempts = 8;
     row.history = Array.from({ length: 8 }, (_unused, index) => ({
       at: new Date(baseMs + 9 * 60_000 - (7 - index) * 1000).toISOString(),
-      event: 'failed' as const, requester: 'graphyard', executor: 'exec-1', result: 'failed', reason: 'seeded stall for the due-times hour' }));
+      event: 'failed' as const, requester: 'mainworks', executor: 'exec-1', result: 'failed', reason: 'seeded stall for the due-times hour' }));
     await store.pool.query('UPDATE work_items SET document = $2::jsonb WHERE id = $1', [stalled.id, JSON.stringify(item)]);
   };
   // The outcomes a run left, with every volatile instant scrubbed: stage, next action, lease,

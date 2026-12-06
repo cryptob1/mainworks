@@ -85,7 +85,7 @@ test('e2e:e2e-app-version-path — a preview of the fixture\'s node application 
   };
   try {
     const mergeSha = execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-    const declared = applicationSchema.parse(JSON.parse(readFileSync(join(root, 'graphyard.json'), 'utf8')).delivery.applications.find((application: Application) => application.id === 'web')) as Application;
+    const declared = applicationSchema.parse(JSON.parse(readFileSync(join(root, 'mainworks.json'), 'utf8')).delivery.applications.find((application: Application) => application.id === 'web')) as Application;
     assert.equal(declared.versionPath, '/api/meta/version');
     const { versionPath: _, ...rest } = declared;
     const undeclared: Application = rest;
@@ -107,7 +107,7 @@ test('e2e:e2e-app-version-path — a preview of the fixture\'s node application 
     const slots = previewSlots(2);
     await Promise.all(([[declared, mergeSha], [undeclared, null]] as const).map(async ([application, serving]) => {
       const opened = await openPreview({ root, base, mergeSha, application, timeoutMs: 240_000, run, shell, launcher, slots },
-        { keep: true, cases: ['fixture-node-home'], variables: { GRAPHYARD_PREVIEW_TITLE: 'Version path', GRAPHYARD_PREVIEW_SHA: mergeSha } });
+        { keep: true, cases: ['fixture-node-home'], variables: { MAINWORKS_PREVIEW_TITLE: 'Version path', MAINWORKS_PREVIEW_SHA: mergeSha } });
       try {
         // The preview's own run of the bound case: its detail is what the item's preview shows.
         assert.equal(opened.verdict.result, 'pass', opened.verdict.detail);

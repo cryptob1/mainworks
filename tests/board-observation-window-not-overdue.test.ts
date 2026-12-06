@@ -20,7 +20,7 @@ const followUp = (n: number, extra: Partial<Work>): Work => workFixture({
 });
 
 test('unit:board-observation-window-not-overdue — an item held by a future observation window is neither overdue nor Blocked, with or without the blocker that recorded its wait; past the window it is judged as before', () => {
-  const window = { notBefore: iso(now + 6 * hour), basis: 'operator-hold' as const, detail: 'graphyard-operator held it until then: the 24h window has not elapsed' };
+  const window = { notBefore: iso(now + 6 * hour), basis: 'operator-hold' as const, detail: 'mainworks-operator held it until then: the 24h window has not elapsed' };
   const waitBlocker = `The observation AC-1 requires cannot exist before ${iso(now + 6 * hour)}`;
   const held = followUp(1, { observationWindow: window });
   const heldStillBlocked = followUp(2, { observationWindow: window, blocker: waitBlocker });

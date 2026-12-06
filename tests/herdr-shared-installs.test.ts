@@ -14,7 +14,7 @@ import { gitRepo } from './helpers/git-repo.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { startedAtOnce } from './helpers/launch-shell.js';
 
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 
 test('two installations bind, start their masters and recover independently on one main Herdr server', async () => {
   const home = await temporaryDirectory('shared-herdr'), pluginHome = join(home, 'plugin');
@@ -61,10 +61,10 @@ test('two installations bind, start their masters and recover independently on o
       git('remote', 'add', 'origin', `https://github.com/acme/${name}.git`);
       const release = join(home, name);
       await mkdir(join(release, 'bin'), { recursive: true });
-      await copyFile(launcher, join(release, 'bin/graphyard.mjs'));
+      await copyFile(launcher, join(release, 'bin/mainworks.mjs'));
       await symlink(join(dirname(dirname(launcher)), 'integrations'), join(release, 'integrations'));
       await symlink(join(dirname(dirname(launcher)), 'herdr-plugin.toml'), join(release, 'herdr-plugin.toml'));
-      const cliPath = join(release, 'bin/graphyard.mjs');
+      const cliPath = join(release, 'bin/mainworks.mjs');
       const token = `${name}-worker-token`.padEnd(40, 'x');
       const result = await setupRepository(root, { url: `https://${name}.example`, token, hostId: hostname(), cliPath }, {
         herdr: true, runHerdr: sync, pluginHome,
@@ -92,7 +92,7 @@ test('two installations bind, start their masters and recover independently on o
     for (let index = 0; index < roots.length; index++) {
       const binding = config.installs[index ? 'acme-beta' : 'acme-alpha'];
       assert.equal(bindingFor(config, { HERDR_PANE_ID: `${workspaces[index]}:p1` }, roots[1 - index]).url, binding.url);
-      assert.equal(bindingFor(config, {}, join(roots[index], 'nested')).cliPath, join(home, index ? 'beta' : 'alpha', 'bin/graphyard.mjs'));
+      assert.equal(bindingFor(config, {}, join(roots[index], 'nested')).cliPath, join(home, index ? 'beta' : 'alpha', 'bin/mainworks.mjs'));
       await run('herdr', ['forget', workspaces[index]]);
       const master = await loadMasterConfig(roots[index]);
       const switched = await reresolveHerdrWorkspace(roots[index], master, current => liveHerdrWorkspace(current, run));

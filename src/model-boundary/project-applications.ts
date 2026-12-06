@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { previewModes, maxCandidateChanges, boundCaseId, applicationProblems, declarationKeys, projectDeliveryVariable, type ProjectDelivery, effectiveDelivery } from '../model/project-applications.js';
 import { setting } from '../setting.js';
 // ---------------------------------------------------------------------------
-// What a managed repository declares about the applications its cases exercise, in graphyard.json's
+// What a managed repository declares about the applications its cases exercise, in mainworks.json's
 // `delivery` beside the merge gate: each application (a static site, a Compose project or a Node app), and
 // which E2E case runs against which application. A change whose cases need an application gets a
 // local preview of it; the rapid path's defaults (local previews, candidates of at most five changes,
@@ -52,37 +52,37 @@ function checked(value: unknown, where: string) {
   return parsed.data;
 }
 
-/** What an installer deploys as GRAPHYARD_PROJECT_DELIVERY: the declaration fields of a delivery policy, as compact JSON. */
+/** What an installer deploys as MAINWORKS_PROJECT_DELIVERY: the declaration fields of a delivery policy, as compact JSON. */
 export function projectDeliveryAssignment(policy: Record<string, unknown>) {
   const value = JSON.stringify(checked(Object.fromEntries(declarationKeys.filter(key => policy[key] !== undefined).map(key => [key, policy[key]])), 'delivery'));
   return { variable: projectDeliveryVariable, value };
 }
 
 /**
- * The project delivery a process serves: GRAPHYARD_PROJECT_DELIVERY when set, else the `delivery` of
- * graphyard.json at `root` (GRAPHYARD_REPOSITORY_ROOT, else the working directory), else the defaults.
+ * The project delivery a process serves: MAINWORKS_PROJECT_DELIVERY when set, else the `delivery` of
+ * mainworks.json at `root` (MAINWORKS_REPOSITORY_ROOT, else the working directory), else the defaults.
  * A declaration that does not parse, or binds a case to an undeclared application, refuses with the reason.
  */
 export function loadProjectDelivery(env: Record<string, string | undefined> = process.env, root?: string): ProjectDelivery {
   const raw = setting(projectDeliveryVariable, env)?.trim();
   if (raw) {
     let value: unknown;
-    try { value = JSON.parse(raw); } catch { throw new Error(`${projectDeliveryVariable} must be JSON of graphyard.json's delivery mode, previews, candidateMaxChanges, productionVerification, applications and cases`); }
+    try { value = JSON.parse(raw); } catch { throw new Error(`${projectDeliveryVariable} must be JSON of mainworks.json's delivery mode, previews, candidateMaxChanges, productionVerification, applications and cases`); }
     return effectiveDelivery(checked(value, projectDeliveryVariable), 'environment');
   }
   const host = (globalThis as { process?: { cwd(): string; getBuiltinModule?(name: string): any } }).process;
   const fs = host?.getBuiltinModule?.('node:fs'), path = host?.getBuiltinModule?.('node:path');
   if (!fs || !path) return effectiveDelivery(null);
   let text: string;
-  try { text = fs.readFileSync(path.resolve(root ?? setting('REPOSITORY_ROOT', env)?.trim() ?? host!.cwd(), 'graphyard.json'), 'utf8'); } catch (error: any) {
+  try { text = fs.readFileSync(path.resolve(root ?? setting('REPOSITORY_ROOT', env)?.trim() ?? host!.cwd(), 'mainworks.json'), 'utf8'); } catch (error: any) {
     if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return effectiveDelivery(null);
     throw error;
   }
   return parseProjectDelivery(text);
 }
 
-/** The delivery a graphyard.json text declares (the defaults when it declares none); refuses with every invalid field named. */
-export function parseProjectDelivery(text: string, where = 'graphyard.json'): ProjectDelivery {
+/** The delivery a mainworks.json text declares (the defaults when it declares none); refuses with every invalid field named. */
+export function parseProjectDelivery(text: string, where = 'mainworks.json'): ProjectDelivery {
   let delivery: Record<string, any> | undefined;
   try { delivery = (JSON.parse(text) as Record<string, any> | null)?.delivery; } catch (error: any) { throw new Error(`${where} is not JSON: ${error?.message ?? error}`); }
   if (!delivery) return effectiveDelivery(null);

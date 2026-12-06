@@ -63,9 +63,9 @@ export interface SetupFromZeroInput {
   failure?: string;
   /** Whether the plane's unauthenticated /healthz answered, so a missing or refused credential is not read as an unreachable plane. */
   reachable?: boolean;
-  /** The master credential file doctor read with (`masterCredential`), when GRAPHYARD_TOKEN(_FILE) is unset. */
+  /** The master credential file doctor read with (`masterCredential`), when MAINWORKS_TOKEN(_FILE) is unset. */
   masterCredential?: string | null;
-  /** Where the agent environments live (`~/.coding_agents` unless GRAPHYARD_AGENT_ENVIRONMENTS). */
+  /** Where the agent environments live (`~/.coding_agents` unless MAINWORKS_AGENT_ENVIRONMENTS). */
   environments: string;
   /** Probes that the worker confinement can write PATHS; null when it can, else the reason. */
   sandbox?: (paths: string[]) => string | null;
@@ -109,8 +109,8 @@ function trialSandboxProbe(): string | null {
 
 /**
  * The master (coordinator) credential `install --apply` or `master init` recorded in
- * .graphyard/master.json for this server (GY-1412): the identity a setup agent drives doctor with,
- * so no step hands an agent the human operator's credential. Null when GRAPHYARD_TOKEN(_FILE)
+ * .mainworks/master.json for this server (GY-1412): the identity a setup agent drives doctor with,
+ * so no step hands an agent the human operator's credential. Null when MAINWORKS_TOKEN(_FILE)
  * already chose a credential, or no 0600 master credential is recorded for this server.
  */
 export async function masterCredential(root: string, base: string, env: NodeJS.ProcessEnv = process.env): Promise<{ file: string; token: string } | null> {
@@ -149,13 +149,13 @@ export function setupNext(readiness: { next: string; items: { id: string; status
 }
 
 async function credentialsCheck(root: string, env: NodeJS.ProcessEnv, master?: string | null): Promise<SetupCheck> {
-  if (master) return { id: 'credentials-file', status: 'pass', step: setupSteps.install, detail: `the master credential ${master} (.graphyard/master.json) is present with mode 0600` };
+  if (master) return { id: 'credentials-file', status: 'pass', step: setupSteps.install, detail: `the master credential ${master} (.mainworks/master.json) is present with mode 0600` };
   const named = setting('TOKEN_FILE', env) ? resolve(setting('TOKEN_FILE', env)!) : null;
   const file = named ?? resolve(stateDirectory(root), 'connection.json');
   const check = (status: SetupCheck['status'], detail: string): SetupCheck => ({ id: 'credentials-file', status, detail, step: setupSteps.install });
   let info;
   try { info = await lstat(file); } catch {
-    return check('fail', named ? `GRAPHYARD_TOKEN_FILE ${file} does not exist` : setting('TOKEN', env) ? 'the credential is only in GRAPHYARD_TOKEN; no credentials file holds it' : `${file} does not exist and GRAPHYARD_TOKEN_FILE is unset`);
+    return check('fail', named ? `MAINWORKS_TOKEN_FILE ${file} does not exist` : setting('TOKEN', env) ? 'the credential is only in MAINWORKS_TOKEN; no credentials file holds it' : `${file} does not exist and MAINWORKS_TOKEN_FILE is unset`);
   }
   if (!info.isFile()) return check('fail', `${file} is not a regular file`);
   if (info.mode & 0o077) return check('fail', `${file} has mode 0${(info.mode & 0o777).toString(8)}; it must be 0600`);
@@ -252,7 +252,7 @@ const readableUnitDirectory = (directory: string) => {
 /** The launcher a loop unit's ExecStart names, worded by systemd's own quoting rules, null when it names none. */
 const unitLauncher = (text: string, home: string): string | null => {
   const start = unitCheckout(text, home).execStart;
-  return start ? systemdCommandLineWords(start).find(part => /(?:bin\/(?:graphyard|mainworks)\.mjs|dist\/cli\.js)$/.test(part)) ?? null : null;
+  return start ? systemdCommandLineWords(start).find(part => /(?:bin\/(?:mainworks|mainworks)\.mjs|dist\/cli\.js)$/.test(part)) ?? null : null;
 };
 
 /**

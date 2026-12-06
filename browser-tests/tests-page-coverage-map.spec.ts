@@ -34,10 +34,10 @@ test('e2e:tests-page-coverage-map — Coverage Overview renders Contract Outcome
   });
 
   const checkout = await temporaryDirectory('tests-page-coverage-map-ui');
-  mkdirSync(join(checkout, '.graphyard'), { recursive: true });
+  mkdirSync(join(checkout, '.mainworks'), { recursive: true });
   mkdirSync(join(checkout, 'e2e/cases'), { recursive: true });
 
-  writeFileSync(join(checkout, 'graphyard.json'), JSON.stringify({
+  writeFileSync(join(checkout, 'mainworks.json'), JSON.stringify({
     featureMap: [
       { name: 'Work', url: '/api/board', traps: [] },
       { name: 'Tests', url: '/api/tests', traps: [] },
@@ -67,7 +67,7 @@ test('e2e:tests-page-coverage-map — Coverage Overview renders Contract Outcome
     writeFileSync(join(checkout, `e2e/cases/${def.id}.json`), JSON.stringify(def));
     const doc = {
       id: def.id, title: def.title, purpose: def.title, setup: [], steps: def.steps.map(s => JSON.stringify(s)), expected: ['ok'],
-      environment: 'uat', runner: 'graphyard-e2e', testPath: `e2e/cases/${def.id}.json`, tags: def.tags, required: true,
+      environment: 'uat', runner: 'mainworks-e2e', testPath: `e2e/cases/${def.id}.json`, tags: def.tags, required: true,
       revision: 1, hash: 'h', createdAt: iso(-10 * day), createdBy: 'operator',
     };
     await store.pool.query('INSERT INTO scenarios(id,revision,document) VALUES($1,1,$2)', [def.id, JSON.stringify(doc)]);

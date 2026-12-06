@@ -63,8 +63,8 @@ test('integration:master-role-runs-on-agy — the loop\'s master launch runs agy
   await writeFile(join(binary, 'agy'), `#!${process.execPath}\nrequire('node:fs').writeFileSync(process.env.GY_RESULT, JSON.stringify({ args: process.argv.slice(2), home: process.env.AGY_CONFIG_DIR ?? null }));\nprocess.stdin.resume();\n`, { mode: 0o700 });
   await writeFile(join(binary, 'bwrap'), '#!/bin/sh\nwhile [ "$#" -gt 0 ]; do if [ "$1" = "--" ]; then shift; exec "$@"; fi; shift; done\nexit 1\n', { mode: 0o700 });
   await writeFile(join(credentials, 'coordinator.token'), 't'.repeat(40), { mode: 0o600 });
-  const config = loopConfig({ repository: 'owner/agy-lead', hostId: HOST, credentialFile: join(credentials, 'coordinator.token'), cliPath: fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url)), githubAppId: 1, masterAgentName: 'agy-lead', run: { launchStartSeconds: 10 } });
-  patchEnv({ [masterConfinementVariable]: undefined, GRAPHYARD_CONFIG_HOME: join(scratch, 'config'), GRAPHYARD_DATA_HOME: join(scratch, 'data'), PATH: `${binary}:${process.env.PATH}` }, t);
+  const config = loopConfig({ repository: 'owner/agy-lead', hostId: HOST, credentialFile: join(credentials, 'coordinator.token'), cliPath: fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url)), githubAppId: 1, masterAgentName: 'agy-lead', run: { launchStartSeconds: 10 } });
+  patchEnv({ [masterConfinementVariable]: undefined, MAINWORKS_CONFIG_HOME: join(scratch, 'config'), MAINWORKS_DATA_HOME: join(scratch, 'data'), PATH: `${binary}:${process.env.PATH}` }, t);
 
   const account = { name: 'agy', runtime: 'agy', model: 'neon', credential: { host: HOST, home }, enabled: true, maxSessions: null, quota: { ...unobservedQuota } };
   const registry = registryDocFixture({ accounts: [account], runtimes: [{ ...agyRuntime, launch: { ...agyRuntime.launch, environment: { PATH: `${binary}:${process.env.PATH}` } } }],
@@ -118,8 +118,8 @@ test('integration:master-role-runs-on-agy — the loop\'s master launch runs agy
 });
 
 test('integration:master-role-runs-on-agy — an agy master pane showing its provider\'s limit notice holds the account and launches the next master account in the same cycle', async () => {
-  const MASTER = 'graphyard-master-project';
-  const master = (await loopConfigWithToken('master-agy-limit', { cliPath: '/bin/graphyard' })).config;
+  const MASTER = 'mainworks-master-project';
+  const master = (await loopConfigWithToken('master-agy-limit', { cliPath: '/bin/mainworks' })).config;
   const mem = memoryRegistry(undefined, { now: () => clock, sessionId: account => `session-${account}` });
   mem.mutate('apply', {
     runtimes: [agyRuntime, ...proposedRuntimes.filter(runtime => runtime.name === 'claude')], models: [{ name: 'neon', id: null }],
@@ -164,7 +164,7 @@ test('integration:master-role-runs-on-agy — an agy master pane showing its pro
 });
 
 test('integration:master-role-runs-on-agy — after an agy master fails over, a cycle with no master pane and a failing relaunch records no conversation recovery failure', async () => {
-  const master = (await loopConfigWithToken('master-agy-after-failover', { cliPath: '/bin/graphyard' })).config;
+  const master = (await loopConfigWithToken('master-agy-after-failover', { cliPath: '/bin/mainworks' })).config;
   const mem = memoryRegistry(undefined, { now: () => clock });
   mem.mutate('apply', {
     runtimes: [agyRuntime, ...proposedRuntimes.filter(runtime => runtime.name === 'claude')], models: [{ name: 'neon', id: null }],

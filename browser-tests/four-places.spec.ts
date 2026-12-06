@@ -92,7 +92,7 @@ for (const width of [1280, 390]) {
         headers: { Authorization: 'Bearer test-human-operator', 'Content-Type': 'application/json', 'Idempotency-Key': `four-places-case-${width}` },
         body: JSON.stringify({
           id: 'dashboard-plain-human-request-choices-and-stall-alarm-recovery', title: 'Owner answers a parked request from a phone', purpose: 'The owner reads a parked request and answers it with the worker\'s own choice labels.',
-          setup: ['GRAPHYARD_REVIEWER_RUNTIME_SESSION_PATH=/home/operator/.local/share/graphyard/worktrees/review-session-recording.json'],
+          setup: ['MAINWORKS_REVIEWER_RUNTIME_SESSION_PATH=/home/operator/.local/share/mainworks/worktrees/review-session-recording.json'],
           steps: ['npm run test:browser -- browser-tests/dashboard-plain-human-request-choices-and-stall-alarm-recovery.spec.ts'],
           expected: ['The request closes with the chosen label recorded on the item.'],
           environment: 'staging', runner: 'Playwright', testPath: 'browser-tests/dashboard-plain-human-request-choices-and-stall-alarm-recovery.spec.ts',

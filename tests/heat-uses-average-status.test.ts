@@ -16,7 +16,7 @@ import { loopConfigWithToken, loopEffects, loopState } from './helpers/loop-fixt
 
 test('e2e:heat-uses-average — master status shows the latest CPU sample and the 120 s mean, and no launch waits on them', async () => {
   const sensors = await hwmonFixture('heat-uses-average-hwmon', [{ name: 'coretemp', temps: [{ label: 'Package id 0' }] }]);
-  const { config } = await loopConfigWithToken('heat-uses-average', { url: 'http://127.0.0.1:9', repository: 'owner/average', hostId: 'average-host', masterAgentName: 'graphyard-master-average' });
+  const { config } = await loopConfigWithToken('heat-uses-average', { url: 'http://127.0.0.1:9', repository: 'owner/average', hostId: 'average-host', masterAgentName: 'mainworks-master-average' });
   const state = loopState(config), start = Date.parse('2030-01-01T00:00:00Z');
   const effects = loopEffects({ cpuPressure: async () => ({ pressure: 'some avg10=20.00 avg60=20.00 avg300=20.00 total=1\n', stat: null, celsius: await cpuCelsius(sensors) }) });
 

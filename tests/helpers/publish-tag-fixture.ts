@@ -20,7 +20,7 @@ export const runGit = (cwd: string, args: string[]) => execFileSync('git', args,
 export async function gateFixture(repository = mainworksRepository, pushReleaseTag?: MergeWriterReads['pushReleaseTag']) {
   const base = await temporaryDirectory('publish-verified-gate');
   const pusher = join(base, 'pusher'), coordinator = join(base, 'coordinator');
-  const { origin } = await gitRepo({ root: pusher, origin: true, files: { 'graphyard.json': JSON.stringify({ gate: { core: ['smoke'] } }), 'e2e/cases/smoke.json': '{}' } });
+  const { origin } = await gitRepo({ root: pusher, origin: true, files: { 'mainworks.json': JSON.stringify({ gate: { core: ['smoke'] } }), 'e2e/cases/smoke.json': '{}' } });
   runGit(base, ['clone', '-q', origin, coordinator]);
   const work: Work[] = [];
   const merge = async () => {

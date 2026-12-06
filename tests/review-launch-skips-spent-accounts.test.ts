@@ -25,15 +25,15 @@ const fx = useProductReviewFixture('review-launch-skips-spent', {
   headFiles: { 'feature.ts': 'export const ok = true;\n' },
   browserTool: false,
   registry: false,
-  worktreeRoot: 'graphyard',
+  worktreeRoot: 'mainworks',
 });
 
 function makeReviewItem(key: string, requestId: string, at: string, extra: Partial<Work> = {}): Work {
-  const candidate = { sha: fx.head, baseSha: fx.base, pr: 11, branch: `graphyard/${key.toLowerCase()}-1`, author: 'graphyard-worker-1' };
+  const candidate = { sha: fx.head, baseSha: fx.base, pr: 11, branch: `mainworks/${key.toLowerCase()}-1`, author: 'mainworks-worker-1' };
   return workFixture({
     id: randomUUID(), key, title: `Item ${key}`, type: 'bug', risk: 'sensitive', riskSource: 'operator', priority: 1, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:works'] }],
-    stage: 'review', revision: 3, createdAt: at, updatedAt: at, stageEnteredAt: at, epoch: 1, workspaces: [{ host: fx.hostId, path: '/w', branch: candidate.branch, epoch: 1, owner: 'graphyard-worker-1' }],
-    candidate, submission: { epoch: 1, pr: 11 }, gates: [], implementers: ['graphyard-worker-1'], autoDispatch: { producers: [], history: [],
+    stage: 'review', revision: 3, createdAt: at, updatedAt: at, stageEnteredAt: at, epoch: 1, workspaces: [{ host: fx.hostId, path: '/w', branch: candidate.branch, epoch: 1, owner: 'mainworks-worker-1' }],
+    candidate, submission: { epoch: 1, pr: 11 }, gates: [], implementers: ['mainworks-worker-1'], autoDispatch: { producers: [], history: [],
       review: { id: requestId, kind: 'review', provider: 'github', pr: 11, sha: fx.head, baseSha: fx.base, policyRevision: 1, state: 'requested', requestedAt: at, reason: 'review required' } },
     observation: observationFixture(candidate, { source: 'control-plane', at, protected: false,
       files: ['src/server/auth.ts'], scopeFiles: [{ path: 'src/server/auth.ts', status: 'added', sha: fx.head, additions: 1, deletions: 0, binary: false }] }), ...extra,

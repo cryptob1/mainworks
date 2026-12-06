@@ -37,9 +37,9 @@ const minute = 60_000;
 const start = Date.parse('2030-06-01T00:00:00Z');
 const iso = (at: number) => new Date(at).toISOString();
 const sha = (seed: string) => createHash('sha1').update(seed).digest('hex');
-const config = loopConfig({ cliPath: '/bin/graphyard', run: { mergeWriter: { deployKeyFile: '/keys/deploy' } } });
+const config = loopConfig({ cliPath: '/bin/mainworks', run: { mergeWriter: { deployKeyFile: '/keys/deploy' } } });
 const githubDouble = new Proxy({}, { get: (_, name) => { throw new Error(`the item preview soak called GitHub (${String(name)})`); } });
-const delivery: ProjectDelivery = { mode: 'local', previews: 'local', candidateMaxChanges: 5, productionVerification: true, source: 'graphyard.json',
+const delivery: ProjectDelivery = { mode: 'local', previews: 'local', candidateMaxChanges: 5, productionVerification: true, source: 'mainworks.json',
   applications: [{ id: 'site', kind: 'static', directory: 'dist', build: 'build the site' }], cases: { 'site-home': 'site' } };
 
 /** The day's script, by item ordinal. */
@@ -89,7 +89,7 @@ class World {
       const doc = this.docs.get(n) ?? { id: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`, key: `GY-${n}` } as Work;
       this.docs.set(n, doc);
       const current = this.headOf(n, now), ended = now >= arrives(n) + (closed(n) ? 300 : 480) * minute;
-      const candidate = current ? { sha: current, baseSha: sha('base'), pr: n, branch: `graphyard/gy-${n}-1`, author: 'worker' } : null;
+      const candidate = current ? { sha: current, baseSha: sha('base'), pr: n, branch: `mainworks/gy-${n}-1`, author: 'worker' } : null;
       work.push(workFixture({ ...doc, title: `Item ${n}`, priority: 1, criteria: [{ id: 'AC-1', text: 'The home shows the change', proofs: ['e2e:site-home'] }], systemDriven: undefined,
         createdAt: iso(arrives(n)), updatedAt: iso(now), stageEnteredAt: iso(arrives(n)), epoch: 1, submission: current ? { epoch: 1, pr: n } : null, candidate, observation: undefined,
         gates: ['ready', 'build', 'review', 'test', 'merge'].map(name => ({ name, passed: name !== 'test' && name !== 'merge', reasons: [] })),
@@ -118,11 +118,11 @@ class World {
   };
   /** The real preview, counted: each start by its key and commit, each served one until it is closed. */
   open: typeof openPreview = (input, options) => {
-    const key = `${options.variables!.GRAPHYARD_PREVIEW_KEY}@${input.mergeSha}#${this.generation}`;
+    const key = `${options.variables!.MAINWORKS_PREVIEW_KEY}@${input.mergeSha}#${this.generation}`;
     this.starts.set(key, (this.starts.get(key) ?? 0) + 1);
     const opening = openPreview(input, options).then(opened => {
       // A preview stopped before it opened owes its cleaned record behind a starting one the server may lack; the next cycle sends both.
-      if (!options.signal?.aborted) this.awaiting.add(options.variables!.GRAPHYARD_PREVIEW_KEY!);
+      if (!options.signal?.aborted) this.awaiting.add(options.variables!.MAINWORKS_PREVIEW_KEY!);
       if (!opened.url) return opened;
       const close = opened.close, served = { ...opened, close: async () => { this.serving.delete(served); await close(); } };
       this.serving.add(served);

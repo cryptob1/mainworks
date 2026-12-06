@@ -7,7 +7,7 @@ import { fakeHosts } from './helpers/fake-hosts.js';
 // GY-3879 AC-2: the prepare script runs as root, but reads, writes, moves, downloads and runs everything
 // under gy-compute's home as gy-compute. The stand-in host is the container: root's lines write anywhere,
 // while what `sudo -u gy-compute` runs may write only that user's home (Landlock), as on a real host. With
-// authorized_keys.new and every entry under ~/.graphyard/rootless planted as links to a root-owned file,
+// authorized_keys.new and every entry under ~/.mainworks/rootless planted as links to a root-owned file,
 // running the generated script again leaves that file as it was, and either completes or stops with one line.
 
 const proof = 'integration:prepare-never-writes-user-paths-as-root';
@@ -16,7 +16,7 @@ const keyC = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBm0e7y1Qw3cV2n8Zk4Lr6Tp9Xs5Hd
 
 test(`${proof} — links planted in gy-compute's home never reach a root-owned file`, async () => {
   const hosts = await fakeHosts('prepare-as-user', [{ name: 'box', rootlessExtrasMissing: true, confineUser: true }]);
-  const home = hosts.home('box'), rootOwned = join(hosts.host('box'), 'etc', 'ld.so.preload'), rootless = join(home, '.graphyard', 'rootless');
+  const home = hosts.home('box'), rootOwned = join(hosts.host('box'), 'etc', 'ld.so.preload'), rootless = join(home, '.mainworks', 'rootless');
   await writeFile(rootOwned, 'root only\n');
   await chmod(rootOwned, 0o644);
   const before = await stat(rootOwned);

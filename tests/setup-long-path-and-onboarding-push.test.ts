@@ -111,12 +111,12 @@ test('e2e:setup-long-path-and-onboarding-push — the onboarding branch push lan
   await writeFile(join(checkout, 'README.md'), '# Fixture\n');
   git('add', '--', 'README.md'); git('commit', '-qm', 'base'); git('push', '-q', 'origin', 'main');
   await writeFile(join(checkout, 'AGENTS.md'), '# Coordination\n');
-  await writeFile(join(checkout, '.gitignore'), '.graphyard/\n');
-  await writeFile(join(checkout, 'graphyard.json'), '{}\n');
+  await writeFile(join(checkout, '.gitignore'), '.mainworks/\n');
+  await writeFile(join(checkout, 'mainworks.json'), '{}\n');
   const servedBefore = (await door.accesses()).length;
   // The operator's environment carries no key of their own: only the install's credential, on the
   // PATH the door's ssh wrapper rides, pushes the branch.
-  patchEnv({ PATH: `${door.bin}:${process.env.PATH}`, GRAPHYARD_CONFIG_HOME: configHome }, t);
+  patchEnv({ PATH: `${door.bin}:${process.env.PATH}`, MAINWORKS_CONFIG_HOME: configHome }, t);
   const run = (program: string, args: string[], env?: Record<string, string>) => program === 'gh'
     ? 'main\n'
     : execFileSync(program, args, { cwd: checkout, encoding: 'utf8', env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });

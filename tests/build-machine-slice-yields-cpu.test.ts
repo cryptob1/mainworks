@@ -32,7 +32,7 @@ test(`${proof} — the installed probe, recorded readings and status report the 
   const home = join(hosts.root, 'operator');
   await mkdir(join(home, '.ssh'), { recursive: true });
   await writeFile(join(home, '.ssh/id_ed25519.pub'), hosts.publicKey);
-  patchEnv({ HOME: home, PATH: `${hosts.bin}:${process.env.PATH}`, GRAPHYARD_CONFIG_HOME: join(hosts.root, 'config'), GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' }, t);
+  patchEnv({ HOME: home, PATH: `${hosts.bin}:${process.env.PATH}`, MAINWORKS_CONFIG_HOME: join(hosts.root, 'config'), MAINWORKS_PROBE_SAMPLE_SECONDS: '0' }, t);
   const file = join(hosts.root, 'config/hosts.json');
   const run = defaultChildRun;
   await addHost('gy-compute@box', { file, run });

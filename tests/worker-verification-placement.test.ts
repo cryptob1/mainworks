@@ -25,7 +25,7 @@ test('integration:worker-verification-placement — exact committed head execute
   const repository = await temporaryDirectory('repository', root);
   const git = (...args: string[]) => execFileSync('git', args, { cwd: repository, encoding: 'utf8' }).trim();
   git('init', '-q'); git('config', 'user.name', 'Fixture'); git('config', 'user.email', 'fixture@example.invalid');
-  await writeFile(join(repository, '.gitignore'), '.graphyard/\nnode_modules/\n');
+  await writeFile(join(repository, '.gitignore'), '.mainworks/\nnode_modules/\n');
   await writeFile(join(repository, 'package.json'), '{"type":"module"}');
   await mkdir(join(repository, 'tests'));
   const source = (fails: boolean) => `
@@ -34,7 +34,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 test('integration:placed — private container and unnested namespaces', () => {
-  assert.equal(existsSync('/etc/graphyard-trial'), true);
+  assert.equal(existsSync('/etc/mainworks-trial'), true);
   assert.equal(existsSync('/var/run/docker.sock'), false);
   execFileSync('bwrap', ['--unshare-user', '--ro-bind', '/', '/', '--', 'true']);
   assert.equal(${fails}, false, 'deliberate criterion failure');
@@ -73,16 +73,16 @@ test('integration:worker-verification-placement — confined verify crosses HTTP
   const root = await temporaryDirectory('verification-http', process.cwd());
   const coordinator = await temporaryDirectory('coordinator', root);
   const repository = await temporaryDirectory('worker', root);
-  (await gitRepo({ root: coordinator, files: {} })).git('worktree', 'add', '-qb', 'graphyard/verification', repository);
+  (await gitRepo({ root: coordinator, files: {} })).git('worktree', 'add', '-qb', 'mainworks/verification', repository);
   const git = (...args: string[]) => gitIn(repository, ...args);
-  await writeFile(join(repository, '.gitignore'), '.graphyard/\nnode_modules/\n');
+  await writeFile(join(repository, '.gitignore'), '.mainworks/\nnode_modules/\n');
   await writeFile(join(repository, 'package.json'), '{"type":"module"}');
   await mkdir(join(repository, 'tests'));
   const source = (fail: boolean) => `import { test } from 'node:test';
 import assert from 'node:assert/strict'; import { existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 test('integration:placed-http', () => {
-  assert.ok(existsSync('/etc/graphyard-trial'));
+  assert.ok(existsSync('/etc/mainworks-trial'));
   assert.equal(existsSync('/var/run/docker.sock'), false);
   execFileSync('bwrap', ['--unshare-user', '--ro-bind', '/', '/', '--', 'true']);
   assert.equal(${fail}, false, 'deliberate failure');
@@ -91,7 +91,7 @@ test('integration:placed-http', () => {
   git('add', '.'); git('commit', '-qm', 'passing');
   let pump: NodeJS.Timeout | undefined;
   t.after(() => { clearInterval(pump); });
-  let work = await lifecycle(engine, operator, { type: 'chore', title: 'Host verification', criteria: [{ id: 'AC-1', text: 'Runs privately', proofs: ['integration:placed-http', 'e2e:fixture'] }] }, { claim: worker, workspace: { host: 'test', path: repository, branch: 'graphyard/verification' } });
+  let work = await lifecycle(engine, operator, { type: 'chore', title: 'Host verification', criteria: [{ id: 'AC-1', text: 'Runs privately', proofs: ['integration:placed-http', 'e2e:fixture'] }] }, { claim: worker, workspace: { host: 'test', path: repository, branch: 'mainworks/verification' } });
   const api = (path: string, data: unknown, token = 'host-test-token') => apiOk(url, token, path, { method: 'POST', body: data });
   await assert.rejects(api('worker-verifications/take', { host: 'test' }, 'worker-test-token'), /Only the host coordinator/);
   await assert.rejects(api('worker-verifications/finish', { id: randomUUID(), error: 'forged' }, 'worker-test-token'), /Only the host coordinator/);
@@ -99,7 +99,7 @@ test('integration:placed-http', () => {
   // config it is handed must resolve one — a stub without run.worktreeRoot makes every take throw.
   const effects = daemonEffects(coordinator, { hostId: 'test', run: { worktreeRoot: coordinator } } as any, { snapshot: async () => ({ work: [], now: new Date().toISOString() }), mutate: api });
   pump = setInterval(() => { void effects.snapshot().catch(() => {}); }, 20);
-  patchEnv({ GRAPHYARD_REPOSITORY_ROOT: '/server-private/repo-does-not-exist-on-host' }, t);
+  patchEnv({ MAINWORKS_REPOSITORY_ROOT: '/server-private/repo-does-not-exist-on-host' }, t);
   const script = join(root, 'client.mjs');
   await writeFile(script, `
 import assert from 'node:assert/strict'; import { createConnection } from 'node:net';
@@ -126,7 +126,7 @@ try {
   assert.equal(passing.record?.head, git('rev-parse', 'HEAD'), JSON.stringify(passing));
   assert.equal(passing.record.ran[0].result, 'pass');
   assert.equal(passing.record.ran[0].executed, 1);
-  assert.deepEqual(JSON.parse(await readFile(join(repository, '.graphyard', 'verify', `${work.key}.json`), 'utf8')), passing.record);
+  assert.deepEqual(JSON.parse(await readFile(join(repository, '.mainworks', 'verify', `${work.key}.json`), 'utf8')), passing.record);
   await writeFile(join(repository, 'tests/placed.test.mjs'), source(true)); git('add', '.'); git('commit', '-qm', 'failing');
   const failing = await invoke('verify');
   assert.equal(failing.record.ran[0].result, 'fail');

@@ -14,7 +14,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { dockerCreates, shardHosts, shardRepository, sshdHost, type ShardHostsFixture } from './helpers/shard-hosts.js';
 
 // GY-3534: a trial reaches each compute host over a few multiplexed SSH connections, not one per shard.
-// The host is a real OpenSSH server whose only key runs graphyard-host-shim (restrict,command=…), behind
+// The host is a real OpenSSH server whose only key runs mainworks-host-shim (restrict,command=…), behind
 // a proxy that, like a host's sshd under a burst, resets every new connection above 5 open at once
 // (kex_exchange_identification: read: Connection reset by peer). 30 shards placed on that host keep it
 // ready over at most 3 new connections; a host that resets every connection reads away with one plain line.
@@ -28,7 +28,7 @@ let limit = 5;
 
 before(async () => {
   hosts = await shardHosts('ssh-reuse-per-host', ['compute'], { [image]: `sha256:${'3534'.repeat(16)}` });
-  const sshd = await sshdHost(hosts.root, hosts.shim, hosts.home('compute'), join(hosts.root, 'hosts', 'compute', 'bin'), hosts.bin, { GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' });
+  const sshd = await sshdHost(hosts.root, hosts.shim, hosts.home('compute'), join(hosts.root, 'hosts', 'compute', 'bin'), hosts.bin, { MAINWORKS_PROBE_SAMPLE_SECONDS: '0' });
   server = sshd;
   target = `${sshd.user}@127.0.0.1`;
   const listening = await listen(createServer(socket => {
@@ -48,7 +48,7 @@ before(async () => {
   await writeFile(wrapper, text); await chmod(wrapper, 0o755);
   repository = await shardRepository('ssh-reuse-per-host-repo', files);
   // GY-4333: every host read samples heat once, not 5 times over ~2 s: this machine's own sh -c probe reads it here, the host's probe through the forced command above (its fixture hwmon is empty, so it takes one pass either way).
-  restoreEnv = patchEnv({ GRAPHYARD_TRIAL_IMAGE: image, GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' });
+  restoreEnv = patchEnv({ MAINWORKS_TRIAL_IMAGE: image, MAINWORKS_PROBE_SAMPLE_SECONDS: '0' });
 });
 after(async () => { server?.kill(); await closeProxy?.(); restoreEnv?.(); });
 
@@ -118,7 +118,7 @@ test(`${proof} — the 30 shards still run on the host when the machine running 
   writeMachines(loop, [{ name: 'local', local: true, away: false, cores: 2, busy: 0, celsius: null }]);
   Object.assign(counts, { opened: 0, reset: 0 }); limit = 5;
   const before = (await dockerCreates(hosts.state('compute'))).length;
-  await withEnv({ MAINWORKS_VERIFICATION_SLOTS_DIR: loop, GRAPHYARD_VERIFICATION_SLOTS_DIR: loop }, async () => {
+  await withEnv({ MAINWORKS_VERIFICATION_SLOTS_DIR: loop }, async () => {
     const result = await trial();
     assert.equal(result.build, 'pass', result.logTail);
     assert.deepEqual({ passed: result.tests.passed, failed: result.tests.failed }, { passed: files.length, failed: [] }, result.logTail);

@@ -78,9 +78,9 @@ const OWNER_COMMAND_ASK_ALLOWLIST: readonly AllowlistEntry[] = [
   { file: 'src/cli/master-status.ts', match: /Trial AppArmor profile: rerun mainworks up to load mainworks-trial/, needs: 'password', reason: 'Loading a system AppArmor profile requires a sudo password once on that host' },
   { file: 'src/hosts.ts', match: /needs a sudo password once to prepare/, needs: 'password', reason: 'First-time preparation of a never-prepared host requires a sudo password once' },
   { file: 'src/hosts.ts', match: /On the Mainworks machine run: mainworks host add/, needs: 'password', reason: 'Printed after manual sudo sh prepare.sh on a host with no SSH login' },
-  { file: 'src/hosts.ts', match: /graphyard-host-shim is older than this release: run \$\{hostAddCommand/, needs: 'password', reason: 'Updating a host whose helper lacks required trial verbs and cannot self-update requires sudo once' },
+  { file: 'src/hosts.ts', match: /mainworks-host-shim is older than this release: run \$\{hostAddCommand/, needs: 'password', reason: 'Updating a host whose helper lacks required trial verbs and cannot self-update requires sudo once' },
   { file: 'src/hosts.ts', match: /Docker failed .*run \$\{hostAddCommand|Docker is not enabled .*run \$\{hostAddCommand|Docker does not: run \$\{hostAddCommand/, needs: 'password', reason: 'Repairing rootless Docker or lingering on a build machine requires sudo once' },
-  { file: 'src/hosts.ts', match: /does not answer graphyard-host-shim's probe: run \$\{hostAddCommand/, needs: 'password', reason: 'Preparing an unprepared build machine requires sudo once' },
+  { file: 'src/hosts.ts', match: /does not answer mainworks-host-shim's probe: run \$\{hostAddCommand/, needs: 'password', reason: 'Preparing an unprepared build machine requires sudo once' },
   { file: 'src/hosts.ts', match: /helper cannot self-update: \$\{hostAddCommand/, needs: 'password', reason: 'Replacing a helper that lacks any update verb requires sudo once' },
   { file: 'src/hosts.ts', match: /plain shell.*run \$\{hostAddCommand|logs in as root; run \$\{hostAddCommand|in the docker group.*run \$\{hostAddCommand/, needs: 'password', reason: 'Creating the restricted gy-compute user with rootless Docker requires sudo once' },
   { file: 'src/hosts.ts', match: /takes no sessions: run \$\{hostAddCommand|add it with mainworks host add/, needs: 'password', reason: 'Preparing or adding a build machine for remote sessions may require sudo once' },
@@ -162,8 +162,8 @@ function enumerateOwnerCommandAsks(): FoundAsk[] {
   const found: FoundAsk[] = [];
   const terminalPattern = /Run this in a terminal|\bin a terminal\b/i;
   const runCommandPatterns = [
-    /\b(?:run|rerun):?\s+\\?[`'"]?(?:mainworks|graphyard|\$\{COMMAND_NAME\})\s+[a-z]/i,
-    /\bwith\s+\\?[`'"]?(?:mainworks|graphyard|\$\{COMMAND_NAME\})\s+host\s+add\b/i,
+    /\b(?:run|rerun):?\s+\\?[`'"]?(?:mainworks|mainworks|\$\{COMMAND_NAME\})\s+[a-z]/i,
+    /\bwith\s+\\?[`'"]?(?:mainworks|mainworks|\$\{COMMAND_NAME\})\s+host\s+add\b/i,
     /\bhostAddCommand\(/,
   ];
 

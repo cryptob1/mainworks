@@ -32,7 +32,7 @@ test('integration:install-move-checks-bwrap-and-herdr — checks bwrap and condi
   const { root, directory, units, accountHost } = await moveFixture(scratch, { url, admin, token, configHome });
   await mkdir(join(directory, 'postgres'), { recursive: true });
   await standInSource(sshBin);
-  const masterFile = join(root, '.graphyard', 'master.json'), fixtureMaster = JSON.parse(await readFile(masterFile, 'utf8'));
+  const masterFile = join(root, '.mainworks', 'master.json'), fixtureMaster = JSON.parse(await readFile(masterFile, 'utf8'));
   const writeMaster = (extra: { herdrWorkspace?: string; herdrInstance?: { configHome: string; session: string } } = {}) =>
     atomicPrivateWrite(masterFile, { ...fixtureMaster, ...extra });
   const basePath = process.env.PATH ?? '';

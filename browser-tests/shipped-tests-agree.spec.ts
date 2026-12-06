@@ -15,7 +15,7 @@ function shipped(now: number) {
   return Array.from({ length: merged }, (_, i) => {
     const when = at(-100 * (i + 1));
     return { ...base, id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`, key: `GY-${i + 1}`, title: `Shipped change number ${i + 1}`, stage: 'done', stageEnteredAt: when,
-      candidate: { sha: sha(i), baseSha: sha(0), pr: i + 1, branch: `graphyard/gy-${i + 1}`, author: 'worker', createdAt: at(-3_600_000) },
+      candidate: { sha: sha(i), baseSha: sha(0), pr: i + 1, branch: `mainworks/gy-${i + 1}`, author: 'worker', createdAt: at(-3_600_000) },
       observation: { source: 'control-plane', mergeSha: sha(i) },
       delivery: { mergedAt: when, mergeSha: sha(i), authorizationRevision: 1, deployment: { sha: sha(i), mergeSha: sha(i), source: 'endpoint', covers: 'exact', observedAt: when, at: when, observer: 'master' } } };
   });
@@ -38,7 +38,7 @@ const testsRead = {
   ],
 };
 const scenarios = [{
-  id: 'shop-checkout', title: 'A shopper checks out', purpose: 'Checkout works end to end.', setup: ['secret SHOP_TOKEN'], environment: 'any', runner: 'graphyard-e2e', testPath: 'e2e/cases/shop-checkout.json',
+  id: 'shop-checkout', title: 'A shopper checks out', purpose: 'Checkout works end to end.', setup: ['secret SHOP_TOKEN'], environment: 'any', runner: 'mainworks-e2e', testPath: 'e2e/cases/shop-checkout.json',
   steps: [
     JSON.stringify({ kind: 'command', name: 'Build the shop', run: 'npm run build', timeoutSeconds: 300 }),
     JSON.stringify({ kind: 'http', method: 'GET', path: '/healthz', status: 200 }),
