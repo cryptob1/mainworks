@@ -25,7 +25,7 @@ test('unit:guide-says-mainworks — setup, master, runtimes and infra say Mainwo
   for (const topic of ['setup', 'master'] as const) {
     const text = renderGuide(topic);
     const cleaned = withoutCompatLine(text);
-    assert.doesNotMatch(cleaned, new RegExp('\\b' + legacyName + '\\b', 'i'), `guide ${topic} contains no 'Mainworks' outside the one compatibility line`);
+    assert.doesNotMatch(cleaned, new RegExp('\\b' + legacyName + '\\b', 'i'), `guide ${topic} contains no former product name`);
   }
 
   const setup = renderGuide('setup');

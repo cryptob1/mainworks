@@ -21,15 +21,15 @@ test('e2e:product-name-mainworks — the mainworks command prints Mainworks help
     const help = await exec(name, ['--help'], { env, cwd: dir });
     assert.match(help.stdout, /^Mainworks /, `${name} --help names Mainworks`);
     assert.match(help.stdout, /Usage: mainworks COMMAND/, `${name} --help shows mainworks usage`);
-    assert.doesNotMatch(help.stdout, new RegExp(legacyName, 'i'), `${name} --help never names Mainworks as the product`);
+    assert.doesNotMatch(help.stdout, new RegExp(legacyName, 'i'), `${name} --help never names the former product name`);
     const guide = await exec(name, ['guide'], { env, cwd: dir });
     assert.match(guide.stdout, /^Mainworks guide topics/, `${name} guide names Mainworks`);
     assert.match(guide.stdout, /mainworks guide TOPIC/, `${name} guide shows mainworks usage`);
     const setup = await exec(name, ['guide', 'setup'], { env, cwd: dir });
     assert.match(setup.stdout, /^Mainworks runs on a Linux host\./, `${name} guide setup names Mainworks`);
-    assert.doesNotMatch(setup.stdout, new RegExp(legacyName, 'i'), `${name} guide setup never names Mainworks as the product`);
+    assert.doesNotMatch(setup.stdout, new RegExp(legacyName, 'i'), `${name} guide setup never names the former product name`);
     const infra = await exec(name, ['guide', 'infra'], { env, cwd: dir });
     assert.match(infra.stdout, /Mainworks's files/, `${name} guide infra names Mainworks`);
-    assert.doesNotMatch(infra.stdout, new RegExp(legacyName, 'i'), `${name} guide infra never names Mainworks as the product`);
+    assert.doesNotMatch(infra.stdout, new RegExp(legacyName, 'i'), `${name} guide infra never names the former product name`);
   }
 });
