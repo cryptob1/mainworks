@@ -140,9 +140,7 @@ mainworks lead slack connect CHANNEL-ID YOUR-SLACK-ID
 - [Setup guide](docs/setup.md)
 - [How the parts fit together](docs/architecture.md)
 - [Running several projects on one server](docs/shared-server.md)
-- [Contributing](AGENTS.md) · [Apache 2.0](LICENSE)
-
-Mainworks was previously called Mainworks; the \`mainworks\` command and settings still work.`;
+- [Contributing](AGENTS.md) · [Apache 2.0](LICENSE)`;
 
 test('unit:readme-is-the-approved-text — README.md matches the owner-approved draft text, setup prerequisites live in docs/setup.md, where-things-run.svg is linked only from docs/architecture.md, and package.json description matches the first bold line', () => {
   const readme = read('README.md').replace(/^\[?!\[[^\]]*\]\(docs\/media\/[^\n]*\n\n/gm, '').trim();
