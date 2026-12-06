@@ -73,13 +73,13 @@ if (process.env.AGY_REVIEW_HEAD && process.env.AGY_REVIEW_BASE) {
 }
 `, { mode: 0o755 });
   // A git repository with a very large diff (> 150 KiB across a rename sweep).
-  const lines = Array.from({ length: 2400 }, (_, i) => `export const mainworksSymbol_${i} = "mainworks-value-${i}-${'a'.repeat(40)}";`).join('\n') + '\n';
+  const lines = Array.from({ length: 2400 }, (_, i) => `export const previousSymbol_${i} = "previous-value-${i}-${'a'.repeat(40)}";`).join('\n') + '\n';
   const repo = await gitRepo({ root, files: { 'README.md': 'Named spec file.\n', 'sweep.ts': lines } }), git = repo.git;
   base = repo.head;
   git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
   git('update-ref', 'refs/remotes/origin/main', base);
   await writeFile(join(root, 'a-marker.ts'), 'export const marker = "agy-large-diff-marker";\n');
-  const renamed = lines.replaceAll('mainworks', 'mainworks');
+  const renamed = lines.replaceAll('previous', 'mainworks');
   await writeFile(join(root, 'sweep.ts'), renamed);
   git('add', 'a-marker.ts', 'sweep.ts'); git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'rename sweep');
   head = git('rev-parse', 'HEAD');

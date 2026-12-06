@@ -37,7 +37,7 @@ function collectOwnerCommands(file: string, source: string): CollectedCommand[] 
   const found: CollectedCommand[] = [];
   const lines = source.split('\n');
   const terminalPattern = /Run this in a terminal:\s*([^\n`'"]+)/g;
-  const runCommandPattern = /\b(?:[Rr]erun|[Rr]un)\s+['"`]?((?:mainworks|mainworks)\s+[a-z][a-z0-9-]*(?:\s+[^\n`'"]*)?)/g;
+  const runCommandPattern = /\b(?:[Rr]erun|[Rr]un)\s+['"`]?((?:mainworks)\s+[a-z][a-z0-9-]*(?:\s+[^\n`'"]*)?)/g;
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index]!;
     if (/^\s*\/\//.test(line) || /^\s*\*/.test(line)) continue;

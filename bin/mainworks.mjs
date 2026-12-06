@@ -29,7 +29,7 @@ const retryHandover = async startedAt => {
 for (let attempt = 0; ; attempt++) {
   const startedAt = Date.now();
   let selected = root;
-  // GY-3711: a fresh install keeps its state in .mainworks; an existing one in .mainworks.
+  // GY-3711: a fresh install keeps its state in .mainworks; an existing one reuses its state.
   try { selected = realpathSync(join(root, existsSync(join(root, '.mainworks')) ? '.mainworks' : `.${legacyName}`, 'cli-current')); }
   catch (error) { if (error.code !== 'ENOENT') throw error; }
   // GY-3611: the built CLI while it is as new as the source, else the source through tsx.
@@ -43,7 +43,7 @@ for (let attempt = 0; ; attempt++) {
   // A release handover (exit code 75) then retries through the spawned path below.
   if (attempt === 0 && built && process.env.NODE_COMPILE_CACHE && selected === root) {
     process.argv[1] = built;
-    process.env.MAINWORKS_LAUNCHER = process.env.MAINWORKS_LAUNCHER = '1';
+    process.env.MAINWORKS_LAUNCHER = '1';
     const finished = new Promise(resolve => process.once('beforeExit', resolve));
     await import(pathToFileURL(built).href);
     await finished;

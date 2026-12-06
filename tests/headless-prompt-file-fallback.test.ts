@@ -93,13 +93,13 @@ useTestStore('headless-prompt-file-fallback', { credentials: [{ ...coordinator, 
   await writeFile(join(bin, 'cursor-agent'), pointerStub, { mode: 0o755 });
   await writeFile(join(bin, 'muse'), pointerStub, { mode: 0o755 });
   await writeFile(join(bin, 'claude'), stdinStub, { mode: 0o755 });
-  const lines = Array.from({ length: 2400 }, (_, i) => `export const mainworksSymbol_${i} = "mainworks-value-${i}-${'a'.repeat(40)}";`).join('\n') + '\n';
+  const lines = Array.from({ length: 2400 }, (_, i) => `export const previousSymbol_${i} = "previous-value-${i}-${'a'.repeat(40)}";`).join('\n') + '\n';
   const repo = await gitRepo({ root, files: { 'README.md': 'Named spec file.\n', 'sweep.ts': lines } }), git = repo.git;
   base = repo.head;
   git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
   git('update-ref', 'refs/remotes/origin/main', base);
   await writeFile(join(root, 'a-marker.ts'), 'export const marker = "pi-large-diff-marker";\n');
-  await writeFile(join(root, 'sweep.ts'), lines.replaceAll('mainworks', 'mainworks'));
+  await writeFile(join(root, 'sweep.ts'), lines.replaceAll('previous', 'mainworks'));
   git('add', 'a-marker.ts', 'sweep.ts'); git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'rename sweep');
   head = git('rev-parse', 'HEAD');
   git('checkout', '-q', base);

@@ -12,7 +12,7 @@ import { publishedPackage } from '../src/publish-verified.js';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const read = (path: string) => readFileSync(join(root, path), 'utf8');
 const help = (...args: string[]) => execFileSync(process.execPath, ['--import', 'tsx', join(root, 'src/cli.ts'), ...args], { encoding: 'utf8' });
-const unscoped = /npx\s+(?:(?:--yes|-y)\s+)?(?:mainworks|mainworks)\b/;
+const unscoped = /npx\s+(?:(?:--yes|-y)\s+)?(?:mainworks)\b/;
 const negativeAssertion = /\b(?:not\.toContainText|doesNotMatch)\b/;
 const textFile = /\.(md|ts|tsx|js|mjs|json|html|txt|ya?ml)$/;
 

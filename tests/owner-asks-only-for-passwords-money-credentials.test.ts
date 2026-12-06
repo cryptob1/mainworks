@@ -160,8 +160,8 @@ function enumerateOwnerCommandAsks(): FoundAsk[] {
   const found: FoundAsk[] = [];
   const terminalPattern = /Run this in a terminal|\bin a terminal\b/i;
   const runCommandPatterns = [
-    /\b(?:run|rerun):?\s+\\?[`'"]?(?:mainworks|mainworks|\$\{COMMAND_NAME\})\s+[a-z]/i,
-    /\bwith\s+\\?[`'"]?(?:mainworks|mainworks|\$\{COMMAND_NAME\})\s+host\s+add\b/i,
+    /\b(?:run|rerun):?\s+\\?[`'"]?(?:mainworks|\$\{COMMAND_NAME\})\s+[a-z]/i,
+    /\bwith\s+\\?[`'"]?(?:mainworks|\$\{COMMAND_NAME\})\s+host\s+add\b/i,
     /\bhostAddCommand\(/,
   ];
 
