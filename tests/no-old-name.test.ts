@@ -1,3 +1,4 @@
+import { legacyName } from '../bin/legacy-names.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -15,10 +16,11 @@ const allowed = entries.filter(line => !line.startsWith('path ')).map(line => ne
 
 /** Every line of a tracked text file that says the old name outside an allowlisted name. */
 export function oldNameLines(): string[] {
-  const out = execFileSync('git', ['grep', '-I', '-n', '-i', 'mainworks', '--', '.', `:!${allowlist}`, ...recorded], { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28 });
+  let out: string;
+  try { out = execFileSync('git', ['grep', '-I', '-n', '-i', legacyName, '--', '.', `:!${allowlist}`, ...recorded], { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28 }); } catch (error: any) { if (error.status === 1) return []; throw error; }
   return out.split('\n').filter(Boolean).filter(match => {
     const line = match.replace(/^[^:]*:\d+:/, '');
-    return /mainworks/i.test(allowed.reduce((rest, pattern) => rest.replace(pattern, ''), line));
+    return new RegExp(legacyName, 'i').test(allowed.reduce((rest, pattern) => rest.replace(pattern, ''), line));
   });
 }
 

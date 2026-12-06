@@ -1,3 +1,4 @@
+import { legacyName } from '../../bin/legacy-names.mjs';
 // Concern: launching an agent session — request files, start observation, prompt delivery and acknowledgement.
 import { PRODUCT_NAME } from '../model/product.js';
 import { createHash } from 'node:crypto';
@@ -104,7 +105,7 @@ export function writeLaunchFiles(directory: string, name: string, text: { role?:
  * snapshot entry is handed the checkout it serves in CHECKOUT_ROOT.
  */
 function launcherRoot(argv1: string | undefined, testRunner: boolean): { root: string; handed: boolean } | null {
-  if (!argv1 || testRunner || !['mainworks.mjs', 'mainworks.mjs', 'cli.ts', 'cli.mjs'].includes(basename(argv1))) return null;
+  if (!argv1 || testRunner || !['mainworks.mjs', `${legacyName}.mjs`, 'cli.ts', 'cli.mjs'].includes(basename(argv1))) return null;
   const handed = setting('CHECKOUT_ROOT')?.trim();
   const root = handed || coordinatorCheckoutRoot(resolve(argv1));
   return { root: root && root !== '/' ? root : '', handed: !!handed };

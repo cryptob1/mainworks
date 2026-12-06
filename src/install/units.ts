@@ -1,4 +1,4 @@
-import { oldLoopUnit, oldExecutorUnit, installedMasterUnit, installedUnitPrefix } from './legacy-names.js';
+import { oldLoopUnit, oldExecutorUnit, installedMasterUnit, installedUnitPrefix } from "../../bin/legacy-names.mjs";
 import { underTestRunner } from '../runtime-environment.js';
 // Concern: the systemd unit names one installation owns on a host (GY-1441).
 //

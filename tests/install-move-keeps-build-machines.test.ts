@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { moveDeps } from './helpers/install-move.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -66,7 +67,9 @@ test(`${proof} — install move carries hosts.json, known_hosts and helper-signi
   const basePath = process.env.PATH ?? '';
   const withSource = <T>(fn: () => Promise<T>) => withEnv({
     HOME: sourceHome,
-    MAINWORKS_CONFIG_HOME: sourceConfigHome,
+    [legacyPrefix + "_CONFIG_HOME"]: sourceConfigHome,
+    MAINWORKS_CONFIG_HOME: undefined,
+    [legacyPrefix + "_CLUSTER_HOME"]: undefined,
     MAINWORKS_CLUSTER_HOME: undefined,
     PATH: `${prepared.bin}:${basePath}`,
   }, fn);
@@ -122,7 +125,9 @@ test(`${proof} — install move carries hosts.json, known_hosts and helper-signi
 
   const withMoved = <T>(fn: () => Promise<T>, extraEnv: Record<string, string | undefined> = {}) => withEnv({
     HOME: movedHome,
-    MAINWORKS_CONFIG_HOME: movedConfigHome,
+    [legacyPrefix + "_CONFIG_HOME"]: movedConfigHome,
+    MAINWORKS_CONFIG_HOME: undefined,
+    [legacyPrefix + "_CLUSTER_HOME"]: undefined,
     MAINWORKS_CLUSTER_HOME: undefined,
     PATH: `${prepared.bin}:${basePath}`,
     ...extraEnv,

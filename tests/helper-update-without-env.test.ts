@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import { patchEnv } from './helpers/env.js';
 import assert from 'node:assert/strict';
@@ -34,9 +35,9 @@ test(`${proof} — the shipped helper under the previous launcher updates withou
     await writeFile(own, installed);
     await writeFile(hosts.shim, `#!/bin/sh
 if [ "$SSH_ORIGINAL_COMMAND" = probe ]; then
-  exec /usr/bin/env -i HOME="$HOME" PATH="$PATH" SSH_ORIGINAL_COMMAND="$SSH_ORIGINAL_COMMAND" MAINWORKS_SHIM="$HOME/.mainworks/shims/mainworks-host-shim-" MAINWORKS_PROBE_SAMPLE_SECONDS=0 /bin/sh "$HOME/.mainworks/shims/mainworks-host-shim-" "$@"
+  exec /usr/bin/env -i HOME="$HOME" PATH="$PATH" SSH_ORIGINAL_COMMAND="$SSH_ORIGINAL_COMMAND" ${legacyPrefix}_SHIM="$HOME/.mainworks/shims/mainworks-host-shim-" MAINWORKS_PROBE_SAMPLE_SECONDS=0 /bin/sh "$HOME/.mainworks/shims/mainworks-host-shim-" "$@"
 fi
-exec /usr/bin/env -i HOME="$HOME" PATH="$PATH" SSH_ORIGINAL_COMMAND="$SSH_ORIGINAL_COMMAND" MAINWORKS_SHIM="$HOME/.mainworks/shims/mainworks-host-shim-" /bin/sh "$HOME/.mainworks/shims/mainworks-host-shim-" "$@"
+exec /usr/bin/env -i HOME="$HOME" PATH="$PATH" SSH_ORIGINAL_COMMAND="$SSH_ORIGINAL_COMMAND" ${legacyPrefix}_SHIM="$HOME/.mainworks/shims/mainworks-host-shim-" /bin/sh "$HOME/.mainworks/shims/mainworks-host-shim-" "$@"
 `);
     const run: ChildRun = (command, args, options) => {
       assert.notEqual(command, 'sudo');
@@ -81,7 +82,7 @@ exec /usr/bin/env -i HOME="$HOME" PATH="$PATH" SSH_ORIGINAL_COMMAND="$SSH_ORIGIN
     assert.equal(call(`update-shim ${digest}`, hostShimScript).status, 1);
     const shared = spawnSync('sh', [own, '--home', hosts.home('box')], {
       input: signed + hostShimScript, encoding: 'utf8',
-      env: { ...process.env, HOME: hosts.home('box'), MAINWORKS_SHIM: own, SSH_ORIGINAL_COMMAND: `update-shim ${digest}` },
+      env: { ...process.env, HOME: hosts.home('box'), [legacyPrefix + "_SHIM"]: own, SSH_ORIGINAL_COMMAND: `update-shim ${digest}` },
     });
     assert.equal(shared.status, 1);
     assert.match(shared.stderr, /mainworks-host-shim refuses:/);

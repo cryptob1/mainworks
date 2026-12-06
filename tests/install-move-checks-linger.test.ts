@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 // mainworks: runs on a test machine; its local-only words are text, not use.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -60,6 +61,7 @@ test('integration:install-move-checks-linger — refuses before stopping anythin
   await withEnv({
     PATH: `${sourceBin}:${basePath}`,
     XDG_CONFIG_HOME: xdgConfig,
+    [legacyPrefix + "_CONFIG_HOME"]: configHome,
     MAINWORKS_CONFIG_HOME: configHome,
     FAKE_TARGET_BIN: lingerOffBin,
     FAKE_STOP_LOG: stopLog,

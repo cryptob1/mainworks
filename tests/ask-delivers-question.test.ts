@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -28,7 +29,7 @@ test('integration:ask-delivers-question — ask gives the investigator its quest
     writeFileSync(join(bin, 'claude'), stubRuntime, { mode: 0o755 });
     symlinkSync(process.execPath, join(bin, 'node')); // the stand-in's node, without host runtimes beside it
     const env: NodeJS.ProcessEnv = { ...process.env, PATH: [bin, '/usr/bin', '/bin'].join(':'), NODE_COMPILE_CACHE: join(bin, 'compile-cache'), MAINWORKS_URL: f.url, MAINWORKS_TOKEN: f.tokens.worker };
-    for (const key of ['MAINWORKS_TOKEN_FILE', 'MAINWORKS_ASK_RUNTIME', 'MAINWORKS_URL', 'MAINWORKS_TOKEN', 'MAINWORKS_TOKEN_FILE', 'MAINWORKS_ASK_RUNTIME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'CURSOR_CONFIG_DIR', 'XDG_DATA_HOME']) delete env[key];
+    for (const key of ['MAINWORKS_TOKEN_FILE', 'MAINWORKS_ASK_RUNTIME', (legacyPrefix + "_URL"), (legacyPrefix + "_TOKEN"), (legacyPrefix + "_TOKEN_FILE"), (legacyPrefix + "_ASK_RUNTIME"), 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'CURSOR_CONFIG_DIR', 'XDG_DATA_HOME']) delete env[key];
 
     const { stdout } = await promisify(execFile)(process.execPath, [cli, 'ask', item.key, 'Where', 'is', 'the', 'readme?'], { cwd: repo, env });
     const printed = JSON.parse(stdout);

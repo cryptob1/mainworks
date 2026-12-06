@@ -1,3 +1,4 @@
+import { legacyName } from '../../bin/legacy-names.mjs';
 // Concern: the daily leftovers report (GY-3190) — what the close step's sweeps stopped or removed across
 // one UTC day, with the disk Mainworks's own directories and Docker images hold, reported once a day.
 import { lstat, readdir } from 'node:fs/promises';
@@ -70,7 +71,7 @@ export async function dockerLeftoverBytes(run: ChildRun): Promise<{ trialImages:
   try {
     const df = JSON.parse(String(await run('docker', ['system', 'df', '-v', '--format', 'json'], { timeoutMs: 60_000 })));
     const sum = (rows: { Size?: string }[] = []) => rows.reduce((total, row) => total + dockerBytes(row.Size), 0);
-    return { trialImages: sum((df.Images ?? []).filter((image: { Repository?: string }) => /^(mainworks|mainworks)-trial/.test(image.Repository ?? ''))), buildCache: sum(df.BuildCache) };
+    return { trialImages: sum((df.Images ?? []).filter((image: { Repository?: string }) => new RegExp("^(" + legacyName + "|mainworks)-trial", "").test(image.Repository ?? ''))), buildCache: sum(df.BuildCache) };
   } catch { return { trialImages: null, buildCache: null }; }
 }
 

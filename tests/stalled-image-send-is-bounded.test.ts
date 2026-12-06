@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 // GY-4839: one stuck warm-image send must not stop a factory. A send that moves no byte for two
 // minutes is ended and its host counts as not warm meanwhile, so trials place shards elsewhere until
 // its next use sends again; a deploy restart never waits on a send, not even one an older release
@@ -104,7 +105,7 @@ const endLeftoverMasters = async (root: string) => {
 test(`${proof} — a send that moves no byte for 2 minutes is ended, its host counts as not warm so shards go elsewhere until its next use sends again, and no control master outlives the run`, { timeout: 90_000 }, async t => {
   const { root, run, seen, stall } = await hosts('stalled-send-bound');
   try {
-    await withEnv({ HOME: root, MAINWORKS_LOCK_ROOT: join(root, 'locks') }, async () => {
+    await withEnv({ HOME: root, [legacyPrefix + "_LOCK_ROOT"]: join(root, 'locks') }, async () => {
       const hostsFile = join(dirname(hostKnownHostsFile()), 'hosts.json'), transport = shardSshSession(run);
       // A trial reads its machines through its run's transport before it places a shard.
       assert.deepEqual((await readShardHosts([msi, other], run, 4, transport, hostsFile)).map(reading => reading.away), [false, false, false]);
@@ -164,7 +165,7 @@ test(`${proof} — a deploy restart completes while a warm image send is stalled
   const locks = await temporaryDirectory('stalled-send-locks'), deployRoot = await temporaryDirectory('stalled-send-deploy-dir'), sourceRoot = await temporaryDirectory('stalled-send-source');
   const observation: AdapterObservation = { installed: true, database: true, app: true, compute: false, url: 'http://127.0.0.1:4311', variables: {}, variablesObserved: true, detail: [] };
   try {
-    await withEnv({ HOME: root, MAINWORKS_LOCK_ROOT: locks }, async () => {
+    await withEnv({ HOME: root, [legacyPrefix + "_LOCK_ROOT"]: locks }, async () => {
       let release!: () => void, serving = a;
       const held = new Promise<void>(resolve => { release = resolve; });
       // An older release's send holds the image lock, as every send did before GY-4770.
@@ -235,7 +236,7 @@ test(`${proof} — the read-only remote E2E trial runs the login-home isolation 
     try {
       await session.ready('gy-compute@box'); // Build and send the cold warm image before executing the workload.
       const ended = await session.run('gy-compute@box', 0, [file], (_list, records) => ['sh', '-c',
-        'file="$PWD/$2"; cd "$MAINWORKS_E2E_ROOT"; unset MAINWORKS_E2E_ROOT; "$0" --import "$1" --test --test-reporter=spec "$file"; code=$?; echo ran > "$3"; exit $code',
+        ("file=\"$PWD/$2\"; cd \"$" + legacyPrefix + "_E2E_ROOT\"; unset " + legacyPrefix + "_E2E_ROOT; \"$0\" --import \"$1\" --test --test-reporter=spec \"$file\"; code=$?; echo ran > \"$3\"; exit $code"),
         process.execPath, import.meta.resolve('tsx'), file, records], 2, 'run-e2e');
       assert.equal(ended.ok, true, ended.out);
       assert.match(ended.out, /✔ integration:login-home-every-role-borrows/);

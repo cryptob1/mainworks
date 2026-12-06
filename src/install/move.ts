@@ -1,3 +1,4 @@
+import { installedComposeNames } from "../../bin/legacy-names.mjs";
 // `mainworks install move --to HOST` (GY-3318): moves an install to another host over SSH (rsync)
 // or into a stand-in directory (--into, in process), checking prerequisites and readability first,
 // carrying install/credential/machine/worktree files, provisioning the trial image, re-pointing
@@ -305,7 +306,8 @@ export async function moveInstall(root: string, options: { to: string; into?: st
   const existingRecord = await readInstallRecord(directory).catch(() => null);
   const urlPort = (() => { try { return Number(new URL(config.url).port) || null; } catch { return null; } })();
   const serverPort = (local ? null : composeServerPort(composeFile)) ?? existingRecord?.deployment?.port ?? urlPort;
-  const volume = `mainworks-${installId}_mainworks-data`, volumeArchive = join(directory, 'mainworks-data.tar'), targetArchive = join(targetDirectory, basename(volumeArchive));
+  const composeNames = installedComposeNames(await readFile(composeFile, 'utf8').catch(() => ''), installId);
+  const volume = `${composeNames.project}_${composeNames.volume}`, volumeArchive = join(directory, 'mainworks-data.tar'), targetArchive = join(targetDirectory, basename(volumeArchive));
   const units = (() => { try { const r = readInstallUnits(root, dependencies.unitDirectory); return { master: r.master, deploy: deployUnitOf(r) }; } catch { return null; } })();
   const unitDirectory = dependencies.unitDirectory ?? userUnitDirectory();
   const unitNames = [...(units ? [units.master, units.deploy] : []), ...(local ? [localUnit(installId, dirname(directory))] : [])];
@@ -537,7 +539,7 @@ export async function moveInstall(root: string, options: { to: string; into?: st
     if (!local && existsSync(composeFile)) {
       const current = await readFile(composeFile, 'utf8'), updated = current.replace(/^([ \t]*restart:[ \t]*).+$/gm, '$1no');
       if (updated !== current) await writeFile(composeFile, updated, 'utf8');
-      disabled.push(`mainworks-${installId} (compose)`);
+      disabled.push(`${composeNames.project} (compose)`);
     }
     const sourceServe = await clearSourceTailnetServe(serverPort, from);
     disabled.push(...sourceServe.disabled);

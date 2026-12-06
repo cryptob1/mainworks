@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -25,8 +26,8 @@ useTestStore(
 );
 
 const runCli = (actor: Principal, ...args: string[]) => {
-  const env: NodeJS.ProcessEnv = { ...process.env, MAINWORKS_URL: url, MAINWORKS_TOKEN: token(actor),  };
-  delete env.MAINWORKS_TOKEN_FILE;
+  const env: NodeJS.ProcessEnv = { ...process.env, [legacyPrefix + "_URL"]: url, [legacyPrefix + "_TOKEN"]: token(actor), MAINWORKS_URL: url, MAINWORKS_TOKEN: token(actor) };
+  delete env[legacyPrefix + "_TOKEN_FILE"];
   delete env.MAINWORKS_TOKEN_FILE;
   return promisify(execFile)(process.execPath, [resolve('bin/mainworks.mjs'), ...args], { env });
 };

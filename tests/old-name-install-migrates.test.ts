@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { cliCheckout } from './helpers/cli-checkout.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { cliReleasePath, publishCliRelease } from '../src/install/cli-release.js';
-import { legacyName } from '../src/install/legacy-names.js';
+import { legacyName } from "../bin/legacy-names.mjs";
 
 // The release publisher is also the watch upgrader's checkout port. The old release
 // stays loadable while the installed launcher switches to the new command.
@@ -28,4 +28,147 @@ test('unit:old-name-install-migrates — publishing a release replaces the insta
   await publishCliRelease(install, source, 'b'.repeat(40));
   assert.match(await readlink(join(install, 'bin', 'mainworks.mjs')), /mainworks\.mjs$/);
   assert.equal((await stat(credential)).mode & 0o777, 0o600);
+});
+
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { cp, readFile, symlink } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { useTestStore } from './helpers/test-store.js';
+import { git, gitRepo } from './helpers/git-repo.js';
+import { api, apiOk } from './helpers/api.js';
+import { loopConfigWithToken } from './helpers/loop-fixture.js';
+import { gitRunnerFor } from '../src/merge-writer/local-observation.js';
+import { mergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
+import { mergeOne } from '../src/merge-writer/executor.js';
+import { defaultChildRun } from '../src/child-runner.js';
+import { repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
+import type { Engine } from '../src/engine.js';
+import type { Work } from '../src/model.js';
+
+const owner = { id: 'owner', role: 'admin' as const }, worker = { id: 'builder', role: 'worker' as const };
+const ownerToken = 'a'.repeat(40), workerToken = 'w'.repeat(40), loopToken = 'l'.repeat(40);
+let engine: Engine, url: string;
+useTestStore('old-name-upgrade', { repository: 'owner/project', credentials: [
+  { ...owner, token: ownerToken }, { ...worker, token: workerToken }, { id: 'loop', role: 'coordinator', token: loopToken },
+] }, ctx => { engine = ctx.engine; url = ctx.url; });
+
+// This fixture runs the pinned publisher and setup writers, then the current publisher
+// used by upgrade --watch. Work enters through the installed CLI and lands through the
+// production merge writer; no work item, observation or delivery row is inserted by the test.
+test('unit:old-name-install-migrates — a pinned install upgrades its generated commands and creates and lands work', { timeout: 300_000 }, async () => {
+  const scratch = await temporaryDirectory('pinned-name-upgrade');
+  const home = join(scratch, 'home'), install = join(home, '.config', legacyName, 'owner-project');
+  const project = join(scratch, 'project');
+  await gitRepo({ root: project, files: { 'README.md': '# Fixture\n' } });
+  const origin = join(scratch, 'origin.git');
+  git(project, 'init', '--bare', '-q', origin);
+  git(project, 'remote', 'add', 'origin', origin);
+  git(project, 'push', '-qu', 'origin', 'main');
+  git(project, 'remote', 'set-url', 'origin', 'https://github.com/owner/project.git');
+  engine.gitRunner = gitRunnerFor(project);
+  const pinned = await cliCheckout('bf767934126052b8d8e0258d4d3ce992e54a4036', 'pinned-installed-source');
+  const previous = await import(pathToFileURL(join(pinned.root, 'src/install/cli-release.ts')).href);
+  const previousSetup = await import(pathToFileURL(join(pinned.root, 'src/master/config.ts')).href);
+  const previousUnits = await import(pathToFileURL(join(pinned.root, 'src/install/loop-unit.ts')).href);
+  const repository = new URL('..', import.meta.url).pathname;
+  const materialize = async (target: string, source: string) => {
+    await mkdir(target, { recursive: true });
+    await cp(join(source, 'bin'), join(target, 'bin'), { recursive: true });
+    await cp(join(source, 'package.json'), join(target, 'package.json'));
+    await symlink(join(source, 'src'), join(target, 'src'));
+    await symlink(join(repository, 'node_modules'), join(target, 'node_modules'));
+  };
+  const old = previous.cliReleasePath(install, 'a'.repeat(40));
+  await materialize(old, pinned.root);
+  await previous.publishCliRelease(install, project, 'a'.repeat(40));
+  const oldLauncher = join(install, 'bin', `${legacyName}.mjs`);
+  const setup = await previousSetup.setupMaster(project, { url, token: loopToken, cliPath: join(old, 'bin', `${legacyName}.mjs`), credentialDirectory: join(install, 'tokens') });
+  const units = await previousUnits.installLoopSupervisor({ root: project, cliPath: oldLauncher, repository: 'owner/project', intervalSeconds: 20, execPath: process.execPath, installDir: install }, { home, temporaryDirectories: [join(home, 'volatile')], run: () => '' });
+  assert.equal(units.refused, null);
+  const masterFile = join(project, `.${legacyName}`, 'master.json');
+  const before = JSON.parse(await readFile(masterFile, 'utf8'));
+  const credentials = await readFile(before.credentialFile, 'utf8');
+  assert.equal((await stat(before.credentialFile)).mode & 0o777, 0o600);
+  assert.ok(setup);
+
+  const next = cliReleasePath(install, 'b'.repeat(40));
+  await materialize(next, repository);
+  // Use the fixture's unit directory without changing the runner's own HOME.
+  const { migrateInstalledCommands } = await import("../bin/legacy-names.mjs");
+  await publishCliRelease(install, project, 'b'.repeat(40));
+  await migrateInstalledCommands(install, [project], join(home, '.config', 'systemd', 'user'));
+  const after = JSON.parse(await readFile(join(project, '.mainworks', 'master.json'), 'utf8'));
+  assert.equal(after.cliPath, join(install, 'bin', 'mainworks.mjs'));
+  assert.equal(await readFile(before.credentialFile, 'utf8'), credentials);
+  assert.equal((await stat(before.credentialFile)).mode & 0o777, 0o600);
+  const unit = await readFile(join(home, '.config', 'systemd', 'user', `${legacyName}-master-owner-project.service`), 'utf8');
+  assert.ok(unit.includes(`${install}/bin/mainworks.mjs`), 'the installed service now invokes the current command');
+  assert.ok(!unit.includes(`/bin/${legacyName}.mjs`));
+  // Repeating the migration neither regenerates credentials nor changes the installed pointer.
+  const pointer = await readlink(join(install, 'bin', 'mainworks.mjs'));
+  await migrateInstalledCommands(install, [project], join(home, '.config', 'systemd', 'user'));
+  assert.equal(await readlink(join(install, 'bin', 'mainworks.mjs')), pointer);
+  assert.equal(await readFile(before.credentialFile, 'utf8'), credentials);
+
+  const exec = promisify(execFile), launcher = join(install, 'bin', 'mainworks.mjs');
+  const clean = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('MAINWORKS_') && !name.startsWith(legacyName.toUpperCase() + '_')));
+  const cli = async (token: string, cwd: string, ...args: string[]) => JSON.parse((await exec(process.execPath, [launcher, ...args], { cwd, env: { ...clean, HOME: home, MAINWORKS_URL: url, MAINWORKS_TOKEN: token } })).stdout);
+  const input = join(scratch, 'work.json');
+  await writeFile(input, JSON.stringify({ type: 'chore', title: 'Work after upgrading', why: 'Keep an existing installation working.', simplest: 'Write one version file.', criteria: [{ id: 'AC-1', text: 'Version file exists', proofs: ['unit:version', 'e2e:migrated-install'] }] }));
+  const created = await cli(ownerToken, project, 'create', input) as Work;
+  const refusal = await api(url, workerToken, `work/${created.id}/ready`, { body: {} });
+  assert.equal(refusal.status, 403, 'upgrading preserves principal enforcement');
+  await apiOk(url, ownerToken, `work/${created.id}/ready`, { body: {} });
+  const claimed = await cli(workerToken, project, 'claim', created.key) as Work;
+  const workspace = await temporaryDirectory('upgraded-work', scratch), branch = `mainworks/${created.key.toLowerCase()}-${claimed.epoch}`;
+  await engine.execute(worker, 'workspace', created.id, { epoch: claimed.epoch, host: 'test-host', path: workspace, branch }, randomUUID());
+  git(project, 'worktree', 'add', '-qb', branch, workspace, 'origin/main');
+  await writeFile(join(workspace, 'version.txt'), 'v1\n');
+  await mkdir(join(workspace, 'e2e/cases'), { recursive: true });
+  await writeFile(join(workspace, 'e2e/cases/migrated-install.json'), JSON.stringify({ id: 'migrated-install', title: 'Upgraded install', target: 'any', steps: [{ kind: 'command', name: 'version exists', run: 'test -s version.txt' }] }));
+  git(workspace, 'add', '.'); git(workspace, 'commit', '-qm', 'work after upgrading\n\nAC-1 — met: version.txt is committed and the e2e case checks it exists.');
+  await cli(workerToken, workspace, 'complete', created.key, String(claimed.epoch), '--head', git(workspace, 'rev-parse', 'HEAD'));
+  const policy = repositoryPolicy();
+  setRepositoryPolicy({ ...policy, e2e: { ...policy.e2e, pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
+  try {
+    const { config } = await loopConfigWithToken('upgraded-merge', { url, repository: 'owner/project', hostId: 'test-host', run: { mergeWriter: { deployKeyFile: join(scratch, 'unused-local-key') } } });
+    git(project, 'config', `url.${origin}.insteadOf`, 'https://github.com/owner/project.git');
+    const writer = mergeWriterReads(config, project, defaultChildRun, { base: scratch, record: (work, event) => apiOk(url, loopToken, `work/${work.id}/merge-record`, { body: event }) });
+    assert.equal((await mergeOne(writer, (await engine.store.workItem(created.id))!)).outcome, 'merged');
+    const delivered = (await engine.store.workItem(created.id))!;
+    assert.equal(git(project, '--git-dir', origin, 'rev-parse', 'main'), delivered.delivery!.mergeSha);
+    assert.equal(git(project, '--git-dir', origin, 'show', 'main:version.txt'), 'v1');
+    git(project, 'config', '--unset', `url.${origin}.insteadOf`);
+    assert.equal((await cli(ownerToken, project, 'status', created.key)).key, created.key);
+  } finally { setRepositoryPolicy(policy); }
+});
+
+import { existsSync } from 'node:fs';
+
+test('unit:old-name-install-migrates — the pinned upgrader can invoke its old path after the new release install hook, without publishing that command', async () => {
+  const pinned = await cliCheckout('bf767934126052b8d8e0258d4d3ce992e54a4036', 'pinned-upgrade-driver');
+  const current = new URL('..', import.meta.url).pathname;
+  const { root } = await gitRepo({ label: 'upgrade-handover' });
+  await cp(join(current, 'bin'), join(root, 'bin'), { recursive: true });
+  await cp(join(current, 'package.json'), join(root, 'package.json'));
+  await symlink(join(current, 'src'), join(root, 'src'));
+  await symlink(join(current, 'node_modules'), join(root, 'node_modules'));
+  const run = promisify(execFile);
+  const legacyEntry = join(root, 'bin', `${legacyName}.mjs`);
+  await run('npm', ['run', 'postinstall'], { cwd: root });
+  assert.equal(existsSync(legacyEntry), false, 'ordinary installs never create the retired entry');
+  const { liveEffects } = await import(pathToFileURL(join(pinned.root, 'src/cli/upgrade.ts')).href);
+  // The real pinned upgrader records its next release before checkout and npm ci.
+  await liveEffects({}, join(root, `.${legacyName}`, 'upgrade.json')).record({ previous: { version: 'old' }, target: { revision: 'b'.repeat(40) }, rollback: 'restore the preceding release' });
+  await run('npm', ['run', 'postinstall'], { cwd: root });
+  const help = await run(process.execPath, [legacyEntry, '--help'], { cwd: root });
+  assert.match(help.stdout, /^Mainworks /);
+  assert.match(help.stdout, /Usage: mainworks COMMAND/);
+  assert.equal(git(root, 'check-ignore', `bin/${legacyName}.mjs`), `bin/${legacyName}.mjs`, 'the temporary handover is generated state, not source');
+  const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
+  assert.deepEqual(Object.keys(manifest.bin), ['mainworks']);
+  const once = await readFile(legacyEntry, 'utf8');
+  await run('npm', ['run', 'postinstall'], { cwd: root });
+  assert.equal(await readFile(legacyEntry, 'utf8'), once, 'retrying npm ci keeps the same handover');
 });

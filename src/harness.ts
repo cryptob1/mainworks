@@ -1,3 +1,4 @@
+import { legacyName } from '../bin/legacy-names.mjs';
 import { PRODUCT_NAME } from './model/product.js';
 import { ChildProcessError, defaultChildRun } from './child-runner.js';
 import { chmod, lstat, readFile, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
@@ -131,7 +132,7 @@ async function createCodexProtectedPaths(folder: string) {
 /** A managed session checkout's leaf, by the name install/worktree-root.ts `sessionCheckoutName` gives its directory, under any root. */
 const managedCheckout = /[\\/]mainworks-(proof|review|approval)-[a-z0-9][a-z0-9-]{0,39}-[0-9a-f]{7}-[0-9a-f]{8}[\\/]checkout$/;
 const removedMainworksWorktree = (entry: unknown) => typeof entry === 'string'
-  && (['.mainworks', '.mainworks'].some(name => entry.includes(`${sep}${name}${sep}worktrees${sep}`)) || managedCheckout.test(entry)) && !existsSync(entry);
+  && (['.mainworks', `.${legacyName}`].some(name => entry.includes(`${sep}${name}${sep}worktrees${sep}`)) || managedCheckout.test(entry)) && !existsSync(entry);
 
 type TrustKind = 'claude' | 'codex' | 'agy';
 type MasterHarnessInput = { harness: string; root: string; cliPath: string; repository: string; baseBranch: string; credentialHome: string };
@@ -216,7 +217,7 @@ const harnessRuntimes: Record<TrustKind, HarnessRuntimeSpec> = {
         { rule: 'Bash(agent-browser *)', why: 'The operator\'s browser profile is their identity: its cookies, state, restore, and auth-vault commands would export the operator\'s login, and no Mainworks flow drives it.' },
         { rule: 'Bash(git push:*)', why: 'The master implements nothing and pushes nothing.' },
         { rule: `Read(//${input.credentialHome}/**)`, why: 'Coordinator, worker, and reviewer credentials live here; the master uses them through the CLI and never reads their bytes.' },
-        ...(['.mainworks', '.mainworks'] as const).flatMap(dir => [
+        ...(['.mainworks', `.${legacyName}`] as const).flatMap(dir => [
           { rule: `Read(./${dir}/connection.json)`, why: 'Holds an individual Mainworks credential.' },
           { rule: `Read(./${dir}/credentials.json)`, why: 'Holds local principal credentials.' },
           { rule: `Read(./${dir}/github-app.json)`, why: 'Holds the control-plane App private key.' },

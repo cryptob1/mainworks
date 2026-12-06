@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 // mainworks: runs on a test machine; its local-only words are text, not use.
 // GY-4427: install move checks, from the target and before stopping anything, that the target reaches
 // each build machine in hosts.json over SSH with the loop's key; an unreachable one is a warning line
@@ -72,7 +73,9 @@ exit 255`,
   }, ['rm', 'cp', 'mv', 'touch', 'grep', 'sed', 'mktemp', 'df', 'wc', 'chmod', 'tar']);
 
   const env = {
-    PATH: `${sourceBin}:${process.env.PATH ?? ''}`, XDG_CONFIG_HOME: xdgConfig, MAINWORKS_CONFIG_HOME: configHome, MAINWORKS_CLUSTER_HOME: undefined, FAKE_TARGET_BIN: targetBin, FAKE_BUILD_LOG: buildLog, FAKE_STOP_LOG: stopLog,
+    PATH: `${sourceBin}:${process.env.PATH ?? ''}`, XDG_CONFIG_HOME: xdgConfig, [legacyPrefix + "_CONFIG_HOME"]: configHome, MAINWORKS_CONFIG_HOME: configHome,
+    [legacyPrefix + "_CLUSTER_HOME"]: undefined, MAINWORKS_CLUSTER_HOME: undefined,
+    FAKE_TARGET_BIN: targetBin, FAKE_BUILD_LOG: buildLog, FAKE_STOP_LOG: stopLog,
   };
   const move = (...flags: string[]) => withEnv(env, () => execFileAsync(process.execPath, [launcher, 'install', 'move', '--to', 'target-host', ...flags], { cwd: root }))
     .then(({ stdout }) => JSON.parse(stdout));

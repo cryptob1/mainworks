@@ -1,3 +1,4 @@
+import { legacyName } from '../../bin/legacy-names.mjs';
 // Concern: the master loop's own supervisor unit — unit text, installLoopSupervisor, alignLoopUnit,
 // the durable-checkout preflight and test home guard — and, from inside the running loop, detecting
 // that unit and telling a self-restart that succeeded from one that failed (GY-916).
@@ -328,7 +329,7 @@ export async function repointDeployUnit(input: { unitPath: string; installDir: s
   try { text = await readFile(input.unitPath, 'utf8'); }
   catch (error: any) { return error?.code === 'ENOENT' ? null : `${unit} could not be read: ${detail(error)}`; }
   const line = /^ExecStart=(.*)$/m.exec(text);
-  const old = line ? systemdCommandLineWords(line[1]!).find(word => /bin\/(?:mainworks|mainworks)\.mjs$/.test(word)) : undefined;
+  const old = line ? systemdCommandLineWords(line[1]!).find(word => new RegExp("bin\\/(?:" + legacyName + "|mainworks)\\.mjs$", "").test(word)) : undefined;
   if (!line || !old || !unitLauncherFault({ unit, launcher: old, installDir: input.installDir })) return null;
   try {
     const launcher = await writeInstallLauncher(input.installDir);
@@ -541,11 +542,11 @@ export function loopSupervisionAttention(supervision: LoopSupervision, evidence?
 }
 
 /** The supervisor unit the loop itself runs under, when systemd supervises it: read from the process's own cgroup, like an executor's. */
-export const loopUnitPattern = /^(?:mainworks|mainworks)-master(?:[@.-][A-Za-z0-9@._:-]*)?\.service$/;
+export const loopUnitPattern = new RegExp("^(?:" + legacyName + "|mainworks)-master(?:[@.-][A-Za-z0-9@._:-]*)?\\.service$", "");
 export function detectLoopSupervisorUnit(options: { cgroup?: string | null } = {}): string | null {
   let cgroup = options.cgroup;
   if (cgroup === undefined) { try { cgroup = readFileSync('/proc/self/cgroup', 'utf8'); } catch { cgroup = null; } }
-  const match = cgroup?.match(/\/((?:mainworks|mainworks)-master[^/\s]*\.service)(?:\/|$)/m);
+  const match = cgroup?.match(new RegExp("\\/((?:" + legacyName + "|mainworks)-master[^/\\s]*\\.service)(?:\\/|$)", "m"));
   if (match && loopUnitPattern.test(match[1])) return match[1];
   const unit = cgroup === null ? launchdUnit() : null;
   return unit && loopUnitPattern.test(unit) ? unit : null;

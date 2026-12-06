@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFile, access } from 'node:fs/promises';
@@ -19,7 +20,7 @@ test('integration:e2e-serve-free-port — concurrent e2e and product-review serv
   const declared = checkoutRepositoryPolicy(checkout).e2e.serve!;
   const serve = { ...declared, command: `test '{port}' = "$MAINWORKS_E2E_SERVE_PORT" && ${declared.command}` };
   const occupied = await listen((_request, response) => response.end('another application'), t);
-  const env = { ...trialEnvironment(process.env), MAINWORKS_E2E_SERVE_PORT: String(occupied.port), PORT: String(occupied.port), MAINWORKS_SERVE_PORT: String(occupied.port), MAINWORKS_E2E_TOKEN: 'free-port-proof-token-at-least-32-characters' };
+  const env = { ...trialEnvironment(process.env), MAINWORKS_E2E_SERVE_PORT: String(occupied.port), PORT: String(occupied.port), [legacyPrefix + "_SERVE_PORT"]: String(occupied.port), MAINWORKS_E2E_TOKEN: 'free-port-proof-token-at-least-32-characters' };
   const trial = serveHead(checkout, commandApplication(serve), { sha: 'a'.repeat(40), env, scratch: root, budgetMs: 240_000 });
   const launches = await Promise.allSettled([
     trial.ready.then(url => ({ url, close: () => trial.close() })),

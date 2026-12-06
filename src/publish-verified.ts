@@ -14,7 +14,7 @@ import { setting } from './setting.js';
 /** The published package.json: the launcher and no dependency, since everything else is fetched from the upstream it names, at the commit it names. */
 export function publishedPackage(source: Record<string, unknown>, commit: string, version: string) {
   return { name: '@cryptob1/mainworks', version, description: source.description, license: source.license, type: source.type, bin: source.bin,
-    mainworksCommit: commit, mainworksUpstream: mainworksUpstreamUrl, files: ['bin/mainworks.mjs', 'bin/bootstrap.mjs', 'bin/cli-release.mjs'], engines: { node: '>=24' },
+    mainworksCommit: commit, mainworksUpstream: mainworksUpstreamUrl, files: ['bin/mainworks.mjs', 'bin/bootstrap.mjs', 'bin/cli-release.mjs', 'bin/legacy-names.mjs'], engines: { node: '>=24' },
     repository: { type: 'git', url: `git+${mainworksUpstreamUrl}.git` } };
 }
 

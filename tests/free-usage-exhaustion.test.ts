@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -57,7 +58,7 @@ import { appendFileSync, readFileSync } from 'node:fs';
 const [, , , key, epochText, ...rest] = process.argv;
 const sep = rest.indexOf('--'), [cmd, ...cmdArgs] = rest.slice(sep + 1);
 const token = readFileSync(process.env.MAINWORKS_TOKEN_FILE, 'utf8').trim();
-const env = { ...process.env, MAINWORKS_TOKEN: token, MAINWORKS_TOKEN: token };
+const env = { ...process.env, MAINWORKS_TOKEN: token, ${legacyPrefix}_TOKEN: token };
 const log = process.env.MAINWORKS_RUN_LOG;
 const child = spawn(cmd, cmdArgs, { env, stdio: ['inherit', 'pipe', 'pipe'] });
 for (const stream of ['stdout', 'stderr']) {

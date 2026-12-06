@@ -1,3 +1,4 @@
+import { installedSetting, legacyName } from './legacy-names.mjs';
 // GY-3214: `npx @cryptob1/mainworks …` on a host with no Mainworks checkout. The published package is this
 // launcher alone; the code it runs is a Git checkout of Mainworks's upstream at the commit the
 // package was published from, under the install's own directory, so the loop, `mainworks upgrade`
@@ -8,7 +9,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { currentCliPath, prepareCliRelease } from './cli-release.mjs';
 // GY-3711: an existing ~/.config/mainworks is kept; a fresh home gets ~/.config/mainworks (src/install/layout.ts).
-const configHome = () => existsSync(join(homedir(), '.config', 'mainworks')) ? join(homedir(), '.config', 'mainworks') : join(homedir(), '.config', 'mainworks');
+const configHome = () => !existsSync(join(homedir(), '.config', legacyName)) || existsSync(join(homedir(), '.config', 'mainworks')) ? join(homedir(), '.config', 'mainworks') : join(homedir(), '.config', legacyName);
 
 /** The release tree this host runs for the repository `args` or the working directory names, cloned and installed on first use. */
 export async function releaseRoot(packageRoot, args) {
@@ -19,7 +20,7 @@ export async function releaseRoot(packageRoot, args) {
   }
   const match = /^([\w.-]+)\/([\w.-]+)$/.exec(repository);
   if (!match) { console.error('Run this in your repository\'s checkout: npx @cryptob1/mainworks up --repo OWNER/NAME'); process.exit(1); }
-  const directory = join(process.env.MAINWORKS_CONFIG_HOME ?? process.env.MAINWORKS_CONFIG_HOME ?? configHome(), `${match[1]}-${match[2]}`.toLowerCase().replace(/[^a-z0-9._-]/g, '-'));
+  const directory = join(installedSetting('CONFIG_HOME', process.env) ?? configHome(), `${match[1]}-${match[2]}`.toLowerCase().replace(/[^a-z0-9._-]/g, '-'));
   // An installed host runs the release it serves, which the deploy watch moves.
   const current = currentCliPath(directory);
   if (existsSync(join(current, 'bin', 'mainworks.mjs'))) return realpathSync(current);

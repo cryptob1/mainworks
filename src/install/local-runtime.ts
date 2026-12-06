@@ -1,4 +1,4 @@
-import { installedDatabaseIdentity } from './legacy-names.js';
+import { installedDatabaseIdentity } from "../../bin/legacy-names.mjs";
 // The local provider's supervised process (GY-1500): the control plane on this machine against an
 // embedded Postgres cluster, with no Docker. One process owns both: it starts the cluster under the
 // install directory, migrates through the same Store `mainworks db migrate` uses, then serves. On

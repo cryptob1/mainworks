@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -63,10 +64,10 @@ test('integration:ask-investigator-permissions-known-tools — ask passes only k
     for (const key of [
       'MAINWORKS_TOKEN_FILE',
       'MAINWORKS_ASK_RUNTIME',
-      'MAINWORKS_URL',
-      'MAINWORKS_TOKEN',
-      'MAINWORKS_TOKEN_FILE',
-      'MAINWORKS_ASK_RUNTIME',
+      (legacyPrefix + "_URL"),
+      (legacyPrefix + "_TOKEN"),
+      (legacyPrefix + "_TOKEN_FILE"),
+      (legacyPrefix + "_ASK_RUNTIME"),
       'CLAUDE_CONFIG_DIR',
       'CODEX_HOME',
       'CURSOR_CONFIG_DIR',

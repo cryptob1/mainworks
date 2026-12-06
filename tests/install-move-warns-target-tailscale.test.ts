@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 // mainworks: runs on a test machine; its local-only words are text, not use.
 // GY-4449: install move --plan and the move warn, before stopping anything, when the source serves
 // the install on Tailscale and the target's Tailscale is missing or offline; a source not served on
@@ -88,7 +89,9 @@ esac`;
 
   const move = (mode: string, ...flags: string[]) => withEnv({
     PATH: `${sourceBin}:${sourceTailscaleBin}:${process.env.PATH ?? ''}`,
-    XDG_CONFIG_HOME: xdgConfig, MAINWORKS_CONFIG_HOME: configHome, MAINWORKS_CLUSTER_HOME: undefined, FAKE_TARGET_BIN: targetBin, FAKE_TS_LOG: tsLog, FAKE_STOP_LOG: stopLog, FAKE_TS_MODE: mode,
+    XDG_CONFIG_HOME: xdgConfig, [legacyPrefix + "_CONFIG_HOME"]: configHome, MAINWORKS_CONFIG_HOME: configHome,
+    [legacyPrefix + "_CLUSTER_HOME"]: undefined, MAINWORKS_CLUSTER_HOME: undefined,
+    FAKE_TARGET_BIN: targetBin, FAKE_TS_LOG: tsLog, FAKE_STOP_LOG: stopLog, FAKE_TS_MODE: mode,
   }, () => execFileAsync(process.execPath, [launcher, 'install', 'move', '--to', 'target-host', ...flags], { cwd: root }))
     .then(({ stdout }) => JSON.parse(stdout));
 

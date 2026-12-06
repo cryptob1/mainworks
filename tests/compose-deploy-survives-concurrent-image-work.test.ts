@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
@@ -30,7 +31,7 @@ test('integration:compose-deploy-survives-concurrent-image-work — concurrent p
   const lockFile = join(locks, 'mainworks-local-images.lock');
 
   await withEnv({
-    MAINWORKS_LOCK_ROOT: locks,
+    [legacyPrefix + "_LOCK_ROOT"]: locks,
     [slotsDirectoryVariable]: slots,
     MAINWORKS_VERSION: '2026.11.28',
     MAINWORKS_BUILD_REVISION: next,

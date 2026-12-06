@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { after, before, test } from 'node:test';
 import { patchEnv, withEnv } from './helpers/env.js';
 import assert from 'node:assert/strict';
@@ -65,7 +66,7 @@ const ownSlots = async <T>(body: () => Promise<T>): Promise<T> => {
   // GY-3755: the machine running this test may set its own slots directory, whose loop readings omit the fixture host and so give it no room.
   const directory = await temporaryDirectory('ssh-reuse-per-host-slots');
   writeMachines(directory, [{ name: 'local', local: true, away: false, cores: 2, busy: 0, celsius: null }, { name: target, away: false, cores: 64, busy: 0, celsius: null }]);
-  return withEnv({ MAINWORKS_VERIFICATION_SLOTS_DIR: directory }, body);
+  return withEnv({ [legacyPrefix + "_VERIFICATION_SLOTS_DIR"]: directory }, body);
 };
 
 /** One trial of 30 one-file shards; this machine reads too hot to take any while the host runs, so all 30 are placed on the host at once. */
@@ -118,7 +119,7 @@ test(`${proof} — the 30 shards still run on the host when the machine running 
   writeMachines(loop, [{ name: 'local', local: true, away: false, cores: 2, busy: 0, celsius: null }]);
   Object.assign(counts, { opened: 0, reset: 0 }); limit = 5;
   const before = (await dockerCreates(hosts.state('compute'))).length;
-  await withEnv({ MAINWORKS_VERIFICATION_SLOTS_DIR: loop }, async () => {
+  await withEnv({ [legacyPrefix + "_VERIFICATION_SLOTS_DIR"]: loop, MAINWORKS_VERIFICATION_SLOTS_DIR: loop }, async () => {
     const result = await trial();
     assert.equal(result.build, 'pass', result.logTail);
     assert.deepEqual({ passed: result.tests.passed, failed: result.tests.failed }, { passed: files.length, failed: [] }, result.logTail);

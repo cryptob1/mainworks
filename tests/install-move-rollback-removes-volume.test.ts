@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 // mainworks: runs on a test machine; its local-only words are text, not use.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -236,6 +237,7 @@ services:
     const retryEnabled = join(scratch, 'retry-enabled.txt');
     const { stdout: planStdout } = await withEnv({
       PATH: `${sourceBin}:${basePath}`,
+      [legacyPrefix + "_CONFIG_HOME"]: configHome,
       MAINWORKS_CONFIG_HOME: configHome,
       FAKE_TARGET_BIN: targetBin,
       FAKE_TARGET_LOG: retryLog,

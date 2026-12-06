@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { installedMaster } from './helpers/installed-master.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -167,7 +168,7 @@ exit 1
   assert.ok(status.attention.some(entry => entry.subject === work.key && entry.next.includes(`mainworks repro review ${work.key}`)), 'Expected master status attention to name the repro command');
 
   // 3. Rerun through `mainworks repro review GY-4120` and verify it prints the command first, runs it, and prints where its output went.
-  const reproOut = await withEnv({ MAINWORKS_URL: url, MAINWORKS_TOKEN: tokenOf(coordinator), MAINWORKS_TOKEN_FILE: undefined }, () =>
+  const reproOut = await withEnv({ [legacyPrefix + "_URL"]: url, [legacyPrefix + "_TOKEN"]: tokenOf(coordinator), MAINWORKS_URL: url, MAINWORKS_TOKEN: tokenOf(coordinator), MAINWORKS_TOKEN_FILE: undefined, [legacyPrefix + "_TOKEN_FILE"]: undefined }, () =>
     captureStdout(() => runCli(['repro', 'review', work.key])),
   );
   assert.ok(reproOut.indexOf('Command:') >= 0 && reproOut.indexOf('Command:') < reproOut.indexOf('Repro '), `Expected Command: printed before execution, got:\n${reproOut}`);
@@ -297,7 +298,7 @@ test('integration:contained-step-repro — enforces coordinator/admin auth, reje
     'Expected master status attention for review failure');
 
   // Verify repro restores MY_TOKEN from host env, omits MISSING_API_SECRET and reports it in one line, and never leaks restored secrets to stdout/log.
-  const out = await withEnv({ MAINWORKS_URL: url, MAINWORKS_TOKEN: tokenOf(coordinator), MAINWORKS_TOKEN_FILE: undefined, MY_TOKEN: restoredTokenValue, MISSING_API_SECRET: undefined }, () =>
+  const out = await withEnv({ [legacyPrefix + "_URL"]: url, [legacyPrefix + "_TOKEN"]: tokenOf(coordinator), MAINWORKS_URL: url, MAINWORKS_TOKEN: tokenOf(coordinator), MAINWORKS_TOKEN_FILE: undefined, [legacyPrefix + "_TOKEN_FILE"]: undefined, MY_TOKEN: restoredTokenValue, MISSING_API_SECRET: undefined }, () =>
     captureStdout(() => runCli(['repro', 'review', work.key])),
   );
   assert.ok(!out.includes(restoredTokenValue), 'Restored secret must not be printed to stdout');
@@ -334,7 +335,7 @@ test('integration:contained-step-repro — enforces coordinator/admin auth, reje
     body: { step: 'review', label: 'headless-review', argv: attached.argv, cwd: attached.cwd, env: attached.env, error: attached.error },
   });
   assert.equal(recHeadless.status, 200);
-  const headlessReproOut = await withEnv({ MAINWORKS_URL: url, MAINWORKS_TOKEN: tokenOf(coordinator), MAINWORKS_TOKEN_FILE: undefined }, () =>
+  const headlessReproOut = await withEnv({ [legacyPrefix + "_URL"]: url, [legacyPrefix + "_TOKEN"]: tokenOf(coordinator), MAINWORKS_URL: url, MAINWORKS_TOKEN: tokenOf(coordinator), MAINWORKS_TOKEN_FILE: undefined, [legacyPrefix + "_TOKEN_FILE"]: undefined }, () =>
     captureStdout(() => runCli(['repro', 'review', work.key])),
   );
   const headlessOutMatch = /Output:\s*(\S+)/.exec(headlessReproOut);
@@ -365,7 +366,7 @@ test('integration:contained-step-repro — enforces coordinator/admin auth, reje
     body: { step: 'review', label: 'review-serve', argv: serveAttached.argv, cwd: serveAttached.cwd, env: serveAttached.env, error: serveAttached.error },
   });
   assert.equal(recServe.status, 200);
-  const serveReproOut = await withEnv({ MAINWORKS_URL: url, MAINWORKS_TOKEN: tokenOf(coordinator), MAINWORKS_TOKEN_FILE: undefined }, () =>
+  const serveReproOut = await withEnv({ [legacyPrefix + "_URL"]: url, [legacyPrefix + "_TOKEN"]: tokenOf(coordinator), MAINWORKS_URL: url, MAINWORKS_TOKEN: tokenOf(coordinator), MAINWORKS_TOKEN_FILE: undefined, [legacyPrefix + "_TOKEN_FILE"]: undefined }, () =>
     captureStdout(() => runCli(['repro', 'review', work.key])),
   );
   const serveOutMatch = /Output:\s*(\S+)/.exec(serveReproOut);

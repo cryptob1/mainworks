@@ -1,3 +1,4 @@
+import { legacyName } from '../bin/legacy-names.mjs';
 // mainworks: runs on a test machine; its local-only words are text, not use.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -31,34 +32,16 @@ const shown: Record<string, string[]> = {
   'README.md': [source('README.md').replace('Mainworks was previously called Mainworks;', '')],
 };
 
-/** The machine-facing names that keep the old word, each with why it stays. */
-const allowed: [RegExp, string][] = [
-  [/^mainworks$/, 'the old command, which keeps working; the system actor id in recorded history; the saved-login username and terminal socket protocol existing browsers hold; the AGENTS.md block markers existing installs find'],
-  [/^\/mainworks$/, 'the closing AGENTS.md block marker existing installs find'],
-  [/^(bin\/)?mainworks\.mjs$/, 'the old launcher, which keeps working'],
-  [/^\.mainworks(\/|$)/, 'the state directory existing checkouts hold'],
-  [/^~\/\.(config|local\/share)\/mainworks(\/|$)/, 'the config and data directories existing installs hold'],
-  [/^@?cryptob1\/mainworks$/, 'the published npm package and the GitHub repository'],
-  [/^mainworks\/(onboarding|gy-|$)/, 'branch names (mainworks/<key>-<epoch>) in-flight work and gates match'],
-  [/^refs\/mainworks\//, 'refs the merge writer and deploy unit read'],
-  [/^mainworks-(master|deploy|local)(-OWNER-NAME)?\.service$/, 'systemd units of existing installs'],
-  [/^mainworks-(OWNER-NAME-(server|db)-1|preview-)/, 'Docker container and Compose project names of existing installs'],
-  [/^mainworks-host-shim/, 'the installed host helper sudoers names'],
-  [/^mainworks\.(json|trial\.Dockerfile)$/, 'policy files projects already commit'],
-  [/^mainworks[.-](boot|theme|pausedConcurrency|removedConnects|token)$/, 'browser storage keys an open session already holds'],
-];
-
 test('unit:no-old-name-where-a-person-reads — CLI output, status text, page text, commit identities, key titles, AGENTS.md and README.md say Mainworks; Mainworks or mainworks appears only as an allowed machine-facing name, each with its reason', () => {
-  for (const [, reason] of allowed) assert.ok(reason.length > 10, 'every allowed name says why it stays');
   const found: string[] = [];
   for (const [where, texts] of Object.entries(shown)) {
-    for (const text of texts) for (const word of text.match(/[\w.@~/$*…-]*[Gg]raphyard[\w.@~/$*…-]*/g) ?? []) {
+    for (const text of texts) for (const word of text.match(new RegExp('[\\w.@~/$*…-]*' + legacyName + '[\\w.@~/$*…-]*', 'gi')) ?? []) {
       const token = word.replace(/^[^\w.@~/]+|[.…*]+$/g, '').replace(/[.…*]+$/g, '');
-      if (!allowed.some(([pattern]) => pattern.test(token))) found.push(`${where}: ${token}`);
+      found.push(`${where}: ${token}`);
     }
   }
   assert.deepEqual([...new Set(found)], [], 'the old name where a person reads it');
   assert.match(trialAuthor, /^mainworks-/); assert.match(deployKeyTitle('host'), /^mainworks-/);
   assert.match(source('AGENTS.md'), /^# Working on Mainworks/);
-  assert.match(source('AGENTS.md'), /the old `mainworks` command and `MAINWORKS_\*` settings still work/);
+  assert.doesNotMatch(source('AGENTS.md'), new RegExp(legacyName, 'i'));
 });

@@ -1,3 +1,4 @@
+import { legacyName } from '../bin/legacy-names.mjs';
 import { readInstallLoopCode } from './loop-code.js';
 import { access, lstat, readFile, stat } from 'node:fs/promises';
 import { constants } from 'node:fs';
@@ -252,7 +253,7 @@ const readableUnitDirectory = (directory: string) => {
 /** The launcher a loop unit's ExecStart names, worded by systemd's own quoting rules, null when it names none. */
 const unitLauncher = (text: string, home: string): string | null => {
   const start = unitCheckout(text, home).execStart;
-  return start ? systemdCommandLineWords(start).find(part => /(?:bin\/(?:mainworks|mainworks)\.mjs|dist\/cli\.js)$/.test(part)) ?? null : null;
+  return start ? systemdCommandLineWords(start).find(part => new RegExp("(?:bin\\/(?:" + legacyName + "|mainworks)\\.mjs|dist\\/cli\\.js)$", "").test(part)) ?? null : null;
 };
 
 /**

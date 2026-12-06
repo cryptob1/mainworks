@@ -37,7 +37,7 @@ test('integration:architecture-deploy-storage-mainworks — the control-plane se
 
   const cli = named(doc, 'service', 'CLI');
   assert.equal(cli.rule, 'package-bin');
-  assert.deepEqual(cli.deploy?.entries, ['bin/mainworks.mjs', 'bin/mainworks.mjs']);
+  assert.deepEqual(cli.deploy?.entries, ['bin/mainworks.mjs']);
   assert.ok(at(cli.deploy!.evidence).includes(`package.json:${lineOf('package.json', /"bin": \{/)}`));
 });
 

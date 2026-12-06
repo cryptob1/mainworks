@@ -1,4 +1,4 @@
-import { installedComposeNames } from './legacy-names.js';
+import { installedComposeNames } from "../../bin/legacy-names.mjs";
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { link, mkdir, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises';

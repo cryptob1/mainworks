@@ -1,3 +1,4 @@
+import { legacyName } from '../../bin/legacy-names.mjs';
 // `mainworks upgrade` (GY-1962): one command moves the CLI checkout, the server, the loop and
 // executors, and the managed repository's generated files to one dated release, in order.
 import { besideWarmImageSend, imageLock, withHostLock } from '../host-lock.js';
@@ -523,7 +524,7 @@ export async function watchPorts(input: { cliRoot: string; repoRoot: string; rep
       if (pulled) console.error(`[mainworks-deploy] ${pulled}`);
     }, { reserved: 'deploy', step: 'deploy restart' }),
     head: async () => git(activeCliRoot(cliRoot), 'rev-parse', 'HEAD'),
-    checkout: commit => publishCliRelease(directory, cliRoot, commit),
+    checkout: commit => publishCliRelease(directory, cliRoot, commit, repoRoot),
     health: deployHealth(cliRoot, url),
     serves: commit => deployHealth(cliRoot, url, 1)(commit).then(() => true, () => false),
     prune: keep => pruneImages(input.run, keep),
@@ -566,7 +567,7 @@ export async function runUpgradeCommand(context: Parameters<import('./registry.j
     const runningCommit = () => { try { return git(runningRoot, 'rev-parse', 'HEAD'); } catch { return recordedCommit(runningRoot) ?? null; } };
     const handover = releaseHandover(runningCommit, () => stopping.abort(), async () => {
       let unit: string | undefined;
-      try { unit = /^0::\/.*\/((?:mainworks|mainworks)-deploy[^/\s]*\.service)(?:\/.*)?$/m.exec(readFileSync('/proc/self/cgroup', 'utf8'))?.[1]; } catch { /* no cgroup */ }
+      try { unit = new RegExp("^0::\\/.*\\/((?:" + legacyName + "|mainworks)-deploy[^/\\s]*\\.service)(?:\\/.*)?$", "m").exec(readFileSync('/proc/self/cgroup', 'utf8'))?.[1]; } catch { /* no cgroup */ }
       return unit ? repointDeployUnit({ unitPath: join(loopUnitDirectory(), unit), installDir: installDirectory(installIdFor(master.repository)) }) : null;
     });
     const intervalMs = master.run.intervalSeconds * 1000, once = flags.includes('--once');

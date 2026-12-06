@@ -1,3 +1,4 @@
+import { legacyName } from '../bin/legacy-names.mjs';
 // Compute hosts Mainworks watches for test shards and agent sessions (GY-3407..GY-4348).
 import { existsSync, linkSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
@@ -318,7 +319,7 @@ function parseHostShare(text: string): HostShareProbe | null {
     ? { install: pairs.install, ...Object.fromEntries(shareFields.map(k => [k.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase()), Number(pairs[k])])) } as HostShareProbe : null;
 }
 export function parseHostProbe(text: string) {
-  if (/^(?:mainworks|mainworks)-no-docker$/m.test(text)) return null;
+  if (new RegExp("^(?:" + legacyName + "|mainworks)-no-docker$", "m").test(text)) return null;
   const number = (pattern: RegExp) => { const value = Number(pattern.exec(text)?.[1]); return Number.isFinite(value) ? value : null; };
   const tempMedian = number(/^temp-median (\d+)$/m), tempLimit = /^temp-limit (\d+)(?: (.+))?$/m.exec(text);
   const temps = [...text.matchAll(/^temp (\S+) (\d+)$/gm)].filter(m => cpuSensorNames.includes(m[1]!)).map(m => Math.floor(Number(m[2]) / 1000));

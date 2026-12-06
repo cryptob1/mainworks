@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { listen } from './helpers/http-server.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -111,7 +112,7 @@ async function stubControlPlane(work: any, root: string) {
   return { url, submitted, close };
 }
 const cli = async (cwd: string, url: string, ...args: string[]) => {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(MAINWORKS_|MAINWORKS_|HERDR_)/.test(name)));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !new RegExp("^(MAINWORKS_|" + legacyPrefix + "_|HERDR_)", "").test(name)));
   try { const { stdout } = await run(process.execPath, [launcher, ...args], { cwd, env: { ...env, MAINWORKS_URL: url, MAINWORKS_TOKEN: 'worker-token' }, maxBuffer: 16 * 1024 * 1024 }); return { code: 0, output: JSON.parse(stdout) }; }
   catch (error: any) { return { code: error.code as number, output: error.stdout?.trim() ? JSON.parse(error.stdout) : { error: error.stderr } }; }
 };

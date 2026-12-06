@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -64,8 +65,8 @@ test('integration:database-bound-from-headroom — install plans a database boun
   assert.ok(line.endsWith(`bound: half of the 51 GB free on ${volume} at install)`), `lead status says how it was chosen: ${line}`);
   assert.equal(reading.advisory, false, 'a bound the installer sized is real, not advisory');
   // An operator's own MAINWORKS_DATABASE_MAX_BYTES wins, and the installer's reason is not shown beside it.
-  const overridden = await withEnv({ ...deployed, MAINWORKS_DATABASE_MAX_BYTES: '40000000000' }, () => readDatabaseCapacity(store.pool));
-  assert.deepEqual([overridden.bound, databaseSizeLine(overridden)!.endsWith('(bound: MAINWORKS_DATABASE_MAX_BYTES)')], [40e9, true]);
+  const overridden = await withEnv({ ...deployed, [legacyPrefix + "_DATABASE_MAX_BYTES"]: '40000000000' }, () => readDatabaseCapacity(store.pool));
+  assert.deepEqual([overridden.bound, databaseSizeLine(overridden)!.endsWith(("(bound: " + legacyPrefix + "_DATABASE_MAX_BYTES)"))], [40e9, true]);
 
   // A local install whose volume has more free than twice the maximum: the bound is the stated maximum,
   // and the free space is read on the existing ancestor of a cluster directory that does not exist yet.

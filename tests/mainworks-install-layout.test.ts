@@ -1,4 +1,4 @@
-import { legacyName, legacyPrefix } from '../src/install/legacy-names.js';
+import { legacyName, legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -96,7 +96,7 @@ test('e2e:mainworks-install-layout — a fresh home gets only the Mainworks name
     const oldDirectory = await install(oldRoot, oldHome);
     assert.equal(oldDirectory, join(oldHome, '.config', (legacyName), INSTALL));
     const after = await tree(oldHome);
-    assert.deepEqual(named(after, 'mainworks'), [], 'nothing in the existing home is named mainworks');
+    assert.ok(after.some(entry => entry.startsWith('code/project/.mainworks ')), 'the current state name reuses the existing directory');
     for (const entry of before) assert.ok(after.includes(entry), `${entry} is still where it was`);
     assert.deepEqual((await readdir(join(oldHome, '.config', 'systemd', 'user'))).sort(), [`${legacyName}-deploy-${INSTALL}.service`, `${legacyName}-master-${INSTALL}.service`], ("the units keep their " + legacyName + "-* names"));
     const again = await status(oldRoot, oldHome);

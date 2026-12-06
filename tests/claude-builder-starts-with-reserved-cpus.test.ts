@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import { patchEnv, withEnv } from './helpers/env.js';
 import assert from 'node:assert/strict';
@@ -27,7 +28,7 @@ const reserved = `0-${Math.max(0, Math.min(3, cpus(online()).length - 3))}`;
 const others = () => cpus(online()).filter(cpu => !cpus(reserved).includes(cpu));
 const allowedByKernel = (status: string | undefined) => status?.split('\t')[1]?.trim() ?? '';
 
-const withReserved = <T>(value: string | undefined, body: () => Promise<T>) => withEnv({ MAINWORKS_RESERVED_CPUS: value }, body);
+const withReserved = <T>(value: string | undefined, body: () => Promise<T>) => withEnv({ [legacyPrefix + "_RESERVED_CPUS"]: value }, body);
 
 /** Stand-in claude: exits 1 with Claude's own message if its --settings file is unreadable; prints its settings marker and Cpus_allowed_list. */
 const standInClaude = `#!/bin/sh

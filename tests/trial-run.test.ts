@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import { spawn, type SpawnOptions } from 'node:child_process';
 import { withEnv } from './helpers/env.js';
@@ -98,8 +99,9 @@ test('unit:trial-run-detached — a run whose process is gone without a verdict 
 
 test('unit:trial-run-detached — the detached trial keeps the selected image while dropping the Lead identity', { timeout: 120_000 }, async () => {
   const fixture = await repository('trial-run-image');
-  for (const name of ['MAINWORKS_TRIAL_IMAGE', 'MAINWORKS_TRIAL_IMAGE']) {
-    await withEnv({ MAINWORKS_TRIAL_IMAGE: undefined, [name]: 'mainworks-trial:installed-release', MAINWORKS_TOKEN: 'lead-only' }, async () => {
+  for (const name of [(legacyPrefix + "_TRIAL_IMAGE"), 'MAINWORKS_TRIAL_IMAGE']) {
+    await withEnv({ [legacyPrefix + "_TRIAL_IMAGE"]: undefined, MAINWORKS_TRIAL_IMAGE: undefined,
+      [name]: 'mainworks-trial:installed-release', [legacyPrefix + "_TOKEN"]: 'lead-only' }, async () => {
       let environment: NodeJS.ProcessEnv | undefined;
       const handle = launchTrialRun({ runsRoot: trialRunsDirectory(fixture.root), spec: specOf(fixture), pollMs: 100,
         spawn: ((command: string, args: string[], options: SpawnOptions) => {
@@ -107,9 +109,9 @@ test('unit:trial-run-detached — the detached trial keeps the selected image wh
           return spawn(command, args, options);
         }) as unknown as typeof spawn });
       assert.equal((await handle.trial()).build, 'pass');
-      assert.equal(environment?.MAINWORKS_TRIAL_IMAGE, 'mainworks-trial:installed-release',
+      assert.equal(environment?.[legacyPrefix + "_TRIAL_IMAGE"], 'mainworks-trial:installed-release',
         'the child must use the image selected before launch, not the absent local fallback');
-      assert.equal(environment?.MAINWORKS_TOKEN, undefined, 'the Lead identity stays private');
+      assert.equal(environment?.[legacyPrefix + "_TOKEN"], undefined, 'the Lead identity stays private');
     });
   }
 });

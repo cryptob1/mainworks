@@ -1,3 +1,4 @@
+import { migrateBrowserStorage } from '../../bin/legacy-names.mjs';
 import { COMMAND_NAME, PRODUCT_NAME } from '../../src/model/product';
 import { sessionExpiredCode } from '../../src/model/refusal';
 import { useEffect, useState } from 'react';
@@ -42,7 +43,10 @@ const SIGN_IN_COMMAND = `${COMMAND_NAME} open`;
 /** Where a session a sign-in link opens is kept: it lasts until 180 days unused, so it outlives the browser session a typed token keeps to (GY-2171). */
 export const HUMAN_SESSION_KEY = 'mainworks-token';
 /** The token this browser holds: a typed one for this browser session, else a sign-in link's human session. */
-export const storedToken = () => sessionStorage.getItem(HUMAN_SESSION_KEY) ?? localStorage.getItem(HUMAN_SESSION_KEY) ?? '';
+export const storedToken = () => {
+  migrateBrowserStorage(sessionStorage); migrateBrowserStorage(localStorage);
+  return sessionStorage.getItem(HUMAN_SESSION_KEY) ?? localStorage.getItem(HUMAN_SESSION_KEY) ?? '';
+};
 /** What an action the local viewer may not take says; the notice beside it offers Sign in. */
 export const SIGN_IN_NEEDED = 'Sign in to do that.';
 /** The sign-in form opens at once for `/?sign-in` and for a sign-in or claim link; otherwise the dashboard first tries the local viewer. */

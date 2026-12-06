@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
@@ -84,6 +85,7 @@ test('e2e:reporter-identity — a reporter files an item and messages the Master
         GIT_CEILING_DIRECTORIES: dirname(home),
         MAINWORKS_URL: url, MAINWORKS_TOKEN_FILE: tokenFile,
         MAINWORKS_TOKEN: undefined, MAINWORKS_REPOSITORY_ROOT: undefined,
+        [legacyPrefix + "_URL"]: undefined, [legacyPrefix + "_TOKEN"]: undefined, [legacyPrefix + "_TOKEN_FILE"]: undefined, [legacyPrefix + "_REPOSITORY_ROOT"]: undefined,
       }, () => cliMain(args));
       return lines.join('\n');
     } finally {

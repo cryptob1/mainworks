@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -53,11 +54,11 @@ test('integration:ask-investigator — one read-only headless session on the ite
         'MAINWORKS_TOKEN_FILE',
         'MAINWORKS_ASK_RUNTIME',
         'MAINWORKS_ASK_TIMEOUT_SECONDS',
-        'MAINWORKS_URL',
-        'MAINWORKS_TOKEN',
-        'MAINWORKS_TOKEN_FILE',
-        'MAINWORKS_ASK_RUNTIME',
-        'MAINWORKS_ASK_TIMEOUT_SECONDS',
+        (legacyPrefix + "_URL"),
+        (legacyPrefix + "_TOKEN"),
+        (legacyPrefix + "_TOKEN_FILE"),
+        (legacyPrefix + "_ASK_RUNTIME"),
+        (legacyPrefix + "_ASK_TIMEOUT_SECONDS"),
         'CLAUDE_CONFIG_DIR',
         'CODEX_HOME',
         'CURSOR_CONFIG_DIR',

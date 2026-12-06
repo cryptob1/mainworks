@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 // mainworks: runs on a test machine; its local-only words are text, not use.
 // GY-4470: install move --plan and the move warn, before stopping anything, when a login-home
 // service is configured and the target cannot reach it, naming the service and the fix; an install
@@ -75,7 +76,9 @@ exit 0`,
 
     const move = (...flags: string[]) => withEnv({
       PATH: `${sourceBin}:${process.env.PATH ?? ''}`,
-      XDG_CONFIG_HOME: xdgConfig, MAINWORKS_CONFIG_HOME: configHome, MAINWORKS_CLUSTER_HOME: undefined, FAKE_TARGET_BIN: targetBin, FAKE_PROBE_LOG: probeLog, FAKE_STOP_LOG: stopLog,
+      XDG_CONFIG_HOME: xdgConfig, [legacyPrefix + "_CONFIG_HOME"]: configHome, MAINWORKS_CONFIG_HOME: configHome,
+      [legacyPrefix + "_CLUSTER_HOME"]: undefined, MAINWORKS_CLUSTER_HOME: undefined,
+      FAKE_TARGET_BIN: targetBin, FAKE_PROBE_LOG: probeLog, FAKE_STOP_LOG: stopLog,
     }, () => execFileAsync(process.execPath, [launcher, 'install', 'move', '--to', 'target-host', ...flags], { cwd: root }))
       .then(({ stdout }) => JSON.parse(stdout));
 

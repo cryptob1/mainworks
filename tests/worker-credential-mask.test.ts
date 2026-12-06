@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import { withEnv } from './helpers/env.js';
 import assert from 'node:assert/strict';
@@ -90,7 +91,7 @@ test('unit:credential-mask-covers-recorded-credential-locations — the mask gat
   // else defaultConfigHome() (~/.config/mainworks when present, otherwise ~/.config/mainworks).
   const emptyHome = join(base, 'empty-home');
   mkdirSync(emptyHome, { recursive: true });
-  withEnv({ HOME: emptyHome, MAINWORKS_CONFIG_HOME: join(base, 'from-env') }, () => {
+  withEnv({ HOME: emptyHome, [legacyPrefix + "_CONFIG_HOME"]: undefined, MAINWORKS_CONFIG_HOME: join(base, 'from-env') }, () => {
     assert.equal(credentialMaskFor({}, {}).configHome, join(base, 'from-env'), 'MAINWORKS_CONFIG_HOME names the config home');
     delete process.env.MAINWORKS_CONFIG_HOME;
     assert.equal(credentialMaskFor({}, {}).configHome, join(emptyHome, '.config', 'mainworks'), 'the default is ~/.config/mainworks when ~/.config/mainworks is absent');

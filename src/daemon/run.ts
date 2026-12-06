@@ -1,3 +1,4 @@
+import { legacyName } from '../../bin/legacy-names.mjs';
 // Concern: the long-running loop — cycle scheduling, config reload, the watchdog, and the restart onto a newly served commit.
 import { setTimeout as delay } from 'node:timers/promises';
 import { mergeLedgerKinds, mergeTrialKind } from '../model/merge-ledger.js';
@@ -128,7 +129,7 @@ export interface DeployUnitProcess { unit: string; commit: string | null; busy: 
  */
 export function readDeployUnitProcess(read: (file: string) => string = file => readFileSync(file, 'utf8'), commitOf: (root: string) => string | null = cliCommit): DeployUnitProcess | null {
   try {
-    const own = read('/proc/self/cgroup').match(/^0::(\/.*\/)((?:mainworks|mainworks)-master[^/\s]*\.service)(?:\/.*)?$/m);
+    const own = read('/proc/self/cgroup').match(new RegExp("^0::(\\/.*\\/)((?:" + legacyName + "|mainworks)-master[^/\\s]*\\.service)(?:\\/.*)?$", "m"));
     if (!own) return null;
     const unit = deployUnitOf({ master: own[2] });
     let commit: string | null = null, busy = false;

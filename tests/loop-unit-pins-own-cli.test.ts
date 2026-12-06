@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -44,6 +45,7 @@ test('integration:loop-unit-pins-own-cli — writing or refreshing a second inst
     HOME: home,
     XDG_CONFIG_HOME: join(home, '.config'),
     MAINWORKS_CONFIG_HOME: configHome,
+    [legacyPrefix + "_CONFIG_HOME"]: undefined,
   }, t);
 
 

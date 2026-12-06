@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -18,7 +19,7 @@ import { gateTrialKey } from '../src/merge-writer/trial-load.js';
 // its own copy first: a broken copy is that head's red verdict, and a head that fixes a broken base
 // copy runs in its own image, so the fix lands through an ordinary merge.
 
-process.env.MAINWORKS_LOCK_ROOT = await temporaryDirectory('repo-trial-image-locks');
+process.env[legacyPrefix + "_LOCK_ROOT"] = await temporaryDirectory('repo-trial-image-locks');
 
 const nested = existsSync('/etc/mainworks-trial');
 const check = { check: 'gofake', command: 'gofake verify', source: 'script', reason: 'fixture' };

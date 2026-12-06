@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { moveDeps } from './helpers/install-move.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -192,7 +193,7 @@ exec sh -c "$*"
   assert.equal(execFileSync('git', ['--git-dir', bareRemote, 'rev-parse', 'refs/heads/main'], { encoding: 'utf8' }).trim(), pushedHead, 'push with the moved deploy key updates the remote');
 
   // 5. Deploy unit finds the install record on the target and runs.
-  await withEnv({ HOME: targetHome, MAINWORKS_CONFIG_HOME: undefined }, async () => {
+  await withEnv({ HOME: targetHome, [legacyPrefix + "_CONFIG_HOME"]: undefined, MAINWORKS_CONFIG_HOME: undefined }, async () => {
     const ports = await watchPorts({
       cliRoot: join(targetMainworksDir, 'deploy', 'build'),
       repoRoot: targetCheckout,

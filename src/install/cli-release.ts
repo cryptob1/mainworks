@@ -1,4 +1,4 @@
-import { migrateInstalledCommands, legacyName, legacyPrefix } from './legacy-names.js';
+import { migrateInstalledCommands, retireInstalledLauncher, legacyName, legacyPrefix } from "../../bin/legacy-names.mjs";
 import { userUnitDirectory } from './units.js';
 // Deployment artifacts stay at their original paths for processes that already loaded them.
 // Only current moves; neither the source tree nor node_modules of a published CLI is rebuilt.
@@ -39,7 +39,7 @@ async function writeAtomic(file: string, content: string, mode: number) {
 
 /** Release launchers need the same stable, credential-free mount as the legacy launcher. */
 export function cliMountRoot(root: string): string {
-  return basename(dirname(root)) === 'cli-releases' && ['.mainworks', '.mainworks'].includes(basename(resolve(root, '../..')))
+  return basename(dirname(root)) === 'cli-releases' && ['.mainworks', `.${legacyName}`].includes(basename(resolve(root, '../..')))
     ? resolve(root, '../../..') : root;
 }
 
@@ -88,7 +88,7 @@ export async function ensureInstallLauncher(installDir: string, fallbackCliPath?
         recursive: true, force: true, preserveTimestamps: true, verbatimSymlinks: true,
         filter: src => basename(src) !== '.git',
       });
-      for (const state of ['.mainworks', '.mainworks']) await unlink(join(staging, state, 'cli-current')).catch(() => {});
+      for (const state of ['.mainworks', `.${legacyName}`]) await unlink(join(staging, state, 'cli-current')).catch(() => {});
       await rename(staging, target).catch(async (error: NodeJS.ErrnoException) => {
         if (error.code !== 'EEXIST' && error.code !== 'ENOTEMPTY') throw error;
         await rm(staging, { recursive: true, force: true });
@@ -133,7 +133,7 @@ export async function ensureDeployCheckout(checkout: string, source: string, run
 }
 
 /** Publish after health. The legacy build path remains loadable, including on the first handover. */
-export async function publishCliRelease(directory: string, source: string, commit: string) {
+export async function publishCliRelease(directory: string, source: string, commit: string, repositoryRoot = source) {
   const target = cliReleasePath(directory, commit), current = currentCliPath(directory);
   await swapSymlink(current, target);
   for (const root of new Set([source, join(directory, 'deploy', 'build'), target])) {
@@ -152,7 +152,9 @@ export async function publishCliRelease(directory: string, source: string, commi
     if (!existsSync(pointer)) await swapSymlink(pointer, current);
   }
   await writeInstallLauncher(directory);
-  await migrateInstalledCommands(directory, [source, join(directory, 'deploy', 'build'), target], userUnitDirectory());
+  const changedUnits = await migrateInstalledCommands(directory, [repositoryRoot, source, join(directory, 'deploy', 'build'), target], userUnitDirectory());
+  if (changedUnits.length) await defaultChildRun('systemctl', ['--user', 'daemon-reload']);
+  await retireInstalledLauncher(directory);
 }
 
 /** The release a path names: the commit under a `cli-releases` store, null when it names none. */
@@ -160,7 +162,7 @@ export const releaseOfPath = (path: string): string | null => /\/cli-releases\/(
 
 /** GY-4223: resolve a versioned `cli-releases/<SHA>` or deploy/build CLI path to the install's stable launcher. */
 export function stableCliPath(cliPath: string): string {
-  const release = /^(.*)\/(\.mainworks|\.mainworks)\/cli-releases\/[0-9a-f]{6,40}(\/.*)?$/i.exec(cliPath);
+  const release = new RegExp("^(.*)\\/(\\." + legacyName + "|\\.mainworks)\\/cli-releases\\/[0-9a-f]{6,40}(\\/.*)?$", "i").exec(cliPath);
   if (release) {
     const [, root, stateDir] = release;
     const published = join(root!, stateDir!, 'cli-published', 'bin', 'mainworks.mjs');
@@ -168,7 +170,7 @@ export function stableCliPath(cliPath: string): string {
     const launcher = installLauncherPath(resolve(root!, '../..'));
     return !existsSync(launcher) && existsSync(published) ? published : launcher;
   }
-  const deploy = /^(.*)\/deploy\/build\/(?:(?:\.mainworks|\.mainworks)\/cli-published\/)?bin\/(?:mainworks|mainworks)\.mjs$/.exec(cliPath);
+  const deploy = new RegExp("^(.*)\\/deploy\\/build\\/(?:(?:\\." + legacyName + "|\\.mainworks)\\/cli-published\\/)?bin\\/(?:" + legacyName + "|mainworks)\\.mjs$", "").exec(cliPath);
   const launcher = deploy && installLauncherPath(deploy[1]!);
   return launcher && existsSync(launcher) ? launcher : cliPath;
 }
@@ -279,7 +281,7 @@ function cliInInstall(dir) {
 
 function cliInCheckout(root) {
   if (!root) return null;
-  for (const d of ['.mainworks', '.mainworks']) {
+  for (const d of ['.mainworks', '.${legacyName}']) {
     try { const p = JSON.parse(readFileSync(join(root, d, 'connection.json'), 'utf8'))?.cliPath; if (typeof p === 'string' && existsSync(p)) return p; } catch {}
   }
   return ['bin/mainworks.mjs', 'bin/mainworks.mjs'].map(f => join(root, f)).find(existsSync) ?? null;

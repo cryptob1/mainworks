@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -106,8 +107,9 @@ test('integration:caretaker-dispatch-starts-or-refuses — caretaker dispatch pr
         cwd: checkout,
         env: {
           ...process.env,
-          MAINWORKS_URL: undefined, MAINWORKS_TOKEN: undefined, MAINWORKS_TOKEN_FILE: undefined, MAINWORKS_REQUEST_ID: undefined,
+          [legacyPrefix + "_URL"]: undefined, [legacyPrefix + "_TOKEN"]: undefined, [legacyPrefix + "_TOKEN_FILE"]: undefined, [legacyPrefix + "_REQUEST_ID"]: undefined,
           ...options.env,
+          MAINWORKS_TOKEN: undefined, MAINWORKS_REQUEST_ID: undefined,
         },
       });
 

@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
@@ -61,7 +62,7 @@ test('integration:one-image-build-per-commit — two installs on one host deploy
   const from = randomBytes(20).toString('hex'), to = randomBytes(20).toString('hex'), other = randomBytes(20).toString('hex');
   // GY-4040: the test's own lock directory, so it never waits on or holds the host's image lock that real deploys take.
   const locks = await temporaryDirectory('one-image-build-locks');
-  patchEnv({ MAINWORKS_VERSION: '2026.11.23', MAINWORKS_BUILD_REVISION: to, MAINWORKS_LOCK_ROOT: locks, MAINWORKS_HELD_LOCKS: undefined, MAINWORKS_VERIFICATION_SLOTS_DIR: undefined }, t);
+  patchEnv({ MAINWORKS_VERSION: '2026.11.23', MAINWORKS_BUILD_REVISION: to, [legacyPrefix + "_LOCK_ROOT"]: locks, [legacyPrefix + "_HELD_LOCKS"]: undefined, MAINWORKS_VERIFICATION_SLOTS_DIR: undefined, [legacyPrefix + "_VERIFICATION_SLOTS_DIR"]: undefined }, t);
   const host = dockerHost(locks), log: string[] = [];
     const releaseBuild = host.pauseBuild(`mainworks-local:${to.slice(0, 12)}`);
     const mainworks = await install(host, log, 'mainworks', from, to), huck = await install(host, log, 'huck', from, to);

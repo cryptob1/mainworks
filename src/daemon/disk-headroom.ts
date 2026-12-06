@@ -1,3 +1,4 @@
+import { legacyName } from '../../bin/legacy-names.mjs';
 // Concern: disk headroom (GY-3122) — the close step measures the volumes Mainworks writes; below the
 // floor it reclaims its leftovers and unused build cache, and while still below it no new merge trial or worker starts.
 import { existsSync } from 'node:fs';
@@ -70,7 +71,7 @@ export interface Volume { path: string; freeBytes: number | null; totalBytes?: n
 
 const gb = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
 const short = (volumes: Volume[], floor: number) => volumes.filter((volume): volume is Volume & { freeBytes: number } => volume.freeBytes !== null && volume.freeBytes < floor);
-const mainworksImageRepo = (repository: string) => /^(mainworks|mainworks)-/.test(repository.split('/').at(-1) ?? repository);
+const mainworksImageRepo = (repository: string) => new RegExp("^(" + legacyName + "|mainworks)-", "").test(repository.split('/').at(-1) ?? repository);
 
 /**
  * GY-3743: Mainworks's disk use by kind — Docker images grouped by repository (`mainworks-local`,

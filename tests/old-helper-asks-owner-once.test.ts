@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
@@ -30,7 +31,7 @@ const target = 'gy-compute@vish-msi-compute';
 const login = 'vish@vish-msi-compute';
 const machine = 'vish-msi-compute';
 const oldDigest = '4'.repeat(64);
-const keyErrorStderr = "Traceback (most recent call last):\n  File \"<stdin>\", line 1, in <module>\nKeyError: 'MAINWORKS_SIGNERS'\n";
+const keyErrorStderr = ("Traceback (most recent call last):\n  File \"<stdin>\", line 1, in <module>\nKeyError: '" + legacyPrefix + "_SIGNERS'\n");
 
 const config = loopConfig({ cliPath: '/bin/mainworks', repository: 'fixture/helpers', hostId: 'vishrog', masterAgentName: 'mainworks-master-helpers', run: {} });
 
@@ -91,7 +92,7 @@ const mergedWorkFixture = [workFixture({
   delivery: { outcome: 'merged', mergedAt: '2026-11-29T11:00:00.000Z', prNumber: 1, mergeCommit: 'a'.repeat(40) } as never,
 })];
 
-test(`${proof} — missing MAINWORKS_SIGNERS raises one Needs-you entry with host add command, stops hourly retries, updates status line, and clears once current`, async t => {
+test(`${proof} — missing ${legacyPrefix}_SIGNERS raises one Needs-you entry with host add command, stops hourly retries, updates status line, and clears once current`, async t => {
   patchEnv({ MAINWORKS_CONFIG_HOME: await temporaryDirectory('old-helper-owner-once-config') }, t);
   const root = await temporaryDirectory('old-helper-owner-once');
   const hostsJson = join(root, 'hosts.json');
@@ -120,7 +121,7 @@ test(`${proof} — missing MAINWORKS_SIGNERS raises one Needs-you entry with hos
   const afterFail = state.hosts.find(h => h.host === target)!;
   assert.equal(afterFail.away, false, 'host stays ready');
   assert.equal(afterFail.older, true, 'host is still marked older');
-  assert.match(afterFail.updateError ?? '', /KeyError.*MAINWORKS_SIGNERS/, 'records KeyError MAINWORKS_SIGNERS');
+  assert.match(afterFail.updateError ?? '', new RegExp("KeyError.*" + legacyPrefix + "_SIGNERS", ""), ("records KeyError " + legacyPrefix + "_SIGNERS"));
 
   // Status attention line for a listed machine says the exact host add command instead of 'the loop retries hourly'.
   const listed = new Set([machine]);
@@ -167,7 +168,7 @@ test(`${proof} — missing MAINWORKS_SIGNERS raises one Needs-you entry with hos
   await runCycle(config, state, effects, now, launcher, () => {});
   await launcher.idle();
   assert.equal(host.updateAttempts, 1, 'stops retrying hourly: no further update attempts after 2h and 4h');
-  assert.match(state.hosts.find(h => h.host === target)?.updateError ?? '', /MAINWORKS_SIGNERS/, 'missing-signers error stays standing');
+  assert.match(state.hosts.find(h => h.host === target)?.updateError ?? '', new RegExp(legacyPrefix + "_SIGNERS", ""), 'missing-signers error stays standing');
 
   // Inverse action: owner runs host add, so the machine now reports the current helper.
   host.digest = hostShimDigest;
@@ -191,7 +192,7 @@ test(`${proof} — missing MAINWORKS_SIGNERS raises one Needs-you entry with hos
   assert.equal((clearedHome.match(/data-host-owner-add=/g) ?? []).length, 0, 'Needs-you entry clears on HomePage');
 });
 
-test(`${proof} — readHostReadings missing-verb path also stops retrying on missing MAINWORKS_SIGNERS, while other errors still retry hourly`, async t => {
+test(`${proof} — readHostReadings missing-verb path also stops retrying on missing ${legacyPrefix}_SIGNERS, while other errors still retry hourly`, async t => {
   patchEnv({ MAINWORKS_CONFIG_HOME: await temporaryDirectory('old-helper-owner-once-verbs-config') }, t);
   const root = await temporaryDirectory('old-helper-owner-once-verbs');
   const hostsJson = join(root, 'hosts.json');
@@ -206,13 +207,13 @@ test(`${proof} — readHostReadings missing-verb path also stops retrying on mis
   const first = await readHostReadings([], { file: hostsJson, knownHosts, run, local: 'vishrog', update: true });
   assert.equal(host.updateAttempts, 1);
   const failed = first.find(h => h.host === target)!;
-  assert.match(failed.updateError ?? '', /MAINWORKS_SIGNERS/);
+  assert.match(failed.updateError ?? '', new RegExp(legacyPrefix + "_SIGNERS", ""));
 
   // Simulate 2 hours having passed since updateFailedAt: still must NOT retry!
   const aged = first.map(h => h.host === target ? { ...h, updateFailedAt: new Date(Date.now() - 2 * 3_600_000).toISOString() } : h);
   const second = await readHostReadings(aged, { file: hostsJson, knownHosts, run, local: 'vishrog', update: true });
   assert.equal(host.updateAttempts, 1, 'readHostReadings does not retry missing-signers error after 2 hours');
-  assert.match(second.find(h => h.host === target)?.updateError ?? '', /MAINWORKS_SIGNERS/);
+  assert.match(second.find(h => h.host === target)?.updateError ?? '', new RegExp(legacyPrefix + "_SIGNERS", ""));
 
   // Contrast: a transient error (Disk quota exceeded) DOES retry after 1 hour and keeps 'the loop retries hourly'.
   const transientHost: HostStandIn = { digest: oldDigest, verbs: missingVerbList, updateError: 'Disk quota exceeded\n', updateAttempts: 0 };

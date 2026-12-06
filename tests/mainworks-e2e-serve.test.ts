@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -47,13 +48,13 @@ test('unit:mainworks-repo-serves-its-head-for-e2e — the declared serve command
   // the warm template instead of running cold initdb + migrations, while mainworks-e2e-serve-* still
   // lives under scratch (TMPDIR) and is removed on stop.
   const hasWarmTemplate = (dir: string) => { try { return readdirSync(dir).some(name => name.startsWith('mainworks-postgres-template-')); } catch { return false; } };
-  const templateRoot = process.env.MAINWORKS_POSTGRES_TEMPLATE_ROOT
+  const templateRoot = process.env[legacyPrefix + "_POSTGRES_TEMPLATE_ROOT"]
     || (hasWarmTemplate(tmpdir()) ? tmpdir() : hasWarmTemplate(dirname(tmpdir())) ? dirname(tmpdir()) : tmpdir());
   const startServe = async (label: string, token: string, port: number) => {
     const scratch = await temporaryDirectory(label);
     const url = new URL(serve.url.replaceAll('{port}', String(port)));
     const child = spawn('sh', ['-c', serve.command], { cwd: checkout, detached: true, stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...trialEnvironment(process.env), TMPDIR: scratch, MAINWORKS_POSTGRES_TEMPLATE_ROOT: templateRoot, MAINWORKS_E2E_TOKEN: token, MAINWORKS_E2E_SERVE_PORT: String(port) } });
+      env: { ...trialEnvironment(process.env), TMPDIR: scratch, [legacyPrefix + "_POSTGRES_TEMPLATE_ROOT"]: templateRoot, MAINWORKS_E2E_TOKEN: token, MAINWORKS_E2E_SERVE_PORT: String(port) } });
     let output = '';
     child.stdout.on('data', chunk => { output += chunk; }); child.stderr.on('data', chunk => { output += chunk; });
     const descendantsGone = Promise.all([whenClosed(child.stdout), whenClosed(child.stderr)]);

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { installedSetting, legacyName } from './legacy-names.mjs';
 import { spawn } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -13,7 +14,7 @@ let child;
 // GY-4003: a release handover (exit code 75: the server serves another commit, as it does mid-deploy)
 // retries with backoff for up to a minute, reloading the CLI pointer each time, then gives up.
 // A CLI that ran a while before handing over (a watch following a deploy) starts a fresh window.
-const handoverMs = Number(process.env.MAINWORKS_RELEASE_HANDOVER_MS ?? process.env.MAINWORKS_RELEASE_HANDOVER_MS ?? 60_000);
+const handoverMs = Number(installedSetting('RELEASE_HANDOVER_MS', process.env) ?? 60_000);
 let windowStart = 0, retries = 0;
 const retryHandover = async startedAt => {
   if (Date.now() - startedAt > 15_000 || !windowStart) { windowStart = Date.now(); retries = 0; }
@@ -29,7 +30,7 @@ for (let attempt = 0; ; attempt++) {
   const startedAt = Date.now();
   let selected = root;
   // GY-3711: a fresh install keeps its state in .mainworks; an existing one in .mainworks.
-  try { selected = realpathSync(join(root, existsSync(join(root, '.mainworks')) ? '.mainworks' : '.mainworks', 'cli-current')); }
+  try { selected = realpathSync(join(root, existsSync(join(root, '.mainworks')) ? '.mainworks' : `.${legacyName}`, 'cli-current')); }
   catch (error) { if (error.code !== 'ENOENT') throw error; }
   // GY-3611: the built CLI while it is as new as the source, else the source through tsx.
   // The check lives in the selected artifact, so a launcher copied alone or an older artifact runs from source.

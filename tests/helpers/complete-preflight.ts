@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../../bin/legacy-names.mjs";
 import { execFile } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -103,8 +104,8 @@ export async function runComplete(options: RunCompleteOptions) {
     env.MAINWORKS_URL = options.url;
     env.MAINWORKS_TOKEN = options.token;
   } else {
-    env.MAINWORKS_URL = options.url;
-    env.MAINWORKS_TOKEN = options.token;
+    env[legacyPrefix + "_URL"] = options.url;
+    env[legacyPrefix + "_TOKEN"] = options.token;
   }
   const bin = options.legacy ? legacyLauncher : defaultLauncher;
   try {

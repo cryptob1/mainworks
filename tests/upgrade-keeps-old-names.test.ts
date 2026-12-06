@@ -1,4 +1,4 @@
-import { legacyName, legacyPrefix } from '../src/install/legacy-names.js';
+import { legacyName, legacyPrefix } from "../bin/legacy-names.mjs";
 import { main } from '../src/cli/index.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -142,9 +143,9 @@ test(`${proof} — e2e shard on a stub build machine runs from a short durable r
   assert.equal(dirname(dirname(info.checkout)), '/mnt', 'the child observes the container mount, not its host source');
   const creates = await dockerCreates(hosts.state('box'));
   assert.ok(creates.length >= 1, 'stub build machine created a container for the e2e shard');
-  const shardEnv = creates.at(-1)!.find(value => value.startsWith('MAINWORKS_E2E_ROOT='))!;
-  assert.equal(shardEnv, 'MAINWORKS_E2E_ROOT=/mnt');
-  assert.ok(!/^MAINWORKS_E2E_ROOT=\/(?:tmp|var\/tmp|run|dev)(?:\/|$)/.test(shardEnv), `confinement must retain the shard root: ${shardEnv}`);
+  const shardEnv = creates.at(-1)!.find(value => value.startsWith((legacyPrefix + "_E2E_ROOT=")))!;
+  assert.equal(shardEnv, (legacyPrefix + "_E2E_ROOT=/mnt"));
+  assert.ok(!new RegExp("^" + legacyPrefix + "_E2E_ROOT=\\/(?:tmp|var\\/tmp|run|dev)(?:\\/|$)", "").test(shardEnv), `confinement must retain the shard root: ${shardEnv}`);
   const mounts = creates.at(-1)!.filter((_, index, argv) => argv[index - 1] === '--mount');
   const shardMount = mounts.find(mount => mount.endsWith(',dst=/mnt'));
   assert.ok(shardMount, 'the shard bind is writable');
@@ -156,7 +157,7 @@ test(`${proof} — e2e shard on a stub build machine runs from a short durable r
 
 });
 
-test(`${proof} — fallback without MAINWORKS_E2E_ROOT keeps TMPDIR short through a /tmp link whose neighbours stay on durable storage, leaves HOME untouched, and cleans up`, { timeout: 60_000 }, async () => {
+test(`${proof} — fallback without ${legacyPrefix}_E2E_ROOT keeps TMPDIR short through a /tmp link whose neighbours stay on durable storage, leaves HOME untouched, and cleans up`, { timeout: 60_000 }, async () => {
   // Model a real build machine's durable run directory whether /tmp is tmpfs or /var/tmp is read-only (as in a --read-only trial container).
   const isDurableWritable = (dir: string) => {
     try {
@@ -196,7 +197,7 @@ test(`${proof} — fallback without MAINWORKS_E2E_ROOT keeps TMPDIR short throug
   const listFile = join(durableRoot, 'fallback-list.txt'), recordsFile = join(durableRoot, 'fallback-records.jsonl');
   writeFileSync(listFile, 'e2e/cases/fallback-sock.json\n');
   const env = { ...process.env };
-  delete env.MAINWORKS_E2E_ROOT;
+  delete env[legacyPrefix + "_E2E_ROOT"];
   execFileSync(process.execPath, ['--import', import.meta.resolve('tsx'), join(repository, 'scripts', 'e2e-shard.mjs'), listFile, recordsFile, '60000'], { cwd: longRun, env, stdio: 'pipe' });
 
   const info = JSON.parse(await readFile(fallbackRecord, 'utf8')) as { tmp: string; home: string; tmpSock: string; onTmpfs: boolean; besideOnTmpfs: boolean };

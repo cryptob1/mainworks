@@ -1,17 +1,17 @@
 // GY-3711: The layout names are chosen once, at install, from what exists: an
 // install that already has the legacy layout keeps it unchanged; a fresh one takes the Mainworks
 // names. Every reader asks these helpers, which only look at what the install created.
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, renameSync, symlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import { legacyName } from './legacy-names.js';
+import { legacyName, oldRepositoryConfigName } from "../../bin/legacy-names.mjs";
 import { setting } from '../setting.js';
 
 /** A checkout's own state directory: `.mainworks` once a fresh install chose it, else the existing state directory. */
 export function stateDirectory(root: string) {
   const fresh = resolve(root, '.mainworks');
   const old = resolve(root, `.${legacyName}`);
-  return existsSync(fresh) || !existsSync(old) ? fresh : old;
+  return existsSync(fresh) ? realpathSync(fresh) : !existsSync(old) ? fresh : old;
 }
 /** The default config home: `~/.config/mainworks` once a fresh install chose it, else the existing config home. */
 export function defaultConfigHome(home = homedir()) {
@@ -59,6 +59,12 @@ export const configUnitPrefix = (home = homedir(), configHome?: string): UnitPre
  * the existing config home gets `~/.config/mainworks` (unless a config home is set). Nothing is moved.
  */
 export function chooseInstallLayout(root: string | null, home = homedir()) {
+  if (root) {
+    const oldConfig = resolve(root, oldRepositoryConfigName), config = resolve(root, 'mainworks.json');
+    if (existsSync(oldConfig) && !existsSync(config)) renameSync(oldConfig, config);
+    const oldState = resolve(root, `.${legacyName}`), state = resolve(root, '.mainworks');
+    if (existsSync(oldState) && !existsSync(state)) symlinkSync(`.${legacyName}`, state);
+  }
   if (root && !existsSync(resolve(root, `.${legacyName}`))) mkdirSync(resolve(root, '.mainworks'), { recursive: true, mode: 0o700 });
   if (!setting('CONFIG_HOME') && !existsSync(resolve(home, '.config', legacyName))) mkdirSync(resolve(home, '.config', 'mainworks'), { recursive: true, mode: 0o700 });
 }

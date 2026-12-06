@@ -1,3 +1,4 @@
+import { legacyName } from '../../bin/legacy-names.mjs';
 export { humanOnlyDecisions } from '../model/human-request.js';
 // Concern: session and worker harness permissions, and starting the master session.
 import { itemLeadBrief } from '../review-prompt.js';
@@ -85,7 +86,7 @@ function installUnitRules(root: string, unitDirectory: string): { allow: Harness
   try {
     for (const name of readdirSync(unitDirectory)) {
       if (name === master) continue;
-      if (/^(?:mainworks|mainworks)-master[A-Za-z0-9._-]*\.service$/.test(name)) others.push(name, `${name} *`, name.replace(/\.service$/, ''));
+      if (new RegExp("^(?:" + legacyName + "|mainworks)-master[A-Za-z0-9._-]*\\.service$", "").test(name)) others.push(name, `${name} *`, name.replace(/\.service$/, ''));
     }
   } catch { /* no unit directory: only the structural shapes apply */ }
   const own = allow.map(entry => /^Bash\((.*)\)$/.exec(entry.rule)![1].replace(/:\*$/, ''));

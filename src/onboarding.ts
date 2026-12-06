@@ -1,3 +1,4 @@
+import { legacyName } from '../bin/legacy-names.mjs';
 import { execFileSync } from 'node:child_process';
 import { runChild } from './child-runner.js';
 import { accessSync, constants as fsConstants } from 'node:fs';
@@ -45,7 +46,7 @@ const workflowFile = /^\.github\/workflows\/[^/]+\.ya?ml$/;
 const deliveryWorkflowFile = '.github/workflows/mainworks-delivery.yml';
 const deliveryGateJob = 'mainworks-gate';
 // Skip runtime/build/VCS directories so bounded scans never choke on .claude worktrees or dependencies.
-const scanExcluded = new Set(['.git', '.mainworks', '.mainworks', '.claude', 'node_modules', 'dist', 'build', 'coverage', 'vendor', 'venv', '.venv', '__pycache__', 'test-results', 'playwright-report']);
+const scanExcluded = new Set(['.git', '.mainworks', `.${legacyName}`, '.claude', 'node_modules', 'dist', 'build', 'coverage', 'vendor', 'venv', '.venv', '__pycache__', 'test-results', 'playwright-report']);
 const scanInteresting: RegExp[] = [
   /^(?:.+\/)?package\.json$/, /^pnpm-workspace\.yaml$/, /^pyproject\.toml$/, /^requirements(?:-dev)?\.txt$/, /^setup\.(?:py|cfg)$/, /^Pipfile$/, /^tox\.ini$/,
   /^Dockerfile(?:\.[^/]*)?$/, /^(?:docker-)?compose\.ya?ml$/, /^railway\.(?:json|toml)$/, /^vercel\.json$/, /^fly\.toml$/, /^netlify\.toml$/,

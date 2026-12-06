@@ -1,3 +1,4 @@
+import { legacyName, installedMasterUnit } from "../../bin/legacy-names.mjs";
 // Concern: GY-4125 — print every real path an install uses, each read from where the code uses it,
 // whether the install lives under ~/.config/mainworks or ~/.config/mainworks.
 import { execFileSync } from 'node:child_process';
@@ -54,7 +55,7 @@ const git = (cwd: string, ...args: string[]): string | null => {
 };
 const unitNamesFor = (install: string, record: InstallRecord | null): string[] => {
   const slug = record?.repository ? installSlug(record.repository) : install;
-  return [`mainworks-master-${slug}.service`, `mainworks-master-${slug}.service`];
+  return [`mainworks-master-${slug}.service`, `${legacyName}-master-${slug}.service`];
 };
 
 function throwInstallNotFound(homes: string[], available: string[], confined: boolean, name?: string): never {
@@ -71,7 +72,7 @@ export function installConfigHomes(options: Pick<ResolveInstallPathsOptions, 'ho
   const override = options.configHome ?? setting('CONFIG_HOME', env);
   if (override) return [resolve(override)];
   const home = options.home ?? (env.HOME?.trim() || homedir());
-  return [resolve(home, '.config', 'mainworks'), resolve(home, '.config', 'mainworks')];
+  return [resolve(home, '.config', 'mainworks'), resolve(home, '.config', legacyName)];
 }
 
 function discoverInstalls(homes: string[]): { name: string; dir: string }[] {
@@ -94,7 +95,7 @@ function checkoutFromCwd(cwd: string): string | null {
   const top = git(cwd, 'rev-parse', '--show-toplevel');
   if (top) return resolve(top);
   for (let current = resolve(cwd); ; current = dirname(current)) {
-    if (['.mainworks', '.mainworks'].some(dir => existsSync(join(current, dir, 'master.json')) || existsSync(join(current, dir, 'connection.json')))) return current;
+    if (['.mainworks', `.${legacyName}`].some(dir => existsSync(join(current, dir, 'master.json')) || existsSync(join(current, dir, 'connection.json')))) return current;
     if (dirname(current) === current) return null;
   }
 }
@@ -123,7 +124,7 @@ function findConfigDirByName(name: string, homes: string[]): { install: string; 
 function findCheckoutInUnits(install: string, record: InstallRecord | null, unitDirectory: string, home: string): { checkout: string; loopUnit: string } | null {
   const expected = new Set(unitNamesFor(install, record));
   for (const name of readDir(unitDirectory)) {
-    if (!/^(?:mainworks|mainworks)-master[A-Za-z0-9@._-]*\.service$/.test(name)) continue;
+    if (!installedMasterUnit.test(name)) continue;
     const text = readText(join(unitDirectory, name));
     const working = text ? unitCheckout(text, home).workingDirectory : null;
     if (!working || !existsSync(working)) continue;

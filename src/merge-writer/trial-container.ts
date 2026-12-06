@@ -1,4 +1,4 @@
-import { oldTrialImage } from '../install/legacy-names.js';
+import { oldTrialImage } from "../../bin/legacy-names.mjs";
 // The outer trial has a private filesystem, rather than a host Landlock domain:
 // its tests can establish their own mount namespaces before applying Landlock.
 import { chmodSync, existsSync, lstatSync, mkdtempSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';

@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -38,7 +39,7 @@ function stubSystemd(unitDirectory: string): LocalSupervisor {
 test('unit:install-local-provider-pinned — local provider unit name derives from the install configHome even when host HOME/.config/mainworks appears mid-run', async (t) => {
   const hostHome = await temporaryDirectory('install-local-provider-pinned-home');
   const unitDirectory = await temporaryDirectory('install-local-provider-pinned-units');
-  patchEnv({ HOME: hostHome, MAINWORKS_CONFIG_HOME: undefined }, t);
+  patchEnv({ HOME: hostHome, [legacyPrefix + "_CONFIG_HOME"]: undefined, MAINWORKS_CONFIG_HOME: undefined }, t);
 
   const fixture = await harness({ provider: 'local' });
   try {

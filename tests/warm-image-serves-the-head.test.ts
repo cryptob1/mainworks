@@ -61,7 +61,7 @@ async function cliRepository(label: string) {
   }
   const { root, git } = await gitRepo({ label });
   await mkdir(join(root, 'bin'), { recursive: true });
-  await Promise.all(['mainworks.mjs', 'mainworks.mjs', 'built-entry.mjs'].map(file => cp(join(source, 'bin', file), join(root, 'bin', file))));
+  await Promise.all(['mainworks.mjs', 'legacy-names.mjs', 'built-entry.mjs'].map(file => cp(join(source, 'bin', file), join(root, 'bin', file))));
   await mkdir(join(root, 'src', 'cli'), { recursive: true });
   const cliIndex = [
     "import { pathToFileURL } from 'node:url';",
@@ -103,7 +103,7 @@ test('integration:warm-image-serves-the-head — warm image is keyed to lockfile
   const signalsDone = (async () => {
     const launcher = await temporaryDirectory('warm-image-signals');
     await mkdir(join(launcher, 'bin'), { recursive: true }); await mkdir(join(launcher, 'src')); await mkdir(join(launcher, 'dist'));
-    for (const file of ['mainworks.mjs', 'mainworks.mjs']) await cp(join(source, 'bin', file), join(launcher, 'bin', file));
+    for (const file of ['mainworks.mjs', 'legacy-names.mjs']) await cp(join(source, 'bin', file), join(launcher, 'bin', file));
     await writeFile(join(launcher, 'src', 'cli.ts'), '');
     await writeFile(join(launcher, 'bin', 'built-entry.mjs'), "import { join } from 'node:path';\nexport const builtEntry = (root, name) => join(root, 'dist', `${name}.mjs`);\n");
     await writeFile(join(launcher, 'dist', 'cli.mjs'), "console.log('waiting'); setInterval(() => {}, 1000);\n");

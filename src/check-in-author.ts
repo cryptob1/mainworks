@@ -1,3 +1,4 @@
+import { legacyName } from '../bin/legacy-names.mjs';
 /**
  * GY-3850: every commit Mainworks makes is authored 'NAME (Mainworks) <owner email>' — the person
  * accountable and the tool that did the work. The committer stays the agent identity, so every gate
@@ -20,7 +21,7 @@ export const authorEnvironment = (owner: CheckInOwner | null | undefined) => (au
  * Commits made before keep their 'mainworks-' committer: no gate reads a committer name, so both pass alike.
  */
 export const workerCommitterEnvironment = (principal: string) => {
-  const name = `mainworks-${principal.replace(/^(mainworks|mainworks)-/, '')}`;
+  const name = `mainworks-${principal.replace(new RegExp("^(" + legacyName + "|mainworks)-", ""), '')}`;
   return { GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: `${name}@users.noreply.invalid` };
 };
 

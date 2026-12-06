@@ -1,4 +1,4 @@
-import { installedComposeNames } from './legacy-names.js';
+import { installedComposeNames } from "../../bin/legacy-names.mjs";
 import { execFileSync } from 'node:child_process';
 import { controlPlaneWeight } from '../session-share.js';
 import { besideWarmImageSend, imageLock, withHostLock } from '../host-lock.js';

@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -136,8 +137,8 @@ for (const native of [false, true]) test(`integration:login-home-every-role-borr
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, path === own ? 'worker-token' : 'login-home-secret', { mode: path === blank ? 0 : 0o600 });
   }
-  for (const key of ['MAINWORKS_LOGIN_HOME_TOKEN_FILE', 'MAINWORKS_LOGIN_HOME_TOKEN_FILE']) {
-    await withEnv({ HOME: home, MAINWORKS_LOGIN_HOME_TOKEN_FILE: undefined, [key]: override }, async () => {
+  for (const key of [(legacyPrefix + "_LOGIN_HOME_TOKEN_FILE"), 'MAINWORKS_LOGIN_HOME_TOKEN_FILE']) {
+    await withEnv({ HOME: home, [legacyPrefix + "_LOGIN_HOME_TOKEN_FILE"]: undefined, MAINWORKS_LOGIN_HOME_TOKEN_FILE: undefined, [key]: override }, async () => {
       for (const config of [{}, { loginHome: { tokenFile: configured } }]) {
         const secrets = [...defaults, override, ...(config.loginHome ? [configured] : [])];
         const masks = [credentialMaskFor(config, { credentialFile: own }, configHome), masterCredentialMask(config, [], configHome)];

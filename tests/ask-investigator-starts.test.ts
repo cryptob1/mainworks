@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -94,7 +95,7 @@ test('integration:ask-investigator-starts — ask resolves a registered runtime 
       };
       delete env.MAINWORKS_TOKEN_FILE;
       delete env.MAINWORKS_ASK_RUNTIME;
-      delete env.MAINWORKS_ASK_RUNTIME;
+      delete env[legacyPrefix + "_ASK_RUNTIME"];
       delete env.CLAUDE_CONFIG_DIR;
       delete env.CODEX_HOME;
       for (const [key, value] of Object.entries(extraEnv)) {

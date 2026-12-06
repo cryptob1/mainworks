@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -142,6 +143,7 @@ test('integration:unblock-held-item-says-held — master unblock and caretaker u
 
   const cleanEnv = (bearer: string) => ({
     ...process.env,
+    [legacyPrefix + "_URL"]: url, [legacyPrefix + "_TOKEN"]: bearer, [legacyPrefix + "_TOKEN_FILE"]: undefined, [legacyPrefix + "_REQUEST_ID"]: undefined,
     MAINWORKS_URL: url, MAINWORKS_TOKEN: bearer, MAINWORKS_TOKEN_FILE: undefined, MAINWORKS_REQUEST_ID: undefined,
   });
 

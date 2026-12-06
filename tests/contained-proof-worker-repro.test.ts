@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { installedMaster } from './helpers/installed-master.js';
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -194,7 +195,8 @@ process.exit(res.status ?? 1);
 
   // Verify `mainworks repro proof GY-4158` reruns the exact confined command and prints where its output went.
   const proofReproOut = await withEnv({
-    MAINWORKS_URL: url, MAINWORKS_TOKEN: tokenOf(coordinator), MAINWORKS_TOKEN_FILE: undefined,
+    [legacyPrefix + "_URL"]: url, [legacyPrefix + "_TOKEN"]: tokenOf(coordinator), MAINWORKS_URL: url, MAINWORKS_TOKEN: tokenOf(coordinator),
+    MAINWORKS_TOKEN_FILE: undefined, [legacyPrefix + "_TOKEN_FILE"]: undefined,
   }, () => captureStdout(() => runCli(['repro', 'proof', proofWork.key])));
   const proofOutMatch = /Output:\s*(\S+)/.exec(proofReproOut);
   assert.ok(proofOutMatch, `Expected repro proof to print Output: <path>, got:\n${proofReproOut}`);
@@ -267,7 +269,8 @@ process.exit(res.status ?? 1);
 
   // Verify `mainworks repro worker GY-4159` reruns the exact confined command and prints where its output went.
   const workerReproOut = await withEnv({
-    MAINWORKS_URL: url, MAINWORKS_TOKEN: tokenOf(coordinator), MAINWORKS_TOKEN_FILE: undefined,
+    [legacyPrefix + "_URL"]: url, [legacyPrefix + "_TOKEN"]: tokenOf(coordinator), MAINWORKS_URL: url, MAINWORKS_TOKEN: tokenOf(coordinator),
+    MAINWORKS_TOKEN_FILE: undefined, [legacyPrefix + "_TOKEN_FILE"]: undefined,
   }, () => captureStdout(() => runCli(['repro', 'worker', workerWork.key])));
   const workerOutMatch = /Output:\s*(\S+)/.exec(workerReproOut);
   assert.ok(workerOutMatch, `Expected repro worker to print Output: <path>, got:\n${workerReproOut}`);

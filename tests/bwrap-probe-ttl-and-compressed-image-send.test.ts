@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, readFile, writeFile } from 'node:fs/promises';
@@ -35,7 +36,7 @@ test(`${proof} — sessionMountNamespaceWorks retries failed bwrap probes after 
   const root = await temporaryDirectory('bwrap-probe-ttl');
   const { bwrap, count, setMode } = await makeFakeBwrap(root);
 
-  await withEnv({ MAINWORKS_CONFINEMENT: undefined }, async () => {
+  await withEnv({ MAINWORKS_CONFINEMENT: undefined, [legacyPrefix + "_CONFINEMENT"]: undefined }, async () => {
     t.mock.timers.enable({ apis: ['Date'] });
     try {
       assert.equal(await sessionMountNamespaceWorks(bwrap), false);
@@ -76,7 +77,7 @@ test(`${proof} — repeated bwrap failure re-arms the 5-minute TTL and coordinat
   spawnSync('git', ['init', '-q', repo], { stdio: 'inherit' });
   spawnSync('mkdir', ['-p', session]);
 
-  await withEnv({ MAINWORKS_CONFINEMENT: undefined }, async () => {
+  await withEnv({ MAINWORKS_CONFINEMENT: undefined, [legacyPrefix + "_CONFINEMENT"]: undefined }, async () => {
     t.mock.timers.enable({ apis: ['Date'] });
     try {
       const firstRefusal = await coordinatorConfinementRefusal({ kind: 'worker', args: [], coordinatorRoot: repo, sessionDirectory: session, platform: 'linux', bwrap });
@@ -154,7 +155,7 @@ exit 0
 
   // 2. End-to-end: sendImagePipe -> host-shim receive-image -> fake docker load receives exact uncompressed bytes.
   await sendImagePipe(
-    (command, args, options) => runChild(command, args, { ...options, env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, MAINWORKS_SHIM: shim, SSH_ORIGINAL_COMMAND: `receive-image ${warmTag}` } }),
+    (command, args, options) => runChild(command, args, { ...options, env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, [legacyPrefix + "_SHIM"]: shim, SSH_ORIGINAL_COMMAND: `receive-image ${warmTag}` } }),
     meteredSource => `${meteredSource} | sh ${shellQuote(shim)}`,
     `${shellQuote(docker)} save ${shellQuote(warmTag)}`,
     30_000,
@@ -165,7 +166,7 @@ exit 0
   const rawPayload = Buffer.from(JSON.stringify({ name: warmTag, raw: true }));
   const rawResult = spawnSync('sh', [shim], {
     input: rawPayload,
-    env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, MAINWORKS_SHIM: shim, SSH_ORIGINAL_COMMAND: `receive-image ${warmTag}` },
+    env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, [legacyPrefix + "_SHIM"]: shim, SSH_ORIGINAL_COMMAND: `receive-image ${warmTag}` },
   });
   assert.equal(rawResult.status, 0, `uncompressed receive-image failed: ${rawResult.stderr.toString()}`);
   assert.deepEqual(await readFile(loadedFile), rawPayload, 'host-shim passes uncompressed stream straight through to docker load');
@@ -174,7 +175,7 @@ exit 0
   const truncated = gzipSync(payload).subarray(0, 32);
   const corruptResult = spawnSync('sh', [shim], {
     input: truncated,
-    env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, MAINWORKS_SHIM: shim, SSH_ORIGINAL_COMMAND: `receive-image ${warmTag}` },
+    env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, [legacyPrefix + "_SHIM"]: shim, SSH_ORIGINAL_COMMAND: `receive-image ${warmTag}` },
   });
   assert.notEqual(corruptResult.status, 0, 'truncated gzip stream must fail receive-image');
 });

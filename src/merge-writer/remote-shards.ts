@@ -1,3 +1,4 @@
+import { legacyName } from '../../bin/legacy-names.mjs';
 // Concern: GY-3412 — a trial's test shards fanned out across hosts over SSH via mainworks-host-shim
 // (src/host-shim.ts). A host that drops or turns away a shard has it re-queued elsewhere: capacity, never a fault.
 import { createHash, randomUUID } from 'node:crypto';
@@ -363,7 +364,7 @@ export function remoteShardSession(input: { withHostStep?: HostStep; root: strin
     } finally { watcher?.stop(); }
     if (!end.ok && /mainworks-host-shim: yielded borrowed share/i.test(end.out)) throw new HostBusyError(target);
     const fault = trialContainerFault(end.out);
-    const said = /Cannot find (?:package|module) '[^'\n]+'[^\n]*/.exec(end.out)?.[0] ?? end.out.replace(/^(?:mainworks|mainworks) trial container: (waiting|starting).*\n/gm, '').slice(-500).trim();
+    const said = /Cannot find (?:package|module) '[^'\n]+'[^\n]*/.exec(end.out)?.[0] ?? end.out.replace(new RegExp("^(?:" + legacyName + "|mainworks) trial container: (waiting|starting).*\\n", "gm"), '').slice(-500).trim();
     const drop = async (reason: string): Promise<never> => { if (withRecords) await noteMissingImage(target, end.out); throw new HostDroppedError(target, reason); };
     const closed = (code: number | null) => `the SSH connection to ${target} closed mid-${kind} (exit ${code ?? 'signal'})`;
     // Older helpers (no verdict nonce) leave records behind for `fetch-records`; newer ones return them in the verdict.
@@ -435,9 +436,9 @@ async function checkServiceImages(root: string, sha: string, file: string, servi
 }
 
 export function remoteCheckEnd(target: string, out: string): RemoteCheckEnd {
-  const exit = /\n(?:mainworks|mainworks)-check exit (\d+)\n?$/.exec(out), fault = trialContainerFault(out);
+  const exit = new RegExp("\\n(?:" + legacyName + "|mainworks)-check exit (\\d+)\\n?$", "").exec(out), fault = trialContainerFault(out);
   if (!exit || fault) throw new HostDroppedError(target, fault ?? (out.slice(-300).trim() || 'the check ended without an exit code'));
-  return { out: out.replace(/\n(?:(?:mainworks|mainworks)-check .*\n?)+$/, '\n'), status: Number(exit[1]), steps: [...out.matchAll(/^(?:mainworks|mainworks)-check (services|command|teardown) (\d+)$/gm)].map(match => ({ step: match[1]!, ms: Number(match[2]) })) };
+  return { out: out.replace(new RegExp("\\n(?:(?:" + legacyName + "|mainworks)-check .*\\n?)+$", ""), '\n'), status: Number(exit[1]), steps: [...out.matchAll(new RegExp("^(?:" + legacyName + "|mainworks)-check (services|command|teardown) (\\d+)$", "gm"))].map(match => ({ step: match[1]!, ms: Number(match[2]) })) };
 }
 
 const readStateArray = <T>(root: string, file: string): T[] => { try { const items = JSON.parse(readFileSync(join(stateDirectory(root), file), 'utf8')); return Array.isArray(items) ? items : []; } catch { return []; } };

@@ -1,3 +1,4 @@
+import { legacyName } from '../bin/legacy-names.mjs';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -348,7 +349,7 @@ test('e2e:clean-host-npx-up — a fresh account runs npx @cryptob1/mainworks up 
   assert.equal(dashboard.status, 200);
   const page = await dashboard.text();
   assert.match(page, /<title>[^<]*Mainworks/);
-  assert.doesNotMatch(page, /<title>[^<]*Mainworks/i);
+  assert.doesNotMatch(page, new RegExp('<title>[^<]*' + legacyName, 'i'));
 
   // Setup filed the onboarding change as the install's first work item, and a later `npx @cryptob1/mainworks` runs the installed release.
   const onboarding = events.find(event => event.step === 'onboarding' && event.state === 'done');

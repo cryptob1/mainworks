@@ -62,6 +62,7 @@ test('two installations bind, start their masters and recover independently on o
       const release = join(home, name);
       await mkdir(join(release, 'bin'), { recursive: true });
       await copyFile(launcher, join(release, 'bin/mainworks.mjs'));
+      await copyFile(join(dirname(launcher), 'legacy-names.mjs'), join(release, 'bin/legacy-names.mjs'));
       await symlink(join(dirname(dirname(launcher)), 'integrations'), join(release, 'integrations'));
       await symlink(join(dirname(dirname(launcher)), 'herdr-plugin.toml'), join(release, 'herdr-plugin.toml'));
       const cliPath = join(release, 'bin/mainworks.mjs');
