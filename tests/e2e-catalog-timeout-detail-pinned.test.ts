@@ -20,7 +20,7 @@ test('unit:e2e-catalog-pinned — a remote catalog shard that hits its deadline 
   const files = Array.from({ length: 120 }, (_, index) => `e2e/cases/${['complete-slow-control-plane', 'worker-verify-not-queued', 'pipeline-gate-restart', 'claude-limit-list'][index % 4]}-${String(index).padStart(3, '0')}.json`);
   const request = JSON.stringify({
     files,
-    argv: ['sh', '-c', 'exec node --import "${GRAPHYARD_WARM_DIR:-/home/node/warm}/harness/node_modules/tsx/dist/loader.mjs" "${GRAPHYARD_WARM_DIR:-/home/node/warm}/harness/scripts/e2e-shard.mjs" "$@"', 'sh', '{list}', '{records}', '2700000', 'none'],
+    argv: ['sh', '-c', 'exec node --import "${MAINWORKS_WARM_DIR:-/home/node/warm}/harness/node_modules/tsx/dist/loader.mjs" "${MAINWORKS_WARM_DIR:-/home/node/warm}/harness/scripts/e2e-shard.mjs" "$@"', 'sh', '{list}', '{records}', '2700000', 'none'],
     cpus: 4,
     deadline: Date.now() + 2_700_000,
     nonce: 'a'.repeat(32),

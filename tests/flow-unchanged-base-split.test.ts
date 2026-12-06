@@ -51,7 +51,7 @@ test('unit:flow-unchanged-base-split — real submissions record failures, merge
     if (index === 0) {
       await engine.execute(worker, 'release', work.id, { epoch: work.epoch, cause: 'Retry the build' }, randomUUID());
       work = await engine.execute(worker, 'claim', work.id, {}, randomUUID());
-      work = await engine.execute(worker, 'workspace', work.id, { epoch: work.epoch, host: 'test', path: `/tmp/${work.key}`, branch: `graphyard/${work.key.toLowerCase()}-${work.epoch}` }, randomUUID());
+      work = await engine.execute(worker, 'workspace', work.id, { epoch: work.epoch, host: 'test', path: `/tmp/${work.key}`, branch: `mainworks/${work.key.toLowerCase()}-${work.epoch}` }, randomUUID());
     }
     const outcome = { case: 'unit:unrelated', file: 'tests/unrelated.test.ts', line: 1, durationMs: 10 };
     work = await engine.execute(worker, 'submit', work.id, { epoch: work.epoch, pr: index + 1, ...(affected ? { baseFailures: [outcome] } : { flaked: [outcome] }) }, randomUUID());

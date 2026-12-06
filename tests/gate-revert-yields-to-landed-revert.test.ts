@@ -33,7 +33,7 @@ type MidTrial = (ctx: {
 async function world(label: string, midTrial: MidTrial, options: { revertWatchMs?: number; failNextFetch?: () => boolean } = {}) {
   const yard = await gateWorld(label, { change: land => land.merge('gy-2', 'a.ts', 'broken\n', 'GY-2: change', 'Merge GY-2: change') });
   const { origin, tip, verified, coordinator } = yard;
-  const state = daemonStateSchema.parse({ version: 1, url: 'https://graphyard.example', repository });
+  const state = daemonStateSchema.parse({ version: 1, url: 'https://mainworks.example', repository });
   const relands: string[] = [];
   const gatePushes: string[] = [];
   let outsideRevert: string | null = null;
