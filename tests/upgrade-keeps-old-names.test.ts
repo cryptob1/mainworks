@@ -43,7 +43,7 @@ import { withEnv } from './helpers/env.js';
 const coordinator: Principal = { id: (legacyName + "-master"), role: 'coordinator' };
 const worker: Principal = { id: 'worker-a', role: 'worker' };
 const token = (principal: Principal) => `${principal.id}-token-${'x'.repeat(32)}`;
-const launcher = fileURLToPath(new URL(("../bin/" + legacyName + ".mjs"), import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 let store: Store, registry: AgentRegistry;
 let root: string, url: string, runtimeHome: string;
 // The loop's clock runs `skew` ahead of the control plane's, so a back-off expires without the test waiting it out.
@@ -65,6 +65,7 @@ useTestStore('upgrade-keeps-old-names', { storeOptions: { migrated: true }, leas
   git('update-ref', 'refs/remotes/origin/main', git('rev-parse', 'HEAD'));
   process.env.PATH = `${bin}:${process.env.PATH}`;
   const credentials = await temporaryDirectory('credentials', scratch);
+  await mkdir(join(root, `.${legacyName}`), { recursive: true });
   await setupMaster(root, { url, token: token(coordinator), cliPath: launcher, credentialDirectory: credentials, run: { worktreeRoot: await temporaryDirectory('checkouts', scratch) } });
   const credentialFile = join(credentials, 'worker-a.token');
   await writeFile(credentialFile, token(worker), { mode: 0o600 });
@@ -179,7 +180,7 @@ esac
     assert.deepEqual([leased.epoch, !!leased.lease], [1, true]);
     const worktree = leased.workspaces.at(-1)!;
     assert.match(worktree.path, new RegExp("\\/\\." + legacyName + "\\/worktrees\\/GY-9911-1$", ""));
-    assert.equal(worktree.branch, (legacyName + "/gy-9911-1"));
+    assert.equal(worktree.branch, 'mainworks/gy-9911-1');
     assert.ok(existsSync(worktree.path));
 
     // Status answers through the old launcher, bin/mainworks.mjs.
