@@ -82,7 +82,7 @@ exec /usr/bin/env -i HOME="$HOME" PATH="$PATH" SSH_ORIGINAL_COMMAND="$SSH_ORIGIN
     assert.equal(call(`update-shim ${digest}`, hostShimScript).status, 1);
     const shared = spawnSync('sh', [own, '--home', hosts.home('box')], {
       input: signed + hostShimScript, encoding: 'utf8',
-      env: { ...process.env, HOME: hosts.home('box'), [legacyPrefix + "_SHIM"]: own, SSH_ORIGINAL_COMMAND: `update-shim ${digest}` },
+      env: { ...process.env, HOME: hosts.home('box'), MAINWORKS_SHIM: own, SSH_ORIGINAL_COMMAND: `update-shim ${digest}` },
     });
     assert.equal(shared.status, 1);
     assert.match(shared.stderr, /mainworks-host-shim refuses:/);

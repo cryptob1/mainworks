@@ -50,7 +50,7 @@ export const unitPrefix = (root: string): UnitPrefix => basename(stateDirectory(
 /** The prefix of host units named by install id alone (the local provider's server), from the config home the install chose. */
 export const configUnitPrefix = (home = homedir(), configHome?: string): UnitPrefix => {
   const explicit = configHome ?? setting('CONFIG_HOME');
-  if (explicit) return standardConfigPair(explicit) && basename(resolve(explicit)) === 'mainworks' ? 'mainworks' : legacyName;
+  if (explicit) return standardConfigPair(explicit) && basename(resolve(explicit)) === legacyName ? legacyName : 'mainworks';
   return basename(defaultConfigHome(home)) === 'mainworks' ? 'mainworks' : legacyName;
 };
 

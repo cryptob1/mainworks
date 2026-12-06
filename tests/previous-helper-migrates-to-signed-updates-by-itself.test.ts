@@ -34,9 +34,9 @@ const oldDigest = '1'.repeat(64);
 const previousHelperScript = `#!/bin/sh
 refuse() { echo "mainworks-host-shim refuses: $SSH_ORIGINAL_COMMAND" >&2; exit 1; }
 [ $# -eq 0 ] || { [ $# -eq 2 ] && [ "$1" = --home ]; } || refuse
-if [ -z "$${legacyPrefix}_SHIM" ]; then
+if [ -z "$MAINWORKS_SHIM" ]; then
   export ${legacyPrefix}_SHIM="\${2:-$HOME}/.mainworks/shims/\${0##*/}-\${SSH_CLIENT%% *}"
-  [ ! -f "$${legacyPrefix}_SHIM" ] || exec sh "$${legacyPrefix}_SHIM" "$@"
+  [ ! -f "$MAINWORKS_SHIM" ] || exec sh "$MAINWORKS_SHIM" "$@"
 fi
 case "$SSH_ORIGINAL_COMMAND" in
   probe)
@@ -58,7 +58,7 @@ if len(words) != 2 or not re.fullmatch(r'[0-9a-f]{64}', words[1]):
     sys.stderr.write('mainworks-host-shim refuses: ' + asked + '\\n')
     sys.exit(1)
 content = sys.stdin.buffer.read(1 << 20)
-own = os.environ['${legacyPrefix}_SHIM']
+own = os.environ['MAINWORKS_SHIM']
 if hashlib.sha256(content).hexdigest() != words[1]:
     sys.exit('mainworks-host-shim refuses the update: its content does not match ' + words[1])
 os.makedirs(os.path.dirname(own), exist_ok=True)
@@ -176,7 +176,7 @@ test(`${proof} — loop migrates an update-shim:1 host without sudo, migrated co
     Promise.all(forgedInputs.map(input => call(`update-shim ${sha(forged)}`, input))),
     Promise.all(sharedCalls.map(([verb, input]) => spawnAsync('sh', [copiedPath, '--home', sharedState], {
       input,
-      env: { ...process.env, HOME: hosts.home('box'), [legacyPrefix + "_SHIM"]: copiedPath, SSH_ORIGINAL_COMMAND: verb },
+      env: { ...process.env, HOME: hosts.home('box'), MAINWORKS_SHIM: copiedPath, SSH_ORIGINAL_COMMAND: verb },
     }))),
   ]);
 

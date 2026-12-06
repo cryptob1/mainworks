@@ -66,7 +66,7 @@ const ownSlots = async <T>(body: () => Promise<T>): Promise<T> => {
   // GY-3755: the machine running this test may set its own slots directory, whose loop readings omit the fixture host and so give it no room.
   const directory = await temporaryDirectory('ssh-reuse-per-host-slots');
   writeMachines(directory, [{ name: 'local', local: true, away: false, cores: 2, busy: 0, celsius: null }, { name: target, away: false, cores: 64, busy: 0, celsius: null }]);
-  return withEnv({ [legacyPrefix + "_VERIFICATION_SLOTS_DIR"]: directory }, body);
+  return withEnv({ MAINWORKS_VERIFICATION_SLOTS_DIR: directory }, body);
 };
 
 /** One trial of 30 one-file shards; this machine reads too hot to take any while the host runs, so all 30 are placed on the host at once. */

@@ -1,4 +1,3 @@
-import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -64,7 +63,7 @@ test('e2e:cli-identity-after-move — a CLI release copied to another host passe
     assert.throws(() => git(release, 'rev-parse', 'HEAD'), 'Git cannot read the copied release, as on the moved host');
 
     // GY-4199: skip the 60s release-handover retry window (GY-4003) on the two expected refusal calls.
-    const env = { ...process.env, [legacyPrefix + "_RELEASE_HANDOVER_MS"]: '0' } as Record<string, string | undefined>;
+    const env = { ...process.env, MAINWORKS_RELEASE_HANDOVER_MS: '0' } as Record<string, string | undefined>;
     for (const name of ['MAINWORKS_URL', 'MAINWORKS_TOKEN', 'MAINWORKS_TOKEN_FILE', 'MAINWORKS_VERSION', 'MAINWORKS_BUILD_REVISION', 'MAINWORKS_HOST_ID', 'MAINWORKS_CLI', 'MAINWORKS_REPOSITORY_ROOT']) delete env[name];
     const status = () => exec(process.execPath, [cli, 'status', 'GY-1', '--json'], { cwd: checkout, env }).then(r => ({ code: 0, ...r }), (error: any) => ({ code: error.code as number, stdout: error.stdout as string, stderr: error.stderr as string }));
 

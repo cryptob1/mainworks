@@ -21,6 +21,7 @@ import { SERVER_PORT, type EnvValue, type PreflightItem } from './types.js';
 import { withLocalBin } from '../herdr-host.js';
 import { provisionTrialAppArmor, provisionTrialImage, trialAppArmorPlan, trialImagePlan } from './trial-image.js';
 import { configUnitPrefix } from './layout.js';
+import { legacyName } from '../../bin/legacy-names.mjs';
 import { hostSystemctl, launchdLogPath } from './launchd.js';
 
 /** How the runtime is kept alive on this machine. A test supervisor runs it in-process. */
@@ -48,7 +49,11 @@ export interface LocalSettings {
 }
 
 export const MINIMUM_NODE_MAJOR = 24;
-export const localUnit = (installId: string, configHome?: string) => `${configUnitPrefix(undefined, configHome)}-local-${installId}.service`;
+/** The local server's unit: `mainworks-local-ID.service`, or the old-named unit an existing install already runs. */
+export const localUnit = (installId: string, configHome?: string) => {
+  const installed = `${legacyName}-local-${installId}.service`;
+  return configUnitPrefix(undefined, configHome) === legacyName || existsSync(join(loopUnitDirectory(), installed)) ? installed : `mainworks-local-${installId}.service`;
+};
 const runtimeEntry = () => fileURLToPath(new URL('./local-runtime.ts', import.meta.url));
 
 /** `node --import tsx src/install/local-runtime.ts DIRECTORY`, from the checkout the installer runs. */

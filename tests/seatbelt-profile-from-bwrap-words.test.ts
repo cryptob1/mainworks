@@ -152,8 +152,8 @@ test('unit:seatbelt-profile-from-bwrap-words — Seatbelt profile translates bwr
 
   // 3. No setting turns session confinement off.
   await withEnv({ [legacyPrefix + "_SANDBOX"]: 'off', MAINWORKS_SANDBOX: 'off', [legacyPrefix + "_HOST_LOGINS"]: 'on' }, async () => {
-    assert.ok(await coordinatorConfinementRefusal({ kind: 'claude', args: [], coordinatorRoot: repoRoot, sessionDirectory: worktree, platform: 'win32', bwrap: 'bwrap' }), ("unsupported platform is still refused even with " + legacyPrefix + "_SANDBOX=off"));
-    assert.ok(await coordinatorConfinementRefusal({ kind: 'claude', args: [], coordinatorRoot: repoRoot, sessionDirectory: worktree, platform: 'linux', bwrap: null }), ("missing bwrap is still refused even with " + legacyPrefix + "_SANDBOX=off"));
+    assert.ok(await coordinatorConfinementRefusal({ kind: 'claude', args: [], coordinatorRoot: repoRoot, sessionDirectory: worktree, platform: 'win32', bwrap: 'bwrap' }), 'unsupported platform is still refused even with MAINWORKS_SANDBOX=off');
+    assert.ok(await coordinatorConfinementRefusal({ kind: 'claude', args: [], coordinatorRoot: repoRoot, sessionDirectory: worktree, platform: 'linux', bwrap: null }), 'missing bwrap is still refused even with MAINWORKS_SANDBOX=off');
     const stillConfined = await coordinatorConfinement({
       kind: 'claude', args: [], coordinatorRoot: repoRoot, sessionDirectory: worktree,
       platform: 'linux', bwrap: '/usr/bin/bwrap', mountNamespaceWorks: true, credentialMask, maskProbe: null,
@@ -169,7 +169,7 @@ test('unit:seatbelt-profile-from-bwrap-words — Seatbelt profile translates bwr
     await assert.rejects(
       () => sessionConfinement('claude', [], { directory: missingRepo, maskProbe: null }, missingRepo),
       /never starts a session unconfined/,
-      ("sessionConfinement never turns off on " + legacyPrefix + "_SANDBOX=off"),
+      'sessionConfinement never turns off on MAINWORKS_SANDBOX=off',
     );
     assert.throws(() => headlessConfinementWrapper(missingRepo, missingRepo, '/usr/bin/bwrap'),
       /not a git repository.*never starts a session unconfined/,

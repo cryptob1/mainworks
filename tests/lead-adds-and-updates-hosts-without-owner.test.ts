@@ -206,9 +206,9 @@ test(`${proof} — stand-in hosts on pre-GY-3879 launcher and GY-3891+ helper up
   // 1) Pre-GY-3891 forced launcher (exports MAINWORKS_SHIM only, no MAINWORKS_SIGNERS, speaks update-shim:1)
   //    behind an sshd with NO AcceptEnv MAINWORKS_SIGNERS.
   const pre3891Launcher = `#!/bin/sh
-if [ -z "$${legacyPrefix}_SHIM" ]; then
+if [ -z "$MAINWORKS_SHIM" ]; then
   export ${legacyPrefix}_SHIM="$HOME/.mainworks/shims/mainworks-host-shim-"
-  [ ! -f "$${legacyPrefix}_SHIM" ] || exec sh "$${legacyPrefix}_SHIM" "$@"
+  [ ! -f "$MAINWORKS_SHIM" ] || exec sh "$MAINWORKS_SHIM" "$@"
 fi
 case "$SSH_ORIGINAL_COMMAND" in
   probe)
@@ -229,7 +229,7 @@ digest = asked.split(' ')[1]
 content = sys.stdin.buffer.read(1 << 20)
 if hashlib.sha256(content).hexdigest() != digest:
     sys.exit('mainworks-host-shim refuses the update')
-own = os.environ['${legacyPrefix}_SHIM']
+own = os.environ['MAINWORKS_SHIM']
 os.makedirs(os.path.dirname(own), exist_ok=True)
 with tempfile.NamedTemporaryFile(dir=os.path.dirname(own), delete=False) as f:
     f.write(content.replace(b'/sys/class/hwmon', (own + '.hwmon').encode()))
@@ -268,8 +268,8 @@ digest = asked.split(' ')[1]
 signature, signed, content = sys.stdin.buffer.read(1 << 20).partition(b'-----END SSH SIGNATURE-----\\n')
 if not signed or hashlib.sha256(content).hexdigest() != digest:
     sys.exit('mainworks-host-shim refuses the update')
-own = os.environ['${legacyPrefix}_SHIM']
-signers = os.environ.get('${legacyPrefix}_SIGNERS') or (own + '.signers')
+own = os.environ['MAINWORKS_SHIM']
+signers = os.environ.get('MAINWORKS_SIGNERS') or (own + '.signers')
 with tempfile.NamedTemporaryFile() as sig_file:
     sig_file.write(signature + signed)
     sig_file.flush()
@@ -311,7 +311,7 @@ digest = asked.split(' ')[1]
 signature, signed, content = sys.stdin.buffer.read(1 << 20).partition(b'-----END SSH SIGNATURE-----\\n')
 if not signed or hashlib.sha256(content).hexdigest() != digest:
     sys.exit('mainworks-host-shim refuses the update')
-signers = os.environ['${legacyPrefix}_SIGNERS']
+signers = os.environ['MAINWORKS_SIGNERS']
 if signers == '/etc/ssh/mainworks_helper_signers':
     signers = ${JSON.stringify(signersFile)}
 with tempfile.NamedTemporaryFile() as sig_file:
@@ -320,7 +320,7 @@ with tempfile.NamedTemporaryFile() as sig_file:
     v = subprocess.run(['ssh-keygen', '-Y', 'verify', '-f', signers, '-I', 'mainworks-helper', '-n', 'mainworks-helper', '-s', sig_file.name], input=content, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 if v.returncode != 0 or b'Good "mainworks-helper" signature' not in v.stdout:
     sys.exit('mainworks-host-shim refuses the update: bad signature')
-own = os.environ['${legacyPrefix}_SHIM']
+own = os.environ['MAINWORKS_SHIM']
 with tempfile.NamedTemporaryFile(dir=os.path.dirname(own), delete=False) as f:
     f.write(content.replace(b'/sys/class/hwmon', (own + '.hwmon').encode()))
 os.replace(f.name, own)
@@ -371,7 +371,7 @@ esac
   // Part C: brokenbox (GY-3879..GY-3890 helper, NO AcceptEnv MAINWORKS_SIGNERS) -> stand-in sshd drops SetEnv,
   // failing honestly with KeyError 'MAINWORKS_SIGNERS' and raising exactly one owner ask naming host add.
   const brokenError = await refreshHostHelper(brokenTarget, { run, knownHosts, login: 'vish@brokenbox' });
-  assert.match(brokenError ?? '', new RegExp("KeyError.*" + legacyPrefix + "_SIGNERS", ""), 'stand-in sshd without AcceptEnv drops SetEnv honestly');
+  assert.match(brokenError ?? '', /KeyError.*MAINWORKS_SIGNERS/, 'stand-in sshd without AcceptEnv drops SetEnv honestly');
   const readings = await readHostReadings([], { file, knownHosts, run, local: 'here', update: true });
   for (const updated of [oldTarget, gy3891Target]) {
     const reading = readings.find(r => r.host === updated)!;
@@ -392,8 +392,8 @@ esac
   await writeFile(join(hosts.root, 'hosts', 'brokenbox', 'etc', 'ssh', 'sshd_mainworks_config'), ("AcceptEnv " + legacyPrefix + "_SIGNERS\n"));
   const sudoBeforePartD = sudoInvoked;
   const acceptedError = await refreshHostHelper(brokenTarget, { run, knownHosts, login: 'vish@brokenbox' });
-  assert.equal(acceptedError, null, `sshd with AcceptEnv ${legacyPrefix}_SIGNERS updates with no sudo, got: ${acceptedError}`);
-  assert.equal(sudoInvoked, sudoBeforePartD, ("no sudo invoked when sshd accepts " + legacyPrefix + "_SIGNERS"));
+  assert.equal(acceptedError, null, `sshd with AcceptEnv MAINWORKS_SIGNERS updates with no sudo, got: ${acceptedError}`);
+  assert.equal(sudoInvoked, sudoBeforePartD, 'no sudo invoked when sshd accepts MAINWORKS_SIGNERS');
 });
 
 test(`${proof} — status lists any remaining owner ask in one line with the reason it needs a person`, () => {

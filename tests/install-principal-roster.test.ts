@@ -52,12 +52,12 @@ const previousVersion = process.env.MAINWORKS_VERSION, previousRevision = proces
 before(async () => {
   process.env.MAINWORKS_VERSION = `unreleased ${'c'.repeat(12)}`;
   process.env.MAINWORKS_BUILD_REVISION = 'c'.repeat(40);
-  process.env[legacyPrefix + "_LOCK_ROOT"] = await temporaryDirectory('principal-roster-locks');
+  process.env.MAINWORKS_LOCK_ROOT = await temporaryDirectory('principal-roster-locks');
 });
 after(() => {
   if (previousVersion === undefined) delete process.env.MAINWORKS_VERSION; else process.env.MAINWORKS_VERSION = previousVersion;
   if (previousRevision === undefined) delete process.env.MAINWORKS_BUILD_REVISION; else process.env.MAINWORKS_BUILD_REVISION = previousRevision;
-  if (previousLockRoot === undefined) delete process.env[legacyPrefix + "_LOCK_ROOT"]; else process.env[legacyPrefix + "_LOCK_ROOT"] = previousLockRoot;
+  if (previousLockRoot === undefined) delete process.env.MAINWORKS_LOCK_ROOT; else process.env.MAINWORKS_LOCK_ROOT = previousLockRoot;
 });
 
 // Keep the compose-install tests sequential against each other so they never contend on imageLock's

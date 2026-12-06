@@ -1,4 +1,3 @@
-import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -68,7 +67,7 @@ sys.exit(0)
     ...process.env,
     HOME: home,
     PATH: `${bin}:/usr/bin:/bin`,
-    [legacyPrefix + "_SHIM"]: shimPath,
+    MAINWORKS_SHIM: shimPath,
     MAINWORKS_HOST_FLOOR_GB: '0',
     XDG_RUNTIME_DIR: dir,
   };

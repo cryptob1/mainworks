@@ -1,4 +1,3 @@
-import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -126,7 +125,7 @@ test('integration:deploy-skips-unchanged-trial-image — two compose provisions 
     async putFile() {},
   };
 
-  await withEnv({ [legacyPrefix + "_LOCK_ROOT"]: locks }, async () => {
+  await withEnv({ MAINWORKS_LOCK_ROOT: locks }, async () => {
     await composeAdapter.provision({ sourceRoot: release1, image: 'mainworks-local:111111111111', transport } as AdapterContext, {} as never);
     assert.equal(trialBuilds, 1, 'first deploy builds the trial image once');
     assert.equal(trialLoads, 1, 'first deploy loads the trial image once');

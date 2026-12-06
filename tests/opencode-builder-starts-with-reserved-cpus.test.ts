@@ -1,4 +1,3 @@
-import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { opencodeFixture } from './helpers/opencode-fixture.js';
 import { test } from 'node:test';
 import { patchEnv, withEnv } from './helpers/env.js';
@@ -24,7 +23,7 @@ const online = () => readFileSync('/sys/devices/system/cpu/online', 'utf8').trim
 const reserved = `0-${Math.max(0, Math.min(3, cpus(online()).length - 3))}`;
 const others = () => cpus(online()).filter(cpu => !cpus(reserved).includes(cpu));
 const allowedByKernel = (status: string | undefined) => status?.split('\t')[1]?.trim() ?? '';
-const withReserved = <T>(value: string | undefined, body: () => Promise<T>) => withEnv({ [legacyPrefix + "_RESERVED_CPUS"]: value }, body);
+const withReserved = <T>(value: string | undefined, body: () => Promise<T>) => withEnv({ MAINWORKS_RESERVED_CPUS: value }, body);
 const localOpencode = `#!/bin/sh
 set -eu
 for a in "$@"; do

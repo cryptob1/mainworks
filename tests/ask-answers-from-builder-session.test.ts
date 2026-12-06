@@ -169,9 +169,9 @@ test('integration:ask-answers-from-builder-session — ask from a confined Build
       XDG_CONFIG_HOME: readonlyConfig,
       XDG_STATE_HOME: readonlyState,
       NODE_COMPILE_CACHE: compileCache,
-      [legacyPrefix + "_URL"]: url,
-      [legacyPrefix + "_TOKEN"]: tokens.worker,
-      [legacyPrefix + "_HOST_ID"]: HOST,
+      MAINWORKS_URL: url,
+      MAINWORKS_TOKEN: tokens.worker,
+      MAINWORKS_HOST_ID: HOST,
       MAINWORKS_HERDR_AGENT_KIND: 'agy',
     };
     for (const key of [

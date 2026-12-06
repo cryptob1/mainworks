@@ -1,4 +1,3 @@
-import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
@@ -63,7 +62,7 @@ console.log('GY-1 epoch 1 submitted');
 `);
   // The fixture's ssh and Docker first; the runtime and node for the session, which is given this PATH.
   // Live work mirroring defaults to 5 s in production; 0.1 s removes ~10 s of idle sleep across the two tests here.
-  restoreEnv = patchEnv({ PATH: `${hosts.bin}:${worktree}/bin:${join(process.execPath, '..')}:${process.env.PATH}`, [legacyPrefix + "_SESSION_SYNC_SECONDS"]: '0.1' });
+  restoreEnv = patchEnv({ PATH: `${hosts.bin}:${worktree}/bin:${join(process.execPath, '..')}:${process.env.PATH}`, MAINWORKS_SESSION_SYNC_SECONDS: '0.1' });
 });
 after(() => restoreEnv?.());
 

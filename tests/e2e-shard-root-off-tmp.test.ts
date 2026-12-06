@@ -1,4 +1,3 @@
-import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -76,9 +75,9 @@ test('integration:gy-4880-e2e-root-off-var-tmp — remote run-e2e mounts its sho
   const creates = await dockerCreates(hosts.state('box'));
   const argv = creates.at(-1)!;
   const envEntries = argv.filter((_, i) => argv[i - 1] === '--env');
-  const rootEnv = envEntries.find(entry => entry.startsWith((legacyPrefix + "_E2E_ROOT=")));
-  assert.ok(rootEnv, `expected ${legacyPrefix}_E2E_ROOT in container env: ${JSON.stringify(envEntries)}`);
-  const containerRoot = rootEnv.slice((legacyPrefix + "_E2E_ROOT=").length);
+  const rootEnv = envEntries.find(entry => entry.startsWith('MAINWORKS_E2E_ROOT='));
+  assert.ok(rootEnv, `expected MAINWORKS_E2E_ROOT in container env: ${JSON.stringify(envEntries)}`);
+  const containerRoot = rootEnv.slice('MAINWORKS_E2E_ROOT='.length);
   const mounts = argv.filter((_, i) => argv[i - 1] === '--mount');
   assert.ok(
     mounts.some(mount => mount.startsWith('type=bind,src=') && mount.endsWith(`,dst=${containerRoot}`)),

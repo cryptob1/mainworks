@@ -1,4 +1,3 @@
-import { legacyPrefix } from "../../bin/legacy-names.mjs";
 // GY-3412: hosts for remote shard runs. Every host runs the real mainworks-host-shim, exactly as
 // `mainworks host prepare` installs it, in its own home; only Docker is a stand-in, keeping its images
 // and containers in a state file, logging each call, and running a container's command in its working
@@ -403,8 +402,8 @@ elif command == 'create':
         for flag, value in zip(args, args[1:]):
             if flag == '--mount':
                 mount = dict(part.split('=', 1) for part in value.split(',') if '=' in part)
-                if mount.get('src') and mount.get('dst') and mount['src'] != mount['dst'] and env.get('${legacyPrefix}_E2E_ROOT') == mount['dst']:
-                    env['${legacyPrefix}_E2E_ROOT'] = mount['src']
+                if mount.get('src') and mount.get('dst') and mount['src'] != mount['dst'] and env.get('MAINWORKS_E2E_ROOT') == mount['dst']:
+                    env['MAINWORKS_E2E_ROOT'] = mount['src']
     cname = args[args.index('--name') + 1]
     cmd_words = isolate + [args[at + 1]] + args[at + 3:]
     deps_dir = s['deps'].get(image_name)

@@ -129,7 +129,7 @@ async function leadHome(label: string, hosts: FakeHosts, t: TestContext): Promis
   return (command, args, options) => defaultChildRun(command, args, { ...options, env: { ...process.env, ...options?.env, PATH: `${hosts.bin}:${process.env.PATH}` } });
 }
 
-test(("unit:stale-helper-without-signers-is-replaced — refreshing a host whose installed helper predates " + legacyPrefix + "_SIGNERS replaces it with the current helper and records no updateError"), async t => {
+test('unit:stale-helper-without-signers-is-replaced — refreshing a host whose installed helper predates MAINWORKS_SIGNERS replaces it with the current helper and records no updateError', async t => {
   const label = 'stale-no-signers-unit';
   const hosts = await fakeHosts(label, [{ name: 'vish-msi-compute', hwmon: false }]);
   const run = await leadHome(label, hosts, t), knownHosts = join(hosts.root, 'known_hosts');
@@ -144,7 +144,7 @@ test(("unit:stale-helper-without-signers-is-replaced — refreshing a host whose
 
   // Refresh replaces it over the owner's SSH door with no updateError.
   const error = await hostsModule.refreshHostHelper(target, { run, knownHosts, login });
-  assert.equal(error, null, `refreshHostHelper should succeed without KeyError ${legacyPrefix}_SIGNERS, got: ${error}`);
+  assert.equal(error, null, `refreshHostHelper should succeed without KeyError MAINWORKS_SIGNERS, got: ${error}`);
 
   const after = await hostsModule.probeHost(target, run, knownHosts, login);
   assert.equal(after.ok, true);
@@ -156,7 +156,7 @@ test(("unit:stale-helper-without-signers-is-replaced — refreshing a host whose
   // Failure path: when sudo on that door asks for a password, refreshHostHelper preserves the KeyError MAINWORKS_SIGNERS reason.
   await installVishMsiHelper(hosts, 'vish-msi-compute', 'password');
   const failed = await hostsModule.refreshHostHelper(target, { run, knownHosts, login });
-  assert.equal(failed, ("KeyError: '" + legacyPrefix + "_SIGNERS'"), 'preserves the missing-signers error when the owner door cannot sudo');
+  assert.equal(failed, "KeyError: 'MAINWORKS_SIGNERS'", 'preserves the missing-signers error when the owner door cannot sudo');
 });
 
 test('unit:real-old-helper-refresh-or-asks-owner — the helper vish-msi-compute runs cannot take the update, so the loop either replaces it or raises exactly one Needs-you entry with the host add command', async t => {
@@ -196,7 +196,7 @@ test('unit:real-old-helper-refresh-or-asks-owner — the helper vish-msi-compute
 
   // So exactly one Needs-you entry names the machine and the exact host add command, in the status the Lead and the page read.
   const failedStatus = await status();
-  assert.equal(failedStatus.hosts.find(h => h.host === target)?.updateError, ("KeyError: '" + legacyPrefix + "_SIGNERS'"), 'status carries the error the live machine reports');
+  assert.equal(failedStatus.hosts.find(h => h.host === target)?.updateError, "KeyError: 'MAINWORKS_SIGNERS'", 'status carries the error the live machine reports');
   assert.equal(failedStatus.hosts.find(h => h.host === target)?.older, true);
   assert.deepEqual(failedStatus.humanOnly.map(row => [row.rule, row.work, row.request.needed]), [['host-owner-add', 'vish-msi-compute', `mainworks host add ${login}`]], 'exactly one Needs-you entry, naming the machine and the exact host add command');
   const failedRequests = await apiOk(serverUrl, loopToken, 'human-requests') as { requests: Array<{ rule: string; work: string; request: { needed: string } }> };
@@ -234,7 +234,7 @@ test('e2e:older-host-helper-refreshed — registers a build machine with an olde
     at: new Date(staleClock - 60_000).toISOString(),
     away: false,
     older: true,
-    updateError: ("KeyError: '" + legacyPrefix + "_SIGNERS'"),
+    updateError: "KeyError: 'MAINWORKS_SIGNERS'",
     updateFailedAt: new Date(staleClock - 60_000).toISOString(),
     cores: 16,
     celsius: 60,
