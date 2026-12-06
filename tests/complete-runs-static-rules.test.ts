@@ -18,7 +18,7 @@ import { commitFiles, preflightRepo, runComplete as runCompleteCli, stubContext 
 // and refuses with the failing file and its first failing line when one fails.
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
-const oldNameWord = `${'graph'}${'yard'}`;
+import { legacyName as oldNameWord } from '../bin/legacy-names.mjs';
 
 async function seedStaticRuleRepo(label: string) {
   const noOldNameTest = await readFile(join(repoRoot, 'tests/no-old-name.test.ts'), 'utf8');
@@ -26,8 +26,9 @@ async function seedStaticRuleRepo(label: string) {
     label,
     baseFiles: {
       'package.json': '{"type":"module"}\n',
-      'tests/old-names.txt': `\\.${oldNameWord}\\b\npath tests/no-old-name.test.ts\n`,
+      'tests/old-names.txt': `\\.${oldNameWord}\\b\npath tests/no-old-name.test.ts\npath bin/legacy-names.mjs\n`,
       'tests/no-old-name.test.ts': noOldNameTest,
+      'bin/legacy-names.mjs': await readFile(join(repoRoot, 'bin/legacy-names.mjs'), 'utf8'),
       'tests/architecture.test.ts': "import { test } from 'node:test';\ntest('unit:architecture — ok', () => {});\n",
     },
   });
@@ -99,7 +100,7 @@ test('e2e:complete-runs-static-rules — on a running test install a worker comp
     item = await engine.execute(operator, 'ready', item.id, {}, randomUUID());
     item = await engine.execute(worker, 'claim', item.id, {}, randomUUID());
 
-    const branch = `${oldNameWord}/${item.key.toLowerCase()}-1`;
+    const branch = `mainworks/${item.key.toLowerCase()}-1`;
     git(root, 'checkout', '--quiet', '-b', branch);
     const badHead = await commitFiles(root, {
       'src/legacy.ts': `export const heading = 'Welcome to ${oldNameWord}';\n`,

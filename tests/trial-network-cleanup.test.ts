@@ -146,7 +146,7 @@ test('e2e:trial-network-cleanup — the leftovers sweep removes a preview-trial 
   } });
   const removed = await reclaimJobLeftovers(docker.run, { temporary: [], checkouts: [], verification: [] });
   assert.deepEqual(removed, ['network mainworks-preview-trial-services-gy-19-45301c6f_default']);
-  assert.deepEqual(Object.keys(docker.read().networks).sort(), ['mainworks-preview-trial-e2e-web-0a1b2c3d_default', 'hello-huck_default'], 'a network in use and one not Mainworks\'s stay');
+  assert.deepEqual(Object.keys(docker.read().networks).sort(), ['hello-huck_default', 'mainworks-preview-trial-e2e-web-0a1b2c3d_default'], 'a network in use and one not Mainworks\'s stay');
 
   const config = cycleConfig();
   let clock = Date.parse('2030-04-01T23:55:00Z'), swept = false;

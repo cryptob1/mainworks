@@ -1,3 +1,4 @@
+import { legacyName } from '../bin/legacy-names.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { gitRepo } from './helpers/git-repo.js';
@@ -50,7 +51,7 @@ test('integration:disk-use-by-kind — master status shows free bytes, 24h chang
       { Repository: 'mainworks-local', Tag: 'def', Size: '8GB' },
       { Repository: 'mainworks-trial', Tag: 'local', Size: '9GB' },
       { Repository: 'mainworks-warm', Tag: '1', Size: '6GB' },
-      { Repository: 'mainworks-trial', Tag: 'old', Size: '2GB' },
+      { Repository: `${legacyName}-trial`, Tag: 'old', Size: '2GB' },
       { Repository: 'postgres', Tag: '16', Size: '50GB' },
     ],
     BuildCache: [{ Size: '4GB' }, { Size: '1GB' }],
@@ -88,7 +89,7 @@ test('integration:disk-use-by-kind — master status shows free bytes, 24h chang
     { kind: 'images: mainworks-trial', bytes: 9 * GB },
     { kind: 'images: mainworks-warm', bytes: 6 * GB },
     { kind: 'build cache', bytes: 5 * GB },
-    { kind: 'images: mainworks-trial', bytes: 2 * GB },
+    { kind: `images: ${legacyName}-trial`, bytes: 2 * GB },
   ], 'postgres is excluded and the five largest Mainworks kinds are sorted descending');
 
   // 10 minutes later: within the hour, no new sizing pass or reading is taken.

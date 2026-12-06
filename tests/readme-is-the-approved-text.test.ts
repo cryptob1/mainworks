@@ -1,3 +1,4 @@
+import { legacyName } from '../bin/legacy-names.mjs';
 // mainworks: runs on a test machine; its local-only words are text, not use.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -192,7 +193,7 @@ test('unit:readme-is-the-approved-text — README.md matches the owner-approved 
   }
 
   const svg = read('docs/diagrams/where-things-run.svg');
-  const oldToken = new RegExp(`[\\w.-]*${'graph'}${'yard'}[\\w.-]*`, 'gi');
+  const oldToken = new RegExp(`[\\w.-]*${legacyName}[\\w.-]*`, 'gi');
   const nonMachineOldName = (svg.match(oldToken) ?? []).filter(token =>
     !/^mainworks-master-OWNER-NAME\.service$/.test(token) &&
     !/^mainworks-deploy-OWNER-NAME\.service$/.test(token) &&

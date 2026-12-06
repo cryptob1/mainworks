@@ -217,7 +217,7 @@ test('integration:workers-tab-per-principal-summary — running rows first by ti
   assert.ok(html.indexOf('aria-label="Agent sessions"') < html.indexOf('<details class="panel finished-sessions accounts">') && html.indexOf('<details class="panel finished-sessions accounts">') < html.indexOf('aria-label="Principals"'), 'the summary is folded below');
   // One line per worker, reviewer or producer principal: the one with two finished sessions and one running is on the running one.
   const byName = Object.fromEntries(view.principals.map(entry => [entry.principal, entry]));
-  assert.deepEqual(Object.keys(byName).sort(), ['mainworks-codex-1', 'herdr-worker-1', 'reviewer-a', 'worker-b']);
+  assert.deepEqual(Object.keys(byName).sort(), ['herdr-worker-1', 'mainworks-codex-1', 'reviewer-a', 'worker-b']);
   assert.deepEqual(byName['mainworks-codex-1'].current, { key: 'GY-14', workId: work.find(w => w.key === 'GY-14')!.id, epoch: 1, sinceMs: 90 * minute });
   assert.equal(byName['mainworks-codex-1'].sessionsLast24h, 2, 'the running one and the one that ended three hours ago; the one thirty hours old is out');
   assert.equal(byName['mainworks-codex-1'].roleKind, 'worker');
