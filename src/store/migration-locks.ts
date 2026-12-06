@@ -1,3 +1,4 @@
+import { migrateSchemaNamesSql, readPreviousSchema } from '../../bin/legacy-names.mjs';
 /**
  * Lock ordering and retry for the startup migration (2026-09-26). A table's DDL that builds an index (a share lock)
  * and then rebuilds a trigger (an exclusive lock) upgrades its lock mid-transaction; a live writer that had
@@ -68,7 +69,7 @@ const recordedRow = (row: { version: unknown; release: string | null; digest: st
 /** The recorded generation and what it says about the migration that ran, read without any lock a replica holds; null before the first migration. */
 async function recordedMigration(pool: Pool): Promise<RecordedMigration | null> {
   const table = (await pool.query("SELECT to_regclass('mainworks_schema') AS oid")).rows[0].oid;
-  if (!table) return null;
+  if (!table) { const previous = await readPreviousSchema(pool); return previous ? recordedRow(previous) : null; }
   return recordedRow((await pool.query(recordedSql)).rows[0]);
 }
 
@@ -249,6 +250,7 @@ export async function runStartupMigration(pool: Pool, options: { lockTimeoutMs?:
       await db.query('BEGIN'); await db.query('SET LOCAL statement_timeout = 0');
       // The migration's own lock, never the coordination lock (GY-203): two migrations serialize beside live coordination.
       await step(waitingOn, 'SELECT pg_advisory_xact_lock($1)', [advisoryLocks.migration]);
+      await step('migrate installed schema names', migrateSchemaNamesSql);
       const { rows: tableCheck } = await step('check if mainworks_schema exists', 'SELECT to_regclass(\'mainworks_schema\') AS oid');
       let recordedInTxn;
       if (tableCheck[0].oid === null) {

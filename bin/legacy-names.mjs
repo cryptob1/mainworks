@@ -124,3 +124,18 @@ export function installedConfigPath(root, exists) {
     const current = `${root}/mainworks.json`, previous = `${root}/${oldRepositoryConfigName}`;
     return exists(current) || !exists(previous) ? current : previous;
 }
+
+/** Run under the existing schema migration transaction and advisory lock. The view
+ * lets an older release see the newer generation and refuse an unsafe rollback. */
+export const migrateSchemaNamesSql = `DO $$ BEGIN
+  IF to_regclass('mainworks_schema') IS NULL AND to_regclass('${legacyName}_schema') IS NOT NULL THEN
+    ALTER TABLE ${legacyName}_schema RENAME TO mainworks_schema;
+    ALTER TABLE mainworks_schema RENAME COLUMN ${legacyName}_version TO mainworks_version;
+    CREATE VIEW ${legacyName}_schema AS SELECT version, applied_at, mainworks_version AS ${legacyName}_version FROM mainworks_schema;
+  END IF;
+END $$;`;
+export async function readPreviousSchema(db) {
+    const found = (await db.query(`SELECT to_regclass('${legacyName}_schema') AS oid`)).rows[0].oid;
+    if (!found) return null;
+    return (await db.query(`SELECT COALESCE(MAX(version),0) AS version, (SELECT ${legacyName}_version FROM ${legacyName}_schema ORDER BY version DESC LIMIT 1) AS release, obj_description(to_regclass('${legacyName}_schema'),'pg_class') AS digest FROM ${legacyName}_schema`)).rows[0];
+}

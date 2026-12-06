@@ -238,5 +238,7 @@ test('unit:old-name-install-migrates — the pinned local installer keeps its da
     await stop();
     await start(new URL('..', import.meta.url).pathname);
     assert.equal((await apiOk(url, admin.token, `work/${created.body.key}`)).title, work.title);
+    await stop();
+    await assert.rejects(start(pinned.root), /newer than this release supports/, 'a rollback cannot silently reapply the older schema');
   } finally { await stop(); await fixture.cleanup(); }
 });
