@@ -17,7 +17,7 @@ import { cachedPasses, recordPasses, testResultKeys, testResultKeysFromGit } fro
 import { shellQuote } from '../shell-quote.js';
 import { smokeProof } from '../model/proof.js';
 import { hostTrialSteps, slotsDirectoryVariable, projectVariable, testMergeLabel, type HeldSlot } from '../master/verification-slots.js';
-import { HostBusyError, HostDroppedError, isBrowserTestFile, isLoadTestFile, isOverloadedHost, overloadedHostReason, shardSshSession, type ShardSshSession, runShardsOnHosts, realFreeCores, recordRemoteShardRun, remoteSelectionTimeoutMs, remoteShardSession, shardHosts, hostableTrialCase, trialE2eOnHosts, splitLocalOnlyTests, trialImageHasBrowser, underHeatLimit, underLoadLimit, readyHost, type HostReading, type PlacedHost } from './remote-shards.js';
+import { HostBusyError, HostDroppedError, isBrowserTestFile, isLoadTestFile, isOverloadedHost, overloadedHostReason, shardReportMs, shardSshSession, type ShardSshSession, runShardsOnHosts, realFreeCores, recordRemoteShardRun, remoteSelectionTimeoutMs, remoteShardSession, shardHosts, hostableTrialCase, trialE2eOnHosts, splitLocalOnlyTests, trialImageHasBrowser, underHeatLimit, underLoadLimit, readyHost, type HostReading, type PlacedHost } from './remote-shards.js';
 import { TrialRepositoryImageError } from './repository-trial-image.js';
 import { startCheckServices } from '../compose-preview.js';
 import { gateTrialKey, trialFileTimeoutMs, trialShardLanes } from './trial-load.js';
@@ -281,7 +281,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     get testCache() { return testCache; }, set testCache(value) { testCache = value; }, get remaining() { return remaining; },
     get tail() { return tail; }, get isTimedOut() { return isTimedOut; }, get enter() { return enter; }, get timeoutError() { return timeoutError; },
     get hostSteps() { return hostSteps; }, get stepLabel() { return stepLabel; }, set stepLabel(value) { stepLabel = value; },
-    get stepAt() { return stepAt; }, set stepAt(value) { stepAt = value; }, get e2eStep() { return e2eStep; }, set e2eStep(value) { e2eStep = value; },
+    get stepAt() { return stepAt; }, set stepAt(value) { stepAt = value; }, get e2eStep() { return e2eStep; }, set e2eStep(value) { e2eStep = value; }, get e2eDone() { return e2eDone; },
     get closeStep() { return closeStep; }, get stepSeconds() { return stepSeconds; }, get imageWait() { return imageWait; },
     get enterStep() { return enterStep; }, get checkout() { return checkout; }, set checkout(value) { checkout = value; }, get roots() { return roots; },
     get home() { return home; }, set home(value) { home = value; }, get temporary() { return temporary; }, set temporary(value) { temporary = value; },
@@ -357,9 +357,11 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
   const runChecks = async (checks: RepositoryTrialCheck[]): Promise<TrialRun> => {
     const cases = async () => { if (input.e2eProofs?.length && !e2eDone) { enter('tests'); enterStep(stepLabelFor('tests: e2e')); e2eStep = { label: stepLabel, at: stepAt };
       const overlay = kept ? e2eOverlay : await diffFromE2e(localPrepared ? worktree : input.root, ['e2e/', 'tests/']), cpuBefore = cpu.sample();
+      // GY-5144: reserve shardReportMs on long gate e2e lanes so cases stop and report inside the trial deadline instead of getting killed with no verdict.
+      const e2eBudgetMs = () => Math.max(1_000, remaining() - (input.key === gateTrialKey && input.timeoutMs >= 3 * shardReportMs ? shardReportMs : 0));
       const here = (proofs: readonly string[], stepHosts?: Parameters<typeof containerTrialE2e>[0]['stepHosts']) => !proofs.length ? Promise.resolve([]) : runLocalFallback(true, input.e2eFrom ? 'reproduce on base' : 'local-only e2e', () => containerTrialE2e({
         worktree, mergeSha: input.mergeSha, proofs, env: input.keepGoing ? { ...env, MAINWORKS_E2E_KEEP_GOING: '1' } : env, wrapper: boundary.e2e(), origins: input.e2eOrigins,
-        networkWrapper: boundary.e2e, runDirectory: input.runDirectory, scratch: temporary ?? checkout!.directory, budgetMs: remaining(), run, log: line => log.push(line), silenceMs: input.e2eSilenceMs, signal, stepHosts,
+        networkWrapper: boundary.e2e, runDirectory: input.runDirectory, scratch: temporary ?? checkout!.directory, budgetMs: e2eBudgetMs(), run, log: line => log.push(line), silenceMs: input.e2eSilenceMs, signal, stepHosts,
       }).catch(async error => { throw await networkPoolFault(error, env) ?? error; }));
       // GY-4951: smoke runs here and hands its independent command steps to the ready build machines' lanes, a step slot per four free cores there; a machine with fewer than four free cores gets no lane.
       const hereOnLanes = async (proofs: readonly string[], hosts: readonly string[]) => {

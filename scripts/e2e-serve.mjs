@@ -13,8 +13,12 @@
 // (scripts/e2e-seed-plain-status.mjs) reads the database URL from .mainworks/e2e-serve-PORT.json, its own
 // serve's port: two serves in one checkout (a trial's, a worker's) never overwrite or remove each other's (GY-3666).
 // The loop's item-preview step runs beside it (GY-3193), so a preview case's items gain their previews.
+// GY-5103: a product review's head is served on the install's own data instead: MAINWORKS_E2E_SNAPSHOT names a
+// stopped cluster holding a snapshot of the install's database (src/review-snapshot.ts), copied in place of the
+// warm template's, and MAINWORKS_E2E_REPOSITORY_ROOT the install's own repository checkout in place of the
+// scratch delivery's. Nothing is previewed there: a review only reads.
 import { randomBytes } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -36,6 +40,8 @@ export async function startE2eServe({
   serve = serveControlPlane,
   startPreviews = startPreviewLoop,
   copyCluster = copyTemplateCluster,
+  snapshot = process.env.MAINWORKS_E2E_SNAPSHOT || null,
+  repositoryRoot = process.env.MAINWORKS_E2E_REPOSITORY_ROOT || null,
 } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'mainworks-e2e-serve-'));
   const seedFile = join(cwd, '.mainworks', `e2e-serve-${port}.json`);
@@ -44,17 +50,18 @@ export async function startE2eServe({
   const paths = localPaths(directory);
   let runtime, previews;
   try {
-    const delivery = await deliveryFixture(directory);
+    const delivery = repositoryRoot ? null : await deliveryFixture(directory);
     const workerToken = randomBytes(24).toString('hex'), coordinatorToken = randomBytes(24).toString('hex');
     const databasePort = await freePort();
     await mkdir(paths.postgres, { recursive: true, mode: 0o700 });
-    await copyCluster(paths.data, databasePort);
+    if (snapshot) await copySnapshotCluster(snapshot, paths.data);
+    else await copyCluster(paths.data, databasePort);
     await writeFile(paths.passwordFile, warmPassword, { mode: 0o600 });
     await writeFile(paths.portFile, String(databasePort));
     await writeFile(paths.environment, JSON.stringify({
       PORT: String(port), HOST: '127.0.0.1',
       GITHUB_REPOSITORY: 'cryptob1/mainworks',
-      MAINWORKS_REPOSITORY_ROOT: delivery.root,
+      MAINWORKS_REPOSITORY_ROOT: repositoryRoot ?? delivery.root,
       MAINWORKS_PRINCIPALS: JSON.stringify([
         { id: 'e2e-operator', role: 'admin', sessionKind: 'human', token },
         { id: 'e2e-worker', role: 'worker', token: workerToken },
@@ -72,14 +79,20 @@ export async function startE2eServe({
         return serve(environment);
       },
     });
-    previews = startPreviews({ url: runtime.url, token: coordinatorToken, root: delivery.root, base: join(directory, 'previews') });
+    previews = repositoryRoot ? null : startPreviews({ url: runtime.url, token: coordinatorToken, root: delivery.root, base: join(directory, 'previews') });
     let stopping = null;
-    const stop = () => stopping ??= previews.stop().then(() => runtime.stop()).finally(() => removeDirectory());
+    const stop = () => stopping ??= (previews ? previews.stop() : Promise.resolve()).then(() => runtime.stop()).finally(() => removeDirectory());
     return { directory, seedFile, runtime, previews, stop };
   } catch (error) {
     await removeDirectory();
     throw error;
   }
+}
+
+/** The snapshot's stopped cluster (src/review-snapshot.ts), copied in place of the warm template's: its migrated database already holds the install's rows. */
+async function copySnapshotCluster(snapshot, data) {
+  await cp(join(localPaths(snapshot).data), data, { recursive: true });
+  await chmod(data, 0o700);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -142,7 +142,7 @@ export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullabl
     const shard = (host: string, group: readonly string[], run: CatalogRun) => ({ host, cases: group.length, ms: reads.now() - started, ...run });
     const failure = (detail: string): CatalogRun => ({ failed: ['e2e-catalog'], details: { 'e2e-catalog': detail }, outputs: {} });
     const onHost = async (index: number) => {
-      const group = shards[index]!;
+      const group = shards[index]!, unresolved: string[] = [];
       const sandbox = group.some(proof => sandboxed.includes(proof));
       for (const host of [lanes[index]!, ...ready.filter(other => other !== lanes[index] && (other.sandbox || !sandbox))]) {
         // A host a sibling shard dropped is not tried again.
@@ -157,8 +157,11 @@ export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullabl
         } catch (error) {
           if (!(error instanceof HostDroppedError)) return shard(host.name, group, failure(`shard ${index + 1} on ${host.name}: ${message(error)}`));
           dropped.add(host.name);
+          // GY-5140: a module the shard cannot resolve is its own failure, not a host fault: the filed failure names it.
+          if (/Cannot find (?:package|module) '/.test(error.reason)) unresolved.push(`${host.name}: ${error.reason}`);
         }
       }
+      if (unresolved.length) return shard('none', group, failure(`shard ${index + 1} of ${group.length} cases could not resolve a module: ${unresolved.join('; ')}`));
       // GY-4160 / GY-5090: a host fault is not a case failure, so a shard every test machine dropped runs on this machine in the same gate.
       return shard('local', group, await runHere(group));
     };

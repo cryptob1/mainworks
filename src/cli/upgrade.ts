@@ -13,10 +13,11 @@ import { writeBackupFile } from '../backup.js';
 import { Store } from '../store.js';
 import { checkoutRelease, compareDateVersions, datedVersionPattern, mainworksBaseBranch, mainworksUpstreamUrl, mainworksVerifiedRef, imageRepository, installationRoot, recordCommit, recordedCommit, type Release } from '../release.js';
 import { repositoryFromRemote } from '../onboarding.js';
+import { installDatabaseUrl } from '../install/database-url.js';
+export { installDatabaseUrl } from '../install/database-url.js';
 import { installDirectory, readInstallRecord, type InstallRecord } from '../install/secrets.js';
 import { installIdFor } from '../install/types.js';
 import { loopUnitDirectory, loopUnitOf, repointDeployUnit, testSuiteHomeGuard, type LoopSupervisorHost } from '../install/loop-unit.js';
-import { localDatabaseUrl, localPaths, readLocalEnvironment } from '../install/local-runtime.js';
 import { redeployArguments } from '../install/index.js';
 import { defaultChildRun, type ChildRun } from '../child-runner.js';
 import { deployRecordPath, deployRestartTimeoutMs, releaseHandover, watchMain, type DeployWatchPorts, type StoppedPlanePorts } from '../deploy-watch.js';
@@ -220,27 +221,6 @@ export function resolveTarget(cliRoot: string, to?: string): UpgradeTarget {
   try { revision = git(cliRoot, 'rev-parse', '--verify', '--quiet', `${ref}^{commit}`); }
   catch { throw new Error(`The CLI checkout has no ${ref}; run git -C ${JSON.stringify(cliRoot)} fetch --tags origin ${mainworksBaseBranch} (upgrade without --plan fetches it)`); }
   return { version: to ?? releaseOfCommit(cliRoot, revision).version, revision, schema: revisionSchema(cliRoot, revision) };
-}
-
-/** The database the install's own server runs on — DATABASE_URL when set, else the install's recorded deploy settings. */
-export async function installDatabaseUrl(directory: string | null, install: InstallRecord | null, run: ChildRun = defaultChildRun): Promise<string | null> {
-  if (process.env.DATABASE_URL) return process.env.DATABASE_URL;
-  if (!directory || !install) return null;
-  if (install.provider === 'local') {
-    const paths = localPaths(directory);
-    const recorded = (await readLocalEnvironment(paths))?.DATABASE_URL;
-    if (recorded) return recorded;
-    const [password, port] = await Promise.all([readFile(paths.passwordFile, 'utf8'), readFile(paths.portFile, 'utf8')]);
-    return localDatabaseUrl(password.trim(), Number(port.trim()));
-  }
-  const compose = join(directory, 'compose');
-  const line = (await readFile(join(compose, 'server.env'), 'utf8')).split('\n').find(entry => entry.startsWith('DATABASE_URL='));
-  if (!line) return null;
-  const container = String(await run('docker', ['compose', 'ps', '--quiet', 'db'], { cwd: compose })).trim();
-  const address = String(await run('docker', ['inspect', '--format', '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}', container])).trim().split(' ')[0];
-  const url = new URL(line.slice('DATABASE_URL='.length));
-  url.hostname = address;
-  return url.href;
 }
 
 async function databaseSchemaOf(url: string | null): Promise<number | null> {

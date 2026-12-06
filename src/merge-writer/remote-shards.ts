@@ -46,10 +46,14 @@ export const shardReportMs = 60_000;
 export const remoteCleanMs = 30_000, heatRereadDelayMs = 10_000, remoteShardSilenceMs = 3 * 60_000, remoteSelectionTimeoutMs = 5 * 60_000, remoteHostBusyThreshold = 0.25, staleHostReadingMs = 10 * 60_000;
 const errorDetail = (error: unknown) => `${String((error as { stderr?: unknown } | null)?.stderr ?? '')}\n${(error as { message?: string } | null)?.message ?? String(error)}`;
 const formatSilenceDuration = (ms: number) => ms >= 60_000 ? `${(ms / 60_000).toFixed(1)} min` : `${(ms / 1_000).toFixed(1)}s`;
-/** GY-5049: a timed-out remote shard's filed detail names the bound (and a stderr tail), not the printf request. */
-export const remoteRunTimeoutError = (kind: 'shard' | 'step', stepTimeoutMs: number, failed: { stderr?: unknown }) => {
+/** GY-5049: a timed-out remote shard's filed detail names the bound (and a stderr tail), not the printf request.
+ *  GY-5132: it still says `timedOut` and carries the run's output, as the runner's error it replaces did: a trial reads both to
+ *  fall back from a step that hit its own bound and to file a run killed at the deadline as its timeout, not a host failure. */
+export const remoteRunTimeoutError = (kind: 'shard' | 'step', stepTimeoutMs: number, failed: { stdout?: unknown; stderr?: unknown }) => {
   const stderr = String(failed.stderr ?? '').trim().replace(/\s+/g, ' ').slice(-500);
-  return new Error(`remote ${kind} timed out after ${Math.max(1, Math.round(stepTimeoutMs))} ms${stderr ? `: ${stderr}` : ''}`);
+  return Object.assign(new Error(`remote ${kind} timed out after ${Math.max(1, Math.round(stepTimeoutMs))} ms${stderr ? `: ${stderr}` : ''}`), {
+    timedOut: true, stdout: String(failed.stdout ?? ''), stderr: String(failed.stderr ?? ''),
+  });
 };
 const sleepMs = (ms: number, signal?: AbortSignal) => new Promise<void>(resolve => {
   const timer = setTimeout(resolve, ms);

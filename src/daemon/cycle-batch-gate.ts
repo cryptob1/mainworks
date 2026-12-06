@@ -100,7 +100,9 @@ async function trialFailures(reads: MergeWriterReads, commit: string, checks: re
   const runCases = cases.filter(proof => !(proof in environments.unknown) && !environments.untrusted.includes(proof));
   const trial = (origins: Record<string, string>, skipped: readonly string[]) => {
     const proofs = runCases.filter(proof => !skipped.includes(proof));
-    return reads.trial(commit, tests, { key: gateKey, type: 'chore', criteria: proofs.length ? [{ id: 'AC-1', text: 'The batch gate cases pass', proofs }] as Work['criteria'] : [], ...(Object.keys(origins).length ? { environments: origins } : {}), ...(localOnly ? { localOnly: true } : {}), ...(rerun ? { rerun: true } : {}) }, trusted() ?? undefined, onStep, undefined, undefined, undefined, signal, timeoutMs);
+    // GY-5144: an e2e-only gate trial (such as an e2e-catalog local lane or an e2e rerun) has no test checks to run, so skip selection instead of overwriting its phase/step with "selection".
+    const e2eOnly = cases.length > 0 && !checks.includes('affected') && tests.length === 0;
+    return reads.trial(commit, tests, { key: gateKey, type: 'chore', criteria: proofs.length ? [{ id: 'AC-1', text: 'The batch gate cases pass', proofs }] as Work['criteria'] : [], ...(Object.keys(origins).length ? { environments: origins } : {}), ...(localOnly ? { localOnly: true } : {}), ...(rerun ? { rerun: true } : {}), ...(e2eOnly ? { boundOnly: true } : {}) }, trusted() ?? undefined, onStep, undefined, undefined, undefined, signal, timeoutMs);
   };
   // GY-3296: each named environment is provisioned around the one trial, its URL handed to its cases.
   // An environment wait or fault throws for the gate, which retries; the diagnostics (`skipFaults`)
@@ -516,7 +518,7 @@ export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'sn
     const input = createHash('sha256').update(JSON.stringify([proofs, files])).digest('hex'), e2e = e2eProofsOf(item);
     const { launchTrialRun, adoptTrialRun } = reads, detached = !!launchTrialRun && !!adoptTrialRun && !item.environments;
     const launch = () => launchTrialRun!({ key: gateKey, head: sha, mergeSha: sha, baseTip: base ?? null, changedFiles: [...files], proofs, e2eProofs: e2e,
-      reproduce: item.type !== 'chore', cores: null, ...(item.localOnly ? { localOnly: true } : {}), ...trialShareAllowance(share, timeout, reads.cores) });
+      reproduce: item.type !== 'chore', cores: null, ...(item.localOnly ? { localOnly: true } : {}), ...(item.boundOnly ? { boundOnly: true } : {}), ...trialShareAllowance(share, timeout, reads.cores) });
     // Adoption precedes image preparation; only new runs checkpoint their directory.
     const detachedTrial = async (adopt: () => Promise<TrialRunHandle | null>, record: (handle: TrialRunHandle) => Promise<void>, onStep = step, gateCheck = false) => {
       let handle = await adopt();

@@ -31,6 +31,16 @@ declare module './work.js' {
 /** Whether a head's changed paths touch the dashboard: every page's shell, components, styles and pages live under web/. */
 export const touchesWeb = (files?: readonly string[]) => !!files?.some(file => file.startsWith('web/'));
 
+/** The control plane's routes: the API a dashboard page reads (src/server/routes.ts assembles them). */
+export const pageApiPaths = ['src/server/routes.ts', 'src/server/routes'];
+export const touchesPageApi = (files?: readonly string[]) => !!files?.some(file => pageApiPaths.some(path => file === path || file.startsWith(`${path}/`)));
+/**
+ * GY-5103: a head whose pages or their API changed is served on the install's own data — its
+ * repository checkout and a snapshot of its database — so the review sees the pages as the owner
+ * does, never on an empty database.
+ */
+export const changesPages = (files?: readonly string[]) => touchesWeb(files) || touchesPageApi(files);
+
 /**
  * Who owes one: any head that changes a file under web/ (GY-4790) — the dashboard, whatever the
  * item's type, because a bug or a chore breaks a page as a feature does — and a feature a user can

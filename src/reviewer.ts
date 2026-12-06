@@ -3,7 +3,8 @@ import { Refusal } from './model/refusal.js';
 import { atomicPrivateWrite, readCredentialFile } from './private-file.js';
 import { writeFailure } from './disk-space.js';
 import { postDeployReviewSection, singleCaseReviewSection, criteriaVerdictRule, reviewStandard, reviewStandards, type ReviewCriterion } from './review-prompt.js';
-import { pageShotsFor, touchedPages, type PageShots } from './review-page-shots.js';
+import { pageShotsFor, servedPageShotsFor, touchedPages, type PageShots } from './review-page-shots.js';
+import { changesPages } from './model/product-review.js';
 import { referenceCheckFor, referenceFindings, referenceRefusal, referenceScreenshots, referenceSection, type ReferenceCheck } from './review-reference.js';
 export type { ReviewCriterion };
 import { extractChangedAssertions, type ChangedAssertion } from './model/changed-assertions.js';
@@ -60,6 +61,7 @@ import { remoteSessionHost } from './remote-session.js';
 import { freePort } from './serve-app.js';
 import { containedStepOf, type ContainedStepInput } from './model/contained-step.js';
 import { postContainedStepFailure, preparedContainedStepPayload } from './contained-failure-client.js';
+import { recentReviewSnapshot, type ReviewSnapshot } from './review-snapshot.js';
 
 const sha40 = z.string().regex(/^[0-9a-f]{40}$/i);
 /** Max BLOCKING lines of a post-merge verdict filed as individual follow-ups. */
@@ -369,8 +371,8 @@ export async function headServeDeclaration(root: string, sha: string, run: Child
   catch { return null; }
 }
 
-/** Control-plane review prompt inputs: head/base SHAs, optional post-merge or product walkthrough context, and headless answer format. */
-export interface ControlPlanePrompt { head: string; baseTip: string; postMerge?: { mergeSha: string }; product?: boolean; mainSha?: string; previewUrl?: string; servedUrl?: string; trialEvidence?: string; noApp?: boolean; answer?: string; changedAssertions?: readonly ChangedAssertion[]; pageShots?: PageShots; reference?: ReferenceCheck | null }
+/** Control-plane review prompt inputs: head/base SHAs, optional post-merge or product walkthrough context, and headless answer format. `snapshotAt` (GY-5103) names when the snapshot of the install's database the served head reads was taken. */
+export interface ControlPlanePrompt { head: string; baseTip: string; postMerge?: { mergeSha: string }; product?: boolean; mainSha?: string; previewUrl?: string; servedUrl?: string; snapshotAt?: string; trialEvidence?: string; noApp?: boolean; answer?: string; changedAssertions?: readonly ChangedAssertion[]; pageShots?: PageShots; reference?: ReferenceCheck | null }
 
 const reviewReadSection = (cliPath: string, head: string) =>
   `Read snapshot paths: git show ${head}:PATH; surrounding code: rg, cat. node ${cliPath} --help lists commands; node ${cliPath} guide review is supported and needs no worker or coordinator credential. No mainworks show command. `;
@@ -383,24 +385,27 @@ const productVerdictChoices = 'Verdict choices: APPROVE (ship as is), REQUEST_CH
 const checkoutSection = (checkout: SessionCheckout | undefined, head: string, fetch: boolean) =>
   checkout ? `When judging the diff needs the surrounding code, read it from a detached checkout of the exact head, created only at the path Mainworks allocated for this session under its managed worktree root and never under a temporary directory: ${fetch ? `git fetch --no-write-fetch-head origin ${head} && ` : ''}git worktree add --detach ${checkout.worktree} ${head}. Read there and change nothing; Mainworks removes ${checkout.directory} when this session ends. ` : '';
 const screenshotRule = (lead: string, label: string, tail: string) =>
-  `${lead} (at most 5, .png or .jpg, each under 2 MiB) on its own "Screenshot: ${label}" line${tail}`;
+  `${lead} (at most 5, .png or .jpg, under 2 MiB) on its own "Screenshot: ${label}" line${tail}`;
 const controlPlanePostNote = (subject: string, tail: string) =>
   `review post sends ${subject} to the Mainworks control plane at MAINWORKS_URL with this launch's one-time token from GH_CONFIG_DIR${tail}`;
 
 function productWalkSection(plane: ControlPlanePrompt) {
-  const unreachable = `If your own environment fails — MAINWORKS_URL unset, no Mainworks CLI, no browser tool, or an app you cannot reach — report that as COULD_NOT_RUN with the reason, never as a change request: no worker can fix it. `;
-  if (plane.previewUrl) return `Walk it with agent-browser: open the head's built preview at ${plane.previewUrl} and use the feature and the flows around it; also open the app as currently served (its address is the serving.serve.url field of GET $MAINWORKS_URL/api/status, when one is served) and compare what a user sees there today. ${unreachable}`;
-  if (plane.servedUrl) return `Walk it with agent-browser: this install serves no app of its own, so the head itself is served for this review at ${plane.servedUrl} — its own e2e.serve command running this exact head. Open it, use the feature and the flows around it, and read the head's diff (git diff ${plane.baseTip} ${plane.head}) beside what you see. ${unreachable}`;
+  const unreachable = `If your own environment fails — MAINWORKS_URL unset, no Mainworks CLI, no browser tool, or an app you cannot reach — report that as COULD_NOT_RUN with the reason, never a change request. `;
+  if (plane.previewUrl) return `Walk it with agent-browser: open the head's built preview at ${plane.previewUrl}, use the feature and the flows around it, and compare what a user sees on the app as currently served (the serving.serve.url field of GET $MAINWORKS_URL/api/status, when one is served). ${unreachable}`;
+  if (plane.servedUrl) return `Walk it with agent-browser: ${plane.snapshotAt ? 'the head itself is served' : 'this install serves no app of its own, so the head itself is served'} for this review at ${plane.servedUrl} — its own e2e.serve command running this exact head${plane.snapshotAt ? ` on the install's own repository checkout and a snapshot of its database taken at ${plane.snapshotAt}, so every page shows the install's own data` : ''}. Open it, use the feature and the flows around it, and read the head's diff (git diff ${plane.baseTip} ${plane.head}) beside what you see. ${unreachable}`;
   if (plane.noApp) return `This install serves no app and declares no serve command, so no walkthrough is required and none is owed: judge the change from the head's diff (git diff ${plane.baseTip} ${plane.head}), the criteria and the trial evidence, and say in your findings that no app was there to walk — the absence of an app is never a reason to request changes. `;
   return `The head itself is not separately previewed, so walk the app as currently served with agent-browser (its address is the serving.serve.url field of GET $MAINWORKS_URL/api/status, when one is served), use the flows the feature belongs to, and read the head's diff (git diff ${plane.baseTip} ${plane.head}) beside what you see. ${unreachable}`;
 }
 
-/** GY-4790: the whole-page screenshots a product review of a dashboard change is given, and what it does with them. */
+/** GY-4790: the whole-page screenshots a product review of a dashboard change is given, and what it does with them; GY-5103: read from the served head on the install's own data when it was served. */
 function pageShotsSection(shots: PageShots) {
   const sizes = shots.widths.map((width, at) => at === 0 ? `${width}x800` : `${width} px`).join(' and ');
-  return `Whole-page screenshots of every dashboard page this change touches (${shots.pages.join(', ')}), rendered on a large fixture — 25 not moving, 5 held, 4,000 delivered items, one failing read — full page at ${sizes}: before is the base tip ${shots.baseTip} and after is the head ${shots.head}. `
-    + `Open and read every pair in ${shots.directory} before judging: ${shots.names.join(', ')} (each has its page's visible text beside it, under the same name ending .txt). `
-    + (shots.sideways.length ? `These pages scroll sideways: ${shots.sideways.join('; ')}. ` : '');
+  const pages = shots.pages.join(', '), names = shots.names.join(', '), texts = '(each has its page\'s visible text beside it, under the same name ending .txt) ';
+  const sideways = shots.sideways.length ? `These pages scroll sideways: ${shots.sideways.join('; ')}. ` : '';
+  if (shots.served) return `Whole-page screenshots of every dashboard page this change touches (${pages}), full page at ${sizes}, of the head ${shots.head} served as this install's own control plane — its own repository checkout and a snapshot of its database taken at ${shots.served.snapshotAt} — as a person on that machine first sees it. `
+    + `Open and read every one in ${shots.directory} before judging: ${names} ${texts}${sideways}`;
+  return `Whole-page screenshots of every dashboard page this change touches (${pages}), rendered on a large fixture — 25 not moving, 5 held, 4,000 delivered items, one failing read — full page at ${sizes}: before is the base tip ${shots.baseTip} and after is the head ${shots.head}. `
+    + `Open and read every pair in ${shots.directory} before judging: ${names} ${texts}${sideways}`;
 }
 
 export function reviewPrompt(config: Pick<MasterConfig, 'repository'> & Partial<Pick<MasterConfig, 'cliPath'>>, binding: Pick<ReviewBinding, 'key' | 'pr' | 'sha' | 'baseSha' | 'policyRevision'>, checkout?: SessionCheckout, _legacy?: unknown, criteria?: ReviewCriterion[], history?: ReviewHistory, files?: readonly string[] | null, projectMemory?: ProjectMemory | null, memory?: ProjectMemory | null, verification?: { maps: readonly VerificationMap[]; paths: readonly string[] } | null, plane?: ControlPlanePrompt | null, scenarioRequirements: Work['scenarioRequirements'] = []) {
@@ -409,16 +414,16 @@ export function reviewPrompt(config: Pick<MasterConfig, 'repository'> & Partial<
   const intro = `You are the independent Mainworks ${plane?.product ? 'product ' : ''}reviewer for ${config.repository}. `;
   const standards = !plane || plane.product ? reviewStandards({ key: binding.key, criteria, scenarioRequirements }, head, plane ? undefined : files) : null;
   if (plane?.product) {
-    return `${intro}${productVerdictChoices}Work item ${binding.key} is user-facing: its head ${head} (judged against base ${plane.baseTip}, policy revision ${binding.policyRevision}) was observed by the control plane. `
+    return `${intro}${productVerdictChoices}Work item ${binding.key} is user-facing; the control plane observed its head ${head} (against base ${plane.baseTip}, policy revision ${binding.policyRevision}). `
       + (plane.mainSha ? `The app you walk is built from that head merged onto main ${plane.mainSha}, the merge Mainworks lands. ` : '')
-      + `Judge the change as a product, in the whole app's context — not only whether the diff is correct. ${standards!.criteria}${criteriaVerdictRule}`
-      + (plane.trialEvidence ?? `No trial evidence recorded for head ${head}. `) + read + productWalkSection(plane)
+      + `Judge it as a product in the whole app's context, not only as a correct diff. ${standards!.criteria}${criteriaVerdictRule}`
+      + (plane.trialEvidence ?? `No trial evidence for head ${head}. `) + read + productWalkSection(plane)
       + (plane.pageShots ? pageShotsSection(plane.pageShots) : '')
       + (plane.reference ? referenceSection(plane.reference) : '')
       + `Then judge: ${standards!.product}${standards!.ux}${standards!.pages}Request changes on any violation of this UX standard, with a screenshot of it. `
       + (plane.answer ? readOnlySession + plane.answer
-        : `Post exactly one verdict, only through Mainworks, with the body on standard input: node ${cli} review post --event EVENT <<'EOF' … EOF (--event APPROVE, --event REQUEST_CHANGES, --event REJECT, or --event COULD_NOT_RUN). `
-          + screenshotRule('Open the body by naming the head you judged, and name each screenshot you captured', 'PATH', ': review post uploads each with your verdict. ')
+        : `Post exactly one verdict through Mainworks, the body on standard input: node ${cli} review post --event EVENT <<'EOF' … EOF (--event APPROVE, --event REQUEST_CHANGES, --event REJECT, or --event COULD_NOT_RUN). `
+          + screenshotRule('Open the body by naming the head you judged; each screenshot you captured', 'PATH', ' and uploads with your verdict. ')
           + readOnlySession + controlPlanePostNote('it', '. ')
           + `Decide and act on your own: post your verdict without asking a human or waiting on input (record a blocker as a final line starting BLOCKED:). After posting, stop; Mainworks closes this session.`);
   }
@@ -461,7 +466,7 @@ export function productTrialEvidence(work: Work, head: string): string {
 }
 /** A headless session's answer (in place of `review post`): one JSON object the launcher posts as this launch's verdict. */
 export function headlessReviewAnswer(_key: string, product = false, screenshots?: string) {
-  const shot = product ? screenshotRule(screenshots ? `Save each screenshot in ${screenshots} — open the body by naming the head you judged, then name each screenshot` : 'Open the body by naming the head you judged, and name each screenshot', screenshots ? 'NAME' : 'PATH', '. ') : '';
+  const shot = product ? screenshotRule(screenshots ? `Save each screenshot in ${screenshots} — open the body naming the head, then each screenshot` : 'Open the body by naming the head you judged, and name each screenshot', screenshots ? 'NAME' : 'PATH', '. ') : '';
   return `Answer in one JSON object, the last thing you print: {"verdict": "APPROVE" or "BLOCKING"${product ? ' or "REJECT" or "COULD_NOT_RUN"' : ''}, "body": "THE REVIEW BODY", "findings": ["${product ? 'SCREEN OR FLOW' : 'PATH:LINE'} — FINDING", …]}. `
     + `Use findings only with BLOCKING (leave findings empty for APPROVE${product ? ', REJECT or COULD_NOT_RUN' : ''}). ${shot}`
     + `Mainworks posts that answer as your verdict, each finding on a BLOCKING: line, so run no review post. ${verdictGuardRule}Decide and act on your own: never ask a human or wait on input.`;
@@ -763,7 +768,12 @@ export async function launchReview(root: string, work: Work, profileName: string
       let finishLedger!: (ok: boolean) => void;
       const ledgerWritten = new Promise<boolean>(resolve => { finishLedger = resolve; });
       const settle = (outcome: Awaited<ReturnType<typeof postReview>> | string) => settleHeadlessReview(root, headlessContext!, outcome, { run: dependencies.run, now });
-      let serving: { url: string; directory: string; close: () => Promise<void> } | null = null, noApp = false;
+      // GY-5103: a serve on the install's own data carries the snapshot of its database it reads.
+      let serving: { url: string; directory: string; close: () => Promise<void>; snapshot?: ReviewSnapshot | null } | null = null, noApp = false;
+      // The head's own observation. GY-5103: a head whose pages or their API changed is served on the install's own data — its repository checkout (this checkout) and a snapshot of its database — in place of a preview or the install's app, so the review walks and captures the pages as the owner sees them, never an empty database's.
+      const observed = product && work.observation?.candidate.sha === binding.sha ? work.observation : null;
+      const realData = !!observed && changesPages(observed.files);
+      const preview = !realData && work.preview?.state === 'running' ? work.preview : null;
       let remoteServe: { url: string; prefix: string[]; prepareLocal: () => Promise<{ url: string; directory: string; close: () => Promise<void> }> } | null = null;
       const abortLaunch = async (reason: string) => { await serving?.close(); await on.current.release?.(reason); await cleanupSession(); };
       let approvals: ReturnType<typeof accountLaunch>['plan']['approvals'];
@@ -771,7 +781,9 @@ export async function launchReview(root: string, work: Work, profileName: string
         const prepared = await prepareAccountLaunch(selected.account);
         approvals = prepared.plan.approvals;
         await verifySessionSandbox('reviewer', { kind: prepared.kind, args: prepared.args, environment: prepared.launchEnvironment }, checkout.directory, writable, dependencies.sandbox, true, prepared.credentialMask, dependencies.coordinatorRoot);
-        const host = await (dependencies.sessionHost ?? (kind => remoteSessionHost(kind, () => liveSessionHosts(root), undefined, undefined, { account: activeAccount() ?? undefined })))(prepared.kind).catch(() => null);
+        // GY-5103: a head that changes the pages is served on the install's own data, which is on this machine, so its
+        // review runs here too: a session host could serve the head only on the e2e template's empty database.
+        const host = realData ? null : await (dependencies.sessionHost ?? (kind => remoteSessionHost(kind, () => liveSessionHosts(root), undefined, undefined, { account: activeAccount() ?? undefined })))(prepared.kind).catch(() => null);
         if (host) await ensureWorktree();
         if (product) {
           let installError: string | null = null;
@@ -780,14 +792,20 @@ export async function launchReview(root: string, work: Work, profileName: string
           const refusal = productLaunchRefusal(config, prepared.credentialMask, tool, installError);
           if (refusal) { await couldNotRun(refusal); throw new Error(`The product review of ${binding.key} could not run: ${refusal}`); }
           Object.assign(prepared.environment, { PATH: [dirname(tool!), prepared.environment.PATH ?? process.env.PATH ?? ''].filter(Boolean).join(':'), MAINWORKS_URL: config.url, MAINWORKS_CLI: cli });
-          const report = work.preview?.state === 'running' ? null : await servingReport(root, config.repository, config.baseBranch, args => Promise.resolve(run('git', ['-C', root, ...args])).then(String)).catch(() => null);
-          if (work.preview?.state !== 'running' && !report?.serve?.url) {
+          // GY-5103: the head served on the install's own data stands in for the install's app; one that declares no serve command walks it as before.
+          const report = preview ? null : await servingReport(root, config.repository, config.baseBranch, args => Promise.resolve(run('git', ['-C', root, ...args])).then(String)).catch(() => null);
+          if (!preview && (realData || !report?.serve?.url)) {
             const declared = await headServeDeclaration(root, reviewedSha, dependencies.run);
-            if (!declared) noApp = true;
+            if (!declared) noApp = !report?.serve?.url;
             else {
               const prepareLocalServe = async () => {
                 const { env } = await buildHead();
-                return serveReviewHead({ root, id, worktree: checkout.worktree, serve: declared, env, refuseTurn: dependencies.refuseServeTurn });
+                // A snapshot that cannot be taken is the review's environment failing, never the head's: could not run, and another reviewer is tried.
+                const snapshot = realData ? await recentReviewSnapshot(root, config.repository, run)
+                  .catch(async error => { await couldNotRun(`the snapshot of the install's database for ${binding.key}'s review could not be taken: ${errorMessage(error)}`); throw error; }) : null;
+                const served = await serveReviewHead({ root, id, worktree: checkout.worktree, serve: declared, refuseTurn: dependencies.refuseServeTurn,
+                  env: snapshot ? { ...env, MAINWORKS_E2E_SNAPSHOT: snapshot.directory, MAINWORKS_E2E_REPOSITORY_ROOT: root } : env });
+                return { ...served, snapshot };
               };
               if (host) {
                 const port = String(await freePort()), target = new URL(declared.url.replace('{port}', port));
@@ -802,23 +820,29 @@ export async function launchReview(root: string, work: Work, profileName: string
           ...(serving ? { serve: serving.directory } : {}) };
         if (product) await mkdir(headlessContext.screenshots = host ? join(checkout.worktree, '.mainworks-screenshots') : join(checkout.directory, 'screenshots'), { recursive: true });
         // GY-4790: a change to the dashboard (web/) is judged on whole-page screenshots of every page
-        // it touches, before (the base tip's build) and after (the head's), on the large fixture.
+        // it touches, before (the base tip's build) and after (the head's), on the large fixture — or,
+        // when the head is served on the install's own data (GY-5103), after only, read from that served head.
         let pageShots: PageShots | null = null;
-        const pages = product && work.observation?.candidate.sha === binding.sha ? touchedPages(work.observation.files) : null;
+        const pages = product && observed ? touchedPages(observed.files) : null;
         if (pages) {
-          const after = (await buildHead()).dist;
-          const baseTip = work.observation!.baseTip ?? binding.baseSha;
-          const base = await allocateManagedCheckout(root, config, 'review', binding.key, baseTip, id, dependencies.filesystem);
           try {
-            await run('git', ['-C', root, 'worktree', 'add', '--detach', base.worktree, baseTip]);
-            const before = (await buildDashboard(base.worktree, base.directory)).dist;
-            if (!after || !before) throw new Error(`neither the base tip ${baseTip.slice(0, 12)} nor the head ${binding.sha.slice(0, 12)} declares a build command, so the dashboard pages cannot be captured`);
-            pageShots = await pageShotsFor({ run, cwd: root, pages, out: join(headlessContext.screenshots!, 'pages'), before, after, baseTip, head: binding.sha });
+            if (serving?.snapshot) pageShots = await servedPageShotsFor({ run, cwd: root, pages, out: join(headlessContext.screenshots!, 'pages'), url: serving.url, head: binding.sha, snapshotAt: serving.snapshot.takenAt });
+            else {
+              const after = (await buildHead()).dist;
+              const baseTip = observed!.baseTip ?? binding.baseSha;
+              const base = await allocateManagedCheckout(root, config, 'review', binding.key, baseTip, id, dependencies.filesystem);
+              try {
+                await run('git', ['-C', root, 'worktree', 'add', '--detach', base.worktree, baseTip]);
+                const before = (await buildDashboard(base.worktree, base.directory)).dist;
+                if (!after || !before) throw new Error(`neither the base tip ${baseTip.slice(0, 12)} nor the head ${binding.sha.slice(0, 12)} declares a build command, so the dashboard pages cannot be captured`);
+                pageShots = await pageShotsFor({ run, cwd: root, pages, out: join(headlessContext.screenshots!, 'pages'), before, after, baseTip, head: binding.sha });
+              } finally { await removeSessionCheckout(root, dirname(base.directory), base.directory, run).catch(() => {}); }
+            }
           } catch (error) {
             const reason = `the whole-page screenshots of ${pages.join(', ')} could not be captured: ${errorMessage(error)}`;
             await couldNotRun(reason);
             throw new Error(reason);
-          } finally { await removeSessionCheckout(root, dirname(base.directory), base.directory, run).catch(() => {}); }
+          }
         }
         // GY-5107: a change captured on a page, in a goal with an approved reference design, is
         // judged against it. The reference is rendered beside the change's screenshots and compared
@@ -842,7 +866,7 @@ export async function launchReview(root: string, work: Work, profileName: string
         }
         const memory = await readProjectMemory(root).catch(() => null);
         const maps = await (dependencies.verificationMaps ?? ((r, b) => readVerificationMaps(r, b, dependencies.run)))(root, config.baseBranch).catch(() => []);
-        const request = (answer?: string) => reviewPrompt(config, binding, checkout, undefined, reservation.record.reviewInputs!.criteria, reservation.record.reviewRound, work.observation?.candidate.sha === binding.sha ? work.observation.files : null, null, memory, { maps, paths: [...new Set([work.description, ...work.criteria.map(criterion => criterion.text)].flatMap(namedPaths))] }, { head: binding.sha, baseTip: binding.baseSha, ...(postMerge ? { postMerge: { mergeSha: postMerge.mergeSha } } : {}), ...(mainSha ? { mainSha } : {}), ...(changedAssertions.length ? { changedAssertions } : {}), ...(product ? { product: true, trialEvidence: productTrialEvidence(work, binding.sha), ...(work.preview?.state === 'running' ? { previewUrl: `${config.url}${work.preview.path}/` } : {}), ...(serving ? { servedUrl: serving.url } : remoteServe ? { servedUrl: remoteServe.url } : {}), ...(noApp ? { noApp: true } : {}), ...(pageShots ? { pageShots } : {}), ...(reference ? { reference } : {}) } : {}), ...(answer ? { answer } : {}) }, reservation.record.reviewInputs?.scenarioRequirements);
+        const request = (answer?: string) => reviewPrompt(config, binding, checkout, undefined, reservation.record.reviewInputs!.criteria, reservation.record.reviewRound, work.observation?.candidate.sha === binding.sha ? work.observation.files : null, null, memory, { maps, paths: [...new Set([work.description, ...work.criteria.map(criterion => criterion.text)].flatMap(namedPaths))] }, { head: binding.sha, baseTip: binding.baseSha, ...(postMerge ? { postMerge: { mergeSha: postMerge.mergeSha } } : {}), ...(mainSha ? { mainSha } : {}), ...(changedAssertions.length ? { changedAssertions } : {}), ...(product ? { product: true, trialEvidence: productTrialEvidence(work, binding.sha), ...(preview ? { previewUrl: `${config.url}${preview.path}/` } : {}), ...(serving ? { servedUrl: serving.url, ...(serving.snapshot ? { snapshotAt: serving.snapshot.takenAt } : {}) } : remoteServe ? { servedUrl: remoteServe.url } : {}), ...(noApp ? { noApp: true } : {}), ...(pageShots ? { pageShots } : {}), ...(reference ? { reference } : {}) } : {}), ...(answer ? { answer } : {}) }, reservation.record.reviewInputs?.scenarioRequirements);
         const moveAccount = moveOffLoggedOutAccount(config, profile, work.key, on, dependencies.probe, next => prepareAccountLaunch(next.account));
         const diffAndAnswer = `${await reviewDiff(root, binding.baseSha, binding.sha, dependencies.run)}\n${headlessReviewAnswer(binding.key, product, headlessContext.screenshots)}`;
         ({ transcript } = await startHeadlessSession({ name: agentName, work: binding.key, subject: id, kind: prepared.kind, account: activeAccount(), args: prepared.args, environment: prepared.environment, directory: host ? checkout.worktree : checkout.directory,

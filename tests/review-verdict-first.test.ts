@@ -53,7 +53,7 @@ test('e2e:review-verdict-first AC-1 — product review opens with the verdict ch
 
 test('e2e:review-verdict-first AC-2 — an install that serves an app but cannot be reached says COULD_NOT_RUN; the noApp rule is unchanged', () => {
   const served = reviewPrompt(config, binding, undefined, undefined, criteria, undefined, ['src/app.ts'], null, null, null, { head, baseTip: base, product: true });
-  assert.match(served, /an app you cannot reach — report that as COULD_NOT_RUN with the reason, never as a change request/);
+  assert.match(served, /an app you cannot reach — report that as COULD_NOT_RUN with the reason, never a change request\./);
   assert.doesNotMatch(served, /no walkthrough is required and none is owed/);
 
   const noApp = reviewPrompt(config, binding, undefined, undefined, criteria, undefined, ['src/app.ts'], null, null, null, { head, baseTip: base, product: true, noApp: true });

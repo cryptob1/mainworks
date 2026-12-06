@@ -27,7 +27,8 @@ const holders = (directory: string) => heldSlots(directory).filter(entry => entr
 /**
  * A main with a verified base and one merge past it, a host heavy-job budget of `limit` in the
  * test's own directory, and a loop whose gate launches its checks detached. The trial image build
- * before each launch is `image` (it cannot be cancelled); the detached run answers `verdict`.
+ * before each launch is `image` (it cannot be cancelled); the detached run answers `verdict`. A probe
+ * on the verified commit trials in process (GY-3800), where the build passes (GY-5137).
  */
 async function world(t: TestContext, label: string, options: { limit: number; image: (call: number) => Promise<void>; verdict: (key: string) => Promise<MergeTrialRun> }) {
   const yard = await gateWorld(label, { start, slots: { t, limit: options.limit } });
@@ -35,7 +36,7 @@ async function world(t: TestContext, label: string, options: { limit: number; im
   const launches: string[] = [];
   const reads = yard.reads({
     merge: async head => ({ mergeSha: sha(`merge:${head}`), files: ['src/app.ts'] }),
-    trial: async () => { throw new Error('every trial runs detached'); },
+    trial: async () => passing,
     ensureTrialImage: () => options.image(++images),
     launchTrialRun: request => {
       launches.push(request.key);

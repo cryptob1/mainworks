@@ -391,6 +391,7 @@ export interface TrialAttempt {
   stepLabel: string;
   stepAt: number;
   e2eStep: { label: string; at: number; };
+  readonly e2eDone: boolean;
   readonly closeStep: () => void;
   readonly stepSeconds: (ms: number) => string;
   readonly imageWait: (reason: string | null) => void;
@@ -525,7 +526,10 @@ export function trialAttemptLog(a: TrialAttempt) {
   const runnerFailure = (phase: TrialRunnerError['phase'], ended: Ended, files: string[] = [], finished = 0) =>
     new TrialRunnerError(phase, ended.status, ended.signal, files, finished, failureTail([`${ended.out}\n${ending(ended)}`], runnerDiagnosticTailLength), a.input.mergeSha, Math.max(0, a.now() - a.startedAt));
   const finish = async (build: TrialRun['build'], tests: TrialRun['tests'], runnerExit: number | null = null, groups?: TrialGroup[], logTail?: string, detail?: { failingCase?: string | null; timedOut?: boolean }): Promise<TrialRun> => {
-    const last = a.stepLabel || a.e2eStep.label, line = a.stepLabel ? `[step] ${a.stepLabel} took ${a.stepSeconds(a.now() - a.stepAt)}` : ''; a.closeStep(); await a.joined; const closed = a.enter(); if (line) a.log.push(line); // GY-4881: the lane run beside is in before the verdict; its own last step wrote its line when it ended
+    // GY-5144: when the parallel test lane finishes (e.g. empty selection) while the e2e lane is still running, restore phase and step to the e2e lane before awaiting it.
+    const last = a.stepLabel || a.e2eStep.label, line = a.stepLabel ? `[step] ${a.stepLabel} took ${a.stepSeconds(a.now() - a.stepAt)}` : ''; a.closeStep();
+    if (a.joined && !a.e2eDone && a.e2eStep.label) { a.enter('tests'); a.hostSteps.setStep(a.e2eStep.label); a.input.onStep?.(a.e2eStep.label); }
+    await a.joined; const closed = a.enter(); if (line) a.log.push(line); // GY-4881: the lane run beside is in before the verdict; its own last step wrote its line when it ended
     const failedE2e = a.e2e.some(entry => entry.failed > 0 || entry.missing || entry.executed === 0);
     const heat = build === 'fail' || tests.failed.length ? heatWaitSeconds(a.log.join('\n')) : 0;
     if (heat > 60) throw new TrialHeatError(last, heat, build === 'fail' || failedE2e ? [] : tests.failed);

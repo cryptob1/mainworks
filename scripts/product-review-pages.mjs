@@ -6,6 +6,12 @@
 //
 //   node scripts/product-review-pages.mjs --before DIST --after DIST --pages home,work --out DIR [--root REPO] [--widths 1280,390] [--height 800]
 //
+// GY-5103: a side may instead be a served control plane (--after-url URL): the head served by its own
+// e2e.serve command on the install's own repository and a snapshot of its database, read as the
+// local viewer at the real clock, so the screenshots show the install's own data:
+//
+//   node scripts/product-review-pages.mjs --after-url http://127.0.0.1:4391 --pages home,work --out DIR
+//
 // Prints one JSON object: {"shots": ["before-home-1280.png", …], "sideways": ["after-work at 390 px scrolls 12 px"]}.
 
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -16,12 +22,15 @@ const root = resolve(process.argv.find(arg => arg === '--root') ? process.argv[p
 const { startDemoServer, launchBrowser, demoPage } = await import(pathToFileURL(join(root, 'scripts/demo-server.mjs')).href);
 
 const arg = (name, fallback) => process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : fallback;
-const sides = { before: arg('--before'), after: arg('--after') };
+const sides = Object.fromEntries(['before', 'after'].flatMap(side => {
+  const dist = arg(`--${side}`, null), url = arg(`--${side}-url`, null);
+  return dist || url ? [[side, { dist, url }]] : [];
+}));
 const pages = (arg('--pages') ?? '').split(',').map(page => page.trim()).filter(Boolean);
 const out = resolve(arg('--out'));
 const widths = (arg('--widths') ?? '1280,390').split(',').map(Number).filter(width => width > 0);
 const height = Number(arg('--height') ?? 800);
-if (!sides.before || !sides.after || !pages.length) { console.error('usage: --before DIST --after DIST --pages a,b --out DIR'); process.exit(2); }
+if (!Object.keys(sides).length || !pages.length) { console.error('usage: --before DIST --after DIST --pages a,b --out DIR [--after-url URL]'); process.exit(2); }
 await mkdir(out, { recursive: true });
 
 const settle = async page => {
@@ -30,19 +39,30 @@ const settle = async page => {
   await page.waitForTimeout(400);
 };
 
+/** A served control plane's page as a person on that machine first sees it: the local viewer, at the real clock, in the light theme. */
+const servedPage = (browser, viewport) => (async () => {
+  const context = await browser.newContext({ viewport, colorScheme: 'light' });
+  const page = await context.newPage();
+  await page.addInitScript(() => localStorage.setItem('mainworks.theme', 'daylight'));
+  return page;
+})();
+
 const shots = [], sideways = [];
 const browser = await launchBrowser();
 try {
-  for (const [side, dist] of Object.entries(sides)) {
-    const demo = startDemoServer(dist);
-    demo.setPhase('large');
-    const server = demo.server;
-    await new Promise(done => server.listen(0, '127.0.0.1', done));
-    const origin = `http://127.0.0.1:${server.address().port}`;
+  for (const [side, { dist, url }] of Object.entries(sides)) {
+    const demo = dist ? startDemoServer(dist) : null;
+    if (demo) demo.setPhase('large');
+    const server = demo?.server;
+    let origin = url;
+    if (server) {
+      await new Promise(done => server.listen(0, '127.0.0.1', done));
+      origin = `http://127.0.0.1:${server.address().port}`;
+    }
     try {
       for (const width of widths) {
         for (const page of pages) {
-          const tab = await demoPage(browser, root, { width, height }, { signedIn: true });
+          const tab = demo ? await demoPage(browser, root, { width, height }, { signedIn: true }) : await servedPage(browser, { width, height });
           const snapshot = tab.waitForResponse(response => new URL(response.url()).pathname === '/api/work-snapshot' && response.ok());
           await tab.goto(`${origin}/#${page}`);
           await (await snapshot).finished();
@@ -58,7 +78,7 @@ try {
         }
       }
     } finally {
-      server.close();
+      server?.close();
     }
   }
 } finally {
