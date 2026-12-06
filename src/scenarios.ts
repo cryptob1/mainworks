@@ -11,7 +11,7 @@ import { keepTestRunScreenshots } from './server/trial-screenshots.js';
 import { judgedProofs, testSummary, withdrawnEvidence, type CaseSummary, type JudgedProof } from './test-runs.js';
 import { caseCategory, filedItems, gateCells, placedRuns, type CaseMatrix, type MatrixColumn } from './test-matrix.js';
 import type { GateRecord } from './batch-gate.js';
-import { caseDirectory, caseRunner, caseSchema, contractSchema, parseCase, scenarioDefinition, type E2eCase, type E2eStep } from './e2e/case.js';
+import { caseDirectory, caseRunner, caseSchema, contractSchema, parseCase, registeredRevision, scenarioDefinition, type CaseFile, type E2eCase, type E2eStep } from './e2e/case.js';
 import type { Store } from './store.js';
 
 /**
@@ -298,6 +298,37 @@ export async function trackedCases(db: Store['pool'], repository?: string | null
       // The nightly run covers the whole catalog on main: a case it did not fail passed, when its file was there and registered before that run.
       matrix: { ...placed.get(entry.id), ...gateCells(gate, entry.id, (mainCases?.has(entry.id) ?? true) && !!definition && !!gate?.diagnosticsAt && definition.createdAt <= gate.diagnosticsAt, filed) } };
   }) };
+}
+
+/** GY-5030: one row of the Test-case library: its definition, the registered revision that is exactly it (null when none is yet), every registered revision, and its runs. */
+export type LibraryCase = Omit<Scenario, 'revision' | 'createdAt' | 'createdBy'> & {
+  /** `repository`: a file under e2e/cases/ at the read commit; `registry`: defined only in this control plane. */
+  source: 'repository' | 'registry';
+  revision: number | null; revisions: Scenario[];
+  runs: { count: number; latest: { result: string; at: string; sha: string } | null; flaky: boolean; flakyReason: string | null };
+};
+export interface CaseLibrary { commit: string | null; cases: LibraryCase[]; invalid: { id: string; file: string; error: string }[] }
+
+/**
+ * GY-5030: the Test-case library: every case the repository defines at `commit`, read from its files,
+ * so a case shows the moment it lands with no registration step, beside the cases defined only in
+ * this registry. Registered revisions are only history: a run creates or pins one when it is recorded.
+ */
+export async function caseLibrary(store: Store, repository: string | null | undefined, commit: string | null, files: { cases: readonly CaseFile[]; invalid: CaseLibrary['invalid'] }): Promise<CaseLibrary> {
+  const registered = await scenarios(store, repository);
+  const summaries = new Map((await testSummary(store.pool)).cases.map(entry => [entry.id, entry]));
+  const runs = (id: string): LibraryCase['runs'] => {
+    const entry = summaries.get(id);
+    return { count: entry?.runs ?? 0, latest: entry?.latest ? { result: entry.latest.result, at: entry.latest.at, sha: entry.latest.sha } : null, flaky: entry?.flaky ?? false, flakyReason: entry?.flakyReason ?? null };
+  };
+  const defined: LibraryCase[] = files.cases.map(file => {
+    const definition = scenarioDefinition(file), revisions = registered.filter(entry => entry.id === definition.id);
+    return { ...definition, hash: createHash('sha256').update(JSON.stringify(definition)).digest('hex'), source: 'repository', revision: registeredRevision(revisions, definition), revisions, runs: runs(definition.id) };
+  });
+  const ids = new Set(defined.map(entry => entry.id));
+  const only: LibraryCase[] = registered.filter((entry, index) => !ids.has(entry.id) && registered.findIndex(other => other.id === entry.id) === index)
+    .map(({ createdAt, createdBy, ...latest }) => ({ ...latest, source: 'registry', revisions: registered.filter(entry => entry.id === latest.id), runs: runs(latest.id) }));
+  return { commit, cases: [...defined, ...only].sort((a, b) => a.id.localeCompare(b.id)), invalid: files.invalid };
 }
 
 /**

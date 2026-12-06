@@ -1,4 +1,4 @@
-import { expect as baseExpect, type Page } from '@playwright/test';
+import { expect as baseExpect, type Page, type Request, type Route } from '@playwright/test';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login.js';
 import { installApiFixture, signIn } from './signed-in.js';
 
@@ -12,7 +12,12 @@ export interface DashboardScenarioOptions {
   expect?: typeof baseExpect;
 }
 
-const isScenarioApi = (url: string) => new URL(url).pathname === '/api/scenarios';
+// GY-5030: the library reads /api/scenarios/library; publishing still posts to /api/scenarios.
+const scenarioRoute = /\/api\/scenarios(?:\/library)?$/;
+const isLibraryRead = (req: Request) => new URL(req.url()).pathname === '/api/scenarios/library' && req.method() === 'GET';
+const isPublish = (req: Request) => new URL(req.url()).pathname === '/api/scenarios' && req.method() === 'POST';
+const read = (route: Route, cases: object[]) => route.fulfill({ json: new URL(route.request().url()).pathname.endsWith('/library')
+  ? { commit: null, invalid: [], cases: cases.map(entry => ({ ...entry, source: 'registry', revisions: [entry], runs: { count: 0, latest: null, flaky: false, flakyReason: null } })) } : cases });
 const savedScenario = {
   id: 'saved-case',
   title: 'Saved case',
@@ -77,9 +82,9 @@ async function openTestCases(page: Page, options: DashboardScenarioOptions) {
   const advanced = tabs.locator('details.tabs-advanced');
   const btn = tabs.getByRole('button', { name: 'Test cases', exact: true });
   if (!(await btn.isVisible()) && (await advanced.count())) await advanced.locator('summary').click();
-  const read = page.waitForRequest(req => isScenarioApi(req.url()) && req.method() === 'GET');
+  const opened = page.waitForRequest(isLibraryRead);
   await btn.click();
-  await (await read).response();
+  await (await opened).response();
 }
 
 async function publishCase(page: Page, id: string) {
@@ -90,8 +95,8 @@ async function publishCase(page: Page, id: string) {
   await page.getByLabel('Steps — one action per line').fill('an action');
   await page.getByLabel('Expected results — one assertion per line').fill('an assertion');
   await page.getByLabel('Test file in Git').fill('tests/e2e/published.spec.ts');
-  const published = page.waitForResponse(response => isScenarioApi(response.url()) && response.request().method() === 'POST');
-  const reread = page.waitForResponse(response => isScenarioApi(response.url()) && response.request().method() === 'GET');
+  const published = page.waitForResponse(response => isPublish(response.request()));
+  const reread = page.waitForResponse(response => isLibraryRead(response.request()));
   reread.catch(() => {});
   await page.getByRole('button', { name: 'Publish test case' }).click();
   if ((await published).ok()) await reread;
@@ -107,13 +112,13 @@ export const dashboardScenarioCases: { name: string; run: (page: Page, options?:
       const openPage = options.openPage ?? ((p, s, t) => defaultOpenPage(p, s, t, expect));
       await fixture(page); let release: () => void = () => {}; let failing = true;
       const pending = new Promise<void>(resolve => { release = resolve; });
-      await page.route('**/api/scenarios', async route => {
+      await page.route(scenarioRoute, async route => {
         await pending;
         await delayScenarioRoute('dashboard-scenario-retry', options);
-        return route.fulfill(failing ? { status: 503, json: { error: 'Runner catalog unavailable' } } : { json: [] });
+        return failing ? route.fulfill({ status: 503, json: { error: 'Runner catalog unavailable' } }) : read(route, []);
       });
       await login(page);
-      const initialRead = page.waitForRequest(req => isScenarioApi(req.url()) && req.method() === 'GET');
+      const initialRead = page.waitForRequest(isLibraryRead);
       await openPage(page, 'Tests', 'Test cases');
       const initialRequest = await initialRead;
       await expect(page.getByRole('status')).toHaveText('Loading test cases…');
@@ -122,7 +127,7 @@ export const dashboardScenarioCases: { name: string; run: (page: Page, options?:
       await expect(page.getByRole('alert')).toContainText('unavailable');
       await expect(page.getByText('No test cases yet.')).toHaveCount(0);
       failing = false;
-      const retryRead = page.waitForResponse(response => isScenarioApi(response.url()) && response.request().method() === 'GET' && response.status() === 200);
+      const retryRead = page.waitForResponse(response => isLibraryRead(response.request()) && response.status() === 200);
       await page.getByRole('button', { name: 'Retry loading test cases' }).click();
       await retryRead;
       await expect(page.getByText('No test cases yet.')).toBeVisible();
@@ -136,15 +141,15 @@ export const dashboardScenarioCases: { name: string; run: (page: Page, options?:
       const fixture = options.fixture ?? defaultFixture;
       const login = options.login ?? defaultLogin;
       await fixture(page); let reads = false;
-      await page.route('**/api/scenarios', async route => {
+      await page.route(scenarioRoute, async route => {
         await delayScenarioRoute('dashboard-scenario-publish', options);
         return route.request().method() === 'POST' ? (reads = true, route.fulfill({ json: savedScenario }))
-          : reads ? route.fulfill({ status: 503, json: { error: 'Runner catalog unavailable' } }) : route.fulfill({ json: [savedScenario] });
+          : reads ? route.fulfill({ status: 503, json: { error: 'Runner catalog unavailable' } }) : read(route, [savedScenario]);
       });
       await login(page); await openTestCases(page, options);
       await expect(page.getByRole('heading', { name: 'Saved case' })).toBeVisible();
       // GY-4708: the sign-in features probe also GETs /api/scenarios, so wait for the failed re-read itself, not any read.
-      const failedReread = page.waitForResponse(response => isScenarioApi(response.url()) && response.request().method() === 'GET' && response.status() === 503);
+      const failedReread = page.waitForResponse(response => isLibraryRead(response.request()) && response.status() === 503);
       await publishCase(page, 'published-case');
       await failedReread;
       await expect(page.getByRole('alert')).toContainText('unavailable');
@@ -160,10 +165,10 @@ export const dashboardScenarioCases: { name: string; run: (page: Page, options?:
       const fixture = options.fixture ?? defaultFixture;
       const login = options.login ?? defaultLogin;
       await fixture(page); let reads = false;
-      await page.route('**/api/scenarios', async route => {
+      await page.route(scenarioRoute, async route => {
         await delayScenarioRoute('dashboard-scenario-publish', options);
         return route.request().method() === 'POST' ? (reads = true, route.fulfill({ json: savedScenario }))
-          : reads ? route.fulfill({ status: 503, json: { error: 'Runner catalog unavailable' } }) : route.fulfill({ json: [] });
+          : reads ? route.fulfill({ status: 503, json: { error: 'Runner catalog unavailable' } }) : read(route, []);
       });
       await login(page); await openTestCases(page, options);
       await expect(page.getByText('No test cases yet.')).toBeVisible();
@@ -182,10 +187,10 @@ export const dashboardScenarioCases: { name: string; run: (page: Page, options?:
       const fixture = options.fixture ?? defaultFixture;
       const login = options.login ?? defaultLogin;
       await fixture(page);
-      await page.route('**/api/scenarios', async route => {
+      await page.route(scenarioRoute, async route => {
         await delayScenarioRoute('dashboard-scenario-publish', options);
         return route.request().method() === 'POST'
-          ? route.fulfill({ status: 400, json: { error: 'Stable ID exceeds 100 characters' } }) : route.fulfill({ json: [savedScenario] });
+          ? route.fulfill({ status: 400, json: { error: 'Stable ID exceeds 100 characters' } }) : read(route, [savedScenario]);
       });
       await login(page); await openTestCases(page, options);
       await expect(page.getByRole('heading', { name: 'Saved case' })).toBeVisible();
@@ -205,10 +210,10 @@ export const dashboardScenarioCases: { name: string; run: (page: Page, options?:
       const fixture = options.fixture ?? defaultFixture;
       const login = options.login ?? defaultLogin;
       await fixture(page);
-      await page.route('**/api/scenarios', async route => {
+      await page.route(scenarioRoute, async route => {
         await delayScenarioRoute('dashboard-scenario-publish', options);
         return route.request().method() === 'POST'
-          ? route.fulfill({ status: 400, json: { error: 'Stable ID exceeds 100 characters' } }) : route.fulfill({ json: [] });
+          ? route.fulfill({ status: 400, json: { error: 'Stable ID exceeds 100 characters' } }) : read(route, []);
       });
       await login(page); await openTestCases(page, options);
       await expect(page.getByText('No test cases yet.')).toBeVisible();
@@ -228,11 +233,11 @@ export const dashboardScenarioCases: { name: string; run: (page: Page, options?:
       const fixture = options.fixture ?? defaultFixture;
       const login = options.login ?? defaultLogin;
       await fixture(page); let reject = true;
-      await page.route('**/api/scenarios', async route => {
+      await page.route(scenarioRoute, async route => {
         await delayScenarioRoute('dashboard-scenario-publish', options);
         return route.request().method() === 'POST'
           ? (reject ? route.fulfill({ status: 400, json: { error: 'Stable ID exceeds 100 characters' } }) : route.fulfill({ json: savedScenario }))
-          : route.fulfill({ json: [] });
+          : read(route, []);
       });
       await login(page); await openTestCases(page, options);
       await expect(page.getByText('No test cases yet.')).toBeVisible();

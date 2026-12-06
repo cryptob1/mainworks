@@ -102,6 +102,8 @@ for (const width of [1280, 390]) {
       await nav.getByRole('link', { name: /^Delivery(\s+\d+)?$/ }).click();
       const sectionTabs = page.getByRole('navigation', { name: 'Pages in this section' });
       await sectionTabs.getByRole('button', { name: 'Test cases', exact: true }).click();
+      // The library also lists every case file on the served main; the search narrows it to this one, opened.
+      await page.getByRole('searchbox', { name: 'Search test cases' }).fill('dashboard-plain-human-request-choices-and-stall-alarm-recovery');
       await expect(page.locator('.scenario-card')).toHaveCount(1, { timeout: 15_000 });
       // Its text wraps inside the card rather than running past the right edge.
       expect(await page.locator('.scenario-card').evaluate(card => card.scrollWidth - card.clientWidth), 'the test case fits its card').toBeLessThanOrEqual(0);

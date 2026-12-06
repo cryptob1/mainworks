@@ -1,5 +1,6 @@
-import { readdir, readFile } from 'node:fs/promises';
-import { basename, extname, join } from 'node:path';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, dirname, extname, join } from 'node:path';
 import { z } from 'zod';
 
 /**
@@ -181,6 +182,31 @@ async function inspectCases(root: string, directory = caseDirectory) {
     try { cases.push(await loadCase(root, file)); } catch (error) { invalid.push({ id: basename(name, '.json'), file, error: (error as Error).message }); }
   }
   return { cases, invalid };
+}
+
+/**
+ * GY-5030: every case under e2e/cases/ as `commit` defines it, read through `git` (stdout of `git ARGS`)
+ * into a temporary copy: the valid cases, sorted by id, and each malformed file with why. None when
+ * the commit holds no case directory.
+ */
+export async function casesAt(git: (args: readonly string[]) => Promise<string>, commit: string) {
+  const paths = (await git(['ls-tree', '-r', '--name-only', commit, '--', `${caseDirectory}/`])).split('\n').filter(path => path.endsWith('.json'));
+  if (!paths.length) return { cases: [], invalid: [] };
+  // One `git grep` for every line of every file (`COMMIT:PATH\0LINE`), not one `git show` per file: hundreds of cases read in well under a second.
+  const text = new Map(paths.map(path => [path, '']));
+  const listed = await git(['-c', 'grep.lineNumber=false', '-c', 'grep.column=false', 'grep', '--null', '--no-color', '-I', '-e', '', commit, '--', `${caseDirectory}/`]);
+  for (const line of listed.split('\n')) {
+    const at = line.indexOf('\0'), path = line.slice(commit.length + 1, at);
+    if (at > 0 && text.has(path)) text.set(path, `${text.get(path)}${line.slice(at + 1)}\n`);
+  }
+  const dir = await mkdtemp(join(tmpdir(), 'gy-cases-'));
+  try {
+    for (const [path, source] of text) {
+      await mkdir(dirname(join(dir, path)), { recursive: true });
+      await writeFile(join(dir, path), source);
+    }
+    return await inspectCases(dir);
+  } finally { await rm(dir, { recursive: true, force: true }); }
 }
 
 /** Every case under `directory` (relative to `root`), sorted by id; any malformed file refuses the whole read. */

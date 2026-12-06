@@ -97,6 +97,7 @@ export function fixtureApi(path, role = 'admin') {
   if (route === 'delivery') return { environments: [], releases: [], rollbacks: [], now: at(0) };
   if (route.startsWith('validation')) return { requests: [], candidates: [], nextCursor: null };
   if (route === 'operator-agents') return [];
+  if (route === 'scenarios/library') return { commit: null, cases: [], invalid: [] };
   return [];
 }
 

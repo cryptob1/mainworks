@@ -46,11 +46,12 @@ const scenarios = [{
   ],
   expected: ['Build the shop exits 0', 'GET /healthz returns 200'], revision: 1, hash: 'h', createdAt: new Date().toISOString(), createdBy: 'operator',
 }];
+const library = { commit: null, invalid: [], cases: scenarios.map(({ createdAt, createdBy, ...entry }) => ({ ...entry, source: 'repository', revisions: scenarios, runs: { count: 0, latest: null, flaky: false, flakyReason: null } })) };
 
 async function open(page: Page, width: number) {
   await page.setViewportSize({ width, height: 900 });
   const now = Date.now(), work = shipped(now);
-  await openSignedIn(page, { work, now, status: { actor: { id: 'operator', role: 'admin', sessionKind: 'human' } }, routes: { tests: testsRead, scenarios } });
+  await openSignedIn(page, { work, now, status: { actor: { id: 'operator', role: 'admin', sessionKind: 'human' } }, routes: { tests: testsRead, scenarios, 'scenarios/library': library } });
   await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible();
 }
 const goTo = async (page: Page, hash: string) => { await page.evaluate(next => { location.hash = next; }, hash); };

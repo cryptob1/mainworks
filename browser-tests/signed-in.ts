@@ -43,6 +43,7 @@ export async function installApiFixture(page: Page, options: ApiFixtureOptions =
       if (path === 'work-snapshot') return route.fulfill({ json: { work, now: iso, jobs: [] } });
       if (path === 'board') return route.fulfill({ json: boardFromStatus(work, typeof rawNow === 'number' ? rawNow : Date.parse(rawNow), null) });
       if (path === 'work') return route.fulfill({ json: work });
+      if (path === 'scenarios/library') return route.fulfill({ json: { commit: null, cases: [], invalid: [] } });
       if (/^work\/[^/]+$/.test(path)) {
         const key = path.slice(5);
         return route.fulfill({ json: work.find((w: any) => w.id === key || w.key === key) ?? {} });
