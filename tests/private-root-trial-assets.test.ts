@@ -13,7 +13,7 @@ async function postgresHarness(allocation: string, root: string, modules = join(
   const helpers = join(allocation, 'tests/helpers');
   await mkdir(helpers, { recursive: true });
   for (const name of ['postgres.ts', 'temp-dirs.ts']) await copyFile(new URL(`./helpers/${name}`, import.meta.url), join(helpers, name));
-  await symlink(join(root, 'src'), join(allocation, 'src'));
+  for (const name of ['src', 'bin']) await symlink(join(root, name), join(allocation, name));
   await symlink(modules, join(allocation, 'node_modules'));
   await writeFile(join(allocation, 'package.json'), '{"type":"module"}');
   return join(helpers, 'postgres.ts');
