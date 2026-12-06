@@ -67,7 +67,7 @@ const recordedSql = "SELECT COALESCE((SELECT MAX(version) FROM mainworks_schema)
 const recordedRow = (row: { version: unknown; release: string | null; digest: string | null }): RecordedMigration => ({ version: Number(row.version), release: row.release, ...recordedMigrationDigests(row.digest) });
 
 /** The recorded generation and what it says about the migration that ran, read without any lock a replica holds; null before the first migration. */
-async function recordedMigration(pool: Pool): Promise<RecordedMigration | null> {
+export async function recordedMigration(pool: Pick<Pool, 'query'>): Promise<RecordedMigration | null> {
   const table = (await pool.query("SELECT to_regclass('mainworks_schema') AS oid")).rows[0].oid;
   if (!table) { const previous = await readPreviousSchema(pool); return previous ? recordedRow(previous) : null; }
   return recordedRow((await pool.query(recordedSql)).rows[0]);

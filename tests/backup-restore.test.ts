@@ -1,3 +1,4 @@
+import { backupFormat } from '../bin/legacy-names.mjs';
 import { before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -137,7 +138,7 @@ test('the documented backup and restore exercise preserves assignments, history,
 
   const backup = await createBackup(source.pool);
   assert.ok(backup.sequences.some(s => s.name.endsWith('delivery_observations_seq_seq') && s.value === 1), 'the observation sequence travels with the backup');
-  assert.equal(backup.schemaVersion, schemaVersion); assert.equal(verifyBackup(backup).format, 'mainworks-backup-v1');
+  assert.equal(backup.schemaVersion, schemaVersion); assert.equal(verifyBackup(backup).format, backupFormat);
   assert.deepEqual(Object.fromEntries(backup.tables.map(t => [t.name, t.rows.length])), await ledgerCounts(source.pool));
 
   // A restore needs a migrated, empty target; nothing else is accepted.

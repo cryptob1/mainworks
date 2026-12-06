@@ -11,7 +11,6 @@ import { git } from './helpers/git-repo.js';
 import { commitFiles, preflightRepo, runComplete as runCompleteCli, stubContext, writeFiles } from './helpers/complete-preflight.js';
 import { workFixture } from './helpers/work-fixture.js';
 
-import { legacyName as oldNameWord } from '../bin/legacy-names.mjs';
 
 test('integration:complete-checks-relative-imports — complete refuses a head adding a missing relative import with the failing file and first failing line under 10s, and submits a clean head', async () => {
   // Seed a head that adds a missing relative import.

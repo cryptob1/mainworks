@@ -17,3 +17,5 @@ export function migrateBrowserStorage(storage: Storage): void;
 export function installedConfigPath(root: string, exists: (path: string) => boolean): string;
 export const migrateSchemaNamesSql: string;
 export function readPreviousSchema(db: { query(sql: string): Promise<{ rows: any[] }> }): Promise<{ version: unknown; release: string | null; digest: string | null } | null>;
+export const backupFormat: string;
+export const backupVersionField: string;

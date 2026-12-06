@@ -1,3 +1,4 @@
+import { backupFormat, backupVersionField } from '../bin/legacy-names.mjs';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { open, readFile, rm } from 'node:fs/promises';
@@ -6,7 +7,7 @@ import type pg from 'pg';
 import { advisoryLocks, ledgerOrder, ledgerSeeded, ledgerSequences, ledgerTables } from './store.js';
 import { releaseInfo, schemaVersion } from './release.js';
 import { retiredTables } from './store/schema.js';
-import { retryDeadlocks } from './store/migration-locks.js';
+import { recordedMigration, retryDeadlocks } from './store/migration-locks.js';
 
 /**
  * A logical, versioned backup of the whole coordination ledger, taken from one consistent
@@ -25,7 +26,10 @@ import { retryDeadlocks } from './store/migration-locks.js';
  * A backup is sensitive. It holds private validation artifacts, evidence and hashed
  * credentials; keep it where the database itself is allowed to be.
  */
-const backupFormat = 'mainworks-backup-v1';
+// Older releases restore what this one writes (rollback), so the file keeps the format id and
+// version field they read; inside, the version is mainworksVersion.
+const toDisk = <T extends { mainworksVersion?: unknown }>({ mainworksVersion, ...rest }: T) => ({ ...rest, [backupVersionField]: mainworksVersion });
+const fromDisk = (raw: any) => { if (!raw || typeof raw !== 'object' || !(backupVersionField in raw)) return raw; const { [backupVersionField]: mainworksVersion, ...rest } = raw; return { ...rest, mainworksVersion }; };
 const tableName = z.enum([...ledgerTables, ...retiredTables]);
 export const backupSchema = z.object({
   format: z.literal(backupFormat),
@@ -45,12 +49,12 @@ const canonical = (value: unknown): string =>
   : JSON.stringify(value) ?? 'null';
 export const backupDigest = (backup: Omit<Backup, 'digest'>) => {
   const { digest: _omitted, ...rest } = backup as Backup; void _omitted;
-  return `sha256:${createHash('sha256').update(canonical(rest)).digest('hex')}`;
+  return `sha256:${createHash('sha256').update(canonical(toDisk(rest))).digest('hex')}`;
 };
 
 /** Verify a backup document without touching any database. */
 export function verifyBackup(input: unknown): Backup {
-  const backup = backupSchema.parse(input);
+  const backup = backupSchema.parse(fromDisk(input));
   if (backupDigest(backup) !== backup.digest) throw new Error('Backup digest does not match its contents; the file is corrupt or was edited');
   if (backup.schemaVersion > schemaVersion) throw new Error(`Backup was taken at schema generation ${backup.schemaVersion}, newer than this release supports (${schemaVersion}); restore it with the release that took it`);
   const names = backup.tables.map(t => t.name);
@@ -59,11 +63,11 @@ export function verifyBackup(input: unknown): Backup {
 }
 
 /*
- * GY-3538: the backup file, streamed. The mainworks-backup-v1 document `verifyBackup` reads,
+ * GY-3538: the backup file, streamed. The backup document `verifyBackup` reads,
  * laid out one row per line, so neither the backup, its verification nor its restore
  * holds the ledger in memory, and a ledger of many gigabytes backs up and restores:
  *
- *   {"format":…,"takenAt":…,"mainworksVersion":…,"schemaVersion":…,"sequences":[…],"tables":[
+ *   {"format":…,"takenAt":…,"<version field>":…,"schemaVersion":…,"sequences":[…],"tables":[
  *   {"name":"events","rows":[
  *   ROW
  *   ,ROW
@@ -79,7 +83,7 @@ const tablesOpen = '"tables":[';
 type Header = Omit<Backup, 'tables' | 'digest'>;
 const headerSchema = backupSchema.omit({ tables: true, digest: true });
 /** The canonical bytes before the tables and after them, in the digest's sorted key order. */
-const digestHead = (header: Header) => `{"format":${JSON.stringify(header.format)},"mainworksVersion":${JSON.stringify(header.mainworksVersion)},"schemaVersion":${header.schemaVersion},"sequences":${canonical(header.sequences)},"tables":[`;
+const digestHead = (header: Header) => `{"format":${JSON.stringify(header.format)},"${backupVersionField}":${JSON.stringify(header.mainworksVersion)},"schemaVersion":${header.schemaVersion},"sequences":${canonical(header.sequences)},"tables":[`;
 const digestTail = (header: Header) => `],"takenAt":${JSON.stringify(header.takenAt)}}`;
 /** Rows a restore inserts per statement, and the bytes that close a chunk early. */
 const restoreChunkRows = 500, restoreChunkBytes = 1_000_000;
@@ -92,7 +96,7 @@ export async function writeBackupFile(pool: pg.Pool, file: string) {
     await db.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     await db.query('SET LOCAL statement_timeout = 0');
     await db.query('SELECT pg_advisory_xact_lock_shared($1)', [advisoryLocks.backup]);
-    const current = Number((await db.query('SELECT COALESCE(MAX(version),0) AS version FROM mainworks_schema')).rows[0].version);
+    const current = (await recordedMigration(db))?.version ?? 0;
     if (current < 1) throw new Error('Database has no recorded schema generation; run the migration first, then back up');
     if (current > schemaVersion) throw new Error(`Database schema generation ${current} is newer than this release supports (${schemaVersion}); back it up with a release at generation ${current} or newer`);
     const takenAt = (await db.query('SELECT clock_timestamp() AS now')).rows[0].now.toISOString();
@@ -110,7 +114,7 @@ export async function writeBackupFile(pool: pg.Pool, file: string) {
     }
     const header: Header = { format: backupFormat, takenAt, mainworksVersion: releaseInfo().version, schemaVersion: current, sequences };
     const hash = createHash('sha256').update(digestHead(header));
-    await out.write(`${JSON.stringify(header).slice(0, -1)},${tablesOpen}\n`);
+    await out.write(`${JSON.stringify(toDisk(header)).slice(0, -1)},${tablesOpen}\n`);
     const rows: Record<string, number> = {};
     for (const [index, name] of presentTables.entries()) {
       const start = `${index ? ',' : ''}{"name":${JSON.stringify(name)},"rows":[`;
@@ -177,7 +181,7 @@ export async function verifyBackupFile(file: string) {
   for await (const line of fileLines(file)) {
     if (!header) {
       const { tables: _tables, ...rest } = JSON.parse(`${line}]}`); void _tables;
-      header = headerSchema.parse(rest);
+      header = headerSchema.parse(fromDisk(rest));
       hash.update(digestHead(header));
     } else if (line.startsWith('],"digest":')) {
       const digest = String(JSON.parse(`{${line.slice(2)}`).digest);

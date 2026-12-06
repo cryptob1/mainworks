@@ -139,3 +139,7 @@ export async function readPreviousSchema(db) {
     if (!found) return null;
     return (await db.query(`SELECT COALESCE(MAX(version),0) AS version, (SELECT ${legacyName}_version FROM ${legacyName}_schema ORDER BY version DESC LIMIT 1) AS release, obj_description(to_regclass('${legacyName}_schema'),'pg_class') AS digest FROM ${legacyName}_schema`)).rows[0];
 }
+
+/** Backups stay readable by the releases before the rename, which a rollback restores with. */
+export const backupFormat = `${legacyName}-backup-v1`;
+export const backupVersionField = `${legacyName}Version`;

@@ -8,7 +8,7 @@ import { StaleWrite, lockItem, staleWriteAttempts, type StoreTransactionOptions 
 import { assertSavable, noteSaved } from './locked-read.js';
 import { workDocument } from './bounded-snapshot.js';
 ;
-import { runStartupMigration } from './migration-locks.js';
+import { recordedMigration, runStartupMigration } from './migration-locks.js';
 // The startup migration's engine lives beside its locks and its recorded state (migration-locks.ts);
 // the lock budget stays exported here with the store that applies it.
 ;
@@ -105,7 +105,8 @@ export class Store {
    * migrate` Job) still completes.
    */
   async init(options: { lockTimeoutMs?: number; attemptLockTimeoutMs?: number } = {}) { return runStartupMigration(this.pool, options); }
-  async schema() { return Number((await this.pool.query('SELECT COALESCE(MAX(version),0) AS version FROM mainworks_schema')).rows[0].version); }
+  /** The recorded schema generation, also on a database an install created under the old names and not yet migrated. */
+  async schema() { return (await recordedMigration(this.pool))?.version ?? 0; }
   /** Resolves once every connection of all three pools has closed (GY-483), so the database may be stopped right after. */
   async close() { await Promise.all([closePool(this.pool, 'main'), closePool(this.leasePool, 'lease'), closePool(this.reportPool, 'report')]); }
   /**
