@@ -33,9 +33,9 @@ test('e2e:master-page-terminal — the operator types into the master pane live;
   const site = await temporaryDirectory('master-terminal');
   const log = join(site, 'herdr.log');
   // The server serves ./dist: the bundle Playwright's web server built.
-  await symlink(process.env.GRAPHYARD_BROWSER_DIST!, join(site, 'dist'));
+  await symlink(process.env.MAINWORKS_BROWSER_DIST!, join(site, 'dist'));
   const child = fork(resolve('tests/helpers/terminal-server.ts'), [database.url, site], { execArgv: ['--import', 'tsx'], stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-    env: { ...process.env, PATH: `${stub}${delimiter}${process.env.PATH}`, HERDR_STUB_LOG: log, GRAPHYARD_HERDR_CONFIG_HOME: '', GRAPHYARD_HERDR_SESSION: '' } });
+    env: { ...process.env, PATH: `${stub}${delimiter}${process.env.PATH}`, HERDR_STUB_LOG: log, MAINWORKS_HERDR_CONFIG_HOME: '', MAINWORKS_HERDR_SESSION: '' } });
   const [{ url }] = await once(child, 'message') as [{ url: string }];
   const calls = async () => (await readFile(log, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
   const rows = (page: Page) => page.locator('.xterm-rows');
@@ -67,7 +67,7 @@ test('e2e:master-page-terminal — the operator types into the master pane live;
 
     // A reader's session sees the same screen, read-only: what it types never reaches the pane.
     const reader = await browser.newPage(); await serveXterm(reader);
-    await reader.addInitScript(() => sessionStorage.setItem('graphyard-token', 'test-reader'));
+    await reader.addInitScript(() => sessionStorage.setItem('mainworks-token', 'test-reader'));
     await reader.goto(`${url}/#master/live`);
     await expect(rows(reader)).toContainText('screen of w1:master', settled);
     await expect(reader.getByRole('status')).toContainText('View only', settled);

@@ -101,16 +101,16 @@ async function moveAside(path: string, names: string[], aside: string) {
   }
 }
 
-/** Where a reused path's unrecorded untracked files go (GY-1274): `<common git dir>/graphyard-preserved/<worktree>/<time>`, which outlives the worktree's own git dir; an unresolvable git dir rejects before anything changes. */
+/** Where a reused path's unrecorded untracked files go (GY-1274): `<common git dir>/mainworks-preserved/<worktree>/<time>`, which outlives the worktree's own git dir; an unresolvable git dir rejects before anything changes. */
 async function keptDirectory(run: ChildRun, holderPath: string, at: string): Promise<string> {
   const common = String(await run('git', ['-C', holderPath, 'rev-parse', '--path-format=absolute', '--git-common-dir'])).trim();
   if (!common) throw new Error(`Cannot keep the untracked files of ${holderPath}: git named no common git dir for it`);
-  return resolve(common, 'graphyard-preserved', basename(holderPath), at.replace(/[:.]/g, '-'));
+  return resolve(common, 'mainworks-preserved', basename(holderPath), at.replace(/[:.]/g, '-'));
 }
 
 /**
  * Free the item's branch for a new attempt's worktree (GY-860 AC-1). When a session worktree
- * directly under `.graphyard/worktrees` holds it — checked out, or stopped inside a rebase naming
+ * directly under `.mainworks/worktrees` holds it — checked out, or stopped inside a rebase naming
  * it, a merge, a squash merge, a cherry-pick or a revert — its state is captured, the operation
  * ended and its HEAD detached, so `git worktree add` succeeds. Any other checkout is never touched
  * (GY-1059), nor a stopped `git am` (left to the GY-1078 reclaim); the branch ref never moves. A

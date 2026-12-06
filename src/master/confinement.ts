@@ -1,3 +1,4 @@
+import { legacyName } from '../../bin/legacy-names.mjs';
 // Concern: OS-level host filesystem and coordinator confinement for every launched role.
 import { PRODUCT_NAME } from '../model/product.js';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
@@ -136,7 +137,7 @@ export interface CredentialMask {
 
 /** Default host user personal credentials, package-manager tokens (GY-3248), and cursor sign-in (GY-3329). */
 export const hostCredentialPaths = (home = homedir()): string[] =>
-  ['.config/mainworks/login-home.token', '.config/graphyard/login-home.token', '.ssh', '.config/gh', '.config/cursor', '.cursor', '.git-credentials', '.netrc', '.docker/config.json', '.aws', '.config/gcloud', '.azure', '.kube', '.railway', '.config/railway',
+  ['.config/mainworks/login-home.token', `.config/${legacyName}/login-home.token`, '.ssh', '.config/gh', '.config/cursor', '.cursor', '.git-credentials', '.netrc', '.docker/config.json', '.aws', '.config/gcloud', '.azure', '.kube', '.railway', '.config/railway',
     '.npmrc', '.yarnrc', '.yarnrc.yml', '.pypirc', '.gem/credentials', '.cargo/credentials', '.cargo/credentials.toml'].map(path => join(home, path));
 
 type MaskConfig = { cliPath?: string; credentialFile?: string; confinement?: { maskPaths?: readonly string[] }; environments?: readonly { home: string }[]; run?: { mergeWriter?: { deployKeyFile?: string; tokenFile?: string } }; upstream?: { url?: string; credentialFile?: string }; loginHome?: { tokenFile?: string } };
@@ -253,10 +254,10 @@ export async function assertCredentialsMasked(wrapper: readonly string[], input:
 const sessionMask = (root: string, mask: CredentialMask | undefined): CredentialMask | undefined =>
   mask && { ...mask, hostPaths: [...(mask.hostPaths ?? []), ...repositoryConfinementPaths(root, 'maskPaths')] };
 
-/** Absolute or `~/` paths declared under `confinement.<key>` in the repository's `graphyard.json`; unreadable adds none (GY-3228, GY-3384). */
+/** Absolute or `~/` paths declared under `confinement.<key>` in the repository's `mainworks.json`; unreadable adds none (GY-3228, GY-3384). */
 const repositoryConfinementPaths = (root: string, key: 'maskPaths' | 'readonlyPaths'): string[] => {
   try {
-    const declared = JSON.parse(readFileSync(join(root, 'graphyard.json'), 'utf8'))?.confinement?.[key];
+    const declared = JSON.parse(readFileSync(join(root, 'mainworks.json'), 'utf8'))?.confinement?.[key];
     return (Array.isArray(declared) ? declared : []).filter((path): path is string => typeof path === 'string')
       .map(path => path.startsWith('~/') ? join(homedir(), path.slice(2)) : path).filter(isAbsolute);
   } catch { return []; }
@@ -276,7 +277,7 @@ const siblingMaskEntries = (root: string, declared: readonly string[], mounted: 
 const keptCredentialPaths = (mask: CredentialMask | undefined): string[] => existingCanonical(mask?.own);
 
 export const secretsBusPath = (uid: number | undefined = process.getuid?.(), env: NodeJS.ProcessEnv = process.env): string | null =>
-  setting('SECRETS_BUS', env) || (env.XDG_RUNTIME_DIR ? join(env.XDG_RUNTIME_DIR, 'graphyard-secrets-bus') : uid === undefined ? null : `/run/user/${uid}/graphyard-secrets-bus`);
+  setting('SECRETS_BUS', env) || (env.XDG_RUNTIME_DIR ? join(env.XDG_RUNTIME_DIR, 'mainworks-secrets-bus') : uid === undefined ? null : `/run/user/${uid}/mainworks-secrets-bus`);
 
 /** Host process-launch channels (systemd, dbus, docker, herdr, ssh-agent) to mask in the namespace. */
 export const hostProcessLaunchTargets = (uid: number | undefined = process.getuid?.(), env: NodeJS.ProcessEnv = process.env): { directories: string[]; busSockets: string[]; secretsBus: string | null } => {
@@ -341,7 +342,7 @@ export function readOnlyMountWrapper(input: { coordinatorRoot: string; sessionDi
   const adminDirectory = sessionGitAdminDirectory(directory, root);
   const sharedDirectories = [
     join(gitDir, 'objects'), ...(adminDirectory ? [adminDirectory] : [join(gitDir, 'worktrees')]), join(gitDir, 'refs', 'remotes'), join(gitDir, 'logs', 'refs', 'remotes'),
-    join(gitDir, 'refs', 'heads', 'graphyard'), join(gitDir, 'logs', 'refs', 'heads', 'graphyard'),
+    join(gitDir, 'refs', 'heads', 'mainworks'), join(gitDir, 'logs', 'refs', 'heads', 'mainworks'),
   ].filter(isDirectoryPath);
   const fetchHead = join(checkoutWorktreeAdminDirectory(root) ?? gitDir, 'FETCH_HEAD');
   const shared = [...sharedDirectories, ...(existsSync(fetchHead) && !isDirectoryPath(fetchHead) ? [fetchHead] : [])];
@@ -394,7 +395,7 @@ export function readOnlyMountWrapper(input: { coordinatorRoot: string; sessionDi
 export const confinementRefusalText = (kind: string, coordinatorRoot: string, problem: { platform?: string; bwrapMissing?: boolean; seatbeltMissing?: boolean; namespaces?: boolean; undetermined?: string; gitDirectory?: string }): string => {
   const head = `A ${kind} session cannot be launched with the coordinator checkout at ${coordinatorRoot} unwritable at the OS level`;
   if (problem.gitDirectory) return `${head}: the Git directory it writes through cannot be resolved — ${problem.gitDirectory}. Mainworks never starts a session unconfined; repair the checkout (git worktree repair) so its .git names its Git directory.`;
-  if (problem.undetermined) return `${head}: ${problem.undetermined} Mainworks never starts a session unconfined; run the launcher through its own bin/graphyard.mjs from the checkout it serves, so every launch carries the confinement.`;
+  if (problem.undetermined) return `${head}: ${problem.undetermined} Mainworks never starts a session unconfined; run the launcher through its own bin/mainworks.mjs from the checkout it serves, so every launch carries the confinement.`;
   const own = 'the outer filesystem and socket boundary is required for every runtime';
   if (problem.platform) return `${head}: the read-only mount namespace it would run in needs Linux or macOS, this host is ${problem.platform}, ${own}. Mainworks never starts a session unconfined; run sessions on a Linux host with bubblewrap available or on macOS.`;
   if (problem.seatbeltMissing) return `${head}: /usr/bin/sandbox-exec (Seatbelt) is missing ${own}. Mainworks never starts a session unconfined; run sessions on a macOS that ships sandbox-exec.`;
@@ -402,7 +403,7 @@ export const confinementRefusalText = (kind: string, coordinatorRoot: string, pr
   return `${head}: this host refuses the unprivileged namespaces bubblewrap needs, ${own}. Mainworks never starts a session unconfined; allow unprivileged user namespaces on this host with bubblewrap available.`;
 };
 
-export const masterConfinementVariable = 'GRAPHYARD_CONFINEMENT';
+export const masterConfinementVariable = 'MAINWORKS_CONFINEMENT';
 export const insideMasterConfinement = (env: NodeJS.ProcessEnv = process.env) => setting(masterConfinementVariable, env) === 'master';
 
 export const mountNamespaceNegativeTtlMs = 5 * 60_000;

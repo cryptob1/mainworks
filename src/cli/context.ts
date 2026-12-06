@@ -42,7 +42,7 @@ export interface ReleaseIdentity { version: string; released: boolean; commit: s
 /** GY-3317: the refusal of a CLI that can read no release of its own: the file it looked for, and the command that records it. */
 const unreadableReleaseMessage = (root: string) => {
   const file = releaseIdentityPath(root);
-  return `This CLI cannot read its own release: ${root} is no readable Git checkout and ${file} is missing or invalid; repair it with: ${shellQuote(process.execPath)} ${shellQuote(join(root, 'bin', 'graphyard.mjs'))} upgrade --repair-identity`;
+  return `This CLI cannot read its own release: ${root} is no readable Git checkout and ${file} is missing or invalid; repair it with: ${shellQuote(process.execPath)} ${shellQuote(join(root, 'bin', 'mainworks.mjs'))} upgrade --repair-identity`;
 };
 
 /**
@@ -105,11 +105,11 @@ export interface CliContext {
   individualToken(): Promise<string | undefined>;
   individualHostId(): string;
   activeCliPath(): Promise<string>;
-  /** GRAPHYARD_REPOSITORY_ROOT when set, else the Git toplevel of the current working directory. */
+  /** MAINWORKS_REPOSITORY_ROOT when set, else the Git toplevel of the current working directory. */
   repositoryRoot(): string;
 }
 
-export const cliPath = fileURLToPath(new URL('../../bin/graphyard.mjs', import.meta.url));
+export const cliPath = fileURLToPath(new URL('../../bin/mainworks.mjs', import.meta.url));
 
 /**
  * Resolve the connection and credential for one invocation. The master and the host
@@ -150,7 +150,7 @@ export async function createContext(command: string, id: string | undefined, arg
   const api = async (path: string, data?: unknown, requestId = setting('REQUEST_ID') ?? randomUUID()) => {
     await checkRelease();
     const token = await individualToken();
-    if (!token) throw new Error('Set GRAPHYARD_TOKEN to your individual credential');
+    if (!token) throw new Error('Set MAINWORKS_TOKEN to your individual credential');
     const url = `${base}/api/${path}`;
     const request = { method: data === undefined ? 'GET' : 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'Idempotency-Key': requestId }, body: data === undefined ? undefined : JSON.stringify(data) };
     // The 60 s reconnect window opens at the first failed connection, not when the request was sent:
@@ -200,7 +200,7 @@ export async function createContext(command: string, id: string | undefined, arg
     individualHostId: () => hostIdSchema.parse(setting('HOST_ID') ?? connection?.hostId ?? hostname()),
     activeCliPath: async () => {
       const selected = setting('CLI') ?? cliPath;
-      if (!selected.trim()) throw new Error('GRAPHYARD_CLI must name an existing launcher');
+      if (!selected.trim()) throw new Error('MAINWORKS_CLI must name an existing launcher');
       try {
         const path = await realpath(resolve(selected));
         if (!(await stat(path)).isFile()) throw new Error();

@@ -20,7 +20,7 @@ test('unit:gate-filed-item-pins-cause — a flake, known red or diagnostic filin
   assert.equal(pinningProof('known-red:test:tests/board-queue.test.ts'), 'unit:board-queue-pinned');
   assert.equal(pinningProof('flake:e2e:sign-in'), 'unit:e2e-sign-in-pinned');
   assert.equal(pinningProof('diagnostic:build'), 'unit:build-pinned');
-  const item = gateFiledItem({ key: 'flake:e2e:sign-in', title: 'Flaky check on main: e2e:sign-in', description: 'd' }, 'main', 'cryptob1/graphyard');
+  const item = gateFiledItem({ key: 'flake:e2e:sign-in', title: 'Flaky check on main: e2e:sign-in', description: 'd' }, 'main', 'cryptob1/mainworks');
   assert.equal(item.type, 'bug');
   assert.deepEqual(item.criteria.map(criterion => criterion.proofs), [['unit:e2e-sign-in-pinned'], ['manual:batch-gate-repaired', 'e2e:create-work-item']]);
 });
@@ -38,7 +38,7 @@ async function repository() {
   const write = (path: string, content: string) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), content); };
   const { head: base } = await gitRepo({ root, files: {
     'package.json': JSON.stringify({ name: 'fixture', scripts: { build: 'true', test: 'node test.js' } }),
-    'graphyard.json': JSON.stringify({ delivery: policy, e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'node serve.js', url: `http://127.0.0.1:${servePort}`, readySeconds: 10 } } }),
+    'mainworks.json': JSON.stringify({ delivery: policy, e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'node serve.js', url: `http://127.0.0.1:${servePort}`, readySeconds: 10 } } }),
     'serve.js': `require('node:http').createServer((q, r) => { r.writeHead(200, {'Content-Type':'application/json'}); r.end(JSON.stringify({ created: true })); }).listen(${servePort}, '127.0.0.1');\n`,
     'e2e/cases/create-work-item.json': JSON.stringify({ id: 'create-work-item', title: 'Create a work item', target: 'any', required: false,
       steps: [{ kind: 'http', method: 'GET', path: '/', status: 200, expect: [{ path: 'created', equals: true }] }] }),
@@ -65,12 +65,12 @@ const run: ChildRun = async (command, args, options) => {
 async function merge(repo: Awaited<ReturnType<typeof repository>>, criteria: Work['criteria']) {
   const reads = mergeWriterReads(config, repo.root, run, { base: await temporaryDirectory('gate-filed-trials', tmpdir()), record: async () => {}, environment: { PATH: process.env.PATH! } });
   const ports = mergePortsFixture({ now: () => Date.parse('2030-01-01T00:00:00Z'), fetch: async () => repo.base, merge: reads.merge, trial: reads.trial });
-  const work = workFixture({ id: 'w-3160', key: 'GY-3160', type: 'bug', title: filing.title, candidate: { sha: repo.head, baseSha: repo.base, pr: 1, branch: 'graphyard/gy-3160-1', author: 'worker' }, submission: { epoch: 1, pr: 1 }, criteria });
+  const work = workFixture({ id: 'w-3160', key: 'GY-3160', type: 'bug', title: filing.title, candidate: { sha: repo.head, baseSha: repo.base, pr: 1, branch: 'mainworks/gy-3160-1', author: 'worker' }, submission: { epoch: 1, pr: 1 }, criteria });
   return mergeOne(ports, work);
 }
 
 test('e2e:pipeline-gate-filed-item-merges — a gate-filed item whose head adds its pinning test merges', { timeout: 300_000 }, async () => {
   const repo = await repository();
-  const filed = await merge(repo, gateFiledItem(filing, 'main', 'cryptob1/graphyard').criteria as Work['criteria']);
+  const filed = await merge(repo, gateFiledItem(filing, 'main', 'cryptob1/mainworks').criteria as Work['criteria']);
   assert.equal(filed.outcome, 'merged', JSON.stringify(filed));
 });

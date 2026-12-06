@@ -18,39 +18,39 @@ test('unit:loop-restarts-stale-deploy-unit — the loop restarts the deploy unit
   const { readDeployUnitProcess, runDaemon } = await import('../src/daemon/run.js');
   // The deploy unit is read from the loop's cgroup sibling: the watch's cli.ts names the code it loaded; any other process is a pass.
   const files: Record<string, string> = {
-    '/proc/self/cgroup': '0::/user.slice/user-1000.slice/user@1000.service/app.slice/graphyard-master.service\n',
-    '/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/graphyard-deploy.service/cgroup.procs': '10\n11\n',
-    '/proc/10/cmdline': ['/usr/bin/node', '/install/bin/graphyard.mjs', 'upgrade', '--watch', '--checkout', '/install/deploy/src'].join('\0'),
+    '/proc/self/cgroup': '0::/user.slice/user-1000.slice/user@1000.service/app.slice/mainworks-master.service\n',
+    '/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/mainworks-deploy.service/cgroup.procs': '10\n11\n',
+    '/proc/10/cmdline': ['/usr/bin/node', '/install/bin/mainworks.mjs', 'upgrade', '--watch', '--checkout', '/install/deploy/src'].join('\0'),
     '/proc/11/cmdline': ['/usr/bin/node', '--import', 'tsx', `/install/cli-releases/${old}/src/cli.ts`, 'upgrade', '--watch', '--checkout', '/install/deploy/src'].join('\0'),
   };
   const read = (file: string) => { if (!(file in files)) throw new Error(`ENOENT ${file}`); return files[file]!; };
   const commitOf = (root: string) => root.split('/').at(-1)!;
-  assert.deepEqual(readDeployUnitProcess(read, commitOf), { unit: 'graphyard-deploy.service', commit: old, busy: false });
-  files['/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/graphyard-deploy.service/cgroup.procs'] = '10\n11\n12\n';
+  assert.deepEqual(readDeployUnitProcess(read, commitOf), { unit: 'mainworks-deploy.service', commit: old, busy: false });
+  files['/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/mainworks-deploy.service/cgroup.procs'] = '10\n11\n12\n';
   files['/proc/12/cmdline'] = ['npm', 'ci'].join('\0');
   assert.equal(readDeployUnitProcess(read, commitOf)?.busy, true, 'a pass child (npm ci) means a deploy pass is in progress');
   assert.equal(readDeployUnitProcess(() => { throw new Error('no cgroup'); }), null);
 
   const { directory: root, config } = await loopConfigWithToken('stale-deploy-unit', { url: 'http://127.0.0.1:5', cliPath: '/bin/true', autoMerge: true, mergeMethod: 'merge' });
-  await mkdir(join(root, '.graphyard'), { recursive: true });
-  await writeFile(join(root, '.graphyard', 'deploy.json'), JSON.stringify({ tip: served, failed: null, reason: null, at: new Date().toISOString() }));
+  await mkdir(join(root, '.mainworks'), { recursive: true });
+  await writeFile(join(root, '.mainworks', 'deploy.json'), JSON.stringify({ tip: served, failed: null, reason: null, at: new Date().toISOString() }));
   const effects = loopEffects({ persist: current => writeDaemonState(config, current) });
   const state = loopState(config), restarts: string[] = [], logs: string[] = [];
   const cycle = (unit: DeployUnitProcess) => runDaemon(config, state, effects, daemonOptionsFixture({ once: true, intervalMs: 60_000, process: new EventEmitter() as unknown as NodeJS.Process, log: line => logs.push(line), root, restartLoop: async () => {}, deployUnit: () => unit, restartDeploy: async name => { restarts.push(name); } }));
 
-  await cycle({ unit: 'graphyard-deploy.service', commit: old, busy: true });
+  await cycle({ unit: 'mainworks-deploy.service', commit: old, busy: true });
   assert.deepEqual(restarts, [], 'no restart while a deploy pass is in progress');
 
-  await cycle({ unit: 'graphyard-deploy.service', commit: old, busy: false });
-  assert.deepEqual(restarts, ['graphyard-deploy.service'], 'a stale idle deploy unit is restarted through systemd');
+  await cycle({ unit: 'mainworks-deploy.service', commit: old, busy: false });
+  assert.deepEqual(restarts, ['mainworks-deploy.service'], 'a stale idle deploy unit is restarted through systemd');
   const recorded = state.actions[`deploy-unit-restart:${served}`];
   assert.equal(recorded?.kind, 'deployment');
   assert.equal(recorded?.state, 'done');
-  assert.match(recorded?.detail ?? '', new RegExp(`graphyard-deploy.service runs ${old.slice(0, 12)}, older code than ${served.slice(0, 12)} it serves`));
-  assert.ok(logs.some(line => line.includes('restarting graphyard-deploy.service')));
+  assert.match(recorded?.detail ?? '', new RegExp(`mainworks-deploy.service runs ${old.slice(0, 12)}, older code than ${served.slice(0, 12)} it serves`));
+  assert.ok(logs.some(line => line.includes('restarting mainworks-deploy.service')));
 
-  await cycle({ unit: 'graphyard-deploy.service', commit: old, busy: false });
+  await cycle({ unit: 'mainworks-deploy.service', commit: old, busy: false });
   assert.equal(restarts.length, 1, 'restarted once per served commit');
-  await cycle({ unit: 'graphyard-deploy.service', commit: served, busy: false });
+  await cycle({ unit: 'mainworks-deploy.service', commit: served, busy: false });
   assert.equal(restarts.length, 1, 'a unit running the served commit is not restarted');
 });

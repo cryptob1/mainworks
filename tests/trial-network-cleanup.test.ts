@@ -72,7 +72,7 @@ function stubDocker() {
 }
 
 const files = {
-  'graphyard.json': JSON.stringify({ delivery: { mergeGate: { perCandidate: [], preMerge: [{ check: 'db', command: 'node query.mjs', source: 'script', reason: 'fixture', services: [{ file: 'compose.yml', service: 'db', port: 5432 }] }] } } }),
+  'mainworks.json': JSON.stringify({ delivery: { mergeGate: { perCandidate: [], preMerge: [{ check: 'db', command: 'node query.mjs', source: 'script', reason: 'fixture', services: [{ file: 'compose.yml', service: 'db', port: 5432 }] }] } } }),
   'compose.yml': 'services:\n  db:\n    image: postgres:17\n',
   'e2e/cases/fixture.json': JSON.stringify({ id: 'fixture', title: 'Fixture', target: 'any', required: false, steps: [{ kind: 'command', name: 'runs', run: 'node --eval 0' }] }),
 };
@@ -92,7 +92,7 @@ async function fixtureRepository(headFiles?: Record<string, string>) {
   await gitAsync(root, '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'base');
   const base = await gitAsync(root, 'rev-parse', 'HEAD');
   if (!headFiles) return { root, base, head: base };
-  await gitAsync(root, 'checkout', '-q', '-b', 'graphyard/gy-1-1');
+  await gitAsync(root, 'checkout', '-q', '-b', 'mainworks/gy-1-1');
   await writeFiles(root, headFiles);
   await gitAsync(root, 'add', '-A');
   await gitAsync(root, '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'query');
@@ -113,7 +113,7 @@ const stubbed = (docker: ReturnType<typeof stubDocker>): typeof startCheckServic
 const trial = async (root: string, mergeSha: string, docker: ReturnType<typeof stubDocker>, run: ChildRun, signal?: AbortSignal) => runTrial({
   root, base: await temporaryDirectory('trial-network-base', tmpdir()), mergeSha, changedFiles: ['tests/a.test.ts'], timeoutMs: 60_000, key: 'GY-19',
   cores: 2, groupSize: 1, retries: 0, memory: async () => ({ totalBytes: 64 * 2 ** 30, availableBytes: 32 * 2 ** 30 }), run, services: stubbed(docker), ...(signal ? { signal } : {}) });
-const trialNetworks = (state: StubState) => Object.keys(state.networks).filter(name => name.startsWith('graphyard-preview-trial-'));
+const trialNetworks = (state: StubState) => Object.keys(state.networks).filter(name => name.startsWith('mainworks-preview-trial-'));
 
 
 describe('trial-network-cleanup', { concurrency: true }, () => {
@@ -133,20 +133,20 @@ test('e2e:trial-network-cleanup — a trial removes the network its services cre
   await trial(root, mergeSha, docker, watch(checkRun('cancel', controller)), controller.signal).catch(() => null);
   assert.ok(controller.signal.aborted, 'the third trial was cancelled mid-check');
   assert.equal(created.length, 3, `each trial created its services' network: ${created.join(', ')}`);
-  assert.ok(created.every(name => /^graphyard-preview-trial-services-gy-19-[0-9a-f]{8}_default$/.test(name)), created.join(', '));
+  assert.ok(created.every(name => /^mainworks-preview-trial-services-gy-19-[0-9a-f]{8}_default$/.test(name)), created.join(', '));
   assert.deepEqual(trialNetworks(docker.read()), [], 'no trial network outlives its trial');
 });
 
 test('e2e:trial-network-cleanup — the leftovers sweep removes a preview-trial network no container uses, keeps one a running container uses, and the leftovers report counts the removed', { timeout: 60_000 }, async () => {
   const docker = stubDocker();
   docker.write({ poolsSpent: false, networks: {
-    'graphyard-preview-trial-services-gy-19-45301c6f_default': { project: 'graphyard-preview-trial-services-gy-19-45301c6f', containers: 0 },
-    'graphyard-preview-trial-e2e-web-0a1b2c3d_default': { project: 'graphyard-preview-trial-e2e-web-0a1b2c3d', containers: 1 },
+    'mainworks-preview-trial-services-gy-19-45301c6f_default': { project: 'mainworks-preview-trial-services-gy-19-45301c6f', containers: 0 },
+    'mainworks-preview-trial-e2e-web-0a1b2c3d_default': { project: 'mainworks-preview-trial-e2e-web-0a1b2c3d', containers: 1 },
     'hello-huck_default': { project: 'hello-huck', containers: 0 },
   } });
   const removed = await reclaimJobLeftovers(docker.run, { temporary: [], checkouts: [], verification: [] });
-  assert.deepEqual(removed, ['network graphyard-preview-trial-services-gy-19-45301c6f_default']);
-  assert.deepEqual(Object.keys(docker.read().networks).sort(), ['graphyard-preview-trial-e2e-web-0a1b2c3d_default', 'hello-huck_default'], 'a network in use and one not Mainworks\'s stay');
+  assert.deepEqual(removed, ['network mainworks-preview-trial-services-gy-19-45301c6f_default']);
+  assert.deepEqual(Object.keys(docker.read().networks).sort(), ['hello-huck_default', 'mainworks-preview-trial-e2e-web-0a1b2c3d_default'], 'a network in use and one not Mainworks\'s stay');
 
   const config = cycleConfig();
   let clock = Date.parse('2030-04-01T23:55:00Z'), swept = false;

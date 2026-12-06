@@ -28,7 +28,7 @@ test('integration:idle-host-slots-reclaimed — local-only holders yield both ho
   const npm = join(hosts.root, 'hosts/host-a/bin/npm');
   await writeFile(npm, '#!/bin/sh\nif [ "$1" = run ] && [ "$2" = build ]; then exec sh scripts/build.mjs; fi\nexit 0\n'); await chmod(npm, 0o755);
   const run: ChildRun = async (command, args, options) => {
-    const env = { ...process.env, ...options?.env, PATH: `${hosts.bin}:${process.env.PATH}`, GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' };
+    const env = { ...process.env, ...options?.env, PATH: `${hosts.bin}:${process.env.PATH}`, MAINWORKS_PROBE_SAMPLE_SECONDS: '0' };
     if (command === 'npm') return args[1] === 'build' ? defaultChildRun('sh', ['scripts/build.mjs'], { ...options, env, wrapper: undefined }) : '';
     return defaultChildRun(command, args, { ...options, env, ...(command === 'sh' && args[0]?.startsWith('scripts/') ? { wrapper: undefined } : {}) });
   };
@@ -41,7 +41,7 @@ test('integration:idle-host-slots-reclaimed — local-only holders yield both ho
     return shardRepository(`idle-${key}`, [], {
       'package.json': JSON.stringify({ name: `idle-${key}`, scripts: { build: 'sh scripts/build.mjs', test: 'sh scripts/tests.mjs' } }),
       'package-lock.json': JSON.stringify({ name: `idle-${key}`, lockfileVersion: 3, packages: {} }),
-      'graphyard.json': mergeGateConfigFixture(checks),
+      'mainworks.json': mergeGateConfigFixture(checks),
       'scripts/build.mjs': 'printf built > built.marker\n',
       'scripts/select.mjs': 'printf "tests/local-docker.test.ts\\n"\n',
       'tests/local-docker.test.ts': '// docker: local-only workload\n',
@@ -52,7 +52,7 @@ test('integration:idle-host-slots-reclaimed — local-only holders yield both ho
   const base = await temporaryDirectory('idle-slots-base');
   const f = await plannerCycleFixture({ label: 'idle-slots-loop', start: Date.now(), workers: 0, withPlanner: false });
   f.state.hosts = machines.map(m => ({ host: m.name, local: m.local, away: false, cores: m.cores, busy: 0, runs: 0, celsius: 40, steal: 0 }));
-  const restore = patchEnv({ [slotsDirectoryVariable]: slots, GRAPHYARD_TRIAL_IMAGE: image, GRAPHYARD_VERIFICATION_POLL_MS: '1000' });
+  const restore = patchEnv({ [slotsDirectoryVariable]: slots, MAINWORKS_TRIAL_IMAGE: image, MAINWORKS_VERIFICATION_POLL_MS: '1000' });
   const flights = f.state.mergeWriter.inFlights = [] as NonNullable<typeof f.state.mergeWriter.inFlights>;
   const jobs: Promise<Awaited<ReturnType<typeof runTrial>>>[] = [];
   const launch = (index: number) => {

@@ -9,7 +9,7 @@ import type { MasterConfig } from '../src/master/profiles.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 
-// GY-3387: master status judges the placeholder serve from graphyard.json at main's tip, not the
+// GY-3387: master status judges the placeholder serve from mainworks.json at main's tip, not the
 // coordinator checkout's working tree, which can still sit at the onboarding commit.
 
 
@@ -29,12 +29,12 @@ test('e2e:status-placeholder-serve-from-main — the Placeholder serve line foll
   assert.match((await line())?.text ?? '', /^Placeholder serve: /, 'main still declares the placeholder: the line shows');
 
   // Main declares the application's serve; the checkout's working tree stays at the onboarding commit.
-  const config = JSON.parse(await readFile(join(root, 'graphyard.json'), 'utf8'));
+  const config = JSON.parse(await readFile(join(root, 'mainworks.json'), 'utf8'));
   config.featureMap = [{ name: 'Home', url: '/', traps: [] }];
   config.e2e.serve = { command: 'sh scripts/serve.sh 127.0.0.1:43911', url: 'http://127.0.0.1:43911/', readySeconds: 30 };
-  await writeFile(join(root, 'graphyard.json'), JSON.stringify(config));
+  await writeFile(join(root, 'mainworks.json'), JSON.stringify(config));
   git(root, 'commit', '-q', '-am', 'declare the serve');
   git(root, 'checkout', '-q', '--detach', onboarded);
-  assert.deepEqual(JSON.parse(await readFile(join(root, 'graphyard.json'), 'utf8')).e2e.serve, onboardingServe, 'the working tree holds the placeholder');
+  assert.deepEqual(JSON.parse(await readFile(join(root, 'mainworks.json'), 'utf8')).e2e.serve, onboardingServe, 'the working tree holds the placeholder');
   assert.equal(await line(), undefined, 'main declares a real serve: no Placeholder serve line');
 });

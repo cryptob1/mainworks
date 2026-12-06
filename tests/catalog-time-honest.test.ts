@@ -29,7 +29,7 @@ const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT
 
 test('e2e:catalog-time-honest — a test install persists a release check timeout and verifies its next release check with the same blocking checks', async () => {
   const base = await temporaryDirectory('catalog-time-honest');
-  const { root: checkout, head: before } = await gitRepo({ root: join(base, 'install'), origin: true, files: { 'graphyard.json': '{"featureMap":[]}',
+  const { root: checkout, head: before } = await gitRepo({ root: join(base, 'install'), origin: true, files: { 'mainworks.json': '{"featureMap":[]}',
     ...Object.fromEntries(['smoke', 'unrelated'].map(id => [`e2e/cases/${id}.json`, JSON.stringify({ id, steps: [] })])) } });
   await writeFile(join(checkout, 'app.ts'), 'export const works = true;\n');
   git(checkout, 'add', '.'); git(checkout, 'commit', '-qm', 'change'); git(checkout, 'push', '-q', 'origin', 'HEAD:main');
@@ -54,7 +54,7 @@ test('e2e:catalog-time-honest — a test install persists a release check timeou
     snapshot: { work: [], now: new Date(clock).toISOString() } as never, performed: [], now: () => clock, log: () => {} };
   const step = await batchGateStep(cycle);
   await step!.gate; await step!.diagnostics;
-  assert.deepEqual(selections, [['e2e:graphyard-feature-map'], ['e2e:graphyard-feature-map']], 'the unrelated catalog case never blocks the release check');
+  assert.deepEqual(selections, [['e2e:mainworks-feature-map'], ['e2e:mainworks-feature-map']], 'the unrelated catalog case never blocks the release check');
   const record = readGateRecord(file)!;
   assert.equal(record.verified, head);
   assert.equal(record.lastOutcome?.outcome, 'verified');

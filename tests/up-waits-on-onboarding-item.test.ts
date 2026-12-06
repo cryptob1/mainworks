@@ -21,9 +21,9 @@ const SERVER = 'http://127.0.0.1:4310';
 const COMMIT = 'c'.repeat(40);
 /** A reading whose loop already runs this CLI's code: the master-loop step passes it. */
 const cleanReading = (): LoopCodeReading => ({
-  loop: { unit: 'graphyard-master-acme-shop.service', path: '/units/graphyard-master-acme-shop.service', checkout: '/install/graphyard' },
+  loop: { unit: 'mainworks-master-acme-shop.service', path: '/units/mainworks-master-acme-shop.service', checkout: '/install/mainworks' },
   loopCommit: 'a'.repeat(40),
-  cli: { root: '/install/graphyard', commit: 'a'.repeat(40) },
+  cli: { root: '/install/mainworks', commit: 'a'.repeat(40) },
   repository: 'acme/shop',
   loopStale: null,
   error: null,
@@ -32,7 +32,7 @@ const cleanReading = (): LoopCodeReading => ({
 /** The onboarding item as the control plane answers it: first in build, then done. */
 const building = workFixture({
   title: 'Add Mainworks onboarding', stage: 'build', createdAt: '2026-01-01T00:00:00Z', closure: null,
-  workspaces: [{ epoch: 1, branch: 'graphyard/onboarding' }],
+  workspaces: [{ epoch: 1, branch: 'mainworks/onboarding' }],
   gates: [{ name: 'build', passed: true, reasons: [] }, { name: 'review', passed: false, reasons: ['Independent approval of the current commit is required'] },
     { name: 'test', passed: true, reasons: [] }, { name: 'merge', passed: false, reasons: ['The merge writer has not observed the current candidate'] }],
 } as never);
@@ -72,8 +72,8 @@ const request = (): UpRequest => ({ repository: 'acme/shop', provider: 'compose'
 /** A root whose up state records every step but onboarding done, so a run reaches the onboarding step alone. */
 async function resumedRoot(label: string, state: Record<string, unknown> = {}) {
   const root = await temporaryDirectory(label);
-  await mkdir(join(root, '.graphyard'), { recursive: true });
-  await writeFile(join(root, '.graphyard', 'up.json'), JSON.stringify({
+  await mkdir(join(root, '.mainworks'), { recursive: true });
+  await writeFile(join(root, '.mainworks', 'up.json'), JSON.stringify({
     version: 1, repository: 'acme/shop', provider: 'compose', merger: 'control-plane', noHerdr: false, goal: null,
     completed: ['preflight', 'control-plane', 'host-supervisor', 'deploy-key', 'master-autonomy'], ...state,
   }));
@@ -98,7 +98,7 @@ test('unit:up-waits-on-onboarding-item-not-pr — up files the onboarding commit
   assert.equal(result.onboarding?.merged, true, 'the run answers the onboarding change as merged');
   assert.ok(w.reads >= 2, `the wait polled the control plane's work (${w.reads} reads)`);
   // The run state: the item stays recorded, and no pull request (nor a separate published commit) is.
-  const state = JSON.parse(await readFile(join(root, '.graphyard', 'up.json'), 'utf8'));
+  const state = JSON.parse(await readFile(join(root, '.mainworks', 'up.json'), 'utf8'));
   assert.equal(state.onboardingWork, 'GY-1');
   assert.ok(!('onboardingCommit' in state), 'no published commit is recorded: the item is the only truth the wait reads');
   assert.ok(!('onboardingPullRequest' in state), 'no pull request is recorded');

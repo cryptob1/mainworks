@@ -18,7 +18,7 @@ setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocki
 // GY-3810: a flaky-check or known-red item the loop files for test:F sets plannedFiles to [F],
 // and dispatch does not launch it while another released item planning F is in build.
 
-const repository = 'cryptob1/graphyard';
+const repository = 'cryptob1/mainworks';
 const operator: Principal = { id: 'human-operator', role: 'admin', sessionKind: 'human' };
 const coordinator: Principal = { id: 'master-loop', role: 'coordinator', sessionKind: 'ai' };
 const workers: Principal[] = ['a', 'b', 'c', 'd'].map(name => ({ id: `worker-${name}`, role: 'worker', sessionKind: 'ai' }));
@@ -33,7 +33,7 @@ const update = (id: string, patch: Record<string, unknown>) =>
 const profile = (name: string, principal: string): WorkerProfile =>
   ({ name, principal, agentName: `agent-${name}`, mode: 'launch', kind: 'claude', credentialFile: `/srv/credentials/${name}.token`, agentArgs: [], approvals: 'auto', environment: {} } as WorkerProfile);
 const masterConfig = (): MasterConfig => loopConfig({
-  url, cliPath: '/outside/bin/graphyard.mjs', repository, hostId: 'loop-host', masterAgentName: 'graphyard-master-flaky-plan',
+  url, cliPath: '/outside/bin/mainworks.mjs', repository, hostId: 'loop-host', masterAgentName: 'mainworks-master-flaky-plan',
   autoMerge: true, mergeMethod: 'merge', workers: workers.map((worker, index) => profile(`p${index}`, worker.id)),
 });
 

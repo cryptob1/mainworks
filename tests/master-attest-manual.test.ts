@@ -30,7 +30,7 @@ const repository = 'owner/master-attest';
 const PROOF = 'manual:onboarding-files';
 const admin: Principal = { id: 'human-operator', role: 'admin', sessionKind: 'human' };
 const worker: Principal = { id: 'implementer', role: 'worker', sessionKind: 'ai' };
-const operatorAgent = { id: 'graphyard-master-attest-operator', role: 'operator-agent', sessionKind: 'ai', capabilities: [],
+const operatorAgent = { id: 'mainworks-master-attest-operator', role: 'operator-agent', sessionKind: 'ai', capabilities: [],
   scope: { repositories: [repository], workItems: ['*'] } } as unknown as Principal;
 
 const id = () => randomUUID();
@@ -49,8 +49,8 @@ useTestStore('master-attest-manual', { repository }, async ctx => {
   // src/store/ is sensitive under the repository's own policy, so this change's acceptance gate
   // demands exactly the manual: attestation the master records.
   ({ head: baseTip } = await gitRepo({ root: checkout, origin: true, files: { 'README.md': '# Fixture\n', 'src/store/attested.ts': 'export const attested = 1;\n' } }));
-  const worktree = join(checkout, '.graphyard', 'worktrees', 'GY-1-1');
-  git(checkout, 'worktree', 'add', '-q', '-b', 'graphyard/gy-1-1', worktree);
+  const worktree = join(checkout, '.mainworks', 'worktrees', 'GY-1-1');
+  git(checkout, 'worktree', 'add', '-q', '-b', 'mainworks/gy-1-1', worktree);
   head = await commit(worktree, 'src/store/attested.ts', 'export const attested = 2;\n', 'the change');
 
   ({ store, engine } = ctx);
@@ -59,14 +59,14 @@ useTestStore('master-attest-manual', { repository }, async ctx => {
 });
 
 /** A sensitive head the implementer submitted: claimed, workspace registered, head observed by the control plane. */
-const submitted = () => lifecycle(engine, admin, { type: 'bug', title: 'Attested by the master', criteria: [{ id: 'AC-1', text: 'The onboarding files land where the guide says', proofs: [PROOF, 'e2e:fixture'] }] }, { claim: worker, pull: true, workspace: { host: 'test', path: '/tmp/master-attest-manual', branch: 'graphyard/gy-1-1' }, submit: { head } });
+const submitted = () => lifecycle(engine, admin, { type: 'bug', title: 'Attested by the master', criteria: [{ id: 'AC-1', text: 'The onboarding files land where the guide says', proofs: [PROOF, 'e2e:fixture'] }] }, { claim: worker, pull: true, workspace: { host: 'test', path: '/tmp/master-attest-manual', branch: 'mainworks/gy-1-1' }, submit: { head } });
 
 /** The acceptance family's refusal reasons, as the landability verdict words them. */
 const acceptance = (work: Work) => landabilityRefusals(evaluateLandability(work, [work], new Date()), 'acceptance');
 
 test('integration:master-attest-manual — master attest records the manual: proof with the operator-agent identity on the exact current head and the proof requirement is met; a worker is still refused for manual: proofs', { timeout: 300_000 }, async () => {
   const item = await submitted();
-  assert.deepEqual(item.candidate, { sha: head, baseSha: baseTip, pr: item.submission!.pr, branch: 'graphyard/gy-1-1', author: worker.id });
+  assert.deepEqual(item.candidate, { sha: head, baseSha: baseTip, pr: item.submission!.pr, branch: 'mainworks/gy-1-1', author: worker.id });
   const before = acceptance(item);
   assert.ok(before.some(reason => reason.includes(`${PROOF} needs trusted passing evidence`)), JSON.stringify(before));
 

@@ -63,7 +63,7 @@ useTestStore('create-accepts-e2e-case-the-item-adds', {}, async ctx => {
   fixtureRoot = await temporaryDirectory('create-added-case-fixture', tmpdir());
   root = join(fixtureRoot, 'repo');
   baseTip = (await gitRepo({ root, files: { 'package.json': JSON.stringify({ name: 'fixture', scripts: { test: 'node --eval 0' } }),
-    'graphyard.json': JSON.stringify({ e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'node serve.js', url: serveUrl, readySeconds: 10 } } }), 'serve.js': serveScript } })).head;
+    'mainworks.json': JSON.stringify({ e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'node serve.js', url: serveUrl, readySeconds: 10 } } }), 'serve.js': serveScript } })).head;
   write('src/change.ts', 'export const change = 1;\n');
   gitIn(root, 'add', '-A');
   gitIn(root, 'commit', '-q', '-m', 'change');
@@ -86,7 +86,7 @@ test('unit:create-accepts-e2e-case-the-item-adds — create accepts an unregiste
   assert.deepEqual(work.scenarioRequirements, [], 'the unregistered scenario pins nothing');
   // A registered scenario still pins: the same create citing one the registry holds.
   await defineScenario(store, operator, { id: 'registered-now', title: 'Registered mid-flight', purpose: 'Registered mid-flight',
-    steps: ['open /'], expected: ['it holds'], environment: 'any', runner: 'graphyard-e2e', testPath: 'e2e/cases/registered-now.json' }, randomUUID());
+    steps: ['open /'], expected: ['it holds'], environment: 'any', runner: 'mainworks-e2e', testPath: 'e2e/cases/registered-now.json' }, randomUUID());
   const pinned = await engine.execute(operator, 'create', null, {
     title: 'Another user-visible change',
     criteria: [{ id: 'AC-1', text: 'Holds', proofs: ['e2e:registered-now'] }],

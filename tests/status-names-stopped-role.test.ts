@@ -58,7 +58,7 @@ async function report(master: MasterConfig, document: AgentRegistry, work: Work[
 }
 
 test('e2e:status-names-stopped-role — a role with no usable account, or refused for a full cycle, is named under attention with its refusal, how long and the next command', async () => {
-  const { config: master } = await loopConfigWithToken('stopped-role', { hostId: HOST, masterAgentName: 'graphyard-master' });
+  const { config: master } = await loopConfigWithToken('stopped-role', { hostId: HOST, masterAgentName: 'mainworks-master' });
   const status = await report(master, registry({ master: minutes(150), reviewer: minutes(150) }));
   const byRole = Object.fromEntries(status.attention.map(entry => [entry.role, entry]));
   assert.deepEqual(Object.keys(byRole).sort(), ['master', 'reviewer'], 'a worker role at its limit with every slot carrying work is busy, not stopped');

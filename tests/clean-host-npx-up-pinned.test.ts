@@ -35,8 +35,8 @@ test('unit:clean-host-npx-up-pinned — clean-host-npx-up derives its expected c
 test('unit:clean-host-npx-up-pinned — publishVerified emits canonical SemVer when a 12-char commit SHA is all digits with a leading zero', async () => {
   const { root } = await gitRepo({ label: 'clean-host-npx-up-pinned' });
   await mkdir(join(root, 'bin'));
-  await writeFile(join(root, 'bin', 'graphyard.mjs'), '#!/usr/bin/env node\n');
-  await writeFile(join(root, 'package.json'), JSON.stringify({ name: '@cryptob1/graphyard', version: '0.1.0', private: true, type: 'module', description: 'd', license: 'Apache-2.0', bin: { mainworks: './bin/graphyard.mjs' } }));
+  await writeFile(join(root, 'bin', 'mainworks.mjs'), '#!/usr/bin/env node\n');
+  await writeFile(join(root, 'package.json'), JSON.stringify({ name: '@cryptob1/mainworks', version: '0.1.0', private: true, type: 'module', description: 'd', license: 'Apache-2.0', bin: { mainworks: './bin/mainworks.mjs' } }));
   const gitEnv = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t', GIT_COMMITTER_DATE: '2026-12-02T02:34:00Z' };
   execFileSync('git', ['add', '.'], { cwd: root, env: gitEnv });
   execFileSync('git', ['commit', '-q', '-m', 'verified'], { cwd: root, env: gitEnv });
@@ -63,7 +63,7 @@ test('unit:clean-host-npx-up-pinned — publishVerified emits canonical SemVer w
       return defaultChildRun(command, args, options);
     },
   });
-  assert.equal(packages.get('@cryptob1/graphyard')['dist-tags'].latest, outcome.version);
+  assert.equal(packages.get('@cryptob1/mainworks')['dist-tags'].latest, outcome.version);
 
   const day = new Date('2026-12-02T02:34:00Z');
   assert.equal(publishedVersion(`071609999235${'a'.repeat(28)}`, day), '2026.12.2-71609999235');

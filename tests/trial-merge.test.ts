@@ -64,7 +64,7 @@ async function repository(files: Record<string, string>) {
   return { root, base, commitOnBase, write };
 }
 
-test('unit:trial-merge-exact-commit — a head whose first-parent chain does not hold the base tip gets its merge commit in the object store: parents [baseTip, head], the merged tree, committer mainworks-merge-writer and author Mainworks while no owner is named (GY-3850), the subject the caller names (`Merge GY-N: title`), only refs/graphyard/trial/<head> written, and no worktree, branch or remote touched', async () => {
+test('unit:trial-merge-exact-commit — a head whose first-parent chain does not hold the base tip gets its merge commit in the object store: parents [baseTip, head], the merged tree, committer mainworks-merge-writer and author Mainworks while no owner is named (GY-3850), the subject the caller names (`Merge GY-N: title`), only refs/mainworks/trial/<head> written, and no worktree, branch or remote touched', async () => {
   const repo = await repository({ 'a.txt': 'one\n', 'b.txt': 'two\n' });
   const baseTip = gitIn(repo.root, 'commit-tree', gitIn(repo.root, 'rev-parse', 'HEAD^{tree}'), '-p', repo.base, '-m', 'main moved');
   gitIn(repo.root, 'reset', '-q', '--hard', baseTip);
@@ -85,7 +85,7 @@ test('unit:trial-merge-exact-commit — a head whose first-parent chain does not
   assert.equal(gitIn(repo.root, 'log', '-1', '--format=%s', result.mergeSha), 'Merge GY-9: Edit a');
   assert.equal(mergeSubject({ key: 'GY-9' }), 'Merge GY-9', 'an item whose title is not at hand is named by its key');
   assert.equal(gitIn(repo.root, 'rev-parse', trialRef(head)), result.mergeSha, 'the one ref written');
-  assert.equal(gitIn(repo.root, 'for-each-ref', '--format=%(refname)', 'refs/graphyard'), trialRef(head));
+  assert.equal(gitIn(repo.root, 'for-each-ref', '--format=%(refname)', 'refs/mainworks'), trialRef(head));
   assert.deepEqual({ heads: gitIn(repo.root, 'for-each-ref', 'refs/heads'), status: gitIn(repo.root, 'status', '--porcelain'), worktrees: gitIn(repo.root, 'worktree', 'list'), remotes: gitIn(repo.root, 'remote') }, before, 'no branch, worktree, index or remote moved');
   // A head that merged the moved tip in as a second parent still does not hold it on its own first-parent chain: merged, never fast-forwarded past main's own history.
   gitIn(repo.root, 'checkout', '-q', '--detach', head); gitIn(repo.root, 'merge', '-q', '--no-edit', tip); const synced = gitIn(repo.root, 'rev-parse', 'HEAD'); gitIn(repo.root, 'checkout', '-q', 'main');
@@ -96,7 +96,7 @@ test('unit:trial-merge-exact-commit — a head whose first-parent chain does not
   await assert.rejects(trialMerge(gitFor(repo.root), { head: 'main', baseTip: tip }), /full 40-hex/);
 });
 
-test('unit:trial-merge-fast-forward — a head whose first-parent chain holds the base tip is its own merge commit: trialMerge answers the head sha and its tree, writes only refs/graphyard/trial/<head> at the head, makes no commit, and the tip itself fast-forwards to itself', async () => {
+test('unit:trial-merge-fast-forward — a head whose first-parent chain holds the base tip is its own merge commit: trialMerge answers the head sha and its tree, writes only refs/mainworks/trial/<head> at the head, makes no commit, and the tip itself fast-forwards to itself', async () => {
   const repo = await repository({ 'a.txt': 'one\n' });
   const first = await repo.commitOnBase({ 'a.txt': 'one head\n' }, 'first edit');
   gitIn(repo.root, 'checkout', '-q', '--detach', first); writeFileSync(join(repo.root, 'a.txt'), 'two head\n'); gitIn(repo.root, 'commit', '-q', '-am', 'second edit');
@@ -125,13 +125,13 @@ test('unit:trial-merge-conflict-reported — a head that conflicts with the base
   const head = await repo.commitOnBase({ 'a.txt': 'head side\n', 'd.txt': 'new\n' }, 'head edit');
   const result = await trialMerge(gitFor(repo.root), { head, baseTip: tip });
   assert.deepEqual(result, { conflict: ['a.txt'] });
-  assert.equal(gitIn(repo.root, 'for-each-ref', 'refs/graphyard'), '', 'a conflict writes no ref');
+  assert.equal(gitIn(repo.root, 'for-each-ref', 'refs/mainworks'), '', 'a conflict writes no ref');
   assert.equal(gitIn(repo.root, 'status', '--porcelain'), '');
 });
 
 const fixtureFiles = {
   '.gitignore': 'node_modules\n',
-  'graphyard.json': readFileSync(new URL('../graphyard.json', import.meta.url), 'utf8'),
+  'mainworks.json': readFileSync(new URL('../mainworks.json', import.meta.url), 'utf8'),
   'package.json': JSON.stringify({ name: 'fixture', scripts: { build: 'node build.js' } }),
   'package-lock.json': '{"lockfileVersion":3}\n',
   // With a `kill-build` marker the build child dies on a signal, as a host out of memory ends it.
@@ -324,15 +324,15 @@ test('integration:trial-hung-test-fails-fast — a hung file fails by name while
   assert.deepEqual(result.retried ?? [], [], 'a named failure is a verdict, not a no-verdict retry');
 });
 
-test('unit:trial-credential-free-runner-exits-zero — this repository\'s own two-file fast selection, built and run by the real runner in a credential-free scratch checkout through runTrial\'s environment (GH_CONFIG_DIR, GH_TOKEN, GITHUB_TOKEN, SSH_AUTH_SOCK, GIT_SSH_COMMAND and every GRAPHYARD_*/HERDR_* variable removed, GIT_CONFIG_NOSYSTEM=1, GIT_CONFIG_GLOBAL=/dev/null), records no failed file and a runner exit code of 0 (GY-1549)', async () => {
+test('unit:trial-credential-free-runner-exits-zero — this repository\'s own two-file fast selection, built and run by the real runner in a credential-free scratch checkout through runTrial\'s environment (GH_CONFIG_DIR, GH_TOKEN, GITHUB_TOKEN, SSH_AUTH_SOCK, GIT_SSH_COMMAND and every MAINWORKS_*/HERDR_* variable removed, GIT_CONFIG_NOSYSTEM=1, GIT_CONFIG_GLOBAL=/dev/null), records no failed file and a runner exit code of 0 (GY-1549)', async () => {
   const keep = ['tests/stable-json.test.ts', 'tests/vite-config-loader.test.ts'];
   // The build is the repository's own CLI/server entrypoints without the type check (GY-3715) or the
   // dashboard Vite bundle (GY-4570), which neither fast test uses.
   const trial = await ownRepositoryTrial(keep, 'node bin/built-entry.mjs');
   assert.ok(trial.dropped > 100, `the scratch tree keeps only the two files (${trial.dropped} dropped)`);
-  const planted: NodeJS.ProcessEnv = { ...process.env, GH_CONFIG_DIR: '/nowhere/gh', GH_TOKEN: 'gh-secret', GITHUB_TOKEN: 'github-secret', SSH_AUTH_SOCK: '/nowhere/agent.sock', GIT_SSH_COMMAND: 'ssh -i /nowhere/key', GRAPHYARD_TOKEN: 'mainworks-secret', HERDR_PANE_ID: 'p1', GIT_CONFIG_GLOBAL: '/nowhere/.gitconfig' };
+  const planted: NodeJS.ProcessEnv = { ...process.env, GH_CONFIG_DIR: '/nowhere/gh', GH_TOKEN: 'gh-secret', GITHUB_TOKEN: 'github-secret', SSH_AUTH_SOCK: '/nowhere/agent.sock', GIT_SSH_COMMAND: 'ssh -i /nowhere/key', MAINWORKS_TOKEN: 'mainworks-secret', HERDR_PANE_ID: 'p1', GIT_CONFIG_GLOBAL: '/nowhere/.gitconfig' };
   const environment = trialEnvironment(planted);
-  for (const name of [...withheldTrialVariables, 'GRAPHYARD_TOKEN', 'GRAPHYARD_TEST_PORT', 'HERDR_PANE_ID']) assert.ok(!(name in environment), `${name} is withheld from the trial`);
+  for (const name of [...withheldTrialVariables, 'MAINWORKS_TOKEN', 'MAINWORKS_TEST_PORT', 'HERDR_PANE_ID']) assert.ok(!(name in environment), `${name} is withheld from the trial`);
   assert.deepEqual([environment.GIT_CONFIG_NOSYSTEM, environment.GIT_CONFIG_GLOBAL], ['1', '/dev/null']);
   // The runner changed, so the selection is the full pre-merge suite of the scratch tree: exactly the two files.
   const result = await runTrial({ root: trial.root, base: trial.base, mergeSha: trial.mergeSha, changedFiles: ['tests/helpers/run-tests.ts'], timeoutMs: 10 * 60_000, key: 'GY-1549', groupSize: 2, cores: 2, environment: planted });
@@ -343,11 +343,11 @@ test('unit:trial-credential-free-runner-exits-zero — this repository\'s own tw
   assert.equal(existsSync(trial.base) ? readdirSync(trial.base).length : 0, 0, 'the trial checkout is removed');
 });
 
-test('unit:trial-run-credential-free — the trial child sees none of GH_CONFIG_DIR, GH_TOKEN, GITHUB_TOKEN, SSH_AUTH_SOCK, GIT_SSH_COMMAND, the host\'s TMPDIR, AWS_SECRET_ACCESS_KEY, NPM_TOKEN or any GRAPHYARD_*/HERDR_* variable, and git\'s global configuration is off', async () => {
+test('unit:trial-run-credential-free — the trial child sees none of GH_CONFIG_DIR, GH_TOKEN, GITHUB_TOKEN, SSH_AUTH_SOCK, GIT_SSH_COMMAND, the host\'s TMPDIR, AWS_SECRET_ACCESS_KEY, NPM_TOKEN or any MAINWORKS_*/HERDR_* variable, and git\'s global configuration is off', async () => {
   const planted: NodeJS.ProcessEnv = { PATH: process.env.PATH!, HOME: '/home/me', GH_CONFIG_DIR: '/home/me/.config/gh', GH_TOKEN: 'gh-secret', GITHUB_TOKEN: 'github-secret', SSH_AUTH_SOCK: '/run/agent.sock', GIT_SSH_COMMAND: 'ssh -i key',
     XDG_RUNTIME_DIR: '/run/user/1000', TMPDIR: '/var/tmp', TMP: '/var/tmp', TEMP: '/var/tmp', AWS_SECRET_ACCESS_KEY: 'aws-secret-key', NPM_TOKEN: 'npm-secret-token',
-    GRAPHYARD_TOKEN: 'mainworks-secret', GRAPHYARD_URL: 'https://example.test', GRAPHYARD_TIMING_RECORD: '/tmp/record', HERDR_PANE_ID: 'p1', HERDR_SOCKET_PATH: '/run/herdr.sock', GIT_CONFIG_GLOBAL: '/home/me/.gitconfig', KEPT: 'yes' };
-  const withheld = [...withheldTrialVariables, 'AWS_SECRET_ACCESS_KEY', 'NPM_TOKEN', 'GRAPHYARD_TOKEN', 'GRAPHYARD_URL', 'GRAPHYARD_TIMING_RECORD', 'HERDR_PANE_ID', 'HERDR_SOCKET_PATH'];
+    MAINWORKS_TOKEN: 'mainworks-secret', MAINWORKS_URL: 'https://example.test', MAINWORKS_TIMING_RECORD: '/tmp/record', HERDR_PANE_ID: 'p1', HERDR_SOCKET_PATH: '/run/herdr.sock', GIT_CONFIG_GLOBAL: '/home/me/.gitconfig', KEPT: 'yes' };
+  const withheld = [...withheldTrialVariables, 'AWS_SECRET_ACCESS_KEY', 'NPM_TOKEN', 'MAINWORKS_TOKEN', 'MAINWORKS_URL', 'MAINWORKS_TIMING_RECORD', 'HERDR_PANE_ID', 'HERDR_SOCKET_PATH'];
   const environment = trialEnvironment(planted);
   for (const name of withheld) assert.ok(!(name in environment), `${name} is withheld`);
   assert.ok(credentialTrialVariable('AWS_SECRET_ACCESS_KEY') && credentialTrialVariable('NPM_TOKEN') && credentialTrialVariable('GH_TOKEN'));
@@ -390,7 +390,7 @@ test('unit:trial-base-run-registry-files-pass — with a stray .git in each shar
   entries.add(join(home, '.git'));
   assert.equal(trialTemporaryRoot('/session', [sharedTmp, sharedVar, durable], exists, onDisk), '/session', 'an isolated HOME below a checkout is not a clean fallback');
   // Check the production short-root shape separately from the caller's arbitrary HOME length.
-  const endpoint = join(durable, 'mainworks-keyring-probe-backoff-abcdefghij', 'graphyard-secrets-bus');
+  const endpoint = join(durable, 'mainworks-keyring-probe-backoff-abcdefghij', 'mainworks-secrets-bus');
   assert.ok(endpoint.length <= 107, `the socket path stays inside the kernel's 108-byte sun_path (${endpoint.length} bytes)`);
   mkdirSync(dirname(endpoint), { recursive: true });
   const server = createServer();
@@ -578,7 +578,7 @@ test('integration:trial-run-build-and-tests — a trial that outruns its time bu
 
 // ——— GY-1548: a runner exit that names no failing test is a runner failure, never a failing verdict; the selection runs in bounded groups. ———
 const mergeOf = async (repo: Awaited<ReturnType<typeof fixture>>, head: string) => { const merged = await trialMerge(gitFor(repo.root), { head, baseTip: repo.base }); assert.ok('mergeSha' in merged); return merged.mergeSha; };
-const planted: NodeJS.ProcessEnv = { PATH: process.env.PATH!, GH_TOKEN: 'gh-secret-token', GITHUB_TOKEN: 'github-secret-token', GRAPHYARD_TOKEN: 'mainworks-secret-token', SSH_AUTH_SOCK: '/nowhere/agent.sock', AWS_SECRET_ACCESS_KEY: 'aws-secret-access-key', NPM_TOKEN: 'npm-registry-token' };
+const planted: NodeJS.ProcessEnv = { PATH: process.env.PATH!, GH_TOKEN: 'gh-secret-token', GITHUB_TOKEN: 'github-secret-token', MAINWORKS_TOKEN: 'mainworks-secret-token', SSH_AUTH_SOCK: '/nowhere/agent.sock', AWS_SECRET_ACCESS_KEY: 'aws-secret-access-key', NPM_TOKEN: 'npm-registry-token' };
 const secrets = ['gh-secret-token', 'github-secret-token', 'mainworks-secret-token', '/nowhere/agent.sock', 'aws-secret-access-key', 'npm-registry-token'];
 
 test('integration:shadow-trial-failure-diagnostics — a runner that exits non-zero naming a failing file is a failing verdict with the exit, the group and the files; one that exits non-zero or on a signal naming none (every record passed) rejects with TrialRunnerError carrying the phase, status or signal, the group\'s files and how many finished, a bounded credential-free output tail and the trial merge sha, as does a build a signal ended; a partial-record run that prints a named failure is still a failing verdict; and the loop records a runner exit against head, base tip and merge sha, retried twice then given up under one attention line, never as a verdict', async () => {
@@ -919,24 +919,24 @@ test('unit:trial-checkout-reclaim-soak — a simulated day of real trials: crash
 // GY-3008: deleting the dead base-break refresh must leave a failed trial's rework path intact —
 // the merge writer grounds and requests the rework; next-action waits on it, never on a base-break hold.
 test('unit:trial-merge — a failed trial grounds a rework for the candidate and next-action waits on the merge writer, never a base-break hold', async () => {
-  // The proof this case carries is bound to the declared trial (AC-1): Mainworks's own graphyard.json
+  // The proof this case carries is bound to the declared trial (AC-1): Mainworks's own mainworks.json
   // must parse to usable preMerge declarations with a test selection. Imported dynamically — the
   // declarations exist only with this change, and this case must fail as a case against a tree
   // without it, never as a module crash.
   const { declaredPreMerge } = await import('../src/merge-writer/trial.js');
-  const declared = declaredPreMerge(readFileSync(new URL('../graphyard.json', import.meta.url), 'utf8'));
+  const declared = declaredPreMerge(readFileSync(new URL('../mainworks.json', import.meta.url), 'utf8'));
   if ('refusal' in declared) assert.fail(`Mainworks's own declarations are refused: ${declared.refusal}`);
-  assert.ok(declared.preMerge?.some(check => check.selection), "Mainworks's own graphyard.json declares its test selection");
+  assert.ok(declared.preMerge?.some(check => check.selection), "Mainworks's own mainworks.json declares its test selection");
   const now = new Date('2026-10-31T12:00:00.000Z');
   const head = 'c'.repeat(40), base = 'a'.repeat(40);
   const reason = 'trial failed: tests tests/policy.test.ts';
   const item = workFixture({
     id: 'gy-3008', key: 'GY-3008', title: 'Delete the base-break refresh', type: 'chore', priority: 3, criteria: [{ id: 'AC-1', text: 'Proven', proofs: ['unit:trial-merge'] }],
     stage: 'test', createdAt: now.toISOString(), updatedAt: now.toISOString(), stageEnteredAt: now.toISOString(), epoch: 1,
-    workspaces: [{ host: 'machine', path: '/tmp/gy-3008', branch: 'graphyard/gy-3008-1', epoch: 1, owner: 'agent' }],
-    candidate: { sha: head, baseSha: base, pr: 1, branch: 'graphyard/gy-3008-1', author: 'agent' }, submission: { epoch: 1, pr: 1 },
+    workspaces: [{ host: 'machine', path: '/tmp/gy-3008', branch: 'mainworks/gy-3008-1', epoch: 1, owner: 'agent' }],
+    candidate: { sha: head, baseSha: base, pr: 1, branch: 'mainworks/gy-3008-1', author: 'agent' }, submission: { epoch: 1, pr: 1 },
     evidence: [{ id: 'e', proof: 'unit:trial-merge', sha: head, baseSha: base, policyRevision: 1, producer: 'ci', trusted: true, result: 'pass', executed: 1, skipped: 0, at: now.toISOString() }],
-    observation: observationFixture({ sha: head, baseSha: base, pr: 1, branch: 'graphyard/gy-3008-1', author: 'agent' }, { checks: [{ name: 'test', result: 'success', appId: 15368 }],
+    observation: observationFixture({ sha: head, baseSha: base, pr: 1, branch: 'mainworks/gy-3008-1', author: 'agent' }, { checks: [{ name: 'test', result: 'success', appId: 15368 }],
       reviews: [{ reviewer: 'reviewer', sha: head, state: 'APPROVED' }], baseTree: 'b'.repeat(40), files: ['src/model/next-action.ts'], at: now.toISOString() }),
     gates: [], mergeLedger: { key: 'GY-3008', state: 'refused', head, baseTip: base, mergeSha: null, risk: null, intentAt: now.toISOString(),
       pushedAt: null, observedTip: null, refusal: { kind: 'merge', reason, cause: 'trial-failed' }, events: 2 },
@@ -950,24 +950,24 @@ test('unit:trial-merge — a failed trial grounds a rework for the candidate and
   const account = actionAccount(work, [work], now);
   assert.equal(account.action, null, 'the merge writer answers the refused trial; no executor row asks for a new head yet');
   assert.deepEqual(account.wait, { kind: 'session', on: 'merge-writer', detail: `GY-3008 is queued for the merge writer, which trials and pushes it: merge writer has not trialled ${head.slice(0, 12)} on ${base.slice(0, 12)}` });
-  assert.notEqual(account.wait?.on, 'graphyard', 'no base-break wait stands in for the rework');
+  assert.notEqual(account.wait?.on, 'mainworks', 'no base-break wait stands in for the rework');
 });
 
-test('unit:trial-declared-policy-refusal — a head whose graphyard.json is malformed, fails the delivery schema, declares an empty selection command or a selection pattern that is no regular expression is refused naming graphyard.json, never retried as a host failure', async () => {
+test('unit:trial-declared-policy-refusal — a head whose mainworks.json is malformed, fails the delivery schema, declares an empty selection command or a selection pattern that is no regular expression is refused naming mainworks.json, never retried as a host failure', async () => {
   // Imported here, not at the top: declaredPreMerge exists only with this change, and a static
   // import would fail the whole file against a tree without it — this case must fail as a case.
   const { declaredPreMerge } = await import('../src/merge-writer/trial.js');
   const policy = (check: Record<string, unknown>) => JSON.stringify({ delivery: { mergeGate: { preMerge: [{ check: 'test', command: 'npm test', source: 'script', reason: 'r', ...check }], perCandidate: [] } } });
   const refusal = (text: string) => { const declared = declaredPreMerge(text); return 'refusal' in declared ? declared.refusal : null; };
-  assert.match(refusal('{ not json')!, /graphyard\.json is not valid JSON/);
+  assert.match(refusal('{ not json')!, /mainworks\.json is not valid JSON/);
   assert.match(refusal(policy({ source: 'elsewhere' }))!, /preMerge is invalid: 0\.source/);
   assert.match(refusal(policy({ selection: { command: '   ', pattern: '.' } }))!, /empty selection command/);
   assert.match(refusal(policy({ selection: { command: 'node select.mjs', pattern: '(' } }))!, /no regular expression/);
   assert.deepEqual(declaredPreMerge('{}'), { preMerge: null });
-  assert.equal(refusal(readFileSync(new URL('../graphyard.json', import.meta.url), 'utf8')), null, "Mainworks's own declarations are valid");
+  assert.equal(refusal(readFileSync(new URL('../mainworks.json', import.meta.url), 'utf8')), null, "Mainworks's own declarations are valid");
   // The refusal is a failing verdict naming the policy, so the merge writer sends the head back instead of re-trialling it.
-  const reason = 'graphyard.json is not valid JSON: x';
-  assert.equal(trialFailureReason({ run: { build: 'pass', tests: { passed: 0, failed: ['graphyard.json'], files: 0 }, failingCase: reason } }), `trial failed: tests graphyard.json: ${reason}`);
+  const reason = 'mainworks.json is not valid JSON: x';
+  assert.equal(trialFailureReason({ run: { build: 'pass', tests: { passed: 0, failed: ['mainworks.json'], files: 0 }, failingCase: reason } }), `trial failed: tests mainworks.json: ${reason}`);
 });
 
 test('unit:trial-merge-proc-scan-shared-mounts — every trial checkout removal scans /proc for processes naming it; processes in one mount namespace share one mountinfo, read once per scan (GY-4118)', async () => {

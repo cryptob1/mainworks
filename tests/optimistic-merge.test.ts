@@ -13,7 +13,7 @@ import { gitRepo } from './helpers/git-repo.js';
  * is reverted. A master.json written while they ran still loads.
  */
 
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 
 test('unit:optimistic-merge-removed — a master.json carrying mergeQueue.optimistic still loads', async () => {
   const root = await temporaryDirectory('optimistic-removed');
@@ -22,9 +22,9 @@ test('unit:optimistic-merge-removed — a master.json carrying mergeQueue.optimi
   const credentialFile = join(credentials, 'coordinator.token');
   await writeFile(credentialFile, 'coordinator-token-'.padEnd(40, 'x'), { mode: 0o600 });
   // As onboarding and operators wrote it while optimistic merge ran (GY-500, GY-503).
-  await mkdir(join(root, '.graphyard'), { recursive: true });
-  await writeFile(join(root, '.graphyard/master.json'), JSON.stringify({ version: 1, url: 'https://graphyard.example', credentialFile, cliPath: launcher,
-    repository: 'owner/project', baseBranch: 'main', githubAppId: 1234, hostId: 'host-a', masterAgentName: 'graphyard-master-project', autoMerge: true, mergeMethod: 'merge', workers: [],
+  await mkdir(join(root, '.mainworks'), { recursive: true });
+  await writeFile(join(root, '.mainworks/master.json'), JSON.stringify({ version: 1, url: 'https://mainworks.example', credentialFile, cliPath: launcher,
+    repository: 'owner/project', baseBranch: 'main', githubAppId: 1234, hostId: 'host-a', masterAgentName: 'mainworks-master-project', autoMerge: true, mergeMethod: 'merge', workers: [],
     mergeQueue: { rerunFailedChecks: 2, parallelTips: 4, optimistic: true, optimisticExclude: ['**/package.json', 'tests/helpers/'] } }), { mode: 0o600 });
   const master = await loadMasterConfig(root);
   assert.equal(master.mergeQueue, undefined, 'the config loads and drops its retired queue settings');

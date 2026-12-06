@@ -9,23 +9,23 @@ import { gitRunnerFor } from '../src/merge-writer/local-observation';
 import { openLivePlane, signInWithLink } from './signed-in';
 
 // e2e:where-it-runs — GY-3434: on a served dashboard whose repository's main declares app.url in
-// graphyard.json and serves a commit, the top bar's Open app button and the Work page's Where it
+// mainworks.json and serves a commit, the top bar's Open app button and the Work page's Where it
 // runs card both link to the app, and the card shows the machine, the serving commit, its deploy
 // time and the dashboard's own link. With none declared the card names the one setting to add.
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } }).trim();
 
-/** A managed repository whose main holds CONFIG as graphyard.json and whose serve pass serves main. */
+/** A managed repository whose main holds CONFIG as mainworks.json and whose serve pass serves main. */
 async function repository(config: object) {
   const root = await temporaryDirectory('where-it-runs');
   git(root, 'init', '-q', '-b', 'main');
-  await writeFile(join(root, 'graphyard.json'), JSON.stringify(config));
+  await writeFile(join(root, 'mainworks.json'), JSON.stringify(config));
   git(root, 'add', '.');
   git(root, 'commit', '-q', '-m', 'declare');
   const commit = git(root, 'rev-parse', 'HEAD');
-  await mkdir(join(root, '.graphyard'), { recursive: true });
+  await mkdir(join(root, '.mainworks'), { recursive: true });
   const started = new Date(Date.now() - 5 * 60_000).toISOString();
-  await writeFile(join(root, '.graphyard', 'served.json'), JSON.stringify({ commit, url: 'http://127.0.0.1:8088/', failed: null, reason: null, started, at: started }));
+  await writeFile(join(root, '.mainworks', 'served.json'), JSON.stringify({ commit, url: 'http://127.0.0.1:8088/', failed: null, reason: null, started, at: started }));
   return { root, commit };
 }
 
@@ -75,7 +75,7 @@ test('e2e:where-it-runs — with no app.url declared the card names the one sett
     const card = page.getByRole('region', { name: 'Where it runs' });
     await expect(card).toHaveAttribute('data-where-it-runs', 'missing', { timeout: 15_000 });
     await expect(card.locator('[data-app-missing]')).toContainText('"app": { "url"');
-    await expect(card.locator('[data-app-missing]')).toContainText('graphyard.json');
+    await expect(card.locator('[data-app-missing]')).toContainText('mainworks.json');
     await expect(page.locator('[data-open-app]')).toHaveCount(0);
   } finally { await page.close(); await close(); }
 });

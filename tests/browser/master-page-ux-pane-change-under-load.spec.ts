@@ -46,7 +46,7 @@ const test = base.extend<{}, { server: SharedServer }>({
     const { code } = await apiOk(url, 'test-human-operator', 'sign-in-links', { method: 'POST' }) as { code: string };
     await page.goto(`${url}/#sign-in=${code}&master`);
     await expect(page.getByRole('heading', { name: 'Lead', exact: true })).toBeVisible(settled);
-    const sessionToken = await page.evaluate(() => localStorage.getItem('graphyard-token'));
+    const sessionToken = await page.evaluate(() => localStorage.getItem('mainworks-token'));
     try {
       await use({ site, url, context, page, reset, dropTerminals });
     } finally {

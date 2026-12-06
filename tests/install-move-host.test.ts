@@ -25,13 +25,13 @@ import { listen } from './helpers/http-server.js';
 import { apiOk } from './helpers/api.js';
 import { registryApplyFixture } from './helpers/registry-fixture.js';
 
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const tokens = { operator: `operator-${'o'.repeat(40)}`, master: `master-${'m'.repeat(40)}`, worker: `worker-${'w'.repeat(40)}` };
 
 /** A control plane on the cluster whose data directory is DATA: the server the install runs, its database in the install directory. */
 async function controlPlane(data: string, port: number) {
   const cluster = await startCluster({ data } as LocalPaths, port, await postgresBinaries());
-  const store = new Store(`postgres://graphyard:testing-only@127.0.0.1:${port}/postgres`); await store.init();
+  const store = new Store(`postgres://mainworks:testing-only@127.0.0.1:${port}/postgres`); await store.init();
   const { url, close } = await listen(server(new Engine(store, 120, 'owner/project'), [
     { id: 'operator', role: 'admin', sessionKind: 'human', token: tokens.operator },
     { id: 'master', role: 'coordinator', token: tokens.master },
@@ -58,18 +58,18 @@ async function moveHost(startTarget: boolean) {
     git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
     git('worktree', 'add', '--detach', '--quiet', root, commit);
       await installedMaster('install-move-host', { root, input: { url: source.url, token: tokens.master, cliPath: launcher, credentialDirectory: configHome, hostId: 'source-host', herdrWorkspace: 'workspace-mainworks' } });
-    const release = join(root, '.graphyard', 'cli-releases', commit);
+    const release = join(root, '.mainworks', 'cli-releases', commit);
     git('worktree', 'add', '--detach', '--quiet', release, commit);
-    const config = JSON.parse(await readFile(join(root, '.graphyard/master.json'), 'utf8'));
+    const config = JSON.parse(await readFile(join(root, '.mainworks/master.json'), 'utf8'));
     const operatorCredential = join(masters, 'operator-agent.token'), workerCredential = join(scratch, 'workers', 'only-worker.token');
     await mkdir(join(scratch, 'workers'), { recursive: true, mode: 0o700 });
     await writeFile(operatorCredential, `operator-agent-${'a'.repeat(40)}`, { mode: 0o600 }); await writeFile(workerCredential, tokens.worker, { mode: 0o600 });
     // An operator token no master.json names: the credential directory carries it (the token the hand move missed).
     const otherOperatorToken = join(masters, 'another-install.token');
     await writeFile(otherOperatorToken, `another-${'n'.repeat(40)}`, { mode: 0o600 });
-    await atomicPrivateWrite(join(root, '.graphyard/master.json'), { ...config, operatorAgent: { id: 'master-agent', credentialFile: operatorCredential },
+    await atomicPrivateWrite(join(root, '.mainworks/master.json'), { ...config, operatorAgent: { id: 'master-agent', credentialFile: operatorCredential },
       workers: [{ name: 'only-worker', principal: 'worker', agentName: 'only-worker', mode: 'launch', kind: 'claude', credentialFile: workerCredential, agentArgs: [], approvals: 'auto', environment: {} }] });
-    await atomicPrivateWrite(join(root, '.graphyard/connection.json'), { url: source.url, cliPath: launcher, hostId: 'source-host' });
+    await atomicPrivateWrite(join(root, '.mainworks/connection.json'), { url: source.url, cliPath: launcher, hostId: 'source-host' });
     await source.ok('agent-registry/apply', registryApplyFixture({ host: 'source-host', accounts: ['claude-a'] }));
     const item = await source.ok('work', { title: 'Moves with the install', why: 'w', simplest: 's', type: 'chore', priority: 2, criteria: [{ id: 'AC-1', text: 'Moves', proofs: ['e2e:install-move-host'] }] });
     await source.ok(`work/${item.id}/ready`, { reason: 'Ready' });
@@ -92,7 +92,7 @@ async function moveHost(startTarget: boolean) {
     assert.deepEqual(plan.accounts, ['claude-a']); assert.deepEqual(plan.refusals, []); assert.equal(plan.applied, false);
     assert.equal(existsSync(target), false, 'the plan copies nothing');
     assert.equal((await source.ok('agent-registry/document', undefined, tokens.master)).accounts[0].credential.host, 'source-host', 'the plan re-points nothing');
-    assert.equal(JSON.parse(await readFile(join(root, '.graphyard/master.json'), 'utf8')).hostId, 'source-host');
+    assert.equal(JSON.parse(await readFile(join(root, '.mainworks/master.json'), 'utf8')).hostId, 'source-host');
 
     // Applied to a directory standing in for the target host.
     const docker = fakeTransport();
@@ -100,7 +100,7 @@ async function moveHost(startTarget: boolean) {
     assert.equal(moved.applied, true); assert.equal(running, null, 'the move stopped the install before copying');
     for (const file of plan.credentials) assert.equal((await stat(join(target, file))).mode & 0o777, 0o600, `${file} is on the target with mode 0600`);
     assert.equal((await stat(join(target, otherOperatorToken))).mode & 0o777, 0o600, 'the credential directory carries operator tokens master.json does not name');
-    for (const file of ['master.json', 'connection.json']) assert.equal(JSON.parse(await readFile(join(target, root, '.graphyard', file), 'utf8')).hostId, 'target-host', `${file} names the target host`);
+    for (const file of ['master.json', 'connection.json']) assert.equal(JSON.parse(await readFile(join(target, root, '.mainworks', file), 'utf8')).hostId, 'target-host', `${file} names the target host`);
     assert.ok(existsSync(join(target, data, 'PG_VERSION')), 'the database directory is on the target');
     // The main clone's .git (objects, refs, HEAD, config) moves with both worktree registrations, so Git on the target accepts the moved trees.
     const movedGit = join(target, repo, '.git');

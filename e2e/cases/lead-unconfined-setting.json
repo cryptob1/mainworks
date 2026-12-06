@@ -1,7 +1,7 @@
 {
   "id": "lead-unconfined-setting",
   "title": "With leadSandbox=off, the Lead launches without the sandbox while other sessions stay confined",
-  "description": "Turning leadSandbox=off in install config launches the Lead without the sandbox wrapper or GRAPHYARD_CONFINEMENT so it sees host processes and restarts directly, lead status reports the running Lead's sandbox state, turning leadSandbox=on restores the confined launch byte for byte, and builder, reviewer, planner and caretaker sessions remain confined.",
+  "description": "Turning leadSandbox=off in install config launches the Lead without the sandbox wrapper or MAINWORKS_CONFINEMENT so it sees host processes and restarts directly, lead status reports the running Lead's sandbox state, turning leadSandbox=on restores the confined launch byte for byte, and builder, reviewer, planner and caretaker sessions remain confined.",
   "tags": ["master", "lead"],
   "target": "any",
   "required": true,

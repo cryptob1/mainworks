@@ -17,7 +17,7 @@ The six problems that matter most:
 
 1. **Candidate code can read the push credential.**
    - The merge writer's trial runs worker-authored code (`npm ci`, build, tests, `e2e.serve`) under the loop user with the loop's real `HOME` (`src/merge-writer/trial.ts:126-129`).
-   - The deploy key that pushes `main` sits at `~/.config/graphyard/<install>/deploy-key` (`src/master/merge-writer-settings.ts:17`), readable from inside the trial.
+   - The deploy key that pushes `main` sits at `~/.config/mainworks/<install>/deploy-key` (`src/master/merge-writer-settings.ts:17`), readable from inside the trial.
    - The preview path already gives candidate code a throwaway HOME (`src/merge-writer/preview.ts:178-192`); the trial, which runs far more candidate code, does not. This is the only finding that is a safety issue.
 2. **About 9,000 lines serve the retired GitHub-gated design and cannot run.**
    - In production, `up` always sets `merger: 'control-plane'`, so the GitHub App driver in `up.ts` (about 1,500 lines with `src/master-browser.ts`) is unreachable.
@@ -34,7 +34,7 @@ The six problems that matter most:
    - Five modules each mix six to seven concerns: `engine.ts` (2,447 lines, 199 KB), `reviewer.ts`, `up.ts`, `auto-dispatch.ts` and `supervisor.ts`.
    - `engine.ts` alone is about 50k tokens, which no agent reads in one pass.
 5. **Facts held twice or more:**
-   - What production serves: `ProductionWatch`, `Delivery`, a dead `ProductionDelivery`, `.graphyard/deploy.json` and `served.json`.
+   - What production serves: `ProductionWatch`, `Delivery`, a dead `ProductionDelivery`, `.mainworks/deploy.json` and `served.json`.
    - Which merges were reverted: kept only in the local loop cursor, which a reinstall archives.
    - Account exhaustion: a local file and registry observations.
    - The principal roster: `install.json`, `init --apply`'s `principals.json`, and `master principals`.
@@ -74,7 +74,7 @@ The larger GitHub-era removals follow: D3 (App/browser), D4 (reviewer App), D6 (
   - every `src/…`/`bin/…` path a production file names as a string, such as spawned scripts.
 
   The graph, the cycles (Tarjan SCC over runtime edges, type-only imports excluded) and the diagram below are generated from that pass, not from the docs.
-- **Reachability.** Computed from the production entry points: `bin/graphyard.mjs`, `bin/graphyard-verify.mjs`, `bin/held-release-hooks.mjs`, `src/cli.ts`, `src/server.ts`, `web/main.tsx`, `vite.config.ts`, `playwright.config.ts`, `integrations/*`, plus string-named paths. Only six dynamic imports take a computed path: `workspace-generated.ts` ×2, `install/local-runtime.ts`, `scripts/merge-authorization-server.mjs`, and two in tests. Each was read by hand.
+- **Reachability.** Computed from the production entry points: `bin/mainworks.mjs`, `bin/mainworks-verify.mjs`, `bin/held-release-hooks.mjs`, `src/cli.ts`, `src/server.ts`, `web/main.tsx`, `vite.config.ts`, `playwright.config.ts`, `integrations/*`, plus string-named paths. Only six dynamic imports take a computed path: `workspace-generated.ts` ×2, `install/local-runtime.ts`, `scripts/merge-authorization-server.mjs`, and two in tests. Each was read by hand.
 - **Exports.** Re-exports through barrels (`src/model.ts`, `src/master.ts`, `src/master-daemon.ts`) were propagated. An export counts as *dead* when no module imports it and its name appears in no other tracked file, markdown and JSON included (a `git grep -w` per name, to catch string-based and dynamic use). An export counts as *test-only* when only `tests/`, `browser-tests/` or `e2e/` import it.
 - **Unused locals.** `tsc --noEmit --noUnusedLocals` over the tsconfig.
 - **Deep reading.** Six reviewers each read one area in depth: domain core, loop/daemon, master and runtimes, merge/review/proof, server/CLI/web/install, tests/scripts. I re-checked every high-severity claim against the code before writing it here:
@@ -217,7 +217,7 @@ Each of these is reachable, so reachability alone does not flag it. The check, i
 | Bot-review wait | `src/auto-dispatch.ts:164, 332-377, 1080-1135` (`defaultAwaitReviewers`, `botLimitNotice`, `botReviewerStates`, `awaitingBotReview`, `botReviewPullLimit`); `run.awaitReviewers`/`awaitReviewersMinutes` (`master/profiles.ts:307`, `master/config.ts:334`); `master/instructions.ts:35` | `dispatchEffects` never supplies `headReviewers` or `botActivity` (no writer anywhere in `src`), so the block at `:1097` never runs | efca7d9bab | safe to delete |
 | Mechanical-fix bot round (GY-971) | `src/mechanical-findings.ts:39-322`; `reviewer.ts:29,132,1042`; `master/dispatch.ts:6`; `model/gates.ts:6,100`; `engine.ts` `mechanicalplan` | nothing assigns `mechanicalFix` (`reviewer.ts:132` is the schema only); `observation.reviews[].mechanical` is never filled | 7dfe7033ad (GY-2010) | safe to delete (keep the nit classification text the review prompt uses) |
 | Base-break refresh (GY-793) | `src/master/base-break-refresh.ts`; `model/next-action.ts:13,228`; `model/base-refresh.ts:42` | `readBaseBreak` (the only producer) has no callers; nothing writes `observation.baseBreak` | GY-2010 | safe to delete (move `failedTestsFromLog` to the test helper, its only user, or delete it with `timing-report.ts`) |
-| Held-release pin | `bin/graphyard.mjs:13-45`, `bin/held-release-hooks.mjs`, `src/daemon/held-cli.ts`, `master/loop-restart.ts:45`, `supervisor.ts:932-980`, `install/units.ts:194`, `master/profiles.ts:515`, `repository-setup.ts:673-693` | nothing writes `.graphyard/held-cli.json` (writer removed in 64dc3462f2, GY-2877); a stale pin silently runs every command on an old snapshot (the GY-2169/2179 trap) | GY-2877 | safe to delete (one-time removal of a stale pin) |
+| Held-release pin | `bin/mainworks.mjs:13-45`, `bin/held-release-hooks.mjs`, `src/daemon/held-cli.ts`, `master/loop-restart.ts:45`, `supervisor.ts:932-980`, `install/units.ts:194`, `master/profiles.ts:515`, `repository-setup.ts:673-693` | nothing writes `.mainworks/held-cli.json` (writer removed in 64dc3462f2, GY-2877); a stale pin silently runs every command on an old snapshot (the GY-2169/2179 trap) | GY-2877 | safe to delete (one-time removal of a stale pin) |
 | `ProductionDelivery` | `src/production-delivery.ts`; built in `server/auth.ts:217` | no route calls it | cb1148cde3 | safe to delete |
 | `ProductionWatch` GitHub paths | `src/production-watch.ts:91-121` and the `contains`/`aheadBy` memos | the only constructor passes `github: null` (`server/main.ts:47`) | GY-2010 | safe to delete |
 | `Delivery` promotion and verification | `src/delivery.ts:786-830` (`observeLive`, `candidateVerification`, `candidateEnvironment`) | `release.candidate.promotion` is never written | GY-1983 | safe to delete; the rest of `Delivery` needs check: `delivery_environments` row count |
@@ -343,7 +343,7 @@ Every command dispatched from `src/cli/index.ts` and `src/cli/*` was checked for
 | `master reviewer setup` | `startGithubSetup` throws "removed", after `mkdir`-ing the credential directory | safe to delete |
 | `master reviewer bind` | binds a GitHub App id and PEM; only stale remedy strings and tests use it | safe to delete |
 | `master browser app-permissions\|installation-accept\|capture\|fixtures` | see `master-browser.ts` above | safe to delete |
-| `master principals [--apply]` | reads `.graphyard/credentials.json`, which nothing writes; `--apply` is ignored; no docs, no tests | safe to delete |
+| `master principals [--apply]` | reads `.mainworks/credentials.json`, which nothing writes; `--apply` is ignored; no docs, no tests | safe to delete |
 | `scenario FILE` (singular) | no references; `e2e sync` replaced it | safe to delete |
 | `operator direct-merges` | see the direct-merge sweep | needs check: as the engine merged branch |
 | `master adopt` (not in help) | no references | needs check: whether the GY-1849 Huck migration still uses it |
@@ -380,12 +380,12 @@ The CLI, `web/`, runners, scripts and tests were searched for each route.
   - `diagnostician` (`:352`). Turn it into `z.unknown()`.
   - `run.awaitReviewers`/`awaitReviewersMinutes`. Safe to delete.
 - **Environment:**
-  - `GRAPHYARD_REVIEWER_APPS` and `GRAPHYARD_RELEASE_TOKEN`: retired features. Safe to delete.
-  - `GRAPHYARD_PRODUCTION_BRANCH` (GY-1207 release branch). Needs check: no install sets it.
-  - `GRAPHYARD_UAT_STATIC`/`GRAPHYARD_UAT_BUILD`: see A9.
-  - `GRAPHYARD_DATABASE_POOL_SIZE`, `GRAPHYARD_ATTESTOR_*`: read but documented nowhere and set by no installer.
+  - `MAINWORKS_REVIEWER_APPS` and `MAINWORKS_RELEASE_TOKEN`: retired features. Safe to delete.
+  - `MAINWORKS_PRODUCTION_BRANCH` (GY-1207 release branch). Needs check: no install sets it.
+  - `MAINWORKS_UAT_STATIC`/`MAINWORKS_UAT_BUILD`: see A9.
+  - `MAINWORKS_DATABASE_POOL_SIZE`, `MAINWORKS_ATTESTOR_*`: read but documented nowhere and set by no installer.
   - `GITHUB_PRIVATE_KEY`/`GITHUB_WEBHOOK_SECRET` scrub in `supervisor.ts:431`: harmless.
-- **`graphyard.json` sensitive globs that match nothing:** `src/merge-queue.ts`, `src/main-guard.ts`, `migrations/`, `compose.yml`. Safe to delete.
+- **`mainworks.json` sensitive globs that match nothing:** `src/merge-queue.ts`, `src/main-guard.ts`, `migrations/`, `compose.yml`. Safe to delete.
 - **`init --delivery release-candidate|per-pr`** (`onboarding.ts:460`): the default applies only when the merger is not the control plane. Safe to delete.
 
 ### Unused database columns and tables
@@ -402,7 +402,7 @@ DDL lives in `src/store/schema.ts` and `src/store/tables/*`. Each column was che
 | table `merger_default_pin` | never read; its DDL inserts a `github` merger event | safe to delete through `retiredTables` |
 | tables `production_observations`, `production_observation_merges`; indexes `events_delivery_repository_instant`, `events_delivery_first` | no writer and no reader | safe to delete |
 | tables `lead_rulings`, `intake_items` | written, never read; the ruling also lives in `work.leadHold` | needs check: no `slice-lead` principal and no intake rows |
-| `change_numbers.allocated_at`, `graphyard_schema.applied_at` | audit only | keep |
+| `change_numbers.allocated_at`, `mainworks_schema.applied_at` | audit only | keep |
 
 ### Retired compatibility paths
 
@@ -423,8 +423,8 @@ DDL lives in `src/store/schema.ts` and `src/store/tables/*`. Each column was che
 | `scripts/resolve-thread.mjs` | resolves GitHub PR review threads; only a harness rule (`src/harness.ts:531,559`) names it | safe to delete with the rule |
 | `scripts/seed-dogfood.mjs` | no caller; seeds "GitHub App"/"merge broker" items | safe to delete |
 | `scripts/review-server.mjs` | only `tests/codex-review.test.ts` uses it | safe to delete |
-| `scripts/graphyard-pull.mjs` + `auto-dispatch.ts:1550-1576` `runWorkerPull` | pull-model worker CLI (GY-87); only `tests/action-queue.test.ts:22,370-378` uses it | needs check: no executor or doc flow uses the pull model |
-| `scripts/ci-tests.mjs` `select`/`runContext`/`selectForRun`/`speculativeTipSubject`/`shards` (`:25-26,160-211`) | read `GITHUB_EVENT_NAME`, `GITHUB_STEP_SUMMARY` and `refs/graphyard/queue/*`; the merge writer uses only `affected` (`trial.ts:959`); the `select` fallback (`trial.ts:963-968`) is for pre-GY-1522 trees | safe to delete |
+| `scripts/mainworks-pull.mjs` + `auto-dispatch.ts:1550-1576` `runWorkerPull` | pull-model worker CLI (GY-87); only `tests/action-queue.test.ts:22,370-378` uses it | needs check: no executor or doc flow uses the pull model |
+| `scripts/ci-tests.mjs` `select`/`runContext`/`selectForRun`/`speculativeTipSubject`/`shards` (`:25-26,160-211`) | read `GITHUB_EVENT_NAME`, `GITHUB_STEP_SUMMARY` and `refs/mainworks/queue/*`; the merge writer uses only `affected` (`trial.ts:959`); the `select` fallback (`trial.ts:963-968`) is for pre-GY-1522 trees | safe to delete |
 | `tests/fixtures/gy-1389-hand-reworks.json` (1.3 MB captured production) | no reader since efca7d9bab | safe to delete |
 | `tests/fixtures/gy-1403-stalled-gate.json`, `tests/fixtures/github-confirm-access-authenticator.html`, `tests/fixtures/goal-compose-preview/` | no reader | safe to delete |
 | `tests/helpers/held-account-loop.ts`, `tests/helpers/merge-instants.ts`, `tests/helpers/timing-report.ts` | no importer | safe to delete |
@@ -448,12 +448,12 @@ Effort: S under a day for one agent, M one to three days, L more.
 - **Where:**
   - `src/merge-writer/trial.ts:126-129`: `trialEnvironment` removes credential-bearing *variables*, but keeps `HOME` through `isolatedTestEnvironment` (`src/cli/test-isolation.ts:34`).
   - That environment runs `npm ci` lifecycle scripts, `npm run build`, the tests and `e2e.serve` (`merge-writer/e2e-trial.ts:52`), all as the loop user.
-  - The deploy key is `~/.config/graphyard/<install>/deploy-key` (`master/merge-writer-settings.ts:17`). The coordinator credential files and the gh config sit beside it.
+  - The deploy key is `~/.config/mainworks/<install>/deploy-key` (`master/merge-writer-settings.ts:17`). The coordinator credential files and the gh config sit beside it.
 - **Cost:** a worker's test or build script can read the key that pushes `main`, and the coordinator token. AGENTS.md says workers never get trusted credentials. Review happens before the trial, but a reviewer is not a sandbox.
 - **What exists already:** the preview path already gives candidate code a throwaway HOME and XDG directories (`preview.ts:178-192` `previewEnvironment`), and `src/worker-sandbox.ts` already confines worker sessions.
 - **Simpler shape:**
   - Build the trial environment from `previewEnvironment`, with a fresh HOME per trial.
-  - Run the trial's children under the worker sandbox (bwrap), with `~/.config/graphyard` and the loop's runtime directory masked. The HOME change alone still leaves the absolute path readable by the same Unix user.
+  - Run the trial's children under the worker sandbox (bwrap), with `~/.config/mainworks` and the loop's runtime directory masked. The HOME change alone still leaves the absolute path readable by the same Unix user.
 - **History:** GY-1548 added the variable scrub after an echoed environment leaked a token. The file-path exposure was never covered.
 
 ### A2. Retired GitHub-era machinery is still evaluated on every pass (high, M in total, split into D3–D11)
@@ -541,8 +541,8 @@ Effort: S under a day for one agent, M one to three days, L more.
   - `ProductionWatch` (`production-watch.ts`, 619 lines) polls the provider on the server.
   - `Delivery` (`delivery.ts`, 922 lines) is a release/approve/select/lease/observe/rollback protocol over four tables. Its live observation returns early because the promotion event it waits for is never written.
   - `ProductionDelivery` is constructed and never called.
-  - `deploy-watch.ts` writes `.graphyard/deploy.json`, which is what the loop actually restarts on (`daemon/run.ts:78`).
-  - `.graphyard/served.json` is read by serve-revert.
+  - `deploy-watch.ts` writes `.mainworks/deploy.json`, which is what the loop actually restarts on (`daemon/run.ts:78`).
+  - `.mainworks/served.json` is read by serve-revert.
   - The `POST /api/production-environment` ledger value is still read by `/api/status` and `/api/board`, though nothing writes it any more.
 - **Cost:**
   - Five places answer "what is live".
@@ -574,14 +574,14 @@ Effort: S under a day for one agent, M one to three days, L more.
 ### A9. Three ways to serve a head and run E2E cases (medium, L)
 
 - **The three paths:**
-  1. `merge-writer/preview.ts` runs per merge (`cycle-merge-writer.ts:184-186`), configured by `GRAPHYARD_UAT_STATIC`/`GRAPHYARD_UAT_BUILD` (`preview.ts:21`). Item previews are configured by `delivery.applications` (`preview.ts:580`).
-  2. `merge-writer/e2e-trial.ts` runs inside every trial (`trial.ts:903`), configured by `graphyard.json e2e.serve` or `delivery.applications`.
+  1. `merge-writer/preview.ts` runs per merge (`cycle-merge-writer.ts:184-186`), configured by `MAINWORKS_UAT_STATIC`/`MAINWORKS_UAT_BUILD` (`preview.ts:21`). Item previews are configured by `delivery.applications` (`preview.ts:580`).
+  2. `merge-writer/e2e-trial.ts` runs inside every trial (`trial.ts:903`), configured by `mainworks.json e2e.serve` or `delivery.applications`.
   3. The deployed suite (`release-project.ts`, `e2e/runner.ts e2eSuite`).
 - **Cost:**
   - One merge can serve and test the same head twice, with different case selection and different isolation (A1).
   - Three settings answer "how is this project served".
 - **History:** GY-1535 (10-08), GY-1718 (10-11), GY-1902 (10-17), GY-2965 (10-27). Each was added beside the previous one.
-- **Simpler shape:** one `serveHead(checkout, declaration)` driven by `delivery.applications`. Retire the `GRAPHYARD_UAT_STATIC` merge preview in favour of the trial's bound-case run.
+- **Simpler shape:** one `serveHead(checkout, declaration)` driven by `delivery.applications`. Retire the `MAINWORKS_UAT_STATIC` merge preview in favour of the trial's bound-case run.
 
 ### A10. `runTrialAttempt` hard-codes Mainworks's own layout (medium, M)
 
@@ -597,7 +597,7 @@ Effort: S under a day for one agent, M one to three days, L more.
 - **Cost:** for any managed repository, these paths only switch modes by accident, and every change to Mainworks's own test layout edits the trial.
 - **Simpler shape:**
   - Split into `prepare → scan → build → runChecks(strategy)`.
-  - Mainworks's own trial strategy moves into its `graphyard.json` `preMerge`, the same declaration managed repositories use.
+  - Mainworks's own trial strategy moves into its `mainworks.json` `preMerge`, the same declaration managed repositories use.
 
 ### A11. Six hand-composed session-launch sequences and no runtime abstraction (medium, M for launch, L for runtimes)
 
@@ -668,7 +668,7 @@ Effort: S under a day for one agent, M one to three days, L more.
 ### A15. Duplicate validation and delivery objects, three principal rosters, and a validation runner with no client (medium, M; L for D21)
 
 - **Duplicate objects:** `server/main.ts:57-59` builds a second `Validation` and `Delivery` for the reconcile tick, with a different repository source from the ones `assembleServices` builds (`auth.ts:213-215`).
-- **Three rosters:** `install.json`; `init --scan --apply`, which mints `.graphyard/principals.json` when no install exists (`repository-setup.ts:368-395`); and `master principals`.
+- **Three rosters:** `install.json`; `init --scan --apply`, which mints `.mainworks/principals.json` when no install exists (`repository-setup.ts:368-395`); and `master principals`.
 - **A validation runner with no client.** The validation runner and host-attestor protocol has about 20 routes (`server/routes/validation.ts:11-48`), plus `runner-*`, `validation.ts`, `attribution.ts`, `reanchor.ts`, `evidence-re*`, `docker/runner/` and 11 tables.
   - Nothing in production calls it: the loop never does, no installer provisions the attestor, and `src/cli/runner.ts` was last changed on 09-19.
   - Yet the server runs `validation.reconcile()` and `expireArtifacts()` on every tick (`main.ts:131`).
@@ -680,7 +680,7 @@ Effort: S under a day for one agent, M one to three days, L more.
 ### A16. The test suite pins implementation and duplicates infrastructure (medium, M)
 
 - **Duplicated Postgres setup:**
-  - 113 test files each construct an inline `EmbeddedPostgres` on `GRAPHYARD_TEST_PORT + <offset>`, with comments such as "an offset no other test file takes" (`tests/action-claim-order.test.ts:27-28`).
+  - 113 test files each construct an inline `EmbeddedPostgres` on `MAINWORKS_TEST_PORT + <offset>`, with comments such as "an offset no other test file takes" (`tests/action-claim-order.test.ts:27-28`).
   - Offsets collide: the fixed port 15448 collided across sessions.
   - Changing the `Store` constructor touches 113 files.
   - It is why the runner needs memory-admission logic (GY-1821) and stale-tmp sweeping.
@@ -837,14 +837,14 @@ Value: high. Effort: S.
 ```json
 {
   "title": "Delete the held-release pin: the launcher always runs the checkout's own code",
-  "summary": "Nothing writes .graphyard/held-cli.json since GY-2877, yet the launcher, loop restart, supervisor and units still obey one; a stale pin silently runs every command on an old snapshot.",
-  "description": "From the architecture review (A2, 'Retired subsystems'). Delete heldRelease/held() in bin/graphyard.mjs:13-45, bin/held-release-hooks.mjs, src/daemon/held-cli.ts, the pin reads in src/master/loop-restart.ts:45, src/supervisor.ts:932-980, src/install/units.ts:194 and src/master/profiles.ts:515, and replace liftLoopPins (src/repository-setup.ts:673-693) with a one-time removal of a stale .graphyard/held-cli.json during up. Update the deploy unit if it starts the snapshot launcher.",
+  "summary": "Nothing writes .mainworks/held-cli.json since GY-2877, yet the launcher, loop restart, supervisor and units still obey one; a stale pin silently runs every command on an old snapshot.",
+  "description": "From the architecture review (A2, 'Retired subsystems'). Delete heldRelease/held() in bin/mainworks.mjs:13-45, bin/held-release-hooks.mjs, src/daemon/held-cli.ts, the pin reads in src/master/loop-restart.ts:45, src/supervisor.ts:932-980, src/install/units.ts:194 and src/master/profiles.ts:515, and replace liftLoopPins (src/repository-setup.ts:673-693) with a one-time removal of a stale .mainworks/held-cli.json during up. Update the deploy unit if it starts the snapshot launcher.",
   "type": "chore",
   "priority": 2,
   "criteria": [
     {
       "id": "AC-1",
-      "text": "A checkout holding a stale .graphyard/held-cli.json that points at another snapshot still runs its own src/cli.ts: a unit test from this head writes such a pin, runs bin/graphyard.mjs guide complete and observes the checkout's own code answered; and up removes the stale pin.",
+      "text": "A checkout holding a stale .mainworks/held-cli.json that points at another snapshot still runs its own src/cli.ts: a unit test from this head writes such a pin, runs bin/mainworks.mjs guide complete and observes the checkout's own code answered; and up removes the stale pin.",
       "proofs": [
         "unit:launcher-runs-checkout"
       ]
@@ -972,7 +972,7 @@ Value: high. Effort: M.
 {
   "title": "Delete the reviewer GitHub App paths and the appPermissions/reviewerApps plumbing",
   "summary": "Reviewer App minting and verification throw 'removed', and no route produces appPermissions; remove the credential, JWT, bind, thread follow-up code, the master reviewer setup|bind commands and the status fields.",
-  "description": "From the architecture review (A2). In src/reviewer.ts delete reviewerCredentialSchema (:38-45), assertReviewerKey/appJwt/mintReviewerToken/bindReviewer (:398-439), verifyReviewerInstallation (:1641-1644), coordinationCheckout, the thread follow-up block (:1549-1625: followUpThreadIds, threadResolutionAttempts, followUpFilingBoundMs, approvesCurrentHead, approvesFinalHead) and the non-control-plane branches of launchReview (reviewerApp and !plane at :995-1128), so a review always runs on the control plane. Delete src/cli/master-reviewer.ts setup and bind. Delete appPermissions handling (src/master/attention.ts:14,122-133, src/model/setup-checklist.ts:85-93, src/master/config.ts:269 and its github-setup remedy), GRAPHYARD_REVIEWER_APPS (src/install/index.ts:414, src/server/main.ts:39), reviewerApps in /api/status (src/server/routes/status.ts:67), engine.controlPlaneAppId and the check at src/server/auth.ts:211-212, and the reviewer-App steps gating master promote (src/master/promotion.ts:35-46). Make githubAppId optional in the master config so existing files still parse.",
+  "description": "From the architecture review (A2). In src/reviewer.ts delete reviewerCredentialSchema (:38-45), assertReviewerKey/appJwt/mintReviewerToken/bindReviewer (:398-439), verifyReviewerInstallation (:1641-1644), coordinationCheckout, the thread follow-up block (:1549-1625: followUpThreadIds, threadResolutionAttempts, followUpFilingBoundMs, approvesCurrentHead, approvesFinalHead) and the non-control-plane branches of launchReview (reviewerApp and !plane at :995-1128), so a review always runs on the control plane. Delete src/cli/master-reviewer.ts setup and bind. Delete appPermissions handling (src/master/attention.ts:14,122-133, src/model/setup-checklist.ts:85-93, src/master/config.ts:269 and its github-setup remedy), MAINWORKS_REVIEWER_APPS (src/install/index.ts:414, src/server/main.ts:39), reviewerApps in /api/status (src/server/routes/status.ts:67), engine.controlPlaneAppId and the check at src/server/auth.ts:211-212, and the reviewer-App steps gating master promote (src/master/promotion.ts:35-46). Make githubAppId optional in the master config so existing files still parse.",
   "type": "chore",
   "priority": 2,
   "criteria": [
@@ -1234,7 +1234,7 @@ Value: medium. Effort: S.
 {
   "title": "Delete dead CLI commands, install flags, config fields and environment variables",
   "summary": "Remove master merge, master principals, scenario FILE, fourteen install flags from deleted providers, branch-protection values and retired master-config and environment settings.",
-  "description": "From the architecture review ('Unused CLI commands', 'Unused config fields, flags and environment variables'). Delete the commands master merge (prints a contradicting constant), master principals (src/master/autonomy.ts:118-120,220-226), scenario FILE (singular). Delete the install flags --ssh-host, --ssh-user, --ssh-key, --server-type, --location, --workspace, --target, --migrate, --max-monthly, --confirm-price, --logs, --herdr-only, --profiles-only, --fresh-cursor and their InstallRequest fields (src/install/index.ts:97-138), requiredChecks/reviewCount (:356-363), the --review-policy github default (:319), deployment.sshHost/sshUser (src/install/secrets.ts:59), sshTransport, readDeployedDelegationLimits, ownedUnits/assertUnitOwned. Delete master config mergeMethod (src/master/profiles.ts:405), turn diagnostician (:352) into z.unknown(), read no GRAPHYARD_RELEASE_TOKEN or GRAPHYARD_REVIEWER_APPS, remove init --delivery release-candidate|per-pr (src/onboarding.ts:460) and writeDeliveryWorkflow, and drop the graphyard.json sensitive globs that match nothing (src/merge-queue.ts, src/main-guard.ts, migrations/, compose.yml). Leave master adopt, register and master defer (they need checks the review names).",
+  "description": "From the architecture review ('Unused CLI commands', 'Unused config fields, flags and environment variables'). Delete the commands master merge (prints a contradicting constant), master principals (src/master/autonomy.ts:118-120,220-226), scenario FILE (singular). Delete the install flags --ssh-host, --ssh-user, --ssh-key, --server-type, --location, --workspace, --target, --migrate, --max-monthly, --confirm-price, --logs, --herdr-only, --profiles-only, --fresh-cursor and their InstallRequest fields (src/install/index.ts:97-138), requiredChecks/reviewCount (:356-363), the --review-policy github default (:319), deployment.sshHost/sshUser (src/install/secrets.ts:59), sshTransport, readDeployedDelegationLimits, ownedUnits/assertUnitOwned. Delete master config mergeMethod (src/master/profiles.ts:405), turn diagnostician (:352) into z.unknown(), read no MAINWORKS_RELEASE_TOKEN or MAINWORKS_REVIEWER_APPS, remove init --delivery release-candidate|per-pr (src/onboarding.ts:460) and writeDeliveryWorkflow, and drop the mainworks.json sensitive globs that match nothing (src/merge-queue.ts, src/main-guard.ts, migrations/, compose.yml). Leave master adopt, register and master defer (they need checks the review names).",
   "type": "chore",
   "priority": 3,
   "criteria": [
@@ -1455,7 +1455,7 @@ Value: medium. Effort: L.
 {
   "title": "Delete the validation runner and host-attestor protocol if no install uses it",
   "summary": "About 20 routes, the runner CLI, the packaged Playwright image and 11 tables have no production client; the server still reconciles them every tick.",
-  "description": "From the architecture review (A15, 'Unused CLI commands'). Precondition the master runs on every install: count validation_requests created in the last 30 days and POST /api/validation/import calls by an external-runs:import principal. If both are zero, delete src/server/routes/validation.ts's runner/attestor routes (:11-48), src/cli/runner.ts and the runner/validation subcommands the review lists, src/runner-executor.ts, runner-collector.ts, runner-attestor.ts, runner-setup.ts, child-runner.ts if only they use it, src/playwright-reporter.ts, docker/runner/, the validation reconcile and artifact expiry on the server tick (src/server/main.ts:131), the GRAPHYARD_ATTESTOR_* variables and the tables only they use (one schema generation). Keep runner-report.ts and report-adapters.ts, which validation-import, e2e/runner and readiness use. If either count is non-zero, park with the counts instead.",
+  "description": "From the architecture review (A15, 'Unused CLI commands'). Precondition the master runs on every install: count validation_requests created in the last 30 days and POST /api/validation/import calls by an external-runs:import principal. If both are zero, delete src/server/routes/validation.ts's runner/attestor routes (:11-48), src/cli/runner.ts and the runner/validation subcommands the review lists, src/runner-executor.ts, runner-collector.ts, runner-attestor.ts, runner-setup.ts, child-runner.ts if only they use it, src/playwright-reporter.ts, docker/runner/, the validation reconcile and artifact expiry on the server tick (src/server/main.ts:131), the MAINWORKS_ATTESTOR_* variables and the tables only they use (one schema generation). Keep runner-report.ts and report-adapters.ts, which validation-import, e2e/runner and readiness use. If either count is non-zero, park with the counts instead.",
   "type": "chore",
   "priority": 3,
   "criteria": [
@@ -1488,13 +1488,13 @@ Value: high (safety). Effort: S (HOME) / M (sandbox).
 {
   "title": "Run the merge writer's trial without access to the deploy key or coordinator credentials",
   "summary": "Trial children (npm ci, build, tests, e2e.serve) run worker-authored code with the loop's real HOME, where the deploy key that pushes main lives; give them a fresh HOME and the worker sandbox.",
-  "description": "From the architecture review (A1). src/merge-writer/trial.ts:126-129 trialEnvironment strips credential variables but keeps HOME; the deploy key is ~/.config/graphyard/<install>/deploy-key (src/master/merge-writer-settings.ts:17) and coordinator credentials and gh config sit beside it. Build the trial environment the way previewEnvironment does (src/merge-writer/preview.ts:178-192: a fresh per-trial HOME and XDG directories, host passthrough only), and run the trial's children under the worker sandbox (src/worker-sandbox.ts) with ~/.config/graphyard and the loop's XDG_RUNTIME_DIR masked, so the absolute path is unreadable too. The push child keeps its key; only trial children lose it.",
+  "description": "From the architecture review (A1). src/merge-writer/trial.ts:126-129 trialEnvironment strips credential variables but keeps HOME; the deploy key is ~/.config/mainworks/<install>/deploy-key (src/master/merge-writer-settings.ts:17) and coordinator credentials and gh config sit beside it. Build the trial environment the way previewEnvironment does (src/merge-writer/preview.ts:178-192: a fresh per-trial HOME and XDG directories, host passthrough only), and run the trial's children under the worker sandbox (src/worker-sandbox.ts) with ~/.config/mainworks and the loop's XDG_RUNTIME_DIR masked, so the absolute path is unreadable too. The push child keeps its key; only trial children lose it.",
   "type": "bug",
   "priority": 0,
   "criteria": [
     {
       "id": "AC-1",
-      "text": "A candidate whose test reads $HOME/.config/graphyard/<install>/deploy-key and the same absolute path finds neither: a unit test from this head trials such a candidate against an install with a deploy key in place and observes both reads fail inside the trial while the merge writer's push still authenticates with the key.",
+      "text": "A candidate whose test reads $HOME/.config/mainworks/<install>/deploy-key and the same absolute path finds neither: a unit test from this head trials such a candidate against an install with a deploy key in place and observes both reads fail inside the trial while the merge writer's push still authenticates with the key.",
       "proofs": [
         "unit:trial-credential-isolation"
       ]
@@ -1760,7 +1760,7 @@ Value: medium. Effort: M.
 ```json
 {
   "title": "One Postgres helper for the test suite instead of 113 inline clusters on hand-picked ports",
-  "summary": "113 test files each construct EmbeddedPostgres on GRAPHYARD_TEST_PORT plus a magic offset; one helper allocating databases on a shared cluster per runner process removes the offsets and collisions.",
+  "summary": "113 test files each construct EmbeddedPostgres on MAINWORKS_TEST_PORT plus a magic offset; one helper allocating databases on a shared cluster per runner process removes the offsets and collisions.",
   "description": "From the architecture review (A16). Add tests/helpers/postgres.ts exporting withDatabase(label) that creates a database per test file on one cluster per runner process (port from the runner's reserved window), returns a Store and closes it with store.close(). Convert the 113 files, delete the per-file offsets and per-file port environment overrides (testPortEnvironment's events override), and simplify run-tests.ts admission if it only budgeted per-file clusters. Update verification/store.md.",
   "type": "chore",
   "priority": 3,
@@ -1825,7 +1825,7 @@ Value: medium. Effort: M.
 {
   "title": "Split auto-dispatch.ts by concern",
   "summary": "auto-dispatch.ts (1,576 lines) mixes a second cursor, profile selection, failover, a Herdr liveness sweep, follow-up filing with its own fetch client and a 600-line tick closure.",
-  "description": "From the architecture review (A5). After D8 removes the bot wait, split src/auto-dispatch.ts into src/dispatch/cursor.ts (:69-330), session-sweep.ts (:557-662), launch-failover.ts (:473-535, 780-816), post-merge.ts (:692-755, using the shared mutation client instead of its own fetch), and tick.ts; delete the fallback fetch mutator production never uses (effects-production.ts:155 always passes mutate); move unactedProducerAttempts/unexercisedFindings to src/model/ (daemon/rework.ts imports them); move runWorkerPull into scripts/graphyard-pull.mjs or delete both if the pull model is unused.",
+  "description": "From the architecture review (A5). After D8 removes the bot wait, split src/auto-dispatch.ts into src/dispatch/cursor.ts (:69-330), session-sweep.ts (:557-662), launch-failover.ts (:473-535, 780-816), post-merge.ts (:692-755, using the shared mutation client instead of its own fetch), and tick.ts; delete the fallback fetch mutator production never uses (effects-production.ts:155 always passes mutate); move unactedProducerAttempts/unexercisedFindings to src/model/ (daemon/rework.ts imports them); move runWorkerPull into scripts/mainworks-pull.mjs or delete both if the pull model is unused.",
   "type": "chore",
   "priority": 4,
   "criteria": [
@@ -1881,15 +1881,15 @@ Value: medium. Effort: M.
 }
 ```
 
-#### 14. R14 — Split the trial into prepare, scan, build and declared checks; move Mainworks's own layout into graphyard.json
+#### 14. R14 — Split the trial into prepare, scan, build and declared checks; move Mainworks's own layout into mainworks.json
 
 Value: medium. Effort: M.
 
 ```json
 {
-  "title": "Split the trial into prepare, scan, build and declared checks; move Mainworks's own layout into graphyard.json",
+  "title": "Split the trial into prepare, scan, build and declared checks; move Mainworks's own layout into mainworks.json",
   "summary": "runTrialAttempt is one 335-line closure that hard-codes Mainworks's dashboard paths, ci-tests script and test runner, so any managed repository switches modes by accident.",
-  "description": "From the architecture review (A10). Split src/merge-writer/trial.ts:712-1046 into prepare (checkout placement), scan (secret scan), build (install and build) and runChecks(strategy), where the strategy comes from the repository's graphyard.json preMerge declaration. Move dashboardPaths (:472), the scripts/ci-tests.mjs affected selection and tests/helpers/run-tests.ts invocation into Mainworks's own graphyard.json preMerge, so the trial carries no path of this repository.",
+  "description": "From the architecture review (A10). Split src/merge-writer/trial.ts:712-1046 into prepare (checkout placement), scan (secret scan), build (install and build) and runChecks(strategy), where the strategy comes from the repository's mainworks.json preMerge declaration. Move dashboardPaths (:472), the scripts/ci-tests.mjs affected selection and tests/helpers/run-tests.ts invocation into Mainworks's own mainworks.json preMerge, so the trial carries no path of this repository.",
   "type": "chore",
   "priority": 3,
   "criteria": [
@@ -1920,8 +1920,8 @@ Value: medium. Effort: L.
 ```json
 {
   "title": "One way to serve a head and run its E2E cases",
-  "summary": "The per-merge preview, the trial's E2E run and the deployed suite each serve a head from a different configuration source; serve from delivery.applications only and retire the GRAPHYARD_UAT_STATIC preview.",
-  "description": "From the architecture review (A9). Add serveHead(checkout, declaration) driven by delivery.applications, used by src/merge-writer/e2e-trial.ts and item previews (src/merge-writer/preview.ts:580); retire the per-merge GRAPHYARD_UAT_STATIC/GRAPHYARD_UAT_BUILD preview (preview.ts:21, run from src/daemon/cycle-merge-writer.ts:184-186) in favour of the trial's bound-case run; read graphyard.json e2e.serve only as a migration source for delivery.applications. Every served head runs in the preview environment (fresh HOME).",
+  "summary": "The per-merge preview, the trial's E2E run and the deployed suite each serve a head from a different configuration source; serve from delivery.applications only and retire the MAINWORKS_UAT_STATIC preview.",
+  "description": "From the architecture review (A9). Add serveHead(checkout, declaration) driven by delivery.applications, used by src/merge-writer/e2e-trial.ts and item previews (src/merge-writer/preview.ts:580); retire the per-merge MAINWORKS_UAT_STATIC/MAINWORKS_UAT_BUILD preview (preview.ts:21, run from src/daemon/cycle-merge-writer.ts:184-186) in favour of the trial's bound-case run; read mainworks.json e2e.serve only as a migration source for delivery.applications. Every served head runs in the preview environment (fresh HOME).",
   "type": "chore",
   "priority": 4,
   "criteria": [

@@ -27,7 +27,7 @@ test('unit:tests/merge-writer-token.test.ts — the token file is 0600, its askp
   const env = pushEnvironment({ tokenFile: file }, { PATH: process.env.PATH!, GITHUB_TOKEN: 'ambient' });
   assert.equal(env.GIT_ASKPASS, join(directory, mergeAskpassName));
   assert.equal(env.GIT_TERMINAL_PROMPT, '0');
-  assert.equal(env.GRAPHYARD_MERGE_TOKEN_FILE, file);
+  assert.equal(env.MAINWORKS_MERGE_TOKEN_FILE, file);
   assert.equal(env.GIT_SSH_COMMAND, undefined);
   assert.equal(env.GITHUB_TOKEN, undefined);
   assert.ok(!JSON.stringify(env).includes(TOKEN), 'the token is not in the environment');
@@ -36,8 +36,8 @@ test('unit:tests/merge-writer-token.test.ts — the token file is 0600, its askp
   assert.equal(ask("Password for 'https://x-access-token@github.com': "), TOKEN);
 
   assert.equal(mergeWriterRemote('owner/project', { tokenFile: file }, {}), 'https://github.com/owner/project.git');
-  assert.equal(mergeWriterRemote('owner/project', { tokenFile: file }, { GRAPHYARD_MERGE_WRITER_GIT_URL: 'http://127.0.0.1:1/r.git' }), 'http://127.0.0.1:1/r.git');
-  assert.equal(mergeWriterRemote('owner/project', undefined, { GRAPHYARD_MERGE_WRITER_GIT_URL: 'http://127.0.0.1:1/r.git' }), 'origin', 'a deploy key install keeps origin');
+  assert.equal(mergeWriterRemote('owner/project', { tokenFile: file }, { MAINWORKS_MERGE_WRITER_GIT_URL: 'http://127.0.0.1:1/r.git' }), 'http://127.0.0.1:1/r.git');
+  assert.equal(mergeWriterRemote('owner/project', undefined, { MAINWORKS_MERGE_WRITER_GIT_URL: 'http://127.0.0.1:1/r.git' }), 'origin', 'a deploy key install keeps origin');
   const args = pushArgs('main', 'a'.repeat(40), 'b'.repeat(40), mergeWriterRemote('owner/project', { tokenFile: file }, {}));
   assert.ok(!args.join(' ').includes(TOKEN) && args[1] === 'https://github.com/owner/project.git');
   assert.equal(pushArgs('main', 'a', 'b')[1], 'origin');
@@ -52,13 +52,13 @@ test('unit:tests/merge-writer-token.test.ts — exactly one of deployKeyFile, to
   const home = await temporaryDirectory('merge-token-home');
   assert.ok(mergeWriterSettings({}, 'owner-project', home).deployKeyFile, 'no token file: the deploy key');
   const tokenFile = defaultMergeTokenFile('owner-project', home);
-  mkdirSync(join(home, '.config', 'graphyard', 'owner-project'), { recursive: true });
+  mkdirSync(join(home, '.config', 'mainworks', 'owner-project'), { recursive: true });
   writeFileSync(tokenFile, TOKEN);
   assert.deepEqual(mergeWriterSettings({}, 'owner-project', home), { tokenFile, parallel: defaultMergeWriterParallel }, 'the install\'s stored token is the credential');
 });
 
 test('unit:tests/merge-writer-token.test.ts — the token file is hidden from trials and masked from confined sessions', () => {
-  const environment = { GRAPHYARD_CONFIG_HOME: '/cfg' };
+  const environment = { MAINWORKS_CONFIG_HOME: '/cfg' };
   assert.ok(trialHiddenPaths('/keys/merge-writer.token', environment, 1000).includes('/keys/merge-writer.token'));
   assert.ok(credentialMaskFor({ run: { mergeWriter: { tokenFile: '/keys/merge-writer.token' } } }, {}, '/home/x').extraPaths.includes('/keys/merge-writer.token'));
 });

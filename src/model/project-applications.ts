@@ -87,8 +87,8 @@ export interface ProjectDelivery {
   productionVerification: boolean;
   applications: Application[];
   cases: Record<string, string>;
-  /** Where the declaration came from: the deployment variable, the checkout's graphyard.json, or none (the defaults). */
-  source: 'environment' | 'graphyard.json' | 'default';
+  /** Where the declaration came from: the deployment variable, the checkout's mainworks.json, or none (the defaults). */
+  source: 'environment' | 'mainworks.json' | 'default';
 }
 
 /**
@@ -97,7 +97,7 @@ export interface ProjectDelivery {
  * and per-PR modes keep their own behaviour (no previews; candidates of any size, or none) unless
  * they declare a field.
  */
-export function effectiveDelivery(declared: Record<string, any> | null | undefined, source: ProjectDelivery['source'] = 'graphyard.json'): ProjectDelivery {
+export function effectiveDelivery(declared: Record<string, any> | null | undefined, source: ProjectDelivery['source'] = 'mainworks.json'): ProjectDelivery {
   const mode = typeof declared?.mode === 'string' ? declared.mode : 'local';
   const rapid = mode === 'local';
   return {
@@ -111,6 +111,6 @@ export function effectiveDelivery(declared: Record<string, any> | null | undefin
   };
 }
 
-/** The deployment variable the control plane reads the project's delivery from: the image carries no graphyard.json. */
-export const projectDeliveryVariable = 'GRAPHYARD_PROJECT_DELIVERY' as const;
+/** The deployment variable the control plane reads the project's delivery from: the image carries no mainworks.json. */
+export const projectDeliveryVariable = 'MAINWORKS_PROJECT_DELIVERY' as const;
 export const declarationKeys = ['mode', 'previews', 'candidateMaxChanges', 'productionVerification', 'applications', 'cases'] as const;

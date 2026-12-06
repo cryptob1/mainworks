@@ -37,7 +37,7 @@ test('e2e:merge-writer-token — a token install fetches and pushes over token-a
   try {
     const installDir = join(f.directory, 'config', 'owner-project');
     const tokenFile = await writeMergeToken(installDir, TOKEN);
-    const env = { PATH: process.env.PATH!, GRAPHYARD_MERGE_WRITER_GIT_URL: server.url };
+    const env = { PATH: process.env.PATH!, MAINWORKS_MERGE_WRITER_GIT_URL: server.url };
     const reads = f.readsFor({ mergeWriter: { tokenFile } }, env);
     assert.equal(await reads.fetch(), f.baseTip, 'the fetch reads the base tip over the token URL');
     assert.equal(await reads.push(f.mergeSha, f.baseTip), 'pushed');
@@ -55,7 +55,7 @@ test('e2e:merge-writer-token — a token install fetches and pushes over token-a
 test('integration:merge-writer-token — a deploy-key install still fetches and pushes through origin', { timeout: 60_000 }, async () => {
   const f = await fixture('merge-writer-deploy-key-origin');
   git(f.checkout, 'remote', 'set-url', 'origin', f.origin);
-  const reads = f.readsFor({ mergeWriter: { deployKeyFile: join(f.directory, 'unused-key') } }, { PATH: process.env.PATH!, GRAPHYARD_MERGE_WRITER_GIT_URL: 'http://127.0.0.1:1/never.git' });
+  const reads = f.readsFor({ mergeWriter: { deployKeyFile: join(f.directory, 'unused-key') } }, { PATH: process.env.PATH!, MAINWORKS_MERGE_WRITER_GIT_URL: 'http://127.0.0.1:1/never.git' });
   assert.equal(await reads.fetch(), f.baseTip);
   assert.equal(await reads.push(f.mergeSha, f.baseTip), 'pushed');
   assert.equal(git(f.origin, 'rev-parse', 'main'), f.mergeSha);

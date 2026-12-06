@@ -15,11 +15,11 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 /** The dialog as `herdr pane read --source recent-unwrapped` returned it for GY-159's dispatch. */
 const warningScreen = [
-  'fresh-wt4 HEAD ❯ GY=/w/.graphyard/launch/t; claude --permission-mode bypassPermissions --append-system-prompt-file "$GY.role" "$(cat "$GY.request")"',
+  'fresh-wt4 HEAD ❯ GY=/w/.mainworks/launch/t; claude --permission-mode bypassPermissions --append-system-prompt-file "$GY.role" "$(cat "$GY.request")"',
   '─────────────────────────────────────────────────────────────',
   '  Settings Warning',
   '',
-  '  /home/vish/code/graphyard/.graphyard/worktrees/GY-159-4/.claude/settings.local.json',
+  '  /home/vish/code/mainworks/.mainworks/worktrees/GY-159-4/.claude/settings.local.json',
   '  ├ permissions.deny: Invalid permission rule "Bash(git push * :**)" was skipped: The :* pattern must be at the end. Move :* to the end for prefix matching, or use * for wildcard',
   '    matching',
   '  └ permissions.deny: Invalid permission rule "Bash(git -* push * :**)" was skipped: The :* pattern must be at the end. Move :* to the end for prefix matching, or use * for wildcard',
@@ -66,7 +66,7 @@ test('unit:fresh-worktree-settings-warning — the launcher names Claude Code\'s
   }
   const directory = await temporaryDirectory('settings-warning');
   const launched = pane(warningScreen, 'blocked');
-  await assert.rejects(startAgentSession('graphyard-claude-1', 'claude', 'w1V:p27J', ['--permission-mode', 'bypassPermissions'], 'Implement GY-159', launched.run, { directory, ...launched.bounds }),
+  await assert.rejects(startAgentSession('mainworks-claude-1', 'claude', 'w1V:p27J', ['--permission-mode', 'bypassPermissions'], 'Implement GY-159', launched.run, { directory, ...launched.bounds }),
     (error: unknown) => error instanceof SessionStartError && error.startCase === 'blocked');
   assert.equal(launched.calls.some(call => call[1] === 'send-keys'), false);
 });
@@ -77,8 +77,8 @@ test('unit:generated-rules-claude-accepts — every rule Mainworks writes for a 
   assert.equal(claudeRuleProblem('Bash(git push:*)'), null);
   assert.equal(bashRuleMatches('Bash(git push * :**)', 'git push origin :foo'), false, 'a rule Claude Code skips matches nothing');
 
-  const cliPath = '/repo/bin/graphyard.mjs', credentialHome = '/home/x/.config/graphyard';
-  const branch = 'graphyard/gy-159-4';
+  const cliPath = '/repo/bin/mainworks.mjs', credentialHome = '/home/x/.config/mainworks';
+  const branch = 'mainworks/gy-159-4';
   const worker = workerHarnessPlan({ cliPath, branch, baseBranch: 'main', credentialHome });
   const plans = [worker, masterHarnessPlan({ harness: 'claude', root: '/repo', cliPath, repository: 'owner/project', baseBranch: 'main', credentialHome }),
     ...(['worker', 'reviewer', 'producer', 'approver', 'master'] as const).map(role => sessionHarnessPlan({ role, kind: 'claude', branch, cliPath, repository: 'owner/project', baseBranch: 'main', credentialHome, credentialDirectories: [credentialHome] } as Parameters<typeof sessionHarnessPlan>[0]))];
@@ -87,7 +87,7 @@ test('unit:generated-rules-claude-accepts — every rule Mainworks writes for a 
   // The empty-source refspec in the spellings a ref name, a quote or an expansion starts with,
   // behind git's global options too, and the bare ":" that pushes every matching branch.
   for (const start of emptySourceStarts) for (const command of [`git push origin :${start}x`, `git -C . push origin :${start}x`]) assert.equal(harnessDecision(worker, command).decision, 'deny', command);
-  for (const command of ['git push origin :graphyard/gy-7-1', 'git push origin :refs/tags/v1', 'git push origin :"x"', 'git push origin :$REF', 'git push origin :'])
+  for (const command of ['git push origin :mainworks/gy-7-1', 'git push origin :refs/tags/v1', 'git push origin :"x"', 'git push origin :$REF', 'git push origin :'])
     assert.equal(harnessDecision(worker, command).decision, 'deny', command);
   for (const command of [`git push origin ${branch}`, `git push -u origin ${branch}`, `git push origin HEAD:${branch}`]) assert.equal(harnessDecision(worker, command).decision, 'allow', command);
 });

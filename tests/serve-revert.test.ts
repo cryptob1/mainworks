@@ -97,16 +97,16 @@ async function fixture(label: string) {
 
 /** The served.json fixture the deploy unit's serve pass would have written for a passing serve: the baseline a later failure measures from. */
 async function servedBaseline(coordinator: string, serve: string) {
-  const file = join(coordinator, '.graphyard', 'served.json');
-  await mkdir(join(coordinator, '.graphyard'), { recursive: true });
+  const file = join(coordinator, '.mainworks', 'served.json');
+  await mkdir(join(coordinator, '.mainworks'), { recursive: true });
   await writeFile(file, JSON.stringify({ commit: serve, url: 'http://127.0.0.1:9', failed: null, reason: null, pid: null, started: null,
     check: { verified: true, case: null, step: null, reason: null } }));
 }
 
 /** The served.json fixture the deploy unit's serve pass would have written for a failing serve. */
 async function servedFixture(coordinator: string, serve: string, failingCase: string) {
-  const file = join(coordinator, '.graphyard', 'served.json');
-  await mkdir(join(coordinator, '.graphyard'), { recursive: true });
+  const file = join(coordinator, '.mainworks', 'served.json');
+  await mkdir(join(coordinator, '.mainworks'), { recursive: true });
   await writeFile(file, JSON.stringify({ commit: serve, url: 'http://127.0.0.1:9', failed: null, reason: null, pid: null, started: null,
     check: { verified: false, case: failingCase, step: 'step 1 ready', reason: 'wanted 200, got 404' } }));
   const record = readServeRecord(file);
@@ -273,7 +273,7 @@ test('unit:serve-revert — the loop step drives the production path: the served
   const { origin, coordinator, verified, served, work } = await fixture('serve-revert-loop');
   const start = Date.parse('2030-06-01T00:00:00Z');
   const config = cycleConfig();
-  const servedFile = join(coordinator, '.graphyard', 'served.json');
+  const servedFile = join(coordinator, '.mainworks', 'served.json');
   const tried: unknown[] = [], filed: RelandInput[] = [];
   // The loop's own ports over the temporary origin: real git and the served.json fixture through
   // the serve record the deploy unit writes, a capturing trial, and a leased push to the origin.
@@ -363,7 +363,7 @@ test('unit:revert-only-the-failing-item — a revert whose trial fails only wher
   const { origin, coordinator, verified, served, work } = await fixture('serve-revert-backoff');
   const clock = { nowMs: Date.parse('2030-06-01T00:00:00Z'), fetches: 0 };
   const config = cycleConfig();
-  const servedFile = join(coordinator, '.graphyard', 'served.json');
+  const servedFile = join(coordinator, '.mainworks', 'served.json');
   const tried: unknown[] = [], filed: RelandInput[] = [];
   // The revert's trial fails only a repository check the base tip fails too: the revert proves nothing yet.
   const baseFailTrial = mergeTrialRunFixture({ ...passTrial, tests: { passed: 0, failed: ['tests/repo-check.test.ts'], files: 1 }, base: { tip: served, files: ['tests/repo-check.test.ts'], tests: ['repo check names cases'], cases: ['repo check names cases'] } }) as unknown as MergeTrialRun;
@@ -413,7 +413,7 @@ test('unit:revert-only-the-failing-item — a revert trial that throws settles a
   const { origin, coordinator, verified, served, work } = await fixture('serve-revert-throw');
   const clock = { nowMs: Date.parse('2030-06-01T00:00:00Z'), fetches: 0 };
   const config = cycleConfig();
-  const servedFile = join(coordinator, '.graphyard', 'served.json');
+  const servedFile = join(coordinator, '.mainworks', 'served.json');
   const tried: unknown[] = [], filed: RelandInput[] = [];
   const reads = loopReads(coordinator, origin, servedFile, clock, () => {
     throw new TrialTimeoutError('tests', 1_000, 'tests/slow.test.ts slow');
@@ -449,7 +449,7 @@ test('unit:revert-only-the-failing-item — a serve still failing on its answere
 
   const clock = { nowMs: Date.parse('2030-06-01T00:00:00Z'), fetches: 0 };
   const config = cycleConfig();
-  const servedFile = join(coordinator, '.graphyard', 'served.json');
+  const servedFile = join(coordinator, '.mainworks', 'served.json');
   const tried: unknown[] = [], relands: RelandInput[] = [];
   const reads = loopReads(coordinator, origin, servedFile, clock, () => passTrial, tried, relands);
   const effects = loopEffects({ mergeWriter: reads });
@@ -476,7 +476,7 @@ test('unit:revert-only-the-failing-item — a re-land whose filing failed is fil
   const { origin, coordinator, verified, served, work } = await fixture('serve-revert-owed-reland');
   const clock = { nowMs: Date.parse('2030-06-01T00:00:00Z'), fetches: 0 };
   const config = cycleConfig();
-  const servedFile = join(coordinator, '.graphyard', 'served.json');
+  const servedFile = join(coordinator, '.mainworks', 'served.json');
   const tried: unknown[] = [], filed: RelandInput[] = [];
   const reads = loopReads(coordinator, origin, servedFile, clock, () => passTrial, tried, filed);
   let down = true;
@@ -513,7 +513,7 @@ test('unit:revert-only-the-failing-item — a re-land filing whose reply is lost
   const { origin, coordinator, verified, served, work } = await fixture('serve-revert-lost-reply');
   const clock = { nowMs: Date.parse('2030-06-01T00:00:00Z'), fetches: 0 };
   const config = cycleConfig();
-  const reads = loopReads(coordinator, origin, join(coordinator, '.graphyard', 'served.json'), clock, () => passTrial, [], []);
+  const reads = loopReads(coordinator, origin, join(coordinator, '.mainworks', 'served.json'), clock, () => passTrial, [], []);
   // The control plane's receipts: a key it holds answers its stored item; the first reply is lost after the commit.
   const receipts = new Map<string, { key: string }>(), posts: string[] = [];
   reads.createWork = async (_input, key) => {
@@ -544,7 +544,7 @@ test('unit:revert-only-the-failing-item — a re-land filing whose reply is lost
 
 /** The loop's ports with a real read of what the base holds, for the restart cases. */
 function restartReads(coordinator: string, origin: string, clock: { nowMs: number; fetches: number }, trial: () => Promise<MergeTrialRun> | MergeTrialRun, tried: unknown[], filed: RelandInput[]) {
-  const reads = loopReads(coordinator, origin, join(coordinator, '.graphyard', 'served.json'), clock, trial, tried, filed);
+  const reads = loopReads(coordinator, origin, join(coordinator, '.mainworks', 'served.json'), clock, trial, tried, filed);
   reads.holds = async sha => { try { git(coordinator, 'merge-base', '--is-ancestor', sha, 'origin/main'); return true; } catch { return false; } };
   return reads;
 }
@@ -631,7 +631,7 @@ test('unit:revert-only-the-failing-item — the production filing route sends th
   const { root } = await gitRepo({ label: 'serve-revert-filing-root' }), outside = await temporaryDirectory('serve-revert-filing-token');
   const credentialFile = join(outside, 'operator.token');
   await writeFile(credentialFile, `${'o'.repeat(40)}\n`, { mode: 0o600 });
-  const config = cycleConfig({ credentialFile: join(outside, 'coordinator.token'), operatorAgent: { id: 'graphyard-master-operator', credentialFile } });
+  const config = cycleConfig({ credentialFile: join(outside, 'coordinator.token'), operatorAgent: { id: 'mainworks-master-operator', credentialFile } });
   const sent: (string | null)[] = [];
   const fetcher = (async (_url: string, init: RequestInit) => { sent.push(new Headers(init.headers).get('Idempotency-Key')); return new Response(JSON.stringify({ key: 'GY-3003' })); }) as unknown as typeof fetch;
   const effects = daemonEffects(root, config, { snapshot: async () => ({ work: [], now: '' }), mutate: async () => ({}), fetcher });
@@ -679,7 +679,7 @@ test('unit:revert-only-the-failing-item — revert history is retained beyond th
   const clock = { nowMs: Date.parse('2030-06-01T00:00:00Z'), fetches: 0 };
   const config = cycleConfig();
   const tried: unknown[] = [], filed: RelandInput[] = [];
-  const reads = loopReads(coordinator, origin, join(coordinator, '.graphyard', 'served.json'), clock, () => passTrial, tried, filed);
+  const reads = loopReads(coordinator, origin, join(coordinator, '.mainworks', 'served.json'), clock, () => passTrial, tried, filed);
   const createWork = reads.createWork!;
   delete reads.createWork;
   const { state, cycle } = loopState(config, clock);
@@ -724,7 +724,7 @@ for (const outcome of ['reverted', 'refused'] as const) test(`unit:revert-surviv
   const config = cycleConfig({ credentialFile: join(base, 'coordinator.token'), githubAppId: undefined });
   const clock = { nowMs: Date.parse('2030-06-01T00:00:00Z'), fetches: 0 };
   const tried: unknown[] = [], filed: RelandInput[] = [];
-  const reads = loopReads(coordinator, origin, join(coordinator, '.graphyard', 'served.json'), clock, () => outcome === 'reverted' ? passTrial : { ...passTrial, build: 'fail' }, tried, filed);
+  const reads = loopReads(coordinator, origin, join(coordinator, '.mainworks', 'served.json'), clock, () => outcome === 'reverted' ? passTrial : { ...passTrial, build: 'fail' }, tried, filed);
   const createWork = reads.createWork;
   delete reads.createWork;
   const initialLedger = Object.fromEntries(work.map(item => [item.key, structuredClone(item.mergeLedger!)]));

@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -11,7 +12,7 @@ import { gitRepo } from './helpers/git-repo.js';
 import { onSearchPath } from '../src/runtime-binary.js';
 import { registryApplyFixture } from './helpers/registry-fixture.js';
 
-const cli = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const cli = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const HOST = 'test-host';
 
 // A stand-in runtime: records its environment and answers the question from stdin.
@@ -88,13 +89,13 @@ test('integration:ask-investigator-starts — ask resolves a registered runtime 
         PATH: strippedPath,
         NODE_COMPILE_CACHE: compileCache,
         FAKE_RECORD: record,
-        GRAPHYARD_URL: f.url,
-        GRAPHYARD_TOKEN: f.tokens.worker,
-        GRAPHYARD_HOST_ID: HOST,
+        MAINWORKS_URL: f.url,
+        MAINWORKS_TOKEN: f.tokens.worker,
+        MAINWORKS_HOST_ID: HOST,
       };
-      delete env.GRAPHYARD_TOKEN_FILE;
-      delete env.GRAPHYARD_ASK_RUNTIME;
+      delete env.MAINWORKS_TOKEN_FILE;
       delete env.MAINWORKS_ASK_RUNTIME;
+      delete env[legacyPrefix + "_ASK_RUNTIME"];
       delete env.CLAUDE_CONFIG_DIR;
       delete env.CODEX_HOME;
       for (const [key, value] of Object.entries(extraEnv)) {

@@ -26,7 +26,7 @@ const plainText = (markup: string) => markup.replace(/<[^>]+>/g, ' ').replace(/\
 test('unit:e2e-board-queue-not-blocked-pinned — a catalog shard builds the commit before its cases run, as a trial does, so a served dashboard exists', { timeout: 120_000 }, async () => {
   const { root } = await gitRepo({ label: 'e2e-shard-builds', message: 'fixture', files: {
     'package.json': JSON.stringify({ name: 'fixture', scripts: { build: `node -e "require('fs').mkdirSync('dist',{recursive:true});require('fs').writeFileSync('dist/index.html','built')"` } }),
-    'graphyard.json': JSON.stringify({ delivery: { mode: 'local', applications: [{ id: 'site', kind: 'static', directory: 'site' }], cases: { 'needs-build': 'site' } } }),
+    'mainworks.json': JSON.stringify({ delivery: { mode: 'local', applications: [{ id: 'site', kind: 'static', directory: 'site' }], cases: { 'needs-build': 'site' } } }),
     'site/index.html': '<h1>fixture</h1>\n',
     'e2e/cases/needs-build.json': JSON.stringify({ id: 'needs-build', title: 'The case reads the built dashboard', tags: ['api'], target: 'any', required: false,
       steps: [{ kind: 'command', name: 'the build ran', run: 'test -f dist/index.html', timeoutSeconds: 30 }] }),
@@ -48,8 +48,8 @@ test('unit:e2e-board-queue-not-blocked-pinned — seed script populates the merg
   const store = new Store(url);
   try {
     await store.init();
-    await mkdir(join(dir, '.graphyard'), { recursive: true });
-    await writeFile(join(dir, '.graphyard', 'e2e-serve-4391.json'), JSON.stringify({ databaseUrl: url }));
+    await mkdir(join(dir, '.mainworks'), { recursive: true });
+    await writeFile(join(dir, '.mainworks', 'e2e-serve-4391.json'), JSON.stringify({ databaseUrl: url }));
     execFileSync(process.execPath, ['--import', join(repo, 'node_modules', 'tsx', 'dist', 'loader.mjs'), join(repo, 'scripts', 'e2e-seed-merge-queue.mjs')], {
       cwd: dir,
       env: { ...process.env, TARGET_URL: 'http://127.0.0.1:4391' },

@@ -24,7 +24,7 @@ import { git, shardHosts, shardRepository } from './helpers/shard-hosts.js';
 import { runTests } from './helpers/run-tests.js';
 
 const proof = 'integration:stalled-image-send-is-bounded';
-const msi = 'gy-compute@vish-msi-compute', other = 'gy-compute@other-compute', warm = 'graphyard-warm:aaaaaaaaaaaa-bbbbbbbbbbbb-cccccccccccc';
+const msi = 'gy-compute@vish-msi-compute', other = 'gy-compute@other-compute', warm = 'mainworks-warm:aaaaaaaaaaaa-bbbbbbbbbbbb-cccccccccccc';
 const a = 'a'.repeat(40), b = 'b'.repeat(40), sha = 'c'.repeat(40);
 const stallReason = 'image send made no byte progress for 2 min';
 
@@ -181,7 +181,7 @@ test(`${proof} — a deploy restart completes while a warm image send is stalled
           restart: async (commit, options) => {
             // The real provision of a compose install: it takes the image lock around its image work.
             const ctx: AdapterContext = {
-              provider: 'compose', repository: 'cryptob1/graphyard', installId: 'test', service: 'svc', domain: null,
+              provider: 'compose', repository: 'cryptob1/mainworks', installId: 'test', service: 'svc', domain: null,
               image: `mainworks-local:${commit.slice(0, 12)}`, workdir: sourceRoot, sourceRoot, databasePassword: 'pw', port: 4311, wait: async () => {}, fetch, vault: new Vault(),
               log: line => options?.onOutput?.(`${line}\n`),
               transport: { description: 'fake', async exec(program, args) {
@@ -230,7 +230,7 @@ test(`${proof} — the read-only remote E2E trial runs the login-home isolation 
   // Copy sources: the outer smoke checkout can itself be under /var/tmp, which this inner trial masks.
   for (const path of ['src', 'bin', 'tests/helpers']) await cp(join(source, path), join(repo.root, path), { recursive: true });
   git(repo.root, 'add', '-A'); git(repo.root, 'commit', '-qm', 'copy workload sources');
-  await withEnv({ PATH: `${hosts.bin}:${process.env.PATH}`, GRAPHYARD_STANDIN_NODE_MODULES: realpathSync(join(source, 'node_modules')) }, async () => {
+  await withEnv({ PATH: `${hosts.bin}:${process.env.PATH}`, MAINWORKS_STANDIN_NODE_MODULES: realpathSync(join(source, 'node_modules')) }, async () => {
     const session = remoteShardSession({ root: repo.root, sha: git(repo.root, 'rev-parse', 'HEAD'), image, run: defaultChildRun, deadline: Date.now() + 150_000 });
     try {
       await session.ready('gy-compute@box'); // Build and send the cold warm image before executing the workload.

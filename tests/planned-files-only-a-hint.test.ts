@@ -38,8 +38,8 @@ async function commit(cwd: string, path: string, text: string, message: string) 
 useTestStore('planned-files-only-a-hint', {}, async ctx => {
   root = await realpath(await temporaryDirectory('planned-files-hint'));
   const { root: checkout } = await gitRepo({ root: join(root, 'checkout'), origin: true, files: { 'src/planned.ts': 'export const planned = 1;\n' } });
-  const worktree = join(checkout, '.graphyard', 'worktrees', 'GY-1-1');
-  git(checkout, 'worktree', 'add', '-q', '-b', 'graphyard/gy-1-1', worktree);
+  const worktree = join(checkout, '.mainworks', 'worktrees', 'GY-1-1');
+  git(checkout, 'worktree', 'add', '-q', '-b', 'mainworks/gy-1-1', worktree);
   // The head changes nothing it planned: only files outside its plannedFiles.
   await commit(worktree, 'src/elsewhere.ts', 'export const elsewhere = 1;\n', 'outside the plan');
   head = await commit(worktree, 'docs/unplanned.md', '# Unplanned\n', 'docs outside the plan');
@@ -60,7 +60,7 @@ test('unit:planned-files-only-a-hint — the scope, split, research and triage m
 });
 
 test('unit:planned-files-only-a-hint — a head outside the item\'s plannedFiles is accepted with no scope request, hold, blocker or decision', async () => {
-  const submitted = await lifecycle(engine, operator, { type: 'chore',  title: 'Hinted', plannedFiles: ['src/planned.ts'], criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:planned-files-only-a-hint', 'e2e:fixture'] }] }, { claim: worker, pull: true, workspace: { host: 'test', path: '/tmp/planned-files-hint', branch: 'graphyard/gy-1-1' }, submit: { head } });
+  const submitted = await lifecycle(engine, operator, { type: 'chore',  title: 'Hinted', plannedFiles: ['src/planned.ts'], criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:planned-files-only-a-hint', 'e2e:fixture'] }] }, { claim: worker, pull: true, workspace: { host: 'test', path: '/tmp/planned-files-hint', branch: 'mainworks/gy-1-1' }, submit: { head } });
   assert.equal(submitted.candidate?.sha, head, 'the head is the candidate');
   assert.equal(submitted.submission?.epoch, 1, 'the submission is accepted');
   assert.deepEqual([...submitted.observation?.files ?? []].sort(), ['docs/unplanned.md', 'src/elsewhere.ts'], 'every changed file is outside the plan');
@@ -80,7 +80,7 @@ test('unit:planned-files-only-a-hint — an item with twelve planned source file
   await writeFile(credential, 'token-'.padEnd(40, 'x'), { mode: 0o600 });
   const profile: WorkerProfile = { name: 'codex-a', principal: 'codex-a', agentName: 'agent-codex-a', mode: 'launch', kind: 'codex', credentialFile: credential, agentArgs: [], approvals: 'auto', environment: {} };
   // An installation that still names research and split settings, with a run that never answers: nothing reads them.
-  const base = loopConfig({ credentialFile: credential, cliPath: fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url)), autoMerge: true, mergeMethod: 'merge', workers: [profile] });
+  const base = loopConfig({ credentialFile: credential, cliPath: fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url)), autoMerge: true, mergeMethod: 'merge', workers: [profile] });
   const config = loopConfig({ ...base, run: { ...base.run, research: { command: 'pi' }, decomposition: { maxCriteria: 4 } } });
   const dispatched: Work[] = [], writes: string[] = [];
   const silent = { name: 'silent', start: () => ({ id: randomUUID(), events: [], onEvent: () => () => {}, cancel() {}, result: () => new Promise(() => {}) }) };

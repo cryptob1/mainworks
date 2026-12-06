@@ -56,7 +56,7 @@ function signoffItem(overrides: Partial<Work> = {}): Work {
 
 async function fixture(initialWork: Work[]) {
   const directory = await temporaryDirectory('manual-proof-wake');
-  const config = loopConfig({ credentialFile: join(directory, 'coordinator.token'), cliPath: '/bin/graphyard', hostId: 'test-host', masterAgentName: 'master', run: { masterHeartbeatMinutes: 240 } });
+  const config = loopConfig({ credentialFile: join(directory, 'coordinator.token'), cliPath: '/bin/mainworks', hostId: 'test-host', masterAgentName: 'master', run: { masterHeartbeatMinutes: 240 } });
   const prompts: string[] = [];
   let work = initialWork;
   let now = Date.parse(at);
@@ -180,7 +180,7 @@ test('unit:manual-proof-wait-wakes-the-lead — none for a producer-owned proof 
 test('unit:manual-proof-wait-wakes-the-lead — master status lists sign-off wait at the top of attention', async () => {
   const directory = await temporaryDirectory('manual-proof-status');
   const { root } = await gitRepo({ label: 'manual-proof-status-root' });
-  const config = loopConfig({ credentialFile: join(directory, 'coordinator.token'), cliPath: '/bin/graphyard', hostId: 'test-host', masterAgentName: 'master' });
+  const config = loopConfig({ credentialFile: join(directory, 'coordinator.token'), cliPath: '/bin/mainworks', hostId: 'test-host', masterAgentName: 'master' });
   const nowIso = new Date(Date.parse(at) + 12 * 60_000).toISOString();
   const blockedOther = signoffItem({
     id: 'work-blocked',

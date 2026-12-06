@@ -18,7 +18,7 @@ before(async () => {
   const home = join(hosts.root, 'operator-home');
   await mkdir(join(home, '.ssh'), { recursive: true });
   await writeFile(join(home, '.ssh', 'config'), 'Host boxy\n  HostName box\n  User gy-compute\n  Port 2222\n');
-  restoreEnv = patchEnv({ PATH: `${hosts.bin}:${process.env.PATH}`, GRAPHYARD_CONFIG_HOME: config, HOME: home });
+  restoreEnv = patchEnv({ PATH: `${hosts.bin}:${process.env.PATH}`, MAINWORKS_CONFIG_HOME: config, HOME: home });
 });
 after(() => restoreEnv?.());
 

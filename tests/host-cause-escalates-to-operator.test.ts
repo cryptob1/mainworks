@@ -67,7 +67,7 @@ test('integration:host-cause-escalates-to-operator — a post-merge review refus
   const host = await fleet({ name: 'claude-reviewer', agentName: 'claude-reviewer', kind: 'claude' }, 'claude-reviewer');
   const config = await loadMasterConfig(host.root);
   const H = 'a'.repeat(40), B = 'b'.repeat(40), M = 'c'.repeat(40), at = new Date().toISOString();
-  const candidate = { sha: H, baseSha: B, branch: 'graphyard/gy-9001-1', author: 'implementer' };
+  const candidate = { sha: H, baseSha: B, branch: 'mainworks/gy-9001-1', author: 'implementer' };
   const delivered = workFixture({ id: 'work-9001', key: 'GY-9001', title: 'Delivered', priority: 1, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:works'] }],
     stage: 'done', revision: 9, createdAt: at, updatedAt: at, stageEnteredAt: at, epoch: 1, workspaces: [{ host: 'h', path: '/w', branch: candidate.branch, epoch: 1, owner: candidate.author }],
     candidate, submission: { epoch: 1 }, gates: [], implementers: [candidate.author], postMergeReview: 'owed', delivery: { mergedAt: at, mergeSha: M, authorizationRevision: 8 },

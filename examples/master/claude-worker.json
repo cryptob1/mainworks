@@ -4,7 +4,7 @@
   "agentName": "engineering-claude-1",
   "mode": "launch",
   "kind": "claude",
-  "credentialFile": "/home/operator/.config/graphyard/workers/claude-1.token",
+  "credentialFile": "/home/operator/.config/mainworks/workers/claude-1.token",
   "agentArgs": [],
   "approvals": "auto",
   "environment": {

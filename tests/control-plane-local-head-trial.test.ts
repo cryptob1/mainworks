@@ -37,7 +37,7 @@ const iso = (at: number) => new Date(at).toISOString();
 const repository = 'owner/project';
 const admin: Principal = { id: 'human-operator', role: 'admin', sessionKind: 'human' };
 const worker: Principal = { id: 'implementer', role: 'worker' };
-const config = loopConfig({ cliPath: '/bin/graphyard', repository, run: { mergeWriter: { deployKeyFile: '/keys/deploy' } } });
+const config = loopConfig({ cliPath: '/bin/mainworks', repository, run: { mergeWriter: { deployKeyFile: '/keys/deploy' } } });
 const githubDouble = new Proxy({}, { get: (_, name) => { throw new Error(`called GitHub (${String(name)})`); } });
 
 let store: Store, engine: Engine;
@@ -52,13 +52,13 @@ async function commit(cwd: string, path: string, text: string, message: string) 
 useTestStore('control-plane-local-head-trial', { repository }, async ctx => {
   fixtureRoot = await realpath(await temporaryDirectory('control-plane-local-head'));
   checkout = join(fixtureRoot, 'checkout'); worktreeBase = join(fixtureRoot, 'managed');
-  branch = 'graphyard/gy-2010-1';
+  branch = 'mainworks/gy-2010-1';
   ({ origin, head: baseTip } = await gitRepo({ root: checkout, origin: true, files: {
     'README.md': '# Fixture\n', 'src/app.ts': 'export const app = 1;\n',
     'tests/app.test.ts': "import { test } from 'node:test';\ntest('unit:app-works — the app answers', () => {});\n",
   } }));
   // Worker head in the shared object store only: linked worktree, never pushed to origin.
-  const worktree = join(checkout, '.graphyard', 'worktrees', 'GY-2010-1');
+  const worktree = join(checkout, '.mainworks', 'worktrees', 'GY-2010-1');
   git(checkout, 'worktree', 'add', '-q', '-b', branch, worktree, baseTip);
   head = await commit(worktree, 'src/app.ts', 'export const app = 2;\n', 'change');
   assert.equal(git(origin, 'for-each-ref', '--format=%(refname)', 'refs/heads').trim(), 'refs/heads/main', 'origin holds only the base branch');

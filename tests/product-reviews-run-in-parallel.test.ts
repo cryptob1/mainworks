@@ -17,7 +17,7 @@ const declaredPort = 4412, declaredUrl = `http://127.0.0.1:${declaredPort}/healt
 const fx = useProductReviewFixture('product-reviews-run-in-parallel', {
   files: { 'README.md': 'project\n' },
   async setup({ root, commit }) {
-    await writeFile(join(root, 'graphyard.json'), JSON.stringify({
+    await writeFile(join(root, 'mainworks.json'), JSON.stringify({
       e2e: { serve: { command: 'node serve-it.mjs', url: declaredUrl, readySeconds: 30 } },
     }, null, 2));
     const serveIt = (marker: string) => `import { createServer } from 'node:http';

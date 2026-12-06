@@ -51,7 +51,7 @@ async function fixtureRepo() {
   await writeFile(join(repo, 'src.ts'), 'export const a = 1;\n');
   await git(repo, 'add', '-A');
   await git(repo, 'commit', '-q', '-m', 'base');
-  await git(repo, 'checkout', '-q', '-b', 'graphyard/gy-3392-1');
+  await git(repo, 'checkout', '-q', '-b', 'mainworks/gy-3392-1');
   await writeFile(join(repo, 'src.ts'), 'export const a = 2;\n');
   await git(repo, 'add', '-A');
   await git(repo, 'commit', '-q', '-m', 'the plate');
@@ -80,7 +80,7 @@ test('e2e:item-page-plate — the item page opens on why, the proof screenshot a
         criteria: [{ id: 'AC-1', text: 'The page opens on why, the evidence and who acts next', proofs: ['e2e:item-page-plate'] }] }, 'gy-3392-create');
     await call(plane.url, 'test-human-operator', `work/${filed.id}/ready`, 'POST', {}, 'gy-3392-ready');
     const claimed = await call(plane.url, 'test-worker-operator', `work/${filed.id}/claim`, 'POST', {}, 'gy-3392-claim');
-    await call(plane.url, 'test-worker-operator', `work/${filed.id}/workspace`, 'POST', { epoch: claimed.epoch, host: 'machine-a', path: `/tmp/${filed.key}`, branch: 'graphyard/gy-3392-1' }, 'gy-3392-workspace');
+    await call(plane.url, 'test-worker-operator', `work/${filed.id}/workspace`, 'POST', { epoch: claimed.epoch, host: 'machine-a', path: `/tmp/${filed.key}`, branch: 'mainworks/gy-3392-1' }, 'gy-3392-workspace');
     await call(plane.url, 'test-worker-operator', `work/${filed.id}/submit`, 'POST', { epoch: claimed.epoch, head }, 'gy-3392-submit');
     await call(plane.url, 'test-merge-writer-operator', `work/${filed.id}/merge-record`, 'POST',
       { kind: 'intent', head, baseTip, mergeSha: sha(`merge-${filed.id}`), risk: 'normal', at: new Date().toISOString() }, 'gy-3392-intent');

@@ -20,7 +20,7 @@ import { setting } from '../setting.js';
 import type { MergeTrialRun } from './executor.js';
 import { stateDirectory } from '../install/layout.js';
 
-/** Where a loop's detached trial runs live: `<coordinator root>/.graphyard/trial-runs`, beside the deploy record it already keeps there. */
+/** Where a loop's detached trial runs live: `<coordinator root>/.mainworks/trial-runs`, beside the deploy record it already keeps there. */
 export const trialRunsDirectory = (root: string) => join(stateDirectory(root), 'trial-runs');
 
 /** What one merge flight asks a detached trial run to do: everything `runMergeTrial` reads that is not a function; the launch fills where it runs. */

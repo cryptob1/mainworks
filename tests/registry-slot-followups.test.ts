@@ -28,12 +28,12 @@ async function config(): Promise<MasterConfig> {
   const directory = await temporaryDirectory('slot-followups');
   const credentialFile = join(directory, 'coordinator.token');
   await writeFile(credentialFile, 'coordinator-token-'.padEnd(40, 'x'), { mode: 0o600 });
-  return loopConfig({ credentialFile, hostId: HOST, reviewer: { appId: 5678, installationId: 91011, slug: 'graphyard-reviewer', credentialFile: join(directory, 'reviewer.json'), boundAt: iso(0) }, reviewers: [{ name: 'claude-reviewer', agentName: 'review-claude-1', kind: 'claude' }], producers: [{ name: 'producer-a', principal: 'proof-runner', agentName: 'produce-a', kind: 'claude', credentialFile: join(directory, 'producer-a.token') }] });
+  return loopConfig({ credentialFile, hostId: HOST, reviewer: { appId: 5678, installationId: 91011, slug: 'mainworks-reviewer', credentialFile: join(directory, 'reviewer.json'), boundAt: iso(0) }, reviewers: [{ name: 'claude-reviewer', agentName: 'review-claude-1', kind: 'claude' }], producers: [{ name: 'producer-a', principal: 'proof-runner', agentName: 'produce-a', kind: 'claude', credentialFile: join(directory, 'producer-a.token') }] });
 }
 
 /** A submitted head with a standing review request and a unit producer request. */
 function requested(): Work {
-  const candidate = { sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), pr: 64, branch: 'graphyard/gy-64-1', author: 'implementer' };
+  const candidate = { sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), pr: 64, branch: 'mainworks/gy-64-1', author: 'implementer' };
   const make = (evidence: Work['evidence']) => workFixture({ id: 'work-64', key: 'GY-64', title: 'Slots', priority: 0, criteria: [{ id: 'AC-1', text: 'Unit', proofs: ['unit:slots'] }],
     policy: { checks: ['test'], review: true, reviewProvider: 'github' }, stage: 'review', revision: 7, createdAt: iso(0), updatedAt: iso(0), stageEnteredAt: iso(0), epoch: 1, candidate, submission: { epoch: 1, pr: 64 },
     evidence, observation: observationFixture(candidate, { at: iso(0) }),

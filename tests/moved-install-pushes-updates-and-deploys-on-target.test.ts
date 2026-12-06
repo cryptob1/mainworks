@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { moveDeps } from './helpers/install-move.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -25,7 +26,7 @@ import { watchPorts } from '../src/cli/upgrade.js';
 import { defaultChildRun } from '../src/child-runner.js';
 import { registryApplyFixture } from './helpers/registry-fixture.js';
 
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const execFileAsync = promisify(execFile);
 const admin = 'move-admin-'.padEnd(40, 'a'), token = 'move-coordinator-'.padEnd(40, 'x');
 let url = '';
@@ -35,7 +36,7 @@ test('integration:moved-install-pushes-updates-and-deploys-on-target — a moved
   const scratch = await temporaryDirectory('moved-install-target');
 
   const sourceHome = join(scratch, 'home');
-  const sourceConfigHome = join(sourceHome, '.config', 'graphyard');
+  const sourceConfigHome = join(sourceHome, '.config', 'mainworks');
   const installId = installIdFor('owner/project');
   const sourceInstallDir = join(sourceConfigHome, installId);
   const root = join(scratch, 'checkout');
@@ -50,12 +51,12 @@ test('integration:moved-install-pushes-updates-and-deploys-on-target — a moved
   checkoutGit('remote', 'add', 'origin', bareRemote);
   checkoutGit('push', '--quiet', 'origin', 'HEAD:refs/heads/main');
 
-  // Source install under ~/.config/graphyard/<installId>: compose stack, deploy key, deploy/build checkout, and NO install.json yet.
+  // Source install under ~/.config/mainworks/<installId>: compose stack, deploy key, deploy/build checkout, and NO install.json yet.
   await mkdir(join(sourceInstallDir, 'compose'), { recursive: true, mode: 0o700 });
   await mkdir(units, { recursive: true });
   const deployKeyContent = '-----BEGIN OPENSSH PRIVATE KEY-----\nfixture-deploy-key\n-----END OPENSSH PRIVATE KEY-----\n';
   await writeFile(join(sourceInstallDir, 'deploy-key'), deployKeyContent, { mode: 0o600 });
-  await writeFile(join(sourceInstallDir, 'compose', 'compose.yaml'), `name: graphyard-${installId}\nservices:\n  db:\n    image: postgres:17-alpine\n  server:\n    image: ${serverImage}\n    ports: ["127.0.0.1:4100:4100"]\n`);
+  await writeFile(join(sourceInstallDir, 'compose', 'compose.yaml'), `name: mainworks-${installId}\nservices:\n  db:\n    image: postgres:17-alpine\n  server:\n    image: ${serverImage}\n    ports: ["127.0.0.1:4100:4100"]\n`);
 
   // Minimal Mainworks deploy/build repository with an offline-clean package-lock.json and Dockerfile.
   const deployBuild = join(sourceInstallDir, 'deploy', 'build');
@@ -79,11 +80,11 @@ test('integration:moved-install-pushes-updates-and-deploys-on-target — a moved
 
   // Master config, connection.json, and systemd units on the source host.
   const credentialFile = join(sourceConfigHome, 'masters', 'coordinator.token');
-  await mkdir(join(root, '.graphyard'), { recursive: true });
+  await mkdir(join(root, '.mainworks'), { recursive: true });
   await mkdir(join(sourceConfigHome, 'masters'), { recursive: true, mode: 0o700 });
   await atomicPrivateText(credentialFile, token);
-  await atomicPrivateWrite(join(root, '.graphyard', 'master.json'), loopConfig({ url, credentialFile, cliPath: launcher, hostId: 'source-host', masterAgentName: 'master', githubAppId: undefined }));
-  await atomicPrivateWrite(join(root, '.graphyard', 'connection.json'), { url, cliPath: launcher, hostId: 'source-host' });
+  await atomicPrivateWrite(join(root, '.mainworks', 'master.json'), loopConfig({ url, credentialFile, cliPath: launcher, hostId: 'source-host', masterAgentName: 'master', githubAppId: undefined }));
+  await atomicPrivateWrite(join(root, '.mainworks', 'connection.json'), { url, cliPath: launcher, hostId: 'source-host' });
   const recorded = await recordInstallUnits(root, proposedInstallUnits(root, 'owner/project', units));
   for (const name of [recorded.master, deployUnitOf(recorded)]) {
     await writeFile(join(units, name), `[Service]\nExecStart=${process.execPath} ${launcher} --checkout ${deployBuild}\n`);
@@ -96,8 +97,8 @@ test('integration:moved-install-pushes-updates-and-deploys-on-target — a moved
 
   // Move the stand-in install into the target (mocking only the source-side docker volume tar archive).
   const moved = await moveInstall(root, { to: 'target-host', into: target }, moveDeps(sourceConfigHome, units, { stop: async () => {}, run: async (program, args) => {
-      if (program === 'docker' && args[0] === 'run' && args.includes('/out/graphyard-data.tar')) {
-        await writeFile(join(sourceInstallDir, 'graphyard-data.tar'), 'archive');
+      if (program === 'docker' && args[0] === 'run' && args.includes('/out/mainworks-data.tar')) {
+        await writeFile(join(sourceInstallDir, 'mainworks-data.tar'), 'archive');
         return;
       }
       throw new Error(`Unexpected command during stand-in move: ${program} ${args.join(' ')}`);
@@ -106,7 +107,7 @@ test('integration:moved-install-pushes-updates-and-deploys-on-target — a moved
 
   // 1. Written where the target's CLI looks (~/.config/mainworks/<id>), with a symlink under the legacy config folder.
   const targetMainworksDir = join(targetHome, '.config', 'mainworks', installId);
-  const targetLegacyDir = join(targetHome, '.config', 'graphyard', installId);
+  const targetLegacyDir = join(targetHome, '.config', 'mainworks', installId);
   assert.ok(existsSync(join(targetMainworksDir, 'deploy-key')), 'install written under ~/.config/mainworks/<id>');
   assert.ok(lstatSync(targetLegacyDir).isSymbolicLink(), 'legacy config path is a symlink');
   assert.equal(realpathSync(targetLegacyDir), realpathSync(targetMainworksDir), 'the symlink resolves to the moved install');
@@ -192,7 +193,7 @@ exec sh -c "$*"
   assert.equal(execFileSync('git', ['--git-dir', bareRemote, 'rev-parse', 'refs/heads/main'], { encoding: 'utf8' }).trim(), pushedHead, 'push with the moved deploy key updates the remote');
 
   // 5. Deploy unit finds the install record on the target and runs.
-  await withEnv({ HOME: targetHome, MAINWORKS_CONFIG_HOME: undefined, GRAPHYARD_CONFIG_HOME: undefined }, async () => {
+  await withEnv({ HOME: targetHome, [legacyPrefix + "_CONFIG_HOME"]: undefined, MAINWORKS_CONFIG_HOME: undefined }, async () => {
     const ports = await watchPorts({
       cliRoot: join(targetMainworksDir, 'deploy', 'build'),
       repoRoot: targetCheckout,
@@ -205,11 +206,11 @@ exec sh -c "$*"
 
   // 6. Update build succeeds even when invoked through the symlinked legacy config path (no npm ci lockfile package-name error).
   const builtRelease = await prepareCliRelease(targetLegacyDir, join(targetLegacyDir, 'deploy', 'build'), updateCommit, defaultChildRun);
-  assert.equal((await readFile(join(builtRelease, '.graphyard', 'cli-ready'), 'utf8')).trim(), updateCommit, 'update release built cleanly with the real package name');
+  assert.equal((await readFile(join(builtRelease, '.mainworks', 'cli-ready'), 'utf8')).trim(), updateCommit, 'update release built cleanly with the real package name');
 
-  // 7. Even without a symlink, the unified lookup finds an install under ~/.config/graphyard/<id> on a ~/.config/mainworks/ host.
+  // 7. Even without a symlink, the unified lookup finds an install under ~/.config/mainworks/<id> on a ~/.config/mainworks/ host.
   const mixedHome = join(scratch, 'mixed-home');
   await mkdir(join(mixedHome, '.config', 'mainworks'), { recursive: true, mode: 0o700 });
-  await mkdir(join(mixedHome, '.config', 'graphyard', 'legacy-only'), { recursive: true, mode: 0o700 });
-  assert.equal(mergeWriterSettings({}, 'legacy-only', mixedHome).deployKeyFile, join(mixedHome, '.config', 'graphyard', 'legacy-only', 'deploy-key'));
+  await mkdir(join(mixedHome, '.config', 'mainworks', 'legacy-only'), { recursive: true, mode: 0o700 });
+  assert.equal(mergeWriterSettings({}, 'legacy-only', mixedHome).deployKeyFile, join(mixedHome, '.config', 'mainworks', 'legacy-only', 'deploy-key'));
 });

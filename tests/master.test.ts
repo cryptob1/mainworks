@@ -24,7 +24,7 @@ import { workFixture } from './helpers/work-fixture.js';
 import { patchEnv } from './helpers/env.js';
 // Time-bomb allowance (GY-1694): every 2030-01-01 instant is judged at a 2030 `now`/observedAt the test passes (localNow pinned where the probe runs); the lone new Date() status call carries no fixture instant.
 
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const coordinatorToken = 'coordinator-token-'.padEnd(40, 'x');
 const workerToken = 'worker-token-'.padEnd(40, 'x');
 async function repository() {
@@ -33,7 +33,7 @@ async function repository() {
   return root;
 }
 function work(overrides: Partial<Work> = {}) {
-  const candidate = { sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), pr: 42, branch: 'graphyard/gy-42-1', author: 'worker' };
+  const candidate = { sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), pr: 42, branch: 'mainworks/gy-42-1', author: 'worker' };
   return workFixture({ id: 'work-id', key: 'GY-42', title: 'Prove the master flow', priority: 1, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['integration:master'] }], stage: 'merge', revision: 9, policyRevision: 2,
     createdAt: '', updatedAt: '', stageEnteredAt: '', epoch: 1, candidate, submission: { epoch: 1, pr: 42 }, gates: [{ name: 'merge', passed: true, reasons: [] }],
     mergeAuthorization: { sha: candidate.sha, baseSha: candidate.baseSha, policyRevision: 2, at: new Date().toISOString() }, ...overrides });
@@ -47,41 +47,41 @@ test('master instructions carry the operating loop the master guide prints first
   assert.match(first, /An item is delivered at merge; release health is one status line/);
   assert.doesNotMatch(first, /verify-deployment/);
   for (const condition of ['Ordinary review', 'rework', 'idle workers', 'proof setup', 'Close finished agent\\s+sessions']) assert.match(first, new RegExp(condition));
-  assert.ok(!first.includes('graphyard-master -->'), 'the instructions are no AGENTS.md block');
+  assert.ok(!first.includes('mainworks-master -->'), 'the instructions are no AGENTS.md block');
 });
 
 test('master init verifies a coordinator and repository before writing private local configuration', async () => {
   const { root, credentialDirectory, setup: result } = await installedMaster('master', { input: { herdrWorkspace: 'workspace-mainworks' } });
   assert.equal(result.role, 'coordinator');
   assert.deepEqual(result.attention, []); assert.match(result.next, /^Run mainworks master environments --apply .* then mainworks master start/);
-  assert.equal((await stat(join(root, '.graphyard/master.json'))).mode & 0o777, 0o600);
-  assert.equal(execFileSync('git', ['check-ignore', '.graphyard/master.json'], { cwd: root, encoding: 'utf8' }).trim(), '.graphyard/master.json');
+  assert.equal((await stat(join(root, '.mainworks/master.json'))).mode & 0o777, 0o600);
+  assert.equal(execFileSync('git', ['check-ignore', '.mainworks/master.json'], { cwd: root, encoding: 'utf8' }).trim(), '.mainworks/master.json');
   const agents = await readFile(join(root, 'AGENTS.md'), 'utf8');
-  assert.match(agents, /## Mainworks coordination/); assert.doesNotMatch(agents, /Mainworks master agent|graphyard-master -->/, 'master init writes the worker block only');
+  assert.match(agents, /## Mainworks coordination/); assert.doesNotMatch(agents, /Mainworks master agent|mainworks-master -->/, 'master init writes the worker block only');
   const master = await loadMasterConfig(root); assert.equal(await readFile(master.credentialFile, 'utf8'), coordinatorToken); assert.equal(master.baseBranch, 'main'); assert.equal(master.herdrWorkspace, 'workspace-mainworks'); assert.equal(master.credentialFile.startsWith(`${root}/`), false);
-  assert.equal((await readFile(join(root, '.graphyard/master.json'), 'utf8')).includes(coordinatorToken), false);
-  const workerConnection = JSON.stringify({ url: 'https://graphyard.example', token: workerToken, cliPath: launcher, hostId: 'machine-a' });
-  await writeFile(join(root, '.graphyard/connection.json'), workerConnection, { mode: 0o600 });
+  assert.equal((await readFile(join(root, '.mainworks/master.json'), 'utf8')).includes(coordinatorToken), false);
+  const workerConnection = JSON.stringify({ url: 'https://mainworks.example', token: workerToken, cliPath: launcher, hostId: 'machine-a' });
+  await writeFile(join(root, '.mainworks/connection.json'), workerConnection, { mode: 0o600 });
   await assert.rejects(setupMaster(root, { url: 'https://other.example', token: coordinatorToken, cliPath: launcher, credentialDirectory }, coordinatorStatus as typeof fetch), /another Mainworks server/);
-  await setupMaster(root, { url: 'https://graphyard.example', token: coordinatorToken, cliPath: launcher, credentialDirectory, herdrWorkspace: 'workspace-mainworks' }, coordinatorStatus as typeof fetch);
-  assert.equal(await readFile(join(root, '.graphyard/connection.json'), 'utf8'), workerConnection, 'master setup must not replace a worker connection');
-  await assert.rejects(setupMaster(root, { url: 'https://graphyard.example', token: workerToken, cliPath: launcher, credentialDirectory }, (async () => new Response(JSON.stringify({ actor: { id: 'worker', role: 'worker' }, repository: 'owner/project', baseBranch: 'main', githubAppId: 1234 }))) as typeof fetch), /coordinator credential/);
-  await assert.rejects(setupMaster(root, { url: 'https://graphyard.example', token: coordinatorToken, cliPath: launcher, credentialDirectory }, (async () => new Response(JSON.stringify({ actor: { id: 'master', role: 'coordinator' }, repository: null, baseBranch: 'main', githubAppId: 1234 }))) as typeof fetch), /bound to a GitHub repository/);
+  await setupMaster(root, { url: 'https://mainworks.example', token: coordinatorToken, cliPath: launcher, credentialDirectory, herdrWorkspace: 'workspace-mainworks' }, coordinatorStatus as typeof fetch);
+  assert.equal(await readFile(join(root, '.mainworks/connection.json'), 'utf8'), workerConnection, 'master setup must not replace a worker connection');
+  await assert.rejects(setupMaster(root, { url: 'https://mainworks.example', token: workerToken, cliPath: launcher, credentialDirectory }, (async () => new Response(JSON.stringify({ actor: { id: 'worker', role: 'worker' }, repository: 'owner/project', baseBranch: 'main', githubAppId: 1234 }))) as typeof fetch), /coordinator credential/);
+  await assert.rejects(setupMaster(root, { url: 'https://mainworks.example', token: coordinatorToken, cliPath: launcher, credentialDirectory }, (async () => new Response(JSON.stringify({ actor: { id: 'master', role: 'coordinator' }, repository: null, baseBranch: 'main', githubAppId: 1234 }))) as typeof fetch), /bound to a GitHub repository/);
   const linkedConfig = join(credentialDirectory, 'linked-inside'); await symlink(root, linkedConfig, 'dir');
-  await assert.rejects(setupMaster(root, { url: 'https://graphyard.example', token: `${coordinatorToken}-symlink`, cliPath: launcher, credentialDirectory: linkedConfig }, coordinatorStatus as typeof fetch), /outside every worktree/);
+  await assert.rejects(setupMaster(root, { url: 'https://mainworks.example', token: `${coordinatorToken}-symlink`, cliPath: launcher, credentialDirectory: linkedConfig }, coordinatorStatus as typeof fetch), /outside every worktree/);
   assert.deepEqual(await readdir(join(root, 'masters')), [], 'canonical-path refusal occurs before credential bytes are written');
   const localCredential = join(root, 'coordinator.token'); await writeFile(localCredential, coordinatorToken, { mode: 0o600 });
-  await writeFile(join(root, '.graphyard/master.json'), JSON.stringify({ ...master, credentialFile: localCredential }), { mode: 0o600 });
+  await writeFile(join(root, '.mainworks/master.json'), JSON.stringify({ ...master, credentialFile: localCredential }), { mode: 0o600 });
   await assert.rejects(loadMasterConfig(root), /outside the repository/);
 });
 
 test('master init refuses a coordinator destination in a sibling worktree before writing a token', async () => {
   const root = await repository(); const siblingParent = await temporaryDirectory('master-sibling'); const sibling = join(siblingParent, 'worktree');
   try {
-    execFileSync('git', ['-c', 'user.name=Mainworks', '-c', 'user.email=graphyard@example.invalid', 'commit', '--allow-empty', '-qm', 'fixture'], { cwd: root });
+    execFileSync('git', ['-c', 'user.name=Mainworks', '-c', 'user.email=mainworks@example.invalid', 'commit', '--allow-empty', '-qm', 'fixture'], { cwd: root });
     execFileSync('git', ['worktree', 'add', '--detach', sibling], { cwd: root, stdio: 'ignore' });
     const destination = join(sibling, 'private');
-    await assert.rejects(setupMaster(root, { url: 'https://graphyard.example', token: coordinatorToken, cliPath: launcher, credentialDirectory: destination }, coordinatorStatus as typeof fetch), /outside every worktree/);
+    await assert.rejects(setupMaster(root, { url: 'https://mainworks.example', token: coordinatorToken, cliPath: launcher, credentialDirectory: destination }, coordinatorStatus as typeof fetch), /outside every worktree/);
     assert.deepEqual(await readdir(join(destination, 'masters')), [], 'setup may create the directory but writes no credential bytes before refusal');
   } finally { try { execFileSync('git', ['worktree', 'remove', '--force', sibling], { cwd: root, stdio: 'ignore' }); } catch {} }
 });
@@ -89,7 +89,7 @@ test('master init refuses a coordinator destination in a sibling worktree before
 test('worker profiles support existing sessions and launch profiles without embedded secrets', async () => {
   assert.equal(workerProfileSchema.safeParse({ name: 'existing', principal: 'worker-a', agentName: 'eng-a', mode: 'existing' }).success, true);
   assert.equal(workerProfileSchema.safeParse({ name: 'launch', principal: 'worker-b', agentName: 'eng-b', mode: 'launch', kind: 'codex', credentialFile: '/private/worker.token', environment: { OPENAI_API_KEY: 'secret' } }).success, false);
-  assert.equal(workerProfileSchema.safeParse({ name: 'launch', principal: 'worker-b', agentName: 'eng-b', mode: 'launch', kind: 'codex', credentialFile: '/private/worker.token', environment: { GRAPHYARD_REQUEST_ID: 'persistent' } }).success, false);
+  assert.equal(workerProfileSchema.safeParse({ name: 'launch', principal: 'worker-b', agentName: 'eng-b', mode: 'launch', kind: 'codex', credentialFile: '/private/worker.token', environment: { MAINWORKS_REQUEST_ID: 'persistent' } }).success, false);
   assert.equal(workerProfileSchema.safeParse({ name: 'launch', principal: 'worker-b', agentName: 'eng-b', mode: 'launch', kind: 'codex', credentialFile: '/private/worker.token', environment: { CODEX_HOME: 'bad\nvalue' } }).success, false);
   assert.equal(workerProfileSchema.safeParse({ name: 'launch', principal: 'worker-b', agentName: 'eng-b', mode: 'launch', kind: 'codex', credentialFile: '/private/worker.token', environment: { CODEX_HOME: '/profiles/two' } }).success, true);
 });
@@ -101,7 +101,7 @@ test('Muse launch profiles validate like every other runtime and carry no embedd
   assert.equal(workerProfileSchema.safeParse({ ...muse, credentialFile: undefined }).success, false, 'a launched Muse worker needs its own credential file');
   assert.equal(workerProfileSchema.safeParse({ ...muse, credentialFile: 'relative/muse.token' }).success, false);
   assert.equal(workerProfileSchema.safeParse({ ...muse, environment: { MUSE_API_KEY: 'secret' } }).success, false, 'provider secrets belong to the runtime login, not the profile');
-  assert.equal(workerProfileSchema.safeParse({ ...muse, environment: { GRAPHYARD_TOKEN: 'coordinator' } }).success, false, 'GRAPHYARD_ variables are owned by the launcher');
+  assert.equal(workerProfileSchema.safeParse({ ...muse, environment: { MAINWORKS_TOKEN: 'coordinator' } }).success, false, 'MAINWORKS_ variables are owned by the launcher');
   assert.equal(workerProfileSchema.safeParse({ ...muse, mode: 'existing', kind: undefined, credentialFile: undefined }).success, true);
   assert.equal(workerProfileSchema.safeParse({ ...muse, kind: 'muse-code' }).success, false);
 });
@@ -112,7 +112,7 @@ test('an unavailable Herdr leaves Mainworks work state authoritative', async () 
 });
 
 test('master commands refuse a changed repository or managed base binding', () => {
-  const config = { version: 1 as const, url: 'https://graphyard.example', credentialFile: '/outside/master.token', cliPath: launcher, repository: 'owner/project', baseBranch: 'main', githubAppId: 1234, hostId: 'machine-a', masterAgentName: 'graphyard-master-project', autoMerge: true, mergeMethod: 'merge' as const, workers: [], reviewers: [], producers: [], run: { intervalSeconds: 20, producerTimeoutMinutes: 120 } };
+  const config = { version: 1 as const, url: 'https://mainworks.example', credentialFile: '/outside/master.token', cliPath: launcher, repository: 'owner/project', baseBranch: 'main', githubAppId: 1234, hostId: 'machine-a', masterAgentName: 'mainworks-master-project', autoMerge: true, mergeMethod: 'merge' as const, workers: [], reviewers: [], producers: [], run: { intervalSeconds: 20, producerTimeoutMinutes: 120 } };
   assert.doesNotThrow(() => assertMasterBinding(config, { actor: { role: 'coordinator' }, repository: 'OWNER/project', baseBranch: 'main', githubAppId: 1234 }));
   assert.throws(() => assertMasterBinding(config, { actor: { role: 'coordinator' }, repository: 'owner/other', baseBranch: 'main', githubAppId: 1234 }), /rerun master init/);
   assert.throws(() => assertMasterBinding(config, { actor: { role: 'coordinator' }, repository: 'owner/project', baseBranch: 'release', githubAppId: 1234 }), /rerun master init/);
@@ -131,7 +131,7 @@ function registryDispatch(runtimes: string[]) {
 test('dispatch starts one headless run under watch with the instruction as its own request and the worker\'s own credential only; never Herdr', async t => {
   const { dispatch, runs } = registryDispatch(['codex']);
   const { root, credentialDirectory } = await installedMaster('master');
-  patchEnv({ GRAPHYARD_TOKEN: coordinatorToken }, t);
+  patchEnv({ MAINWORKS_TOKEN: coordinatorToken }, t);
   const credential = join(credentialDirectory, 'worker.token'); await writeFile(credential, workerToken, { mode: 0o600 });
   const profile = { name: 'launch', principal: 'worker-a', agentName: 'eng-a', mode: 'launch' as const, kind: 'codex' as const, credentialFile: credential, agentArgs: [], approvals: 'auto' as const, environment: {} };
   const ready = () => work({ stage: 'ready', submission: null, candidate: null, mergeAuthorization: null });
@@ -142,7 +142,7 @@ test('dispatch starts one headless run under watch with the instruction as its o
   assert.equal(run.args[5], 'codex'); assert.equal(run.args[6], 'exec', 'the one-task form');
   assert.ok(run.args.at(-1)!.startsWith(`${autonomyContract} Implement GY-42: `), 'the instruction is the session\'s own first request (GY-93, GY-184)');
   assert.equal(run.cwd, join(root, 'assigned'));
-  assert.equal(run.env.GRAPHYARD_TOKEN_FILE, credential); assert.equal(run.env.GRAPHYARD_TOKEN, undefined, 'the coordinator credential never reaches the worker');
+  assert.equal(run.env.MAINWORKS_TOKEN_FILE, credential); assert.equal(run.env.MAINWORKS_TOKEN, undefined, 'the coordinator credential never reaches the worker');
   assert.equal(JSON.stringify(runs).includes(coordinatorToken), false); assert.equal(JSON.stringify(runs).includes(workerToken), false);
   const existing = { name: 'existing', principal: 'worker-a', agentName: 'existing-a', mode: 'existing' as const, agentArgs: [], approvals: 'auto' as const, environment: {} };
   await assert.rejects(dispatch(root, ready(), existing), /cannot be safely adopted/);
@@ -166,7 +166,7 @@ test('a Muse launch profile is saved for its own worker principal, and its claim
     return args[1] === 'claim' ? JSON.stringify({ epoch: 4, lease: { owner: 'muse-1' } }) : JSON.stringify({ path: join(root, 'assigned') });
   });
   assert.equal(prepared.epoch, 4); const claim = prepareCalls.find(call => call.args[1] === 'claim')!;
-  assert.equal(claim.options.env.GRAPHYARD_TOKEN_FILE, credential); assert.equal(claim.options.env.GRAPHYARD_TOKEN, undefined); assert.equal(claim.options.env.GRAPHYARD_MASTER_TOKEN, undefined);
+  assert.equal(claim.options.env.MAINWORKS_TOKEN_FILE, credential); assert.equal(claim.options.env.MAINWORKS_TOKEN, undefined); assert.equal(claim.options.env.MAINWORKS_MASTER_TOKEN, undefined);
 });
 
 test('dispatch claimability permits operator-authorized rework independent of display stage', () => {
@@ -192,10 +192,10 @@ test('master start creates a visible non-focused coordinator session with no cre
   // start; since GY-121 the shell reads it from the request file the typed line references.
   assert.deepEqual(calls[1].slice(0, 3), ['pane', 'run', 'pane-master']);
   const master = expandTypedCommand(calls[1][3]);
-  assert.equal(master.kind, 'codex'); assert.equal(master.stem, join(root, '.graphyard/launch', (await loadMasterConfig(root)).masterAgentName)); assert.match(master.args.at(-1)!, /dedicated Mainworks master agent/); assert.equal(result.delivery, 'request');
+  assert.equal(master.kind, 'codex'); assert.equal(master.stem, join(root, '.mainworks/launch', (await loadMasterConfig(root)).masterAgentName)); assert.match(master.args.at(-1)!, /dedicated Mainworks master agent/); assert.equal(result.delivery, 'request');
   assert.equal(calls.some(call => call[0] === 'agent' && call[1] === 'prompt'), false, 'nothing is pasted into the master session');
   assert.equal(JSON.stringify(calls).includes(coordinatorToken), false);
-  await setupMaster(root, { url: 'https://graphyard.example', token: coordinatorToken, cliPath: launcher, credentialDirectory }, coordinatorStatus as typeof fetch);
+  await setupMaster(root, { url: 'https://mainworks.example', token: coordinatorToken, cliPath: launcher, credentialDirectory }, coordinatorStatus as typeof fetch);
   const manualCalls: string[][] = [];
   await startMaster(root, 'codex', [], [], (_command, args) => { manualCalls.push(args); return startedAtOnce(args) ?? JSON.stringify({ result: args[0] === 'tab' ? { pane_id: 'manual-master' } : {} }); });
   assert.doesNotMatch(expandTypedCommand(manualCalls[1][3]).args.at(-1)!, /Automatic merging is disabled/, 'autoMerge off asks for no merge approval: GitHub merges');
@@ -217,11 +217,11 @@ test('launch profiles verify a private worker credential and match its principal
   const root = await repository(); const credentialDirectory = await temporaryDirectory('master-credentials'); const credential = join(credentialDirectory, 'worker.token'); const siblingParent = await temporaryDirectory('sibling'); const sibling = join(siblingParent, 'worktree');
   try {
     await writeFile(credential, workerToken, { mode: 0o600 });
-    await setupMaster(root, { url: 'https://graphyard.example', token: coordinatorToken, cliPath: launcher, credentialDirectory, hostId: 'stable-host' }, coordinatorStatus as typeof fetch);
+    await setupMaster(root, { url: 'https://mainworks.example', token: coordinatorToken, cliPath: launcher, credentialDirectory, hostId: 'stable-host' }, coordinatorStatus as typeof fetch);
     const result = await saveWorkerProfile(root, { name: 'launch', principal: 'worker-a', agentName: 'eng-a', mode: 'launch', kind: 'codex', credentialFile: credential }, async token => ({ actor: { id: token === workerToken ? 'worker-a' : 'wrong', role: 'worker' } }));
     assert.equal(result.workers, 1); assert.equal((await loadMasterConfig(root)).workers[0].credentialFile, credential);
     const before = await loadMasterConfig(root); await rm(before.credentialFile);
-    await setupMaster(root, { url: 'https://graphyard.example', token: `${coordinatorToken}-replacement`, cliPath: launcher, credentialDirectory }, coordinatorStatus as typeof fetch);
+    await setupMaster(root, { url: 'https://mainworks.example', token: `${coordinatorToken}-replacement`, cliPath: launcher, credentialDirectory }, coordinatorStatus as typeof fetch);
     const recovered = await loadMasterConfig(root); assert.equal(recovered.workers.length, 1); assert.equal(recovered.hostId, 'stable-host'); assert.equal('mergeMethod' in recovered, false);
     await rm(credential);
     assert.equal((await loadMasterConfig(root)).workers.length, 1, 'one unavailable worker must not disable coordinator commands');
@@ -232,7 +232,7 @@ test('launch profiles verify a private worker credential and match its principal
     await chmod(credential, 0o600);
     await writeFile(join(root, 'worker-local.token'), workerToken, { mode: 0o600 });
     await assert.rejects(saveWorkerProfile(root, { name: 'local', principal: 'worker-c', agentName: 'eng-c', mode: 'launch', kind: 'codex', credentialFile: join(root, 'worker-local.token') }, async () => ({ actor: { id: 'worker-c', role: 'worker' } })), /outside every worktree/);
-    execFileSync('git', ['-c', 'user.name=Mainworks', '-c', 'user.email=graphyard@example.invalid', 'commit', '--allow-empty', '-qm', 'fixture'], { cwd: root });
+    execFileSync('git', ['-c', 'user.name=Mainworks', '-c', 'user.email=mainworks@example.invalid', 'commit', '--allow-empty', '-qm', 'fixture'], { cwd: root });
     execFileSync('git', ['worktree', 'add', '--detach', sibling], { cwd: root, stdio: 'ignore' });
     const siblingCredential = join(sibling, 'worker.token'); await writeFile(siblingCredential, workerToken, { mode: 0o600 });
     await assert.rejects(saveWorkerProfile(root, { name: 'sibling', principal: 'worker-d', agentName: 'eng-d', mode: 'launch', kind: 'codex', credentialFile: siblingCredential }, async () => ({ actor: { id: 'worker-d', role: 'worker' } })), /every worktree/);
@@ -245,7 +245,7 @@ test('a launch profile token file overrides ambient Mainworks credentials', asyn
   try {
     await writeFile(credential, workerToken, { mode: 0o600 });
     const url = serverUrl;
-    await promisify(execFile)(process.execPath, [launcher, 'status'], { cwd: root, env: { ...process.env, GRAPHYARD_URL: url, GRAPHYARD_TOKEN: 'ambient-admin-token-'.padEnd(40, 'x'), GRAPHYARD_TOKEN_FILE: credential } });
+    await promisify(execFile)(process.execPath, [launcher, 'status'], { cwd: root, env: { ...process.env, MAINWORKS_URL: url, MAINWORKS_TOKEN: 'ambient-admin-token-'.padEnd(40, 'x'), MAINWORKS_TOKEN_FILE: credential } });
     assert.equal(authorization, `Bearer ${workerToken}`);
   } finally { await close(); }
 });
@@ -255,14 +255,14 @@ test('worker preparation claims and creates the assigned worktree from the curre
   await writeFile(credential, workerToken, { mode: 0o600 });
   await saveWorkerProfile(root, { name: 'launch', principal: 'worker-a', agentName: 'eng-a', mode: 'launch', kind: 'codex', credentialFile: credential }, async () => ({ actor: { id: 'worker-a', role: 'worker' } }));
   const base = 'c'.repeat(40);
-  const restoreRequestId = patchEnv({ GRAPHYARD_REQUEST_ID: 'outer-dispatch-retry' });
+  const restoreRequestId = patchEnv({ MAINWORKS_REQUEST_ID: 'outer-dispatch-retry' });
   const prepared = await prepareWorkerLaunch(root, 'GY-42', 'launch', (command, args, options) => {
     calls.push({ args, options });
     if (command === 'git') return args[0] === 'rev-parse' ? `${base}\n` : '';
     return args[1] === 'claim' ? JSON.stringify({ epoch: 4, lease: { owner: 'worker-a' } }) : JSON.stringify({ path: join(root, 'assigned') });
   });
   assert.equal(prepared.epoch, 4); assert.equal(prepared.path, join(root, 'assigned')); assert.deepEqual(calls[0].args.slice(0, 5), ['fetch', '--quiet', '--no-tags', 'origin', '+refs/heads/main:refs/remotes/origin/main']); assert.equal(calls[2].args[1], 'claim'); assert.equal(calls[3].args[1], 'worktree'); assert.equal(calls[3].args[4], base);
-  assert.equal(calls[2].options.env.GRAPHYARD_TOKEN, undefined); assert.equal(calls[2].options.env.GRAPHYARD_TOKEN_FILE, credential); assert.equal(calls[2].options.env.GRAPHYARD_REQUEST_ID, undefined);
+  assert.equal(calls[2].options.env.MAINWORKS_TOKEN, undefined); assert.equal(calls[2].options.env.MAINWORKS_TOKEN_FILE, credential); assert.equal(calls[2].options.env.MAINWORKS_REQUEST_ID, undefined);
   restoreRequestId();
   const failed: string[][] = [];
   await assert.rejects(prepareWorkerLaunch(root, 'GY-42', 'launch', (command, args) => {

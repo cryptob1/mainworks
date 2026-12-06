@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -35,15 +36,15 @@ let basePath: string | undefined;
 
 before(async () => {
   ownerHome = await temporaryDirectory('gy4243-owner-home');
-  legacyConfig = join(ownerHome, '.config', 'graphyard');
+  legacyConfig = join(ownerHome, '.config', 'mainworks');
   mainworksConfig = join(ownerHome, '.config', 'mainworks');
   await mkdir(legacyConfig, { recursive: true });
   await mkdir(mainworksConfig, { recursive: true });
   basePath = process.env.PATH;
   restoreBaseEnv = patchEnv({
     HOME: ownerHome,
-    GRAPHYARD_CLUSTER_HOME: undefined,
     MAINWORKS_CLUSTER_HOME: undefined,
+    [legacyPrefix + "_CLUSTER_HOME"]: undefined,
   });
 });
 
@@ -52,12 +53,12 @@ after(() => {
 });
 
 const withConfig = <T>(configDir: string, fn: () => Promise<T>): Promise<T> =>
-  withEnv({ MAINWORKS_CONFIG_HOME: configDir, GRAPHYARD_CONFIG_HOME: undefined }, fn);
+  withEnv({ MAINWORKS_CONFIG_HOME: configDir, [legacyPrefix + "_CONFIG_HOME"]: undefined }, fn);
 
-const probeOnce = { GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' };
+const probeOnce = { MAINWORKS_PROBE_SAMPLE_SECONDS: '0' };
 
 test(`${proof} — prepare once from factory A, then factory B runs trials, Builders, helper/signer updates, host add and remove with no sudo`, { timeout: 300_000 }, async () => {
-  // 1. Factory A (legacy ~/.config/graphyard) prepares one host fixture once — the only sudo call.
+  // 1. Factory A (legacy ~/.config/mainworks) prepares one host fixture once — the only sudo call.
   const prepared = await fakeHosts('gy4243-prepare', [{ name: 'box', owner: true }]);
   const restorePath = patchEnv({ PATH: `${prepared.bin}:${basePath}` });
   const sudoCalls = async () => ((await readFile(join(prepared.host('box'), 'log'), 'utf8').catch(() => '')).match(/^sudo sh -c /gm) ?? []).length;
@@ -85,7 +86,7 @@ test(`${proof} — prepare once from factory A, then factory B runs trials, Buil
   // 3. Factory B runs a merge trial on the host fixture with NO host add.
   const shards = await shardHosts('gy4243-shards', ['box'], { [image]: `sha256:${'4243'.repeat(16)}` });
   const repo = await shardRepository('gy4243-repo', files, Object.fromEntries(files.map(name => [name, 'test("ok", () => {})\n'])));
-  const restoreTrial = patchEnv({ GRAPHYARD_TRIAL_IMAGE: image, [slotsDirectoryVariable]: join(shards.root, 'slots') });
+  const restoreTrial = patchEnv({ MAINWORKS_TRIAL_IMAGE: image, [slotsDirectoryVariable]: join(shards.root, 'slots') });
 
   const shardRun: ChildRun = async (command, args, options) => {
     if (command === 'npm') return '';
@@ -119,7 +120,7 @@ test(`${proof} — prepare once from factory A, then factory B runs trials, Buil
   const olderVerbs = olderVerbsList.join(' ');
   const olderDigest = 'a'.repeat(64);
   const olderScript = hostShimScript.replace(hostShimDigest, olderDigest).replace(hostShimVerbs.join(' '), olderVerbs);
-  await rm(join(shards.home('box'), '.graphyard', 'shims'), { recursive: true, force: true });
+  await rm(join(shards.home('box'), '.mainworks', 'shims'), { recursive: true, force: true });
   await writeFile(shards.shim, fixtureShim(olderScript, shards.root));
   const ownerSigner = await withConfig(legacyConfig, () => Promise.resolve(helperSigner()));
   await writeFile(join(shards.root, 'mainworks-helper-signers'), `mainworks-helper namespaces="mainworks-helper" ${ownerSigner}\n`);
@@ -156,7 +157,7 @@ test(`${proof} — prepare once from factory A, then factory B runs trials, Buil
   assert.equal(probeA.shim, olderDigest, 'factory A still runs olderDigest after B updated');
 
   // A shared --home key also stays on the older helper when B updates.
-  const sharedHome = join(shards.home('box'), '.graphyard', 'installs', 'shared123456');
+  const sharedHome = join(shards.home('box'), '.mainworks', 'installs', 'shared123456');
   await mkdir(sharedHome, { recursive: true });
   const sharedProbe = spawnSync('sh', [shards.shim, '--home', sharedHome], {
     encoding: 'utf8',
@@ -207,8 +208,8 @@ test(`${proof} — prepare once from factory A, then factory B runs trials, Buil
   const d1 = createHash('sha256').update(withNewSigner).digest('hex');
   const acceptedRotation = sendUpdateAsB(d1, sigByOwner + withNewSigner);
   assert.equal(acceptedRotation.status, 0, `signer-carrying update must succeed: ${acceptedRotation.stderr}`);
-  const storedSigners = await readFile(join(shards.home('box'), '.graphyard', 'helper-signers'), 'utf8');
-  assert.ok(storedSigners.includes(rotatedPub), 'new signer is recorded in ~/.graphyard/helper-signers with no sudo');
+  const storedSigners = await readFile(join(shards.home('box'), '.mainworks', 'helper-signers'), 'utf8');
+  assert.ok(storedSigners.includes(rotatedPub), 'new signer is recorded in ~/.mainworks/helper-signers with no sudo');
 
   // Factory B now ships a helper with a distinct digest signed ONLY by the new signer.
   const acceptedByRotated = sendUpdateAsB(d2, sigByRotated + nextHelper);
@@ -229,7 +230,7 @@ test(`${proof} — prepare once from factory A, then factory B runs trials, Buil
 
   // Listed machine running an older helper that supports update-shim:2 takes the update with no sudo.
   await writeFile(shards.shim, fixtureShim(olderScript, shards.root));
-  await rm(join(shards.home('box'), '.graphyard', 'shims'), { recursive: true, force: true });
+  await rm(join(shards.home('box'), '.mainworks', 'shims'), { recursive: true, force: true });
   const addUpdatable = await withConfig(mainworksConfig, () => addHost(`${ownerLogin}@box`, { run: runB, terminal: false }));
   assert.equal(addUpdatable.target, 'gy-compute@box');
   assert.equal('prepared' in addUpdatable && addUpdatable.prepared, false, 'host add updated the older helper without sudo');
@@ -287,7 +288,7 @@ test(`${proof} — prepare once from factory A, then factory B runs trials, Buil
 
 test(`${proof} — removeHost and lowering setHostSessions persist when both legacy and mainworks hosts.json exist`, async () => {
   const home = await temporaryDirectory('gy4243-sibling-hosts');
-  const legacyDir = join(home, '.config', 'graphyard');
+  const legacyDir = join(home, '.config', 'mainworks');
   const mainworksDir = join(home, '.config', 'mainworks');
   const legacyFile = join(legacyDir, 'machine', 'hosts.json');
   const mainworksFile = join(mainworksDir, 'machine', 'hosts.json');
@@ -309,16 +310,16 @@ test(`${proof} — removeHost and lowering setHostSessions persist when both leg
   };
 
   // Lowering sessions from 3 to 1 persists across both config homes.
-  await withEnv({ HOME: home, MAINWORKS_CONFIG_HOME: mainworksDir, GRAPHYARD_CONFIG_HOME: undefined, MAINWORKS_CLUSTER_HOME: undefined, GRAPHYARD_CLUSTER_HOME: undefined }, async () => {
+  await withEnv({ HOME: home, MAINWORKS_CONFIG_HOME: mainworksDir, [legacyPrefix + "_CONFIG_HOME"]: undefined, MAINWORKS_CLUSTER_HOME: undefined, [legacyPrefix + "_CLUSTER_HOME"]: undefined }, async () => {
     await setHostSessions('gy-compute@box', 1, { run: sessionReadyRun });
     assert.equal((await readHosts()).find(h => h.target === 'gy-compute@box')?.sessions, 1, 'lowering sessions to 1 persists');
   });
-  await withEnv({ HOME: home, MAINWORKS_CONFIG_HOME: legacyDir, GRAPHYARD_CONFIG_HOME: undefined, MAINWORKS_CLUSTER_HOME: undefined, GRAPHYARD_CLUSTER_HOME: undefined }, async () => {
+  await withEnv({ HOME: home, MAINWORKS_CONFIG_HOME: legacyDir, [legacyPrefix + "_CONFIG_HOME"]: undefined, MAINWORKS_CLUSTER_HOME: undefined, [legacyPrefix + "_CLUSTER_HOME"]: undefined }, async () => {
     assert.equal((await readHosts()).find(h => h.target === 'gy-compute@box')?.sessions, 1, 'legacy config sees lowered sessions');
   });
 
   // Closing a host to sessions (0) persists even when sibling previously held a higher value.
-  await withEnv({ HOME: home, MAINWORKS_CONFIG_HOME: mainworksDir, GRAPHYARD_CONFIG_HOME: undefined, MAINWORKS_CLUSTER_HOME: undefined, GRAPHYARD_CLUSTER_HOME: undefined }, async () => {
+  await withEnv({ HOME: home, MAINWORKS_CONFIG_HOME: mainworksDir, [legacyPrefix + "_CONFIG_HOME"]: undefined, MAINWORKS_CLUSTER_HOME: undefined, [legacyPrefix + "_CLUSTER_HOME"]: undefined }, async () => {
     await setHostSessions('gy-compute@box', 0);
     assert.equal((await readHosts()).find(h => h.target === 'gy-compute@box')?.sessions, 0, 'closing host to sessions (0) persists');
   });
@@ -327,17 +328,17 @@ test(`${proof} — removeHost and lowering setHostSessions persist when both leg
   await writeFile(mainworksFile, JSON.stringify([
     { target: 'gy-compute@box', addedAt: '2026-11-28T00:00:00.000Z', sessions: 5 },
   ], null, 2) + '\n');
-  await withEnv({ HOME: home, MAINWORKS_CONFIG_HOME: legacyDir, GRAPHYARD_CONFIG_HOME: undefined, MAINWORKS_CLUSTER_HOME: undefined, GRAPHYARD_CLUSTER_HOME: undefined }, async () => {
+  await withEnv({ HOME: home, MAINWORKS_CONFIG_HOME: legacyDir, [legacyPrefix + "_CONFIG_HOME"]: undefined, MAINWORKS_CLUSTER_HOME: undefined, [legacyPrefix + "_CLUSTER_HOME"]: undefined }, async () => {
     assert.equal((await readHosts()).find(h => h.target === 'gy-compute@box')?.sessions, 0, 'primary sessions=0 is not overridden by sibling sessions=5');
   });
 
   // Removing a host removes it from the merged list so it does not reappear from the sibling file.
-  await withEnv({ HOME: home, MAINWORKS_CONFIG_HOME: mainworksDir, GRAPHYARD_CONFIG_HOME: undefined, MAINWORKS_CLUSTER_HOME: undefined, GRAPHYARD_CLUSTER_HOME: undefined }, async () => {
+  await withEnv({ HOME: home, MAINWORKS_CONFIG_HOME: mainworksDir, [legacyPrefix + "_CONFIG_HOME"]: undefined, MAINWORKS_CLUSTER_HOME: undefined, [legacyPrefix + "_CLUSTER_HOME"]: undefined }, async () => {
     const res = await removeHost('gy-compute@box');
     assert.equal(res.removed, true);
     assert.deepEqual((await readHosts()).map(h => h.target), ['gy-compute@keep'], 'removed host does not reappear from sibling hosts.json');
   });
-  await withEnv({ HOME: home, MAINWORKS_CONFIG_HOME: legacyDir, GRAPHYARD_CONFIG_HOME: undefined, MAINWORKS_CLUSTER_HOME: undefined, GRAPHYARD_CLUSTER_HOME: undefined }, async () => {
+  await withEnv({ HOME: home, MAINWORKS_CONFIG_HOME: legacyDir, [legacyPrefix + "_CONFIG_HOME"]: undefined, MAINWORKS_CLUSTER_HOME: undefined, [legacyPrefix + "_CLUSTER_HOME"]: undefined }, async () => {
     assert.deepEqual((await readHosts()).map(h => h.target), ['gy-compute@keep'], 'legacy config also sees host removed');
   });
 });

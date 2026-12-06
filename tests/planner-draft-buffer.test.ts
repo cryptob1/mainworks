@@ -47,7 +47,7 @@ const draftOutput = JSON.stringify([
 async function createRepoConfig() {
   const scratch = await temporaryDirectory('planner-draft-buffer-config');
   const repo = join(scratch, 'repo');
-  await mkdir(join(repo, '.graphyard'), { recursive: true });
+  await mkdir(join(repo, '.mainworks'), { recursive: true });
   await gitRepo({ root: repo });
   const credentialFile = join(scratch, 'coordinator.token');
   await writeFile(credentialFile, 'coordinator-token-'.padEnd(40, 'x'), { mode: 0o600 });
@@ -55,9 +55,9 @@ async function createRepoConfig() {
     repository: 'owner/planner-draft-buffer',
     workers: 4,
     credentialFile,
-    cliPath: resolve('bin/graphyard.mjs'),
+    cliPath: resolve('bin/mainworks.mjs'),
   });
-  await writeFile(join(repo, '.graphyard', 'master.json'), JSON.stringify(initialConfig, null, 2));
+  await writeFile(join(repo, '.mainworks', 'master.json'), JSON.stringify(initialConfig, null, 2));
   return { repo, initialConfig };
 }
 

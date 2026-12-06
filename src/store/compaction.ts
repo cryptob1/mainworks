@@ -40,16 +40,16 @@ const routineOnlyKinds = [
 const kinds = `ARRAY[${[...new Set([...routineSaveKinds, ...bookkeepingKinds, ...expiringKinds, selectedKind, ...boundedKinds])].map(kind => `'${kind}'`).join(',')}]::text[]`;
 
 /** Events immutability trigger: allows only compactable DELETEs and delta-rewrite UPDATEs inside compaction. */
-export const eventsImmutableDdl = `CREATE OR REPLACE FUNCTION graphyard_events_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
+export const eventsImmutableDdl = `CREATE OR REPLACE FUNCTION mainworks_events_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  IF TG_OP = 'DELETE' AND current_setting('graphyard.ledger_compaction', true) = 'on' AND OLD.kind = ANY(${kinds}) THEN RETURN OLD; END IF;
-  IF TG_OP = 'UPDATE' AND current_setting('graphyard.ledger_compaction', true) = 'on'
+  IF TG_OP = 'DELETE' AND current_setting('mainworks.ledger_compaction', true) = 'on' AND OLD.kind = ANY(${kinds}) THEN RETURN OLD; END IF;
+  IF TG_OP = 'UPDATE' AND current_setting('mainworks.ledger_compaction', true) = 'on'
     AND NEW.seq = OLD.seq AND NEW.work_id IS NOT DISTINCT FROM OLD.work_id AND NEW.actor = OLD.actor AND NEW.kind = OLD.kind AND NEW.created_at = OLD.created_at
     AND OLD.payload ? 'delta' THEN RETURN NEW; END IF;
   RAISE EXCEPTION 'The event ledger is append-only';
 END $$;
 DROP TRIGGER IF EXISTS immutable_events ON events;
-CREATE TRIGGER immutable_events BEFORE UPDATE OR DELETE ON events FOR EACH ROW EXECUTE FUNCTION graphyard_events_immutable();`;
+CREATE TRIGGER immutable_events BEFORE UPDATE OR DELETE ON events FOR EACH ROW EXECUTE FUNCTION mainworks_events_immutable();`;
 
 // Range bounds + leading kind in ORDER BY keep Postgres on events_kind_created instead of scanning events_created and filtering kind.
 export const batchLookupSql = `SELECT seq, work_id, created_at::text AS created_at_text FROM events
@@ -269,7 +269,7 @@ async function runBoundedBatches(
 
         let rows: DeletedRow[] = [], batchLastSeq = lastSeq;
         if (candidates.length) {
-          await db.query("SET LOCAL graphyard.ledger_compaction = 'on'");
+          await db.query("SET LOCAL mainworks.ledger_compaction = 'on'");
           rows = await deleteBatch(db, candidates.map(c => c.seq), target.unowned, ctx);
           batchLastSeq = candidates[candidates.length - 1].seq;
         }
@@ -335,7 +335,7 @@ export async function compactLedger(pool: pg.Pool, options: CompactionOptions = 
       batch: Math.max(1, Math.floor(options.batch ?? ledgerCompactionBatch)),
       maxBatches: options.batches !== undefined ? Math.max(1, Math.floor(options.batches)) : Infinity,
       budgetMs: Math.max(0, Math.floor(options.budgetMs ?? ledgerCompactionBudgetMs)),
-      pauseMs, actor: options.actor ?? 'graphyard', progressRetentionMs: retentionMs, record: true,
+      pauseMs, actor: options.actor ?? 'mainworks', progressRetentionMs: retentionMs, record: true,
     });
     const cutoff = new Date(res.nowMs - retentionMs).toISOString();
     if (res.busy) return { removed: res.removed, total: res.total, batches: res.ran, cutoff, cursor: Number(res.lastSeq), skipped: 'busy' };
@@ -366,7 +366,7 @@ export async function expireEvents(pool: pg.Pool, options: { retentionMs?: numbe
   ], {
     batch: Math.max(1, Math.floor(options.batch ?? expiringBatch)),
     maxBatches: options.batches ?? ledgerCompactionBatches,
-    budgetMs: Infinity, pauseMs: options.pauseMs ?? ledgerCompactionPauseMs, actor: 'graphyard',
+    budgetMs: Infinity, pauseMs: options.pauseMs ?? ledgerCompactionPauseMs, actor: 'mainworks',
   });
   return { removed: res.removed, bytes: res.bytes, total: res.total, done: !res.stoppedEarly };
 }

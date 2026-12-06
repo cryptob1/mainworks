@@ -19,21 +19,21 @@ const repository = fileURLToPath(new URL('..', import.meta.url));
 
 /** Host A: a Mainworks source checkout, a CLI release worktree of it under the install directory, and a managed checkout connected to `url`. */
 async function hostA(root: string, url: string) {
-  const source = join(root, 'graphyard');
+  const source = join(root, 'mainworks');
   await mkdir(source, { recursive: true });
   for (const entry of ['src', 'bin', 'package.json']) await cp(join(repository, entry), join(source, entry), { recursive: true });
   const { head: commit } = await gitRepo({ root: source, message: 'release', files: {} });
-  const release = join(root, 'install', 'deploy', 'build', '.graphyard', 'cli-releases', commit);
+  const release = join(root, 'install', 'deploy', 'build', '.mainworks', 'cli-releases', commit);
   await mkdir(join(release, '..'), { recursive: true });
   git(source, 'worktree', 'add', '-q', '--detach', release, commit);
   await symlink(join(repository, 'node_modules'), join(release, 'node_modules'));
-  await mkdir(join(release, '.graphyard'));
-  await writeFile(join(release, '.graphyard', 'cli-ready'), commit);
+  await mkdir(join(release, '.mainworks'));
+  await writeFile(join(release, '.mainworks', 'cli-ready'), commit);
   const checkout = join(root, 'project');
-  await mkdir(join(checkout, '.graphyard'), { recursive: true });
+  await mkdir(join(checkout, '.mainworks'), { recursive: true });
   await gitRepo({ root: checkout });
-  await writeFile(join(checkout, '.graphyard', 'connection.json'), JSON.stringify({ url, cliPath: join(release, 'bin', 'graphyard.mjs'), hostId: 'host-a', token: 't'.repeat(40) }), { mode: 0o600 });
-  return { commit, releaseFrom: (base: string) => join(base, 'install', 'deploy', 'build', '.graphyard', 'cli-releases', commit) };
+  await writeFile(join(checkout, '.mainworks', 'connection.json'), JSON.stringify({ url, cliPath: join(release, 'bin', 'mainworks.mjs'), hostId: 'host-a', token: 't'.repeat(40) }), { mode: 0o600 });
+  return { commit, releaseFrom: (base: string) => join(base, 'install', 'deploy', 'build', '.mainworks', 'cli-releases', commit) };
 }
 
 test('e2e:cli-identity-after-move — a CLI release copied to another host passes the version check, a missing identity file is named with its repair, and a really older CLI is still refused', async () => {
@@ -56,15 +56,15 @@ test('e2e:cli-identity-after-move — a CLI release copied to another host passe
     await cp(join(a, 'install'), join(b, 'install'), { recursive: true, verbatimSymlinks: true });
     await cp(join(a, 'project'), join(b, 'project'), { recursive: true });
     await rm(a, { recursive: true, force: true });
-    const release = releaseFrom(b), cli = join(release, 'bin', 'graphyard.mjs'), checkout = join(b, 'project');
-    const connection = join(checkout, '.graphyard', 'connection.json');
+    const release = releaseFrom(b), cli = join(release, 'bin', 'mainworks.mjs'), checkout = join(b, 'project');
+    const connection = join(checkout, '.mainworks', 'connection.json');
     await writeFile(connection, JSON.stringify({ url, cliPath: cli, hostId: 'host-b', token: 't'.repeat(40) }));
     await chmod(connection, 0o600);
     assert.throws(() => git(release, 'rev-parse', 'HEAD'), 'Git cannot read the copied release, as on the moved host');
 
     // GY-4199: skip the 60s release-handover retry window (GY-4003) on the two expected refusal calls.
     const env = { ...process.env, MAINWORKS_RELEASE_HANDOVER_MS: '0' } as Record<string, string | undefined>;
-    for (const name of ['GRAPHYARD_URL', 'GRAPHYARD_TOKEN', 'GRAPHYARD_TOKEN_FILE', 'GRAPHYARD_VERSION', 'GRAPHYARD_BUILD_REVISION', 'GRAPHYARD_HOST_ID', 'GRAPHYARD_CLI', 'GRAPHYARD_REPOSITORY_ROOT']) delete env[name];
+    for (const name of ['MAINWORKS_URL', 'MAINWORKS_TOKEN', 'MAINWORKS_TOKEN_FILE', 'MAINWORKS_VERSION', 'MAINWORKS_BUILD_REVISION', 'MAINWORKS_HOST_ID', 'MAINWORKS_CLI', 'MAINWORKS_REPOSITORY_ROOT']) delete env[name];
     const status = () => exec(process.execPath, [cli, 'status', 'GY-1', '--json'], { cwd: checkout, env }).then(r => ({ code: 0, ...r }), (error: any) => ({ code: error.code as number, stdout: error.stdout as string, stderr: error.stderr as string }));
 
     // The copied checkout's plain CLI reads its release from the identity file and passes the check.
@@ -74,7 +74,7 @@ test('e2e:cli-identity-after-move — a CLI release copied to another host passe
     assert.ok(requests.includes('GET /api/work/GY-1'), 'the request reached the server');
 
     // Without the identity file the refusal names the file and the repair command, and that command repairs it.
-    const identity = join(release, '.graphyard', 'cli-ready');
+    const identity = join(release, '.mainworks', 'cli-ready');
     await unlink(identity);
     const refused = await status();
     assert.notEqual(refused.code, 0, 'status is refused without any readable release');

@@ -90,7 +90,7 @@ export function removeMasterLesson(memory: ProjectMemory, id: string): MemoryNot
 
 /**
  * Adopt the file's master lessons and product brief into the loop's copy (GY-3274): the master
- * session records them straight to `.graphyard/project-memory.json`, so the file — never the loop's
+ * session records them straight to `.mainworks/project-memory.json`, so the file — never the loop's
  * older copy — is their truth, additions and removals alike — except a lesson the loop already removed
  * once its item turned it into code (GY-3399), which a stale write of the file never brings back.
  * `null` (no readable file) changes nothing.
@@ -201,7 +201,7 @@ export function updateProjectMemoryFromWork(memory: ProjectMemory, work: readonl
   // 1. Operator answers: an answered request moves to `humanRequests` and the open one is cleared, so
   // the retained history is where a provided answer lives. A declined one answered nothing. Settled
   // snapshot items are summaries without humanRequests/researchBrief (GY-1125), so answers enter
-  // memory while their item is open and persist in .graphyard/project-memory.json.
+  // memory while their item is open and persist in .mainworks/project-memory.json.
   const notes: MemoryNote[] = [];
   for (const item of work) {
     for (const request of item.humanRequests ?? []) {

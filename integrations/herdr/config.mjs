@@ -9,7 +9,7 @@ export function bindingFor(config, env = process.env, cwd = process.cwd(), works
   const scoped = entries.find(binding => binding.workspace === workspace && workspace);
   if (scoped) return scoped;
   const label = workspaces.find(entry => entry.workspace_id === workspace)?.label;
-  const named = label?.startsWith('graphyard-') ? config.installs[label.slice('graphyard-'.length)] : null;
+  const named = label?.startsWith('mainworks-') ? config.installs[label.slice('mainworks-'.length)] : null;
   if (named) return { ...named, workspace };
   return entries.filter(binding => {
     if (!binding.repositoryRoot) return false;

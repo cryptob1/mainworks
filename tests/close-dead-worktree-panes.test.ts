@@ -15,7 +15,7 @@ const clock = Date.parse('2030-01-01T00:00:00Z');
 
 test('integration:close-dead-worktree-panes — an exited Mainworks pane in a removed worktree closes within a cycle; the master, foreign and running panes stay open', async () => {
   const { directory, config } = await loopConfigWithToken('dead-panes');
-  const removed = join(directory, '.graphyard/worktrees/GY-1-2'), live = join(directory, '.graphyard/worktrees/GY-3-1');
+  const removed = join(directory, '.mainworks/worktrees/GY-1-2'), live = join(directory, '.mainworks/worktrees/GY-3-1');
   await mkdir(live, { recursive: true });
   config.run.worktreeRoot = join(directory, 'custom-checkouts');
   const managed = sessionCheckout(defaultWorktreeRoot(directory, config.repository), 'review', 'GY-1', 'a'.repeat(40), 'b'.repeat(32)).worktree;

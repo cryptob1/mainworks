@@ -17,7 +17,7 @@ async function host(pluginEnabled: boolean, remote: string) {
   const bin = join(home, 'bin'), empty = join(home, 'empty'), root = join(home, 'checkout');
   await mkdir(bin); await mkdir(empty);
   await executable(join(bin, 'claude'));
-  await executable(join(bin, 'herdr'), `#!/bin/sh\necho '{"plugins":[${pluginEnabled ? '{"plugin_id":"graphyard","enabled":true}' : ''}]}'\n`);
+  await executable(join(bin, 'herdr'), `#!/bin/sh\necho '{"plugins":[${pluginEnabled ? '{"plugin_id":"mainworks","enabled":true}' : ''}]}'\n`);
   (await gitRepo({ root })).git('remote', 'add', 'origin', remote);
   return { home, bin, empty, root };
 }

@@ -47,7 +47,7 @@ test(`${proof} — in a trial with a remote host registered, files marked local-
   const { root, sha } = await shardRepository('local-only-repo', [], {
     'scripts/tests.mjs': `import { readFileSync, appendFileSync } from 'node:fs';
 const at = name => process.argv[process.argv.indexOf(name) + 1];
-const remote = process.cwd().includes('/.graphyard/runs/');
+const remote = process.cwd().includes('/.mainworks/runs/');
 let failed = 0;
 for (const file of readFileSync(at('--files-from'), 'utf8').split('\\n').filter(Boolean)) {
   const passed = !(remote && file.includes('uses-docker'));
@@ -68,7 +68,7 @@ process.exit(failed ? 1 : 0);
     return defaultChildRun(command, args, { ...options, env: { ...process.env, ...options?.env, PATH: `${hosts.bin}:${process.env.PATH}` } });
   };
   const timings: string[] = [];
-  await withEnv({ GRAPHYARD_TRIAL_IMAGE: image }, async () => {
+  await withEnv({ MAINWORKS_TRIAL_IMAGE: image }, async () => {
     const result = await runTrial(trialOptionsFixture({ root, base: await temporaryDirectory('local-only-base'), mergeSha: sha, changedFiles: files, timeoutMs: 90_000, cores: 2, run, onTiming: step => timings.push(step),
       remote: { hosts: ['gy-compute@box'], read: async () => [reading('vishrog', 2, 0), reading('gy-compute@box', 8, 0)] } }));
     assert.equal(result.build, 'pass', result.logTail);

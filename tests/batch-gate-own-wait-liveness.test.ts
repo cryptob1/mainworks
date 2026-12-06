@@ -42,7 +42,7 @@ interface Run { directory: string; proofs: string[]; files: string[]; timeoutMs?
  * gate start waiting, and a loop whose gate launches its checks as detached runs the test controls.
  */
 async function world(label: string, t: TestContext) {
-  const yard = await gateWorld(label, { start, slots: { t, limit: 1 }, files: { 'graphyard.json': '{"featureMap":[]}' } });
+  const yard = await gateWorld(label, { start, slots: { t, limit: 1 }, files: { 'mainworks.json': '{"featureMap":[]}' } });
   // Another install's gate start waits on this machine throughout: its launcher is alive, its marker names its own install.
   await writeFile(join(yard.trialSlots, `wait-0-${process.ppid}`), trialStartOwner('/another/install', sha('theirs')));
   const runs: Run[] = [], adopted: string[] = [], merges: string[] = [];
@@ -114,7 +114,7 @@ test('e2e:batch-gate-median-bound — a gate run on the real loop step and detac
   const stalled = await yard.watching(0);
   assert.ok(yard.runs[0]!.timeoutMs! <= bound, `the detached run's own clock follows the gate's bound (${yard.runs[0]!.timeoutMs} ms), not hours`);
   const checks = yard.record().inFlight!.checks!;
-  assert.deepEqual(checks, ['build', 'e2e:graphyard-feature-map'], 'the build and the real-app feature check are cut into the batch');
+  assert.deepEqual(checks, ['build', 'e2e:mainworks-feature-map'], 'the build and the real-app feature check are cut into the batch');
   yard.advance(bound - minute);
   await sleep(1500);
   assert.equal(stalled.signal?.aborted, false, 'inside its bound the run goes on');
@@ -231,7 +231,7 @@ test('e2e:batch-gate-own-wait-liveness — a gate on a hot host reports its wait
   await until(() => yard.summary()?.progress === 'build', 'status names the run\'s step', 15_000);
   assert.equal(yard.summary()!.run, basename(run.directory), 'status names the exact run');
   assert.ok(yard.summary()!.waitedMs >= 10 * minute, 'status counts the slot wait as waited');
-  assert.deepEqual(yard.record().inFlight!.checks, ['build', 'e2e:graphyard-feature-map'], 'the batch\'s checks: the build and the real-app feature check');
+  assert.deepEqual(yard.record().inFlight!.checks, ['build', 'e2e:mainworks-feature-map'], 'the batch\'s checks: the build and the real-app feature check');
   await until(() => !!yard.record().inFlight?.seenAt, 'the loop\'s sight of the run is on the record', 15_000);
 
   // The loop restarts under the run: it stops watching, the run goes on, and an hour passes before the next loop.
@@ -259,7 +259,7 @@ test('e2e:batch-gate-own-wait-liveness — a gate on a hot host reports its wait
   assert.deepEqual(holders(yard.slots), [], 'the settled gate holds no host slot');
 
   // Ordinary dispatch resumes: the next cycle merges the queued head.
-  const candidate = { sha: sha('head2'), baseSha: yard.tip, pr: 2, branch: 'graphyard/gy-2-1', author: 'worker' };
+  const candidate = { sha: sha('head2'), baseSha: yard.tip, pr: 2, branch: 'mainworks/gy-2-1', author: 'worker' };
   const gates = ['ready', 'build', 'review', 'test', 'merge'].map(name => ({ name, passed: name !== 'merge', reasons: [] }));
   const work = [workFixture({ id: 'w2', key: 'GY-2', title: 'Queued merge', priority: 1, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:item-works'] }],
     createdAt: iso(start), updatedAt: iso(start), stageEnteredAt: iso(start), epoch: 1, submission: { epoch: 1, pr: 2 }, candidate, sessions: [], gates, stage: 'build', mergeLedger: null,

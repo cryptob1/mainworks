@@ -1,6 +1,6 @@
 /**
  * The onboarding change as a work item the loop owns (GY-1478). `mainworks up` publishes the files
- * `init --scan --apply` wrote as one commit on `graphyard/onboarding` and submits that commit as a
+ * `init --scan --apply` wrote as one commit on `mainworks/onboarding` and submits that commit as a
  * work item exactly as a worker's `complete --head` does, so the loop's reviewer reviews it and the
  * control plane merges it under the normal gates; no pull request is opened and no person merges it
  * by hand. While the item is open, `up` and the dashboard's Setup page show it as the current setup
@@ -9,7 +9,7 @@
 import { COMMAND_NAME, PRODUCT_NAME } from './product.js';
 
 /** The branch `mainworks up` publishes the onboarding files on, and the workspace its work item registers. */
-export const onboardingBranch = 'graphyard/onboarding';
+export const onboardingBranch = 'mainworks/onboarding';
 /** The work item's title: what the Setup page and `up` find it by, with its branch. */
 const onboardingWorkTitle = `Add ${PRODUCT_NAME} onboarding`;
 /** The title installs onboarded before the rename filed it under. */
@@ -17,7 +17,7 @@ const formerOnboardingWorkTitle = 'Add Mainworks onboarding';
 /**
  * GY-3037: every item owes an e2e proof, so onboarding leaves every repository able to carry one:
  * the first case `init --scan --apply` writes when the repository has none (e2e.serve it writes
- * beside it, when no application serves a head, lives in the applied graphyard.json). The item
+ * beside it, when no application serves a head, lives in the applied mainworks.json). The item
  * names the repository's first case, this one when it was just written.
  */
 export const onboardingCaseId = 'served-head';
@@ -25,20 +25,20 @@ export const onboardingCasePath = `e2e/cases/${onboardingCaseId}.json`;
 
 /**
  * The serve declaration onboarding writes when nothing previewable serves a head: a server that
- * needs nothing but Node answering on a loopback port with graphyard.json. It is a placeholder
+ * needs nothing but Node answering on a loopback port with mainworks.json. It is a placeholder
  * (GY-3208): no case run against it exercises the application, so the merge trial fails every case
  * but onboarding's own first one against it, and master status names it, until the repository
  * declares the serve that runs its application.
  */
 export const onboardingServe = {
-  command: `node -e "require('http').createServer((request,response)=>{response.setHeader('content-type','application/json');response.end(require('fs').readFileSync('graphyard.json'))}).listen(43911,'127.0.0.1')"`,
+  command: `node -e "require('http').createServer((request,response)=>{response.setHeader('content-type','application/json');response.end(require('fs').readFileSync('mainworks.json'))}).listen(43911,'127.0.0.1')"`,
   url: 'http://127.0.0.1:43911/',
   readySeconds: 60,
 };
 /** Whether `serve` is the placeholder onboarding wrote, unchanged. */
 export const isPlaceholderServe = (serve: { command?: string } | null | undefined) => serve?.command === onboardingServe.command;
 /** Why a case cannot run against the placeholder, and what to declare instead. */
-export const placeholderServeRefusal = 'e2e.serve is onboarding\'s placeholder serve, which answers with graphyard.json and runs none of the application: declare the command that serves the application in graphyard.json "e2e": { "serve": { "command", "url", "readySeconds" } }, or a previewable application in delivery.applications';
+export const placeholderServeRefusal = 'e2e.serve is onboarding\'s placeholder serve, which answers with mainworks.json and runs none of the application: declare the command that serves the application in mainworks.json "e2e": { "serve": { "command", "url", "readySeconds" } }, or a previewable application in delivery.applications';
 
 /** The application's short map: a URL on the served app or a command, plus known traps. */
 interface AppFeature { name: string; url?: string; command?: string; traps: string[] }
@@ -47,18 +47,18 @@ export function appOnboarding(config: any): AppOnboarding {
   const serve = config?.e2e?.serve;
   const features = config?.featureMap;
   const fault = isPlaceholderServe(serve) ? `Placeholder serve: ${placeholderServeRefusal}`
-    : !serve?.command?.trim() || !serve?.url ? 'Declare e2e.serve in graphyard.json to start the real application.'
+    : !serve?.command?.trim() || !serve?.url ? 'Declare e2e.serve in mainworks.json to start the real application.'
     : !Array.isArray(features) || !features.length || features.some(feature =>
       !feature || typeof feature.name !== 'string' || !feature.name.trim()
       || (typeof feature.url !== 'string' || !feature.url.startsWith('/')) && (typeof feature.command !== 'string' || !feature.command.trim())
       || !Array.isArray(feature.traps) || feature.traps.some((trap: unknown) => typeof trap !== 'string'))
-      ? 'Declare a nonempty featureMap in graphyard.json: each feature needs a name, a URL path or command, and traps (an empty list when none are known).'
+      ? 'Declare a nonempty featureMap in mainworks.json: each feature needs a name, a URL path or command, and traps (an empty list when none are known).'
       : null;
   return { onboarded: !fault, fault, features: fault ? [] : features };
 }
 
 /**
- * The work item that carries the onboarding commit on `graphyard/onboarding` through the normal
+ * The work item that carries the onboarding commit on `mainworks/onboarding` through the normal
  * gates: a chore that requires independent review and CHECKS (the repository's own, else the
  * control plane's default), so once the loop runs its reviewer reviews the head and the control
  * plane merges it. Its e2e proof names `caseId` — the repository's first case, the one this commit
@@ -69,8 +69,8 @@ export function onboardingWorkRequest(commit: string, checks: string[] | null, c
     title: onboardingWorkTitle, type: 'chore' as const, priority: 0,
     why: `Lands the onboarding files so ${PRODUCT_NAME} can start delivering this repository's work.`,
     simplest: `It merges only the files ${COMMAND_NAME} up wrote; nothing else changes.`,
-    description: `${commit.slice(0, 12)} on ${onboardingBranch}\n\nThe commit ${COMMAND_NAME} up published with the files it wrote while onboarding this repository: coordination instructions (AGENTS.md), configuration (graphyard.json) and, when the repository had no E2E case, the first one (${onboardingCasePath}). It changes nothing else. Filed by ${COMMAND_NAME} up so the loop reviews and merges it under the normal gates (GY-1478).`,
-    criteria: [{ id: 'AC-1', text: `The change adds only ${PRODUCT_NAME}'s onboarding files (AGENTS.md, .gitignore, graphyard.json and, when written, ${onboardingCasePath}); no .github/workflows file is written.`, proofs: caseId ? [`e2e:${caseId}`] : [] }],
+    description: `${commit.slice(0, 12)} on ${onboardingBranch}\n\nThe commit ${COMMAND_NAME} up published with the files it wrote while onboarding this repository: coordination instructions (AGENTS.md), configuration (mainworks.json) and, when the repository had no E2E case, the first one (${onboardingCasePath}). It changes nothing else. Filed by ${COMMAND_NAME} up so the loop reviews and merges it under the normal gates (GY-1478).`,
+    criteria: [{ id: 'AC-1', text: `The change adds only ${PRODUCT_NAME}'s onboarding files (AGENTS.md, .gitignore, mainworks.json and, when written, ${onboardingCasePath}); no .github/workflows file is written.`, proofs: caseId ? [`e2e:${caseId}`] : [] }],
     policy: { checks: checks?.length ? checks : ['test', 'typecheck'], review: true },
   };
 }

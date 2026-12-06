@@ -48,7 +48,7 @@ export const reworkWorktreePath = (work: { submission?: unknown; workspaces: { h
 /** `worktree GY-N EPOCH [BASE]`: reserve and create a local isolated worktree. */
 export async function createWorktree(context: CliContext, work: any) {
   const { args, api, print } = context;
-  // GY-1059: under GRAPHYARD_REQUEST_ID each write keys off it by name, so the failure release never replays the reservation.
+  // GY-1059: under MAINWORKS_REQUEST_ID each write keys off it by name, so the failure release never replays the reservation.
   const request = setting('REQUEST_ID');
   const mutate = (name: string, data: unknown) => api(`work/${work.id}/${name}`, data, request && name !== 'heartbeat' ? `${request}:worktree-${name}` : randomUUID());
   const epoch = Number(args[0]); const root = context.repositoryRoot();
@@ -56,7 +56,7 @@ export async function createWorktree(context: CliContext, work: any) {
   assertRepository((await discover(root)).repository, status.repository);
   // GY-3413: a stale record whose submission epoch has no workspace takes the candidate's branch, else the latest workspace's.
   const branch = work.submission ? work.workspaces.find((w: any) => w.epoch === work.submission.epoch)?.branch ?? work.candidate?.branch
-    ?? [...work.workspaces].sort((a: any, b: any) => b.epoch - a.epoch)[0]?.branch : `graphyard/${work.key.toLowerCase()}-${epoch}`;
+    ?? [...work.workspaces].sort((a: any, b: any) => b.epoch - a.epoch)[0]?.branch : `mainworks/${work.key.toLowerCase()}-${epoch}`;
   if (!branch) throw new Error('Submitted workspace branch is missing');
   // A reused path that stands but no longer holds the branch cannot take it again: that rework starts at its own path.
   const reuse = reworkWorktreePath(work, branch, context.individualHostId());

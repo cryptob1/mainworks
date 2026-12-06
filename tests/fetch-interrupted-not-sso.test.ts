@@ -9,12 +9,12 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 // the remote refusing access and sent the owner to re-authorise an SSH key that already worked.
 // Only GitHub's SAML SSO refusal earns that advice; any other failure is reported in its own words.
 
-const repository = 'cryptob1/graphyard';
+const repository = 'cryptob1/mainworks';
 const failure = (stderr: string, extra: object = {}) => Object.assign(new Error(`Command failed: git fetch --no-tags origin main\n${stderr}`), { stderr, ...extra });
 
 async function fetchWith(fetch: (state: object) => Promise<string>) {
   const root = await temporaryDirectory('fetch-interrupted');
-  const state = emptyDaemonState({ url: 'https://graphyard.example', repository } as any);
+  const state = emptyDaemonState({ url: 'https://mainworks.example', repository } as any);
   const journal: string[] = [];
   const reads = mergeWriterReadsFixture({ fetch: () => fetch(state), git: async () => '', gate: { root, repository } });
   const thrown = await batchGateStep({ state, effects: { mergeWriter: reads } as any, snapshot: { work: [], now: new Date().toISOString() } as any, now: Date.now, log: line => journal.push(line) }).catch((error: unknown) => error);
@@ -39,7 +39,7 @@ test('e2e:fetch-interrupted-not-sso — a fetch refused by GitHub SAML SSO still
 });
 
 test('e2e:fetch-interrupted-not-sso — a fetch failing with any other stderr reports that stderr, not the SSO advice', async () => {
-  const { state } = await fetchWith(async () => { throw failure("fatal: unable to access 'https://github.com/cryptob1/graphyard/': Could not resolve host: github.com\n"); });
+  const { state } = await fetchWith(async () => { throw failure("fatal: unable to access 'https://github.com/cryptob1/mainworks/': Could not resolve host: github.com\n"); });
   const detail = state.actions[fetchRefusalKey]!.detail;
   assert.match(detail, /Could not resolve host: github\.com/);
   assert.doesNotMatch(detail, /SSO|SAML|authori[sz]e/i);

@@ -32,7 +32,7 @@ useTestStore('resubmit-without-verify', { leaseSeconds: 600 }, ctx => { ({ store
 
 test(`${proof} — with every heavy-job slot held, the loop submits a recorded finished head in the same cycle`, { timeout: 60_000 }, async t => {
   const base = await realpath(await temporaryDirectory('resubmit-without-verify'));
-  const checkout = join(base, 'checkout'), branch = 'graphyard/gy-1-1', worktree = join(checkout, '.graphyard', 'worktrees', 'GY-1-1');
+  const checkout = join(base, 'checkout'), branch = 'mainworks/gy-1-1', worktree = join(checkout, '.mainworks', 'worktrees', 'GY-1-1');
   await gitRepo({ root: checkout, files: { 'README.md': '# Fixture\n' }, origin: true });
   git(checkout, 'worktree', 'add', '-q', '-b', branch, worktree);
   // A store change is sensitive, so the submitted head owes review next.
@@ -57,7 +57,7 @@ test(`${proof} — with every heavy-job slot held, the loop submits a recorded f
   setStrictCap(slots, { value: 1, until: new Date(Date.now() + 3_600_000).toISOString() }, 'test');
   t.after(() => other.release());
 
-  const config = loopConfig({ credentialFile: join(base, 'coordinator.token'), cliPath: '/bin/graphyard', hostId: 'test', masterAgentName: 'master', workers: [{ name: 'worker-1', principal: 'graphyard-worker-1', agentName: 'gy-worker-1', mode: 'launch', kind: 'codex', credentialFile: join(base, 'worker-1.token') }], run: { masterHeartbeatMinutes: 240 } });
+  const config = loopConfig({ credentialFile: join(base, 'coordinator.token'), cliPath: '/bin/mainworks', hostId: 'test', masterAgentName: 'master', workers: [{ name: 'worker-1', principal: 'mainworks-worker-1', agentName: 'gy-worker-1', mode: 'launch', kind: 'codex', credentialFile: join(base, 'worker-1.token') }], run: { masterHeartbeatMinutes: 240 } });
   const posts: { path: string; body: unknown }[] = [], launches: string[] = [];
   const asLoop = async (path: string, data: unknown) => { posts.push({ path, body: data }); const [, id, command] = path.split('/'); return engine.execute(coordinator, command as never, id, data, randomUUID()); };
   const snapshot = async () => ({ work: [work], now: new Date().toISOString() });

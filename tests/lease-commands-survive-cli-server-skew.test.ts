@@ -13,7 +13,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 // the wire protocol; a non-lease command keeps refusing by name before its first request.
 
 const exec = promisify(execFile);
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const checkout = fileURLToPath(new URL('..', import.meta.url));
 const sha40 = (label: string) => label.replace(/[^a-f0-9]/g, '0').padEnd(40, '0');
 
@@ -35,8 +35,8 @@ test('unit:lease-commands-survive-cli-server-skew — heartbeat and blocked from
       return response.end(JSON.stringify({ ok: true }));
     });
   }, t);
-  const env = { ...process.env, GRAPHYARD_TOKEN: 'test-only', GRAPHYARD_URL: url } as Record<string, string | undefined>;
-  delete env.GRAPHYARD_VERSION; // an unreleased build: the commit it runs is what the server's answer differs from
+  const env = { ...process.env, MAINWORKS_TOKEN: 'test-only', MAINWORKS_URL: url } as Record<string, string | undefined>;
+  delete env.MAINWORKS_VERSION; // an unreleased build: the commit it runs is what the server's answer differs from
   const run = (args: string[]) => exec(process.execPath, [launcher, ...args], { cwd, env });
   // heartbeat proceeds and extends the lease.
   const heartbeat = await run(['heartbeat', 'GY-1', '1']);
@@ -55,7 +55,7 @@ test('unit:lease-commands-survive-cli-server-skew — heartbeat and blocked from
 
   // A non-lease command keeps today's behaviour: refused by name, before its first API request.
   requests.length = 0;
-  const status = await exec(process.execPath, [launcher, 'status', 'GY-1'], { cwd, env: { ...env, GRAPHYARD_RELEASE_HANDOVER_MS: '3000' } }).then(() => null, (error: any) => error);
+  const status = await exec(process.execPath, [launcher, 'status', 'GY-1'], { cwd, env: { ...env, MAINWORKS_RELEASE_HANDOVER_MS: '3000' } }).then(() => null, (error: any) => error);
   assert.match(status?.stderr ?? '', new RegExp(`CLI commit ${head} and server commit ${deployed} differ: run mainworks upgrade$`, 'm'), 'the refusal names no proceeding');
   assert.doesNotMatch(status?.stderr ?? '', /proceeds/);
   assert.equal(status?.code, 1, 'persistent skew exits with failure after the bounded handover window');

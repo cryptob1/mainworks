@@ -32,18 +32,18 @@ const onlyTerminalScrolls = (page: Page) => page.evaluate(() => {
  */
 async function fixture(browser: Browser, width: 1280 | 390) {
   const site = await temporaryDirectory('master-scroll');
-  await symlink(process.env.GRAPHYARD_BROWSER_DIST!, join(site, 'dist'));
+  await symlink(process.env.MAINWORKS_BROWSER_DIST!, join(site, 'dist'));
   const database = await withDatabase('master_scroll'); await database.init();
   const child = fork(resolve('tests/helpers/terminal-server.ts'), [(database.pool.options as { connectionString: string }).connectionString, site], {
     execArgv: ['--import', 'tsx'], stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-    env: { ...process.env, PATH: join(site, 'empty'), HOME: site, GRAPHYARD_HERDR_CONFIG_HOME: '', GRAPHYARD_HERDR_SESSION: '' },
+    env: { ...process.env, PATH: join(site, 'empty'), HOME: site, MAINWORKS_HERDR_CONFIG_HOME: '', MAINWORKS_HERDR_SESSION: '' },
   });
   const [{ url }] = await once(child, 'message') as [{ url: string }];
   const original = { ...process.env };
   process.env.PATH = `${resolve('fixtures/herdr-terminal-stub')}${delimiter}${process.env.PATH}`;
   process.env.HERDR_STUB_LOG = join(site, 'herdr.log');
   process.env.HERDR_STUB_STATE = join(site, 'master.daemon.json');
-  process.env.GRAPHYARD_HERDR_CONFIG_HOME = ''; process.env.GRAPHYARD_HERDR_SESSION = '';
+  process.env.MAINWORKS_HERDR_CONFIG_HOME = ''; process.env.MAINWORKS_HERDR_SESSION = '';
   await writeFile(join(site, 'master.daemon.json'), JSON.stringify({
     master: { agentName: 'master', pane: 'w1:master', account: 'test-account', runtime: 'codex' }, status: 'working', tui: true,
   }));

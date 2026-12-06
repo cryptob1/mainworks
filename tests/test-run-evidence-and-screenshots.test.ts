@@ -145,7 +145,7 @@ test('integration:test-run-evidence-and-screenshots — stores and serves run st
   await git(repo, 'add', '-A');
   await git(repo, 'commit', '-q', '-m', 'base');
   const baseTip = await git(repo, 'rev-parse', 'HEAD');
-  await git(repo, 'checkout', '-q', '-b', 'graphyard/gy-1-1');
+  await git(repo, 'checkout', '-q', '-b', 'mainworks/gy-1-1');
   await writeFile(join(repo, 'app.ts'), 'export const v = 2;\n');
   await git(repo, 'add', '-A');
   await git(repo, 'commit', '-q', '-m', 'change');
@@ -163,7 +163,7 @@ test('integration:test-run-evidence-and-screenshots — stores and serves run st
   }, 'create-work-1');
   await opApi(`work/${work.id}/ready`, {}, 'ready-1');
   const claimed = await apiFor(worker)(`work/${work.id}/claim`, {}, 'claim-1');
-  await apiFor(worker)(`work/${work.id}/workspace`, { epoch: claimed.epoch, host: 'host-a', path: '/tmp/w1', branch: 'graphyard/gy-1-1' }, 'ws-1');
+  await apiFor(worker)(`work/${work.id}/workspace`, { epoch: claimed.epoch, host: 'host-a', path: '/tmp/w1', branch: 'mainworks/gy-1-1' }, 'ws-1');
   const mergeSha = sha('merge-1');
   await apiFor(worker)(`work/${work.id}/submit`, { epoch: claimed.epoch, head }, 'submit-1');
   await apiFor(coordinator)(`work/${work.id}/merge-record`, { kind: 'intent', head, baseTip, mergeSha, risk: 'normal', at: new Date().toISOString() }, 'intent-1');
@@ -244,7 +244,7 @@ test('integration:test-run-evidence-and-screenshots — stores and serves run st
 
   // 7. Rejected (401) when unauthenticated (remote Host or invalid token).
   const unauthRemote = await localRequest(url, `/api/tests/runs/${gateRun.run.id}/screenshots/checkout-ui.png`, {
-    headers: { Host: 'graphyard.example' },
+    headers: { Host: 'mainworks.example' },
   });
   assert.equal(unauthRemote.status, 401, 'unauthenticated remote request is rejected with 401');
 

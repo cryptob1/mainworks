@@ -28,8 +28,8 @@ async function runProbeWithInjectedHang(hangOn: 'info' | 'ps' | 'ps-marked' | nu
   const dir = await temporaryDirectory('probe-hang-order');
   const bin = join(dir, 'bin'), home = join(dir, 'home'), shim = join(dir, 'shim'), log = join(dir, 'calls.log');
   await mkdir(bin, { recursive: true });
-  await mkdir(join(home, '.graphyard'), { recursive: true });
-  if (hangOn === 'ps-marked') await writeFile(join(home, '.graphyard', 'docker-hung'), '');
+  await mkdir(join(home, '.mainworks'), { recursive: true });
+  if (hangOn === 'ps-marked') await writeFile(join(home, '.mainworks', 'docker-hung'), '');
   await writeFile(shim, hostShimScript, { mode: 0o755 });
   // Test seam: fake `timeout` injects exit 124 immediately for the chosen Docker subcommand, with zero wall-clock wait.
   await writeFile(join(bin, 'timeout'), `#!/bin/sh
@@ -54,7 +54,7 @@ exec "$@"
       HOME: home,
       PATH: `${bin}:/usr/bin:/bin`,
       SSH_ORIGINAL_COMMAND: 'probe',
-      GRAPHYARD_PROBE_SAMPLE_SECONDS: '0',
+      MAINWORKS_PROBE_SAMPLE_SECONDS: '0',
     },
     timeout: 10_000,
   });
@@ -101,7 +101,7 @@ test(`${proof} — the gate proof's runner records how long each file took, so a
   const answers = join(await temporaryDirectory('gate-durations'), 'answers.jsonl');
   const { root, sha } = await shardRepository('gate-durations-repo', gateFiles, { 'scripts/tests.mjs': gateShardRunner(answers, gateDurations),
     'scripts/select.mjs': `console.log(${JSON.stringify(gateFiles.join('\n'))});\n`, 'durations.json': JSON.stringify({ files: gateDurations }),
-    'graphyard.json': JSON.stringify({ delivery: { mergeGate: { perCandidate: [], preMerge: [{ check: 'test', command: 'node scripts/tests.mjs', source: 'script', reason: 'fixture', selection: { command: 'node scripts/select.mjs', pattern: '^tests/[\\w./-]+\\.test\\.ts$', durations: 'durations.json' } }] } } }) });
+    'mainworks.json': JSON.stringify({ delivery: { mergeGate: { perCandidate: [], preMerge: [{ check: 'test', command: 'node scripts/tests.mjs', source: 'script', reason: 'fixture', selection: { command: 'node scripts/select.mjs', pattern: '^tests/[\\w./-]+\\.test\\.ts$', durations: 'durations.json' } }] } } }) });
   const run: ChildRun = async (command, args, options) => command === 'npm' ? '' : command === 'node' && args[0] === 'scripts/select.mjs' ? gateFiles.join('\n')
     : command === 'node' && args[0] === 'scripts/tests.mjs' ? defaultChildRun(command, args, { ...options, wrapper: undefined }) : defaultChildRun(command, args, options);
   const answered = async () => (await readFile(answers, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(line => JSON.parse(line) as { file: string });

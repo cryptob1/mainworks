@@ -8,7 +8,7 @@
 // line gives a plain shell. Key material is never read, exactly as tests/helpers/ssh-origin.ts does
 // not. A host with no directory refuses the connection exactly as OpenSSH words it. GY-3440: a
 // `tailscale` host's port 22 is Tailscale SSH (auth none: any account gets a plain shell, keys
-// ignored); another port answers only as the sshd_graphyard_config the script wrote says (Port,
+// ignored); another port answers only as the sshd_mainworks_config the script wrote says (Port,
 // AllowUsers, ForceCommand). `ssh -G` and connections resolve aliases from $HOME/.ssh/config; `ssh-keyscan`
 // prints one host key per host directory, so two names for one host read as one machine (GY-4009).
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -53,7 +53,7 @@ export const ownerLogin = 'vish';
 const uid = process.getuid?.() ?? 1000;
 
 const executable = async (path: string, text: string) => { await writeFile(path, text); await chmod(path, 0o755); };
-const restrictLine = () => `restrict,command="graphyard-host-shim-${hostShimDigest}" ${fixturePublicKey}`;
+const restrictLine = () => `restrict,command="mainworks-host-shim-${hostShimDigest}" ${fixturePublicKey}`;
 /** GY-3688: another install's prepare — its own key, and its own helper release. */
 interface PrepareInstall { publicKey?: string; shim?: { script: string; digest: string }; /** GY-4008: what the owner types at the script's questions. */ input?: string }
 
@@ -314,7 +314,7 @@ async function setupHostRoot(host: FakeHost, dir: string) {
 
 /** The one rewrite of a prepare script: the test is not root, so the shim's /usr/local/bin and the files it writes under /etc/ssh and /etc/systemd/system land inside the fixture. */
 const fixturePaths = (script: string, dir: string, host: FakeHost) => {
-  const rewritten = script.replaceAll('/usr/local/bin/graphyard-host-shim', join(dir, 'usr-local-bin', 'graphyard-host-shim'))
+  const rewritten = script.replaceAll('/usr/local/bin/mainworks-host-shim', join(dir, 'usr-local-bin', 'mainworks-host-shim'))
     .replaceAll('/etc/ssh/', `${dir}/etc/ssh/`).replaceAll('/etc/systemd/system/', `${dir}/etc/systemd/system/`);
   return host.hwmon === false ? rewritten.replaceAll('/sys/class/hwmon', join(dir, 'hwmon')) : rewritten;
 };
@@ -420,7 +420,7 @@ if [ "$port" = 22 ] && [ -f "$dir/tailscale-ssh" ]; then
 fi
 home="$dir/home/$user"; keys="$home/.ssh/authorized_keys"; force=
 if [ "$port" != 22 ]; then
-  conf="$dir/etc/ssh/sshd_graphyard_config"
+  conf="$dir/etc/ssh/sshd_mainworks_config"
   /usr/bin/grep -qx "Port $port" "$conf" 2>/dev/null || refused
   /usr/bin/grep -qx "AllowUsers $user" "$conf" || { echo "$user@$host: Permission denied (publickey)." >&2; exit 255; }
   force=$(sed -n 's/^ForceCommand //p' "$conf")
@@ -463,7 +463,7 @@ PATH="$home/bin:/usr/bin:/bin"
 # GY-3834: the owner's login on an unprepared host: its sudo and privileged tools are the stand-ins, its paths the fixture's.
 if [ "$user" = ${ownerLogin} ] && [ -d "$dir/standins" ]; then
   PATH="$dir/standins:$PATH"
-  last=$(printf '%s' "$last" | sed "s#/usr/local/bin/graphyard-host-shim#$dir/usr-local-bin/graphyard-host-shim#g; s#/etc/ssh/#$dir/etc/ssh/#g; s#/etc/systemd/system/#$dir/etc/systemd/system/#g")
+  last=$(printf '%s' "$last" | sed "s#/usr/local/bin/mainworks-host-shim#$dir/usr-local-bin/mainworks-host-shim#g; s#/etc/ssh/#$dir/etc/ssh/#g; s#/etc/systemd/system/#$dir/etc/systemd/system/#g")
   [ -f "$dir/no-hwmon" ] && last=$(printf '%s' "$last" | sed "s#/sys/class/hwmon#$dir/hwmon#g")
 fi
 exec sh -c "$last"
@@ -473,7 +473,7 @@ exec sh -c "$last"
 port=22
 while [ $# -gt 0 ]; do case "$1" in -p) port="$2"; shift ;; -T) shift ;; *) host="$1" ;; esac; shift; done
 dir="${root}/hosts/$host"
-[ "$port" = 22 ] || /usr/bin/grep -qx "Port $port" "$dir/etc/ssh/sshd_graphyard_config" 2>/dev/null || exit 0
+[ "$port" = 22 ] || /usr/bin/grep -qx "Port $port" "$dir/etc/ssh/sshd_mainworks_config" 2>/dev/null || exit 0
 [ -d "$dir" ] && printf '%s ssh-ed25519 %s\\n' "$host" "$(printf %s "$host" | base64)"
 exit 0
 `);
@@ -491,7 +491,7 @@ export function remoteSessionFixture(overrides: RemoteSessionFixture): { options
   const sink = { write: (text: string) => { output.push(String(text)); return true; } } as unknown as NodeJS.WritableStream;
   return {
     options: {
-      target: 'gy-compute@fixture-host', homes: [], env: {}, image: 'graphyard-trial:fixture',
+      target: 'gy-compute@fixture-host', homes: [], env: {}, image: 'mainworks-trial:fixture',
       argv: [process.execPath, '-e', 'process.exit(0)'], output: sink, errors: sink, ...overrides,
     },
     output,

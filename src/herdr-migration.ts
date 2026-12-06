@@ -20,7 +20,7 @@ export async function migrateHerdr(root: string, run: ChildRun = defaultChildRun
     if (parsed.error) throw new Error(parsed.error.message);
     return parsed.result ?? parsed;
   };
-  const installId = installIdFor(config.repository), label = `graphyard-${installId}`;
+  const installId = installIdFor(config.repository), label = `mainworks-${installId}`;
   const listed = await json(['workspace', 'list'], null);
   const found = listed.workspaces?.find((entry: any) => entry.label === label)?.workspace_id;
   const created = found ? null : await json(['workspace', 'create', '--cwd', root, '--label', label, '--no-focus'], null);
@@ -33,7 +33,7 @@ export async function migrateHerdr(root: string, run: ChildRun = defaultChildRun
   // An unavailable inventory is not evidence that the private server is empty.
   const privatePanes = await json(['pane', 'list'], instance).catch(() => null);
   if (!Array.isArray(privatePanes?.panes) || privatePanes.panes.length) return;
-  const unit = `graphyard-herdr-${installId}.service`;
+  const unit = `mainworks-herdr-${installId}.service`;
   await run('systemctl', ['--user', 'disable', '--now', unit]);
   await rm(join(home, '.config/systemd/user', unit), { force: true });
   await rm(join(home, '.config/herdr/sessions', instance.session), { force: true });

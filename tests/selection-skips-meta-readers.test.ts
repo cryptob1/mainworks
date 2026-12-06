@@ -69,7 +69,7 @@ test('selection-skips-meta-readers — on this repository, the trial selection f
   git(root, 'add', '.'); git(root, '-c', 'commit.gpgsign=false', 'commit', '-qm', 'probe');
   const changed = [source, 'tests/gy-3541-probe.test.ts', 'e2e/cases/gy-3541-probe.json'];
   // The command the merge writer's trial runs, with the base tip it sets.
-  const out = execFileSync(process.execPath, ['scripts/ci-tests.mjs', 'affected', ...changed], { cwd: root, encoding: 'utf8', env: { ...process.env, GRAPHYARD_SELECTION_BASE: base } });
+  const out = execFileSync(process.execPath, ['scripts/ci-tests.mjs', 'affected', ...changed], { cwd: root, encoding: 'utf8', env: { ...process.env, MAINWORKS_SELECTION_BASE: base } });
   const files = out.split('\n').filter(line => /^tests\/.+\.test\.ts$/.test(line));
   assert.ok(out.startsWith('affected:'), out.split('\n')[0]);
   assert.ok(files.includes('tests/gy-3541-probe.test.ts'), 'the new test file runs');

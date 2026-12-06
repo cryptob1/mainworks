@@ -72,7 +72,7 @@ test('integration:local-only-e2e-only-when-host-bound — non-host-bound e2e cas
 
   const restore = patchEnv({
     [slotsDirectoryVariable]: slots,
-    GRAPHYARD_VERIFICATION_POLL_MS: '20',
+    MAINWORKS_VERIFICATION_POLL_MS: '20',
   });
   try {
     // Hold the single local slot so any attempt to take a local fallback slot for non-host-bound e2e would block.

@@ -1,5 +1,5 @@
 // Concern: GY-3032 — one way to serve a head: a declared application (delivery.applications, or a
-// graphyard.json e2e.serve read as its migration source) built and served from a checkout, for the
+// mainworks.json e2e.serve read as its migration source) built and served from a checkout, for the
 // merge trial's E2E cases and for item previews alike.
 import { spawn } from 'node:child_process';
 import { createWriteStream } from 'node:fs';
@@ -14,11 +14,11 @@ import { resolveServePort } from '../e2e/serve-port.js';
 import { trialContainerWaiting } from './trial-load.js';
 import type { E2eServe } from '../model/repository-policy.js';
 
-/** A head served by a command until a URL answers: what a graphyard.json `e2e.serve` declares, read as an application. */
+/** A head served by a command until a URL answers: what a mainworks.json `e2e.serve` declares, read as an application. */
 export type CommandApplication = { id: string; kind: 'command' } & E2eServe;
 /** Every application a head can be served as. */
 export type ServedApplication = PreviewableApplication | CommandApplication;
-/** graphyard.json's `e2e.serve`, migrated to the application it declares. */
+/** mainworks.json's `e2e.serve`, migrated to the application it declares. */
 export const commandApplication = (serve: E2eServe): CommandApplication => ({ id: 'serve', kind: 'command', ...serve });
 
 /** How long a started node application has to answer on its PORT. */

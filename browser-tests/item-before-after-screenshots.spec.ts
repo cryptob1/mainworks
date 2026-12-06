@@ -62,7 +62,7 @@ async function fixtureRepo() {
     await git(repo, 'checkout', '-q', 'main');
     return head;
   };
-  return { repo, baseTip: await git(repo, 'rev-parse', 'HEAD'), heads: { shots: await headOn('graphyard/gy-3267-a-1', '2'), none: await headOn('graphyard/gy-3267-b-1', '3') } };
+  return { repo, baseTip: await git(repo, 'rev-parse', 'HEAD'), heads: { shots: await headOn('mainworks/gy-3267-a-1', '2'), none: await headOn('mainworks/gy-3267-b-1', '3') } };
 }
 
 /** One fixture item submitted as a real worker submits it, with its trial recorded as the merge writer records it. */
@@ -70,7 +70,7 @@ async function itemWithTrial(url: string, title: string, proof: string, head: st
   const filed = await call(url, 'test-human-operator', 'work', 'POST', { title, why: 'The owner sees what a merge changed.', simplest: 'Screenshots the trial already keeps.', type: 'feature', priority: 3, criteria: [{ id: 'AC-1', text: 'The change is proven', proofs: [proof] }] }, `gy-3267-${filedKey(title)}-create`);
   await call(url, 'test-human-operator', `work/${filed.id}/ready`, 'POST', {}, `gy-3267-${filedKey(title)}-ready`);
   const claimed = await call(url, 'test-worker-operator', `work/${filed.id}/claim`, 'POST', {}, `gy-3267-${filedKey(title)}-claim`);
-  await call(url, 'test-worker-operator', `work/${filed.id}/workspace`, 'POST', { epoch: claimed.epoch, host: 'machine-a', path: `/tmp/${filed.key}`, branch: `graphyard/${filed.key.toLowerCase()}-1` }, `gy-3267-${filedKey(title)}-workspace`);
+  await call(url, 'test-worker-operator', `work/${filed.id}/workspace`, 'POST', { epoch: claimed.epoch, host: 'machine-a', path: `/tmp/${filed.key}`, branch: `mainworks/${filed.key.toLowerCase()}-1` }, `gy-3267-${filedKey(title)}-workspace`);
   await call(url, 'test-worker-operator', `work/${filed.id}/submit`, 'POST', { epoch: claimed.epoch, head }, `gy-3267-${filedKey(title)}-submit`);
   await call(url, 'test-merge-writer-operator', `work/${filed.id}/merge-record`, 'POST', { kind: 'intent', head, baseTip, mergeSha: sha(`merge-${filed.id}`), risk: 'normal', at: new Date().toISOString() }, `gy-3267-${filedKey(title)}-intent`);
   await recordTrial(url, filed, head, baseTip, proof, trial, 'trial');
@@ -90,8 +90,8 @@ test('e2e:item-before-after-screenshots — the item page shows a browser case\'
   const { repo, baseTip, heads } = await fixtureRepo();
   const plane = await trialShotServer(database.url, repo);
   // The case's checkout sits inside this repository, so its browser step resolves Playwright from it.
-  await mkdir(join(process.cwd(), '.graphyard'), { recursive: true });
-  const cases = await temporaryDirectory('gy-3267-cases', join(process.cwd(), '.graphyard'));
+  await mkdir(join(process.cwd(), '.mainworks'), { recursive: true });
+  const cases = await temporaryDirectory('gy-3267-cases', join(process.cwd(), '.mainworks'));
   try {
     await mkdir(join(cases, 'e2e/cases'), { recursive: true });
     await writeFile(join(cases, 'e2e/cases/item-before-after-screenshots.json'), JSON.stringify({ id: 'item-before-after-screenshots', title: 'The changed page', target: 'any',

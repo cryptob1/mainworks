@@ -10,11 +10,11 @@ import type { Work } from './work.js';
  * merges on its passing trial and is reviewed after the merge. It is computed on read and shown by
  * `mainworks status` and the item page.
  *
- * `sensitive` is whatever the repository's graphyard.json declares under `risk.sensitive`
+ * `sensitive` is whatever the repository's mainworks.json declares under `risk.sensitive`
  * (model/repository-policy.ts, GY-1843): each entry a glob and the rule a reason cites. A repository
  * that declares none gets the generic default — CI configuration, dependency manifests and
  * lockfiles, migrations, container, compose, deploy and infrastructure files, auth and secrets,
- * anywhere in the tree — never Mainworks's own layout, which Mainworks's graphyard.json declares for
+ * anywhere in the tree — never Mainworks's own layout, which Mainworks's mainworks.json declares for
  * itself. Everything else is `normal`. A delta nobody can see (no files at all) is sensitive: until
  * the class can see what a change touches, it is treated as the worst case.
  */
@@ -35,7 +35,7 @@ export interface DeltaFile {
   deletions?: number;
   baseSha?: string | null;
   previousBaseSha?: string | null;
-  /** Whether a diff to graphyard.json touches its checks section (GY-3635). */
+  /** Whether a diff to mainworks.json touches its checks section (GY-3635). */
   checksChanged?: boolean;
 }
 export interface RiskVerdict { risk: RiskClass; reasons: string[] }
@@ -67,7 +67,7 @@ const canonical = (value: unknown): string => {
   return JSON.stringify(value);
 };
 
-/** Whether two versions of graphyard.json differ in their checks sections (delivery.mergeGate, checks, gate, risk, e2e). */
+/** Whether two versions of mainworks.json differ in their checks sections (delivery.mergeGate, checks, gate, risk, e2e). */
 export function mainworksChecksChanged(baseText: string | null, headText: string | null): boolean {
   if (baseText === headText) return false;
   const parse = (text: string | null): Record<string, unknown> | null => {
@@ -100,7 +100,7 @@ const existedOnBase = (file: DeltaFile) =>
 
 /**
  * GY-3635: reasons for files that modify or remove existing checks — existing test files, existing
- * e2e cases, scripts/ci-tests.mjs, tests/helpers/**, or graphyard.json's checks section.
+ * e2e cases, scripts/ci-tests.mjs, tests/helpers/**, or mainworks.json's checks section.
  * Adding new test files or new e2e cases yields no reason.
  */
 export function checkIntegrityReasons(files: readonly DeltaFile[]): string[] {
@@ -111,7 +111,7 @@ export function checkIntegrityReasons(files: readonly DeltaFile[]): string[] {
     for (const path of ends) {
       if (isTestSelectorPath(path)) { reasons.push(sensitiveReason(path, 'test selector')); continue; }
       if (isTestHelperPath(path)) { reasons.push(sensitiveReason(path, 'test helper')); continue; }
-      if (path === 'graphyard.json') {
+      if (path === 'mainworks.json') {
         if (file.checksChanged === true || (file.checksChanged === undefined && existedOnBase(file))) {
           reasons.push(sensitiveReason(path, 'trial checks'));
         }

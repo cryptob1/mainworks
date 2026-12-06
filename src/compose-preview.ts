@@ -12,7 +12,7 @@ import { setting } from './setting.js';
 
 // ---------------------------------------------------------------------------
 // A declared Compose application (project-applications.ts) is previewed as its own Compose project:
-// `graphyard-preview-KEY-ID`, so its containers, network and named volumes — the application's
+// `mainworks-preview-KEY-ID`, so its containers, network and named volumes — the application's
 // state and database — are fresh and unique to the item and the preview, never shared with another
 // preview or the host's own stack. The repository's file is resolved by `docker compose config` in
 // the preview's credential-free environment (never the checkout's .env), its env files left unread until their paths are checked (`composeMountProblems`), and rewritten
@@ -23,15 +23,15 @@ import { setting } from './setting.js';
 // ---------------------------------------------------------------------------
 
 /** Every preview's Compose project name starts so; nothing else on the host is ever removed. */
-export const composeProjectPrefix = 'graphyard-preview-';
+export const composeProjectPrefix = 'mainworks-preview-';
 /** The label naming the process that owns a preview's containers and networks (a TempOwner, as JSON). */
-export const composeOwnerLabel = 'graphyard.preview.owner';
+export const composeOwnerLabel = 'mainworks.preview.owner';
 /**
  * GY-3679: the one label every image a preview builds carries. Its value never changes between
  * runs, so a second build of the same commit finds every layer cached; teardown keeps the images
  * and `sweepComposePreviews` removes those older than `composeImageKeepHours`.
  */
-export const composeImageLabel = 'graphyard.preview.image';
+export const composeImageLabel = 'mainworks.preview.image';
 export const composeImageKeepHours = 24;
 /** The labels a preview's build adds to the file's own: nothing that names the run, its project or its owner. */
 export const composeBuildLabels = (declared: Record<string, unknown> = {}): Record<string, unknown> => ({ ...declared, [composeImageLabel]: 'kept' });
@@ -47,10 +47,10 @@ const bounded = (value: string | undefined, fallback: number, min: number, max: 
   return value?.trim() && Number.isFinite(parsed) ? Math.min(max, Math.max(min, parsed)) : fallback;
 };
 /**
- * The bounds the loop's environment configures, each clamped to a sane range: GRAPHYARD_PREVIEW_CPUS
- * (default 1), GRAPHYARD_PREVIEW_MEMORY_MB (512) and GRAPHYARD_PREVIEW_PIDS (256) per container,
- * GRAPHYARD_PREVIEW_LIFETIME_MINUTES (720) a running preview lasts, GRAPHYARD_PREVIEW_COMPOSE_LIMIT
- * (4) Compose previews served at once, and GRAPHYARD_PREVIEW_SERVICES (16) services, so containers, one preview declares.
+ * The bounds the loop's environment configures, each clamped to a sane range: MAINWORKS_PREVIEW_CPUS
+ * (default 1), MAINWORKS_PREVIEW_MEMORY_MB (512) and MAINWORKS_PREVIEW_PIDS (256) per container,
+ * MAINWORKS_PREVIEW_LIFETIME_MINUTES (720) a running preview lasts, MAINWORKS_PREVIEW_COMPOSE_LIMIT
+ * (4) Compose previews served at once, and MAINWORKS_PREVIEW_SERVICES (16) services, so containers, one preview declares.
  */
 export const composeBounds = (env: NodeJS.ProcessEnv = process.env): ComposeBounds => ({
   cpus: bounded(setting('PREVIEW_CPUS', env), 1, 0.1, 16), memoryMb: Math.round(bounded(setting('PREVIEW_MEMORY_MB', env), 512, 32, 65536)),
@@ -329,9 +329,9 @@ export interface CheckService { file: string; service: string; port: number }
 /** What a check with services runs beside: the network its children join, and the stack's removal. */
 export interface CheckServices { network: string; close(): Promise<void> }
 
-/** The variables a check with services receives: GRAPHYARD_SERVICE_<SERVICE>_HOST (the service name) and _PORT (its declared port), uppercased with non-alphanumerics as _. */
+/** The variables a check with services receives: MAINWORKS_SERVICE_<SERVICE>_HOST (the service name) and _PORT (its declared port), uppercased with non-alphanumerics as _. */
 export const checkServiceVariables = (services: readonly CheckService[]): Record<string, string> => Object.fromEntries(services.flatMap(({ service, port }) => {
-  const name = `GRAPHYARD_SERVICE_${service.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`;
+  const name = `MAINWORKS_SERVICE_${service.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`;
   return [[`${name}_HOST`, service], [`${name}_PORT`, String(port)]];
 }));
 

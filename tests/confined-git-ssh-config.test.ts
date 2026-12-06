@@ -28,8 +28,8 @@ const omarchyInclude = '/etc/ssh/ssh_config.d/20-omarchy-keepalive.conf';
 async function confinedFixture(run: (fixture: { spawn: (script: string) => ReturnType<typeof spawnSync> }) => Promise<void> | void) {
   // The fixture lives in this checkout: the sandbox replaces /tmp with its own scratch.
   const checkout = dirname(dirname(fileURLToPath(import.meta.url)));
-  mkdirSync(join(checkout, '.graphyard'), { recursive: true });
-  const home = await temporaryDirectory('confined-git-ssh-home', join(checkout, '.graphyard'));
+  mkdirSync(join(checkout, '.mainworks'), { recursive: true });
+  const home = await temporaryDirectory('confined-git-ssh-home', join(checkout, '.mainworks'));
   const restoreHome = patchEnv({ HOME: home });
   try {
     const realSsh = execFileSync('sh', ['-c', 'command -v ssh'], { encoding: 'utf8' }).trim();
@@ -37,7 +37,7 @@ async function confinedFixture(run: (fixture: { spawn: (script: string) => Retur
     const remote = join(home, 'remote'), origin = join(remote, 'huck.git'), seed = join(remote, 'seed'), key = join(remote, 'deploy-key'), bin = join(remote, 'bin');
     mkdirSync(bin, { recursive: true });
     git(remote, 'init', '-q', '--bare', '-b', 'mainworks-main', origin);
-    (await gitRepo({ root: seed, branch: 'mainworks-main', files: { 'check.sh': 'echo VERIFIED-GRAPHYARD-MAIN\n' } })).git('push', '-q', origin, 'mainworks-main');
+    (await gitRepo({ root: seed, branch: 'mainworks-main', files: { 'check.sh': 'echo VERIFIED-MAINWORKS-MAIN\n' } })).git('push', '-q', origin, 'mainworks-main');
     execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'gy-3470-fixture', '-f', key]);
     // The door: real ssh resolves its whole configuration with the options git hands it, refusing
     // as ssh would (its stderr passes through); only then is the deploy key and host-key checking
@@ -55,15 +55,15 @@ async function confinedFixture(run: (fixture: { spawn: (script: string) => Retur
     ].join('\n') + '\n');
     chmodSync(join(bin, 'ssh'), 0o755);
     // The coordinator checkout with its SSH origin, and the session's own worktree.
-    const { root } = await gitRepo({ root: join(home, 'code', 'hello-huck'), files: { '.gitignore': '.graphyard/\n' }, message: 'seed' });
+    const { root } = await gitRepo({ root: join(home, 'code', 'hello-huck'), files: { '.gitignore': '.mainworks/\n' }, message: 'seed' });
     git(root, 'remote', 'add', 'origin', 'git@github.com:cryptob1/hello-huck.git');
-    const worktree = join(root, '.graphyard', 'worktrees', 'gy-1-1');
+    const worktree = join(root, '.mainworks', 'worktrees', 'gy-1-1');
     mkdirSync(dirname(worktree), { recursive: true });
-    git(root, 'worktree', 'add', '-q', '-b', 'graphyard/gy-1-1', worktree, 'main');
+    git(root, 'worktree', 'add', '-q', '-b', 'mainworks/gy-1-1', worktree, 'main');
     prepareConfinedGitPaths(root);
     assert.ok(await sessionMountNamespaceWorks(), 'mount namespaces work on this host');
     const session = await coordinatorConfinement({ kind: 'pi', args: [], coordinatorRoot: root, sessionDirectory: worktree, platform: 'linux', mountNamespaceWorks: true, bwrap: 'bwrap', secretsBus: null, maskProbe: hostProbe,
-      credentialMask: credentialMaskFor({}, {}, join(home, '.config', 'graphyard')) });
+      credentialMask: credentialMaskFor({}, {}, join(home, '.config', 'mainworks')) });
     assert.ok(session);
     // The production words, then the system include directory holding one foreign-owned include:
     // a root-owned host file bound where Omarchy keeps its keepalive include, read inside the
@@ -105,7 +105,7 @@ test('e2e:confined-git-ssh-config — a confined coordinator fetches its configu
       'git -C "$1" checkout -q --detach refs/remotes/origin/mainworks-main && sh "$1/check.sh"'].join('\n'));
     const output = `${ran.stdout}\n${ran.stderr}`;
     assert.ok(String(ran.stdout).includes('FETCH-0\n'), `the confined coordinator fetched mainworks-main: ${output.slice(-800)}`);
-    assert.ok(String(ran.stdout).includes('VERIFIED-GRAPHYARD-MAIN\n'), `verification ran on the fetched base: ${output.slice(-800)}`);
+    assert.ok(String(ran.stdout).includes('VERIFIED-MAINWORKS-MAIN\n'), `verification ran on the fetched base: ${output.slice(-800)}`);
     assert.match(String(ran.stderr), /^door: stricthostkeychecking accept-new$/m, 'host-key checking stayed enforced');
   });
   // The loop's fetch-refusal line for ssh's own ownership refusal names that file and the host fault, never SAML or the deploy key's authorization.

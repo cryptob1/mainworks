@@ -168,7 +168,7 @@ test('integration:upgrade-across-schema-generations — upgrade refuses a databa
   const store = new Store(dbUrl);
   try {
     await store.init();
-    await store.pool.query("INSERT INTO graphyard_schema(version, graphyard_version) VALUES($1, '9.9.9')", [futureSchema]);
+    await store.pool.query("INSERT INTO mainworks_schema(version, mainworks_version) VALUES($1, '9.9.9')", [futureSchema]);
   } finally { await store.close(); }
 
   const backupInputs: UpgradeInputs = {

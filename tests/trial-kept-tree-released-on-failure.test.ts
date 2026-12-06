@@ -18,7 +18,7 @@ const proof = 'unit:trial-kept-tree-released-on-failure';
 test(`${proof} — a failed kept-tree worktree add releases the lock and use, so the next pass on that commit builds it`, { timeout: 60_000 }, async () => {
   const { root } = await gitRepo({ label: 'kept-tree-released', files: {
     'package.json': JSON.stringify({ name: 'fixture', scripts: { build: 'true', test: 'node test.js' } }),
-    'graphyard.json': JSON.stringify({ delivery: trialPolicy }),
+    'mainworks.json': JSON.stringify({ delivery: trialPolicy }),
     'test.js': `console.log('ok 1 - pass');\n`,
   } });
   const base = gitIn(root, 'rev-parse', 'HEAD');

@@ -26,7 +26,7 @@ const proof = 'unit:bug-proof-fails-on-base', e2eProof = 'e2e:home-shows-fix';
 const servePort = 20000 + ((process.pid + 7) % 20_000);
 const homeCase = { id: 'home-shows-fix', title: 'The home page shows the fix', target: 'any', required: false,
   steps: [{ kind: 'http', method: 'GET', path: '/', status: 200, expect: [{ path: 'message', equals: 'fixed' }] }] };
-const config = loopConfig({ cliPath: '/bin/graphyard', run: { mergeWriter: { deployKeyFile: '/keys/deploy' } } });
+const config = loopConfig({ cliPath: '/bin/mainworks', run: { mergeWriter: { deployKeyFile: '/keys/deploy' } } });
 const policy = { mode: 'local', mergeGate: { preMerge: [{ check: 'test', command: 'npm run test', source: 'script', reason: 'fixture' }], perCandidate: [] }, candidateSchedule: null, deploy: { adapter: 'command', project: null, uat: null, production: null } };
 
 /** A repository whose test check prints the proof's case, when its file exists, passing exactly when src/fixed exists; `fixedOnBase` puts the fix on the base, else the head adds it; `newProof` adds the proof file only on the head. */
@@ -34,7 +34,7 @@ async function repository(fixedOnBase: boolean, e2e = false, newProof = false) {
   const root = await temporaryDirectory('bug-proof-repo', tmpdir());
   const write = (path: string, content: string) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), content); };
   write('package.json', JSON.stringify({ name: 'fixture', scripts: { build: 'true', test: 'node test.js' } }));
-  write('graphyard.json', JSON.stringify({ delivery: policy, ...(e2e ? { e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'node serve.js', url: `http://127.0.0.1:${servePort}`, readySeconds: 10 } } } : {}) }));
+  write('mainworks.json', JSON.stringify({ delivery: policy, ...(e2e ? { e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'node serve.js', url: `http://127.0.0.1:${servePort}`, readySeconds: 10 } } } : {}) }));
   if (e2e) {
     write('serve.js', `require('node:http').createServer((q, r) => { r.writeHead(200, {'Content-Type':'application/json'}); r.end(JSON.stringify({ message: 'fixed' })); }).listen(${servePort}, '127.0.0.1');\n`);
     write('e2e/cases/home-shows-fix.json', JSON.stringify(homeCase));
@@ -76,7 +76,7 @@ async function merge(repo: Awaited<ReturnType<typeof repository>>, type: Work['t
   const events: MergeRecordEvent[] = [];
   const reads = mergeWriterReads(config, repo.root, run, { base: await temporaryDirectory('bug-proof-trials', tmpdir()), record: async () => {},  environment: { PATH: process.env.PATH! } });
   const ports = mergePortsFixture({ now: () => Date.parse('2030-01-01T00:00:00Z'), fetch: async () => repo.base, merge: reads.merge, trial: reads.trial, record: async (_work, event) => { events.push(event); } });
-  const work = workFixture({ id: 'w-2984', key: 'GY-2984', type, title: 'fix', candidate: { sha: repo.head, baseSha: repo.base, pr: 1, branch: 'graphyard/gy-2984-1', author: 'worker' }, submission: { epoch: 1, pr: 1 }, criteria: [{ id: 'AC-1', text: 'the bug is fixed', proofs }] });
+  const work = workFixture({ id: 'w-2984', key: 'GY-2984', type, title: 'fix', candidate: { sha: repo.head, baseSha: repo.base, pr: 1, branch: 'mainworks/gy-2984-1', author: 'worker' }, submission: { epoch: 1, pr: 1 }, criteria: [{ id: 'AC-1', text: 'the bug is fixed', proofs }] });
   return { outcome: await mergeOne(ports, work), events };
 }
 

@@ -21,7 +21,7 @@ setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocki
 
 const repository = 'owner/overlap-sequence';
 const operator: Principal = { id: 'human-operator', role: 'admin', sessionKind: 'human' };
-const loopId = 'graphyard-master-overlap-operator';
+const loopId = 'mainworks-master-overlap-operator';
 const coordinator: Principal = { id: 'master-loop', role: 'coordinator', sessionKind: 'ai' };
 const workers: Principal[] = ['a', 'b', 'c', 'd'].map(name => ({ id: `worker-${name}`, role: 'worker', sessionKind: 'ai' }));
 const credentials = [operator, coordinator, ...workers].map(principal => ({ ...principal, token: `overlap-${principal.id}-${'x'.repeat(32)}` }));
@@ -37,7 +37,7 @@ const file = (title: string, plannedFiles?: string[]) => ok(token(operator.id), 
 
 const profile = (name: string, principal: string): WorkerProfile =>
   ({ name, principal, agentName: `agent-${name}`, mode: 'launch', kind: 'claude', credentialFile: `/srv/credentials/${name}.token`, agentArgs: [], approvals: 'auto', environment: {} } as WorkerProfile);
-const masterConfig = (): MasterConfig => loopConfig({ url, cliPath: '/outside/bin/graphyard.mjs', repository, hostId: 'loop-host', masterAgentName: 'graphyard-master-overlap', autoMerge: true, mergeMethod: 'merge', operatorAgent: { id: loopId, credentialFile: '/outside/operator-agent.token' }, workers: workers.map((worker, index) => profile(`p${index}`, worker.id)) });
+const masterConfig = (): MasterConfig => loopConfig({ url, cliPath: '/outside/bin/mainworks.mjs', repository, hostId: 'loop-host', masterAgentName: 'mainworks-master-overlap', autoMerge: true, mergeMethod: 'merge', operatorAgent: { id: loopId, credentialFile: '/outside/operator-agent.token' }, workers: workers.map((worker, index) => profile(`p${index}`, worker.id)) });
 
 useTestStore('overlap-sequence', { leaseSeconds: 300, repository, credentials }, async ctx => {
   ({ url } = ctx);
@@ -92,7 +92,7 @@ test('unit:overlapping-items-run-in-sequence — two released items declaring th
   const at = new Date(Date.now() - 3_600_000).toISOString();
   const ready = (key: string, plannedFiles: string[]) => workFixture({ key, type: 'chore', criteria: [{ id: 'AC-1', text: 'Works', proofs: ['integration:x'] }],
     createdAt: at, updatedAt: at, stageEnteredAt: at, plannedFiles });
-  const config = loopConfig({ credentialFile: '/outside/c.token', cliPath: '/outside/bin/graphyard.mjs', repository, hostId: 'h', masterAgentName: 'graphyard-master-unit', autoMerge: true, mergeMethod: 'merge', workers: [profile('one', 'w1'), profile('two', 'w2'), profile('three', 'w3')] });
+  const config = loopConfig({ credentialFile: '/outside/c.token', cliPath: '/outside/bin/mainworks.mjs', repository, hostId: 'h', masterAgentName: 'mainworks-master-unit', autoMerge: true, mergeMethod: 'merge', workers: [profile('one', 'w1'), profile('two', 'w2'), profile('three', 'w3')] });
   const log: string[] = [];
   const effects = loopEffects({
     credentials: async () => Object.fromEntries(config.workers.map(entry => [entry.name, { available: true, reason: null }])),

@@ -558,11 +558,11 @@ export const repositoryToplevel = (directory: string): string | null => {
   return toplevels.get(directory)!;
 };
 
-// A commit's graphyard.json, or its absence, never changes: main's is read once, not twice on every status poll.
+// A commit's mainworks.json, or its absence, never changes: main's is read once, not twice on every status poll.
 const configs = new Map<string, Promise<string>>();
 export const configJsonAt = (git: GitRead, commit: string): Promise<string> => {
   if (configs.size >= 64) configs.clear();
-  if (!configs.has(commit)) configs.set(commit, git(['show', `${commit}:graphyard.json`]));
+  if (!configs.has(commit)) configs.set(commit, git(['show', `${commit}:mainworks.json`]));
   return configs.get(commit)!;
 };
 
@@ -613,7 +613,7 @@ async function healthCommit(url: string, now: number, fetcher: typeof fetch): Pr
 
 /** The health endpoint's own observation, without the deploy/build fallbacks used by liveRelease. */
 export async function observedServing(root: string | null | undefined, now = Date.now()) {
-  const url = root ? readJsonRecord<{ app?: { healthUrl?: string } }>(join(root, 'graphyard.json'))?.app?.healthUrl : null;
+  const url = root ? readJsonRecord<{ app?: { healthUrl?: string } }>(join(root, 'mainworks.json'))?.app?.healthUrl : null;
   if (!url || !/^https?:\/\//.test(url)) return null;
   await healthCommit(url, now, fetch);
   const observed = health?.url === url ? health.observed : null;
@@ -623,7 +623,7 @@ export async function observedServing(root: string | null | undefined, now = Dat
 export interface LiveRelease { commit: string; waiting: string[] }
 
 export async function liveRelease(root: string | null | undefined, served: string | null, main: string | null, work: readonly Pick<Work, 'key' | 'stage' | 'delivery'>[], git: GitRead | null | undefined, options: { now?: number; fetcher?: typeof fetch } = {}): Promise<LiveRelease | null> {
-  const rawUrl = root ? readJsonRecord<{ app?: { healthUrl?: unknown } }>(join(root, 'graphyard.json'))?.app?.healthUrl : null;
+  const rawUrl = root ? readJsonRecord<{ app?: { healthUrl?: unknown } }>(join(root, 'mainworks.json'))?.app?.healthUrl : null;
   const url = typeof rawUrl === 'string' && /^https?:\/\//.test(rawUrl) ? rawUrl : null;
   const answered = url ? await healthCommit(url, options.now ?? Date.now(), options.fetcher ?? fetch) : null;
   if (!git || !main || !(answered ?? served)) return null;

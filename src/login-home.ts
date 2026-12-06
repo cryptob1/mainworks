@@ -1,3 +1,4 @@
+import { legacyName } from '../bin/legacy-names.mjs';
 // Concern: GY-4086 — one machine as the login home. Factories on other Lead machines ask it over
 // the tailnet for an account's login for one session, through the same file handover remote sessions
 // use; refreshed tokens go back only to the login home, under one refresh lease per account.
@@ -58,7 +59,7 @@ function writeConversationFiles(dir: string, files: Record<string, unknown>, pru
 
 /** Default 0600 bearer token file shared between the login home and linked Lead machines. */
 export const defaultLoginHomeTokenFile = (home = homedir()) => {
-  const preferred = join(home, '.config', 'mainworks', 'login-home.token'), legacy = join(home, '.config', 'graphyard', 'login-home.token');
+  const preferred = join(home, '.config', 'mainworks', 'login-home.token'), legacy = join(home, '.config', legacyName, 'login-home.token');
   return !existsSync(preferred) && existsSync(legacy) ? legacy : preferred;
 };
 

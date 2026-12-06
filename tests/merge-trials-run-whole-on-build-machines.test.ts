@@ -119,7 +119,7 @@ before(async () => {
   mkdirSync(slots, { recursive: true });
   await seedHostBins(hosts, ['host-a', 'host-b'], eventsFile);
   sharedRead = makeCachedRead(makeRun([], hosts));
-  restoreEnv = patchEnv({ [slotsDirectoryVariable]: slots, GRAPHYARD_TRIAL_IMAGE: image, GRAPHYARD_VERIFICATION_POLL_MS: '15' });
+  restoreEnv = patchEnv({ [slotsDirectoryVariable]: slots, MAINWORKS_TRIAL_IMAGE: image, MAINWORKS_VERIFICATION_POLL_MS: '15' });
 });
 
 after(() => restoreEnv?.());
@@ -181,7 +181,7 @@ const makeCachedRead = (run: ChildRun, knownHosts: readonly string[] = ['gy-comp
 };
 
 const makeRun = (selectedFiles: string[], fixture: ShardHostsFixture = hosts): ChildRun => async (command, args, options) => {
-  const env = { ...process.env, ...options?.env, PATH: `${fixture.bin}:${process.env.PATH}`, ...(command === 'sh' ? { GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' } : {}) };
+  const env = { ...process.env, ...options?.env, PATH: `${fixture.bin}:${process.env.PATH}`, ...(command === 'sh' ? { MAINWORKS_PROBE_SAMPLE_SECONDS: '0' } : {}) };
   if (command === 'npm' && args[0] === 'run' && args[1] === 'build') {
     return defaultChildRun('sh', ['scripts/build.mjs'], { ...options, env, wrapper: undefined });
   }
@@ -210,7 +210,7 @@ async function makeTrialRepo(label: string, key: string) {
       type: 'module',
       scripts: { build: 'sh scripts/build.mjs', test: 'sh scripts/tests.mjs' },
     }),
-    'graphyard.json': shellConfigJson,
+    'mainworks.json': shellConfigJson,
     'scripts/select.mjs': 'printf "tests/a.test.ts\\ntests/b.test.ts\\n"\n',
     'scripts/build.mjs': buildScript(key),
     'scripts/tests.mjs': testScript(key),
@@ -260,7 +260,7 @@ test('integration:merge-trials-run-whole-on-build-machines — two host fixtures
         devDependencies: { vitest: '^3.0.0' },
         scripts: { build: 'sh scripts/build.mjs', test: 'sh scripts/tests.mjs' },
       }),
-      'graphyard.json': shellConfigJson,
+      'mainworks.json': shellConfigJson,
       'scripts/select.mjs': 'printf "tests/proof.test.ts\\n"\n',
       'scripts/build.mjs': buildScript('GY-PROOF', vitestEvents),
       'scripts/tests.mjs': testScript('GY-PROOF', vitestEvents, null),
@@ -334,7 +334,7 @@ test('integration:merge-trials-run-whole-on-build-machines — two host fixtures
     assert.equal(statusLines.filter(line => / on host-[ab]$/.test(line)).length, 2, `two lines name build hosts: ${JSON.stringify(statusLines)}`);
     assert.equal(statusLines.filter(line => / on this machine$/.test(line)).length, 1, `one line names this machine: ${JSON.stringify(statusLines)}`);
 
-    const master = loopConfig({ cliPath: process.execPath, repository: 'acme/app', hostId: 'lead-box', masterAgentName: 'graphyard-master-app', credentialFile: join(hosts.root, 'cred.json'), run: { intervalSeconds: 20, worktreeRoot: base1 } });
+    const master = loopConfig({ cliPath: process.execPath, repository: 'acme/app', hostId: 'lead-box', masterAgentName: 'mainworks-master-app', credentialFile: join(hosts.root, 'cred.json'), run: { intervalSeconds: 20, worktreeRoot: base1 } });
     const status = await masterStatusReport(repo1.root, master, async () => ({ work: [], now: new Date().toISOString() }), async () => '');
     assert.deepEqual(status.heavyJobs.trials.sort(), [...statusLines].sort(), 'master status includes the one-line trial locations');
   } finally {
@@ -475,7 +475,7 @@ test('GY-4176: host-placed mixed trial runs remoteable tests on host, local-only
       type: 'module',
       scripts: { build: 'sh scripts/build.mjs', test: 'sh scripts/tests.mjs' },
     }),
-    'graphyard.json': shellConfigJson,
+    'mainworks.json': shellConfigJson,
     'scripts/select.mjs': `printf ${JSON.stringify(`${mixedFiles.join('\\n')}\\n`)}\n`,
     'scripts/build.mjs': buildScript('GY-MIXED', mixedEventsFile),
     'scripts/tests.mjs': `#!/bin/sh
@@ -586,7 +586,7 @@ test('GY-4176: remote trials use the same test-result cache and check E2E hostab
       scripts: { test: 'sh scripts/tests.mjs' },
     }),
     'package-lock.json': cacheLockText,
-    'graphyard.json': JSON.stringify({
+    'mainworks.json': JSON.stringify({
       e2e: { serve: { command: 'node scripts/serve.mjs', url: 'http://127.0.0.1:4176', readySeconds: 5 } },
       delivery: { mergeGate: { perCandidate: [], preMerge: [{ check: 'test', command: 'sh scripts/tests.mjs', source: 'script', reason: 'fixture', selection: { command: 'sh scripts/select.mjs', pattern: '^tests/[\\w./-]+\\.test\\.ts$' } }] } },
     }),
@@ -643,7 +643,7 @@ test('integration:merge-trials-run-whole-on-build-machines — nested trial cont
   const linked = join(checkout, 'node_modules');
   await symlink(hop, linked);
   const words = trialContainerWords([allocation, checkout], [linked]);
-  if (existsSync('/etc/graphyard-trial')) {
+  if (existsSync('/etc/mainworks-trial')) {
     const binds: [string, string][] = [];
     for (let i = 0; i < words.length; i++) {
       if (words[i] === '--ro-bind' || words[i] === '--bind') binds.push([words[i + 1]!, words[i + 2]!]);

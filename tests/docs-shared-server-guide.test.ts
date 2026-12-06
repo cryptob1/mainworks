@@ -28,7 +28,7 @@ test('e2e:docs-shared-server-guide — docs/shared-server.md carries the shared 
   for (const fact of ['swap', 'swapon', 'Landlock', 'Linux 7.0', 'uname -r']) assert.ok(server.includes(fact), `The server says: ${fact}`);
 
   const installs = section(guide, 'Several installs on one server');
-  for (const fact of ['mainworks up --repo OWNER/NAME', 'graphyard-OWNER-NAME-server-1', 'graphyard-master-OWNER-NAME.service']) assert.ok(installs.includes(fact), `Several installs says: ${fact}`);
+  for (const fact of ['mainworks up --repo OWNER/NAME', 'mainworks-OWNER-NAME-server-1', 'mainworks-master-OWNER-NAME.service']) assert.ok(installs.includes(fact), `Several installs says: ${fact}`);
 
   const sharing = section(guide, 'Reaching the machine over Tailscale');
   for (const fact of ['tailscale serve --bg --http=PORT', 'nothing is public']) assert.ok(sharing.includes(fact), `Tailscale says: ${fact}`);
@@ -44,7 +44,7 @@ test('e2e:docs-shared-server-guide — docs/shared-server.md carries the shared 
   assert.doesNotMatch(guide, /invite|funnel|teammate/i, 'the guide offers no sharing: an install is reached locally or on its owner\'s tailnet');
 
   const move = section(guide, 'Moving an install by hand');
-  for (const fact of ['~/.config/graphyard/<install>/', '~/.config/graphyard/masters/', '.git/worktrees']) assert.ok(move.includes(fact), `Moving says: ${fact}`);
+  for (const fact of ['~/.config/mainworks/<install>/', '~/.config/mainworks/masters/', '.git/worktrees']) assert.ok(move.includes(fact), `Moving says: ${fact}`);
 
   assert.match(read('README.md'), /\]\(docs\/shared-server\.md\)/, 'README links the guide');
   assert.match(read('docs/setup.md'), /\]\(shared-server\.md\)/, 'the setup guide links the guide');

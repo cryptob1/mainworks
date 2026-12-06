@@ -27,16 +27,16 @@ test('integration:install-move-skips-mask-and-never-strands-an-install — the m
   const root = join(scratch, 'checkout'), configHome = join(scratch, 'config'), units = join(scratch, 'units');
   const directory = installDirectory(installIdFor('owner/project'), configHome);
   await gitRepo({ root, files: { 'README.md': 'fixture' } });
-  await mkdir(join(root, '.graphyard'), { recursive: true }); await mkdir(join(directory, 'postgres'), { recursive: true }); await mkdir(units, { recursive: true });
+  await mkdir(join(root, '.mainworks'), { recursive: true }); await mkdir(join(directory, 'postgres'), { recursive: true }); await mkdir(units, { recursive: true });
   const credentialFile = join(configHome, 'coordinator.token');
   await atomicPrivateText(credentialFile, token);
-  await atomicPrivateWrite(join(root, '.graphyard/master.json'), loopConfig({ url, credentialFile, hostId: 'old-host', masterAgentName: 'master' }));
+  await atomicPrivateWrite(join(root, '.mainworks/master.json'), loopConfig({ url, credentialFile, hostId: 'old-host', masterAgentName: 'master' }));
   const recorded = await recordInstallUnits(root, proposedInstallUnits(root, 'owner/project', units));
   for (const name of [recorded.master, deployUnitOf(recorded)]) await writeFile(join(units, name), '[Service]\n');
   await apiOk(url, admin, 'agent-registry/apply', { body: registryApplyFixture({ host: 'old-host', accounts: ['claude-a'] }) });
   const host = async () => (await apiOk(url, token, 'agent-registry/document')).accounts[0].credential.host as string;
   // The sandbox mask file a confined session leaves in the checkout.
-  const mask = join(root, '.graphyard', 'masked');
+  const mask = join(root, '.mainworks', 'masked');
   await writeFile(mask, '', { mode: 0 }); await chmod(mask, 0);
   // A live listening socket and a FIFO in the copied trees: nothing can copy them, so they stay behind.
   const socket = join(root, 'live.sock'), fifo = join(directory, 'pipe');

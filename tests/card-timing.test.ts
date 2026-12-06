@@ -229,7 +229,7 @@ test('integration:status-duration-tracks-real-progress — a retry loop, a heart
   assert.equal(statusHeld(item, building + 5 * minute).minutes, 5, 'and counts from the move, not from before it');
 
   // A heartbeat and a workspace are facts about the same status, not a move.
-  item = await engine.execute(worker, 'workspace', item.id, { epoch: item.epoch, host: 'card-timing-host', path: `/tmp/card-timing/${item.id}`, branch: `graphyard/${item.key.toLowerCase()}-${item.epoch}` }, id());
+  item = await engine.execute(worker, 'workspace', item.id, { epoch: item.epoch, host: 'card-timing-host', path: `/tmp/card-timing/${item.id}`, branch: `mainworks/${item.key.toLowerCase()}-${item.epoch}` }, id());
   for (let beat = 0; beat < 3; beat++) item = await engine.execute(worker, 'heartbeat', item.id, { epoch: item.epoch }, id());
   assert.equal(Date.parse(statusSince(item, Date.now())), building, 'a heartbeat renews the claim; it does not move the item');
   assert.equal(statusHeld(item, building + 45 * minute).overdue, true, 'so a worker that has stopped shows red however often it checks in');
@@ -247,7 +247,7 @@ test('integration:status-duration-tracks-real-progress — a retry loop, a heart
   // The first observation is a real move — the build gate passes and the card turns from
   // "Handed in" to waiting for review — so the clock may follow it. Observing the same candidate
   // again is the routine case and moves nothing: the instant is pinned, not re-derived.
-  const candidate = { sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), pr: 4108, branch: `graphyard/${item.key.toLowerCase()}-1`, author: worker.id };
+  const candidate = { sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), pr: 4108, branch: `mainworks/${item.key.toLowerCase()}-1`, author: worker.id };
   const observation = { candidate, reviews: [], checks: [], merged: false } as any;
   let observed = await engine.observe(item.id, item.revision, observation);
   const inReview = statusSince(observed, Date.now());

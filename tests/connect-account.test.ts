@@ -78,8 +78,8 @@ useTestStore('connect-account', { credentials: principals.map(p => ({ ...p, toke
   // The coordinator checkout's own configuration, as the host's executor finds it: the research
   // append lands here, never in the repository this test runs from.
   await writeFile(join(scratch, 'master.json'), JSON.stringify({
-    version: 1, url: 'https://connect.test', credentialFile: join(scratch, 'master.token'), cliPath: join(bin, 'graphyard'),
-    repository: 'owner/project', baseBranch: 'main', githubAppId: 15368, hostId: HOST, masterAgentName: 'graphyard-master-project',
+    version: 1, url: 'https://connect.test', credentialFile: join(scratch, 'master.token'), cliPath: join(bin, 'mainworks'),
+    repository: 'owner/project', baseBranch: 'main', githubAppId: 15368, hostId: HOST, masterAgentName: 'mainworks-master-project',
   }), { mode: 0o600 });
   // The worker's first pass registers this host's public key with the control plane.
   await runWorker();

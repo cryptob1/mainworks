@@ -16,7 +16,7 @@ test('unit:e2e-catalog-pinned — the e2e catalog on a compute host whose clean 
   const hosts = await shardHosts('gy-4752-hosts', ['box'], { [image]: `sha256:${'4752'.repeat(16)}` });
   const repo = await shardRepository('gy-4752-repo', [], {
     'package.json': JSON.stringify({ name: 'fixture', type: 'module' }),
-    'graphyard.json': JSON.stringify({ delivery: { mode: 'local', applications: [{ id: 'app', kind: 'static', directory: 'public', build: null }] } }),
+    'mainworks.json': JSON.stringify({ delivery: { mode: 'local', applications: [{ id: 'app', kind: 'static', directory: 'public', build: null }] } }),
     'public/index.html': 'ok\n',
     'e2e/cases/probe.json': JSON.stringify({
       id: 'probe', title: 'Minimal e2e probe', tags: ['api'], target: 'any', required: false,
@@ -28,7 +28,7 @@ test('unit:e2e-catalog-pinned — the e2e catalog on a compute host whose clean 
     if (command === 'ssh' && args.at(-1)?.startsWith('clean ')) { cleans.push(args.at(-1)!); return defaultChildRun('sleep', ['3600'], options); }
     return defaultChildRun(command, args, { ...options, env: { ...process.env, ...options?.env, PATH: `${hosts.bin}:${process.env.PATH}` } });
   };
-  await withEnv({ GRAPHYARD_TRIAL_IMAGE: image, GRAPHYARD_STANDIN_NODE_MODULES: join(import.meta.dirname, '..', 'node_modules'), PATH: `${hosts.bin}:${process.env.PATH}` }, async () => {
+  await withEnv({ MAINWORKS_TRIAL_IMAGE: image, MAINWORKS_STANDIN_NODE_MODULES: join(import.meta.dirname, '..', 'node_modules'), PATH: `${hosts.bin}:${process.env.PATH}` }, async () => {
     // The catalog's deadline is far past this test's own timeout: only a bounded clean lets close return in time.
     const remote = await catalogHosts({
       root: repo.root, commit: repo.sha, image, hosts: ['gy-compute@box'], run, deadline: Date.now() + 2_700_000,

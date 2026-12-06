@@ -5,7 +5,7 @@ import { openLivePlane, signInWithLink } from './signed-in';
 import { openSetting } from './settings-row';
 
 // e2e:dispatch-waits-on-cpu-pressure, e2e:dispatch-waits-on-cpu-temperature — GY-3348: on a served dashboard whose loop names the host's
-// CPU on its coordination read exactly as `master run` sends it (X-Graphyard-Loop-Cpu beside its
+// CPU on its coordination read exactly as `master run` sends it (X-Mainworks-Loop-Cpu beside its
 // presence), the Workers page's header shows CPU pressure (avg60), steal and, since GY-3373, the
 // hottest CPU sensor —
 // both on a desktop viewport and on a phone's, where the header wraps. e2e:hot-host-budget (GY-3401):

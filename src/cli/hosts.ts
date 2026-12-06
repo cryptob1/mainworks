@@ -8,7 +8,7 @@ export const hostCommands = defineCommands([{
     '  host add YOU@HOST             Prepare the host over SSH (runs from Lead or terminal; sudo password asked',
     '                                only when root setup is needed — first time, an old helper that cannot self-update,',
     '                                or a stopped Docker unit): an unprivileged gy-compute user with rootless Docker,',
-    '                                whose key may only run graphyard-host-shim; then record and probe it. Again: a no-op',
+    '                                whose key may only run mainworks-host-shim; then record and probe it. Again: a no-op',
     '  host add gy-compute@HOST[:PORT]  Record a prepared host after checking it answers only through the shim,',
     '  host add ALIAS                as neither root nor the docker group; Workers lists it (away when unreachable).',
     '                                Warns when your own account logs into it unattended on port 22',

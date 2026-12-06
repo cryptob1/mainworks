@@ -50,7 +50,7 @@ import type { Engine } from '../../engine.js';
 /** Control-plane status and the work reads every client polls. */
 
 /**
- * The checkout this process serves from — GRAPHYARD_REPOSITORY_ROOT, else its own working directory's
+ * The checkout this process serves from — MAINWORKS_REPOSITORY_ROOT, else its own working directory's
  * git toplevel — with a git runner and a reader that throws on a failed command, for every read of what serves.
  */
 export function servingCheckout(engine: Engine) {
@@ -104,7 +104,7 @@ export const statusRoutes = defineRoutes('status', [
       const visibleWork = operatorVisible(work);
       // What waits on the operator, derived from the human-only rule table (model/human-request.ts)
       // on the read every client polls, so the Needs you page renders that table (GY-102).
-      // The production environment this process is configured with (GRAPHYARD_PRODUCTION_ENVIRONMENT,
+      // The production environment this process is configured with (MAINWORKS_PRODUCTION_ENVIRONMENT,
       // else `production`), so the dashboard reads a release under the name production watches.
       const productionEnvironment = productionEnvironmentFromEnv();
       // GY-4345: and each build machine whose helper cannot self-update, with the exact host add command, so the Lead and the page read it here.
@@ -122,7 +122,7 @@ export const statusRoutes = defineRoutes('status', [
       // Master status's serving block over the API (GY-2976): what the deploy record naming this
       // repository, or the repository's declared serve, serves — the served commit, whether it is
       // main, the URL and the last build failure, with the serve fields null when nothing is
-      // declared. Read from the checkout this process serves from: GRAPHYARD_REPOSITORY_ROOT, else
+      // declared. Read from the checkout this process serves from: MAINWORKS_REPOSITORY_ROOT, else
       // its own working directory's git toplevel, so a served head reports its own serving.
       const serving = await servingReport(servingRoot, repository ?? '', engine.baseBranch, read && (async args => (await read(args)).trim()));
       // GY-3452: what users have — the commit app.healthUrl answers, else the one served here or
@@ -242,7 +242,7 @@ export const statusRoutes = defineRoutes('status', [
       };
       if (view === 'dashboard' || view === 'closed') {
         const visible = actor.role === 'operator-agent' && !actor.scope?.workItems.includes('*') ? actor.scope?.workItems ?? [] : undefined;
-        const dayStart = url.searchParams.get('dayStart') ?? req.headers['x-graphyard-day-start'] ?? null;
+        const dayStart = url.searchParams.get('dayStart') ?? req.headers['x-mainworks-day-start'] ?? null;
         demand(dayStart === null || Number.isFinite(Number(dayStart)), 'dayStart must be a timestamp', 400);
         const after = url.searchParams.get('after');
         demand(after === null || Number.isFinite(Date.parse(after)), 'after must be an ISO timestamp', 400);

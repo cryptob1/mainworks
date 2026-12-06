@@ -9,7 +9,7 @@ import { workFixture } from './helpers/work-fixture.js';
 const start = Date.parse('2030-04-01T12:00:00Z');
 const hour = 60 * 60_000;
 const iso = (at: number) => new Date(at).toISOString();
-const candidate = (n: number, at: number) => ({ sha: `${n}`.padStart(40, 'a'), baseSha: 'b'.repeat(40), pr: n, branch: `graphyard/gy-${n}-1`, author: 'worker', createdAt: iso(at) });
+const candidate = (n: number, at: number) => ({ sha: `${n}`.padStart(40, 'a'), baseSha: 'b'.repeat(40), pr: n, branch: `mainworks/gy-${n}-1`, author: 'worker', createdAt: iso(at) });
 const head = (n: number, { priority = 1, createdAt, submittedAt, title = `Feature ${n}`, criteria = [] }: { priority?: number; createdAt: number; submittedAt: number; title?: string; criteria?: Work['criteria'] }): Work => workFixture({
   id: `w${n}`, key: `GY-${n}`, title, priority, criteria, stage: 'build', createdAt: iso(createdAt), stageEnteredAt: iso(submittedAt), updatedAt: iso(submittedAt),
   pipeline: { attempts: [], submittedAt: iso(createdAt), resubmittedAt: iso(submittedAt), reworkRounds: 0, interventions: { blocked: 0, requirements: 0 } },

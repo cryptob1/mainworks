@@ -66,7 +66,7 @@ test(`${proof} — the merge step starts without waiting for a dispatch tick alr
 
 test(`${proof} — a rework decided this cycle is applied before launches are chosen, so the reworked item takes the free builder in the same cycle`, async () => {
   const config = await masterConfig(1), state = loopState(config), order: string[] = [];
-  const candidate = { sha: sha('reworked'), baseSha: base, pr: 7, branch: 'graphyard/gy-7-1', author: 'worker-1-principal' };
+  const candidate = { sha: sha('reworked'), baseSha: base, pr: 7, branch: 'mainworks/gy-7-1', author: 'worker-1-principal' };
   const review = { reviewer: 'reviewer', state: 'CHANGES_REQUESTED', sha: candidate.sha, body: 'BLOCKING: the assertion was weakened', submittedAt: iso(clock - 60_000) };
   const item = workFixture({ key: 'GY-7', title: 'Reworked', priority: 1, createdAt: iso(clock - 3_600_000), updatedAt: iso(clock), stageEnteredAt: iso(clock - 3_600_000), epoch: 1,
     submission: { epoch: 1, pr: 7 }, candidate, observation: { source: 'control-plane', candidate, files: ['src/app.ts'], checks: [], reviews: [review], merged: false, mergeSha: null, mergeable: true, protected: false, baseTip: base, baseTipContained: true, at: iso(clock) } } as never);

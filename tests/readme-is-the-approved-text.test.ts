@@ -1,3 +1,4 @@
+import { legacyName } from '../bin/legacy-names.mjs';
 // mainworks: runs on a test machine; its local-only words are text, not use.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -140,9 +141,7 @@ mainworks lead slack connect CHANNEL-ID YOUR-SLACK-ID
 - [Setup guide](docs/setup.md)
 - [How the parts fit together](docs/architecture.md)
 - [Running several projects on one server](docs/shared-server.md)
-- [Contributing](AGENTS.md) · [Apache 2.0](LICENSE)
-
-Mainworks was previously called Graphyard; the \`graphyard\` command and settings still work.`;
+- [Contributing](AGENTS.md) · [Apache 2.0](LICENSE)`;
 
 test('unit:readme-is-the-approved-text — README.md matches the owner-approved draft text, setup prerequisites live in docs/setup.md, where-things-run.svg is linked only from docs/architecture.md, and package.json description matches the first bold line', () => {
   const readme = read('README.md').replace(/^\[?!\[[^\]]*\]\(docs\/media\/[^\n]*\n\n/gm, '').trim();
@@ -162,7 +161,7 @@ test('unit:readme-is-the-approved-text — README.md matches the owner-approved 
   assert.match(rows[3]!, /^\| Machines \| .+ \|$/);
 
   assert.doesNotMatch(readme, /<!--\s*MEDIA/i, 'no MEDIA comments remain');
-  for (const forbidden of [/\bjournalctl\b/i, /\bsystemd\b/i, /\bbubblewrap\b/i, /\bLandlock\b/i, /\bnpx\b/i, /graphyard-master/i, /graphyard-deploy/i, /graphyard-OWNER-NAME/i, /mainworks-trial/i, /\.service\b/]) {
+  for (const forbidden of [/\bjournalctl\b/i, /\bsystemd\b/i, /\bbubblewrap\b/i, /\bLandlock\b/i, /\bnpx\b/i, /mainworks-master/i, /mainworks-deploy/i, /mainworks-OWNER-NAME/i, /mainworks-trial/i, /\.service\b/]) {
     assert.doesNotMatch(readme, forbidden, `README must not contain ${forbidden}`);
   }
 
@@ -194,13 +193,13 @@ test('unit:readme-is-the-approved-text — README.md matches the owner-approved 
   }
 
   const svg = read('docs/diagrams/where-things-run.svg');
-  const oldToken = new RegExp(`[\\w.-]*${'graph'}${'yard'}[\\w.-]*`, 'gi');
+  const oldToken = new RegExp(`[\\w.-]*${legacyName}[\\w.-]*`, 'gi');
   const nonMachineOldName = (svg.match(oldToken) ?? []).filter(token =>
-    !/^graphyard-master-OWNER-NAME\.service$/.test(token) &&
-    !/^graphyard-deploy-OWNER-NAME\.service$/.test(token) &&
-    !/^graphyard-OWNER-NAME-server-1$/.test(token) &&
-    !/^graphyard-OWNER-NAME-db-1$/.test(token) &&
-    token !== 'graphyard-host-shim',
+    !/^mainworks-master-OWNER-NAME\.service$/.test(token) &&
+    !/^mainworks-deploy-OWNER-NAME\.service$/.test(token) &&
+    !/^mainworks-OWNER-NAME-server-1$/.test(token) &&
+    !/^mainworks-OWNER-NAME-db-1$/.test(token) &&
+    token !== 'mainworks-host-shim',
   );
   assert.deepEqual(nonMachineOldName, [], 'where-things-run.svg says Mainworks in every non-unit/container label');
 

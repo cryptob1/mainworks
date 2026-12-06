@@ -24,7 +24,7 @@ async function shard(files: Record<string, string>) {
 
 const fixture = (check: string, scripts?: Record<string, string>) => ({
   'package.json': JSON.stringify({ name: 'fixture', ...(scripts ? { scripts } : {}) }),
-  'graphyard.json': JSON.stringify({ delivery: { mode: 'local', applications: [{ id: 'site', kind: 'static', directory: 'site' }], cases: { 'sign-in': 'site' } } }),
+  'mainworks.json': JSON.stringify({ delivery: { mode: 'local', applications: [{ id: 'site', kind: 'static', directory: 'site' }], cases: { 'sign-in': 'site' } } }),
   'site/index.html': '<h1>fixture</h1>\n',
   'e2e/cases/sign-in.json': JSON.stringify({ id: 'sign-in', title: 'The served dashboard has its sign-in page', tags: ['api'], target: 'any', required: false,
     steps: [{ kind: 'command', name: 'the sign-in page is there', run: check, timeoutSeconds: 30 }] }),

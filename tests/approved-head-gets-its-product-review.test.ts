@@ -25,7 +25,7 @@ const at = '2026-11-21T22:21:00.000Z';
 const shaOf = (seed: string) => createHash('sha1').update(seed).digest('hex');
 
 function codeApprovedFeature(key: string): Work {
-  const candidate = { sha: H, baseSha: B, pr: 0, branch: `graphyard/${key.toLowerCase()}-1`, author: 'worker-1' };
+  const candidate = { sha: H, baseSha: B, pr: 0, branch: `mainworks/${key.toLowerCase()}-1`, author: 'worker-1' };
   return workFixture({
     id: randomUUID(), key, title: `Feature ${key}`, priority: 1, stage: 'review', revision: 3, epoch: 1,
     criteria: [{ id: 'AC-1', text: 'Works end to end', proofs: ['e2e:smoke'] }],

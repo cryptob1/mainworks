@@ -28,7 +28,7 @@ test('loop-state-dispatch-concurrent: two writers of the dispatch cursor get a c
   });
   const { url, close } = await listen(httpServer);
   t.after(async () => { await close(); await served.close(); });
-  const { config } = await loopConfigWithToken('loop-state-race', { url, cliPath: '/bin/graphyard', githubAppId: 1, masterAgentName: 'gmp' }, token);
+  const { config } = await loopConfigWithToken('loop-state-race', { url, cliPath: '/bin/mainworks', githubAppId: 1, masterAgentName: 'gmp' }, token);
   const cursor = (ticks: number) => ({ ...emptyDispatchCursor(config), ticks });
   await writeDispatchCursor(config, cursor(1));
   const scope = (await served.pool.query(`SELECT scope FROM loop_state WHERE kind='dispatch'`)).rows[0].scope;

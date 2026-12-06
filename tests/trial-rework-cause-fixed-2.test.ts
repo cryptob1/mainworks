@@ -32,7 +32,7 @@ test(`${proof} — a bug fix that adds its failing-on-base case to an existing p
   const root = await temporaryDirectory('trial-rework-cause-2', tmpdir());
   const write = (path: string, content: string) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), content); };
   write('package.json', JSON.stringify({ name: 'fixture', scripts: { build: 'true', test: 'node test.js' } }));
-  write('graphyard.json', JSON.stringify({ delivery: trialPolicy }));
+  write('mainworks.json', JSON.stringify({ delivery: trialPolicy }));
   write('test.js', runner);
   write('tests/fix.test.ts', `// ${proof}: an older case needs package.json\n`);
   const { head: base } = await gitRepo({ root, files: {} });
@@ -45,7 +45,7 @@ test(`${proof} — a bug fix that adds its failing-on-base case to an existing p
 
   const reads = mergeWriterReads(config, root, run, { base: await temporaryDirectory('trial-rework-cause-2-trials', tmpdir()), record: async () => {}, environment: { PATH: process.env.PATH! } });
   const ports = mergePortsFixture({ now: () => Date.parse('2030-01-01T00:00:00Z'), fetch: async () => base, merge: reads.merge, trial: reads.trial });
-  const work = workFixture({ id: 'w-3982', key: 'GY-3982', type: 'bug', candidate: { sha: head, baseSha: base, pr: 1, branch: 'graphyard/gy-3982-1', author: 'worker' },
+  const work = workFixture({ id: 'w-3982', key: 'GY-3982', type: 'bug', candidate: { sha: head, baseSha: base, pr: 1, branch: 'mainworks/gy-3982-1', author: 'worker' },
     submission: { epoch: 1, pr: 1 }, criteria: [{ id: 'AC-1', text: 'the bug is fixed', proofs: [proof] }] });
   const outcome = await mergeOne(ports, work);
   assert.equal(outcome.outcome, 'merged', JSON.stringify(outcome));
@@ -55,7 +55,7 @@ test(`${proof} — overlaid base-tip runs keep selected shards and Compose-backe
   const root = await temporaryDirectory('trial-rework-cause-2-remote', tmpdir());
   const write = (path: string, content: string) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), content); };
   write('package.json', JSON.stringify({ name: 'fixture', scripts: { build: 'true' } }));
-  write('graphyard.json', mergeGateConfigFixture([
+  write('mainworks.json', mergeGateConfigFixture([
     { check: 'selected', command: 'node run-selected.js', selection: { command: 'node select.js' } },
     { check: 'compose-check', command: 'node test.js', services: [{ file: 'compose.yaml', service: 'db', port: 5432 }] },
   ], { delivery: { mode: 'local', candidateSchedule: null, deploy: { adapter: 'command', project: null, uat: null, production: null } } }));

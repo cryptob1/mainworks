@@ -31,7 +31,7 @@ async function repository() {
     '.gitignore': 'node_modules\n',
     'package.json': JSON.stringify({ name: 'fixture', scripts: { build: 'node -e ""' } }),
     'package-lock.json': '{"lockfileVersion":3,"v":1}\n',
-    'graphyard.json': mergeGateConfigFixture([{ check: 'test', command: 'node scripts/run-tests.mjs', selection: { command: 'node scripts/select.mjs' } }]),
+    'mainworks.json': mergeGateConfigFixture([{ check: 'test', command: 'node scripts/run-tests.mjs', selection: { command: 'node scripts/select.mjs' } }]),
     'scripts/select.mjs': "import { readdirSync } from 'node:fs'; for (const file of readdirSync('tests')) console.log('tests/' + file);\n",
     'scripts/run-tests.mjs': `import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 const files = readFileSync(process.argv[process.argv.indexOf('--files-from') + 1], 'utf8').split('\\n').filter(Boolean);

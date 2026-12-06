@@ -55,7 +55,7 @@
   ],
   "deploy": {
     "target": "railway",
-    "verification": "Railway deploys each application from git on its own; Mainworks deploys nothing there. Declare each app's versionUrl in graphyard.json delivery.applications (an endpoint answering the commit it serves, such as RAILWAY_GIT_COMMIT_SHA); Mainworks observes it and master status names an app that lags main or fails to answer.",
+    "verification": "Railway deploys each application from git on its own; Mainworks deploys nothing there. Declare each app's versionUrl in mainworks.json delivery.applications (an endpoint answering the commit it serves, such as RAILWAY_GIT_COMMIT_SHA); Mainworks observes it and master status names an app that lags main or fails to answer.",
     "proofName": "manual:deployed-sha",
     "evidence": [
       "railway.json"
@@ -82,7 +82,7 @@
         "agentName": "owner-orders-api-codex-1",
         "mode": "launch",
         "kind": "codex",
-        "credentialFile": "/home/operator/.config/graphyard/workers/codex-primary.token",
+        "credentialFile": "/home/operator/.config/mainworks/workers/codex-primary.token",
         "agentArgs": [],
         "environment": {}
       }

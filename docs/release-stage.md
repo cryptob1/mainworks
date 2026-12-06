@@ -12,7 +12,7 @@ Open Settings › Release and fill in:
 
 Save. Turning the switch off brings back the old behaviour at once.
 
-The project's `graphyard.json` declares the two deploy commands as before: `delivery.deploy.uat` deploys to the test stage and `delivery.deploy.production` to live. Both get the same `$GRAPHYARD_CANDIDATE_SHA`, so the build people tried is the one that goes live.
+The project's `mainworks.json` declares the two deploy commands as before: `delivery.deploy.uat` deploys to the test stage and `delivery.deploy.production` to live. Both get the same `$MAINWORKS_CANDIDATE_SHA`, so the build people tried is the one that goes live.
 
 Each address answers `/version` with the commit it runs, as JSON `commit` or `sha`, or plain text.
 

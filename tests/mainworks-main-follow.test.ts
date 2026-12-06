@@ -24,7 +24,7 @@ async function origin(base: string, name: string, branch: string) {
 
 test('unit:deploy-watch-follows-mainworks-main — with a managed repository on trunk, the deploy watch fetches the Mainworks checkout\'s origin/main and deploys its new tip', async () => {
   const base = await temporaryDirectory('mainworks-main-follow');
-  const mainworks = await origin(base, 'graphyard', 'main');
+  const mainworks = await origin(base, 'mainworks', 'main');
   const a = await mainworks.commit('A');
   const checkout = join(base, 'cli');
   git(base, 'clone', '-q', mainworks.bare, checkout);
@@ -48,7 +48,7 @@ test('unit:deploy-watch-follows-mainworks-main — with a managed repository on 
 
 test('unit:upgrade-defaults-to-main — upgrade --plan with no --to targets the fetched origin/main tip, not a stable tag; --to VERSION still resolves the dated tag; no stable channel remains', async () => {
   const base = await temporaryDirectory('upgrade-defaults-main');
-  const mainworks = await origin(base, 'graphyard', 'main');
+  const mainworks = await origin(base, 'mainworks', 'main');
   const release = (generations: number) => `export const schemaGenerations: readonly (string | null)[] = [\n  ${Array(generations + 1).fill('null').join(', ')},\n];\n`;
   const dated = await mainworks.commit('dated', { 'src/release.ts': release(4) });
   git(mainworks.pusher, 'tag', '2026.10.18'); git(mainworks.pusher, 'tag', 'stable');

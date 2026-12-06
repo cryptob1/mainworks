@@ -20,7 +20,7 @@ if [ "$3" = control ]; then (sleep 0.3; echo '${closed}') & exit 0; fi
 echo '${frame}'; exec cat >/dev/null
 `);
   await chmod(join(site, 'herdr'), 0o755);
-  patchEnv({ PATH: `${site}${delimiter}${process.env.PATH}`, GRAPHYARD_HERDR_CONFIG_HOME: '', HERDR_SOCKET_PATH: '' }, t);
+  patchEnv({ PATH: `${site}${delimiter}${process.env.PATH}`, MAINWORKS_HERDR_CONFIG_HOME: '', HERDR_SOCKET_PATH: '' }, t);
   const frames: string[] = [], exits: string[] = [];
   const stream = terminalStream({ control: false, pane: 'w1:master', cols: '100', rows: '30' }, {
     line: line => { if (JSON.parse(line).type === 'terminal.frame') frames.push(line); },

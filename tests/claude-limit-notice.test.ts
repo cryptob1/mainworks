@@ -81,7 +81,7 @@ test('unit:claude-limit-wordings-recognised — Claude\'s session, usage and Fab
   }
   const worker = (accounts: string[]) => ({ name: 'builder', principal: 'worker-a', agentName: 'agent-builder', mode: 'launch', kind: 'claude', credentialFile: join(root, 'builder.token'), accounts }) as unknown as WorkerProfile;
   const config = loopConfig({
-    credentialFile, cliPath: 'graphyard', githubAppId: 1, masterAgentName: 'gy-master', workers: [worker(['claude-a', 'claude-b'])],
+    credentialFile, cliPath: 'mainworks', githubAppId: 1, masterAgentName: 'gy-master', workers: [worker(['claude-a', 'claude-b'])],
     environments: [{ name: 'claude-a', kind: 'claude', home: join(root, 'claude-a') }, { name: 'claude-b', kind: 'claude', home: join(root, 'claude-b') }],
   });
   const fleet = memoryRegistry('machine-a', now, ['claude-a', 'claude-b'].map(name => ({ name, runtime: 'claude', home: join(root, name) })), ['claude-a', 'claude-b']);

@@ -31,10 +31,10 @@ for (const steal of [0.7, 0]) test(`${proof} — eight cores with ${steal * 100}
   const root = await temporaryDirectory('trial-overload-lanes');
   const { head } = await trialFixtureRepo('trial-overload-repo', { 'build.mjs': 'console.log("changed");\n' }, { root });
   git(root, 'checkout', '-q', '--detach', head);
-  const policy = JSON.parse(await readFile(new URL('../graphyard.json', import.meta.url), 'utf8'));
+  const policy = JSON.parse(await readFile(new URL('../mainworks.json', import.meta.url), 'utf8'));
   policy.delivery.mergeGate.preMerge = policy.delivery.mergeGate.preMerge.filter((check: { check: string }) => check.check === 'test');
-  await write(root, { 'graphyard.json': JSON.stringify(policy) });
-  git(root, 'add', 'graphyard.json'); git(root, 'commit', '-q', '-m', 'selected test shards');
+  await write(root, { 'mainworks.json': JSON.stringify(policy) });
+  git(root, 'add', 'mainworks.json'); git(root, 'commit', '-q', '-m', 'selected test shards');
   const mergeSha = git(root, 'rev-parse', 'HEAD');
   const cpu = cpuFixture(steal), timings: string[] = [];
   const files = Array.from({ length: 8 }, (_, n) => `tests/t${n}.test.ts`);

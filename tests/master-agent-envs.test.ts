@@ -1,3 +1,4 @@
+import { oldLoopUnit } from '../bin/legacy-names.mjs';
 import { launchReview, pendingHeadless } from './helpers/pending-review.js';
 import { after, before } from 'node:test';
 import { test } from './helpers/loop-state.js';
@@ -50,14 +51,14 @@ function homeRegistry(accounts: { name: string; kind: string; home: string | nul
 // integration:agent-quota-failover, integration:prompt-delivery-confirmed and
 // integration:max-autonomy-permissions. The docs check at the end backs manual:agent-env-docs-review.
 
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const coordinatorToken = 'coordinator-token-'.padEnd(40, 'x');
 const coordinatorStatus = async () => new Response(JSON.stringify({ actor: { id: 'master', role: 'coordinator' }, repository: 'owner/project', baseBranch: 'main', githubAppId: 1234 }));
 const hour = 3_600_000, future = (ms = hour) => new Date(Date.now() + ms).toISOString();
 
 // A private directory of agent environments for the whole file, so nothing reads the machine's own.
 let environments = '', restoreEnv: (() => void) | undefined;
-before(async () => { environments = await temporaryDirectory('agent-environments'); restoreEnv = patchEnv({ GRAPHYARD_AGENT_ENVIRONMENTS: environments }); });
+before(async () => { environments = await temporaryDirectory('agent-environments'); restoreEnv = patchEnv({ MAINWORKS_AGENT_ENVIRONMENTS: environments }); });
 after(() => restoreEnv?.());
 
 async function account(directory: string, name: string, login: 'claude' | 'codex' | 'opencode' | 'cursor' | null, token = `${name}-oauth-token`) {
@@ -95,7 +96,7 @@ async function repository() {
 }
 async function master(options: { reviewer?: boolean } = {}) {
   const root = await repository(), credentialDirectory = await temporaryDirectory('agent-envs-credentials');
-  const setup = await setupMaster(root, { url: 'https://graphyard.example', token: coordinatorToken, cliPath: launcher, credentialDirectory, herdrWorkspace: 'workspace-mainworks' }, coordinatorStatus as typeof fetch);
+  const setup = await setupMaster(root, { url: 'https://mainworks.example', token: coordinatorToken, cliPath: launcher, credentialDirectory, herdrWorkspace: 'workspace-mainworks' }, coordinatorStatus as typeof fetch);
   return { root, credentialDirectory, setup };
 }
 async function token(directory: string, folder: string, name: string, value: string) {
@@ -104,11 +105,11 @@ async function token(directory: string, folder: string, name: string, value: str
 }
 async function configure(root: string, change: (config: any) => void) {
   const config = await loadMasterConfig(root); change(config);
-  await atomicPrivateWrite(join(root, '.graphyard/master.json'), config);
+  await atomicPrivateWrite(join(root, '.mainworks/master.json'), config);
   return loadMasterConfig(root);
 }
 function work(overrides: Partial<Work> = {}) {
-  const candidate = { sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), pr: 68, branch: 'graphyard/gy-68-1', author: 'worker' };
+  const candidate = { sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), pr: 68, branch: 'mainworks/gy-68-1', author: 'worker' };
   return workFixture({ id: 'work-68', key: 'GY-68', title: 'Agent environments', priority: 1, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['integration:agent-env-discovery'] }],
     stage: 'review', revision: 9, policyRevision: 2, createdAt: '', updatedAt: '', stageEnteredAt: '', epoch: 1, candidate, submission: { epoch: 1, pr: 68 }, gates: [],
     observation: { at: new Date().toISOString(), candidate, checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: true, files: [], scopeFiles: [], prState: 'open', draft: false },
@@ -143,11 +144,11 @@ test('integration:agent-env-discovery — onboarding discovers or creates one en
   assert.deepEqual((await discoverAgentEnvironments(environments)).map(entry => [entry.name, entry.kind]), [['claude-a', 'claude'], ['claude-b', 'claude'], ['codex', 'codex'], ['cursor-a', 'cursor'], ['opencode-a', 'opencode']]);
 
   // Principals the operator issued beside the coordinator credential; each is verified for its role.
-  const workerA = await token(credentialDirectory, 'workers', 'graphyard-worker-1', 'worker-1-token-');
-  await token(credentialDirectory, 'workers', 'graphyard-worker-2', 'worker-2-token-');
+  const workerA = await token(credentialDirectory, 'workers', 'mainworks-worker-1', 'worker-1-token-');
+  await token(credentialDirectory, 'workers', 'mainworks-worker-2', 'worker-2-token-');
   await token(credentialDirectory, 'workers', 'mislabelled', 'producer-in-workers-');
   await token(credentialDirectory, 'producers', 'proof-runner', 'proof-runner-token-');
-  const verify = async (value: string) => ({ actor: value.startsWith('worker-1-') ? { id: 'graphyard-worker-1', role: 'worker' } : value.startsWith('worker-2-') ? { id: 'graphyard-worker-2', role: 'worker' } : value.startsWith('proof-runner-') ? { id: 'proof-runner', role: 'producer', proofs: ['integration:*'] } : { id: 'someone', role: 'producer' } });
+  const verify = async (value: string) => ({ actor: value.startsWith('worker-1-') ? { id: 'mainworks-worker-1', role: 'worker' } : value.startsWith('worker-2-') ? { id: 'mainworks-worker-2', role: 'worker' } : value.startsWith('proof-runner-') ? { id: 'proof-runner', role: 'producer', proofs: ['integration:*'] } : { id: 'someone', role: 'producer' } });
   // An existing hand-pinned reviewer is migrated onto the accounts, keeping its own home first.
   await saveReviewerProfile(root, { name: 'claude-reviewer', agentName: 'review-claude-1', kind: 'claude', environment: { CLAUDE_CONFIG_DIR: claudeA } });
   const probe = usage({ 'claude-a-oauth-token': { five: 10, seven: 40 } });
@@ -174,7 +175,7 @@ test('integration:agent-env-discovery — onboarding discovers or creates one en
   assert.deepEqual(config.environments!.map(entry => entry.name), ['claude-a', 'claude-b', 'codex', 'cursor-a', 'cursor-b', 'opencode-a']);
   const logged = ['claude-a', 'codex', 'cursor-a', 'opencode-a'];
   // Workers from the issued worker principals, never the mislabelled one.
-  assert.deepEqual(config.workers.map(profile => [profile.name, profile.principal, profile.mode, profile.approvals]), [['graphyard-worker-1', 'graphyard-worker-1', 'launch', 'auto'], ['graphyard-worker-2', 'graphyard-worker-2', 'launch', 'auto']]);
+  assert.deepEqual(config.workers.map(profile => [profile.name, profile.principal, profile.mode, profile.approvals]), [['mainworks-worker-1', 'mainworks-worker-1', 'launch', 'auto'], ['mainworks-worker-2', 'mainworks-worker-2', 'launch', 'auto']]);
   assert.equal(config.workers[0].credentialFile, workerA);
   for (const profile of config.workers) assert.deepEqual([...profile.accounts!].sort(), [...logged].sort(), `${profile.name} may run on every logged-in account`);
   assert.notEqual(config.workers[0].accounts![0], config.workers[1].accounts![0], 'consecutive profiles start on different accounts');
@@ -253,7 +254,7 @@ test('integration:agent-quota-failover — every launch checks login and quota, 
   const failover = recordedRuns(); let claims = 0;
   const dispatched = await dispatchWork(root, ready(), config.workers[0], { allWork: [ready()], prepare: async () => ({ epoch: ++claims, path: join(root, 'assigned'), base: 'c'.repeat(40) }), release: async () => {}, headless: failover.exec, probe: registry({ worker: ['codex', 'claude-a', 'claude-b', 'claude-c'] }) });
   const [worker] = failover.runs;
-  assert.equal(worker!.env.CLAUDE_CONFIG_DIR, homes.fresh); assert.equal(worker!.env.GRAPHYARD_HERDR_AGENT_KIND, 'claude'); assert.equal(worker!.env.CODEX_HOME, undefined);
+  assert.equal(worker!.env.CLAUDE_CONFIG_DIR, homes.fresh); assert.equal(worker!.env.MAINWORKS_HERDR_AGENT_KIND, 'claude'); assert.equal(worker!.env.CODEX_HOME, undefined);
   // GY-93: the failed-over worker runs the account's runtime with its own settings file, and its request opens with the launch authorization (GY-3259).
   assert.equal(worker!.runtime, 'claude'); assert.equal(worker!.args[worker!.args.indexOf('--settings') + 1], sessionHarnessFile(root, 'worker', 'worker-a'));
   assert.ok(worker!.request.includes(launchAuthorization.replace(/\s+/g, ' ')), 'the request carries the launch authorization');
@@ -288,7 +289,7 @@ test('integration:agent-quota-failover — every launch checks login and quota, 
   const producing = work({ autoDispatch: { review: null, producers: [requested], history: [] } } as any);
   const produced = await launchProducer(root, producing, requested, config.producers[0], [], new Date().toISOString(), { run: herdr(produceCalls), probe: registry({ producer: ['claude-b', 'claude-c'] }) });
   assert.equal(produced.account!.environment, 'claude-c'); assert.deepEqual(produced.account!.skipped.map(entry => entry.environment), ['claude-b']);
-  assert.equal(tabEnvironment(produceCalls[0]).GRAPHYARD_TOKEN_FILE, producerCredential);
+  assert.equal(tabEnvironment(produceCalls[0]).MAINWORKS_TOKEN_FILE, producerCredential);
 
   // GY-1306's cross-runtime refusal lived on the per-profile account path GY-3030 removed: the
   // registry's role chooses the runtime, and the harness follows the account's runtime.
@@ -402,15 +403,15 @@ test('integration:max-autonomy-permissions — every launched agent gets its run
   const workerTab = oc.runs[0]!.env;
   // GY-2959: the worker launch derives the repository-tree grant from the checkout it serves; the reviewer keeps the broad allow-all.
   const workerGrant = JSON.parse(workerTab.OPENCODE_PERMISSION).external_directory;
-  assert.equal(workerGrant[`${root}/**`], 'allow'); assert.equal(workerGrant[`${root}/.graphyard/**`], 'allow'); assert.equal(workerGrant['*'], 'deny');
-  assert.equal(workerTab.GRAPHYARD_TOKEN_FILE, credential);
+  assert.equal(workerGrant[`${root}/**`], 'allow'); assert.equal(workerGrant[`${root}/.mainworks/**`], 'allow'); assert.equal(workerGrant['*'], 'deny');
+  assert.equal(workerTab.MAINWORKS_TOKEN_FILE, credential);
   assert.equal(workerTab.GH_CONFIG_DIR, undefined); assert.equal(JSON.stringify(oc.runs).includes('worker-oc-token-'), false);
   await saveReviewerProfile(root, { name: 'review-oc', agentName: 'review-oc', kind: 'opencode', accounts: ['opencode-a'] });
   const reviewCalls: string[][] = [];
   let reviewTab: Record<string, string> = {};
   await launchReview(root, work(), 'review-oc', [], new Date().toISOString(), { headless: (command, args, options) => { reviewTab = options.env; return pendingHeadless(command, args, options); }, run: herdr(reviewCalls), registerLaunch: async () => ({ launch: 'fixture-launch' }), probe: { cacheMs: 0, registry: homeRegistry([opencodeAccount], { reviewer: ['opencode-a'] }) } });
   assert.equal(JSON.parse(reviewTab.OPENCODE_PERMISSION)['*'], 'allow'); assert.equal(reviewTab.GH_CONFIG_DIR, undefined, 'the host posts the answer; the model receives no callback credential');
-  assert.equal(reviewTab.GRAPHYARD_TOKEN_FILE, undefined, 'a reviewer still holds no Mainworks credential');
+  assert.equal(reviewTab.MAINWORKS_TOKEN_FILE, undefined, 'a reviewer still holds no Mainworks credential');
 
   // The master itself launches with its broadest mode, on its own request (GY-93).
   const masterCalls: string[][] = [];
@@ -425,13 +426,13 @@ test('integration:max-autonomy-permissions — every launched agent gets its run
   // the loop's systemd unit is exact, and no rule lets curl take arbitrary arguments.
   const plan = masterHarness(root, config, 'claude');
   const allow = plan.allow.map(entry => entry.rule), deny = plan.deny.map(entry => entry.rule);
-  for (const rule of ['Read(./.graphyard/master.json)', 'Bash(systemctl --user restart graphyard-master.service)', 'Bash(systemctl --user stop graphyard-master.service)', 'Bash(journalctl --user -u graphyard-master.service:*)', 'Bash(railway redeploy:*)', 'Bash(railway deployment:*)', 'Bash(gh run rerun:*)', 'Bash(gh workflow run deploy-smoke.yml:*)', `Bash(node ${config.cliPath} master:*)`]) assert.ok(allow.includes(rule), `${rule} is the master's own`);
+  for (const rule of ['Read(./.mainworks/master.json)', `Bash(systemctl --user restart ${oldLoopUnit})`, `Bash(systemctl --user stop ${oldLoopUnit})`, `Bash(journalctl --user -u ${oldLoopUnit}:*)`, 'Bash(railway redeploy:*)', 'Bash(railway deployment:*)', 'Bash(gh run rerun:*)', 'Bash(gh workflow run deploy-smoke.yml:*)', `Bash(node ${config.cliPath} master:*)`]) assert.ok(allow.includes(rule), `${rule} is the master's own`);
   for (const entry of plan.allow) assert.ok(entry.why.length > 30, `${entry.rule} explains itself`);
   for (const rule of allow) assert.doesNotMatch(rule, /merge|access_tokens|reviews|graphql|\.pem|\.token|credential|cookies/i);
   for (const rule of allow.filter(rule => rule.includes('master.json'))) assert.match(rule, /^Read\(/, `${rule} must not write the master's configuration file; the owned fields go through master config`);
   for (const rule of allow.filter(rule => /(^|[( ])curl /.test(rule))) assert.ok(!/\*/.test(rule), `${rule} would let curl take arbitrary arguments`);
-  for (const rule of allow.filter(rule => /systemctl --user (restart|start|stop)/.test(rule))) assert.match(rule, /graphyard-master\.service\)$/, `${rule} must name the loop's unit exactly`);
-  for (const rule of ['Bash(gh pr merge:*)', 'Bash(gh pr review:*)', 'Bash(gh api *pulls/*/merge*)', 'Bash(gh api *repos/*/merges*)', 'Bash(gh api graphql*mutation*)', 'Bash(git push:*)', 'Read(**/*.token)', 'Read(./.graphyard/connection.json)']) assert.ok(deny.includes(rule), `${rule} stays denied`);
+  for (const rule of allow.filter(rule => /systemctl --user (restart|start|stop)/.test(rule))) assert.ok(rule.endsWith(`${oldLoopUnit})`), `${rule} must name the loop's unit exactly`);
+  for (const rule of ['Bash(gh pr merge:*)', 'Bash(gh pr review:*)', 'Bash(gh api *pulls/*/merge*)', 'Bash(gh api *repos/*/merges*)', 'Bash(gh api graphql*mutation*)', 'Bash(git push:*)', 'Read(**/*.token)', 'Read(./.mainworks/connection.json)']) assert.ok(deny.includes(rule), `${rule} stays denied`);
   assert.equal(new Set(allow).size, allow.length, 'no rule is listed twice');
   assert.match(masterHarness(root, config, 'codex').manual!, /--ask-for-approval never .*network_access=true/);
 
@@ -487,7 +488,7 @@ test('unit:unappliable-home-refused — an account whose home no variable can ca
 // worker sat at the prompt for good. The worker launch now derives the permission document from
 // the checkout it serves: the repository tree is granted, everything outside it denied, and the
 // instruction names the prompt beside the rm/mv one.
-test('unit:opencode-launch-pregrants-repository-tree — an opencode worker launch carries the external-directory grant for the repository root and .graphyard (denied outside), and its instruction names the external-directory prompt', async () => {
+test('unit:opencode-launch-pregrants-repository-tree — an opencode worker launch carries the external-directory grant for the repository root and .mainworks (denied outside), and its instruction names the external-directory prompt', async () => {
   const opencodeAccount = { name: 'opencode-a2', kind: 'opencode' as const, home: await account(environments, 'opencode-a2', 'opencode') };
   const { root, credentialDirectory } = await master();
   try {
@@ -497,11 +498,11 @@ test('unit:opencode-launch-pregrants-repository-tree — an opencode worker laun
     await dispatchWork(root, ready(), { name: 'oc2', principal: 'worker-oc2', agentName: 'eng-oc2', mode: 'launch', kind: 'opencode', credentialFile: credential, agentArgs: [], approvals: 'auto', environment: {}, accounts: ['opencode-a2'] }, { allWork: [ready()], prepare: async () => ({ epoch: 1, path: join(root, 'assigned'), base: 'c'.repeat(40) }), release: async () => {}, headless: oc2.exec, probe: { cacheMs: 0, registry: homeRegistry([opencodeAccount], { worker: ['opencode-a2'] }) } as FleetProbe });
     const grant = JSON.parse(oc2.runs[0]!.env.OPENCODE_PERMISSION).external_directory;
     assert.equal(grant[`${root}/**`], 'allow', 'the repository tree is granted: a bisect worktree beside the assigned one never prompts');
-    assert.equal(grant[`${root}/.graphyard/**`], 'allow', 'the managed and bisect worktrees under .graphyard are granted beside it');
+    assert.equal(grant[`${root}/.mainworks/**`], 'allow', 'the managed and bisect worktrees under .mainworks are granted beside it');
     assert.equal(grant['*'], 'deny', 'everything outside the repository is denied, so no other prompt waits for a person');
     assert.match(workerPrompt({ cliPath: launcher, kind: 'opencode' }, { key: 'GY-68', title: 'Agent environments' }, { principal: 'worker-oc2' }, 1), /external-directory prompt/, 'the launch instruction names the external-directory prompt');
     // A registry account's launch contract carries the same derivation.
     const fleet = accountLaunch({ kind: 'opencode', approvals: 'auto', agentArgs: [], environment: {} }, { ...registryAccount('opencode', null), name: 'opencode-a2' }, { repositoryRoot: root });
-    assert.equal(JSON.parse(fleet.environment.OPENCODE_PERMISSION).external_directory[`${root}/.graphyard/**`], 'allow');
+    assert.equal(JSON.parse(fleet.environment.OPENCODE_PERMISSION).external_directory[`${root}/.mainworks/**`], 'allow');
   } finally { await rm(join(environments, 'opencode-a2'), { recursive: true, force: true }); }
 });

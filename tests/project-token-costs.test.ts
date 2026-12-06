@@ -29,17 +29,17 @@ import { apiOk } from './helpers/api.js';
 // Claude Code transcript, and a Muse worker that reports nothing — through the real headless
 // runner, run log, loop report and control plane. The Costs section, the item page and
 // `master usage` then show the tokens and their cost from the registry's price sheet.
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
 const coordinatorToken = `coordinator-token-${'x'.repeat(32)}`;
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const exec = promisify(execFile);
 let store: Store, url: string, root: string, scratch: string, bin: string;
 
 useTestStore('project-token-costs', { credentials: [{ ...coordinator, token: coordinatorToken }] }, async ctx => {
   ({ store, url } = ctx);
   ctx.engine.gitRunner = null;
-  await mkdir(join(process.cwd(), '.graphyard'), { recursive: true });
-  scratch = await temporaryDirectory('project-token-costs', join(process.cwd(), '.graphyard'));
+  await mkdir(join(process.cwd(), '.mainworks'), { recursive: true });
+  scratch = await temporaryDirectory('project-token-costs', join(process.cwd(), '.mainworks'));
   root = await temporaryDirectory('coordinator', scratch); bin = await temporaryDirectory('bin', scratch);
   (await gitRepo({ root })).git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
   await setupMaster(root, { url, token: coordinatorToken, cliPath: launcher, credentialDirectory: await temporaryDirectory('credentials', scratch), run: { worktreeRoot: await temporaryDirectory('checkouts', scratch) } });
@@ -74,7 +74,7 @@ test('e2e:project-token-costs — the Costs section, the item page and master us
   await stub('muse', ['Done: no usage line, as Muse prints none.']);
   // The worker's supervisor here only keeps the run log, as `mainworks watch` does around the runtime.
   const supervisor = join(scratch, 'log-supervisor.mjs');
-  await writeFile(supervisor, `import { spawn } from 'node:child_process';\nimport { runLogLines } from ${JSON.stringify(fileURLToPath(new URL('../src/session-watch.ts', import.meta.url)))};\nconst [command, ...args] = process.argv.slice(3);\nconst child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });\nfor (const stream of ['stdout', 'stderr']) runLogLines(child[stream], stream, process.env.GRAPHYARD_RUN_LOG);\nchild.on('close', code => process.exit(code ?? 1));\n`);
+  await writeFile(supervisor, `import { spawn } from 'node:child_process';\nimport { runLogLines } from ${JSON.stringify(fileURLToPath(new URL('../src/session-watch.ts', import.meta.url)))};\nconst [command, ...args] = process.argv.slice(3);\nconst child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });\nfor (const stream of ['stdout', 'stderr']) runLogLines(child[stream], stream, process.env.MAINWORKS_RUN_LOG);\nchild.on('close', code => process.exit(code ?? 1));\n`);
   const environment = { PATH: `${bin}:/usr/bin:/bin`, CODEX_HOME: await temporaryDirectory('codex-home', scratch), CLAUDE_CONFIG_DIR: await temporaryDirectory('claude-home', scratch) };
   const worker = (kind: string, account: string, args: string[]) => startHeadlessWorker({ name: `eng-${kind}`, work: key, subject: `${key}: Priced item`, epoch: 1, principal: 'worker-a', account, kind, args, environment,
     directory: checkout, supervisor: [process.execPath, '--import', 'tsx', supervisor, '--'], prompt: 'Implement it.', root, exec: spawnHeadless, timeoutMs: 60_000, startupMs: 100 });
@@ -93,7 +93,7 @@ test('e2e:project-token-costs — the Costs section, the item page and master us
 
   // The loop's report, as its cycle makes it.
   await collectUsage(root, await loadMasterConfig(root), master, { now: Date.now() });
-  assert.deepEqual(await readdir(join(root, '.graphyard', 'usage-outbox')), [], 'a reported review run is not reported again');
+  assert.deepEqual(await readdir(join(root, '.mainworks', 'usage-outbox')), [], 'a reported review run is not reported again');
 
   const summary = await costs();
   const all = summary.windows.all;

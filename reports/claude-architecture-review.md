@@ -1,7 +1,7 @@
 # Claude architecture review: autonomous delivery
 
 **Judged commit:** `2982438bc640f9c2edae3c93eff0f65dd88c48aa` (main, the serving control plane and CLI). Every `file:line` refers to that commit.
-**Author:** the Claude Code CLI running model `claude-opus-5-5` (Opus 5.5). Runtime session `21417c67-6d03-43cb-b77d-cdd1c0185a93` on account `claude-c`, as `.graphyard/dispatch/dispatched-GY-3067.json` records. The ledger principal is `graphyard-cursor-1`. That a Claude session holds a principal named for Cursor is itself evidence for finding 3.
+**Author:** the Claude Code CLI running model `claude-opus-5-5` (Opus 5.5). Runtime session `21417c67-6d03-43cb-b77d-cdd1c0185a93` on account `claude-c`, as `.mainworks/dispatch/dispatched-GY-3067.json` records. The ledger principal is `mainworks-cursor-1`. That a Claude session holds a principal named for Cursor is itself evidence for finding 3.
 **Scope:** read-only. No application code changed. Historical context: `reviews/architecture-2026-10-31.md`, which covered dead code and module structure. This review covers runtime behaviour seen in incidents.
 
 ## Executive summary
@@ -48,7 +48,7 @@ GY-3051: the native fixture was rerun at `e38dfc5`. No actual agent has succeede
 
 **Evidence:**
 - `mainworks events GY-N --kind release` counts:
-  - GY-3061: 141 releases (132 on `graphyard-claude-1`);
+  - GY-3061: 141 releases (132 on `mainworks-claude-1`);
   - GY-3064: 125 releases;
   - GY-3060: 66 releases;
   - GY-3065: 17 releases.
@@ -119,8 +119,8 @@ No counterfactual: this review did not measure or simulate how many of GY-3064's
 ### 3. The ledger records the profile's runtime, not the runtime that actually launched (new, medium)
 
 **Evidence:**
-- GY-3064's sessions say `runtime: "claude"` under principal `graphyard-opencode-1`.
-- `.graphyard/dispatch/dispatched-GY-3064.json` says `"runtime":"codex","account":"codex"`.
+- GY-3064's sessions say `runtime: "claude"` under principal `mainworks-opencode-1`.
+- `.mainworks/dispatch/dispatched-GY-3064.json` says `"runtime":"codex","account":"codex"`.
 - GY-3060, 3061 and 3065 are the same.
 - The cause is `cycle.ts:585`, which writes `runtime: profile.kind ?? profile.mode`. Account fallback (`dispatch.ts:233-275`, GY-417) routinely runs a different runtime under a profile.
 - `engine.ts:918` copies `runtime` into `lastAssignment` only from the static principal roster. GY-3067's own `lastAssignment` has no runtime at all.
@@ -193,7 +193,7 @@ No counterfactual: this review did not measure or simulate how many of GY-3064's
 ## How this was reviewed
 
 - `mainworks status` and `mainworks events` for GY-3059, 3060, 3061, 3063, 3064, 3065 and 3066.
-- The `.graphyard/dispatch/dispatched-*.json` launch records.
+- The `.mainworks/dispatch/dispatched-*.json` launch records.
 - `git diff --stat` of each pending head against `2982438`.
 - Reading `src/daemon/cycle.ts`, `src/daemon/sessions.ts`, `src/supervisor.ts`, `src/master/dispatch.ts`, `src/master/session-resume.ts`, `src/master/conversation.ts`, `src/engine.ts`, `src/coordination.ts` and `src/model/action-progress.ts`.
 - The system journal was not readable from this sandbox. Loop-side timing, such as the ~5-minute redispatch cadence, comes from event timestamps, not from logs.

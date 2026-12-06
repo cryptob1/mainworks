@@ -17,7 +17,7 @@ export function refuseUpAppReuse(args: readonly (string | undefined)[]): void {
  * `mainworks principal add|remove` (GY-1879): one entry of this host's installation roster. The
  * install.json record is the roster; `add` judges the entry as the planner judges its own
  * (`rosterEntry`: a producer needs an explicit lane grant or proof seed), and `applyRosterChange`
- * writes its credential, hands the deployment GRAPHYARD_PRINCIPALS alone and reads the served
+ * writes its credential, hands the deployment MAINWORKS_PRINCIPALS alone and reads the served
  * roster back. `--token-file` restores a former credential so existing dispatcher files keep
  * working (GY-1998); `--proof` reads back the producer's recorded grant, which a roster edit never widens.
  * The installer's own principals are refused: `install --apply` plans them.
@@ -73,9 +73,9 @@ export const installCommands = defineCommands([
       '     [--url URL] [--merge-token-stdin] [--push-auth gh] [--json]',
       '                                First-run setup in one command: preflight, control plane, host supervisor and',
       '                                Herdr, the merge writer\'s deploy key, lead autonomy, onboarding, agent',
-      '                                accounts, harness and lead loop, resumable (.graphyard/up.json;',
+      '                                accounts, harness and lead loop, resumable (.mainworks/up.json;',
       '                                a rerun reuses its --repo/--provider). Ctrl-C stops the install too. Onboarding files are',
-      '                                published on graphyard/onboarding and filed as a work item; setup waits for the loop',
+      '                                published on mainworks/onboarding and filed as a work item; setup waits for the loop',
       '                                to merge them; no pull request is opened.',
       '                                A step that needs a person prints one one-time link that signs in to the',
       '                                dashboard Setup page, and waits for it to turn green. Accounts registers host agent',
@@ -218,7 +218,7 @@ export const installCommands = defineCommands([
           applied: applied ? { at: applied.appliedAt, githubApp: applied.artifacts.githubApp } : null,
           drift: setupDrift(applied, fresh),
           wroteNothing: true,
-          next: 'Review the proposal and the mergeGate split above (move a check by editing delivery.mergeGate in graphyard.json and rescanning), then rerun init --scan --apply --url SERVER_URL to apply it' });
+          next: 'Review the proposal and the mergeGate split above (move a check by editing delivery.mergeGate in mainworks.json and rescanning), then rerun init --scan --apply --url SERVER_URL to apply it' });
       }
       let workerToken = await context.individualToken();
       if (values['token-stdin']) {
@@ -245,11 +245,11 @@ export const installCommands = defineCommands([
     '              [--token-file PATH] [--repo OWNER/NAME]',
     '  principal remove ID [--repo OWNER/NAME]',
     '                                Add or remove one principal of this host\'s installation: writes its credential and its',
-    '                                install.json roster entry, sets GRAPHYARD_PRINCIPALS alone on the deployment, and reads the',
+    '                                install.json roster entry, sets MAINWORKS_PRINCIPALS alone on the deployment, and reads the',
     '                                roster back from the control plane. A producer needs an explicit --grant or --proof; --token-file',
     '                                restores an existing credential instead of minting one; delivery:observe-sha is held alone, by a',
     '                                dedicated observer principal; a later install --apply keeps the entry. Repeating either command',
-    '                                changes nothing. A reporter is another install\'s Lead: with GRAPHYARD_URL and its token file it',
+    '                                changes nothing. A reporter is another install\'s Lead: with MAINWORKS_URL and its token file it',
     '                                files items (create), messages this install\'s Lead (message) and reads back its own items',
     '                                and the replies (status GY-N, messages), and nothing else.'], readsConnection: () => false,
     async run(context) { context.print(await principalCommand([context.id, ...context.args].filter((value): value is string => value !== undefined), { cwd: process.cwd(), cliPath: await context.activeCliPath(), hostId: context.individualHostId(), log: line => console.error(line) })); } },

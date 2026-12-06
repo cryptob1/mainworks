@@ -69,7 +69,7 @@ test('unit:legacy-review-and-webhook-routes — legacy reviews cancel without Gi
 
 const repository = 'owner/project';
 const operator: Principal = { id: 'operator', role: 'admin' };
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
 const worker: Principal = { id: 'implementer', role: 'worker' };
 const credentials = [operator, coordinator, worker].map(principal => ({ ...principal, token: `${principal.id}-token-${'x'.repeat(32)}` }));
 const token = (principal: Principal) => credentials.find(credential => credential.id === principal.id)!.token;
@@ -78,7 +78,7 @@ const trap = (what: string) => new Proxy({}, { get: (_, name) => { if (name === 
 
 let store: Store, engine: Engine, url: string;
 let fixture: string, origin: string, checkout: string, managed: string, deployKey: string, baseTip: string, head: string, workerPushes: string;
-const branch = 'graphyard/gy-1-1';
+const branch = 'mainworks/gy-1-1';
 
 async function commit(cwd: string, path: string, text: string, message: string) {
   await mkdir(join(cwd, path, '..'), { recursive: true });
@@ -104,7 +104,7 @@ useTestStore('merge-writer-compatibility', { repository, credentials }, async ct
   await writeFile(join(origin, 'hooks', 'pre-receive'), `#!/bin/sh\nwhile read -r _old _new ref; do\n  case "$ref" in refs/heads/main) ;; *) printf '%s\\n' "$ref" >> ${JSON.stringify(workerPushes)}; exit 1 ;; esac\ndone\n`);
   await chmod(join(origin, 'hooks', 'pre-receive'), 0o755);
   git(origin, 'config', 'uploadpack.hideRefs', 'refs'); git(origin, 'config', '--add', 'uploadpack.hideRefs', '!refs/heads/main');
-  const tree = join(checkout, '.graphyard', 'worktrees', 'GY-1-1');
+  const tree = join(checkout, '.mainworks', 'worktrees', 'GY-1-1');
   git(checkout, 'worktree', 'add', '-q', '-b', branch, tree, baseTip);
   head = await commit(tree, 'src/a.ts', 'export const a = 2;\n', 'change');
 
@@ -120,7 +120,7 @@ test('unit:pr-era-history-loads — a work item whose history carries pull-reque
   let work = await engine.execute(operator, 'create', null, { type: 'chore',  title: 'PR-era history before GY-2010', criteria: [{ id: 'AC-1', text: 'Proven', proofs: ['unit:a', 'e2e:fixture'] }] }, randomUUID());
   work = await engine.execute(operator, 'ready', work.id, {}, randomUUID());
   await engine.execute(worker, 'claim', work.id, {}, randomUUID());
-  await engine.execute(worker, 'workspace', work.id, { epoch: 1, host: 'worker-host', path: join(checkout, '.graphyard', 'worktrees', 'GY-1-1'), branch }, randomUUID());
+  await engine.execute(worker, 'workspace', work.id, { epoch: 1, host: 'worker-host', path: join(checkout, '.mainworks', 'worktrees', 'GY-1-1'), branch }, randomUUID());
   work = await engine.execute(worker, 'submit', work.id, completionBody(['1', '--head', head], () => head), randomUUID());
   assert.equal(work.candidate?.sha, head);
   // Real run ids, as GitHub recorded them: a red required check whose rerun failed too and whose hold expired.
@@ -222,7 +222,7 @@ test('unit:merge-writer-idle-cycle — an empty board runs no trial and retired 
   const effects = { ...baseEffects(async () => [], () => clock), mergeWriter: reads } as unknown as DaemonEffects;
   await runCycle(master, state, effects, () => clock);
   await mergeWriterIdle(state);
-  assert.ok(!children.some(args => args.some(arg => arg.startsWith('graphyard/') || arg.includes('refs/heads/graphyard/'))), `no worker branch was fetched: ${JSON.stringify(children)}`);
+  assert.ok(!children.some(args => args.some(arg => arg.startsWith('mainworks/') || arg.includes('refs/heads/mainworks/'))), `no worker branch was fetched: ${JSON.stringify(children)}`);
   assert.equal('shadow' in state, false, 'the cursor keeps no shadow verdicts');
   assert.equal('shadowGate' in daemonSummary(state, clock, 60_000), false, 'the run summary has no shadowGate section');
   for (const path of ['work/anything/shadow-verdict', 'shadow-explanations', 'shadow-disagreements']) {

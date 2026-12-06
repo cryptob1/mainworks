@@ -24,7 +24,7 @@ test('e2e:heat-guard-ignores-spikes — with a fixture hwmon whose core spikes b
   const heat = (packageC: number, coreC: number) => hwmonFixture(sensors, [{ name: 'coretemp', temps: [{ label: 'Package id 0', celsius: packageC }, { label: 'Core 0', celsius: coreC }] }]);
 
   const credentials = await temporaryDirectory('heat-guard-spikes');
-  const config = cycleConfig({ url: 'http://127.0.0.1:9', credentialFile: join(credentials, 'coordinator.token'), repository: 'owner/spikes', hostId: 'spike-host', masterAgentName: 'graphyard-master-spikes' });
+  const config = cycleConfig({ url: 'http://127.0.0.1:9', credentialFile: join(credentials, 'coordinator.token'), repository: 'owner/spikes', hostId: 'spike-host', masterAgentName: 'mainworks-master-spikes' });
   const state = emptyDaemonState(config), start = Date.parse('2030-01-01T00:00:00Z');
   let clock = start;
   const now = () => clock, snapshot = { work: [], now: new Date(start).toISOString() };

@@ -33,7 +33,7 @@ test(`${proof} — AC-1: raises structured stallAlarm when items wait in merge/t
   const queuedItem = makeWork('GY-501', {
     stage: 'test',
     ready: true,
-    candidate: { sha: headSha, baseSha: baseTip, branch: 'graphyard/GY-501', pr: 1, createdAt: new Date(start - 30 * minute).toISOString() } as any,
+    candidate: { sha: headSha, baseSha: baseTip, branch: 'mainworks/GY-501', pr: 1, createdAt: new Date(start - 30 * minute).toISOString() } as any,
     submission: { epoch: 1, pr: 1 },
     observation: { source: 'control-plane', merged: false, candidate: { sha: headSha, baseSha: baseTip }, reviews: [], checks: [] } as any,
     gates: [{ name: 'build', passed: true, reasons: [] }],

@@ -1,3 +1,4 @@
+import { legacyPrefix } from '../bin/legacy-names.mjs';
 // Concern: `mainworks watch`'s worker supervision — the systemd scope a session runs in, process-tree
 // signalling, lease renewal through control-plane restarts, the headless run log and surrender.
 import { execFileSync, spawn } from 'node:child_process';
@@ -24,7 +25,7 @@ export interface Containment {
 
 export function systemdContainment(command: string, args: string[], run: typeof execFileSync = execFileSync, properties = sessionScopeProperties()): Containment {
   run('systemctl', ['--user', 'show-environment'], { stdio: 'ignore' });
-  const unit = `graphyard-watch-${process.pid}-${randomUUID()}.scope`;
+  const unit = `mainworks-watch-${process.pid}-${randomUUID()}.scope`;
   // GY-5059: the session's test runs (node --test through `npm test`, vitest) use no more workers than its CPUQuota allows.
   const quota = /^CPUQuota=(\d+)%$/.exec(properties.find(word => word.startsWith('CPUQuota=')) ?? '')?.[1], workers = quota ? quotaTestConcurrency(Number(quota)) : null;
   const testBudget = workers ? ['env', `VITEST_MAX_WORKERS=${workers}`, `PLAYWRIGHT_WORKERS=${workers}`] : [];
@@ -187,7 +188,7 @@ export function sessionCpuMs(pid: number | undefined): number {
   if (!pid || process.platform !== 'linux') return 0;
   try {
     const group = readFileSync(`/proc/${pid}/cgroup`, 'utf8').split('\n').find(line => line.startsWith('0::'))?.slice(3);
-    if (group && /^graphyard-.*\.scope$/.test(basename(group))) {
+    if (group && /^mainworks-.*\.scope$/.test(basename(group))) {
       const usage = Number(/^usage_usec (\d+)$/m.exec(readFileSync(`/sys/fs/cgroup${group}/cpu.stat`, 'utf8'))?.[1]);
       const own = readFileSync('/proc/self/cgroup', 'utf8').includes(`0::${group}\n`) ? process.cpuUsage() : { user: 0, system: 0 };
       if (Number.isFinite(usage)) return (usage - own.user - own.system) / 1000;
@@ -350,7 +351,7 @@ export async function supervise(command: string, args: string[], epoch: number, 
   await throughRestart(heartbeatAttempt, clock.now() + (options.startupWindowMs ?? controlPlaneRestartWindowMs), { retryMs, retryMaxMs });
 
   const env = { ...process.env };
-  for (const key of ['GRAPHYARD_PRINCIPALS', 'MAINWORKS_PRINCIPALS', 'DATABASE_URL', 'GITHUB_PRIVATE_KEY', 'GITHUB_PRIVATE_KEY_FILE', 'GITHUB_WEBHOOK_SECRET']) delete env[key];
+  for (const key of [`${legacyPrefix}_PRINCIPALS`, 'MAINWORKS_PRINCIPALS', 'DATABASE_URL', 'GITHUB_PRIVATE_KEY', 'GITHUB_PRIVATE_KEY_FILE', 'GITHUB_WEBHOOK_SECRET']) delete env[key];
   const platform = options.platform ?? process.platform;
   const detached = options.detached ?? platform !== 'win32';
   if (!detached && platform !== 'linux' && !options.containment) throw new Error(`Foreground worker supervision requires durable containment and is not supported on ${platform}`);

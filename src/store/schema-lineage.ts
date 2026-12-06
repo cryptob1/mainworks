@@ -121,6 +121,8 @@ export const schemaGenerations: readonly (string | null)[] = [
   'sha256:46be3a2ee8fe47745f7a97684ce2e04a2bbd3a8e76d556b315793f4661268648',
   // GY-5034: the append-only SRE action log, with the owner's off switch flips.
   'sha256:d2d503aefff51f08878c592a32197dc0a0fb0789c827e1f93413f0ac690ef54d',
+  // GY-5025: rename schema metadata and SQL functions while retaining generation history.
+  'sha256:4dd4085f41f6036ff3f3b9998822ee9641bda38cbc067edcaf3a7f6577551d49',
 ];
 /** The schema generation the code in this process expects: its table definitions' place in the lineage. */
 export const schemaVersion = schemaGenerations.length - 1;
