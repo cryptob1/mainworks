@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, readlink, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readlink, realpath, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { cliCheckout } from './helpers/cli-checkout.js';
@@ -171,4 +171,71 @@ test('unit:old-name-install-migrates — the pinned upgrader can invoke its old 
   const once = await readFile(legacyEntry, 'utf8');
   await run('npm', ['run', 'postinstall'], { cwd: root });
   assert.equal(await readFile(legacyEntry, 'utf8'), once, 'retrying npm ci keeps the same handover');
+});
+
+import { spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
+import { freePort } from './helpers/http-server.js';
+import { until } from './helpers/until.js';
+import { legacyPrefix } from '../bin/legacy-names.mjs';
+
+test('unit:old-name-install-migrates — the pinned local installer keeps its database and authenticated writes across upgrade', { timeout: 240_000 }, async () => {
+  const pinned = await cliCheckout('bf767934126052b8d8e0258d4d3ce992e54a4036', 'pinned-local-installer');
+  const previous = await import(pathToFileURL(join(pinned.root, 'src/install/index.ts')).href);
+  const previousHarness = await import(pathToFileURL(join(pinned.root, 'tests/install-harness.ts')).href);
+  const fixture = await previousHarness.harness({ provider: 'local' });
+  await writeFile(join(fixture.root, `${legacyName}.json`), JSON.stringify({ e2e: { serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } }));
+  const unitDirectory = await temporaryDirectory('migration-local-units');
+  const port = await freePort();
+  const supervisor = { systemd: { unitDirectory }, reason: null, systemctl: async () => 'inactive\n', detach: async () => { throw new Error('systemd expected'); }, kill: async () => {} };
+  let child: ChildProcess | undefined;
+  let output = '';
+  const stop = async () => {
+    if (child && child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, 'exit'); child.kill('SIGTERM'); await exited;
+    }
+    child = undefined;
+  };
+  const directory = join(fixture.configHome, 'owner-project');
+  const url = `http://127.0.0.1:${port}`;
+  const start = async (source: string) => {
+    source = await realpath(source);
+    output = '';
+    const env = { ...process.env };
+    for (const key of Object.keys(env)) if (key.startsWith('MAINWORKS_') || key.startsWith(`${legacyPrefix}_`)) delete env[key];
+    child = spawn(process.execPath, ['--import', 'tsx', join(source, 'src/install/local-runtime.ts'), directory], { cwd: source, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    child.stdout!.on('data', chunk => { output += chunk; }); child.stderr!.on('data', chunk => { output += chunk; });
+    await until(async () => {
+      if (child!.exitCode !== null) throw new Error(`runtime exited ${child!.exitCode}: ${output}`);
+      return fetch(`${url}/healthz`).then(r => r.ok, () => false);
+    }, 'the installed runtime serves its existing database', 60_000, 250);
+  };
+  try {
+    const session = await previous.prepareInstall(fixture.root, { repository: 'owner/project', provider: 'local', port }, { ...fixture.deps, localSupervisor: supervisor }, 'apply');
+    await previous.materializeInstall(session);
+    await session.adapter.provision(session.context, await session.adapter.observe(session.context));
+    await session.adapter.setEnv(session.context, previous.coreEnv(session));
+    await session.adapter.deploy(session.context);
+    const file = join(directory, 'local-server.json');
+    const environment = JSON.parse(await readFile(file, 'utf8'));
+    const admin = JSON.parse(environment[`${legacyPrefix}_PRINCIPALS`]).find((p: any) => p.role === 'admin');
+    assert.equal(new URL(environment.DATABASE_URL).pathname, `/${legacyName}`);
+    await start(pinned.root);
+    const created = await until(async () => {
+      const response = await api(url, admin.token, 'work', { body: { type: 'chore', title: 'Survives the name migration', why: 'Keep installed data', simplest: 'Upgrade the runtime', criteria: [{ id: 'AC-1', text: 'Retained', proofs: ['unit:retained', 'e2e:create-work-item'] }] } });
+      return response.status === 503 ? null : response;
+    }, 'the pinned runtime accepts a real write', 30_000, 250);
+    assert.equal(created.status, 200, JSON.stringify(created.body));
+    await stop();
+    await start(new URL('..', import.meta.url).pathname);
+    const work = await apiOk(url, admin.token, `work/${created.body.key}`);
+    assert.equal(work.title, 'Survives the name migration');
+    const refused = await api(url, 'invalid-token', 'work', { body: { title: 'Unauthorized' } });
+    assert.equal(refused.status, 401);
+    assert.equal(JSON.parse(await readFile(file, 'utf8')).DATABASE_URL, environment.DATABASE_URL);
+    assert.equal((await stat(file)).mode & 0o777, 0o600);
+    await stop();
+    await start(new URL('..', import.meta.url).pathname);
+    assert.equal((await apiOk(url, admin.token, `work/${created.body.key}`)).title, work.title);
+  } finally { await stop(); await fixture.cleanup(); }
 });

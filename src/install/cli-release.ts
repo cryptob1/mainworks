@@ -273,7 +273,7 @@ const homes = override ? [resolve(override)] : [join(home, '.config', 'mainworks
 const git = (...a) => { try { return execFileSync('git', a, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return ''; } };
 
 function cliInInstall(dir) {
-  for (const f of ['deploy/build/.mainworks/cli-published/bin/mainworks.mjs', 'bin/mainworks.mjs', 'bin/mainworks.mjs']) {
+  for (const f of ['deploy/build/.mainworks/cli-published/bin/mainworks.mjs', 'deploy/build/.${legacyName}/cli-published/bin/${legacyName}.mjs', 'bin/mainworks.mjs', 'bin/${legacyName}.mjs']) {
     if (existsSync(join(dir, f))) return realpathSync(join(dir, f));
   }
   try { const p = readFileSync(join(dir, 'cli-path'), 'utf8').trim(); return p && existsSync(p) ? p : null; } catch { return null; }
@@ -284,7 +284,7 @@ function cliInCheckout(root) {
   for (const d of ['.mainworks', '.${legacyName}']) {
     try { const p = JSON.parse(readFileSync(join(root, d, 'connection.json'), 'utf8'))?.cliPath; if (typeof p === 'string' && existsSync(p)) return p; } catch {}
   }
-  return ['bin/mainworks.mjs', 'bin/mainworks.mjs'].map(f => join(root, f)).find(existsSync) ?? null;
+  return ['bin/mainworks.mjs', 'bin/${legacyName}.mjs'].map(f => join(root, f)).find(existsSync) ?? null;
 }
 
 function resolveCli() {

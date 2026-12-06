@@ -1,3 +1,4 @@
+import { legacyName } from '../../bin/legacy-names.mjs';
 import { trialCpuMonitor, trialOverloadPrefix } from './trial-cpu.js';
 // Concern: GY-3189 — what a trial container start waits for: one machine-wide count of running
 // containers, the hottest CPU sensor and the disk floor. Merge trials, the batch gate and workers'
@@ -83,7 +84,7 @@ const trialSlots = (home = homedir()) => join(home, '.gy', 'trial-slots');
 
 const launcherLine = 'mainworks trial container: ', waitingLine = `${launcherLine}waiting`, startingLine = `${launcherLine}starting`;
 /** GY-3744: a host helper prepared before the rename prints these words under the old name; both are the launcher's. */
-const launcherWords = '(?:mainworks|mainworks) trial container: ', launcherPattern = new RegExp(`^${launcherWords}`);
+const launcherWords = `(?:${legacyName}|mainworks) trial container: `, launcherPattern = new RegExp(`^${launcherWords}`);
 /** GY-3535: the line a launcher prints when a heat wait ends, followed by its seconds. */
 const heatLine = `${waitingLine}: a CPU sensor held this start `;
 /** GY-3535: the seconds every container start in `output` waited for the CPU to cool, summed. */

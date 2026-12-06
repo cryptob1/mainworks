@@ -210,7 +210,7 @@ export async function resolveInstallPaths(options: ResolveInstallPathsOptions = 
   const homes = installConfigHomes({ home, configHome: options.configHome, env });
 
   const cwdCheckout = checkoutFromCwd(cwd);
-  const confined = Boolean((cwdCheckout && (isDir(join(cwdCheckout, '.mainworks')) || isDir(join(cwdCheckout, '.mainworks')))) || setting('CONFINEMENT', env)?.trim());
+  const confined = Boolean((cwdCheckout && (isDir(join(cwdCheckout, '.mainworks')) || isDir(join(cwdCheckout, `.${legacyName}`)))) || setting('CONFINEMENT', env)?.trim());
   let { target, checkout } = resolveTarget(options.install, cwdCheckout, homes, confined);
   const record = target.configDir ? await readInstallRecord(target.configDir).catch(() => null) : null;
 
