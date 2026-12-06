@@ -1,9 +1,6 @@
-// GY-3573: every setting is read under MAINWORKS_ first, then GRAPHYARD_. No Node imports, so the web bundle can use it.
-/**
- * The one helper every setting goes through: MAINWORKS_<NAME>, else GRAPHYARD_<NAME> (NAME may carry the GRAPHYARD_ prefix). It only reads;
- * the environment is never rewritten, so child processes inherit it as it is.
- */
+import { installedSetting } from './install/legacy-names.js';
+
+/** Read the Mainworks setting first, then the existing install's compatibility value. */
 export function setting(name: string, env: Record<string, string | undefined> = process.env) {
-  const bare = name.replace(/^GRAPHYARD_/, '');
-  return env[`MAINWORKS_${bare}`] ?? env[`GRAPHYARD_${bare}`];
+  return installedSetting(name, env);
 }
