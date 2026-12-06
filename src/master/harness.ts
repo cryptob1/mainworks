@@ -409,11 +409,15 @@ export function workerHarnessPlan(input: { cliPath: string; branch: string; base
     ['*-*d', 'A delete flag bundled with other short flags, last on the line.'],
     ...emptySourceStarts.map((start): [string, string] => [`* :${start}*`, 'An empty source refspec deletes the ref it names, whatever the name.']),
     ['* :', 'A bare ":" refspec pushes every matching branch, the base branch included.'],
-    [`*:${input.baseBranch}*`, 'The base branch moves only through the guarded merge.'],
-    [`origin ${input.baseBranch}*`, 'The base branch moves only through the guarded merge.'],
+    // Exact names, never prefixes: a worker branch such as mainworks/gy-9-4 starts with main.
+    [`*:${input.baseBranch}`, 'The base branch moves only through the guarded merge.'],
+    [`*:${input.baseBranch} *`, 'The base branch moves only through the guarded merge.'],
+    [`origin ${input.baseBranch}:*`, 'The base branch moves only through the guarded merge.'],
     [`* ${input.baseBranch}`, 'The base branch moves only through the guarded merge.'],
     [`* ${input.baseBranch} *`, 'The base branch moves only through the guarded merge.'],
-    [`*refs/heads/${input.baseBranch}*`, 'The base branch moves only through the guarded merge, in its full ref spelling too.'],
+    [`*refs/heads/${input.baseBranch}`, 'The base branch moves only through the guarded merge, in its full ref spelling too.'],
+    [`*refs/heads/${input.baseBranch} *`, 'The base branch moves only through the guarded merge, in its full ref spelling too.'],
+    [`*refs/heads/${input.baseBranch}:*`, 'The base branch moves only through the guarded merge, in its full ref spelling too.'],
   ];
   const deny: HarnessRule[] = [
     ...push.flatMap(([form, why]) => [{ rule: `Bash(git push ${form})`, why }, { rule: `Bash(git -* push ${form})`, why: `${why} Also behind git's global options.` }]),

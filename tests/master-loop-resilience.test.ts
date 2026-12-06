@@ -42,6 +42,7 @@ import { registryFixture } from './helpers/registry-fixture.js';
 import { hostname } from 'node:os';
 import { workFixture } from './helpers/work-fixture.js';
 import { observationFixture } from './helpers/observation-fixture.js';
+import { oldLoopUnit } from '../bin/legacy-names.mjs';
 // Time-bomb allowance (GY-1694): the 2026-09-19 at dates the fixture item (createdAt/stageEnteredAt, already past) and the 2026-10-09 lock start is only rendered; the launcher runs on the real clock with relative registerLaunch expiries.
 
 // Each test is named for the proof it produces (GY-69): integration:producer-session-retry,
@@ -290,7 +291,7 @@ nodeTest('integration:master-profile-management — producer profiles can be rep
 nodeTest('unit:master-restart-supervised — master restart goes through this install\'s active unit and reports its new MainPID, a stopped loop\'s process exits within its bound, and a holder outside the unit is named in status', async () => {
   const { restartMasterLoop, supervisingUnit, recordLockRefusal, readLockRefusal } = await import('../src/master/loop-restart.js');
   const { spawn } = await import('node:child_process');
-  const unit = 'mainworks-master.service';
+  const unit = oldLoopUnit;
   // A fake user manager: the unit's state, and every command it was given.
   const systemd = (cliPath: string, state: { active: string; directory: string; mainPid: number; next?: number; reachable?: boolean; jobs?: string; command?: string }) => {
     const calls: string[][] = [];
@@ -372,7 +373,7 @@ nodeTest('unit:master-restart-supervised — master restart goes through this in
       assert.equal(await supervisingUnit(root, config, { systemctl: unreachable.systemctl, host, platform: 'linux' }), null, 'no unit file: the detached restart stands');
       await mkdir(join(home, '.config/systemd/user'), { recursive: true });
       await writeFile(join(home, '.config/systemd/user', unit), `[Service]\nWorkingDirectory=${root}\nExecStart=node cli.mjs master run\n`);
-      await assert.rejects(restartMasterLoop(root, config, null, { systemctl: unreachable.systemctl, host, platform: 'linux' }), /could not be asked about mainworks-master\.service.*systemctl --user restart mainworks-master\.service/);
+      await assert.rejects(restartMasterLoop(root, config, null, { systemctl: unreachable.systemctl, host, platform: 'linux' }), new RegExp(`could not be asked about ${unit.replaceAll('.', '\\.')}.*systemctl --user restart ${unit.replaceAll('.', '\\.')}`));
       assert.equal(existsSync(launched), false);
 
       // Without a unit of this install — another checkout's unit is not it (GY-3337): the detached
