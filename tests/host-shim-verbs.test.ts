@@ -12,7 +12,7 @@ import { listen } from './helpers/http-server.js';
 import { dockerCreates, shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';
 
 // GY-3412 AC-6: Mainworks uses a host's compute and can reach nothing else. This machine's key runs only
-// graphyard-host-shim as the unprivileged gy-compute user; the shim answers its fixed verbs with
+// mainworks-host-shim as the unprivileged gy-compute user; the shim answers its fixed verbs with
 // validated arguments and refuses everything else; a shard container runs without the network, under
 // CPU, memory and process limits and only its run directory; seccomp and system paths are unconfined for nested sandboxes (GY-3549).
 
@@ -24,17 +24,17 @@ before(async () => {
   process.env.PATH = `${hosts.bin}:${process.env.PATH}`;
 });
 const shim = (command: string) => spawnSync(hosts.shim, ['--home', hosts.home('box')], {
-  encoding: 'utf8', env: { PATH: `${join(hosts.root, 'hosts', 'box', 'bin')}:/usr/bin:/bin`, HOME: hosts.home('box'), SSH_ORIGINAL_COMMAND: command, GRAPHYARD_HOST_FLOOR_GB: '0' } });
+  encoding: 'utf8', env: { PATH: `${join(hosts.root, 'hosts', 'box', 'bin')}:/usr/bin:/bin`, HOME: hosts.home('box'), SSH_ORIGINAL_COMMAND: command, MAINWORKS_HOST_FLOOR_GB: '0' } });
 
 test(`${proof} — host prepare installs the shim as the only command of this machine's key, for gy-compute outside the docker group`, () => {
   const script = hostPrepareScript('ssh-ed25519 AAAAC3NzaOperatorKey operator@vishrog');
-  assert.ok(script.includes(`line='restrict,command="graphyard-host-shim-${hostShimDigest}" ssh-ed25519 AAAAC3NzaOperatorKey operator@vishrog'`));
+  assert.ok(script.includes(`line='restrict,command="mainworks-host-shim-${hostShimDigest}" ssh-ed25519 AAAAC3NzaOperatorKey operator@vishrog'`));
   assert.match(script, /gpasswd -d "\$user" docker/);
   // GY-3419: the host's own tools when both are installed, else the static extras fetched into the home; either way the install runs.
   assert.match(script, /"\$setuptool" install/, 'rootless Docker');
-  const installed = /<<'GRAPHYARD_SHIM'\n([\s\S]*?)GRAPHYARD_SHIM\n/.exec(script)![1]!;
+  const installed = /<<'MAINWORKS_SHIM'\n([\s\S]*?)MAINWORKS_SHIM\n/.exec(script)![1]!;
   assert.equal(spawnSync('sh', ['-n'], { input: installed }).status, 0, 'the installed shim is valid sh');
-  const verbs = /<<'GRAPHYARD_VERBS'\n([\s\S]*?)GRAPHYARD_VERBS\n/.exec(installed)![1]!;
+  const verbs = /<<'MAINWORKS_VERBS'\n([\s\S]*?)MAINWORKS_VERBS\n/.exec(installed)![1]!;
   assert.equal(spawnSync('python3', ['-c', 'import ast, sys; ast.parse(sys.stdin.read())'], { input: verbs }).status, 0, 'its verbs are valid Python');
 });
 
@@ -44,7 +44,7 @@ test(`${proof} — a plain shell command, another user's files, docker run with 
     'prepare-run repo 0123456789abcdef0123456789abcdef01234567 alpine', 'run-shard ../../.ssh 1', 'run-shard trial-abcdef 0', 'fetch-records trial-abcdef/../.. 1', 'clean /', 'clean trial-abcdef extra']) {
     const result = shim(command);
     assert.equal(result.status, 1, command); assert.equal(result.stdout, '', command);
-    assert.match(result.stderr, /graphyard-host-shim refuses/, command);
+    assert.match(result.stderr, /mainworks-host-shim refuses/, command);
   }
   const extra = spawnSync(hosts.shim, ['-c', 'id'], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', SSH_ORIGINAL_COMMAND: 'probe' } });
   assert.equal(extra.status, 1, 'the shim takes no arguments beyond its host folder');
@@ -87,14 +87,14 @@ socket.on('error', error => done(error.code)); socket.on('timeout', () => done('
     }
     assert.equal((await stat(join(runDirectory, 'repo', 'tests', 'a.test.ts'))).mode & 0o060, 0o060);
     assert.equal((await stat(hosts.home('box'))).mode, homeMode, 'host home permissions stay unchanged');
-    assert.match(mounts[0]!, new RegExp(`^type=bind,src=${hosts.home('box')}/\\.graphyard/runs/trial-\\w+,dst=`), 'the checkout mount is only the run directory');
+    assert.match(mounts[0]!, new RegExp(`^type=bind,src=${hosts.home('box')}/\\.mainworks/runs/trial-\\w+,dst=`), 'the checkout mount is only the run directory');
   } finally { await session.close(); await close(); }
 });
 
 // GY-3456: the production refusal named this exact valid command. Keep the installed script's
 // dispatch and warm-image validation exercised together, without opening any extra verb/image.
 test('integration:remote-ssh-confined — the prepared shim accepts the reported prepare-run warm-image command', () => {
-  const result = shim('prepare-run 4a46888f-mainworks b14b433253349f3fa4dd97f9893b49f9622c7d33 graphyard-warm:98f889ed5f9e-961b8cf1ad0e');
+  const result = shim('prepare-run 4a46888f-mainworks b14b433253349f3fa4dd97f9893b49f9622c7d33 mainworks-warm:98f889ed5f9e-961b8cf1ad0e');
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /^need-pack -/);
 });

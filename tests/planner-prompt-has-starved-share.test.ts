@@ -143,7 +143,7 @@ test(`${proof} — runPlanner reads persisted daemon supplyHistory when input om
   const now = Date.now();
   const isoAgo = (minutes: number) => new Date(now - minutes * minute).toISOString();
   const stamp = new Date(now).toISOString();
-  const config = loopConfig({ url: 'http://127.0.0.1:49999', repository: 'owner/planner-prompt-starved-direct', credentialFile: join(dir, 'coordinator.token'), cliPath: '/bin/graphyard', hostId: 'test-host', masterAgentName: 'master', workers: [
+  const config = loopConfig({ url: 'http://127.0.0.1:49999', repository: 'owner/planner-prompt-starved-direct', credentialFile: join(dir, 'coordinator.token'), cliPath: '/bin/mainworks', hostId: 'test-host', masterAgentName: 'master', workers: [
       { name: 'builder-1', mode: 'launch', principal: 'worker-1', agentName: 'builder-1', agentKind: 'codex', credentialFile: join(dir, 'worker-1.token') },
     ], run: { masterHeartbeatMinutes: 240 } });
 

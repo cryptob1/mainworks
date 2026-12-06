@@ -138,13 +138,13 @@ const item = (fields: Record<string, unknown>) => workFixture({ priority: 1, cri
 
 test('integration:architecture-loop-step — a failing or hung architecture step is a step-failure line under the step timeout, and dispatch and the merge writer still run', async () => {
   const { repo } = await standIn({ 'src/app/main.ts': module('main') });
-  const tip = sha('main-tip'), candidate = { sha: sha('head2'), baseSha: tip, pr: 2, branch: 'graphyard/gy-2-1', author: 'worker' };
+  const tip = sha('main-tip'), candidate = { sha: sha('head2'), baseSha: tip, pr: 2, branch: 'mainworks/gy-2-1', author: 'worker' };
   const work = () => [
     item({ id: 'w1', key: 'GY-1', title: 'Claimable' }),
     item({ id: 'w2', key: 'GY-2', title: 'Submitted', stage: 'build', epoch: 1, submission: { epoch: 1, pr: 2 }, candidate, gates: gates(['ready', 'build', 'review', 'test']),
       observation: { source: 'control-plane', candidate, files: ['src/app.ts'], checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: false, baseTip: tip, baseTipContained: true, at: iso(start) } }),
   ];
-  const config = loopConfig({ cliPath: '/bin/graphyard', workers: [worker], run: { mergeWriter: { deployKeyFile: '/keys/deploy' } } });
+  const config = loopConfig({ cliPath: '/bin/mainworks', workers: [worker], run: { mergeWriter: { deployKeyFile: '/keys/deploy' } } });
   const run = async (postGraph: ArchitectureEffects['postGraph'], during?: () => Promise<void>) => {
     const dispatched: string[] = [], merged: string[] = [], lines: string[] = [];
     const { effects } = await architecture(repo.root, { postGraph });

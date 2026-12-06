@@ -27,7 +27,7 @@ export async function startPostgres(port?: number, template?: Parameters<typeof 
     await copyTemplateCluster(databaseDir, port, template);
     await appendFile(join(databaseDir, 'postgresql.auto.conf'), 'max_connections = 500\n');
     const cluster = await startCluster({ data: databaseDir } as LocalPaths, port, await postgresBinaries(), log);
-    return { url: `postgres://graphyard:testing-only@127.0.0.1:${port}/postgres`,
+    return { url: `postgres://mainworks:testing-only@127.0.0.1:${port}/postgres`,
       stop: async () => { try { await cluster.stop(); } finally { await remove(); reservation?.release(); } } };
   } catch (error) { await remove(); reservation?.release(); throw error; }
 }
@@ -37,7 +37,7 @@ export async function startPostgres(port?: number, template?: Parameters<typeof 
 const inFileScope = AsyncLocalStorage.snapshot();
 let localCluster: Promise<Awaited<ReturnType<typeof startPostgres>>> | undefined;
 async function clusterUrl() {
-  if (process.env.GRAPHYARD_TEST_DATABASE_URL) return process.env.GRAPHYARD_TEST_DATABASE_URL;
+  if (process.env.MAINWORKS_TEST_DATABASE_URL) return process.env.MAINWORKS_TEST_DATABASE_URL;
   // Direct node --test and proof runners own one cluster for this process as well.
   if (!localCluster) {
     localCluster = startPostgres();

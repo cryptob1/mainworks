@@ -22,7 +22,7 @@ setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocki
 const repository = 'owner/release-waits-queue';
 const operator: Principal = { id: 'human-operator', role: 'admin', sessionKind: 'human' };
 const coordinator: Principal = { id: 'master-loop', role: 'coordinator', sessionKind: 'ai' };
-const loopId = 'graphyard-master-e2e-queue';
+const loopId = 'mainworks-master-e2e-queue';
 const credentials = [operator, coordinator].map(principal => ({ ...principal, token: `e2eq-${principal.id}-${'x'.repeat(32)}` }));
 const agentToken = `e2eq-agent-${randomUUID()}`;
 let store: Store, url: string;
@@ -69,7 +69,7 @@ test('e2e:release-waits-for-the-test-queue 8 backlog items, 24 allowed workers, 
       mode: 'launch', kind: 'claude', credentialFile: `/srv/w${i + 1}.token`, agentArgs: [], approvals: 'auto', environment: {},
     }) as WorkerProfile);
 
-    const config = loopConfig({ url, cliPath: '/outside/bin/graphyard.mjs', repository, hostId: 'loop-host', masterAgentName: 'graphyard-master-e2e-queue', operatorAgent: { id: loopId, credentialFile: '/outside/operator-agent.token' }, workers, githubAppId: undefined });
+    const config = loopConfig({ url, cliPath: '/outside/bin/mainworks.mjs', repository, hostId: 'loop-host', masterAgentName: 'mainworks-master-e2e-queue', operatorAgent: { id: loopId, credentialFile: '/outside/operator-agent.token' }, workers, githubAppId: undefined });
 
     const state = emptyDaemonState(config);
     state.hosts = [

@@ -11,7 +11,7 @@ const redactedMarker = '[redacted]';
 
 /**
  * Restores masked secret values from the host's own environment (and the caller's Mainworks token
- * for `MAINWORKS_TOKEN` / `GRAPHYARD_TOKEN`) so the rerun executes with real credentials rather
+ * for `MAINWORKS_TOKEN` / `MAINWORKS_TOKEN`) so the rerun executes with real credentials rather
  * than literal `[redacted]`. Any key that cannot be restored is omitted from the child env and
  * listed in `unrestored`.
  */
@@ -24,7 +24,7 @@ export function restoreReproSecrets(
   const lookup = (key: string): string | undefined => {
     const fromEnv = hostEnv[key];
     if (typeof fromEnv === 'string' && fromEnv.length > 0) return fromEnv;
-    if ((key === 'MAINWORKS_TOKEN' || key === 'GRAPHYARD_TOKEN') && hostToken) return hostToken;
+    if ((key === 'MAINWORKS_TOKEN' || key === 'MAINWORKS_TOKEN') && hostToken) return hostToken;
     return undefined;
   };
   const unrestored = new Set<string>();

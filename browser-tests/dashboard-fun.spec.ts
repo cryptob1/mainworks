@@ -9,7 +9,7 @@ test.use({ reducedMotion: 'no-preference' });
 
 // GY-3268: the dashboard is fun — named agents, a line about building, playful empty states and a
 // small celebration when work ships — in the one mode the dashboard has (GY-3320); reduced motion stops the confetti.
-const builder = 'graphyard-claude-1', master = 'cryptob1-graphyard-master';
+const builder = 'mainworks-claude-1', master = 'cryptob1-mainworks-master';
 const name = friendlyName(builder)!;
 const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
 const session = (id: string, kind: string, principal: string) => ({ id, kind, principal, epoch: 1, runtime: 'claude', host: 'host', workspace: null, tab: null, pane: null, agentName: principal, role: kind,

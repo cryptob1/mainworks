@@ -21,13 +21,13 @@ const hostProbe: MaskProbe = (command, args) => execFileSync(command, args, { en
 test('e2e:host-npmrc-masked — under real bwrap a confined worker cannot read ~/.npmrc or its siblings and npm install of a public package in its worktree still succeeds', async t => {
   // The fixture HOME lives in this checkout: the sandbox replaces /tmp with its own scratch.
   const checkout = dirname(dirname(fileURLToPath(import.meta.url)));
-  mkdirSync(join(checkout, '.graphyard'), { recursive: true });
-  const home = await temporaryDirectory('host-npmrc-home', join(checkout, '.graphyard'));
+  mkdirSync(join(checkout, '.mainworks'), { recursive: true });
+  const home = await temporaryDirectory('host-npmrc-home', join(checkout, '.mainworks'));
   patchEnv({ HOME: home }, t);
-  const root = join(home, 'code', 'project'), worktree = join(root, '.graphyard', 'worktrees', 'gy-1-1');
-  await gitRepo({ root, files: { '.gitignore': '.graphyard/\nnode_modules/\n', 'package.json': JSON.stringify({ name: 'fixture', version: '1.0.0', private: true }) }, message: 'seed' });
+  const root = join(home, 'code', 'project'), worktree = join(root, '.mainworks', 'worktrees', 'gy-1-1');
+  await gitRepo({ root, files: { '.gitignore': '.mainworks/\nnode_modules/\n', 'package.json': JSON.stringify({ name: 'fixture', version: '1.0.0', private: true }) }, message: 'seed' });
   mkdirSync(dirname(worktree), { recursive: true });
-  git(root, 'worktree', 'add', '-q', '-b', 'graphyard/gy-1-1', worktree, 'main');
+  git(root, 'worktree', 'add', '-q', '-b', 'mainworks/gy-1-1', worktree, 'main');
   prepareConfinedGitPaths(root);
 
   const credentials = ['.npmrc', '.yarnrc.yml', '.pypirc', '.gem/credentials', '.cargo/credentials.toml'].map(path => join(home, path));
@@ -35,7 +35,7 @@ test('e2e:host-npmrc-masked — under real bwrap a confined worker cannot read ~
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, `//registry.npmjs.org/:_authToken=${secret}\n`, { mode: 0o600 });
   }
-  const configHome = join(home, '.config', 'graphyard'), workerToken = join(configHome, 'own-install', 'workers', 'worker.token');
+  const configHome = join(home, '.config', 'mainworks'), workerToken = join(configHome, 'own-install', 'workers', 'worker.token');
   mkdirSync(dirname(workerToken), { recursive: true });
   writeFileSync(workerToken, 'worker-own-token\n', { mode: 0o600 });
   assert.ok(await sessionMountNamespaceWorks(), 'mount namespaces work on this host');

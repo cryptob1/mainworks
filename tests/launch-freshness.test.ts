@@ -30,13 +30,13 @@ function reviewRequest(overrides: Partial<DispatchRequest> = {}): DispatchReques
 function item(observedAt: string, overrides: Partial<Work> = {}): Work {
   return workFixture({ id: 'work-42', key: 'GY-42', title: 'Launch on the head', type: 'bug', priority: 1, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:loop'] }],
     policy: { checks: ['test'], review: true, reviewProvider: 'github' }, stage: 'review', revision: 5, createdAt: iso(-4 * 60 * minute), updatedAt: iso(0), stageEnteredAt: iso(-30 * minute), epoch: 1,
-    submission: { epoch: 1, pr: 42 }, candidate: { sha: head, baseSha: base, pr: 42, branch: 'graphyard/gy-42-1', author: 'worker' }, observation: observationFixture({ sha: head, baseSha: base, pr: 42, branch: 'graphyard/gy-42-1', author: 'worker' }, { at: observedAt }),
+    submission: { epoch: 1, pr: 42 }, candidate: { sha: head, baseSha: base, pr: 42, branch: 'mainworks/gy-42-1', author: 'worker' }, observation: observationFixture({ sha: head, baseSha: base, pr: 42, branch: 'mainworks/gy-42-1', author: 'worker' }, { at: observedAt }),
     gates: [{ name: 'build', passed: true, reasons: [] }, { name: 'review', passed: false, reasons: ['Independent approval of the current commit is required'] }],
     autoDispatch: { review: reviewRequest(), producers: [], history: [] }, ...overrides });
 }
 function masterConfig(credentialFile: string, overrides: LoopConfigOverrides = {}) {
   return loopConfig({ credentialFile, autoMerge: true, mergeMethod: 'merge',
-    reviewer: { appId: 5678, installationId: 91011, slug: 'graphyard-reviewer', credentialFile: join(credentialFile, '..', 'reviewer.json'), boundAt: iso(-60 * minute) },
+    reviewer: { appId: 5678, installationId: 91011, slug: 'mainworks-reviewer', credentialFile: join(credentialFile, '..', 'reviewer.json'), boundAt: iso(-60 * minute) },
     reviewers: [{ name: 'claude-reviewer', agentName: 'review-claude-1', kind: 'claude' }], producers: [], ...overrides });
 }
 /** Dispatch effects whose review launch runs the launcher's own binding check, as `launchReview` does before anything starts. */
@@ -63,7 +63,7 @@ test('unit:launch-binds-head-not-age — a 20-minute-old observation of the requ
     assert.deepEqual(launched, [head]);
 
     // The item's latest observation is of a head the request does not bind: the request is superseded.
-    const movedItem = item(iso(-20 * minute), { candidate: { sha: moved, baseSha: base, pr: 42, branch: 'graphyard/gy-42-1', author: 'worker' }, observation: observationFixture({ sha: moved, baseSha: base, pr: 42, branch: 'graphyard/gy-42-1', author: 'worker' }, { at: iso(-20 * minute) }) });
+    const movedItem = item(iso(-20 * minute), { candidate: { sha: moved, baseSha: base, pr: 42, branch: 'mainworks/gy-42-1', author: 'worker' }, observation: observationFixture({ sha: moved, baseSha: base, pr: 42, branch: 'mainworks/gy-42-1', author: 'worker' }, { at: iso(-20 * minute) }) });
     const movedLaunches: string[] = [];
     const refused = await runDispatchTick(config, emptyDispatchCursor(config), dispatchEffects(() => [movedItem], movedLaunches), () => clock);
     assert.deepEqual(movedLaunches, [], 'no reviewer is launched for a head that moved');
@@ -74,7 +74,7 @@ test('unit:launch-binds-head-not-age — a 20-minute-old observation of the requ
     assert.doesNotThrow(() => assertReviewCandidate(item(iso(-20 * minute)), iso(0), reviewRequest({ baseSha: 'd'.repeat(40) })));
     assert.throws(() => assertReviewCandidate(item(iso(-20 * minute)), iso(0), reviewRequest({ policyRevision: 99 })), /superseded/);
     // The observation must still be of the candidate itself.
-    assert.throws(() => assertReviewCandidate(item(iso(-20 * minute), { observation: observationFixture({ sha: moved, baseSha: base, pr: 42, branch: 'graphyard/gy-42-1', author: 'worker' }, { at: iso(-20 * minute) }) }), iso(0), reviewRequest()), /does not match the current candidate/);
+    assert.throws(() => assertReviewCandidate(item(iso(-20 * minute), { observation: observationFixture({ sha: moved, baseSha: base, pr: 42, branch: 'mainworks/gy-42-1', author: 'worker' }, { at: iso(-20 * minute) }) }), iso(0), reviewRequest()), /does not match the current candidate/);
 
     // GitHub merges (GY-1235): no merge is held on the observation's age either; the gates bind
     // the head, as tests/github-delivery.test.ts asserts for a ten-minute-old observation.

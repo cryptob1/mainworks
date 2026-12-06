@@ -1,4 +1,5 @@
-// Concern: GY-3412 — a trial's test shards fanned out across hosts over SSH via graphyard-host-shim
+import { legacyName } from '../../bin/legacy-names.mjs';
+// Concern: GY-3412 — a trial's test shards fanned out across hosts over SSH via mainworks-host-shim
 // (src/host-shim.ts). A host that drops or turns away a shard has it re-queued elsewhere: capacity, never a fault.
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
@@ -122,7 +123,7 @@ const remainingMs = (deadline: number) => Math.max(1_000, deadline - Date.now())
 const localRunner = (run: ChildRun, deadline: number): LocalRun => async (command, args) => String(await run(command, args, { timeoutMs: remainingMs(deadline) })).trim();
 const imageId = (local: LocalRun, image: string) => local('docker', ['image', 'inspect', '--format', '{{.Id}}', image]);
 const hasImage = (local: LocalRun, image: string) => imageId(local, image).then(() => true, () => false);
-const listWarmImages = async (local: LocalRun) => (await local('docker', ['images', 'graphyard-warm', '--format', '{{.Repository}}:{{.Tag}}']).catch(() => '')).split('\n').map(line => line.trim()).filter(Boolean);
+const listWarmImages = async (local: LocalRun) => (await local('docker', ['images', 'mainworks-warm', '--format', '{{.Repository}}:{{.Tag}}']).catch(() => '')).split('\n').map(line => line.trim()).filter(Boolean);
 const sshPipe = (source: string, words: readonly string[], verb: string, pipefail = true) => `${pipefail ? 'set -o pipefail 2>/dev/null; ' : ''}${source} | ${['ssh', ...words, verb].map(shellQuote).join(' ')}`;
 type ReadHosts = (targets: readonly string[], transport: ShardSshSession) => Promise<HostReading[]>;
 const readRemoteHosts = async (targets: readonly string[], run: ChildRun, transport: ShardSshSession, read?: ReadHosts, hostsFile?: string) =>
@@ -155,7 +156,7 @@ async function runBuildContainer(local: LocalRun, prefix: string, baseImage: str
 }
 
 async function commitCheckedWarmImage(local: LocalRun, name: string, tag: string, changes: string[] = []) {
-  const candidate = `graphyard-warm-check:${randomUUID().slice(0, 12)}`;
+  const candidate = `mainworks-warm-check:${randomUUID().slice(0, 12)}`;
   await commitWarmContainer(local, [...changes, name, candidate]);
   try {
     for (const check of warmDatabaseChecks) await local('docker', ['run', '--rm', '--name', `${name}-check`, ...warmBuildDockerFlags().split(' '), '--entrypoint', '/bin/sh', candidate, '-c', check.script])
@@ -165,14 +166,14 @@ async function commitCheckedWarmImage(local: LocalRun, name: string, tag: string
 }
 
 export const warmImageTag = (digest: string, lockHash: string, commit?: string) =>
-  `graphyard-warm:${digest.replace(/^sha256:/, '').slice(0, 12)}-${lockHash.slice(0, 12)}${commit ? `-${commit.slice(0, 12)}` : ''}`;
-const warmTagCommit = (tag: string) => /^graphyard-warm:[0-9a-f]{12}-(?:[0-9a-f]{12}|none)-([0-9a-f]{12})$/.exec(tag)?.[1] ?? null;
+  `mainworks-warm:${digest.replace(/^sha256:/, '').slice(0, 12)}-${lockHash.slice(0, 12)}${commit ? `-${commit.slice(0, 12)}` : ''}`;
+const warmTagCommit = (tag: string) => /^mainworks-warm:[0-9a-f]{12}-(?:[0-9a-f]{12}|none)-([0-9a-f]{12})$/.exec(tag)?.[1] ?? null;
 
 export async function warmImagesInUse(directory = warmInUseDirectory()): Promise<Set<string>> {
   const inUse = new Set<string>();
   for (const name of await readdir(directory).catch(() => [] as string[])) {
     const [tag, pid] = name.split('.'), alive = (() => { try { process.kill(Number(pid), 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; } })();
-    if (alive) inUse.add(`graphyard-warm:${tag}`); else await rm(join(directory, name), { force: true });
+    if (alive) inUse.add(`mainworks-warm:${tag}`); else await rm(join(directory, name), { force: true });
   }
   return inUse;
 }
@@ -210,12 +211,12 @@ export async function ensureWarmImage(input: { root: string; commit: string; ima
         `mkdir -p ${warmDepsDirectory} ${warmDirectory}/build ${warmDirectory}/dist ${warmCompileCacheDirectory}`,
         `cd ${warmDirectory}/build && tar -xf -`,
         `if [ -f package-lock.json ]; then cp package.json package-lock.json ${warmDepsDirectory}/ && (cd ${warmDepsDirectory} && ${installDeps}) && ln -s ${warmDepsDirectory}/node_modules ${warmDirectory}/build/node_modules && ln -s ${warmDepsDirectory}/node_modules ${warmDirectory}/node_modules && ${linkDeps}; fi`,
-        `if [ -f bin/built-entry.mjs ] && [ -d node_modules ]; then node bin/built-entry.mjs && mv dist/cli.mjs ${warmDirectory}/dist/cli.mjs && mv dist/server.mjs ${warmDirectory}/dist/server.mjs && ln -s ${warmDirectory}/dist/cli.mjs dist/cli.mjs && ln -s ${warmDirectory}/dist/server.mjs dist/server.mjs && printf '%s\\n' ${shellQuote(input.commit)} > ${warmDirectory}/commit && chmod -R a+rX ${warmDirectory} && chmod 777 ${warmCompileCacheDirectory} && NODE_COMPILE_CACHE=${warmCompileCacheDirectory} node bin/graphyard.mjs --help >/dev/null; fi`,
+        `if [ -f bin/built-entry.mjs ] && [ -d node_modules ]; then node bin/built-entry.mjs && mv dist/cli.mjs ${warmDirectory}/dist/cli.mjs && mv dist/server.mjs ${warmDirectory}/dist/server.mjs && ln -s ${warmDirectory}/dist/cli.mjs dist/cli.mjs && ln -s ${warmDirectory}/dist/server.mjs dist/server.mjs && printf '%s\\n' ${shellQuote(input.commit)} > ${warmDirectory}/commit && chmod -R a+rX ${warmDirectory} && chmod 777 ${warmCompileCacheDirectory} && NODE_COMPILE_CACHE=${warmCompileCacheDirectory} node bin/mainworks.mjs --help >/dev/null; fi`,
         `rm -rf ${warmDirectory}/build`,
       ].join(' && ');
-    const changes = (input.v1 ? [`GRAPHYARD_DEPS_DIR=${warmDepsDirectory}`] : [`GRAPHYARD_WARM_DIR=${warmDirectory}`, `GRAPHYARD_DEPS_DIR=${warmDepsDirectory}`, `NODE_COMPILE_CACHE=${warmCompileCacheDirectory}`]).flatMap(env => ['--change', `ENV ${env}`]);
+    const changes = (input.v1 ? [`MAINWORKS_DEPS_DIR=${warmDepsDirectory}`] : [`MAINWORKS_WARM_DIR=${warmDirectory}`, `MAINWORKS_DEPS_DIR=${warmDepsDirectory}`, `NODE_COMPILE_CACHE=${warmCompileCacheDirectory}`]).flatMap(env => ['--change', `ENV ${env}`]);
     if (lock === null && !hasBuiltEntry) await local('docker', ['tag', input.image, tag]);
-    else await runBuildContainer(local, 'graphyard-warm', input.image, archive, script, name => commitCheckedWarmImage(local, name, tag, changes));
+    else await runBuildContainer(local, 'mainworks-warm', input.image, archive, script, name => commitCheckedWarmImage(local, name, tag, changes));
     if (!input.v1) await pruneWarmImageFamily(tag, local);
     return { tag, built: true };
   }, { holder: 'a warm test image build' });
@@ -260,7 +261,7 @@ export async function warmCommitOnHosts(input: { root: string; commit: string; i
   return { ...built, pushed, failed };
 }
 
-export const warmInUseDirectory = (home = homedir()) => join(home, '.graphyard', 'warm-in-use');
+export const warmInUseDirectory = (home = homedir()) => join(home, '.mainworks', 'warm-in-use');
 
 /** GY-4198: abort a remote shard and bench its host when it goes silent with no CPU activity for `silenceMs`. */
 function watchShardSilence(target: string, id: number, silenceMs: number, pollMs: number, readHost: (target: string) => Promise<HostReading | null>, signal?: AbortSignal, hostsFile?: string, onLog?: (line: string) => void) {
@@ -318,7 +319,7 @@ export function remoteShardSession(input: { withHostStep?: HostStep; root: strin
   const warmByVersion = new Map<'v1' | 'v2', Promise<string>>(), markers: string[] = [];
   const warmImage = (version: 'v1' | 'v2') => warmByVersion.get(version) ?? warmByVersion.set(version, (input.warm ? input.warm(version) : warmBase(input, version)).then(async tag => {
     await mkdir(warmInUseDirectory(), { recursive: true });
-    const path = join(warmInUseDirectory(), `${tag.slice('graphyard-warm:'.length)}.${process.pid}.${randomUUID().slice(0, 8)}`);
+    const path = join(warmInUseDirectory(), `${tag.slice('mainworks-warm:'.length)}.${process.pid}.${randomUUID().slice(0, 8)}`);
     markers.push(path); await writeFile(path, ''); return tag;
   })).get(version)!;
   const prepare = async (target: string) => {
@@ -361,9 +362,9 @@ export function remoteShardSession(input: { withHostStep?: HostStep; root: strin
       if (failed.timedOut) throw error;
       end = { ok: false, out: `${String(failed.stdout ?? '')}${String(failed.stderr ?? '')}`, status: failed.status ?? null };
     } finally { watcher?.stop(); }
-    if (!end.ok && /graphyard-host-shim: yielded borrowed share/i.test(end.out)) throw new HostBusyError(target);
+    if (!end.ok && /mainworks-host-shim: yielded borrowed share/i.test(end.out)) throw new HostBusyError(target);
     const fault = trialContainerFault(end.out);
-    const said = /Cannot find (?:package|module) '[^'\n]+'[^\n]*/.exec(end.out)?.[0] ?? end.out.replace(/^(?:graphyard|mainworks) trial container: (waiting|starting).*\n/gm, '').slice(-500).trim();
+    const said = /Cannot find (?:package|module) '[^'\n]+'[^\n]*/.exec(end.out)?.[0] ?? end.out.replace(new RegExp("^(?:" + legacyName + "|mainworks) trial container: (waiting|starting).*\\n", "gm"), '').slice(-500).trim();
     const drop = async (reason: string): Promise<never> => { if (withRecords) await noteMissingImage(target, end.out); throw new HostDroppedError(target, reason); };
     const closed = (code: number | null) => `the SSH connection to ${target} closed mid-${kind} (exit ${code ?? 'signal'})`;
     // Older helpers (no verdict nonce) leave records behind for `fetch-records`; newer ones return them in the verdict.
@@ -372,7 +373,7 @@ export function remoteShardSession(input: { withHostStep?: HostStep; root: strin
     if (nonce === null) return { ...end, records: fetched };
     const parsed = parseTrialVerdict<{ status?: unknown; records?: unknown }>(end.out, nonce);
     if (!parsed.ok || typeof parsed.value !== 'object' || parsed.value === null) {
-      if (!end.ok && /graphyard-host-shim refuses:/i.test(end.out)) throw new HostDroppedError(target, said);
+      if (!end.ok && /mainworks-host-shim refuses:/i.test(end.out)) throw new HostDroppedError(target, said);
       return { ok: false, out: `${parsed.stripped ? `${parsed.stripped}\n` : ''}${trialVerdictMissingNonce}`, status: end.status || 1, records: '', verdictError: trialVerdictMissingNonce };
     }
     const records = typeof parsed.value.records === 'string' ? parsed.value.records : '', status = typeof parsed.value.status === 'number' ? parsed.value.status : end.status, ok = end.ok && status === 0;
@@ -435,9 +436,9 @@ async function checkServiceImages(root: string, sha: string, file: string, servi
 }
 
 export function remoteCheckEnd(target: string, out: string): RemoteCheckEnd {
-  const exit = /\n(?:graphyard|mainworks)-check exit (\d+)\n?$/.exec(out), fault = trialContainerFault(out);
+  const exit = new RegExp("\\n(?:" + legacyName + "|mainworks)-check exit (\\d+)\\n?$", "").exec(out), fault = trialContainerFault(out);
   if (!exit || fault) throw new HostDroppedError(target, fault ?? (out.slice(-300).trim() || 'the check ended without an exit code'));
-  return { out: out.replace(/\n(?:(?:graphyard|mainworks)-check .*\n?)+$/, '\n'), status: Number(exit[1]), steps: [...out.matchAll(/^(?:graphyard|mainworks)-check (services|command|teardown) (\d+)$/gm)].map(match => ({ step: match[1]!, ms: Number(match[2]) })) };
+  return { out: out.replace(new RegExp("\\n(?:(?:" + legacyName + "|mainworks)-check .*\\n?)+$", ""), '\n'), status: Number(exit[1]), steps: [...out.matchAll(new RegExp("^(?:" + legacyName + "|mainworks)-check (services|command|teardown) (\\d+)$", "gm"))].map(match => ({ step: match[1]!, ms: Number(match[2]) })) };
 }
 
 const readStateArray = <T>(root: string, file: string): T[] => { try { const items = JSON.parse(readFileSync(join(stateDirectory(root), file), 'utf8')); return Array.isArray(items) ? items : []; } catch { return []; } };
@@ -488,7 +489,7 @@ export const outdatedShimAttention = (probes: readonly Pick<HostProbe, 'host' | 
     const isListed = listed?.has(key) ?? false, subject = `host ${probe.host}`, add = hostAddCommand(probe.host, probe.login);
     if (!probe.away && typeof probe.sliceCpuWeight === 'number' && probe.sliceCpuWeight > 20) return [{ subject, text: `${key}: build work lacks the low CPU slice weight; run ${add} --prepare`, next: `Run ${add} --prepare` }];
     const notes = (prefix = '') => [probe.perInstallPool ? `${prefix}per-install trial-slots pool` : '', probe.memoryCapped ? 'still memory-capped' : ''].filter(Boolean).join(', ');
-    if (probe.away && probe.update) return [{ subject, text: `${probe.host} takes no trial shards: its graphyard-host-shim is older than this release`, next: isListed ? `Update the helper on ${key}` : `Run ${add}` }];
+    if (probe.away && probe.update) return [{ subject, text: `${probe.host} takes no trial shards: its mainworks-host-shim is older than this release`, next: isListed ? `Update the helper on ${key}` : `Run ${add}` }];
     if (!probe.away && probe.updateError) return [{ subject, text: `${probe.host} keeps taking shards${notes('with the old ') ? ` (${notes('with the old ')})` : ''} but did not take this release's helper: ${probe.updateError}`, next: isMissingSignersUpdateError(probe.updateError) ? `Run mainworks host add ${hostLoginTarget(probe.host, probe.login)} once (sudo asked once)` : isListed ? `Fix the helper update error on ${key}; the loop retries hourly` : `Run ${add}` }];
     const detail = `${probe.host} runs an older helper${notes() ? ` (${notes()})` : ''}${probe.e2eLocal ? ', so its e2e cases run on this machine' : ''}`;
     if (!probe.away && (probe.older || probe.perInstallPool || probe.memoryCapped)) return [{ subject, text: isListed ? detail : `${detail}: run ${add} to update it`, next: isListed ? `The loop updates the helper on ${key} automatically when supported` : `Run ${add}` }];
@@ -519,13 +520,13 @@ async function catalogImage(input: { root: string; commit: string; baseTip?: str
   return withHostLock(imageLock, async () => {
     if (await hasImage(local, tag)) return tag;
     const tar = `tar -cf - -C ${shellQuote(source)} src bin scripts/e2e-shard.mjs package.json -C ${shellQuote(dirname(harnessModules))} ${shellQuote(basename(harnessModules))}`;
-    await runBuildContainer(local, 'mainworks-catalog', warm, tar, `mkdir -p ${warmDirectory}/harness && tar -xf - -C ${warmDirectory}/harness && chmod -R a+rX ${warmDirectory}/harness`, name => commitWarmContainer(local, ['--change', `ENV GRAPHYARD_WARM_DIR=${warmDirectory}`, name, tag]));
+    await runBuildContainer(local, 'mainworks-catalog', warm, tar, `mkdir -p ${warmDirectory}/harness && tar -xf - -C ${warmDirectory}/harness && chmod -R a+rX ${warmDirectory}/harness`, name => commitWarmContainer(local, ['--change', `ENV MAINWORKS_WARM_DIR=${warmDirectory}`, name, tag]));
     await pruneWarmImageFamily(tag, local);
     return tag;
   }, { holder: 'a warm catalog image build' });
 }
 
-const catalogHarness = `\${GRAPHYARD_WARM_DIR:-${warmDirectory}}/harness`;
+const catalogHarness = `\${MAINWORKS_WARM_DIR:-${warmDirectory}}/harness`;
 export async function catalogHosts(input: { withHostStep?: HostStep; root: string; commit: string; baseTip?: string; run: ChildRun; deadline: number; screenshots?: boolean; keepGoing?: boolean; image?: string; hosts?: readonly string[]; read?: ReadHosts; heatRereadMs?: number; heatSleep?: (ms: number) => Promise<void>; signal?: AbortSignal; onLog?: (line: string) => void }) {
   const targets = input.hosts ?? await shardHosts(), transport = shardSshSession(input.run), image = input.image ?? trialImage();
   const read = (named: readonly string[]) => readRemoteHosts(named, input.run, transport, input.read);
@@ -554,7 +555,7 @@ export async function localOnlyTrialCaseReason(worktree: string, name: string, r
   try { def = read ? parseCase(`e2e/cases/${name}.json`, await readSource(`e2e/cases/${name}.json`)) : (await loadCase(worktree, `e2e/cases/${name}.json`)).definition; } catch { return 'case file could not be read or parsed'; }
   const reason = def.environment !== localEnvironment ? `targets host-provisioned environment "${def.environment}"` : def.tags.map(tag => localOnlyTagReasons[tag]).find(Boolean) ?? (def.secrets.length ? 'declares install secrets withheld from build machines' : null);
   if (reason) return reason;
-  const declared = read ? declaredServeFromText(await readSource('graphyard.json').catch(() => null)) : declaredServe(worktree);
+  const declared = read ? declaredServeFromText(await readSource('mainworks.json').catch(() => null)) : declaredServe(worktree);
   const application = declared.applications.find(entry => entry.id === declared.bindings[name]) ?? (declared.serve ? null : declared.applications.length === 1 ? declared.applications[0]! : null);
   return application?.kind === 'compose' ? localOnlyTagReasons.compose! : null;
 }

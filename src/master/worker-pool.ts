@@ -61,7 +61,7 @@ export async function growWorkerPool(root: string, config: Pick<MasterConfig, 'w
   // GY-3730: an install with no launch profile needs none: the first worker identity is minted
   // here too, beside the coordinator's credential. A profile names no runtime; the registry
   // account a dispatch selects decides what starts.
-  const stem = (config.repository ?? 'graphyard').replace(/[^a-zA-Z0-9._-]+/g, '-');
+  const stem = (config.repository ?? 'mainworks').replace(/[^a-zA-Z0-9._-]+/g, '-');
   const first = config.workers.find(profile => profile.mode === 'launch' && profile.credentialFile)
     ?? (config.credentialFile && allowed > 0 ? { name: 'worker', principal: `${stem}-worker`, agentName: `${stem}-worker`, mode: 'launch' as const, credentialFile: join(dirname(config.credentialFile), 'worker.token'), agentArgs: [], approvals: 'auto' as const, environment: {} } : undefined);
   const added: WorkerProfile[] = [];

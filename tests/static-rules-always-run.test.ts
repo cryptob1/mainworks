@@ -40,8 +40,8 @@ test('integration:static-rules-always-run — a one-file trial and the release c
   const { head: base } = await gitRepo({ root, files: seeded });
 
   // AC-1: a one-file body edit selects all six static rule tests besides its own selection,
-  // in both an item trial (GRAPHYARD_SELECTION_BASE + GRAPHYARD_SELECTION_IMPORTERS) and the
-  // release check (with base and without base, no GRAPHYARD_SELECTION_IMPORTERS).
+  // in both an item trial (MAINWORKS_SELECTION_BASE + MAINWORKS_SELECTION_IMPORTERS) and the
+  // release check (with base and without base, no MAINWORKS_SELECTION_IMPORTERS).
   await writeFiles(root, { [source]: 'export function unrelated(n: number) { return n + 2; }\n' });
   git(root, 'add', source);
   git(root, 'commit', '-qm', 'unrelated one-file edit');

@@ -45,7 +45,7 @@ test('integration:no-repeat-launch-into-silent-account — holdRepeatedLimitAcco
   await writeFile(join(dir, 'env-a/.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'x', refreshToken: 'x' } }));
   await writeFile(join(dir, 'env-b/.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'x', refreshToken: 'x' } }));
   const config = loopConfig({
-    credentialFile, cliPath: 'graphyard', githubAppId: 1, masterAgentName: 'gy-master', autoMerge: true, mergeMethod: 'merge',
+    credentialFile, cliPath: 'mainworks', githubAppId: 1, masterAgentName: 'gy-master', autoMerge: true, mergeMethod: 'merge',
     environments: [{ name: 'env-a', kind: 'claude', home: join(dir, 'env-a') }, { name: 'env-b', kind: 'claude', home: join(dir, 'env-b') }],
     reviewers: [{ name: 'reviewer-a', agentName: 'agent-reviewer-a', kind: 'claude', agentArgs: [], approvals: 'auto', environment: {}, accounts: ['env-a', 'env-b'] }],
   });

@@ -33,7 +33,7 @@ test('unit:worker-role-account-gets-dispatch — role order pi, claude with no P
   await mkdir(credentials, { mode: 0o700 });
   (await gitRepo({ root })).git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
   const coordinatorStatus = (async () => new Response(JSON.stringify({ actor: { id: 'master', role: 'coordinator' }, repository: 'owner/project', baseBranch: 'main', githubAppId: 1234 }))) as typeof fetch;
-  await setupMaster(root, { url: 'https://graphyard.example', token: 'coordinator-token-'.padEnd(40, 'x'), cliPath: fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url)), credentialDirectory: credentials, herdrWorkspace: 'w1V' }, coordinatorStatus);
+  await setupMaster(root, { url: 'https://mainworks.example', token: 'coordinator-token-'.padEnd(40, 'x'), cliPath: fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url)), credentialDirectory: credentials, herdrWorkspace: 'w1V' }, coordinatorStatus);
   const master = await loadMasterConfig(root), hostId = master.hostId ?? 'unknown-host';
   const workerDirectory = join(holder, 'worker-credentials'), credentialFile = join(workerDirectory, 'worker.token');
   await mkdir(workerDirectory, { mode: 0o700 });
@@ -41,7 +41,7 @@ test('unit:worker-role-account-gets-dispatch — role order pi, claude with no P
   await mkdir(join(root, 'assigned'), { recursive: true });
   await mkdir(dirname(master.credentialFile), { recursive: true });
   // The only profile master.json holds is a claude one: no Pi profile exists.
-  const profile: WorkerProfile = { name: 'claude-primary', principal: 'graphyard-worker-1', agentName: 'eng-claude', mode: 'launch', kind: 'claude', credentialFile, agentArgs: [], approvals: 'auto', environment: {} };
+  const profile: WorkerProfile = { name: 'claude-primary', principal: 'mainworks-worker-1', agentName: 'eng-claude', mode: 'launch', kind: 'claude', credentialFile, agentArgs: [], approvals: 'auto', environment: {} };
   const item = workFixture({ id: 'work-3730', key: 'GY-3730', title: 'Role builds', priority: 1, lane: 'low', pipeline: { reworkRounds: 0, attempts: [] } as never, createdAt: '', updatedAt: '', stageEnteredAt: '',
     criteria: [{ id: 'AC-1', text: 'Edits src/master/worker-pool.ts and tests/worker-role-account-gets-dispatch.test.ts', proofs: ['unit:worker-role-account-gets-dispatch'] }] }) as any;
 

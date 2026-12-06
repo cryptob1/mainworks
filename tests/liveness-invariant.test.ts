@@ -56,7 +56,7 @@ const claimed = async () => engine.execute(worker, 'claim', (await released()).i
 /** A submitted, observed candidate; `evidence` decides what its proof says. */
 async function candidate(evidence: 'pass' | 'fail' | null, extra: Partial<Observation> = {}) {
   let w = await claimed();
-  w = await engine.execute(worker, 'workspace', w.id, { epoch: 1, host: 'test', path: `/tmp/liveness-${w.key}`, branch: `graphyard/${w.key.toLowerCase()}-1` }, id());
+  w = await engine.execute(worker, 'workspace', w.id, { epoch: 1, host: 'test', path: `/tmp/liveness-${w.key}`, branch: `mainworks/${w.key.toLowerCase()}-1` }, id());
   w = await engine.execute(worker, 'submit', w.id, { epoch: 1, pr: 900 + serial }, id());
   w = await engine.observe(w.id, w.revision, itemObservation(w, head(w), base, { reviews: [{ reviewer: 'reviewer', sha: head(w), state: 'APPROVED' }], files: [], ...extra }));
   if (evidence) w = await engine.execute(producer, 'evidence', w.id, { proof: PROOF, sha: head(w), baseSha: base, policyRevision: w.policyRevision, result: evidence, executed: 3, skipped: 0,

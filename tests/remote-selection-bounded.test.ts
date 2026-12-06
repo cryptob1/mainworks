@@ -27,9 +27,9 @@ test('integration:remote-selection-bounded — a hung remote selection step fall
   const hostsFile = join(hosts.root, 'hosts.json');
   const restoreEnv = patchEnv({
     [slotsDirectoryVariable]: slots,
-    GRAPHYARD_TRIAL_IMAGE: image,
-    GRAPHYARD_HOSTS_FILE: hostsFile,
-    GRAPHYARD_VERIFICATION_POLL_MS: '15',
+    MAINWORKS_TRIAL_IMAGE: image,
+    MAINWORKS_HOSTS_FILE: hostsFile,
+    MAINWORKS_VERIFICATION_POLL_MS: '15',
   });
   after(() => restoreEnv());
 
@@ -66,7 +66,7 @@ if (onRemoteHost) {
   const target = 'gy-compute@host-a';
   const env = { ...process.env, PATH: `${hosts.bin}:${process.env.PATH}` };
   const run: ChildRun = async (command, args, options) => {
-    const childEnv = { ...env, ...options?.env, ...(command === 'sh' ? { GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' } : {}) };
+    const childEnv = { ...env, ...options?.env, ...(command === 'sh' ? { MAINWORKS_PROBE_SAMPLE_SECONDS: '0' } : {}) };
     if (command === 'npm') return '';
     if (command === 'node' && (args[0] === 'scripts/select.mjs' || args[0] === 'scripts/tests.mjs')) {
       return defaultChildRun(command, args, { ...options, env: childEnv, wrapper: undefined });

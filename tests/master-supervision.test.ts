@@ -37,7 +37,7 @@ import { loopConfig, loopState } from './helpers/loop-fixture.js';
  */
 
 const execFileAsync = promisify(execFile);
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 // Start the outside-test-runner subprocess check up front so its Node/tsx boot overlaps with earlier tests.
 const outsideCheck = (async () => {
   const guardedHome = await temporaryDirectory('guarded-supervisor-home', process.cwd());
@@ -142,7 +142,7 @@ test('integration:setup-installs-supervisor — setup writes, enables and starts
 
   // Re-running setup is idempotent: the same unit content is left alone and nothing is reloaded.
   const again = hostStub();
-  const repeated = await setupMaster(root, { url: 'https://graphyard.example', token: coordinatorToken, cliPath: launcher, credentialDirectory, run: { intervalSeconds: 20 }, installSupervisor: true },
+  const repeated = await setupMaster(root, { url: 'https://mainworks.example', token: coordinatorToken, cliPath: launcher, credentialDirectory, run: { intervalSeconds: 20 }, installSupervisor: true },
     coordinatorStatus as typeof fetch, { supervisorHost: { ...again.host, home } });
   assert.equal(repeated.supervisor!.state, 'unchanged');
   assert.equal(await readFile(unitPath, 'utf8'), unit, 'the unit on disk is byte-for-byte what the first run wrote');
@@ -154,7 +154,7 @@ test('integration:setup-installs-supervisor — setup writes, enables and starts
   // A changed interval rewrites the unit, reloads it, and restarts the loop so the new window
   // takes effect now rather than at the next crash; no replace flag is needed for the same loop.
   const retuned = hostStub();
-  const rewritten = await setupMaster(root, { url: 'https://graphyard.example', token: coordinatorToken, cliPath: launcher, credentialDirectory, run: { intervalSeconds: 120 }, installSupervisor: true },
+  const rewritten = await setupMaster(root, { url: 'https://mainworks.example', token: coordinatorToken, cliPath: launcher, credentialDirectory, run: { intervalSeconds: 120 }, installSupervisor: true },
     coordinatorStatus as typeof fetch, { supervisorHost: { ...retuned.host, home } });
   assert.equal(rewritten.supervisor!.state, 'updated');
   assert.match(await readFile(unitPath, 'utf8'), new RegExp(`^WatchdogSec=${loopWatchdogSeconds(120)}$`, 'm'));
@@ -171,7 +171,7 @@ test('unit:unsupervised-host-stated — a host that can have no supervisor is to
   assert.match(supervisorSupport({ platform: 'linux', run: () => { throw new Error('Failed to connect to bus'); } }).reason!, /no reachable systemd user manager/);
 
   for (const host of [{ platform: 'win32' as NodeJS.Platform }, { platform: 'linux' as NodeJS.Platform, run: () => { throw new Error('Failed to connect to bus'); } }]) {
-    const setup = await setupMaster(root, { url: 'https://graphyard.example', token: coordinatorToken, cliPath: launcher, credentialDirectory, installSupervisor: true },
+    const setup = await setupMaster(root, { url: 'https://mainworks.example', token: coordinatorToken, cliPath: launcher, credentialDirectory, installSupervisor: true },
       coordinatorStatus as typeof fetch, { supervisorHost: host });
     assert.deepEqual({ supported: setup.supervisor!.supported, installed: setup.supervisor!.installed, state: setup.supervisor!.state }, { supported: false, installed: false, state: 'none' });
     // The limitation is stated, not implied: what does not happen, and what the operator must run.
@@ -191,7 +191,7 @@ test('unit:unsupervised-host-stated — a host that can have no supervisor is to
   }
 
   // And setup still completes: the configuration it wrote is the whole point of running it.
-  assert.match(await readFile(join(root, '.graphyard/master.json'), 'utf8'), /"repository": "owner\/project"/);
+  assert.match(await readFile(join(root, '.mainworks/master.json'), 'utf8'), /"repository": "owner\/project"/);
 });
 
 test('integration:runtime-calls-bounded — a hung agent runtime fails its step, the cycle keeps going, and the loop still answers its stop signal', async () => {
@@ -270,7 +270,7 @@ test('integration:supervisor-install-explicit-only — the unit is written only 
   try {
     assert.ok(underTestRunner(), 'this proof runs under the test runner, which marks its processes; the shared guard keys on that mark');
     const setup = (input: Record<string, unknown> = {}, dependencies: Parameters<typeof setupMaster>[3] = {}) =>
-      setupMaster(root, { url: 'https://graphyard.example', token: coordinatorToken, cliPath: launcher, credentialDirectory, ...input }, coordinatorStatus as typeof fetch, dependencies);
+      setupMaster(root, { url: 'https://mainworks.example', token: coordinatorToken, cliPath: launcher, credentialDirectory, ...input }, coordinatorStatus as typeof fetch, dependencies);
 
     // 1. setupMaster with no supervisorHost and no option writes nothing outside the temporary root —
     //    not into the process's home either, which is redirected to a temp so a write would show.
@@ -302,7 +302,7 @@ test('integration:supervisor-install-explicit-only — the unit is written only 
     assert.equal(refusedByName.attention.length, 1);
     assert.ok(refusedByName.attention[0].includes(refusedByName.supervisor!.refused!) && refusedByName.attention[0].includes(refusedByName.supervisor!.instruction!), refusedByName.attention[0]);
     assert.ok(refusedByName.next.startsWith(`${refusedByName.attention[0]}.`), `next states the refusal first: ${refusedByName.next}`);
-    assert.match(await readFile(join(root, '.graphyard/master.json'), 'utf8'), /"repository": "owner\/project"/, 'the configuration was still written');
+    assert.match(await readFile(join(root, '.mainworks/master.json'), 'utf8'), /"repository": "owner\/project"/, 'the configuration was still written');
 
     // 3. The installer's own refusals, against a host that declares its own temporary directory so
     //    the rest of this scratch space counts as durable for it.
@@ -310,7 +310,7 @@ test('integration:supervisor-install-explicit-only — the unit is written only 
     const coordinator = join(scratch, 'coordinator');
     const unit = (checkout: string, cliPath = launcher, intervalSeconds = 20) => ({ root: checkout, cliPath, repository: 'owner/project', intervalSeconds });
     const stub = (states: Parameters<typeof hostStub>[0] = {}) => { const host = hostStub(states); return { calls: host.calls, host: { ...host.host, home, temporaryDirectories: [volatile] } }; };
-    const configured = async (checkout: string) => { await mkdir(join(checkout, '.graphyard'), { recursive: true }); await writeFile(join(checkout, '.graphyard/master.json'), '{}\n'); return checkout; };
+    const configured = async (checkout: string) => { await mkdir(join(checkout, '.mainworks'), { recursive: true }); await writeFile(join(checkout, '.mainworks/master.json'), '{}\n'); return checkout; };
     const refusal = async (input: ReturnType<typeof unit>, expected: RegExp, options?: { replace?: boolean }) => {
       const host = stub();
       const result = await installLoopSupervisor(input, host.host, options);
@@ -322,7 +322,7 @@ test('integration:supervisor-install-explicit-only — the unit is written only 
     };
     await refusal(unit(await configured(join(volatile, 'checkout'))), /under the temporary directory/);
     await refusal(unit(join(scratch, 'unconfigured')), /not the configured coordinator checkout/);
-    await refusal(unit(await configured(join(scratch, 'durable', '.graphyard', 'worktrees', 'GY-1-1'))), /assignment worktree or session checkout/);
+    await refusal(unit(await configured(join(scratch, 'durable', '.mainworks', 'worktrees', 'GY-1-1'))), /assignment worktree or session checkout/);
     await refusal(unit('relative/checkout'), /absolute path/);
     assert.equal(await fileState(join(home, '.config/systemd/user', loopUnit)), null, 'none of them wrote the unit');
 
@@ -347,8 +347,8 @@ test('integration:supervisor-install-explicit-only — the unit is written only 
     // The packaged example, installed by hand for this same checkout, spells it with systemd's %h:
     // that is this loop, upgraded in place, not a foreign unit to refuse.
     const nested = await configured(join(home, 'code', 'coordinator'));
-    await writeFile(unitPath, loopUnitText(unit(coordinator)).replace(`WorkingDirectory=${coordinator}`, 'WorkingDirectory=%h/code/coordinator').replace(` ${launcher} master run`, ` %h/code/coordinator/bin/graphyard.mjs master run`));
-    const upgraded = await installLoopSupervisor(unit(nested, join(nested, 'bin/graphyard.mjs')), stub().host);
+    await writeFile(unitPath, loopUnitText(unit(coordinator)).replace(`WorkingDirectory=${coordinator}`, 'WorkingDirectory=%h/code/coordinator').replace(` ${launcher} master run`, ` %h/code/coordinator/bin/mainworks.mjs master run`));
+    const upgraded = await installLoopSupervisor(unit(nested, join(nested, 'bin/mainworks.mjs')), stub().host);
     assert.equal(upgraded.wrote, 'updated', `a hand-installed unit for the same checkout is upgraded, not refused: ${upgraded.refused}`);
     assert.match(await readFile(unitPath, 'utf8'), new RegExp(`^WorkingDirectory=${nested}$`, 'm'));
     await refusal(unit(coordinator), /already runs a different loop/);
@@ -429,8 +429,8 @@ test('integration:supervisor-install-explicit-only — the unit is written only 
 test('unit:alignment-installs-missing-deploy-unit — the loop\'s alignment writes and enables a missing deploy unit beside a matching loop unit, then does nothing', async () => {
   const home = await temporaryDirectory('supervision-home');
   const root = join(home, 'coordinator');
-  await mkdir(join(root, '.graphyard'), { recursive: true });
-  await writeFile(join(root, '.graphyard/master.json'), '{}\n');
+  await mkdir(join(root, '.mainworks'), { recursive: true });
+  await writeFile(join(root, '.mainworks/master.json'), '{}\n');
   const input = { root, cliPath: launcher, repository: 'owner/project', intervalSeconds: 20 };
   const stub = () => { const host = hostStub(); return { calls: host.calls, host: { ...host.host, home } }; };
   // An install from before GY-2877: the loop unit as the running configuration wants it, no deploy unit.

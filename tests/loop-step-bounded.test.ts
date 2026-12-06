@@ -16,12 +16,12 @@ import { workFixture } from './helpers/work-fixture.js';
 // GY-3397: removing an ended attempt's worktree (its dependency install included) can outlast the
 // close step's timeout; the removal runs beside the cycle, so the close step settles at once.
 
-const config = loopConfig({ cliPath: '/bin/graphyard' });
+const config = loopConfig({ cliPath: '/bin/mainworks' });
 
 test('unit:loop-step-bounded — a slow worktree removal runs beside the cycle: the close step settles, the removal is not started twice, and its outcome is recorded when it ends', async () => {
   const now = Date.parse('2030-04-02T12:00:00Z');
-  const path = '/repo/.graphyard/worktrees/GY-1-1';
-  const work = [workFixture({ id: 'GY-1', key: 'GY-1', stage: 'build', sessions: [], updatedAt: new Date(now - 60_000).toISOString(), workspaces: [{ host: 'machine-a', epoch: 1, path, owner: 'worker', branch: 'graphyard/gy-1-1' }] })];
+  const path = '/repo/.mainworks/worktrees/GY-1-1';
+  const work = [workFixture({ id: 'GY-1', key: 'GY-1', stage: 'build', sessions: [], updatedAt: new Date(now - 60_000).toISOString(), workspaces: [{ host: 'machine-a', epoch: 1, path, owner: 'worker', branch: 'mainworks/gy-1-1' }] })];
   let finish!: () => void;
   const removals: string[] = [];
   const effects = loopEffects({
@@ -50,7 +50,7 @@ test('unit:loop-step-bounded — a slow worktree removal runs beside the cycle: 
 // did not answer took the step past its 60 s timeout. It now reads the document once per cycle.
 test('unit:loop-step-bounded — an unanswering agent registry costs the dispatch step one bounded read, not two', async () => {
   const { root } = await gitRepo({ label: 'gy3410-root-' });
-  const { config: registryConfig } = await loopConfigWithToken('gy3410-cred-', { url: 'https://plane.invalid', cliPath: '/bin/graphyard', repository: 'o/r', githubAppId: 1, hostId: 'm' }, 't'.repeat(40) + '\n');
+  const { config: registryConfig } = await loopConfigWithToken('gy3410-cred-', { url: 'https://plane.invalid', cliPath: '/bin/mainworks', repository: 'o/r', githubAppId: 1, hostId: 'm' }, 't'.repeat(40) + '\n');
   const delayMs = 400;
   let reads = 0;
   const original = globalThis.fetch;
@@ -177,7 +177,7 @@ test('unit:loop-step-bounded — slow hourly job-leftovers reclaim and CLI relea
   await cycle();
   assert.equal(leftoverRuns, 1, 'a job-leftovers reclaim still running is not started again');
   assert.equal(releaseRuns, 1, 'a CLI release sweep still running is not started again');
-  finishLeftovers(['container mainworks-trial-1', 'network graphyard-preview-trial-1']);
+  finishLeftovers(['container mainworks-trial-1', 'network mainworks-preview-trial-1']);
   finishReleases({ removed: ['/install/cli-releases/old'], bytes: 50_000_000, left: [] });
   await launcher.idle();
   assert.equal(state.leftovers.counts.reclaimed, 1);
@@ -435,7 +435,7 @@ test('unit:loop-step-bounded — slow control-plane writes run beside the cycle:
 // continuing past a per-item 4xx refusal.
 test('unit:loop-step-bounded — an unanswering control plane costs the close step one bounded wait, recovers next cycle, and still runs past a 4xx refusal', async () => {
   const { root } = await gitRepo({ label: 'gy4968-root-' });
-  const { config: closeConfig } = await loopConfigWithToken('gy4968-cred-', { url: 'https://plane.invalid', cliPath: '/bin/graphyard', repository: 'o/r', githubAppId: 1, hostId: 'machine-a' }, 't'.repeat(40) + '\n');
+  const { config: closeConfig } = await loopConfigWithToken('gy4968-cred-', { url: 'https://plane.invalid', cliPath: '/bin/mainworks', repository: 'o/r', githubAppId: 1, hostId: 'machine-a' }, 't'.repeat(40) + '\n');
   const now = Date.parse('2030-04-02T12:00:00Z');
   const delayMs = 200;
   const sessionHandle = (overrides: { id: string; kind: 'implementation' | 'review'; principal: string; subject: string; pane?: string | null }) => ({

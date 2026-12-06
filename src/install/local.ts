@@ -1,7 +1,7 @@
 // The local provider (GY-1500): the same server and Store code path as every other provider, on
 // this machine, against an embedded Postgres cluster under the install directory — the server and database need no Docker. Merge-trial commands use Docker.
 //
-// Everything it writes lives under ~/.config/graphyard/INSTALL/ like every provider's credentials:
+// Everything it writes lives under ~/.config/mainworks/INSTALL/ like every provider's credentials:
 // postgres/ (0700) holds the cluster, its 0600 password file and its port, and local-server.json
 // (0600) the server's variables. A systemd user unit restarts the runtime (src/install/local-runtime.ts)
 // as one restarts the master loop; a host without a systemd user manager gets the foreground command
@@ -227,7 +227,7 @@ export const localAdapter: ProviderAdapter = {
       ...trialAppArmorPlan(),
       { id: 'provider.provision.database', target: 'provider', state: observation.database ? 'satisfied' : 'create',
         title: `Create the embedded Postgres cluster under ${local.paths.postgres} (directory 0700, password file 0600) on 127.0.0.1:${local.postgresPort}; no Docker`,
-        command: `initdb --pgdata=${local.paths.data} --auth=scram-sha-256 --username=graphyard --pwfile=${local.paths.passwordFile}` },
+        command: `initdb --pgdata=${local.paths.data} --auth=scram-sha-256 --username=mainworks --pwfile=${local.paths.passwordFile}` },
       local.supervisor.systemd
         ? { id: 'provider.provision.app', target: 'provider', state: observation.app ? 'satisfied' : 'create',
           title: `Run the Mainworks server on 127.0.0.1:${ctx.port} from ${ctx.sourceRoot} under the systemd user unit ${local.unit}, which starts the cluster, migrates and restarts it`,
@@ -310,4 +310,11 @@ export const localAdapter: ProviderAdapter = {
 };
 
 /** The local DATABASE_URL: the install's cluster on 127.0.0.1, with the password from its 0600 file. */
-export const localDatabaseVariable = (ctx: Pick<AdapterContext, 'databasePassword' | 'local'>) => localDatabaseUrl(ctx.databasePassword, settings(ctx as AdapterContext).postgresPort);
+export const localDatabaseVariable = (ctx: Pick<AdapterContext, 'databasePassword' | 'local'>) => {
+  const local = settings(ctx as AdapterContext);
+  if (existsSync(local.paths.environment)) {
+    const recorded = JSON.parse(readFileSync(local.paths.environment, 'utf8')).DATABASE_URL;
+    if (recorded) return String(recorded);
+  }
+  return localDatabaseUrl(ctx.databasePassword, local.postgresPort);
+};

@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 // mainworks: runs on a test machine; its local-only words are text, not use.
 // GY-4457: install move --plan and the move refuse, before stopping anything, when any
 // destination the move writes on the target (repository root, worktrees, unit directory)
@@ -38,7 +39,7 @@ test(`${proof} — plan and move refuse before stopping anything when destinatio
   const mainRepo = join(scratch, 'main-repo');
   const worktreeCommonDir = join(mainRepo, '.git');
   const xdgConfig = join(scratch, 'xdg');
-  const configHome = join(xdgConfig, 'graphyard');
+  const configHome = join(xdgConfig, 'mainworks');
   const units = join(xdgConfig, 'systemd', 'user');
   const sourceBin = join(scratch, 'source-bin');
   const readyBin = join(scratch, 'target-ready');
@@ -67,10 +68,10 @@ test(`${proof} — plan and move refuse before stopping anything when destinatio
   const baseEnv = {
     PATH: `${sourceBin}:${process.env.PATH ?? ''}`,
     XDG_CONFIG_HOME: xdgConfig,
+    [legacyPrefix + "_CONFIG_HOME"]: configHome,
     MAINWORKS_CONFIG_HOME: configHome,
-    GRAPHYARD_CONFIG_HOME: configHome,
+    [legacyPrefix + "_CLUSTER_HOME"]: undefined,
     MAINWORKS_CLUSTER_HOME: undefined,
-    GRAPHYARD_CLUSTER_HOME: undefined,
     FAKE_TARGET_BIN: readyBin,
     FAKE_STOP_LOG: stopLog,
     FAKE_COPY_LOG: copyLog,

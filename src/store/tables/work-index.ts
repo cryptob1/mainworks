@@ -33,36 +33,36 @@ import { coordinationDocument, coordinationRelevance, coordinationTrimSql, detoa
  * retires it; `openActions` offers none. The item's due time is the earliest.
  */
 const dueAt = `(SELECT MIN(COALESCE(GREATEST(
-    graphyard_timestamptz(a.entry->>'requestedAt'),
-    graphyard_timestamptz(a.entry->>'retryAt'),
-    CASE WHEN a.entry->>'state' = 'done' THEN graphyard_timestamptz(a.entry->>'resolvedAt') + interval '${actionSettleMs} milliseconds' END,
-    CASE WHEN a.entry->>'state' IS DISTINCT FROM 'pending' AND jsonb_typeof(a.entry->'claim') = 'object' THEN graphyard_timestamptz(a.entry->'claim'->>'expiresAt') END),
+    mainworks_timestamptz(a.entry->>'requestedAt'),
+    mainworks_timestamptz(a.entry->>'retryAt'),
+    CASE WHEN a.entry->>'state' = 'done' THEN mainworks_timestamptz(a.entry->>'resolvedAt') + interval '${actionSettleMs} milliseconds' END,
+    CASE WHEN a.entry->>'state' IS DISTINCT FROM 'pending' AND jsonb_typeof(a.entry->'claim') = 'object' THEN mainworks_timestamptz(a.entry->'claim'->>'expiresAt') END),
   'epoch'::timestamptz))
   FROM jsonb_array_elements(CASE WHEN jsonb_typeof(d.document->'actionQueue'->'actions') = 'array' THEN d.document->'actionQueue'->'actions' ELSE '[]'::jsonb END) AS a(entry)
   WHERE d.document->>'stage' IS DISTINCT FROM 'done' OR a.entry->>'kind' = 'verify-deployment')`;
-const number = (path: string) => `graphyard_number(${path})`;
+const number = (path: string) => `mainworks_number(${path})`;
 /**
  * GY-3764: the item's attempts, only the fields the flow reads (GY-5019: with the cause the watch
  * supervisor recorded), and the latest time any of them was claimed or ended, so the flow reads the
  * index alone and never a whole document.
  */
 const attempts = `SELECT jsonb_agg(jsonb_build_object('claimedAt', a->'claimedAt', 'endedAt', a->'endedAt', 'end', a->'end') || jsonb_strip_nulls(jsonb_build_object('cause', a->'cause'))) AS attempts,
-    GREATEST(MAX(graphyard_timestamptz(a->>'claimedAt')), MAX(graphyard_timestamptz(a->>'endedAt'))) AS touched_at
+    GREATEST(MAX(mainworks_timestamptz(a->>'claimedAt')), MAX(mainworks_timestamptz(a->>'endedAt'))) AS touched_at
   FROM jsonb_array_elements(CASE WHEN jsonb_typeof(d.document->'pipeline'->'attempts') = 'array' THEN d.document->'pipeline'->'attempts' ELSE '[]'::jsonb END) a`;
 
 /** The projection itself: one upsert per document, read as `d.document`. */
 // A malformed time reads as none rather than failing the write that carried it. Matched, not
 // caught: an exception handler per value would open a subtransaction for every action row.
-const projection = `CREATE OR REPLACE FUNCTION graphyard_timestamptz(value text) RETURNS timestamptz LANGUAGE sql STABLE AS $work_index$
+const projection = `CREATE OR REPLACE FUNCTION mainworks_timestamptz(value text) RETURNS timestamptz LANGUAGE sql STABLE AS $work_index$
   SELECT CASE WHEN value ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$' THEN value::timestamptz END $work_index$;
-CREATE OR REPLACE FUNCTION graphyard_number(value jsonb) RETURNS numeric LANGUAGE sql IMMUTABLE AS $work_index$
+CREATE OR REPLACE FUNCTION mainworks_number(value jsonb) RETURNS numeric LANGUAGE sql IMMUTABLE AS $work_index$
   SELECT CASE WHEN jsonb_typeof(value) = 'number' THEN (value #>> '{}')::numeric END $work_index$;
-CREATE OR REPLACE FUNCTION graphyard_index_work(p_id uuid, p_number bigint, p_document jsonb) RETURNS void LANGUAGE sql AS $work_index$
+CREATE OR REPLACE FUNCTION mainworks_index_work(p_id uuid, p_number bigint, p_document jsonb) RETURNS void LANGUAGE sql AS $work_index$
 INSERT INTO work_index AS i(id, number, key, stage, priority, revision, pr, pr_state, due_at, merged_at, settled, summary, trimmed, peers, attempts, touched_at, closed, sessions)
 SELECT p_id, p_number, d.document->>'key', d.document->>'stage', ${number("d.document->'priority'")},
   ${number("d.document->'revision'")}, ${number("d.document->'candidate'->'pr'")},
   CASE WHEN d.document->'observation'->'merged' = 'true'::jsonb THEN 'merged' ELSE d.document->'observation'->>'prState' END,
-  ${dueAt}, graphyard_timestamptz(COALESCE(d.document->'delivery'->>'mergedAt', d.document->'observation'->>'mergedAt')), s.settled, x.summary,
+  ${dueAt}, mainworks_timestamptz(COALESCE(d.document->'delivery'->>'mergedAt', d.document->'observation'->>'mergedAt')), s.settled, x.summary,
   CASE WHEN s.settled THEN ${coordinationTrimSql('x.summary', 0)} END,
   jsonb_build_object('lease', d.document->'lease', 'resources', COALESCE(d.document->'exclusiveResources', '[]'::jsonb),
     'files', COALESCE(d.document->'observation'->'files', '[]'::jsonb),
@@ -71,7 +71,7 @@ SELECT p_id, p_number, d.document->>'key', d.document->>'stage', ${number("d.doc
     'submissionPr', d.document->'submission'->'pr',
     'bootstrap', EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(d.document->'criteria', '[]'::jsonb)) ac WHERE jsonb_typeof(ac->'bootstrap') = 'object'),
     'proofs', CASE WHEN d.document->>'stage' = 'done' THEN COALESCE((SELECT jsonb_agg(e->'proof') FROM jsonb_array_elements(COALESCE(d.document->'evidence', '[]'::jsonb)) e), '[]'::jsonb) ELSE '[]'::jsonb END),
-  t.attempts, GREATEST(graphyard_timestamptz(d.document->>'stageEnteredAt'), t.touched_at),
+  t.attempts, GREATEST(mainworks_timestamptz(d.document->>'stageEnteredAt'), t.touched_at),
   y.closed, y.sessions
 FROM (SELECT ${detoasted('p_document')} AS document OFFSET 0) d
 CROSS JOIN LATERAL (${attempts}) t
@@ -85,8 +85,8 @@ ON CONFLICT (id) DO UPDATE SET number = EXCLUDED.number, key = EXCLUDED.key, sta
   due_at = EXCLUDED.due_at, merged_at = EXCLUDED.merged_at, settled = EXCLUDED.settled, summary = EXCLUDED.summary, trimmed = EXCLUDED.trimmed, peers = EXCLUDED.peers,
   attempts = EXCLUDED.attempts, touched_at = EXCLUDED.touched_at, closed = EXCLUDED.closed, sessions = EXCLUDED.sessions
 $work_index$;
-CREATE OR REPLACE FUNCTION graphyard_work_index_sync() RETURNS trigger LANGUAGE plpgsql AS $work_index$
-BEGIN PERFORM graphyard_index_work(NEW.id, NEW.number, NEW.document); RETURN NULL; END $work_index$;`;
+CREATE OR REPLACE FUNCTION mainworks_work_index_sync() RETURNS trigger LANGUAGE plpgsql AS $work_index$
+BEGIN PERFORM mainworks_index_work(NEW.id, NEW.number, NEW.document); RETURN NULL; END $work_index$;`;
 /** GY-3757: \`status GY-N\` and the item page find the item by display key in one probe. */
 const keyIndex = 'CREATE INDEX IF NOT EXISTS work_index_key ON work_index(key);';
 /** GY-3945: open-work reads (\`observationWork\`, \`/api/human-requests\`) read only non-done items in number order. */
@@ -130,8 +130,8 @@ DO $work_index$ BEGIN
     ${keyIndex}
     ${openIndex}
     DROP TRIGGER IF EXISTS work_index_sync ON work_items;
-    CREATE TRIGGER work_index_sync AFTER INSERT OR UPDATE ON work_items FOR EACH ROW EXECUTE FUNCTION graphyard_work_index_sync();
-    PERFORM graphyard_index_work(id, number, document) FROM work_items;
+    CREATE TRIGGER work_index_sync AFTER INSERT OR UPDATE ON work_items FOR EACH ROW EXECUTE FUNCTION mainworks_work_index_sync();
+    PERFORM mainworks_index_work(id, number, document) FROM work_items;
     EXECUTE 'COMMENT ON TABLE work_index IS ''${workIndexDigest}''';
   END IF;
 END $work_index$;`,

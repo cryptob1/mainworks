@@ -26,7 +26,7 @@ async function snapshot(root: string, run: ChildRun) {
     const env = { ...process.env, GIT_INDEX_FILE: join(directory, 'index') };
     const git = async (...args: string[]) => String(await run('git', ['-C', root, ...args], { env })).trim();
     await git('read-tree', 'HEAD'); await git('add', '-A');
-    return await git('-c', 'user.name=mainworks', '-c', 'user.email=graphyard@localhost', 'commit-tree', await git('write-tree'), '-p', 'HEAD', '-m', 'test:affected snapshot');
+    return await git('-c', 'user.name=mainworks', '-c', 'user.email=mainworks@localhost', 'commit-tree', await git('write-tree'), '-p', 'HEAD', '-m', 'test:affected snapshot');
   } finally { await rm(directory, { recursive: true, force: true }); }
 }
 

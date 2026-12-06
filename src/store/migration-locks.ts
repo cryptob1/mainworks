@@ -1,3 +1,4 @@
+import { migrateSchemaNamesSql, readPreviousSchema } from '../../bin/legacy-names.mjs';
 /**
  * Lock ordering and retry for the startup migration (2026-09-26). A table's DDL that builds an index (a share lock)
  * and then rebuilds a trigger (an exclusive lock) upgrades its lock mid-transaction; a live writer that had
@@ -62,20 +63,20 @@ const newerSchema = (recorded: { version: number; release?: string | null }, cod
 /** What the recorded generation says about the migration that ran; `tables` null before per-table digests were recorded. */
 export interface RecordedMigration { version: number; release?: string | null; migration: string | null; prelude: string | null; tables: Record<string, string> | null }
 
-const recordedSql = "SELECT COALESCE((SELECT MAX(version) FROM graphyard_schema),0) AS version, (SELECT graphyard_version FROM graphyard_schema ORDER BY version DESC LIMIT 1) AS release, obj_description(to_regclass('graphyard_schema'),'pg_class') AS digest";
+const recordedSql = "SELECT COALESCE((SELECT MAX(version) FROM mainworks_schema),0) AS version, (SELECT mainworks_version FROM mainworks_schema ORDER BY version DESC LIMIT 1) AS release, obj_description(to_regclass('mainworks_schema'),'pg_class') AS digest";
 const recordedRow = (row: { version: unknown; release: string | null; digest: string | null }): RecordedMigration => ({ version: Number(row.version), release: row.release, ...recordedMigrationDigests(row.digest) });
 
 /** The recorded generation and what it says about the migration that ran, read without any lock a replica holds; null before the first migration. */
 async function recordedMigration(pool: Pool): Promise<RecordedMigration | null> {
-  const table = (await pool.query("SELECT to_regclass('graphyard_schema') AS oid")).rows[0].oid;
-  if (!table) return null;
+  const table = (await pool.query("SELECT to_regclass('mainworks_schema') AS oid")).rows[0].oid;
+  if (!table) { const previous = await readPreviousSchema(pool); return previous ? recordedRow(previous) : null; }
   return recordedRow((await pool.query(recordedSql)).rows[0]);
 }
 
 /**
  * Record this release's per-table digests when the whole migration is already recorded at this
  * generation: that digest is written in the transaction which applied the DDL, so a matching
- * whole digest proves every table's DDL ran, and recording it per table touches graphyard_schema
+ * whole digest proves every table's DDL ran, and recording it per table touches mainworks_schema
  * alone (GY-773 — this release's own deploy asks no work table for a lock). Returns false when
  * another release recorded a different migration first, so the caller decides again from what is
  * now recorded.
@@ -91,7 +92,7 @@ async function recordMigrationDigests(pool: Pool, digests: MigrationDigests, tim
       const version = recorded.version;
       if (version > code.generation) throw newerSchema(recorded, code);
       if (version !== code.generation || recorded.tables !== null || recorded.migration !== digests.migration) { await db.query('ROLLBACK'); return false; }
-      await db.query(`COMMENT ON TABLE graphyard_schema IS ${migrationDigestComment(digests)}`);
+      await db.query(`COMMENT ON TABLE mainworks_schema IS ${migrationDigestComment(digests)}`);
       await db.query('COMMIT');
       return true;
     } catch (error) { await db.query('ROLLBACK').catch(() => {}); throw error; }
@@ -249,17 +250,18 @@ export async function runStartupMigration(pool: Pool, options: { lockTimeoutMs?:
       await db.query('BEGIN'); await db.query('SET LOCAL statement_timeout = 0');
       // The migration's own lock, never the coordination lock (GY-203): two migrations serialize beside live coordination.
       await step(waitingOn, 'SELECT pg_advisory_xact_lock($1)', [advisoryLocks.migration]);
-      const { rows: tableCheck } = await step('check if graphyard_schema exists', 'SELECT to_regclass(\'graphyard_schema\') AS oid');
+      await step('migrate installed schema names', migrateSchemaNamesSql);
+      const { rows: tableCheck } = await step('check if mainworks_schema exists', 'SELECT to_regclass(\'mainworks_schema\') AS oid');
       let recordedInTxn;
       if (tableCheck[0].oid === null) {
         recordedInTxn = { version: 0, migration: null, prelude: null, tables: null };
       } else {
-        recordedInTxn = recordedRow((await step('a lock on table graphyard_schema', recordedSql)).rows[0]);
+        recordedInTxn = recordedRow((await step('a lock on table mainworks_schema', recordedSql)).rows[0]);
       }
       const unchangedPrelude = recordedInTxn?.prelude === digests.prelude;
       const unchangedTable = (name: string) => recordedInTxn?.tables?.[name] === digests.tables[name];
       if (recordedInTxn.version > generation) throw newerSchema(recordedInTxn, code);
-      if (!unchangedPrelude) await step('a lock on the migration\'s shared function graphyard_immutable', code.prelude);
+      if (!unchangedPrelude) await step('a lock on the migration\'s shared function mainworks_immutable', code.prelude);
       for (const { name, ddl } of tables) {
         if (unchangedTable(name)) continue;
         const waiting = `a lock on table ${name} (or an object its migration touches)`;
@@ -268,10 +270,10 @@ export async function runStartupMigration(pool: Pool, options: { lockTimeoutMs?:
       // GY-824: the budget bounds lock waits, never this migration's own work: DDL that ran without
       // waiting may outlast one attempt's budget, so the steps that remain wait on a fresh one.
       attemptDeadline = Math.min(deadline, Date.now() + attemptTimeout);
-      const current = recordedRow((await step('a lock on table graphyard_schema', recordedSql)).rows[0]);
+      const current = recordedRow((await step('a lock on table mainworks_schema', recordedSql)).rows[0]);
       if (current.version > generation) throw newerSchema(current, code);
-      if (current.version < generation) await step(waitingOn, 'INSERT INTO graphyard_schema(version, graphyard_version) VALUES($1,$2)', [generation, code.release]);
-      await step(waitingOn, `COMMENT ON TABLE graphyard_schema IS ${migrationDigestComment(digests)}`);
+      if (current.version < generation) await step(waitingOn, 'INSERT INTO mainworks_schema(version, mainworks_version) VALUES($1,$2)', [generation, code.release]);
+      await step(waitingOn, `COMMENT ON TABLE mainworks_schema IS ${migrationDigestComment(digests)}`);
       await Promise.race([db.query('COMMIT'), abandoned]);
     }; await retryLockFailures(migrate, () => !aborted && Date.now() < deadline, async () => { await disarm(); await db.query('ROLLBACK').catch(() => {}); }, undefined, error => transientLockError(error, cancelledWaiting));
   } catch (error) {

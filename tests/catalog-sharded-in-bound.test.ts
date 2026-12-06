@@ -82,7 +82,7 @@ test('integration:catalog-sharded-in-bound — a Compose-bound case stays on thi
   const config = JSON.stringify({ delivery: { applications: [{ id: 'app', kind: 'compose' }], cases: { 'compose-case': 'app' } } });
   const local: string[] = [], remote: Record<string, string[]> = {};
   const reads = mergeWriterReadsFixture({
-    git: async args => args[0] === 'ls-tree' ? 'compose-case.json\nleft-out.json' : args[1]?.endsWith(':graphyard.json') ? config : '',
+    git: async args => args[0] === 'ls-tree' ? 'compose-case.json\nleft-out.json' : args[1]?.endsWith(':mainworks.json') ? config : '',
     trial: async (_commit, files, item) => {
       const proofs = item.criteria.flatMap(criterion => criterion.proofs);
       local.push(...proofs);

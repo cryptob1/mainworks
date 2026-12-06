@@ -41,7 +41,7 @@ const vitestPackage = (test = 'vitest run') => JSON.stringify({ scripts: { test 
 const vitestProof = (how: 'pass' | 'fail') => `test('unit:declared works', ${how});\n`;
 /** A merge writer's child runner for a worker that already runs confined: fixture commands run directly. */
 const direct: ChildRun = async (command, args, options) => {
-  if (existsSync('/etc/graphyard-trial') || !options?.wrapper?.length) return defaultChildRun(command, args, options);
+  if (existsSync('/etc/mainworks-trial') || !options?.wrapper?.length) return defaultChildRun(command, args, options);
   const harness = '/mainworks-harness/node_modules/tsx/dist/loader.mjs';
   if (args.includes(harness)) {
     // The bound E2E's script resolves the trusted harness here; it exits once its server stops.

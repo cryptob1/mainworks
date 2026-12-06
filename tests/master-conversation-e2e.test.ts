@@ -35,7 +35,7 @@ async function fixture() {
     await writeFile(join(home, 'login-marker'), name);
     return { name, runtime: name.split('-')[0], model: 'test', credential: { host: 'test-host', home }, enabled: true, maxSessions: null, quota: { ...unobservedQuota } };
   }));
-  const config = loopConfig({ repository: 'owner/repo', hostId: 'test-host', credentialFile: join(credentials, 'coordinator.token'), cliPath: '/bin/graphyard', githubAppId: 1, masterAgentName: 'test-master', run: { launchStartSeconds: 10 } });
+  const config = loopConfig({ repository: 'owner/repo', hostId: 'test-host', credentialFile: join(credentials, 'coordinator.token'), cliPath: '/bin/mainworks', githubAppId: 1, masterAgentName: 'test-master', run: { launchStartSeconds: 10 } });
   const registry = registryDocFixture({ accounts, runtimes: proposedRuntimes.filter(runtime => ['claude', 'codex'].includes(runtime.name)).map(runtime => ({ ...runtime, launch: { ...runtime.launch, args: [...runtime.launch.args, ...(runtime.name === 'claude' ? ['--setting-sources', 'user'] : [])], environment: { PATH: `${binary}:${process.env.PATH}`, GY_RUNTIME: runtime.name } } })), models: [{ name: 'test', id: null, cost: { inputPerMTok: null, outputPerMTok: null }, capability: { tier: 'strong', contextTokens: null } }], roles: [{ name: 'master', accounts: accounts.map(account => account.name), concurrency: 1 }] });
   let accountIndex = 0, allocation = 0, paneId = 0, stallPrompt = false;
   const ended: string[] = [];
@@ -45,7 +45,7 @@ async function fixture() {
     return { selected: true, reason: 'fixture account', skipped: [], session, account, runtime, model: registry.models[0], revision: 1 };
   } };
   const panes = new Map<string, { env: NodeJS.ProcessEnv; child?: ChildProcessWithoutNullStreams; next?: () => Promise<void>; output: string; error: string }>();
-  const resultFile = (pane: string) => join(root, '.graphyard', `${pane}.result.json`);
+  const resultFile = (pane: string) => join(root, '.mainworks', `${pane}.result.json`);
   const run: ChildRun = async (_command, args) => {
     const json = (result: unknown) => JSON.stringify({ result });
     if (args[0] === 'tab' && args[1] === 'create') {

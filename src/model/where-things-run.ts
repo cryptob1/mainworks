@@ -17,7 +17,7 @@ export interface WhereThingsRun {
   /** The port and URL the dashboard is served on. */
   port: number;
   url: string;
-  /** The checkout the loop runs from, and the install's own directory under ~/.config/graphyard. */
+  /** The checkout the loop runs from, and the install's own directory under ~/.config/mainworks. */
   checkout: string;
   installDirectory: string;
 }
@@ -26,7 +26,7 @@ export interface WhereThingsRun {
  * The header on the loop's coordination reads carrying those facts, URI-encoded JSON like the
  * panes header beside it. The control plane keeps the latest for /api/status.
  */
-export const loopWhereHeader = 'X-Graphyard-Loop-Where';
+export const loopWhereHeader = 'X-Mainworks-Loop-Where';
 export const encodeLoopWhere = (where: WhereThingsRun) => encodeURIComponent(JSON.stringify(where));
 
 const name = (value: unknown) => typeof value === 'string' && value.trim() && value.length <= 500 ? value.trim() : null;
@@ -63,4 +63,4 @@ export function loopWhereRegistry(owner: object): LoopWhereRegistry {
 
 /** How to read one named part's logs: a systemd user unit from journald, a Compose container from Docker, anything else (the local provider's embedded cluster) none. */
 export const whereLogs = (part: string): string | null =>
-  part.endsWith('.service') ? `journalctl --user -u ${part}` : /^graphyard-[a-z0-9._-]+-(?:server|db)-1$/.test(part) ? `docker logs ${part}` : null;
+  part.endsWith('.service') ? `journalctl --user -u ${part}` : /^mainworks-[a-z0-9._-]+-(?:server|db)-1$/.test(part) ? `docker logs ${part}` : null;

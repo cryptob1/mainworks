@@ -25,7 +25,7 @@ const done = (key: string, title: string, mergeSha: string) => ({ id: key, key, 
 async function world(alertUrl: string) {
   const { root } = await gitRepo({ label: 'deploy-alerts-repo' });
   const home = await temporaryDirectory('deploy-alerts-home');
-  const config = loopConfig({ credentialFile: join(home, 'coordinator.token'), cliPath: '/bin/graphyard', run: { alertUrl } });
+  const config = loopConfig({ credentialFile: join(home, 'coordinator.token'), cliPath: '/bin/mainworks', run: { alertUrl } });
   return { root, config };
 }
 

@@ -3,7 +3,7 @@
 The detail the [getting-started guide](setup.md) leaves out.
 
 - `mainworks guide setup` prints every prerequisite check and fix; `mainworks doctor` verifies a host.
-- The `graphyard` command and `GRAPHYARD_*` settings still work, from before the rename to Mainworks.
+- The `mainworks` command and `MAINWORKS_*` settings still work, from before the rename to Mainworks.
 
 ## Prerequisites
 
@@ -51,7 +51,7 @@ The detail the [getting-started guide](setup.md) leaves out.
 - Batch gate trials and worker checks send it test shards first, falling back to the coordinator only when none is ready.
 - Add one with `mainworks host add you@HOST` in a terminal. It asks for that machine's sudo password once.
 - It creates the unprivileged `gy-compute` user (no sudo, not in the docker group) with rootless Docker.
-- It limits this machine's SSH key there to `graphyard-host-shim`: no shell.
+- It limits this machine's SSH key there to `mainworks-host-shim`: no shell.
 - On a CPU with turbo or boost, setup asks whether to keep turbo or boost off across reboots. Yes installs a boot unit that turns it off; no changes nothing.
 - Running `host add` again is a no-op. Later installs and releases update the helper without sudo.
 - When `dockerd-rootless-setuptool.sh` or `slirp4netns` are absent, setup fetches static copies into `gy-compute`'s home. The machine needs `curl`, `python3` and `git`.
@@ -89,7 +89,7 @@ The detail the [getting-started guide](setup.md) leaves out.
 
 ## Onboarding a project
 
-- Onboarded means main's `graphyard.json` declares `e2e.serve`, serving the real app on `$PORT`.
+- Onboarded means main's `mainworks.json` declares `e2e.serve`, serving the real app on `$PORT`.
 - Example serve: `{"command":"PORT=${PORT:-3000} npm start","url":"http://127.0.0.1:3000/","readySeconds":60}`.
 - It also declares a `featureMap`: name, path or command, and traps, such as `[{"name":"Home","url":"/","traps":[]}]`.
 - Every batch check and deploy check runs the feature map.
@@ -98,10 +98,10 @@ The detail the [getting-started guide](setup.md) leaves out.
 
 ## Your app's address and live deploys
 
-- Add `"app": { "url": "https://HOST.TAILNET.ts.net:PORT" }` to `graphyard.json` on main, never `127.0.0.1`, `localhost` or `::1`.
+- Add `"app": { "url": "https://HOST.TAILNET.ts.net:PORT" }` to `mainworks.json` on main, never `127.0.0.1`, `localhost` or `::1`.
 - The top bar then shows Open app, and Settings → Delivery shows the live commit and link.
 - Work counts a merge as shipped once the live commit contains it.
-- For apps deployed elsewhere (e.g. Railway), point `graphyard.json` at its version endpoint, answering a plain SHA or JSON `commit`/`sha`:
+- For apps deployed elsewhere (e.g. Railway), point `mainworks.json` at its version endpoint, answering a plain SHA or JSON `commit`/`sha`:
 
 ```json
 { "app": { "healthUrl": "https://your-app.example.com/version" } }
@@ -115,7 +115,7 @@ The detail the [getting-started guide](setup.md) leaves out.
 
 - Work's **Taste** feed shows recent deliveries with evidence.
 - **Looks good** records your call; **Send back** opens a follow-up item and proposed lesson.
-- Verified deploys publish `@cryptob1/graphyard` with npm OIDC provenance plus both GHCR images via Actions — no host publish token.
+- Verified deploys publish `@cryptob1/mainworks` with npm OIDC provenance plus both GHCR images via Actions — no host publish token.
 - `mainworks guide publishing` covers owner setup.
 
 ## Architecture map
@@ -134,7 +134,7 @@ The detail the [getting-started guide](setup.md) leaves out.
 - A merge keeps the largest contributor's id; the others are listed under `retired` with `merged_into`.
 - The loop posts each revision's document to `POST /api/architecture/graphs` (`document`, or `sameAs` an unchanged earlier revision). Revisions are immutable, so a repeat post stores nothing.
 - `GET /api/architecture?repository=` answers `served`, `shown` (the served revision or its nearest ancestor with a graph), `pending` (the served revision while its graph is missing), `rolledBackFrom`, `main` and the graph. `GET /api/architecture/blob?revision=&path=` answers a file at a revision.
-- Override in `graphyard.json`; a malformed entry becomes a document warning and extraction continues:
+- Override in `mainworks.json`; a malformed entry becomes a document warning and extraction continues:
 
 ```json
 { "architecture": { "exclude": ["scripts"], "components": [{ "name": "engine", "paths": ["src/engine", "src/engine.ts"], "kind": "module", "responsibility": "Runs the merge loop." }] } }

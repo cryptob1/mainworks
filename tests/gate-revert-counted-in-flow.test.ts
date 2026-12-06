@@ -124,7 +124,7 @@ test('integration:gate-revert-counted-in-flow — a batch gate revert writes the
 });
 
 test('integration:gate-revert-counted-in-flow — a record the control plane does not take is owed to the loop, whose next merge-writer step writes it, so the revert is still counted once', { timeout: 60_000 }, async () => {
-  const state = daemonStateSchema.parse({ version: 1, url: 'https://graphyard.example', repository });
+  const state = daemonStateSchema.parse({ version: 1, url: 'https://mainworks.example', repository });
   // The control plane does not answer the gate's first record, as it would not while it restarts; every later one it takes.
   let unanswered = true;
   const yard = await world(async (item, event) => {

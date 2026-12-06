@@ -11,7 +11,7 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 
 // GY-4269 / GY-4281: the file's one recorded trial failure (GY-4245's merge trial, 2026-11-29T15:23Z,
 // on a vish-msi-compute shard; its local rerun passed) was 'mainworks-local-fixture-shop.service'
-// where 'graphyard-local-fixture-shop.service' was expected. The test passes its own config home,
+// where 'mainworks-local-fixture-shop.service' was expected. The test passes its own config home,
 // but the local unit name read the shared HOME of the shard (whose ~/.config/mainworks made the
 // prefix 'mainworks') instead (fixed by GY-4258). Force that exact state deterministically — create
 // HOME/.config/mainworks with *_CONFIG_HOME unset before running tests/where-things-run-docs.test.ts

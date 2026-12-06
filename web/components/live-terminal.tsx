@@ -135,7 +135,7 @@ export default function LiveTerminal({ token, label, onSession, handle }: { toke
         writable = false; setHistoryReady(false);
         let opened = false, established = false, refused = false;
         const query = new URLSearchParams({ cols: String(terminal.cols), rows: String(terminal.rows) });
-        const attempt = socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/terminal?${query}`, ['graphyard', token]);
+        const attempt = socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/terminal?${query}`, ['mainworks', token]);
         socket.binaryType = 'arraybuffer';
         // GY-4404: an attempt whose upgrade is never answered is closed and retried, never waited on for
         // good: nothing else ever closes it, so the terminal sat at 'reconnecting' after a drop.

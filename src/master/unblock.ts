@@ -10,7 +10,7 @@ export const unblockAttempts = 3;
 /** How many times `master release` writes before a stale-revision refusal is reported (GY-4742). */
 export const releaseAttempts = 5;
 /**
- * The Idempotency-Key of one write: a caller's GRAPHYARD_REQUEST_ID on the first, suffixed on each
+ * The Idempotency-Key of one write: a caller's MAINWORKS_REQUEST_ID on the first, suffixed on each
  * retry since a retry binds a different revision; a fresh key when the caller names none.
  */
 export const attemptKey = (attempt: number, request = setting('REQUEST_ID'), action = 'unblock') => request ? (attempt > 1 ? `${request}:${action}-${attempt}` : request) : randomUUID();

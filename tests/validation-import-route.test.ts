@@ -48,7 +48,7 @@ const call = (path: string, actor: Principal, data?: unknown, key?: string) => a
 const imported = async (data: unknown, actor = producer) => { const result = await call('validation/import', actor, data); assert.equal(result.status, 200, JSON.stringify(result.body)); return result.body; };
 const hold = async (sha: string) => (await call(`validation/import/${sha}`, reader)).body.hold;
 const run = (sha: string, runId: string, cases: readonly Record<string, unknown>[], over: Record<string, unknown> = {}) =>
-  ({ format: 'graphyard-external-run-v1', producer: 'huck-engineer', runId, sha, cases, ...over });
+  ({ format: 'mainworks-external-run-v1', producer: 'huck-engineer', runId, sha, cases, ...over });
 const trace = 'https://huck.example/runs/r-1/checkout-guest/trace';
 
 test('unit:validation-import-route — binds-by-sha: POST /api/validation/import refuses a non-producer credential, a producer without external-runs:import, and a sha no candidate holds, and persists a producer run at a candidate head idempotently with every verdict, skipped kept, and its provenance', async () => {

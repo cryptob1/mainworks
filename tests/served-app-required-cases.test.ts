@@ -12,7 +12,7 @@ import { git, gitRepo } from './helpers/git-repo.js';
 
 // GY-2983: a served app is live-verified. Once the deploy unit's serve pass serves a new main, the
 // commit's own required E2E cases run against the served URL and the pass records the verdict for
-// that exact commit in .graphyard/served.json; master status's serving block reports the same. A
+// that exact commit in .mainworks/served.json; master status's serving block reports the same. A
 // failing case is the release health the master acts on: serving does not stop and nothing rolls
 // back.
 
@@ -47,7 +47,7 @@ const serveJs = [
   '  });',
   '}).listen(port, "127.0.0.1");',
 ].join('\n');
-/** The node application graphyard.json declares (GY-3201): built and started at the root, on the PORT the pass gives it. */
+/** The node application mainworks.json declares (GY-3201): built and started at the root, on the PORT the pass gives it. */
 const mainworksJson = JSON.stringify({ e2e: { serve: { command: 'node serve.js', url: 'http://127.0.0.1:43911/', readySeconds: 30 } }, featureMap: [{ name: 'Home', url: '/', traps: [] }], delivery: { mode: 'local', applications: [{ id: 'app', kind: 'node', directory: '.', build: 'node build.js', start: 'node serve.js' }] } });
 
 /** A minimal npm package and its lockfile, so the fixture's install is the npm ci a real app runs. */
@@ -61,7 +61,7 @@ const caseFile = (id: string, path: string) => `${JSON.stringify({ id, title: `T
 async function managedRepository(label: string) {
   const base = await temporaryDirectory(label);
   const root = join(base, 'checkout');
-  const { root: pusher, origin } = await gitRepo({ root: join(base, 'pusher'), origin: true, message: 'the app and its required cases', files: { 'package.json': packageJson, 'package-lock.json': packageLock, 'build.js': buildJs, 'serve.js': serveJs, 'e2e/cases/served-case-home.json': caseFile('served-case-home', '/'), 'e2e/cases/served-case-ready.json': caseFile('served-case-ready', '/ready'), 'graphyard.json': mainworksJson } });
+  const { root: pusher, origin } = await gitRepo({ root: join(base, 'pusher'), origin: true, message: 'the app and its required cases', files: { 'package.json': packageJson, 'package-lock.json': packageLock, 'build.js': buildJs, 'serve.js': serveJs, 'e2e/cases/served-case-home.json': caseFile('served-case-home', '/'), 'e2e/cases/served-case-ready.json': caseFile('served-case-ready', '/ready'), 'mainworks.json': mainworksJson } });
   git(base, 'clone', '-q', origin, root);
   return { root, pusher, push };
 }

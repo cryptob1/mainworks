@@ -34,7 +34,7 @@ async function mergedItem() {
 }
 
 async function report() {
-  const { config } = await loopConfigWithToken('master-status-shows-flow', { url, repository: 'owner/game', cliPath: '/bin/graphyard', hostId: 'test-host', masterAgentName: 'master', run: { masterHeartbeatMinutes: 240 } });
+  const { config } = await loopConfigWithToken('master-status-shows-flow', { url, repository: 'owner/game', cliPath: '/bin/mainworks', hostId: 'test-host', masterAgentName: 'master', run: { masterHeartbeatMinutes: 240 } });
   const { root } = await gitRepo({ label: 'master-status-shows-flow-root' });
   return masterStatusReport(root, config, masterApi, async (command, args) => isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [] }) : '') : `${'b'.repeat(40)}\n`);
 }

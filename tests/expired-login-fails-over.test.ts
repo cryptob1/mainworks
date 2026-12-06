@@ -24,8 +24,8 @@ import { loggedOutAttention } from '../src/cli/master-status.js';
 const HOST = 'machine-a';
 const clock = Date.parse('2026-10-24T07:00:00Z'); // 00:00 in America/Los_Angeles (PDT, UTC-7)
 const iso = (at: number) => new Date(at).toISOString();
-const MASTER = 'graphyard-master-project';
-const config = async () => (await loopConfigWithToken('master-limit', { cliPath: '/bin/graphyard' })).config;
+const MASTER = 'mainworks-master-project';
+const config = async () => (await loopConfigWithToken('master-limit', { cliPath: '/bin/mainworks' })).config;
 
 /** The control plane's registry, in memory: a master role on claude-c and codex, concurrency 1, with the live session the spent pane runs under. */
 async function registryFixture(single = false) {

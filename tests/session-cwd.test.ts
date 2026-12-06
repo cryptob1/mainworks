@@ -33,11 +33,11 @@ const at = '2026-09-24T10:00:00.000Z';
 const registerLaunch = async () => ({ launch: 'fixture-launch' });
 
 function work(overrides: Partial<Work> = {}): Work {
-  const candidate = { sha: H, baseSha: B, pr: 866, branch: 'graphyard/gy-866-7', author: 'implementer' };
+  const candidate = { sha: H, baseSha: B, pr: 866, branch: 'mainworks/gy-866-7', author: 'implementer' };
   return workFixture({ id: 'work-866', key: 'GY-866', title: 'Sessions start in their own checkout', priority: 0,
     criteria: [{ id: 'AC-1', text: 'Own checkout', proofs: ['unit:session-cwd-own-checkout'] }],
     stage: 'review', revision: 7, createdAt: at, updatedAt: at, stageEnteredAt: at, epoch: 1,
-    workspaces: [{ host: 'h', path: '/w/gy-866', branch: 'graphyard/gy-866-7', epoch: 1, owner: 'implementer' }], candidate, submission: { epoch: 1, pr: 866 },
+    workspaces: [{ host: 'h', path: '/w/gy-866', branch: 'mainworks/gy-866-7', epoch: 1, owner: 'implementer' }], candidate, submission: { epoch: 1, pr: 866 },
     observation: observationFixture(candidate), gates: [{ name: 'ready', passed: true, reasons: [] }, { name: 'build', passed: true, reasons: [] }, { name: 'review', passed: false, reasons: ['Independent approval of the current commit is required'] }], ...overrides });
 }
 const ready = () => work({ stage: 'ready', submission: null, candidate: null, observation: null, gates: [{ name: 'ready', passed: true, reasons: [] }] });
@@ -48,19 +48,19 @@ const ready = () => work({ stage: 'ready', submission: null, candidate: null, ob
  */
 async function installed() {
   const directory = await temporaryDirectory('session-cwd');
-  await writeFile(join(directory, '.gitignore'), '.graphyard/\n');
+  await writeFile(join(directory, '.gitignore'), '.mainworks/\n');
   await mkdir(join(directory, 'src'), { recursive: true });
   await mkdir(join(directory, 'tests'), { recursive: true });
   await mkdir(join(directory, 'bin'), { recursive: true });
   await writeFile(join(directory, 'src', 'loop.ts'), 'export const loop = 1;\n');
-  await writeFile(join(directory, 'bin', 'graphyard.mjs'), '#!/usr/bin/env node\n');
-  const { git, token } = await installedMaster('session-cwd', { repository: { root: directory }, input: { cliPath: join(directory, 'bin', 'graphyard.mjs'), herdrWorkspace: 'wC' } });
+  await writeFile(join(directory, 'bin', 'mainworks.mjs'), '#!/usr/bin/env node\n');
+  const { git, token } = await installedMaster('session-cwd', { repository: { root: directory }, input: { cliPath: join(directory, 'bin', 'mainworks.mjs'), herdrWorkspace: 'wC' } });
   const config = await loadMasterConfig(directory);
   // Session checkouts go to a durable root of the fixture's own, outside the data directory's shared
   // worktrees/, so a reclaim pass never sweeps the neighbouring roots every other run left there.
   await mkdir(join(dataDirectory(), 'session-cwd'), { recursive: true });
   const managed = await temporaryDirectory('root', join(dataDirectory(), 'session-cwd'));
-  await atomicPrivateWrite(join(directory, '.graphyard/master.json'), { ...config, approver: { id: 'graphyard-approver-project', credentialFile: await token('approver') }, operatorAgent: { id: 'graphyard-operator-project', credentialFile: await token('operator') }, run: { ...config.run, worktreeRoot: managed } });
+  await atomicPrivateWrite(join(directory, '.mainworks/master.json'), { ...config, approver: { id: 'mainworks-approver-project', credentialFile: await token('approver') }, operatorAgent: { id: 'mainworks-operator-project', credentialFile: await token('operator') }, run: { ...config.run, worktreeRoot: managed } });
   git('add', '.'); git('commit', '-q', '-m', 'base');
   const head = git('rev-parse', 'HEAD');
   const fullConfig = await loadMasterConfig(directory);
@@ -81,12 +81,12 @@ function herdr() {
   return { run, typed, tabs, pasted };
 }
 const paneCwd = (tab: string[]) => { const index = tab.indexOf('--cwd'); return index >= 0 ? tab[index + 1] : null; };
-/** The checkout the launch files were written in: the stem's path before its `.graphyard/launch/` segment. */
-const checkoutOfStem = (stem: string | null) => stem && stem.includes(`${sep}.graphyard${sep}launch${sep}`) ? stem.slice(0, stem.indexOf(`${sep}.graphyard${sep}launch${sep}`)) : null;
-/** Outside the coordinator checkout: another tree altogether, or Mainworks's own managed area under `.graphyard/`. */
+/** The checkout the launch files were written in: the stem's path before its `.mainworks/launch/` segment. */
+const checkoutOfStem = (stem: string | null) => stem && stem.includes(`${sep}.mainworks${sep}launch${sep}`) ? stem.slice(0, stem.indexOf(`${sep}.mainworks${sep}launch${sep}`)) : null;
+/** Outside the coordinator checkout: another tree altogether, or Mainworks's own managed area under `.mainworks/`. */
 const outsideCoordinator = (path: string, coordinatorRoot: string) => {
   const directory = resolve(path), base = resolve(coordinatorRoot);
-  return directory !== base && (!directory.startsWith(`${base}${sep}`) || directory.startsWith(`${base}${sep}.graphyard${sep}`));
+  return directory !== base && (!directory.startsWith(`${base}${sep}`) || directory.startsWith(`${base}${sep}.mainworks${sep}`));
 };
 
 /**

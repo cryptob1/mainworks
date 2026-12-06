@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -29,7 +30,7 @@ before(async () => {
   hosts = await shardHosts('gy-4880-hosts', ['box'], { [image]: `sha256:${'4880'.repeat(16)}` });
   repo = await shardRepository('gy-4880-repo', [], {
     'package.json': JSON.stringify({ name: 'fixture', type: 'module' }),
-    'graphyard.json': JSON.stringify({
+    'mainworks.json': JSON.stringify({
       delivery: { mode: 'local', applications: [{ id: 'app', kind: 'static', directory: 'public', build: null }] },
     }),
     'public/index.html': 'ok\n',
@@ -43,8 +44,8 @@ before(async () => {
     }),
   });
   restoreEnv = patchEnv({
-    GRAPHYARD_TRIAL_IMAGE: image,
-    GRAPHYARD_STANDIN_NODE_MODULES: join(repository, 'node_modules'),
+    MAINWORKS_TRIAL_IMAGE: image,
+    MAINWORKS_STANDIN_NODE_MODULES: join(repository, 'node_modules'),
     PATH: `${hosts.bin}:${process.env.PATH}`,
   });
 });
@@ -75,9 +76,9 @@ test('integration:gy-4880-e2e-root-off-var-tmp — remote run-e2e mounts its sho
   const creates = await dockerCreates(hosts.state('box'));
   const argv = creates.at(-1)!;
   const envEntries = argv.filter((_, i) => argv[i - 1] === '--env');
-  const rootEnv = envEntries.find(entry => entry.startsWith('MAINWORKS_E2E_ROOT='));
-  assert.ok(rootEnv, `expected MAINWORKS_E2E_ROOT in container env: ${JSON.stringify(envEntries)}`);
-  const containerRoot = rootEnv.slice('MAINWORKS_E2E_ROOT='.length);
+  const rootEnv = envEntries.find(entry => entry.startsWith((legacyPrefix + "_E2E_ROOT=")));
+  assert.ok(rootEnv, `expected ${legacyPrefix}_E2E_ROOT in container env: ${JSON.stringify(envEntries)}`);
+  const containerRoot = rootEnv.slice((legacyPrefix + "_E2E_ROOT=").length);
   const mounts = argv.filter((_, i) => argv[i - 1] === '--mount');
   assert.ok(
     mounts.some(mount => mount.startsWith('type=bind,src=') && mount.endsWith(`,dst=${containerRoot}`)),
@@ -106,7 +107,7 @@ test('integration:gy-4880-e2e-root-off-var-tmp — remote run-e2e mounts its sho
 test('unit:gy-4880-catalog-local-stays-local — shardedCatalog runHere marks local-only diagnostic shards localOnly so runMergeTrial does not bounce them to a remote host', async () => {
   const trialCalls: { e2e: string[]; localOnly?: boolean }[] = [];
   const files: Record<string, string> = {
-    'graphyard.json': JSON.stringify({ delivery: { mode: 'local', applications: [] } }),
+    'mainworks.json': JSON.stringify({ delivery: { mode: 'local', applications: [] } }),
     'tests/helpers/timing-baseline.json': JSON.stringify({ files: {} }),
     'e2e/cases/needs-docker.json': JSON.stringify({
       id: 'needs-docker', title: 'Uses docker and /var/tmp', tags: ['isolation', 'trial'], target: 'any', required: false,

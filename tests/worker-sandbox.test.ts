@@ -26,7 +26,7 @@ import { patchEnv } from './helpers/env.js';
 // `mainworks sync` failed at `git fetch` and the item presented as a ready-gate refusal.
 
 const exec = promisify(execFile);
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const coordinatorToken = 'coordinator-token-'.padEnd(40, 'x');
 const workerToken = 'worker-token-'.padEnd(40, 'x');
 const codexInstalled = spawnSync('codex', ['--version'], { stdio: 'ignore' }).status === 0;
@@ -35,8 +35,8 @@ const codexInstalled = spawnSync('codex', ['--version'], { stdio: 'ignore' }).st
 async function linkedWorktree(name = 'GY-1-1') {
   const root = await realpath(await temporaryDirectory('sandbox'));
   const { root: main } = await gitRepo({ root: join(root, 'repo'), files: { 'README.md': '# Fixture\n' }, origin: true });
-  const worktree = join(main, '.graphyard/worktrees', name);
-  git(main, 'worktree', 'add', '-q', '-b', `graphyard/${name.toLowerCase()}`, worktree);
+  const worktree = join(main, '.mainworks/worktrees', name);
+  git(main, 'worktree', 'add', '-q', '-b', `mainworks/${name.toLowerCase()}`, worktree);
   return { root, main, worktree, gitDir: join(main, '.git/worktrees', name), commonDir: join(main, '.git') };
 }
 const addedDirectories = (args: string[], cwd: string) => args.flatMap((arg, index) => arg === '--add-dir' ? [resolve(cwd, args[index + 1])] : []);
@@ -94,7 +94,7 @@ function codexLikeSandbox(calls: string[][]): SandboxExec {
     const script = args.slice(args.indexOf('--') + 1), paths = script.slice(4);
     for (const path of paths) {
       const allowed = writable.some(root => path === root || path.startsWith(`${root}/`)) && !protectedDirs.some(dir => path === dir || path.startsWith(`${dir}/`));
-      if (!allowed) throw Object.assign(new Error('Command failed: codex sandbox'), { status: 3, stdout: `unwritable\t${path}\tsh: 1: cannot create ${path}/.graphyard-sandbox-probe-1: Read-only file system\n`, stderr: '' });
+      if (!allowed) throw Object.assign(new Error('Command failed: codex sandbox'), { status: 3, stdout: `unwritable\t${path}\tsh: 1: cannot create ${path}/.mainworks-sandbox-probe-1: Read-only file system\n`, stderr: '' });
     }
     return execFileSync(script[0], script.slice(1), { cwd: options.cwd, encoding: 'utf8' });
   };
@@ -105,7 +105,7 @@ async function dispatchFixture() {
   const credentialDirectory = await temporaryDirectory('sandbox-credentials');
   const credential = join(credentialDirectory, 'worker.token'); await writeFile(credential, workerToken, { mode: 0o600 });
   git(fixture.main, 'remote', 'set-url', 'origin', 'https://github.com/owner/project.git');
-  await installedMaster('worker-sandbox', { root: fixture.main, input: { url: 'https://graphyard.example', token: coordinatorToken, cliPath: launcher, credentialDirectory } });
+  await installedMaster('worker-sandbox', { root: fixture.main, input: { url: 'https://mainworks.example', token: coordinatorToken, cliPath: launcher, credentialDirectory } });
   const profile: WorkerProfile = { name: 'launch', principal: 'worker-a', agentName: 'eng-a', mode: 'launch', kind: 'codex', credentialFile: credential, agentArgs: [], approvals: 'auto', environment: {} };
   const item = workFixture({ key: 'GY-7', criteria: [{ id: 'AC-1', text: 'Specified work', proofs: ['e2e:fixture'] }] });
   const { probe } = registryFixture((await loadMasterConfig(fixture.main)).hostId!, ['codex']);
@@ -159,7 +159,7 @@ test('unit:codex-grant-includes-common-git-dir — a linked worktree\'s codex la
   const granted = addedDirectories(args, fixture.worktree);
   assert.ok(granted.includes(fixture.commonDir), `--add-dir names ${fixture.commonDir}: ${args.join(' ')}`);
   assert.ok(args.includes('../../../.git'), 'its relative form keeps the launch line short');
-  const shared = [fixture.commonDir, ...['objects', 'refs/remotes', 'logs/refs/remotes', 'refs/heads/graphyard', 'logs/refs/heads/graphyard'].map(path => join(fixture.commonDir, path))];
+  const shared = [fixture.commonDir, ...['objects', 'refs/remotes', 'logs/refs/remotes', 'refs/heads/mainworks', 'logs/refs/heads/mainworks'].map(path => join(fixture.commonDir, path))];
   assert.deepEqual(granted, [fixture.gitDir, ...shared], 'the admin directory (FETCH_HEAD, index, HEAD), the common directory, and the shared paths, each once');
   // A shared path that does not exist is not granted: the confinement re-exposes only existing ones.
   await rm(join(fixture.commonDir, 'logs/refs/remotes'), { recursive: true, force: true });
@@ -230,15 +230,15 @@ async function fakeServer(item: () => any, blocked: any[]) {
       res.end(JSON.stringify(item()));
     });
   });
-  const env: NodeJS.ProcessEnv = { ...process.env, GRAPHYARD_URL: url, GRAPHYARD_TOKEN: 'test-only', GRAPHYARD_HERDR_AGENT_KIND: 'codex' };
-  for (const name of ['GRAPHYARD_TOKEN_FILE', 'GRAPHYARD_REQUEST_ID', 'HERDR_ENV', 'GRAPHYARD_GENERATED_FILES']) delete env[name];
+  const env: NodeJS.ProcessEnv = { ...process.env, MAINWORKS_URL: url, MAINWORKS_TOKEN: 'test-only', MAINWORKS_HERDR_AGENT_KIND: 'codex' };
+  for (const name of ['MAINWORKS_TOKEN_FILE', 'MAINWORKS_REQUEST_ID', 'HERDR_ENV', 'MAINWORKS_GENERATED_FILES']) delete env[name];
   return { env, close: close };
 }
 
 test('integration:environment-failure-attributed — a sync that fails on a read-only path records a blocker naming the sandbox and the path, and the item presents as the environment', async () => {
   const fixture = await linkedWorktree('GY-1-1');
   const item = workFixture({ id: 'w1', stage: 'build', lease: { owner: 'worker-a', epoch: 1, expiresAt: new Date(Date.now() + 60_000).toISOString() },
-    workspaces: [{ epoch: 1, host: 'h', path: fixture.worktree, branch: 'graphyard/gy-1-1' }] } as never);
+    workspaces: [{ epoch: 1, host: 'h', path: fixture.worktree, branch: 'mainworks/gy-1-1' }] } as never);
   const blocked: any[] = [];
   const server = await fakeServer(() => item, blocked);
   // The merge refused as the Codex sandbox refused `git fetch` on GY-80 and GY-100 (sync fetches nothing now).

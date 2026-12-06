@@ -34,7 +34,7 @@ function awaitingDraft(key: string, minutesAgo: number): Work {
 
 async function makeConfig() {
   const directory = await temporaryDirectory('planner-cooldown-with-drafts-awaiting');
-  await mkdir(join(directory, '.graphyard'), { recursive: true });
+  await mkdir(join(directory, '.mainworks'), { recursive: true });
   return plannerMasterConfig(directory, {
     repository: 'owner/planner-cooldown-with-drafts-awaiting',
     workers: 4,

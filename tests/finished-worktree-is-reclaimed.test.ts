@@ -22,14 +22,14 @@ const HOST = 'loop-host';
 const scratchBytes = 5 * 1024 * 1024;
 
 test('e2e:finished-worktree-is-reclaimed — a done item\'s working copy with 5 MB of scratch is gone within two cycles and the reported disk figure falls by at least that much; an earlier attempt goes, the live one stays', async () => {
-  const { root: install, git } = await gitRepo({ label: 'finished-worktree-install', files: { '.gitignore': '.graphyard/\n' } });
-  const worktrees = join(install, '.graphyard', 'worktrees');
+  const { root: install, git } = await gitRepo({ label: 'finished-worktree-install', files: { '.gitignore': '.mainworks/\n' } });
+  const worktrees = join(install, '.mainworks', 'worktrees');
   // The stub Builder: a checkout of its attempt that leaves 5 MB of scratch behind, as a test run does.
   const build = async (key: string, epoch: number) => {
     const path = join(worktrees, `${key}-${epoch}`);
-    git('worktree', 'add', '-q', '-b', `graphyard/${key.toLowerCase()}-${epoch}`, path);
-    await mkdir(join(path, '.graphyard', 'scratch'), { recursive: true });
-    await writeFile(join(path, '.graphyard', 'scratch', 'leftover'), Buffer.alloc(scratchBytes, 1));
+    git('worktree', 'add', '-q', '-b', `mainworks/${key.toLowerCase()}-${epoch}`, path);
+    await mkdir(join(path, '.mainworks', 'scratch'), { recursive: true });
+    await writeFile(join(path, '.mainworks', 'scratch', 'leftover'), Buffer.alloc(scratchBytes, 1));
     return path;
   };
   const finished = await build('GY-1', 1), earlier = await build('GY-2', 1), current = await build('GY-2', 2);
@@ -42,7 +42,7 @@ test('e2e:finished-worktree-is-reclaimed — a done item\'s working copy with 5 
   let work: unknown[] = [building, reworked];
 
   const { config } = await loopConfigWithToken('finished-worktree-credentials', {
-    url: 'http://127.0.0.1:5', repository: 'owner/finished-worktree', hostId: HOST, masterAgentName: 'graphyard-master-finished',
+    url: 'http://127.0.0.1:5', repository: 'owner/finished-worktree', hostId: HOST, masterAgentName: 'mainworks-master-finished',
     run: { worktreeRoot: await temporaryDirectory('finished-worktree-root') },
   }, `${'c'.repeat(40)}\n`);
   const snapshot = async () => ({ work: work as Work[], now: new Date().toISOString() });

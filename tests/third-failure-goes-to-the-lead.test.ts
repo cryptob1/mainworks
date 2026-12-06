@@ -26,7 +26,7 @@ test(`${proof} — three refusals of any cause (excluding base-moved conflicts) 
   setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
   engine.operatorAuthorizer = async (_db, _now, actor) => actor;
 
-  const master: Principal = { id: 'graphyard-master-project-operator', role: 'operator-agent', scope: { repositories: ['owner/project'], workItems: ['*'] } };
+  const master: Principal = { id: 'mainworks-master-project-operator', role: 'operator-agent', scope: { repositories: ['owner/project'], workItems: ['*'] } };
   const builder: Principal = { id: 'mainworks-stub-builder', role: 'worker' };
 
   let work = await engine.execute(master, 'create', null, {
@@ -42,7 +42,7 @@ test(`${proof} — three refusals of any cause (excluding base-moved conflicts) 
     name: 'stub-builder', principal: builder.id, agentName: 'builder-stub', mode: 'launch', kind: 'codex',
     credentialFile: join(dir, 'builder.token'), agentArgs: [], approvals: 'auto', environment: {},
   };
-  const config = loopConfig({ credentialFile: join(dir, 'coordinator.token'), cliPath: '/bin/graphyard', hostId: 'test-host', masterAgentName: 'master', workers: [worker], run: { masterHeartbeatMinutes: 240 }, githubAppId: undefined });
+  const config = loopConfig({ credentialFile: join(dir, 'coordinator.token'), cliPath: '/bin/mainworks', hostId: 'test-host', masterAgentName: 'master', workers: [worker], run: { masterHeartbeatMinutes: 240 }, githubAppId: undefined });
 
   let now = Date.now();
   const iso = () => new Date(now).toISOString();
@@ -59,7 +59,7 @@ test(`${proof} — three refusals of any cause (excluding base-moved conflicts) 
     dispatch: async (item) => {
       const brief = reworkBriefSection(item, appliedReworkBrief(item));
       const claimed = await engine.execute(builder, 'claim', item.id, {}, randomUUID());
-      await engine.execute(builder, 'workspace', item.id, { epoch: claimed.epoch, host: 'test-host', path: join(dir, `wt-${claimed.epoch}`), branch: `graphyard/${item.key.toLowerCase()}-1` }, randomUUID());
+      await engine.execute(builder, 'workspace', item.id, { epoch: claimed.epoch, host: 'test-host', path: join(dir, `wt-${claimed.epoch}`), branch: `mainworks/${item.key.toLowerCase()}-1` }, randomUUID());
       await engine.execute(builder, 'submit', item.id, { epoch: claimed.epoch, pr: 42 }, randomUUID());
       launches.push({ epoch: claimed.epoch, brief });
       return { epoch: claimed.epoch };

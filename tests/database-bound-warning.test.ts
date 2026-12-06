@@ -39,7 +39,7 @@ test('unit:health-warns-at-80-percent-of-database-bound — past 80% of the boun
 
   const directory = await temporaryDirectory('database-bound-warning');
   const { root } = await gitRepo({ root: join(directory, 'checkout') });
-  const config = loopConfig({ credentialFile: join(directory, 'coordinator.token'), cliPath: '/bin/graphyard', hostId: 'test-host', masterAgentName: 'master' });
+  const config = loopConfig({ credentialFile: join(directory, 'coordinator.token'), cliPath: '/bin/mainworks', hostId: 'test-host', masterAgentName: 'master' });
   const status = (warning: string | null) => masterStatusReport(root, config, async (path: string) => path === 'database-bound' ? { warning } : { work: [], now: new Date().toISOString() }, async () => '');
   const shown = (await status(line)).attention.filter((entry: any) => (entry.text ?? entry) === line);
   assert.equal(shown.length, 1, 'master status shows the line once');

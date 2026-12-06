@@ -44,7 +44,7 @@ test(`${proof} — files a three-draft chain and dispatches each stage only afte
       assert.equal(assigned?.key, expected.key, 'dispatch follows dependency order');
       assert.equal((await pull()).assigned, null, 'the next stage cannot dispatch while its predecessor builds');
       git(world.checkout, 'fetch', '-q', 'origin', 'main');
-      const branch = `graphyard/chain-${index}-1`;
+      const branch = `mainworks/chain-${index}-1`;
       const checkout = await temporaryDirectory(`stage-${index}`, world.root);
       git(world.checkout, 'worktree', 'add', '-qb', branch, checkout, 'origin/main');
       await writeFile(join(checkout, `stage-${index}.txt`), `Stage ${index}\n`);

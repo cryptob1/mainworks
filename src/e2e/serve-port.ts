@@ -6,5 +6,5 @@ export async function resolveServePort<T extends E2eServe>(serve: T, env: Record
   if (!serve.url.includes('{port}') && !serve.command.includes('{port}')) return { serve, env };
   const port = String(await freePort());
   return { serve: { ...serve, url: serve.url.replaceAll('{port}', port), command: serve.command.replaceAll('{port}', port) },
-    env: { ...env, PORT: port, MAINWORKS_SERVE_PORT: port, GRAPHYARD_E2E_SERVE_PORT: port } };
+    env: { ...env, PORT: port, MAINWORKS_SERVE_PORT: port, MAINWORKS_E2E_SERVE_PORT: port } };
 }

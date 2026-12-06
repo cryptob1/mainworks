@@ -29,7 +29,7 @@ async function createItem(workers: HeadlessWorkers, title: string) {
 
 test('unit:builder-signed-out-relaunches — a Builder login refusal after startup moves the work without charging a failure, and a fresh login restores the account', { timeout: 120_000 }, async () => {
   const workers = await headlessWorkers('builder-signed-out', 120, 'builder-late', false);
-  const coordinator = { id: 'graphyard-master', role: 'coordinator' as const };
+  const coordinator = { id: 'mainworks-master', role: 'coordinator' as const };
   try {
     await workers.configure([
       { name: 'signed-out', kind: 'cursor', wait: true, smokePass: true,
@@ -151,7 +151,7 @@ test('unit:builder-signed-out-relaunches — an adopted Builder holds its accoun
       sessionScreen: effects.sessionScreen,
       holdSignedOutWorker: effects.holdSignedOutWorker,
       recordSession: async (item, handle) => {
-        const result = await workers.api({ id: 'graphyard-master', role: 'coordinator' }, 'POST', `work/${item.id}/session`, handle);
+        const result = await workers.api({ id: 'mainworks-master', role: 'coordinator' }, 'POST', `work/${item.id}/session`, handle);
         assert.equal(result.status, 200, JSON.stringify(result.body));
       },
       dispatch: async () => { next = await workers.dispatch(await workers.stored(work.id), startupOn()); return next; },

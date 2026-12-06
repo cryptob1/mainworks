@@ -75,14 +75,14 @@ export const globSurface = (pattern: string) => {
 
 // ---- The policy in force for this process --------------------------------------------------------
 
-/** The deployment variable the control plane reads the policy from, as compact JSON of graphyard.json's `risk`, `e2e` and `release`. */
-export const repositoryPolicyVariable = 'GRAPHYARD_REPOSITORY_POLICY' as const;
+/** The deployment variable the control plane reads the policy from, as compact JSON of mainworks.json's `risk`, `e2e` and `release`. */
+export const repositoryPolicyVariable = 'MAINWORKS_REPOSITORY_POLICY' as const;
 /** The committed file the policy is read from when the variable is unset. */
-export const configFile = 'graphyard.json';
+export const configFile = 'mainworks.json';
 
-export type Source = 'environment' | 'graphyard.json' | 'default';
+export type Source = 'environment' | 'mainworks.json' | 'default';
 
-/** The `risk`, `e2e`, `release` and `product` sections of a parsed graphyard.json. */
+/** The `risk`, `e2e`, `release` and `product` sections of a parsed mainworks.json. */
 export const policySections = (config: Record<string, unknown> | null | undefined) =>
   Object.fromEntries(['risk', 'e2e', 'release', 'product', 'gate'].filter(key => config?.[key] !== undefined).map(key => [key, config![key]]));
 

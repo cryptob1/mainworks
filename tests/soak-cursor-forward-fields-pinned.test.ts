@@ -20,7 +20,7 @@ test('unit:soak-cursor-forward-fields-pinned — a pending verification read fin
   // Preserve the fixture's own imports when running it from an isolated temporary directory.
   source = source.replace(/from '([^']+)'/g, (match, specifier: string) => specifier.startsWith('.')
     ? `from '${new URL(specifier, fixture).href}'` : match);
-  source = source.replace("new URL('../bin/graphyard.mjs', import.meta.url)", `new URL('${new URL('../bin/graphyard.mjs', fixture).href}')`);
+  source = source.replace("new URL('../bin/mainworks.mjs', import.meta.url)", `new URL('${new URL('../bin/mainworks.mjs', fixture).href}')`);
   const directory = await temporaryDirectory('soak-cursor-pin');
   await writeFile(join(directory, 'package.json'), JSON.stringify({ type: 'module' }));
   const file = join(directory, 'pin.test.ts');

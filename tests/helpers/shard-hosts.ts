@@ -1,4 +1,5 @@
-// GY-3412: hosts for remote shard runs. Every host runs the real graphyard-host-shim, exactly as
+import { legacyPrefix } from "../../bin/legacy-names.mjs";
+// GY-3412: hosts for remote shard runs. Every host runs the real mainworks-host-shim, exactly as
 // `mainworks host prepare` installs it, in its own home; only Docker is a stand-in, keeping its images
 // and containers in a state file, logging each call, and running a container's command in its working
 // directory — under `unshare -cn` (no network, nonroot as `--user 1000:0`) when it was created with --network=none, and with a
@@ -245,7 +246,7 @@ elif command == 'run':
             tar.extractall(os.path.join(warm_dir, 'harness'), members=[m for m in tar if m.name.split('/')[0] != 'node_modules'])
         if not os.path.lexists(os.path.join(warm_dir, 'harness', 'node_modules')):
             os.symlink(${JSON.stringify(harnessModules)}, os.path.join(warm_dir, 'harness', 'node_modules'))
-        s['containers'][name] = {'warm': warm_dir, 'deps': s['deps'].get(base) or os.environ.get('GRAPHYARD_STANDIN_NODE_MODULES')}
+        s['containers'][name] = {'warm': warm_dir, 'deps': s['deps'].get(base) or os.environ.get('MAINWORKS_STANDIN_NODE_MODULES')}
         save()
         sys.exit(0)
     if data:
@@ -260,7 +261,7 @@ elif command == 'run':
                     os.makedirs(os.path.join(warm_dir, 'dist'), exist_ok=True)
                     os.makedirs(os.path.join(warm_dir, 'compile-cache'), exist_ok=True)
                     tar.extractall(build)
-                    nm = os.environ.get('GRAPHYARD_STANDIN_NODE_MODULES')
+                    nm = os.environ.get('MAINWORKS_STANDIN_NODE_MODULES')
                     if nm and os.path.isdir(nm):
                         if not os.path.lexists(os.path.join(build, 'node_modules')):
                             os.symlink(nm, os.path.join(build, 'node_modules'))
@@ -276,12 +277,12 @@ elif command == 'run':
                     m = re.search(r"printf '%s\\\\n' '?([0-9a-f]{40})'? > (?:/home/node)?/warm/commit", ' '.join(args))
                     if m:
                         open(os.path.join(warm_dir, 'commit'), 'w').write(m.group(1) + '\\n')
-                    subprocess.check_call(['node', 'bin/graphyard.mjs', '--help'], cwd=build, stdout=subprocess.DEVNULL,
+                    subprocess.check_call(['node', 'bin/mainworks.mjs', '--help'], cwd=build, stdout=subprocess.DEVNULL,
                                           env={**os.environ, 'NODE_COMPILE_CACHE': os.path.join(warm_dir, 'compile-cache')})
                     shutil.rmtree(build, ignore_errors=True)
         except tarfile.TarError:
             pass
-    s['containers'][name] = {'warm': warm_dir, 'deps': os.environ.get('GRAPHYARD_STANDIN_NODE_MODULES')}
+    s['containers'][name] = {'warm': warm_dir, 'deps': os.environ.get('MAINWORKS_STANDIN_NODE_MODULES')}
     save()
 elif command == 'commit':
     import hashlib, shutil
@@ -366,7 +367,7 @@ elif command == 'create':
         sys.exit('Unable to find image ' + repr(image_name) + ' locally')
     warm_dir = s['warm'].get(image_name)
     if warm_dir and os.path.isdir(warm_dir):
-        env['GRAPHYARD_WARM_DIR'] = warm_dir
+        env['MAINWORKS_WARM_DIR'] = warm_dir
         if os.path.isdir(os.path.join(warm_dir, 'compile-cache')) and 'NODE_COMPILE_CACHE' not in env:
             env['NODE_COMPILE_CACHE'] = os.path.join(warm_dir, 'compile-cache')
     if '--tmpfs' in args and os.path.exists(os.path.join(STATE, 'tmpfs-tmp')):
@@ -388,7 +389,7 @@ elif command == 'create':
         # GY-4920, GY-4944: the stand-in's image contents, state, host bin and (when writable) fixture root are host paths,
         # which Docker would keep visible; when a mapped bind covers one (the /mnt shard root, while TMPDIR is /mnt/s-…), bind it back.
         # A warm dist entry links into the warm directory it was built in; bind that whole directory, so the bundle finds its node_modules beside it.
-        nm = s['deps'].get(image_name) or os.environ.get('GRAPHYARD_STANDIN_NODE_MODULES')
+        nm = s['deps'].get(image_name) or os.environ.get('MAINWORKS_STANDIN_NODE_MODULES')
         host_bin = os.path.join(os.path.dirname(STATE), 'bin')
         own = [STATE, host_bin] + ([FIXTURE_ROOT] if FIXTURE_ROOT and not readonly else []) + ([nm] if nm else []) + ([os.path.dirname(os.path.dirname(os.path.realpath(os.path.join(warm_dir, 'dist', entry)))) for entry in ('cli.mjs', 'server.mjs')] if warm_dir else [])
         covers = [bind[2] for bind in binds if bind[1] != bind[2]]
@@ -402,8 +403,8 @@ elif command == 'create':
         for flag, value in zip(args, args[1:]):
             if flag == '--mount':
                 mount = dict(part.split('=', 1) for part in value.split(',') if '=' in part)
-                if mount.get('src') and mount.get('dst') and mount['src'] != mount['dst'] and env.get('MAINWORKS_E2E_ROOT') == mount['dst']:
-                    env['MAINWORKS_E2E_ROOT'] = mount['src']
+                if mount.get('src') and mount.get('dst') and mount['src'] != mount['dst'] and env.get('${legacyPrefix}_E2E_ROOT') == mount['dst']:
+                    env['${legacyPrefix}_E2E_ROOT'] = mount['src']
     cname = args[args.index('--name') + 1]
     cmd_words = isolate + [args[at + 1]] + args[at + 3:]
     deps_dir = s['deps'].get(image_name)
@@ -417,7 +418,7 @@ elif command == 'create':
     script = (
         '#!/bin/sh\\n'
         + 'printf "%s\\n" "$$" > ' + q(os.path.join(cdir, cname + '.pid')) + '\\n'
-        + 'nm="\${GRAPHYARD_STANDIN_NODE_MODULES:-' + (deps_dir or '') + '}"\\n'
+        + 'nm="\${MAINWORKS_STANDIN_NODE_MODULES:-' + (deps_dir or '') + '}"\\n'
         + 'if [ -n "$nm" ] && [ -d "$nm" ] && [ -L ' + q(nm_link) + ' ]; then\\n'
         + '  t=$(readlink ' + q(nm_link) + ')\\n'
         + '  if [ "$t" = /deps/node_modules ] || [ "$t" = /home/node/deps/node_modules ]; then rm -f ' + q(nm_link) + ' && ln -s "$nm" ' + q(nm_link) + '; fi\\n'
@@ -431,7 +432,7 @@ elif command == 'create':
 elif command == 'start':
     import subprocess
     container = s['containers'][args[-1]]
-    nm = container.get('deps') or os.environ.get('GRAPHYARD_STANDIN_NODE_MODULES')
+    nm = container.get('deps') or os.environ.get('MAINWORKS_STANDIN_NODE_MODULES')
     nm_link = os.path.join(container['workdir'], 'node_modules')
     if nm and os.path.isdir(nm) and os.path.islink(nm_link) and os.readlink(nm_link) in ('/deps/node_modules', '/home/node/deps/node_modules'):
         os.unlink(nm_link)
@@ -455,7 +456,7 @@ export const fixtureShim = (script: string, root: string) => {
   if (!existsSync(stat)) writeFileSync(stat, 'cpu  100 0 50 900 0 0 0 0 0 0\n');
   if (!existsSync(meminfo)) writeFileSync(meminfo, 'MemTotal:       32768000 kB\nMemAvailable:   24576000 kB\n');
   if (!existsSync(memoryPressure)) writeFileSync(memoryPressure, 'some avg10=0.00 avg60=0.00 avg300=0.00 total=0\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n');
-  return script.replaceAll('/etc/ssh/graphyard_helper_signers', join(root, 'mainworks-helper-signers'))
+  return script.replaceAll('/etc/ssh/mainworks_helper_signers', join(root, 'mainworks-helper-signers'))
     .replaceAll('/sys/class/hwmon', join(root, 'hwmon'))
     .replaceAll('/proc/loadavg', loadavg)
     .replaceAll('/proc/stat', stat)
@@ -483,12 +484,12 @@ export function buildPreGy3914Shim(root: string, verbs: string, digestChar: stri
   );
   if (v1ImageOnly) {
     script = script.replace(
-      /warm_image = r'\^graphyard-warm:\[0-9a-f\]\{12\}-\(\?:\\?\[0-9a-f\]\{12\}\|none\)\(\?:-\[0-9a-f\]\{12\}\)\?\$'/,
-      "warm_image = r'^graphyard-warm:[0-9a-f]{12}-(?:[0-9a-f]{12}|none)$'",
+      /warm_image = r'\^mainworks-warm:\[0-9a-f\]\{12\}-\(\?:\\?\[0-9a-f\]\{12\}\|none\)\(\?:-\[0-9a-f\]\{12\}\)\?\$'/,
+      "warm_image = r'^mainworks-warm:[0-9a-f]{12}-(?:[0-9a-f]{12}|none)$'",
     );
     script = script.replace(
-      /\^graphyard-warm:\[0-9a-f\]\{12\}-\(\?:\[0-9a-f\]\{12\}\|none\)\(\?:-\[0-9a-f\]\{12\}\)\?\$/,
-      '^graphyard-warm:[0-9a-f]{12}-(?:[0-9a-f]{12}|none)$',
+      /\^mainworks-warm:\[0-9a-f\]\{12\}-\(\?:\[0-9a-f\]\{12\}\|none\)\(\?:-\[0-9a-f\]\{12\}\)\?\$/,
+      '^mainworks-warm:[0-9a-f]{12}-(?:[0-9a-f]{12}|none)$',
     );
   }
   return script;
@@ -498,7 +499,7 @@ export interface ShardHostsFixture { root: string; bin: string; shim: string; lo
 
 /** Hosts `names`, each with its own home and Docker state, reached as gy-compute@NAME through the ssh on `bin`; this machine's Docker holds `images` (name to id). */
 export async function shardHosts(label: string, names: string[], images: Record<string, string> = {}): Promise<ShardHostsFixture> {
-  const root = await temporaryDirectory(label), bin = join(root, 'bin'), shim = join(root, 'graphyard-host-shim'), localState = join(root, 'local-docker');
+  const root = await temporaryDirectory(label), bin = join(root, 'bin'), shim = join(root, 'mainworks-host-shim'), localState = join(root, 'local-docker');
   await mkdir(bin, { recursive: true });
   await executable(shim, fixtureShim(hostShimScript, root));
   await executable(join(bin, 'docker'), dockerStandIn(localState, root));
@@ -543,13 +544,13 @@ if [ -n "$setenvs" ]; then
   for kv in $setenvs; do
     [ -n "$kv" ] || continue
     k="\${kv%%=*}"; v="\${kv#*=}"
-    if /usr/bin/grep -Eq "^[[:space:]]*AcceptEnv[[:space:]].*\\b\${k}\\b" "$dir/etc/ssh/sshd_config" "$dir/etc/ssh/sshd_graphyard_config" 2>/dev/null; then
+    if /usr/bin/grep -Eq "^[[:space:]]*AcceptEnv[[:space:]].*\\b\${k}\\b" "$dir/etc/ssh/sshd_config" "$dir/etc/ssh/sshd_mainworks_config" 2>/dev/null; then
       export "$k"="$v"
     fi
   done
   unset IFS
 fi
-cd "$dir/home" && export HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" GRAPHYARD_HOST_FLOOR_GB=0
+cd "$dir/home" && export HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" MAINWORKS_HOST_FLOOR_GB=0
 # GY-3834: FAKE_SSH_KEY names another install's key, which reaches only the command its authorized_keys line forces.
 if [ -n "$FAKE_SSH_KEY" ]; then
   line=$(grep -F "$FAKE_SSH_KEY" "$HOME/.ssh/authorized_keys" 2>/dev/null | head -n 1)
@@ -595,7 +596,7 @@ export async function shardRepository(label: string, files: readonly string[], e
   const { root, head: sha } = await gitRepo({ label, message: 'fixture', files: {
     'package.json': JSON.stringify({ name: 'fixture', scripts: { build: 'true' } }),
     'package-lock.json': JSON.stringify({ name: 'fixture', lockfileVersion: 3, packages: {} }),
-    'graphyard.json': JSON.stringify({ delivery: { mergeGate: { perCandidate: [], preMerge: [{ check: 'test', command: 'node scripts/tests.mjs', source: 'script', reason: 'fixture', selection: { command: 'node scripts/select.mjs', pattern: '^tests/[\\w./-]+\\.test\\.ts$' } }] } } }),
+    'mainworks.json': JSON.stringify({ delivery: { mergeGate: { perCandidate: [], preMerge: [{ check: 'test', command: 'node scripts/tests.mjs', source: 'script', reason: 'fixture', selection: { command: 'node scripts/select.mjs', pattern: '^tests/[\\w./-]+\\.test\\.ts$' } }] } } }),
     'scripts/select.mjs': '', 'scripts/tests.mjs': shardRunner,
     ...Object.fromEntries(files.map(file => [file, 'fixture\n'])),
     ...extra,
@@ -641,7 +642,7 @@ export async function sshdHost(root: string, shim: string, home: string, hostBin
   execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', join(dir, 'host')]);
   execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', join(dir, 'client')]);
   const key = (await readFile(join(dir, 'client.pub'), 'utf8')).trim();
-  await writeFile(join(dir, 'authorized_keys'), `restrict,command="HOME=${home} GRAPHYARD_HOST_FLOOR_GB=0 ${Object.entries(env).map(([name, value]) => `${name}=${value} `).join('')}PATH=${hostBin}:/usr/bin:/bin ${shim} --home ${home}" ${key}\n`);
+  await writeFile(join(dir, 'authorized_keys'), `restrict,command="HOME=${home} MAINWORKS_HOST_FLOOR_GB=0 ${Object.entries(env).map(([name, value]) => `${name}=${value} `).join('')}PATH=${hostBin}:/usr/bin:/bin ${shim} --home ${home}" ${key}\n`);
   await writeFile(join(dir, 'sshd_config'), [`Port ${port}`, 'ListenAddress 127.0.0.1', `HostKey ${join(dir, 'host')}`, `AuthorizedKeysFile ${join(dir, 'authorized_keys')}`,
     `PidFile ${join(dir, 'pid')}`, 'UsePAM no', 'StrictModes no', 'PasswordAuthentication no', 'KbdInteractiveAuthentication no', 'PermitUserEnvironment no', ''].join('\n'));
   const sshd = execFileSync('sh', ['-c', 'command -v sshd || echo /usr/sbin/sshd'], { encoding: 'utf8' }).trim();

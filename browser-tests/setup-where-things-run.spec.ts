@@ -41,8 +41,8 @@ test('e2e:setup-where-things-run — the Setup page\'s Where things run panel na
     // gathered by the loop's own report and sent on its coordination read exactly as `master run` sends it.
     const home = await temporaryDirectory('setup-where-things-run');
     const checkout = join(home, 'checkout');
-    mkdirSync(join(checkout, '.graphyard'), { recursive: true });
-    writeFileSync(join(checkout, '.graphyard', 'units.json'), JSON.stringify({ version: 1, slug: 'fixture-shop', master: 'graphyard-master-fixture-shop.service', executorTemplate: 'graphyard-executor-fixture-shop@.service', alias: false }));
+    mkdirSync(join(checkout, '.mainworks'), { recursive: true });
+    writeFileSync(join(checkout, '.mainworks', 'units.json'), JSON.stringify({ version: 1, slug: 'fixture-shop', master: 'mainworks-master-fixture-shop.service', executorTemplate: 'mainworks-executor-fixture-shop@.service', alias: false }));
     const configHome = join(home, 'config'), at = '2030-04-01T00:00:00.000Z';
     mkdirSync(join(configHome, 'fixture-shop'), { recursive: true });
     writeFileSync(join(configHome, 'fixture-shop', 'install.json'), JSON.stringify({ version: 1, installId: 'fixture-shop', repository: 'fixture/shop', provider: 'compose', baseBranch: 'main', createdAt: at, updatedAt: at }));
@@ -51,7 +51,7 @@ test('e2e:setup-where-things-run — the Setup page\'s Where things run panel na
     const read = await fetch(`${url}/api/work-snapshot`, { headers: {
       Authorization: 'Bearer test-loop',
       [coordinationViewHeader]: 'coordination', [loopPresenceHeader]: '15', [loopSupervisionHeader]: 'autonomous',
-      [loopWhereHeader]: encodeLoopWhere(where!), [loopPanesHeader]: encodeLoopPanes({ configHome: '/home/op/.config/herdr', session: 'graphyard-master-fixture-shop', host: 'host-a', running: true, master: '3' }),
+      [loopWhereHeader]: encodeLoopWhere(where!), [loopPanesHeader]: encodeLoopPanes({ configHome: '/home/op/.config/herdr', session: 'mainworks-master-fixture-shop', host: 'host-a', running: true, master: '3' }),
     } });
     expect(read.status).toBe(200);
 
@@ -67,7 +67,7 @@ test('e2e:setup-where-things-run — the Setup page\'s Where things run panel na
     for (const shown of [
       where!.loopUnit, where!.deployUnit, where!.server, where!.database,
       String(where!.port), where!.url, where!.checkout, where!.installDirectory,
-      'graphyard-master-fixture-shop', 'master pane 3',
+      'mainworks-master-fixture-shop', 'master pane 3',
       `journalctl --user -u ${where!.loopUnit}`, `docker logs ${where!.server}`,
     ]) await expect(section).toContainText(shown, { timeout: 15_000 });
 
@@ -75,7 +75,7 @@ test('e2e:setup-where-things-run — the Setup page\'s Where things run panel na
     await openSetting(page, 'guide');
     const diagram = page.getByRole('figure', { name: 'Where things run' });
     await expect(diagram).toBeVisible({ timeout: 15_000 });
-    for (const part of ['graphyard-master-OWNER-NAME.service', 'graphyard-OWNER-NAME-server-1', '127.0.0.1:4310']) await expect(diagram).toContainText(part);
+    for (const part of ['mainworks-master-OWNER-NAME.service', 'mainworks-OWNER-NAME-server-1', '127.0.0.1:4310']) await expect(diagram).toContainText(part);
     await expect(page.locator('.guide')).toContainText('Where things run');
   } finally {
     // The page still polls through the proxy's keep-alive connection: close() waits on a poll in

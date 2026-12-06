@@ -25,7 +25,7 @@ jobs:
       - name: Publish npm with provenance and push server and trial images
         run: node scripts/publish-verified.mjs --provenance
         env:
-          GRAPHYARD_PUBLISH_COMMIT: ${{ github.sha }}
-          GRAPHYARD_IMAGE_REGISTRY: ghcr.io/cryptob1
+          MAINWORKS_PUBLISH_COMMIT: ${{ github.sha }}
+          MAINWORKS_IMAGE_REGISTRY: ghcr.io/cryptob1
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_ACTOR: ${{ github.actor }}

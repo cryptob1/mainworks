@@ -27,9 +27,9 @@ import { Store } from '../src/store.js';
 import { workFixture } from './helpers/work-fixture.js';
 import { apiOk } from './helpers/api.js';
 
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
 const token = (principal: Principal) => `${principal.id}-token-${'x'.repeat(32)}`;
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const minute = 60_000;
 
 let store: Store, registry: AgentRegistry;
@@ -38,8 +38,8 @@ const homes = new Map<string, string>();
 
 useTestStore('silent-launch-relaunched', { leaseSeconds: 7200, credentials: [{ ...coordinator, token: token(coordinator) }] }, async ctx => {
   ({ store, url } = ctx);
-  await mkdir(join(process.cwd(), '.graphyard'), { recursive: true });
-  scratch = await temporaryDirectory('silent-launch', join(process.cwd(), '.graphyard'));
+  await mkdir(join(process.cwd(), '.mainworks'), { recursive: true });
+  scratch = await temporaryDirectory('silent-launch', join(process.cwd(), '.mainworks'));
   root = await temporaryDirectory('coordinator', scratch);
   bin = await temporaryDirectory('bin', scratch);
   ctx.engine.gitRunner = gitRunnerFor(root);

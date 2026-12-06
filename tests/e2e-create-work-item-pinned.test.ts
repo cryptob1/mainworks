@@ -27,17 +27,17 @@ function writableMounts(wrapper: readonly string[]): [string, string][] {
 
 // GY-4227: concurrent local catalog lanes (or trials) on the same verified commit share its kept
 // built tree. Each container runs scripts/e2e-serve.mjs on 127.0.0.1:4391 and writes
-// .graphyard/e2e-serve-4391.json into the checkout. Without a per-trial private .graphyard mount
+// .mainworks/e2e-serve-4391.json into the checkout. Without a per-trial private .mainworks mount
 // over the shared kept tree, one lane overwrites the other's seed file and e2e:create-work-item
-// fails with ".graphyard/e2e-serve-4391.json names another serve's credentials".
-test('unit:e2e-create-work-item-pinned — concurrent trials sharing a kept built tree each mount a private .graphyard directory', { timeout: 120_000 }, async () => {
+// fails with ".mainworks/e2e-serve-4391.json names another serve's credentials".
+test('unit:e2e-create-work-item-pinned — concurrent trials sharing a kept built tree each mount a private .mainworks directory', { timeout: 120_000 }, async () => {
   const policy = {
     mode: 'local',
     mergeGate: { preMerge: [{ check: 'test', command: 'npm test', source: 'script', reason: 'fixture' }], perCandidate: [] },
   };
   const { root } = await gitRepo({ label: 'gy-4227-kept-state', files: {
     'package.json': JSON.stringify({ name: 'fixture', scripts: { build: 'true', test: 'true' } }),
-    'graphyard.json': JSON.stringify({ delivery: policy }),
+    'mainworks.json': JSON.stringify({ delivery: policy }),
   } });
   const sha = execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   execFileSync('git', ['-C', root, 'checkout', '-q', '--detach']);

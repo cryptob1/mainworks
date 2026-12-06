@@ -8,7 +8,7 @@ import { verificationMapDigest } from '../src/verification-maps.js';
 // GY-3490: reviewer prompts state their verdict choices once, up front, delete repeated copies,
 // report an unusable product-review environment as COULD_NOT_RUN, and stay at most 700 fixed words.
 
-const cli = '/srv/graphyard/bin/graphyard.mjs';
+const cli = '/srv/mainworks/bin/mainworks.mjs';
 const head = 'a'.repeat(40);
 const base = 'b'.repeat(40);
 const config = { repository: 'owner/project', cliPath: cli };
@@ -31,13 +31,13 @@ const verification = { maps, paths: ['src/app.ts'] };
 const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
 const once = (text: string, piece: string) => text.split(piece).length - 1;
 
-const productVerdicts = 'APPROVE (ship as is), REQUEST_CHANGES (each as BLOCKING: SCREEN OR FLOW - FINDING), REJECT (should not ship), COULD_NOT_RUN (you could not open the app: GRAPHYARD_URL unset, no browser, unreachable; no worker can fix that, so it is never a change request)';
-const envFailurePhrase = 'GRAPHYARD_URL unset, no Mainworks CLI, no browser tool, or an app you cannot reach';
+const productVerdicts = 'APPROVE (ship as is), REQUEST_CHANGES (each as BLOCKING: SCREEN OR FLOW - FINDING), REJECT (should not ship), COULD_NOT_RUN (you could not open the app: MAINWORKS_URL unset, no browser, unreachable; no worker can fix that, so it is never a change request)';
+const envFailurePhrase = 'MAINWORKS_URL unset, no Mainworks CLI, no browser tool, or an app you cannot reach';
 const noWeakenPhrase = 'Never weaken a requirement to let it pass, and never hold a change that meets its criteria over a FOLLOW-UP';
 
 test('e2e:review-verdict-first AC-1 — product review opens with the verdict choices once and names the unreachable-environment list once, headless and interactive alike', () => {
   const modes = [
-    { name: 'preview', plane: { head, baseTip: base, product: true, previewUrl: 'https://graphyard.example/preview/GY-9/' } },
+    { name: 'preview', plane: { head, baseTip: base, product: true, previewUrl: 'https://mainworks.example/preview/GY-9/' } },
     { name: 'served', plane: { head, baseTip: base, product: true, servedUrl: 'http://127.0.0.1:4397' } },
     { name: 'default', plane: { head, baseTip: base, product: true } },
   ];
@@ -89,7 +89,7 @@ test('e2e:review-verdict-first AC-3 — code review states no-weaken and autonom
   }
 
   for (const [label, answer] of [['interactive', undefined], ['headless', `${diff}\n${headlessReviewAnswer(binding.key, true, '/screenshots')}`]] as const) {
-    const product = reviewPrompt(config, binding, undefined, undefined, criteria, undefined, ['src/app.ts'], null, memory, verification, { head, baseTip: base, product: true, previewUrl: 'https://graphyard.example/preview/GY-9/', ...(answer ? { answer } : {}) });
+    const product = reviewPrompt(config, binding, undefined, undefined, criteria, undefined, ['src/app.ts'], null, memory, verification, { head, baseTip: base, product: true, previewUrl: 'https://mainworks.example/preview/GY-9/', ...(answer ? { answer } : {}) });
     const count = words(stripFixtureData(product));
     assert.ok(count <= 700, `product ${label} has ${count} fixed words, at most 700`);
   }

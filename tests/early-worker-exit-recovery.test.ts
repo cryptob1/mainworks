@@ -40,7 +40,7 @@ test(`${proof} — a headless worker run that exits nonzero at once is a diagnos
     return { name: `claude-${index}`, principal: actor.id, agentName: `builder-${index}`, kind: 'claude', mode: 'launch', approvals: 'auto', credentialFile, environment: {} };
   }));
   const config = loopConfig({ url, credentialFile: coordinatorFile, hostId: host, workers: profiles });
-  await mkdir(join(root, '.graphyard')); await writeFile(join(root, '.graphyard/master.json'), JSON.stringify(config), { mode: 0o600 });
+  await mkdir(join(root, '.mainworks')); await writeFile(join(root, '.mainworks/master.json'), JSON.stringify(config), { mode: 0o600 });
   await call(operator, 'agent-registry/runtimes', { runtime: proposedRuntimes.find(runtime => runtime.name === 'codex'), reason: 'fixture runtime' });
   await call(operator, 'agent-registry/models', { model: { name: 'gpt', provider: 'openai' }, reason: 'fixture model' });
   await call(operator, 'agent-registry/accounts', { account: { name: 'codex-account', runtime: 'codex', model: 'gpt', credential: { host, home: null }, maxSessions: 5 }, reason: 'fixture account' });
@@ -54,7 +54,7 @@ test(`${proof} — a headless worker run that exits nonzero at once is a diagnos
   let crash = true, diagnostic = 'runtime error: controlled startup failure', now = Date.now();
   const reload = async () => (await store.list()).find(item => item.id === target.id)!;
   const snapshot = async () => {
-    return { work: (await apiOk(url, token(coordinator), 'work-snapshot', { headers: { 'X-Graphyard-View': 'coordination' } }) as { work: Work[] }).work, now: new Date(now).toISOString() };
+    return { work: (await apiOk(url, token(coordinator), 'work-snapshot', { headers: { 'X-Mainworks-View': 'coordination' } }) as { work: Work[] }).work, now: new Date(now).toISOString() };
   };
   // The runtime of the crashing item prints its diagnostic and a credential and exits 1 at once; the
   // run log holds it as the supervisor writes it, credentials masked. Every other run works on.
@@ -74,7 +74,7 @@ test(`${proof} — a headless worker run that exits nonzero at once is a diagnos
       const launch = dispatchWork(root, item, profile, { ...options, allWork: observed.work, observedAt: observed.now, headless: exec, startupMs: 50,
         prepare: async () => {
           const claimed = await call(actor, `work/${item.id}/claim`, {}) as Work;
-          const workspace = await temporaryDirectory('early-exit-assigned'), branch = `graphyard/${item.key.toLowerCase()}-${claimed.epoch}`;
+          const workspace = await temporaryDirectory('early-exit-assigned'), branch = `mainworks/${item.key.toLowerCase()}-${claimed.epoch}`;
           git('worktree', 'add', '-qb', branch, workspace, initialHead);
           await call(actor, `work/${item.id}/workspace`, { epoch: claimed.epoch, host, path: workspace, branch });
           return { epoch: claimed.epoch, path: workspace, base: initialHead, work: claimed };

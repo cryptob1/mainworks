@@ -15,7 +15,7 @@ import { loopConfig } from './helpers/loop-fixture.js';
 
 async function repository() {
   const { root } = await gitRepo({ label: 'master-harness' });
-  return { root, master: loopConfig({ credentialFile: join(root, '.graphyard-credentials/master/token'), autoMerge: true, mergeMethod: 'merge' }) };
+  return { root, master: loopConfig({ credentialFile: join(root, '.mainworks-credentials/master/token'), autoMerge: true, mergeMethod: 'merge' }) };
 }
 
 const denied = [
@@ -87,7 +87,7 @@ test('unit:harness-deny-plan-names-every-drift-rule — the rewritten deny list 
   assert.equal(settings.model, 'opus');
   // Read-only gh usage the harness needs still runs.
   for (const command of allowed) assert.notEqual(harnessDecision(plan, command).decision, 'deny', `${command} stays open`);
-  for (const command of ['gh pr view 606 --json state', 'gh pr checks 606', 'gh pr diff 606', 'gh pr list --head graphyard/gy-1'])
+  for (const command of ['gh pr view 606 --json state', 'gh pr checks 606', 'gh pr diff 606', 'gh pr list --head mainworks/gy-1'])
     assert.equal(harnessDecision(plan, command).decision, 'allow', `${command} is allowed`);
   for (const command of ['gh pr merge 606 --squash', 'git push origin main', 'gh api graphql --input body.json']) assert.equal(harnessDecision(plan, command).decision, 'deny', `${command} is denied`);
 });

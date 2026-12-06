@@ -63,7 +63,7 @@ test('integration:lease-loss-alarm-skips-submitted — delayed old losses do not
     assert.ok(decision(), 'two lease losses raise the decision');
     if (submitted) {
       item = await engine.execute(worker, 'claim', item.id, {}, randomUUID());
-      item = await engine.execute(worker, 'workspace', item.id, { epoch: item.epoch, host: 'host', path: `/tmp/${item.key}`, branch: `graphyard/${item.key}-${item.epoch}` }, randomUUID());
+      item = await engine.execute(worker, 'workspace', item.id, { epoch: item.epoch, host: 'host', path: `/tmp/${item.key}`, branch: `mainworks/${item.key}-${item.epoch}` }, randomUUID());
       const head = 'a'.repeat(40);
       item = await engine.execute(worker, 'submit', item.id, { epoch: item.epoch, head }, randomUUID(), {
         observation: observationFixture({ sha: head, baseSha: 'b'.repeat(40) }, { source: 'control-plane' }),

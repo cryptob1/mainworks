@@ -25,7 +25,7 @@ test(`${proof} — with one build machine ready a 20-shard gate runs every shard
   const answers = join(hosts.root, 'answers.jsonl');
   const runner = `import { readFileSync, appendFileSync } from 'node:fs';
 const at = name => process.argv[process.argv.indexOf(name) + 1];
-const where = process.cwd().includes('/.graphyard/runs/') ? 'box' : 'here';
+const where = process.cwd().includes('/.mainworks/runs/') ? 'box' : 'here';
 for (const file of readFileSync(at('--files-from'), 'utf8').split('\\n').filter(Boolean)) {
   appendFileSync(${JSON.stringify(answers)}, JSON.stringify({ file, where }) + '\\n');
   appendFileSync(at('--durations'), JSON.stringify({ file, passed: true, durationMs: 1 }) + '\\n');
@@ -35,7 +35,7 @@ for (const file of readFileSync(at('--files-from'), 'utf8').split('\\n').filter(
   const { root, sha } = await shardRepository('gate-off-lead-repo', files, { 'scripts/tests.mjs': runner,
     // A whole-remote trial runs the selection on the build machine, so the script itself names the files.
     'scripts/select.mjs': `console.log(${JSON.stringify(files.join('\n'))});\n`, 'durations.json': JSON.stringify({ files: durations }),
-    'graphyard.json': JSON.stringify({ delivery: { mergeGate: { perCandidate: [], preMerge: [{ check: 'test', command: 'node scripts/tests.mjs', source: 'script', reason: 'fixture', selection: { command: 'node scripts/select.mjs', pattern: '^tests/[\\w./-]+\\.test\\.ts$', durations: 'durations.json' } }] } } }) });
+    'mainworks.json': JSON.stringify({ delivery: { mergeGate: { perCandidate: [], preMerge: [{ check: 'test', command: 'node scripts/tests.mjs', source: 'script', reason: 'fixture', selection: { command: 'node scripts/select.mjs', pattern: '^tests/[\\w./-]+\\.test\\.ts$', durations: 'durations.json' } }] } } }) });
   const run: ChildRun = async (command, args, options) => {
     if (command === 'npm') return '';
     if (command === 'node' && args[0] === 'scripts/select.mjs') return files.join('\n');
@@ -48,7 +48,7 @@ for (const file of readFileSync(at('--files-from'), 'utf8').split('\\n').filter(
     remote: { hosts: ['gy-compute@box'], read: async () => [reading('vishrog', 8), reading('gy-compute@box', 1, away ? { away: true, reason: 'ssh: connect to host box port 22: Connection refused' } : {})] } });
   const answered = () => existsSync(answers) ? readFileSync(answers, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line) as { file: string; where: string }) : [];
 
-  await withEnv({ GRAPHYARD_TRIAL_IMAGE: image }, async () => {
+  await withEnv({ MAINWORKS_TRIAL_IMAGE: image }, async () => {
     const ready = await gate(false, 1);
     assert.equal(ready.build, 'pass', ready.logTail);
     assert.deepEqual({ passed: ready.tests.passed, failed: ready.tests.failed }, { passed: 20, failed: [] }, ready.logTail);

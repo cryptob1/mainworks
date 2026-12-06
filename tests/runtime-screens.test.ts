@@ -31,7 +31,7 @@ const at = '2026-09-25T18:00:00.000Z';
 const clock = Date.parse(at);
 const pane = 'w1V:pGY';
 /** The launch command as the pane echoes it while the shell is typing or running it. */
-const command = 'GY=/home/vish/code/project/.graphyard/launch/eng-oc; opencode --prompt "$(cat "$GY.request")"';
+const command = 'GY=/home/vish/code/project/.mainworks/launch/eng-oc; opencode --prompt "$(cat "$GY.request")"';
 const echoLine = `vish@host ~/code/project ❯ ${command}`;
 
 /** A Herdr pane whose answer at each moment comes from a timeline, on a virtual clock. */
@@ -109,7 +109,7 @@ function fallbackRuns(healthy: Set<string>) {
 }
 
 const coordinatorStatus = async () => new Response(JSON.stringify({ actor: { id: 'master', role: 'coordinator' }, repository: 'owner/project', baseBranch: 'main', githubAppId: 1234 }));
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const item = workFixture({ id: 'work-499', key: 'GY-499', title: 'OpenCode sessions never count as started', type: 'bug', priority: 0,
   criteria: [{ id: 'AC-1', text: 'Start check', proofs: ['unit:opencode-start-recognized'] }], createdAt: at, updatedAt: at, stageEnteredAt: at }) as any;
 
@@ -117,7 +117,7 @@ const item = workFixture({ id: 'work-499', key: 'GY-499', title: 'OpenCode sessi
 async function installed() {
   const { root, git } = await gitRepo({ label: 'runtime-screens' }), credentials = await temporaryDirectory('runtime-screens-credentials');
   git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
-  await setupMaster(root, { url: 'https://graphyard.example', token: 'coordinator-token-'.padEnd(40, 'x'), cliPath: launcher, credentialDirectory: credentials, herdrWorkspace: 'w1V' }, coordinatorStatus as typeof fetch);
+  await setupMaster(root, { url: 'https://mainworks.example', token: 'coordinator-token-'.padEnd(40, 'x'), cliPath: launcher, credentialDirectory: credentials, herdrWorkspace: 'w1V' }, coordinatorStatus as typeof fetch);
   const homes = await temporaryDirectory('runtime-screens-homes');
   const opencodeHome = join(homes, 'opencode-a');
   await mkdir(join(opencodeHome, 'opencode'), { recursive: true });
@@ -130,10 +130,10 @@ async function installed() {
   const credential = join(credentials, 'worker.token');
   await writeFile(credential, 'worker-token-'.padEnd(40, 'x'), { mode: 0o600 });
   const config = await loadMasterConfig(root);
-  await atomicPrivateWrite(join(root, '.graphyard/master.json'), { ...config,
+  await atomicPrivateWrite(join(root, '.mainworks/master.json'), { ...config,
     environments: [{ name: 'opencode-a', kind: 'opencode', home: opencodeHome }, { name: 'claude-b', kind: 'claude', home: claudeHome }] });
   const master = await loadMasterConfig(root);
-  const profile: WorkerProfile = { name: 'opencode-primary', principal: 'graphyard-worker-1', agentName: 'eng-fallback', mode: 'launch', kind: 'opencode', credentialFile: credential, agentArgs: [], approvals: 'auto', environment: {}, accounts: ['opencode-a', 'claude-b'] };
+  const profile: WorkerProfile = { name: 'opencode-primary', principal: 'mainworks-worker-1', agentName: 'eng-fallback', mode: 'launch', kind: 'opencode', credentialFile: credential, agentArgs: [], approvals: 'auto', environment: {}, accounts: ['opencode-a', 'claude-b'] };
   return { root, master, profile };
 }
 

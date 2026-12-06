@@ -60,7 +60,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
 
     // The fixture declares how a head serves, so its items may carry e2e proofs.
     const policy = repositoryPolicyAssignment({ e2e: { serve: { command: 'node serve.js', url: 'http://127.0.0.1:{port}/', readySeconds: 10 } } });
-    const restoreEnv = patchEnv({ GRAPHYARD_REPOSITORY_ROOT: world.root, [policy.variable]: policy.value });
+    const restoreEnv = patchEnv({ MAINWORKS_REPOSITORY_ROOT: world.root, [policy.variable]: policy.value });
     const serve = servingFixture(world.root);
     const plane = await openLivePlane(context, `ui_architecture_${viewport.width}_${Date.now()}`, { repository, principals: principals as never, gitRunner: 'default' });
     const call = async (token: string, path: string, body?: unknown) => {
@@ -105,7 +105,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       const reviewing = await file('Pack boxes by size');
       await call('test-worker', `work/${building.id}/claim`, {});
       const claimed = await call('test-worker', `work/${reviewing.id}/claim`, {});
-      await call('test-worker', `work/${reviewing.id}/workspace`, { epoch: claimed.epoch, host: 'machine-a', path: `/tmp/${reviewing.key}`, branch: `graphyard/${reviewing.key.toLowerCase()}-${claimed.epoch}` });
+      await call('test-worker', `work/${reviewing.id}/workspace`, { epoch: claimed.epoch, host: 'machine-a', path: `/tmp/${reviewing.key}`, branch: `mainworks/${reviewing.key.toLowerCase()}-${claimed.epoch}` });
       await call('test-worker', `work/${reviewing.id}/submit`, { epoch: claimed.epoch, head: pending });
 
       // Workshop: the first revision, a single bench.

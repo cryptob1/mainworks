@@ -335,11 +335,11 @@ export function pushEnvironment(credential: string | { deployKeyFile?: string; t
     ...(environment.XDG_RUNTIME_DIR ? { XDG_RUNTIME_DIR: environment.XDG_RUNTIME_DIR } : {}),
     GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'credential.helper', GIT_CONFIG_VALUE_0: ghTokenCredentialHelper };
   // GY-3220: a token reaches git only through the askpass helper beside it, which reads the file; the token is never in an argument or URL.
-  return tokenFile ? { ...base, GIT_ASKPASS: join(dirname(tokenFile), mergeAskpassName), GRAPHYARD_MERGE_TOKEN_FILE: tokenFile } : { ...base, GIT_SSH_COMMAND: deployKeySshCommand(deployKeyFile!) };
+  return tokenFile ? { ...base, GIT_ASKPASS: join(dirname(tokenFile), mergeAskpassName), MAINWORKS_MERGE_TOKEN_FILE: tokenFile } : { ...base, GIT_SSH_COMMAND: deployKeySshCommand(deployKeyFile!) };
 }
 /** The GIT_ASKPASS helper's file name, written beside the token (`writeMergeToken`). */
 export const mergeAskpassName = 'merge-writer-askpass';
-/** Where the merge writer fetches and pushes: `origin` (SSH, the deploy key) or, with a token or the operator's gh login, the explicit https URL of the repository. GRAPHYARD_MERGE_WRITER_GIT_URL
+/** Where the merge writer fetches and pushes: `origin` (SSH, the deploy key) or, with a token or the operator's gh login, the explicit https URL of the repository. MAINWORKS_MERGE_WRITER_GIT_URL
  * replaces that URL for tests. */
 export const mergeWriterRemote = (repository: string, credential: { tokenFile?: string; pushAuth?: string } | undefined, environment: NodeJS.ProcessEnv = process.env) =>
   credential?.tokenFile || credential?.pushAuth ? setting('MERGE_WRITER_GIT_URL', environment) || `https://github.com/${repository}.git` : 'origin';

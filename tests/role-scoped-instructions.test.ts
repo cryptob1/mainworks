@@ -16,9 +16,9 @@ import { masterGuide } from '../src/master/guide.js';
 // GY-1493: the master's rules leave AGENTS.md, which every worker, reviewer and producer session
 // loads, and reach the master session through mainworks master guide instead.
 const repositoryRoot = fileURLToPath(new URL('..', import.meta.url));
-const launcher = join(repositoryRoot, 'bin/graphyard.mjs');
+const launcher = join(repositoryRoot, 'bin/mainworks.mjs');
 const exec = promisify(execFile);
-const legacyBlock = '<!-- graphyard-master -->\n## Mainworks master agent\n\nRules an earlier master init wrote.\n<!-- /graphyard-master -->';
+const legacyBlock = '<!-- mainworks-master -->\n## Mainworks master agent\n\nRules an earlier master init wrote.\n<!-- /mainworks-master -->';
 // Imported per test, so a tree without the GY-1493 exports fails each case rather than the file.
 const master = async () => await import('../src/master/instructions.js') as unknown as { masterInstructions: string; withoutMasterInstructions: (existing: string) => string };
 
@@ -33,14 +33,14 @@ test('unit:master-block-migrated — master init writes the worker block only an
   const pre = '# Local rules\n\nKeep this text.\n\n', post = '\n\n## After\nAnd this.\n';
   assert.equal(withoutMasterInstructions(`${pre}${legacyBlock}${post}`), `${pre}${post}`, 'every byte outside the block is kept');
   assert.equal(withoutMasterInstructions(`${pre}${post}`), `${pre}${post}`, 'a file without the block is unchanged');
-  for (const malformed of [`${legacyBlock}\n${legacyBlock}`, '<!-- graphyard-master -->\nopen only\n', '<!-- /graphyard-master -->\n<!-- graphyard-master -->\n']) assert.throws(() => withoutMasterInstructions(malformed), /lead markers.*AGENTS\.md/);
+  for (const malformed of [`${legacyBlock}\n${legacyBlock}`, '<!-- mainworks-master -->\nopen only\n', '<!-- /mainworks-master -->\n<!-- mainworks-master -->\n']) assert.throws(() => withoutMasterInstructions(malformed), /lead markers.*AGENTS\.md/);
 
   const fresh = await repository(), migrated = await repository(), refused = await repository(), credentialDirectory = await temporaryDirectory('role-instructions-credentials');
   const setup = (root: string) => installedMaster('role-instructions', { root, input: { credentialDirectory } });
   await setup(fresh);
   const written = await readFile(join(fresh, 'AGENTS.md'), 'utf8');
   assert.equal(written, managedInstructions(''), 'a fresh AGENTS.md carries the worker block only');
-  assert.doesNotMatch(written, /graphyard-master|Mainworks master agent/);
+  assert.doesNotMatch(written, /mainworks-master|Mainworks master agent/);
 
   const existing = `${pre}${managedInstructions('').trimStart()}\n${legacyBlock}${post}`;
   await writeFile(join(migrated, 'AGENTS.md'), existing);
@@ -72,7 +72,7 @@ test('unit:agents-md-worker-block-only — sync regeneration renders the worker 
   assert.equal(rendered, `${clean}\n\n`, 'the worker block is rendered afresh and the master block is gone');
   assert.equal(regenerateManagedBlocks(`${clean}${legacyBlock}${legacyBlock}`, text => renderers.managedInstructions(renderers.withoutMasterInstructions(text))), null, 'duplicate master markers are left for the worker');
   const own = await readFile(join(repositoryRoot, 'AGENTS.md'), 'utf8');
-  assert.doesNotMatch(own, /graphyard-master -->|## Mainworks master agent/);
+  assert.doesNotMatch(own, /mainworks-master -->|## Mainworks master agent/);
 });
 
 test('unit:role-instructions-budget — worker, reviewer and memory prompts do not draw on the master instructions', async () => {

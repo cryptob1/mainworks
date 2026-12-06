@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -21,9 +22,9 @@ const oldDigest = '1'.repeat(64);
 
 /** The pre-GY-3879 root-installed helper: exports MAINWORKS_SHIM only and takes unsigned updates (update-shim:1). */
 const previousHelperScript = `#!/bin/sh
-if [ -z "$MAINWORKS_SHIM" ]; then
-  export MAINWORKS_SHIM="$HOME/.graphyard/shims/\${0##*/}-\${SSH_CLIENT%% *}"
-  [ ! -f "$MAINWORKS_SHIM" ] || exec sh "$MAINWORKS_SHIM" "$@"
+if [ -z "$${legacyPrefix}_SHIM" ]; then
+  export ${legacyPrefix}_SHIM="$HOME/.mainworks/shims/\${0##*/}-\${SSH_CLIENT%% *}"
+  [ ! -f "$${legacyPrefix}_SHIM" ] || exec sh "$${legacyPrefix}_SHIM" "$@"
 fi
 case "$SSH_ORIGINAL_COMMAND" in
   probe)
@@ -31,7 +32,7 @@ case "$SSH_ORIGINAL_COMMAND" in
   update-shim\\ *)
     exec python3 -I -c "
 import hashlib, os, sys, tempfile
-content, own = sys.stdin.buffer.read(1 << 20), os.environ['MAINWORKS_SHIM']
+content, own = sys.stdin.buffer.read(1 << 20), os.environ['${legacyPrefix}_SHIM']
 if hashlib.sha256(content).hexdigest() != os.environ['SSH_ORIGINAL_COMMAND'].split(' ')[1]: sys.exit('digest mismatch')
 os.makedirs(os.path.dirname(own), exist_ok=True)
 with tempfile.NamedTemporaryFile(dir=os.path.dirname(own), delete=False) as file: file.write(content)
@@ -45,7 +46,7 @@ let hosts: ShardHostsFixture, config: string, hostsJson: string, restoreEnv: (()
 before(async () => {
   hosts = await shardHosts('migrated-helper-next-update', ['box'], {});
   config = await temporaryDirectory('migrated-helper-next-update-config');
-  restoreEnv = patchEnv({ GRAPHYARD_CONFIG_HOME: config });
+  restoreEnv = patchEnv({ MAINWORKS_CONFIG_HOME: config });
   hostsJson = join(hosts.root, 'hosts.json');
   await writeFile(hostsJson, JSON.stringify([{ target, addedAt: '2026-11-20T00:00:00.000Z', login: 'vish@box' }]));
 });
@@ -53,12 +54,12 @@ after(() => restoreEnv?.());
 
 const run: ChildRun = (command, args, options) =>
   defaultChildRun(command, args, { ...options, env: { ...process.env, ...options?.env, PATH: `${hosts.bin}:${process.env.PATH}` } });
-const shimsDir = () => join(hosts.home('box'), '.graphyard', 'shims');
+const shimsDir = () => join(hosts.home('box'), '.mainworks', 'shims');
 const sign = (text: string) => execFileSync('ssh-keygen', ['-Y', 'sign', '-q', '-f', helperSigningKeyFile(config), '-n', 'mainworks-helper'], { input: text, encoding: 'utf8' });
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
 const copy = async () => { const names = (await readdir(shimsDir())).filter(name => !name.endsWith('.signers')); assert.equal(names.length, 1, names.join(' ')); return join(shimsDir(), names[0]!); };
 const runCopy = (path: string, verb: string, input: string, extra: string[] = []) =>
-  spawnSync('sh', [path, ...extra], { input, encoding: 'utf8', env: { ...process.env, HOME: hosts.home('box'), MAINWORKS_SHIM: path, SSH_ORIGINAL_COMMAND: verb } });
+  spawnSync('sh', [path, ...extra], { input, encoding: 'utf8', env: { ...process.env, HOME: hosts.home('box'), [legacyPrefix + "_SHIM"]: path, SSH_ORIGINAL_COMMAND: verb } });
 
 test(`${proof} — a migrated copy stores the signer and the next release's signed update applies through it`, async () => {
   await rm(shimsDir(), { recursive: true, force: true });
@@ -80,13 +81,13 @@ test(`${proof} — a migrated copy stores the signer and the next release's sign
   // Shared keys remain refused.
   const shared = runCopy(path, `update-shim ${sha(hostShimScript)}`, sign(hostShimScript) + hostShimScript, ['--home', join(hosts.home('box'), 'shared')]);
   assert.equal(shared.status, 1);
-  assert.equal(shared.stderr, `graphyard-host-shim refuses: update-shim ${sha(hostShimScript)}\n`);
+  assert.equal(shared.stderr, `mainworks-host-shim refuses: update-shim ${sha(hostShimScript)}\n`);
 });
 
 test(`${proof} — a copy with no signer refuses the update in one plain line`, async () => {
   await rm(shimsDir(), { recursive: true, force: true });
   await mkdir(shimsDir(), { recursive: true });
-  const path = join(shimsDir(), 'graphyard-host-shim-127.0.0.1');
+  const path = join(shimsDir(), 'mainworks-host-shim-127.0.0.1');
   await writeFile(path, hostShimScript);
   const refused = runCopy(path, `update-shim ${sha(hostShimScript)}`, sign(hostShimScript) + hostShimScript);
   assert.notEqual(refused.status, 0);

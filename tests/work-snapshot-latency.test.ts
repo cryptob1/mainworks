@@ -47,7 +47,7 @@ function ledgerItem(index: number, now: Date): Work {
     id, key, title: `Ledger item ${key}`, description: 'An item with the history a long-lived ledger accumulates. '.repeat(20), priority: index % 3,
     criteria: proofs.map((proof, n) => ({ id: `AC-${n + 1}`, text: `Criterion ${n + 1} of ${key}`, proofs: [proof] })), policy: { checks: ['test', 'typecheck'], review: true }, stage, revision: 400,
     createdAt: new Date(now.getTime() - 86_400_000).toISOString(), updatedAt: now.toISOString(), stageEnteredAt: now.toISOString(), epoch: 2, implementers: ['worker-a'], submission: { epoch: 2, pr: index + 1 },
-    candidate: { sha: head, baseSha: base, pr: index + 1, branch: `graphyard/gy-${index + 1}-2`, author: 'worker-a' }, evidence,
+    candidate: { sha: head, baseSha: base, pr: index + 1, branch: `mainworks/gy-${index + 1}-2`, author: 'worker-a' }, evidence,
     observation: { at: now.toISOString(), candidate: { sha: head, baseSha: base, pr: index + 1 }, files: ['src/server/index.ts', 'tests/example.test.ts'], checks: [{ name: 'test', conclusion: 'success' }], reviews: [], draft: false, prState: 'open', mergeable: true, baseTip: base, baseTipContained: true,
       scopeFiles: Array.from({ length: 200 }, (_, file) => ({ path: `src/generated/file-${file}.ts`, sha: 'e'.repeat(40), base: 'f'.repeat(40), status: 'unchanged' })) },
     gates: [{ name: 'build', passed: true, reasons: [] }, { name: 'review', passed: stage !== 'review', reasons: stage === 'review' ? ['Independent approval of the current commit is required'] : [] }],
@@ -64,7 +64,7 @@ function ledgerItem(index: number, now: Date): Work {
 }
 
 watchResults(pg.Client);
-useTestStore('graphyard_hot_paths', { credentials: [{ id: 'coordinator', role: 'coordinator', token: coordinatorToken }] }, async ctx => { ({ store: hotStore, url: hotOrigin } = ctx); await hotPaths(); });
+useTestStore('mainworks_hot_paths', { credentials: [{ id: 'coordinator', role: 'coordinator', token: coordinatorToken }] }, async ctx => { ({ store: hotStore, url: hotOrigin } = ctx); await hotPaths(); });
 useTestStore('work-snapshot-latency', { credentials: [{ id: 'coordinator', role: 'coordinator', token: coordinatorToken }] }, async ctx => {
   ({ store, url: origin } = ctx);
   const now = new Date();
@@ -181,7 +181,7 @@ test('integration:store-bounded-waits — the store pool bounds the wait for a c
 
   // A long-lived item's action queue: far more resolved rows than the view keeps.
   const [first] = (await store.list());
-  const history = Array.from({ length: 60 }, (_, n) => ({ id: `resolved-${n}`, kind: 'dispatch', work: first.id, key: first.key, state: 'done', history: Array.from({ length: 20 }, () => ({ at: new Date().toISOString(), event: 'failed', requester: 'graphyard', executor: 'executor-a', result: 'failed', reason: 'x'.repeat(400) })) }));
+  const history = Array.from({ length: 60 }, (_, n) => ({ id: `resolved-${n}`, kind: 'dispatch', work: first.id, key: first.key, state: 'done', history: Array.from({ length: 20 }, () => ({ at: new Date().toISOString(), event: 'failed', requester: 'mainworks', executor: 'executor-a', result: 'failed', reason: 'x'.repeat(400) })) }));
   // And evidence for heads it no longer has, which no open or recent request names: a coordinator
   // decision can never consult it, so it must not leave the database either.
   const superseded = 'dead'.padEnd(40, '0');

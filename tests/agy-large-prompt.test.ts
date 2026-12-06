@@ -22,8 +22,8 @@ import { until } from './helpers/until.js';
 // Linux MAX_ARG_STRLEN is 128 KiB (131,072 bytes) per argv element; a prompt larger than that
 // fails spawn with E2BIG when passed on the command line.
 
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
 const coordinatorToken = `${coordinator.id}-token-${'x'.repeat(32)}`;
 const reviewer = 'review-agy-1';
 const now = () => new Date().toISOString();
@@ -36,8 +36,8 @@ const sha256 = (value: string) => createHash('sha256').update(value, 'utf8').dig
 useTestStore('agy-large-prompt', { credentials: [{ ...coordinator, token: coordinatorToken }] }, async ctx => {
   ({ store, url } = ctx);
   ctx.engine.gitRunner = null;
-  await mkdir(join(process.cwd(), '.graphyard'), { recursive: true });
-  scratch = await temporaryDirectory('agy-large-prompt', join(process.cwd(), '.graphyard'));
+  await mkdir(join(process.cwd(), '.mainworks'), { recursive: true });
+  scratch = await temporaryDirectory('agy-large-prompt', join(process.cwd(), '.mainworks'));
   root = await temporaryDirectory('coordinator', scratch);
   bin = await temporaryDirectory('bin', scratch);
   credentials = await temporaryDirectory('credentials', scratch);
@@ -73,13 +73,13 @@ if (process.env.AGY_REVIEW_HEAD && process.env.AGY_REVIEW_BASE) {
 }
 `, { mode: 0o755 });
   // A git repository with a very large diff (> 150 KiB across a rename sweep).
-  const lines = Array.from({ length: 2400 }, (_, i) => `export const graphyardSymbol_${i} = "graphyard-value-${i}-${'a'.repeat(40)}";`).join('\n') + '\n';
+  const lines = Array.from({ length: 2400 }, (_, i) => `export const mainworksSymbol_${i} = "mainworks-value-${i}-${'a'.repeat(40)}";`).join('\n') + '\n';
   const repo = await gitRepo({ root, files: { 'README.md': 'Named spec file.\n', 'sweep.ts': lines } }), git = repo.git;
   base = repo.head;
   git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
   git('update-ref', 'refs/remotes/origin/main', base);
   await writeFile(join(root, 'a-marker.ts'), 'export const marker = "agy-large-diff-marker";\n');
-  const renamed = lines.replaceAll('graphyard', 'mainworks');
+  const renamed = lines.replaceAll('mainworks', 'mainworks');
   await writeFile(join(root, 'sweep.ts'), renamed);
   git('add', 'a-marker.ts', 'sweep.ts'); git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'rename sweep');
   head = git('rev-parse', 'HEAD');
@@ -153,7 +153,7 @@ test('integration:agy-large-prompt — a headless agy session with a prompt over
 
 test('e2e:agy-large-prompt — a review of a change with a very large diff run on agy posts a verdict', async () => {
   const reviewRecord = join(scratch, 'review-record.json');
-  const candidate = { sha: head, baseSha: base, pr: 94, branch: 'graphyard/gy-3594-1', author: 'graphyard-claude-1' };
+  const candidate = { sha: head, baseSha: base, pr: 94, branch: 'mainworks/gy-3594-1', author: 'mainworks-claude-1' };
   // Large criterion + 80 KiB diff excerpt pushes the assembled review prompt well past Linux MAX_ARG_STRLEN (131,072 bytes).
   const bigCriteria = [{
     id: 'AC-1',
@@ -161,8 +161,8 @@ test('e2e:agy-large-prompt — a review of a change with a very large diff run o
     proofs: ['unit:works'],
   }];
   const work = await insert(workFixture({ id: randomUUID(), key: 'GY-9696', title: 'Large rename sweep', priority: 1, criteria: bigCriteria, systemDriven: undefined,
-    stage: 'review', revision: 3, createdAt: now(), updatedAt: now(), stageEnteredAt: now(), epoch: 1, candidate, submission: { epoch: 1, pr: 94 }, gates: [], implementers: ['graphyard-claude-1'],
-    workspaces: [{ host: 'h', path: '/w', branch: candidate.branch, epoch: 1, owner: 'graphyard-claude-1' }],
+    stage: 'review', revision: 3, createdAt: now(), updatedAt: now(), stageEnteredAt: now(), epoch: 1, candidate, submission: { epoch: 1, pr: 94 }, gates: [], implementers: ['mainworks-claude-1'],
+    workspaces: [{ host: 'h', path: '/w', branch: candidate.branch, epoch: 1, owner: 'mainworks-claude-1' }],
     observation: { source: 'control-plane', at: now(), candidate, checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: false,
       files: ['sweep.ts'], scopeFiles: [{ path: 'sweep.ts', status: 'modified', sha: head, additions: 2401, deletions: 2400, binary: false }], baseTip: base, baseTipContained: true } as never }));
 

@@ -37,7 +37,7 @@ createServer((request, response) => {
   response.writeHead(200, { 'content-type': 'text/html' }); response.end('<h1>candidate-marker: ' + greeting + '</h1>');
 }).listen(${servePort}, '127.0.0.1');
 `);
-    await writeFile(join(root, 'graphyard.json'), JSON.stringify({ e2e: { serve: { command: 'node serve-it.mjs', url: `http://127.0.0.1:${servePort}/healthz`, readySeconds: 30 } } }, null, 2));
+    await writeFile(join(root, 'mainworks.json'), JSON.stringify({ e2e: { serve: { command: 'node serve-it.mjs', url: `http://127.0.0.1:${servePort}/healthz`, readySeconds: 30 } } }, null, 2));
     const head = commit('candidate');
     return { base, head };
   },

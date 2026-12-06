@@ -59,7 +59,7 @@ test('integration:private-root-trial-assets — empty HOME reproduces the browse
     assert.notEqual((await statfs('/var/tmp')).type, 0x01021994, 'managed checkout scratch is disk-backed');
     await writeFile('/var/tmp/owned-scratch', 'writable');
     const installed = process.env.PLAYWRIGHT_BROWSERS_PATH;
-    assert.equal(installed, '/opt/graphyard-browsers');
+    assert.equal(installed, '/opt/mainworks-browsers');
     assert.ok(chromium.executablePath().startsWith(installed + '/'));
     const browser = await chromium.launch({ headless: true });
     try {

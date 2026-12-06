@@ -25,12 +25,12 @@ import { retryDeadlocks } from './store/migration-locks.js';
  * A backup is sensitive. It holds private validation artifacts, evidence and hashed
  * credentials; keep it where the database itself is allowed to be.
  */
-const backupFormat = 'graphyard-backup-v1';
+const backupFormat = 'mainworks-backup-v1';
 const tableName = z.enum([...ledgerTables, ...retiredTables]);
 export const backupSchema = z.object({
   format: z.literal(backupFormat),
   takenAt: z.iso.datetime(),
-  graphyardVersion: z.string().min(1).max(100),
+  mainworksVersion: z.string().min(1).max(100),
   schemaVersion: z.number().int().min(1),
   tables: z.array(z.object({ name: tableName, rows: z.array(z.record(z.string(), z.unknown())) }).strict()),
   sequences: z.array(z.object({ name: z.string().min(1).max(200), value: z.number().int().min(0), called: z.boolean() }).strict()),
@@ -59,11 +59,11 @@ export function verifyBackup(input: unknown): Backup {
 }
 
 /*
- * GY-3538: the backup file, streamed. The graphyard-backup-v1 document `verifyBackup` reads,
+ * GY-3538: the backup file, streamed. The mainworks-backup-v1 document `verifyBackup` reads,
  * laid out one row per line, so neither the backup, its verification nor its restore
  * holds the ledger in memory, and a ledger of many gigabytes backs up and restores:
  *
- *   {"format":…,"takenAt":…,"graphyardVersion":…,"schemaVersion":…,"sequences":[…],"tables":[
+ *   {"format":…,"takenAt":…,"mainworksVersion":…,"schemaVersion":…,"sequences":[…],"tables":[
  *   {"name":"events","rows":[
  *   ROW
  *   ,ROW
@@ -79,7 +79,7 @@ const tablesOpen = '"tables":[';
 type Header = Omit<Backup, 'tables' | 'digest'>;
 const headerSchema = backupSchema.omit({ tables: true, digest: true });
 /** The canonical bytes before the tables and after them, in the digest's sorted key order. */
-const digestHead = (header: Header) => `{"format":${JSON.stringify(header.format)},"graphyardVersion":${JSON.stringify(header.graphyardVersion)},"schemaVersion":${header.schemaVersion},"sequences":${canonical(header.sequences)},"tables":[`;
+const digestHead = (header: Header) => `{"format":${JSON.stringify(header.format)},"mainworksVersion":${JSON.stringify(header.mainworksVersion)},"schemaVersion":${header.schemaVersion},"sequences":${canonical(header.sequences)},"tables":[`;
 const digestTail = (header: Header) => `],"takenAt":${JSON.stringify(header.takenAt)}}`;
 /** Rows a restore inserts per statement, and the bytes that close a chunk early. */
 const restoreChunkRows = 500, restoreChunkBytes = 1_000_000;
@@ -92,7 +92,7 @@ export async function writeBackupFile(pool: pg.Pool, file: string) {
     await db.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     await db.query('SET LOCAL statement_timeout = 0');
     await db.query('SELECT pg_advisory_xact_lock_shared($1)', [advisoryLocks.backup]);
-    const current = Number((await db.query('SELECT COALESCE(MAX(version),0) AS version FROM graphyard_schema')).rows[0].version);
+    const current = Number((await db.query('SELECT COALESCE(MAX(version),0) AS version FROM mainworks_schema')).rows[0].version);
     if (current < 1) throw new Error('Database has no recorded schema generation; run the migration first, then back up');
     if (current > schemaVersion) throw new Error(`Database schema generation ${current} is newer than this release supports (${schemaVersion}); back it up with a release at generation ${current} or newer`);
     const takenAt = (await db.query('SELECT clock_timestamp() AS now')).rows[0].now.toISOString();
@@ -108,7 +108,7 @@ export async function writeBackupFile(pool: pg.Pool, file: string) {
       const state = (await db.query(`SELECT last_value, is_called FROM ${sequence}`)).rows[0];
       sequences.push({ name: sequence, value: Number(state.last_value), called: state.is_called });
     }
-    const header: Header = { format: backupFormat, takenAt, graphyardVersion: releaseInfo().version, schemaVersion: current, sequences };
+    const header: Header = { format: backupFormat, takenAt, mainworksVersion: releaseInfo().version, schemaVersion: current, sequences };
     const hash = createHash('sha256').update(digestHead(header));
     await out.write(`${JSON.stringify(header).slice(0, -1)},${tablesOpen}\n`);
     const rows: Record<string, number> = {};
@@ -247,7 +247,7 @@ async function restoreFrom(pool: pg.Pool, backup: RestoreSource) {
     // ledger table is locked against writes (EXCLUSIVE still admits readers) before that check, once the
     // schema check has shown the tables exist: a write waits for the restore, then sees its ledger (GY-257).
     await db.query('SELECT pg_advisory_xact_lock($1)', [advisoryLocks.backup]);
-    const current = Number((await db.query('SELECT COALESCE(MAX(version),0) AS version FROM graphyard_schema')).rows[0].version);
+    const current = Number((await db.query('SELECT COALESCE(MAX(version),0) AS version FROM mainworks_schema')).rows[0].version);
     if (current !== schemaVersion) throw new Error(`Restore requires a database migrated to schema generation ${schemaVersion} (found ${current}); migrate the target database with the release that took the backup or a newer one first`);
     // Postgres takes those locks one table at a time, so a writer holding a later table that then asks for
     // one already locked here deadlocks with the restore, and Postgres may abort the restore (GY-443). That
@@ -255,7 +255,7 @@ async function restoreFrom(pool: pg.Pool, backup: RestoreSource) {
     // this time, and then either restores or refuses the ledger that writer left non-empty.
     await db.query(`LOCK TABLE ${ledgerTables.join(', ')} IN EXCLUSIVE MODE`);
     for (const name of ledgerTables) {
-      if (name === 'graphyard_schema' || ledgerSeeded.includes(name)) continue;
+      if (name === 'mainworks_schema' || ledgerSeeded.includes(name)) continue;
       const count = Number((await db.query(`SELECT count(*) AS n FROM ${name}`)).rows[0].n);
       if (count) throw new Error(`Restore requires an empty database: ${name} already holds ${count} row(s). Restoring over live state resurrects expired ownership and discards later evidence`);
     }
@@ -263,7 +263,7 @@ async function restoreFrom(pool: pg.Pool, backup: RestoreSource) {
     // Chunked so a large ledger does not become one enormous parameter.
     for await (const chunk of backup.chunks()) {
       const { name } = chunk;
-      if (name === 'graphyard_schema' || retiredTables.some(retired => retired === name)) continue;
+      if (name === 'mainworks_schema' || retiredTables.some(retired => retired === name)) continue;
       if (!(name in restored)) { restored[name] = 0; if (ledgerSeeded.includes(name)) await db.query(`DELETE FROM ${name}`); }
       const count = 'json' in chunk ? chunk.count : chunk.rows.length;
       if (count) await db.query(`INSERT INTO ${name} SELECT * FROM json_populate_recordset(NULL::${name}, $1::json)`, ['json' in chunk ? chunk.json : JSON.stringify(chunk.rows)]);
@@ -280,8 +280,8 @@ async function restoreFrom(pool: pg.Pool, backup: RestoreSource) {
     // rollback, so counting calls would stop at the third run, not the fifth the guide promises (GY-794).
     let attempts = 0;
     await retryDeadlocks(() => { attempts++; return restore(); }, () => attempts < restoreDeadlockAttempts, () => db.query('ROLLBACK'));
-    const missing = ledgerTables.filter(name => name !== 'graphyard_schema' && !backup.tableNames.includes(name));
-    return { restored, takenAt: backup.takenAt, fromVersion: backup.graphyardVersion, fromSchema: backup.schemaVersion, toSchema: schemaVersion, tablesLeftEmpty: missing, tablesRetired: backup.tableNames.filter(table => retiredTables.some(name => name === table)) };
+    const missing = ledgerTables.filter(name => name !== 'mainworks_schema' && !backup.tableNames.includes(name));
+    return { restored, takenAt: backup.takenAt, fromVersion: backup.mainworksVersion, fromSchema: backup.schemaVersion, toSchema: schemaVersion, tablesLeftEmpty: missing, tablesRetired: backup.tableNames.filter(table => retiredTables.some(name => name === table)) };
   } catch (error) { await db.query('ROLLBACK').catch(() => {}); throw error; }
   finally { db.release(); }
 }

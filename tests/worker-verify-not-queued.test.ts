@@ -29,7 +29,7 @@ async function fullHost() {
   // The worker's commands: each script records that it ran and finishes at once.
   await gitRepo({ root, message: 'fixture', files: { 'package.json': JSON.stringify({ name: 'fixture', scripts: { build: 'node job.mjs', 'test:affected': 'node job.mjs', test: 'node job.mjs' } }),
     'job.mjs': `import { appendFileSync } from 'node:fs'; appendFileSync(process.env.RUN_LOG, 'start ' + process.env.JOB_ID + '\\nend ' + process.env.JOB_ID + '\\n');\n` } });
-  const base = { PATH: process.env.PATH, HOME: process.env.HOME, GRAPHYARD_DATA_HOME: data, RUN_GO: go, RUN_LOG: log };
+  const base = { PATH: process.env.PATH, HOME: process.env.HOME, MAINWORKS_DATA_HOME: data, RUN_GO: go, RUN_LOG: log };
   const started: ChildProcess[] = [];
   after(() => { for (const child of started) child.kill('SIGKILL'); });
   const track = (id: string, child: ChildProcess) => {
@@ -108,7 +108,7 @@ test('e2e:worker-verify-not-queued — while trials fill the host budget a worke
   assert.equal(heldSlots(host.directory).length, 3, 'the trials still hold both ordinary slots and the reservation');
 
   const root = await temporaryDirectory('worker-verify-status');
-  const master = loopConfig({ cliPath: '/bin/graphyard', repository: 'acme/app', hostId: 'loop-host', masterAgentName: 'graphyard-master-slots' });
+  const master = loopConfig({ cliPath: '/bin/mainworks', repository: 'acme/app', hostId: 'loop-host', masterAgentName: 'mainworks-master-slots' });
   await withEnv({ [slotsDirectoryVariable]: host.directory }, async () => {
     const report = await masterStatusReport(root, master, async () => ({ work: [], now: new Date().toISOString() }), async () => { throw new Error('no git in the fixture'); });
     assert.equal(report.heavyJobs.limit, 2);

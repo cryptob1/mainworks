@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 // mainworks: runs on a test machine; its local-only words are text, not use.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -76,11 +77,11 @@ case "$1" in
       prev="$arg"
     done
     if [ -n "$in_dir" ]; then
-      if [ ! -f "$FAKE_TARGET_FS$in_dir/graphyard-data.tar" ]; then
-        echo "tar: missing $FAKE_TARGET_FS$in_dir/graphyard-data.tar" >&2
+      if [ ! -f "$FAKE_TARGET_FS$in_dir/mainworks-data.tar" ]; then
+        echo "tar: missing $FAKE_TARGET_FS$in_dir/mainworks-data.tar" >&2
         exit 1
       fi
-      echo "restored:$FAKE_TARGET_FS$in_dir/graphyard-data.tar" >> "$FAKE_TARGET_LOG"
+      echo "restored:$FAKE_TARGET_FS$in_dir/mainworks-data.tar" >> "$FAKE_TARGET_LOG"
     fi
     exit 0
     ;;
@@ -116,7 +117,7 @@ case "$1" in
     ;;
   *) exit 0 ;;
 esac`;
-// Source: `docker run ... -v <dir>:/out` writes a real archive; `rsync` copies graphyard-data.tar into $FAKE_TARGET_FS<dest>.
+// Source: `docker run ... -v <dir>:/out` writes a real archive; `rsync` copies mainworks-data.tar into $FAKE_TARGET_FS<dest>.
 const sourceRsync = `src=""
 dst=""
 for arg in "$@"; do
@@ -130,7 +131,7 @@ done
 case "$dst" in
   *:*)
     remote_path="\${dst#*:}"
-    if [ "$FAKE_FAIL_ARCHIVE_COPY" = "1" ] && [ "\${remote_path##*/}" = "graphyard-data.tar" ]; then
+    if [ "$FAKE_FAIL_ARCHIVE_COPY" = "1" ] && [ "\${remote_path##*/}" = "mainworks-data.tar" ]; then
       echo "rsync: connection unexpectedly closed" >&2
       exit 255
     fi
@@ -155,7 +156,7 @@ case "$1" in
       prev="$arg"
     done
     if [ -n "$out_dir" ]; then
-      printf 'fake-postgres-volume-tar-bytes\\n' > "$out_dir/graphyard-data.tar"
+      printf 'fake-postgres-volume-tar-bytes\\n' > "$out_dir/mainworks-data.tar"
     fi
     exit 0
     ;;
@@ -173,7 +174,7 @@ esac`;
 const sourceSystemctl = `echo "source-systemctl $*" >> "$FAKE_SOURCE_LOG"
 exit 0`;
 
-test('integration:install-move-removes-archive — removes graphyard-data.tar on both hosts after --start, removes target then source after source restarts on rollback, and keeps it without --start', async () => {
+test('integration:install-move-removes-archive — removes mainworks-data.tar on both hosts after --start, removes target then source after source restarts on rollback, and keeps it without --start', async () => {
   const scratch = await temporaryDirectory('move-removes-archive');
   const configHome = join(scratch, 'config');
   const sourceBin = join(scratch, 'source-bin');
@@ -182,14 +183,14 @@ test('integration:install-move-removes-archive — removes graphyard-data.tar on
   const targetVolumes = join(scratch, 'target-volumes');
   const installId = installIdFor('owner/project');
   const directory = installDirectory(installId, configHome);
-  const sourceArchive = join(directory, 'graphyard-data.tar');
-  const targetArchive = join(targetFs, directory, 'graphyard-data.tar');
+  const sourceArchive = join(directory, 'mainworks-data.tar');
+  const targetArchive = join(targetFs, directory, 'mainworks-data.tar');
   const movedPort = await reserveEphemeralPort();
 
   const { root, units, recorded } = await moveFixture(scratch, { url, admin, token, configHome });
   const movedCommit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
   await mkdir(join(directory, 'compose'), { recursive: true });
-  const composeContent = `name: graphyard-${installId}
+  const composeContent = `name: mainworks-${installId}
 services:
   db:
     image: postgres:17-alpine
@@ -250,10 +251,10 @@ services:
 
     assert.equal(targetArchiveGoneWhenRestartingPlane, true, 'target archive must be deleted before restarting source');
     assert.equal(sourceArchiveExistedWhenRestartingPlane, true, 'source archive must be kept until source is running again');
-    assert.equal(existsSync(targetArchive), false, 'target graphyard-data.tar must be gone after rollback');
-    assert.equal(existsSync(sourceArchive), false, 'source graphyard-data.tar must be gone once source is running again');
-    assert.match(errMessage, /graphyard-data\.tar.*target-host/, `rollback summary must name removed target archive: ${errMessage}`);
-    assert.match(errMessage, /graphyard-data\.tar.*old-host/, `rollback summary must name removed source archive: ${errMessage}`);
+    assert.equal(existsSync(targetArchive), false, 'target mainworks-data.tar must be gone after rollback');
+    assert.equal(existsSync(sourceArchive), false, 'source mainworks-data.tar must be gone once source is running again');
+    assert.match(errMessage, /mainworks-data\.tar.*target-host/, `rollback summary must name removed target archive: ${errMessage}`);
+    assert.match(errMessage, /mainworks-data\.tar.*old-host/, `rollback summary must name removed source archive: ${errMessage}`);
   }
 
   // 2. Rolled-back --start move where restarting source FAILS: target archive is deleted,
@@ -281,8 +282,8 @@ services:
       );
     });
 
-    assert.equal(existsSync(targetArchive), false, 'target graphyard-data.tar must be deleted even if source restart fails');
-    assert.equal(existsSync(sourceArchive), true, 'source graphyard-data.tar must be kept when source fails to restart');
+    assert.equal(existsSync(targetArchive), false, 'target mainworks-data.tar must be deleted even if source restart fails');
+    assert.equal(existsSync(sourceArchive), true, 'source mainworks-data.tar must be kept when source fails to restart');
     await rm(sourceArchive, { force: true });
     await resetAccount();
   }
@@ -318,15 +319,15 @@ services:
       );
     });
 
-    assert.equal(existsSync(sourceArchive), false, 'source graphyard-data.tar must be deleted once source restarts even when target rm fails');
-    assert.match(errMessage, /could not remove .*graphyard-data\.tar on target-host/, `rollback must note failed target rm: ${errMessage}`);
+    assert.equal(existsSync(sourceArchive), false, 'source mainworks-data.tar must be deleted once source restarts even when target rm fails');
+    assert.match(errMessage, /could not remove .*mainworks-data\.tar on target-host/, `rollback must note failed target rm: ${errMessage}`);
     assert.match(errMessage, /claude-a point at old-host again/, `rollback must repoint accounts back to source: ${errMessage}`);
-    assert.match(errMessage, /removed .*graphyard-data\.tar on old-host/, `rollback must name removed source archive: ${errMessage}`);
+    assert.match(errMessage, /removed .*mainworks-data\.tar on old-host/, `rollback must name removed source archive: ${errMessage}`);
     const registry = await apiOk(url, token, 'agent-registry/document') as { accounts: { name: string; credential: { host: string } }[] };
     assert.equal(registry.accounts.find(a => a.name === 'claude-a')?.credential.host, 'old-host', 'account must be repointed back to old-host');
   }
 
-  // 3. Move WITHOUT --start (--into DIR): keeps graphyard-data.tar for start.sh.
+  // 3. Move WITHOUT --start (--into DIR): keeps mainworks-data.tar for start.sh.
   {
     const intoDir = join(scratch, 'into-target');
     const sourceLog = join(scratch, 'into-src.log');
@@ -339,13 +340,13 @@ services:
       assert.equal(moved.started, false);
     });
 
-    assert.equal(existsSync(join(intoDir, directory, 'graphyard-data.tar')), true, 'move without --start (--into) must keep graphyard-data.tar for start.sh');
+    assert.equal(existsSync(join(intoDir, directory, 'mainworks-data.tar')), true, 'move without --start (--into) must keep mainworks-data.tar for start.sh');
     assert.equal(existsSync(join(intoDir, 'start.sh')), true, 'start.sh must exist for --into move');
     await rm(sourceArchive, { force: true });
     await resetAccount();
   }
 
-  // 4. Successful --start move via the real CLI entrypoint: graphyard-data.tar is deleted on
+  // 4. Successful --start move via the real CLI entrypoint: mainworks-data.tar is deleted on
   //    both source and target, and the summary names what it removed.
   {
     const sourceLog = join(scratch, 'ok-src.log');
@@ -360,8 +361,8 @@ services:
     const { stdout } = await withEnv({
       PATH: `${sourceBin}:${basePath}`,
       XDG_CONFIG_HOME: xdgConfig,
+      [legacyPrefix + "_CONFIG_HOME"]: configHome,
       MAINWORKS_CONFIG_HOME: configHome,
-      GRAPHYARD_CONFIG_HOME: configHome,
       FAKE_TARGET_BIN: targetBin,
       FAKE_TARGET_FS: targetFs,
       FAKE_TARGET_VOLUMES: targetVolumes,
@@ -378,13 +379,13 @@ services:
     const parsed = JSON.parse(stdout) as { applied: boolean; started: boolean; removed?: string[]; next: string };
     assert.equal(parsed.applied, true);
     assert.equal(parsed.started, true);
-    assert.equal(existsSync(sourceArchive), false, 'source graphyard-data.tar must be gone after --start succeeds');
-    assert.equal(existsSync(targetArchive), false, 'target graphyard-data.tar must be gone after --start succeeds');
+    assert.equal(existsSync(sourceArchive), false, 'source mainworks-data.tar must be gone after --start succeeds');
+    assert.equal(existsSync(targetArchive), false, 'target mainworks-data.tar must be gone after --start succeeds');
     const tgtLogText = await readFile(targetLog, 'utf8');
-    assert.match(tgtLogText, /restored:.*graphyard-data\.tar/, 'target must have restored from graphyard-data.tar before deleting it');
+    assert.match(tgtLogText, /restored:.*mainworks-data\.tar/, 'target must have restored from mainworks-data.tar before deleting it');
     assert.ok(Array.isArray(parsed.removed) && parsed.removed.length === 2, `removed must name both archives, got: ${JSON.stringify(parsed.removed)}`);
-    assert.match(parsed.next, /graphyard-data\.tar.*old-host/, `summary must name removed source archive: ${parsed.next}`);
-    assert.match(parsed.next, /graphyard-data\.tar.*target-host/, `summary must name removed target archive: ${parsed.next}`);
+    assert.match(parsed.next, /mainworks-data\.tar.*old-host/, `summary must name removed source archive: ${parsed.next}`);
+    assert.match(parsed.next, /mainworks-data\.tar.*target-host/, `summary must name removed target archive: ${parsed.next}`);
   }
 
   // 5. Successful --start move where target rm fails: move still completes and reports the failed delete.
@@ -412,8 +413,8 @@ services:
 
     assert.equal(moved.applied, true);
     assert.equal(moved.started, true);
-    assert.equal(existsSync(sourceArchive), false, 'source graphyard-data.tar must be gone even when target rm fails');
-    assert.match(moved.next, /could not remove .*graphyard-data\.tar on target-host/, `summary must note failed target rm: ${moved.next}`);
+    assert.equal(existsSync(sourceArchive), false, 'source mainworks-data.tar must be gone even when target rm fails');
+    assert.match(moved.next, /could not remove .*mainworks-data\.tar on target-host/, `summary must note failed target rm: ${moved.next}`);
     await rm(targetArchive, { force: true });
   }
 });

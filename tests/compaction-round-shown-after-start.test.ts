@@ -15,7 +15,7 @@ import { workFixture } from './helpers/work-fixture.js';
 test('integration:compaction-round-shown-after-start — the server compacts an expired backlog whose full batch exceeds the statement cap, and status names the finished round', async t => {
   const admin = 'a'.repeat(32);
   process.env.DATABASE_URL = await createDatabaseUrl('compaction-round-shown');
-  process.env.GRAPHYARD_PRINCIPALS = JSON.stringify([{ id: 'admin', role: 'admin', token: admin }]);
+  process.env.MAINWORKS_PRINCIPALS = JSON.stringify([{ id: 'admin', role: 'admin', token: admin }]);
   process.env.PORT = '0';
   process.env.HOST = '127.0.0.1';
   process.env.GITHUB_CI_APP_IDS = '15368';

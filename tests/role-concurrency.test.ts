@@ -40,7 +40,7 @@ setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocki
 // and the docs check behind manual:capacity-sizing-onboarding-review.
 // GY-122 adds unit:role-concurrency-deterministic-tags.
 
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const sha40 = (label: string) => label.replace(/[^a-f0-9]/g, '0').padEnd(40, 'f').slice(0, 40);
 // GY-883: the observed scope rides the public API path, the high lane, whose full path demands all three proof groups this file dispatches.
 const publicRoute = { files: ['src/server/routes/a.ts'], scopeFiles: [{ path: 'src/server/routes/a.ts', status: 'modified' as const, sha: sha40('s'), additions: 1, deletions: 1, binary: false }] };
@@ -62,7 +62,7 @@ const fixedTag = (n: number, slot: string) => fixedTags[slot]?.[n - 1] ?? create
 const fixedRequestId = (n: number, slot: string) => `${fixedTag(n, slot)}${createHash('sha256').update(['request', n, slot].join('\0')).digest('hex').slice(0, 24)}`;
 /** A submitted, observed candidate for item N, with its review request recorded under a fixed id. */
 function requested(n: number, overrides: Partial<Work> = {}, now = new Date()): Work {
-  const candidate = { sha: sha40(`a${n}`), baseSha: B, pr: 200 + n, branch: `graphyard/gy-${200 + n}-1`, author: 'implementer' };
+  const candidate = { sha: sha40(`a${n}`), baseSha: B, pr: 200 + n, branch: `mainworks/gy-${200 + n}-1`, author: 'implementer' };
   const item = workFixture({ id: `work-${200 + n}`, key: `GY-${200 + n}`, title: `Item ${n}`, priority: 0,
     criteria: [{ id: 'AC-1', text: 'Unit', proofs: ['unit:concurrency'] }, { id: 'AC-2', text: 'Integration', proofs: ['integration:concurrency'] }, { id: 'AC-3', text: 'Manual', proofs: ['manual:concurrency'] }],
     policy: { checks: ['test', 'typecheck'], review: true, reviewProvider: 'github' }, stage: 'review', revision: 7, createdAt: at, updatedAt: at, stageEnteredAt: at, epoch: 1,
@@ -103,7 +103,7 @@ async function fleet(profiles: { reviewers: Record<string, unknown>[]; producers
   const { root, git } = await gitRepo({ label: 'concurrency' }), credentialDirectory = await temporaryDirectory('concurrency-credentials');
   git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
   const coordinatorStatus = async () => new Response(JSON.stringify({ actor: { id: 'master', role: 'coordinator' }, repository: 'owner/project', baseBranch: 'main', githubAppId: 1234 }));
-  await setupMaster(root, { url: 'https://graphyard.example', token: 'coordinator-token-'.padEnd(40, 'x'), cliPath: launcher, credentialDirectory, herdrWorkspace: 'wC' }, coordinatorStatus as typeof fetch);
+  await setupMaster(root, { url: 'https://mainworks.example', token: 'coordinator-token-'.padEnd(40, 'x'), cliPath: launcher, credentialDirectory, herdrWorkspace: 'wC' }, coordinatorStatus as typeof fetch);
   for (const profile of profiles.reviewers) await saveReviewerProfile(root, { agentArgs: ['--setting-sources', 'user'], ...profile });
   for (const profile of profiles.producers) {
     const credentialFile = join(credentialDirectory, `${profile.name}.token`); await writeFile(credentialFile, `${profile.principal}-token-`.padEnd(40, 'x'), { mode: 0o600 });
@@ -175,7 +175,7 @@ test('integration:concurrent-reviews — a registry reviewer role with concurren
   assert.equal(held.work, 'GY-204'); assert.match(held.reason, /waits for a reviewer slot, launched on the first tick one frees: .*role reviewer is at its concurrency limit \(3 of 3 live: claude-fixture on GY-201, claude-fixture on GY-202, claude-fixture on GY-203\)/);
   await assert.rejects(launchReview(host.root, fourth, 'claude-reviewer', host.agents, new Date().toISOString(), { run: host.run, registerLaunch: host.registerLaunch, requestId: fourth.autoDispatch!.review!.id, probe: host.registry.probe }), /role reviewer is at its concurrency limit \(3 of 3 live/);
   // A verdict settles one session; the next tick ends its registry session and its slot goes to the waiting request.
-  const verdict = { state: 'APPROVED', reviewer: 'graphyard-reviewer[bot]', reviewId: 77, submittedAt: new Date().toISOString() };
+  const verdict = { state: 'APPROVED', reviewer: 'mainworks-reviewer[bot]', reviewId: 77, submittedAt: new Date().toISOString() };
   await reconcileReviews(host.root, config, { run: host.run, work: items, agents: host.agents, observe: record => record.key === 'GY-201' ? verdict : null });
   assert.equal(host.agents.length, 2);
   const freed = await runDispatchTick(config, emptyDispatchCursor(config), host.effects(() => [...items.slice(1), fourth], () => config), host.clock);
@@ -250,7 +250,7 @@ test('integration:role-concurrency-configured — concurrency is declared per ro
   assert.match(drain.waiting.find(entry => entry.kind === 'review' && entry.work === 'GY-204')!.reason, /at its concurrency limit \(3 of 1 live/);
   assert.deepEqual(host.registry.live(), ['GY-201', 'GY-202', 'GY-203']);
   // Two verdicts drain to one running session: still at the limit of one; a third frees the slot.
-  const verdict = (key: string) => ({ state: 'APPROVED', reviewer: 'graphyard-reviewer[bot]', reviewId: Number(key.slice(3)), submittedAt: new Date().toISOString() });
+  const verdict = (key: string) => ({ state: 'APPROVED', reviewer: 'mainworks-reviewer[bot]', reviewId: Number(key.slice(3)), submittedAt: new Date().toISOString() });
   await reconcileReviews(host.root, config, { run: host.run, work: items, agents: host.agents, observe: record => ['GY-201', 'GY-202'].includes(record.key) ? verdict(record.key) : null });
   assert.equal(host.agents.length, 1);
   const still = await runDispatchTick(config, cursor, host.effects(() => [items[2], fourth], () => config), host.clock);

@@ -26,7 +26,7 @@ async function repository(config: object) {
   const text = JSON.stringify(config);
   parseRepositoryConfig(text);
   git(root, 'init', '-q', '-b', 'main');
-  await writeFile(join(root, 'graphyard.json'), text);
+  await writeFile(join(root, 'mainworks.json'), text);
   git(root, 'add', '.');
   git(root, 'commit', '-q', '-m', 'declare');
   return root;

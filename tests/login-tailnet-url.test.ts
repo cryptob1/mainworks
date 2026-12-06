@@ -14,14 +14,14 @@ import { patchEnv } from './helpers/env.js';
 async function login(upJson: object | undefined, stub: ((port: number) => string) | null) {
   const { root, git } = await gitRepo({ label: 'login-tailnet-repo' });
   git('remote', 'add', 'origin', 'https://github.com/acme/widget.git');
-  if (upJson) { await mkdir(join(root, '.graphyard')); await writeFile(join(root, '.graphyard/up.json'), JSON.stringify(upJson)); }
+  if (upJson) { await mkdir(join(root, '.mainworks')); await writeFile(join(root, '.mainworks/up.json'), JSON.stringify(upJson)); }
   const home = await temporaryDirectory('login-tailnet-config'), install = join(home, 'acme-widget');
   await mkdir(join(install, 'tokens'), { recursive: true });
   await writeFile(join(install, 'tokens/acme-widget-operator.token'), 'operator-admin-credential-0123456789abcdef\n', { mode: 0o600 });
   const bin = await temporaryDirectory('login-tailnet-bin');
   const { port, close } = await listen((request, response) => { response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify({ code: 'one-time-code-0123456789', principal: 'acme-widget-operator', expiresAt: '2026-10-19T00:10:00Z' })); });
   if (stub) { await writeFile(join(bin, 'tailscale'), `#!/bin/sh\n${stub(port)}\n`); await chmod(join(bin, 'tailscale'), 0o755); }
-  const restoreEnv = patchEnv({ GRAPHYARD_TOKEN: undefined, GRAPHYARD_TOKEN_FILE: undefined, GRAPHYARD_URL: `http://localhost:${port}/`, GRAPHYARD_CONFIG_HOME: home, GRAPHYARD_REPOSITORY_ROOT: root, PATH: `${bin}:/usr/bin:/bin` });
+  const restoreEnv = patchEnv({ MAINWORKS_TOKEN: undefined, MAINWORKS_TOKEN_FILE: undefined, MAINWORKS_URL: `http://localhost:${port}/`, MAINWORKS_CONFIG_HOME: home, MAINWORKS_REPOSITORY_ROOT: root, PATH: `${bin}:/usr/bin:/bin` });
   try {
     const printed: any[] = [];
     const context = await createContext('login', undefined, [], false);

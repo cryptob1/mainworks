@@ -208,7 +208,7 @@ function crowdedProject() {
   const held = Array.from({ length: 5 }, (_, n) => item(200 + n, `Held ${n + 1}`, { stage: 'ready', stageEnteredAt: at(-3 * hour), hold: true, heldAt: at(-3 * hour), holdReason: 'Waiting for goal order' }));
   const failed = item(300, 'Shorten the browser check', {
     goal: 'Faster trials', stage: 'test', stageEnteredAt: at(-18 * hour),
-    candidate: { sha: sha('4'), baseSha: sha('b'), pr: 0, branch: 'graphyard/gy-300-1', createdAt: at(-19 * hour) }, observation: { source: 'control-plane', candidate: { sha: sha('4'), baseSha: sha('b') }, mergeSha: null, observedAt: at(-18 * hour) },
+    candidate: { sha: sha('4'), baseSha: sha('b'), pr: 0, branch: 'mainworks/gy-300-1', createdAt: at(-19 * hour) }, observation: { source: 'control-plane', candidate: { sha: sha('4'), baseSha: sha('b') }, mergeSha: null, observedAt: at(-18 * hour) },
     gates: [{ name: 'test', passed: false, reasons: ['Merge trial failed: local browser check'] }],
     lastAssignment: { owner: 'worker-a', epoch: 1, displayName: 'Hopper', runtime: 'claude', claimedAt: at(-19 * hour) },
   });

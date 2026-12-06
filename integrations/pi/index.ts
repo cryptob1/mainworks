@@ -11,7 +11,7 @@ import { autonomyContract } from '../../src/autonomy';
  * never run blindly. Nothing here asks a person anything: there is no UI call anywhere in this
  * file, and a refused call returns its reason to the agent so it retries safely.
  *
- * `GRAPHYARD_PI_ROLE=producer` selects the proof tool; unset, the producer is assumed.
+ * `MAINWORKS_PI_ROLE=producer` selects the proof tool; unset, the producer is assumed.
  * The tools submit nothing to the control plane themselves: the runner hands the validated payload
  * to the loop, which applies it through the same routes a terminal session uses, and the gates
  * decide. The extension is self-contained apart from the one contract text it shares with every
@@ -79,17 +79,17 @@ export function schemaErrors(schema: JsonSchema, value: unknown, path = 'input')
 }
 
 /** One accepted result per proof; the control plane independently validates every submission. */
-export function mainworksTools(role: string | undefined = process.env.GRAPHYARD_PI_ROLE): ToolDefinition[] {
+export function mainworksTools(role: string | undefined = process.env.MAINWORKS_PI_ROLE): ToolDefinition[] {
   if (role && role !== 'producer') return [];
   const submitted = new Set<string>();
   const description = 'Submit one proof result on the exact head, base and policy revision, with its exercise run. Call once per proof, pass or fail.';
-  return [{ name: 'graphyard_submit_evidence', label: 'Mainworks evidence', description, promptSnippet: description, parameters: evidenceParameters,
+  return [{ name: 'mainworks_submit_evidence', label: 'Mainworks evidence', description, promptSnippet: description, parameters: evidenceParameters,
     async execute(_callId, params) {
       const errors = schemaErrors(evidenceParameters, params);
-      if (errors.length) throw new Error(`graphyard_submit_evidence was not recorded: ${errors.join('; ')}. Correct the call and make it again.`);
-      if (submitted.has(params.proof)) throw new Error(`graphyard_submit_evidence already recorded proof ${params.proof} in this session; the first submission stands`);
+      if (errors.length) throw new Error(`mainworks_submit_evidence was not recorded: ${errors.join('; ')}. Correct the call and make it again.`);
+      if (submitted.has(params.proof)) throw new Error(`mainworks_submit_evidence already recorded proof ${params.proof} in this session; the first submission stands`);
       submitted.add(params.proof);
-      return { content: [{ type: 'text', text: `graphyard_submit_evidence recorded proof ${params.proof}. Mainworks applies it and its gates decide; do not repeat it.` }], details: params, terminate: false };
+      return { content: [{ type: 'text', text: `mainworks_submit_evidence recorded proof ${params.proof}. Mainworks applies it and its gates decide; do not repeat it.` }], details: params, terminate: false };
     } }];
 }
 
@@ -316,7 +316,7 @@ export default function mainworks(pi: ExtensionApi) {
   for (const tool of mainworksTools()) pi.registerTool(tool);
   pi.on('before_agent_start', event => {
     const options = event?.systemPromptOptions;
-    if (options?.sections) options.sections.graphyard_autonomy = systemPromptSection;
+    if (options?.sections) options.sections.mainworks_autonomy = systemPromptSection;
     else if (typeof event?.systemPrompt === 'string') return { systemPrompt: `${event.systemPrompt}\n\n${systemPromptSection}` };
     return undefined;
   });

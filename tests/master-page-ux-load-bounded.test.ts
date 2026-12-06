@@ -58,7 +58,7 @@ test('integration:master-page-ux-load-bounded — master-page-ux load tests boun
     );
     assert.match(source, /boundedMasterUxWorkers/, `${file} bounds workers and CPU affinity to its own cores`);
     assert.match(source, /PLAYWRIGHT_WORKERS:/, `${file} passes bounded PLAYWRIGHT_WORKERS to Playwright`);
-    assert.match(source, /GRAPHYARD_BROWSER_DIST:/, `${file} reuses the built dashboard bundle`);
+    assert.match(source, /MAINWORKS_BROWSER_DIST:/, `${file} reuses the built dashboard bundle`);
   }
 
   const harness = await import('./helpers/master-ux-harness.js') as Record<string, any>;

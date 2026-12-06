@@ -41,7 +41,7 @@ export async function stopRun(c:RunContext,state?:DaemonState,close: (pane:strin
   for(const id of c.panes??[]) await attempt(`created pane ${id}`,()=>pane(id));
   if(state?.master.pane) await attempt('master',()=>pane(state.master.pane!));
   for(const file of ['reviews.json','producers.json']) {
-    const ledger=await readFile(join(c.root,'.graphyard',file),'utf8').then(JSON.parse,error=>{if(error.code==='ENOENT') return {};throw error;});
+    const ledger=await readFile(join(c.root,'.mainworks',file),'utf8').then(JSON.parse,error=>{if(error.code==='ENOENT') return {};throw error;});
     for(const records of Object.values(ledger)) if(Array.isArray(records)) for(const record of records) if(record.pane) await attempt(`ledger pane ${record.pane}`,()=>pane(record.pane));
   }
   const items=await c.plane.call('work',c.coordinator);

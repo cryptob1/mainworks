@@ -108,7 +108,7 @@ export function testArgv(manager: PackageManager, packages: readonly string[] | 
 }
 
 /**
- * GY-4247: the build command graphyard.json declares in `delivery.mergeGate.preMerge` (a check named
+ * GY-4247: the build command mainworks.json declares in `delivery.mergeGate.preMerge` (a check named
  * `build` or `compile`), or null when none is declared. In a pnpm checkout, a leading `pnpm` runs
  * through `pnpm(manager.version, ...)` so no global pnpm binary is required.
  */
@@ -127,9 +127,9 @@ export function declaredBuildArgvFromText(text: string | null | undefined, manag
   return manager.name === 'pnpm' && parts[0] === 'pnpm' ? pnpm(manager.version, ...parts.slice(1)) : parts;
 }
 
-/** GY-4247: the build command declared in `<root>/graphyard.json`, or null when absent or undeclared. */
+/** GY-4247: the build command declared in `<root>/mainworks.json`, or null when absent or undeclared. */
 export function declaredBuildArgv(root: string, manager: PackageManager): string[] | null {
-  try { return declaredBuildArgvFromText(readFileSync(join(root, 'graphyard.json'), 'utf8'), manager); } catch { return null; }
+  try { return declaredBuildArgvFromText(readFileSync(join(root, 'mainworks.json'), 'utf8'), manager); } catch { return null; }
 }
 
 const textOf = (value: unknown) => value == null ? '' : Buffer.isBuffer(value) ? value.toString('utf8') : String(value);

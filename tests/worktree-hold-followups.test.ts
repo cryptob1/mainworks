@@ -20,11 +20,11 @@ const attached = (cwd: string) => spawnSync('git', ['-C', cwd, 'symbolic-ref', '
 
 const host = async () => (await gitRepo({ label: 'hold-followups', files: { 'source.ts': 'export const value = 1;\n' } })).root;
 function attemptWorktree(root: string, key: string, epoch: number) {
-  const path = join(root, '.graphyard', 'worktrees', `${key}-${epoch}`), branch = `graphyard/${key.toLowerCase()}-${epoch}`;
+  const path = join(root, '.mainworks', 'worktrees', `${key}-${epoch}`), branch = `mainworks/${key.toLowerCase()}-${epoch}`;
   git(root, 'worktree', 'add', '-q', '-b', branch, path, 'main');
   return { path, branch };
 }
-const sessionPath = (root: string, key: string, epoch: number) => join(root, '.graphyard', 'worktrees', `${key}-${epoch}`);
+const sessionPath = (root: string, key: string, epoch: number) => join(root, '.mainworks', 'worktrees', `${key}-${epoch}`);
 /** The attempt commits a change to source.ts, and main commits a conflicting one. */
 async function diverge(root: string, path: string, value: number) {
   await writeFile(join(path, 'source.ts'), 'export const value = 2;\n'); git(path, 'commit', '-qam', 'attempt work');
@@ -83,7 +83,7 @@ test('unit:worktree-hold-followups — a locked record whose directory is gone i
   git(root, 'worktree', 'add', '-q', sessionPath(root, 'GY-882', 2), old.branch);
 
   // The coordinator's own checkout on the item's branch.
-  const branch = 'graphyard/gy-883-1';
+  const branch = 'mainworks/gy-883-1';
   git(root, 'checkout', '-q', '-b', branch);
   assert.equal(await releaseHeldBranch(root, branch, sessionPath(root, 'GY-883', 2), runChild), null);
   assert.equal(git(root, 'symbolic-ref', '--short', 'HEAD'), branch, 'the primary checkout is left on its branch');
@@ -105,7 +105,7 @@ test('unit:worktree-hold-followups — a refused failure release is reported as 
   const calls: string[] = [];
   const mutate = async (name: string) => { calls.push(name); if (name === 'workspace') throw new Error('This assignment already has a workspace'); return {}; };
   const work = { key: 'GY-884', lease: null, submission: null };
-  await assert.rejects(reserveReleasingHold(root, 'graphyard/gy-884-1', sessionPath(root, 'GY-884', 1), runChild, mutate, 1, 'host', work, Date.now()), /reserved it first/);
+  await assert.rejects(reserveReleasingHold(root, 'mainworks/gy-884-1', sessionPath(root, 'GY-884', 1), runChild, mutate, 1, 'host', work, Date.now()), /reserved it first/);
   assert.deepEqual(calls, ['workspace'], 'no release undoes the first run\'s claim');
 });
 
@@ -134,7 +134,7 @@ test('unit:worktree-hold-followups — the worktree command end to end: a held b
       return { calls, printed, outcome };
     };
     process.chdir(root);
-    patchEnv({ GRAPHYARD_REQUEST_ID: 'retry-1' }, t);
+    patchEnv({ MAINWORKS_REQUEST_ID: 'retry-1' }, t);
     // The held branch is the item's own: epoch 1's worktree holds it mid-rebase, and epoch 1 is allocated again under a new path.
     git(root, 'worktree', 'move', old.path, sessionPath(root, 'GY-885', 9));
     const moved = sessionPath(root, 'GY-885', 9);

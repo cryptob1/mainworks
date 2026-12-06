@@ -34,7 +34,7 @@ test(`${proof} — a trial with a ready compute host runs the benchmark file on 
   const { root, sha } = await shardRepository('sandbox-local-repo', [], {
     'scripts/tests.mjs': `import { readFileSync, appendFileSync } from 'node:fs';
 const at = name => process.argv[process.argv.indexOf(name) + 1];
-const remote = process.cwd().includes('/.graphyard/runs/');
+const remote = process.cwd().includes('/.mainworks/runs/');
 const sandboxed = ${JSON.stringify(sandboxed)};
 let failed = 0;
 for (const file of readFileSync(at('--files-from'), 'utf8').split('\\n').filter(Boolean)) {
@@ -54,7 +54,7 @@ process.exit(failed ? 1 : 0);
     if (command === 'node' && args[0] === 'scripts/tests.mjs') return defaultChildRun(command, args, { ...options, wrapper: undefined });
     return defaultChildRun(command, args, { ...options, env: { ...process.env, ...options?.env, PATH: `${hosts.bin}:${process.env.PATH}` } });
   };
-  await withEnv({ GRAPHYARD_TRIAL_IMAGE: image }, async () => {
+  await withEnv({ MAINWORKS_TRIAL_IMAGE: image }, async () => {
     const result = await runTrial({ root, base: await temporaryDirectory('sandbox-local-base'), mergeSha: sha, changedFiles: files, timeoutMs: 90_000, cores: 2, run, retries: 0,
       remote: { hosts: ['gy-compute@box'], read: async () => [reading('vishrog', 2), reading('gy-compute@box', 8)] } });
     assert.equal(result.build, 'pass', result.logTail);

@@ -337,10 +337,10 @@ test('integration:ownership-and-delivery-invariants — Mainworks owns leases, w
   // Exactly one owner, and only the current epoch acts.
   await assert.rejects(engine.execute(workerB, 'claim', item.id, {}, id()), /already has an active owner/);
   await assert.rejects(engine.execute(workerA, 'heartbeat', item.id, { epoch: item.epoch + 1 }, id()), /superseded/);
-  const workspace = { epoch: item.epoch, host: 'ownership-host', path: '/tmp/delegation/ownership', branch: 'graphyard/ownership' };
+  const workspace = { epoch: item.epoch, host: 'ownership-host', path: '/tmp/delegation/ownership', branch: 'mainworks/ownership' };
   item = await engine.execute(workerA, 'workspace', item.id, workspace, id());
   // Exactly one registered worktree per assignment, exclusive across the fleet.
-  await assert.rejects(engine.execute(workerA, 'workspace', item.id, { ...workspace, path: '/tmp/delegation/second', branch: 'graphyard/ownership-second' }, id()), /already has a workspace/);
+  await assert.rejects(engine.execute(workerA, 'workspace', item.id, { ...workspace, path: '/tmp/delegation/second', branch: 'mainworks/ownership-second' }, id()), /already has a workspace/);
   let other = await lifecycle(engine, admin, input('ownership-peer', 'infrastructure'), { claim: workerB });
   await assert.rejects(engine.execute(workerB, 'workspace', other.id, { ...workspace, epoch: other.epoch }, id()), /reserved or overlaps/);
   item = await engine.execute(workerA, 'submit', item.id, { epoch: item.epoch, pr: ++pr }, id());
@@ -378,11 +378,11 @@ test('integration:ownership-and-delivery-invariants — Mainworks owns leases, w
   assert.deepEqual(infrastructure.workers.map(worker => [worker.key, worker.id]), held.map(work => [work.key, workerA.id]));
   // Each item still gets exactly one worktree of its own: the same engineer cannot
   // point a second item at the worktree already registered for the first.
-  const first = { epoch: held[0].epoch, host: 'ownership-host', path: '/tmp/delegation/seat-first', branch: 'graphyard/seat-first' };
+  const first = { epoch: held[0].epoch, host: 'ownership-host', path: '/tmp/delegation/seat-first', branch: 'mainworks/seat-first' };
   held[0] = await engine.execute(workerA, 'workspace', held[0].id, first, id());
   await assert.rejects(engine.execute(workerA, 'workspace', held[1].id, { ...first, epoch: held[1].epoch }, id()), /reserved or overlaps/);
-  await assert.rejects(engine.execute(workerA, 'workspace', held[1].id, { ...first, epoch: held[1].epoch, path: '/tmp/delegation/seat-first/nested', branch: 'graphyard/seat-second' }, id()), /reserved or overlaps/);
-  held[1] = await engine.execute(workerA, 'workspace', held[1].id, { epoch: held[1].epoch, host: 'ownership-host', path: '/tmp/delegation/seat-second', branch: 'graphyard/seat-second' }, id());
+  await assert.rejects(engine.execute(workerA, 'workspace', held[1].id, { ...first, epoch: held[1].epoch, path: '/tmp/delegation/seat-first/nested', branch: 'mainworks/seat-second' }, id()), /reserved or overlaps/);
+  held[1] = await engine.execute(workerA, 'workspace', held[1].id, { epoch: held[1].epoch, host: 'ownership-host', path: '/tmp/delegation/seat-second', branch: 'mainworks/seat-second' }, id());
   for (const work of held) {
     assert.equal(work.workspaces.length, 1);
     assert.equal(work.workspaces[0].owner, workerA.id);
@@ -405,7 +405,7 @@ test('integration:ownership-and-delivery-invariants — Mainworks owns leases, w
   await brief.reconcile();
   unattended = await reload(unattended);
   assert.equal(unattended.lease, null);
-  assert.deepEqual((await store.events(unattended.id)).filter(event => event.kind === 'lease.expired').map(event => event.actor), ['graphyard'], 'the lapse is recorded, and nothing else is raised');
+  assert.deepEqual((await store.events(unattended.id)).filter(event => event.kind === 'lease.expired').map(event => event.actor), ['mainworks'], 'the lapse is recorded, and nothing else is raised');
   assert.deepEqual(unattended.lastAssignment && { owner: unattended.lastAssignment.owner, epoch: unattended.lastAssignment.epoch }, { owner: workerA.id, epoch: 1 });
   unattended = await engine.execute(workerB, 'claim', unattended.id, {}, id());
   assert.equal(unattended.lease!.owner, workerB.id);
@@ -659,10 +659,10 @@ test('integration:lead-ruling-history — rulings cite a rule and a reason and c
 test('unit:delegation-limits — configured capacity is server-enforced and refused with an explicit reason', () => {
   assert.deepEqual(defaultDelegationLimits, { maxLeads: 3, minReviewers: 1, maxReviewers: 2 });
   assert.deepEqual(delegationLimits({}), defaultDelegationLimits);
-  assert.deepEqual(delegationLimits({ GRAPHYARD_MAX_SLICE_LEADS: '2', GRAPHYARD_MIN_REVIEWERS: '2', GRAPHYARD_MAX_REVIEWERS: '4' }),
+  assert.deepEqual(delegationLimits({ MAINWORKS_MAX_SLICE_LEADS: '2', MAINWORKS_MIN_REVIEWERS: '2', MAINWORKS_MAX_REVIEWERS: '4' }),
     { maxLeads: 2, minReviewers: 2, maxReviewers: 4 });
-  for (const value of ['0', '-1', '1.5', 'many', '']) assert.throws(() => delegationLimits({ GRAPHYARD_MAX_SLICE_LEADS: value }), /GRAPHYARD_MAX_SLICE_LEADS must be a positive integer/);
-  assert.throws(() => delegationLimits({ GRAPHYARD_MIN_REVIEWERS: '3', GRAPHYARD_MAX_REVIEWERS: '2' }), /Reviewer minimum cannot exceed maximum/);
+  for (const value of ['0', '-1', '1.5', 'many', '']) assert.throws(() => delegationLimits({ MAINWORKS_MAX_SLICE_LEADS: value }), /MAINWORKS_MAX_SLICE_LEADS must be a positive integer/);
+  assert.throws(() => delegationLimits({ MAINWORKS_MIN_REVIEWERS: '3', MAINWORKS_MAX_REVIEWERS: '2' }), /Reviewer minimum cannot exceed maximum/);
   assert.throws(() => validateDelegationPrincipals([lead, infraLead, docsLead, { id: 'fourth-lead', role: 'slice-lead', slice: 'product', sessionKind: 'ai' }, reviewer]), /Slice lead limit exceeded: 4\/3/);
   assert.throws(() => validateDelegationPrincipals([lead, reviewer, { ...reviewer, id: 'second-proof' }, { ...reviewer, id: 'third-proof' }]), /Independent review\/proof agent limit exceeded: 3\/2/);
   assert.throws(() => validateDelegationPrincipals([lead, { ...reviewer, id: lead.id }]), /cannot also hold slice-lead authority/);
@@ -688,7 +688,7 @@ test('integration:bootstrap-compatibility — the single-agent bootstrap flow is
   assert.equal(item.slice, undefined);
   item = await bootstrap.execute(admin, 'ready', item.id, {}, id());
   item = await bootstrap.execute(workerA, 'claim', item.id, {}, id());
-  item = await bootstrap.execute(workerA, 'workspace', item.id, { epoch: item.epoch, host: 'bootstrap-host', path: '/tmp/delegation/bootstrap', branch: 'graphyard/bootstrap' }, id());
+  item = await bootstrap.execute(workerA, 'workspace', item.id, { epoch: item.epoch, host: 'bootstrap-host', path: '/tmp/delegation/bootstrap', branch: 'mainworks/bootstrap' }, id());
   item = await bootstrap.execute(workerA, 'submit', item.id, { epoch: item.epoch, pr: ++pr }, id());
   // The worker's own assertion is recorded, never trusted.
   item = await bootstrap.execute(workerA, 'evidence', item.id, proof(), id());

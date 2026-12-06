@@ -71,7 +71,7 @@ http.createServer((req, res) => {
 `;
 
   write('package.json', JSON.stringify({ name: 'fixture', scripts: { test: 'node --eval 0' } }));
-  write('graphyard.json', JSON.stringify({ e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'node serve.js', url: `http://127.0.0.1:${port}`, readySeconds: 10 } } }));
+  write('mainworks.json', JSON.stringify({ e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'node serve.js', url: `http://127.0.0.1:${port}`, readySeconds: 10 } } }));
   write('serve.js', forgeServe);
   write('e2e/cases/forge-fail.json', JSON.stringify({
     id: 'forge-fail', title: 'Failing case with forging candidate', target: 'any', required: false,

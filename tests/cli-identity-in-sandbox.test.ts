@@ -28,16 +28,16 @@ test('integration:cli-identity-in-sandbox — after an in-place upgrade, a CLI t
   const base = await temporaryDirectory('cli-identity-sandbox');
   try {
     // A Mainworks source checkout and a release worktree named for, and stamped with, its old commit.
-    const { root: source } = await gitRepo({ root: join(base, 'graphyard') });
+    const { root: source } = await gitRepo({ root: join(base, 'mainworks') });
     for (const entry of ['src', 'bin', 'package.json']) await cp(join(repository, entry), join(source, entry), { recursive: true });
     git(source, 'add', '-A'); git(source, 'commit', '-q', '-m', 'old');
     const old = git(source, 'rev-parse', 'HEAD');
-    const release = join(base, 'install', 'deploy', 'build', '.graphyard', 'cli-releases', old);
+    const release = join(base, 'install', 'deploy', 'build', '.mainworks', 'cli-releases', old);
     await mkdir(dirname(release), { recursive: true });
     git(source, 'worktree', 'add', '-q', '--detach', release, old);
     await symlink(join(repository, 'node_modules'), join(release, 'node_modules'));
-    await mkdir(join(release, '.graphyard'));
-    await writeFile(join(release, '.graphyard', 'cli-ready'), old);
+    await mkdir(join(release, '.mainworks'));
+    await writeFile(join(release, '.mainworks', 'cli-ready'), old);
     await writeFile(join(source, 'NEW'), 'new'); git(source, 'add', '-A'); git(source, 'commit', '-q', '-m', 'new');
     const current = git(source, 'rev-parse', 'HEAD');
 
@@ -45,7 +45,7 @@ test('integration:cli-identity-in-sandbox — after an in-place upgrade, a CLI t
     const plan = upgradePlan({ cliRoot: release, repoRoot: base, current: { version: `unreleased ${old.slice(0, 12)}`, revision: old, released: false }, target: { version: `unreleased ${current.slice(0, 12)}`, revision: current, schema: null }, databaseSchema: null, install: null, url, cliChanges: [], backupFile: join(base, 'backup.json') } as any);
     await liveEffects({ cliRoot: release, repoRoot: base } as any, join(base, 'upgrade.json')).run(plan.steps.find(step => step.id === 'checkout')!);
     assert.equal(git(release, 'rev-parse', 'HEAD'), current);
-    assert.equal((await readFile(join(release, '.graphyard', 'cli-ready'), 'utf8')).trim(), current, 'the checkout move writes its commit into the release');
+    assert.equal((await readFile(join(release, '.mainworks', 'cli-ready'), 'utf8')).trim(), current, 'the checkout move writes its commit into the release');
 
     // A worker sandbox mounts the release but not the source checkout its .git names, so git cannot read it there.
     await rename(source, `${source}-unmounted`);
@@ -53,12 +53,12 @@ test('integration:cli-identity-in-sandbox — after an in-place upgrade, a CLI t
 
     // A managed checkout connected through the release.
     const checkout = join(base, 'project');
-    await mkdir(join(checkout, '.graphyard'), { recursive: true });
+    await mkdir(join(checkout, '.mainworks'), { recursive: true });
     await gitRepo({ root: checkout });
-    await writeFile(join(checkout, '.graphyard', 'connection.json'), JSON.stringify({ url, cliPath: join(release, 'bin', 'graphyard.mjs'), hostId: 'host-a', token: 't'.repeat(40) }), { mode: 0o600 });
-    const env = { ...process.env, GRAPHYARD_BUILD_REVISION: old } as Record<string, string | undefined>;
-    for (const name of ['GRAPHYARD_URL', 'GRAPHYARD_TOKEN', 'GRAPHYARD_TOKEN_FILE', 'GRAPHYARD_VERSION', 'GRAPHYARD_HOST_ID', 'GRAPHYARD_CLI', 'GRAPHYARD_REPOSITORY_ROOT']) delete env[name];
-    const cli = (...args: string[]) => exec(process.execPath, [join(release, 'bin', 'graphyard.mjs'), ...args], { cwd: checkout, env }).then(r => ({ code: 0, ...r }), (error: any) => ({ code: error.code as number, stdout: String(error.stdout), stderr: String(error.stderr) }));
+    await writeFile(join(checkout, '.mainworks', 'connection.json'), JSON.stringify({ url, cliPath: join(release, 'bin', 'mainworks.mjs'), hostId: 'host-a', token: 't'.repeat(40) }), { mode: 0o600 });
+    const env = { ...process.env, MAINWORKS_BUILD_REVISION: old } as Record<string, string | undefined>;
+    for (const name of ['MAINWORKS_URL', 'MAINWORKS_TOKEN', 'MAINWORKS_TOKEN_FILE', 'MAINWORKS_VERSION', 'MAINWORKS_HOST_ID', 'MAINWORKS_CLI', 'MAINWORKS_REPOSITORY_ROOT']) delete env[name];
+    const cli = (...args: string[]) => exec(process.execPath, [join(release, 'bin', 'mainworks.mjs'), ...args], { cwd: checkout, env }).then(r => ({ code: 0, ...r }), (error: any) => ({ code: error.code as number, stdout: String(error.stdout), stderr: String(error.stderr) }));
 
     served = { version: `unreleased ${current.slice(0, 12)}`, commit: current };
     const status = await cli('status', 'GY-1', '--json');

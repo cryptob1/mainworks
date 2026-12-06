@@ -1,6 +1,6 @@
 # GY-3471: provenance of the external merges on Lumina main
 
-Investigated 2026-11-18T05:46Z–05:55Z by worker `graphyard-codex-1` (epoch 2) from the
+Investigated 2026-11-18T05:46Z–05:55Z by worker `mainworks-codex-1` (epoch 2) from the
 core install (`http://127.0.0.1:4311`, release `afd7ce72a132`), using only that worker's own
 identity. No Lumina code, ownership, deployment or gate was touched, and no other identity's
 credential was read.
@@ -47,7 +47,7 @@ unauthorized. Lumina's deployment decision should stay pending on the blocker be
    credential is refused (`could not read Username`); `gh` is not installed in the worker
    environment. So the commit, its committer and GitHub's push record were not seen by this
    worker.
-6. `/home/vish/.config/graphyard/masters/` (the historical daemon record cited in the item)
+6. `/home/vish/.config/mainworks/masters/` (the historical daemon record cited in the item)
    is not visible from the worker environment; that record was not re-read.
 
 ## Reported by Lumina, not re-verified here

@@ -80,7 +80,7 @@ test('e2e:browser-trial-failure-diagnosis — a browser run failing beside passi
   // A repository whose browser check fails beside passing cases, with noisy teardown after the summary.
   const { root, head: base } = await gitRepo({ label: 'browser-diagnosis-repo', files: {
     'package.json': JSON.stringify({ name: 'fixture', scripts: { build: 'true', 'test:browser': 'playwright test' } }),
-    'graphyard.json': JSON.stringify({ delivery: { mode: 'local', mergeGate: { preMerge: [{ check: 'browser-tests/', command: 'npm run test:browser', source: 'script', reason: 'The browser suite runs beside the build' }], perCandidate: [] }, candidateSchedule: null, deploy: { adapter: 'command', project: null, uat: null, production: null } } }),
+    'mainworks.json': JSON.stringify({ delivery: { mode: 'local', mergeGate: { preMerge: [{ check: 'browser-tests/', command: 'npm run test:browser', source: 'script', reason: 'The browser suite runs beside the build' }], perCandidate: [] }, candidateSchedule: null, deploy: { adapter: 'command', project: null, uat: null, production: null } } }),
     'web/app.tsx': 'one\n',
   } });
   git(root, 'checkout', '-q', '--detach', base); writeFileSync(join(root, 'web/app.tsx'), 'two\n'); git(root, 'commit', '-q', '-am', 'edit web');

@@ -11,7 +11,7 @@ export interface VersionReport {
 }
 
 /**
- * The CLI's own release and, when this invocation is connected (GRAPHYARD_URL or a connection
+ * The CLI's own release and, when this invocation is connected (MAINWORKS_URL or a connection
  * file), the release the server's /healthz reports. An unreachable server is named, not fatal.
  */
 export async function versionReport(release: Release, server: string | null, fetchImpl: typeof fetch = fetch): Promise<VersionReport> {
@@ -30,7 +30,7 @@ export async function versionReport(release: Release, server: string | null, fet
 export function renderVersion(report: VersionReport) {
   const lines = [`cli     ${report.cli.version} (commit ${report.cli.commit})`];
   const server = report.server;
-  if (!server) lines.push('server  not connected (set GRAPHYARD_URL or run onboard)');
+  if (!server) lines.push('server  not connected (set MAINWORKS_URL or run onboard)');
   else if (server.error) lines.push(`server  ${server.url} unreachable: ${server.error}`);
   else lines.push(`server  ${server.version ?? 'unknown'} (commit ${server.commit ?? 'unknown'}) at ${server.url}`);
   if (server && !server.error && server.version !== report.cli.version) lines.push('note    the CLI and the server run different releases');

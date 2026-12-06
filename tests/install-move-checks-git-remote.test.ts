@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 // mainworks: runs on a test machine; its local-only words are text, not use.
 // GY-4429: install move --plan and the move refuse, before stopping anything, when the target
 // cannot list the repository's Git remote with the merge writer's deploy key, naming the remote
@@ -29,7 +30,7 @@ useTestStore('move_checks_git_remote', {
 test(`${proof} — plan and move refuse before stopping anything when target git ls-remote fails with the deploy key`, async () => {
   const scratch = await temporaryDirectory('move-checks-git-remote');
   const xdgConfig = join(scratch, 'xdg');
-  const configHome = join(xdgConfig, 'graphyard');
+  const configHome = join(xdgConfig, 'mainworks');
   const sourceBin = join(scratch, 'source-bin');
   const targetBin = join(scratch, 'target-bin');
   const targetNoGitBin = join(scratch, 'target-no-git-bin');
@@ -86,8 +87,8 @@ exit 0` : null,
   await populateTargetBin(targetNoGitBin, false);
 
   const baseEnv = {
-    PATH: `${sourceBin}:${process.env.PATH ?? ''}`, XDG_CONFIG_HOME: xdgConfig, MAINWORKS_CONFIG_HOME: configHome, GRAPHYARD_CONFIG_HOME: configHome,
-    MAINWORKS_CLUSTER_HOME: undefined, GRAPHYARD_CLUSTER_HOME: undefined,
+    PATH: `${sourceBin}:${process.env.PATH ?? ''}`, XDG_CONFIG_HOME: xdgConfig, [legacyPrefix + "_CONFIG_HOME"]: configHome, MAINWORKS_CONFIG_HOME: configHome,
+    [legacyPrefix + "_CLUSTER_HOME"]: undefined, MAINWORKS_CLUSTER_HOME: undefined,
     FAKE_TARGET_BIN: targetBin, FAKE_GIT_LOG: gitLog, FAKE_KEY_PATH_LOG: keyPathLog, FAKE_KEY_COPY_LOG: keyCopyLog, FAKE_STOP_LOG: stopLog,
   };
   const runMove = (extraEnv: Record<string, string | undefined>, ...flags: string[]) =>

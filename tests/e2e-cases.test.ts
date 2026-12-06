@@ -32,7 +32,7 @@ const worker: Principal = { id: 'implementer', role: 'worker' };
 const principals = [operator, worker];
 const tokens = new Map(principals.map(p => [p.id, `${p.id}-${'t'.repeat(32)}`]));
 const root = new URL('..', import.meta.url).pathname;
-const cli = new URL('../bin/graphyard.mjs', import.meta.url).pathname;
+const cli = new URL('../bin/mainworks.mjs', import.meta.url).pathname;
 
 let store: Store, engine: Engine, url: string;
 
@@ -102,7 +102,7 @@ test('unit:e2e-case-proofs-resolve-on-fresh-registry — every e2e: proof a ship
   const cited = new Map<string, string[]>();
   for (const entry of shipped) for (const proof of new Set(proofs(entry.definition.steps))) cited.set(proof, [...(cited.get(proof) ?? []), entry.file]);
   assert.ok((cited.get('e2e:fixture-static-home')?.length ?? 0) >= 2, "GOAL-1's required cases cite e2e:fixture-static-home");
-  const fresh = new Engine(store, 120, 'cryptob1/graphyard');
+  const fresh = new Engine(store, 120, 'cryptob1/mainworks');
   for (const [proof, files] of cited) {
     assert.ok(caseFiles.has(proof.slice(4)), `${proof} cited by ${files.join(', ')} has a case on the head`);
     const work = await fresh.execute(operator, 'create', null, { type: 'chore', title: `Fresh registry ${proof}`,
@@ -126,7 +126,7 @@ test('unit:e2e-case-sync-revisions — e2e sync registers each case as a scenari
   assert.deepEqual(await syncCases(api, cases), [{ id: 'sync-a', revision: 1, change: 'created' }, { id: 'sync-b', revision: 1, change: 'created' }]);
   assert.deepEqual((await syncCases(api, cases)).map(result => result.change), ['unchanged', 'unchanged'], 'syncing again changes nothing');
   const first = (await api('scenarios')).find((scenario: any) => scenario.id === 'sync-b');
-  assert.equal(first.testPath, 'e2e/cases/sync-b.json'); assert.equal(first.environment, 'uat'); assert.equal(first.runner, 'graphyard-e2e'); assert.deepEqual(first.tags, ['api', 'board']);
+  assert.equal(first.testPath, 'e2e/cases/sync-b.json'); assert.equal(first.environment, 'uat'); assert.equal(first.runner, 'mainworks-e2e'); assert.deepEqual(first.tags, ['api', 'board']);
   const unregistered = await loadCases(await repository({ 'sync-c.json': http200('sync-c') }));
   await assert.rejects(syncCases(apiAs(worker), unregistered), /Operator permission required/, 'only an operator registers cases');
 
@@ -161,8 +161,8 @@ test('unit:e2e-runner-results — e2e run runs passing and failing cases against
   assert.ok(cases.every(entry => entry.definition.steps.every(step => step.kind === 'http' || step.kind === 'command')));
   await syncCases(apiAs(operator), cases);
   const report = join(dir, 'report.json');
-  const { GRAPHYARD_TOKEN_FILE: _file, MAINWORKS_TOKEN_FILE: _mwFile, MAINWORKS_URL: _mwUrl, MAINWORKS_TOKEN: _mwToken, ...inherited } = process.env;
-  const env = { ...inherited, GRAPHYARD_URL: url, GRAPHYARD_TOKEN: tokens.get(operator.id)!, GRAPHYARD_REPOSITORY_ROOT: dir };
+  const { MAINWORKS_TOKEN_FILE: _file, MAINWORKS_TOKEN_FILE: _mwFile, MAINWORKS_URL: _mwUrl, MAINWORKS_TOKEN: _mwToken, ...inherited } = process.env;
+  const env = { ...inherited, MAINWORKS_URL: url, MAINWORKS_TOKEN: tokens.get(operator.id)!, MAINWORKS_REPOSITORY_ROOT: dir };
   const runCli = (...args: string[]) => new Promise<{ code: number; stdout: string; stderr: string }>(resolve =>
     execFile(process.execPath, [cli, 'e2e', 'run', ...args], { cwd: dir, env, timeout: 120_000 }, (error, stdout, stderr) => resolve({ code: error ? Number((error as any).code ?? 1) : 0, stdout, stderr })));
 
@@ -420,7 +420,7 @@ async function fakeAgentBrowser(dir: string) {
 }
 /** Run options for a scratch checkout: a host environment that holds every credential Mainworks could, which no step may see. */
 const generalOptions = (root: string, extra: Partial<Parameters<typeof runCases>[1]> = {}) => ({ url: 'http://target.test:4310', token: 'mainworks-token-value', fetcher: (async () => new Response('{}')) as typeof fetch, root, secretsDirectory: join(root, 'install'), artifactsDirectory: join(root, 'shots'),
-  hostEnvironment: { PATH: process.env.PATH, HOME: process.env.HOME, LANG: 'C.UTF-8', GRAPHYARD_TOKEN: 'mainworks-token-value', GRAPHYARD_TOKEN_FILE: '/x/token', GRAPHYARD_URL: 'https://plane.test', GRAPHYARD_UAT_TOKEN: 'uat-token-value', GH_TOKEN: 'gh-token-value', GITHUB_TOKEN: 'github-token-value', RAILWAY_TOKEN: 'railway-token-value', HERDR_SESSION: 'h', ANTHROPIC_API_KEY: 'anthropic-key-value' }, ...extra });
+  hostEnvironment: { PATH: process.env.PATH, HOME: process.env.HOME, LANG: 'C.UTF-8', MAINWORKS_TOKEN: 'mainworks-token-value', MAINWORKS_TOKEN_FILE: '/x/token', MAINWORKS_URL: 'https://plane.test', MAINWORKS_UAT_TOKEN: 'uat-token-value', GH_TOKEN: 'gh-token-value', GITHUB_TOKEN: 'github-token-value', RAILWAY_TOKEN: 'railway-token-value', HERDR_SESSION: 'h', ANTHROPIC_API_KEY: 'anthropic-key-value' }, ...extra });
 const secretsFile = async (root: string, target: string, content: string, mode = 0o600) => { await mkdir(join(root, 'install'), { recursive: true }); const file = join(root, 'install', secretsFileName(target)); await writeFile(file, content, { mode }); await chmod(file, mode); return file; };
 
 test('unit:e2e-command-and-agent-steps — a case accepts command and agent steps with a 600-second default timeout, declared secrets, and nothing else changes: the existing kinds and their refusals hold', async () => {
@@ -524,7 +524,7 @@ test('unit:e2e-command-child-error — the reproduced initdb locale failure name
   const error = 'Error: Postgres init script failed (code: 1, signal: null). ERROR OUTPUT: initdb: error: invalid locale settings; check LANG and LC_* environment variables';
   const failure = [
     `  ${error}`, '',
-    '      at ChildProcess.<anonymous> (file:///home/vish/code/graphyard/node_modules/embedded-postgres/dist/index.js:176:36)',
+    '      at ChildProcess.<anonymous> (file:///home/vish/code/mainworks/node_modules/embedded-postgres/dist/index.js:176:36)',
     '      at ChildProcess.emit (node:events:514:28)',
     '      at maybeClose (node:internal/child_process:1172:16)',
     '      at Socket.<anonymous> (node:internal/child_process:527:11)',
@@ -582,23 +582,23 @@ test('unit:e2e-agent-step-verdict — an agent step opens the target URL plus pa
   assert.equal(won.cases[0].outcome, 'pass', JSON.stringify(won.cases[0].failingStep));
   const step = won.cases[0].attemptResults[0].steps![0];
   assert.equal(step.kind, 'agent'); assert.equal(step.verdict, 'VERDICT: PASS');
-  assert.deepEqual(step.screenshots, [join(dir, 'shots', 'graphyard-e2e-run-1-play-1-1.png')]);
+  assert.deepEqual(step.screenshots, [join(dir, 'shots', 'mainworks-e2e-run-1-play-1-1.png')]);
   assert.equal(await readFile(step.screenshots![0], 'utf8'), 'png', 'the screenshot was taken');
   assert.ok(step.output.includes('VERDICT: PASS'));
   const calls = await fake.invocations();
-  assert.equal(calls[0], '--session graphyard-e2e-run-1-play-1-1 open http://target.test:4310/games/tic-tac-toe');
-  assert.match(calls[1], /^--session graphyard-e2e-run-1-play-1-1 chat You are testing the web application at http:\/\/target\.test:4310; the page is already open\.$/m);
+  assert.equal(calls[0], '--session mainworks-e2e-run-1-play-1-1 open http://target.test:4310/games/tic-tac-toe');
+  assert.match(calls[1], /^--session mainworks-e2e-run-1-play-1-1 chat You are testing the web application at http:\/\/target\.test:4310; the page is already open\.$/m);
   assert.match(calls[1], /^Goal: Play the game until the board says you won$/m); assert.match(calls[1], /^1\. The board shows "You win"$/m); assert.match(calls[1], /^2\. The score is at least 1$/m);
   assert.match(calls[1], /end your answer with exactly one final line, either `VERDICT: PASS` or `VERDICT: FAIL - <reason>`/);
-  assert.match(calls[2], /^--session graphyard-e2e-run-1-play-1-1 screenshot .*\/shots\/graphyard-e2e-run-1-play-1-1\.png$/);
-  assert.equal(calls[3], '--session graphyard-e2e-run-1-play-1-1 close');
+  assert.match(calls[2], /^--session mainworks-e2e-run-1-play-1-1 screenshot .*\/shots\/mainworks-e2e-run-1-play-1-1\.png$/);
+  assert.equal(calls[3], '--session mainworks-e2e-run-1-play-1-1 close');
   // A FAIL verdict names its reason; the last verdict line counts.
   await fake.reply('VERDICT: PASS\nActually the board shows "Draw".\nVERDICT: FAIL - the board shows Draw, not You win\n');
   const lost = await runCases(cases, { ...options, runId: 'run-2' });
   assert.equal(lost.cases[0].outcome, 'fail');
   assert.deepEqual(lost.cases[0].failingStep, { index: 0, name: 'agent "Play the game until the board says you won"', reason: 'the board shows Draw, not You win' });
   assert.equal(lost.cases[0].attemptResults[0].steps![0].verdict, 'VERDICT: FAIL - the board shows Draw, not You win');
-  assert.ok((await fake.invocations()).includes('--session graphyard-e2e-run-2-play-1-1 close'), 'the session is closed after a failure too');
+  assert.ok((await fake.invocations()).includes('--session mainworks-e2e-run-2-play-1-1 close'), 'the session is closed after a failure too');
   // No verdict line is a failure, as is a non-zero exit without one.
   await fake.reply('I could not find the board.\n');
   const silent = await runCases(cases, { ...options, runId: 'run-3' });
@@ -627,13 +627,13 @@ test('unit:e2e-step-environment-isolated — a step\'s process holds TARGET_URL,
   const bare = seen('bare');
   assert.equal(bare.TARGET_URL, 'http://target.test:4310');
   assert.deepEqual(Object.keys(bare).filter(name => !(hostPassthrough as readonly string[]).includes(name) && !['_', 'PWD', 'OLDPWD', 'SHLVL'].includes(name)), ['E2E_SCREENSHOTS_DIR', 'TARGET_URL'], `a step without secrets sees the host basics, its screenshots directory and the target only, not ${JSON.stringify(bare)}`);
-  for (const name of ['GRAPHYARD_TOKEN', 'GRAPHYARD_TOKEN_FILE', 'GRAPHYARD_URL', 'GRAPHYARD_UAT_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN', 'RAILWAY_TOKEN', 'HERDR_SESSION', 'ANTHROPIC_API_KEY']) assert.equal(bare[name], undefined, `${name} never reaches a step`);
+  for (const name of ['MAINWORKS_TOKEN', 'MAINWORKS_TOKEN_FILE', 'MAINWORKS_URL', 'MAINWORKS_UAT_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN', 'RAILWAY_TOKEN', 'HERDR_SESSION', 'ANTHROPIC_API_KEY']) assert.equal(bare[name], undefined, `${name} never reaches a step`);
   const declared = seen('env');
   assert.equal(declared.PLAYER_PASSWORD, '[secret:PLAYER_PASSWORD]', 'the declared secret is set, and redacted in the record');
   assert.equal(declared.OTHER_SECRET, undefined, 'an undeclared secret in the file is not exposed');
-  assert.equal(declared.GRAPHYARD_TOKEN, undefined);
+  assert.equal(declared.MAINWORKS_TOKEN, undefined);
   assert.equal(stepEnvironment('http://t', { TARGET_URL: 'http://evil' }, {}).TARGET_URL, 'http://t', 'a secret never replaces the case target');
-  assert.deepEqual(Object.keys(stepEnvironment('http://t', { A: '1' }, { PATH: '/bin', GRAPHYARD_TOKEN: 'x', HOME: '/h', GH_TOKEN: 'y' })).sort(), ['A', 'HOME', 'PATH', 'TARGET_URL']);
+  assert.deepEqual(Object.keys(stepEnvironment('http://t', { A: '1' }, { PATH: '/bin', MAINWORKS_TOKEN: 'x', HOME: '/h', GH_TOKEN: 'y' })).sort(), ['A', 'HOME', 'PATH', 'TARGET_URL']);
 });
 
 test('unit:e2e-declared-secrets — declared secrets come from the install\'s e2e-secrets.<target>.env (mode 0600) as variables and {{secret:NAME}} for that case only; a missing one fails the case before it runs, naming the file and variable', async () => {

@@ -18,7 +18,7 @@ test('unit:remote-session-hosts-helpers — src/remote-session.ts delegates SSH 
   assert.match(source, /import\s*\{[^}]*cleanupSshSession[^}]*\}\s*from\s*'\.\/hosts\.js'/, 'src/remote-session.ts must import cleanupSshSession from ./hosts.js');
 });
 
-test('unit:remote-session-hosts-helpers — sshSessionEnv sets git identity, safe.directory, HOME and GRAPHYARD_CLI', () => {
+test('unit:remote-session-hosts-helpers — sshSessionEnv sets git identity, safe.directory, HOME and MAINWORKS_CLI', () => {
   const sshSessionEnv = (hosts as Record<string, unknown>).sshSessionEnv as (
     env: Record<string, string>,
     options: { cli: string; gitName?: string; gitEmail?: string },
@@ -33,7 +33,7 @@ test('unit:remote-session-hosts-helpers — sshSessionEnv sets git identity, saf
     GIT_COMMITTER_EMAIL: 'alice@example.com',
     FOO: 'bar',
     HOME: '/tmp/mainworks-home',
-    GRAPHYARD_CLI: '/cli/mainworks.mjs',
+    MAINWORKS_CLI: '/cli/mainworks.mjs',
     GIT_CONFIG_COUNT: '1',
     GIT_CONFIG_KEY_0: 'safe.directory',
     GIT_CONFIG_VALUE_0: '*',

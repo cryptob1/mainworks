@@ -8,7 +8,7 @@ import type { gateCheckSchema, mergeGateSchema, deliveryPolicySchema } from '../
 // E2E, soak — run against a pinned candidate SHA cut from main, which deploys to UAT and is promoted
 // to production by that exact SHA only after UAT passed. `mainworks init` classifies a managed
 // repository's checks into those two sets and records the result, with the deployment adapter and
-// the candidate cadence, as `delivery` in the repository's committed graphyard.json. A repository
+// the candidate cadence, as `delivery` in the repository's committed mainworks.json. A repository
 // opts out to the plain per-PR model with `"mode": "per-pr"`: every check stays required on pull
 // requests and no candidate workflow is generated. `"mode": "local"` (GY-1901, the default a
 // control-plane install proposes) is the rapid path the control plane runs itself: local previews
@@ -37,6 +37,6 @@ export const requiredPullRequestChecks = (policy: DeliveryPolicy) =>
 export const localDeliveryDefaults = { previews: 'local', candidateMaxChanges: 5, productionVerification: true } as const;
 
 /** The two workflow files `init --apply` generates under the candidate model. */
-const candidateWorkflowFile = '.github/workflows/graphyard-release-candidate.yml';
-const promotionWorkflowFile = '.github/workflows/graphyard-promotion.yml';
+const candidateWorkflowFile = '.github/workflows/mainworks-release-candidate.yml';
+const promotionWorkflowFile = '.github/workflows/mainworks-promotion.yml';
 export const generatedWorkflowFiles = [candidateWorkflowFile, promotionWorkflowFile] as const;

@@ -35,7 +35,7 @@ import { until } from './helpers/until.js';
 
 const proof = 'integration:server-keeps-cpu-priority-over-trials';
 const target = 'gy-compute@box';
-const warmImage = `graphyard-warm:${'e'.repeat(12)}-none-${'f'.repeat(12)}`;
+const warmImage = `mainworks-warm:${'e'.repeat(12)}-none-${'f'.repeat(12)}`;
 const defaultDockerCpuShares = 1024;
 const lowCpuSharesMax = 256;
 
@@ -77,7 +77,7 @@ test(`${proof} — under CPU saturation from a trial container on the same host 
   // Boot the real control plane (HTTP server + reconciliation loop) on this host.
   const admin = 'b'.repeat(32);
   process.env.DATABASE_URL = await createDatabaseUrl('gy-4490-cpu-priority');
-  process.env.GRAPHYARD_PRINCIPALS = JSON.stringify([{ id: 'admin', role: 'admin', token: admin }]);
+  process.env.MAINWORKS_PRINCIPALS = JSON.stringify([{ id: 'admin', role: 'admin', token: admin }]);
   process.env.PORT = '0';
   process.env.HOST = '127.0.0.1';
   process.env.GITHUB_CI_APP_IDS = '15368';
@@ -147,7 +147,7 @@ test(`${proof} — under CPU saturation from a trial container on the same host 
   // Lead status shows the server's last reconciliation time in one line and does not flag it when under 10 s.
   const directory = await temporaryDirectory('gy-4490-status');
   const { root } = await gitRepo({ root: join(directory, 'checkout') });
-  const config = loopConfig({ url, credentialFile: join(directory, 'coordinator.token'), cliPath: '/bin/graphyard', hostId: 'test-host', masterAgentName: 'master' });
+  const config = loopConfig({ url, credentialFile: join(directory, 'coordinator.token'), cliPath: '/bin/mainworks', hostId: 'test-host', masterAgentName: 'master' });
   const masterApi = async (path: string) => {
     const { status, body } = await api(url, admin, path);
     if (status >= 400) throw Object.assign(new Error(body?.error ?? `HTTP ${status}`), { status });
@@ -233,7 +233,7 @@ sys.exit(0)
 test(`${proof} — status flags reconciliation when it exceeds 10 seconds and clears when within 10 seconds`, async () => {
   const dir = await temporaryDirectory('gy-4490-slow-reconcile');
   const { root } = await gitRepo({ root: join(dir, 'checkout') });
-  const config = loopConfig({ url: 'http://127.0.0.1:4310', credentialFile: join(dir, 'coordinator.token'), cliPath: '/bin/graphyard', hostId: 'test-host', masterAgentName: 'master' });
+  const config = loopConfig({ url: 'http://127.0.0.1:4310', credentialFile: join(dir, 'coordinator.token'), cliPath: '/bin/mainworks', hostId: 'test-host', masterAgentName: 'master' });
   const nowIso = new Date().toISOString();
   const statusWith = (ms: number) => masterStatusReport(root, config, async (path: string) => {
     if (path === 'slowest-query') return { slowest: null, lockHold: null, lastReconcile: { at: nowIso, ms } };

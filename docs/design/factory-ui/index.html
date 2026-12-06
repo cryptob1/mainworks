@@ -73,7 +73,7 @@ releaseSettings:['Release settings',()=>facts([['Mode','Agent-managed delivery']
 details.attempt=['Work item',()=>{
  const [key,title,,condition,builder,age,rev]=items.find(i=>i[0]===selected)||items[0];
  const panels={
- 'Checks and diff':facts([['Latest verdict',condition],['Revision',rev||'Pending'],['Next actor','Lead']])+more('Runs by attempt','Latest run and earlier results are grouped by revision.')+more('Changed files','src/cli/review.ts · tests/builder-web-lesson.test.ts')+(rev?`<a href="https://github.com/cryptob1/graphyard/commit/${rev}" target="_blank" rel="noopener">Open commit in GitHub</a>`:''),
+ 'Checks and diff':facts([['Latest verdict',condition],['Revision',rev||'Pending'],['Next actor','Lead']])+more('Runs by attempt','Latest run and earlier results are grouped by revision.')+more('Changed files','src/cli/review.ts · tests/builder-web-lesson.test.ts')+(rev?`<a href="https://github.com/cryptob1/mainworks/commit/${rev}" target="_blank" rel="noopener">Open commit in GitHub</a>`:''),
  'Live session':facts([['Builder',builder],['Age',age]])+row('Session activity','Inspect','session'),
  Lead:row('Next action','Inspect recovery','recovery'),
  Details:more('Description and acceptance criteria',title)+more('Review and gate decisions','Independent review and required proofs stay attached to the change.')+more('Deployment and history','Served revision, activity and previous attempts.')+action('Preview requirements edit')

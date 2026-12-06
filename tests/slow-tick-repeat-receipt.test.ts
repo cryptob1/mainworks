@@ -93,7 +93,7 @@ test('unit:slow-tick-receipt-durable-artifact — the receipt\'s artifact is a c
   assert.equal(retainedSlowTickReceipt.artifact, retainedReceiptDirectory);
   const durable = verifyRetainedArtifact(retainedSlowTickReceipt, { tracked: true });
   assert.deepEqual(durable.faults, [], `every run log is committed and matches its digest: ${durable.faults.join(' | ')}`);
-  const hostPath = faultsOf(aReceipt({ artifact: '/home/someone/.graphyard/worktrees/GY-1907-2/.graphyard/receipts/slow-tick' }));
+  const hostPath = faultsOf(aReceipt({ artifact: '/home/someone/.mainworks/worktrees/GY-1907-2/.mainworks/receipts/slow-tick' }));
   assert.ok(includesFault(hostPath, 'absolute host path'), `a workstation path is refused: ${hostPath.join(' | ')}`);
   const escaping = faultsOf(aReceipt({ artifact: '../elsewhere/run-logs' }));
   assert.ok(includesFault(escaping, 'leaves the repository'), `a path outside the repository is refused: ${escaping.join(' | ')}`);
@@ -130,11 +130,11 @@ test('unit:slow-tick-independent-execution-retained — the retained output of t
 // twenty sequential runs (far more on a slower disk), so a shard leaves it to the proof producer,
 // which runs the whole file. A bounded runner — the merge trial bounds a file at five minutes —
 // cannot host the 900 s this test declares either, and defers the same way; the runner that
-// enforces a bound names it to the file (GRAPHYARD_FILE_TIMEOUT_MS, tests/helpers/bounded-tests.mjs).
+// enforces a bound names it to the file (MAINWORKS_FILE_TIMEOUT_MS, tests/helpers/bounded-tests.mjs).
 const deferred = process.env.SHARD
   ? 'a CI shard leaves the twenty-run execution to the proof producer'
-  : Number(process.env.GRAPHYARD_FILE_TIMEOUT_MS ?? Infinity) < 900_000
-    ? `a runner bounding this file at ${process.env.GRAPHYARD_FILE_TIMEOUT_MS} ms leaves the twenty-run execution to the proof producer`
+  : Number(process.env.MAINWORKS_FILE_TIMEOUT_MS ?? Infinity) < 900_000
+    ? `a runner bounding this file at ${process.env.MAINWORKS_FILE_TIMEOUT_MS} ms leaves the twenty-run execution to the proof producer`
     : false;
 
 test('integration:slow-tick-exact-head-twenty-consecutive — an independent execution re-runs the pinned source twenty consecutive times and its receipt verifies beside the retained one', { timeout: 900_000, skip: deferred }, async t => {

@@ -233,7 +233,7 @@ export function testResultKeysFromGit(root: string, sha: string, files: readonly
 }
 
 /** Where passing results live: one directory per UTC day, the last seven read and kept. */
-const testResultsDirectory = (cacheRoot: string) => resolve(cacheRoot, 'graphyard-test-results');
+const testResultsDirectory = (cacheRoot: string) => resolve(cacheRoot, 'mainworks-test-results');
 const keptDays = 7;
 const days = (now: number) => Array.from({ length: keptDays }, (_, index) => new Date(now - index * 86_400_000).toISOString().slice(0, 10));
 

@@ -36,7 +36,7 @@ async function aged(lock: string) { const past = new Date(Date.now() - 10 * 60_0
 test('integration:stale-worktree-lock-cleared — a dispatch removes an index lock a killed Git process left in the worktree it reserves or in one still holding the branch, and prepares the worktree on that dispatch; a fresh lock, or one a live Git process holds, stays and the dispatch fails quoting git', async () => {
   const { root, head: main } = await gitRepo({ label: 'stale-worktree-lock', files: { 'source.txt': 'base\n' } });
   git(root, 'remote', 'add', 'origin', 'https://github.com/owner/project.git');
-  const sessions = join(root, '.graphyard', 'worktrees'), items = new Map<string, ReturnType<typeof workFixture>>(), writes: { path: string; body: any }[] = [];
+  const sessions = join(root, '.mainworks', 'worktrees'), items = new Map<string, ReturnType<typeof workFixture>>(), writes: { path: string; body: any }[] = [];
   // The control plane the launcher talks to: each item by key, and every write with its body.
   const plane = await listen(async (request, response) => {
     const key = /^\/api\/work\/(?:id-)?(GY-\d+)(?:\/|$)/.exec(request.url ?? '')?.at(1);
@@ -65,7 +65,7 @@ test('integration:stale-worktree-lock-cleared — a dispatch removes an index lo
     const posted = (key: string, name: string) => writes.filter(write => write.path === `/api/work/id-${key}/${name}`);
     /** A session worktree of `key` on the branch its first attempt took, holding a commit of its own. */
     const attempt = async (key: string, epoch: number) => {
-      const path = join(sessions, `${key}-${epoch}`), branch = `graphyard/${key.toLowerCase()}-${epoch}`;
+      const path = join(sessions, `${key}-${epoch}`), branch = `mainworks/${key.toLowerCase()}-${epoch}`;
       git(root, 'worktree', 'add', '-q', '-b', branch, path, 'main');
       await writeFile(join(path, 'source.txt'), 'worker commit\n'); git(path, 'commit', '-qam', 'worker change');
       return { path, branch, head: git(path, 'rev-parse', 'HEAD') };
@@ -113,7 +113,7 @@ test('integration:stale-worktree-lock-cleared — a dispatch removes an index lo
     assert.throws(() => git(stuck.path, 'am', patch), 'the patch no longer applies, so git am stops in the worktree');
     items.set('GY-48403', rework('GY-48403', stuck, join(sessions, 'GY-48403-5')));
     const stuckLock = await stale(stuck.path), third = await dispatch('GY-48403', 7).prepared;
-    assert.deepEqual(third.reclaimed, [`${stuck.path}: aborted the am, kept its tip ${stuck.head.slice(0, 12)} as refs/graphyard/reclaimed/GY-48403-1 and removed the worktree`]);
+    assert.deepEqual(third.reclaimed, [`${stuck.path}: aborted the am, kept its tip ${stuck.head.slice(0, 12)} as refs/mainworks/reclaimed/GY-48403-1 and removed the worktree`]);
     assert.deepEqual([existsSync(stuck.path), existsSync(stuckLock), git(third.path, 'symbolic-ref', '--short', 'HEAD')], [false, false, stuck.branch], 'the stuck worktree is gone with its lock, and the recorded one is back on the branch');
     assert.equal(posted('GY-48403', 'release').length, 0, 'nothing failed');
 
@@ -127,7 +127,7 @@ test('integration:stale-worktree-lock-cleared — a dispatch removes an index lo
       else await aged(held.lock); // Age alone must not permit removing a live Git process's lock.
       try {
         const refused = dispatch(key, 7), failure = await refused.prepared.then(() => null, (error: Error) => error);
-        assert.match(failure!.message, new RegExp(`^Worker launch failed: the worktree for ${key} epoch 7 could not be created \\(CLI [^)]*bin/graphyard\\.mjs\\): Git worktree creation failed while reserving ${claimed.branch} or releasing an earlier attempt's hold on it: [\\s\\S]*fatal: Unable to create '[^']*index\\.lock': File exists`), `${mode}: the dispatch fails with git's own refusal`);
+        assert.match(failure!.message, new RegExp(`^Worker launch failed: the worktree for ${key} epoch 7 could not be created \\(CLI [^)]*bin/mainworks\\.mjs\\): Git worktree creation failed while reserving ${claimed.branch} or releasing an earlier attempt's hold on it: [\\s\\S]*fatal: Unable to create '[^']*index\\.lock': File exists`), `${mode}: the dispatch fails with git's own refusal`);
         assert.deepEqual([existsSync(held.lock), held.child.exitCode === null && held.child.signalCode === null, refused.unclaimed], [true, mode !== 'fresh', [7]], `${mode}: the lock and the process holding it are left alone, and the claim is released`);
         assert.deepEqual([git(claimed.path, 'symbolic-ref', '--short', 'HEAD'), git(claimed.path, 'status', '--porcelain')], [claimed.branch, 'M source.txt'], `${mode}: the worktree is as it was`);
         assert.deepEqual(posted(key, 'release').map(write => [write.body.epoch, /fatal: Unable to create '[^']*index\.lock': File exists/.test(write.body.failure.message)]), [[7, true]], `${mode}: the failure release quotes git`);

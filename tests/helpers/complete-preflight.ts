@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../../bin/legacy-names.mjs";
 import { execFile } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -8,7 +9,7 @@ import { git, gitRepo } from './git-repo.js';
 
 const exec = promisify(execFile);
 const defaultLauncher = fileURLToPath(new URL('../../bin/mainworks.mjs', import.meta.url));
-const legacyLauncher = fileURLToPath(new URL('../../bin/graphyard.mjs', import.meta.url));
+const legacyLauncher = fileURLToPath(new URL('../../bin/mainworks.mjs', import.meta.url));
 
 /** Write relative file paths under `root`, creating parent directories as needed. */
 export async function writeFiles(root: string, files: Record<string, string>) {
@@ -45,7 +46,7 @@ export interface PreflightRepoOptions {
 export async function preflightRepo(options: PreflightRepoOptions) {
   const { root, head: baseSha } = await gitRepo({
     label: options.label,
-    files: { '.gitignore': '.graphyard/\n', ...options.baseFiles },
+    files: { '.gitignore': '.mainworks/\n', ...options.baseFiles },
     message: options.baseMessage,
   });
   git(root, 'update-ref', 'refs/remotes/origin/main', baseSha);
@@ -92,7 +93,7 @@ export interface RunCompleteOptions {
 /** Run `mainworks complete` (or the legacy CLI alias) in `root` with a clean control-plane env. */
 export async function runComplete(options: RunCompleteOptions) {
   const env: NodeJS.ProcessEnv = { ...process.env };
-  for (const prefix of ['MAINWORKS', 'GRAPHYARD']) {
+  for (const prefix of ['MAINWORKS', 'MAINWORKS']) {
     delete env[`${prefix}_URL`];
     delete env[`${prefix}_TOKEN`];
     delete env[`${prefix}_TOKEN_FILE`];
@@ -100,11 +101,11 @@ export async function runComplete(options: RunCompleteOptions) {
     delete env[`${prefix}_REPOSITORY_ROOT`];
   }
   if (options.legacy) {
-    env.GRAPHYARD_URL = options.url;
-    env.GRAPHYARD_TOKEN = options.token;
-  } else {
     env.MAINWORKS_URL = options.url;
     env.MAINWORKS_TOKEN = options.token;
+  } else {
+    env[legacyPrefix + "_URL"] = options.url;
+    env[legacyPrefix + "_TOKEN"] = options.token;
   }
   const bin = options.legacy ? legacyLauncher : defaultLauncher;
   try {

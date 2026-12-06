@@ -39,8 +39,8 @@ exit 0
   await writeFile(join(bin, 'apparmor_parser'), `#!/bin/sh\necho "$*" >> '${log}.parser'\ntouch '${loaded}'\n`);
   await chmod(join(bin, 'docker'), 0o755); await chmod(join(bin, 'apparmor_parser'), 0o755);
   const profile = join(root, 'profile');
-  process.env.GRAPHYARD_APPARMOR_ENABLED_FILE = join(root, 'enabled');
-  process.env.GRAPHYARD_APPARMOR_PROFILE_FILE = profile;
+  process.env.MAINWORKS_APPARMOR_ENABLED_FILE = join(root, 'enabled');
+  process.env.MAINWORKS_APPARMOR_PROFILE_FILE = profile;
   process.env.PATH = `${bin}:${process.env.PATH!.split(':').filter(entry => entry !== bin).join(':')}`;
   return { root, log, loaded, profile, createArgs: async () => (await readFile(log, 'utf8').catch(() => '')).split('\n').filter(line => / create /.test(line)) };
 }

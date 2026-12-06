@@ -21,7 +21,7 @@ const config = loopConfig({ repository, run: { mergeWriter: { deployKeyFile: '/k
 
 /** A main with one merge past its verified commit, a gate record whose history says hundreds of minutes, and a loop with two merge trials in flight beside the gate. */
 async function world(label: string, t: TestContext) {
-  const yard = await gateWorld(label, { start, slots: { t, limit: 4 }, files: { 'graphyard.json': '{"featureMap":[]}' } });
+  const yard = await gateWorld(label, { start, slots: { t, limit: 4 }, files: { 'mainworks.json': '{"featureMap":[]}' } });
   // Inflated history: every verified run, and the catalog took hours.
   const hours = [400, 420, 450, 480, 500].map(ms => ({ ms: ms * minute, at: iso(start - minute) }));
   await writeGateRecord(yard.file, { ...yard.record(), verifiedRuns: hours, catalogMs: 1000 * minute });
@@ -71,7 +71,7 @@ test('e2e:batch-runner-hard-ceiling — a new batch run through the loop\'s gate
     assert.ok(spec.timeoutMs <= ceilingMs, `the batch spec's timeout is ${spec.timeoutMs} ms`);
     assert.ok(meta.timeoutMs <= ceilingMs, `the run's outer deadline is ${meta.timeoutMs} ms`);
     assert.equal(spec.timeoutMs, gateCeilingMs);
-    assert.deepEqual(yard.record().inFlight!.checks, ['build', 'e2e:graphyard-feature-map'], 'every required check is retained, the real-app feature check among them');
+    assert.deepEqual(yard.record().inFlight!.checks, ['build', 'e2e:mainworks-feature-map'], 'every required check is retained, the real-app feature check among them');
     assert.equal(yard.record().inFlight!.run!.directory, directory);
   } finally {
     // The run's verdict, written as the detached runner writes it, so the gate settles whatever the assertions found.

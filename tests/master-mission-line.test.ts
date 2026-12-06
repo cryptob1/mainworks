@@ -23,12 +23,12 @@ import { patchEnv } from './helpers/env.js';
 // prepended once to the master prompt; the rest of the prompt is unchanged.
 
 const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
-const base = loopConfig({ cliPath: '/bin/graphyard.mjs', credentialFile: '/credentials/master.token', hostId: 'host' });
+const base = loopConfig({ cliPath: '/bin/mainworks.mjs', credentialFile: '/credentials/master.token', hostId: 'host' });
 // Each config's prompt word count beside the mission paragraph (GY-3491 cut the duplicated rules; GY-3530 added ask).
 const configs: [MasterConfig, number][] = [
   [base, 196],
   [{ ...base, supervision: 'supervised' } as MasterConfig, 237],
-  [{ ...base, repository: 'cryptob1/graphyard' }, 159],
+  [{ ...base, repository: 'cryptob1/mainworks' }, 159],
 ];
 
 test('integration:master-mission-line — the master prompt begins with the mission paragraph, identical for every project, in 45 words or fewer', () => {
@@ -63,7 +63,7 @@ test('e2e:master-mission-line — a started master session\'s first message cont
   await writeFile(join(binary, 'bwrap'), '#!/bin/sh\nwhile [ "$#" -gt 0 ]; do if [ "$1" = "--" ]; then shift; exec "$@"; fi; shift; done\nexit 1\n', { mode: 0o700 });
   const home = await temporaryDirectory('claude-a', homes);
   const account = { name: 'claude-a', runtime: 'claude', model: 'test', credential: { host: 'test-host', home }, enabled: true, maxSessions: null, quota: { ...unobservedQuota } };
-  const config = loopConfig({ repository: 'owner/mission', hostId: 'test-host', credentialFile: join(credentials, 'coordinator.token'), cliPath: '/bin/graphyard', githubAppId: 1, masterAgentName: 'mission-master', run: { launchStartSeconds: 10 } });
+  const config = loopConfig({ repository: 'owner/mission', hostId: 'test-host', credentialFile: join(credentials, 'coordinator.token'), cliPath: '/bin/mainworks', githubAppId: 1, masterAgentName: 'mission-master', run: { launchStartSeconds: 10 } });
   const registry = registryDocFixture({ accounts: [account], runtimes: proposedRuntimes.filter(entry => entry.name === 'claude').map(entry => ({ ...entry, launch: { ...entry.launch, args: [...entry.launch.args, '--setting-sources', 'user'], environment: { PATH: `${binary}:${process.env.PATH}`, GY_RUNTIME: entry.name } } })),
     models: [{ name: 'test', id: null, cost: { inputPerMTok: null, outputPerMTok: null }, capability: { tier: 'strong', contextTokens: null } }], roles: [{ name: 'master', accounts: ['claude-a'], concurrency: 1 }] });
   const client: FleetClient = { document: async () => registry, end: async () => {}, select: async () => {
@@ -72,7 +72,7 @@ test('e2e:master-mission-line — a started master session\'s first message cont
     return { selected: true, reason: 'fixture account', skipped: [], session, account, runtime: fleetRuntime, model: registry.models[0], revision: 1 };
   } };
   const panes = new Map<string, { env: NodeJS.ProcessEnv; child?: ChildProcess }>();
-  const resultFile = (pane: string) => join(root, '.graphyard', `${pane}.result.json`);
+  const resultFile = (pane: string) => join(root, '.mainworks', `${pane}.result.json`);
   let paneId = 0;
   const run: ChildRun = async (_command, args) => {
     const json = (result: unknown) => JSON.stringify({ result });

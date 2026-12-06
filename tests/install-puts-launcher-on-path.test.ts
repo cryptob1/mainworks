@@ -21,7 +21,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 const proof = 'integration:install-puts-launcher-on-path';
 
 async function writeFakeCli(directory: string, label: string) {
-  const file = join(directory, 'bin', 'graphyard.mjs');
+  const file = join(directory, 'bin', 'mainworks.mjs');
   await mkdir(dirname(file), { recursive: true });
   await writeFile(file, `#!/usr/bin/env node\nconsole.log(${JSON.stringify(label)} + ' ' + process.argv.slice(2).join(' '));\n`);
   await chmod(file, 0o755);

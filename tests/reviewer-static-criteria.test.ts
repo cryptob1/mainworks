@@ -55,7 +55,7 @@ test('unit:reviewer-static-criteria — generated GitHub, control-plane and post
 test('review brief bindings also reach GitHub launches and legacy retries without invented pins', () => {
   const criteria = [{ id: 'AC-1', text: 'Coverage is inspectable.', proofs: ['integration:review-brief-proof-bindings', 'e2e:review-brief-proof-bindings'] }];
   const pins = [{ proof: 'e2e:review-brief-proof-bindings', revision: 3, environment: 'local', hash: 'c'.repeat(64) }];
-  const config = { repository: 'owner/project', cliPath: '/bin/graphyard.mjs' };
+  const config = { repository: 'owner/project', cliPath: '/bin/mainworks.mjs' };
   const briefs = [
     reviewPrompt(config, binding, undefined, undefined, criteria, undefined, undefined, undefined, undefined, undefined, undefined, pins),
     reviewRetryPrompt(config.repository, binding, criteria, config.cliPath, pins),

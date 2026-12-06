@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { after, before, describe, test } from 'node:test';
 import { patchEnv } from './helpers/env.js';
 import assert from 'node:assert/strict';
@@ -39,7 +40,7 @@ const readingsWith = (hostABusy: number) => async (named: readonly string[]): Pr
 
 before(async () => {
   hosts = await shardHosts('silent-remote-shard', ['host-a', 'host-b'], { [image]: imageDigest, [fixtureWarmImage]: imageDigest });
-  restoreEnv = patchEnv({ GRAPHYARD_TRIAL_IMAGE: image, GRAPHYARD_PROBE_SAMPLE_SECONDS: '0', MAINWORKS_LOCK_ROOT: join(hosts.root, 'locks') });
+  restoreEnv = patchEnv({ MAINWORKS_TRIAL_IMAGE: image, MAINWORKS_PROBE_SAMPLE_SECONDS: '0', [legacyPrefix + "_LOCK_ROOT"]: join(hosts.root, 'locks') });
   const initial = await readShardHosts(['gy-compute@host-a', 'gy-compute@host-b'], runnerFor([]), 2);
   localReading = initial[0]!;
   probed = new Map(initial.slice(1).map(reading => [reading.name, reading]));

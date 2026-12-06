@@ -47,7 +47,7 @@ if (!(await store.list()).some(item => item.stage !== 'done' && item.title === '
 }
 // The dashboard is served from ./dist, as an install serves it.
 process.chdir(site);
-const bridgeState = process.env.GRAPHYARD_TEST_BRIDGE_STATE;
+const bridgeState = process.env.MAINWORKS_TEST_BRIDGE_STATE;
 const readSession: SessionReader | undefined = bridgeState ? async () => {
   const state = JSON.parse(await readFile(bridgeState, 'utf8'));
   const master = state.master ?? {};

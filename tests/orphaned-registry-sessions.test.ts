@@ -92,7 +92,7 @@ test('unit:reconcile-closes-orphaned-registry-sessions — a registry session a 
   const sessionId = (await readReviewLedger(host.root)).reviews.find(record => record.requestId === requestId)!.session!;
   const pane = launched.pane!;
   assert.deepEqual(registry.live().map(session => session.id), [sessionId], 'the registry counts the fresh review live');
-  const verdict = { state: 'DISMISSED', reviewer: 'graphyard-reviewer[bot]', reviewId: 7, submittedAt: new Date().toISOString() };
+  const verdict = { state: 'DISMISSED', reviewer: 'mainworks-reviewer[bot]', reviewId: 7, submittedAt: new Date().toISOString() };
   await reconcileReviews(host.root, config, { run: host.run, work: [item], agents: [...host.agents], observe: async () => verdict });
   assert.equal((await readReviewLedger(host.root)).reviews.find(record => record.requestId === requestId)!.state, 'failed', 'the dismissed approval leaves the ledger failed');
   assert.deepEqual(registry.live().map(session => session.id), [sessionId], 'the registry still counts the finished review');
@@ -126,7 +126,7 @@ test('unit:reviewer-slot-freed-after-orphan-close — the request the orphan hel
   const launched = await launchReview(host.root, done, 'review-a', host.agents, new Date().toISOString(), { run: host.run, registerLaunch: host.registerLaunch, requestId: done.autoDispatch!.review!.id, probe });
   const sessionId = (await readReviewLedger(host.root)).reviews.find(record => record.requestId === done.autoDispatch!.review!.id)!.session!;
   assert.deepEqual(registry.live().map(session => session.id), [sessionId]);
-  const verdict = { state: 'DISMISSED', reviewer: 'graphyard-reviewer[bot]', reviewId: 7, submittedAt: new Date().toISOString() };
+  const verdict = { state: 'DISMISSED', reviewer: 'mainworks-reviewer[bot]', reviewId: 7, submittedAt: new Date().toISOString() };
   await reconcileReviews(host.root, config, { run: host.run, work: [done], agents: [...host.agents], observe: async () => verdict });
   assert.equal((await readReviewLedger(host.root)).reviews.find(record => record.requestId === done.autoDispatch!.review!.id)!.state, 'failed');
   assert.equal(host.agents.some(agent => agent.pane_id === launched.pane), false, "the finished review's pane is gone");
@@ -155,7 +155,7 @@ test('unit:reconcile-closes-orphaned-registry-sessions — an unreadable or abse
   const root = await temporaryDirectory('registry-document');
   const credentialFile = join(root, 'coordinator.token');
   await writeFile(credentialFile, 'coordinator-token-'.padEnd(40, 'x'), { mode: 0o600 });
-  const config = { url: 'https://graphyard.example', credentialFile };
+  const config = { url: 'https://mainworks.example', credentialFile };
   const document = { version: 1, revision: 3 };
   const ok = (async () => new Response(JSON.stringify(document))) as unknown as typeof fetch;
   assert.deepEqual(await registryDocument(config, ok), document, 'the document the control plane serves is read');
@@ -253,7 +253,7 @@ for (const postMerge of [false, true]) test(`integration:post-merge-review-slot-
   try {
     config.herdrWorkspace = 'w4G';
     config.url = url;
-    const file = join(host.root, '.graphyard/master.json');
+    const file = join(host.root, '.mainworks/master.json');
     await writeFile(file, JSON.stringify(config), { mode: 0o600 });
     const done = requested(1), waiting = requested(2);
     done.key = postMerge ? 'GY-3007' : 'GY-3004';
@@ -429,7 +429,7 @@ test('unit:review-session-released-after-merge — a closed review record with n
 
   // One dispatch tick, the done items absent from its snapshot, ends both sessions.
   const ended: Record<string, string> = {};
-  const config = loopConfig({ credentialFile: '/nonexistent/token', cliPath: '/nonexistent/graphyard', hostId: host });
+  const config = loopConfig({ credentialFile: '/nonexistent/token', cliPath: '/nonexistent/mainworks', hostId: host });
   const effects = dispatchEffectsFixture({
     snapshot: async () => ({ work: [], now: new Date(at).toISOString() }),
     credentials: async () => ({}),

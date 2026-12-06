@@ -5,10 +5,10 @@ import { runCycle } from '../src/daemon/cycle.js';
 import { loopConfigWithToken, loopEffects, loopState } from './helpers/loop-fixture.js';
 
 const clock = Date.parse('2026-10-24T07:00:00Z');
-const MASTER = 'graphyard-master-project';
+const MASTER = 'mainworks-master-project';
 
 test('unit:tests/master-dead-pane-relaunch.test.ts — a master pane reported as a bare shell on two consecutive cycles ends the session and relaunches; one miss does not', async () => {
-  const { config } = await loopConfigWithToken('master-dead-pane', { cliPath: '/bin/graphyard' });
+  const { config } = await loopConfigWithToken('master-dead-pane', { cliPath: '/bin/mainworks' });
   const state = loopState(config);
   state.master = { ...state.master, agentName: MASTER, pane: 'pM', runtime: 'claude', account: 'a', session: 'session-a', startedAt: new Date(clock - 3_600_000).toISOString() };
   let agents: { name: string; pane_id: string; agent: string | null; agent_status: string }[] = [{ name: MASTER, pane_id: 'pM', agent: null, agent_status: 'unknown' }];

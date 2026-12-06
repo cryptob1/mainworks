@@ -15,7 +15,7 @@ import { stateDirectory } from '../install/layout.js';
  * ended run's record stays readable here for a while after.
  *
  * The registry is also on disk (GY-453): a run started with a loop root gets a directory under
- * `.graphyard/runs/` holding its output, its exit, who owns it (`owner.json`: its name, role,
+ * `.mainworks/runs/` holding its output, its exit, who owns it (`owner.json`: its name, role,
  * work, subject and what its role needs to apply its result) and, once applied, its record. A run is
  * detached from the process that started it, so a restart leaves it running; the restarted process
  * adopts every run still live there (`adoptRuns`), keeps waiting on it, and applies its result once.

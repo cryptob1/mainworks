@@ -11,7 +11,7 @@ On core, read `resources.database.tables` → `events` bytes from `/healthz` twi
 apart, both after GY-4005 deployed. Write down both readings with their UTC times below.
 
 ```sh
-date -u +%FT%TZ; curl -s "$GRAPHYARD_URL/healthz" | jq '.resources.database.tables'
+date -u +%FT%TZ; curl -s "$MAINWORKS_URL/healthz" | jq '.resources.database.tables'
 ```
 
 **Pass:** growth between the two readings is under 1% of the table (about 94 MB at 9.38 GB).

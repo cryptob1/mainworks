@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
@@ -112,7 +113,7 @@ test(`${proof} — two real factories record themselves on the shared machine li
     workers: [],
     run: { intervalSeconds: 30 },
   } as unknown as MasterConfig;
-  await withEnv({ MAINWORKS_CONFIG_HOME: configHome, GRAPHYARD_CONFIG_HOME: undefined, [slotsDirectoryVariable]: heavyDir }, async () => {
+  await withEnv({ [legacyPrefix + "_CONFIG_HOME"]: configHome, MAINWORKS_CONFIG_HOME: undefined, [slotsDirectoryVariable]: heavyDir }, async () => {
     const state = emptyDaemonState(master);
     state.hosts = readings as typeof state.hosts;
     await writeDaemonState(master, state);
@@ -151,7 +152,7 @@ test(`${proof} — two real factories record themselves on the shared machine li
   });
 });
 
-test(`${proof} — recordHost merges factories across calls for the same machine and reads MAINWORKS_REPOSITORY when factory is omitted`, async () => {
+test(`${proof} — recordHost merges factories across calls for the same machine and reads ${legacyPrefix}_REPOSITORY when factory is omitted`, async () => {
   const dir = await temporaryDirectory('workers-shared-machine-record');
   const file = join(dir, 'hosts.json');
   const knownHosts = join(dir, 'known_hosts');
@@ -161,7 +162,7 @@ test(`${proof} — recordHost merges factories across calls for the same machine
     if (command === 'ssh' && args.includes('echo mainworks-plain-shell')) return '';
     return probeOutput(hostShimDigest, hostShimVerbs.join(' '));
   };
-  await withEnv({ MAINWORKS_REPOSITORY: 'owner/factory-one' }, async () => {
+  await withEnv({ [legacyPrefix + "_REPOSITORY"]: 'owner/factory-one' }, async () => {
     const first = await addHost(target, { file, knownHosts, run });
     assert.equal(first.added, true);
   });

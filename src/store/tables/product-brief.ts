@@ -25,7 +25,7 @@ WITH lines AS (
 )
 UPDATE work_items w
 SET document = (CASE WHEN plain.title IS NULL THEN document - 'goal' ELSE jsonb_set(document, '{goal}', to_jsonb(plain.title)) END)
-  || jsonb_build_object('revision', COALESCE(graphyard_number(document->'revision'), 0) + 1)
+  || jsonb_build_object('revision', COALESCE(mainworks_number(document->'revision'), 0) + 1)
 FROM (
   SELECT named.id, left(COALESCE((SELECT title FROM bets WHERE n = named.ref[1]::numeric), NULLIF(btrim(named.ref[2], E' \\t\\r'), '')), 120) AS title
   FROM (SELECT id, regexp_match(document->>'goal', '^bet\\s+(\\d+)[\\s:.–—-]*(.*)$', 'i') AS ref FROM work_items) named WHERE named.ref IS NOT NULL
