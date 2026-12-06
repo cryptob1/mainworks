@@ -119,12 +119,6 @@ export function migrateBrowserStorage(storage) {
     }
 }
 
-/** A managed repository can keep its committed policy until its own rename lands. */
-export function installedConfigPath(root, exists) {
-    const current = `${root}/mainworks.json`, previous = `${root}/${oldRepositoryConfigName}`;
-    return exists(current) || !exists(previous) ? current : previous;
-}
-
 /** Run under the existing schema migration transaction and advisory lock. The view
  * lets an older release see the newer generation and refuse an unsafe rollback. */
 export const migrateSchemaNamesSql = `DO $$ BEGIN
