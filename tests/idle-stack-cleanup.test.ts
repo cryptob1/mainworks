@@ -152,7 +152,7 @@ test('unit:idle-stack-cleanup — the loop stops an item preview nobody opened f
     now = t0 + 31 * minute;
     const notes = await itemPreviewStep(live, work, ports);
     const project57 = world.opened[0]!.project;
-    assert.deepEqual(stops().sort(), [`${project57}-db`, `${project57}-web`, 'left-db'], 'only the unused preview and the abandoned stack are stopped');
+    assert.deepEqual(stops().sort(), ['left-db', `${project57}-db`, `${project57}-web`], 'only the unused preview and the abandoned stack are stopped');
     assert.ok(log.some(line => line.startsWith(`Stopped ${project57} (idle: GY-57's preview, last used ${iso(first.readyAt ? Date.parse(first.readyAt) : t0)}, unused for 31 min); its containers and volumes are kept`)), 'the log names the stop, its reason, last use and owner');
     assert.ok(notes.some(line => /^Stopped mainworks-preview-trial-services-gy-61-dddddddd \(abandoned: its owner pid 99999999 is gone\)/.test(line)));
     const idle = byKey('GY-57').preview!;
