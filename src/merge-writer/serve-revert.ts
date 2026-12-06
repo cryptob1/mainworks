@@ -244,7 +244,9 @@ const revertStartMs = 60_000;
  * freed, and the retry says so. `onStep` hears every step, the wait for the slot included.
  */
 export async function trialAndPushRevert(ports: Pick<ServeRevertPorts, 'trial' | 'push'>,
-  input: { revertSha: string; files: readonly string[]; baseTip: string; culpritKey: string; mergeSha: string; onStep?: (step: string) => void; startMs?: number }): Promise<{ ok: true } | { held: string } | { retry: string }> {
+  input: { revertSha: string; files: readonly string[]; baseTip: string; culpritKey: string; mergeSha: string; onStep?: (step: string) => void; startMs?: number;
+    /** GY-5058: the batch gate's bisected check, and which of the trial's failing checks also fail on the verified commit (filing each once). */
+    check?: string; knownRed?: (failing: readonly string[], output: string) => Promise<readonly string[]> }): Promise<{ ok: true; knownRed?: string[] } | { held: string } | { retry: string }> {
   const stop = new AbortController(), startMs = input.startMs ?? revertStartMs;
   let timer: ReturnType<typeof setTimeout> | undefined, started = false, settled = false;
   const stuck = new Promise<{ retry: string }>(resolve => stop.signal.addEventListener('abort', () => resolve({
@@ -259,11 +261,16 @@ export async function trialAndPushRevert(ports: Pick<ServeRevertPorts, 'trial' |
   const trial = ports.trial(input.revertSha, input.files, revertTrialItem(input.culpritKey), { onStep, signal: stop.signal });
   const run = await Promise.race([trial, stuck]).finally(() => { settled = true; clearTimeout(timer); });
   if ('retry' in run) { input.onStep?.(`gave its heavy-job slot back: its trial was still creating its checkout after ${Math.round(startMs / 1000)} s`); return run; }
-  const verdict = revertTrialVerdict(run);
+  // GY-5058: a revert fails only on a check that passes on the verified commit, or on the check it was for.
+  const failing = run.build === 'pass' ? [...(run.e2e ?? []).filter(entry => entry.failed > 0 || entry.missing || entry.executed === 0).map(entry => entry.proof), ...run.tests.failed.map(file => `test:${file}`)] : [];
+  const known = input.knownRed && failing.length && !failing.includes(input.check ?? '') ? await input.knownRed(failing, trialFailureReason({ run }) ?? '') : [];
+  const onlyKnown = known.length > 0 && failing.every(check => known.includes(check));
+  if (onlyKnown) input.onStep?.(`passed but for ${known.join(', ')}, which fail${known.length === 1 ? 's' : ''} on the verified commit too`);
+  const verdict = onlyKnown ? null : revertTrialVerdict(run);
   if (verdict && 'retry' in verdict) return { retry: verdict.retry };
   if (verdict) return { held: `the revert of ${input.culpritKey}'s merge ${input.mergeSha.slice(0, 12)} failed its trial: ${verdict.held}` };
   if (await ports.push(input.revertSha, input.baseTip) !== 'pushed') return { retry: `the leased push of the revert of ${input.culpritKey}'s merge was rejected; the base moved` };
-  return { ok: true };
+  return { ok: true, ...(onlyKnown ? { knownRed: [...known] } : {}) };
 }
 
 /**

@@ -14,6 +14,9 @@ import { npmCiEnvironment } from '../src/cli/test-isolation.ts';
 import { buildArgv, buildStepFailure, declaredBuildArgv, installArgv, packageManager } from '../src/package-manager.ts';
 
 const [list, records, budget, keep, going] = process.argv.slice(2), written = resolve(records);
+// GY-5062: BUDGET_MS counts from the shard's start, so checkout, install and build spend it too and the
+// cases stop, each recorded, before the coordinator's kill of the same length leaves no record at all.
+const deadline = Date.now() + Number(budget);
 const proofs = readFileSync(resolve(list), 'utf8').split('\n').map(line => line.match(/^e2e\/cases\/(.+)\.json$/)?.[1]).filter(Boolean).map(id => `e2e:${id}`);
 const mergeSha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 writeFileSync(written, '');
@@ -87,6 +90,6 @@ const env = {
   ...(going === 'keep-going' ? { [keepGoingVariable]: '1' } : {}),
 };
 const cases = await runTrialE2eCases({ worktree, mergeSha, proofs, env, scratch,
-  budgetMs: Number(budget), holds: async path => existsSync(join(worktree, path)), log: line => console.log(line) });
+  budgetMs: Math.max(1_000, deadline - Date.now()), holds: async path => existsSync(join(worktree, path)), log: line => console.log(line) });
 for (const entry of cases) appendFileSync(written, `${JSON.stringify(keep === 'screenshots' ? entry : { ...entry, screenshot: undefined })}\n`);
 finish(cases.some(entry => entry.failed > 0 || entry.missing || entry.executed === 0) ? 1 : 0);

@@ -258,7 +258,7 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
     },
     // GY-4020: from main as it stands to the leased push, the merge writer's pushes on `state` wait for the revert.
     // GY-5046: before and while the trial runs, yield when main already reverts the culprit — no second push or re-land.
-    revert: (landing, gated, check, prior = [], onStep) => holdingMergePushes(state, landing.item.key, reads.now, async () => {
+    revert: (landing, gated, check, prior = [], onStep, knownRed) => holdingMergePushes(state, landing.item.key, reads.now, async () => {
       const checkLanded = async (at: string): Promise<{ alreadyRevertedAt: string } | null> =>
         (await tipRevertsMerge(git, at, landing.sha)) ? { alreadyRevertedAt: at } : null;
       const yieldIfLanded = async () => checkLanded((await reads.fetch()).toLowerCase());
@@ -302,7 +302,7 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
             stop.abort();
             return reads.push(sha, baseTip);
           },
-        }, { revertSha: current, files, baseTip: tip, culpritKey: landing.item.key, mergeSha: landing.sha, onStep, startMs: reads.revertStartMs });
+        }, { revertSha: current, files, baseTip: tip, culpritKey: landing.item.key, mergeSha: landing.sha, onStep, startMs: reads.revertStartMs, check, ...(knownRed ? { knownRed } : {}) });
       } catch (error) {
         stop.abort();
         await watch.catch(() => undefined);
@@ -330,7 +330,7 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
         // The push already stands, so the run goes on whatever the control plane answers; a record it does not take is owed to the loop, which writes it again.
         await reads.record(entry.item, { kind: 'serve-revert', outcome: 'reverted', reason: null, ...receipt }).catch(() => oweServeRevertRecord(state, { culprit: entry.item.key, ...receipt }));
       }
-      return { revertSha: current };
+      return { revertSha: current, ...('knownRed' in pushed && pushed.knownRed ? { knownRed: pushed.knownRed } : {}) };
     }),
     file,
     faultDedup: key => work.some(item => item.faultKey === key),

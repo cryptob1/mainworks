@@ -46,8 +46,8 @@ test(`${proof} — wakes with three ready items and free slots, skips with four 
   assert.ok(threeReady.prompts[0]!.includes('GY-4100: Delivered yesterday'), 'includes recently delivered work in do-not-redraft list');
   assert.ok(threeReady.prompts[0]!.includes('GY-4101: Closed planner draft'), 'includes recently closed planner drafts in do-not-redraft list');
 
-  // 30-minute cooldown applies below low-water with free slots and fewer than 3 drafts awaiting criteria (GY-4636).
-  threeReady.setWork(threeReady.work().map(item => (item.key === 'GY-4401' ? { ...item, stage: 'done' as const } : item)));
+  // 30-minute cooldown applies when waiting drafts plus ready items stay below the buffer minimum with free slots (GY-4636, GY-5043).
+  threeReady.setWork(threeReady.work().map(item => (['GY-4401', 'GY-4402', 'GY-4403'].includes(item.key) ? { ...item, stage: 'done' as const } : item)));
   threeReady.advance(29);
   await threeReady.cycle();
   assert.equal(threeReady.prompts.length, 1, 'no second run before the 30-minute cooldown expires');

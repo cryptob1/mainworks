@@ -167,6 +167,8 @@ export interface Work extends Create {
   /** GY-3298: master messages to the item's worker, read and acknowledged at its sync. */
   messages?: WorkerMessage[];
   epoch: number; lease: Lease | null; lastAssignment?: AssignmentIdentity; workspaces: Workspace[]; candidate: Candidate | null;
+  /** GY-4979: the assignment a claim by another account replaced, so a hand-off reads 'previously <name>'. */
+  previousAssignment?: AssignmentIdentity;
   submission: { epoch: number; pr: number } | null;
   /**
    * The open decision only a human may make, recorded by the attempt that reached it. Recording it

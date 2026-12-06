@@ -2,7 +2,7 @@ import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { headlessWorkers, type HeadlessWorkers } from './helpers/headless-workers.js';
+import { headlessWorkers, startupOn, type HeadlessWorkers } from './helpers/headless-workers.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { spawnHeadless, startHeadlessSession } from '../src/headless-session.js';
 
@@ -24,6 +24,9 @@ const staleQuota = JSON.stringify({ type: 'provider.quota', message: `Weekly/Mon
 
 // GY-3715: each dispatching case has its own fixture and agent name, and the cases run at once, so the file
 // finishes inside 30 seconds.
+// GY-5063: each handoff ends dispatch's startup observation on the run, never on a clock (startupOn, GY-4825): the spent
+// account's run by exiting, however slow the host, and only the successor's by its started file. The helper's 5 s clock
+// closed it first on a slow trial host, so dispatch listed the limit run as live and returned on the spent runtime.
 describe('headless-claude-usage-limit', { concurrency: true }, () => {
   describe('headless-claude-usage-limit claude and reviewer', { concurrency: 1 }, () => {
     let workers: HeadlessWorkers;
@@ -33,7 +36,7 @@ describe('headless-claude-usage-limit', { concurrency: true }, () => {
     test('e2e:headless-claude-usage-limit — a headless claude usage-credits result holds its account and the same dispatch moves on', async () => {
       await workers.configure([{ name: 'claude-spent', kind: 'claude', result: 'Switch to another model, or manage usage credits at https://claude.ai/settings/usage' }, { name: 'next', kind: 'codex', wait: true }]);
       const work = await workers.readyItem('GY-9670');
-      const launched = await workers.dispatch(work);
+      const launched = await workers.dispatch(work, startupOn(account => account === 'next' ? join(workers.homes.get('next')!, 'started.json') : null));
       assert.equal(await readFile(join(workers.homes.get('claude-spent')!, 'starts'), 'utf8'), '1', 'the spent account ran once');
       assert.equal(launched.runtime, 'codex');
       assert.equal(launched.epoch, 2);
@@ -77,7 +80,7 @@ describe('headless-claude-usage-limit', { concurrency: true }, () => {
     test('e2e:headless-claude-usage-limit — a headless opencode worker exiting on the Z.AI quota line after its named reset has passed keeps that reset on the record', async () => {
       await workers.configure([{ name: 'opencode-spent', kind: 'opencode', printed: staleQuota }, { name: 'next-stale', kind: 'codex', wait: true }]);
       const work = await workers.readyItem('GY-9675');
-      const launched = await workers.dispatch(work);
+      const launched = await workers.dispatch(work, startupOn(account => account === 'next-stale' ? join(workers.homes.get('next-stale')!, 'started.json') : null));
       assert.equal(launched.runtime, 'codex');
       assert.equal(launched.epoch, 2);
       const item = await workers.stored(work.id);
@@ -100,7 +103,7 @@ describe('headless-claude-usage-limit', { concurrency: true }, () => {
     test(`e2e:headless-claude-usage-limit — a headless opencode worker exiting on the Z.AI ${shape} is held until its reset and the same dispatch moves on`, async () => {
       await opencode.configure([{ name: 'opencode-spent', kind: 'opencode', printed }, { name: 'next-z', kind: 'codex', wait: true }]);
       const work = await opencode.readyItem(key);
-      const launched = await opencode.dispatch(work);
+      const launched = await opencode.dispatch(work, startupOn(account => account === 'next-z' ? join(opencode.homes.get('next-z')!, 'started.json') : null));
       assert.equal(launched.runtime, 'codex');
       assert.equal(launched.epoch, 2);
       const item = await opencode.stored(work.id);

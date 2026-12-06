@@ -24,11 +24,12 @@ import { patchEnv } from './helpers/env.js';
 
 const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
 const base = loopConfig({ cliPath: '/bin/mainworks.mjs', credentialFile: '/credentials/master.token', hostId: 'host' });
-// Each config's prompt word count beside the mission paragraph (GY-3491 cut the duplicated rules; GY-3530 added ask).
+// Each config's prompt word count beside the mission paragraph (GY-3491 cut the duplicated rules; GY-3530 added ask;
+// GY-5053: "bypass gates" became "bypass a gate unasked", two words more).
 const configs: [MasterConfig, number][] = [
-  [base, 196],
-  [{ ...base, supervision: 'supervised' } as MasterConfig, 237],
-  [{ ...base, repository: 'cryptob1/mainworks' }, 159],
+  [base, 198],
+  [{ ...base, supervision: 'supervised' } as MasterConfig, 239],
+  [{ ...base, repository: 'cryptob1/mainworks' }, 161],
 ];
 
 test('integration:master-mission-line — the master prompt begins with the mission paragraph, identical for every project, in 45 words or fewer', () => {

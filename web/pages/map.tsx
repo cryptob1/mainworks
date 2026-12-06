@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { ArchitectureDocument, Component } from '../../src/architecture/extract';
 import type { ArchitectureView, AskView, RuledEdge, Ruling } from '../../src/architecture/rulings';
-import { layoutArchitecture, SIZE_CLASS_THRESHOLDS, type ArchitectureLayout, type ComponentPlacement, type SizeClass } from '../../src/architecture/layout';
+import { layoutArchitecture, SIZE_CLASS_THRESHOLDS, SLOT_SPACING, type ArchitectureLayout, type ComponentPlacement, type SizeClass } from '../../src/architecture/layout';
 import type { Work } from '../../src/model';
+import type { Figure, Overlays } from '../../src/architecture/overlays';
 import { shippedCounts } from '../../src/model/board';
 import type { Dashboard } from './dashboard';
 import { EmptyState, PageHeader } from '../components/page-layout';
@@ -123,6 +124,8 @@ export default function MapPage(dashboard: Dashboard) {
   const [zoom, setZoom] = useState<Zoom>(initial.zoom);
   const [selection, setSelection] = useState<Selection>(initial.selection);
   const [source, setSource] = useState<{ path: string; text: string } | null>(null);
+  // GY-4979: who is changing which building, read on the same poll; it never touches the layout, zoom or selection.
+  const [overlays, setOverlays] = useState<Overlays | null>(null);
   const [openAsk, setOpenAsk] = useState<AskView | null>(null);
   const [investigating, setInvestigating] = useState<string | null>(null);
   const [investigateError, setInvestigateError] = useState('');
@@ -135,6 +138,7 @@ export default function MapPage(dashboard: Dashboard) {
         setReply(body);
         setError('');
       }, (err: Error) => { if (active) setError(`The map could not be read (${err.message}); it retries every 5 seconds.`); });
+      void api('architecture/overlays').then((body: Overlays) => { if (active) setOverlays(body); }, () => {});
     };
     load();
     const timer = setInterval(load, 5000);
@@ -203,6 +207,9 @@ export default function MapPage(dashboard: Dashboard) {
     const edges = edgesOf(view, selection.id);
     const ruledOut = view.ruled_out.filter(edge => edge.from === selection.id || edge.to === selection.id);
     const rev = reply.shown!;
+    const names = new Map((overlays?.buildings ?? []).map(entry => [entry.id, entry.name]));
+    const working = overlays?.figures.filter(figure => figure.counts.some(entry => entry.building === selection.id)) ?? [];
+    const changed = overlays?.changed.filter(entry => entry.buildings.includes(selection.id)) ?? [];
     const runInvestigate = (edge: RuledEdge) => {
       const key = edgeId(edge);
       setInvestigating(key);
@@ -220,6 +227,16 @@ export default function MapPage(dashboard: Dashboard) {
       <h2 data-building-name>{component.name}</h2>
       <p className="page-fact" data-size-class={placement.size_class}>{panelData.size_summary}</p>
       <p data-responsibility>{panelData.responsibility.text}</p>
+      <section aria-label="Working here"><h3>Working here</h3>
+        {working.length ? <FirstFive items={working} className="map-working">{figure => <li key={`${figure.key}-${figure.role}`} data-working={figure.key}>
+          <strong>{figure.role} {figure.name}</strong>{figure.previous && <> · previously {figure.previous}</>} · {figure.key} {figure.title}
+          <br/><small>{figure.counts.map(entry => `${names.get(entry.building) ?? entry.building} ${entry.files}`).join(' · ')}{figure.source === 'planned' ? ' (planned)' : ''}</small>
+          {figure.contested.length > 0 && <><br/><small className="contested">Shared file: {figure.contested.join(', ')}</small></>}
+        </li>}</FirstFive> : <p className="muted">Nobody is changing it now.</p>}
+      </section>
+      {changed.length > 0 && <section aria-label="Changed since served"><h3>Changed since served</h3>
+        <FirstFive items={changed} className="map-working">{entry => <li key={entry.key} data-changed={entry.key}>{entry.key} {entry.title}</li>}</FirstFive>
+      </section>}
       <section aria-label="Source paths"><h3>Source</h3>
         <FirstFive items={component.modules.length ? component.modules : component.paths} className="map-sources" data="data-sources">{path => (
           <li key={path}><button type="button" className="text-button mono" data-source-path={path} onClick={() => {
@@ -284,22 +301,27 @@ export default function MapPage(dashboard: Dashboard) {
         selection={selection}
         lineTotal={lineTotal}
         line={line}
+        figures={overlays?.figures ?? []}
         onDistrict={id => go({ kind: 'district', id }, null)}
         onBuilding={(id, district) => go(zoom.kind === 'campus' ? { kind: 'district', id: district } : zoom, { kind: 'building', id })}
         onFactory={() => go({ kind: 'campus' }, { kind: 'factory' })}
       />}
       {panel}
     </div>
+    {reply?.graph && overlays && overlays.lobby.length > 0 && <section className="panel map-lobby" aria-label="Lobby"><h2>Lobby · {overlays.lobby.length}</h2>
+      <FirstFive items={overlays.lobby} className="map-working">{entry => <li key={`${entry.key}-${entry.role}`} data-lobby={entry.key}><strong>{entry.key}</strong> {entry.role} {entry.name}: {entry.reason}</li>}</FirstFive>
+    </section>}
   </div>;
 }
 
-function CampusCanvas({ layout, graph, zoom, selection, lineTotal, line, onDistrict, onBuilding, onFactory }: {
+function CampusCanvas({ layout, graph, zoom, selection, lineTotal, line, figures, onDistrict, onBuilding, onFactory }: {
   layout: ArchitectureLayout;
   graph: ArchitectureView;
   zoom: Zoom;
   selection: Selection;
   lineTotal: number;
   line: Record<LineStation, Work[]>;
+  figures: Figure[];
   onDistrict(id: string): void;
   onBuilding(id: string, district: string): void;
   onFactory(): void;
@@ -328,16 +350,32 @@ function CampusCanvas({ layout, graph, zoom, selection, lineTotal, line, onDistr
         <text x="32" y="140" className="map-zone-meta">{district.occupied_slots} building{district.occupied_slots === 1 ? '' : 's'}</text>
       </g>
     ))}
-    {zoom.kind === 'district' && placements.map(building => <Building key={building.id} building={building} selected={selection?.kind === 'building' && selection.id === building.id} onSelect={() => onBuilding(building.id, building.district)}/>)}
+    {zoom.kind === 'district' && placements.map(building => <Building key={building.id} building={building} figures={figures} selected={selection?.kind === 'building' && selection.id === building.id} onSelect={() => onBuilding(building.id, building.district)}/>)}
     {zoom.kind === 'campus' && <Factory x={(districts[0]?.x ?? 0) - 320} y={(districts[0]?.y ?? 0) + 260} selected={selection?.kind === 'factory'} lineTotal={lineTotal} line={line} onSelect={onFactory}/>}
   </svg>;
 }
 
-function Building({ building, selected, onSelect }: { building: ComponentPlacement; selected: boolean; onSelect(): void }) {
+/** A building with the agents standing at it below its name, and a marker for each item that also touches it. */
+function Building({ building, figures, selected, onSelect }: { building: ComponentPlacement; figures: Figure[]; selected: boolean; onSelect(): void }) {
   const size = footprint(building.size_class);
-  return <g data-building={building.id} data-size-class={building.size_class} className={selected ? 'map-building selected' : 'map-building'} transform={`translate(${building.x - size.width / 2},${building.y - size.height / 2})`} onClick={onSelect} style={{ cursor: 'pointer' }}>
+  const here = figures.filter(figure => figure.at === building.id);
+  const markers = figures.filter(figure => figure.at !== building.id && figure.counts.some(entry => entry.building === building.id));
+  // Keep canvas figure labels inside the building's slot bounds (SLOT_SPACING - 6) so adjacent buildings never overlap.
+  const labelWidth = SLOT_SPACING - 6;
+  const lineCount = here.reduce((sum, figure) => sum + 1 + (figure.previous ? 1 : 0) + (figure.contested.length ? 1 : 0), 0) + markers.length;
+  return <g data-building={building.id} data-name={building.name} data-size-class={building.size_class} className={selected ? 'map-building selected' : 'map-building'} transform={`translate(${building.x - size.width / 2},${building.y - size.height / 2})`} onClick={onSelect} style={{ cursor: 'pointer' }}>
     <rect width={size.width} height={size.height} rx="6" className={`map-footprint map-${building.size_class}`}/>
     <text x={size.width / 2} y={size.height + 16} textAnchor="middle" className="map-building-label">{building.name.split('/').pop()}</text>
+    {lineCount > 0 && <foreignObject x={size.width / 2 - labelWidth / 2} y={size.height + 19} width={labelWidth} height={lineCount * 11 + 4} className="map-figure-box">
+      <div className="map-figures">
+        {here.map(figure => <div key={`${figure.key}-${figure.role}`} className="map-figure" data-figure={figure.key}>
+          <div className="map-figure-line" title={`${figure.role} ${figure.name}`}>{figure.role} {figure.name}</div>
+          {figure.previous && <div className="map-figure-line map-figure-note" title={`previously ${figure.previous}`}>previously {figure.previous}</div>}
+          {figure.contested.length > 0 && <div className="map-figure-line map-figure-note contested" title={`Shared file: ${figure.contested.join(', ')}`}>Shared file: {figure.contested.join(', ')}</div>}
+        </div>)}
+        {markers.map(figure => <div key={`${figure.key}-${figure.role}`} className="map-figure-line map-marker" data-marker={figure.key} title={`${figure.key} ${figure.title}`}>◆ {figure.key}</div>)}
+      </div>
+    </foreignObject>}
   </g>;
 }
 

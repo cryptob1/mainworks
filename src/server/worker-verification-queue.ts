@@ -112,8 +112,12 @@ export function progressWorkerVerification(services: Services, actor: Principal,
   if (pending!.lines.length < 100) pending!.lines.push(input.line);
   return { accepted: true };
 }
-/** The launcher lines of the verifications pending for work item `id`, oldest first. */
+/** The verifications pending for work item `id`, oldest first: their launcher lines, and (GY-5029) what each session waits on. */
 export function workerVerificationLines(services: Services, actor: Principal, id: string) {
   demand(actor.role === 'worker', 'Only an implementation worker reads its verification progress', 403);
-  return [...queue(services).values()].filter(pending => pending.job.work.id === id || pending.job.work.key === id).flatMap(pending => pending.lines);
+  const pending = [...queue(services).values()].filter(entry => entry.job.work.id === id || entry.job.work.key === id);
+  return {
+    lines: pending.flatMap(entry => entry.lines),
+    waiting: pending.map(({ job: { input }, executor }) => ({ epoch: input.epoch, mode: input.mode, ...(input.check ? { check: input.check } : {}), state: executor ? 'running' : 'queued' })),
+  };
 }

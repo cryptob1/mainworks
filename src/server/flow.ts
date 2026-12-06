@@ -77,7 +77,7 @@ async function rows(pool: Queryable, now: number) {
   return { ledger: ledger.rows, attempts: new Map(attempts.rows.filter(row => Array.isArray(row.attempts)).map(row => [row.id, row.attempts])) as Attempts };
 }
 
-type Flowed = Pick<Work, 'id' | 'key' | 'title' | 'stage' | 'stageEnteredAt' | 'delivery' | 'observation'>;
+type Flowed = Pick<Work, 'id' | 'key' | 'title' | 'stage' | 'stageEnteredAt' | 'delivery' | 'observation'> & { createdAt?: string };
 /**
  * Each item's history: its attempts from its timeline, its stages, reworks and trials from the
  * ledger. A trial is flaky when its rerun passed, or when the refusal that answers it — the item's
@@ -116,6 +116,7 @@ export function flowItems(work: readonly Flowed[], ledger: readonly any[], attem
     const awaitingSignoff = item.stage === 'acceptance' && 'gates' in item && Array.isArray((item as Work).gates) && Array.isArray((item as Work).criteria) && Array.isArray((item as Work).violations)
       ? unproducedManualProofs(item as Work, full, atNow).length > 0 : false;
     return { key: item.key, title: item.title, stage: item.stage, stageEnteredAt: item.stageEnteredAt,
+      ...(item.createdAt ? { createdAt: item.createdAt } : {}),
       mergedAt: item.delivery?.mergedAt ?? item.observation?.mergedAt ?? null,
       ...(deployed.has(item.id) ? { deployedAt: deployed.get(item.id) } : {}),
       ...(awaitingSignoff ? { awaitingSignoff: true } : {}),

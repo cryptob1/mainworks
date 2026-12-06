@@ -29,13 +29,20 @@ test('integration:launch-waits-for-handover — a CLI launched while the server 
   // Only this test's settings: a worker session's own MAINWORKS_*/MAINWORKS_* would point elsewhere.
   const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(MAINWORKS|MAINWORKS)_/.test(name))), MAINWORKS_TOKEN: 'test-only', MAINWORKS_URL: url };
 
+  // GY-5066: the switch waits for its 5 s and for the launcher to report it is waiting (its first
+  // `release handover: retry` line), so a CLI that takes over 5 s to start still meets the other commit.
   const started = Date.now();
-  const switched = setTimeout(() => { served = head; }, 5_000);
-  const launched = await exec(process.execPath, [launcher, 'status', 'GY-1'], { cwd, env });
+  let fiveSecondsPassed = false, launcherWaiting = false;
+  const release = () => { if (fiveSecondsPassed && launcherWaiting) served = head; };
+  const switched = setTimeout(() => { fiveSecondsPassed = true; release(); }, 5_000);
+  const launched = exec(process.execPath, [launcher, 'status', 'GY-1'], { cwd, env });
+  let reported = '';
+  launched.child.stderr!.on('data', (chunk: Buffer) => { reported += chunk.toString(); if (!launcherWaiting && reported.includes('release handover: retry')) { launcherWaiting = true; release(); } });
+  const { stdout, stderr } = await launched;
   clearTimeout(switched);
   assert.ok(Date.now() - started >= 5_000, 'the launch waited through the deploy');
-  assert.equal(JSON.parse(launched.stdout).commit, head, 'the command ran against the matching release');
-  assert.match(launched.stderr, /release handover: retry/);
+  assert.equal(JSON.parse(stdout).commit, head, 'the command ran against the matching release');
+  assert.match(stderr, /release handover: retry/);
   assert.deepEqual(api, ['GET /api/work/GY-1'], 'no API request went out while the commits differed');
 
   // A mismatch that never clears still ends, with the difference named (window shortened for the test).

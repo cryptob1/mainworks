@@ -1,4 +1,4 @@
-import { decisionWork } from '../../store/decision-read.js';
+import { createDecisionWork, decisionWork } from '../../store/decision-read.js';
 import { once } from '../../store/mutations.js';
 import { save, wakeJob } from '../../store.js';
 import { leaseCommands } from '../../store/pools.js';
@@ -81,11 +81,13 @@ export async function runCommand(engine: Engine, actor: Principal, command: Comm
       actor = await engine.operatorAuthorizer(db, now, caller);
     }
     return once<Work>(db, actor, key, receiptInput, async () => {
-      // Creation/requirement changes validate the dependency graph; workspace registration checks
-      // every reservation. Those are board decisions. Lifecycle decisions read only their peers.
-      const all = ['create', 'requirements', 'workspace'].includes(command)
-        ? await lockedWork(db, [id])
-        : await decisionWork(db, [id], command === 'submit' ? data.pr : undefined);
+      // Requirement changes validate the dependency graph; workspace registration checks every
+      // reservation. Creation reads only its dependencies and bootstrap issuers; lifecycle decisions read only their peers.
+      const all = command === 'create'
+        ? await createDecisionWork(db, data.dependencies ?? [])
+        : ['requirements', 'workspace'].includes(command)
+          ? await lockedWork(db, [id])
+          : await decisionWork(db, [id], command === 'submit' ? data.pr : undefined);
       const found = all.find(w => w.id === id || w.key === id);
       const before = found ? structuredClone(found) : null;
       const c = { engine, db, actor, command, id, data, all, now, observation, work: found } as Ctx;

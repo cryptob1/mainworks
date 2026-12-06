@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { defineRoutes, parseJson } from '../routes.js';
+import { defineRoutes, parseJson, type Services } from '../routes.js';
 import { demand } from '../../model.js';
 import { servingReport } from '../../deploy-watch.js';
 import { stateDirectory } from '../../install/layout.js';
@@ -38,6 +38,28 @@ function previousServed(root: string, served: string): string | null {
   return null;
 }
 
+/** What serves and the graph the map shows for it: the served revision's, else its nearest stored ancestor's. GY-4979's overlays draw on the same graph. */
+export async function shownArchitecture(services: Services, repository: string) {
+  const { engine } = services;
+  const own = sameRepository(repository, services.repository);
+  const { servingRoot, read } = servingCheckout(engine);
+  const serving = own ? await servingReport(servingRoot, repository, engine.baseBranch, read && (async args => (await read(args)).trim())) : null;
+  const watched = own ? services.production?.status() : null;
+  const served = serving?.commit ?? (watched?.observedAt && !watched.error ? watched.serving ?? null : null);
+  const pool = engine.store.pool;
+  let row: { revision: string; document: ArchitectureDocument | null; same_as: string | null } | undefined;
+  if (served && read) {
+    const ancestors = (await read(['rev-list', `--max-count=${ancestorWindow}`, served]).catch(() => '')).split('\n').map(line => line.trim()).filter(Boolean);
+    const rows = (await pool.query('SELECT revision, document, same_as FROM architecture_graphs WHERE repository = $1 AND revision = ANY($2)', [repository, ancestors])).rows;
+    const byRevision = new Map(rows.map(entry => [entry.revision, entry]));
+    row = ancestors.map(revision => byRevision.get(revision)).find(Boolean);
+  } else {
+    row = (await pool.query('SELECT revision, document, same_as FROM architecture_graphs WHERE repository = $1 ORDER BY created_at DESC LIMIT 1', [repository])).rows[0];
+  }
+  const graph: ArchitectureDocument | null = row ? row.document ?? (await pool.query('SELECT document FROM architecture_graphs WHERE repository = $1 AND revision = $2', [repository, row.same_as])).rows[0]?.document ?? null : null;
+  return { servingRoot, read, serving, served, row, graph };
+}
+
 export const architectureRoutes = defineRoutes('architecture', [
   { method: 'POST', path: '/api/architecture/graphs', async handle(context) {
     const { actor, services } = context;
@@ -63,24 +85,8 @@ export const architectureRoutes = defineRoutes('architecture', [
     return { repository: body.repository, revision: body.revision, stored: inserted.rowCount === 1 };
   } },
   { method: 'GET', path: '/api/architecture', async handle({ url, services }) {
-    const { engine } = services;
     const repository = url.searchParams.get('repository') || services.repository;
-    const own = sameRepository(repository, services.repository);
-    const { servingRoot, read } = servingCheckout(engine);
-    const serving = own ? await servingReport(servingRoot, repository, engine.baseBranch, read && (async args => (await read(args)).trim())) : null;
-    const watched = own ? services.production?.status() : null;
-    const served = serving?.commit ?? (watched?.observedAt && !watched.error ? watched.serving ?? null : null);
-    const pool = engine.store.pool;
-    let row: { revision: string; document: ArchitectureDocument | null; same_as: string | null } | undefined;
-    if (served && read) {
-      const ancestors = (await read(['rev-list', `--max-count=${ancestorWindow}`, served]).catch(() => '')).split('\n').map(line => line.trim()).filter(Boolean);
-      const rows = (await pool.query('SELECT revision, document, same_as FROM architecture_graphs WHERE repository = $1 AND revision = ANY($2)', [repository, ancestors])).rows;
-      const byRevision = new Map(rows.map(entry => [entry.revision, entry]));
-      row = ancestors.map(revision => byRevision.get(revision)).find(Boolean);
-    } else {
-      row = (await pool.query('SELECT revision, document, same_as FROM architecture_graphs WHERE repository = $1 ORDER BY created_at DESC LIMIT 1', [repository])).rows[0];
-    }
-    const graph = row ? row.document ?? (await pool.query('SELECT document FROM architecture_graphs WHERE repository = $1 AND revision = $2', [repository, row.same_as])).rows[0]?.document ?? null : null;
+    const { servingRoot, read, serving, served, row, graph } = await shownArchitecture(services, repository);
     const previous = served && servingRoot ? previousServed(servingRoot, served) : null;
     const rolledBackFrom = previous && read && await read(['merge-base', '--is-ancestor', served!, previous]).then(() => true, () => false) ? previous : null;
     const { rulings, asks } = await readRulings(services, repository);

@@ -40,6 +40,8 @@ export const hostNotReadyReason = (reading: HostReading) => reading.away ? readi
   : !underHeatLimit(reading) ? `too hot (${reading.sensor ? `${reading.sensor} ` : ''}${reading.celsius}°C, limit ${reading.limit}°C)` : overloadedHostReason(reading);
 const isHotHost = (reading: HostReading) => !reading.away && !underHeatLimit(reading);
 // GY-4835: remoteCleanMs bounds a host's clean, so a host that never answers it cannot hold the verdict to the deadline.
+// GY-5062: a catalog shard's `{budget}` ends this long before the coordinator's kill of its run, so its records come back.
+export const shardReportMs = 60_000;
 export const remoteCleanMs = 30_000, heatRereadDelayMs = 10_000, remoteShardSilenceMs = 3 * 60_000, remoteSelectionTimeoutMs = 5 * 60_000, remoteHostBusyThreshold = 0.25, staleHostReadingMs = 10 * 60_000;
 const errorDetail = (error: unknown) => `${String((error as { stderr?: unknown } | null)?.stderr ?? '')}\n${(error as { message?: string } | null)?.message ?? String(error)}`;
 const formatSilenceDuration = (ms: number) => ms >= 60_000 ? `${(ms / 60_000).toFixed(1)} min` : `${(ms / 1_000).toFixed(1)}s`;
@@ -354,7 +356,8 @@ export function remoteShardSession(input: { withHostStep?: HostStep; root: strin
     const run = await ensureReady(target);
     const execute = async () => {
     const nonce = supportsRunShardNonce(verbsOf(target)) ? generateTrialVerdictNonce() : null, stepTimeoutMs = timeoutMs === undefined ? remainingMs(input.deadline) : Math.min(remainingMs(input.deadline), Math.max(1, timeoutMs));
-    const request = JSON.stringify({ files, argv, cpus, deadline: timeoutMs === undefined ? input.deadline : Math.min(input.deadline, Date.now() + stepTimeoutMs + 15_000), ...(nonce ? { nonce } : {}), ...hotOverride(target) });
+    // `{budget}` is read here, after the host is prepared, from the same bound the run is killed at.
+    const request = JSON.stringify({ files, argv: argv.map(word => word === '{budget}' ? String(Math.max(1_000, stepTimeoutMs - shardReportMs)) : word), cpus, deadline: timeoutMs === undefined ? input.deadline : Math.min(input.deadline, Date.now() + stepTimeoutMs + 15_000), ...(nonce ? { nonce } : {}), ...hotOverride(target) });
     const silenceMs = input.silenceMs ?? remoteShardSilenceMs, pollMs = input.silencePollMs ?? Math.min(30_000, Math.max(50, Math.floor(silenceMs / 3)));
     const watcher = kind === 'shard' ? watchShardSilence(target, id, silenceMs, pollMs, readHost, input.signal, input.hostsFile, input.onLog) : null;
     let end: Omit<RemoteShardEnd, 'records'>;
@@ -542,7 +545,7 @@ export async function catalogHosts(input: { withHostStep?: HostStep; root: strin
     hosts: readings.filter(reading => readyHost(reading) && supportsNetworkedE2e(reading.verbs)),
     run: async (host: string, index: number, cases: readonly string[]): Promise<TrialE2eCase[]> => {
       const files = cases.map(proof => `e2e/cases/${proof.slice(4)}.json`), reading = readings.find(entry => entry.name === host);
-      const ended = await session.run(host, index, files, (list, records) => ['sh', '-c', `exec node --import "${catalogHarness}/node_modules/tsx/dist/loader.mjs" "${catalogHarness}/scripts/e2e-shard.mjs" "$@"`, 'sh', list, records, String(remainingMs(input.deadline)), input.screenshots ? 'screenshots' : 'none', ...(input.keepGoing ? ['keep-going'] : [])], Math.max(4, Math.floor(reading?.cores ?? 4)), 'run-e2e');
+      const ended = await session.run(host, index, files, (list, records) => ['sh', '-c', `exec node --import "${catalogHarness}/node_modules/tsx/dist/loader.mjs" "${catalogHarness}/scripts/e2e-shard.mjs" "$@"`, 'sh', list, records, '{budget}', input.screenshots ? 'screenshots' : 'none', ...(input.keepGoing ? ['keep-going'] : [])], Math.max(4, Math.floor(reading?.cores ?? 4)), 'run-e2e');
       // GY-4929: the e2e container's own reading of its load and cores reaches the trial log; the harness prints it last, so the last match is never a case's text.
       const cpu = ended.out.split('\n').map(line => line.trim()).filter(line => /^\[cpu\] e2e: load [\d.]+ \/ \d+ cores \(/.test(line)).at(-1);
       if (cpu) input.onLog?.(cpu.replace(/^\[cpu\] /, `[cpu] [${host}] `));

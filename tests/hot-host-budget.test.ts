@@ -14,6 +14,7 @@ import { cycleConfig, mergeWriterReadsFixture } from './helpers/merge-writer-cyc
 import { herdrSubcommand, isHerdrCommand } from '../src/master/herdr.js';
 import { encodeLoopCpu, loopCpu } from '../src/model/loop-presence.js';
 import { clearRuns, registerRun } from '../src/runner/registry.js';
+import { quotaTestConcurrency, sessionCpuQuota } from '../src/session-share.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 // GY-3401 (e2e:hot-host-budget): with a hot CPU reading and three sessions running, the loop's
@@ -37,7 +38,8 @@ test('e2e:hot-host-budget — at 96C with three sessions running, master status 
   // The loop's close step reads the host, then its merge writer step runs: one cycle.
   await cpuPressureStep({ state, effects, now, log: () => {} });
   await mergeWriterStep({ state, effects, now, snapshot, performed: [] } as unknown as Cycle);
-  const budget = Math.max(2, Math.floor(availableParallelism() / 3));
+  // GY-5059: never above the session scope's CPUQuota / 100.
+  const budget = Math.min(quotaTestConcurrency(sessionCpuQuota()), Math.max(2, Math.floor(availableParallelism() / 3)));
 
   await writeFile(daemonStatePath(config), JSON.stringify(state));
   const { root } = await gitRepo({ label: 'hot-host-budget-root' });

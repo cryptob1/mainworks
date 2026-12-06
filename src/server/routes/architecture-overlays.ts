@@ -1,6 +1,9 @@
 import { z } from 'zod';
-import { demand } from '../../model.js';
+import { demand, type Work } from '../../model.js';
 import { defineRoutes, parseJson } from '../routes.js';
+import { liveRelease } from '../../deploy-watch.js';
+import { architectureOverlays } from '../../architecture/overlays.js';
+import { shownArchitecture } from './architecture.js';
 
 const overlaySchema = z.object({
   work: z.string().min(1).max(80), key: z.string().min(1).max(80), host: z.string().min(1).max(200),
@@ -13,6 +16,8 @@ type Overlay = z.infer<typeof overlaySchema> & { at: string };
  * GY-4976: where each in-flight item stands on the architecture map. The loop posts the paths the
  * live attempt worktrees on its host changed, with the components they fall in; an item whose
  * worktree no loop reads, or that changed nothing yet, waits in the lobby with the reason.
+ * GY-4979: the read also places every agent at work on the graph the map shows (figures, lobby, and
+ * the merged items the served revision does not contain yet).
  */
 export const architectureOverlayRoutes = defineRoutes('architecture-overlays', [
   {
@@ -36,19 +41,26 @@ export const architectureOverlayRoutes = defineRoutes('architecture-overlays', [
       const now = Date.now();
       const rows = (await services.engine.store.pool.query(`SELECT data FROM loop_state WHERE scope='architecture' AND kind='overlay'`)).rows.map(row => row.data as Overlay);
       const byWork = new Map(rows.map(row => [row.work, row]));
-      const live = operatorVisible(await services.engine.store.fleet()).filter(item => item.stage !== 'done' && item.lease && Date.parse(item.lease.expiresAt) > now);
-      return {
-        repository: services.repository,
-        items: live.map(item => {
-          const overlay = byWork.get(item.id), space = item.workspaces?.find(entry => entry.epoch === item.lease!.epoch);
-          const lobby = overlay?.components.length ? null
-            : overlay?.paths.length ? 'Its changes touch no mapped component yet'
-            : overlay ? 'Its worktree has no changes yet'
-            : space ? `No files observed: no loop has read its worktree on ${space.host}`
-            : 'No files observed: it has not registered a worktree yet';
-          return { key: item.key, title: item.title, host: overlay?.host ?? space?.host ?? null, components: overlay?.components ?? [], paths: overlay?.paths ?? [], observedAt: overlay?.at ?? null, lobby };
-        }),
-      };
+      const work = operatorVisible(await services.engine.store.fleet());
+      const items = work.filter(item => item.stage !== 'done' && item.lease && Date.parse(item.lease.expiresAt) > now).map(item => {
+        const overlay = byWork.get(item.id), space = item.workspaces?.find(entry => entry.epoch === item.lease!.epoch);
+        const lobby = overlay?.components.length ? null
+          : overlay?.paths.length ? 'Its changes touch no mapped component yet'
+          : overlay ? 'Its worktree has no changes yet'
+          : space ? `No files observed: no loop has read its worktree on ${space.host}`
+          : 'No files observed: it has not registered a worktree yet';
+        return { id: item.id, key: item.key, title: item.title, host: overlay?.host ?? space?.host ?? null, components: overlay?.components ?? [], paths: overlay?.paths ?? [], observedAt: overlay?.at ?? null, lobby };
+      });
+      const { servingRoot, read, serving, graph } = await shownArchitecture(services, services.repository);
+      const reading = new Map(items.map(({ id, ...item }) => [id, item]));
+      const live = graph && servingRoot && read ? await liveRelease(servingRoot, serving?.commit ?? null, serving?.main ?? null, work, read) : null;
+      const merged = (await Promise.all((live?.waiting ?? []).map(key => services.engine.store.workDocument(key)))).filter((item): item is Work => !!item);
+      const map = graph ? architectureOverlays({
+        document: graph, work, merged, now: new Date(now),
+        nameOf: id => services.principals.find(({ actor }) => actor.id === id)?.actor.displayName ?? id,
+        worktree: id => reading.get(id),
+      }) : { revision: null, buildings: [], figures: [], lobby: [], changed: [] };
+      return { repository: services.repository, items: [...reading.values()], ...map };
     },
   },
 ]);

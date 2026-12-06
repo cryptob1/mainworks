@@ -1,4 +1,6 @@
 import { decisionWork } from '../../store/decision-read.js';
+import { workDocument } from '../../store/bounded-snapshot.js';
+import { followUpRequest } from '../../model/observation-window.js';
 import { readReceipt, record } from '../../store/mutations.js';
 import { save } from '../../store.js';
 import { demand, observationWindowHold } from '../../model.js';
@@ -39,6 +41,7 @@ export async function run(c: Ctx) {
   work.implementers = [...new Set([...implementerIdentities(work), actor.id])];
   // GY-3912: the owner in force at the claim is recorded on the attempt, so commits authored with it stay completable after the owner changes.
   const owner = await checkInOwner(db);
+  if (work.lastAssignment && work.lastAssignment.owner !== actor.id) work.previousAssignment = work.lastAssignment;
   work.lastAssignment = { owner: actor.id, epoch: work.epoch, claimedAt: now.toISOString(), checkInOwner: owner ? { name: owner.name, email: owner.email } : null, ...(actor.displayName ? { displayName: actor.displayName } : {}), ...(actor.runtime ? { runtime: actor.runtime } : {}) };
   work.lease = { owner: actor.id, epoch: work.epoch, expiresAt: new Date(now.getTime() + engine.leaseSeconds * 1000).toISOString() };
   beginAttempt(work, work.lease, now);
@@ -55,7 +58,9 @@ export async function prepare({ engine, actor, id, key }: Prepare) {
   // derives is recorded first, on its own: coordination then holds the item instead of dispatching refused claims.
   // Only a claim the main transaction would judge writes it: a caller without claim authority, or a key that
   // already has a receipt (a replay or a mismatched reuse), leaves the item and its history untouched.
-  if (!(actor.role === 'worker' || actor.role === 'admin')) return;
+  if (!id || !(actor.role === 'worker' || actor.role === 'admin')) return;
+  const candidate = await workDocument(engine.store.pool, id);
+  if (!candidate || candidate.stage === 'done' || candidate.observationWindow || !followUpRequest(candidate)) return;
   await engine.store.transaction(async (db, now) => {
     if (await readReceipt(db, actor, key)) return;
     const all = await decisionWork(db, [id]);

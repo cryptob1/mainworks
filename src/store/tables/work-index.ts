@@ -91,8 +91,12 @@ BEGIN PERFORM mainworks_index_work(NEW.id, NEW.number, NEW.document); RETURN NUL
 const keyIndex = 'CREATE INDEX IF NOT EXISTS work_index_key ON work_index(key);';
 /** GY-3945: open-work reads (\`observationWork\`, \`/api/human-requests\`) read only non-done items in number order. */
 const openIndex = "CREATE INDEX IF NOT EXISTS work_index_open ON work_index(number) WHERE stage <> 'done';";
+/** GY-5060: decisionWork reads bootstrap issuers, active peers and submission PRs without scanning settled deliveries. */
+const bootstrapIndex = "CREATE INDEX IF NOT EXISTS work_index_bootstrap ON work_index(number) WHERE peers->'bootstrap' = 'true'::jsonb;";
+const activePeersIndex = "CREATE INDEX IF NOT EXISTS work_index_active_peers ON work_index(number) WHERE jsonb_typeof(peers->'lease') = 'object' OR (stage <> 'done' AND jsonb_typeof(peers->'submission') = 'object');";
+const submissionPrIndex = "CREATE INDEX IF NOT EXISTS work_index_submission_pr ON work_index((peers->'submissionPr')) WHERE peers->'submissionPr' IS NOT NULL;";
 /** Changes whenever the projection or its indexes do, so the migration knows to rebuild every row. */
-const workIndexDigest = `work-index sha256:${createHash('sha256').update(projection + keyIndex + openIndex).digest('hex')}`;
+const workIndexDigest = `work-index sha256:${createHash('sha256').update(projection + keyIndex + openIndex + bootstrapIndex + activePeersIndex + submissionPrIndex).digest('hex')}`;
 
 const workIndex = defineTable({
   name: 'work_index', orderBy: 'id', cache: true,
@@ -129,6 +133,9 @@ DO $work_index$ BEGIN
     CREATE INDEX IF NOT EXISTS work_index_number ON work_index(number);
     ${keyIndex}
     ${openIndex}
+    ${bootstrapIndex}
+    ${activePeersIndex}
+    ${submissionPrIndex}
     DROP TRIGGER IF EXISTS work_index_sync ON work_items;
     CREATE TRIGGER work_index_sync AFTER INSERT OR UPDATE ON work_items FOR EACH ROW EXECUTE FUNCTION mainworks_work_index_sync();
     PERFORM mainworks_index_work(id, number, document) FROM work_items;

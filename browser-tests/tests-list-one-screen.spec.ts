@@ -2,7 +2,7 @@ import { test, expect, type Locator, type Page } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { bootstrapGate, gateRecordPath, writeGateRecord } from '../src/batch-gate';
-import { patchEnv } from '../tests/helpers/env';
+import { pointRepositoryRoot } from '../tests/helpers/repository-root';
 import { temporaryDirectory } from '../tests/helpers/temp-dirs';
 import { openLivePlane } from './signed-in';
 
@@ -77,7 +77,7 @@ test('e2e:tests-list-one-screen — at 1280x800, 600 cases in 6 groups read as s
   await page.setViewportSize(viewport);
   const { url, close } = await openLivePlane(context, 'tests_list_one_screen', { repository });
   const root = await temporaryDirectory('tests-list-one-screen');
-  const restoreEnv = patchEnv({ MAINWORKS_REPOSITORY_ROOT: root });
+  const restoreEnv = pointRepositoryRoot(root);
   try {
     await seed(url, root);
     const { code } = await (await fetch(`${url}/api/sign-in-links`, { method: 'POST', headers: operator })).json() as { code: string };

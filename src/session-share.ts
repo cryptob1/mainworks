@@ -48,6 +48,8 @@ export function sessionShare(live: number, cores = availableParallelism(), memor
 
 /** A session's CPUQuota in percent: a quarter of the cores, never under two, so a CPU-burning session hurts only itself. */
 export const sessionCpuQuota = (cores = availableParallelism()) => Math.max(200, Math.round(cores * 25));
+/** GY-5059: the most test workers a session runs in a scope with `quotaPercent`: quota / 100, at least one. */
+export const quotaTestConcurrency = (quotaPercent: number) => Math.max(1, Math.floor(quotaPercent / 100));
 
 /** The `systemd-run` properties of a session launched now: equal weights, a CPUQuota, and MemoryHigh at a share that counts itself among the live sessions. */
 export function sessionScopeProperties(live = sessionScopes().length + 1, cores = availableParallelism(), memory?: number): string[] {

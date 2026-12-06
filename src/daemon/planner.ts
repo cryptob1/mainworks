@@ -1,6 +1,6 @@
-// Concern: GY-3835, GY-3865, GY-4292, GY-4314, GY-4591, GY-4636 — launch one headless planner session to draft up to three
-// unreleased items (why + simplest) when ready supply is below low-water with free builder slots (or the
-// empty-board alarm holds 30m) and no draft was filed within the active cooldown (30m when freeSlots > 0, ready + releasable < supplyLowWater and draftsAwaiting < maxPlannerDrafts, 2h otherwise).
+// Concern: GY-3835, GY-3865, GY-4292, GY-4314, GY-4591, GY-4636, GY-5043 — launch one headless planner session to draft up to three
+// unreleased items (why + simplest) when waiting drafts plus ready items fall below plannerDraftBuffer with free builder slots (or the
+// empty-board alarm holds 30m) and no draft was filed within the active cooldown (30m when freeSlots > 0, ready + releasable < plannerDraftBuffer and draftsAwaiting < maxPlannerDrafts, 2h otherwise).
 import type { GateRecord } from '../batch-gate.js';
 import type { Cycle } from './cycle.js';
 import { consumePlannerRunRequest } from './state.js';
@@ -16,6 +16,7 @@ const minuteMs = 60_000, hourMs = 60 * minuteMs;
 const plannerHoldMs = 30 * minuteMs, plannerCooldownMs = 2 * hourMs, plannerMaxBackoffMs = 24 * hourMs, deliveredWindowMs = 7 * 24 * hourMs;
 const plannerKey = 'planner', maxPlannerDrafts = 3, maxSlotPlannerDrafts = 8, openTitleMax = 120, openSectionMax = 24_000;
 export const defaultPlannerWipCap = 25;
+export const defaultPlannerDraftBuffer = supplyLowWater;
 const plannerBackoffMs = (failures: number) => failures <= 1 ? plannerHoldMs : Math.min(plannerMaxBackoffMs, plannerCooldownMs * 2 ** Math.min(failures - 1, 10));
 /** GY-4601: asks for and keeps up to min(free builder slots + 2, 8) drafts when freeSlots is given, else 3. */
 export const plannerDraftLimit = (freeSlots?: number): number =>
@@ -35,6 +36,12 @@ export const plannerDraftAttention = (open: readonly Work[]) => open.filter(isPl
   subject: item.key, text: `Planner draft awaiting Lead review (${item.key}): ${item.title}`,
   next: `Write criteria (mainworks master requirements ${item.key} FILE REASON) or close (mainworks master close ${item.key} REASON)`,
 }));
+/** GY-5043: waiting planner drafts plus unclaimed ready items against the configured buffer minimum. */
+export const plannerBufferStatus = (open: readonly Work[], now: number, configuredMin?: number) => {
+  const drafts = open.filter(isPlannerDraftAwaitingCriteria).length;
+  const ready = open.filter(item => isReadyOrReleasedUnclaimed(item, now)).length;
+  return { count: drafts + ready, min: configuredMin ?? defaultPlannerDraftBuffer, drafts, ready };
+};
 const recentDone = (work: readonly Work[], now: number, keep: (item: Work) => boolean, at: (item: Work) => string | null | undefined, suffix: (item: Work, parsed: number) => string, windowMs = deliveredWindowMs) =>
   work.filter(item => item.stage === 'done' && keep(item))
     .map(item => ({ item, at: Date.parse(at(item) ?? item.stageEnteredAt ?? item.updatedAt) }))
@@ -252,14 +259,14 @@ export function plannerStep(
   const runRequest = consumePlannerRunRequest(config);
   if (runRequest) { log(`[mainworks-master] cycle ${state.cycle}: planner run requested by ${runRequest.requestedBy}`); if (state.planner) state.planner = { ...state.planner, nextAt: null, requestedBy: runRequest.requestedBy }; }
   const start = effects.planner; if (!start || config.run.planner?.enabled === false) return;
-  const work = snapshot.work, open = work.filter(item => item.stage !== 'done'), alarmSince = emptyBoardAlarmSince(state), draftsAwaiting = open.filter(isPlannerDraftAwaitingCriteria).length;
+  const work = snapshot.work, open = work.filter(item => item.stage !== 'done'), alarmSince = emptyBoardAlarmSince(state);
+  const buffer = plannerBufferStatus(open, clock, config.run.plannerDraftBuffer), { drafts: draftsAwaiting, ready: readyCount } = buffer;
   if (draftsAwaiting >= maxPlannerDrafts) return;
   const freeSlots = options?.freeSlots ?? (config.workers.length - work.flatMap(item => item.sessions ?? []).filter(s => s.kind === 'implementation' && s.state === 'running').length);
-  const readyCount = open.filter(item => isReadyOrReleasedUnclaimed(item, clock)).length;
   const doneIds = new Set(work.filter(item => item.stage === 'done').map(item => item.id));
   const releasableCount = options?.releasableCount ?? open.filter(item => item.criteria.length > 0 && isOpenUnheld(item) && !item.ready && item.dependencies.every(dep => doneIds.has(dep))).length;
-  if (!(alarmSince !== null && clock - alarmSince >= plannerHoldMs) && !(freeSlots > 0 && readyCount < supplyLowWater)) return;
-  const cooldownMs = freeSlots > 0 && readyCount + releasableCount < supplyLowWater && draftsAwaiting < maxPlannerDrafts ? plannerHoldMs : plannerCooldownMs;
+  if (!(alarmSince !== null && clock - alarmSince >= plannerHoldMs) && !(freeSlots > 0 && buffer.count < buffer.min)) return;
+  const cooldownMs = freeSlots > 0 && readyCount + releasableCount < buffer.min && draftsAwaiting < maxPlannerDrafts ? plannerHoldMs : plannerCooldownMs;
   const since = (when: string | null | undefined) => when ? clock - Date.parse(when) : Infinity;
   if (!runRequest && (work.some(item => isPlannerDraft(item) && since(item.createdAt) < cooldownMs) || since(prior?.filedAt) < cooldownMs || since(prior?.nextAt) < 0 || (!prior?.result.startsWith('Interrupted:') && since(prior?.at) < plannerHoldMs))) return;
   const at = new Date(clock).toISOString(), priorFiledAt = state.planner?.filedAt ?? null, priorFailures = state.planner?.failures ?? 0, wipCap = config.run.plannerWipCap ?? defaultPlannerWipCap;

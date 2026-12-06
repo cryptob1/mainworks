@@ -43,7 +43,7 @@ import { failureHeld, repeatedFailureCause } from '../daemon/repeated-failure.js
 import { reworkCapCause, reworkCapHeld } from '../model/rework-ground.js';
 import { alertMinutesOf } from '../daemon/yard-alerts.js';
 import { formatHeldLines, formatNotMovingLines, isHeldWithReason, stallAlarmKey, type HeldItem, type NotMovingItem } from '../daemon/stall-alarm.js';
-import { plannerDraftAttention } from '../daemon/planner.js';
+import { plannerBufferStatus, plannerDraftAttention } from '../daemon/planner.js';
 import { starvedShare } from '../daemon/supply-history.js';
 import { stoppedRoles, type StoppedRole } from '../master/stopped-roles.js';
 import { deliverySpeed, reviewTimes, type MergedItem, type SpeedEvent } from '../pipeline-speed.js';
@@ -372,6 +372,7 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
   // GY-4070: the GitHub API calls the loop made in the last hour by source, the limit remaining from GitHub's response headers, and the slowdown of its observation polling while the hour holds the share.
   const github = state ? githubCallsSummary(state.github, master.run.githubCallSharePercent, now) : null;
   const plannerDrafts = plannerDraftAttention(open);
+  const plannerBuffer = plannerBufferStatus(open, now, master.run.plannerDraftBuffer);
   return {
     // GY-3778: the empty-board alarm, when standing.
     stallAlarm: state?.actions[stallAlarmKey]?.detail ?? null,
@@ -391,12 +392,13 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
     caretaker: state?.caretaker ? `Last ran ${formatAge(Date.parse(state.caretaker.at), now)} ago: ${state.caretaker.result}` : 'Not run yet',
     // GY-4332: when the deploy watch's last pass ran, what it saw, and whether it is stale (>10m).
     deployWatch: deployWatchStatus(controlRecord, now),
-    // GY-3890, GY-4396, GY-4585: whether the empty-board/low-water planner is on (or off with who turned it off), how many open planner drafts await criteria, and the loop's planner record (at, filedAt, result, failures, nextAt).
+    // GY-3890, GY-4396, GY-4585, GY-5043: whether the planner is on (or off with who turned it off), how many open planner drafts await criteria, the waiting drafts+ready buffer count against its minimum, and the loop's planner record (at, filedAt, result, failures, nextAt).
     planner: {
       ...(master.run.planner?.enabled === false
         ? { on: false, by: master.run.planner.by, at: master.run.planner.at }
         : { on: true }),
       draftsAwaitingCriteria: plannerDrafts.length,
+      buffer: { count: plannerBuffer.count, min: plannerBuffer.min },
       ...(state?.planner ? { lastRun: state.planner } : {}),
     },
     // GY-4302: every remaining owner ask in one line with the reason it needs a person.

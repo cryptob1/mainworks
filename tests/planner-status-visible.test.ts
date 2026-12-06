@@ -39,7 +39,7 @@ test(`${proof} — master status includes the daemon state planner record (at, f
   const emptyState = emptyDaemonState(config);
   await writeDaemonState(config, emptyState);
   const beforeRun = await readStatus();
-  assert.deepEqual(beforeRun.planner, { on: true, draftsAwaitingCriteria: 0 });
+  assert.deepEqual(beforeRun.planner, { on: true, draftsAwaitingCriteria: 0, buffer: { count: 0, min: 4 } });
 
   // 2. After a failed planner run with backoff, status shows all five planner record fields.
   const failedRecord = {

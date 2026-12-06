@@ -152,7 +152,9 @@ export interface GatePorts {
   waiting?(): boolean;
   without?(commit: string, reverted: readonly ServeLanding[]): Promise<string | null>;
   /** `alreadyRevertedAt` (GY-5046): main's tip already reverts this landing; the gate records it and verifies that tip. */
-  revert(landing: OwnedLanding, tip: string, check: string, prior?: readonly OwnedLanding[], onStep?: (step: string) => void): Promise<{ revertSha: string } | { held: string } | { retry: string; revertSha?: string } | { alreadyRevertedAt: string }>;
+  /** `knownRed` (GY-5058): which of the revert trial's failing checks also fail on the verified commit; only those never fail the revert, and it reports them beside it. */
+  revert(landing: OwnedLanding, tip: string, check: string, prior?: readonly OwnedLanding[], onStep?: (step: string) => void,
+    knownRed?: (failing: readonly string[], output: string) => Promise<readonly string[]>): Promise<{ revertSha: string; knownRed?: string[] } | { held: string } | { retry: string; revertSha?: string } | { alreadyRevertedAt: string }>;
   /** `assertions`: each failing test file's assertion; `flaked`: the files a rerun cleared. `steps` (GY-4900): each e2e check's failing step at the commit it ran on, keyed `COMMIT CHECK`, null when it passed there. `failures`: each check's last failure there, kept when a re-run passes, so a filing names what failed. */
   seen?: { assertions: Record<string, string>; flaked: Set<string>; steps?: Record<string, string | null>; failures?: Record<string, CheckFailure> };
   file(input: { title: string; description: string; key: string; refile?: string }): Promise<{ item: string | null } | void>;
@@ -238,7 +240,7 @@ export function mergeFilings(latest: Pick<GateRecord, 'filed' | 'notes'> | null,
 export type GateOutcome =
   | { outcome: 'idle' }
   | { outcome: 'verified'; tip: string; checks: string[]; flakes: string[]; knownRed: string[]; knownFlaky?: { check: string; item: string }[]; smokeOff?: true }
-  | { outcome: 'reverted'; tip: string; check: string; culprit: string; revertSha: string; fallback?: string }
+  | { outcome: 'reverted'; tip: string; check: string; culprit: string; revertSha: string; fallback?: string; knownRed?: string[] }
   | { outcome: 'timeout'; tip: string; boundMs: number }
   | { outcome: 'retry'; tip: string; reason: string }
   | { outcome: 'held'; tip: string; reason: string };
@@ -266,7 +268,7 @@ export async function gateChecks(ports: Pick<GatePorts, 'catalog' | 'core'>, rec
 }
 
 export function gateOutcomeReason(outcome: GateOutcome): string | null {
-  if (outcome.outcome === 'reverted') return `reverted ${outcome.culprit} for failing ${outcome.check}${outcome.fallback ? ` (${outcome.fallback})` : ''}`;
+  if (outcome.outcome === 'reverted') return `reverted ${outcome.culprit} for failing ${outcome.check}${outcome.fallback ? ` (${outcome.fallback})` : ''}${outcome.knownRed?.length ? `; ${outcome.knownRed.join(', ')} ${outcome.knownRed.length === 1 ? 'fails' : 'fail'} on the verified commit too` : ''}`;
   if (outcome.outcome === 'timeout') return `past ${minutes(outcome.boundMs)} minutes`;
   if (outcome.outcome === 'verified') return [outcome.knownFlaky?.length ? `kept the batch: ${outcome.knownFlaky.map(flaky => `${flaky.check} failed and has the open flaky item ${flaky.item}`).join('; ')}` : null, outcome.smokeOff ? `${smokeProof} skipped by the owner setting (mainworks lead config gateSmoke=off)` : null].filter(Boolean).join('; ') || null;
   return 'reason' in outcome ? outcome.reason : null;
@@ -487,9 +489,17 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
       };
       const pendingReverts: OwnedLanding[] = [];
       let remaining = introduced ? owned.slice(owned.indexOf(introduced)) : owned, culprit = await bisect(remaining, alreadyReverted, tip, false);
+      // GY-5058: a check the revert's trial fails that also fails on the verified commit never holds the revert; it is filed once as known red.
+      const knownRed = async (failing: readonly string[], output: string) => {
+        await probe(failing);
+        const known = failing.filter(entry => record.results[verified]![entry]);
+        await fileWithHostCauses(ports, record, at, known, () => output, `The revert trial on ${short(tip)} and verified commit ${short(verified)}`, rest =>
+          rest.map(entry => checkFailure('known-red', entry, `${entry.startsWith('test:') ? `The test ${entry.slice(5)}` : `The E2E case ${entry.slice(4)}`} fails on the verified commit ${short(verified)} and on the revert of ${check}'s culprit on ${short(tip)}. The batch gate exempts it until it is fixed.\n\n${output}`)));
+        return known;
+      };
       const tryRevert = (target: OwnedLanding, label: string) => inStep(label, async () => {
         let active = true;
-        try { return await ports.revert(target, tip, check, pendingReverts, line => { if (active) void step(`${label}: ${line}`).catch(() => undefined); }); }
+        try { return await ports.revert(target, tip, check, pendingReverts, line => { if (active) void step(`${label}: ${line}`).catch(() => undefined); }, knownRed); }
         finally { active = false; }
       });
       while (culprit) {
@@ -525,7 +535,7 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
         record.merges = pushBounded(record.merges.filter(merge => !revertedSet.has(merge.sha)), revertedAll.map(entry => ({ sha: entry.sha, item: entry.item.key, reverted: true })), revertRateWindow);
         record.reverts = pushBounded(record.reverts, revertedAll.map(entry => ({ item: entry.item.key, at: at() })), 50);
         record.attempt = { ...record.attempt, recuts: record.attempt.recuts + 1 };
-        return { outcome: 'reverted', tip, check, culprit: revertedAll.map(entry => entry.item.key).join(', '), revertSha: revertedOut.revertSha, ...(fallback ? { fallback } : {}) };
+        return { outcome: 'reverted', tip, check, culprit: revertedAll.map(entry => entry.item.key).join(', '), revertSha: revertedOut.revertSha, ...(fallback ? { fallback } : {}), ...(revertedOut.knownRed?.length ? { knownRed: revertedOut.knownRed } : {}) };
       }
     }
     // Publish before the record names the commit verified: a mid-flight checkpoint writes the shared record, so readers never see a verified commit the ref does not yet carry.

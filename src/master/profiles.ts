@@ -315,6 +315,8 @@ export const masterRunSchema = z.object({
   leadSandbox: z.literal('off').optional(),
   // GY-4916: maximum total open items before the planner skips filing new drafts (default 25).
   plannerWipCap: z.number().int().min(1).max(1000).optional(),
+  // GY-5043: minimum waiting planner drafts plus ready items before the planner drafts again (default 4).
+  plannerDraftBuffer: z.number().int().min(1).max(100).optional(),
   runtimes: narrowRoleRuntimeSchema.optional(),
   pi: piRuntimeSchema.optional(),
   mergeWriter: mergeWriterSettingsSchema.optional(),

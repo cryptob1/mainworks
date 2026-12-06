@@ -14,7 +14,10 @@ export async function open(c: Omit<Ctx, 'work'> & { work?: Work }): Promise<Work
   // GY-3344: a reporter files work as itself.
   } else if (actor.role !== 'reporter' && actor.role !== 'caretaker') admin(actor);
   const titleKey = data.title.trim().toLowerCase();
-  const duplicate = all.find(w => w.stage !== 'done' && w.title.trim().toLowerCase() === titleKey);
+  const duplicate = (await db.query(
+    "SELECT i.key FROM work_index i JOIN work_items w ON w.id = i.id WHERE i.stage <> 'done' AND lower(btrim(w.document->>'title')) = $1 ORDER BY i.number LIMIT 1",
+    [titleKey],
+  )).rows[0] as { key: string } | undefined;
   if (duplicate) throw new Refusal(`An open item already has this title: ${duplicate.key}`, 409, { code: duplicateTitleCode });
   const dependencies = resolveDependencies(data.dependencies, all);
   const rawCriteria = data.criteria.length

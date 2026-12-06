@@ -907,6 +907,15 @@ header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);c
 .settings-body{display:flex;flex-direction:column;gap:var(--space-3);padding:0 var(--space-3) var(--space-3);min-width:0}
 .settings-actions{flex-direction:row;flex-wrap:wrap;align-items:center}
 .settings-body .page-heading h1{font-size:18px}.settings-body .page-fact{font-size:14px}
+/* GY-4979: agents at a building sit under its name; they never move or resize its footprint. */
+.map-figure-box{overflow:hidden}
+.map-figures{display:flex;flex-direction:column;width:100%;text-align:center}
+.map-figure-line{color:var(--text);font-size:8px;line-height:1.3;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.map-figure .map-figure-note{font-weight:400;color:var(--text-2)}
+.map-figure .contested{color:var(--needs-you)}
+.map-marker{color:var(--text-3);font-size:7.5px;font-weight:400}
+.map-working{list-style:none;padding:0;margin:0 0 8px}.map-working li{padding:6px 0;border-bottom:1px solid var(--border);font-size:var(--type-small);overflow-wrap:anywhere}.map-working .contested{color:var(--needs-you)}
+.map-lobby{margin-top:var(--space-3)}.map-lobby h2{margin:0 0 4px;font-size:var(--type-small)}
 /* Delivery: three independent facts, then the owner's compact disclosures. */
 .delivery-page { width: 100%; max-width: 1000px; margin-inline: auto; min-width: 0; }
 .delivery-facts { display: grid; grid-template-columns: 1fr; gap: 6px; margin: 16px 0; }

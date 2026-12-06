@@ -134,7 +134,7 @@ async function installed() {
     environments: [{ name: 'opencode-a', kind: 'opencode', home: opencodeHome }, { name: 'claude-b', kind: 'claude', home: claudeHome }] });
   const master = await loadMasterConfig(root);
   const profile: WorkerProfile = { name: 'opencode-primary', principal: 'mainworks-worker-1', agentName: 'eng-fallback', mode: 'launch', kind: 'opencode', credentialFile: credential, agentArgs: [], approvals: 'auto', environment: {}, accounts: ['opencode-a', 'claude-b'] };
-  return { root, master, profile };
+  return { root, master, profile, homes: { 'opencode-a': opencodeHome, 'claude-b': claudeHome } };
 }
 
 /**
@@ -142,19 +142,26 @@ async function installed() {
  * claude-b, and it honours the launch's `exclude`, so an account whose runtime failed to start is
  * passed over for the next one. Each dispatch takes a fresh registry: a launched session holds its
  * item's reservation until its work ends.
+ *
+ * GY-5064: each account names the login home the fixture made for it. An account naming none reads its
+ * runtime's default home under the user's home (GY-5004), and its live check is recorded under that home
+ * among the host's shared records; so this fixture's fallback ran the machine's own opencode, and the next
+ * selection — the same run's second dispatch, or a later run in the same home — read that record instead
+ * of the account. The live check is the fixture's own: it passes, as the one-prompt request can while
+ * the worker's own run refuses.
  */
-function workerRegistry(host: string): FleetProbe {
+function workerRegistry(host: string, homes: Record<string, string>): FleetProbe & { registry: FleetClient } {
   const mem = memoryRegistry(undefined, { now: () => clock, actor: 'master' });
   mem.mutate('apply', { runtimes: proposedRuntimes.filter(runtime => ['opencode', 'claude'].includes(runtime.name))
     .map(runtime => runtime.name === 'claude' ? { ...runtime, launch: { ...runtime.launch, args: [...runtime.launch.args, '--setting-sources', 'user'] } } : runtime),
     models: [{ name: 'glm', id: 'zai-coding-plan/glm-5' }, { name: 'opus', id: 'claude-opus-5' }],
-    accounts: [{ name: 'opencode-a', runtime: 'opencode', model: 'glm', credential: { host, home: null } }, { name: 'claude-b', runtime: 'claude', model: 'opus', credential: { host, home: null } }],
+    accounts: [{ name: 'opencode-a', runtime: 'opencode', model: 'glm', credential: { host, home: homes['opencode-a'] } }, { name: 'claude-b', runtime: 'claude', model: 'opus', credential: { host, home: homes['claude-b'] } }],
     roles: [{ name: 'worker', accounts: ['opencode-a', 'claude-b'], concurrency: 4 }], reason: 'fixture' });
-  return { registry: mem.client, quota: false, cacheMs: 0 };
+  return { registry: mem.client, quota: false, cacheMs: 0, smoke: async () => ({ ok: true, error: null, output: 'OK' }) };
 }
 
 test('unit:start-failure-fallback-visible — a launch whose preferred account\'s run exits at once falls back to the profile\'s next account and the dispatch record and master status name both; three consecutive failures raise one attention item naming the account and runtime', async () => {
-  const { root, master, profile } = await installed();
+  const { root, master, profile, homes } = await installed();
   await clearAccountStartFailures(master, 'opencode-a');
   let claims = 0;
   const prepare = async () => {
@@ -164,7 +171,7 @@ test('unit:start-failure-fallback-visible — a launch whose preferred account\'
   const release = async () => {};
   const dispatch = async (healthy: Set<string>) => {
     const pane = fallbackRuns(healthy);
-    return { dispatched: await dispatchWork(root, item, profile, { allWork: [item], prepare, release, headless: pane.exec, probe: workerRegistry(master.hostId!) }), pane };
+    return { dispatched: await dispatchWork(root, item, profile, { allWork: [item], prepare, release, headless: pane.exec, probe: workerRegistry(master.hostId!, homes) }), pane };
   };
 
   // The preferred account's runtime never comes up; the launch falls forward to the Claude account
@@ -196,39 +203,34 @@ test('unit:start-failure-fallback-visible — a launch whose preferred account\'
   // A profile whose every account failed to start says so instead of dying on the last one alone.
   const lone: WorkerProfile = { ...profile, name: 'opencode-only', accounts: ['opencode-a'] };
   const failing = fallbackRuns(new Set());
-  await assert.rejects(dispatchWork(root, item, lone, { allWork: [item], prepare, release, headless: failing.exec, probe: workerRegistry(master.hostId!) }),
+  await assert.rejects(dispatchWork(root, item, lone, { allWork: [item], prepare, release, headless: failing.exec, probe: workerRegistry(master.hostId!, homes) }),
     (error: unknown) => error instanceof Error && error.message.startsWith('opencode-a failed to start: ')
       && error.message.endsWith('; launched on no named account; no further account of profile opencode-only to fall back to'));
   assert.ok(accountStartFailurePath(master).endsWith('.start-failures.json'), 'the start-failure ledger is kept beside the coordinator\'s other private launch state');
 });
 
 test('unit:start-failure-fallback-visible — a worker role the agent registry decides never relaunches the account whose runtime just failed to start: the dispatch ends once, naming it, and gives both registry sessions back', async () => {
-  const { root, master, profile } = await installed();
+  const { root, master, profile, homes } = await installed();
   await clearAccountStartFailures(master, 'opencode-a');
   // The registry's worker role prefers opencode-a, then claude-b, and ignores the profile's own
   // `accounts`, which this profile does not list at all (docs/onboarding.md: `master registry role set worker …`).
   const host = master.hostId ?? 'unknown-host';
-  const mem = memoryRegistry(undefined, { now: () => clock, actor: 'master' });
-  mem.mutate('apply', { runtimes: proposedRuntimes.filter(runtime => ['opencode', 'claude'].includes(runtime.name))
-    .map(runtime => runtime.name === 'claude' ? { ...runtime, launch: { ...runtime.launch, args: [...runtime.launch.args, '--setting-sources', 'user'] } } : runtime),
-    models: [{ name: 'glm', id: 'zai-coding-plan/glm-5' }, { name: 'opus', id: 'claude-opus-5' }],
-    accounts: [{ name: 'opencode-a', runtime: 'opencode', model: 'glm', credential: { host, home: null } }, { name: 'claude-b', runtime: 'claude', model: 'opus', credential: { host, home: null } }],
-    roles: [{ name: 'worker', accounts: ['opencode-a', 'claude-b'], concurrency: 4 }], reason: 'fixture' });
+  const fleet = workerRegistry(host, homes);
   let firstAccount: Awaited<ReturnType<FleetClient['select']>>['account'];
   const chosen: string[] = [], ended: [string, string][] = [];
   const client: FleetClient = {
-    ...mem.client,
+    ...fleet.registry,
     select: async request => {
       // Simulate a stale registry ignoring both exclusions and the new login hold: the launcher still refuses the repeated account.
-      const result = await mem.client.select({ ...request, exclude: [] });
+      const result = await fleet.registry.select({ ...request, exclude: [] });
       firstAccount ??= result.account;
       if (result.account && firstAccount) result.account = firstAccount;
       if (result.account) chosen.push(result.account.name);
       return result;
     },
-    end: async (id, reason, outcome) => { ended.push([id, reason]); return mem.client.end(id, reason, outcome); },
+    end: async (id, reason, outcome) => { ended.push([id, reason]); return fleet.registry.end(id, reason, outcome); },
   };
-  const managed: WorkerProfile = { ...profile, name: 'registry-worker', accounts: undefined }, probe: FleetProbe = { registry: client };
+  const managed: WorkerProfile = { ...profile, name: 'registry-worker', accounts: undefined }, probe: FleetProbe = { ...fleet, registry: client };
   let claims = 0;
   const prepare = async () => {
     const assigned = await gitRepo({ label: 'runtime-screens-assigned', files: { 'README.md': 'assigned worktree' } });

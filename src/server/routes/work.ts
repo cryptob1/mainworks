@@ -70,8 +70,9 @@ export const workRoutes = defineRoutes('work', [
   { method: 'POST', path: '/api/investigator-asks/finish', async handle(context) {
     return finishInvestigatorAsk(context.services, context.actor, await parseJson(context));
   } },
-  // GY-3332: what the host's launcher has said so far about this item's verification, for `complete` to print while it waits.
-  { method: 'GET', path: /^\/api\/work\/([^/]+)\/worker-verification$/, handle: async ({ actor, services }, [id]) => ({ lines: workerVerificationLines(services, actor, decodeURIComponent(id!)) }) },
+  // GY-3332: what the host's launcher has said so far about this item's verification, for `complete` to print while it waits;
+  // GY-5029: and what is still pending, so the session's watch keeps a session waiting on it.
+  { method: 'GET', path: /^\/api\/work\/([^/]+)\/worker-verification$/, handle: async ({ actor, services }, [id]) => workerVerificationLines(services, actor, decodeURIComponent(id!)) },
   {
     method: 'POST', path: /^\/api\/work\/([^/]+)\/worker-verification$/,
     async handle(context, [id]) {
