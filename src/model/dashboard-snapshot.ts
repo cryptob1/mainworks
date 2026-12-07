@@ -1,7 +1,7 @@
 import type { Work } from './work.js';
 import { isClosed } from './closure.js';
 import { mergedAt, releasedAt } from './board.js';
-import { noRelease, type ReleaseView } from './release.js';
+import { liveInRelease, noRelease, type ReleaseView } from './release.js';
 import { goalName } from './project-memory.js';
 
 export interface DashboardCounts {
@@ -11,8 +11,12 @@ export interface DashboardCounts {
   goals: Record<string, { shipped: number; total: number; verifiedLive?: number }>;
 }
 
-/** A merge or a deployment observation alone is not independently verified live. */
-export const verifiedLive = (work: Work, environment: string) => work.stage === 'done' && !isClosed(work) && Boolean(work.releaseDeliveries?.some(entry => entry.environment === environment && Number.isFinite(Date.parse(entry.verifiedAt))));
+/** A merged item counts verified live once an environment release verified it or the serving release contains its merge commit. */
+export const verifiedLive = (work: Work, environment: string, release?: ReleaseView) =>
+  work.stage === 'done' && !isClosed(work) && (
+    Boolean(work.releaseDeliveries?.some(entry => entry.environment === environment && Number.isFinite(Date.parse(entry.verifiedAt))))
+    || (release ? liveInRelease(work, release) : false)
+  );
 
 export function dashboardCounts(work: Work[], now: number, dayStart: number, release: ReleaseView = noRelease): DashboardCounts {
   const delivered = work.filter(w => w.stage === 'done' && !isClosed(w) && !!(w.delivery?.mergedAt ?? w.observation?.mergedAt));
@@ -25,11 +29,11 @@ export function dashboardCounts(work: Work[], now: number, dayStart: number, rel
   for (const w of work) if (w.goal && !isClosed(w)) {
     const goal = goals[goalName(w.goal)] ??= { shipped: 0, total: 0, verifiedLive: 0 }; goal.total++; if (w.stage === 'done') {
       goal.shipped++;
-      if (verifiedLive(w, release.environment)) goal.verifiedLive!++;
+      if (verifiedLive(w, release.environment, release)) goal.verifiedLive!++;
     }
   }
   return { open: work.filter(w => w.stage !== 'done').length, delivered: delivered.length, closed: work.filter(isClosed).length,
-    awaitingRelease: delivered.filter(w => !verifiedLive(w, release.environment)).length,
+    awaitingRelease: delivered.filter(w => !verifiedLive(w, release.environment, release)).length,
     mergedToday: delivered.filter(w => mergedAt(w) >= dayStart).length,
     merged6h: delivered.filter(w => now - mergedAt(w) <= 6 * 3_600_000).length,
     mergedWeek: delivered.filter(w => now - mergedAt(w) <= 7 * 86_400_000).length,

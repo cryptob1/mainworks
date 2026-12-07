@@ -4,7 +4,7 @@ import { goalName } from '../../src/model/project-memory';
 import { referenceStateWords, type GoalReference, type ReferenceDecision } from '../../src/model/goal-reference';
 import { isClosed, type Work } from '../../src/model';
 import { formatAge, formatDuration } from '../../src/model/duration';
-import { plainStage } from '../../src/model/plain-stage';
+import { plainStage, serveView } from '../../src/model/plain-stage';
 import { verifiedLive } from '../../src/model/dashboard-snapshot';
 import { releaseView } from '../../src/model/release';
 import { goalAnchor, goalDelivered, goalItems, goalReviewLine, goalReviewLookbackMs, goalReviewOn } from '../../src/model/goal-review';
@@ -40,7 +40,7 @@ export default function GoalsPage(dashboard: Dashboard) {
   const release = releaseView(status);
   const tally = (goal: string) => {
     const all = work.filter(w => w.goal && goalName(w.goal) === goal && !isClosed(w));
-    return counts?.goals[goal] ?? { shipped: all.filter(w => w.stage === 'done').length, total: all.length, verifiedLive: all.filter(w => verifiedLive(w, release.environment)).length };
+    return counts?.goals[goal] ?? { shipped: all.filter(w => w.stage === 'done').length, total: all.length, verifiedLive: all.filter(w => verifiedLive(w, release.environment, release)).length };
   };
   // GY-5104: a goal stays open until its goal review on the live install finds no shortfall; one merged
   // within the week the loop reviews (goalReviewLookbackMs), or one a review has looked at, waits for its
@@ -92,7 +92,7 @@ export function outcomeCheck(items: Work[], target: string | null): Outcome {
 function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; goal: string; tally: { shipped: number; total: number; verifiedLive?: number }; onBack(): void }) {
   const { work, status, observedAt, api, setSelected, setQuery, setView } = dashboard;
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
-  const release = releaseView(status);
+  const release = releaseView(status), serve = serveView(status);
   // The goal's items and its first — the item Delegate goal filed, titled as the goal — are the loop's own (src/model/goal-review.ts).
   const items = goalItems(work, goal), first = goalAnchor(items);
   // GY-5107: the goal's reference design, read again with each poll, so a decision the Lead records from chat shows here as it would from this page.
@@ -134,7 +134,7 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
       const since = Date.parse(w.stageEnteredAt ?? w.updatedAt);
       return <li key={w.id}><button type="button" className="goal-row" data-item={w.key} onClick={() => setSelected(w.id)}>
         <span className="goal-name">{w.title}</span>
-        <span className="muted">{plainStage(w, now, release)}{Number.isFinite(since) && ` · ${formatDuration((now - since) / 60000)}`}</span>
+        <span className="muted">{plainStage(w, now, release, serve)}{Number.isFinite(since) && ` · ${formatDuration((now - since) / 60000)}`}</span>
       </button></li>; })}</ul>
       {ordered.length > preview && <button type="button" className="text-button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Show fewer' : `Show ${ordered.length - preview} more`}</button>}
       <button type="button" className="text-button" onClick={openInWork}>Open in Work ›</button>
@@ -188,7 +188,7 @@ function GoalReviewPanel({ dashboard, carrier, line }: { dashboard: Dashboard; c
     {review && found > 0 && <ul className="goal-shortfalls">{review.shortfalls.map((shortfall, index) => { const filed = shortfall.key ? work.find(w => w.key === shortfall.key) : undefined;
       return <li key={`${index}:${shortfall.text}`}>
         <span>{shortfall.text}</span>
-        {filed ? <button type="button" className="text-button" data-item={filed.key} onClick={() => setSelected(filed.id)}>Its item: {plainStage(filed, now, releaseView(status))} ›</button> : null}
+        {filed ? <button type="button" className="text-button" data-item={filed.key} onClick={() => setSelected(filed.id)}>Its item: {plainStage(filed, now, releaseView(status), serveView(status))} ›</button> : null}
         <small className="muted">Seen in {shortfall.screenshot}</small>
       </li>; })}</ul>}
     {review && review.screenshots.length > 0 && <div className="product-screenshots">{review.screenshots.map(name => <ProductScreenshot key={`${review.at}:${name}`} item={carrier} name={name} token={token} label="Goal review screenshot"/>)}</div>}

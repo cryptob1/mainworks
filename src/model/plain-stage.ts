@@ -72,8 +72,8 @@ export function plainStage(work: Work, now: number, release: ReleaseView = noRel
     case 'merge': return 'Merging';
   }
   if (work.closure || !work.delivery) return 'Done';
-  // A repository with no deployment (no serve, no watched release) has nothing further to reach.
-  if (servedFor(work, release) === null) return serve.serves || release.observedAt !== null ? 'Merged, not live yet' : 'Done';
+  // A repository with no deployment (no serve, no watched release, no live commit) has nothing further to reach.
+  if (servedFor(work, release) === null) return serve.serves || release.observedAt !== null || release.live != null ? 'Merged, not live yet' : 'Done';
   const check = serve.check;
   if (!check) return 'Live';
   const own = !!serve.commit && serve.commit === work.delivery.mergeSha;

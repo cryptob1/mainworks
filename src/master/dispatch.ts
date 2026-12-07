@@ -28,7 +28,7 @@ import { launcherCoordinatorRoot, preservePartialWork, prepareConfinedGitPaths, 
 import { continuable, defaultHeadlessExec, HeadlessConfigurationError, liveSessionHosts, runSessionId, startHeadlessWorker, type HeadlessExec, type HeadlessWorker } from '../headless-session.js';
 import { clearContainedStepFailure, postContainedStepFailure } from '../contained-failure-client.js';
 import { attachContainedStep, containedStepOf, type ContainedStepInput } from '../model/contained-step.js';
-import { hostLoadLine, loadWaitText, overCores, remoteSessionHost } from '../remote-session.js';
+import { hostLoadLine, loadWaitText, overCores, remoteSessionHost, sourceCommit } from '../remote-session.js';
 import { coolSessionHost, remoteLaunchCooldownMs } from '../hosts.js';
 import { runtimeSessionId } from '../model/token-costs.js';
 import { createLoginHomeClient, defaultLoginHomeUrl, extractRefusedLoginHome, isLoginHomeRefusalError, isLoginUnavailableError, isLoginUnavailableMessage, LoginHomeRefusedError, LoginUnavailableError } from '../login-home.js';
@@ -320,6 +320,8 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
     const machines = [...loaded, hostLoadLine(lead.host, lead.load, lead.cores)].join('; ');
     throw Object.assign(new Error(`${loadWaitText}: ${machines}`), { loadWait: machines });
   }
+  // GY-5185: a session on a build machine takes an item's source refs from this repository; one it lacks refuses before the claim spends an attempt.
+  if (host) for (const source of work.sourceRefs ?? []) await sourceCommit(defaultChildRun, root, source);
   let prepared: PreparedWorker;
   try { prepared = await prepare(root, work.key, profile.name, undefined, claimBy, keep, cycle); }
   catch (error) { await keepAlive?.stop(); throw error; }
@@ -356,7 +358,7 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
       const remoteLoginFlags = host && launch.loginHome
         ? ['--login-home-url', launch.loginHome.url, '--login-home-host', launch.loginHome.host, '--login-home-account', launch.loginHome.account, '--login-home-dir', launch.loginHome.home, '--login-home-token-file', launch.loginHome.tokenFile, '--session-id', launch.loginHome.sessionId, '--holder', launch.loginHome.holder, ...(continuable(launch.kind, launch.contract) ? ['--conversation', `${launch.loginHome.factory ?? launch.loginHome.holder}:${work.key}`] : []), ...(launch.loginHome.factory ? ['--factory', launch.loginHome.factory] : []), ...(launch.loginHome.homeVariable ? ['--login-home-var', launch.loginHome.homeVariable] : [])]
         : [];
-      const remote = host ? { host, words: [process.execPath, config.cliPath, 'host', 'session', host, ...(launch.account ? ['--account', launch.account] : []), ...remoteLoginFlags, ...forwarded.flatMap(name => ['--env', name]), '--cli', config.cliPath, '--'] } : undefined;
+      const remote = host ? { host, words: [process.execPath, config.cliPath, 'host', 'session', host, ...(launch.account ? ['--account', launch.account] : []), ...remoteLoginFlags, ...forwarded.flatMap(name => ['--env', name]), ...(work.sourceRefs ?? []).flatMap(source => ['--source', source]), '--cli', config.cliPath, '--'] } : undefined;
       const start = (session: string | null) => startHeadlessWorker({ remote, ...(launch.loginHome ? { loginHome: { ...launch.loginHome, cliPath: config.cliPath } } : {}), name: profile.agentName, work: work.key, subject: `${work.key}: ${work.title}`, epoch: prepared.epoch, principal: profile.principal, account: launch.account ?? null,
         kind: launch.kind!, args: [...args, ...sessionHarness.args], contract: launch.contract, credentialMask, role: sessionHarness.role, directory: prepared.path, prompt: session ? continuedPrompt(config, work, prepared.epoch, rework!) : prompt, session, freshPrompt: prompt, root, exec: headless, coordinatorRoot,
         environment, supervisor: [process.execPath, config.cliPath, 'watch', work.key, String(prepared.epoch), '--'], timeoutMs: attemptCeilingMs(config.run), startupMs,
@@ -512,7 +514,7 @@ export const workerLeadSection = (work: Partial<Pick<Work, 'why' | 'simplest'>>)
   ? `Read why and simplest first and stay inside them. Why: ${work.why ?? 'not stated'} Simplest: ${work.simplest ?? 'not stated'} ` : '';
 export function workerPrompt(
   config: Pick<MasterConfig, 'cliPath'> & Partial<Pick<MasterConfig, 'repository' | 'run'>> & { fastGates?: boolean; kind?: string },
-  work: Pick<Work, 'key' | 'title'> & Partial<Pick<Work, 'type' | 'why' | 'simplest' | 'capacity' | 'humanRequests' | 'description' | 'criteria' | 'scenarioRequirements' | 'candidate' | 'submission' | 'pipeline' | 'lastAssignment' | 'policyRevision' | 'messages'>>,
+  work: Pick<Work, 'key' | 'title'> & Partial<Pick<Work, 'type' | 'why' | 'simplest' | 'capacity' | 'humanRequests' | 'description' | 'criteria' | 'scenarioRequirements' | 'candidate' | 'submission' | 'pipeline' | 'lastAssignment' | 'policyRevision' | 'messages' | 'sourceRefs'>>,
   profile: Pick<WorkerProfile, 'principal'>,
   epoch: number,
   dependencies?: Pick<SharedDependencies, 'shared'> | null,
@@ -529,6 +531,8 @@ export function workerPrompt(
     + `Run node ${config.cliPath} status ${work.key} before editing, node ${config.cliPath} ask ${work.key} QUESTION to investigate, and never weaken criteria. Write the bound proof first and see it fail without the change. Trace every caller, sibling path, consumer and fallback of what you change; test the real entrypoint. Prove real writes, failures, inverse actions and full workloads—never hand-seeded or happy-path-only fixtures. `
     + attemptBoundSection(config.run, work, epoch)
     + installed
+    // GY-5185: the branches or commits an item lands are in its checkout on the coordinator by their own names, and on a build machine also under refs/mainworks/source/*.
+    + (work.sourceRefs?.length ? `This item lands existing work. Its source refs ${work.sourceRefs.join(', ')} are in your checkout with their commits; a build machine also holds each under refs/mainworks/source/ plus its name without the refs/heads/ or refs/remotes/ prefix. Land them with git merge or git cherry-pick. ` : '')
     + (memoryDigest || '')
     + verificationMapDigest(verificationMaps, [...new Set([work.description ?? '', ...(work.criteria ?? []).map(criterion => criterion.text)].flatMap(namedPaths))], 'worker')
     + standards.simplicity

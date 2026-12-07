@@ -32,8 +32,16 @@ function productionHold(report: any): ProductionHold {
  * empty. A merged item is Shipped either way (GY-1981: done = merged), reading "Merged" until a
  * release is observed serving it, and "shipped this week" counts only observed releases.
  */
+/** The serving release and the merged item keys it does not contain yet (from `liveRelease`). */
+export interface LiveReleaseView {
+  commit: string;
+  waiting: ReadonlySet<string>;
+  observedAt?: string | null;
+}
+
 export interface ReleaseView extends ProductionHold {
   environment: string;
+  live?: LiveReleaseView | null;
 }
 
 export const noRelease: ReleaseView = { environment: defaultProductionEnvironment, ...noProductionHold };
@@ -42,12 +50,28 @@ export const noRelease: ReleaseView = { environment: defaultProductionEnvironmen
 export function releaseView(status: any): ReleaseView {
   const configured = status?.productionEnvironment;
   const environment = typeof configured === 'string' && configured.trim() ? configured.trim() : defaultProductionEnvironment;
+  const rawLive = status?.live;
+  const live: LiveReleaseView | null = typeof rawLive?.commit === 'string' && rawLive.commit && Array.isArray(rawLive.waiting)
+    ? {
+      commit: rawLive.commit,
+      waiting: new Set(rawLive.waiting.filter((key: unknown): key is string => typeof key === 'string')),
+      observedAt: typeof status?.serving?.deployedAt === 'string' ? status.serving.deployedAt
+        : typeof status?.production?.observedAt === 'string' ? status.production.observedAt : null,
+    }
+    : null;
   return {
     environment,
     // Merged items production is observed not to serve yet (still moving, at Deploy), those with an
     // open deployment incident (blocked at Deploy), and when the watch last looked.
     ...productionHold(status?.production),
+    ...(live ? { live } : {}),
   };
+}
+
+/** Whether the serving release is known to contain this merged item's merge commit. */
+export function liveInRelease(work: Work, release: ReleaseView = noRelease): boolean {
+  if (work.stage !== 'done' || work.closure || !work.delivery?.mergeSha || !release.live) return false;
+  return !release.live.waiting.has(work.key);
 }
 
 /** When the release was observed serving a merged item, under the configured environment; null until then. */
@@ -55,7 +79,10 @@ export function servedFor(work: Work, release: ReleaseView = noRelease): string 
   if (work.stage !== 'done' || work.closure || !work.delivery) return null;
   const verified = (work.releaseDeliveries ?? []).filter(entry => entry.environment === release.environment)
     .map(entry => entry.verifiedAt).filter(at => time(at) !== null).sort((a, b) => time(a)! - time(b)!)[0];
-  return verified ?? work.delivery.deployment?.observedAt ?? null;
+  if (verified) return verified;
+  if (work.delivery.deployment?.observedAt) return work.delivery.deployment.observedAt;
+  if (liveInRelease(work, release)) return release.live?.observedAt ?? work.delivery.mergedAt ?? work.stageEnteredAt;
+  return null;
 }
 
 /** When a merged item left the flow as the board reads it: its merge (GY-1981). Null for work closed without delivery. */

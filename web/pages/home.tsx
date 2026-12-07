@@ -57,7 +57,7 @@ export default function HomePage(dashboard: Dashboard) {
   const release = releaseView(status);
   const counts = dashboard.counts ?? dashboardCounts(work, now, now, release);
   const waitingCount = waiting?.size ?? counts.awaitingRelease ?? counts.delivered;
-  const awaitsRelease = (item: Work) => item.stage === 'done' && !isClosed(item) && (waiting ? waiting.has(item.key) : !verifiedLive(item, release.environment));
+  const awaitsRelease = (item: Work) => item.stage === 'done' && !isClosed(item) && (waiting ? waiting.has(item.key) : !verifiedLive(item, release.environment, release));
   const all = [...work, ...closed.filter(item => !work.some(w => w.id === item.id))];
   const lists: Record<State, Work[]> = { Building: [], 'In review': [], Queued: [], Held: [], 'Awaiting release': all.filter(awaitsRelease) };
   for (const item of open) {

@@ -1,7 +1,8 @@
 import { backupFormat, backupVersionField } from '../bin/legacy-names.mjs';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { open, readFile, rm } from 'node:fs/promises';
+import { open, readdir, readFile, rm, stat } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import type pg from 'pg';
 import { advisoryLocks, ledgerOrder, ledgerSeeded, ledgerSequences, ledgerTables } from './store.js';
@@ -142,6 +143,20 @@ export async function writeBackupFile(pool: pg.Pool, file: string) {
     await out.close().catch(() => {}); await rm(file, { force: true });
     throw error;
   } finally { db.release(); }
+}
+
+/**
+ * GY-5161: keep the newest two `before-*.json` backups beside FILE, the one just written among them,
+ * and remove the rest. The deploy watch's restart and `mainworks upgrade` call it only once a backup is
+ * written in full, so a failed write removes nothing; a ~15 GB dump per deploy otherwise stayed until the
+ * host ran out of disk. Files of any other name stay. A removal that fails is reported and never fails
+ * the deploy: the new backup is in place.
+ */
+export async function rotateBackups(file: string, log: (line: string) => void = line => console.error(line)) {
+  const directory = dirname(file);
+  const backups = await Promise.all((await readdir(directory)).filter(name => name.startsWith('before-') && name.endsWith('.json')).map(async name => ({ path: join(directory, name), mtime: (await stat(join(directory, name))).mtimeMs })));
+  await Promise.all(backups.sort((a, b) => b.mtime - a.mtime).slice(2).map(({ path }) =>
+    rm(path, { force: true }).catch((error: unknown) => log(`could not remove the old backup ${path}: ${error instanceof Error ? error.message : String(error)}`))));
 }
 
 /** A file's lines, read as the consumer asks for them: a slow restore never buffers the file. */

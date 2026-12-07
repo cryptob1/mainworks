@@ -282,6 +282,7 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     reclaimDisk: () => reclaimMainworksLeftovers(run, { repository: { root, baseBranch: current().baseBranch ?? 'main' } }),
     // GY-4976: the base checkout's map and this host's worktree overlays, posted as the loop's own identity: supervised and unpromoted installs have no operator agent.
     architecture: { repo: root, ref: `refs/remotes/origin/${current().baseBranch ?? 'main'}`, repository: current().repository, cacheDir: join(root, '.mainworks', 'architecture'),
+      served: () => readServeRecord(serveRecordPath(root))?.commit ?? readDeployRecord(deployRecordPath(root))?.tip ?? null,
       postGraph: body => mutate('architecture/graphs', body, 'error' in body ? undefined : `architecture:${body.repository}:${body.revision}:${'partial' in body ? body.counts.read : 'whole'}`),
       postOverlays: body => mutate('architecture/overlays', body),
       investigate: body => mutate('architecture/investigate', body) },
@@ -301,6 +302,8 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
       };
     },
     unblock: (work, reason) => asOperatorAgent(`work/${work.id}/unblock`, { expectedRevision: work.revision, reason }, `environment-unblock:${work.id}:${work.revision}`),
+    // GY-5160: an item whose blocker says main already fixes it is closed as `master close` closes it, once per recorded blocker.
+    close: (work, input, idempotencyKey) => asOperatorAgent(`work/${work.id}/close`, input, idempotencyKey),
     // GY-3432: the commit the deploy unit serves, which the stall alarm compares to the loop's own.
     servingCommit: () => readDeployRecord(deployRecordPath(root))?.tip ?? null,
     // GY-5021: the coordinator checkout, then the deploy's build clone, which holds the commit it serves.

@@ -11,7 +11,7 @@ import { collectScanInput, detectDeploy, detectStack, discover, proposeDelivery 
 import { parseRepositoryConfig } from '../model-boundary/documentation.js';
 import { configName, configPath } from '../model/repository-policy.js';
 import { requiredPullRequestChecks, type DeliveryPolicy } from '../model/delivery-policy.js';
-import { adapterFor, carriesCredential, databaseBoundFromHeadroom, databaseVolumeFreeBytes, publishedPort, readRemote, variableMarker, type AdapterContext, type AdapterObservation, type DatabaseBound, type ProviderAdapter } from './adapters.js';
+import { adapterFor, carriesCredential, databaseBoundFromHeadroom, databaseVolumeFreeBytes, installedDatabaseUsedBytes, publishedPort, readRemote, variableMarker, type AdapterContext, type AdapterObservation, type DatabaseBound, type ProviderAdapter } from './adapters.js';
 import { orgDeployKeysPreflight } from './org-deploy-keys.js';
 import { githubCli, type GitHubCli } from './github.js';
 import { DEPLOY_KEY_FILE, ensureDeployKey } from './deploy-key.js';
@@ -271,7 +271,7 @@ export async function prepareInstall(cwd: string, rawInputs: InstallRequest & Ob
     root, inputs, installId, directory, adapter: dependencies.adapter ?? adapterFor(provider), context, principals, tokens, vault, record,
     mode, materialized: isMaterialized(tokens, principals, context.databasePassword), generatedFiles, repositoryPolicy,
     delivery: { ...delivery, merger }, reviewPolicy,
-    databaseBound: databaseBoundFromHeadroom(await databaseVolumeFreeBytes(context)),
+    databaseBound: databaseBoundFromHeadroom(await databaseVolumeFreeBytes(context), await installedDatabaseUsedBytes(context, record?.url)),
     deps: { fetch: dependencies.fetch ?? fetch, now: dependencies.now ?? Date.now, wait, log: dependencies.log ?? (() => {}), ...dependencies },
   };
 }

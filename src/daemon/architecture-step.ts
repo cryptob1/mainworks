@@ -16,6 +16,8 @@ export interface ArchitectureEffects {
   repository: string;
   /** The blob-fact cache and the step's own record of what it last posted. */
   cacheDir: string;
+  /** Optional: the currently served commit (from the deploy/serve record), built first on a fresh install or upgrade when it differs from the base tip. */
+  served?: () => string | null;
   maxReads?: number;
   git?: (repo: string) => Git;
   /** POST a graph: the document, a same_as revision, or a partial pass's counts. */
@@ -31,7 +33,7 @@ export type GraphPost = { repository: string; revision?: string }
     | { revision: string; document: ArchitectureDocument }
     | { revision: string; sameAs: string }
     | { revision: string; partial: true; counts: { blobs: number; read: number; remaining: number } }
-    | { error: string }
+    | { error: string; nextRetryAt?: string }
   );
 export interface Overlay { work: string; key: string; host: string; paths: string[]; components: { id: string; name: string }[] }
 export interface OverlayPost { repository: string; host: string; overlays: Overlay[] }
@@ -56,18 +58,27 @@ async function planGraph(effects: ArchitectureEffects, saved: Saved, git: Git): 
   // A checkout that has not fetched its base yet has nothing to map.
   const tip = (await git(['rev-parse', '--verify', '-q', `${effects.ref}^{commit}`]).catch(() => '')).trim();
   if (!tip || tip === saved.posted) return null;
-  const base = { repository: effects.repository, revision: tip };
-  if (saved.document) {
-    const changed = (await git(['diff', '--name-only', '-z', saved.document.revision, tip])).split('\0').filter(Boolean);
-    if (!changed.some(affectsArchitecture)) {
-      return { post: { ...base, sameAs: saved.document.revision }, next: { ...saved, posted: tip } };
+  // On a fresh build after upgrade or connect, build the served revision first if it differs from the base tip so the Map appears immediately.
+  let target = tip;
+  if (!saved.posted) {
+    const servedSha = effects.served?.()?.trim();
+    if (servedSha && servedSha !== tip) {
+      const resolved = (await git(['rev-parse', '--verify', '-q', `${servedSha}^{commit}`]).catch(() => '')).trim();
+      if (resolved) target = resolved;
     }
   }
-  const result = await extractArchitecture({ repo: effects.repo, revision: tip, previous: saved.document, cacheDir: effects.cacheDir, maxReads: effects.maxReads ?? architecturePassReads, git });
+  const base = { repository: effects.repository, revision: target };
+  if (saved.document) {
+    const changed = (await git(['diff', '--name-only', '-z', saved.document.revision, target])).split('\0').filter(Boolean);
+    if (!changed.some(affectsArchitecture)) {
+      return { post: { ...base, sameAs: saved.document.revision }, next: { ...saved, posted: target } };
+    }
+  }
+  const result = await extractArchitecture({ repo: effects.repo, revision: target, previous: saved.document, cacheDir: effects.cacheDir, maxReads: effects.maxReads ?? architecturePassReads, git });
   if ('partial' in result) {
     return { post: { ...base, partial: true, counts: { blobs: result.stats.blobs, read: result.stats.blobs - result.stats.blobs_remaining, remaining: result.stats.blobs_remaining } }, next: saved };
   }
-  return { post: { ...base, document: result }, next: { posted: tip, document: result } };
+  return { post: { ...base, document: result }, next: { posted: target, document: result } };
 }
 
 /** Where a path lands: the component whose modules hold it, else the one whose directory holds it most closely. */
@@ -120,7 +131,8 @@ async function architecturePass(cycle: Cycle) {
   catch (error) {
     failure = error;
     const message = error instanceof Error ? error.message : String(error);
-    await effects.postGraph({ repository: effects.repository, error: message.slice(0, 2000) }).catch(() => {});
+    const nextRetryAt = new Date(cycle.clock + Math.max(1, cycle.config.run.intervalSeconds) * 1000).toISOString();
+    await effects.postGraph({ repository: effects.repository, error: message.slice(0, 2000), nextRetryAt }).catch(() => {});
   }
   if (plan) {
     try {

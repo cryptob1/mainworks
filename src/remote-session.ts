@@ -1,6 +1,7 @@
 // GY-3405, GY-4004, GY-4343: agent sessions on added compute hosts. Runs the runtime in a container via
 // mainworks-host-shim `run-session`, streaming login files in memory only, mirroring checkout state back to
-// this worktree, relaying `mainworks` CLI calls here, and delegating SSH spawn/env/cleanup to src/hosts.ts.
+// this worktree, handing over the commits of the refs the item names (GY-5185), relaying `mainworks` CLI calls
+// here, and delegating SSH spawn/env/cleanup to src/hosts.ts.
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
@@ -103,6 +104,14 @@ prior = handover.get('priorAttempts')
 if prior:
     if prior.get('bundle'): unbundle('prior.bundle', prior['bundle'])
     for ref, oid in prior.get('refs', {}).items(): git('update-ref', ref, oid)
+source = handover.get('sourceRefs')
+if source:
+    # GY-5185: the commits of the refs the item names, as one pack against the base; each under refs/mainworks/source/.
+    if source.get('pack'):
+        path = os.path.join(session, 'source.pack')
+        open(path, 'wb').write(base64.b64decode(source['pack']))
+        subprocess.run(['git', 'index-pack', '--stdin'], stdin=open(path, 'rb'), capture_output=True, check=True)
+    for ref, oid in source.get('refs', {}).items(): git('update-ref', ref, oid)
 def sync():
     try: send()
     except Exception: pass
@@ -211,10 +220,21 @@ export interface RemoteSession {
   homes?: string[];
   loginHome?: { client: LoginHomeClient; account: string; home: string; sessionId: string; holder: string; factory?: string; homeVariable?: string | null; conversation?: string };
   cli: string; argv: string[]; env: Record<string, string>; confine?: string[];
+  /** GY-5185: branches or commits of the coordinator repository the session receives under refs/mainworks/source/*. */
+  sources?: string[];
   run?: ChildRun; image?: string; syncSeconds?: number; output?: NodeJS.WritableStream; errors?: NodeJS.WritableStream;
 }
 
 const droppedExit = 255;
+
+/** GY-5185: the ref a session holds a source an item names under: the source without its refs/heads/ or refs/remotes/ prefix. */
+const sourceSessionRef = (source: string) => `refs/mainworks/source/${source.replace(/^refs\/(?:heads|remotes)\//, '')}`;
+/** GY-5185: the commit a source an item names in the repository at `directory`; one the repository lacks refuses in one line. */
+export async function sourceCommit(run: ChildRun, directory: string, source: string): Promise<string> {
+  const oid = (await Promise.resolve().then(() => run('git', ['-C', directory, 'rev-parse', '--verify', '--end-of-options', `${source}^{commit}`])).catch(() => '')).trim();
+  if (!oid) throw new Error(`source ref ${JSON.stringify(source)} is not a branch or commit in the coordinator repository; name one it holds`);
+  return oid;
+}
 
 /** GY-5004: a borrowed login home as a build machine reads it: a `~/` home lent from the login-home host becomes this
  * user's absolute home path, its lent files and every variable naming it moved there, since the host only binds absolute homes. */
@@ -348,6 +368,19 @@ async function runOnHost(input: RemoteSession): Promise<number> {
       const bundle = await git('rev-list', '-n', '1', ...names, '--not', sha).catch(() => '') ? await bundleToBase64('prior', names, sha) : null;
       return { refs, bundle };
     };
+    // GY-5185: the commits the item's source refs add over the base, as one pack; `git bundle` takes only tips that are refs, and an item may name a bare commit.
+    const packToBase64 = async (name: string, tips: readonly string[]) => {
+      const path = join(scratch, `${name}.pack`);
+      try {
+        await run('sh', ['-c', 'git pack-objects --stdout --revs -q > "$1"', 'sh', path], { cwd: input.worktree, input: [...tips, `^${sha}`].join('\n') + '\n' });
+        return readFileSync(path).toString('base64');
+      } finally { await rm(path, { force: true }); }
+    };
+    const sourceRefs = async (names: readonly string[]) => {
+      const refs: Record<string, string> = {};
+      for (const name of names) refs[sourceSessionRef(name)] = await sourceCommit(run, input.worktree, name);
+      return { refs, pack: await packToBase64('source', Object.values(refs)) };
+    };
     const mirror = async (body: string) => {
       const { head, work, bundle, mergeHead, unmerged, mergeMsg } = JSON.parse(body) as {
         head: string; work: string; bundle: string | null; mergeHead?: string | null; unmerged?: string[]; mergeMsg?: string | null;
@@ -408,7 +441,7 @@ async function runOnHost(input: RemoteSession): Promise<number> {
     const syncInterval = input.syncSeconds ?? (Number.isFinite(envSync) && envSync > 0 ? envSync : syncSeconds);
     const prior = await priorAttempts();
     const keepsConversation = Boolean(input.loginHome?.conversation && !borrowed?.conversationSkipped);
-    const handover = { files, whole, back: login, tokens: tokens.map(([path]) => path), conversation: keepsConversation ? conversationPaths.map(name => join(containerHome, name)) : [], ...(syncInterval !== syncSeconds ? { syncSeconds: syncInterval } : {}), ...(prior ? { priorAttempts: prior } : {}) };
+    const handover = { files, whole, back: login, tokens: tokens.map(([path]) => path), conversation: keepsConversation ? conversationPaths.map(name => join(containerHome, name)) : [], ...(syncInterval !== syncSeconds ? { syncSeconds: syncInterval } : {}), ...(prior ? { priorAttempts: prior } : {}), ...(input.sources?.length ? { sourceRefs: await sourceRefs(input.sources) } : {}) };
     // GY-5114: each tick renews the lease this session holds; without one, it borrows again and the container is sent any token the holder refreshed.
     const homePath = (path: string) => input.loginHome!.home + path.slice(containerHome.length);
     const follow = async () => {

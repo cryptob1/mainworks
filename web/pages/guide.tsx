@@ -56,6 +56,7 @@ const faq: [string, string, ReactNode][] = [
   ['faq-logs', 'Where are the logs, and what is a blocker?', <>Each item’s page keeps every attempt’s output (credentials masked), its reviews, trials and proofs. A blocker is an agent’s reason it cannot continue: the item shows as Blocked on Work (while items waiting on a reviewer or test slot show Waiting for review or Queued for testing) and the Lead resolves it. On the host, <code>journalctl --user -u mainworks-master-OWNER-NAME.service</code> shows the loop and <code>docker logs mainworks-OWNER-NAME-server-1</code> the server; {link('docs-reference', 'Reference')} lists every part.</>],
   ['faq-access', 'How do we sign in across installs?', <>Each repository has its own install, with its own dashboard, port and sign-ins. The first install serves at <code>http://127.0.0.1:4310</code>; the next takes the first free port after it, and <code>up --port N</code> picks one. On a Tailscale host <code>up</code> also serves each install on the tailnet at <code>http://HOST:PORT</code>, its own port, never a public address: one machine, many installs, one port each. Sign in with the link <code>up</code> prints, or <code>{COMMAND_NAME} login</code> for a new one.</>],
   ['faq-decisions', 'Which decisions are left to me?', <>Three kinds: goals and priorities, money and accounts, and sign-ins for people. When an item needs one, it shows under Needs you with the question and a recommended answer; answer it there. Agents decide everything else: a blocker is the Lead&rsquo;s, listed on the Lead page.</>],
+  ['faq-map', 'How does the Map update?', <>After an upgrade or connect, the loop builds the Map automatically, showing progress until ready, refreshing after merges, and showing any repository’s failure reason and retry without affecting others.</>],
 ];
 
 const commands: [string, string][] = [
@@ -83,7 +84,7 @@ export default function GuidePage({ setView }: { setView(view: string): void }) 
   }, []);
   const showAgain = () => { showChecklist(); location.hash = 'home'; setView('home'); };
   return <article className="guide">
-    <PageHeader title={`How ${PRODUCT_NAME} works`} fact={`${PRODUCT_NAME} is a coding factory. You say what to build; AI agents build, check, merge and ship it, with no person in the loop.`}
+    <PageHeader title={`How ${PRODUCT_NAME} works`} fact={`${PRODUCT_NAME} is a coding factory. You state goals; agents build, check, merge and ship them.`}
       actions={<button type="button" onClick={showAgain}>Show the first-time checklist</button>}>
       New to running a factory? <a href={MANAGER_GUIDE} target="_blank" rel="noopener noreferrer">Read the factory manager guide</a>
     </PageHeader>

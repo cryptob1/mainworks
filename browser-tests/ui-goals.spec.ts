@@ -1,10 +1,15 @@
 import { test, expect, type Page } from '@playwright/test';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { checkBuilderList } from './builder-ui-preflight';
 import { openLivePlane, signIn, signInWithLink } from './signed-in';
 import { serveXterm } from './xterm';
+import { deployRecordPath } from '../src/deploy-watch';
+import { gitRunnerFor } from '../src/merge-writer/local-observation';
 import { boardFromStatus } from '../src/model/board';
 import { dashboardCounts } from '../src/model/dashboard-snapshot';
+import { gitRepo } from '../tests/helpers/git-repo';
+import { pointRepositoryRoot } from '../tests/helpers/repository-root';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 
 // e2e:ui-goals — GY-4956 (Factory UI 4/7): Goals lets the owner delegate an outcome with a success
@@ -329,3 +334,73 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     }
   });
 }
+
+test('e2e:ui-goals — GY-5174: a merged item whose merge commit is an ancestor of the serving release shows Live and counts in Verified live', async ({ page, context }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const repo = await gitRepo({ label: 'ui-goals-live', files: { 'README.md': 'base\n' } });
+  const commit = (message: string) => { repo.git('commit', '-q', '--allow-empty', '-m', message); return repo.git('rev-parse', 'HEAD'); };
+  const merge1 = commit('Merge GY-1: SRE log and off switch');
+  const servingSha = commit('Merge later release containing GY-1');
+  const merge2 = commit('Merge GY-2: Follow-up not yet deployed');
+  const writeDeploy = (tip: string) => {
+    const file = deployRecordPath(repo.root);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify({ tip, failed: null, reason: null, at: new Date().toISOString(), repository: 'fixture/shop' }));
+  };
+  writeDeploy(servingSha);
+  const restore = pointRepositoryRoot(repo.root);
+  const { url, store, close } = await openLivePlane(context, `ui_goals_live_${Date.now()}`, {
+    repository: 'fixture/shop',
+    principals: principals as never,
+    gitRunner: gitRunnerFor(repo.root),
+  });
+  await serveXterm(context);
+  const call = (token: string, path: string, body?: unknown) => fetch(`${url}/api/${path}`, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'Idempotency-Key': `ui-goals-live-${path}-${Math.random()}` },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const goal = 'SRE role in every install';
+  const createMerged = async (title: string, mergeSha: string, mergedAt: string) => {
+    const response = await call('test-human-operator', 'work', {
+      title, goal, why: 'The SRE log and off switch run on every install', simplest: 'Log SRE actions behind an off switch',
+      criteria: [], dependencies: [], policy: { review: true, checks: ['test'] },
+    });
+    expect(response.status, await response.clone().text()).toBe(200);
+    const created = await response.json() as { id: string; key: string };
+    const { rows } = await store.pool.query('SELECT document FROM work_items WHERE id = $1', [created.id]);
+    const merged = { ...rows[0].document, stage: 'done', stageEnteredAt: mergedAt, updatedAt: mergedAt, delivery: { mergeSha, mergedAt, authorizationRevision: 1 } };
+    await store.pool.query('UPDATE work_items SET document = $2 WHERE id = $1', [created.id, JSON.stringify(merged)]);
+    return created;
+  };
+  try {
+    const t1 = new Date(Date.now() - 2 * hour).toISOString();
+    const t2 = new Date(Date.now() - 30 * minute).toISOString();
+    const item1 = await createMerged('Record each SRE action behind an off switch', merge1, t1);
+    const item2 = await createMerged('Follow-up SRE check not yet deployed', merge2, t2);
+
+    await signInWithLink(page, url, 'goals');
+    await expect(header(page)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
+    await page.locator(`.goal-row[data-goal="${goal}"]`).click();
+    const facts = page.getByRole('region', { name: 'Goal', exact: true });
+    await expect(facts.locator('[data-fact="verified"]')).toHaveText('1 of 2 changes', { timeout: 15_000 });
+    const items = page.getByRole('region', { name: 'Goal items' });
+    await expect(items.locator(`[data-item="${item1.key}"]`)).toContainText(/Live · \d/);
+    await expect(items.locator(`[data-item="${item2.key}"]`)).toContainText(/Merged, not live yet · \d/);
+
+    // Once the serving release advances to include the second merge, both items show Live and count in Verified live.
+    writeDeploy(merge2);
+    await page.reload();
+    await expect(header(page)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
+    await goalsNav(page).click();
+    await page.locator(`.goal-row[data-goal="${goal}"]`).click();
+    await expect(facts.locator('[data-fact="verified"]')).toHaveText('2 of 2 changes', { timeout: 15_000 });
+    await expect(items.locator(`[data-item="${item1.key}"]`)).toContainText(/Live · \d/);
+    await expect(items.locator(`[data-item="${item2.key}"]`)).toContainText(/Live · \d/);
+  } finally {
+    await page.close();
+    await close();
+    restore();
+  }
+});

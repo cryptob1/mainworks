@@ -443,17 +443,43 @@ export async function databaseVolumeFreeBytes(ctx: Pick<AdapterContext, 'provide
 }
 
 /**
- * GY-4491: the database bound from the volume's headroom — half of its free space in whole GB, never
- * more than `databaseBoundMaxBytes` — and the one line saying how it was chosen. The free space is
- * rounded down to whole GB so an unchanged disk plans the same bound on every rerun.
+ * GY-5155: the running install's current database size from its public /healthz reading, or null
+ * when no server is running or it does not report one.
  */
-export function databaseBoundFromHeadroom(volume: { path: string; freeBytes: number } | null): DatabaseBound | null {
+export async function installedDatabaseUsedBytes(ctx: Pick<AdapterContext, 'fetch'>, url: string | null | undefined): Promise<number | null> {
+  if (!url) return null;
+  try {
+    const response = await ctx.fetch(`${url.replace(/\/$/, '')}/healthz`, { signal: AbortSignal.timeout(5_000) });
+    const used = Number((await response.json() as any)?.resources?.database?.used);
+    return Number.isFinite(used) && used > 0 ? used : null;
+  } catch { return null; }
+}
+
+/**
+ * GY-4491, GY-5155: the database bound from the volume's headroom — half of its free space in whole
+ * GB above any existing database size on that volume, never more than `databaseBoundMaxBytes` — and
+ * the one line saying how it was chosen. Rounded down to whole GB so an unchanged disk plans the
+ * same bound on every rerun.
+ */
+export function databaseBoundFromHeadroom(volume: { path: string; freeBytes: number } | null, usedBytes?: number | null): DatabaseBound | null {
   if (!volume) return null;
   const freeBytes = Math.floor(volume.freeBytes / 1e9) * 1e9;
-  if (!freeBytes) return null;
+  const used = usedBytes && Number.isFinite(usedBytes) && usedBytes >= 1e9 ? usedBytes : 0;
   const gb = (bytes: number) => `${Number((bytes / 1e9).toFixed(1))} GB`;
-  const bytes = Math.min(freeBytes / 2, databaseBoundMaxBytes);
-  return { bytes, reason: bytes < freeBytes / 2 ? `the ${gb(databaseBoundMaxBytes)} maximum; ${gb(freeBytes)} free on ${volume.path} at install` : `half of the ${gb(freeBytes)} free on ${volume.path} at install` };
+  if (!used) {
+    if (!freeBytes) return null;
+    const bytes = Math.min(freeBytes / 2, databaseBoundMaxBytes);
+    return { bytes, reason: bytes < freeBytes / 2 ? `the ${gb(databaseBoundMaxBytes)} maximum; ${gb(freeBytes)} free on ${volume.path} at install` : `half of the ${gb(freeBytes)} free on ${volume.path} at install` };
+  }
+  const usedGb = Math.floor(used / 1e9) * 1e9;
+  const total = Math.floor((used + freeBytes / 2) / 1e9) * 1e9;
+  const bytes = Math.min(total, databaseBoundMaxBytes);
+  return {
+    bytes,
+    reason: bytes < total
+      ? `the ${gb(databaseBoundMaxBytes)} maximum; ${gb(usedGb)} used and ${gb(freeBytes)} free on ${volume.path} at install`
+      : `${gb(usedGb)} used plus half of the ${gb(freeBytes)} free on ${volume.path} at install`,
+  };
 }
 
 // Looked up when called: local.ts imports this module, so a record entry would read it before it is defined.

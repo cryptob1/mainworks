@@ -12,6 +12,49 @@ test('e2e:ui-delivery — Delivery defaults to Releases with three independent f
   } finally { await plane.close(); }
 });
 
+test('e2e:ui-delivery — GY-5174: without healthUrl, Delivery Releases shows the serving commit under Observed serving and verifies it and its contained changes live', async ({ page, context }) => {
+  test.setTimeout(120_000); page.setDefaultTimeout(15_000);
+  const repo = await gitRepo({ label: 'ui-delivery-serving', origin: true, files: { 'check.mjs': 'process.exit(0);\n' } });
+  const commit = (message: string) => { repo.git('commit', '-q', '--allow-empty', '-m', message); repo.git('push', '-q', 'origin', 'main'); return repo.git('rev-parse', 'HEAD'); };
+  const merge1 = commit('Merge GY-1: SRE log and off switch');
+  const servingSha = commit('Merge newer serving release containing GY-1');
+  const file = deployRecordPath(repo.root);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify({ tip: servingSha, failed: null, reason: null, at: new Date().toISOString(), repository: 'owner/project' }));
+  const gate = bootstrapGate('owner/project', repo.head);
+  await runGate(gatePortsFixture({
+    fetch: async () => servingSha,
+    catalog: async () => ['test:check.mjs'],
+    core: async () => ['test:check.mjs'],
+    run: async () => [],
+    checkpoint: () => writeGateRecord(gateRecordPath(repo.root), gate),
+  }), gate);
+  await writeGateRecord(gateRecordPath(repo.root), gate);
+  const restore = pointRepositoryRoot(repo.root);
+  const plane = await openLivePlane(context, `ui_delivery_serving_${Date.now()}`, { repository: 'owner/project', gitRunner: gitRunnerFor(repo.root) });
+  try {
+    const goal = 'SRE role in every install';
+    const created = await apiOk(plane.url, operatorToken, 'work', {
+      method: 'POST',
+      body: {
+        title: 'Record each SRE action behind an off switch', goal, why: 'SRE log runs on every install', simplest: 'Log SRE actions',
+        criteria: [], dependencies: [], policy: { review: true, checks: ['test'] },
+      },
+    }) as { id: string; key: string };
+    const { rows } = await plane.store.pool.query('SELECT document FROM work_items WHERE id = $1', [created.id]);
+    const mergedAt = new Date(Date.now() - 60 * 60_000).toISOString();
+    await plane.store.pool.query('UPDATE work_items SET document = $2 WHERE id = $1', [created.id, JSON.stringify({ ...rows[0].document, stage: 'done', stageEnteredAt: mergedAt, updatedAt: mergedAt, delivery: { mergeSha: merge1, mergedAt, authorizationRevision: 1 } })]);
+
+    await signInWithLink(page, plane.url, 'delivery');
+    await expect(page.getByLabel('Observed serving', { exact: true })).toContainText(servingSha.slice(0, 8));
+    await expect(page.getByLabel('Verified live', { exact: true })).toContainText(servingSha.slice(0, 8));
+    await go(page, 'goals');
+    await page.locator(`.goal-row[data-goal="${goal}"]`).click();
+    await expect(page.getByRole('region', { name: 'Goal', exact: true }).locator('[data-fact="verified"]')).toHaveText('1 of 1 changes');
+    await expect(page.getByRole('region', { name: 'Goal items' }).locator(`[data-item="${created.key}"]`)).toContainText(/Live · \d/);
+  } finally { await plane.close(); restore(); }
+});
+
 // All writes use the same API that the retained controls use. No table is hand-seeded.
 import { api, apiOk } from '../tests/helpers/api';
 import { gitRepo } from '../tests/helpers/git-repo';
@@ -22,9 +65,10 @@ import { createServer } from 'node:http';
 import { listen } from '../tests/helpers/http-server';
 import { bootstrapGate, runGate, writeGateRecord, gateRecordPath } from '../src/batch-gate';
 import { gatePortsFixture } from '../tests/helpers/gate-world';
-import { observedServing } from '../src/deploy-watch';
+import { deployRecordPath, observedServing } from '../src/deploy-watch';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 
 const operatorToken = 'test-human-operator';

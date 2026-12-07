@@ -25,12 +25,15 @@ const postSchema = z.object({
   /** GY-4976: a loop pass that met its read bound: how far the first extraction has read; nothing is stored. */
   partial: z.literal(true).optional(),
   counts: z.object({ blobs: z.number().int().min(0), read: z.number().int().min(0), remaining: z.number().int().min(0) }).strict().optional(),
-  /** GY-5057: the loop's last read failure for this repository, shown in the empty state until a graph is posted. */
+  /** GY-5057: the loop's last read failure for this repository, shown until a graph or partial pass succeeds. */
   error: z.string().min(1).max(2000).optional(),
+  /** GY-5121: ISO timestamp when the loop will retry a failed knowledge build. */
+  nextRetryAt: z.string().datetime().optional(),
 }).refine(
   body => [body.document, body.sameAs, body.partial, body.error].filter(Boolean).length === 1
     && !body.partial === !body.counts
-    && (body.error !== undefined || body.revision !== undefined),
+    && (body.error !== undefined || body.revision !== undefined)
+    && (!body.nextRetryAt || body.error !== undefined),
   'Send one of document, sameAs, partial with counts (with revision), or error',
 );
 
@@ -89,12 +92,29 @@ export const architectureRoutes = defineRoutes('architecture', [
       await pool.query(
         `INSERT INTO loop_state(scope, kind, id, data) VALUES ('architecture', 'error', $1, $2::jsonb)
          ON CONFLICT (scope, kind, id) DO UPDATE SET data = EXCLUDED.data`,
-        [body.repository.toLowerCase(), JSON.stringify({ repository: body.repository, revision: body.revision ?? null, error: body.error, at: new Date().toISOString() })],
+        [body.repository.toLowerCase(), JSON.stringify({
+          repository: body.repository,
+          revision: body.revision ?? null,
+          error: body.error,
+          nextRetryAt: body.nextRetryAt ?? null,
+          at: new Date().toISOString(),
+        })],
       );
-      return { repository: body.repository, revision: body.revision ?? null, stored: false, error: body.error };
+      await pool.query("DELETE FROM loop_state WHERE scope = 'architecture' AND kind = 'progress' AND id = $1", [body.repository.toLowerCase()]);
+      return { repository: body.repository, revision: body.revision ?? null, stored: false, error: body.error, nextRetryAt: body.nextRetryAt ?? null };
     }
     const revision = body.revision!;
     if (body.partial) {
+      await pool.query(
+        `INSERT INTO loop_state(scope, kind, id, data) VALUES ('architecture', 'progress', $1, $2::jsonb)
+         ON CONFLICT (scope, kind, id) DO UPDATE SET data = EXCLUDED.data`,
+        [body.repository.toLowerCase(), JSON.stringify({
+          repository: body.repository,
+          revision,
+          ...body.counts!,
+          at: new Date().toISOString(),
+        })],
+      );
       await pool.query("DELETE FROM loop_state WHERE scope = 'architecture' AND kind = 'error' AND id = $1", [body.repository.toLowerCase()]);
       return { repository: body.repository, revision, stored: false, partial: true, counts: body.counts };
     }
@@ -106,7 +126,7 @@ export const architectureRoutes = defineRoutes('architecture', [
     }
     const inserted = await pool.query(`INSERT INTO architecture_graphs(repository, revision, document, same_as) VALUES ($1, $2, $3, $4)
       ON CONFLICT (repository, revision) DO NOTHING RETURNING revision`, [body.repository, revision, body.document ? JSON.stringify(body.document) : null, sameAs]);
-    await pool.query("DELETE FROM loop_state WHERE scope = 'architecture' AND kind = 'error' AND id = $1", [body.repository.toLowerCase()]);
+    await pool.query("DELETE FROM loop_state WHERE scope = 'architecture' AND kind IN ('error', 'progress') AND id = $1", [body.repository.toLowerCase()]);
     if (inserted.rowCount && body.document) {
       const components = body.document.components;
       await pool.query(`INSERT INTO architecture_components(repository, id, name, roots, first_revision, last_revision)
@@ -119,11 +139,23 @@ export const architectureRoutes = defineRoutes('architecture', [
   { method: 'GET', path: '/api/architecture', async handle({ url, services }) {
     const repository = url.searchParams.get('repository') || services.repository;
     const { servingRoot, read, serving, served, target, ancestors, row, graph } = await shownArchitecture(services, repository);
-    let readError: string | null = null;
-    if (!graph) {
-      const errorRow = (await services.engine.store.pool.query("SELECT data->>'error' AS error FROM loop_state WHERE scope = 'architecture' AND kind = 'error' AND id = $1", [repository.toLowerCase()])).rows[0];
-      readError = typeof errorRow?.error === 'string' && errorRow.error ? errorRow.error : null;
-    }
+    const stateRows = (await services.engine.store.pool.query(
+      "SELECT kind, data FROM loop_state WHERE scope = 'architecture' AND kind IN ('error', 'progress') AND id = $1",
+      [repository.toLowerCase()],
+    )).rows as { kind: string; data: Record<string, unknown> }[];
+    const errorData = stateRows.find(entry => entry.kind === 'error')?.data;
+    const progressData = stateRows.find(entry => entry.kind === 'progress')?.data;
+    const readError = typeof errorData?.error === 'string' && errorData.error ? errorData.error : null;
+    const nextRetryAt = readError && typeof errorData?.nextRetryAt === 'string' ? errorData.nextRetryAt : null;
+    const progress = progressData && typeof progressData.blobs === 'number' && typeof progressData.read === 'number' && typeof progressData.remaining === 'number'
+      ? {
+          revision: typeof progressData.revision === 'string' ? progressData.revision : null,
+          blobs: progressData.blobs,
+          read: progressData.read,
+          remaining: progressData.remaining,
+          at: typeof progressData.at === 'string' ? progressData.at : null,
+        }
+      : null;
     const previous = served && servingRoot ? previousServed(servingRoot, served) : null;
     const rolledBackFrom = previous && read && await read(['merge-base', '--is-ancestor', served!, previous]).then(() => true, () => false) ? previous : null;
     const { rulings, asks } = await readRulings(services, repository);
@@ -133,7 +165,9 @@ export const architectureRoutes = defineRoutes('architecture', [
       pending: row && target && row.revision !== target && (served || inAncestors) ? target : null, rolledBackFrom,
       sameAs: row?.same_as ?? null,
       knowledge: graph ? knowledgeAt(graph, rulings, asks) : null,
+      progress,
       readError,
+      nextRetryAt,
       emptyReason: graph ? null : (readError ? readFailedEmptyReason : defaultEmptyReason),
     };
   } },

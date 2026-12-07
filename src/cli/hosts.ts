@@ -64,11 +64,12 @@ export const hostCommands = defineCommands([{
       await setHostSessions(target, Number(context.args[1]));
       console.log(Number(context.args[1]) ? `${target} takes up to ${Number(context.args[1])} agent sessions at once from the loop's next dispatch.` : `${target} takes test shards only.`);
     } else if (context.id === 'session' && target) {
-      // The worker launcher's own form under watch: host session TARGET [--home DIR]… [--env NAME]… [--confine JSON] --cli PATH -- RUNTIME ARGS…
+      // The worker launcher's own form under watch: host session TARGET [--home DIR]… [--env NAME]… [--source REF]… [--confine JSON] --cli PATH -- RUNTIME ARGS…
       const separator = context.args.indexOf('--'), flags = context.args.slice(1, separator);
       const values = (flag: string) => flags.flatMap((word, index) => word === flag && flags[index + 1] ? [flags[index + 1]!] : []);
       const cli = values('--cli')[0];
-      if (separator < 0 || !cli || !context.args[separator + 1]) throw new Error('Usage: mainworks host session USER@HOST [--home DIR]... [--env NAME]... --cli PATH -- COMMAND ARGS');
+      if (separator < 0 || !cli || !context.args[separator + 1]) throw new Error('Usage: mainworks host session USER@HOST [--home DIR]... [--env NAME]... [--source REF]... --cli PATH -- COMMAND ARGS');
+      const sources = values('--source');
       const env = Object.fromEntries(values('--env').flatMap(name => process.env[name] === undefined ? [] : [[name, process.env[name]!]]));
       const confine = values('--confine')[0];
       const local = values('--local')[0], record = values('--record')[0], noLocal = flags.includes('--no-local'), account = values('--account')[0] ?? values('--login-home-account')[0];
@@ -80,7 +81,7 @@ export const hostCommands = defineCommands([{
       const loginHome = lhUrl && lhHost && lhAccount && lhTokenFile && lhDir
         ? { client: createLoginHomeClient({ url: lhUrl, host: lhHost, token: readFileSync(lhTokenFile, 'utf8').trim() }), account: lhAccount, home: lhDir, sessionId: values('--session-id')[0] ?? `session-${process.pid}`, holder: values('--holder')[0] ?? 'lead', conversation: values('--conversation')[0], ...(lhFactory ? { factory: lhFactory } : {}), ...(lhHomeVar ? { homeVariable: lhHomeVar } : {}) }
         : undefined;
-      process.exitCode = await runRemoteSession({ target, ...(account ? { account } : {}), worktree: process.cwd(), homes: [], ...(loginHome ? { loginHome } : {}), cli, argv: context.args.slice(separator + 1), env, confine: confine ? JSON.parse(confine) as string[] : [], ...(local ? { localArgv: JSON.parse(local) as string[] } : {}), ...(noLocal ? { noLocal: true } : {}), onLocal: () => {
+      process.exitCode = await runRemoteSession({ target, ...(account ? { account } : {}), worktree: process.cwd(), homes: [], ...(loginHome ? { loginHome } : {}), ...(sources.length ? { sources } : {}), cli, argv: context.args.slice(separator + 1), env, confine: confine ? JSON.parse(confine) as string[] : [], ...(local ? { localArgv: JSON.parse(local) as string[] } : {}), ...(noLocal ? { noLocal: true } : {}), onLocal: () => {
         if (record) {
           const session = JSON.parse(readFileSync(record, 'utf8'));
           delete session.host;

@@ -15,6 +15,15 @@ export type LineStation = typeof lineStations[number];
 
 const FACTORY_ID = 'mainworks-line';
 
+/** Build progress while the loop is reading a repository's blobs across passes. */
+export type ArchitectureProgress = {
+  revision: string | null;
+  blobs: number;
+  read: number;
+  remaining: number;
+  at?: string | null;
+};
+
 /** What GET /api/architecture answers: what serves, and the knowledge base at the shown revision. */
 export type ArchitectureReply = {
   repository: string;
@@ -24,7 +33,9 @@ export type ArchitectureReply = {
   rolledBackFrom: string | null;
   main: string | null;
   knowledge: Knowledge | null;
+  progress?: ArchitectureProgress | null;
   readError?: string | null;
+  nextRetryAt?: string | null;
   emptyReason?: string | null;
 };
 
@@ -84,15 +95,17 @@ function shortRev(sha: string) {
 }
 
 /** Plain-word header line for what the map shows and whether an update is pending; revision ids live under Details. */
-export function mapHeaderLabel(reply: Pick<ArchitectureReply, 'shown' | 'pending' | 'rolledBackFrom'> & { served?: string | null; knowledge?: Knowledge | null }): string {
-  if (!reply.shown) return '';
-  const state = reply.pending
-    ? 'Update pending · showing previous revision'
-    : reply.rolledBackFrom
-      ? 'Rolled back · showing earlier revision'
-      : reply.served
-        ? 'Live revision'
-        : 'Main branch';
+export function mapHeaderLabel(reply: Pick<ArchitectureReply, 'shown' | 'pending' | 'rolledBackFrom'> & { served?: string | null; knowledge?: Knowledge | null; progress?: ArchitectureProgress | null }): string {
+  if (!reply.shown) return reply.progress ? mapProgressLabel(reply.progress) : '';
+  const state = reply.progress
+    ? mapProgressLabel(reply.progress)
+    : reply.pending
+      ? 'Update pending · showing previous revision'
+      : reply.rolledBackFrom
+        ? 'Rolled back · showing earlier revision'
+        : reply.served
+          ? 'Live revision'
+          : 'Main branch';
   if (!reply.knowledge) return state;
   const internals = reply.knowledge.components.filter(component => component.kind !== 'external');
   const districts = new Set(internals.map(component => component.district)).size;
@@ -100,6 +113,24 @@ export function mapHeaderLabel(reply: Pick<ArchitectureReply, 'shown' | 'pending
 }
 
 const MAX_READ_ERROR_DETAIL = 240;
+
+/** Plain build-progress line while the loop is reading the repository across passes. */
+export function mapProgressLabel(progress: ArchitectureProgress): string {
+  if (progress.blobs <= 0) return 'Building map…';
+  const pct = Math.min(100, Math.round((progress.read / progress.blobs) * 100));
+  return `Building map · ${progress.read} of ${progress.blobs} files (${pct}%)`;
+}
+
+/** Plain next-retry line for a failed knowledge build. */
+export function mapRetryLabel(nextRetryAt: string | null | undefined, now = Date.now()): string {
+  if (!nextRetryAt) return 'Retries on the next loop pass.';
+  const target = Date.parse(nextRetryAt);
+  if (!Number.isFinite(target)) return 'Retries on the next loop pass.';
+  const utc = new Date(target).toISOString().slice(11, 19);
+  const seconds = Math.max(0, Math.round((target - now) / 1000));
+  if (seconds > 0 && seconds < 3600) return `Next retry in ${seconds}s (${utc} UTC).`;
+  return `Next retry at ${utc} UTC.`;
+}
 
 /** Plain empty-state explanation when no knowledge base exists for the repository yet. */
 export function mapEmptyMessage(reply: Pick<ArchitectureReply, 'emptyReason' | 'readError'>): string {
@@ -271,10 +302,25 @@ export function MapView({ reply, error, overlays, zoom, selection, work, live, o
     <PageHeader title="Map" fact={<span data-map-header>{error || (reply ? mapHeaderLabel(reply) : 'Reading the map…')}</span>}
       actions={zoom.kind === 'district' && <button type="button" onClick={() => onNavigate({ kind: 'campus' }, null)}>Campus</button>}/>
     <div className={panel ? 'map-stage has-panel' : 'map-stage'} data-map-stage>
-      {reply && !knowledge && <EmptyState title="No map yet" action={(() => {
+      {reply && !knowledge && reply.progress && <EmptyState title="Reading repository">
+        <p data-map-progress-text>The map appears here automatically once all files are read.</p>
+        <progress className="map-progress" data-map-progress value={reply.progress.read} max={Math.max(1, reply.progress.blobs)}/>
+      </EmptyState>}
+      {reply && !knowledge && !reply.progress && <EmptyState title={reply.readError ? 'Map build failed' : 'No map yet'} action={(() => {
         const detail = mapReadErrorDetail(reply);
         return detail ? <MoreDetails summary="Details"><pre className="map-source" data-map-read-error>{detail}</pre></MoreDetails> : undefined;
-      })()}>{mapEmptyMessage(reply)}</EmptyState>}
+      })()}>
+        <p data-map-error-reason>{mapEmptyMessage(reply)}</p>
+        {reply.readError && <p className="muted" data-map-next-retry>{mapRetryLabel(reply.nextRetryAt, now)}</p>}
+      </EmptyState>}
+      {reply && knowledge && reply.readError && <div className="panel map-error-banner" role="alert" data-map-refresh-error>
+        <p data-map-error-reason>{mapEmptyMessage(reply)}</p>
+        <p className="muted" data-map-next-retry>{mapRetryLabel(reply.nextRetryAt, now)}</p>
+        {(() => {
+          const detail = mapReadErrorDetail(reply);
+          return detail ? <MoreDetails summary="Details"><pre className="map-source" data-map-read-error>{detail}</pre></MoreDetails> : null;
+        })()}
+      </div>}
       {layout && knowledge && <CampusCanvas
         layout={layout}
         knowledge={knowledge}

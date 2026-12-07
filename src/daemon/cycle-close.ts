@@ -5,6 +5,7 @@ import { basename, resolve, sep } from 'node:path';
 import { dataDirectory } from '../install/worktree-root.js';
 import { endedRuntimeStates } from '../model/sessions.js';
 import type { Work } from '../model/work.js';
+import { alreadyFixedClosure } from '../model/closure.js';
 import type { CoordinationRounds } from '../server/work-view.js';
 import { settledPurpose } from '../model/session-state.js';
 import { attemptClaimedAt, attemptProgressFresh, attemptProgressWindowMs } from '../model/attempt-bound.js';
@@ -322,6 +323,19 @@ export async function closeStep(cycle: Cycle) {
         await tryNote(cycle, key, 'blocker', item.key, async () => { await trackPlane(() => effects.unblock!(item, reason)); return `${item.key}: ${reason}`; }, `Could not clear ${item.key}'s blocker (${cause} cleared)`);
       }
     }
+  }
+  // GY-5160: an item whose worker's blocker says main already fixes it is closed on this pass, as superseded by the fix it names. The close route judges that reference;
+  // its refusal is the one note, per item and blocker, that says why the item cannot be closed, and the close is tried again next pass.
+  if (!planeUnreachable && effects.close) for (const item of snapshot.work) {
+    if (planeUnreachable) break;
+    const blocker = item.stage !== 'done' && item.ready && !item.lease ? item.blocker : null;
+    const fixed = blocker ? alreadyFixedClosure(blocker, item.key) : null;
+    if (!blocker || !fixed) continue;
+    const key = `already-fixed-close:${item.id}:${item.blockedAt ?? item.revision}`;
+    await tryNote(cycle, key, 'judgement', item.key, async () => {
+      await trackPlane(() => effects.close!(item, { kind: 'superseded', reason: blocker, ref: fixed.ref }, key));
+      return `${item.key} closed as superseded by ${fixed.ref}: its blocker says main already fixes it`;
+    }, `Could not close ${item.key}, whose blocker says main already fixes it`, config.operatorAgent?.id ?? null);
   }
   sessionUsageStep(cycle);
   const previousHosts = state.hosts;

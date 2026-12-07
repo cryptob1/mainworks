@@ -41,3 +41,6 @@
 .map-marker{color:var(--text-3);font-size:7.5px;font-weight:400}
 .map-working{list-style:none;padding:0;margin:0 0 8px}.map-working li{padding:6px 0;border-bottom:1px solid var(--border);font-size:var(--type-small);overflow-wrap:anywhere}.map-working .contested{color:var(--needs-you)}
 .map-lobby{margin-top:var(--space-3)}.map-lobby h2{margin:0 0 4px;font-size:var(--type-small)}
+.map-progress{display:block;width:min(320px,100%);height:8px;margin-top:8px;accent-color:var(--accent)}
+.map-error-banner{grid-column:1/-1;display:flex;flex-direction:column;gap:4px}
+.map-error-banner p{margin:0}
