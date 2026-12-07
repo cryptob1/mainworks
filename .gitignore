@@ -31,3 +31,4 @@ eval/results/
 # Confinement mounts stay alive across upgrades of the state directory name.
 .*/scratch/
 .*/masked
+.*/cli-called-*
