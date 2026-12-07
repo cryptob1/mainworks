@@ -112,6 +112,6 @@ export function effectiveDelivery(declared: Record<string, any> | null | undefin
   };
 }
 
-/** The deployment variable the control plane reads the project's delivery from: the image carries no graphyard.json. */
-export const projectDeliveryVariable = 'GRAPHYARD_PROJECT_DELIVERY' as const;
+/** The deployment variable the control plane reads the project's delivery from: the image carries no mainworks.json. */
+export const projectDeliveryVariable = 'MAINWORKS_PROJECT_DELIVERY' as const;
 export const declarationKeys = ['mode', 'previews', 'candidateMaxChanges', 'productionVerification', 'applications', 'cases'] as const;

@@ -30,7 +30,7 @@ const snapshot = async (): Promise<Work[]> => (await ok(operator, 'work-snapshot
 async function delivered(title: string, why: string): Promise<Work> {
   const created = await ok(operator, 'work', { title, type: 'feature', summary: why, why: 'It shows the owner what shipped.', simplest: 'It reuses the Work page they already open.', criteria: [{ id: 'AC-1', text: 'Works', proofs: ['e2e:fixture'] }] }) as Work;
   const sha = 'abcdef1234567890abcdef1234567890abcdef12', mergedAt = new Date().toISOString();
-  const candidate = { sha, baseSha: sha, pr: 42, branch: 'graphyard/gy-delivery', author: 'w' };
+  const candidate = { sha, baseSha: sha, pr: 42, branch: 'mainworks/gy-delivery', author: 'w' };
   const document = {
     ...await reload(created.id), stage: 'done', candidate, submission: { epoch: 1, pr: 42 },
     observation: { candidate, checks: [], reviews: [], protected: true, mergeable: true, merged: true, mergeSha: sha, mergedAt, files: [], at: mergedAt },

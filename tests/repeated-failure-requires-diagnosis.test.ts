@@ -14,8 +14,8 @@ const proof = 'unit:repeated-failure-requires-diagnosis';
 const repeated = () => import('../src/daemon/repeated-failure.js');
 const observedAt = '2030-01-01T12:00:00.000Z', clock = Date.parse(observedAt);
 const minute = (n: number) => new Date(clock - 3_600_000 + n * 60_000).toISOString();
-const worker = { name: 'codex-a', principal: 'graphyard-codex-a', agentName: 'builder-a', mode: 'launch', kind: 'codex', credentialFile: '/srv/codex-a.token', agentArgs: [], approvals: 'auto', environment: {} } as WorkerProfile;
-const config: MasterConfig = loopConfig({ credentialFile: '/srv/graphyard/coordinator.token', cliPath: '/srv/graphyard/bin/graphyard.mjs', hostId: 'coordinator-host', masterAgentName: 'master', workers: [worker] });
+const worker = { name: 'codex-a', principal: 'mainworks-codex-a', agentName: 'builder-a', mode: 'launch', kind: 'codex', credentialFile: '/srv/codex-a.token', agentArgs: [], approvals: 'auto', environment: {} } as WorkerProfile;
+const config: MasterConfig = loopConfig({ credentialFile: '/srv/mainworks/coordinator.token', cliPath: '/srv/mainworks/bin/mainworks.mjs', hostId: 'coordinator-host', masterAgentName: 'master', workers: [worker] });
 
 /** A submitted item sent back by the loop's rework of a standing verdict: a review refusal. */
 function item(epoch: number, rework: Work['lastRework'], overrides: Partial<Work> = {}): Work {
@@ -24,13 +24,13 @@ function item(epoch: number, rework: Work['lastRework'], overrides: Partial<Work
     candidate: { sha: 'a'.repeat(40) } as never, submission: { epoch, pr: 1 }, reworkRequested: true, lastRework: rework, pipeline: { attempts: [], submittedAt: minute(1), resubmittedAt: null } as never,
     gates: [{ name: 'ready', passed: true, reasons: [] }, { name: 'review', passed: false, reasons: [] }], ...overrides });
 }
-const verdict = (n: number, sha: string) => ({ reason: `GY-9: review-codex-${n} requested changes on ${sha.slice(0, 12)}: BLOCKING: tests/widget.test.ts:${40 + n} still fails at ${minute(n)} for graphyard-codex-a`, binding: `${sha}:verdict:review-codex-${n}`, at: minute(10 * n) });
+const verdict = (n: number, sha: string) => ({ reason: `GY-9: review-codex-${n} requested changes on ${sha.slice(0, 12)}: BLOCKING: tests/widget.test.ts:${40 + n} still fails at ${minute(n)} for mainworks-codex-a`, binding: `${sha}:verdict:review-codex-${n}`, at: minute(10 * n) });
 
 test(`${proof} — signature strips SHAs, ids, numbers, timestamps and account names; kinds stay apart`, async () => {
   const { failureSignature, normalizeFailureReason } = await repeated();
-  const a = `trial failed: tests 3 failed on ${'b'.repeat(40)} at 2030-01-01T10:00:00.000Z for graphyard-codex-a (run 1f2e3d4c-aaaa-bbbb-cccc-0123456789ab)`;
+  const a = `trial failed: tests 3 failed on ${'b'.repeat(40)} at 2030-01-01T10:00:00.000Z for mainworks-codex-a (run 1f2e3d4c-aaaa-bbbb-cccc-0123456789ab)`;
   const b = `trial failed:   tests 7 failed on ${'c'.repeat(40)} at 2030-01-02T11:30:05Z for builder-a (run 9f2e3d4c-aaaa-bbbb-cccc-0123456789cd)`;
-  const accounts = ['graphyard-codex-a', 'builder-a', 'codex-a'];
+  const accounts = ['mainworks-codex-a', 'builder-a', 'codex-a'];
   assert.equal(normalizeFailureReason(a, accounts), normalizeFailureReason(b, accounts));
   assert.equal(normalizeFailureReason('decaded   faced'), 'decaded faced', 'words of hex letters are kept');
   assert.equal(failureSignature('trial', a, accounts), failureSignature('trial', b, accounts));
@@ -91,7 +91,7 @@ test(`${proof} — the second equal failure wakes the master once and asks the n
 
 test(`${proof} — a different signature or a success of the same kind ends the run; per-failure causes give way to the run's one cause`, async () => {
   const { advanceFailureRuns, diagnosisSection } = await repeated();
-  const state = emptyDaemonState(config), accounts = ['graphyard-codex-a'];
+  const state = emptyDaemonState(config), accounts = ['mainworks-codex-a'];
   const trial = (head: string, reason: string, intentAt: string) => ({ key: 'GY-9', state: 'refused', head, baseTip: null, mergeSha: null, risk: null, intentAt, pushedAt: null, observedTip: null, refusal: { kind: 'merge', reason, cause: 'trial-failed' }, events: 2 }) as unknown as Work['mergeLedger'];
   const refused = (n: number, reason = `trial failed: tests ${n} failed`) => item(n, null, { mergeLedger: trial(String(n).repeat(40), reason, minute(n)) });
   advanceFailureRuns(state, [refused(1)], accounts);

@@ -1,6 +1,6 @@
 // GY-3611: the CLI and the server start from one built file each, dist/cli.mjs and dist/server.mjs,
 // instead of compiling ~550 TypeScript files through tsx on every start. `npm run build` writes them
-// (`node bin/built-entry.mjs`); bin/graphyard.mjs and the test helpers run one only while it is at
+// (`node bin/built-entry.mjs`); bin/mainworks.mjs and the test helpers run one only while it is at
 // least as new as every file under src/, so a checkout never built, or edited since, runs from source.
 import { lstatSync, readdirSync, statSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
@@ -27,7 +27,7 @@ export function builtEntry(root, name) {
 /**
  * Bundle src/cli.ts and src/server.ts into dist/. Dependencies stay external. Each module's
  * `import.meta.url` names its own source file, so the paths modules resolve beside themselves
- * (`../../bin/graphyard.mjs`, `./trial-main.ts`) are the same as from source; only an entry keeps the
+ * (`../../bin/mainworks.mjs`, `./trial-main.ts`) are the same as from source; only an entry keeps the
  * bundle's own URL, so its "run when started directly" check holds.
  */
 export async function buildEntries(root) {

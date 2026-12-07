@@ -12,7 +12,7 @@ import { until } from './helpers/until.js';
 
 // GY-3452: shipped means live. Of the week's merges, only those the live commit contains are
 // shipped; the rest are waiting to go live. An install that deploys elsewhere (lumina-investor on
-// Railway) declares app.healthUrl in graphyard.json; Mainworks reads the live commit from it.
+// Railway) declares app.healthUrl in mainworks.json; Mainworks reads the live commit from it.
 
 test('integration:shipped-means-live — shipped counts only merges the live commit contains; app.healthUrl names that commit, and merges it contains become shipped', async () => {
   const { root, git } = await gitRepo({ label: 'shipped-live' });
@@ -40,8 +40,8 @@ test('integration:shipped-means-live — shipped counts only merges the live com
   try {
     const url = `${serverUrl}/version`;
     const declared = JSON.stringify({ app: { healthUrl: url } });
-    assert.equal(parseRepositoryConfig(declared).app?.healthUrl, url, 'graphyard.json accepts app.healthUrl');
-    await writeFile(join(root, 'graphyard.json'), declared);
+    assert.equal(parseRepositoryConfig(declared).app?.healthUrl, url, 'mainworks.json accepts app.healthUrl');
+    await writeFile(join(root, 'mainworks.json'), declared);
     const health = await liveRelease(root, merges[0].sha, main, work, read, { now });
     assert.deepEqual(health, { commit: merges[1].sha, waiting: ['GY-3'] }, 'the health URL wins over the served record');
     assert.deepEqual(keys(shippedCounts(work, health, now)), { shipped: ['GY-1', 'GY-2'], waiting: ['GY-3'] });

@@ -39,7 +39,7 @@ try {
     for (const page of pages) {
       const context = await browser.newContext({ viewport });
       const tab = await context.newPage();
-      await tab.addInitScript(value => { localStorage.setItem('graphyard.theme', 'daylight'); localStorage.setItem('graphyard-token', value); }, token);
+      await tab.addInitScript(value => { localStorage.setItem('mainworks.theme', 'daylight'); localStorage.setItem('mainworks-token', value); }, token);
       await tab.goto(`${url}/#${page}`);
       await settle(tab);
       if (page === 'goals') {

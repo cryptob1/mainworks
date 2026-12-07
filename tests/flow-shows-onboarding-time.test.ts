@@ -37,7 +37,7 @@ async function report() {
 
 test('integration:flow-shows-onboarding-time — connection to first merge is shown, and a repository not yet merged shows its wait', async () => {
   // The repository was connected 90 minutes ago.
-  await store.pool.query('UPDATE graphyard_schema SET applied_at = $1', [ago(90)]);
+  await store.pool.query('UPDATE mainworks_schema SET applied_at = $1', [ago(90)]);
 
   forgetFlow(store);
   const waiting = (await call(adminToken, 'flow')).onboarding;

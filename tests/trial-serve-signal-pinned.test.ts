@@ -10,8 +10,8 @@ import { printer } from './helpers/trial-serve-printer.js';
 // Pin the order seen when the trial terminates a process group: its sleep dies before
 // the waiting shell handles TERM. The fixture must not add a shell diagnostic to its log.
 test('unit:trial-serve-signal-pinned — a terminated sleep keeps the serve fixture output exact', async () => {
-  await mkdir('.graphyard', { recursive: true });
-  const directory = await temporaryDirectory('serve-signal', join(process.cwd(), '.graphyard'));
+  await mkdir('.mainworks', { recursive: true });
+  const directory = await temporaryDirectory('serve-signal', join(process.cwd(), '.mainworks'));
   const pidFile = join(directory, 'sleep.pid');
   await writeFile(join(directory, 'sleep'), '#!/bin/sh\nprintf "%s" "$$" > "$SLEEP_PID_FILE"\nexec /bin/sleep "$@"\n', { mode: 0o755 });
   const child = spawn('sh', ['-c', printer(false)], {

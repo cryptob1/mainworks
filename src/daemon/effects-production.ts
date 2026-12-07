@@ -281,7 +281,7 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     diskUseByKind: () => measureDiskUseByKind({ worktrees: workingCopyRoots(), trialRuns: [trialRunsDirectory(root)], cliReleases: [dirname(cliReleasePath(installDirectory(installIdFor(current().repository)), 'x'))] }, run),
     reclaimDisk: () => reclaimMainworksLeftovers(run, { repository: { root, baseBranch: current().baseBranch ?? 'main' } }),
     // GY-4976: the base checkout's map and this host's worktree overlays, posted as the loop's own identity: supervised and unpromoted installs have no operator agent.
-    architecture: { repo: root, ref: `refs/remotes/origin/${current().baseBranch ?? 'main'}`, repository: current().repository, cacheDir: join(root, '.graphyard', 'architecture'),
+    architecture: { repo: root, ref: `refs/remotes/origin/${current().baseBranch ?? 'main'}`, repository: current().repository, cacheDir: join(root, '.mainworks', 'architecture'),
       postGraph: body => mutate('architecture/graphs', body, 'error' in body ? undefined : `architecture:${body.repository}:${body.revision}:${'partial' in body ? body.counts.read : 'whole'}`),
       postOverlays: body => mutate('architecture/overlays', body),
       investigate: body => mutate('architecture/investigate', body) },
@@ -312,7 +312,7 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     },
     // GY-3438: each session's scope as its cgroup counts it; a headless run is named by the session it holds.
     sessionScopes: () => sessionScopes(),
-    sessionName: unit => liveRuns().find(entry => entry.run.directory && `graphyard-run-${basename(entry.run.directory)}.scope` === unit)?.name,
+    sessionName: unit => liveRuns().find(entry => entry.run.directory && `mainworks-run-${basename(entry.run.directory)}.scope` === unit)?.name,
     // GY-3407: the read runs beside the cycle, so a host taking its SSH timeout never slows the loop; the cycle takes the latest finished one.
     // GY-4833: the snapshot the confined Lead reads with lead diagnose.
     diagnostics: state => writeHostDiagnostics(root, current(), state),

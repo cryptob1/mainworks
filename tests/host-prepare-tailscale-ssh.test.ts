@@ -24,7 +24,7 @@ before(async () => {
   const home = join(hosts.root, 'operator');
   await mkdir(join(home, '.ssh'), { recursive: true });
   await writeFile(join(home, '.ssh', 'config'), 'Host desk-compute\n  HostName desk\n  User gy-compute\n  Port 2222\n\nHost local-compute\n  HostName 127.0.0.1\n  User gy-compute\n  Port 2222\n');
-  restoreEnv = patchEnv({ PATH: `${hosts.bin}:${process.env.PATH}`, HOME: home, GRAPHYARD_CONFIG_HOME: config });
+  restoreEnv = patchEnv({ PATH: `${hosts.bin}:${process.env.PATH}`, HOME: home, MAINWORKS_CONFIG_HOME: config });
 });
 after(() => restoreEnv?.());
 
@@ -38,21 +38,21 @@ const output = async (argv: string[]) => {
 
 test(`${proof} — on a Tailscale SSH host the printed script runs an OpenSSH for gy-compute only on port 2222 and prints the tailnet check rule; elsewhere it adds none`, async () => {
   const desk = hosts.host('desk');
-  const sshd = await readFile(join(desk, 'etc', 'ssh', 'sshd_graphyard_config'), 'utf8');
+  const sshd = await readFile(join(desk, 'etc', 'ssh', 'sshd_mainworks_config'), 'utf8');
   for (const line of ['Port 2222', 'AllowUsers gy-compute', 'AuthenticationMethods publickey', 'PasswordAuthentication no', 'KbdInteractiveAuthentication no',
     'PermitRootLogin no', 'AllowTcpForwarding no', 'AllowAgentForwarding no', 'AllowStreamLocalForwarding no', 'X11Forwarding no', 'PermitTunnel no', 'PermitTTY no']) assert.ok(sshd.split('\n').includes(line), line);
-  assert.match(await readFile(join(desk, 'etc', 'systemd', 'system', 'graphyard-sshd.service'), 'utf8'), /^ExecStart=\S*sshd -D -f \S*\/etc\/ssh\/sshd_graphyard_config$/m);
+  assert.match(await readFile(join(desk, 'etc', 'systemd', 'system', 'mainworks-sshd.service'), 'utf8'), /^ExecStart=\S*sshd -D -f \S*\/etc\/ssh\/sshd_mainworks_config$/m);
   const log = await readFile(join(desk, 'log'), 'utf8');
-  assert.match(log, /^sshd -t -f \S*sshd_graphyard_config$/m, 'the config is checked before it runs');
-  assert.match(log, /^systemctl enable --now graphyard-sshd$/m);
-  assert.match(log, /^systemctl restart graphyard-sshd$/m, 'a running compute sshd takes the new config');
+  assert.match(log, /^sshd -t -f \S*sshd_mainworks_config$/m, 'the config is checked before it runs');
+  assert.match(log, /^systemctl enable --now mainworks-sshd$/m);
+  assert.match(log, /^systemctl restart mainworks-sshd$/m, 'a running compute sshd takes the new config');
   // GY-3688: no ForceCommand, so each install's key runs the helper its own line binds; every line is restricted.
   assert.ok(!/^ForceCommand/m.test(sshd));
-  assert.match(await readFile(join(hosts.home('desk'), '.ssh', 'authorized_keys'), 'utf8'), /^restrict,command="graphyard-host-shim-[0-9a-f]{64}" ssh-ed25519 \S+ mainworks-host-fixture\n$/);
+  assert.match(await readFile(join(hosts.home('desk'), '.ssh', 'authorized_keys'), 'utf8'), /^restrict,command="mainworks-host-shim-[0-9a-f]{64}" ssh-ed25519 \S+ mainworks-host-fixture\n$/);
   assert.match(hosts.prepareOutput('desk'), /Port 22 here is Tailscale SSH, which skips the shim\. Tailnet check: in your tailnet policy, every ssh rule reaching this machine needs action check, never accept/);
   assert.match(hosts.prepareOutput('desk'), /Ready\. On the Mainworks machine run: mainworks host add gy-compute@desk:2222\s*$/);
 
-  await assert.rejects(readFile(join(hosts.host('box'), 'etc', 'ssh', 'sshd_graphyard_config')), 'a host without Tailscale SSH gets no second OpenSSH');
+  await assert.rejects(readFile(join(hosts.host('box'), 'etc', 'ssh', 'sshd_mainworks_config')), 'a host without Tailscale SSH gets no second OpenSSH');
   assert.doesNotMatch(hosts.prepareOutput('box'), /Tailscale/);
   assert.match(hosts.prepareOutput('box'), /mainworks host add gy-compute@box\s*$/);
 });

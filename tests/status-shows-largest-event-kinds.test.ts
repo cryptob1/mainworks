@@ -23,7 +23,7 @@ const formatSize = (bytes: number) =>
 test('integration:status-shows-largest-event-kinds — lead status shows the five largest event kinds in order with bytes, rows and oldest age beside the database size line, refreshed at most hourly', async t => {
   const admin = 'a'.repeat(32);
   process.env.DATABASE_URL = await createDatabaseUrl('status-largest-event-kinds');
-  process.env.GRAPHYARD_PRINCIPALS = JSON.stringify([{ id: 'admin', role: 'admin', token: admin }]);
+  process.env.MAINWORKS_PRINCIPALS = JSON.stringify([{ id: 'admin', role: 'admin', token: admin }]);
   process.env.PORT = '0';
   process.env.HOST = '127.0.0.1';
   process.env.GITHUB_CI_APP_IDS = '15368';

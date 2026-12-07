@@ -1,3 +1,4 @@
+import { installedComposeNames } from "../../bin/legacy-names.mjs";
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { link, mkdir, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises';
@@ -82,7 +83,7 @@ export type InstallRequest = InstallInputs & HerdrChoice;
 
 const isoNow = (now: () => number) => new Date(now()).toISOString();
 const defaultWait = (ms: number) => new Promise<void>(accept => setTimeout(accept, ms));
-const defaultCliPath = () => fileURLToPath(new URL('../../bin/graphyard.mjs', import.meta.url));
+const defaultCliPath = () => fileURLToPath(new URL('../../bin/mainworks.mjs', import.meta.url));
 const scrubClean = <T>(vault: Vault, value: T, label: string): T => { vault.assertClean(JSON.stringify(value), label); return vault.scrub(value); };
 const isMaterialized = (tokens: Map<string, string>, principals: RosterPrincipal[], databasePassword: string) => tokens.size === principals.length && !!databasePassword;
 const gitIn = (root: string, ...args: string[]) => { try { return execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return ''; } };
@@ -250,7 +251,7 @@ export async function prepareInstall(cwd: string, rawInputs: InstallRequest & Ob
   const databasePassword = vault.add(await stableDatabasePassword(directory, false, passwordFile));
   const context: AdapterContext = {
     provider, repository: inputs.repository, installId,
-    service: inputs.serverName ?? `graphyard-${installId}`,
+    service: inputs.serverName ?? `mainworks-${installId}`,
     domain: inputs.domain ?? null,
     image: inputs.image ?? `mainworks-local:${installId}`,
     workdir: provider === 'compose' ? `${directory}/compose` : directory,
@@ -262,6 +263,10 @@ export async function prepareInstall(cwd: string, rawInputs: InstallRequest & Ob
     wait, transport, fetch: dependencies.fetch ?? fetch, vault,
     log: line => (dependencies.log ?? (() => {}))(vault.scrub(line)),
   };
+  if (provider === 'compose') {
+    const previous = record ? await transport.exec('cat', [`${context.workdir}/compose.yaml`], { allowFailure: true }) : null;
+    context.composeNames = installedComposeNames(previous?.code === 0 ? previous.stdout : '', installId);
+  }
   return {
     root, inputs, installId, directory, adapter: dependencies.adapter ?? adapterFor(provider), context, principals, tokens, vault, record,
     mode, materialized: isMaterialized(tokens, principals, context.databasePassword), generatedFiles, repositoryPolicy,
@@ -297,13 +302,14 @@ async function stableDatabasePassword(directory: string, create: boolean, file =
 export function coreEnv(session: InstallSession): EnvValue[] {
   const { context, inputs } = session;
   const local = context.provider === 'local';
-  const databaseUrl = local ? localDatabaseVariable(context) : `postgres://graphyard:${context.databasePassword}@db:5432/graphyard`;
+  const names = context.composeNames ?? installedComposeNames('', context.installId);
+  const databaseUrl = local ? localDatabaseVariable(context) : `postgres://${names.user}:${context.databasePassword}@db:5432/${names.database}`;
   const capacity = delegationLimitAssignments(session.principals);
   return [
     { name: 'HOST', value: local ? '127.0.0.1' : '0.0.0.0', secret: false },
     { name: 'PORT', value: String(local ? context.port : SERVER_PORT), secret: false },
     { name: 'DATABASE_URL', value: databaseUrl, secret: carriesCredential('DATABASE_URL') },
-    { name: 'GRAPHYARD_PRINCIPALS', value: principalsVariable(session.principals, session.tokens), secret: true },
+    { name: 'MAINWORKS_PRINCIPALS', value: principalsVariable(session.principals, session.tokens), secret: true },
     { name: 'GITHUB_REPOSITORY', value: inputs.repository, secret: false },
     { name: 'GITHUB_BASE_BRANCH', value: inputs.baseBranch, secret: false },
     ...delegationLimitVariables.map(name => ({ name, value: capacity.variables[name], secret: false })),
@@ -312,14 +318,14 @@ export function coreEnv(session: InstallSession): EnvValue[] {
     { name: projectDeliveryVariable, value: projectDeliveryAssignment(session.delivery.policy).value, secret: false },
     // GY-4491: the database bound from the volume's headroom, and the line lead status shows for how it was chosen.
     ...(session.databaseBound ? [
-      { name: 'GRAPHYARD_DATABASE_MAX_BYTES', value: String(session.databaseBound.bytes), secret: false },
-      { name: 'GRAPHYARD_DATABASE_MAX_BYTES_REASON', value: session.databaseBound.reason, secret: false },
+      { name: 'MAINWORKS_DATABASE_MAX_BYTES', value: String(session.databaseBound.bytes), secret: false },
+      { name: 'MAINWORKS_DATABASE_MAX_BYTES_REASON', value: session.databaseBound.reason, secret: false },
     ] : []),
-    ...(context.repoCheckout ? [{ name: 'GRAPHYARD_REPOSITORY_ROOT', value: '/repo', secret: false }] : []),
+    ...(context.repoCheckout ? [{ name: 'MAINWORKS_REPOSITORY_ROOT', value: '/repo', secret: false }] : []),
   ];
 }
 
-const LEGACY_APP_VARIABLE = /^(GITHUB_(APP_ID|INSTALLATION_ID|PRIVATE_KEY(_FILE)?|WEBHOOK_SECRET|CI_APP_IDS)|GRAPHYARD_REVERT_APPROVER_\w+)$/;
+const LEGACY_APP_VARIABLE = /^(GITHUB_(APP_ID|INSTALLATION_ID|PRIVATE_KEY(_FILE)?|WEBHOOK_SECRET|CI_APP_IDS)|MAINWORKS_REVERT_APPROVER_\w+)$/;
 
 /** Reads the running Compose `server.env` so a partial env update keeps every other deployed value (dropping pre-GY-2010 App variables). */
 async function deployedBundle(session: InstallSession): Promise<EnvValue[]> {
@@ -533,16 +539,16 @@ export async function buildPlan(session: InstallSession): Promise<InstallPlan> {
   actions.push({ id: 'provider.env.core', target: 'provider', state: !observation.installed ? 'create' : coreDrift.length || namesUnknown ? 'update' : 'satisfied', title: `Set the control-plane variables on the application service${namesUnknown ? '; the deployed variable names are unknown (observation-only reads no values), so every one is written again and no drift is reported' : ''}`, values: core.map(value => planValue(value, session.materialized)), drift: coreDrift });
   actions.push({ id: 'provider.deploy', target: 'provider', state: observation.app ? 'update' : 'create', title: 'Deploy the application and wait for it to become healthy' });
   actions.push({ id: 'provider.url', target: 'provider', state: observation.url ? 'satisfied' : 'create', title: context.domain ? `Bind ${context.domain} to the service over HTTPS` : 'Obtain the public HTTPS URL of the service', values: observation.url ? [{ name: 'url', value: observation.url, secret: false }] : [] });
-  actions.push({ id: 'verify.health', target: 'graphyard', state: 'update', title: 'Verify GET /healthz returns {"ok":true}' });
+  actions.push({ id: 'verify.health', target: 'mainworks', state: 'update', title: 'Verify GET /healthz returns {"ok":true}' });
   actions.push(deployKeyAction(session));
-  actions.push({ id: 'verify.status', target: 'graphyard', state: 'update', title: 'Verify authenticated GET /api/status reports the admin actor and the managed repository' });
+  actions.push({ id: 'verify.status', target: 'mainworks', state: 'update', title: 'Verify authenticated GET /api/status reports the admin actor and the managed repository' });
   const change = 'change it with mainworks config owner "NAME" EMAIL';
-  if (existing) actions.push({ id: 'graphyard.owner', target: 'graphyard', state: 'satisfied', title: `Keep the owner commits are authored by; ${change}` });
+  if (existing) actions.push({ id: 'mainworks.owner', target: 'mainworks', state: 'satisfied', title: `Keep the owner commits are authored by; ${change}` });
   else {
     const read = async (key: string) => (await session.context.transport.exec('git', ['config', '--global', key], { allowFailure: true })).stdout.trim();
     const [name, email] = [await read('user.name'), await read('user.email')];
-    if (!name || !email) actions.push({ id: 'graphyard.owner', target: 'graphyard', state: 'held', held: 'git config names no user.name and user.email', title: `Author commits as Mainworks until the owner is named: ${change}` });
-    else actions.push({ id: 'graphyard.owner', target: 'graphyard', state: 'create', title: `Author every commit as '${name} (Mainworks) <${email}>'; ${change}`,
+    if (!name || !email) actions.push({ id: 'mainworks.owner', target: 'mainworks', state: 'held', held: 'git config names no user.name and user.email', title: `Author commits as Mainworks until the owner is named: ${change}` });
+    else actions.push({ id: 'mainworks.owner', target: 'mainworks', state: 'create', title: `Author every commit as '${name} (Mainworks) <${email}>'; ${change}`,
       values: [{ name: 'owner name', value: name, secret: false }, { name: 'owner email', value: email, secret: false }] });
   }
   const launcher = userLauncherPath(session.deps.home);
@@ -560,8 +566,8 @@ export async function buildPlan(session: InstallSession): Promise<InstallPlan> {
     if (context.provider === 'compose' || context.provider === 'local') {
       const units = (() => { try { return proposedInstallUnits(session.root, session.inputs.repository, userUnitDirectory()); } catch { return perInstallUnits(session.inputs.repository, unitPrefix(session.root)); } })();
       actions.push({ id: 'local.units', target: 'local', state: existsSync(join(userUnitDirectory(), deployUnitOf(units))) ? 'satisfied' : 'create',
-        title: 'Run the master loop under graphyard-master.service (master run) and the continuous deploy under graphyard-deploy.service (upgrade --watch: each new base tip built, restarted, health-checked, rolled back on failure); master init installs both',
-        values: [{ name: 'graphyard-master.service', value: units.master, secret: false }, { name: 'graphyard-deploy.service', value: deployUnitOf(units), secret: false }] });
+        title: 'Run the master loop under mainworks-master.service (master run) and the continuous deploy under mainworks-deploy.service (upgrade --watch: each new base tip built, restarted, health-checked, rolled back on failure); master init installs both',
+        values: [{ name: 'mainworks-master.service', value: units.master, secret: false }, { name: 'mainworks-deploy.service', value: deployUnitOf(units), secret: false }] });
     }
     actions.push(herdr);
   }
@@ -783,7 +789,7 @@ export function resumeCommand(session: Pick<InstallSession, 'inputs'>) {
   return ['mainworks', 'install', ...Object.values(flags).flat(), ...flag('observe-only', inputs.observeOnly), '--apply'].join(' ');
 }
 
-/** `mainworks principal add|remove` (GY-1879): updates GRAPHYARD_PRINCIPALS and reads back the served roster as admin. */
+/** `mainworks principal add|remove` (GY-1879): updates MAINWORKS_PRINCIPALS and reads back the served roster as admin. */
 export async function applyRosterChange(session: InstallSession, record: InstallRecord, roster: RosterPrincipal[], change: { id: string; changed: boolean; entry: RosterPrincipal | null }) {
   const { context, deps, vault } = session;
   if (!record.url) throw new Error(`The installation record under ${session.directory} names no server URL; rerun mainworks install --apply first`);
@@ -796,9 +802,9 @@ export async function applyRosterChange(session: InstallSession, record: Install
   session.principals = roster;
   let deployment: { provider: Provider; service: string; variables: string[]; rewritten: boolean } | null = null;
   if (change.changed) {
-    const principals = coreEnv(session).filter(value => value.name === 'GRAPHYARD_PRINCIPALS');
+    const principals = coreEnv(session).filter(value => value.name === 'MAINWORKS_PRINCIPALS');
     const { rewritten } = await writeDeploymentEnv(session, principals, 'merge');
-    deployment = { provider: context.provider, service: context.service, variables: ['GRAPHYARD_PRINCIPALS'], rewritten };
+    deployment = { provider: context.provider, service: context.service, variables: ['MAINWORKS_PRINCIPALS'], rewritten };
     await writeInstallRecord(session.directory, { ...record, principals: principalRecords(roster, session.tokens), updatedAt: isoNow(deps.now) }, vault);
     if (!change.entry) await rm(tokenFile(session.directory, change.id), { force: true });
   }
@@ -849,7 +855,7 @@ async function verifyControlPlane(session: InstallSession, url: string, plan: In
   const body = await response.json() as any;
   if (body?.actor?.role !== 'admin') throw new Error('The generated admin credential did not authenticate as an admin actor');
   if (String(body?.repository ?? '').toLowerCase() !== session.inputs.repository.toLowerCase()) throw new Error('The server is bound to a different repository than the one being installed');
-  const action = plan.actions.find(entry => entry.id === 'graphyard.owner');
+  const action = plan.actions.find(entry => entry.id === 'mainworks.owner');
   if (action?.state === 'create') {
     const [name, email] = ['owner name', 'owner email'].map(field => action.values?.find(value => value.name === field)?.value);
     const response = await adminRequest(session, url, '/api/owner', { method: 'POST', body: { name, email } });

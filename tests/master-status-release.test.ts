@@ -23,7 +23,7 @@ async function managed() {
   const { root } = await gitRepo({ label: 'master-status-root', files: { 'README.md': 'the game\n' }, message: 'the game' });
   const credentialDirectory = await temporaryDirectory('master-status-credentials');
   const config = {
-    url: 'http://127.0.0.1:5', repository: 'cryptob1/graphyard-openworld', credentialFile: join(credentialDirectory, 'coordinator.token'),
+    url: 'http://127.0.0.1:5', repository: 'cryptob1/mainworks-openworld', credentialFile: join(credentialDirectory, 'coordinator.token'),
     hostId: 'test-host', baseBranch: 'main', workers: [], run: { intervalSeconds: 30 },
   } as unknown as MasterConfig;
   // The control plane's own build this loop loaded — present in the cursor, and different from the game's base tip.
@@ -33,7 +33,7 @@ async function managed() {
 
 const status = (root: string, config: MasterConfig) => masterStatusReport(root, config, async () => ({ work: [], now: new Date().toISOString() }), async () => `${gameMain}\n`);
 
-const deployRecord = (root: string, tip: string | null, failed: string | null = null, repository: string | null = 'cryptob1/graphyard-openworld') => mkdir(join(root, '.graphyard'), { recursive: true })
+const deployRecord = (root: string, tip: string | null, failed: string | null = null, repository: string | null = 'cryptob1/mainworks-openworld') => mkdir(join(root, '.mainworks'), { recursive: true })
   .then(() => writeFile(deployRecordPath(root), JSON.stringify({ tip, failed, reason: failed ? 'health failed: /healthz answered 503' : null, at: new Date().toISOString(), repository })));
 
 /** What an older control plane persisted: no owner named. */
@@ -68,7 +68,7 @@ test('unit:master-status-managed-release-revisions — a configured game deploym
 
 test('unit:master-status-managed-release-revisions — a record naming another repository is not the game\'s release health', async () => {
   const { root, config } = await managed();
-  await deployRecord(root, build, null, 'cryptob1/graphyard');
+  await deployRecord(root, build, null, 'cryptob1/mainworks');
   const report = await status(root, config);
   assert.equal(report.serving.unconfigured, true, 'the control plane\'s own deploy record does not report the game\'s served commit');
   assert.equal(report.serving.commit, null);

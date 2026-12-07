@@ -12,7 +12,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 // without one, so master status reads the serving commit on every existing install straight after
 // the GY-2955 upgrade, not only from the next merge on.
 
-const served = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678', owner = 'cryptob1/graphyard-openworld';
+const served = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678', owner = 'cryptob1/mainworks-openworld';
 
 /** Ports whose checkout is at the served tip; every deploy step is recorded, none may run. */
 const ports = (calls: string[]) => deployPorts(served, served, {
@@ -24,7 +24,7 @@ const ports = (calls: string[]) => deployPorts(served, served, {
 test('unit:deploy-record-gains-repository-on-first-pass — a watch pass over an unnamed record at the served tip names the repository and runs no deploy step, and master status over that record then reports the commit at main', async () => {
   const root = await temporaryDirectory('deploy-record-repository');
   // What a watcher running pre-GY-2955 code persisted: the tip, no repository named.
-  await mkdir(join(root, '.graphyard'), { recursive: true });
+  await mkdir(join(root, '.mainworks'), { recursive: true });
   await writeFile(deployRecordPath(root), JSON.stringify({ tip: served, failed: null, reason: null, at: new Date().toISOString() }));
   const calls: string[] = [];
   assert.equal(await deployOnce(deployRecordPath(root), ports(calls), () => {}, owner), 'unchanged', 'the served tip is no new deploy');

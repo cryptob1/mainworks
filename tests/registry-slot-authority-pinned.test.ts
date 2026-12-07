@@ -43,7 +43,7 @@ const client = (): FleetClient => ({
 });
 
 test('unit:registry-slot-authority-pinned — a limit on one login home holds its accounts and leaves another home selectable', async () => {
-  const config = (await loopConfigWithToken('pinned', { url: 'https://unused.example', hostId, cliPath: join(root, 'graphyard.mjs'), masterAgentName: 'master', githubAppId: undefined }, 'fixture-token')).config;
+  const config = (await loopConfigWithToken('pinned', { url: 'https://unused.example', hostId, cliPath: join(root, 'mainworks.mjs'), masterAgentName: 'master', githubAppId: undefined }, 'fixture-token')).config;
   const until = new Date(Date.now() + 3_600_000).toISOString();
   await recordObservedExhaustion(config, 'account-a', { at: new Date().toISOString(), resetsAt: until,
     reason: 'provider session limit', role: 'worker', profile: 'worker', work: 'GY-6' }, Date.now(), { registry: client(), smoke: async () => ({ ok: false, error: `Usage limit reached; resets at ${until}` }) });

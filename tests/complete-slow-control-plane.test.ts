@@ -15,12 +15,12 @@ import { gitRepo } from './helpers/git-repo.js';
 const testRequestTimeoutMs = 1_500;
 
 const exec = promisify(execFile);
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const work = { id: 'id-1', key: 'GY-1', stage: 'build', lease: { epoch: 1, owner: 'stub-worker' } };
 const submitted = { id: 'id-1', key: 'GY-1', stage: 'review', submission: { epoch: 1, pr: 7 }, lease: null };
 
 /** A committed, clean worktree: what `complete --head` submits is its HEAD. */
-const committedWorktree = (label: string) => gitRepo({ label, files: { '.gitignore': '.graphyard/\n' }, message: 'the change' });
+const committedWorktree = (label: string) => gitRepo({ label, files: { '.gitignore': '.mainworks/\n' }, message: 'the change' });
 
 /**
  * The control-plane stub for one scenario. `answerAfterMs` answers the first submit — applied and
@@ -66,8 +66,8 @@ async function slowPlane(head: string, first: { answerAfterMs: number } | { appl
 
 /** Run the real `complete` against the stub, as a worker's last action, from its own worktree. */
 async function completeAgainst(url: string, root: string, head: string) {
-  const env: NodeJS.ProcessEnv = { ...process.env, GRAPHYARD_URL: url, GRAPHYARD_TOKEN: 'stub-worker-token-0123456789abcdef', GRAPHYARD_CLI_REQUEST_TIMEOUT_MS: String(testRequestTimeoutMs) };
-  delete env.GRAPHYARD_TOKEN_FILE; delete env.GRAPHYARD_REQUEST_ID;
+  const env: NodeJS.ProcessEnv = { ...process.env, MAINWORKS_URL: url, MAINWORKS_TOKEN: 'stub-worker-token-0123456789abcdef', MAINWORKS_CLI_REQUEST_TIMEOUT_MS: String(testRequestTimeoutMs) };
+  delete env.MAINWORKS_TOKEN_FILE; delete env.MAINWORKS_REQUEST_ID;
   try {
     return await exec(process.execPath, [launcher, 'complete', 'GY-1', '1', '--head', head], { cwd: root, env, timeout: 240_000 });
   } catch (error: any) {

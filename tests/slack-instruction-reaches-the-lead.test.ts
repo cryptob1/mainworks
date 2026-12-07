@@ -23,7 +23,7 @@ import { messageThreads } from '../web/pages/master.js';
 // GY-4073: the instruction round trip as the owner sets it up. The real `mainworks lead slack connect`
 // stores the tokens; the loop's Slack app carries a channel message to the Lead; the loop's real cycle
 // wakes the Lead session with it; the Lead's real `lead reply` posts back in the Slack thread.
-const cli = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const cli = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const appToken = `xapp-1-${'a'.repeat(40)}`, botToken = `xoxb-1-${'b'.repeat(40)}`;
 const token = (principal: Principal) => `${principal.id}-token-${'x'.repeat(32)}`;
 const closers: (() => Promise<void>)[] = [];
@@ -35,8 +35,8 @@ useTestStore('slack_instruction_e2e', { repository: 'owner/factory', credentials
 test('e2e:slack-instruction-reaches-the-lead — lead slack connect binds a channel silently; a channel message wakes the Lead once and its reply posts in the Slack thread', async () => {
   const api = (path: string, body?: unknown, key?: string) => apiOk(plane.url, token(loop), path, { body, key });
 
-  await mkdir(join(process.cwd(), '.graphyard'), { recursive: true });
-  const scratch = await temporaryDirectory('slack-e2e', join(process.cwd(), '.graphyard'));
+  await mkdir(join(process.cwd(), '.mainworks'), { recursive: true });
+  const scratch = await temporaryDirectory('slack-e2e', join(process.cwd(), '.mainworks'));
   const root = await temporaryDirectory('coordinator', scratch), configHome = await temporaryDirectory('config', scratch);
   (await gitRepo({ root, files: { 'README.md': 'Fixture.\n' } })).git('remote', 'add', 'origin', 'https://github.com/owner/factory.git');
   await setupMaster(root, { url: plane.url, token: token(loop), cliPath: cli, credentialDirectory: await temporaryDirectory('credentials', scratch), run: { worktreeRoot: await temporaryDirectory('checkouts', scratch) } });

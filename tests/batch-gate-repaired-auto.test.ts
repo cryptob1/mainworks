@@ -40,7 +40,7 @@ test('integration:batch-gate-repaired-auto — after a batch gate verifies a tip
     attest: async (item, proof, reason) => {
       attested.push({ key: item.key, proof, sha: item.candidate!.sha, policyRevision: item.policyRevision, reason });
       // The control plane records the trusted pass on the candidate, as the next snapshot shows it.
-      item.evidence.push({ id: `e-${item.key}`, proof, sha: item.candidate!.sha, baseSha: item.candidate!.baseSha, policyRevision: item.policyRevision, trusted: true, result: 'pass', producer: 'graphyard-master-operator', executed: 1, skipped: 0 } as unknown as Work['evidence'][number]);
+      item.evidence.push({ id: `e-${item.key}`, proof, sha: item.candidate!.sha, baseSha: item.candidate!.baseSha, policyRevision: item.policyRevision, trusted: true, result: 'pass', producer: 'mainworks-master-operator', executed: 1, skipped: 0 } as unknown as Work['evidence'][number]);
     },
   });
   const cycle = yard.cycle(reads);

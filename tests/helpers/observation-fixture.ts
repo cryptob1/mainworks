@@ -6,7 +6,7 @@ import type { Candidate, Observation, Work } from '../../src/model/work.js';
  */
 export function observationFixture(candidate: Partial<Candidate> & { sha: string; baseSha: string }, overrides: Partial<Observation> = {}): Observation {
   return {
-    candidate: { pr: 1, branch: 'graphyard/gy-1-1', author: 'implementer', ...candidate }, checks: [], reviews: [],
+    candidate: { pr: 1, branch: 'mainworks/gy-1-1', author: 'implementer', ...candidate }, checks: [], reviews: [],
     merged: false, mergeSha: null, mergeable: true, protected: true, files: ['src/a.ts'], scopeFiles: [], at: new Date().toISOString(),
     prState: 'open', draft: false, baseTip: candidate.baseSha, baseTree: '7b'.padEnd(40, 'f'), baseTipContained: true, ...overrides,
   };

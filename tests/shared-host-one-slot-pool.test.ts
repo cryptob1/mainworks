@@ -22,7 +22,7 @@ import { fixtureShim, killTrees, liveModernVerbs, liveOldestVerbs, shardHosts, s
 
 const proof = 'integration:shared-host-one-slot-pool';
 const target = 'gy-compute@box';
-const warmImage = `graphyard-warm:${'a'.repeat(12)}-none-${'b'.repeat(12)}`;
+const warmImage = `mainworks-warm:${'a'.repeat(12)}-none-${'b'.repeat(12)}`;
 const keyB = `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI${'B'.repeat(43)} install-b`;
 const keyBHash = createHash('sha256').update(keyB.split(' ').slice(0, 2).join(' ')).digest('hex').slice(0, 12);
 
@@ -100,10 +100,10 @@ test(`${proof} — two installs (own key and shared key) share one trial-slots p
   const runA = String(await sshExec(`prepare-run repo ${repo.sha} ${warmImage}`)).trim().replace(/^run /, '');
   const runB = String(await sshExec(`prepare-run repo ${repo.sha} ${warmImage}`, { key: keyB })).trim().replace(/^run /, '');
   const home = hosts.home('box');
-  const installBHome = join(home, '.graphyard', 'installs', keyBHash);
-  assert.ok(existsSync(join(home, '.graphyard', 'runs', runA)), 'install A run directory is in gy-compute home');
-  assert.ok(existsSync(join(installBHome, '.graphyard', 'runs', runB)), 'install B run directory is in its own per-install home');
-  assert.ok(!existsSync(join(home, '.graphyard', 'runs', runB)), 'install B run directory stays separate from install A');
+  const installBHome = join(home, '.mainworks', 'installs', keyBHash);
+  assert.ok(existsSync(join(home, '.mainworks', 'runs', runA)), 'install A run directory is in gy-compute home');
+  assert.ok(existsSync(join(installBHome, '.mainworks', 'runs', runB)), 'install B run directory is in its own per-install home');
+  assert.ok(!existsSync(join(home, '.mainworks', 'runs', runB)), 'install B run directory stays separate from install A');
 
   // Start 1 container from install A and 1 container from install B -> fills cap of 2 across installs.
   const first = startShard(runA, 1, '1');

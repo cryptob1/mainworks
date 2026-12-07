@@ -101,7 +101,7 @@ test('e2e:create-work-one-box — one-box filing waits for master requirements, 
     expect((await request(`work/${draft.id}/claim`, {}, 'browser-worker')).body.error).toContain(waiting);
     await store.pool.query("UPDATE work_items SET document = jsonb_set(document, '{ready}', 'false') WHERE id=$1", [draft.id]);
 
-    const config = masterConfigSchema.parse({ version: 1, url, credentialFile: '/outside/coordinator', cliPath: fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url)), repository: 'owner/project', baseBranch: 'main', hostId: 'browser-host', masterAgentName: 'master-session', operatorAgent: { id: 'master', credentialFile: '/outside/master' }, workers: [{ name: 'worker', principal: 'worker', agentName: 'worker-session', mode: 'launch', kind: 'codex', credentialFile: '/outside/worker', agentArgs: [], approvals: 'auto', environment: {} }] });
+    const config = masterConfigSchema.parse({ version: 1, url, credentialFile: '/outside/coordinator', cliPath: fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url)), repository: 'owner/project', baseBranch: 'main', hostId: 'browser-host', masterAgentName: 'master-session', operatorAgent: { id: 'master', credentialFile: '/outside/master' }, workers: [{ name: 'worker', principal: 'worker', agentName: 'worker-session', mode: 'launch', kind: 'codex', credentialFile: '/outside/worker', agentArgs: [], approvals: 'auto', environment: {} }] });
     const state = emptyDaemonState(config);
     const released: string[] = [], dispatched: string[] = [], wakes: string[] = [];
     let masterVisible = true;

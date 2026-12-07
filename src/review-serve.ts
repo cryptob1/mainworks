@@ -26,7 +26,7 @@ const stopGraceMs = 5_000;
 /**
  * Starts a product review's `e2e.serve` command detached from this loop process (its own session
  * and, under systemd, its own transient scope) and waits until `serve.url` answers HTTP 2xx.
- * Records `run.json` in `<root>/.graphyard/review-serves/<id>` so a restarted loop can stop it
+ * Records `run.json` in `<root>/.mainworks/review-serves/<id>` so a restarted loop can stop it
  * when the adopted review session ends.
  */
 export async function startReviewServe(input: {
@@ -123,7 +123,7 @@ const discovering = new Map<string, Promise<unknown>>();
 
 /**
  * GY-3751, GY-3991: serves a product review's head on a port the OS assigns, given to the command
- * as PORT, MAINWORKS_SERVE_PORT and GRAPHYARD_E2E_SERVE_PORT and probed in place of the declared
+ * as PORT, MAINWORKS_SERVE_PORT and MAINWORKS_E2E_SERVE_PORT and probed in place of the declared
  * URL's port, so reviews of one project serve side by side. A command that binds the declared port
  * anyway is served there and holds it; while it does, another review's head starts on its own port
  * only, and waits for the declared port — or, with `refuseTurn` (the dispatcher's launches), is
@@ -148,7 +148,7 @@ export async function serveReviewHead(input: Parameters<typeof startReviewServe>
   const onOwnPort = (probeDeclared: boolean) => onFreshPort(async () => {
     const port = String(await freePort()), target = new URL(declared);
     target.port = port;
-    return startReviewServe({ ...input, serve: { ...input.serve, url: target.href }, env: { ...input.env, PORT: port, MAINWORKS_SERVE_PORT: port, GRAPHYARD_E2E_SERVE_PORT: port }, ...(probeDeclared ? { declared } : {}) });
+    return startReviewServe({ ...input, serve: { ...input.serve, url: target.href }, env: { ...input.env, PORT: port, MAINWORKS_SERVE_PORT: port, MAINWORKS_E2E_SERVE_PORT: port }, ...(probeDeclared ? { declared } : {}) });
   });
   const closing = (served: { url: string; directory: string }, release = () => {}) => ({ ...served, close: () => stopReviewServe(served.directory).finally(release) });
   for (;;) {

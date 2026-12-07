@@ -16,7 +16,7 @@ const fields = ['id', 'key', 'revision', 'type', 'priority', 'dependencies', 'ex
  * stored list by its own clock and loses nothing.
  */
 export const recentSessionsSql = (sessions: string) => `(SELECT COALESCE(jsonb_agg(s.value ORDER BY s.position), '[]'::jsonb) FROM jsonb_array_elements(${sessions}) WITH ORDINALITY AS s(value, position)
-  WHERE graphyard_timestamptz(COALESCE(s.value->>'endedAt', s.value->>'updatedAt', s.value->>'startedAt')) >= statement_timestamp() - interval '24 hours')`;
+  WHERE mainworks_timestamptz(COALESCE(s.value->>'endedAt', s.value->>'updatedAt', s.value->>'startedAt')) >= statement_timestamp() - interval '24 hours')`;
 
 /** The board's form of a done item, from its document read once as `d`. */
 export const closedWorkSql = (d: string) => `jsonb_build_object(${fields.map(k => `'${k}', ${d}->'${k}'`).join(',')}, 'summary', true, 'gates', '[]'::jsonb, 'evidence', '[]'::jsonb,

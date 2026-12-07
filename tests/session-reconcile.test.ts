@@ -33,7 +33,7 @@ async function boundMaster() {
 }
 
 function work(): Work {
-  const candidate = { sha: H, baseSha: B, pr: 127, branch: 'graphyard/gy-127-1', author: 'implementer' };
+  const candidate = { sha: H, baseSha: B, pr: 127, branch: 'mainworks/gy-127-1', author: 'implementer' };
   return workFixture({ id: 'work-127', key: 'GY-127', title: 'Queue tip approval', type: 'bug', priority: 0,
     criteria: [{ id: 'AC-1', text: 'Review', proofs: ['integration:absent-pane-resolves-request'] }], policy: { checks: ['test'], review: true, reviewProvider: 'github' },
     stage: 'review', revision: 7, epoch: 1, candidate, submission: { epoch: 1, pr: 127 }, observation: observationFixture(candidate), gates: [{ name: 'ready', passed: true, reasons: [] }, { name: 'build', passed: true, reasons: [] }, { name: 'review', passed: false, reasons: ['Independent approval of the current commit is required'] }] });

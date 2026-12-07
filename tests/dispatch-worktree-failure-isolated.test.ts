@@ -28,7 +28,7 @@ import { daemonEffectsFixture, dispatchLauncher, dispatchWorkItem } from './help
 // The real control plane, agent registry, loop cycle, CLI claim/worktree/watch and headless
 // dispatch; the only substitute is the runtime's model executable, which waits for the fixture's
 // release and then commits and submits its head under its own lease.
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
 const worker: Principal = { id: 'worker-a', role: 'worker' };
 const token = (principal: Principal) => `${principal.id}-token-${'x'.repeat(32)}`;
 const launcher = dispatchLauncher;
@@ -40,8 +40,8 @@ const saturated = 'some avg10=90.00 avg60=90.00 avg300=90.00 total=1\n';
 
 useTestStore('dispatch-worktree-failure-isolated', { leaseSeconds: 3600, credentials: [coordinator, worker].map(principal => ({ ...principal, token: token(principal) })) }, async ctx => {
   ({ store, url } = ctx);
-  await mkdir(join(process.cwd(), '.graphyard'), { recursive: true });
-  const scratch = await temporaryDirectory('dispatch-worktree-failure-isolated', join(process.cwd(), '.graphyard'));
+  await mkdir(join(process.cwd(), '.mainworks'), { recursive: true });
+  const scratch = await temporaryDirectory('dispatch-worktree-failure-isolated', join(process.cwd(), '.mainworks'));
   root = await temporaryDirectory('coordinator', scratch);
   const bin = await temporaryDirectory('bin', scratch), home = await temporaryDirectory('home', scratch);
   ctx.engine.gitRunner = gitRunnerFor(root);
@@ -49,7 +49,7 @@ useTestStore('dispatch-worktree-failure-isolated', { leaseSeconds: 3600, credent
   git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
   git('update-ref', 'refs/remotes/origin/main', git('rev-parse', 'HEAD'));
   process.env.PATH = `${bin}:${process.env.PATH}`;
-  // GY-3627: inheriting NODE_COMPILE_CACHE lets bin/graphyard.mjs load dist/cli.mjs in-process instead of spawning a second Node per CLI call.
+  // GY-3627: inheriting NODE_COMPILE_CACHE lets bin/mainworks.mjs load dist/cli.mjs in-process instead of spawning a second Node per CLI call.
   process.env.NODE_COMPILE_CACHE ??= join(tmpdir(), 'node-compile-cache');
   const credentials = await temporaryDirectory('credentials', scratch);
   await setupMaster(root, { url, token: token(coordinator), cliPath: launcher, credentialDirectory: credentials, run: { worktreeRoot: await temporaryDirectory('checkouts', scratch) } });
@@ -68,7 +68,7 @@ const [, key, epoch] = /complete (GY-\\d+) (\\d+) --head/.exec(process.argv.slic
   execFileSync('git', ['add', '-A']);
   execFileSync('git', ['-c', 'user.name=w', '-c', 'user.email=w@example.invalid', 'commit', '-qm', 'work']);
   const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-  await fetch(process.env.GRAPHYARD_URL + '/api/work/' + key + '/submit', { method: 'POST', headers: { Authorization: 'Bearer ' + process.env.GRAPHYARD_TOKEN, 'Content-Type': 'application/json', 'Idempotency-Key': key + ':' + epoch }, body: JSON.stringify({ epoch: Number(epoch), head }) });
+  await fetch(process.env.MAINWORKS_URL + '/api/work/' + key + '/submit', { method: 'POST', headers: { Authorization: 'Bearer ' + process.env.MAINWORKS_TOKEN, 'Content-Type': 'application/json', 'Idempotency-Key': key + ':' + epoch }, body: JSON.stringify({ epoch: Number(epoch), head }) });
 })();
 `, { mode: 0o755 });
   runtimeHome = home;
@@ -96,8 +96,8 @@ async function cycle(state: ReturnType<typeof emptyDaemonState>) {
   const headless: HeadlessExec = async (command, args, options) => {
     const separator = command === process.execPath && args[0] === launcher && args[1] === 'watch' && args[2] !== 'GY-9902' ? args.indexOf('--') : -1;
     if (separator < 0) return spawnHeadless(command, args, options);
-    const workerToken = (await readFile(options.env.GRAPHYARD_TOKEN_FILE!, 'utf8')).trim();
-    return spawnHeadless(args[separator + 1]!, args.slice(separator + 2), { ...options, env: { ...options.env, GRAPHYARD_TOKEN: workerToken } });
+    const workerToken = (await readFile(options.env.MAINWORKS_TOKEN_FILE!, 'utf8')).trim();
+    return spawnHeadless(args[separator + 1]!, args.slice(separator + 2), { ...options, env: { ...options.env, MAINWORKS_TOKEN: workerToken } });
   };
   const production = daemonEffects(root, () => config, { snapshot, mutate, headless });
   const effects = daemonEffectsFixture({
@@ -112,14 +112,14 @@ async function cycle(state: ReturnType<typeof emptyDaemonState>) {
         // implementation in-process so every git worktree add and failure release executes without
         // paying 11 extra Node+CLI startups.
         if (command === process.execPath && args[0] === launcher && (args[1] === 'claim' || args[1] === 'unclaim')) {
-          const workerToken = (await readFile(options!.env!.GRAPHYARD_TOKEN_FILE!, 'utf8')).trim();
+          const workerToken = (await readFile(options!.env!.MAINWORKS_TOKEN_FILE!, 'utf8')).trim();
           const target = await apiOk(url, workerToken, `work/${encodeURIComponent(args[2]!)}`) as { id: string };
           const body = args[1] === 'claim' ? {} : { epoch: Number(args[3]) };
           return JSON.stringify(await apiOk(url, workerToken, `work/${target.id}/${args[1]}`, { method: 'POST', body }));
         }
         if (command === process.execPath && args[0] === launcher && args[1] === 'worktree' && !(args[2] === 'GY-9901' && args[3] === '1')) {
-          const workerToken = (await readFile(options!.env!.GRAPHYARD_TOKEN_FILE!, 'utf8')).trim();
-          const hostId = options!.env!.GRAPHYARD_HOST_ID!;
+          const workerToken = (await readFile(options!.env!.MAINWORKS_TOKEN_FILE!, 'utf8')).trim();
+          const hostId = options!.env!.MAINWORKS_HOST_ID!;
           const workerApi: CliContext['api'] = (path, data) => apiOk(url, workerToken, path, { method: data === undefined ? 'GET' : 'POST', body: data });
           const target = await workerApi(`work/${encodeURIComponent(args[2]!)}`);
           let printed = '';
@@ -151,7 +151,7 @@ test('integration:dispatch-worktree-failure-isolated — git refuses the highest
   await readyItem('GY-9902', 1);
   // Something already sits where GY-9901's first two worktrees go, so the real `git worktree add` refuses them.
   // A released attempt's epoch is never reused (GY-3905), so each retry claims the next number.
-  const occupied = [1, 2].map(epoch => join(root, '.graphyard', 'worktrees', `GY-9901-${epoch}`));
+  const occupied = [1, 2].map(epoch => join(root, '.mainworks', 'worktrees', `GY-9901-${epoch}`));
   for (const path of occupied) { await mkdir(path, { recursive: true }); await writeFile(join(path, 'left-behind.txt'), 'x\n'); }
   const attempts = () => state.launchBackoff[`claude:${broken}`]?.failures ?? 0;
 
@@ -170,7 +170,7 @@ test('integration:dispatch-worktree-failure-isolated — git refuses the highest
   assert.match(reason, /fatal: '.*GY-9901-1' already exists/, 'git\'s own stderr survives the bound');
   // The recorded dispatch failure names the CLI that ran the worktree command: this checkout's launcher, a release by its commit.
   assert.ok(state.actions[`dispatch:${broken}:0`].detail.includes(`could not be created (CLI ${launcher}): Git worktree creation failed: `));
-  assert.match(worktreeFailure('GY-1', 2, { stderr: 'fatal: no' }, `/install/.graphyard/cli-releases/${'ab12'.repeat(10)}/bin/graphyard.mjs`), /could not be created \(CLI ab12ab12ab12\): fatal: no$/, 'a released CLI is named by its commit');
+  assert.match(worktreeFailure('GY-1', 2, { stderr: 'fatal: no' }, `/install/.mainworks/cli-releases/${'ab12'.repeat(10)}/bin/mainworks.mjs`), /could not be created \(CLI ab12ab12ab12\): fatal: no$/, 'a released CLI is named by its commit');
 
   // Inside the back-off the item is not relaunched; once it expires the retry claims again and fails the same way.
   skew += 5_000; await cycle(state);

@@ -37,7 +37,7 @@ export async function run(c: Ctx) {
   // Reassignment discards whatever assignment still stood: its end is recorded here, the
   // last moment it is visible, and the item is claimable again.
   preserveAssignment(work);
-  if (work.lease) await record(db, work, 'graphyard', 'lease.expired', { details: { owner: work.lease.owner, epoch: work.lease.epoch, expiresAt: work.lease.expiresAt, submission: work.submission, cause: 'rework', at: now.toISOString() } });
+  if (work.lease) await record(db, work, 'mainworks', 'lease.expired', { details: { owner: work.lease.owner, epoch: work.lease.epoch, expiresAt: work.lease.expiresAt, submission: work.submission, cause: 'rework', at: now.toISOString() } });
   recordRework(work, now);
   work.lease = null;
   // Reopening implementation is the authorized recovery for send-back.

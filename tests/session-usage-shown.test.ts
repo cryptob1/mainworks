@@ -28,17 +28,17 @@ const iso = (at: number) => new Date(at).toISOString();
 
 async function fixture() {
   const directory = await temporaryDirectory('session-usage-shown');
-  const config = loopConfig({ credentialFile: join(directory, 'coordinator.token'), cliPath: '/bin/graphyard', hostId: 'test-host', masterAgentName: 'master', run: { masterHeartbeatMinutes: 240 } });
+  const config = loopConfig({ credentialFile: join(directory, 'coordinator.token'), cliPath: '/bin/mainworks', hostId: 'test-host', masterAgentName: 'master', run: { masterHeartbeatMinutes: 240 } });
   let now = start, pressure = 2;
   // Four sessions on a 24-core host, a 6-core share each: the greedy one runs 14 cores, the others one each.
-  const rates: Record<string, number> = { 'graphyard-run-greedy.scope': 14, 'graphyard-watch-1-a.scope': 1, 'graphyard-watch-2-b.scope': 1, 'graphyard-watch-3-c.scope': 1 };
+  const rates: Record<string, number> = { 'mainworks-run-greedy.scope': 14, 'mainworks-watch-1-a.scope': 1, 'mainworks-watch-2-b.scope': 1, 'mainworks-watch-3-c.scope': 1 };
   const usec: Record<string, number> = Object.fromEntries(Object.keys(rates).map(unit => [unit, 0]));
   const scopes = (): SessionScope[] => Object.keys(rates).map(unit => ({ unit, usec: usec[unit]!, memory: (unit.includes('greedy') ? 3 : 1) * gib, memoryShare: 16 * gib }));
   const effects = loopEffects({
     snapshot: async () => ({ work: [], now: iso(now) }), agents: () => [{ name: 'master', pane_id: 'pM', agent_status: 'working' }], herdr: undefined,
     masterSession: { wake: async () => {}, launch: async () => ({ agentName: 'master', pane: 'pM', runtime: 'codex', account: 'account', session: 'registered-master' }) },
     cpuPressure: async () => ({ pressure: `some avg10=${pressure}.00 avg60=${pressure}.00 avg300=${pressure}.00 total=1\n`, stat: null }),
-    sessionScopes: scopes, sessionName: unit => unit === 'graphyard-run-greedy.scope' ? 'reviewer-GY-7' : undefined, cores: () => 24,
+    sessionScopes: scopes, sessionName: unit => unit === 'mainworks-run-greedy.scope' ? 'reviewer-GY-7' : undefined, cores: () => 24,
   });
   const state = emptyDaemonState(config), logged: string[] = [];
   return { state, logged,
@@ -67,15 +67,15 @@ test('e2e:session-usage-shown — master status and the Workers page list each l
   const report = await yard.status() as any;
   assert.deepEqual(report.sessionUsage.map((entry: any) => [entry.session, entry.use]), [
     ['reviewer-GY-7', 'CPU 14.0 cores, share 6 · memory 3.0 GiB, share 16.0 GiB'],
-    ['graphyard-watch-1-a.scope', 'CPU 1.0 cores, share 6 · memory 1.0 GiB, share 16.0 GiB'],
-    ['graphyard-watch-2-b.scope', 'CPU 1.0 cores, share 6 · memory 1.0 GiB, share 16.0 GiB'],
-    ['graphyard-watch-3-c.scope', 'CPU 1.0 cores, share 6 · memory 1.0 GiB, share 16.0 GiB'],
+    ['mainworks-watch-1-a.scope', 'CPU 1.0 cores, share 6 · memory 1.0 GiB, share 16.0 GiB'],
+    ['mainworks-watch-2-b.scope', 'CPU 1.0 cores, share 6 · memory 1.0 GiB, share 16.0 GiB'],
+    ['mainworks-watch-3-c.scope', 'CPU 1.0 cores, share 6 · memory 1.0 GiB, share 16.0 GiB'],
   ]);
   // The loop's coordination read carries them to the control plane, which serves them to the Workers page.
   const html = page(yard);
   assert.match(html, /Session usage/);
   assert.match(html, /reviewer-GY-7.*14\.0 cores.*share 6.*3\.0 GiB.*share 16\.0 GiB/s);
-  assert.match(html, /graphyard-watch-1-a\.scope.*1\.0 cores.*share 6.*1\.0 GiB.*share 16\.0 GiB/s);
+  assert.match(html, /mainworks-watch-1-a\.scope.*1\.0 cores.*share 6.*1\.0 GiB.*share 16\.0 GiB/s);
 });
 
 test('e2e:session-usage-shown — the overload alarm stays quiet while the machine is not saturated, even for a session far over its share or alone on an idle machine', async () => {
@@ -83,7 +83,7 @@ test('e2e:session-usage-shown — the overload alarm stays quiet while the machi
   await yard.cycle();
   for (let cycles = 0; cycles < 10; cycles++) { yard.advance(1); await yard.cycle(); }
   assert.deepEqual(alarms(yard), [], 'ten minutes far over its share of an unsaturated machine: no alarm');
-  yard.only('graphyard-run-greedy.scope');
+  yard.only('mainworks-run-greedy.scope');
   for (let cycles = 0; cycles < 10; cycles++) { yard.advance(1); await yard.cycle(); }
   assert.equal(yard.state.sessions[0]!.cpuShare, 24, 'a lone session\'s share is the whole machine');
   assert.deepEqual(alarms(yard), []);
@@ -110,7 +110,7 @@ test('e2e:session-usage-shown — on a saturated machine, a session using far mo
   assert.match(attention[0].text, /Overload: Session reviewer-GY-7 has used far more than its share of a saturated machine for 6 min/);
   const html = page(yard);
   assert.match(html, /role="alert" data-overload="reviewer-GY-7">Overload: Session reviewer-GY-7 has used far more than its share/);
-  assert.doesNotMatch(html, /data-overload="graphyard-watch/);
+  assert.doesNotMatch(html, /data-overload="mainworks-watch/);
   // The pressure falls: the alarm clears.
   yard.saturate(10); yard.advance(1); await yard.cycle();
   assert.ok(!(await yard.status() as any).attention.some((line: any) => /Overload/.test(line.text)));

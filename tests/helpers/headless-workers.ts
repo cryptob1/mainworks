@@ -36,12 +36,12 @@ import { Store } from '../../src/store.js';
 // tests/headless-workers-registry-kinds.test.ts): a merge trial bounds one file at five minutes
 // (tests/helpers/bounded-tests.mjs), and the whole matrix at the trial host's own pace overruns
 // that bound while either half stays well inside it.
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
 const worker: Principal = { id: 'worker-a', role: 'worker' };
 const reader: Principal = { id: 'reader', role: 'reader' } as Principal;
 const token = (principal: Principal) => `${principal.id}-token-${'x'.repeat(32)}`;
 const now = () => new Date().toISOString();
-const launcher = fileURLToPath(new URL('../../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../../bin/mainworks.mjs', import.meta.url));
 
 /** Everything one matrix file's tests share: its control plane, fixture directories and helpers. */
 export interface HeadlessWorkers {
@@ -92,7 +92,7 @@ export type HeadlessWorkersHandle = () => HeadlessWorkers;
  * one fixture that reads run logs may run at a time (GY-3715).
  */
 export async function headlessWorkers(label: string, leaseSeconds = 120, agentName = 'eng-a', bridge = true): Promise<HeadlessWorkers> {
-  // GY-3627: inheriting NODE_COMPILE_CACHE lets bin/graphyard.mjs load dist/cli.mjs in-process instead of spawning a second Node per CLI call.
+  // GY-3627: inheriting NODE_COMPILE_CACHE lets bin/mainworks.mjs load dist/cli.mjs in-process instead of spawning a second Node per CLI call.
   process.env.NODE_COMPILE_CACHE ??= join(tmpdir(), 'node-compile-cache');
   const storePromise = withDatabase(label, { migrated: true }).then(async created => { await created.init(); return created; });
   let store!: Store;
@@ -101,8 +101,8 @@ export async function headlessWorkers(label: string, leaseSeconds = 120, agentNa
   const bridged = new AbortController();
   let root!: string, bin!: string, scratch!: string, url!: string, herdrCalls!: string, hostId!: string, credentialFile!: string;
   try {
-    await mkdir(join(process.cwd(), '.graphyard'), { recursive: true });
-    scratch = await temporaryDirectory(label, join(process.cwd(), '.graphyard'));
+    await mkdir(join(process.cwd(), '.mainworks'), { recursive: true });
+    scratch = await temporaryDirectory(label, join(process.cwd(), '.mainworks'));
     const [coordDir, binDir, credentials, checkouts] = await Promise.all([
       temporaryDirectory('coordinator', scratch),
       temporaryDirectory('bin', scratch),
@@ -114,7 +114,7 @@ export async function headlessWorkers(label: string, leaseSeconds = 120, agentNa
     credentialFile = join(credentials, 'worker-a.token');
     const [{ git, head }, initializedStore] = await Promise.all([
       // The checkout ignores the layout's state directory, as every install's does (src/onboarding.ts localDirectory).
-      gitRepo({ root, files: { 'README.md': 'Fixture.\n', '.gitignore': '.graphyard/\n' } }),
+      gitRepo({ root, files: { 'README.md': 'Fixture.\n', '.gitignore': '.mainworks/\n' } }),
       storePromise,
       writeFile(join(bin, 'herdr'), `#!/bin/sh\necho "$@" >> ${herdrCalls}\nexit 1\n`, { mode: 0o755 }),
       writeFile(credentialFile, token(worker), { mode: 0o600 }),
@@ -214,7 +214,7 @@ if (${JSON.stringify(entry.failure ?? '')}) { console.error(${JSON.stringify(ent
   execFileSync('git', ['add', '-A']);
   execFileSync('git', ['-c', 'user.name=w', '-c', 'user.email=w@example.invalid', 'commit', '-qm', 'work']);
   const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-  const response = await fetch(process.env.GRAPHYARD_URL + '/api/work/' + key + '/submit', { method: 'POST', headers: { Authorization: 'Bearer ' + process.env.GRAPHYARD_TOKEN, 'Content-Type': 'application/json', 'Idempotency-Key': key + ':' + epoch }, body: JSON.stringify({ epoch: Number(epoch), head }) });
+  const response = await fetch(process.env.MAINWORKS_URL + '/api/work/' + key + '/submit', { method: 'POST', headers: { Authorization: 'Bearer ' + process.env.MAINWORKS_TOKEN, 'Content-Type': 'application/json', 'Idempotency-Key': key + ':' + epoch }, body: JSON.stringify({ epoch: Number(epoch), head }) });
   console.log('submitted ' + head + ' ' + response.status);
 })();
 `, { mode: 0o755 }),
@@ -241,15 +241,15 @@ if (${JSON.stringify(entry.failure ?? '')}) { console.error(${JSON.stringify(ent
     const inProcessWorkerCommand: Parameters<typeof prepareWorkerLaunch>[3] = async (command, args, options) => {
       if (command === 'git' && args[0] === 'fetch') return '';
       if (command === process.execPath && args[0] === launcher && (args[1] === 'claim' || args[1] === 'unclaim')) {
-        const workerToken = (await readFile(options!.env!.GRAPHYARD_TOKEN_FILE!, 'utf8')).trim();
+        const workerToken = (await readFile(options!.env!.MAINWORKS_TOKEN_FILE!, 'utf8')).trim();
         const target = await apiOk(url, workerToken, `work/${encodeURIComponent(args[2]!)}`) as { id: string };
         const endpoint = args[1] === 'claim' ? 'claim' : 'release';
         const body = args[1] === 'claim' ? {} : { epoch: Number(args[3]) };
         return JSON.stringify(await apiOk(url, workerToken, `work/${target.id}/${endpoint}`, { method: 'POST', body }));
       }
       if (command === process.execPath && args[0] === launcher && args[1] === 'worktree') {
-        const workerToken = (await readFile(options!.env!.GRAPHYARD_TOKEN_FILE!, 'utf8')).trim();
-        const workerHostId = options!.env!.GRAPHYARD_HOST_ID!;
+        const workerToken = (await readFile(options!.env!.MAINWORKS_TOKEN_FILE!, 'utf8')).trim();
+        const workerHostId = options!.env!.MAINWORKS_HOST_ID!;
         const workerApi: CliContext['api'] = (path, data) => apiOk(url, workerToken, path, { method: data === undefined ? 'GET' : 'POST', body: data });
         const target = await workerApi(`work/${encodeURIComponent(args[2]!)}`);
         let printed = '';

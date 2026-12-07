@@ -1,3 +1,4 @@
+import { legacyName } from '../bin/legacy-names.mjs';
 import { execFileSync } from 'node:child_process';
 import { runChild } from './child-runner.js';
 import { accessSync, constants as fsConstants, existsSync } from 'node:fs';
@@ -43,15 +44,15 @@ export function assertRepository(repository: string | null, configured: unknown)
 export interface ScanInput { files: string[]; contents: Record<string, string>; truncated?: { seen: number; skipped: number } }
 
 const workflowFile = /^\.github\/workflows\/[^/]+\.ya?ml$/;
-const deliveryWorkflowFile = '.github/workflows/graphyard-delivery.yml';
-const deliveryGateJob = 'graphyard-gate';
+const deliveryWorkflowFile = '.github/workflows/mainworks-delivery.yml';
+const deliveryGateJob = 'mainworks-gate';
 // Skip runtime/build/VCS directories so bounded scans never choke on .claude worktrees or dependencies.
-const scanExcluded = new Set(['.git', '.graphyard', '.mainworks', '.claude', 'node_modules', 'dist', 'build', 'coverage', 'vendor', 'venv', '.venv', '__pycache__', 'test-results', 'playwright-report']);
+const scanExcluded = new Set(['.git', '.mainworks', `.${legacyName}`, '.claude', 'node_modules', 'dist', 'build', 'coverage', 'vendor', 'venv', '.venv', '__pycache__', 'test-results', 'playwright-report']);
 const scanInteresting: RegExp[] = [
   /^(?:.+\/)?package\.json$/, /^pnpm-workspace\.yaml$/, /^pyproject\.toml$/, /^requirements(?:-dev)?\.txt$/, /^setup\.(?:py|cfg)$/, /^Pipfile$/, /^tox\.ini$/,
   /^Dockerfile(?:\.[^/]*)?$/, /^(?:docker-)?compose\.ya?ml$/, /^railway\.(?:json|toml)$/, /^vercel\.json$/, /^fly\.toml$/, /^netlify\.toml$/,
   /^\.nojekyll$/, /^CNAME$/, /^index\.html$/, /^\.env\.example$/, /^pytest\.ini$/, /^conftest\.py$/,
-  workflowFile, /^mainworks\.json$/, /^graphyard\.json$/, /^e2e\/cases\/[^/]+\.json$/,
+  workflowFile, /^mainworks\.json$/, /^mainworks\.json$/, /^e2e\/cases\/[^/]+\.json$/,
 ];
 const scanLimits = { files: 5000, depth: 6, bytes: 262_144, plainFilesPerDirectory: 500 };
 
@@ -370,7 +371,7 @@ function classifyChecks(input: ScanInput, stack: StackDetection = detectStack(in
   return { preMerge: preMerge.slice(0, 20), perCandidate: perCandidate.slice(0, 20) };
 }
 
-/** Proposes delivery policy from committed graphyard.json, classified checks, deploy target, and overrides. */
+/** Proposes delivery policy from committed mainworks.json, classified checks, deploy target, and overrides. */
 export function proposeDelivery(
   input: ScanInput,
   deploy: DeployDetection,

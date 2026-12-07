@@ -1,6 +1,6 @@
 // Concern: GY-3275 — a managed repository extends the trial image with its own toolchain.
-// A repository may commit `graphyard.trial.Dockerfile`, whose `FROM` names the build arg
-// `GRAPHYARD_TRIAL_IMAGE`: it layers the repository's toolchain over the image Mainworks runs
+// A repository may commit `mainworks.trial.Dockerfile`, whose `FROM` names the build arg
+// `MAINWORKS_TRIAL_IMAGE`: it layers the repository's toolchain over the image Mainworks runs
 // trials in. The merge writer builds it from the trial's base tip (and a head that edits the file
 // from that head too, see runTrialAttempt) and caches the built image by the file's digest and the base
 // image, so two trials of one base build it once (a change the file does not name, a COPY the
@@ -13,8 +13,8 @@ import { dockerEnvironment } from '../compose-preview.js';
 import { imageLock, withHostLock } from '../host-lock.js';
 import { trialImage } from './trial-container.js';
 
-/** The file a repository commits to extend the trial image; its `FROM` names the build arg `GRAPHYARD_TRIAL_IMAGE`. */
-export const trialDockerfile = 'graphyard.trial.Dockerfile';
+/** The file a repository commits to extend the trial image; its `FROM` names the build arg `MAINWORKS_TRIAL_IMAGE`. */
+export const trialDockerfile = 'mainworks.trial.Dockerfile';
 /** Where a repository's extended trial image is tagged, beside the trial images the leftovers report already counts. */
 export const repositoryTrialImageRepository = 'mainworks-trial-repo';
 
@@ -32,9 +32,9 @@ export class TrialRepositoryImageError extends Error {
 }
 
 /**
- * The image this repository's trials run in (GY-3275): its `graphyard.trial.Dockerfile` at `tip`
+ * The image this repository's trials run in (GY-3275): its `mainworks.trial.Dockerfile` at `tip`
  * built over the base trial image through the
- * build arg `GRAPHYARD_TRIAL_IMAGE` and tagged by the file's digest and the base image, so a second
+ * build arg `MAINWORKS_TRIAL_IMAGE` and tagged by the file's digest and the base image, so a second
  * trial of the same base reuses the built image (`docker image inspect`). A repository that commits
  * no file runs the standard image (null) and nothing is built. A build that fails throws
  * `TrialRepositoryImageError`: the trial host's fault for the base tip, the head's own for its edit.
@@ -68,7 +68,7 @@ export async function repositoryTrialImage(input: {
     input.log?.(`building ${trialDockerfile} of ${input.tip.slice(0, 12)} as ${tag} over ${base}`);
     await input.run('git', ['-C', input.root, 'worktree', 'add', '--detach', context, input.tip], { timeoutMs: input.timeoutMs });
     try {
-      await docker(['build', '--build-arg', `GRAPHYARD_TRIAL_IMAGE=${base}`, '--file', join(context, trialDockerfile), '--tag', tag, context]);
+      await docker(['build', '--build-arg', `MAINWORKS_TRIAL_IMAGE=${base}`, '--file', join(context, trialDockerfile), '--tag', tag, context]);
       return tag;
     } catch (error) {
       if ((error as { timedOut?: boolean }).timedOut) throw error; // the trial's deadline ended it, not the Dockerfile

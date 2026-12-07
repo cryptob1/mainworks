@@ -1,3 +1,4 @@
+import { legacyName, legacyPrefix } from "../bin/legacy-names.mjs";
 import { main } from '../src/cli/index.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -34,15 +35,15 @@ import { workFixture } from './helpers/work-fixture.js';
 import { withEnv } from './helpers/env.js';
 
 // GY-3594: an install created before the rename keeps running after it deploys, with no manual
-// step. The old layout is seeded in a temporary home — the config directory ~/.config/graphyard,
-// the loop unit graphyard-master.service and the trial image graphyard-trial:local — and the
+// step. The old layout is seeded in a temporary home — the config directory ~/.config/mainworks,
+// the loop unit mainworks-master.service and the trial image mainworks-trial:local — and the
 // renamed code still finds each, answers status through the old launcher and dispatches one item
 // into the old worktree path. Harness as tests/upgrade-keeps-old-names.test.ts: the real
 // control plane, registry, loop cycle and headless dispatch, with a stand-in model executable.
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
+const coordinator: Principal = { id: (legacyName + "-master"), role: 'coordinator' };
 const worker: Principal = { id: 'worker-a', role: 'worker' };
 const token = (principal: Principal) => `${principal.id}-token-${'x'.repeat(32)}`;
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 let store: Store, registry: AgentRegistry;
 let root: string, url: string, runtimeHome: string;
 // The loop's clock runs `skew` ahead of the control plane's, so a back-off expires without the test waiting it out.
@@ -51,8 +52,8 @@ let bin: string;
 
 useTestStore('upgrade-keeps-old-names', { storeOptions: { migrated: true }, leaseSeconds: 3600, credentials: [coordinator, worker].map(principal => ({ ...principal, token: token(principal) })) }, async ctx => {
   ({ store, url } = ctx);
-  await mkdir(join(process.cwd(), '.graphyard'), { recursive: true });
-  const scratch = await temporaryDirectory('upgrade-keeps-old-names', join(process.cwd(), '.graphyard'));
+  await mkdir(join(process.cwd(), ("." + legacyName)), { recursive: true });
+  const scratch = await temporaryDirectory('upgrade-keeps-old-names', join(process.cwd(), ("." + legacyName)));
   // Let the old launcher load the built CLI directly, as the trial's warmed
   // NODE_COMPILE_CACHE does, instead of spawning another Node process.
   process.env.NODE_COMPILE_CACHE ??= await temporaryDirectory('compile-cache', scratch);
@@ -64,6 +65,7 @@ useTestStore('upgrade-keeps-old-names', { storeOptions: { migrated: true }, leas
   git('update-ref', 'refs/remotes/origin/main', git('rev-parse', 'HEAD'));
   process.env.PATH = `${bin}:${process.env.PATH}`;
   const credentials = await temporaryDirectory('credentials', scratch);
+  await mkdir(join(root, `.${legacyName}`), { recursive: true });
   await setupMaster(root, { url, token: token(coordinator), cliPath: launcher, credentialDirectory: credentials, run: { worktreeRoot: await temporaryDirectory('checkouts', scratch) } });
   const credentialFile = join(credentials, 'worker-a.token');
   await writeFile(credentialFile, token(worker), { mode: 0o600 });
@@ -82,7 +84,7 @@ const [, key, epoch] = /complete (GY-\\d+) (\\d+) --head/.exec(process.argv.slic
   execFileSync('git', ['add', '-A']);
   execFileSync('git', ['-c', 'user.name=w', '-c', 'user.email=w@example.invalid', 'commit', '-qm', 'work']);
   const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-  await fetch(process.env.GRAPHYARD_URL + '/api/work/' + key + '/submit', { method: 'POST', headers: { Authorization: 'Bearer ' + process.env.GRAPHYARD_TOKEN, 'Content-Type': 'application/json', 'Idempotency-Key': key + ':' + epoch }, body: JSON.stringify({ epoch: Number(epoch), head }) });
+  await fetch(process.env.${legacyPrefix}_URL + '/api/work/' + key + '/submit', { method: 'POST', headers: { Authorization: 'Bearer ' + process.env.${legacyPrefix}_TOKEN, 'Content-Type': 'application/json', 'Idempotency-Key': key + ':' + epoch }, body: JSON.stringify({ epoch: Number(epoch), head }) });
 })();
 `, { mode: 0o755 });
   runtimeHome = home;
@@ -138,17 +140,17 @@ const running = () => liveRuns().filter(entry => entry.role === 'worker').map(en
 
 test('integration:upgrade-keeps-old-names — an install from before the rename keeps its config directory, loop unit, trial image and worktree paths: status and one dispatch succeed after the upgrade', async () => {
   const home = await temporaryDirectory('upgrade-keeps-old-names-home');
-  await withEnv({ HOME: home, GRAPHYARD_CONFIG_HOME: undefined, GRAPHYARD_TRIAL_IMAGE: undefined }, async () => {
-    // The old layout: the install record under ~/.config/graphyard, the legacy loop unit running this checkout, and the trial image under its old tag.
-    const oldConfig = join(home, '.config', 'graphyard', 'owner-project');
+  await withEnv({ HOME: home, [legacyPrefix + "_CONFIG_HOME"]: undefined, [legacyPrefix + "_TRIAL_IMAGE"]: undefined }, async () => {
+    // The old layout: the install record under ~/.config/mainworks, the legacy loop unit running this checkout, and the trial image under its old tag.
+    const oldConfig = join(home, '.config', (legacyName), 'owner-project');
     await mkdir(oldConfig, { recursive: true });
     await writeFile(join(oldConfig, 'install.json'), JSON.stringify({ version: 1, installId: 'owner-project', repository: 'owner/project', provider: 'compose', baseBranch: 'main', url,
-      deployment: { local: true, port: 4310, image: 'graphyard-local:owner-project' }, createdAt: '2026-11-01T00:00:00.000Z', updatedAt: '2026-11-01T00:00:00.000Z' }), { mode: 0o600 });
+      deployment: { local: true, port: 4310, image: (legacyName + "-local:owner-project") }, createdAt: '2026-11-01T00:00:00.000Z', updatedAt: '2026-11-01T00:00:00.000Z' }), { mode: 0o600 });
     const units = join(home, '.config', 'systemd', 'user');
     await mkdir(units, { recursive: true });
-    await writeFile(join(units, 'graphyard-master.service'), `[Service]\nWorkingDirectory=${root}\nExecStart=/usr/bin/node ${root}/bin/graphyard.mjs master run\n`);
+    await writeFile(join(units, (legacyName + "-master.service")), `[Service]\nWorkingDirectory=${root}\nExecStart=/usr/bin/node ${root}/bin/${legacyName}.mjs master run\n`);
     const images = join(home, 'docker-images'), dockerLog = join(home, 'docker.log');
-    await writeFile(images, 'graphyard-trial:local\n');
+    await writeFile(images, (legacyName + "-trial:local\n"));
     await writeFile(join(bin, 'docker'), `#!/bin/sh
 echo "$*" >> ${dockerLog}
 case "$1 $2" in
@@ -162,12 +164,12 @@ esac
     // The config directory, unit and image are found where the old install left them.
     assert.equal(installDirectory('owner-project'), oldConfig);
     const record = await readInstallRecord(installDirectory('owner-project'));
-    assert.deepEqual([record?.repository, record?.deployment?.image], ['owner/project', 'graphyard-local:owner-project']);
+    assert.deepEqual([record?.repository, record?.deployment?.image], ['owner/project', (legacyName + "-local:owner-project")]);
     assert.deepEqual(readInstallUnits(root, units, home), legacyInstallUnits);
-    assert.equal(legacyInstallUnits.master, 'graphyard-master.service');
+    assert.equal(legacyInstallUnits.master, (legacyName + "-master.service"));
     await ensureTrialImage(root);
     const docker = await readFile(dockerLog, 'utf8');
-    assert.match(docker, new RegExp(`^tag graphyard-trial:local ${trialContainerImage}$`, 'm'), 'the old trial image is taken under the new name');
+    assert.match(docker, new RegExp(`^tag ${legacyName}-trial:local ${trialContainerImage}$`, 'm'), 'the old trial image is taken under the new name');
     assert.doesNotMatch(docker, /build|pull/, 'nothing is rebuilt or pulled');
 
     // One dispatch: the loop claims the ready item and its worker runs in the old worktree path.
@@ -177,13 +179,13 @@ esac
     const leased = await item('GY-9911');
     assert.deepEqual([leased.epoch, !!leased.lease], [1, true]);
     const worktree = leased.workspaces.at(-1)!;
-    assert.match(worktree.path, /\/\.graphyard\/worktrees\/GY-9911-1$/);
-    assert.equal(worktree.branch, 'graphyard/gy-9911-1');
+    assert.match(worktree.path, new RegExp("\\/\\." + legacyName + "\\/worktrees\\/GY-9911-1$", ""));
+    assert.equal(worktree.branch, 'mainworks/gy-9911-1');
     assert.ok(existsSync(worktree.path));
 
-    // Status answers through the old launcher, bin/graphyard.mjs.
-    const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(GRAPHYARD|MAINWORKS)_/.test(name)));
-    const status = JSON.parse((await promisify(execFile)(process.execPath, [launcher, 'status', 'GY-9911'], { cwd: root, encoding: 'utf8', env: { ...cleanEnv, HOME: home, GRAPHYARD_TOKEN_FILE: '', GRAPHYARD_URL: url, GRAPHYARD_TOKEN: token(coordinator) } })).stdout);
+    // Status answers through the old launcher, bin/mainworks.mjs.
+    const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !new RegExp("^(" + legacyPrefix + "|MAINWORKS)_", "").test(name)));
+    const status = JSON.parse((await promisify(execFile)(process.execPath, [launcher, 'status', 'GY-9911'], { cwd: root, encoding: 'utf8', env: { ...cleanEnv, HOME: home, [legacyPrefix + "_TOKEN_FILE"]: '', [legacyPrefix + "_URL"]: url, [legacyPrefix + "_TOKEN"]: token(coordinator) } })).stdout);
     assert.deepEqual([status.key, status.epoch], ['GY-9911', 1]);
 
     await writeFile(join(runtimeHome, 'release-GY-9911'), '');

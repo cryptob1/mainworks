@@ -27,11 +27,11 @@ import { api, apiOk } from './helpers/api.js';
 import { registryApplyFixture } from './helpers/registry-fixture.js';
 
 const exec = promisify(execFile);
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 
 // GY-3593: a caretaker keeps each install healthy on a schedule, separate from the master that builds.
 
-const config = (url = 'http://127.0.0.1:9', credentialFile = '/outside/coordinator.token'): MasterConfig => loopConfig({ url, credentialFile, cliPath: '/bin/graphyard', repository: 'owner/caretaker', hostId: 'care-host', masterAgentName: 'graphyard-master-care' });
+const config = (url = 'http://127.0.0.1:9', credentialFile = '/outside/coordinator.token'): MasterConfig => loopConfig({ url, credentialFile, cliPath: '/bin/mainworks', repository: 'owner/caretaker', hostId: 'care-host', masterAgentName: 'mainworks-master-care' });
 
 test('unit:caretaker-runs-once-per-interval — one run starts per 30 minutes, none while one is live, and a run with no account is skipped with its reason', async () => {
   const at = Date.parse('2026-11-21T12:00:00Z');
@@ -117,7 +117,7 @@ test('e2e:caretaker-report-on-home — a caretaker pass makes a held account tha
   let caretakerToken = '';
   const directory = await temporaryDirectory('caretaker-run'), tokenFile = join(directory, 'caretaker.token');
   const cli = async (...args: string[]) => JSON.parse((await exec(process.execPath, [launcher, ...args], { cwd: directory,
-    env: { ...process.env, GRAPHYARD_URL: url, GRAPHYARD_TOKEN_FILE: tokenFile, GRAPHYARD_TOKEN: undefined, GRAPHYARD_REQUEST_ID: undefined } })).stdout);
+    env: { ...process.env, MAINWORKS_URL: url, MAINWORKS_TOKEN_FILE: tokenFile, MAINWORKS_TOKEN: undefined, MAINWORKS_REQUEST_ID: undefined } })).stdout);
   const stubAgent = async () => {
     const lines: string[] = [];
     for (const account of (await cli('caretaker', 'registry')).accounts.filter((entry: any) => entry.quota !== 'available')) {

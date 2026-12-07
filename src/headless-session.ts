@@ -308,7 +308,7 @@ export async function startHeadlessSession<T>(input: HeadlessSession<T>): Promis
 
 /** GY-3405, GY-4131: `mainworks host session` words that run a session on an added host with optional local fallback. */
 export function remoteSessionWords(host: string, cli: string, launch: Pick<HeadlessAccountLaunch, 'kind' | 'environment' | 'contract' | 'loginHome'> & { wrapper: readonly string[] }, localArgv: string[] | null, record: string): string[] {
-  const forwarded = Object.keys(launch.environment).filter(name => !['GRAPHYARD_TOKEN_FILE', 'GRAPHYARD_TOKEN', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'PATH'].includes(name));
+  const forwarded = Object.keys(launch.environment).filter(name => !['MAINWORKS_TOKEN_FILE', 'MAINWORKS_TOKEN', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'PATH'].includes(name));
   const loginFlags = launch.loginHome
     ? ['--login-home-url', launch.loginHome.url, '--login-home-host', launch.loginHome.host, '--login-home-account', launch.loginHome.account, '--login-home-dir', launch.loginHome.home, '--login-home-token-file', launch.loginHome.tokenFile, '--session-id', launch.loginHome.sessionId, '--holder', launch.loginHome.holder, ...(launch.loginHome.factory ? ['--factory', launch.loginHome.factory] : []), ...(launch.loginHome.homeVariable ? ['--login-home-var', launch.loginHome.homeVariable] : [])]
     : [];
@@ -324,8 +324,8 @@ const sessionFile = 'session.json';
 const runLogName = 'log.jsonl';
 /**
  * GY-5069: the file a worker session's first Mainworks CLI request writes, so a quick exit with no call is told
- * apart. It sits in the session's own worktree, under the directory its install's layout ignores (`.graphyard` or
- * `.mainworks`): the one place a confined session can write, since its confinement binds the worktree writable and the
+ * apart. It sits in the session's own worktree, under the directory its install's layout ignores (`.mainworks`, or an
+ * older install's own name): the one place a confined session can write, since its confinement binds the worktree writable and the
  * install's state directory read-only, and where Git never shows it, a worker's `git add -A` never stages it and a build
  * machine's mirror clean never removes it.
  */
@@ -418,7 +418,7 @@ export async function startHeadlessWorker(input: HeadlessWorker): Promise<{ id: 
   const id = randomUUID(), directory = resolve(workerRunsDirectory(input.root), id);
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   // GY-5069: the mark rides to the supervisor, which hands it to the agent alone; its own startup calls carry none.
-  const env = runEnvironment(process.env, { ...launch.environment, GRAPHYARD_RUN_LOG: join(directory, runLogName), GRAPHYARD_AGENT_CLI_MARK: cliCallMark(input.directory, input.root, input.epoch), GRAPHYARD_E2E_SERVE_PORT: String(await freePort()) });
+  const env = runEnvironment(process.env, { ...launch.environment, MAINWORKS_RUN_LOG: join(directory, runLogName), MAINWORKS_AGENT_CLI_MARK: cliCallMark(input.directory, input.root, input.epoch), MAINWORKS_E2E_SERVE_PORT: String(await freePort()) });
   const request = input.session ? input.prompt : launch.request;
   const { stdin, promptFile } = promptDelivery(launch, request, directory);
   const remoteBase = input.remote && stdin === undefined && !promptFile

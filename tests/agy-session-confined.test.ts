@@ -28,7 +28,7 @@ test('unit:agy-session-works-confined — a confined agy session reads its login
   // Imported here, so a tree without agySmoke fails this case rather than the file.
   const { agySmoke } = await import('../src/runner/roles.js') as any;
   const base = await temporaryDirectory('agy-confined');
-  const root = join(base, 'checkout'), session = join(root, '.graphyard', 'worktrees', 'GY-3108-1'), home = join(base, 'antigravity-cli');
+  const root = join(base, 'checkout'), session = join(root, '.mainworks', 'worktrees', 'GY-3108-1'), home = join(base, 'antigravity-cli');
   mkdirSync(session, { recursive: true }); mkdirSync(home, { recursive: true });
   writeFileSync(join(home, 'antigravity-oauth-token'), 'token');
 

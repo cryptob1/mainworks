@@ -18,7 +18,7 @@ import { workFixture } from './helpers/work-fixture.js';
 // merges through the production merge port; the trial itself is stood in for as passing.
 
 const identity = { GIT_AUTHOR_NAME: 'Someone', GIT_AUTHOR_EMAIL: 'someone@example.com', GIT_COMMITTER_NAME: 'Someone', GIT_COMMITTER_EMAIL: 'someone@example.com', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
-const config = loopConfig({ cliPath: '/bin/graphyard', run: { mergeWriter: { deployKeyFile: '/keys/deploy' } } });
+const config = loopConfig({ cliPath: '/bin/mainworks', run: { mergeWriter: { deployKeyFile: '/keys/deploy' } } });
 const delivered = 'e2e/cases/delivered.json', other = 'e2e/cases/other.json';
 
 /** Merges a head onto a base holding two delivered cases, `change` being the head's own commit. */
@@ -37,7 +37,7 @@ async function merge(type: Work['type'], proofs: string[], change: (root: string
   const passing = Object.fromEntries(proofs.map(proof => [proof, { executed: 1, failed: 0 }]));
   const ports = mergePortsFixture({ now: () => Date.parse('2030-01-01T00:00:00Z'), fetch: async () => base, merge: reads.merge,
     trial: async () => ({ build: 'pass', tests: { passed: 1, failed: [], files: 1 }, durationMs: 1, logTail: '', files: [], proofs: passing }) });
-  return mergeOne(ports, workFixture({ id: 'w-3168', key: 'GY-3168', type, title: 'grow', candidate: { sha: head, baseSha: base, pr: 1, branch: 'graphyard/gy-3168-1', author: 'worker' }, submission: { epoch: 1, pr: 1 }, criteria: [{ id: 'AC-1', text: 'it grows', proofs }] }));
+  return mergeOne(ports, workFixture({ id: 'w-3168', key: 'GY-3168', type, title: 'grow', candidate: { sha: head, baseSha: base, pr: 1, branch: 'mainworks/gy-3168-1', author: 'worker' }, submission: { epoch: 1, pr: 1 }, criteria: [{ id: 'AC-1', text: 'it grows', proofs }] }));
 }
 
 const named = ['e2e:delivered', 'e2e:added'];

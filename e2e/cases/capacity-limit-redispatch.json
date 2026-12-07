@@ -18,7 +18,7 @@
           "includes": {
             "id": "capacity-limit-redispatch",
             "revision": 1,
-            "runner": "graphyard-e2e",
+            "runner": "mainworks-e2e",
             "testPath": "e2e/cases/capacity-limit-redispatch.json"
           }
         }

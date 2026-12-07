@@ -1,3 +1,4 @@
+import { migrateBrowserStorage } from '../../bin/legacy-names.mjs';
 import './login.css';
 import { COMMAND_NAME, PRODUCT_NAME } from '../../src/model/product';
 import { sessionExpiredCode } from '../../src/model/refusal';
@@ -12,7 +13,7 @@ import type { Dashboard } from './dashboard';
 export const VERIFY_TIMEOUT_MS = 30_000;
 export const REJECTED_NOTICE = 'That token was not accepted';
 /** The username a password manager stores the token under until the install names itself (GY-4072: then its owner/repository, one entry per install). */
-export const LOGIN_USERNAME = 'graphyard';
+export const LOGIN_USERNAME = 'mainworks';
 /** The tab title: the product, then the repository this install serves once it is known (GY-3306). */
 export const pageTitle = (repository: string | null) => repository ? `${PRODUCT_NAME} · ${repository}` : PRODUCT_NAME;
 /** The repository this install serves, answered without a token so the sign-in form can name it; null when unknown. */
@@ -41,9 +42,12 @@ export async function endedSession(response: Response) {
 /** The one command that signs the human operator in without a token (GY-738, GY-2171). */
 const SIGN_IN_COMMAND = `${COMMAND_NAME} open`;
 /** Where a session a sign-in link opens is kept: it lasts until 180 days unused, so it outlives the browser session a typed token keeps to (GY-2171). */
-export const HUMAN_SESSION_KEY = 'graphyard-token';
+export const HUMAN_SESSION_KEY = 'mainworks-token';
 /** The token this browser holds: a typed one for this browser session, else a sign-in link's human session. */
-export const storedToken = () => sessionStorage.getItem(HUMAN_SESSION_KEY) ?? localStorage.getItem(HUMAN_SESSION_KEY) ?? '';
+export const storedToken = () => {
+  migrateBrowserStorage(sessionStorage); migrateBrowserStorage(localStorage);
+  return sessionStorage.getItem(HUMAN_SESSION_KEY) ?? localStorage.getItem(HUMAN_SESSION_KEY) ?? '';
+};
 /** What an action the local viewer may not take says; the notice beside it offers Sign in. */
 export const SIGN_IN_NEEDED = 'Sign in to do that.';
 /** The sign-in form opens at once for `/?sign-in` and for a sign-in or claim link; otherwise the dashboard first tries the local viewer. */
@@ -193,7 +197,7 @@ export default function LoginPage({ install, token, error, signOut, forget, setE
     history.replaceState(null, '', `${location.pathname}${location.search}`);
     void redeemClaim(code, (input, init) => fetch(input, init)).then(value => {
       if (!value) { setError(CLAIM_REFUSED); return; }
-      sessionEpoch.current++; setError(''); sessionStorage.setItem('graphyard-token', value); setToken(value);
+      sessionEpoch.current++; setError(''); sessionStorage.setItem('mainworks-token', value); setToken(value);
     }, () => setError(CLAIM_REFUSED));
   }, []);
   // With no token, the first read is the local viewer's: a refusal (a proxied or remote address) opens the form.
@@ -213,6 +217,6 @@ export default function LoginPage({ install, token, error, signOut, forget, setE
     return () => { active = false; check.cancel(); clearTimeout(retryTimer); };
   }, [token, attempt, signingIn]);
   const state: LoginState = !token && signingIn ? { kind: 'form' } : unreachable ? { kind: 'unreachable', host, problem: unreachable.problem } : { kind: 'verifying' };
-  const submit = () => { const value = draftToken.trim(); if (!value) { setError('Enter an access token.'); return; } sessionEpoch.current++; setError(''); sessionStorage.setItem('graphyard-token', value); setToken(value); };
+  const submit = () => { const value = draftToken.trim(); if (!value) { setError('Enter an access token.'); return; } sessionEpoch.current++; setError(''); sessionStorage.setItem('mainworks-token', value); setToken(value); };
   return <LoginView state={state} error={error} draftToken={draftToken} setDraftToken={setDraftToken} submit={submit} retry={() => setAttempt(n => n + 1)} useAnotherToken={signOut} linked={linked} install={install}/>;
 }

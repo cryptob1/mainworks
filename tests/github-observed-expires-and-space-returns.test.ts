@@ -194,7 +194,7 @@ test('integration:github-observed-expires-and-space-returns — old github.obser
     heapBytesAfterVacuum,
     `reclaimed FSM space should absorb new writes without growing the events heap (${heapBytesAfterVacuum} -> ${heapBytesAfterReuse})`,
   );
-  const capacity = await readDatabaseCapacity(store.pool, { GRAPHYARD_DATABASE_MAX_BYTES: String(1e9) });
+  const capacity = await readDatabaseCapacity(store.pool, { MAINWORKS_DATABASE_MAX_BYTES: String(1e9) });
   const sizeLine = databaseSizeLine(capacity);
   assert.ok(sizeLine && /of 1\.0 GB/.test(sizeLine), `expected lead status database line, got ${sizeLine}`);
   assert.match(compactionLine(lastCompaction()), /^Compaction ran \d+ min ago:/);

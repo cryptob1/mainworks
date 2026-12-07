@@ -38,7 +38,7 @@ const commitFile = async (cwd: string, name: string, content: string) => {
 
 useTestStore('flow-release-to-live', { repository, credentials: [{ ...admin, token: adminToken }, { id: 'master', role: 'coordinator', token: coordinatorToken }] }, async ctx => {
   ({ root: repoRoot } = await gitRepo({ label: 'flow-release-to-live-repo', files: { 'base.txt': 'base\n' }, message: 'add base.txt' }));
-  restoreEnv = patchEnv({ GRAPHYARD_REPOSITORY_ROOT: repoRoot });
+  restoreEnv = patchEnv({ MAINWORKS_REPOSITORY_ROOT: repoRoot });
   ({ store, url } = ctx);
 });
 
@@ -78,7 +78,7 @@ test('integration:flow-release-to-live — live station reports median, p90, sam
   await seedMerged('Second merge', m2, 35);
   const third = await seedMerged('Third merge', m3, 15);
 
-  const stateDir = join(repoRoot, '.graphyard');
+  const stateDir = join(repoRoot, '.mainworks');
   await mkdir(stateDir, { recursive: true });
   await writeFile(join(stateDir, 'deploy-history.jsonl'), [
     JSON.stringify({ commit: base, at: ago(120), repository }),

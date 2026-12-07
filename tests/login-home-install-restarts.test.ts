@@ -12,7 +12,7 @@ import { createLoginHomeClient, ensureLoginHomeTokenFile } from '../src/login-ho
 
 const execFileAsync = promisify(execFile);
 const proof = 'unit:login-home-install-restarts';
-const cliPath = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const cliPath = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 
 async function freePort(): Promise<number> {
   const srv = createServer();
@@ -36,7 +36,7 @@ async function waitForHealth(url: string, timeoutMs = 10_000): Promise<void> {
 
 test(`${proof} — host login-home serve --install restarts an already-running service when the unit changes so the new --home list is in force`, async t => {
   const dir = await temporaryDirectory('gy-5115-install-restart');
-  const dataHome = process.env.MAINWORKS_DATA_HOME ?? process.env.GRAPHYARD_DATA_HOME;
+  const dataHome = process.env.MAINWORKS_DATA_HOME ?? process.env.MAINWORKS_DATA_HOME;
   const binDir = dataHome ? await temporaryDirectory('gy-5115-bin', dataHome) : join(dir, 'bin');
   const fakeHome = join(dir, 'home');
   const homeA = join(dir, 'home-a');
@@ -142,7 +142,6 @@ if (args.includes('enable') && args.includes('--now')) {
     ...process.env,
     HOME: fakeHome,
     MAINWORKS_CONFIG_HOME: configHome,
-    GRAPHYARD_CONFIG_HOME: configHome,
     PATH: `${binDir}:${process.env.PATH}`,
   };
   const url = `http://127.0.0.1:${port}`;

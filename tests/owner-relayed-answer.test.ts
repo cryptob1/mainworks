@@ -22,7 +22,7 @@ useTestStore('owner-relayed-answer', { credentials: [owner, master, worker].map(
 test('e2e:owner-relayed-answer — owner direction relayed by the master is recorded and reversible', async () => {
   const post = (actor: Principal, path: string, body: unknown) => apiOk(url, token(actor), path, { body });
   const read = (path: string) => apiOk(url, token(owner), path);
-  const cli = (...args: string[]) => promisify(execFile)(process.execPath, [resolve('bin/graphyard.mjs'), ...args], { env: { ...process.env, GRAPHYARD_URL: url, GRAPHYARD_TOKEN: token(master), GRAPHYARD_TOKEN_FILE: undefined } });
+  const cli = (...args: string[]) => promisify(execFile)(process.execPath, [resolve('bin/mainworks.mjs'), ...args], { env: { ...process.env, MAINWORKS_URL: url, MAINWORKS_TOKEN: token(master), MAINWORKS_TOKEN_FILE: undefined } });
   let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
   try {
     let work = await lifecycle(engine, owner, { type: 'chore', title: 'Owner decides timing', criteria: [{ id: 'AC-1', text: 'The printer prints a receipt', proofs: ['human:receipt', 'e2e:fixture'] }] }, { claim: worker });

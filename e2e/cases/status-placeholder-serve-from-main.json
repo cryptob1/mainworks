@@ -7,7 +7,7 @@
   "required": false,
   "steps": [{
     "kind": "command",
-    "name": "the Placeholder serve line follows main's graphyard.json",
+    "name": "the Placeholder serve line follows main's mainworks.json",
     "run": "node --import tsx tests/helpers/run-tests.ts tests/status-placeholder-serve-from-main.test.ts",
     "timeoutSeconds": 300
   }]

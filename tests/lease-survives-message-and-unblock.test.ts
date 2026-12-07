@@ -24,7 +24,7 @@ import { loopEffects } from './helpers/loop-fixture.js';
 const admin: Principal = { id: 'fixture-admin', role: 'admin' };
 const worker: Principal = { id: 'worker-a', role: 'worker' };
 const token = (id: string) => `${id}-token-${'x'.repeat(32)}`;
-const cli = resolve('bin/graphyard.mjs');
+const cli = resolve('bin/mainworks.mjs');
 const exec = promisify(execFile);
 
 // GY-3715: the cases run at once, each on its own fixture and agent name, so the file finishes inside 30 seconds.
@@ -78,8 +78,8 @@ describe('lease-survives-message-and-unblock', { concurrency: true }, () => {
       assert.ok(Date.parse(live.lease!.expiresAt) > Date.now());
       assert.ok(Date.parse(live.lease!.expiresAt) > Date.parse(before.lease!.expiresAt));
       const cwd = (await f.started('second')).cwd;
-      const env: NodeJS.ProcessEnv = { ...process.env, GRAPHYARD_URL: f.url, GRAPHYARD_TOKEN: token(worker.id), GRAPHYARD_HOST_ID: f.hostId };
-      delete env.GRAPHYARD_TOKEN_FILE;
+      const env: NodeJS.ProcessEnv = { ...process.env, MAINWORKS_URL: f.url, MAINWORKS_TOKEN: token(worker.id), MAINWORKS_HOST_ID: f.hostId };
+      delete env.MAINWORKS_TOKEN_FILE;
       const result = await exec(process.execPath, [cli, 'sync', work.key], { cwd, env });
       const synced = JSON.parse(result.stdout);
       assert.equal(synced.ok, true);
@@ -105,11 +105,11 @@ describe('lease-survives-message-and-unblock', { concurrency: true }, () => {
     const f = await headlessWorkers('lease-loss-retry', 120, 'eng-b');
     try {
       // End the actual lease before the agent's next heartbeat: the refusal makes it exit 0.
-      const afterWait = `const released = await fetch(process.env.GRAPHYARD_URL + '/api/work/' + key + '/release', {
-        method: 'POST', headers: { Authorization: 'Bearer ' + process.env.GRAPHYARD_TOKEN, 'Content-Type': 'application/json', 'Idempotency-Key': key + ':' + epoch + ':release' }, body: JSON.stringify({ epoch: Number(epoch), cause: 'Fixture ends the lease before the agent exits' }) });
+      const afterWait = `const released = await fetch(process.env.MAINWORKS_URL + '/api/work/' + key + '/release', {
+        method: 'POST', headers: { Authorization: 'Bearer ' + process.env.MAINWORKS_TOKEN, 'Content-Type': 'application/json', 'Idempotency-Key': key + ':' + epoch + ':release' }, body: JSON.stringify({ epoch: Number(epoch), cause: 'Fixture ends the lease before the agent exits' }) });
         if (!released.ok) throw new Error(await released.text());
-        const refused = await fetch(process.env.GRAPHYARD_URL + '/api/work/' + key + '/heartbeat', {
-        method: 'POST', headers: { Authorization: 'Bearer ' + process.env.GRAPHYARD_TOKEN, 'Content-Type': 'application/json', 'Idempotency-Key': key + ':' + epoch + ':stale' }, body: JSON.stringify({ epoch: Number(epoch) }) });
+        const refused = await fetch(process.env.MAINWORKS_URL + '/api/work/' + key + '/heartbeat', {
+        method: 'POST', headers: { Authorization: 'Bearer ' + process.env.MAINWORKS_TOKEN, 'Content-Type': 'application/json', 'Idempotency-Key': key + ':' + epoch + ':stale' }, body: JSON.stringify({ epoch: Number(epoch) }) });
         console.log(await refused.text()); process.exit(0);`;
       await f.configure([{ name: 'lost', kind: 'codex', wait: true, afterWait }]);
       const work = await f.readyItem('GY-9701');
@@ -159,7 +159,7 @@ describe('lease-survives-message-and-unblock', { concurrency: true }, () => {
       for (let epoch = 1; epoch <= 2; epoch++) {
         const at = new Date(clock - 600_000).toISOString();
         const item = workFixture({ id: cause, key: 'GY-9702', epoch, stage: 'build', lease: cause === 'missing' ? null : { owner: worker.id, epoch: cause === 'superseded' ? epoch + 1 : epoch, expiresAt: new Date(clock + (cause === 'expired' ? -1000 : 60_000)).toISOString() },
-          workspaces: [{ epoch, host: 'test', path: '/fixture', branch: 'graphyard/fixture', owner: worker.id }], gates: [] });
+          workspaces: [{ epoch, host: 'test', path: '/fixture', branch: 'mainworks/fixture', owner: worker.id }], gates: [] });
         const session = { id: `worker-a:${epoch}`, epoch, kind: 'implementation', principal: worker.id, host: 'test', runtime: 'codex', state: 'finished', startedAt: at, initialHead: 'a'.repeat(40) } as const;
         await workerLaunchHealth({ config, state, clock, effects: { persist: async () => {}, sessionScreen: () => '', worktreeState: async () => ({ head: 'b'.repeat(40), dirty: null }) } } as unknown as import('../src/daemon/cycle.js').Cycle,
           item, session as import('../src/model/sessions.js').SessionHandle);

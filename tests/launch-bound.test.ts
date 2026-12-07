@@ -23,7 +23,7 @@ const B = sha40('b1');
 const at = '2026-10-06T13:41:00.000Z', clock = Date.parse(at);
 
 function requested(key: string, sha: string): Work {
-  const candidate = { sha, baseSha: B, pr: 64, branch: `graphyard/${key.toLowerCase()}-1`, author: 'implementer' };
+  const candidate = { sha, baseSha: B, pr: 64, branch: `mainworks/${key.toLowerCase()}-1`, author: 'implementer' };
   const observation = { candidate, checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: true, files: ['src/a.ts'], scopeFiles: [{ path: 'src/a.ts', status: 'modified' as const, sha: sha40('s'), additions: 1, deletions: 1, binary: false }],
     at, prState: 'open', draft: false, baseTip: B, baseTree: sha40('7b'), baseTipContained: true } as Observation;
   const item = workFixture({ id: `work-${key}`, key, type: 'bug', priority: 0, criteria: [{ id: 'AC-1', text: 'Review', proofs: ['unit:x'] }],
@@ -51,7 +51,7 @@ test('unit:launch-bound — a launch its runtime never acknowledges fails on its
 test('unit:launch-bound — GY-1373: one reviewer launch on a dead runtime fails its own request and the tick launches the next and completes', async () => {
   const { directory, credentialFile } = await loopConfigWithToken('launch-bound');
   const settings = loopConfig({ credentialFile, hostId: 'vishrog',
-    reviewer: { appId: 5678, installationId: 91011, slug: 'graphyard-reviewer', credentialFile: join(directory, 'reviewer.json'), boundAt: at },
+    reviewer: { appId: 5678, installationId: 91011, slug: 'mainworks-reviewer', credentialFile: join(directory, 'reviewer.json'), boundAt: at },
     reviewers: [{ name: 'claude-reviewer', agentName: 'review-claude-1', kind: 'claude', concurrency: 2 }], producers: [] });
   const dead = requested('GY-1363', sha40('a1')), live = requested('GY-1364', sha40('a2'));
   const launched: string[] = [], records: SessionHandleInput[] = [];

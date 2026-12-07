@@ -14,7 +14,7 @@ import { serveGoalReference } from './goal-references.js';
 const plain = (res: ServerResponse, status: number, text: string) => { res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end(`${text}\n`); return Sent; };
 
 /**
- * The separate origin previews are served from (GY-1902), `GRAPHYARD_PREVIEW_ORIGIN`: another host
+ * The separate origin previews are served from (GY-1902), `MAINWORKS_PREVIEW_ORIGIN`: another host
  * name routed to this same server, such as `https://previews.example.com`. Null when unset or not an
  * http(s) origin.
  */

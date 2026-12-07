@@ -1,3 +1,4 @@
+import { oldRepositoryConfigName } from '../bin/legacy-names.mjs';
 import { installDirectory } from './install/secrets.js';
 import { installIdFor } from './install/types.js';
 import { knownGoodDirectory, knownGoodState } from './master/known-good.js';
@@ -76,7 +77,7 @@ export async function loadConnection(cwd: string): Promise<Connection | null> {
   return null;
 }
 
-const start = '<!-- graphyard -->', end = '<!-- /graphyard -->';
+const start = '<!-- mainworks -->', end = '<!-- /mainworks -->';
 /** Launch authorization carried into generated instructions and role-harness prompts (GY-93). */
 export const launchAuthorization = `Every session Mainworks launches — a worker under \`watch\`, and the reviewer and proof-producer
 sessions the Lead and its loop start — receives its instruction as the
@@ -97,7 +98,7 @@ export function managedInstructions(existing: string) {
 ## Mainworks coordination
 
 This repository uses Mainworks for ownership and delivery gates; ignored
-\`.graphyard/connection.json\` names the control plane and the machine-specific
+\`.mainworks/connection.json\` names the control plane and the machine-specific
 CLI and connection settings. Never put credentials in AGENTS.md or Git.
 
 Before editing, claim an authorized work item and use its assigned worktree.
@@ -124,7 +125,7 @@ async function prepareInstructions(root: string) {
 /** Read this installation's binding in the shared plugin configuration. */
 export async function herdrPluginBinding(runHerdr: (args: string[]) => string | Promise<string>, read: (file: string) => Promise<string> = file => readFile(file, 'utf8'), installId?: string): Promise<{ configDirectory: string; url: string; bound: string } | null> {
   try {
-    const configDirectory = String(await runHerdr(['plugin', 'config-dir', 'graphyard'])).trim();
+    const configDirectory = String(await runHerdr(['plugin', 'config-dir', 'mainworks'])).trim();
     const config = JSON.parse(await read(resolve(configDirectory, 'config.json')));
     const binding = installId ? config.installs?.[installId] : config;
     return binding?.url ? { configDirectory, url: binding.url, bound: binding.url } : null;
@@ -133,9 +134,9 @@ export async function herdrPluginBinding(runHerdr: (args: string[]) => string | 
 /** Whether Herdr reports its `mainworks` plugin enabled; false if absent, null if unreadable (GY-1511). */
 export async function herdrPluginEnabled(runHerdr: (args: string[]) => string | Promise<string>): Promise<boolean | null> {
   try {
-    const parsed = JSON.parse(String(await runHerdr(['plugin', 'list', '--plugin', 'graphyard', '--json'])));
+    const parsed = JSON.parse(String(await runHerdr(['plugin', 'list', '--plugin', 'mainworks', '--json'])));
     const plugins = parsed?.result?.plugins ?? parsed?.plugins;
-    return Array.isArray(plugins) ? plugins.find((plugin: any) => plugin?.plugin_id === 'graphyard')?.enabled === true : null;
+    return Array.isArray(plugins) ? plugins.find((plugin: any) => plugin?.plugin_id === 'mainworks')?.enabled === true : null;
   } catch { return null; }
 }
 
@@ -143,7 +144,7 @@ export async function setupRepository(root: string, input: Connection, options: 
   const connection = connectionSchema.parse(input); connection.url = serverOrigin(connection.url);
   delete connection.principal; // Identity is established only by the authenticated server response.
   if (!isAbsolute(connection.cliPath) || !(await lstat(connection.cliPath)).isFile()) throw new Error('CLI path must be an existing absolute launcher path');
-  if (options.herdr && !connection.token) throw new Error('Herdr setup requires an individual worker credential via GRAPHYARD_TOKEN or --token-stdin');
+  if (options.herdr && !connection.token) throw new Error('Herdr setup requires an individual worker credential via MAINWORKS_TOKEN or --token-stdin');
   const detected = await discover(root);
   if (connection.token) {
     let response: Response;
@@ -177,7 +178,7 @@ export async function setupRepository(root: string, input: Connection, options: 
   let pluginConfigured = false;
   if (options.herdr) {
     const installId = installIdFor(detected.repository!);
-    const label = `graphyard-${installId}`;
+    const label = `mainworks-${installId}`;
     const parsed = (args: string[]) => { const value = JSON.parse(runHerdr(args)); return value.result ?? value; };
     const found = options.workspace ?? parsed(['workspace', 'list'])?.workspaces?.find((entry: any) => entry.label === label)?.workspace_id;
     const created = found ? null : parsed(['workspace', 'create', '--cwd', root, '--label', label, '--no-focus']);
@@ -201,7 +202,7 @@ export async function setupRepository(root: string, input: Connection, options: 
         await atomicWrite(join(pluginRoot, 'herdr-plugin.toml'), manifest, 0o644);
       }
       runHerdr(['plugin', 'link', pluginRoot]);
-      const configDirectory = runHerdr(['plugin', 'config-dir', 'graphyard']).trim();
+      const configDirectory = runHerdr(['plugin', 'config-dir', 'mainworks']).trim();
       if (!isAbsolute(configDirectory) || /[\r\n\0]/.test(configDirectory)) throw new Error('Herdr returned an invalid configuration directory');
       await mkdir(configDirectory, { recursive: true, mode: 0o700 });
       const file = resolve(configDirectory, 'config.json');
@@ -213,7 +214,7 @@ export async function setupRepository(root: string, input: Connection, options: 
       installs[installId] = { url: connection.url, token: connection.token, cliPath: connection.cliPath, hostId: connection.hostId, workspace, repositoryRoot: resolve(root) };
       await writeJson(file, { installs });
       options.workspace = workspace;
-      runHerdr(['plugin', 'enable', 'graphyard']); pluginConfigured = true;
+      runHerdr(['plugin', 'enable', 'mainworks']); pluginConfigured = true;
     } finally { await rmdir(lock); }
   }
   return { discovery, server: connection.url, cliPath: connection.cliPath, principal: connection.principal ?? null, connected: !!connection.principal,
@@ -268,7 +269,7 @@ const appliedStateSchema = z.object({
 }).strict();
 export type AppliedSetup = z.infer<typeof appliedStateSchema>;
 
-/** Reads the applied record without creating .graphyard/ or touching .gitignore, so a scan writes nothing. */
+/** Reads the applied record without creating .mainworks/ or touching .gitignore, so a scan writes nothing. */
 export const loadAppliedSetup = (root: string): Promise<AppliedSetup | null> =>
   readRegularJson(resolve(stateDirectory(root), appliedFileName), appliedStateSchema, 'The applied setup record must be a regular file');
 
@@ -292,10 +293,10 @@ export async function readSetupStatus(root: string) {
   const drift = proposal.value && applied.value ? setupDrift(applied.value, proposal.value)
     : applied.value ? ['Applied setup record exists without a stored proposal; run init --scan'] : [];
   return {
-    proposal: proposal.value ? `.graphyard/${proposalFileName}` : null,
+    proposal: proposal.value ? `.mainworks/${proposalFileName}` : null,
     appliedAt: applied.value?.appliedAt ?? null,
     githubApp: applied.value?.artifacts.githubApp ?? null,
-    unreadable: [proposal.error && `.graphyard/${proposalFileName} ${proposal.error}`, applied.error && `.graphyard/${appliedFileName} ${applied.error}`].filter(Boolean),
+    unreadable: [proposal.error && `.mainworks/${proposalFileName} ${proposal.error}`, applied.error && `.mainworks/${appliedFileName} ${applied.error}`].filter(Boolean),
     drift,
     loopCode: await readInstallLoopCode(root).catch(() => null),
   };
@@ -353,7 +354,7 @@ export async function applyProposal(root: string, proposalInput: unknown, depend
     delivery: delivery ? { file: delivery.file, mode: delivery.policy.mode, requiredChecks: delivery.requiredChecks, workflows: delivery.workflows, serve: delivery.wroteServe, firstCase: delivery.firstCase } : null,
     workerPrincipals, principalsFile: null,
     next: dependencies.installed
-      ? `The principals are the ones mainworks install deployed from ${dependencies.installed.directory}; nothing needs installing as GRAPHYARD_PRINCIPALS. Commit the onboarding files`
+      ? `The principals are the ones mainworks install deployed from ${dependencies.installed.directory}; nothing needs installing as MAINWORKS_PRINCIPALS. Commit the onboarding files`
       : 'Run mainworks install --apply to provision installation credentials and the principal roster in install.json, then rerun init --scan --apply' };
 }
 
@@ -391,7 +392,7 @@ export async function applyDelivery(root: string, policyInput: DeliveryPolicy, s
   for (const path of generatedWorkflowFiles) {
     const current = await readOptional(resolve(root, path));
     if (current === null) continue;
-    if (current.split('\n', 3).includes('# Generated by mainworks init from the delivery policy in graphyard.json (docs/onboarding.md).')) { await rm(resolve(root, path)); applied.push(`removed ${path}: repository setup writes no GitHub Actions workflows`); }
+    if (current.split('\n', 3).includes(`# Generated by mainworks init from the delivery policy in ${oldRepositoryConfigName} (docs/onboarding.md).`)) { await rm(resolve(root, path)); applied.push(`removed ${path}: repository setup writes no GitHub Actions workflows`); }
     else drift.push(`${path} is not one init generated; delete it so no Actions gate remains`);
   }
   return { file: declaration, policy, requiredChecks: requiredPullRequestChecks(policy), workflows: [], applied, unchanged, drift, wroteServe: writeServe, firstCase };
@@ -502,7 +503,7 @@ function platformAdmits(entry: { os?: string[]; cpu?: string[]; libc?: string[] 
 
 async function resolvedInstall(worktree: string): Promise<string | null> {
   const own = resolve(worktree, 'node_modules');
-  if (await lstat(own).catch(() => null)) return (await readFile(resolve(own, '.graphyard-shared'), 'utf8').catch(() => '')).trim() || own;
+  if (await lstat(own).catch(() => null)) return (await readFile(resolve(own, '.mainworks-shared'), 'utf8').catch(() => '')).trim() || own;
   for (let directory = dirname(worktree), parent = dirname(directory); ; directory = parent, parent = dirname(directory)) {
     const candidate = resolve(directory, 'node_modules');
     if ((await lstat(candidate).catch(() => null))?.isDirectory()) return candidate;

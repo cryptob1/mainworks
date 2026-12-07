@@ -13,8 +13,8 @@ import type { MasterConfig } from '../src/master/profiles.js';
 // GY-3307: the guidance names the master Master, never chief.
 
 const config = {
-  repository: 'owner/project', cliPath: '/bin/graphyard.mjs', url: 'https://graphyard.example', credentialFile: '/credentials/master.token',
-  hostId: 'host', baseBranch: 'main', githubAppId: 1, masterAgentName: 'graphyard-master-project',
+  repository: 'owner/project', cliPath: '/bin/mainworks.mjs', url: 'https://mainworks.example', credentialFile: '/credentials/master.token',
+  hostId: 'host', baseBranch: 'main', githubAppId: 1, masterAgentName: 'mainworks-master-project',
   workers: [], reviewers: [], producers: [], run: {},
 } as unknown as MasterConfig;
 

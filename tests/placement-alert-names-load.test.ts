@@ -23,11 +23,11 @@ async function statusFixture(name: string) {
   const root = await temporaryDirectory(name), directory = join(await temporaryDirectory(`${name}-data`), 'heavy-jobs');
   mkdirSync(directory);
   await gitRepo({ root });
-  mkdirSync(join(root, '.graphyard'));
+  mkdirSync(join(root, '.mainworks'));
   const credentialFile = join(root, 'token');
   writeFileSync(credentialFile, 'fixture-token', { mode: 0o600 });
-  const master = loopConfig({ cliPath: process.execPath, repository: 'acme/app', hostId: 'loop-host', masterAgentName: 'graphyard-master-app', credentialFile, run: {}, githubAppId: undefined }) as never;
-  writeFileSync(join(root, '.graphyard/master.json'), JSON.stringify(master), { mode: 0o600 });
+  const master = loopConfig({ cliPath: process.execPath, repository: 'acme/app', hostId: 'loop-host', masterAgentName: 'mainworks-master-app', credentialFile, run: {}, githubAppId: undefined }) as never;
+  writeFileSync(join(root, '.mainworks/master.json'), JSON.stringify(master), { mode: 0o600 });
   const alert = (now: Date) => withEnv({ [slotsDirectoryVariable]: directory }, async () => {
       const report = await masterStatusReport(root, master, async () => ({ work: [], now: now.toISOString() }), async () => { throw new Error('no git in the fixture'); });
       return report.attention.filter(line => line.subject === 'shard placement').map(line => line.text);
@@ -38,11 +38,11 @@ async function statusFixture(name: string) {
 /** A /proc with one process per job kind; `ticks` is each one's CPU time so far. */
 function writeProc(proc: string, root: string, ticks: (pid: number) => number) {
   const processes: [number, string, string][] = [
-    [101, join(root, '.graphyard/worktrees/GY-3701-1'), 'claude --print'],
-    [102, join(root, '.graphyard/worktrees/GY-3702-2/src'), 'node node_modules/vitest/vitest.mjs run'],
-    [103, '/var/tmp/graphyard/graphyard-trial-gy-3703-abcdef1-0123abcd/checkout', 'node tests/helpers/run-tests.ts'],
-    [104, '/var/tmp/graphyard/graphyard-trial-batch-gate-abcdef1-0123abcd/checkout', 'node tests/helpers/run-tests.ts'],
-    [105, '/var/tmp/graphyard/graphyard-review-gy-3705-abcdef1-0123abcd/checkout', 'codex exec'],
+    [101, join(root, '.mainworks/worktrees/GY-3701-1'), 'claude --print'],
+    [102, join(root, '.mainworks/worktrees/GY-3702-2/src'), 'node node_modules/vitest/vitest.mjs run'],
+    [103, '/var/tmp/mainworks/mainworks-trial-gy-3703-abcdef1-0123abcd/checkout', 'node tests/helpers/run-tests.ts'],
+    [104, '/var/tmp/mainworks/mainworks-trial-batch-gate-abcdef1-0123abcd/checkout', 'node tests/helpers/run-tests.ts'],
+    [105, '/var/tmp/mainworks/mainworks-review-gy-3705-abcdef1-0123abcd/checkout', 'codex exec'],
     [106, '/', '/usr/bin/herdr-server --listen'],
     [107, '/', '/usr/bin/sleep 100'],
   ];
@@ -79,7 +79,7 @@ test('integration:placement-alert-names-load — while this machine is overloade
 
 test('integration:placement-alert-names-load — a busy process in a builder worktree is read from this machine\'s own processes and named by its item and kind', { timeout: 60_000 }, async () => {
   const { root, directory, alert } = await statusFixture('placement-alert-names-load-live');
-  const worktree = join(root, '.graphyard/worktrees/GY-9722-1');
+  const worktree = join(root, '.mainworks/worktrees/GY-9722-1');
   mkdirSync(worktree, { recursive: true });
   const busy = spawn(process.execPath, ['-e', 'for (;;) {}'], { cwd: worktree, stdio: 'ignore' });
   try {

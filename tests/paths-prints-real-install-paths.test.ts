@@ -15,14 +15,14 @@ import { caretakerPrompt } from '../src/master/caretaker-prompt.js';
 import { readFileSync } from 'node:fs';
 
 // GY-4125: mainworks paths [--install NAME] prints every real path for an install, read from where
-// the code uses it, whether the install lives under ~/.config/mainworks or ~/.config/graphyard.
+// the code uses it, whether the install lives under ~/.config/mainworks or ~/.config/mainworks.
 
 const exec = promisify(execFile);
 const repository = fileURLToPath(new URL('..', import.meta.url));
 const cli = join(repository, 'bin', 'mainworks.mjs');
 
 const cleanEnv = (home: string) => ({
-  ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(GRAPHYARD|MAINWORKS)_/.test(name))),
+  ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(MAINWORKS|MAINWORKS)_/.test(name))),
   HOME: home,
   XDG_CONFIG_HOME: join(home, '.config'),
 });
@@ -32,7 +32,7 @@ const runPaths = (args: string[], options: { cwd: string; home: string; env?: Re
     .then(result => ({ code: 0, stdout: result.stdout, stderr: result.stderr }),
       (error: any) => ({ code: Number(error.code ?? 1), stdout: String(error.stdout ?? ''), stderr: String(error.stderr ?? '') }));
 
-test('integration:paths-prints-real-install-paths — prints every real path for a ~/.config/mainworks install and a ~/.config/graphyard install, guides point to it, and handles scratch HOME from a checkout', async () => {
+test('integration:paths-prints-real-install-paths — prints every real path for a ~/.config/mainworks install and a ~/.config/mainworks install, guides point to it, and handles scratch HOME from a checkout', async () => {
   // The real path: paths prints resolved release and checkout paths, and an e2e shard's TMPDIR is a /tmp link (GY-4685).
   const base = await realpath(await temporaryDirectory('paths-real-install'));
   const home = join(base, 'home');
@@ -53,7 +53,7 @@ test('integration:paths-prints-real-install-paths — prints every real path for
   const freshRelease = cliReleasePath(freshConfig, '1111111111111111111111111111111111111111');
   await mkdir(join(freshConfig, 'tokens'), { recursive: true, mode: 0o700 });
   await mkdir(join(freshRelease, 'bin'), { recursive: true });
-  await writeFile(join(freshRelease, 'bin', 'graphyard.mjs'), '#!/usr/bin/env node\n', { mode: 0o755 });
+  await writeFile(join(freshRelease, 'bin', 'mainworks.mjs'), '#!/usr/bin/env node\n', { mode: 0o755 });
   await symlink(freshRelease, currentCliPath(freshConfig));
   await writeFile(freshCred, `${'a'.repeat(43)}\n`, { mode: 0o600 });
   await writeFile(freshDeployEnv, '# Deploy variables for this install\n', { mode: 0o600 });
@@ -64,25 +64,25 @@ test('integration:paths-prints-real-install-paths — prints every real path for
   }, null, 2), { mode: 0o600 });
   await mkdir(join(freshCheckout, '.mainworks'), { recursive: true });
   await writeFile(join(freshCheckout, '.mainworks', 'master.json'), JSON.stringify({
-    version: 1, repository: freshRepo, url: 'http://127.0.0.1:4310', credentialFile: freshCred, cliPath: join(freshRelease, 'bin', 'graphyard.mjs'),
+    version: 1, repository: freshRepo, url: 'http://127.0.0.1:4310', credentialFile: freshCred, cliPath: join(freshRelease, 'bin', 'mainworks.mjs'),
   }, null, 2), { mode: 0o600 });
   const freshUnits = await installLoopSupervisor({
-    root: freshCheckout, cliPath: join(freshRelease, 'bin', 'graphyard.mjs'), repository: freshRepo,
+    root: freshCheckout, cliPath: join(freshRelease, 'bin', 'mainworks.mjs'), repository: freshRepo,
     intervalSeconds: 20, execPath: process.execPath, installDir: freshConfig,
   }, host);
   assert.equal(freshUnits.refused, null, `fresh units install: ${freshUnits.reason}`);
 
-  // 2. Legacy-layout install under ~/.config/graphyard (local provider, .graphyard checkout, graphyard-* units).
+  // 2. Legacy-layout install under ~/.config/mainworks (local provider, .mainworks checkout, mainworks-* units).
   const legacyInstall = 'acme-legacy';
   const legacyRepo = 'acme/legacy';
-  const legacyConfig = join(home, '.config', 'graphyard', legacyInstall);
+  const legacyConfig = join(home, '.config', 'mainworks', legacyInstall);
   const legacyCheckout = join(home, 'code', 'legacy');
   const legacyCred = join(legacyConfig, 'tokens', `${legacyInstall}-master.token`);
   const legacyDeployEnv = join(legacyConfig, 'deploy.env');
   const legacyRelease = cliReleasePath(legacyConfig, '2222222222222222222222222222222222222222');
   await mkdir(join(legacyConfig, 'tokens'), { recursive: true, mode: 0o700 });
   await mkdir(join(legacyRelease, 'bin'), { recursive: true });
-  await writeFile(join(legacyRelease, 'bin', 'graphyard.mjs'), '#!/usr/bin/env node\n', { mode: 0o755 });
+  await writeFile(join(legacyRelease, 'bin', 'mainworks.mjs'), '#!/usr/bin/env node\n', { mode: 0o755 });
   await symlink(legacyRelease, currentCliPath(legacyConfig));
   await writeFile(legacyCred, `${'b'.repeat(43)}\n`, { mode: 0o600 });
   await writeFile(legacyDeployEnv, '# Deploy variables for this install\n', { mode: 0o600 });
@@ -91,12 +91,12 @@ test('integration:paths-prints-real-install-paths — prints every real path for
     principals: [{ id: `${legacyInstall}-master`, role: 'coordinator', sessionKind: 'ai', fingerprint: 'abcdef123456' }],
     createdAt: at, updatedAt: at,
   }, null, 2), { mode: 0o600 });
-  await mkdir(join(legacyCheckout, '.graphyard'), { recursive: true });
-  await writeFile(join(legacyCheckout, '.graphyard', 'master.json'), JSON.stringify({
-    version: 1, repository: legacyRepo, url: 'http://127.0.0.1:4311', credentialFile: legacyCred, cliPath: join(legacyRelease, 'bin', 'graphyard.mjs'),
+  await mkdir(join(legacyCheckout, '.mainworks'), { recursive: true });
+  await writeFile(join(legacyCheckout, '.mainworks', 'master.json'), JSON.stringify({
+    version: 1, repository: legacyRepo, url: 'http://127.0.0.1:4311', credentialFile: legacyCred, cliPath: join(legacyRelease, 'bin', 'mainworks.mjs'),
   }, null, 2), { mode: 0o600 });
   const legacyUnits = await installLoopSupervisor({
-    root: legacyCheckout, cliPath: join(legacyRelease, 'bin', 'graphyard.mjs'), repository: legacyRepo,
+    root: legacyCheckout, cliPath: join(legacyRelease, 'bin', 'mainworks.mjs'), repository: legacyRepo,
     intervalSeconds: 20, execPath: process.execPath, installDir: legacyConfig,
   }, host);
   assert.equal(legacyUnits.refused, null, `legacy units install: ${legacyUnits.reason}`);
@@ -123,8 +123,8 @@ test('integration:paths-prints-real-install-paths — prints every real path for
     configDir: legacyConfig,
     credentialsFile: legacyCred,
     deployEnvFile: legacyDeployEnv,
-    loopUnit: `graphyard-master-${legacyInstall}.service`,
-    deployUnit: `graphyard-deploy-${legacyInstall}.service`,
+    loopUnit: `mainworks-master-${legacyInstall}.service`,
+    deployUnit: `mainworks-deploy-${legacyInstall}.service`,
     cliRelease: legacyRelease,
     checkout: legacyCheckout,
     inbox: installInboxDirectory(legacyConfig),
@@ -143,7 +143,7 @@ test('integration:paths-prints-real-install-paths — prints every real path for
   assert.equal(legacyText.code, 0, `legacy paths failed: ${legacyText.stderr}`);
   for (const expected of [
     legacyConfig, legacyCred, legacyDeployEnv,
-    `graphyard-master-${legacyInstall}.service`, `graphyard-deploy-${legacyInstall}.service`,
+    `mainworks-master-${legacyInstall}.service`, `mainworks-deploy-${legacyInstall}.service`,
     legacyRelease, legacyCheckout, installInboxDirectory(legacyConfig),
   ]) assert.ok(legacyText.stdout.includes(expected), `legacy text output includes ${expected}:\n${legacyText.stdout}`);
 
@@ -178,7 +178,7 @@ test('integration:paths-prints-real-install-paths — prints every real path for
   const maskedCred = join(maskedConfig, 'tokens', 'acme-masked-master.token');
   await mkdir(join(maskedCheckout, '.mainworks'), { recursive: true });
   await writeFile(join(maskedCheckout, '.mainworks', 'master.json'), JSON.stringify({
-    version: 1, repository: 'acme/masked', url: 'http://127.0.0.1:4312', credentialFile: maskedCred, cliPath: join(freshRelease, 'bin', 'graphyard.mjs'),
+    version: 1, repository: 'acme/masked', url: 'http://127.0.0.1:4312', credentialFile: maskedCred, cliPath: join(freshRelease, 'bin', 'mainworks.mjs'),
   }, null, 2), { mode: 0o600 });
   await writeFile(join(maskedCheckout, '.mainworks', 'units.json'), JSON.stringify({
     version: 1, slug: 'acme-masked', master: 'mainworks-master-acme-masked.service', alias: false,
@@ -192,12 +192,12 @@ test('integration:paths-prints-real-install-paths — prints every real path for
     deployEnvFile: null,
     loopUnit: 'mainworks-master-acme-masked.service',
     deployUnit: 'mainworks-deploy-acme-masked.service',
-    cliRelease: join(freshRelease, 'bin', 'graphyard.mjs'),
+    cliRelease: join(freshRelease, 'bin', 'mainworks.mjs'),
     checkout: maskedCheckout,
     inbox: installInboxDirectory(maskedConfig),
   });
 
-  // 3) Inside an unrelated git repo (no .mainworks/.graphyard state, unconfined host) with no installs, `paths` says no install was found and to run `mainworks up --repo OWNER/NAME`.
+  // 3) Inside an unrelated git repo (no .mainworks/.mainworks state, unconfined host) with no installs, `paths` says no install was found and to run `mainworks up --repo OWNER/NAME`.
   const unrelatedRepo = join(base, 'unrelated-repo');
   await gitRepo({ root: unrelatedRepo });
   const noInstallResult = await runPaths([], { cwd: unrelatedRepo, home: scratchHome });
@@ -210,16 +210,16 @@ test('integration:paths-prints-real-install-paths — prints every real path for
   assert.match(noNamedInstall.stderr, /No install named acme-missing found under .*mainworks up --repo OWNER\/NAME/, `expected no-named-install message, got: ${noNamedInstall.stderr}`);
   assert.doesNotMatch(noNamedInstall.stderr, /hidden from this session/i, `must not falsely say hidden for --install on unconfined host: ${noNamedInstall.stderr}`);
 
-  // 4) Inside a checkout holding .mainworks/.graphyard state (e.g. connection.json, no master.json/units.json) or a known confined session with a scratch HOME, `paths` says the install record is hidden.
+  // 4) Inside a checkout holding .mainworks/.mainworks state (e.g. connection.json, no master.json/units.json) or a known confined session with a scratch HOME, `paths` says the install record is hidden.
   const stateCheckout = join(base, 'state-checkout');
-  await mkdir(join(stateCheckout, '.graphyard'), { recursive: true });
-  await writeFile(join(stateCheckout, '.graphyard', 'connection.json'), JSON.stringify({ url: 'http://127.0.0.1:4310' }));
+  await mkdir(join(stateCheckout, '.mainworks'), { recursive: true });
+  await writeFile(join(stateCheckout, '.mainworks', 'connection.json'), JSON.stringify({ url: 'http://127.0.0.1:4310' }));
   const hiddenByState = await runPaths([], { cwd: stateCheckout, home: scratchHome });
-  assert.notEqual(hiddenByState.code, 0, 'paths in checkout with .graphyard state and scratch HOME exits non-zero');
+  assert.notEqual(hiddenByState.code, 0, 'paths in checkout with .mainworks state and scratch HOME exits non-zero');
   assert.match(hiddenByState.stderr, /install record is hidden from this session/i, `expected hidden-session message, got: ${hiddenByState.stderr}`);
   assert.doesNotMatch(hiddenByState.stderr, /No install found/i, `must not falsely say No install found: ${hiddenByState.stderr}`);
 
-  const hiddenByEnv = await runPaths([], { cwd: unrelatedRepo, home: scratchHome, env: { GRAPHYARD_CONFINEMENT: 'master' } });
+  const hiddenByEnv = await runPaths([], { cwd: unrelatedRepo, home: scratchHome, env: { MAINWORKS_CONFINEMENT: 'master' } });
   assert.notEqual(hiddenByEnv.code, 0, 'paths in confined session with scratch HOME exits non-zero');
   assert.match(hiddenByEnv.stderr, /install record is hidden from this session/i, `expected hidden-session message for confined env, got: ${hiddenByEnv.stderr}`);
   assert.doesNotMatch(hiddenByEnv.stderr, /No install found/i, `must not falsely say No install found for confined env: ${hiddenByEnv.stderr}`);

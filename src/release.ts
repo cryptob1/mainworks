@@ -7,24 +7,24 @@ import { stateDirectory } from './install/layout.js';
 
 /** A date version: YYYY.M.D for a day's first promotion, YYYY.M.D.N for the next ones. */
 export const datedVersionPattern = /^(\d{4})\.([1-9]\d?)\.([1-9]\d?)(?:\.([1-9]\d*))?$/;
-/** Mainworks's own base branch: every install follows its tip, whatever base branch the managed repository uses. Kept under graphyardBaseBranch for the archived predecessor deploy watcher (tests/fixtures/deploy-predecessor/upgrade.ts.txt). */
-export const graphyardBaseBranch = 'main';
-export const imageRepository = 'ghcr.io/cryptob1/graphyard';
+/** Mainworks's own base branch: every install follows its tip, whatever base branch the managed repository uses. Kept under mainworksBaseBranch for the archived predecessor deploy watcher (tests/fixtures/deploy-predecessor/upgrade.ts.txt). */
+export const mainworksBaseBranch = 'main';
+export const imageRepository = 'ghcr.io/cryptob1/mainworks';
 /**
  * GY-3199: Mainworks's canonical upstream — the URL every install's deploy watch fetches the
  * latest batch-gate-verified commit from, a constant in the code and never an install's own origin
  * (which may be a fork or a mirror), over the host's existing git access.
  */
-export const mainworksUpstreamUrl = 'https://github.com/cryptob1/graphyard';
+export const mainworksUpstreamUrl = 'https://github.com/cryptob1/mainworks';
 /** GY-3199: the ref Mainworks's own batch gate moves to its latest verified commit, which every install's watch reads. */
-export const mainworksVerifiedRef = 'refs/graphyard/verified';
+export const mainworksVerifiedRef = 'refs/mainworks/verified';
 /**
  * GY-3214: the images Mainworks's batch gate publishes for each commit it verifies, which an
- * install pulls instead of building. GRAPHYARD_IMAGE_REGISTRY names another registry (a mirror).
+ * install pulls instead of building. MAINWORKS_IMAGE_REGISTRY names another registry (a mirror).
  */
 export const publishedImages = (commit: string, env: NodeJS.ProcessEnv = process.env) => {
   const registry = setting('IMAGE_REGISTRY', env)?.trim() || imageRepository.slice(0, imageRepository.lastIndexOf('/'));
-  return { server: `${registry}/graphyard:${commit}`, trial: `${registry}/graphyard-trial:${commit}` };
+  return { server: `${registry}/mainworks:${commit}`, trial: `${registry}/mainworks-trial:${commit}` };
 };
 
 /** Orders date versions; the latest sorts last. */
@@ -53,7 +53,7 @@ export function checkoutRelease(cwd: string, fallbackRevision = 'unknown'): Rele
 }
 
 /**
- * The release a build stamped through `GRAPHYARD_VERSION` (with the revision `GRAPHYARD_BUILD_REVISION`
+ * The release a build stamped through `MAINWORKS_VERSION` (with the revision `MAINWORKS_BUILD_REVISION`
  * names), or null when it stamped none it recognises. An image has no `.git`, so its stamp is its
  * release: a promoted image's date version, a candidate image's `unreleased <sha>`, or the X.Y.Z a
  * `vX.Y.Z` tag carried. The Dockerfile's `0.0.0-dev` default is no release.

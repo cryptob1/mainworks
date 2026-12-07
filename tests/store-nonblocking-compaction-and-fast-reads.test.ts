@@ -207,7 +207,7 @@ test('integration:store-nonblocking-compaction-and-fast-reads — the dashboard 
 test('e2e:store-nonblocking-compaction-and-fast-reads — on a running install the maintenance tick samples a large ledger directly, compaction vacuums events online, and the dashboard answers while work_items is locked', { timeout: 600_000 }, async t => {
   const admin = 'a'.repeat(32), workerToken = 'w'.repeat(32);
   process.env.DATABASE_URL = await databaseUrl('fast-reads-install');
-  process.env.GRAPHYARD_PRINCIPALS = JSON.stringify([{ id: 'admin', role: 'admin', token: admin }, { id: 'worker', role: 'worker', token: workerToken }]);
+  process.env.MAINWORKS_PRINCIPALS = JSON.stringify([{ id: 'admin', role: 'admin', token: admin }, { id: 'worker', role: 'worker', token: workerToken }]);
   process.env.PORT = '0';
   process.env.HOST = '127.0.0.1';
   process.env.GITHUB_CI_APP_IDS = '15368';
@@ -263,7 +263,7 @@ test('e2e:store-nonblocking-compaction-and-fast-reads — on a running install t
   assert.equal(item.stage, 'done');
 
   const before = sql.length;
-  const dashboard = await apiOk(installUrl, admin, 'work-snapshot', { headers: { 'X-Graphyard-View': 'dashboard' } });
+  const dashboard = await apiOk(installUrl, admin, 'work-snapshot', { headers: { 'X-Mainworks-View': 'dashboard' } });
   assert.equal(dashboard.view, 'dashboard');
   assert.equal(dashboard.counts.delivered, 1, 'the dashboard counts the delivery');
   const pollPlan = await explainAnalyzeBuffers(instance.store.pool, sql.slice(before).find(statement => closedRead.test(statement))!, [null]);
@@ -275,7 +275,7 @@ test('e2e:store-nonblocking-compaction-and-fast-reads — on a running install t
   try {
     await locker.query('BEGIN');
     await locker.query('LOCK TABLE work_items IN ACCESS EXCLUSIVE MODE');
-    const closed = await api(installUrl, admin, 'work-snapshot?view=closed', { headers: { 'X-Graphyard-View': 'dashboard' }, signal: AbortSignal.timeout(10_000) });
+    const closed = await api(installUrl, admin, 'work-snapshot?view=closed', { headers: { 'X-Mainworks-View': 'dashboard' }, signal: AbortSignal.timeout(10_000) });
     assert.equal(closed.status, 200, JSON.stringify(closed.body));
     assert.deepEqual(closed.body.work.map((work: Work) => work.id), [item.id], 'the closed view lists the delivery while work_items is locked');
     assert.deepEqual(closed.body.work[0].pipeline, { submittedAt: item.pipeline?.submittedAt ?? null, reworkRounds: item.pipeline?.reworkRounds ?? null });

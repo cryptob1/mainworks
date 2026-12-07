@@ -66,7 +66,7 @@ function localDocker(port: number) {
       assert.ok(built, 'compose serves the image the install built');
       const serverEnv = Object.fromEntries((await readFile(join(workdir, 'server.env'), 'utf8')).split('\n').filter(Boolean).map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
       const noGit = await temporaryDirectory('upgrade-stamped-nogit');
-      const { GRAPHYARD_VERSION: _v, GRAPHYARD_BUILD_REVISION: _r, GRAPHYARD_BUILD_SHA: _s, ...host } = process.env;
+      const { MAINWORKS_VERSION: _v, MAINWORKS_BUILD_REVISION: _r, MAINWORKS_BUILD_SHA: _s, ...host } = process.env;
       await stop();
       servers.push(spawn(process.execPath, ['--import', 'tsx', 'src/server.ts'], { cwd: built.root, stdio: 'ignore',
         env: { ...host, ...built.env, ...serverEnv, DATABASE_URL: databaseUrl, HOST: '127.0.0.1', PORT: String(port), GIT_DIR: noGit } }));
@@ -101,11 +101,11 @@ const calls = [];
 const transport = { description: 'recorded docker', async putFile(path, content) { await mkdir(dirname(path), { recursive: true }); await writeFile(path, content); }, async exec(program, args) { calls.push([program, args]); return { code: 0, stdout: program === 'mktemp' ? ${JSON.stringify(archive)} : '', stderr: '' }; } };
 const ctx = { image, sourceRoot: process.cwd(), transport, workdir, port: Number(port), installId: 'gate', databasePassword: 'unused' };
 await composeAdapter.provision(ctx, { database: true, app: true });
-await composeAdapter.setEnv(ctx, [{ name: 'GRAPHYARD_PRINCIPALS', value: JSON.stringify([{ id: 'admin', role: 'admin', token: 'a'.repeat(32) }]), secret: true }]);
+await composeAdapter.setEnv(ctx, [{ name: 'MAINWORKS_PRINCIPALS', value: JSON.stringify([{ id: 'admin', role: 'admin', token: 'a'.repeat(32) }]), secret: true }]);
 await composeAdapter.deploy(ctx);
 process.stdout.write(JSON.stringify(calls));
 `);
-  const { GRAPHYARD_VERSION: _v, GRAPHYARD_BUILD_REVISION: _r, GRAPHYARD_BUILD_SHA: _s, ...env } = process.env;
+  const { MAINWORKS_VERSION: _v, MAINWORKS_BUILD_REVISION: _r, MAINWORKS_BUILD_SHA: _s, ...env } = process.env;
   const calls = JSON.parse(execFileSync(process.execPath, ['--import', 'tsx', script, new URL(`file://${join(cliRoot, 'src/install/adapters.ts')}`).href, image, workdir, String(port)], { cwd: cliRoot, env, encoding: 'utf8' })) as [string, string[]][];
   for (const [program, args] of calls) {
     if (program === 'mktemp') {
@@ -161,11 +161,11 @@ test('unit:upgrade-serves-stamped-release — mainworks upgrade of an installed 
     assert.equal(checkoutRelease(cliRoot).revision, candidate);
     assert.notDeepEqual(upgraded, installed);
     assert.deepEqual(upgraded, { version, commit: candidate }, `after mainworks upgrade --to ${version} the compose install's /healthz reports ${JSON.stringify(upgraded)}`);
-    assert.deepEqual(docker.builds.at(-1)!.slice(0, 5), ['build', '--build-arg', `GRAPHYARD_VERSION=${version}`, '--build-arg', `GRAPHYARD_BUILD_REVISION=${candidate}`]);
+    assert.deepEqual(docker.builds.at(-1)!.slice(0, 5), ['build', '--build-arg', `MAINWORKS_VERSION=${version}`, '--build-arg', `MAINWORKS_BUILD_REVISION=${candidate}`]);
   } finally { await docker.stop(); }
 
   const plan = composeAdapter.plan({ image: `${imageRepository}:${version}`, sourceRoot: cliRoot, workdir: '/w', port: 4310 } as unknown as AdapterContext, { database: false, app: false } as AdapterObservation);
-  assert.match(plan.find(action => action.id === 'provider.image')?.command ?? '', new RegExp(`--build-arg GRAPHYARD_VERSION=${version.replaceAll('.', '\\.')} --build-arg GRAPHYARD_BUILD_REVISION=${candidate} --tag `));
+  assert.match(plan.find(action => action.id === 'provider.image')?.command ?? '', new RegExp(`--build-arg MAINWORKS_VERSION=${version.replaceAll('.', '\\.')} --build-arg MAINWORKS_BUILD_REVISION=${candidate} --tag `));
 
   // A tracked modification is not the candidate's bytes, so the build claims no release for it.
   await writeFile(join(cliRoot, 'README.md'), 'modified\n');

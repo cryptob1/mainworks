@@ -17,8 +17,8 @@ import type { Store } from '../src/store.js';
 // list's fifth row, where this goal sits — and the page its outcome names, and writes each full page at
 // 1280x800 and 390x844: Playwright's chromium on the built dashboard, as the loop runs it.
 
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
-const token = `graphyard-master-token-${'x'.repeat(32)}`;
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
+const token = `mainworks-master-token-${'x'.repeat(32)}`;
 let store: Store, url: string;
 useTestStore('goal-review-pages-capture', { repository: 'owner/project', credentials: [{ ...coordinator, token }] }, ctx => { ({ store, url } = ctx); });
 

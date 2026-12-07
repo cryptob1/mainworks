@@ -51,7 +51,7 @@ function makeItem(n: number, title: string, fields: Record<string, unknown> = {}
 }
 
 const cpCandidate = (n: number, merged = false) => ({
-  candidate: { sha: sha(String(n % 10)), baseSha: sha('b'), pr: n, branch: `graphyard/gy-${n}-1`, author: 'worker-a', createdAt: at(-30 * minute) },
+  candidate: { sha: sha(String(n % 10)), baseSha: sha('b'), pr: n, branch: `mainworks/gy-${n}-1`, author: 'worker-a', createdAt: at(-30 * minute) },
   submission: { epoch: 1, pr: n },
   observation: { source: 'control-plane', sha: sha(String(n % 10)), baseSha: sha('b'), merged, mergeSha: merged ? sha(String((n + 3) % 10)) : null, checks: [], reviews: [], at: at(-10 * minute) },
 });

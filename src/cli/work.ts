@@ -80,7 +80,7 @@ export const workCommands = defineCommands([
     },
   },
   {
-    // GY-3593: the caretaker's own commands, on its own token (GRAPHYARD_TOKEN_FILE). A restart or a
+    // GY-3593: the caretaker's own commands, on its own token (MAINWORKS_TOKEN_FILE). A restart or a
     // dispatch is a request beside that token; the loop serves it, with its own identity, when the run ends.
     name: 'caretaker',
     help: ['  caretaker report FILE|-       Save the caretaker run\'s report (at most 12 lines: checked:, fixed:, filed:, needs the owner:)',
@@ -99,7 +99,7 @@ export const workCommands = defineCommands([
           if (!probeUrl) throw new Error('caretaker registry account probe NAME is only available inside a caretaker run');
           const tokenFile = setting('TOKEN_FILE');
           const token = tokenFile ? readFileSync(tokenFile, 'utf8').trim() : setting('TOKEN')?.trim();
-          if (!token) throw new Error('caretaker registry account probe NAME needs GRAPHYARD_TOKEN_FILE');
+          if (!token) throw new Error('caretaker registry account probe NAME needs MAINWORKS_TOKEN_FILE');
           const response = await fetch(`${probeUrl}/probe`, {
             method: 'POST',
             headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -117,7 +117,7 @@ export const workCommands = defineCommands([
         const probeUrl = setting('CARETAKER_PROBE_URL')!;
         const tokenFile = setting('TOKEN_FILE');
         const token = tokenFile ? readFileSync(tokenFile, 'utf8').trim() : setting('TOKEN')?.trim();
-        if (!token) throw new Error('caretaker dispatch GY-N PROFILE needs GRAPHYARD_TOKEN_FILE');
+        if (!token) throw new Error('caretaker dispatch GY-N PROFILE needs MAINWORKS_TOKEN_FILE');
         const response = await fetch(`${probeUrl}/dispatch`, {
           method: 'POST',
           headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -135,7 +135,7 @@ export const workCommands = defineCommands([
         writeFileSync(file, JSON.stringify(requests), { mode: 0o600 });
         return print({ requested: requests.at(-1), detail: 'the loop serves it when this caretaker run ends' });
       }
-      throw new Error('Use caretaker report FILE|-, caretaker registry …, caretaker restart REASON or caretaker dispatch GY-N PROFILE (a run with GRAPHYARD_TOKEN_FILE)');
+      throw new Error('Use caretaker report FILE|-, caretaker registry …, caretaker restart REASON or caretaker dispatch GY-N PROFILE (a run with MAINWORKS_TOKEN_FILE)');
     },
   },
   {

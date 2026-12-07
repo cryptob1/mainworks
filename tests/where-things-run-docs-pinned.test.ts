@@ -14,7 +14,7 @@ const target = fileURLToPath(new URL('./where-things-run-docs.test.ts', import.m
 // GY-4258: loopWhereReport(root, master, configHome) passed configHome to installDirectory(), but
 // called localUnit(installId) without configHome. localUnit() fell back to configUnitPrefix() on
 // the host's HOME, so on any host with ~/.config/mainworks, tests/where-things-run-docs.test.ts
-// failed with 'mainworks-local-fixture-shop.service' instead of 'graphyard-local-fixture-shop.service'.
+// failed with 'mainworks-local-fixture-shop.service' instead of 'mainworks-local-fixture-shop.service'.
 test('unit:where-things-run-docs-pinned — loopWhereReport honors explicit configHome regardless of host HOME/.config/mainworks', async () => {
   const hostHome = await temporaryDirectory('where-things-run-docs-pinned-home');
   mkdirSync(join(hostHome, '.config', 'mainworks'), { recursive: true });
@@ -34,11 +34,11 @@ test('unit:where-things-run-docs-pinned — loopWhereReport honors explicit conf
   assert.equal(withMainworksHome.ok, true, `where-things-run-docs.test.ts must pass when host HOME has ~/.config/mainworks:\n${withMainworksHome.stdout}\n${withMainworksHome.stderr}`);
   assert.match(withMainworksHome.stdout, /^ok 1 - unit:tests\/where-things-run-docs\.test\.ts/m, withMainworksHome.stdout);
 
-  // 2. Direct check: explicit configHome under ~/.config/mainworks selects mainworks-local-*, while a custom configHome selects graphyard-local-*.
+  // 2. Direct check: explicit configHome under ~/.config/mainworks selects mainworks-local-*, while a custom configHome selects mainworks-local-*.
   const base = await temporaryDirectory('where-things-run-docs-pinned-direct');
   const checkout = join(base, 'checkout');
-  mkdirSync(join(checkout, '.graphyard'), { recursive: true });
-  writeFileSync(join(checkout, '.graphyard', 'units.json'), JSON.stringify({ version: 1, slug: 'fixture-shop', master: 'graphyard-master-fixture-shop.service', alias: false }));
+  mkdirSync(join(checkout, '.mainworks'), { recursive: true });
+  writeFileSync(join(checkout, '.mainworks', 'units.json'), JSON.stringify({ version: 1, slug: 'fixture-shop', master: 'mainworks-master-fixture-shop.service', alias: false }));
   const at = '2030-04-01T00:00:00.000Z';
   const master = { repository: 'fixture/shop', url: 'http://127.0.0.1:4310' };
   const record = JSON.stringify({ version: 1, installId: 'fixture-shop', repository: 'fixture/shop', provider: 'local', baseBranch: 'main', createdAt: at, updatedAt: at });
@@ -53,5 +53,5 @@ test('unit:where-things-run-docs-pinned — loopWhereReport honors explicit conf
   mkdirSync(join(customConfigHome, 'fixture-shop'), { recursive: true });
   writeFileSync(join(customConfigHome, 'fixture-shop', 'install.json'), record);
   const custom = await loopWhereReport(checkout, master, customConfigHome);
-  assert.equal(custom?.server, 'graphyard-local-fixture-shop.service');
+  assert.equal(custom?.server, 'mainworks-local-fixture-shop.service');
 });

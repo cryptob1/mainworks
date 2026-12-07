@@ -14,7 +14,7 @@ setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocki
 
 // GY-2874: the master applies intent with its own identity at once, and a lapsed lease ends the attempt.
 const operator: Principal = { id: 'operator', role: 'admin' };
-const master: Principal = { id: 'graphyard-master-project-operator', role: 'operator-agent', scope: { repositories: ['owner/project'], workItems: ['*'] } };
+const master: Principal = { id: 'mainworks-master-project-operator', role: 'operator-agent', scope: { repositories: ['owner/project'], workItems: ['*'] } };
 const first: Principal = { id: 'worker-one', role: 'worker' };
 const second: Principal = { id: 'worker-two', role: 'worker' };
 let store: Store, engine: Engine;

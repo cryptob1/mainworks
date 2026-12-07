@@ -51,7 +51,7 @@ const auditor: Principal = { id: 'auditor', role: 'reader' };
 const producer: Principal = { id: 'proof-runner', role: 'producer' };
 const principals = [operator, coordinator, worker, auditor, producer];
 const tokens = new Map(principals.map(p => [p.id, `${p.id}-${'t'.repeat(40)}`]));
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const hour = 3_600_000, future = (ms = hour) => new Date(Date.now() + ms).toISOString();
 const HOST = 'build-host-1';
 
@@ -140,12 +140,12 @@ async function master(workers: { name: string; principal: string; kind: string; 
   const { root, credentialDirectory, config: base } = await baseMaster;
   const config = structuredClone(base);
   config.workers = []; config.reviewers = [];
-  await rm(join(root, '.graphyard/dispatch'), { recursive: true, force: true });
+  await rm(join(root, '.mainworks/dispatch'), { recursive: true, force: true });
   for (const entry of workers) {
     const credentialFile = join(credentialDirectory, 'workers', `${entry.name}.token`); await writeFile(credentialFile, `${entry.name}-token-`.padEnd(40, 'x'), { mode: 0o600 });
     config.workers.push({ name: entry.name, principal: entry.principal, agentName: entry.name, mode: 'launch', kind: entry.kind, credentialFile, agentArgs: entry.agentArgs ?? [], approvals: 'auto', environment: {} });
   }
-  await atomicPrivateWrite(join(root, '.graphyard/master.json'), config);
+  await atomicPrivateWrite(join(root, '.mainworks/master.json'), config);
   return { root, credentialDirectory, config: await loadMasterConfig(root) };
 }
 /** Herdr for the reviewer launches below: the launch starts its runtime at once (GY-121). */
@@ -158,7 +158,7 @@ let items = 0;
 const readyWork = (key = `GY-${++items + 900}`) => workFixture({ id: `work-${key}`, key, title: 'Registry fixture', priority: 1, createdAt: '', updatedAt: '', stageEnteredAt: '', gates: [], systemDriven: undefined });
 /** A candidate ready for its independent review, as the loop reads one out of the snapshot. */
 function reviewWork(key: string, sha: string): Work {
-  const candidate = { sha, baseSha: 'b'.repeat(40), pr: 93, branch: `graphyard/${key.toLowerCase()}-1`, author: 'implementer' };
+  const candidate = { sha, baseSha: 'b'.repeat(40), pr: 93, branch: `mainworks/${key.toLowerCase()}-1`, author: 'implementer' };
   return { ...readyWork(key), stage: 'review', submission: { epoch: 1, pr: 93 }, candidate, epoch: 1,
     policy: { checks: ['test'], review: true, reviewProvider: 'github' },
     observation: { candidate, checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: true, files: ['src/a.ts'], scopeFiles: [],
@@ -206,7 +206,7 @@ test('integration:agent-registry-model — the control plane stores runtimes wit
   assert.deepEqual(proposedRuntimes.map(runtime => runtime.name).sort(), ['claude', 'codex', 'cursor', 'muse', 'opencode', 'pi']);
   await ok('agent-registry/runtimes', coordinator, { runtime: { name: 'aider', description: 'Added after release', launch: { kind: 'aider', args: ['--yes-always'], homeVariable: 'AIDER_HOME', modelFlag: '--model', login: 'AIDER_HOME={home} aider --login', loginFile: 'session.json' } }, reason: 'A runtime Mainworks has never heard of' });
   // A registry holds references, never secrets: not in a contract's environment, its arguments, or an account.
-  for (const launch of [{ kind: 'x', environment: { ANTHROPIC_API_KEY: 'value' } }, { kind: 'x', args: ['--key', 'sk-ant-api03-abcdefghijklmnop'] }, { kind: 'x', environment: { GRAPHYARD_TOKEN_FILE: '/x' } }])
+  for (const launch of [{ kind: 'x', environment: { ANTHROPIC_API_KEY: 'value' } }, { kind: 'x', args: ['--key', 'sk-ant-api03-abcdefghijklmnop'] }, { kind: 'x', environment: { MAINWORKS_TOKEN_FILE: '/x' } }])
     assert.equal((await call('agent-registry/runtimes', operator, { runtime: { name: 'leaky', launch }, reason: 'r' })).status, 400, JSON.stringify(launch));
   await ok('agent-registry/models', operator, { model: { name: 'opus', provider: 'Anthropic', id: 'claude-opus-5', cost: { inputPerMTok: 15, outputPerMTok: 75 }, capability: { tier: 'frontier', contextTokens: 1_000_000 } }, reason: 'Record the model and its price' });
   assert.equal((await call('agent-registry/accounts', operator, { account: { name: 'bad', runtime: 'claude', model: 'opus', credential: { host: HOST, home: 'sk-ant-api03-not-a-path' } }, reason: 'r' })).status, 400, 'a credential is a reference to a login home, never the credential');
@@ -319,7 +319,7 @@ test('integration:registry-driven-selection — an executor\'s action runs on th
   const reasons = dispatched.account!.skipped.map(entry => entry.reason);
   assert.match(reasons[0], /claude-off is disabled/); assert.match(reasons[1], /claude-spent quota is exhausted until .*7d window at 100%/); assert.match(reasons[2], /claude-out is not logged in/); assert.match(reasons[3], /claude-remote is placed on build-host-2; this executor is build-host-1/);
   const run = dispatched.run!;
-  assert.equal(run.env.CLAUDE_CONFIG_DIR, fresh); assert.equal(run.env.GRAPHYARD_HERDR_AGENT_KIND, 'claude'); assert.equal(run.env.CODEX_HOME, undefined);
+  assert.equal(run.env.CLAUDE_CONFIG_DIR, fresh); assert.equal(run.env.MAINWORKS_HERDR_AGENT_KIND, 'claude'); assert.equal(run.env.CODEX_HOME, undefined);
   assert.equal(run.runtime, 'claude'); assert.deepEqual(run.args.slice(6, 10), ['--permission-mode', 'bypassPermissions', '--model', 'claude-opus-5'], 'the registry runtime\'s contract and the account\'s model, not the profile\'s runtime');
   assert.ok(!run.args.includes('gpt-codex-only'));
 
@@ -433,7 +433,7 @@ test('integration:registry-live-capacity — capacity is a registry change with 
 
   // One run: the executor's configuration is loaded once and never again, and its file is never written.
   const { root, config } = await master([{ name: 'worker-a', principal: 'implementer', kind: 'claude' }]);
-  const file = join(root, '.graphyard/master.json'), bytes = await readFile(file, 'utf8');
+  const file = join(root, '.mainworks/master.json'), bytes = await readFile(file, 'utf8');
   const next = async () => { const result = await dispatch(root, config, 'worker-a', probe); return { account: result.account!.environment, kind: result.account!.kind, skipped: result.account!.skipped, tab: result.run!.env }; };
   assert.equal((await next()).account, 'claude-a');
 

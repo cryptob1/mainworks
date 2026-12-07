@@ -20,7 +20,7 @@ import { temporaryDirectory } from './temp-dirs.js';
 import { useTestStore } from './test-store.js';
 import { workFixture } from './work-fixture.js';
 
-export const dispatchLauncher = fileURLToPath(new URL('../../bin/graphyard.mjs', import.meta.url));
+export const dispatchLauncher = fileURLToPath(new URL('../../bin/mainworks.mjs', import.meta.url));
 export const dispatchTokens = { coordinator: 'coordinator-token-'.padEnd(40, 'x'), worker: 'worker-token-'.padEnd(40, 'x') };
 
 export function dispatchWorkItem(key: string, overrides: Partial<Work> & Record<string, unknown> = {}): Work {
@@ -33,7 +33,7 @@ export function dispatchWorkerProfile(name: string, overrides: Partial<WorkerPro
 }
 
 export function dispatchMasterConfig(overrides: Record<string, unknown> = {}): MasterConfig {
-  return masterConfigSchema.parse({ version: 1, url: 'https://graphyard.example', credentialFile: '/unused/coordinator.token', cliPath: dispatchLauncher, repository: 'owner/project', baseBranch: 'main', githubAppId: 1234, hostId: 'machine-a', masterAgentName: 'graphyard-master-project', autoMerge: true, mergeMethod: 'merge', workers: [], ...overrides });
+  return masterConfigSchema.parse({ version: 1, url: 'https://mainworks.example', credentialFile: '/unused/coordinator.token', cliPath: dispatchLauncher, repository: 'owner/project', baseBranch: 'main', githubAppId: 1234, hostId: 'machine-a', masterAgentName: 'mainworks-master-project', autoMerge: true, mergeMethod: 'merge', workers: [], ...overrides });
 }
 
 export function daemonEffectsFixture(overrides: Partial<DaemonEffects> = {}): DaemonEffects {
@@ -67,7 +67,7 @@ export async function dispatchTokenFile(label: string, token = dispatchTokens.co
   return file;
 }
 
-export async function setupDispatchMaster(root: string, credentialDirectory: string, url = 'https://graphyard.example') {
+export async function setupDispatchMaster(root: string, credentialDirectory: string, url = 'https://mainworks.example') {
   const credential = join(credentialDirectory, 'worker.token');
   await writeFile(credential, dispatchTokens.worker, { mode: 0o600 });
   await setupMaster(root, { url, token: dispatchTokens.coordinator, cliPath: dispatchLauncher, credentialDirectory },
@@ -93,7 +93,7 @@ export function cpuDispatchHarness(options: { label: string; proof: string; e2eP
   let store: Store, url: string;
   useTestStore(options.label, { leaseSeconds: 7200, repository: options.repository, credentials }, ctx => { ({ store, url } = ctx); });
   const ok = (bearer: string, method: 'GET' | 'POST', path: string, body?: unknown) => apiOk(url, bearer, path, { method, body });
-  const coordinationSnapshot = (): Promise<{ work: Work[]; now: string }> => apiOk(url, token(coordinator.id), 'work-snapshot', { headers: { 'X-Graphyard-View': 'coordination' } });
+  const coordinationSnapshot = (): Promise<{ work: Work[]; now: string }> => apiOk(url, token(coordinator.id), 'work-snapshot', { headers: { 'X-Mainworks-View': 'coordination' } });
   const reload = async (id: string) => (await coordinationSnapshot()).work.find(item => item.id === id)!;
   const file = (title: string) => ok(token(operator.id), 'POST', 'work', { title, why: 'w', simplest: 's', type: 'chore', priority: 1, criteria: [{ id: 'AC-1', text: 'Works', proofs: [options.proof, options.e2eProof] }], policy: { checks: ['test'], review: true } }) as Promise<Work>;
   const fileReady = async (title: string) => { const item = await file(title); await ok(token(operator.id), 'POST', `work/${item.id}/ready`, {}); return item; };
@@ -101,7 +101,7 @@ export function cpuDispatchHarness(options: { label: string; proof: string; e2eP
     reload, fileReady,
     async reset(dirLabel: string) {
       await store.pool.query('TRUNCATE work_items, events, receipts, jobs CASCADE');
-      const config = dispatchMasterConfig({ url, credentialFile: join(await temporaryDirectory(dirLabel), 'coordinator.token'), cliPath: '/bin/graphyard', repository: options.repository, hostId: 'cpu-host', masterAgentName: 'graphyard-master-cpu', workers: [profile] });
+      const config = dispatchMasterConfig({ url, credentialFile: join(await temporaryDirectory(dirLabel), 'coordinator.token'), cliPath: '/bin/mainworks', repository: options.repository, hostId: 'cpu-host', masterAgentName: 'mainworks-master-cpu', workers: [profile] });
       return { config, state: emptyDaemonState(config) };
     },
     async seedWork(config: MasterConfig) {
@@ -109,7 +109,7 @@ export function cpuDispatchHarness(options: { label: string; proof: string; e2eP
       const claimed = await ok(token(workerA.id), 'POST', `work/${runningItem.id}/claim`, {}) as Work;
       await ok(token(workerA.id), 'POST', `work/${runningItem.id}/session`, { id: `${workerA.id}:${claimed.epoch}`, kind: 'implementation', principal: workerA.id, epoch: claimed.epoch, runtime: 'claude', host: config.hostId, pane: 'pane-gy2', agentName: 'agent-running', attach: 'herdr pane attach pane-gy2', subject: 'GY Running: already running', state: 'running' });
       const submitted = await file('Submitted');
-      const candidate = { sha: sha1('cpu-head'), baseSha: tip, pr: 3, branch: 'graphyard/gy-3-1', author: workerA.id };
+      const candidate = { sha: sha1('cpu-head'), baseSha: tip, pr: 3, branch: 'mainworks/gy-3-1', author: workerA.id };
       await store.pool.query('UPDATE work_items SET document = document || $1::jsonb WHERE id = $2', [JSON.stringify({ stage: 'build', ready: true, epoch: 1, submission: { epoch: 1, pr: 3 }, candidate, gates: cpuGates(['ready', 'build', 'review', 'test']), observation: { source: 'control-plane', candidate, files: ['src/app.ts'], checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: false, baseTip: tip, baseTipContained: true, at: new Date().toISOString() } }), submitted.id]);
       return { readyItem, runningItem, submitted };
     },

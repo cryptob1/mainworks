@@ -27,7 +27,7 @@ import { workFixture } from './helpers/work-fixture.js';
 // pending session, and launched a second one whose verdict conflicted with the first.
 // The test is named for the proof it produces: manual:fault-class-review-convergence.
 
-const reviewer = 'graphyard-reviewer[bot]';
+const reviewer = 'mainworks-reviewer[bot]';
 const base = '55193b8c5915665695b2205451be306005418a6d';
 
 /** The instances the item lists: the request, the head, and the two verdicts it collected. */
@@ -49,7 +49,7 @@ type Instance = typeof instances[number];
 /** The item as the launchers' snapshot read it: submitted, proven, and its review request still open. */
 function item(instance: Instance, observedAt = new Date(Date.now() - verdictIngestGraceMs - 120_000).toISOString()): Work {
   // Read before the loop settled the first session: the window the instances fell in.
-  const candidate = { sha: instance.sha, baseSha: base, pr: instance.pr, branch: `graphyard/${instance.key.toLowerCase()}-1`, author: 'implementer' };
+  const candidate = { sha: instance.sha, baseSha: base, pr: instance.pr, branch: `mainworks/${instance.key.toLowerCase()}-1`, author: 'implementer' };
   const observation: Observation = { candidate, checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: true, files: ['src/a.ts'], scopeFiles: [], at: observedAt,
     prState: 'open', draft: false, baseTip: base, baseTree: '7b'.padEnd(40, '0'), baseTipContained: true };
   const work = workFixture({ id: `work-${instance.key}`, key: instance.key, title: 'Instance', type: 'bug', priority: 0,

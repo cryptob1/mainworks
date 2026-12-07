@@ -28,7 +28,7 @@ const keyB = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHTV6f52ARa/vlYRkS8yKc4Chbk2xf
 // A shared key is named in a shares file by its state folder: the first 12 hex of its key's SHA-256.
 const keyHash = (line: string) => createHash('sha256').update(line.split(' ').slice(0, 2).join(' ')).digest('hex').slice(0, 12);
 const image = 'mainworks-trial:shares-fixture';
-const warmImage = 'graphyard-warm:401040104010-none';
+const warmImage = 'mainworks-warm:401040104010-none';
 const imageDigest = `sha256:${'4010'.repeat(16)}`;
 const target = 'gy-compute@box';
 const borrowTarget = 'gy-compute@box-borrow';
@@ -65,22 +65,22 @@ describe(proof, { concurrency: true }, () => {
     // Record keyA as the owner key on all hosts, and share each with keyB in parallel.
     await Promise.all(allHosts.map(async name => {
       await mkdir(join(hosts.home(name), '.ssh'), { recursive: true });
-      await writeFile(join(hosts.home(name), '.ssh', 'authorized_keys'), `restrict,command="graphyard-host-shim" ${keyA}\n`);
+      await writeFile(join(hosts.home(name), '.ssh', 'authorized_keys'), `restrict,command="mainworks-host-shim" ${keyA}\n`);
     }));
     const run: ChildRun = (command, args, options) => defaultChildRun(command, args, { ...options, env: { ...process.env, ...options?.env, PATH: `${hosts.bin}:${process.env.PATH}` } });
     await Promise.all([
       ...allHosts.map(name => shareHost(`gy-compute@${name}`, keyB, { run })),
       // Write shares.json and pre-seed the warm image and bare mirror on the shared hosts only; `plain` has no shares file.
       ...shareHosts.map(async name => {
-        const ownerMirrors = join(hosts.home(name), '.graphyard', 'mirrors');
-        const keyBMirrors = join(hosts.home(name), '.graphyard', 'installs', keyBHash, '.graphyard', 'mirrors');
+        const ownerMirrors = join(hosts.home(name), '.mainworks', 'mirrors');
+        const keyBMirrors = join(hosts.home(name), '.mainworks', 'installs', keyBHash, '.mainworks', 'mirrors');
         await Promise.all([
           mkdir(ownerMirrors, { recursive: true }),
           mkdir(keyBMirrors, { recursive: true }),
           mkdir(hosts.state(name), { recursive: true }),
         ]);
         await Promise.all([
-          writeFile(join(hosts.home(name), '.graphyard', 'shares.json'), JSON.stringify({
+          writeFile(join(hosts.home(name), '.mainworks', 'shares.json'), JSON.stringify({
             host: name,
             totals: { shards: 2, containers: 2, sessions: 2 },
             owner: { shards: 1, containers: 1, sessions: 1 },
@@ -267,11 +267,11 @@ describe(proof, { concurrency: true }, () => {
       const gateShards = Math.max(4, machineSlots(cores));
 
       await mkdir(join(shippedHosts.home(host), '.ssh'), { recursive: true });
-      await writeFile(join(shippedHosts.home(host), '.ssh', 'authorized_keys'), `restrict,command="graphyard-host-shim" ${ownerKey}\n`);
+      await writeFile(join(shippedHosts.home(host), '.ssh', 'authorized_keys'), `restrict,command="mainworks-host-shim" ${ownerKey}\n`);
       await shareHost(`gy-compute@${host}`, cortexKey, { run: runOnShipped() });
       await shareHost(`gy-compute@${host}`, hwdKey, { run: runOnShipped() });
-      await mkdir(join(shippedHosts.home(host), '.graphyard'), { recursive: true });
-      await writeFile(join(shippedHosts.home(host), '.graphyard', 'shares.json'), raw);
+      await mkdir(join(shippedHosts.home(host), '.mainworks'), { recursive: true });
+      await writeFile(join(shippedHosts.home(host), '.mainworks', 'shares.json'), raw);
 
       const probes = await Promise.all([undefined, cortexKey, hwdKey].map(key => probeHost(`gy-compute@${host}`, runOnShipped(key))));
       const shares = probes.map(probe => { assert.ok(probe.ok && probe.share, `${host}: probe reports a share`); return probe.share; });

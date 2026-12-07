@@ -76,7 +76,7 @@ async function closeCycle(root: string, config: MasterConfig, registry: ReturnTy
 
 test('unit:reviewer-session-release — a master config with no githubAppId launches a review, reads its control-plane verdict and releases its session', async () => {
   const host = await fleet({ name: 'review-a', agentName: 'review-a', kind: 'claude', concurrency: 4 }, 'review-a');
-  const file = join(host.root, '.graphyard', 'master.json');
+  const file = join(host.root, '.mainworks', 'master.json');
   const { githubAppId: _retired, ...stored } = JSON.parse(await readFile(file, 'utf8'));
   await writeFile(file, JSON.stringify(stored));
   const config = await loadMasterConfig(host.root);
@@ -113,10 +113,10 @@ test('unit:reviewer-session-released-after-review — the close step releases a 
 
   // Its verdict is recorded on the review-recording path, and the item moves past review: the
   // control plane resolves the request the session answered.
-  const verdict = { state: 'APPROVED', reviewer: 'graphyard-reviewer[bot]', reviewId: 7, submittedAt: new Date().toISOString() };
+  const verdict = { state: 'APPROVED', reviewer: 'mainworks-reviewer[bot]', reviewId: 7, submittedAt: new Date().toISOString() };
   await reconcileReviews(host.root, config, { run: host.run, work: [item], agents: [...host.agents], observe: async () => verdict });
   assert.equal((await readReviewLedger(host.root)).reviews.find(record => record.requestId === requestId)!.state, 'completed');
-  item.observation!.reviews = [{ sha: item.candidate!.sha, state: 'APPROVED', reviewer: 'graphyard-reviewer[bot]', id: 7, source: 'control-plane', submittedAt: verdict.submittedAt }];
+  item.observation!.reviews = [{ sha: item.candidate!.sha, state: 'APPROVED', reviewer: 'mainworks-reviewer[bot]', id: 7, source: 'control-plane', submittedAt: verdict.submittedAt }];
   reconcileAutoDispatch(item, [item], new Date());
   assert.equal(item.autoDispatch!.review, null, 'the request no longer stands');
 

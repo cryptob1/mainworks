@@ -186,7 +186,7 @@ export class ComposeScratchInstall implements GoldenInstall {
 
   /** Bring the scratch install up. Its loop (`mainworks master run` against it) releases and dispatches what `file` files. */
   async up(): Promise<this> {
-    const cli = this.input.cliPath ?? resolve(dirname(fileURLToPath(import.meta.url)), '../bin/graphyard.mjs');
+    const cli = this.input.cliPath ?? resolve(dirname(fileURLToPath(import.meta.url)), '../bin/mainworks.mjs');
     await new Promise<void>((pass, fail) => {
       const child = spawn(process.execPath, [cli, 'install', '--provider', 'compose', '--repo', this.input.repository,
         '--port', String(this.input.port), '--apply', '--source-root', this.input.sourceRoot], { stdio: 'inherit' });

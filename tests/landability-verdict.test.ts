@@ -40,7 +40,7 @@ function item(shape: Shape, extra: Partial<Work> = {}): Work {
   // GY-883: the item's own change is on the public API, the high lane, whose full path requires
   // every proof these verdicts judge.
   const files = shape.files ?? ['src/server/routes/own.ts'];
-  const candidate = { sha: head, baseSha: sha('9'), pr: 40 + shape.key.charCodeAt(3), branch: `graphyard/${shape.key.toLowerCase()}-1`, author: 'worker' };
+  const candidate = { sha: head, baseSha: sha('9'), pr: 40 + shape.key.charCodeAt(3), branch: `mainworks/${shape.key.toLowerCase()}-1`, author: 'worker' };
   const proofs = shape.proofs ?? ['unit:own-proof'];
   const observation = observationFixture(candidate, { checks: [{ name: 'test', result: 'success', appId: 1 }], reviews: [{ reviewer: 'reviewer', sha: head, state: 'APPROVED', submittedAt: at }],
     files, scopeFiles: shape.scopeFiles ?? files.map(path => changed(path)), landing: shape.landing ?? { base: main, files: files.map(path => changed(path)) }, at, baseTip: main, baseTree: sha('e') });

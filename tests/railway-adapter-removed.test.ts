@@ -13,10 +13,10 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 // Mainworks observes each app's versionUrl; what older files committed or stored still parses.
 
 const oldDelivery = { mode: 'release-candidate', mergeGate: { preMerge: [], perCandidate: [] }, candidateSchedule: null, deploy: { adapter: 'railway', project: 'huck', uat: null, production: null } };
-const files = { 'package.json': JSON.stringify({ name: 'huck', scripts: { test: 'node --test' } }), 'railway.json': '{}', 'graphyard.json': JSON.stringify({ delivery: oldDelivery }) };
+const files = { 'package.json': JSON.stringify({ name: 'huck', scripts: { test: 'node --test' } }), 'railway.json': '{}', 'mainworks.json': JSON.stringify({ delivery: oldDelivery }) };
 const scan = { files: Object.keys(files), contents: files as Record<string, string> };
 
-test('unit:tests/railway-adapter-removed.test.ts — an old graphyard.json naming the railway adapter and a project parses as the command adapter', async () => {
+test('unit:tests/railway-adapter-removed.test.ts — an old mainworks.json naming the railway adapter and a project parses as the command adapter', async () => {
   const policy = deliveryPolicySchema.parse(oldDelivery);
   assert.deepEqual(policy.deploy, { adapter: 'command', uat: null, production: null }, 'adapter railway reads as command and project is dropped');
   const stack = detectStack(scan);
@@ -24,7 +24,7 @@ test('unit:tests/railway-adapter-removed.test.ts — an old graphyard.json namin
   assert.equal(proposed.mode, 'release-candidate', 'the committed delivery is kept, not refused');
   assert.deepEqual(proposed.deploy, { adapter: 'command', uat: null, production: null });
   const root = await temporaryDirectory('railway-adapter-removed');
-  await writeFile(join(root, 'graphyard.json'), files['graphyard.json']);
+  await writeFile(join(root, 'mainworks.json'), files['mainworks.json']);
   assert.equal(loadProjectDelivery({}, root).mode, 'release-candidate', 'the control plane reads the old file without an error');
 });
 

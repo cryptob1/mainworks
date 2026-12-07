@@ -122,8 +122,8 @@ const previewWithheldHost = new Set(['HOME', 'XDG_RUNTIME_DIR', 'DISPLAY']);
  * cases: the host basics a command needs (e2e/steps.ts's `hostPassthrough`) with `home`, a fresh
  * empty directory of the preview, as HOME and every XDG base directory, and nothing else. So a
  * script the merge brings in reads no coordinator credential: no token variable
- * (`GRAPHYARD_UAT_TOKEN`, GitHub or Mainworks tokens), no file found through HOME or XDG (such as
- * `~/.config/graphyard/`), and no socket under the coordinator's XDG_RUNTIME_DIR. Playwright's
+ * (`MAINWORKS_UAT_TOKEN`, GitHub or Mainworks tokens), no file found through HOME or XDG (such as
+ * `~/.config/mainworks/`), and no socket under the coordinator's XDG_RUNTIME_DIR. Playwright's
  * browsers are still found where the host keeps them.
  */
 export function previewEnvironment(home: string, host: NodeJS.ProcessEnv = process.env): Record<string, string> {
@@ -509,7 +509,7 @@ export async function itemPreviewStep(live: Map<string, LivePreview>, work: read
     const entry: LivePreview = { key: item.key, work: item.id, record, opened: null, stop: new AbortController(), ending: null, owed: [], failures: 0, compose: compose?.project };
     owe(entry, record);
     live.set(item.key, entry);
-    const variables = { GRAPHYARD_PREVIEW_KEY: item.key, GRAPHYARD_PREVIEW_TITLE: item.title, GRAPHYARD_PREVIEW_SHA: sha, GRAPHYARD_PREVIEW_INSTANCE: record.instance!, ...(record.database ? { GRAPHYARD_PREVIEW_DATABASE: record.database } : {}) };
+    const variables = { MAINWORKS_PREVIEW_KEY: item.key, MAINWORKS_PREVIEW_TITLE: item.title, MAINWORKS_PREVIEW_SHA: sha, MAINWORKS_PREVIEW_INSTANCE: record.instance!, ...(record.database ? { MAINWORKS_PREVIEW_DATABASE: record.database } : {}) };
     const omitted = demand.omitted.length ? `; not previewed, bound to another application: ${demand.omitted.join(', ')}` : '';
     // `starting` reaches the server before the build begins and before any outcome is recorded after it.
     await settleRecords(entry, ports);

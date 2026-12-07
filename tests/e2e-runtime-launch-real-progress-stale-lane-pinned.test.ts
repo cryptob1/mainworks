@@ -36,7 +36,7 @@ const failing = () => mergeTrialRunFixture({ e2e: [{ proof: 'e2e:smoke', case: '
 
 /** A checkout whose catalog holds one case, verified one commit past the commit its last sweep covered; its diagnostics ran an hour ago, so what is due is a sweep. */
 async function fixture(label: string) {
-  const { root: checkout, head: swept } = await gitRepo({ label, origin: true, files: { 'README.md': 'base\n', '.gitignore': '.graphyard\n' } });
+  const { root: checkout, head: swept } = await gitRepo({ label, origin: true, files: { 'README.md': 'base\n', '.gitignore': '.mainworks\n' } });
   mkdirSync(join(checkout, 'e2e', 'cases'), { recursive: true });
   writeFileSync(join(checkout, 'e2e', 'cases', 'smoke.json'), '{}\n');
   git(checkout, 'add', '.'); git(checkout, 'commit', '-q', '-m', 'the earlier verified commit'); git(checkout, 'push', '-q', 'origin', 'main');

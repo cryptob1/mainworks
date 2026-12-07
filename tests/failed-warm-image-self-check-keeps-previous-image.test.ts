@@ -29,7 +29,7 @@ test('unit:failed-warm-image-self-check-keeps-previous-image — a warm image fa
     if (command === 'git') return execFileSync('git', args, { encoding: 'utf8' });
     if (command === 'docker') {
       if (args[0] === 'image' && args[1] === 'inspect') { if (!images.has(args.at(-1)!)) throw new Error('No such image'); return args.at(-1) === image ? digest : `sha256:${'1'.repeat(64)}`; }
-      if (args[0] === 'images') return [...images].filter(name => name.startsWith('graphyard-warm:')).join('\n');
+      if (args[0] === 'images') return [...images].filter(name => name.startsWith('mainworks-warm:')).join('\n');
       if (args[0] === 'commit') { images.add(args.at(-1)!); return ''; }
       if (args[0] === 'tag') { tagged.push(args[2]!); images.add(args[2]!); return ''; }
       if (args[0] === 'image' && args[1] === 'rm') { images.delete(args[2]!); return ''; }
@@ -46,7 +46,7 @@ test('unit:failed-warm-image-self-check-keeps-previous-image — a warm image fa
   await assert.rejects(warmed, /failed `postgres --version`.*libicui18n/s, 'the failure names the failing command');
   assert.ok(!images.has(nextTag), 'the failing image is never tagged as the warm image');
   assert.ok(!tagged.includes(nextTag), 'no docker tag was made for it');
-  assert.deepEqual([...images].filter(name => name.startsWith('graphyard-warm-check:')), [], 'the failing candidate is removed');
+  assert.deepEqual([...images].filter(name => name.startsWith('mainworks-warm-check:')), [], 'the failing candidate is removed');
   assert.deepEqual(sent, [], 'nothing is sent to a host');
 
   const transport = { session: async <T>(target: string, use: (words: string[]) => T | Promise<T>) => use([target]), close: async () => {} } as unknown as ShardSshSession;

@@ -105,7 +105,7 @@ export interface DaemonEffects {
   removeWorktree?: (path: string, force?: boolean) => Promise<boolean>;
   /**
    * GY-3341: the attempt worktrees still standing on this host, from the disk (`GY-N-EPOCH`
-   * directories under `.graphyard/worktrees`) with when each last changed. The close step reclaims
+   * directories under `.mainworks/worktrees`) with when each last changed. The close step reclaims
    * the leftovers of items the loop's snapshot no longer holds; absent, only the snapshot's own
    * items are reclaimed.
    */
@@ -233,7 +233,7 @@ export interface DaemonEffects {
   fileUpstream?: (input: FaultItem, key: string) => Promise<{ key?: string } | null>;
   /** GY-4152: queued Lead host repairs executed by the loop outside the Lead's sandbox. */
   leadRepairs?: import('./lead-repair.js').LeadRepairEffects;
-  /** GY-3274: the master lessons and product brief recorded in `.graphyard/project-memory.json`; absent, none are adopted. */
+  /** GY-3274: the master lessons and product brief recorded in `.mainworks/project-memory.json`; absent, none are adopted. */
   recordedMasterMemory?: () => Promise<{ lessons: MemoryNote[]; brief: ProductBrief | null } | null>;
   /** The release this process loaded, read once at startup. */
   loadedRelease?: LoopRelease | null;

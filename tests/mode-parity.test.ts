@@ -31,7 +31,7 @@ const sha = (seed: string) => createHash('sha1').update(seed).digest('hex');
 const head = sha('parity-head'), base = sha('parity-base');
 
 function fixture(source: 'control-plane' | null): Work {
-  const candidate = { sha: head, baseSha: base, pr: 7, branch: 'graphyard/gy-1-1', author: 'worker' };
+  const candidate = { sha: head, baseSha: base, pr: 7, branch: 'mainworks/gy-1-1', author: 'worker' };
   const scoped = (path: string) => ({ path, status: 'modified' as const, sha: sha(path), baseSha: sha(`base:${path}`), additions: 1, deletions: 1, binary: false });
   const observation = { ...(source ? { source } : {}), candidate, checks: [{ name: 'test', result: 'success', appId: 15368 }], reviews: [], merged: false, mergeSha: null,
     mergeable: true, protected: true, files: ['src/app.ts', 'src/other.ts'], at: new Date(at).toISOString(), baseTip: base, scopeFiles: ['src/app.ts', 'src/other.ts'].map(scoped) } as unknown as Observation;
@@ -41,7 +41,7 @@ function fixture(source: 'control-plane' | null): Work {
   ])['GY-1'];
   return workFixture({ id: 'parity', key: 'GY-1', title: 'parity fixture', priority: 1,
     criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:item-works', 'integration:item-holds', 'manual:item-looks', 'e2e:item-ships'] }], stage: 'build', revision: 3, epoch: 1,
-    workspaces: [{ host: 'h', path: '/w', branch: 'graphyard/gy-1-1', epoch: 1, owner: 'worker' }], submission: { epoch: 1, pr: 7 }, candidate,
+    workspaces: [{ host: 'h', path: '/w', branch: 'mainworks/gy-1-1', epoch: 1, owner: 'worker' }], submission: { epoch: 1, pr: 7 }, candidate,
     gates: [], createdAt: new Date(at).toISOString(), updatedAt: new Date(at).toISOString(), stageEnteredAt: new Date(at).toISOString(),
     evidence: [{ id: 'e1', proof: 'unit:item-works', result: 'fail', trusted: true, executed: 3, skipped: 0, failed: 1, producer: 'producer-a', sha: head, baseSha: base, policyRevision: 1, at: new Date(at).toISOString() }] as never,
     autoDispatch: { review: null, history: [], producers: [{ id: 'p1', kind: 'producer', group: 'unit', proofs: ['integration:item-holds'], sha: head, baseSha: base, policyRevision: 1, requestedAt: new Date(at).toISOString(), state: 'requested', reason: 'prove it' }] } as never, observation, mergeLedger: ledger });
@@ -100,7 +100,7 @@ async function checkoutWithHead(root: string, branch: string) {
     git(cwd, 'commit', '-q', '-m', message);
     return git(cwd, 'rev-parse', 'HEAD');
   };
-  const worktree = join(checkout, '.graphyard', 'worktrees', 'parity');
+  const worktree = join(checkout, '.mainworks', 'worktrees', 'parity');
   git(checkout, 'worktree', 'add', '-q', '-b', branch, worktree);
   const changed = await write(worktree, { 'src/app.ts': 'export const app = 2;\n', 'src/other.ts': 'export const other = 2;\n' }, 'change');
   return { checkout, head: changed, baseTip: git(checkout, 'rev-parse', 'refs/remotes/origin/main') };
@@ -113,7 +113,7 @@ test('unit:mode-parity-github-snapshot — the engine\'s own submit of the fixtu
   const assigned = (branch: string) => lifecycle(engine, operator, { type: 'chore',  title: 'parity fixture', criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:item-works', 'e2e:fixture'] }] }, { claim: worker, pull: true, workspace: { host: 'test', path: `/w/${branch}`, branch } });
 
   // control-plane: the head, observed from the shared object store, is accepted.
-  const branch = 'graphyard/gy-2-1';
+  const branch = 'mainworks/gy-2-1';
   const repo = await checkoutWithHead(fixtureRoot, branch);
   engine.gitRunner = gitRunnerFor(repo.checkout);
   const plane = await assigned(branch);

@@ -33,8 +33,8 @@ const now = () => new Date().toISOString();
 const tokenRegistered = async (services: Services, tokenHash: string) => !!(await services.engine.store.pool.query(launchTokenSql, [tokenHash])).rows[0];
 
 const repository = 'owner/project';
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
-const worker: Principal = { id: 'graphyard-claude-1', role: 'worker' };
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
+const worker: Principal = { id: 'mainworks-claude-1', role: 'worker' };
 const credentials = [coordinator, worker].map(principal => ({ ...principal, token: `${principal.id}-token-${'x'.repeat(32)}` }));
 const tokenOf = (principal: Principal) => credentials.find(credential => credential.id === principal.id)!.token;
 
@@ -54,7 +54,7 @@ const launchBody = (token: string, fields: Record<string, unknown> = {}) => ({
 });
 
 function featureItem(key: string, files = ['src/store/pools.ts', 'src/web/board.ts']): Work {
-  const candidate = { sha: H, baseSha: B, pr: 7, branch: `graphyard/${key.toLowerCase()}-1`, author: worker.id };
+  const candidate = { sha: H, baseSha: B, pr: 7, branch: `mainworks/${key.toLowerCase()}-1`, author: worker.id };
   const work = workFixture({
     id: randomUUID(),
     key,

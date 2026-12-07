@@ -16,7 +16,7 @@ let loaded: Promise<typeof SignInServer> | null = null;
 export function signInServerBundle(): Promise<string> {
   const named = process.env[signInServerBundleVariable];
   return bundled ??= named ? Promise.resolve(named) : (async () => {
-    const outfile = join(root, '.graphyard', 'test-data', 'node_modules', `sign-in-server-${process.pid}.mjs`);
+    const outfile = join(root, '.mainworks', 'test-data', 'node_modules', `sign-in-server-${process.pid}.mjs`);
     mkdirSync(dirname(outfile), { recursive: true });
     const { build } = await import('esbuild');
     await build({ entryPoints: [entry], outfile, bundle: true, platform: 'node', format: 'esm', target: 'node24', packages: 'external', logLevel: 'warning', absWorkingDir: root });

@@ -28,7 +28,7 @@ import { workFixture } from './helpers/work-fixture.js';
 
 const proof = 'unit:login-lend-local-refresh';
 const target = 'gy-compute@buildhost';
-const realCli = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const realCli = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 let dir: string, bin: string, cli: string, loginUser: string, root: string, worktree: string, restore: () => void;
 const executable = async (path: string, text: string) => { await writeFile(path, text); await chmod(path, 0o755); };
 
@@ -144,7 +144,7 @@ os.execvpe(request['argv'][0], request['argv'], request['env'])
 `;
 const dockerStandIn = `#!/bin/sh
 case "$1" in
-  images) echo 'graphyard-warm:abababababab-none' ;;
+  images) echo 'mainworks-warm:abababababab-none' ;;
   image) echo 'sha256:${'ab'.repeat(32)}' ;;
 esac
 exit 0
@@ -165,12 +165,12 @@ before(async () => {
   for (const program of ['claude', 'opencode']) await executable(join(bin, program), claudeRuntime);
   await executable(join(bin, 'ssh'), sshStandIn);
   await executable(join(bin, 'docker'), dockerStandIn);
-  cli = join(dir, 'cli', 'graphyard.mjs');
+  cli = join(dir, 'cli', 'mainworks.mjs');
   await mkdir(dirname(cli));
   const repository = await gitRepo({ label: 'login-lend-repo', root: join(dir, 'coordinator'), files: { 'README.md': 'fixture\n' } });
   root = repository.root;
   worktree = join(dir, 'GY-9-1');
-  repository.git('worktree', 'add', '-q', '-b', 'graphyard/gy-9-1', worktree);
+  repository.git('worktree', 'add', '-q', '-b', 'mainworks/gy-9-1', worktree);
   repository.git('update-ref', 'refs/remotes/origin/main', repository.head);
   git(worktree, 'config', 'user.name', 'Worker'); git(worktree, 'config', 'user.email', 'worker@example.com');
   const buildUser = join(dir, 'build-user');
@@ -274,8 +274,8 @@ test(`${proof} — AC-2: an account with a live session outside the lease is not
     const worker: WorkerProfile = { name: 'worker-1', agentName: 'worker-1', principal: 'worker-1', credentialFile: workerToken, mode: 'launch', approvals: 'auto', agentArgs: [], environment: {} };
     const config = { version: 1, url: 'http://127.0.0.1:1', hostId: 'lead-a', masterAgentName: 'master-a', repository: 'owner/project', baseBranch: 'main', credentialFile: workerToken, cliPath: cli,
       workers: [worker], reviewers: [], producers: [], run: { intervalSeconds: 20, producerTimeoutMinutes: 120 }, loginHome: { url: loginHome.url, tokenFile } } as unknown as MasterConfig;
-    await mkdir(join(root, '.graphyard'), { recursive: true, mode: 0o700 });
-    await writeFile(join(root, '.graphyard', 'master.json'), JSON.stringify(config), { mode: 0o600 });
+    await mkdir(join(root, '.mainworks'), { recursive: true, mode: 0o700 });
+    await writeFile(join(root, '.mainworks', 'master.json'), JSON.stringify(config), { mode: 0o600 });
     /** The supervisor's stand-in: the `host session` words dispatch built, run as the real CLI and logged as the supervisor logs a run. */
     const sessions: { account: string; exit: number | string | null; said: string }[] = [];
     const headless: HeadlessExec = async (command, args, options) => {
@@ -290,12 +290,12 @@ test(`${proof} — AC-2: an account with a live session outside the lease is not
           sessions.at(-1)!.exit = error.code ?? null;
           reject(Object.assign(new Error(`${command} exited with code ${error.code}: ${stderr.trim().slice(-400)}`), { output: `${stdout.slice(-4000)}\n${stderr}` }));
         });
-        child.stdout && runLogLines(child.stdout, 'stdout', options.env.GRAPHYARD_RUN_LOG!);
-        child.stderr && runLogLines(child.stderr, 'stderr', options.env.GRAPHYARD_RUN_LOG!);
+        child.stdout && runLogLines(child.stdout, 'stdout', options.env.MAINWORKS_RUN_LOG!);
+        child.stderr && runLogLines(child.stderr, 'stderr', options.env.MAINWORKS_RUN_LOG!);
       });
     };
     const work = workFixture({ id: 'w-5114', key: 'GY-9114', title: 'Lend a login', stage: 'build', criteria: [{ id: 'AC-1', text: 'works', proofs: [] }] });
-    const probe = { registry: registry.client, quota: false, cacheMs: 0 }, prepared = { epoch: 1, path: worktree, branch: 'graphyard/gy-9-1', base: git(worktree, 'rev-parse', 'HEAD') };
+    const probe = { registry: registry.client, quota: false, cacheMs: 0 }, prepared = { epoch: 1, path: worktree, branch: 'mainworks/gy-9-1', base: git(worktree, 'rev-parse', 'HEAD') };
 
     // A remote lend of claude-a is refused with the reason and takes no lease; a local session on it still borrows through the lease.
     const refusal = await client.lend({ account: 'claude-a', home: homeA, sessionId: 'remote-a', holder: 'lead-a', remote: true }).then(() => null, (error: Error) => error.message);

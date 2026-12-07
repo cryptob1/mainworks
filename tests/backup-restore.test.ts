@@ -1,3 +1,4 @@
+import { backupFormat } from '../bin/legacy-names.mjs';
 import { before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -74,12 +75,12 @@ async function populate(store: Store) {
   await recordLeadRuling(store, lead, later.id, { action: 'send-back', ruleId: 'rules/plan-v1#coverage', reason: 'Negative coverage is missing' }, id());
   await recordIntake(store, operator, { origin: 'verification-finding', title: 'Cancellation is unproven', description: 'Found while reviewing the plan', sourceWorkId: later.id }, id());
   w = await engine.execute(operator, 'ready', w.id, {}, id()); w = await engine.execute(worker, 'claim', w.id, {}, id());
-  w = await engine.execute(worker, 'workspace', w.id, { epoch: 1, host: 'worker-host', path: '/srv/worktrees/booking', branch: 'graphyard/booking-1' }, id());
+  w = await engine.execute(worker, 'workspace', w.id, { epoch: 1, host: 'worker-host', path: '/srv/worktrees/booking', branch: 'mainworks/booking-1' }, id());
   w = await engine.execute(worker, 'submit', w.id, { epoch: 1, pr: 7 }, id());
   let leased = await engine.execute(operator, 'create', null, { type: 'chore',  title: 'Cancellation flow', criteria: [{ id: 'AC-1', text: 'Cancellation is proven', proofs: ['unit:cancellation', 'e2e:fixture'] }] }, id());
   leased = await engine.execute(operator, 'ready', leased.id, {}, id()); leased = await engine.execute(worker, 'claim', leased.id, {}, id());
-  await engine.execute(worker, 'workspace', leased.id, { epoch: 1, host: 'worker-host', path: '/srv/worktrees/cancellation', branch: 'graphyard/cancellation-1' }, id());
-  w = await engine.observe(w.id, w.revision, { candidate: { sha, baseSha: base, pr: 7, branch: 'graphyard/booking-1', author: 'implementer' }, checks: [{ name: 'test', appId: 15368, result: 'success' }, { name: 'typecheck', appId: 15368, result: 'success' }], reviews: [{ reviewer: 'other', sha, state: 'APPROVED' }], merged: false, mergeSha: null, protected: true, mergeable: true, files: [], at: new Date().toISOString() });
+  await engine.execute(worker, 'workspace', leased.id, { epoch: 1, host: 'worker-host', path: '/srv/worktrees/cancellation', branch: 'mainworks/cancellation-1' }, id());
+  w = await engine.observe(w.id, w.revision, { candidate: { sha, baseSha: base, pr: 7, branch: 'mainworks/booking-1', author: 'implementer' }, checks: [{ name: 'test', appId: 15368, result: 'success' }, { name: 'typecheck', appId: 15368, result: 'success' }], reviews: [{ reviewer: 'other', sha, state: 'APPROVED' }], merged: false, mergeSha: null, protected: true, mergeable: true, files: [], at: new Date().toISOString() });
   const delivery = new Delivery(validation);
   await validation.define(operator, { kind: 'registration', id: 'observer-1', expectedRevision: 0, principalId: observer.id, role: 'observer', environment, adapterVersion: 'test-v1', proofs: [], enabled: true, services: ['api'] }, id());
   await validation.define(operator, { kind: 'registration', id: 'promoter-1', expectedRevision: 0, principalId: promoter.id, role: 'promoter', environment, adapterVersion: 'test-v1', proofs: [], enabled: true, services: ['api'] }, id());
@@ -137,12 +138,12 @@ test('the documented backup and restore exercise preserves assignments, history,
 
   const backup = await createBackup(source.pool);
   assert.ok(backup.sequences.some(s => s.name.endsWith('delivery_observations_seq_seq') && s.value === 1), 'the observation sequence travels with the backup');
-  assert.equal(backup.schemaVersion, schemaVersion); assert.equal(verifyBackup(backup).format, 'graphyard-backup-v1');
+  assert.equal(backup.schemaVersion, schemaVersion); assert.equal(verifyBackup(backup).format, backupFormat);
   assert.deepEqual(Object.fromEntries(backup.tables.map(t => [t.name, t.rows.length])), await ledgerCounts(source.pool));
 
   // A restore needs a migrated, empty target; nothing else is accepted.
   const restored = new Store(url('restored'));
-  await assert.rejects(restoreBackup(restored.pool, backup), /relation "graphyard_schema" does not exist|migrated/);
+  await assert.rejects(restoreBackup(restored.pool, backup), /relation "mainworks_schema" does not exist|migrated/);
   await restored.init();
   // A migrated target is empty except at the checkpoints the migration seeds; those are
   // replaced by the backup's rows rather than refused as occupied state.
@@ -182,11 +183,11 @@ test('a tampered, truncated or newer-schema backup refuses, and a newer-schema d
   assert.equal(verifyBackup(resigned).tables.find(t => t.name === 'events')!.rows.length, backup.tables.find(t => t.name === 'events')!.rows.length - 1, 'a consistently re-signed edit is a different, still well-formed backup');
   const future = { ...backup, schemaVersion: schemaVersion + 1 };
   assert.throws(() => verifyBackup({ ...future, digest: backupDigest(future) }), /newer than this release supports/);
-  assert.throws(() => verifyBackup({ ...backup, format: 'graphyard-backup-v0' }));
+  assert.throws(() => verifyBackup({ ...backup, format: 'mainworks-backup-v0' }));
   assert.throws(() => backupSchema.parse({ ...backup, tables: [...backup.tables, { name: 'pg_authid', rows: [] }] }));
   await assert.rejects(restoreBackup(source.pool, backup), /Restore requires an empty database/);
   const newer = new Store(url('newer')); await newer.init();
-  await newer.pool.query("INSERT INTO graphyard_schema(version, graphyard_version) VALUES($1, '9.9.9')", [schemaVersion + 1]);
+  await newer.pool.query("INSERT INTO mainworks_schema(version, mainworks_version) VALUES($1, '9.9.9')", [schemaVersion + 1]);
   await assert.rejects(newer.init(), /newer than this release supports/);
   await assert.rejects(createBackup(newer.pool), /newer than this release supports/);
   await source.close(); await newer.close();
@@ -194,8 +195,8 @@ test('a tampered, truncated or newer-schema backup refuses, and a newer-schema d
 
 test('the shipped db backup, verify and restore commands perform the exercise end to end', async () => {
   const source = new Store(url('source'));
-  const launcher = resolve('bin/graphyard.mjs');
-  const env = { ...process.env, DATABASE_URL: url('source'), GRAPHYARD_URL: undefined, GRAPHYARD_TOKEN: undefined } as Record<string, string | undefined>;
+  const launcher = resolve('bin/mainworks.mjs');
+  const env = { ...process.env, DATABASE_URL: url('source'), MAINWORKS_URL: undefined, MAINWORKS_TOKEN: undefined } as Record<string, string | undefined>;
   const file = join(scratch, 'ledger.json');
   const taken = JSON.parse((await run(process.execPath, [launcher, 'db', 'backup', file], { env, cwd: scratch })).stdout);
   assert.equal(taken.schema, schemaVersion); assert.ok(taken.rows.work_items >= 2);
@@ -225,8 +226,8 @@ test('db fence ends every open writer and leaves the database read-only for new 
   writer.on('error', () => {});
   await writer.connect();
   await writer.query(`INSERT INTO events(work_id,actor,kind,payload) VALUES(NULL,'old-server','test.fence','{}')`);
-  const launcher = resolve('bin/graphyard.mjs');
-  const env = { ...process.env, DATABASE_URL: url('fenced'), GRAPHYARD_URL: undefined, GRAPHYARD_TOKEN: undefined } as Record<string, string | undefined>;
+  const launcher = resolve('bin/mainworks.mjs');
+  const env = { ...process.env, DATABASE_URL: url('fenced'), MAINWORKS_URL: undefined, MAINWORKS_TOKEN: undefined } as Record<string, string | undefined>;
   const fenced = JSON.parse((await run(process.execPath, [launcher, 'db', 'fence'], { env, cwd: scratch })).stdout);
   assert.deepEqual({ fenced: fenced.fenced, readOnly: fenced.readOnlyForNewSessions }, { fenced: true, readOnly: true });
   assert.ok(fenced.ended >= 1, 'the open writer session was ended');

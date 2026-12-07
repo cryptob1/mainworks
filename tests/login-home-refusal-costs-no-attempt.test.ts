@@ -65,7 +65,7 @@ test(`${proof} — a 403 refusal from login-home is recorded as a host fault nam
     // Write master.json pointing at the refusing login-home server.
     const writeMaster = async (url: string) => {
       const cfg = configWithUrl(url);
-      await writeFile(join(root, '.graphyard', 'master.json'), JSON.stringify(cfg), { mode: 0o600 });
+      await writeFile(join(root, '.mainworks', 'master.json'), JSON.stringify(cfg), { mode: 0o600 });
       return cfg;
     };
     let master = await writeMaster(activeUrl);

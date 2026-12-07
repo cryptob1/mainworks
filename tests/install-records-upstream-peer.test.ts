@@ -32,7 +32,7 @@ import { mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 
 const exec = promisify(execFile);
 const checkout = fileURLToPath(new URL('..', import.meta.url));
-const launcher = join(checkout, 'bin', 'graphyard.mjs');
+const launcher = join(checkout, 'bin', 'mainworks.mjs');
 const token = (principal: Principal) => `${principal.id}-token-${'x'.repeat(32)}`;
 const closers: (() => Promise<void>)[] = [];
 after(async () => { for (const close of closers.reverse()) await close(); });
@@ -50,23 +50,23 @@ async function controlPlane(name: string, repository: string, principals: (Princ
 test('e2e:install-records-upstream-peer — installing a project beside Mainworks\'s install records it as upstream, peers both Leads, and the loop\'s host fault arrives on Mainworks', { timeout: 600_000 }, async t => {
   // HOME and worktrees live under this checkout, never a tmpfs the worktree root refuses; the
   // systemd user directory stays under the system temporary directory, the only one tests read units from.
-  mkdirSync(join(checkout, '.graphyard'), { recursive: true });
-  const home = await temporaryDirectory('upstream-peer-home', join(checkout, '.graphyard'));
-  const configHome = join(home, '.config', 'graphyard');
+  mkdirSync(join(checkout, '.mainworks'), { recursive: true });
+  const home = await temporaryDirectory('upstream-peer-home', join(checkout, '.mainworks'));
+  const configHome = join(home, '.config', 'mainworks');
   const xdg = await temporaryDirectory('upstream-peer-xdg');
-  patchEnv({ HOME: home, GRAPHYARD_CONFIG_HOME: configHome, XDG_CONFIG_HOME: xdg }, t);
+  patchEnv({ HOME: home, MAINWORKS_CONFIG_HOME: configHome, XDG_CONFIG_HOME: xdg }, t);
 
   // Mainworks's own install on this host: its control plane, checkout, master.json and loop unit.
-  const mainworksCoordinator: Principal = { id: 'cryptob1-graphyard-master', role: 'coordinator' };
-  const mainworks = await controlPlane('mainworks', 'cryptob1/graphyard', [{ ...mainworksCoordinator, token: token(mainworksCoordinator) }]);
+  const mainworksCoordinator: Principal = { id: 'cryptob1-mainworks-master', role: 'coordinator' };
+  const mainworks = await controlPlane('mainworks', 'cryptob1/mainworks', [{ ...mainworksCoordinator, token: token(mainworksCoordinator) }]);
   const mainworksRoot = await temporaryDirectory('upstream-peer-mainworks', home);
-  (await gitRepo({ root: mainworksRoot, files: { 'README.md': 'Mainworks.\n' } })).git('remote', 'add', 'origin', 'https://github.com/cryptob1/graphyard.git');
+  (await gitRepo({ root: mainworksRoot, files: { 'README.md': 'Mainworks.\n' } })).git('remote', 'add', 'origin', 'https://github.com/cryptob1/mainworks.git');
   await setupMaster(mainworksRoot, { url: mainworks.url, token: token(mainworksCoordinator), cliPath: launcher, hostId: 'fixture-host',
-    credentialDirectory: join(configHome, 'cryptob1-graphyard'), run: { worktreeRoot: await temporaryDirectory('upstream-peer-mainworks-worktrees', home) } });
+    credentialDirectory: join(configHome, 'cryptob1-mainworks'), run: { worktreeRoot: await temporaryDirectory('upstream-peer-mainworks-worktrees', home) } });
   const registerMainworksLoop = () => {
     const units = join(xdg, 'systemd', 'user');
     mkdirSync(units, { recursive: true });
-    writeFileSync(join(units, 'graphyard-master-cryptob1-graphyard.service'), `[Service]\nWorkingDirectory=${mainworksRoot}\nExecStart=${process.execPath} ${launcher} master run\n`);
+    writeFileSync(join(units, 'mainworks-master-cryptob1-mainworks.service'), `[Service]\nWorkingDirectory=${mainworksRoot}\nExecStart=${process.execPath} ${launcher} master run\n`);
   };
 
   // The second project's install, through the real install --apply, against its own real control plane.
@@ -88,8 +88,8 @@ test('e2e:install-records-upstream-peer — installing a project beside Mainwork
   // With no Mainworks install on the host, the project records no upstream, and doctor fails one line naming the fix.
   await install();
   assert.equal((await loadMasterConfig(fixture.root)).upstream, undefined);
-  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, XDG_CONFIG_HOME: xdg, GRAPHYARD_CONFIG_HOME: configHome };
-  for (const key of ['GRAPHYARD_URL', 'GRAPHYARD_TOKEN', 'GRAPHYARD_TOKEN_FILE']) delete env[key];
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, XDG_CONFIG_HOME: xdg, MAINWORKS_CONFIG_HOME: configHome };
+  for (const key of ['MAINWORKS_URL', 'MAINWORKS_TOKEN', 'MAINWORKS_TOKEN_FILE']) delete env[key];
   const doctorLines = async () => JSON.parse((await exec(process.execPath, [launcher, 'doctor'], { cwd: fixture.root, env, timeout: 180_000 })).stdout).setupFromZero.lines as string[];
   const failing = (await doctorLines()).filter(line => /^(PASS|FAIL) upstream:/.test(line));
   assert.equal(failing.length, 1, `doctor prints exactly one upstream line: ${failing.join(' | ')}`);
@@ -99,15 +99,15 @@ test('e2e:install-records-upstream-peer — installing a project beside Mainwork
   registerMainworksLoop();
   const { session, summary } = await install();
   const projectConfig = await loadMasterConfig(fixture.root);
-  const reporterToken = join(peerTokenDirectory(session.directory), 'graphyard.token');
+  const reporterToken = join(peerTokenDirectory(session.directory), 'mainworks.token');
   assert.deepEqual(projectConfig.upstream, { url: mainworks.url, credentialFile: reporterToken }, summary.profiles.master.detail);
   assert.ok(existsSync(reporterToken), `the reporter token is under the project's config directory: ${reporterToken}`);
   assert.equal(statSync(reporterToken).mode & 0o777, 0o600, 'the reporter token has mode 0600');
   assert.match(readFileSync(reporterToken, 'utf8'), /^gyr_/);
-  assert.deepEqual(projectConfig.peers?.map(peer => [peer.name, peer.url]), [['graphyard', mainworks.url]], 'the project peers Mainworks');
+  assert.deepEqual(projectConfig.peers?.map(peer => [peer.name, peer.url]), [['mainworks', mainworks.url]], 'the project peers Mainworks');
   const mainworksConfig = await loadMasterConfig(mainworksRoot);
   assert.deepEqual(mainworksConfig.peers?.map(peer => [peer.name, peer.url]), [['project', project!.url]], 'Mainworks peers the project');
-  assert.ok(existsSync(join(peerTokenDirectory(join(configHome, 'cryptob1-graphyard')), 'project.token')), 'Mainworks holds the project\'s reporter token');
+  assert.ok(existsSync(join(peerTokenDirectory(join(configHome, 'cryptob1-mainworks')), 'project.token')), 'Mainworks holds the project\'s reporter token');
   assert.equal(mainworksConfig.upstream, undefined, 'Mainworks itself has no upstream');
   assert.ok((await doctorLines()).includes(`PASS upstream: Mainworks faults go to ${mainworks.url}`), 'doctor passes the upstream line once recorded');
 

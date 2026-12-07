@@ -107,7 +107,7 @@ test('unit:flow-filing-to-live — flowItems carries createdAt and lead status s
     url: 'http://127.0.0.1:9',
     repository: 'owner/repo',
     credentialFile: join(root, 'coordinator.token'),
-    cliPath: '/bin/graphyard',
+    cliPath: '/bin/mainworks',
     hostId: 'test-host',
     masterAgentName: 'master',
     run: { masterHeartbeatMinutes: 240 },

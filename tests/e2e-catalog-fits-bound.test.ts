@@ -39,7 +39,7 @@ const catalogTree = [
   ...catalog.map(id => `e2e/cases/${id}.json`),
   ...catalogExtraFiles,
 ].join('\n');
-const delivery = JSON.parse(text('graphyard.json')).delivery ?? {};
+const delivery = JSON.parse(text('mainworks.json')).delivery ?? {};
 const compose = new Set((delivery.applications ?? []).filter((application: { kind: string }) => application.kind === 'compose').map((application: { id: string }) => application.id));
 /** The cases only this machine can run: one bound to a Compose application, one whose text or tests name what a test machine lacks,
  * or one tagged `sandbox` while no host's probe says the sandbox works there (GY-4111), as here. */
@@ -141,7 +141,7 @@ test('integration:e2e-catalog-fits-bound — after a loop restart each of this m
   // Eighty cases only this machine can run: two lanes with no test machine added.
   const needsDocker = (index: number) => [`e2e/cases/needs-docker-${index}.json`, '{"steps":[{"kind":"command","run":"docker run"}]}'];
   const { root: checkout, head: verified } = await gitRepo({ label: 'e2e-catalog-lane-adoption', origin: true,
-    files: { ...Object.fromEntries(Array.from({ length: 80 }, (_, index) => needsDocker(index))), 'graphyard.json': '{}', 'tests/helpers/timing-baseline.json': '{"files":{}}' } });
+    files: { ...Object.fromEntries(Array.from({ length: 80 }, (_, index) => needsDocker(index))), 'mainworks.json': '{}', 'tests/helpers/timing-baseline.json': '{"files":{}}' } });
   await writeGateRecord(gateRecordPath(checkout), { ...bootstrapGate(repository, verified), diagnosticsAt: '2026-11-18T04:14:18.630Z' });
 
   const runs = new Map<string, { request: TrialRunRequest; settled: boolean; waiters: ((run: MergeTrialRun) => void)[] }>();
@@ -209,9 +209,9 @@ test('integration:e2e-catalog-fits-bound — the shards a test machine runs at o
   // A step that writes its served address into its checkout, as the serve writes its seed file (GY-3666), waits until the
   // other shard has written too (GY-4477: a mark each leaves beside the checkouts, not a fixed 3 s), and must still read its own.
   const marks = await temporaryDirectory('e2e-catalog-own-checkouts-marks');
-  const step = `const fs = require('fs'); fs.mkdirSync('.graphyard', { recursive: true }); fs.writeFileSync('.graphyard/serve.json', process.env.TARGET_URL); fs.writeFileSync(${JSON.stringify(marks)} + '/' + process.pid, ''); const until = Date.now() + 20000; while (fs.readdirSync(${JSON.stringify(marks)}).length < 2 && Date.now() < until) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); if (fs.readdirSync(${JSON.stringify(marks)}).length < 2 || fs.readFileSync('.graphyard/serve.json', 'utf8') !== process.env.TARGET_URL) process.exit(1);`;
+  const step = `const fs = require('fs'); fs.mkdirSync('.mainworks', { recursive: true }); fs.writeFileSync('.mainworks/serve.json', process.env.TARGET_URL); fs.writeFileSync(${JSON.stringify(marks)} + '/' + process.pid, ''); const until = Date.now() + 20000; while (fs.readdirSync(${JSON.stringify(marks)}).length < 2 && Date.now() < until) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); if (fs.readdirSync(${JSON.stringify(marks)}).length < 2 || fs.readFileSync('.mainworks/serve.json', 'utf8') !== process.env.TARGET_URL) process.exit(1);`;
   const { root } = await gitRepo({ label: 'e2e-catalog-own-checkouts', files: {
-    'graphyard.json': JSON.stringify({ delivery: { mode: 'local', applications: [{ id: 'site', kind: 'static', directory: 'site' }], cases: { 'own-checkout': 'site' } } }),
+    'mainworks.json': JSON.stringify({ delivery: { mode: 'local', applications: [{ id: 'site', kind: 'static', directory: 'site' }], cases: { 'own-checkout': 'site' } } }),
     'site/index.html': '<h1>fixture</h1>\n',
     'step.cjs': step,
     'e2e/cases/own-checkout.json': JSON.stringify({ id: 'own-checkout', title: 'What a shard writes into its checkout stays its own', tags: ['api'], target: 'any', required: false,
@@ -234,7 +234,7 @@ test('integration:e2e-catalog-fits-bound — the shards a test machine runs at o
 test('integration:e2e-catalog-fits-bound — a shard that cannot make its worktree fails each of its cases, naming why', { timeout: 120_000 }, async () => {
   const caseFile = (id: string) => JSON.stringify({ id, title: `Case ${id}`, tags: ['api'], target: 'any', required: false, steps: [{ kind: 'command', name: 'nothing to do', run: 'true' }] });
   const { root } = await gitRepo({ label: 'e2e-catalog-worktree-refused', files: {
-    'graphyard.json': JSON.stringify({ delivery: { mode: 'local', applications: [{ id: 'site', kind: 'static', directory: 'site' }], cases: { first: 'site', second: 'site' } } }),
+    'mainworks.json': JSON.stringify({ delivery: { mode: 'local', applications: [{ id: 'site', kind: 'static', directory: 'site' }], cases: { first: 'site', second: 'site' } } }),
     'site/index.html': '<h1>fixture</h1>\n',
     'e2e/cases/first.json': caseFile('first'), 'e2e/cases/second.json': caseFile('second'),
   } });
@@ -265,7 +265,7 @@ test('integration:e2e-catalog-fits-bound — placement reads each case\'s own .d
 
   // 2. Across multiple cases with their own .d directories, each case reads only its own .d file once and keeps its own placement.
   const files: Record<string, string> = {
-    'graphyard.json': '{}',
+    'mainworks.json': '{}',
     'tests/helpers/timing-baseline.json': '{"files":{}}',
     'e2e/cases/alpha.json': '{"id":"alpha","steps":[{"kind":"command","run":"true"}]}',
     'e2e/cases/alpha.d/local.json': '{"kind":"command","run":"docker run"}',

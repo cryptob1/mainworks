@@ -26,9 +26,9 @@ import { until } from './helpers/until.js';
 // session beside the home (the kernel drops the record when its launcher process dies), reads every
 // install's sessions before choosing, and records an exhaustion it marks there until the time. Each
 // install keeps its own registry and roles; an install alone on the host is unaffected.
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
 const token = (install: number) => `${coordinator.id}-token-${install}-${'x'.repeat(24)}`;
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const hostId = 'shared-host';
 const now = () => new Date().toISOString();
 
@@ -40,8 +40,8 @@ let shared: Promise<void> | undefined;
 for (const [index, repository] of ['owner/one', 'owner/two'].entries()) {
   useTestStore(`host-shared-${index + 1}`, { repository, credentials: [{ ...coordinator, token: token(index + 1) }] }, async ({ store, url }) => {
     await (shared ??= (async () => {
-      await mkdir(join(process.cwd(), '.graphyard'), { recursive: true });
-      scratch = await temporaryDirectory('host-shared-account-limits', join(process.cwd(), '.graphyard'));
+      await mkdir(join(process.cwd(), '.mainworks'), { recursive: true });
+      scratch = await temporaryDirectory('host-shared-account-limits', join(process.cwd(), '.mainworks'));
       // The one shared login home every install's registry names, and the host-level records beside it.
       home = await temporaryDirectory('claude-a', scratch);
       await writeFile(join(home, 'auth.json'), JSON.stringify({ fixture: 'login' }), { mode: 0o600 });

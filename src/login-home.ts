@@ -1,3 +1,4 @@
+import { installedMasterUnit, legacyName } from '../bin/legacy-names.mjs';
 // Concern: GY-4086 — one machine as the login home. Factories on other Lead machines ask it over
 // the tailnet for an account's login for one session, through the same file handover remote sessions
 // use; refreshed tokens go back only to the login home, under one refresh lease per account.
@@ -104,7 +105,7 @@ function writeConversationFiles(dir: string, files: Record<string, unknown>, pru
 
 /** Default 0600 bearer token file shared between the login home and linked Lead machines. */
 export const defaultLoginHomeTokenFile = (home = homedir()) => {
-  const preferred = join(home, '.config', 'mainworks', 'login-home.token'), legacy = join(home, '.config', 'graphyard', 'login-home.token');
+  const preferred = join(home, '.config', 'mainworks', 'login-home.token'), legacy = join(home, '.config', legacyName, 'login-home.token');
   return !existsSync(preferred) && existsSync(legacy) ? legacy : preferred;
 };
 
@@ -286,11 +287,11 @@ export async function readRegisteredLoginHomes(options: { configHome?: string; h
     let units: string[] = [];
     try { units = readdirSync(unitDir); } catch { /* no unit dir */ }
     for (const name of units) {
-      if (!/^(?:graphyard|mainworks)-master[A-Za-z0-9@._-]*\.service$/.test(name)) continue;
+      if (!installedMasterUnit.test(name)) continue;
       try {
         const working = unitCheckout(readFileSync(join(unitDir, name), 'utf8'), userHome).workingDirectory;
         if (!working) continue;
-        for (const stateDir of ['.mainworks', '.graphyard']) {
+        for (const stateDir of ['.mainworks', `.${legacyName}`]) {
           const masterFile = join(working, stateDir, 'master.json');
           if (!existsSync(masterFile)) continue;
           const master = JSON.parse(readFileSync(masterFile, 'utf8')) as { url?: unknown; credentialFile?: unknown };

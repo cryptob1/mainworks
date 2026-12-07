@@ -8,7 +8,7 @@ const tree = process.env.WORKER_TREE, key = process.env.WORKER_KEY;
 if (!tree || !key) throw new Error('Set WORKER_TREE and WORKER_KEY');
 process.chdir(tree);
 const status = { baseBranch: 'main', mergeWriter: { merger: 'control-plane', line: 'The control plane is the merge writer' } };
-const work = { id: 'integration-worker-cherry-pick-cleanup', key, workspaces: [{ epoch: 1, branch: 'graphyard/gy-2950-1', host: 'test-host', path: tree }], lease: { epoch: 1 } };
+const work = { id: 'integration-worker-cherry-pick-cleanup', key, workspaces: [{ epoch: 1, branch: 'mainworks/gy-2950-1', host: 'test-host', path: tree }], lease: { epoch: 1 } };
 const printed = [];
 await syncWork({ api: async () => status, print: value => printed.push(value) }, work);
 console.log(`WORKER-SYNC ${JSON.stringify(printed.at(-1))}`);

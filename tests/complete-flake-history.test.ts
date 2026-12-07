@@ -24,7 +24,7 @@ useTestStore('complete-flake-history', {}, ctx => { ({ store, engine } = ctx); }
 const flaked = [{ case: 'unit:outside-proof — case A', file: 'tests/flaky.test.ts', line: 59, durationMs: 30000 }];
 const baseFailures = [{ case: 'unit:outside-proof — case B', file: 'tests/broken-elsewhere.test.ts', line: 7, durationMs: null }];
 
-const assigned = (title: string, n: number) => lifecycle(engine, operator, { title, type: 'chore', criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:outside-proof', 'e2e:fixture'] }] }, { claim: worker, workspace: { host: 'test', path: `/tmp/complete-flake-history-${n}`, branch: `graphyard/complete-flake-history-${n}` } });
+const assigned = (title: string, n: number) => lifecycle(engine, operator, { title, type: 'chore', criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:outside-proof', 'e2e:fixture'] }] }, { claim: worker, workspace: { host: 'test', path: `/tmp/complete-flake-history-${n}`, branch: `mainworks/complete-flake-history-${n}` } });
 
 test('unit:complete-flake-history — a submission carrying the rerun\'s flake and base-failure notes records both on the item\'s history', async () => {
   const w = await assigned('Flake history', 1);

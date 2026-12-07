@@ -99,7 +99,7 @@ test(`${proof} — in a trial, a host's shard that dies without a verdict is re-
   // On the host every shard dies before it records a verdict; here the same files pass.
   const { root, sha } = await shardRepository('remote-placement-repo', files, { 'scripts/tests.mjs': `import { readFileSync, appendFileSync } from 'node:fs';
 const at = name => process.argv[process.argv.indexOf(name) + 1];
-if (process.cwd().includes('/.graphyard/runs/')) { console.log('box shard output before it died'); process.exit(137); }
+if (process.cwd().includes('/.mainworks/runs/')) { console.log('box shard output before it died'); process.exit(137); }
 for (const file of readFileSync(at('--files-from'), 'utf8').split('\\n').filter(Boolean)) appendFileSync(at('--durations'), JSON.stringify({ file, passed: true, durationMs: 1 }) + '\\n');
 ` });
   const run: ChildRun = async (command, args, options) => {
@@ -109,7 +109,7 @@ for (const file of readFileSync(at('--files-from'), 'utf8').split('\\n').filter(
     return defaultChildRun(command, args, { ...options, env: { ...process.env, ...options?.env, PATH: `${hosts.bin}:${process.env.PATH}` } });
   };
   const timings: string[] = [];
-  await withEnv({ GRAPHYARD_TRIAL_IMAGE: image }, async () => {
+  await withEnv({ MAINWORKS_TRIAL_IMAGE: image }, async () => {
     const result = await runTrial({ root, base: await temporaryDirectory('remote-placement-base'), mergeSha: sha, changedFiles: files, timeoutMs: 90_000, cores: 2, run, retries: 0, onTiming: step => timings.push(step),
       remote: { hosts: ['gy-compute@box'], read: async () => [reading('vishrog', 2, 0), reading('gy-compute@box', 8, 0)] } });
     assert.equal(result.build, 'pass', result.logTail);

@@ -16,7 +16,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { dockerCreates, dockerEveryCall, killTrees, shardHosts, shardRepository, sshdHost, type ShardHostsFixture } from './helpers/shard-hosts.js';
 
 // GY-3412 AC-3: a merge trial on two hosts — this machine, and this same machine reached over a real
-// OpenSSH server at 127.0.0.1 whose only key runs graphyard-host-shim with its own host folders — so
+// OpenSSH server at 127.0.0.1 whose only key runs mainworks-host-shim with its own host folders — so
 // the real remote path runs: the commit packed into the host's mirror, the warm image loaded there, the
 // trial launcher run over SSH, output and records back. The workload is the hard-math benchmark: each
 // test file computes the pinned SymPy oracle's root intervals for its slice of the 24 v1 polynomials and
@@ -49,7 +49,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createInterface } from 'node:readline';
 const at = name => process.argv[process.argv.indexOf(name) + 1];
-const remote = process.cwd().includes('/.graphyard/runs/');
+const remote = process.cwd().includes('/.mainworks/runs/');
 if (remote && existsSync(${JSON.stringify(slow)})) { appendFileSync(${JSON.stringify(slow)}, 'started\\n'); execFileSync('sleep', ['60']); }
 const child = spawn(${JSON.stringify(python)}, ['oracle/verify.py'], { stdio: ['pipe', 'pipe', 'inherit'] });
 const lines = createInterface({ input: child.stdout, crlfDelay: Infinity })[Symbol.asyncIterator]();
@@ -82,7 +82,7 @@ try {
     'scripts/tests.mjs': runner, 'oracle/verify.py': await readFile(oracleSource, 'utf8'),
     ...Object.fromEntries(files.map((file, index) => [file, JSON.stringify(samples.slice(index * 3, index * 3 + 3).map(({ coefficients, precisionBits }) => ({ coefficients, precisionBits })))])),
   });
-  restoreEnv = patchEnv({ GRAPHYARD_TRIAL_IMAGE: image, GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' });
+  restoreEnv = patchEnv({ MAINWORKS_TRIAL_IMAGE: image, MAINWORKS_PROBE_SAMPLE_SECONDS: '0' });
 });
 after(() => { second?.kill(); restoreEnv?.(); });
 
@@ -129,7 +129,7 @@ test(`${proof} — every shard runs on the ready host; the verdict and the oracl
   const [record] = readRemoteShardRuns(repository.root).slice(-1);
   assert.equal(record!.remote, timings.filter(step => step.endsWith(` on ${target}`)).length, 'the record counts the shards the second host ran');
   assert.deepEqual(remoteShardSummary(readRemoteShardRuns(repository.root))!.hosts.map(host => host.state), ['ready', 'ready']);
-  assert.ok(existsSync(join(hosts.home('loopback'), '.graphyard', 'mirrors')), 'the commit reached the second host\'s own mirror');
+  assert.ok(existsSync(join(hosts.home('loopback'), '.mainworks', 'mirrors')), 'the commit reached the second host\'s own mirror');
 });
 
 test(`${proof} — killing the second host's SSH mid-shard re-queues that shard on this machine with no fault`, { timeout: 600_000 }, async () => {
@@ -154,7 +154,7 @@ test(`${proof} — killing the second host's SSH mid-shard re-queues that shard 
 
 test(`${proof} — over the second host's key a plain shell command, a read outside the run directory and a run-shard request mounting the root filesystem are refused by the shim before any Docker runs`, { timeout: 120_000 }, async () => {
   const run = 'trial-refusals';
-  await mkdir(join(hosts.home('loopback'), '.graphyard', 'runs', run, 'repo'), { recursive: true });
+  await mkdir(join(hosts.home('loopback'), '.mainworks', 'runs', run, 'repo'), { recursive: true });
   const docker = join(hosts.root, 'hosts', 'loopback', 'docker');
   const calls = dockerEveryCall(docker).length, creates = (await dockerCreates(docker)).length;
   const asks: Array<[string, string?]> = [
@@ -173,7 +173,7 @@ test(`${proof} — over the second host's key a plain shell command, a read outs
   for (const [command, result] of results) {
     assert.equal(result.status, 1, `${command}: ${result.stdout}${result.stderr}`);
     assert.equal(result.stdout, '', command);
-    assert.match(result.stderr, /graphyard-host-shim refuses/, command);
+    assert.match(result.stderr, /mainworks-host-shim refuses/, command);
   }
   assert.equal(dockerEveryCall(docker).length, calls, 'no Docker call was made for a refused request');
   assert.equal((await dockerCreates(docker)).length, creates, 'and no container was created');

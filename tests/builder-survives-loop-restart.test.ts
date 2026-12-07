@@ -40,7 +40,7 @@ test('unit:builder-survives-loop-restart — loop unit keeps detached Builder se
   // 1. The loop unit must use KillMode=process so systemd stops only the loop's main process.
   const unit = loopUnitText({
     root: '/srv/mainworks',
-    cliPath: '/srv/mainworks/bin/graphyard.mjs',
+    cliPath: '/srv/mainworks/bin/mainworks.mjs',
     repository: 'owner/repo',
     intervalSeconds: 20,
     installDir: '/srv/install',
@@ -141,7 +141,7 @@ if (mode === 'launch') {
     await new Promise(resolve => setTimeout(resolve, 250));
     assert.equal(killMode, 'process', 'loopUnitText must set KillMode=process so restarts signal only the loop');
     assert.equal(existsSync(sigtermFile), false, 'live Builder must not receive SIGTERM during loop restart');
-    const meta = readRunMeta(join(root, '.graphyard', 'worker-runs', ready.id));
+    const meta = readRunMeta(join(root, '.mainworks', 'worker-runs', ready.id));
     assert.ok(meta && runAlive(meta), 'Builder run must still be alive after Loop 1 stops');
 
     // Launch Loop 2 and verify it adopts the live Builder and settles cleanly once released.

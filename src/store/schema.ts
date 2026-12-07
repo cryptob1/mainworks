@@ -37,14 +37,14 @@ export const retiredTables = ['flow_facts', 'flow_projection', 'flow_projection_
 
 /** The startup migration: the append-only trigger function, the retired tables dropped, then each table's DDL. */
 export const migration = `
-CREATE OR REPLACE FUNCTION graphyard_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION mainworks_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN RAISE EXCEPTION 'The event ledger is append-only'; END $$;
 DROP TABLE IF EXISTS ${retiredTables.join(', ')};
 DROP INDEX IF EXISTS events_delivery_repository_instant, events_delivery_first, events_delivery_time, events_delivery_instant;
 ${tables.map(table => table.ddl).join('\n')}
 `;
 
-/** The migration digests a release records with its generation (the graphyard_schema comment), so the next one touches only what changed. */
+/** The migration digests a release records with its generation (the mainworks_schema comment), so the next one touches only what changed. */
 export interface MigrationDigests {
   /** The whole migration's digest, in the format the comment carried before per-table digests existed. */
   migration: string;
@@ -55,7 +55,7 @@ export interface MigrationDigests {
 }
 
 /**
- * What a recorded graphyard_schema comment says. Releases before per-table digests carried
+ * What a recorded mainworks_schema comment says. Releases before per-table digests carried
  * `migration sha256:…` alone — their tables are unknown, so the next migration must read each
  * table's DDL as unproven (unless the whole digest matches, which proves every table's DDL ran).
  */

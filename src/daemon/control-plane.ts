@@ -1,5 +1,5 @@
 // Concern: GY-3199, GY-3233, GY-3249, GY-3693 — the control plane's own faults, as the loop sees them. The deploy
-// watch keeps .graphyard/control-plane.json; this step reads it each cycle, and the cycle hands it
+// watch keeps .mainworks/control-plane.json; this step reads it each cycle, and the cycle hands it
 // the steps that ran past their timeout; the merge writer hands it trial-host faults; the batch gate hands it
 // the host causes its runs hit (GY-5085). A fault belongs to Mainworks, not to the managed
 // repository: it is filed once to the configured upstream install (`upstream` in master.json),
@@ -60,7 +60,7 @@ export function controlPlaneUpgradeItem(record: ControlPlaneRecord) {
   return faultItem({
     faultKey: `control-plane-upgrade:${step}`,
     title: `Control-plane upgrade stuck at ${step}`,
-    description: `The daily control-plane upgrade to the verified Mainworks commit ${verified.slice(0, 12)} fails at ${step}: ${(record.failedReason ?? 'no reason recorded').slice(0, 500)}. The install keeps running ${record.commit?.slice(0, 12) ?? 'its previous version'} and retries about hourly; .graphyard/control-plane.json carries the record and master status shows it. Fix the upgrade's cause — the failed step and reason above — so the install runs the latest verified commit again.`,
+    description: `The daily control-plane upgrade to the verified Mainworks commit ${verified.slice(0, 12)} fails at ${step}: ${(record.failedReason ?? 'no reason recorded').slice(0, 500)}. The install keeps running ${record.commit?.slice(0, 12) ?? 'its previous version'} and retries about hourly; .mainworks/control-plane.json carries the record and master status shows it. Fix the upgrade's cause — the failed step and reason above — so the install runs the latest verified commit again.`,
     proof: 'unit:control-plane-upgrade-pinned',
     repaired: { text: 'The install again runs the latest verified Mainworks commit within a day of its publishing', proof: 'manual:control-plane-current' },
     reason: 'Filed by the master loop from the control-plane update record (GY-3199)',
@@ -228,15 +228,15 @@ export const pinningProof = (key: string) =>
 export interface ProjectProofCapabilities {
   /** True when the repository declares a runner that produces `unit:` / `integration:` proof counts (Node test runner, vitest or pytest). */
   unitRunner: boolean;
-  /** Declared `delivery.mergeGate.preMerge` check names from `graphyard.json`. */
+  /** Declared `delivery.mergeGate.preMerge` check names from `mainworks.json`. */
   preMergeChecks?: readonly string[];
-  /** An existing core E2E case id declared in `graphyard.json` (`gate.core` or `featureMap`). */
+  /** An existing core E2E case id declared in `mainworks.json` (`gate.core` or `featureMap`). */
   coreCase?: string;
 }
 
 const unitRunnerCommand = /\b(?:node\b.*--test|npm\s+(?:run\s+)?test\b|pnpm\s+(?:run\s+)?test\b|vitest\b|pytest\b)/;
 
-/** GY-3837: derive a repository's executable proof capabilities from its `graphyard.json`, `package.json` and pytest presence. */
+/** GY-3837: derive a repository's executable proof capabilities from its `mainworks.json`, `package.json` and pytest presence. */
 export function projectProofCapabilities(input: {
   projectConfigJson?: string | null;
   packageJson?: string | null;
@@ -259,7 +259,7 @@ export function projectProofCapabilities(input: {
         if (first) coreCase = first;
       }
       if (!coreCase && Array.isArray(parsed.featureMap) && parsed.featureMap.length > 0) {
-        coreCase = 'graphyard-feature-map';
+        coreCase = 'mainworks-feature-map';
       }
     } catch { /* ignore malformed config */ }
   }

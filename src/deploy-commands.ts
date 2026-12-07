@@ -14,7 +14,7 @@ export interface DeployRun { stage: 'uat' | 'production'; commit: string; starte
 /** What the loop recorded for one verified commit: each command it ran, or the one line naming what to add. */
 export interface DeployAttempt { commit: string; runs: DeployRun[]; problem: string | null; /** The changes the commit carries, by item key, as the loop recorded them. */ items?: string[] }
 
-/** `~/.config/graphyard/<install>/deploy.env`, mode 0600: the variables both deploy commands run with. */
+/** `~/.config/mainworks/<install>/deploy.env`, mode 0600: the variables both deploy commands run with. */
 export const deployEnvFile = (installDirectory: string) => join(installDirectory, 'deploy.env');
 
 /** KEY=VALUE lines; blank lines and `#` comments skipped, surrounding quotes dropped. */
@@ -29,8 +29,8 @@ export function readDeployEnv(file: string): Record<string, string> {
 
 /** The one line naming what to add before anything deploys; null when both commands and the env file are there. */
 export function deployProblem(deploy: { uat?: string | null; production?: string | null } | null | undefined, envFile: string, file: string = configFile): string | null {
-  if (!deploy?.uat) return `Add delivery.deploy.uat to ${file}: the command that deploys $GRAPHYARD_CANDIDATE_SHA to UAT.`;
-  if (!deploy.production) return `Add delivery.deploy.production to ${file}: the command that deploys $GRAPHYARD_CANDIDATE_SHA to production.`;
+  if (!deploy?.uat) return `Add delivery.deploy.uat to ${file}: the command that deploys $MAINWORKS_CANDIDATE_SHA to UAT.`;
+  if (!deploy.production) return `Add delivery.deploy.production to ${file}: the command that deploys $MAINWORKS_CANDIDATE_SHA to production.`;
   if (!existsSync(envFile)) return `Add ${envFile} (mode 0600) with the variables the deploy commands need.`;
   if ((statSync(envFile).mode & 0o077) !== 0) return `Run chmod 600 ${envFile}: the deploy env file holds secrets.`;
   return null;
@@ -52,7 +52,7 @@ const shell: DeployShell = (command, cwd, env) => new Promise(accept => {
 
 /**
  * Runs deploy.uat for `commit`, then — when it exits 0 and `uatCases` passes — deploy.production,
- * each with GRAPHYARD_CANDIDATE_SHA and the env file's variables. A missing command or env file runs
+ * each with MAINWORKS_CANDIDATE_SHA and the env file's variables. A missing command or env file runs
  * nothing and names what to add.
  */
 export async function runDeployCommands(input: { deploy: { uat?: string | null; production?: string | null } | null | undefined; commit: string; root: string; envFile: string;
@@ -63,7 +63,7 @@ export async function runDeployCommands(input: { deploy: { uat?: string | null; 
   const problem = deployProblem(input.deploy, input.envFile, configName({ existsSync }, { join }, input.root));
   if (problem) return { commit: input.commit, runs: [], problem };
   const fileEnv = readDeployEnv(input.envFile), values = Object.values(fileEnv), now = input.now ?? (() => new Date()), run = input.shell ?? shell;
-  const env = { ...process.env, ...fileEnv, GRAPHYARD_CANDIDATE_SHA: input.commit };
+  const env = { ...process.env, ...fileEnv, MAINWORKS_CANDIDATE_SHA: input.commit };
   const runs: DeployRun[] = [];
   for (const stage of input.stages ?? ['uat', 'production'] as const) {
     const startedAt = now().toISOString();
@@ -89,7 +89,7 @@ async function checkRunning(release: ReleaseStageCall, stage: 'test' | 'live', c
   await release('release-stage/loop', { check: { stage, commit, ...running } });
 }
 
-/** The loop's port: the checkout's declared commands for `commit`, the install's env file, and its uat-targeted cases against MAINWORKS_UAT_URL (falling back to GRAPHYARD_UAT_URL). */
+/** The loop's port: the checkout's declared commands for `commit`, the install's env file, and its uat-targeted cases against MAINWORKS_UAT_URL (falling back to MAINWORKS_UAT_URL). */
 export async function deployProject(root: string, installDirectory: string, commit: string, release?: ReleaseStageCall, fetcher: typeof fetch = fetch): Promise<DeployAttempt> {
   const declared = JSON.parse(readFileSync(configPath({ existsSync }, { join }, root), 'utf8')).delivery?.deploy;
   if (declared?.adapter !== 'command') return { commit, runs: [], problem: null };

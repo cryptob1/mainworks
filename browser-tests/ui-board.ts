@@ -32,7 +32,7 @@ export function boardWork(): any[] {
   const audit = fixtureWork() as any[];
   const template = audit.find(item => item.key === 'GY-13');
   const make = (n: number, title: string, fields: Record<string, unknown>) => ({ ...template, id: id(n), key: `GY-${n}`, title, description: `${title}.`, ...fields });
-  const candidate = (pr: number, head: string) => ({ sha: head, baseSha: sha('b'), pr, branch: `graphyard/pr-${pr}`, author: 'worker', createdAt: at(-3 * hour) });
+  const candidate = (pr: number, head: string) => ({ sha: head, baseSha: sha('b'), pr, branch: `mainworks/pr-${pr}`, author: 'worker', createdAt: at(-3 * hour) });
   const observed = (pr: number, head: string, checks: { name: string; result: string }[], reviews: unknown[] = []) =>
     ({ candidate: candidate(pr, head), checks: checks.map(check => ({ ...check, appId: 1 })), reviews, protected: true, mergeable: true, merged: false, mergeSha: null, mergedAt: null, files: ['src/app.ts'], scopeFiles: [], at: at(-minute) });
   const merging = sha('m'), testing = sha('t');
@@ -79,14 +79,14 @@ export function realDeliveredWork(): any[] {
   const merge = (n: number) => sha(String(n % 10));
   const delivered = (n: number, title: string, mergedHoursAgo: number, fields: Record<string, unknown> = {}) => {
     const mergedAt = at(-mergedHoursAgo * hour);
-    const head = sha('a'), candidate = { pr: 100 + n, sha: head, author: 'cryptob1', branch: `graphyard/gy-${n}-1`, baseSha: sha('b'), createdAt: at(-(mergedHoursAgo + 5) * hour) };
+    const head = sha('a'), candidate = { pr: 100 + n, sha: head, author: 'cryptob1', branch: `mainworks/gy-${n}-1`, baseSha: sha('b'), createdAt: at(-(mergedHoursAgo + 5) * hour) };
     return { ...template, id: id(n), key: `GY-${n}`, title, description: `${title}.`, type: 'feature', stage: 'done', ready: true, epoch: 14, lease: null, blocker: null,
       createdAt: at(-(mergedHoursAgo + 30) * hour), updatedAt: mergedAt, stageEnteredAt: mergedAt, policy: { checks: ['test', 'typecheck'], review: true },
       submission: { pr: candidate.pr, epoch: 14 }, candidate, evidence: [], violations: [], sessions: [], reviewRequest: null, mergeAuthorization: null, mergeExecution: null,
-      lastAssignment: { epoch: 14, owner: 'graphyard-claude-1', runtime: 'Claude', claimedAt: at(-(mergedHoursAgo + 2) * hour), displayName: 'Juniper' },
+      lastAssignment: { epoch: 14, owner: 'mainworks-claude-1', runtime: 'Claude', claimedAt: at(-(mergedHoursAgo + 2) * hour), displayName: 'Juniper' },
       delivery: { mergeSha: merge(n), mergedAt, evidenceAsOf: mergedAt, mergedAtRepository: mergedAt, authorizationRevision: 810, repositoryClockOffsetMs: -141 },
       observation: { at: mergedAt, draft: false, files: ['web/app.tsx'], checks: [{ id: 1, name: 'test', appId: 15368, result: 'success' }, { id: 2, name: 'typecheck', appId: 15368, result: 'success' }],
-        merged: true, baseTip: merge(n), prState: 'closed', reviews: [{ id: 5303188884, sha: head, state: 'APPROVED', reviewer: 'graphyard-reviewer[bot]', submittedAt: at(-(mergedHoursAgo + 1) * hour) }],
+        merged: true, baseTip: merge(n), prState: 'closed', reviews: [{ id: 5303188884, sha: head, state: 'APPROVED', reviewer: 'mainworks-reviewer[bot]', submittedAt: at(-(mergedHoursAgo + 1) * hour) }],
         mergeSha: merge(n), mergedAt, candidate, mergeable: true, protected: true, reviewIds: [5303188884], scopeFiles: [], conversations: { unresolved: 0 } },
       gates: refusing({ merge: [`Speculative tip on predicted base ${sha('b').slice(0, 12)} is stale`] }),
       queue: { sequence: 191, enqueuedAt: at(-(mergedHoursAgo + 1) * hour), speculation: null }, ...fields };
@@ -94,7 +94,7 @@ export function realDeliveredWork(): any[] {
   return [
     delivered(163, 'Resolve review threads the reviewer listed', 2),
     delivered(164, 'Bound the health check query', 20, { observation: null }),
-    delivered(165, 'Record the merge window size', 30, { observation: { at: at(-30 * hour), merged: true, mergeSha: merge(165), mergedAt: at(-30 * hour), checks: [], files: [], candidate: { pr: 265, sha: sha('c'), author: 'cryptob1', branch: 'graphyard/gy-165-1', baseSha: sha('b'), createdAt: at(-40 * hour) } } }),
+    delivered(165, 'Record the merge window size', 30, { observation: { at: at(-30 * hour), merged: true, mergeSha: merge(165), mergedAt: at(-30 * hour), checks: [], files: [], candidate: { pr: 265, sha: sha('c'), author: 'cryptob1', branch: 'mainworks/gy-165-1', baseSha: sha('b'), createdAt: at(-40 * hour) } } }),
     delivered(166, 'Delivered before candidates were recorded', 60, { observation: null, candidate: null, submission: null, gates: allPassed(), queue: null }),
   ];
 }

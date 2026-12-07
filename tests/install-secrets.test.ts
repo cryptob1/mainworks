@@ -65,7 +65,7 @@ test('tokens are written once under the installation directory with mode 0600 an
   assert.deepEqual((await readdir(join(directory, 'tokens'))).sort(), principals.map(principal => `${principal.id}.token`).sort());
 });
 
-test('GRAPHYARD_PRINCIPALS matches the server principal schema and carries each lane once, the operator and the e2e identity its two admins', async () => {
+test('MAINWORKS_PRINCIPALS matches the server principal schema and carries each lane once, the operator and the e2e identity its two admins', async () => {
   const home = await scratch();
   const directory = installDirectory('owner-project', home);
   await prepareInstallDirectory(directory, null);
@@ -89,7 +89,7 @@ test('the vault redacts every generated secret and refuses to emit one', () => {
   assert.equal(vault.scrub(`Bearer ${token}`), `Bearer ${REDACTED}`);
   assert.deepEqual(vault.scrub({ nested: [{ value: token }] }), { nested: [{ value: REDACTED }] });
   assert.ok(vault.exposes(`the key is ${key}`));
-  assert.throws(() => vault.assertClean(`GRAPHYARD_PRINCIPALS=${token}`, 'the plan'), /Refusing to emit the plan/);
+  assert.throws(() => vault.assertClean(`MAINWORKS_PRINCIPALS=${token}`, 'the plan'), /Refusing to emit the plan/);
   assert.equal(vault.assertClean('nothing sensitive here', 'the plan'), 'nothing sensitive here');
   // A short value is not treated as a secret, so ordinary text is never over-redacted.
   vault.add('ab'); assert.equal(vault.scrub('ab cd'), 'ab cd');
@@ -101,7 +101,7 @@ test('the installation record round-trips without credentials and refuses a dire
   const home = await scratch();
   const { root } = await gitRepo({ label: 'secrets' });
   await writeFile(join(root, 'package.json'), '{}');
-  assert.throws(() => assertOutsideRepository(resolve(root, '.graphyard/install'), root), /inside the managed repository/);
+  assert.throws(() => assertOutsideRepository(resolve(root, '.mainworks/install'), root), /inside the managed repository/);
   assert.throws(() => assertOutsideRepository(resolve(root), root), /inside the managed repository/);
   assertOutsideRepository(installDirectory('owner-project', home), root);
 

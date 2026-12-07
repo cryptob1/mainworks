@@ -52,7 +52,7 @@ async function createPnpmTurboRepo(dir: string, servePort: number) {
       devDependencies: { turbo: '^2.3.4' },
     }, null, 2),
     'turbo.json': JSON.stringify({ tasks: { build: { dependsOn: ['^build'] } } }),
-    'graphyard.json': JSON.stringify({
+    'mainworks.json': JSON.stringify({
       delivery: { mode: 'local', mergeGate: { preMerge: [{ check: 'test', command: 'node -e 0', source: 'script', reason: 'fixture' }], perCandidate: [] } },
       e2e: { serve: { command: 'node serve.mjs', url: `http://127.0.0.1:${servePort}/healthz`, readySeconds: 10 } },
     }, null, 2),

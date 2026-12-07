@@ -26,7 +26,7 @@ export interface PreflightItem { name: string; ok: boolean; detail: string; fix?
  */
 export interface PlanAction {
   id: string;
-  target: 'local' | 'provider' | 'github' | 'graphyard';
+  target: 'local' | 'provider' | 'github' | 'mainworks';
   title: string;
   state: 'create' | 'update' | 'satisfied' | 'held';
   held?: string;
@@ -56,7 +56,7 @@ export interface InstallPlan {
   /**
    * The repository's delivery model (GY-1102): its mode, the checks protection requires on pull
    * requests, the per-candidate checks, and the adapter deploying UAT and production.
-   * `committed` is false while graphyard.json holds no reviewed policy yet: protection then keeps
+   * `committed` is false while mainworks.json holds no reviewed policy yet: protection then keeps
    * the discovered checks until `mainworks init --scan --apply` records the split.
    */
   delivery: { mode: 'local' | 'release-candidate' | 'per-pr'; committed: boolean; preMerge: string[]; perCandidate: string[] };

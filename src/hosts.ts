@@ -1,3 +1,4 @@
+import { legacyName } from '../bin/legacy-names.mjs';
 // Compute hosts Mainworks watches for test shards and agent sessions (GY-3407..GY-4348).
 import { existsSync, linkSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
@@ -20,7 +21,7 @@ import { shellQuote } from './install/transport.js';
 import { dockerNotAnswering, machineName, mergeFactories } from './model/machine-load.js';
 import { isMissingSignersUpdateError } from './model/loop-presence.js';
 
-/** GY-4010: this install's share on a shared compute host, reported by its helper when ~/.graphyard/shares.json exists. */
+/** GY-4010: this install's share on a shared compute host, reported by its helper when ~/.mainworks/shares.json exists. */
 export interface HostShareProbe { install: string; shards: number; shardsTotal: number; shardsUsed: number; shardsOthers: number; containers: number; containersTotal: number; containersUsed: number; sessions: number; sessionsTotal: number; sessionsUsed: number; sessionsOthers: number }
 /** `sessions` (GY-3405): how many agent sessions the host takes at once; absent or 0, it takes test shards only. `login` (GY-3836): the owner's USER@HOST login the host was added with. `factories` (GY-4245): factories using this build machine. `hotCelsius` (GY-4255): optional per-host heat limit override in °C. */
 export interface HostRecord { target: string; addedAt: string; sessions?: number; login?: string; factory?: string; factories?: string[]; hotCelsius?: number }
@@ -136,7 +137,7 @@ const signHelper = (text: string, home?: string) => execFileSync('ssh-keygen', [
 
 /** GY-3419, GY-3879: run as gy-compute with its home and the host's Docker version: fetch the static rootless extras and slirp4netns into that home unless a copy is there, and print the setup tool's path. */
 const fetchRootlessExtras = String.raw`set -eu
-home=$1 version=$2 dir="$1/.graphyard/rootless/docker-rootless-extras"
+home=$1 version=$2 dir="$1/.mainworks/rootless/docker-rootless-extras"
 if [ -x "$dir/dockerd-rootless-setuptool.sh" ] && [ -x "$dir/slirp4netns" ]; then echo "$dir/dockerd-rootless-setuptool.sh"; exit 0; fi
 command -v curl >/dev/null || { echo "Install curl, then run this again." >&2; exit 1; }
 [ -n "$version" ] || { echo "docker --version answered no version: install Docker, then run this again." >&2; exit 1; }
@@ -145,9 +146,9 @@ case "$arch" in x86_64|aarch64) ;; *) echo "No static Docker rootless extras for
 slirp=v1.3.7
 mkdir -p "$dir"
 echo "Fetching Docker rootless extras $version and slirp4netns $slirp into gy-compute's home..." >&2
-rm -f "$home/.graphyard/rootless/extras-$version.tgz" "$dir/slirp4netns-$arch" "$dir/SHA256SUMS"
-curl -fsSL --retry 3 -o "$home/.graphyard/rootless/extras-$version.tgz" "https://download.docker.com/linux/static/stable/$arch/docker-rootless-extras-$version.tgz"
-tar -xzf "$home/.graphyard/rootless/extras-$version.tgz" -C "$home/.graphyard/rootless"
+rm -f "$home/.mainworks/rootless/extras-$version.tgz" "$dir/slirp4netns-$arch" "$dir/SHA256SUMS"
+curl -fsSL --retry 3 -o "$home/.mainworks/rootless/extras-$version.tgz" "https://download.docker.com/linux/static/stable/$arch/docker-rootless-extras-$version.tgz"
+tar -xzf "$home/.mainworks/rootless/extras-$version.tgz" -C "$home/.mainworks/rootless"
 curl -fsSL --retry 3 -o "$dir/slirp4netns-$arch" "https://github.com/rootless-containers/slirp4netns/releases/download/$slirp/slirp4netns-$arch"
 curl -fsSL --retry 3 -o "$dir/SHA256SUMS" "https://github.com/rootless-containers/slirp4netns/releases/download/$slirp/SHA256SUMS"
 grep "slirp4netns-$arch\$" "$dir/SHA256SUMS" | (cd "$dir" && sha256sum -c - >&2) || { echo "The fetched slirp4netns did not verify." >&2; exit 1; }
@@ -161,13 +162,13 @@ echo "$dir/dockerd-rootless-setuptool.sh"
 
 /** Shared helper-installation lines used by both `host prepare` and GY-4313's stale-helper replacement over SSH. */
 function hostHelperInstallLines(publicKey: string, shim = { script: hostShimScript, digest: hostShimDigest }, signer = helperSigner()) {
-  const helper = `graphyard-host-shim-${shim.digest}`;
+  const helper = `mainworks-host-shim-${shim.digest}`;
   const [type, body] = publicKey.trim().split(/\s+/);
-  return `cat > /usr/local/bin/${helper} <<'GRAPHYARD_SHIM'
-${shim.script}GRAPHYARD_SHIM
+  return `cat > /usr/local/bin/${helper} <<'MAINWORKS_SHIM'
+${shim.script}MAINWORKS_SHIM
 chmod 755 /usr/local/bin/${helper}
 # Helper updates this machine signs are the only ones the helper takes (GY-3879).
-signers=/etc/ssh/graphyard_helper_signers
+signers=/etc/ssh/mainworks_helper_signers
 signer=${shellQuote(`mainworks-helper namespaces="mainworks-helper" ${signer}`)}
 touch "$signers"; grep -qxF "$signer" "$signers" || echo "$signer" >> "$signers"; chmod 644 "$signers"
 home=$(getent passwd "$user" | cut -d: -f6)
@@ -181,12 +182,12 @@ grep -qxF "$2" "$keys" || { rm -f "$keys.new"; { grep -vF "$3" "$keys" || true; 
 chmod 600 "$keys"' sh "$home" "$line" ${shellQuote(` ${type} ${body}`)}
 # Helpers no key names are left from older releases: remove them. A shared key names its helper followed by --home (GY-3834).
 named=$(as_home cat "$keys")
-for helper in /usr/local/bin/graphyard-host-shim*; do
+for helper in /usr/local/bin/mainworks-host-shim*; do
   [ -e "$helper" ] || continue
   printf '%s\n' "$named" | grep -qF -e "command=\\"\${helper##*/}\\"" -e "command=\\"\${helper##*/} " || rm -f "$helper"
 done
 # The helper just installed runs, not an update it took earlier.
-as_home sh -c 'mkdir -p "$1/.graphyard"; rm -f "$1/.graphyard/shims/$2-"*' sh "$home" ${helper}`;
+as_home sh -c 'mkdir -p "$1/.mainworks"; rm -f "$1/.mainworks/shims/$2-"*' sh "$home" ${helper}`;
 }
 
 function hostHelperReplaceScript(publicKey: string, shim = { script: hostShimScript, digest: hostShimDigest }, signer = helperSigner()) {
@@ -198,7 +199,7 @@ export function hostPrepareScript(publicKey: string, shim = { script: hostShimSc
   return `#!/bin/sh
 # Run once on the host with: sudo sh prepare.sh
 # Creates ${hostUser}: no sudo, not in the docker group, its own rootless Docker. This machine's key
-# may only run graphyard-host-shim as ${hostUser}: no shell, pty, port or agent forwarding.
+# may only run mainworks-host-shim as ${hostUser}: no shell, pty, port or agent forwarding.
 set -eu
 user=${hostUser}
 target="$user@$(hostname)"
@@ -260,7 +261,7 @@ elif [ -n "$turbo" ]; then
   read -r answer || answer=
   case "$answer" in
     y|Y|yes|Yes|YES)
-      cat > /etc/systemd/system/mainworks-turbo-off.service <<GRAPHYARD_UNIT
+      cat > /etc/systemd/system/mainworks-turbo-off.service <<MAINWORKS_UNIT
 [Unit]
 Description=Keep $name off (Mainworks compute)
 [Service]
@@ -268,7 +269,7 @@ Type=oneshot
 ExecStart=/bin/sh -c 'echo $off > $turbo'
 [Install]
 WantedBy=multi-user.target
-GRAPHYARD_UNIT
+MAINWORKS_UNIT
       systemctl daemon-reload
       systemctl enable --now mainworks-turbo-off
       echo "$name: off now and at every boot" ;;
@@ -279,7 +280,7 @@ fi
 if tailscale debug prefs 2>/dev/null | grep -q '"RunSSH": *true'; then
   sshd=$(command -v sshd) || { echo "Install the OpenSSH server (sshd), then run this again." >&2; exit 1; }
   ssh-keygen -A
-  cat > /etc/ssh/sshd_graphyard_config <<GRAPHYARD_SSHD
+  cat > /etc/ssh/sshd_mainworks_config <<MAINWORKS_SSHD
 Port ${computePort}
 AllowUsers $user
 AuthenticationMethods publickey
@@ -293,23 +294,23 @@ X11Forwarding no
 PermitTunnel no
 PermitTTY no
 AcceptEnv MAINWORKS_SIGNERS
-PidFile /run/graphyard-sshd.pid
-GRAPHYARD_SSHD
-  "$sshd" -t -f /etc/ssh/sshd_graphyard_config
-  cat > /etc/systemd/system/graphyard-sshd.service <<GRAPHYARD_UNIT
+PidFile /run/mainworks-sshd.pid
+MAINWORKS_SSHD
+  "$sshd" -t -f /etc/ssh/sshd_mainworks_config
+  cat > /etc/systemd/system/mainworks-sshd.service <<MAINWORKS_UNIT
 [Unit]
 Description=OpenSSH for $user only (Mainworks compute, port ${computePort})
 After=network.target
 [Service]
-ExecStart=$sshd -D -f /etc/ssh/sshd_graphyard_config
+ExecStart=$sshd -D -f /etc/ssh/sshd_mainworks_config
 Restart=always
 [Install]
 WantedBy=multi-user.target
-GRAPHYARD_UNIT
+MAINWORKS_UNIT
   systemctl daemon-reload
-  systemctl enable --now graphyard-sshd
+  systemctl enable --now mainworks-sshd
   # An older prepare's config forced one helper for every key: restart so this config is the one serving.
-  systemctl restart graphyard-sshd
+  systemctl restart mainworks-sshd
   if command -v ufw >/dev/null && ufw status | grep -q 'Status: active'; then ufw allow in on tailscale0 to any port ${computePort} proto tcp; fi
   target="$target:${computePort}"
   echo "Port 22 here is Tailscale SSH, which skips the shim. Tailnet check: in your tailnet policy, every ssh rule reaching this machine needs action check, never accept, so no account here logs in unattended. Mainworks reaches $user on port ${computePort}."
@@ -332,7 +333,7 @@ function parseHostShare(text: string): HostShareProbe | null {
     ? { install: pairs.install, ...Object.fromEntries(shareFields.map(k => [k.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase()), Number(pairs[k])])) } as HostShareProbe : null;
 }
 export function parseHostProbe(text: string) {
-  if (/^(?:graphyard|mainworks)-no-docker$/m.test(text)) return null;
+  if (new RegExp("^(?:" + legacyName + "|mainworks)-no-docker$", "m").test(text)) return null;
   const number = (pattern: RegExp) => { const value = Number(pattern.exec(text)?.[1]); return Number.isFinite(value) ? value : null; };
   const tempMedian = number(/^temp-median (\d+)$/m), tempLimit = /^temp-limit (\d+)(?: (.+))?$/m.exec(text);
   const temps = [...text.matchAll(/^temp (\S+) (\d+)$/gm)].filter(m => cpuSensorNames.includes(m[1]!)).map(m => Math.floor(Number(m[2]) / 1000));
@@ -356,7 +357,7 @@ export const hostLoginTarget = (target: string, login?: string) => {
   return loginTargetFromSsh(target, result.status === 0 ? result.stdout : '');
 };
 export const hostAddCommand = (target: string, login?: string) => `mainworks host add ${hostLoginTarget(target, login)}`;
-const outdatedShimReason = (target: string, missing: readonly string[] = [], login?: string) => `${target}'s graphyard-host-shim is older than this release: run ${hostAddCommand(target, login)}${missing.length ? ` (it lacks ${missing.join(', ')})` : ''}`;
+const outdatedShimReason = (target: string, missing: readonly string[] = [], login?: string) => `${target}'s mainworks-host-shim is older than this release: run ${hostAddCommand(target, login)}${missing.length ? ` (it lacks ${missing.join(', ')})` : ''}`;
 const lastLine = (text: string) => text.trim().split('\n').filter(Boolean).at(-1) ?? '';
 export const sshTarget = (target: string) => { const port = /^(.+@.+):(\d+)$/.exec(target); return port ? ['-p', port[2]!, port[1]!] : [target]; };
 const knownHostsFor = (options: { file?: string; knownHosts?: string }) => options.knownHosts ?? (options.file ? join(dirname(options.file), 'known_hosts') : hostKnownHostsFile());
@@ -368,7 +369,7 @@ const sshPipe = async (target: string, verb: string, input: string, run: ChildRu
   (await ensureParent(knownHosts).catch(() => {}), run('sh', ['-c', `printf %s ${shellQuote(input)} | ${['ssh', ...sshArgs(target, verb, knownHosts, extraArgs)].map(shellQuote).join(' ')}`], { timeoutMs: 15_000 }));
 export const sshSessionEnv = (env: Record<string, string>, { cli, gitName, gitEmail }: { cli: string; gitName?: string; gitEmail?: string }): Record<string, string> => ({
   ...(gitName ? { GIT_AUTHOR_NAME: gitName, GIT_COMMITTER_NAME: gitName } : {}), ...(gitEmail ? { GIT_AUTHOR_EMAIL: gitEmail, GIT_COMMITTER_EMAIL: gitEmail } : {}),
-  ...env, HOME: '/tmp/mainworks-home', GRAPHYARD_CLI: cli, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'safe.directory', GIT_CONFIG_VALUE_0: '*',
+  ...env, HOME: '/tmp/mainworks-home', MAINWORKS_CLI: cli, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'safe.directory', GIT_CONFIG_VALUE_0: '*',
 });
 export function spawnSshSession(
   words: readonly string[], command: string,
@@ -404,7 +405,7 @@ const sshFailure = (target: string, error: any, knownHosts: string) => hostKeyCh
     : `${target} is unreachable over SSH: ${lastLine(String(error?.stderr ?? '')) || (error?.timedOut ? 'no answer within 15 seconds' : String(error?.message ?? error))}`;
 const sshShare = (target: string, verb: string, input: string, action: string, label: string, run: ChildRun, knownHosts: string) =>
   sshPipe(target, verb, input, run, knownHosts).then(() => label, (error: any) => {
-    throw new Error(`${target} was not ${action}: ${isSshTransportError(error) ? sshFailure(target, error, knownHosts) : lastLine(String(error?.stderr ?? '')).replace(/^graphyard-host-shim refuses(?: the key)?: /, '') || `exit ${error?.status}`}`);
+    throw new Error(`${target} was not ${action}: ${isSshTransportError(error) ? sshFailure(target, error, knownHosts) : lastLine(String(error?.stderr ?? '')).replace(/^mainworks-host-shim refuses(?: the key)?: /, '') || `exit ${error?.status}`}`);
   });
 const shimUpdateForm = (verbs?: readonly string[] | null): 'v2' | 'v1' | null => verbs?.includes('update-shim:2') ? 'v2' : verbs?.includes('update-shim:1') ? 'v1' : null;
 function noDockerReason(name: string, output: string, login?: string) {
@@ -418,7 +419,7 @@ function noDockerReason(name: string, output: string, login?: string) {
 export async function probeHost(target: string | null, run: ChildRun = defaultChildRun, knownHosts = hostKnownHostsFile(), login?: string) {
   let output: string;
   try { output = String(await (target ? ssh(target, 'probe', run, knownHosts) : run('sh', ['-c', hostProbeScript], { timeoutMs: 15_000 }))); }
-  catch (error: any) { return { ok: false as const, reason: !target ? `this machine could not be read: ${lastLine(String(error?.stderr ?? '')) || String(error?.message ?? error)}` : isSshTransportError(error) ? sshFailure(target, error, knownHosts) : `${target} does not answer graphyard-host-shim's probe: run ${hostAddCommand(target, login)}` }; }
+  catch (error: any) { return { ok: false as const, reason: !target ? `this machine could not be read: ${lastLine(String(error?.stderr ?? '')) || String(error?.message ?? error)}` : isSshTransportError(error) ? sshFailure(target, error, knownHosts) : `${target} does not answer mainworks-host-shim's probe: run ${hostAddCommand(target, login)}` }; }
   const reading = parseHostProbe(output);
   if (!reading) return { ok: false as const, reason: noDockerReason(target ?? 'this machine', output, login) };
   const missing = target ? missingTrialVerbs(reading) : [];
@@ -432,7 +433,7 @@ async function updateHostShim(target: string, run: ChildRun, knownHosts: string,
   let payload: string, body: string;
   try { payload = hostShimScriptWithSigner(helperSigner()); body = form === 'v2' ? signHelper(payload) + payload : payload; }
   catch (error: any) { return `this machine could not sign the helper: ${String(error?.message ?? error).split('\n')[0]}`; }
-  return sshPipe(target, `update-shim ${sha256(payload)}`, body, run, knownHosts, form === 'v2' ? ['-o', 'SetEnv=MAINWORKS_SIGNERS=/etc/ssh/graphyard_helper_signers'] : []).then(() => null, (error: any) =>
+  return sshPipe(target, `update-shim ${sha256(payload)}`, body, run, knownHosts, form === 'v2' ? ['-o', 'SetEnv=MAINWORKS_SIGNERS=/etc/ssh/mainworks_helper_signers'] : []).then(() => null, (error: any) =>
     lastLine(String(error?.stderr ?? '')) || (error?.timedOut ? 'no answer within 15 seconds' : error?.status !== undefined ? `exit ${error.status}` : lastLine(String(error?.message ?? '')) || 'exit signal'));
 }
 const lacksHelperVerbs = (probe: Awaited<ReturnType<typeof probeHost>>) => probe.shim !== undefined && missingHelperVerbs({ shim: probe.shim, verbs: probe.verbs ?? null }).length > 0;

@@ -1,5 +1,5 @@
 // Bound proof for GY-4247 AC-1, AC-2, AC-3:
-// - The full run's build step runs the build command graphyard.json declares when one is declared
+// - The full run's build step runs the build command mainworks.json declares when one is declared
 //   (falling back to today's build otherwise).
 // - A failing build step's reason carries its last output lines and its exit code or signal, never
 //   an empty reason.
@@ -57,7 +57,7 @@ async function createPnpmTurboRepo(dir: string, options: { declareBuild?: boolea
       devDependencies: { turbo: '^2' },
     }, null, 2),
     'turbo.json': JSON.stringify({ tasks: { build: { dependsOn: ['^build'] } } }),
-    'graphyard.json': JSON.stringify({
+    'mainworks.json': JSON.stringify({
       delivery: { mode: 'local', mergeGate: { preMerge, perCandidate: [] } },
       e2e: { serve: { command: `node serve.mjs`, url: `http://127.0.0.1:${port}/healthz`, readySeconds: 10 } },
     }, null, 2),
@@ -133,7 +133,7 @@ test('integration:full-run-declared-build-and-reason — pnpm turbo workspace ru
   const npmLog = join(root, 'npm-calls.jsonl');
   writeFakeNpm(binDir, npmLog);
 
-  // 1. Declared filtered build in graphyard.json runs in both trial (full run) and e2e-shard,
+  // 1. Declared filtered build in mainworks.json runs in both trial (full run) and e2e-shard,
   //    avoiding the stand-in root build that fails silently.
   const declaredRepo = join(root, 'declared-repo');
   const declaredHead = await createPnpmTurboRepo(declaredRepo, { declareBuild: true, servePort: await freePort() });
@@ -156,7 +156,7 @@ test('integration:full-run-declared-build-and-reason — pnpm turbo workspace ru
     changedFiles: ['package.json'], timeoutMs: 60_000, caches: true, run: trialRun,
     environment: { PATH: process.env.PATH! },
   });
-  assert.equal(trialVerdict.build, 'pass', 'full-run trial must run graphyard.json declared filtered build and pass');
+  assert.equal(trialVerdict.build, 'pass', 'full-run trial must run mainworks.json declared filtered build and pass');
   assert.equal(trialBuildCalls.length, 1, 'exactly one build invocation in full-run trial');
   assert.ok(trialBuildCalls[0]!.includes('--filter=one'), `trial build must use declared --filter=one: ${JSON.stringify(trialBuildCalls[0])}`);
 

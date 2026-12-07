@@ -23,15 +23,15 @@ test('e2e:planner-switch — running test install with planner=off and an empty 
   });
   try {
     const { root: installRoot } = await gitRepo({ label: 'planner-switch-install' });
-    mkdirSync(join(installRoot, '.graphyard'), { recursive: true });
+    mkdirSync(join(installRoot, '.mainworks'), { recursive: true });
     const baseConfig = loopConfig({
       ...p.world.config,
       credentialFile: p.credentialFile,
-      cliPath: resolve('bin/graphyard.mjs'),
+      cliPath: resolve('bin/mainworks.mjs'),
       workers: p.workers,
       operatorAgent: { id: 'master-operator-agent', credentialFile: p.operatorCredentialFile },
     });
-    const masterConfigPath = join(installRoot, '.graphyard', 'master.json');
+    const masterConfigPath = join(installRoot, '.mainworks', 'master.json');
     writeFileSync(masterConfigPath, JSON.stringify(baseConfig, null, 2));
     chmodSync(masterConfigPath, 0o600);
 
@@ -42,7 +42,7 @@ test('e2e:planner-switch — running test install with planner=off and an empty 
       root: installRoot,
       master: baseConfig,
       print: (value: unknown) => value,
-      coordinator: { actor: { id: 'graphyard-master-app' } },
+      coordinator: { actor: { id: 'mainworks-master-app' } },
     } as never);
     const config = await loadStoredMasterConfig(installRoot);
 

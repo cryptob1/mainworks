@@ -23,7 +23,7 @@ const mergedAt = Date.parse(base.delivery!.mergedAt);
 const iso = (offsetMinutes: number) => new Date(mergedAt + offsetMinutes * 60_000).toISOString();
 const deployedSha = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345a6b';
 const deployment = { sha: deployedSha, mergeSha: base.delivery!.mergeSha, source: 'endpoint' as const, covers: 'exact' as const, observedAt: iso(30), at: iso(30), observer: 'master' };
-const smoke = (result: 'pass' | 'fail') => ({ evidenceId: `evidence-smoke-${result}`, result, sha: deployedSha, mergeSha: base.delivery!.mergeSha, producer: 'graphyard-producer-1', at: iso(120), executed: 8, skipped: 0 });
+const smoke = (result: 'pass' | 'fail') => ({ evidenceId: `evidence-smoke-${result}`, result, sha: deployedSha, mergeSha: base.delivery!.mergeSha, producer: 'mainworks-producer-1', at: iso(120), executed: 8, skipped: 0 });
 
 const inState = (delivery: Work['delivery'], deploySmoke = true) =>
   ({ ...base, policy: { ...base.policy, deploySmoke }, delivery }) as unknown as Work;

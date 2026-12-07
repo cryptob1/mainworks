@@ -30,7 +30,7 @@ import { apiOk } from './helpers/api.js';
 import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
 import type { Engine } from '../src/engine.js';
 
-const cli = new URL('../bin/graphyard.mjs', import.meta.url).pathname;
+const cli = new URL('../bin/mainworks.mjs', import.meta.url).pathname;
 const worker = { id: 'worker', role: 'worker' as const };
 const operator = { id: 'operator', role: 'admin' as const, sessionKind: 'human' as const };
 const credentials = [
@@ -186,12 +186,12 @@ test('integration:builder-trial-check-yields-to-gate — AC-2: builder trial che
     criteria: [{ id: 'AC-1', text: 'Passes', proofs: ['e2e:ok'] }],
   }, { claim: worker });
   const coordinator = await temporaryDirectory('coordinator', root);
-  const branch = `graphyard/${work.key.toLowerCase()}-1`;
+  const branch = `mainworks/${work.key.toLowerCase()}-1`;
   const repository = join(root, 'worker');
   await gitRepo({ root: coordinator, files: {} });
   git(coordinator, 'worktree', 'add', '-qb', branch, repository);
-  writeFileSync(join(repository, '.gitignore'), '.graphyard/\n');
-  writeFileSync(join(repository, 'graphyard.json'), mergeGateConfigFixture([{ check: 'ok', command: 'node -e "0"' }]));
+  writeFileSync(join(repository, '.gitignore'), '.mainworks/\n');
+  writeFileSync(join(repository, 'mainworks.json'), mergeGateConfigFixture([{ check: 'ok', command: 'node -e "0"' }]));
   mkdirSync(join(repository, 'e2e', 'cases'), { recursive: true });
   writeFileSync(join(repository, 'e2e', 'cases', 'ok.json'), JSON.stringify({
     id: 'ok', title: 'Ok', tags: ['api'], target: 'any', required: false,
@@ -238,7 +238,7 @@ test('integration:builder-trial-check-yields-to-gate — AC-2: builder trial che
   const pumping = setInterval(() => { void pump().catch(() => {}); }, 50);
   t.after(() => clearInterval(pumping));
 
-  const env = { PATH: process.env.PATH!, HOME: process.env.HOME!, GRAPHYARD_URL: url, GRAPHYARD_TOKEN: 'worker-test-token' };
+  const env = { PATH: process.env.PATH!, HOME: process.env.HOME!, MAINWORKS_URL: url, MAINWORKS_TOKEN: 'worker-test-token' };
   let cliStdout = '';
   let cliStderr = '';
   const child = spawn(process.execPath, [cli, 'check', 'trial'], { cwd: repository, env, stdio: ['ignore', 'pipe', 'pipe'] });

@@ -17,7 +17,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 test('integration:warm-commit-takes-image-lock — warm build and commit exclude deploy builds; a second install waits and reuses the first install’s tag', { timeout: 30_000 }, async t => {
   const locks = await temporaryDirectory('warm-commit-locks');
   const from = 'a'.repeat(40), commit = 'b'.repeat(40), image = 'mainworks-trial:fixture';
-  patchEnv({ MAINWORKS_LOCK_ROOT: locks, GRAPHYARD_VERSION: '2026.11.28', GRAPHYARD_BUILD_REVISION: commit }, t);
+  patchEnv({ MAINWORKS_LOCK_ROOT: locks, MAINWORKS_VERSION: '2026.11.28', MAINWORKS_BUILD_REVISION: commit }, t);
   const images = new Set([image]), events: string[] = [], overlaps: string[] = [], unlocked: string[] = [];
   let writing = '';
   let committed!: () => void, built!: () => void;
@@ -25,7 +25,7 @@ test('integration:warm-commit-takes-image-lock — warm build and commit exclude
   const building = new Promise<void>(resolve => { built = resolve; });
   const write = async (kind: string) => {
     if (writing) overlaps.push(`${kind} beside ${writing}`);
-    if (!existsSync(join(locks, 'graphyard-local-images.lock'))) unlocked.push(kind);
+    if (!existsSync(join(locks, 'mainworks-local-images.lock'))) unlocked.push(kind);
     writing = kind; events.push(`${kind}:start`);
     if (kind === 'warm commit') committed();
     if (kind === 'deploy build') built();
@@ -42,7 +42,7 @@ test('integration:warm-commit-takes-image-lock — warm build and commit exclude
       }
       if (args[0] === 'commit') { await write('warm commit'); images.add(args.at(-1)!); }
       if (args[0] === 'tag') images.add(args[2]!);
-      if (args[0] === 'images') return [...images].filter(tag => tag.startsWith('graphyard-warm:')).join('\n');
+      if (args[0] === 'images') return [...images].filter(tag => tag.startsWith('mainworks-warm:')).join('\n');
       return '';
     }
     throw new Error(`unexpected ${command} ${args.join(' ')}`);
@@ -59,7 +59,7 @@ test('integration:warm-commit-takes-image-lock — warm build and commit exclude
     async putFile() {},
   };
   const install = async (name: string) => {
-    const root = await temporaryDirectory(`warm-commit-${name}`), file = join(root, '.graphyard', 'deploy.json');
+    const root = await temporaryDirectory(`warm-commit-${name}`), file = join(root, '.mainworks', 'deploy.json');
     const actions: string[] = [];
     let serving = from;
     const ports = deployPorts(commit, from, {

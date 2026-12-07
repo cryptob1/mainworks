@@ -122,14 +122,14 @@ test('unit:pi-launch-failure-falls-back — a Pi run that stops at once on its l
   const holder = await temporaryDirectory('pi-dispatch'), root = join(holder, 'repository'), credentials = join(holder, 'credentials');
   await mkdir(credentials, { mode: 0o700 });
   (await gitRepo({ root })).git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
-  await installedMaster('pi-worker-dispatch', { root, input: { cliPath: fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url)), credentialDirectory: credentials, herdrWorkspace: 'w1V' } });
+  await installedMaster('pi-worker-dispatch', { root, input: { cliPath: fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url)), credentialDirectory: credentials, herdrWorkspace: 'w1V' } });
   const master = await loadMasterConfig(root), hostId = master.hostId ?? 'unknown-host';
   // The worker's token lives beside, not inside, the coordinator's credential directory: the launcher sweeps the former.
   const workerDirectory = join(holder, 'worker-credentials'), credentialFile = join(workerDirectory, 'worker.token');
   await mkdir(workerDirectory, { mode: 0o700 });
   await writeFile(credentialFile, 'worker-token-'.padEnd(40, 'x'), { mode: 0o600 });
   await mkdir(join(root, 'assigned'), { recursive: true });
-  const profile: WorkerProfile = { name: 'registry-worker', principal: 'graphyard-worker-1', agentName: 'eng-pi', mode: 'launch', kind: 'pi', credentialFile, agentArgs: [], approvals: 'auto', environment: {} };
+  const profile: WorkerProfile = { name: 'registry-worker', principal: 'mainworks-worker-1', agentName: 'eng-pi', mode: 'launch', kind: 'pi', credentialFile, agentArgs: [], approvals: 'auto', environment: {} };
   const item = workFixture({ id: 'work-1746', key: 'GY-1746', title: 'Pi first', priority: 1, lane: 'low', pipeline: { reworkRounds: 0, attempts: [] } as never,
     criteria: [{ id: 'AC-3', text: 'Fallback in src/master/dispatch.ts', proofs: ['unit:pi-launch-failure-falls-back'] }], createdAt: '', updatedAt: '', stageEnteredAt: '' }) as any;
 
@@ -191,7 +191,7 @@ test('unit:pi-old-server-selection — a control plane that rejects the preferen
     const body = JSON.parse(init.body); bodies.push(body);
     return 'prefer' in body ? new Response(JSON.stringify({ error: 'Unrecognized key: prefer' }), { status: 400 }) : new Response(JSON.stringify({ selected: false }), { status: 200 });
   }) as unknown as typeof fetch;
-  const client = httpFleetClient({ url: 'https://graphyard.example', credentialFile }, fetcher);
+  const client = httpFleetClient({ url: 'https://mainworks.example', credentialFile }, fetcher);
   const result = await client.select({ role: 'worker', host, work: 'GY-1', group: null, principal: null, prefer: 'fast', exclude: ['pi-a'], observations: [] });
   assert.equal(result.selected, false);
   assert.equal(bodies.length, 2);

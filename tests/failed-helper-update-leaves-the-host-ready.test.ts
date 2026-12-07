@@ -22,7 +22,7 @@ let config: string, file: string;
 let restoreEnv: (() => void) | undefined;
 before(async () => {
   config = await temporaryDirectory('failed-helper-update-config');
-  restoreEnv = patchEnv({ GRAPHYARD_CONFIG_HOME: config });
+  restoreEnv = patchEnv({ MAINWORKS_CONFIG_HOME: config });
   file = join(config, 'hosts.json');
   await writeFile(file, JSON.stringify([{ target, addedAt: '2026-11-20T00:00:00.000Z', login: 'vish@msi' }]));
 });

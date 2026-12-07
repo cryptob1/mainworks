@@ -43,7 +43,7 @@ const settle = async page => {
 const servedPage = (browser, viewport) => (async () => {
   const context = await browser.newContext({ viewport, colorScheme: 'light' });
   const page = await context.newPage();
-  await page.addInitScript(() => localStorage.setItem('graphyard.theme', 'daylight'));
+  await page.addInitScript(() => localStorage.setItem('mainworks.theme', 'daylight'));
   return page;
 })();
 

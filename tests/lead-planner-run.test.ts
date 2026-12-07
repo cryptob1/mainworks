@@ -60,7 +60,7 @@ async function runCliIn(root: string, argv: string[]) {
 async function setupInstall(overrides: Parameters<typeof plannerMasterConfig>[1] = {}) {
   const scratch = await temporaryDirectory('lead-planner-run');
   const root = join(scratch, 'repo');
-  mkdirSync(join(root, '.graphyard'), { recursive: true });
+  mkdirSync(join(root, '.mainworks'), { recursive: true });
   await gitRepo({ root });
   const coordinatorFile = join(scratch, 'coordinator.token');
   writeFileSync(coordinatorFile, coordinatorToken);
@@ -73,11 +73,11 @@ async function setupInstall(overrides: Parameters<typeof plannerMasterConfig>[1]
     url: serverUrl,
     repository,
     credentialFile: coordinatorFile,
-    cliPath: resolve('bin/graphyard.mjs'),
+    cliPath: resolve('bin/mainworks.mjs'),
     operatorAgent: { id: 'lead-operator', credentialFile: operatorFile },
     ...overrides,
   });
-  const masterConfigPath = join(root, '.graphyard', 'master.json');
+  const masterConfigPath = join(root, '.mainworks', 'master.json');
   writeFileSync(masterConfigPath, JSON.stringify(config, null, 2));
   chmodSync(masterConfigPath, 0o600);
   return { root, config };

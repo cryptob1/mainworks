@@ -22,7 +22,7 @@ const image = 'mainworks-trial:catalog-resolves';
 const target = 'gy-compute@box';
 // The local probe also takes five samples without sleeping on this machine.
 const run: ChildRun = (command, args, options) => defaultChildRun(command, args, command === 'sh'
-  ? { ...options, env: { ...process.env, ...options?.env, GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' } } : options);
+  ? { ...options, env: { ...process.env, ...options?.env, MAINWORKS_PROBE_SAMPLE_SECONDS: '0' } } : options);
 let sampleWaits: string;
 let hosts: ShardHostsFixture, restoreEnv: (() => void) | undefined;
 
@@ -42,7 +42,7 @@ before(async () => {
   await mkdir(join(packages, 'fixture-dep'), { recursive: true });
   await writeFile(join(packages, 'fixture-dep', 'package.json'), JSON.stringify({ name: 'fixture-dep', type: 'module', main: 'index.js' }));
   await writeFile(join(packages, 'fixture-dep', 'index.js'), "export default 'resolved';\n");
-  restoreEnv = patchEnv({ PATH: `${hosts.bin}:${process.env.PATH}`, GRAPHYARD_CONFIG_HOME: config, GRAPHYARD_TRIAL_IMAGE: image, GRAPHYARD_STANDIN_NODE_MODULES: packages });
+  restoreEnv = patchEnv({ PATH: `${hosts.bin}:${process.env.PATH}`, MAINWORKS_CONFIG_HOME: config, MAINWORKS_TRIAL_IMAGE: image, MAINWORKS_STANDIN_NODE_MODULES: packages });
 });
 after(() => restoreEnv?.());
 
@@ -54,7 +54,7 @@ test('integration:remote-catalog-shard-resolves — a catalog shard on a test ma
   step('initial probe');
   const { root, sha } = await shardRepository('remote-catalog-shard-project', [], {
     'package.json': JSON.stringify({ name: 'fixture', type: 'module' }),
-    'graphyard.json': JSON.stringify({ delivery: { mode: 'local', applications: [{ id: 'site', kind: 'static', directory: 'site' }], cases: { 'uses-dependency': 'site' } } }),
+    'mainworks.json': JSON.stringify({ delivery: { mode: 'local', applications: [{ id: 'site', kind: 'static', directory: 'site' }], cases: { 'uses-dependency': 'site' } } }),
     'site/index.html': '<h1>fixture</h1>\n',
     'e2e/cases/uses-dependency.json': JSON.stringify({ id: 'uses-dependency', title: 'The case imports a project dependency', tags: ['api'], target: 'any', required: false,
       steps: [{ kind: 'command', name: 'import the dependency', run: `node -e "import('fixture-dep').then(m => { if (m.default !== 'resolved') process.exit(1) })"`, timeoutSeconds: 60 }] }),

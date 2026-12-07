@@ -112,7 +112,7 @@ writeFileSync(join(home, '.credentials.json'), ${JSON.stringify(v2Body)}, { mode
     // Launch a real detached headless worker via startHeadlessWorker + spawnHeadless.
     // The supervisor is a pass-through `env` (or direct node cli) so `host login-home run` runs
     // inside the detached process tree.
-    const cliPath = resolve(process.cwd(), 'bin/graphyard.mjs');
+    const cliPath = resolve(process.cwd(), 'bin/mainworks.mjs');
     let settleCalled = false;
     const started = await startHeadlessWorker({
       name: 'worker-stop-1',

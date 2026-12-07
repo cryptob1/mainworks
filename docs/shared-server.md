@@ -15,12 +15,12 @@ sudo swapon /swapfile
 
 ## Several installs on one server
 
-Each repository gets its own install: run `mainworks up --repo OWNER/NAME` once per repository. An install owns its server container and Postgres (`graphyard-OWNER-NAME-server-1`, `graphyard-OWNER-NAME-db-1`), its loop and deploy units (`graphyard-master-OWNER-NAME.service`, `graphyard-deploy-OWNER-NAME.service`, or `mainworks-*` on a fresh install), its port and its sign-in. Run `mainworks paths [--install NAME]` for an install's exact paths and unit names; `mainworks guide infra` lists every part.
+Each repository gets its own install: run `mainworks up --repo OWNER/NAME` once per repository. An install owns its server container and Postgres (`mainworks-OWNER-NAME-server-1`, `mainworks-OWNER-NAME-db-1`), its loop and deploy units (`mainworks-master-OWNER-NAME.service`, `mainworks-deploy-OWNER-NAME.service`, or `mainworks-*` on a fresh install), its port and its sign-in. Run `mainworks paths [--install NAME]` for an install's exact paths and unit names; `mainworks guide infra` lists every part.
 
 To keep Mainworks off the cores another project on the server depends on, set `MAINWORKS_RESERVED_CPUS` where its work starts: the loop's unit, and any shell that runs `mainworks watch`. Sessions, batch gate trials and checks then run on the other cores only, with no limit on how many run. With no setting, placement is unchanged. A drop-in survives `master init` rewriting the unit:
 
 ```sh
-systemctl --user edit graphyard-master-OWNER-NAME.service
+systemctl --user edit mainworks-master-OWNER-NAME.service
 ```
 
 ```ini
@@ -29,7 +29,7 @@ Environment=MAINWORKS_RESERVED_CPUS=0-3
 ```
 
 ```sh
-systemctl --user restart graphyard-master-OWNER-NAME.service
+systemctl --user restart mainworks-master-OWNER-NAME.service
 ```
 
 A running session's scope names its CPUs (`systemctl --user show -p AllowedCPUs` on it), and each of its processes says where the kernel lets it run (`Cpus_allowed_list` in `/proc/PID/status`).
@@ -56,13 +56,13 @@ A server has no desktop keyring, and nothing needs one: `gh` keeps its login in 
 
 ## Data kept outside Git
 
-No credential is ever committed. Run `mainworks paths [--install NAME]` to print an install's real config directory, credentials file, deploy env file, units, pinned CLI release, checkout and inbox (fresh installs use `~/.config/mainworks/<install>/` and `.mainworks/`, legacy installs keep `~/.config/graphyard/<install>/` and `.graphyard/`); each Master's coordinator credential lives under its config home's `masters/`, and shared tailnet facts under `machine/`.
+No credential is ever committed. Run `mainworks paths [--install NAME]` to print an install's real config directory, credentials file, deploy env file, units, pinned CLI release, checkout and inbox (fresh installs use `~/.config/mainworks/<install>/` and `.mainworks/`, legacy installs keep `~/.config/mainworks/<install>/` and `.mainworks/`); each Master's coordinator credential lives under its config home's `masters/`, and shared tailnet facts under `machine/`.
 
 ## Moving an install by hand
 
 Run `mainworks install move --to HOST --plan`, or move per install (run `mainworks paths [--install NAME]` first for the install's exact unit names and directories):
 
-1. On the old host, stop the loop and deploy units (`systemctl --user stop graphyard-master-OWNER-NAME.service graphyard-deploy-OWNER-NAME.service`) and the containers (`docker stop graphyard-OWNER-NAME-server-1 graphyard-OWNER-NAME-db-1`).
-2. Copy the repository checkout, `~/.config/graphyard/<install>/` and `~/.config/graphyard/masters/` to the new host (`rsync -a` keeps modes).
+1. On the old host, stop the loop and deploy units (`systemctl --user stop mainworks-master-OWNER-NAME.service mainworks-deploy-OWNER-NAME.service`) and the containers (`docker stop mainworks-OWNER-NAME-server-1 mainworks-OWNER-NAME-db-1`).
+2. Copy the repository checkout, `~/.config/mainworks/<install>/` and `~/.config/mainworks/masters/` to the new host (`rsync -a` keeps modes).
 3. Re-copy the checkout's `.git/worktrees/` entries from the old host after the move — their files hold absolute paths — and run `git worktree repair` in the moved checkout to re-point them.
-4. Re-point the checkout's `.graphyard/connection.json` (`cliPath`, `hostId`), re-stamp a copied CLI release with `mainworks upgrade --repair-identity`, then rerun `mainworks up` there; it starts the units and containers and serves the install on the tailnet again.
+4. Re-point the checkout's `.mainworks/connection.json` (`cliPath`, `hostId`), re-stamp a copied CLI release with `mainworks upgrade --repair-identity`, then rerun `mainworks up` there; it starts the units and containers and serves the install on the tailnet again.

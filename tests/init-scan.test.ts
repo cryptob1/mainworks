@@ -128,9 +128,9 @@ async function fixtureRepo(files: Record<string, string>, remote = 'git@github.c
 
 test('init --scan writes only an ignored proposal and covers every required area', async () => {
   const root = await fixtureRepo({ ...nodeRailway, '.github/workflows/ci.yml': 'on:\n  pull_request:\njobs:\n  test:\n    runs-on: ubuntu-latest\n' });
-  const proposal = await scanProposal(root, { url: 'https://graphyard.example' });
+  const proposal = await scanProposal(root, { url: 'https://mainworks.example' });
   assert.equal(proposal.repository, 'owner/repo');
-  assert.equal(proposal.server, 'https://graphyard.example');
+  assert.equal(proposal.server, 'https://mainworks.example');
   assert.equal(proposal.ci.system, 'github-actions');
   assert.ok(proposal.checks.includes('test') && proposal.checks.includes('typecheck'));
   assert.ok(proposal.proofs.some(proof => proof.name.startsWith('integration:')));
@@ -142,40 +142,40 @@ test('init --scan writes only an ignored proposal and covers every required area
   assert.ok(proposal.githubApp && proposal.githubApp.repository === 'owner/repo');
   const saved = await saveProposal(root, proposal);
   assert.equal((await stat(saved.file)).mode & 0o777, 0o600);
-  assert.equal(execFileSync('git', ['check-ignore', '.graphyard/setup-proposal.json'], { cwd: root, encoding: 'utf8' }).trim(), '.graphyard/setup-proposal.json');
-  assert.match(await readFile(join(root, '.gitignore'), 'utf8'), /\.graphyard\/\n$/);
+  assert.equal(execFileSync('git', ['check-ignore', '.mainworks/setup-proposal.json'], { cwd: root, encoding: 'utf8' }).trim(), '.mainworks/setup-proposal.json');
+  assert.match(await readFile(join(root, '.gitignore'), 'utf8'), /\.mainworks\/\n$/);
   await assert.rejects(stat(join(root, 'AGENTS.md')));
-  await assert.rejects(stat(join(root, '.graphyard/connection.json')));
-  await assert.rejects(stat(join(root, '.graphyard/principals.json')));
-  await assert.rejects(stat(join(root, '.graphyard/profiles')));
-  await assert.rejects(stat(join(root, '.graphyard/repository-setup.json')));
+  await assert.rejects(stat(join(root, '.mainworks/connection.json')));
+  await assert.rejects(stat(join(root, '.mainworks/principals.json')));
+  await assert.rejects(stat(join(root, '.mainworks/profiles')));
+  await assert.rejects(stat(join(root, '.mainworks/repository-setup.json')));
   const loaded = await loadProposal(root);
   assert.deepEqual(loaded!.proposal, proposal);
   assert.deepEqual(await loadAppliedSetup(root), null);
   assert.deepEqual(setupDrift(await loadAppliedSetup(root), proposal), []);
   const status = await readSetupStatus(root);
-  assert.equal(status.proposal, '.graphyard/setup-proposal.json');
+  assert.equal(status.proposal, '.mainworks/setup-proposal.json');
   assert.equal(status.appliedAt, null);
 });
 
 test('applying a reviewed proposal writes onboarding files without a roster and is idempotent with drift reporting', async () => {
   const root = await fixtureRepo(nodeRailway);
-  const proposal = await scanProposal(root, { url: 'https://graphyard.example', runtimes: ['codex'] });
+  const proposal = await scanProposal(root, { url: 'https://mainworks.example', runtimes: ['codex'] });
   await saveProposal(root, proposal);
   const dependencies = {
-    url: 'https://graphyard.example',
+    url: 'https://mainworks.example',
     now: () => new Date('2030-01-01T00:00:00Z'),
   };
   const first = await applyProposal(root, proposal, dependencies);
   assert.equal(first.githubApp, null, 'no GitHub App is registered (GY-2010)');
   assert.ok(first.applied.some(entry => /AGENTS.md/.test(entry)));
   assert.match(await readFile(join(root, 'AGENTS.md'), 'utf8'), /Mainworks coordination/);
-  const principalsFile = join(root, '.graphyard/principals.json');
+  const principalsFile = join(root, '.mainworks/principals.json');
   await assert.rejects(stat(principalsFile), { code: 'ENOENT' });
   assert.equal(first.principalsFile, null);
-  const profile = JSON.parse(await readFile(join(root, '.graphyard/profiles/codex-primary.json'), 'utf8'));
+  const profile = JSON.parse(await readFile(join(root, '.mainworks/profiles/codex-primary.json'), 'utf8'));
   assert.equal(workerProfileSchema.parse(profile).principal, 'worker-1');
-  assert.equal(JSON.parse(await readFile(join(root, '.graphyard/profiles/reviewer.json'), 'utf8')).provider, 'github');
+  assert.equal(JSON.parse(await readFile(join(root, '.mainworks/profiles/reviewer.json'), 'utf8')).provider, 'github');
   const applied = await loadAppliedSetup(root);
   assert.equal(applied!.proposalDigest, proposalDigest(proposal));
   assert.equal(applied!.artifacts.githubApp, null);
@@ -187,13 +187,13 @@ test('applying a reviewed proposal writes onboarding files without a roster and 
   await assert.rejects(stat(principalsFile), { code: 'ENOENT' });
 
   const tampered = { ...profile, agentArgs: ['--operator-tuned'] };
-  await writeFile(join(root, '.graphyard/profiles/codex-primary.json'), JSON.stringify(tampered, null, 2), { mode: 0o600 });
+  await writeFile(join(root, '.mainworks/profiles/codex-primary.json'), JSON.stringify(tampered, null, 2), { mode: 0o600 });
   const third = await applyProposal(root, proposal, dependencies);
   assert.ok(third.drift.some(entry => /codex-primary/.test(entry)));
-  assert.deepEqual(JSON.parse(await readFile(join(root, '.graphyard/profiles/codex-primary.json'), 'utf8')).agentArgs, ['--operator-tuned']);
+  assert.deepEqual(JSON.parse(await readFile(join(root, '.mainworks/profiles/codex-primary.json'), 'utf8')).agentArgs, ['--operator-tuned']);
 
   await addFile(root, '.github/workflows/audit.yml', 'on:\n  pull_request:\njobs:\n  audit:\n    runs-on: ubuntu-latest\n');
-  const rescan = await scanProposal(root, { url: 'https://graphyard.example', runtimes: ['codex'] });
+  const rescan = await scanProposal(root, { url: 'https://mainworks.example', runtimes: ['codex'] });
   assert.equal(setupDrift(applied, rescan).length, 1);
 });
 
@@ -350,7 +350,7 @@ test('scan chooses and documents topology for three distinct stack fixtures', as
 });
 
 /**
- * A loopback URL nothing answers on: a port taken and released this instant. With every GRAPHYARD_*
+ * A loopback URL nothing answers on: a port taken and released this instant. With every MAINWORKS_*
  * variable removed the CLI asks its default, http://127.0.0.1:4310, and a host that serves a control
  * plane there (the loop's own host, GY-1549) made doctor report "reachable, credential missing" where
  * this test asks about a doctor with no server to reach at all.
@@ -358,30 +358,30 @@ test('scan chooses and documents topology for three distinct stack fixtures', as
 const unreachableUrl = async () => `http://127.0.0.1:${await freePort()}`;
 
 function runCli(cwd: string, args: string[], env: NodeJS.ProcessEnv) {
-  return promisify(execFile)(process.execPath, [join(import.meta.dirname, '../bin/graphyard.mjs'), ...args], { cwd, env })
+  return promisify(execFile)(process.execPath, [join(import.meta.dirname, '../bin/mainworks.mjs'), ...args], { cwd, env })
     .then(result => result.stdout, error => { throw new Error(String((error as any).stderr || error.message)); });
 }
 
 test('CLI init --scan applies nothing without --apply, and --scan --apply applies the fresh scan', async () => {
   const root = await fixtureRepo(nodeRailway);
   const env = { ...process.env };
-  for (const key of Object.keys(env)) if (key.startsWith('GRAPHYARD_')) delete env[key];
-  env.GRAPHYARD_URL = await unreachableUrl();
+  for (const key of Object.keys(env)) if (key.startsWith('MAINWORKS_')) delete env[key];
+  env.MAINWORKS_URL = await unreachableUrl();
   const scanned = JSON.parse(await runCli(root, ['init', '--scan'], env));
   assert.equal(scanned.wroteNothing, true);
   assert.equal(scanned.proposal.stack.name, 'node');
   assert.deepEqual(scanned.proposal.profiles.workers.map((worker: any) => worker.kind), availableRuntimes(process.env.PATH).slice(0, 2));
   await assert.rejects(stat(join(root, 'AGENTS.md')));
-  await assert.rejects(stat(join(root, '.graphyard')));
+  await assert.rejects(stat(join(root, '.mainworks')));
 
-  await mkdir(join(root, '.graphyard'), { mode: 0o700 });
+  await mkdir(join(root, '.mainworks'), { mode: 0o700 });
   // A pull-request-era saved App registration is neither read nor revived (GY-2010).
-  await writeFile(join(root, '.graphyard/github-app.json'), JSON.stringify({ appId: 99, slug: 'graphyard-owner-repo', repository: 'owner/repo', privateKey: 'test-only', webhookSecret: 'test-only', installationId: 7 }), { mode: 0o600 });
-  const applied = JSON.parse(await runCli(root, ['init', '--scan', '--apply', '--url', 'https://graphyard.example'], env));
+  await writeFile(join(root, '.mainworks/github-app.json'), JSON.stringify({ appId: 99, slug: 'mainworks-owner-repo', repository: 'owner/repo', privateKey: 'test-only', webhookSecret: 'test-only', installationId: 7 }), { mode: 0o600 });
+  const applied = JSON.parse(await runCli(root, ['init', '--scan', '--apply', '--url', 'https://mainworks.example'], env));
   assert.equal(applied.githubApp, null);
   assert.match(applied.next, /Run mainworks install --apply/);
   assert.match(await readFile(join(root, 'AGENTS.md'), 'utf8'), /Mainworks coordination/);
-  await assert.rejects(stat(join(root, '.graphyard/principals.json')), { code: 'ENOENT' });
+  await assert.rejects(stat(join(root, '.mainworks/principals.json')), { code: 'ENOENT' });
 
   await addFile(root, 'compose.yaml', 'services:\n  db:\n    image: postgres:16\n');
   const afterChange = JSON.parse(await runCli(root, ['init', '--scan'], env));
@@ -395,7 +395,7 @@ test('CLI init --scan applies nothing without --apply, and --scan --apply applie
   // item states what was observed and the direct recovery.
   assert.equal(status.readiness.profile, 'through-merge'); assert.equal(status.readiness.ready, false);
   const byId = Object.fromEntries(status.readiness.items.map((item: any) => [item.id, item]));
-  assert.equal(byId.server.status, 'missing'); assert.match(byId.server.recovery, /GRAPHYARD_TOKEN/);
+  assert.equal(byId.server.status, 'missing'); assert.match(byId.server.recovery, /MAINWORKS_TOKEN/);
   assert.equal(byId['setup-proposal'].status, 'ready');
   assert.equal(byId['test-formats'].status, 'ready'); assert.match(byId['test-formats'].detail, /vitest → junit-xml-v1/);
   assert.equal(byId['github-app'], undefined, 'doctor asks for no GitHub App: the deploy key is the install\'s only remote credential (GY-2010)');

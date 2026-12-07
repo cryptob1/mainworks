@@ -31,7 +31,7 @@ test('unit:e2e-review-relaunch-after-abandon-pinned — e2e-shard places its wor
     message: 'fixture',
     files: {
       'package.json': JSON.stringify({ name: 'fixture' }),
-      'graphyard.json': JSON.stringify({ delivery: { mode: 'local', applications: [{ id: 'site', kind: 'static', directory: 'site' }], cases: { 'cwd-check': 'site' } } }),
+      'mainworks.json': JSON.stringify({ delivery: { mode: 'local', applications: [{ id: 'site', kind: 'static', directory: 'site' }], cases: { 'cwd-check': 'site' } } }),
       'site/index.html': '<h1>fixture</h1>\n',
       'e2e/cases/cwd-check.json': JSON.stringify({
         id: 'cwd-check', title: 'The shard worktree sits on durable storage', tags: ['api'], target: 'any', required: false,

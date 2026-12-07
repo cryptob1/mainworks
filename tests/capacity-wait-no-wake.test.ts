@@ -36,7 +36,7 @@ import { registryApplyFixture } from './helpers/registry-fixture.js';
 const HOST = 'build-host-1';
 const operator = { id: 'operator', role: 'admin' as const }, coordinator = { id: 'master', role: 'coordinator' as const };
 const tokens = new Map([operator, coordinator].map(principal => [principal.id, `${principal.id}-${'t'.repeat(40)}`]));
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const hour = 3_600_000;
 const brokenCheck = 'The smoke request returned no answer';
 const hint = /free when a live session ends; earliest reset \d{4}-\d{2}-\d{2}T[\d:.]+Z; broken accounts are checked again within 30 minutes/;
@@ -90,7 +90,7 @@ async function master() {
   const credentialFile = join(credentialDirectory, 'workers', 'queued-worker.token');
   await writeFile(credentialFile, 'queued-worker-token-'.padEnd(40, 'x'), { mode: 0o600 });
   const workers = [{ name: 'queued-worker', principal: 'implementer', agentName: 'queued-worker', mode: 'launch', kind: 'claude', credentialFile, agentArgs: [], approvals: 'auto', environment: {} }];
-  await atomicPrivateWrite(join(root, '.graphyard/master.json'), { ...config, workers });
+  await atomicPrivateWrite(join(root, '.mainworks/master.json'), { ...config, workers });
   return { root, config: await loadMasterConfig(root) };
 }
 

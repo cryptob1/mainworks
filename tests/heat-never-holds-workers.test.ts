@@ -47,7 +47,7 @@ const token = (id: string) => credentials.find(credential => credential.id === i
 
 let store: Store, url: string;
 const ok = (bearer: string, method: 'GET' | 'POST', path: string, body?: unknown) => apiOk(url, bearer, path, { method, body });
-const coordinationSnapshot = (): Promise<{ work: Work[]; now: string }> => apiOk(url, token(coordinator.id), 'work-snapshot', { headers: { 'X-Graphyard-View': 'coordination' } });
+const coordinationSnapshot = (): Promise<{ work: Work[]; now: string }> => apiOk(url, token(coordinator.id), 'work-snapshot', { headers: { 'X-Mainworks-View': 'coordination' } });
 const file = async (title: string) => ok(token(operator.id), 'POST', 'work', {
   title, why: 'w', simplest: 's', type: 'chore', priority: 1, criteria: [{ id: 'AC-1', text: 'Works', proofs: [proof, 'e2e:cpu-heat-never-holds-workers'] }], policy: { checks: ['test'], review: true },
 }) as Promise<Work>;
@@ -99,12 +99,12 @@ const hwmon = (celsius: number | null) => hwmonFixture('heat-never-holds-hwmon',
 
 test(`${proof} — a sensor at 95C with avg60 20 launches the ready item's worker in the first cycle, holds no launch line, and lands the submitted head`, async () => {
   await store.pool.query('TRUNCATE work_items, events, receipts, jobs CASCADE');
-  const { config } = await loopConfigWithToken('heat-never-holds-credentials', { url, repository, hostId: 'heat-host', masterAgentName: 'graphyard-master-heat', workers: [profile] });
+  const { config } = await loopConfigWithToken('heat-never-holds-credentials', { url, repository, hostId: 'heat-host', masterAgentName: 'mainworks-master-heat', workers: [profile] });
   const state = loopState(config);
   const readyItem = await file('Ready');
   await ok(token(operator.id), 'POST', `work/${readyItem.id}/ready`, {});
   const submitted = await file('Submitted');
-  const candidate = { sha: sha('heat-head'), baseSha: tip, pr: 3, branch: 'graphyard/gy-3-1', author: workerA.id };
+  const candidate = { sha: sha('heat-head'), baseSha: tip, pr: 3, branch: 'mainworks/gy-3-1', author: workerA.id };
   await store.pool.query('UPDATE work_items SET document = document || $1::jsonb WHERE id = $2', [JSON.stringify({
     stage: 'build', ready: true, epoch: 1, submission: { epoch: 1, pr: 3 }, candidate, gates: gates(['ready', 'build', 'review', 'test']),
     observation: { source: 'control-plane', candidate, files: ['src/app.ts'], checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: false, baseTip: tip, baseTipContained: true, at: new Date().toISOString() },
@@ -126,12 +126,12 @@ test(`${proof} — a sensor at 95C with avg60 20 launches the ready item's worke
 
 test(`${proof} — avg60 above the ceiling still holds every launch: at 90 percent no worker starts, and one line names the pressure`, async () => {
   await store.pool.query('TRUNCATE work_items, events, receipts, jobs CASCADE');
-  const { config } = await loopConfigWithToken('heat-never-holds-pressure', { url, repository, hostId: 'heat-host', masterAgentName: 'graphyard-master-heat', workers: [profile] });
+  const { config } = await loopConfigWithToken('heat-never-holds-pressure', { url, repository, hostId: 'heat-host', masterAgentName: 'mainworks-master-heat', workers: [profile] });
   const state = loopState(config);
   const readyItem = await file('Ready');
   await ok(token(operator.id), 'POST', `work/${readyItem.id}/ready`, {});
   const submitted = await file('Submitted');
-  const candidate = { sha: sha('heat-pressure-head'), baseSha: tip, pr: 4, branch: 'graphyard/gy-4-1', author: workerA.id };
+  const candidate = { sha: sha('heat-pressure-head'), baseSha: tip, pr: 4, branch: 'mainworks/gy-4-1', author: workerA.id };
   await store.pool.query('UPDATE work_items SET document = document || $1::jsonb WHERE id = $2', [JSON.stringify({
     stage: 'build', ready: true, epoch: 1, submission: { epoch: 1, pr: 4 }, candidate, gates: gates(['ready', 'build', 'review', 'test']),
     observation: { source: 'control-plane', candidate, files: ['src/app.ts'], checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: false, baseTip: tip, baseTipContained: true, at: new Date().toISOString() },

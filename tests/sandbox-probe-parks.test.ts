@@ -18,7 +18,7 @@ import { releaseWorkerLaunch, accountStartFailurePath } from '../src/master/disp
 import { runCycle } from '../src/daemon/cycle.js';
 import { emptyDaemonState } from '../src/daemon/state.js';
 import { loopEffects } from './helpers/loop-fixture.js';
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const coordinatorToken = 'coordinator-token-'.padEnd(40, 'x');
 const workerToken = 'worker-token-'.padEnd(40, 'x');
 
@@ -26,8 +26,8 @@ const workerToken = 'worker-token-'.padEnd(40, 'x');
 async function linkedWorktree(name = 'GY-1-1') {
   const root = await realpath(await temporaryDirectory('sandbox'));
   const { root: main } = await gitRepo({ root: join(root, 'repo'), files: { 'README.md': '# Fixture\n' }, origin: true });
-  const worktree = join(main, '.graphyard/worktrees', name);
-  git(main, 'worktree', 'add', '-q', '-b', `graphyard/${name.toLowerCase()}`, worktree);
+  const worktree = join(main, '.mainworks/worktrees', name);
+  git(main, 'worktree', 'add', '-q', '-b', `mainworks/${name.toLowerCase()}`, worktree);
   return { root, main, worktree, gitDir: join(main, '.git/worktrees', name), commonDir: join(main, '.git') };
 }
 async function dispatchFixture() {
@@ -35,7 +35,7 @@ async function dispatchFixture() {
   const credentialDirectory = await temporaryDirectory('sandbox-credentials');
   const credential = join(credentialDirectory, 'worker.token'); await writeFile(credential, workerToken, { mode: 0o600 });
   git(fixture.main, 'remote', 'set-url', 'origin', 'https://github.com/owner/project.git');
-  await installedMaster('sandbox-probe-parks', { root: fixture.main, input: { url: 'https://graphyard.example', token: coordinatorToken, cliPath: launcher, credentialDirectory } });
+  await installedMaster('sandbox-probe-parks', { root: fixture.main, input: { url: 'https://mainworks.example', token: coordinatorToken, cliPath: launcher, credentialDirectory } });
   const profile: WorkerProfile = { name: 'launch', principal: 'worker-a', agentName: 'eng-a', mode: 'launch', kind: 'codex', credentialFile: credential, agentArgs: [], approvals: 'auto', environment: {} };
   const item = workFixture({ key: 'GY-7', criteria: [{ id: 'AC-1', text: 'Specified work', proofs: ['e2e:fixture'] }] });
   return { ...fixture, profile, item };
@@ -48,7 +48,7 @@ for (const kind of ['codex', 'pi']) test(`unit:tests/sandbox-probe-parks.test.ts
   const master = await loadMasterConfig(fixture.main);
   const profile = { ...fixture.profile, kind } as WorkerProfile;
   master.workers = [profile];
-  await writeFile(join(fixture.main, '.graphyard/master.json'), JSON.stringify(master));
+  await writeFile(join(fixture.main, '.mainworks/master.json'), JSON.stringify(master));
   const registry = registryFixture(master.hostId!, [kind]);
   const observations = t.mock.fn(registry.client.observe!);
   registry.client.observe = observations;
@@ -69,7 +69,7 @@ for (const kind of ['codex', 'pi']) test(`unit:tests/sandbox-probe-parks.test.ts
           // Exercise the production CLI adapter using the claimed worker identity.
           await releaseWorkerLaunch(root, key, epoch, name, blocker, async (_command, args, options) => {
             commands.push(args);
-            assert.equal(options?.env?.GRAPHYARD_TOKEN_FILE, profile.credentialFile);
+            assert.equal(options?.env?.MAINWORKS_TOKEN_FILE, profile.credentialFile);
             return '';
           });
           item.epoch = 3;

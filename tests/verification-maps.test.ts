@@ -100,7 +100,7 @@ test('unit:verification-maps-read-from-base — maps are read from origin/BASE w
 test('unit:verification-maps-in-prompts — worker and reviewer requests inline the digest right after the project-memory digest; an item no map matches gets a byte-identical request', async () => {
   const { parseVerificationMap, verificationMapDigest } = await maps();
   const parsed = [parseVerificationMap('verification/store.md', sample('src/store/**'))!];
-  const config = { cliPath: '/bin/graphyard.mjs' }, profile = { principal: 'graphyard-claude-2' };
+  const config = { cliPath: '/bin/mainworks.mjs' }, profile = { principal: 'mainworks-claude-2' };
   const work = { key: 'GY-1495', title: 'Maps', description: 'Bound the lock read in src/store/locks.ts.' };
   const paths = ['src/store/locks.ts'];
   const before = workerPrompt(config, work, profile, 1, null, null, 'a'.repeat(40));

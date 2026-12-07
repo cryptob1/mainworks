@@ -43,7 +43,7 @@ test('e2e:railway-observed-deploys — master status lists each app\'s versionUr
   const api = await endpoint(JSON.stringify({ commit: deployed }), 'application/json'), web = await endpoint(`${deployed}\n`, 'text/plain'), gone = await closedPort();
   try {
     // GY-3459: observation reads the declaration main holds.
-    const main = await commit(root, hourAgo, 'graphyard.json', JSON.stringify({ delivery: { mode: 'local', applications: [
+    const main = await commit(root, hourAgo, 'mainworks.json', JSON.stringify({ delivery: { mode: 'local', applications: [
       { id: 'api', kind: 'compose', file: 'api/compose.yml', service: 'api', port: 8080, versionUrl: api.url },
       { id: 'web', kind: 'static', directory: 'web', versionUrl: web.url },
       { id: 'worker', kind: 'static', directory: 'worker', versionUrl: gone },

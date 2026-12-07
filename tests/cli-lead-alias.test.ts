@@ -58,8 +58,8 @@ test('unit:cli-lead-alias — mainworks lead SUB matches master SUB, master is h
 
   // The Claude Lead's generated harness allows every `lead` form its guide names (plus `lead review:*`)
   // and keeps the hidden `master` rules; the Lead's launch prompt runs `lead status` and `lead guide`.
-  const cliPath = '/bin/graphyard.mjs';
-  const plan = masterHarnessPlan({ harness: 'claude', root: '/repo', cliPath, repository: 'owner/project', baseBranch: 'main', credentialHome: '/home/x/.config/graphyard' });
+  const cliPath = '/bin/mainworks.mjs';
+  const plan = masterHarnessPlan({ harness: 'claude', root: '/repo', cliPath, repository: 'owner/project', baseBranch: 'main', credentialHome: '/home/x/.config/mainworks' });
   assert.deepEqual([...plan.allow, ...plan.deny].map(entry => claudeRuleProblem(entry.rule)).filter(Boolean), []);
   const allowRules = new Set(plan.allow.map(entry => entry.rule));
   assert.ok(allowRules.has(`Bash(node ${cliPath} lead:*)`), 'harness allows lead:*');
@@ -82,10 +82,10 @@ test('unit:cli-lead-alias — mainworks lead SUB matches master SUB, master is h
   }
 
   const prompt = masterPrompt({
-    repository: 'owner/project', cliPath, url: 'https://graphyard.example', credentialFile: '/credentials/master.token',
-    hostId: 'host', baseBranch: 'main', masterAgentName: 'graphyard-master-project', workers: [], reviewers: [], producers: [], run: {},
+    repository: 'owner/project', cliPath, url: 'https://mainworks.example', credentialFile: '/credentials/master.token',
+    hostId: 'host', baseBranch: 'main', masterAgentName: 'mainworks-master-project', workers: [], reviewers: [], producers: [], run: {},
   } as unknown as MasterConfig);
-  assert.match(prompt, /Run node \/bin\/graphyard\.mjs lead status, then node \/bin\/graphyard\.mjs lead guide\./);
+  assert.match(prompt, /Run node \/bin\/mainworks\.mjs lead status, then node \/bin\/mainworks\.mjs lead guide\./);
   assert.equal(harnessDecision(plan, `node ${cliPath} lead status`).decision, 'allow');
   assert.equal(harnessDecision(plan, `node ${cliPath} lead guide`).decision, 'allow');
 });

@@ -44,7 +44,7 @@ test('integration:flake-burst-files-once — batch gate rerun clearing five chec
   const verified = '71caa74e1d510000000000000000000000000000';
 
   const runGateCase = async (failingChecks: readonly string[]) => {
-    const record = bootstrapGate('cryptob1/graphyard', verified);
+    const record = bootstrapGate('cryptob1/mainworks', verified);
     const created: FaultItem[] = [];
     const work: Work[] = [];
     let runs = 0;
@@ -60,7 +60,7 @@ test('integration:flake-burst-files-once — batch gate rerun clearing five chec
           },
           note: async () => {},
         },
-        gateFiledItem(input, 'main', 'cryptob1/graphyard'),
+        gateFiledItem(input, 'main', 'cryptob1/mainworks'),
         input.description,
         refile ? `${input.key}:${refile}` : input.key,
         !!refile,

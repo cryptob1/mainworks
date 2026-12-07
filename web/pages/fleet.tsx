@@ -437,7 +437,7 @@ export default function FleetPage({ api, status, observedAt, part }: Pick<Dashbo
   const [wizard, setWizard] = useState<WizardState>(() => typeof location !== 'undefined' && location.hash === '#connect' ? { ...closedWizard, open: true } : closedWizard);
   // A removed failed connect comes off this page for this browser (the ledger keeps the record):
   // the control plane holds no removal action for a finished connect, so the page keeps the ids here.
-  const [removed, setRemoved] = useState<string[]>(() => { try { return JSON.parse(typeof localStorage === 'undefined' ? '[]' : localStorage.getItem('graphyard.removedConnects') ?? '[]') as string[]; } catch { return []; } });
+  const [removed, setRemoved] = useState<string[]>(() => { try { return JSON.parse(typeof localStorage === 'undefined' ? '[]' : localStorage.getItem('mainworks.removedConnects') ?? '[]') as string[]; } catch { return []; } });
   const [loadError, setLoadError] = useState('');
   const [formError, setFormError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -506,7 +506,7 @@ export default function FleetPage({ api, status, observedAt, part }: Pick<Dashbo
   };
   const cancel = async (id: string) => { try { await api(`agent-registry/connect/${id}/cancel`, { reason: 'Cancelled from Settings › Accounts' }); await load(); } catch (error) { setFormError((error as Error).message); } };
   /** Take a failed connect's card off this page for this browser; the ledger record is untouched. */
-  const remove = (id: string) => setRemoved(current => { const next = [...new Set([...current, id])]; try { localStorage.setItem('graphyard.removedConnects', JSON.stringify(next)); } catch { /* a private window keeps it for the session */ } return next; });
+  const remove = (id: string) => setRemoved(current => { const next = [...new Set([...current, id])]; try { localStorage.setItem('mainworks.removedConnects', JSON.stringify(next)); } catch { /* a private window keeps it for the session */ } return next; });
   /** Retry reconnects the same provider on the same host: an api key is sealed again (it was never stored), a subscription login starts afresh. Admins only, like answering the login code: retrying re-enters the credential; coordinators keep inspect, cancel and remove. */
   const retry = (failed: ConnectView) => setWizard({ ...closedWizard, open: true, provider: failed.provider, host: failed.host });
   /** GY-4785: Add registers a login the machine reported with its login home, and the page reads the registry again. */

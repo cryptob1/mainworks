@@ -14,7 +14,7 @@ import { stateDirectory } from './install/layout.js';
  * dispatch of the item failed on it. Before the worktree is added, the holders are found by
  * reading each worktree's own admin directory, and an abandoned session's is reclaimed: never one
  * whose epoch holds a live lease, never one with uncommitted changes, and never one outside
- * `.graphyard/worktrees`; each of those is named in the refusal instead. The same rules apply to
+ * `.mainworks/worktrees`; each of those is named in the refusal instead. The same rules apply to
  * an ordinary checkout of the branch and to the record of a session worktree whose directory was
  * deleted outside git (GY-1082).
  */
@@ -134,16 +134,16 @@ export const heldBranchRefusal = (branch: string, refusals: string[]) =>
 /**
  * Frees `branch` for the worktree about to be created at `target`, returning what was reclaimed,
  * or throws naming every holder it may not touch. A holder is reclaimed only when it is a session
- * worktree directly under `<root>/.graphyard/worktrees` belonging to `work`, its epoch holds no
+ * worktree directly under `<root>/.mainworks/worktrees` belonging to `work`, its epoch holds no
  * live lease on `now`, and it has no uncommitted changes. An ordinary checkout is judged by the
- * same rules, except that one outside `.graphyard/worktrees` (the worker's earlier checkout of the
+ * same rules, except that one outside `.mainworks/worktrees` (the worker's earlier checkout of the
  * branch, which may be the repository's own) is detached as the rework path always did, and only
  * changes to tracked files count against it: detaching moves no file, and untracked files are its
  * owner's scratch. A dirty checkout, or another item's session checkout, is named, never changed.
  * The record of a deleted session worktree is removed. An operation in progress is aborted; on a
  * rework (`options.checkouts`, which also reclaims ordinary checkouts), whose new workspace resets
  * the branch to the remote candidate, the tip the abort leaves is first kept under
- * `refs/graphyard/reclaimed/<worktree>` unless the remote branch already holds it. The
+ * `refs/mainworks/reclaimed/<worktree>` unless the remote branch already holds it. The
  * clean worktree is then removed, unless it holds ignored files (which removal would delete) or
  * git will not remove it, and then detached; an ordinary checkout is detached, keeping what it holds.
  */
@@ -180,14 +180,14 @@ export function reclaimBranchHolders(root: string, branch: string, target: strin
 }
 
 /**
- * Keeps the commit an aborted operation left `holder` on under `refs/graphyard/reclaimed/<worktree>`,
+ * Keeps the commit an aborted operation left `holder` on under `refs/mainworks/reclaimed/<worktree>`,
  * unless the remote branch already contains it: a rework workspace is reset to the remote candidate
  * once the holder is gone, and its local commits would otherwise be referenced by nothing.
  */
 function keepTip(root: string, holder: BranchHolder, branch: string) {
   const tip = gitOrThrow(['-C', holder.path, 'rev-parse', 'HEAD']).trim();
   if (git(['merge-base', '--is-ancestor', tip, `refs/remotes/origin/${branch}`], root).status === 0) return '';
-  const ref = `refs/graphyard/reclaimed/${basename(holder.path)}`;
+  const ref = `refs/mainworks/reclaimed/${basename(holder.path)}`;
   gitOrThrow(['update-ref', ref, tip], root);
   return `, kept its tip ${tip.slice(0, 12)} as ${ref}`;
 }

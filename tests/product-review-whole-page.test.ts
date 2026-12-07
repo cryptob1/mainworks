@@ -45,7 +45,7 @@ const fx = useProductReviewFixture('product-review-whole-page', {
   proof: 'e2e:product-review-whole-page',
   file: 'web/pages/home.tsx',
   fileStatus: 'added',
-  worktreeRoot: 'graphyard',
+  worktreeRoot: 'mainworks',
   async setup({ root, commit }) {
     // The head changes one dashboard page's own file and the build, which stamps the built page.
     await mkdir(join(root, 'web/pages'), { recursive: true });

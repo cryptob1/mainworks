@@ -15,7 +15,7 @@ import { mergeGateConfigFixture, trialOptionsFixture } from './helpers/merge-wri
 
 // GY-3612 AC-1: a real test file that calls withDatabase runs and passes on a remote shard:
 // the shard starts the shared pre-migrated Postgres cluster in its container, sets
-// GRAPHYARD_TEST_DATABASE_URL, and stops and removes the cluster when the shard ends.
+// MAINWORKS_TEST_DATABASE_URL, and stops and removes the cluster when the shard ends.
 
 const source = fileURLToPath(new URL('..', import.meta.url));
 const dbFile = 'tests/work-replay.test.ts';
@@ -32,7 +32,7 @@ test('integration:database-tests-run-on-a-remote-shard — a real withDatabase t
   const shardTmp = await temporaryDirectory('db-remote-shard-tmp');
   const repository = await shardRepository('db-remote-shard-repo', [], {
     'package.json': JSON.stringify({ name: 'fixture', type: 'module', scripts: { build: 'true' } }),
-    'graphyard.json': mergeGateConfigFixture([{ check: 'test', command: `env TMPDIR=${shardTmp} node --import tsx ${join(source, 'tests/helpers/run-tests.ts')}`, selection: { command: 'node scripts/select.mjs' } }]),
+    'mainworks.json': mergeGateConfigFixture([{ check: 'test', command: `env TMPDIR=${shardTmp} node --import tsx ${join(source, 'tests/helpers/run-tests.ts')}`, selection: { command: 'node scripts/select.mjs' } }]),
     [dbFile]: dbSource,
   });
   // Drop package-lock.json so the stand-in warm image uses `-none` and keeps the repo's linked node_modules.
@@ -52,7 +52,7 @@ test('integration:database-tests-run-on-a-remote-shard — a real withDatabase t
   };
   const reading = (name: string, cores: number, busy: number): HostReading => ({ name, cores, busy, steal: 0, celsius: 60, limit: 92, away: false });
   const timings: string[] = [];
-  await withEnv({ GRAPHYARD_TRIAL_IMAGE: image }, async () => {
+  await withEnv({ MAINWORKS_TRIAL_IMAGE: image }, async () => {
     const result = await runTrial(trialOptionsFixture({
       root: repository.root, base: await temporaryDirectory('db-remote-shard-base'), mergeSha: sha,
       changedFiles: [dbFile], cores: 2, run, onTiming: step => timings.push(step),

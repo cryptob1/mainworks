@@ -25,11 +25,11 @@ const proof = 'integration:host-missing-base-image-is-a-host-fault';
 test(`${proof} — two host fixtures, one without the base image: trial passes via the other host, missing-image host is benched, status names host and image in one line, and no attempt is charged`, { timeout: 120_000 }, async t => {
   const baseImage = 'mainworks-trial:gy-4160';
   const baseDigest = `sha256:${'4160'.repeat(16)}`;
-  const warmTag = 'graphyard-warm:416041604160-none';
+  const warmTag = 'mainworks-warm:416041604160-none';
   const warmDigest = `sha256:${'4161'.repeat(16)}`;
   const hosts = await shardHosts('gy-4160-hosts', ['broken', 'healthy'], { [baseImage]: baseDigest, [warmTag]: warmDigest });
   const configHome = await temporaryDirectory('gy-4160-config');
-  patchEnv({ GRAPHYARD_CONFIG_HOME: configHome, GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' }, t);
+  patchEnv({ MAINWORKS_CONFIG_HOME: configHome, MAINWORKS_PROBE_SAMPLE_SECONDS: '0' }, t);
   const hostsFile = join(configHome, 'machine', 'hosts.json');
   await mkdir(join(configHome, 'machine'), { recursive: true });
   await writeFile(hostsFile, JSON.stringify([
@@ -156,13 +156,13 @@ test(`${proof} — image and build-cache reclaim never removes the current trial
   const warmInUse = await temporaryDirectory('gy-4160-reclaim-in-use');
   const currentDigest = 'f47775432f94';
   const currentId = `sha256:${currentDigest}${'0'.repeat(52)}`;
-  const queuedWarm = `graphyard-warm:${currentDigest}-111111111111-aaaaaaaaaaaa`;
-  const runningWarm = `graphyard-warm:999999999999-222222222222-bbbbbbbbbbbb`;
-  const staleWarm = 'graphyard-warm:111111111111-333333333333-cccccccccccc';
-  const staleTrial = 'graphyard-trial:old-tag';
-  await writeFile(join(warmInUse, `${runningWarm.slice('graphyard-warm:'.length)}.${process.pid}.run1`), '');
+  const queuedWarm = `mainworks-warm:${currentDigest}-111111111111-aaaaaaaaaaaa`;
+  const runningWarm = `mainworks-warm:999999999999-222222222222-bbbbbbbbbbbb`;
+  const staleWarm = 'mainworks-warm:111111111111-333333333333-cccccccccccc';
+  const staleTrial = 'mainworks-trial:old-tag';
+  await writeFile(join(warmInUse, `${runningWarm.slice('mainworks-warm:'.length)}.${process.pid}.run1`), '');
 
-  patchEnv({ GRAPHYARD_TRIAL_IMAGE: 'ghcr.io/cryptob1/mainworks-trial:v2026' }, t);
+  patchEnv({ MAINWORKS_TRIAL_IMAGE: 'ghcr.io/cryptob1/mainworks-trial:v2026' }, t);
   const current = trialImage();
   const images = new Map<string, string>([
     [current, currentId],
@@ -196,7 +196,7 @@ test(`${proof} — image and build-cache reclaim never removes the current trial
   await reclaimMainworksLeftovers(run, { temporary: [], checkouts: [], verification: [], warmInUse });
 
   assert.ok(images.has(current), 'current trialImage() remains after reclaim');
-  assert.ok(images.has(trialContainerImage), 'mainworks-trial:local remains after reclaim even when GRAPHYARD_TRIAL_IMAGE is set');
+  assert.ok(images.has(trialContainerImage), 'mainworks-trial:local remains after reclaim even when MAINWORKS_TRIAL_IMAGE is set');
   assert.ok(images.has(queuedWarm), 'warm image for the current trial base image remains after reclaim');
   assert.ok(images.has(runningWarm), 'warm image named by a running trial remains after reclaim');
   assert.equal(images.has(staleWarm), false, 'stale warm image is still reclaimed');
@@ -204,7 +204,7 @@ test(`${proof} — image and build-cache reclaim never removes the current trial
 });
 
 test(`${proof} — a base image tag whose content is gone is untagged and rebuilt by ensureTrialImage before the trial's build step reruns and passes`, async t => {
-  patchEnv({ GRAPHYARD_TRIAL_IMAGE: undefined, GRAPHYARD_CONFIG_HOME: await temporaryDirectory('gy-4160-broken-tag-config') }, t);
+  patchEnv({ MAINWORKS_TRIAL_IMAGE: undefined, MAINWORKS_CONFIG_HOME: await temporaryDirectory('gy-4160-broken-tag-config') }, t);
   const root = await temporaryDirectory('gy-4160-broken-tag');
   // Docker as on 2026-11-28: inspect passes for the tag, every create fails, until it is untagged and loaded again.
   let usable = false, untagged = false, builds = 0;

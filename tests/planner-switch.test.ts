@@ -22,7 +22,7 @@ const makeWork = (key: string, overrides: Partial<Work> = {}) => sharedMakeWork(
 async function setupInstall() {
   const scratch = await temporaryDirectory('planner-switch');
   const root = join(scratch, 'repo');
-  mkdirSync(join(root, '.graphyard'), { recursive: true });
+  mkdirSync(join(root, '.mainworks'), { recursive: true });
   await gitRepo({ root });
   const credentialFile = join(scratch, 'operator.token');
   writeFileSync(credentialFile, 'operator-agent-token-'.padEnd(40, 'x'));
@@ -32,13 +32,13 @@ async function setupInstall() {
   chmodSync(coordinatorFile, 0o600);
 
   const initialConfig = plannerMasterConfig(root, {
-    url: 'https://graphyard.example',
+    url: 'https://mainworks.example',
     repository: 'owner/planner-switch',
     credentialFile: coordinatorFile,
-    cliPath: resolve('bin/graphyard.mjs'),
+    cliPath: resolve('bin/mainworks.mjs'),
     operatorAgent: { id: 'lead-operator', credentialFile },
   });
-  const masterConfigPath = join(root, '.graphyard', 'master.json');
+  const masterConfigPath = join(root, '.mainworks', 'master.json');
   writeFileSync(masterConfigPath, JSON.stringify(initialConfig, null, 2));
   chmodSync(masterConfigPath, 0o600);
 
@@ -49,7 +49,7 @@ async function setupInstall() {
       root,
       master: masterOverride ?? initialConfig,
       print: (value: unknown) => value,
-      coordinator: { actor: { id: 'graphyard-master-app' } },
+      coordinator: { actor: { id: 'mainworks-master-app' } },
     } as never);
 
   const readStatus = async (config: MasterConfig) =>

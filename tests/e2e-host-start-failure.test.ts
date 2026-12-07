@@ -36,7 +36,7 @@ before(async () => {
   root = join(fixtureRoot, 'repo');
   await gitRepo({ root });
   write('package.json', JSON.stringify({ name: 'fixture', scripts: { test: 'node --eval 0' } }));
-  write('graphyard.json', JSON.stringify({ e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'node serve.js', url: `http://127.0.0.1:${servePort}`, readySeconds: 10 } } }));
+  write('mainworks.json', JSON.stringify({ e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'node serve.js', url: `http://127.0.0.1:${servePort}`, readySeconds: 10 } } }));
   write('serve.js', serveScript);
   gitIn('add', '-A'); gitIn('commit', '-q', '-m', 'base');
   baseTip = gitIn('rev-parse', 'HEAD');

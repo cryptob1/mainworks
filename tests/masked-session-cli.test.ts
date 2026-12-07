@@ -17,7 +17,7 @@ import { git, gitRepo } from './helpers/git-repo.js';
 import { workFixture } from './helpers/work-fixture.js';
 
 // GY-2995: a self-deployed install runs its CLI from a checkout under the operator config home
-// (~/.config/graphyard/<install>/deploy/build, the launcher at bin/graphyard.mjs), and its
+// (~/.config/mainworks/<install>/deploy/build, the launcher at bin/mainworks.mjs), and its
 // reviewer sessions authenticate through a binding directory under it too
 // (<install>/reviewers/sessions/<id>, the session's GH_CONFIG_DIR). GY-1856's credential mask
 // masked the config home wholesale and kept only runtime login homes, so every reviewer and
@@ -41,7 +41,7 @@ async function maskedFixture(base: string) {
   // The install under the config home: its deploy checkout with the CLI launcher, its coordinator
   // credential, its reviewer App credential, and the session's own binding directory.
   const configHome = join(base, 'config-home'), install = join(configHome, 'acme-mainworks');
-  const deployCheckout = join(install, 'deploy', 'build'), cli = join(deployCheckout, 'bin', 'graphyard.mjs');
+  const deployCheckout = join(install, 'deploy', 'build'), cli = join(deployCheckout, 'bin', 'mainworks.mjs');
   mkdirSync(dirname(cli), { recursive: true });
   writeFileSync(cli, [
     '#!/usr/bin/env node',
@@ -53,7 +53,7 @@ async function maskedFixture(base: string) {
   writeFileSync(join(deployCheckout, 'package.json'), '{"name":"deploy","private":true}\n');
   const sessionDirectory = join(install, 'reviewers', 'sessions', 'review-1');
   mkdirSync(sessionDirectory, { recursive: true });
-  writeFileSync(join(sessionDirectory, 'review-binding.json'), JSON.stringify({ token: ownToken, url: 'https://graphyard.example' }), { mode: 0o600 });
+  writeFileSync(join(sessionDirectory, 'review-binding.json'), JSON.stringify({ token: ownToken, url: 'https://mainworks.example' }), { mode: 0o600 });
   const coordinatorCredential = join(install, 'masters', 'coordinator.token');
   const appCredential = join(install, 'reviewers', 'reviewer-app.json');
   const siblingCredential = join(configHome, 'other-install', 'tokens', 'other.token');
@@ -90,14 +90,14 @@ test('integration:masked-session-reaches-own-cli — under the reviewer mask a s
     'test -w "$1" && echo CLI-WRITABLE || echo CLI-READ-ONLY',
     // Every other credential under the config home stays hidden.
     'for path in "$3" "$4" "$5"; do test -r "$path" && echo "READABLE $path" || echo "DENIED $path"; done',
-    'test -e "$6/acme-graphyard/masters" || echo MASTERS-GONE',
+    'test -e "$6/acme-mainworks/masters" || echo MASTERS-GONE',
   ].join('\n');
   const launched = spawnSync(confinement.wrapper[0], [...confinement.wrapper.slice(1, -1), '/bin/sh', '-c', probe, 'sh',
     f.cli, f.sessionDirectory, f.coordinatorCredential, f.appCredential, f.siblingCredential, f.configHome, f.runtimeHome],
     { encoding: 'utf8', timeout: 120_000, killSignal: 'SIGKILL' });
   assert.equal(launched.status, 0, `the confined probe ran: ${launched.stderr}`);
   const output = launched.stdout + '\n' + launched.stderr;
-  assert.ok(launched.stdout.includes(`POSTED ${ownToken} to https://graphyard.example`), `the CLI executed and posted from the session's own binding: ${output.slice(0, 400)}`);
+  assert.ok(launched.stdout.includes(`POSTED ${ownToken} to https://mainworks.example`), `the CLI executed and posted from the session's own binding: ${output.slice(0, 400)}`);
   for (const marker of ['OWN-DIR-WRITABLE', 'LOGIN-WRITABLE', 'CLI-READ-ONLY', 'DENIED', 'MASTERS-GONE'])
     assert.ok(launched.stdout.includes(marker), `${marker}: ${output.slice(0, 400)}`);
   assert.ok(!launched.stdout.includes('CLI-FAILED'), `the CLI ran: ${output.slice(0, 400)}`);
@@ -110,18 +110,18 @@ test('unit:masked-cli-refusal-judges-the-sandbox — the refusal names a launche
   const base = await temporaryDirectory('masked cli refusal');
   // The masked config home, with the install's deploy checkout under it.
   const configHome = join(base, 'config-home');
-  const deployCheckout = join(configHome, 'acme', 'deploy', 'build'), cli = join(deployCheckout, 'bin', 'graphyard.mjs');
+  const deployCheckout = join(configHome, 'acme', 'deploy', 'build'), cli = join(deployCheckout, 'bin', 'mainworks.mjs');
   await mkdir(dirname(cli), { recursive: true });
   await writeFile(cli, '#!/usr/bin/env node\n');
   const kept = credentialMaskFor({ cliPath: cli, credentialFile: join(configHome, 'masters', 'c.token') }, {}, configHome);
   assert.equal(cliUnreachableRefusal({ cliPath: cli }, kept), null, 'a launcher the mask keeps is reachable');
   // A launcher outside the config home is reachable wherever it exists.
-  const outside = join(base, 'outside', 'bin', 'graphyard.mjs');
+  const outside = join(base, 'outside', 'bin', 'mainworks.mjs');
   await mkdir(dirname(outside), { recursive: true });
   await writeFile(outside, '#!/usr/bin/env node\n');
   assert.equal(cliUnreachableRefusal({ cliPath: outside }, kept), null, 'a launcher outside the config home is reachable');
   // Lost: the deploy checkout removed while the config still names it.
-  const gone = join(configHome, 'gone', 'bin', 'graphyard.mjs');
+  const gone = join(configHome, 'gone', 'bin', 'mainworks.mjs');
   const lost = cliUnreachableRefusal({ cliPath: gone }, credentialMaskFor({ cliPath: gone }, {}, configHome));
   assert.match(lost!, /is not on this host/);
   assert.match(lost!, /restore the deploy checkout/);
@@ -129,7 +129,7 @@ test('unit:masked-cli-refusal-judges-the-sandbox — the refusal names a launche
   const refused = cliUnreachableRefusal({ cliPath: cli }, { configHome, extraPaths: [], own: [], cli: [] });
   assert.match(refused!, /sits under the masked config home and this launch's sandbox would not keep it/);
   // No absolute CLI path named at all.
-  assert.match(cliUnreachableRefusal({ cliPath: 'relative/graphyard.mjs' }, kept)!, /names no absolute CLI path/);
+  assert.match(cliUnreachableRefusal({ cliPath: 'relative/mainworks.mjs' }, kept)!, /names no absolute CLI path/);
 });
 
 /** A master whose install runs its CLI from a deploy checkout beside its credentials, with one reviewer profile and a base tip. */
@@ -137,7 +137,7 @@ async function cliMaster(label: string) {
   const { root, git } = await gitRepo({ label, files: { 'a.txt': 'one\n' }, message: 'one' }), credentials = await temporaryDirectory(`${label}-cred`);
   git('remote', 'add', 'origin', 'https://github.com/owner/project.git'); git('update-ref', 'refs/remotes/origin/main', 'HEAD');
   const deployCheckout = join(credentials, 'acme-mainworks', 'deploy', 'build');
-  const cli = join(deployCheckout, 'bin', 'graphyard.mjs');
+  const cli = join(deployCheckout, 'bin', 'mainworks.mjs');
   mkdirSync(dirname(cli), { recursive: true });
   writeFileSync(cli, '#!/usr/bin/env node\n');
   await installedMaster('masked-session-cli', { root, input: { cliPath: cli, credentialDirectory: credentials } });
@@ -150,7 +150,7 @@ const sha40 = (label: string) => label.replace(/[^a-f0-9]/g, '0').padEnd(40, 'f'
 /** A control-plane-observed candidate: a review is owed to it, and its launch needs a reviewer App or GitHub. */
 function planeWork(clock: number, type: 'bug' | 'feature'): Work {
   const H = sha40('c1'), B = sha40('b1');
-  const candidate = { sha: H, baseSha: B, pr: 2995, branch: 'graphyard/gy-2995-1', author: 'implementer' };
+  const candidate = { sha: H, baseSha: B, pr: 2995, branch: 'mainworks/gy-2995-1', author: 'implementer' };
   const at = new Date(clock).toISOString();
   return workFixture({ id: '5f0d2b6e-1c4b-4a2a-9e1f-000000299500', key: 'GY-2995', title: 'Masked sessions reach their own CLI', type, priority: 0,
     criteria: [{ id: 'AC-1', text: 'Posts', proofs: ['integration:masked-session-reaches-own-cli'] }], policy: { checks: [], review: true }, stage: 'review',
@@ -188,7 +188,7 @@ test('unit:masked-cli-refusal-waits-not-fails — the dispatcher turns the refus
   const host = await fleet({ name: 'claude-reviewer', agentName: 'claude-reviewer', kind: 'claude' }, 'claude-reviewer');
   const config = await loadMasterConfig(host.root);
   const items = [requested(1)];
-  const refusal = 'the CLI the prompt names (node /gone/graphyard.mjs) is not on this host, so no session could post its verdict; restore the deploy checkout it names, or set cliPath with mainworks master setup';
+  const refusal = 'the CLI the prompt names (node /gone/mainworks.mjs) is not on this host, so no session could post its verdict; restore the deploy checkout it names, or set cliPath with mainworks master setup';
   const effects = {
     ...host.effects(() => items, () => config),
     launchReview: async () => { throw new LauncherUnavailableError(refusal); },

@@ -27,7 +27,7 @@ const museEnding = [
   'I used file tools instead. `tests/e2e-smoke-pinned.test.ts` holds the bound proof `unit:e2e-smoke-pinned`.', '',
   'Per the autonomy contract I would have recorded this with `node $CLI blocked GY-5054 14` naming the command and the bwrap error. That command needs the same shell, so recording is also impossible. No code was changed.',
 ];
-const coordinator = { id: 'graphyard-master', role: 'coordinator' as const };
+const coordinator = { id: 'mainworks-master', role: 'coordinator' as const };
 
 async function createItem(workers: HeadlessWorkers) {
   const admin = { id: 'fixture-admin', role: 'admin' as const };

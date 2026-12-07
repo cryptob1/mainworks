@@ -123,6 +123,8 @@ export const schemaGenerations: readonly (string | null)[] = [
   'sha256:d2d503aefff51f08878c592a32197dc0a0fb0789c827e1f93413f0ac690ef54d',
   // GY-5104: the work index's board form of a done item keeps its goal review, so a delivered goal is read from the index row.
   'sha256:a3a887c32c524dd26ae00e90946ace0814c2f32c7df0abfde5acfa771488459a',
+  // GY-5025: rename schema metadata and SQL functions while retaining generation history.
+  'sha256:c709930752500a7abd1171523630c833f633eae70c9d7459775291206728b1ed',
 ];
 /** The schema generation the code in this process expects: its table definitions' place in the lineage. */
 export const schemaVersion = schemaGenerations.length - 1;

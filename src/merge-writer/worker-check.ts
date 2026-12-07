@@ -1,5 +1,5 @@
 // GY-3283: a worker's `mainworks check NAME` runs on the host, as the merge trial runs that check:
-// the same image, Compose services and GRAPHYARD_SERVICE_* variables, under the trial load cap.
+// the same image, Compose services and MAINWORKS_SERVICE_* variables, under the trial load cap.
 // The worker sandbox never gets Docker; it gets the check's output and whether it passed.
 // GY-4908: `mainworks check trial` runs the whole head as its merge trial would, on a build machine,
 // without stopping at the first failure; it records no proof and the merge trial still decides.

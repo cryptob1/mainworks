@@ -41,7 +41,7 @@ useTestStore('tests-page-matrix', { repository, credentials: [{ ...operator, tok
   for (const id of ['case-a', 'case-b']) await writeFile(join(checkout, `e2e/cases/${id}.json`), '{}');
   (await gitRepo({ root: checkout, files: {}, message: 'main' })).git('update-ref', 'refs/remotes/origin/main', 'HEAD');
   engine.gitRunner = gitRunnerFor(checkout);
-  restoreEnv = patchEnv({ GRAPHYARD_REPOSITORY_ROOT: checkout });
+  restoreEnv = patchEnv({ MAINWORKS_REPOSITORY_ROOT: checkout });
 });
 after(() => restoreEnv?.());
 
@@ -63,7 +63,7 @@ function find(node: any, match: (props: any) => boolean): any {
 }
 
 async function define(id: string, tags: string[], createdAt: string, required = false) {
-  const document = { id, title: `Case ${id.slice(-1).toUpperCase()}`, purpose: 'p', setup: [], steps: ['s'], expected: ['e'], environment: 'any', runner: 'graphyard-e2e',
+  const document = { id, title: `Case ${id.slice(-1).toUpperCase()}`, purpose: 'p', setup: [], steps: ['s'], expected: ['e'], environment: 'any', runner: 'mainworks-e2e',
     testPath: `e2e/cases/${id}.json`, tags, required, revision: 1, hash: 'h', createdAt, createdBy: 'operator' };
   await store.pool.query('INSERT INTO scenarios(id,revision,document) VALUES($1,1,$2)', [id, JSON.stringify(document)]);
 }

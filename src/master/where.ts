@@ -7,8 +7,8 @@ import { localUnit } from '../install/local.js';
 import { installIdFor } from '../install/types.js';
 import type { WhereThingsRun } from '../model/where-things-run.js';
 
-/** The container a Compose install runs one control-plane service under (its compose project is `graphyard-INSTALL`). */
-export const composeContainer = (installId: string, service: 'server' | 'db') => `graphyard-${installId}-${service}-1`;
+/** The container a Compose install runs one control-plane service under (its compose project is `mainworks-INSTALL`). */
+export const composeContainer = (installId: string, service: 'server' | 'db') => `mainworks-${installId}-${service}-1`;
 
 /**
  * The install's where-facts, as the loop runs them: the units its checkout records, the

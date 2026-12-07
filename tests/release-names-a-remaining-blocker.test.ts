@@ -32,7 +32,7 @@ const blockerRequest = (requestedBy: string) => ({
 async function runRelease(work: Work) {
   const { root } = await gitRepo({ label: 'release-blocker-root' });
   const { directory: creds, credentialFile: coordToken } = await loopConfigWithToken('release-blocker-creds', {}, 'c'.repeat(40));
-  await writeFile(join(root, '.gitignore'), '.graphyard/\n');
+  await writeFile(join(root, '.gitignore'), '.mainworks/\n');
   const opToken = join(creds, 'operator.token');
   await writeFile(opToken, 'o'.repeat(40), { mode: 0o600 });
   const master = loopConfig({ url: 'https://mainworks.example', repository: 'owner/repo', credentialFile: coordToken, cliPath: '/bin/mainworks', hostId: 'test-host', masterAgentName: 'master', operatorAgent: { id: 'lead-operator', credentialFile: opToken } });

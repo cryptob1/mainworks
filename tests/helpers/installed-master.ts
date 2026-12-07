@@ -20,8 +20,8 @@ export async function installedMaster(label: string, options: {
   if (!options.root) git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
   const credentialDirectory = options.input?.credentialDirectory ?? await temporaryDirectory(`${label}-credentials`);
   const setup = await setupMaster(root, {
-    url: 'https://graphyard.example', token: 'coordinator-token-'.padEnd(40, 'x'),
-    cliPath: fileURLToPath(new URL('../../bin/graphyard.mjs', import.meta.url)), credentialDirectory,
+    url: 'https://mainworks.example', token: 'coordinator-token-'.padEnd(40, 'x'),
+    cliPath: fileURLToPath(new URL('../../bin/mainworks.mjs', import.meta.url)), credentialDirectory,
     ...options.input,
   }, options.fetcher ?? coordinatorStatus, options.dependencies);
   const token = async (name: string) => { const file = join(credentialDirectory, `${name}.token`); await writeFile(file, `${name}-token-`.padEnd(40, 'x'), { mode: 0o600 }); return file; };

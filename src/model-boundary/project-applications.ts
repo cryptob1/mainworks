@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { previewModes, maxCandidateChanges, boundCaseId, applicationProblems, declarationKeys, projectDeliveryVariable, type ProjectDelivery, effectiveDelivery } from '../model/project-applications.js';
 import { setting } from '../setting.js';
 // ---------------------------------------------------------------------------
-// What a managed repository declares about the applications its cases exercise, in graphyard.json's
+// What a managed repository declares about the applications its cases exercise, in mainworks.json's
 // `delivery` beside the merge gate: each application (a static site, a Compose project or a Node app), and
 // which E2E case runs against which application. A change whose cases need an application gets a
 // local preview of it; the rapid path's defaults (local previews, candidates of at most five changes,
@@ -53,15 +53,15 @@ function checked(value: unknown, where: string) {
   return parsed.data;
 }
 
-/** What an installer deploys as GRAPHYARD_PROJECT_DELIVERY: the declaration fields of a delivery policy, as compact JSON. */
+/** What an installer deploys as MAINWORKS_PROJECT_DELIVERY: the declaration fields of a delivery policy, as compact JSON. */
 export function projectDeliveryAssignment(policy: Record<string, unknown>) {
   const value = JSON.stringify(checked(Object.fromEntries(declarationKeys.filter(key => policy[key] !== undefined).map(key => [key, policy[key]])), 'delivery'));
   return { variable: projectDeliveryVariable, value };
 }
 
 /**
- * The project delivery a process serves: GRAPHYARD_PROJECT_DELIVERY when set, else the `delivery` of
- * graphyard.json at `root` (GRAPHYARD_REPOSITORY_ROOT, else the working directory), else the defaults.
+ * The project delivery a process serves: MAINWORKS_PROJECT_DELIVERY when set, else the `delivery` of
+ * mainworks.json at `root` (MAINWORKS_REPOSITORY_ROOT, else the working directory), else the defaults.
  * A declaration that does not parse, or binds a case to an undeclared application, refuses with the reason.
  */
 export function loadProjectDelivery(env: Record<string, string | undefined> = process.env, root?: string): ProjectDelivery {

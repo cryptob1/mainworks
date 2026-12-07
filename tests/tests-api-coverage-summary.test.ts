@@ -26,9 +26,9 @@ useTestStore('tests-api-coverage-summary', { repository, credentials: [{ ...oper
   ({ store, engine, url } = ctx);
   checkout = await temporaryDirectory('tests-api-coverage-summary');
   await mkdir(join(checkout, 'e2e/cases'), { recursive: true });
-  await mkdir(join(checkout, '.graphyard'), { recursive: true });
+  await mkdir(join(checkout, '.mainworks'), { recursive: true });
 
-  await writeFile(join(checkout, 'graphyard.json'), JSON.stringify({
+  await writeFile(join(checkout, 'mainworks.json'), JSON.stringify({
     featureMap: [
       { name: 'Work', url: '/api/board', traps: [] },
       { name: 'Tests', url: '/api/tests', traps: [] },
@@ -85,14 +85,14 @@ useTestStore('tests-api-coverage-summary', { repository, credentials: [{ ...oper
 
   (await gitRepo({ root: checkout, files: {}, message: 'main' })).git('update-ref', 'refs/remotes/origin/main', 'HEAD');
   engine.gitRunner = gitRunnerFor(checkout);
-  restoreEnv = patchEnv({ GRAPHYARD_REPOSITORY_ROOT: checkout });
+  restoreEnv = patchEnv({ MAINWORKS_REPOSITORY_ROOT: checkout });
 });
 after(() => restoreEnv?.());
 
 async function defineScenarioRow(id: string, tags: string[], steps: object[]) {
   const doc = {
     id, title: id, purpose: 'p', setup: [], steps: steps.map(s => JSON.stringify(s)), expected: ['e'],
-    environment: 'uat', runner: 'graphyard-e2e', testPath: `e2e/cases/${id}.json`, tags, required: true,
+    environment: 'uat', runner: 'mainworks-e2e', testPath: `e2e/cases/${id}.json`, tags, required: true,
     revision: 1, hash: 'h', createdAt: iso(-14 * day), createdBy: 'operator',
   };
   await store.pool.query('INSERT INTO scenarios(id,revision,document) VALUES($1,1,$2)', [id, JSON.stringify(doc)]);

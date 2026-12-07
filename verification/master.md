@@ -13,7 +13,7 @@ Paths: src/master/**, src/master.ts, src/daemon/**, src/reviewer.ts
 - `tests/rework-review-findings.test.ts`: CHANGES_REQUESTED puts BLOCKING findings in `lastRework` and brief.
 - `tests/five-step-cycle.test.ts`: snapshot, close, dispatch, merge writer, persist.
 - `tests/trial-merge.test.ts`: failed trials rework candidates without base-break waits.
-- `tests/deploy-unit.test.ts`: graphyard-deploy.service (`upgrade --watch`); loop restarts onto served tip.
+- `tests/deploy-unit.test.ts`: mainworks-deploy.service (`upgrade --watch`); loop restarts onto served tip.
 - `tests/main-batch-gate.test.ts`, `tests/publish-verified.test.ts`, `tests/diagnostic-filing-carries-output.test.ts`, `tests/browser-trial-failure-diagnosis.test.ts`, `tests/host-cause-files-upstream.test.ts`: batch gate, diagnostics; browser failures preserve test/error through teardown: verdict, revert, gate; another repository's host cause goes upstream, never its backlog.
 - `tests/worker-credit-handoff.test.ts`: limit stops preserve work and commit for next account; `e2e:worker-credit-handoff`.
 

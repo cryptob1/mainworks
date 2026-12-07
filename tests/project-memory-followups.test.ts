@@ -38,7 +38,7 @@ test('unit:review-followups-triaged — decisions are retained strictly by answe
     const at = new Date(baseTime + i * 60_000).toISOString();
     items.push(workFixture({
       id: `id-${i}`, key: `GY-${1000 + i}`, title: `Item ${i}`, stage: 'implementation',
-      humanRequests: [{ id: `req-${i}`, kind: 'scope', needed: `Scope ${i}`, by: 'graphyard-worker',
+      humanRequests: [{ id: `req-${i}`, kind: 'scope', needed: `Scope ${i}`, by: 'mainworks-worker',
         at: new Date(baseTime + (i - 0.5) * 60_000).toISOString(), answer: { text: `Answer for item ${i}`, by: 'operator', at, outcome: 'provided' } }],
     } as never));
   }
@@ -196,7 +196,7 @@ test('unit:review-followups-triaged — syncProjectMemory caps retention and cha
   // removed after the first write, so a cycle that rewrote unchanged memory would bring it back.
   const secrets = await temporaryDirectory('project-memory-persist');
   const credentialFile = join(secrets, 'coordinator.token');
-  const master = loopConfig({ url: 'http://127.0.0.1:9', credentialFile, cliPath: 'bin/graphyard.mjs', autoMerge: true, mergeMethod: 'merge', run: { worktreeRoot: join(secrets, 'checkouts') } });
+  const master = loopConfig({ url: 'http://127.0.0.1:9', credentialFile, cliPath: 'bin/mainworks.mjs', autoMerge: true, mergeMethod: 'merge', run: { worktreeRoot: join(secrets, 'checkouts') } });
   const effects = daemonEffects(root, master, {
     snapshot: async () => ({ work: [], now: new Date().toISOString() }), mutate: async () => ({}),
     run: async () => '',

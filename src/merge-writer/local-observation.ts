@@ -104,8 +104,8 @@ export async function observeHead(git: GitRunner, input: HeadObservationInput): 
   }
   const configScope = scopeFiles.filter(file => [file.path, file.previousPath].some(path => (configFiles as readonly (string | undefined)[]).includes(path)));
   if (configScope.length) {
-    // GY-5075: the declaration in force at each end — mainworks.json, else graphyard.json — so a
-    // mainworks.json added beside graphyard.json is compared with the file it now overrides.
+    // GY-5075: the declaration in force at each end — mainworks.json, else mainworks.json — so a
+    // mainworks.json added beside mainworks.json is compared with the file it now overrides.
     const declared = async (rev: string) => {
       for (const name of configFiles) {
         const res = await git(['show', `${rev}:${name}`]);

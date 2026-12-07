@@ -40,8 +40,8 @@ const fx = useProductReviewFixture('product-review-browser-provisioned', {
   file: 'feature.ts',
   fileStatus: 'added',
   async worktreeRoot() {
-    await mkdir(join(process.cwd(), '.graphyard'), { recursive: true });
-    return temporaryDirectory('browser-provisioned-checkouts', join(process.cwd(), '.graphyard'));
+    await mkdir(join(process.cwd(), '.mainworks'), { recursive: true });
+    return temporaryDirectory('browser-provisioned-checkouts', join(process.cwd(), '.mainworks'));
   },
   async setup({ root, commit }) {
     await writeFile(join(root, 'feature.ts'), 'export const feature = 1;\n');
@@ -92,8 +92,8 @@ async function cycle(items: Work[], exec: HeadlessExec) {
 }
 const doctor = async () => {
   const env: NodeJS.ProcessEnv = { ...process.env };
-  for (const key of Object.keys(env)) if (key.startsWith('GRAPHYARD_')) delete env[key];
-  env.GRAPHYARD_URL = 'http://127.0.0.1:9';
+  for (const key of Object.keys(env)) if (key.startsWith('MAINWORKS_')) delete env[key];
+  env.MAINWORKS_URL = 'http://127.0.0.1:9';
   const { stdout } = await promisify(execFile)(process.execPath, [productReviewLauncher, 'doctor'], { cwd: fx.root, env });
   return JSON.parse(stdout).browserTool as { present: boolean; path: string | null; install?: string };
 };
@@ -111,7 +111,7 @@ test('e2e:product-review-browser-provisioned — on a host without the browser t
   await until(async () => (await fx.stored(first.id)).productReview?.verdict === 'approved' && (await fx.stored(second.id)).productReview?.verdict === 'approved', 'both product reviews to settle', 10_000, 25);
   assert.equal(await installRuns(), 1, 'two items reaching review together trigger one install');
   assert.equal(fake.runs.length, 2, 'both reviewers ran in the same cycle as the install');
-  const toolBin = join(process.env.HOME!, '.local/share/graphyard/tools/node_modules/.bin');
+  const toolBin = join(process.env.HOME!, '.local/share/mainworks/tools/node_modules/.bin');
   for (const child of fake.runs) assert.ok(child.env.PATH!.split(':').includes(toolBin), 'the reviewer launch finds the installed tool on its PATH');
   const after = await doctor();
   assert.equal(after.present, true, 'doctor reports the tool present');

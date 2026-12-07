@@ -132,7 +132,7 @@ function buildFixture() {
       stage: 'build',
       stageEnteredAt: at(-(30 + i * 10) * MINUTE),
       hold: true,
-      heldBy: 'graphyard-master-graphyard-operator',
+      heldBy: 'mainworks-master-mainworks-operator',
       heldAt: at(-(30 + i * 10) * MINUTE),
       holdReason: i === 0 ? HOLD_EXPLANATION : `Parked by the Lead until batch ${i + 1} settles.`,
     }));

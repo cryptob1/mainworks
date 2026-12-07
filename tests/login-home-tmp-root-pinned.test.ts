@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -14,7 +15,7 @@ for (const parent of ['/tmp', '/var/tmp']) test(`integration:login-home-tmp-root
   const home = join(dir, 'home'), checkout = join(dir, 'checkout');
   const secret = join(home, '.config', 'mainworks', 'login-home.token'), own = join(checkout, 'worker', 'token');
   for (const path of [secret, own]) { await mkdir(dirname(path), { recursive: true }); await writeFile(path, path === own ? 'worker-token' : 'login-home-secret', { mode: 0o600 }); }
-  await withEnv({ HOME: home, MAINWORKS_LOGIN_HOME_TOKEN_FILE: undefined, GRAPHYARD_LOGIN_HOME_TOKEN_FILE: undefined }, async () => {
+  await withEnv({ HOME: home, [legacyPrefix + "_LOGIN_HOME_TOKEN_FILE"]: undefined, MAINWORKS_LOGIN_HOME_TOKEN_FILE: undefined }, async () => {
     assert.equal(await sessionMountNamespaceWorks(), true, 'mount namespaces work on this host');
     for (const mask of [credentialMaskFor({}, { credentialFile: own }, join(home, '.config', 'installation')), masterCredentialMask({}, [], join(home, '.config', 'installation'))]) {
       const wrapper = readOnlyMountWrapper({ coordinatorRoot: checkout, sessionDirectory: checkout, credentialMask: mask, secretsBus: null });

@@ -24,11 +24,11 @@ test('unit:lead-lifts-fixed-heavy-limit — hostHeavyJobs=auto removes the limit
   await gitRepo({ root }); writeFileSync(credentialFile, 'operator-agent-token-'.padEnd(40, 'x')); chmodSync(credentialFile, 0o600);
   const printed: unknown[] = [];
   const config = (master: Record<string, unknown>) => fleetCommand({ id: 'config', args: ['hostHeavyJobs=auto'], root, master,
-    print: (value: unknown) => { printed.push(value); return value; }, coordinator: { actor: { id: 'graphyard-master-app' } } } as never);
+    print: (value: unknown) => { printed.push(value); return value; }, coordinator: { actor: { id: 'mainworks-master-app' } } } as never);
   await withEnv({ [slotsDirectoryVariable]: directory }, async () => {
-    await assert.rejects(config({ masterAgentName: 'graphyard-master-app' }), /operator-agent identity/);
+    await assert.rejects(config({ masterAgentName: 'mainworks-master-app' }), /operator-agent identity/);
     assert.ok(existsSync(join(directory, 'limit')), 'without the operator-agent identity the file stays');
-    await config({ masterAgentName: 'graphyard-master-app', operatorAgent: { id: 'lead-agent', credentialFile } });
+    await config({ masterAgentName: 'mainworks-master-app', operatorAgent: { id: 'lead-agent', credentialFile } });
   });
   assert.equal(existsSync(join(directory, 'limit')), false);
   assert.equal(heavyJobBudget(directory).slots, 13);

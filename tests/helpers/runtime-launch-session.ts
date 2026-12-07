@@ -28,7 +28,7 @@ export async function runtimeLaunchSession(base: string, resolver: boolean) {
   const root = join(base, 'repo'), worktree = join(root, 'assigned'), home = join(base, 'operator');
   for (const path of [root, home]) await mkdir(path, { recursive: true });
   const { git } = await gitRepo({ root, files: { README: 'base' } });
-  git('worktree', 'add', '-qb', 'graphyard/test-runtime', worktree);
+  git('worktree', 'add', '-qb', 'mainworks/test-runtime', worktree);
   prepareConfinedGitPaths(root);
   await writeFile(join(home, 'sentinel'), 'protected');
   const wrapper = readOnlyMountWrapper({ coordinatorRoot: root, sessionDirectory: worktree, secretsBus: null });

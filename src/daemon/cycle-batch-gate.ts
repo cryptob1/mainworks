@@ -588,7 +588,7 @@ export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'sn
       await publish(tip);
       base.published = tip;
       await clearVerifiedNote(base, tip);
-    }, error => note('batch-gate:verified-ref', 'failed', `Could not publish the verified commit ${tip.slice(0, 12)} at refs/graphyard/verified: ${message(error)}`), () => { verifiedPushes.delete(cycle.state); });
+    }, error => note('batch-gate:verified-ref', 'failed', `Could not publish the verified commit ${tip.slice(0, 12)} at refs/mainworks/verified: ${message(error)}`), () => { verifiedPushes.delete(cycle.state); });
     verifiedPushes.set(cycle.state, flight);
     let timer: NodeJS.Timeout | undefined;
     try { await Promise.race([flight, new Promise<void>(resolve => { timer = setTimeout(resolve, verifiedPushWaitMs); timer.unref?.(); })]); }

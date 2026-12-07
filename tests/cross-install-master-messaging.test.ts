@@ -26,7 +26,7 @@ import { apiOk } from './helpers/api.js';
 // control planes on their own temporary Postgres databases; each issues the other a reporter
 // identity, and each Master drives the real `master peer` and `master send` commands, its loop's
 // real cycle and its real `master status`.
-const cli = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const cli = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const token = (principal: Principal) => `${principal.id}-token-${'x'.repeat(32)}`;
 const closers: (() => Promise<void>)[] = [];
 after(async () => { for (const close of closers.reverse()) await close(); });
@@ -43,8 +43,8 @@ async function install(name: string, peer: string) {
   const api = (path: string, body?: unknown, key?: string) => apiOk(url, token(coordinator), path, { body, key });
 
   // The install's coordinator checkout, where its Master's commands run.
-  await mkdir(join(process.cwd(), '.graphyard'), { recursive: true });
-  const scratch = await temporaryDirectory(`cross-install-${name}`, join(process.cwd(), '.graphyard'));
+  await mkdir(join(process.cwd(), '.mainworks'), { recursive: true });
+  const scratch = await temporaryDirectory(`cross-install-${name}`, join(process.cwd(), '.mainworks'));
   const root = await temporaryDirectory('coordinator', scratch);
   (await gitRepo({ root, files: { 'README.md': 'Fixture.\n' } })).git('remote', 'add', 'origin', `https://github.com/owner/${name}.git`);
   await setupMaster(root, { url, token: token(coordinator), cliPath: cli, credentialDirectory: await temporaryDirectory('credentials', scratch), run: { worktreeRoot: await temporaryDirectory('checkouts', scratch) } });

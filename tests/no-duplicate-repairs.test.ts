@@ -32,7 +32,7 @@ const fetchSnapshot = () => apiOk(url, coordinatorToken, 'work-snapshot') as Pro
 
 test('e2e:no-duplicate-repairs — a stub loop through a control-plane upgrade stuck for five cycles keeps one open repair item with its note count rising', async () => {
   const root = await temporaryDirectory('no-duplicate-repairs');
-  const config = loopConfig({ url, cliPath: '/bin/graphyard', repository: mainworksRepository, masterAgentName: 'graphyard-master-mainworks', githubAppId: undefined });
+  const config = loopConfig({ url, cliPath: '/bin/mainworks', repository: mainworksRepository, masterAgentName: 'mainworks-master-mainworks', githubAppId: undefined });
 
   const post = async (token: string, path: string, body: unknown, key: string) => {
     const result = await api(url, token, path, { body, key });

@@ -12,7 +12,7 @@ test('integration:trial-routing-binding-precedence — a bound case runs against
   const checkout = await temporaryDirectory('trial-routing-binding', tmpdir());
   const put = (path: string, content: string) => { mkdirSync(dirname(join(checkout, path)), { recursive: true }); writeFileSync(join(checkout, path), content); };
   const serve = { command: 'true', url: 'http://127.0.0.1:4391/healthz?ready', readySeconds: 1 };
-  put('graphyard.json', JSON.stringify({
+  put('mainworks.json', JSON.stringify({
     e2e: { serve },
     delivery: { mode: 'local',
       applications: [{ id: 'app', kind: 'static', directory: 'site', build: null }],

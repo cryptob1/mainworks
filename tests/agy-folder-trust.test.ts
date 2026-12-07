@@ -27,7 +27,7 @@ const agyTrustDialog = [
   '',
   ' Do you trust the contents of this project?',
   '',
-  ' /home/vish/code/project/.graphyard/worktrees/GY-1152-1',
+  ' /home/vish/code/project/.mainworks/worktrees/GY-1152-1',
   '',
   ' Antigravity CLI requires permission to read, edit, and execute files here.',
   '',
@@ -123,11 +123,11 @@ test('GY-1183 — an agy account homed by AGY_CONFIG_DIR records trust in its ow
   assert.equal(existsSync(agyConfigFile({ HOME: home })), false, 'nothing was written under the launcher\'s HOME');
 
   // A removed Mainworks worktree is pruned on the next write; a live one and the operator's own entries stay.
-  const root = await temporaryDirectory('agy-prune'), worktrees = join(root, '.graphyard', 'worktrees');
+  const root = await temporaryDirectory('agy-prune'), worktrees = join(root, '.mainworks', 'worktrees');
   const live = join(worktrees, 'GY-1-1'), removed = join(worktrees, 'GY-2-1'), next = join(worktrees, 'GY-3-1');
   mkdirSync(live, { recursive: true }); mkdirSync(next, { recursive: true });
   const operator = join(root, 'gone-project');
-  await writeFile(settings, JSON.stringify({ trustedWorkspaces: [operator, realpathSync(live), join(realpathSync(root), '.graphyard', 'worktrees', 'GY-2-1'), 7] }));
+  await writeFile(settings, JSON.stringify({ trustedWorkspaces: [operator, realpathSync(live), join(realpathSync(root), '.mainworks', 'worktrees', 'GY-2-1'), 7] }));
   assert.equal(existsSync(removed), false);
   assert.equal((await trustAgyFolder(next, { AGY_CONFIG_DIR: account })).written, true);
   assert.deepEqual(JSON.parse(await readFile(settings, 'utf8')).trustedWorkspaces, [operator, realpathSync(live), 7, realpathSync(next)]);
@@ -135,12 +135,12 @@ test('GY-1183 — an agy account homed by AGY_CONFIG_DIR records trust in its ow
 
 test('GY-1194 — re-trusting an already-trusted folder still prunes, and managed checkouts under any worktree root are pruned', async () => {
   const account = await temporaryDirectory('agy-retrust-home'), settings = agyConfigFile({ AGY_CONFIG_DIR: account });
-  const root = realpathSync(await temporaryDirectory('agy-retrust')), worktree = join(root, '.graphyard', 'worktrees', 'GY-4-1');
+  const root = realpathSync(await temporaryDirectory('agy-retrust')), worktree = join(root, '.mainworks', 'worktrees', 'GY-4-1');
   mkdirSync(worktree, { recursive: true });
-  // A relocated run.worktreeRoot holds managed checkouts by their session name, not under .graphyard/worktrees.
-  const managed = join(root, 'elsewhere', 'graphyard-review-gy-5-abcdef1-0123abcd', 'checkout');
+  // A relocated run.worktreeRoot holds managed checkouts by their session name, not under .mainworks/worktrees.
+  const managed = join(root, 'elsewhere', 'mainworks-review-gy-5-abcdef1-0123abcd', 'checkout');
   const lookalike = join(root, 'elsewhere', 'mainworks-notes', 'checkout');
-  await writeFile(settings, JSON.stringify({ trustedWorkspaces: [worktree, join(root, '.graphyard', 'worktrees', 'GY-2-1'), managed, lookalike] }));
+  await writeFile(settings, JSON.stringify({ trustedWorkspaces: [worktree, join(root, '.mainworks', 'worktrees', 'GY-2-1'), managed, lookalike] }));
   assert.equal((await trustAgyFolder(worktree, { AGY_CONFIG_DIR: account })).written, false, 'the folder was already trusted');
   assert.deepEqual(JSON.parse(await readFile(settings, 'utf8')).trustedWorkspaces, [worktree, lookalike], 'removed Mainworks checkouts go at once; an unmanaged name stays');
   assert.equal((await trustAgyFolder(worktree, { AGY_CONFIG_DIR: account })).written, false);

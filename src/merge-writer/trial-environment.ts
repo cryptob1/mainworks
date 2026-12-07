@@ -1,3 +1,4 @@
+import { legacyPrefix } from '../../bin/legacy-names.mjs';
 // Concern: a merge trial's environment — the credential-free child environment and confinement, temporary and checkout roots, the kept base build, the repository's declared checks, and one attempt's host, image, install and build steps.
 import { randomUUID } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, realpathSync, statfsSync } from 'node:fs';
@@ -34,7 +35,7 @@ import type { GateCheck } from '../model/delivery-policy.js';
 const dropOwned = async (directory: string) => { await rm(directory, { recursive: true, force: true }).catch(() => {}); await rm(tempOwnerMarker(directory), { force: true }).catch(() => {}); };
 
 /**
- * The variables a trial child never sees by name, besides every GRAPHYARD_* and HERDR_* one and
+ * The variables a trial child never sees by name, besides every MAINWORKS_* (or earlier-prefix) and HERDR_* one and
  * every credential-bearing name (`credentialTrialVariable`): the gh/ssh helpers, and the host's
  * temporary-directory overrides (GY-1549: the loop's systemd unit inherits TMPDIR=/var/tmp from
  * environment.d). runTrial sets its own in their place (`trialTemporaryRoot`).
@@ -51,7 +52,7 @@ export const credentialTrialVariable = (name: string) =>
   || /(?:TOKEN|SECRET|PASSWORD|PASSWD|PRIVATE_KEY|API_KEY|ACCESS_KEY|CREDENTIAL)/i.test(name);
 /** The trial child's environment: the isolated test one, with every credential and Mainworks control removed and git's global configuration off. */
 export function trialEnvironment(environment: NodeJS.ProcessEnv = process.env): Record<string, string> {
-  const kept = Object.fromEntries(Object.entries(isolatedTestEnvironment(environment)).filter(([name]) => !/^(GRAPHYARD_|MAINWORKS_|HERDR_|LC_)/.test(name) && name !== 'LANG' && !credentialTrialVariable(name)));
+  const kept = Object.fromEntries(Object.entries(isolatedTestEnvironment(environment)).filter(([name]) => !new RegExp(`^(${legacyPrefix}_|MAINWORKS_|HERDR_|LC_)`).test(name) && name !== 'LANG' && !credentialTrialVariable(name)));
   // Use the running Node installation before host version-manager shims: the trial's empty
   // home intentionally cannot supply the host's mise trust/configuration to those shims.
   // The private image supplies C.UTF-8, not the service manager's host locales.
@@ -65,7 +66,7 @@ export function trialEnvironment(environment: NodeJS.ProcessEnv = process.env): 
  * explicit host mise resolution for launcher tooling; candidate commands use the
  * private container's toolchain without mounting the host home.
  */
-export function trialHomeVariables(home: string, host: NodeJS.ProcessEnv = process.env, installedBrowsers = existsSync('/etc/graphyard-trial')): Record<string, string> {
+export function trialHomeVariables(home: string, host: NodeJS.ProcessEnv = process.env, installedBrowsers = existsSync('/etc/mainworks-trial')): Record<string, string> {
   const shared: Record<string, string> = {};
   for (const [kind, base, fallback] of [
     ['CONFIG', 'XDG_CONFIG_HOME', '.config'], ['CACHE', 'XDG_CACHE_HOME', '.cache'],
@@ -76,7 +77,7 @@ export function trialHomeVariables(home: string, host: NodeJS.ProcessEnv = proce
     if (host[name] !== undefined) shared[name] = host[name];
     else if (directory) shared[name] = join(directory, 'mise');
   }
-  return { ...shared, npm_config_cache: join(home, '.npm'), PLAYWRIGHT_BROWSERS_PATH: installedBrowsers ? '/opt/graphyard-browsers' : join(home, '.cache', 'ms-playwright'), HOME: home, XDG_CONFIG_HOME: join(home, '.config'), XDG_CACHE_HOME: join(home, '.cache'), XDG_DATA_HOME: join(home, '.local', 'share'), XDG_STATE_HOME: join(home, '.local', 'state') };
+  return { ...shared, npm_config_cache: join(home, '.npm'), PLAYWRIGHT_BROWSERS_PATH: installedBrowsers ? '/opt/mainworks-browsers' : join(home, '.cache', 'ms-playwright'), HOME: home, XDG_CONFIG_HOME: join(home, '.config'), XDG_CACHE_HOME: join(home, '.cache'), XDG_DATA_HOME: join(home, '.local', 'share'), XDG_STATE_HOME: join(home, '.local', 'state') };
 }
 /** GY-3269: the operator's gh config directory (GH_CONFIG_DIR, else XDG_CONFIG_HOME/gh, else ~/.config/gh) — the gh login that, under --push-auth gh, is itself the merge writer's credential, and is no trial's to read even when a deploy key is. */
 export const ghConfigDirectory = (environment: NodeJS.ProcessEnv = process.env) =>
@@ -126,7 +127,7 @@ export function trialTemporaryRootReport(root: string, { roots = trialTemporaryR
   const bytes = exists(chosen) ? size(chosen) : null;
   const fits = bytes === null || bytes >= floor;
   return { path: chosen, skipped, status: fits ? 'pass' as const : 'fail' as const,
-    ...(fits ? {} : { fix: `${chosen} holds ${(bytes! / 1e9).toFixed(1)} GB in all, under the ${(floor / 1e9).toFixed(1)} GB disk floor, so trials there would wait forever: move ${durableTemporaryRoot()} to a larger durable volume, or lower run.diskFloorGb in .graphyard/master.json` }) };
+    ...(fits ? {} : { fix: `${chosen} holds ${(bytes! / 1e9).toFixed(1)} GB in all, under the ${(floor / 1e9).toFixed(1)} GB disk floor, so trials there would wait forever: move ${durableTemporaryRoot()} to a larger durable volume, or lower run.diskFloorGb in .mainworks/master.json` }) };
 }
 export const trialCheckoutRoots = (home = homedir()): string[] => [join(home, '.gy', 'trials')];
 export const trialExcludedRoots = (own = tmpdir(), home = homedir()): string[] => [...new Set(['/tmp', '/var/tmp', own, durableTemporaryRoot(home)])];
@@ -426,9 +427,9 @@ export function trialAttemptEnvironment(a: TrialAttempt) {
       chosen = own;
     }
     await initDependencyCache(chosen ?? trialImage(), true);
-    // GY-4226: give concurrent local trials sharing a kept tree their own private .graphyard bind mount.
-    const keptOverlays: [string, string][] = a.kept ? [[await mkdtemp(join(a.checkout!.directory, 'state-')), join(a.kept, '.graphyard')]] : [];
-    if (a.kept) await mkdir(join(a.kept, '.graphyard'), { recursive: true });
+    // GY-4226: give concurrent local trials sharing a kept tree their own private .mainworks bind mount.
+    const keptOverlays: [string, string][] = a.kept ? [[await mkdtemp(join(a.checkout!.directory, 'state-')), join(a.kept, '.mainworks')]] : [];
+    if (a.kept) await mkdir(join(a.kept, '.mainworks'), { recursive: true });
     a.boundary = trialContainerBoundary([a.checkout!.directory, a.place, a.kept, a.temporary, a.home], [...trialContainerDependencies(a.input.root), ...(a.warm ? [a.warm] : [])], Date.now() + a.remaining(), { ...await trialLoad(a.input.root, a.input.key === gateTrialKey ? 'gate' : 'merge', a.cpu.cores(), a.input.cores ?? availableParallelism()), owner: trialStartOwner(a.input.root, a.input.mergeSha) }, chosen ?? undefined, keptOverlays);
     a.wrapper = a.boundary(); a.unqueued = a.boundary(undefined, false); a.runImage = chosen ?? undefined;
   };

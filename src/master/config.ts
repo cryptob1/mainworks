@@ -27,9 +27,9 @@ import { stateDirectory, defaultConfigHome } from '../install/layout.js';
 /** The config names a CLI launcher no launch could run — an absolute path this host does not hold (GY-2995). Every session the config would start is refused before it starts, and the launcher and the loop name the fix as configuration attention instead of relaunching. */
 export class LauncherUnavailableError extends Error {}
 /**
- * GY-1641: the server origin .graphyard/master.json records (install --apply writes it at the port its
+ * GY-1641: the server origin .mainworks/master.json records (install --apply writes it at the port its
  * adapter bound), or null when none is recorded or it does not parse: what `master init` targets when
- * neither --url, GRAPHYARD_URL nor a connection file names a server, instead of the default port.
+ * neither --url, MAINWORKS_URL nor a connection file names a server, instead of the default port.
  */
 export async function recordedMasterUrl(root: string): Promise<string | null> {
   try { const url = JSON.parse(await readFile(resolve(stateDirectory(root), 'master.json'), 'utf8'))?.url; return typeof url === 'string' && url ? serverOrigin(url) : null; } catch { return null; }
@@ -94,7 +94,7 @@ export async function externalCredential(root: string, file: string, label: stri
   await assertOutsideWorktrees(root, file, `${label} credential file`);
 }
 /**
- * The master config as `.graphyard/master.json` stores it, validated: what every writer of the
+ * The master config as `.mainworks/master.json` stores it, validated: what every writer of the
  * file reads, so a default only readers apply is never written back into it.
  */
 export async function loadStoredMasterConfig(root: string): Promise<MasterConfig> {
@@ -196,7 +196,7 @@ export async function setupMaster(root: string, input: { url: string; token: str
   const identity = createHash('sha256').update(`${url}\0${detected.repository}`).digest('hex').slice(0, 20);
   const credentialFile = resolve(credentialDirectory, `${identity}.token`);
   // Init updates its own fields and preserves other active or future settings, including operator identity.
-  const config = masterConfigSchema.parse({ ...previous, version: 1, url, credentialFile, cliPath, repository: detected.repository, baseBranch: status.baseBranch, githubAppId: appPending ? APP_PENDING : status.githubAppId, hostId: input.hostId ?? previous?.hostId ?? hostname(), herdrWorkspace: input.herdrWorkspace ?? previous?.herdrWorkspace, masterAgentName: previous?.masterAgentName ?? sessionName('graphyard-master', repositoryName), workers: previous?.workers ?? [], reviewers: previous?.reviewers ?? [], producers: previous?.producers ?? [],
+  const config = masterConfigSchema.parse({ ...previous, version: 1, url, credentialFile, cliPath, repository: detected.repository, baseBranch: status.baseBranch, githubAppId: appPending ? APP_PENDING : status.githubAppId, hostId: input.hostId ?? previous?.hostId ?? hostname(), herdrWorkspace: input.herdrWorkspace ?? previous?.herdrWorkspace, masterAgentName: previous?.masterAgentName ?? sessionName('mainworks-master', repositoryName), workers: previous?.workers ?? [], reviewers: previous?.reviewers ?? [], producers: previous?.producers ?? [],
     // run.mergeWriter is one object of alternatives (deploy key, token, gh login), so a run that
     // names one merges with the settings an earlier one kept (parallel, say) instead of dropping them.
     run: { ...previous?.run, ...input.run, ...(previous?.run?.mergeWriter || input.run?.mergeWriter ? { mergeWriter: { ...previous?.run?.mergeWriter, ...input.run?.mergeWriter } } : {}) } });
@@ -255,7 +255,7 @@ export async function setupMaster(root: string, input: { url: string; token: str
     const health = await checkAgentEnvironment(environment, { quota: false });
     return { environment: environment.name, kind: environment.kind, home: environment.home, loggedIn: health.loggedIn, login: health.login };
   }));
-  return { repository: config.repository, server: config.url, role: status.actor.role, workers: config.workers.length, run: config.run, config: '.graphyard/master.json', attention,
+  return { repository: config.repository, server: config.url, role: status.actor.role, workers: config.workers.length, run: config.run, config: '.mainworks/master.json', attention,
     worktreeRoot: { path: verifiedRoot.path, freeBytes: verifiedRoot.freeBytes, minFreeBytes: verifiedRoot.minFreeBytes, configured: !!config.run.worktreeRoot },
     agentEnvironments: { directory: environmentDirectory, discovered: environments },
     // What setup installed for the loop, in the words of the commands it ran.
@@ -420,7 +420,7 @@ export async function saveMasterSettings(root: string, changes: MasterOwnedSetti
   }
   const parsed = masterConfigSchema.parse({ ...config, run });
   await atomicPrivateWrite(resolve(stateDirectory(root), 'master.json'), parsed);
-  return { changed, run: parsed.run, config: '.graphyard/master.json' };
+  return { changed, run: parsed.run, config: '.mainworks/master.json' };
 }
 
 /**
@@ -477,7 +477,7 @@ export async function producerCommand(root: string, args: string[], verify: (tok
 
 /**
  * The master's own configuration, re-read by a running loop so a profile, workspace, run setting
- * or merge preference changed in .graphyard/master.json applies without a restart. What the loop
+ * or merge preference changed in .mainworks/master.json applies without a restart. What the loop
  * is bound to — server, repository, base branch, App, host, coordinator credential, CLI and
  * master agent — cannot change under it: such a change is refused by name and the loop keeps the
  * settings it loaded until it is restarted.
@@ -498,7 +498,7 @@ export function applyHerdrConfig(config: Pick<MasterConfig, 'herdrWorkspace' | '
   targetHerdr(null);
 }
 /**
- * Records this install's main Herdr workspace in .graphyard/master.json,
+ * Records this install's main Herdr workspace in .mainworks/master.json,
  * changing nothing else; true when the file changed.
  */
 export async function recordHerdrWorkspace(root: string, workspace: string | null) {
@@ -511,7 +511,7 @@ export async function recordHerdrWorkspace(root: string, workspace: string | nul
 }
 /**
  * GY-2600: replaces a configured Herdr workspace Herdr no longer lists with a live one in
- * .graphyard/master.json, changing nothing else; the switch, or null when none was needed or possible.
+ * .mainworks/master.json, changing nothing else; the switch, or null when none was needed or possible.
  */
 export async function reresolveHerdrWorkspace(root: string, config: Pick<MasterConfig, 'herdrWorkspace' | 'masterAgentName'>, resolveLive: typeof liveHerdrWorkspace = liveHerdrWorkspace) {
   const switched = await resolveLive({ ...config, root } as Parameters<typeof liveHerdrWorkspace>[0]);
@@ -541,9 +541,9 @@ export function liveMasterConfig(root: string, initial: MasterConfig, load: (roo
       const keep = (refused: string, cliPath?: string): ConfigReload => { applyHerdrConfig(live.current); return { config: live.current, changed: [], at, refused, workspace, ...(cliPath ? { cliPath } : {}) }; };
       let next: MasterConfig;
       try { next = await load(root); }
-      catch (error) { return keep(`.graphyard/master.json could not be reloaded (${error instanceof Error ? error.message : String(error)}); the loop keeps the settings it last loaded`); }
+      catch (error) { return keep(`.mainworks/master.json could not be reloaded (${error instanceof Error ? error.message : String(error)}); the loop keeps the settings it last loaded`); }
       const { changed, bound } = masterConfigChanges(live.current, next);
-      if (bound.length) return keep(`.graphyard/master.json changes ${bound.join(', ')}, which a running master loop is bound to; restart master run to adopt ${bound.length === 1 ? 'it' : 'them'}. Until then the loop keeps its loaded settings, including every other change`, bound.includes('cliPath') ? next.cliPath : undefined);
+      if (bound.length) return keep(`.mainworks/master.json changes ${bound.join(', ')}, which a running master loop is bound to; restart master run to adopt ${bound.length === 1 ? 'it' : 'them'}. Until then the loop keeps its loaded settings, including every other change`, bound.includes('cliPath') ? next.cliPath : undefined);
       live.current = next;
       applyHerdrConfig(next);
       return { config: next, changed, refused: null, at, workspace };

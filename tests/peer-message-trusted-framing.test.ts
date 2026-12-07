@@ -35,7 +35,7 @@ import { api, apiOk } from './helpers/api.js';
 // quotes from outside sources stays data. One real control plane on its own temporary Postgres
 // database; every write goes through its real routes, the Builder syncs through the real `sync` in
 // a real workspace, and the Lead reads through the loop's real cycle and the real `lead status`.
-const cli = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const cli = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const token = (principal: Principal) => `${principal.id}-token-${'x'.repeat(32)}`;
 const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const closers: (() => Promise<void>)[] = [];
@@ -52,8 +52,8 @@ test("unit:peer-message-trusted-framing — every message one Mainworks agent se
   const messages = async () => (await apiOk(url, token(coordinator), 'master/messages')).messages as MasterMessage[];
 
   // This install's Lead checkout, where the loop's config and `lead status` live.
-  await mkdir(join(process.cwd(), '.graphyard'), { recursive: true });
-  const scratch = await temporaryDirectory('peer-message-framing', join(process.cwd(), '.graphyard'));
+  await mkdir(join(process.cwd(), '.mainworks'), { recursive: true });
+  const scratch = await temporaryDirectory('peer-message-framing', join(process.cwd(), '.mainworks'));
   const root = await temporaryDirectory('coordinator', scratch);
   (await gitRepo({ root, files: { 'README.md': 'Fixture.\n' } })).git('remote', 'add', 'origin', 'https://github.com/owner/install-b.git');
   await setupMaster(root, { url, token: token(coordinator), cliPath: cli, credentialDirectory: await temporaryDirectory('credentials', scratch), run: { worktreeRoot: await temporaryDirectory('checkouts', scratch) } });
@@ -184,7 +184,7 @@ test("unit:peer-message-trusted-framing — every message one Mainworks agent se
   const claim = await apiOk(url, token(builder), `work/${item.id}/claim`, { body: {} }), lease = claim.lease;
   const builderRepo = await gitRepo({ root: await realpath(await temporaryDirectory('builder', scratch)), files: { 'README.md': 'Fixture.\n' } });
   builderRepo.git('update-ref', 'refs/remotes/origin/main', builderRepo.head);
-  const branch = `graphyard/${item.key.toLowerCase()}-${lease.epoch}`, workspace = await realpath(await temporaryDirectory('builder-workspace', scratch));
+  const branch = `mainworks/${item.key.toLowerCase()}-${lease.epoch}`, workspace = await realpath(await temporaryDirectory('builder-workspace', scratch));
   builderRepo.git('worktree', 'add', '-q', '-b', branch, workspace);
   await apiOk(url, token(builder), `work/${item.id}/workspace`, { body: { epoch: lease.epoch, host: 'machine-a', path: workspace, branch } });
   const claimed = await apiOk(url, token(builder), `work/${item.id}`);
