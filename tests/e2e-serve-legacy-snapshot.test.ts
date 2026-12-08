@@ -5,6 +5,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import pg from 'pg';
 import { legacyDatabaseIdentity } from '../bin/legacy-names.mjs';
+// @ts-expect-error the scripts are plain ESM without declarations
 import { startE2eServe } from '../scripts/e2e-serve.mjs';
 import { localPaths, postgresBinaries, startCluster } from '../src/install/local-runtime.js';
 import { warmPassword } from '../src/e2e/warm-postgres.js';

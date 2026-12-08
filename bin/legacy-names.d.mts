@@ -8,6 +8,7 @@ export const oldExecutorUnit: string;
 export const oldTrialImage: string;
 export const oldRepositoryConfigName: string;
 export function installedDatabaseIdentity(url?: string): { user: string; database: string };
+export const legacyDatabaseIdentity: { user: string; database: string };
 export function installedComposeNames(text: string, installId: string): { project: string; volume: string; user: string; database: string };
 export function prepareForwardHandover(root: string): Promise<boolean>;
 export function migrateBrowserStorage(storage: Storage): void;
