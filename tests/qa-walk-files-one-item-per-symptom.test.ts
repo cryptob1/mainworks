@@ -108,13 +108,15 @@ async function deploys(label: string) {
 
 const guard = (shown: string) => `Extend the shared page guard (browser-tests/pages-seeded-review.spec.ts) or its realistic seed so a page that ${shown} fails before merge, or say in one line why it cannot be`;
 
-test('unit:qa-walk-files-one-item-per-symptom — a walk that sees stuck_loading on three pages and auth_splash on two files files exactly two items, each naming every page and screenshot of its symptom; a later walk with the same symptom on another page adds that page to the open item, and once that item is closed the next one is filed anew (AC-1)', { timeout: 180_000 }, async () => {
+test('unit:qa-walk-files-one-item-per-symptom — a walk that sees stuck_loading on three pages and auth_splash on two files files exactly two items, each naming every page and screenshot of its symptom once; a later walk with the same symptom on another page adds that page to the open item, once that item is closed the next one is filed anew, and a clean walk files nothing (AC-1)', { timeout: 180_000 }, async () => {
   const { first, second, third } = await deploys('qa-walk-symptom-repo');
   await deployedItem(first, 'Overview shows what awaits release');
 
-  const { result, prompts } = await walk({ sha: first, pages: ['home', 'work', 'goals', 'settings', 'needs-you'], seen: { stuck_loading: ['home', 'work', 'goals'], auth_splash: ['settings', 'needs-you'] } });
+  // The model repeats a finding the browser walk already recorded on the same page: that page is named once, by the walk's own finding.
+  const { result, prompts } = await walk({ sha: first, pages: ['home', 'work', 'goals', 'settings', 'needs-you'], seen: { stuck_loading: ['home', 'work', 'goals'], auth_splash: ['settings', 'needs-you'] },
+    answer: JSON.stringify({ defects: [{ route: 'goals', symptom: 'stuck_loading', detail: 'Goals never finishes loading', screenshot: 'goal-review-goals-390.png' }] }) });
   assert.equal(prompts.length, 1, 'the walker checked the deployed item');
-  assert.deepEqual(result.defects.map(defect => [defect.route, defect.symptom]), [['home', 'stuck_loading'], ['work', 'stuck_loading'], ['goals', 'stuck_loading'], ['settings', 'auth_splash'], ['needs-you', 'auth_splash']], 'the walk still sees each page');
+  assert.deepEqual(result.defects.map(defect => [defect.route, defect.symptom]), [['home', 'stuck_loading'], ['work', 'stuck_loading'], ['goals', 'stuck_loading'], ['settings', 'auth_splash'], ['needs-you', 'auth_splash']], 'the walk still sees each page once');
 
   // Exactly two items: one per symptom, each naming every page and screenshot of its symptom and no page of the other.
   const items = await walker();
@@ -163,6 +165,12 @@ test('unit:qa-walk-files-one-item-per-symptom — a walk that sees stuck_loading
   assert.equal(fresh.title, 'The tests page stays on a loading line on the live dashboard');
   assert.equal(fresh.description, `The QA walk after the deploy of ${third} saw this on the live dashboard:\n\n- ${url}/#tests: ${seenText.stuck_loading('tests', 390)} (screenshot goal-review-tests-390.png)\n\nKey: symptom stuck_loading.`);
   assert.equal((await withKey('qa:stuck_loading')).find(item => item.id === stuck.id)!.agentRequests!.length, 1, 'the closed item keeps its one note and gains none');
+
+  // A walk of a dashboard that shows nothing files nothing and notes nothing.
+  const clean = await walk({ sha: third, pages: ['home', 'releases', 'tests'], seen: {} });
+  assert.deepEqual([clean.result.defects, clean.result.filed, clean.result.noted, clean.result.refused], [[], [], [], []]);
+  assert.equal((await walker()).length, items.length + 1, 'the board still holds only the item filed anew');
+  assert.equal((await withKey('qa:stuck_loading')).find(item => item.id === fresh.id)!.agentRequests?.length ?? 0, 0, 'and it gained no note');
 });
 
 test('unit:qa-walk-files-one-item-per-symptom — feature_broken and overlap findings still file one item per page, keyed by route; a filing the plane refuses fails the walk and files nothing (AC-2)', { timeout: 180_000 }, async () => {
