@@ -142,6 +142,23 @@ export async function webglRefusedAtFirstAsk(context: BrowserContext) {
 }
 
 /**
+ * GY-5398: the browser refuses the 3D scene's first renderer context, as a GPU process under load does; every later
+ * ask is the browser's own. The renderer's ask carries a depth attribute; the Map's availability asks do not.
+ */
+export async function rendererRefusedOnce(context: BrowserContext) {
+  await context.addInitScript(() => {
+    const original = HTMLCanvasElement.prototype.getContext as (this: HTMLCanvasElement, type: string, ...rest: unknown[]) => RenderingContext | null;
+    let refused = false;
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
+      const attributes = rest[0] as WebGLContextAttributes | undefined;
+      if (refused || type !== 'webgl2' || attributes?.depth === undefined) return original.call(this, type, ...rest);
+      refused = true;
+      return null;
+    } as typeof HTMLCanvasElement.prototype.getContext;
+  });
+}
+
+/**
  * GY-5379: delays any timer scheduled with `DOUBLE_CLICK_MS` past Playwright's default 5s expect window,
  * reproducing a stalled/throttled click timer on a loaded host without loading the host or lengthening timeouts.
  */
