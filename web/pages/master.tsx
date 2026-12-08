@@ -160,6 +160,7 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
   const [messagesLoaded, setMessagesLoaded] = useState(false);
   const [typed, setTyped] = useState<TypedLine[]>([]);
   const [ledger, setLedger] = useState<LedgerRow[]>([]);
+  const [ledgerLoaded, setLedgerLoaded] = useState(false);
   const [registry, setRegistry] = useState<RegistryRow[]>([]);
   const [notMoving, setNotMoving] = useState<NotMovingRow[]>([]);
   const [heldFromApi, setHeldFromApi] = useState<HeldRow[]>([]);
@@ -191,7 +192,7 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
     refreshTyped();
     refreshVelocity();
     // `view=rows` answers with the bare event array (src/events-history.ts), not an envelope.
-    void api(`events?kind=${ledgerKinds.join(',')}&payload=details&order=desc&limit=60&view=rows`).then(body => setLedger(Array.isArray(body) ? body : []), () => {});
+    void api(`events?kind=${ledgerKinds.join(',')}&payload=details&order=desc&limit=60&view=rows`).then(body => { setLedger(Array.isArray(body) ? body : []); setLedgerLoaded(true); }, () => {});
     void api('sre-actions').then(body => setSre(Array.isArray(body?.actions) ? body : null), () => {});
     void api('agent-registry/history?limit=60').then(body => setRegistry(Array.isArray(body) ? body : []), () => setRegistry([]));
     void api('not-moving').then(body => {
@@ -312,7 +313,11 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
     return () => { live = false; };
   }, [canType]);
   const entries = leadFeed({ typed: [...shownHistory(typed, mine), ...queuedLines(mine)], requests, ledger, registry, incidents: incidents as never, work });
-  useEffect(() => { if (feed.current) feed.current.scrollTop = feed.current.scrollHeight; }, [entries.length, activeTab]);
+  // GY-5421: the feed opens at the top of the Lead's latest card, else of the newest entry — never at the tail of a message taller than the feed.
+  useEffect(() => {
+    const target = feed.current?.querySelector('[data-latest-update]') ?? feed.current?.lastElementChild;
+    if (feed.current && target) feed.current.scrollTop += target.getBoundingClientRect().top - feed.current.getBoundingClientRect().top;
+  }, [entries.length, activeTab, ledgerLoaded]);
   useEffect(() => { if (activeTab === 'live') terminal.current?.focus(); }, [activeTab]);
   const prefill = (text: string) => { setDraft(text); box.current?.focus(); };
   const send = () => {
@@ -339,6 +344,11 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
   const conversation = entries.filter(entry => entry.kind !== 'approval');
   const approvals = entries.flatMap(entry => entry.kind === 'approval' ? [entry] : []);
   const recovery = conversation.filter(entry => entry.kind !== 'message').reverse();
+  // GY-5421: the latest update is the Lead's own newest card or plan review, whichever is newer; never a typed line.
+  // Until the Lead's events load it says so. A latest card is marked where it stands in the feed and the feed opens at it, so it shows once.
+  const latest = recovery[0];
+  const reviewIsLatest = ledgerLoaded && !!lastReview && (!latest || Date.parse(lastReview.at) >= latest.at);
+  const latestCard = ledgerLoaded && !reviewIsLatest ? latest : undefined;
   /** One collapsed line with its count; open, each row is the item's title and a short status with its age. */
   const summaryList = (label: string, attribute: 'data-not-moving' | 'data-held', rows: { key: string; title: string; stage: string; ageMs: number; id?: string }[], state: (row: { stage: string }) => string) =>
     rows.length > 0 && <details className="lead-summary" {...{ [attribute]: '' }} aria-label={label}>
@@ -350,6 +360,12 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
         </li>)}
       </ul>
     </details>;
+  const planReview = lastReview && <details className="lead-summary lead-plan-review" data-plan-review data-latest-update={reviewIsLatest ? '' : undefined} aria-label="Plan review">
+    <summary>Plan review{reviewAge && <> · {reviewAge}</>} · {planReviewSummary(lastReview.cause)}</summary>
+    <div className="lead-plan-review-cause">
+      {lastReview.cause.split('\n').filter(Boolean).map((text, index) => <p key={index}>{text}</p>)}
+    </div>
+  </details>;
   const card = (entry: LeadEntry) => <>
     {entry.kind === 'message' && <div className="lead-message"><span className="lead-name">{entry.who}{entry.mark && <span className="lead-mark" data-lead-mark={entry.mark}>{entry.mark}</span>}</span><p>{entry.text}</p></div>}
     {entry.kind === 'approval' && <article className="lead-card approval">
@@ -431,9 +447,11 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
           <ol className="lead-decision-cards">{approvals.map(entry => <li key={entry.row.id + entry.row.request.at} className="lead-entry" data-kind="approval">{card(entry)}</li>)}</ol>
         </details>}
         <h3 className="lead-heading">Latest update</h3>
+        {!ledgerLoaded ? <p className="lead-latest muted" data-latest-update>Loading the Lead's latest update…</p>
+          : reviewIsLatest ? planReview
+          : !latestCard && <p className="lead-latest muted" data-latest-update>Nothing yet: the Lead's decisions and plan reviews show here.</p>}
         <ol className="lead-feed" ref={feed} aria-label="Lead conversation, newest last">
-          {conversation.map((entry, index) => <li key={index} className="lead-entry" data-kind={entry.kind} data-who={entry.kind === 'message' ? entry.who : undefined}>{card(entry)}</li>)}
-          {conversation.length === 0 && <li className="lead-entry lead-empty"><p className="muted">Nothing yet: message the Lead, or wait for its replies.</p></li>}
+          {conversation.map((entry, index) => <li key={index} className="lead-entry" data-latest-update={entry === latestCard ? '' : undefined} data-kind={entry.kind} data-who={entry.kind === 'message' ? entry.who : undefined}>{card(entry)}</li>)}
         </ol>
         {maySteer ? <form className="lead-box" onSubmit={event => { event.preventDefault(); send(); }}>
           <button type="button" aria-label="Attach an image" title="Attach an image" onClick={() => fileInput.current?.click()}>＋</button>
@@ -446,12 +464,7 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
         {maySteer && !boxNote && (missing && unattachedLong
           ? <p className="lead-box-note muted">Messages you send are queued in this browser and go to the Lead when it attaches.</p>
           : pane.mode !== 'control' && <p className="lead-box-note muted">{pane.reason || 'Connecting to the Lead…'}</p>)}
-        {lastReview && <details className="lead-summary lead-plan-review" data-plan-review aria-label="Plan review">
-          <summary>Plan review{reviewAge && <> · {reviewAge}</>} · {planReviewSummary(lastReview.cause)}</summary>
-          <div className="lead-plan-review-cause">
-            {lastReview.cause.split('\n').filter(Boolean).map((text, index) => <p key={index}>{text}</p>)}
-          </div>
-        </details>}
+        {!reviewIsLatest && planReview}
         {summaryList('Not moving', 'data-not-moving', stalled, row => `${row.stage}, ${(row as NotMovingRow).owner === 'nobody' ? 'no owner' : (row as NotMovingRow).owner}`)}
         {summaryList('Held', 'data-held', held, () => 'held')}
         {/* GY-5170: the SRE's latest five actions as brief lines; History keeps the full lines with each reason. */}
