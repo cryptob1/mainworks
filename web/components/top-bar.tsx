@@ -289,9 +289,10 @@ const filingsOf = (status: Dashboard['status']): CaretakerFiling[] => {
 function CaretakerFilings({ filings }: { filings: CaretakerFiling[] }) {
   const [expanded, setExpanded] = useState(false);
   if (!filings.length) return <p className="caretaker-filings-none">No faults filed in 24 h</p>;
+  const here = (filing: CaretakerFiling) => filing.href?.startsWith('#') ?? false;
   const place = (filing: CaretakerFiling) => filing.key
-    ? <> <span className="filing-place">· filed{filing.href?.startsWith('#') ? '' : ' to Mainworks'} as <span className="mono">{filing.key}</span>{filing.href?.startsWith('#') ? '' : " · not in this project's backlog"}</span></>
-    : <> <span className="filing-place">· not filed:</span> {filing.reason}</>;
+    ? <> <span className="filing-place">· filed{here(filing) ? '' : ' to Mainworks'} as <span className="mono">{filing.key}</span>{here(filing) ? '' : " · not in this project's backlog"}</span></>
+    : <> <span className="filing-place">· {filing.reason ? 'not filed:' : 'filed, with no item key in the answer'}</span> {filing.reason}</>;
   return <>
     <ul className="caretaker-filings" aria-label="Faults filed to Mainworks">
       {filings.slice(0, expanded ? filings.length : 5).map(filing => <li key={filing.faultKey}>
