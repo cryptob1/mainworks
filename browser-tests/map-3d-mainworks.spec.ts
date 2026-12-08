@@ -340,6 +340,7 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
       expect((await expectDistrictSignsPlaced(page, 'the 2D map at 390')).map(tag => tag.id).sort(), 'every district is named in 2D at 390').toEqual(districts.map(entry => entry.id).sort());
     }, 'the 2D map at 390 keeps its plan\'s shape with every district\'s sign apart inside the viewport');
     await shot('2d-390x844');
+    await expectMapClearOfBottomBars(page, 'the 2D map at 390', { stations: false });
     await noSideScroll(page, 'the 2D map at 390');
     await page.locator('[data-map-view="3d"]').click();
     await expect(page.locator('[data-map-canvas][data-view="3d"]')).toBeVisible();
