@@ -112,10 +112,30 @@ export function MainPage({ dashboard, item }: { dashboard: Dashboard; item: Work
 
 /** GY-3600: the removed Now and Shipped pages' routes open Work with the matching filter. */
 export const redirects: Readonly<Record<string, WorkFilter>> = { now: 'in-flight', shipped: 'shipped-today' };
-/** The page and Work filter an address asks for: `#page`, with the filter as `?filter=` (unknown values ignored); old aliases resolve to their new place. */
+const hashParams = (hash: string) => {
+  const index = hash.indexOf('?');
+  return new URLSearchParams(index >= 0 ? hash.slice(index + 1) : '');
+};
+/** The page and Work filter an address asks for: `#page`, with the filter in the hash (`#work?filter=`) or query (`?filter=`); old aliases resolve to their new place. */
 export function route(hash: string, search: string): { view: string | null; filter: WorkFilter | null } {
   const asked = requestedView(hash, [...allRouteIds, ...Object.keys(redirects)]).view;
   if (asked && redirects[asked]) return { view: 'work', filter: redirects[asked] };
-  const page = asked ? oldRouteRedirects[asked] ?? asked : null, filter = new URLSearchParams(search).get('filter');
+  const page = asked ? oldRouteRedirects[asked] ?? asked : null;
+  const filter = hashParams(hash).get('filter') ?? new URLSearchParams(search).get('filter');
   return { view: page, filter: page === 'work' && workFilters.includes(filter as WorkFilter) ? filter as WorkFilter : null };
+}
+/** GY-5361: active Work milestone/goal filter encoded in the URL hash (`#work?goal=`) or query. */
+export function workGoalFromUrl(hash: string, search: string): string | null {
+  if (route(hash, search).view !== 'work') return null;
+  const goal = (hashParams(hash).get('goal') ?? new URLSearchParams(search).get('goal') ?? '').trim();
+  return goal || null;
+}
+/** GY-5361: build the Work URL carrying status filter and milestone/goal filter in the hash (and `?filter=` in search). */
+export function workUrl(pathname: string, search: string, filter: WorkFilter | null, goal: string | null): string {
+  const query = new URLSearchParams(search);
+  if (filter) query.set('filter', filter); else query.delete('filter');
+  const params = new URLSearchParams();
+  if (filter) params.set('filter', filter);
+  if (goal) params.set('goal', goal);
+  return `${pathname}${query.size ? `?${query}` : ''}#work${params.size ? `?${params}` : ''}`;
 }
