@@ -5,7 +5,7 @@ import { costSummary } from '../src/model/token-costs';
 import { overviewBottleneck } from '../src/model/overview-bottleneck';
 import { flowAttention, flowNumbers, flowWindows, type FlowItem } from '../src/flow-numbers';
 import { NOW, boardWork, realDeliveredWork } from './ui-board';
-import { ownerBar, pillFits, pillWhole } from './status-pill';
+import { ownerBar, pillFits, pillWhole, rowReadsWhole } from './status-pill';
 import { dashboardWork } from '../src/store/dashboard-snapshot';
 import { dashboardCounts } from '../src/model/dashboard-snapshot';
 import { releaseView } from '../src/model/release';
@@ -288,6 +288,48 @@ test('e2e:pages-seeded-review — a busier day keeps the whole fault status at 3
   const strip = await pill.locator('.activity-strip').evaluate(node => ({ scroll: node.scrollWidth, client: node.clientWidth }));
   expect(strip.scroll, 'the activity figures trim on a busier day').toBeGreaterThan(strip.client);
 });
+
+// GY-5436 AC-3: the Caretaker count opens the faults the Caretaker filed in the last 24 h. The seed holds two: one the loop
+// filed to Mainworks as its item and out of this project's backlog, one Mainworks refused. Both rows read whole at 1280 and
+// 390 px, under the faults still open here.
+const filedFaults = [
+  { faultKey: 'caretaker-fault:filed', title: 'Claude launcher loops on the folder trust prompt', key: 'GY-5436', href: 'https://mainworks.example.com/#GY-5436', reason: null, at: iso(-45 * 60_000) },
+  { faultKey: 'caretaker-fault:refused', title: 'The Lead stops dispatching after a restart', key: null, href: null, reason: '403 Operator permission required', at: iso(-20 * 60_000) },
+];
+for (const width of [1280, 390]) {
+  test(`e2e:pages-seeded-review — GY-5436: the Caretaker count opens the faults filed to Mainworks, one filed and one refused, and both rows read at ${width} px`, async ({ page }) => {
+    await page.clock.setFixedTime(new Date(NOW));
+    await page.routeWebSocket(/\/api\/terminal/, () => {});
+    await page.setViewportSize({ width, height: 900 });
+    const bar = ownerBar();
+    await openSignedIn(page, { board: true, hash: '#work', status: () => ({ ...bar.status(), caretakerFilings: filedFaults }), onRoute: bar.onRoute });
+    await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+    const pill = page.locator('header.main-top-bar .caretaker-pill');
+    await expect(pill.locator('.caretaker-count')).toContainText('faults', { timeout: 15_000 });
+    // The list opens from the header's count.
+    await pill.locator('summary.caretaker-count').click();
+    const list = page.getByRole('list', { name: 'Faults filed to Mainworks' }), rows = list.getByRole('listitem');
+    await expect(rows).toHaveCount(2);
+    const [filed, refused] = await rows.all();
+    await expect(filed).toContainText('Claude launcher loops on the folder trust prompt');
+    await expect(filed).toContainText("· filed to Mainworks as GY-5436 · not in this project's backlog");
+    await expect(filed.getByRole('link'), 'the filed key opens the item on Mainworks').toHaveAttribute('href', 'https://mainworks.example.com/#GY-5436');
+    await expect(refused).toContainText('The Lead stops dispatching after a restart');
+    await expect(refused).toContainText('· not filed: 403 Operator permission required');
+    await expect(refused.getByRole('link'), 'a refused filing shows no key').toHaveCount(0);
+    // Both rows read: in view, on screen, nothing cut off, and the page does not scroll sideways.
+    await rowReadsWhole(filed, width);
+    await rowReadsWhole(refused, width);
+    const panel = (await pill.locator('.caretaker-faults-panel').boundingBox())!;
+    expect(panel.x).toBeGreaterThanOrEqual(0);
+    expect(panel.x + panel.width).toBeLessThanOrEqual(width);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `no sideways scroll at ${width} px`).toBe(true);
+    // The faults still open here stay their own list under the filed ones.
+    await expect(page.getByRole('list', { name: 'Caretaker faults' }).getByRole('link').first()).toBeVisible();
+    await pill.locator('summary.caretaker-count').click();
+    await expect(list).toBeHidden();
+  });
+}
 
 // GY-5348: every work snapshot the owner's pages read stays within a per-item budget, and the first
 // load of Overview and Goals carries no done item. The seed's board plus 600 deliveries under a goal

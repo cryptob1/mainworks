@@ -1,22 +1,33 @@
 import { test, expect, type BrowserContext, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { temporaryDirectory } from '../tests/helpers/temp-dirs';
 import { pointRepositoryRoot } from '../tests/helpers/repository-root';
 import { gitRunnerFor } from '../src/merge-writer/local-observation';
 import { bootstrapGate, gateRecordPath, writeGateRecord } from '../src/batch-gate';
-import { openLivePlane } from './signed-in';
+import { serveCaretakerRequests } from '../src/master/caretaker';
+import { caretakerRequestsFile, type CaretakerRequest } from '../src/master/caretaker-prompt';
+import type { MasterConfig } from '../src/master/profiles';
+import { loopConfig } from '../tests/helpers/loop-fixture';
+import { openLivePlane, startPlane } from './signed-in';
 import { openSetting } from './settings-row';
+import { rowReadsWhole } from './status-pill';
 
 // e2e:dashboard-header-plain — GY-3483: the header shows only what is happening now. Over a real
 // control plane managing a repository with no deploy and a batch gate running on main, the strip
 // reads agents working, checks running (the gate counts) and merged today; no release line, no
 // zero week line; the sidebar foot reads Live and the signed-in name and role, never an id or an
 // update time; and Delivery is a Settings tab — at 1280 and 390 px.
+// GY-5436: the Caretaker count opens the faults the Caretaker filed in the last 24 h — each the fault, the
+// Mainworks item it was filed as and that it is not in this project's backlog, or why it was not filed.
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } }).trim();
 const principalId = 'owner-principal-7';
+const shots = 'test-results/screenshots/dashboard-header-plain';
+/** A bearer a credential file may hold: the loop reads none under 32 characters. */
+const bearer = (name: string) => `${name}-${'t'.repeat(32)}`;
 
 /** A managed repository with no deploy, whose batch gate is running on main's commit. */
 async function repository() {
@@ -30,11 +41,11 @@ async function repository() {
   return root;
 }
 
-async function plane(context: BrowserContext, root: string) {
+async function plane(context: BrowserContext, root: string, extra: { id: string; role: 'coordinator'; sessionKind: 'ai'; token: string }[] = []) {
   const restoreRoot = pointRepositoryRoot(root);
   const { url, close } = await openLivePlane(context, `header_plain_${Date.now()}`, {
     gitRunner: gitRunnerFor(root),
-    principals: [{ id: principalId, displayName: 'Avery', role: 'admin', sessionKind: 'human', token: 'test-human-owner' }],
+    principals: [{ id: principalId, displayName: 'Avery', role: 'admin', sessionKind: 'human', token: 'test-human-owner' }, ...extra],
   });
   return { url, close: async () => { await close(); restoreRoot(); } };
 }
@@ -47,6 +58,14 @@ async function go(page: Page, label: string) {
 /** The header's whole text. */
 const chrome = (page: Page) => page.evaluate(() => ['header.main-top-bar', '.top-bar'].map(selector => document.querySelector(selector)?.textContent ?? '').join(' '));
 
+/** Opens the dashboard signed in as the owner, on Work. */
+async function openWork(page: Page, url: string) {
+  const signIn = await fetch(`${url}/api/sign-in-links`, { method: 'POST', headers: { Authorization: 'Bearer test-human-owner' } });
+  expect(signIn.status).toBe(200);
+  await page.goto(`/#sign-in=${(await signIn.json() as { code: string }).code}&work`);
+  await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+}
+
 for (const width of [1280, 390]) {
   test(`e2e:dashboard-header-plain — the header shows agents, checks running and merged today, no idle release or week line, a plain sidebar foot, and Delivery under Settings at ${width}px`, async ({ page, context }) => {
     test.setTimeout(90_000);
@@ -54,10 +73,7 @@ for (const width of [1280, 390]) {
     const root = await repository();
     const { url, close } = await plane(context, root);
     try {
-      const signIn = await fetch(`${url}/api/sign-in-links`, { method: 'POST', headers: { Authorization: 'Bearer test-human-owner' } });
-      expect(signIn.status).toBe(200);
-      await page.goto(`/#sign-in=${(await signIn.json() as { code: string }).code}&work`);
-      await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+      await openWork(page, url);
 
       // The strip: no agent session is live, the batch gate on main is one check running, nothing merged today.
       const strip = page.locator('.top-bar .activity-strip');
@@ -89,5 +105,124 @@ for (const width of [1280, 390]) {
       await expect(page.locator('[data-deploy="none"]')).toContainText('No deploy configured');
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     } finally { await page.close(); await close(); }
+  });
+}
+
+// GY-5436 — the Caretaker count opens the faults the Caretaker filed in the last 24 h. Over this project's real control
+// plane and a second real one standing for Mainworks's install, the loop serves the caretaker's fault requests as it does
+// when a run ends (serveCaretakerRequests): each is filed to Mainworks for real, as the project's reporter identity, and
+// the control plane keeps where it went. The list names each fault, the Mainworks item it was filed as (a link to it) and
+// that it is not in this project's backlog; over five rows it keeps five and an expanding count; a refused filing says
+// why in one line; a filing that lands while the list is open appears without a reload; with none, the list says so.
+const fault = (n: number): CaretakerRequest => ({ command: 'fault', title: `Claude launcher loops on the folder trust prompt ${n}`, description: `Every Builder run ${n} stops at the folder trust prompt.` });
+
+/** The project's loop, its coordinator credential (and the upstream's, when one is named) real 0600 files, as the loop reads them. */
+async function loop(url: string, upstream?: { url: string; token: string }) {
+  const directory = await temporaryDirectory('header-plain-loop'), credentialFile = join(directory, 'coordinator.token');
+  await writeFile(credentialFile, `${bearer('loop')}\n`, { mode: 0o600 });
+  if (!upstream) return loopConfig({ url, credentialFile, repository: 'fixture/shop', hostId: 'header-host' });
+  const upstreamCredential = join(directory, 'upstream.token');
+  await writeFile(upstreamCredential, `${upstream.token}\n`, { mode: 0o600 });
+  return loopConfig({ url, credentialFile, repository: 'fixture/shop', hostId: 'header-host', upstream: { url: upstream.url, credentialFile: upstreamCredential } });
+}
+
+/** The requests the caretaker's `caretaker fault` command leaves beside its token, served once by the loop. */
+async function serve(root: string, config: MasterConfig, ...requests: CaretakerRequest[]) {
+  const file = caretakerRequestsFile(join(await temporaryDirectory('header-plain-caretaker'), 'caretaker.token'));
+  await writeFile(file, JSON.stringify(requests), { mode: 0o600 });
+  return serveCaretakerRequests(root, config, file);
+}
+
+for (const width of [1280, 390]) {
+  test(`e2e:dashboard-header-plain — GY-5436: the Caretaker count opens the faults the Caretaker filed in the last 24 h, filed or refused, without a reload at ${width}px`, async ({ page, context }) => {
+    test.setTimeout(120_000);
+    await page.setViewportSize({ width, height: 900 });
+    const root = await repository();
+    // Mainworks's own install: this project's reporter identity there (what `master peer issue` mints), and a viewer whose
+    // token Mainworks refuses when a filing comes with it.
+    const mainworks = await startPlane(`header_plain_mainworks_${Date.now()}`, { repository: 'cryptob1/graphyard', principals: [
+      { id: 'mainworks-loop', role: 'coordinator', sessionKind: 'ai', token: bearer('mainworks-loop') },
+      { id: 'fixture-shop', role: 'reporter', token: bearer('reporter') },
+      { id: 'viewer', role: 'reader', sessionKind: 'human', token: bearer('viewer') },
+    ] });
+    const { url, close } = await plane(context, root, [{ id: 'loop', role: 'coordinator', sessionKind: 'ai', token: bearer('loop') }]);
+    type Filed = { key: string; reportedBy?: string; title: string };
+    const items = (plane: string, token: string) => fetch(`${plane}/api/work`, { headers: { Authorization: `Bearer ${token}` } }).then(response => response.json() as Promise<Filed[]>);
+    try {
+      await openWork(page, url);
+      const pill = page.locator('header.main-top-bar .caretaker-pill'), count = pill.locator('summary.caretaker-count');
+      const panel = pill.locator('.caretaker-faults-panel');
+      const list = page.getByRole('list', { name: 'Faults filed to Mainworks' }), rows = list.getByRole('listitem');
+      await expect(count, 'with no fault the count is the quiet pill, and still opens its list').toHaveText(/Caretaker ✓ · \d+ min ago/);
+
+      // No fault was filed in 24 h: the list opens, and says so.
+      await count.click();
+      await expect(panel).toBeVisible();
+      await expect(panel).toContainText('No faults filed in 24 h');
+      await expect(rows).toHaveCount(0);
+      await count.click();
+      await expect(panel).toBeHidden();
+
+      // The caretaker reports six Mainworks faults; the loop files each to Mainworks's install, once, as the project's reporter.
+      const six = Array.from({ length: 6 }, (_, n) => fault(n + 1));
+      const served = await serve(root, await loop(url, { url: mainworks.url, token: bearer('reporter') }), ...six);
+      expect(served.match(/Filed GY-\d+ to the upstream install\. /g)).toHaveLength(6);
+      const filed = (await items(mainworks.url, bearer('mainworks-loop'))).filter(item => item.reportedBy === 'fixture-shop');
+      expect(filed.map(item => item.title).sort(), 'each fault is an item on Mainworks').toEqual(six.map(request => request.title).sort());
+      expect(await items(url, bearer('loop')), 'none of them is an item in this project').toEqual([]);
+
+      // Open again: the list arrived by the live poll with five rows and the expanding count; the sixth is behind it.
+      await count.click();
+      await expect(rows, 'over five filings the list keeps five rows').toHaveCount(5, { timeout: 15_000 });
+      await expect(panel).not.toContainText('No faults filed in 24 h');
+      const more = list.getByRole('button', { name: 'Show 1 more', exact: true });
+      await expect(more).toBeVisible();
+      await expect(rows.filter({ hasText: fault(6).title })).toHaveCount(0);
+      await more.click();
+      await expect(rows).toHaveCount(6);
+      const fewer = list.getByRole('button', { name: 'Show fewer', exact: true });
+      await expect(fewer).toBeVisible();
+      // Newest filing first; each row names the fault, the Mainworks item it was filed as (a link to it) and that it is
+      // not in this project's backlog.
+      for (const [index, request] of [...six].reverse().entries()) {
+        const row = rows.nth(index), item = filed.find(entry => entry.title === request.title)!;
+        await expect(row).toContainText(request.title);
+        await expect(row).toContainText(`· filed to Mainworks as ${item.key} · not in this project's backlog`);
+        await expect(row.getByRole('link'), 'the key opens the item on Mainworks').toHaveAttribute('href', `${mainworks.url}/#${item.key}`);
+        await rowReadsWhole(row, width);
+      }
+      await fewer.click();
+      await expect(rows, 'the count folds the sixth away again').toHaveCount(5);
+      await expect(more).toBeVisible();
+
+      // A seventh fault is reported while the list is open, this time with the credential Mainworks refuses: the loop keeps
+      // why it was not filed, and its row appears without a reload.
+      await page.evaluate(() => { (window as unknown as { kept: boolean }).kept = true; });
+      await more.click();
+      await expect(rows).toHaveCount(6);
+      const refused = await serve(root, await loop(url, { url: mainworks.url, token: bearer('viewer') }), fault(7));
+      expect(refused).toMatch(/^Mainworks fault not filed: 403 Operator permission required\. /);
+      await expect(rows, 'the new filing appears while the list is open').toHaveCount(7, { timeout: 15_000 });
+      const seventh = rows.first();
+      await expect(seventh, 'the newest filing leads the list').toContainText(fault(7).title);
+      await expect(seventh).toContainText('· not filed: 403 Operator permission required');
+      await expect(seventh.getByRole('link'), 'a refused filing shows no key at all').toHaveCount(0);
+      await expect(seventh).not.toContainText(/GY-\d+/);
+      await rowReadsWhole(seventh, width);
+      expect(await page.evaluate(() => (window as unknown as { kept?: boolean }).kept), 'the page was not reloaded').toBe(true);
+      expect((await items(mainworks.url, bearer('mainworks-loop'))).filter(item => item.reportedBy === 'fixture-shop' && item.title === fault(7).title), 'Mainworks holds no item for the refused filing').toEqual([]);
+
+      // The open list stays on screen, above the page, and the page does not scroll sideways.
+      const open = (await panel.boundingBox())!;
+      expect(open.x).toBeGreaterThanOrEqual(0);
+      expect(open.x + open.width).toBeLessThanOrEqual(width);
+      expect(open.y + open.height).toBeLessThanOrEqual(900);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `no sideways scroll at ${width} px`).toBe(true);
+      mkdirSync(shots, { recursive: true });
+      await page.screenshot({ path: `${shots}/filed-faults-${width}.png` });
+      // The count closes its list.
+      await count.click();
+      await expect(panel).toBeHidden();
+    } finally { await page.close(); await close(); await mainworks.close(); }
   });
 }
