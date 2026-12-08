@@ -323,14 +323,14 @@ export function expectedRoads(edges: readonly { from: string; to: string; confid
 }
 
 /**
- * GY-5331: the status card over the scene's top left (the Overview's brief) covers no part of the base. Its box shares no pixel
- * with any building's, block's, the factory's or the yard's box on the page, nor with any label the scene shows; the factory's
- * board and the yard's 'Waiting · N' (when anything waits) show whole inside the scene, under neither the card nor the minimap. Returns the labels.
+ * GY-5331 / GY-5389: no OverviewBrief status card floats over the Map, and while main is red the gate alarm over the
+ * scene's top left covers no part of the base. The factory's board and the yard's 'Waiting · N' (when anything waits)
+ * show whole inside the scene, clear of the minimap. Returns the labels.
  */
 export async function expectBaseClearOfBrief(page: Page, what: string): Promise<TagBox[]> {
+  await expect(page.locator('[data-map-brief]'), `${what}: OverviewBrief is not rendered on the Map`).toHaveCount(0);
   const boxOf = (node: Element) => { const rect = node.getBoundingClientRect(); return { x: rect.x, y: rect.y, right: rect.right, bottom: rect.bottom }; };
-  const [brief, canvas, minimap, tags, things] = await Promise.all([
-    page.locator('[data-map-brief]').evaluate(boxOf),
+  const [canvas, minimap, tags, things] = await Promise.all([
     page.locator('[data-map-canvas]').evaluate(boxOf),
     minimapBox(page),
     visibleTags(page),
@@ -342,14 +342,11 @@ export async function expectBaseClearOfBrief(page: Page, what: string): Promise<
     })),
   ]);
   expect(things.length, `${what}: the base's buildings are on the page`).toBeGreaterThan(0);
-  for (const thing of things) expect(boxesOverlap(thing, brief), `${what}: the status card covers "${thing.name}"`).toBe(false);
-  for (const tag of tags) expect(boxesOverlap(tag, brief), `${what}: the status card covers the ${tag.kind} label "${tag.text}"`).toBe(false);
   expect(tags.some(tag => tag.kind === 'factory'), `${what}: the factory's board shows`).toBe(true);
-  // While main is red the gate alarm shares the top left: the status card hides none of it, and it hides no part of the base.
+  // While main is red the gate alarm sits in the top left: it hides no part of the base.
   const alarm = page.locator('[data-map-gate-alarm]:visible');
   if (await alarm.count()) {
     const box = await alarm.evaluate(boxOf);
-    expect(boxesOverlap(box, brief), `${what}: the status card covers the gate alarm`).toBe(false);
     for (const thing of things) expect(boxesOverlap(thing, box), `${what}: the gate alarm covers "${thing.name}"`).toBe(false);
     for (const tag of tags) expect(boxesOverlap(tag, box), `${what}: the gate alarm covers the ${tag.kind} label "${tag.text}"`).toBe(false);
   }
