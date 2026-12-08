@@ -273,7 +273,7 @@ function CaretakerFaultList({ faults, open }: { faults: CaretakerFault[]; open: 
 }
 
 /** GY-5436: a Mainworks fault the Caretaker asked the loop to file, and where it went, as `/api/status` lists it (src/server/routes/caretaker.ts). */
-export interface CaretakerFiling { faultKey: string; title: string; key: string | null; href: string | null; reason: string | null; at: string }
+interface CaretakerFiling { faultKey: string; title: string; key: string | null; href: string | null; reason: string | null; at: string }
 
 /** The faults the Caretaker filed in the last 24 h, newest first; none before the first. */
 const filingsOf = (status: Dashboard['status']): CaretakerFiling[] => {

@@ -83,6 +83,7 @@ header.main-top-bar .pill-sep{margin:0 6px}
 /* GY-5436: above the faults still open, the faults the Caretaker filed in the last 24 h — each row the fault and where it went, a link where this
    install can open the item — its words wrap inside the panel; with none, its one line says so. */
 .caretaker-filings{margin:0 0 6px}
+.caretaker-faults-panel .caretaker-filings{margin:0 0 6px}
 .caretaker-filings>li>span{display:block;padding:6px 8px;border-radius:6px;overflow-wrap:anywhere}
 .caretaker-filings .filing-place{color:var(--text-3);overflow-wrap:anywhere}
 .caretaker-filings-none{margin:0;padding:6px 8px;font-size:var(--type-small);color:var(--text-3)}
