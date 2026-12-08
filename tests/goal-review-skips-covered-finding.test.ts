@@ -147,6 +147,7 @@ test('unit:goal-review-skips-covered-finding — a finding an open goal-review i
   assert.deepEqual([again.goal, again.stage, await shortfalls(goals[2]!)], [map, 'backlog', [[waits[map], again.key]]], 'a finding whose item is done is filed again');
   assert.deepEqual(filed, [first.key, second.key, again.key], 'three reviews filed three items: one per finding no open item covered');
   assert.equal((await notes(first)).length, 1, 'the done item is not noted again');
+  assert.deepEqual(lines, [deploys, releases, map].map(goal => `[mainworks-master] cycle 0: goal review of "${goal}" launched`), 'each review ran once, as the loop launched it');
 });
 
 test('unit:goal-review-skips-covered-finding — a note the plane refuses fails the run, and the verdict stands with the item it filed and the one the finding repeats', async () => {
