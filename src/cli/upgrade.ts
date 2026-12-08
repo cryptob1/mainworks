@@ -44,6 +44,7 @@ import { readConfig } from '../model/repository-policy.js';
 import { runMergeTrial, trialFailureReason } from '../merge-writer/executor.js';
 import { trialHiddenPaths } from '../merge-writer/trial-environment.js';
 import { defaultWorktreeRoot } from '../install/worktree-root.js';
+import { pointServeAtSocket } from '../tailnet.js';
 
 export type UpgradeStepId = 'checks' | 'checkout' | 'npm-ci' | 'backup' | 'redeploy' | 'restart' | 'refresh' | 'health';
 export interface UpgradeStep { id: UpgradeStepId; title: string; command: string }
@@ -57,6 +58,8 @@ export interface UpgradeInputs {
   databaseUrl?: string | null;
   /** The owner's reason to deploy without the build and smoke checks (`--skip-checks REASON`). */
   skipChecks?: string;
+  /** The install's serve socket, which the tailnet mapping is pointed at after the health step (GY-5349). */
+  serveSocket?: string | null;
 }
 export interface UpgradePlan {
   from: Release; to: UpgradeTarget; databaseSchema: number | null; steps: UpgradeStep[]; rollback: string; cliChanges: string[];
@@ -278,6 +281,10 @@ export function liveEffects(inputs: UpgradeInputs, recordFile: string, fetchHeal
       } else if (step.id === 'health') {
         if (!inputs.url) throw new Error('Set MAINWORKS_URL so the upgrade can read /healthz');
         await healthVerdict(await fetchHealthFn(`${inputs.url}/healthz?strict`), inputs.target.version, await loopUnitCliCommit(inputs.repoRoot, options.host));
+        if (inputs.serveSocket && existsSync(inputs.serveSocket)) {
+          const line = await pointServeAtSocket(new URL(inputs.url).port || '80', inputs.serveSocket);
+          if (line) console.log(line);
+        }
       } else if (step.id === 'redeploy' && !inputs.install) throw new Error(step.command);
       else shell(step.command, step.id === 'checkout' || step.id === 'npm-ci' ? inputs.cliRoot : inputs.repoRoot);
       if (step.id === 'checkout') recordCommit(inputs.cliRoot, git(inputs.cliRoot, 'rev-parse', 'HEAD'));
@@ -608,6 +615,7 @@ export async function runUpgradeCommand(context: Parameters<import('./registry.j
   const target = resolveTarget(cliRoot, flagValue('--to'));
   const install = directory ? await readInstallRecord(directory) : null;
   const inputs: UpgradeInputs = { cliRoot, repoRoot, current: checkoutRelease(cliRoot), target, ...(skipChecks ? { skipChecks } : {}), cliChanges: cliChangesOf(cliRoot), databaseSchema: await databaseSchemaOf(url), url, install,
+    serveSocket: directory ? join(directory, 'compose', 'serve', 'serve.sock') : null,
     backupFile: join(directory ?? stateDirectory(repoRoot), 'backups', `before-${target.version}-${Date.now()}.json`) };
   const plan = upgradePlan(inputs);
   console.log(renderPlan(plan));

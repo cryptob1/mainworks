@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { MAP_THEMES } from '../src/model/map-preferences.js';
+import { MAP_THEMES, keepsMapLook } from '../src/model/map-preferences.js';
 import { mapTheme, mapThemes, mapThemeStyle, sceneColours } from '../web/pages/map-themes.js';
 
 // GY-5118 AC-1: design/map/reference.html is the owner-approved mockup and its three themes are the
@@ -78,4 +78,14 @@ test('unit:map-themes — every theme answers each variable the Map\'s styleshee
   }
   assert.deepEqual([sceneColours.crate.length, sceneColours.bots.length], [3, 6]);
   for (const colour of [sceneColours.metal, sceneColours.dark, sceneColours.tank, sceneColours.chimney, sceneColours.trunk, sceneColours.glass, sceneColours.beacon, ...sceneColours.crate, ...sceneColours.bots]) assert.match(colour, /^#[0-9a-f]{6}$/, colour);
+});
+
+// GY-5349: a browser on this machine or the owner's tailnet holds no token and is the owner, so its Map look is
+// kept like a signed-in session's; a viewer's lasts the visit only, as before.
+test('unit:map-look-kept — a tokenless owner keeps a Map look for the next visit like a signed-in session; a viewer keeps it for the visit only', () => {
+  assert.equal(keepsMapLook('', 'admin'), true, 'the tokenless owner');
+  assert.equal(keepsMapLook('gyh_session', 'admin'), true, 'a signed-in owner');
+  assert.equal(keepsMapLook('typed-token', 'reader'), true, 'a signed-in viewer, as before');
+  assert.equal(keepsMapLook('', 'reader'), false, 'a tokenless viewer');
+  assert.equal(keepsMapLook('', undefined), false, 'before the server has said who this is');
 });

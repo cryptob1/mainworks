@@ -31,13 +31,14 @@ useTestStore('overview-names-deploy-wait', { credentials: [{ ...operator, token 
 
 const visibleText = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 const banner = (html: string) => /data-overview-alert[^>]*>(.*?)<\/button>/s.exec(html)?.[1] ?? null;
-const fixTheCheck = 'Fix the release check on main so finished work can go live';
+// GY-5388: with no deploy wait, the line names what the release check is doing: here still running the next batch.
+const stillRunning = 'The release check is still running; finished work goes live once it passes';
 const launchingReview = (root: string): ReviewRecord => ({
   id: randomUUID(), key: 'GY-1', pr: 1, sha: a, baseSha: a, policyRevision: 1, profile: 'reviewer', agentName: 'reviewer-1', pane: null, sessionDirectory: root,
   requestedAt: new Date().toISOString(), tokenExpiresAt: new Date(Date.now() + 3_600_000).toISOString(), state: 'pending', launching: true, product: true,
 });
 
-test('integration:overview-names-deploy-wait — while a verified deploy waits, the Overview\'s release line names the wait and its holder and the Lead is woken with it; a held release check or a stopped watch names the release check again', async () => {
+test('integration:overview-names-deploy-wait — while a verified deploy waits, the Overview\'s release line names the wait and its holder and the Lead is woken with it; a held release check or a stopped watch names the release check\'s own cause again', async () => {
   // The install's checkout: the release check verified b 31 minutes ago and has the next batch in flight, so a release stands delayed.
   const base = await temporaryDirectory('overview-names-deploy-wait');
   const { root } = await gitRepo({ root: await temporaryDirectory('checkout', base) });
@@ -60,7 +61,7 @@ test('integration:overview-names-deploy-wait — while a verified deploy waits, 
   const waitsFor = `Deploy of ${b.slice(0, 12)} waits for builder trial check GY-5104, up to 30 min`;
   const waitsForReview = `Deploy of ${b.slice(0, 12)} waits for a review being launched, up to 30 min`;
   try {
-    assert.equal(await next(), fixTheCheck, 'no deploy waits yet');
+    assert.equal(await next(), stillRunning, 'no deploy waits yet');
 
     assert.equal(await pass(), 'unchanged', 'the deploy waits for the check on this machine');
     assert.deepEqual(restarts, []);
@@ -81,13 +82,13 @@ test('integration:overview-names-deploy-wait — while a verified deploy waits, 
 
     // The next batch fails and the release check is held: that is the thing to fix, whatever the deploy waits for.
     await writeGateRecord(gateRecordPath(root), { ...gate, held: { tip: c, reason: 'the batch failed its test check', at: since } });
-    assert.equal(await next(), fixTheCheck);
+    assert.equal(await next(), 'the batch failed its test check');
     await writeGateRecord(gateRecordPath(root), gate);
     assert.equal(await next(), waitsForReview);
 
     // The deploy watch stopped passing 11 minutes ago: its wait may be long over, so the Overview no longer names it.
     await writeControlPlaneRecord(controlFile, { ...readControlPlaneRecord(controlFile)!, lastPassAt: new Date(Date.now() - 11 * minute).toISOString() });
-    assert.equal(await next(), fixTheCheck);
+    assert.equal(await next(), stillRunning);
 
     // The next pass writes the wait again and it still stands, then the launch settles: the tip deploys and the wait is gone.
     assert.equal(await pass(), 'unchanged');
@@ -96,6 +97,6 @@ test('integration:overview-names-deploy-wait — while a verified deploy waits, 
     assert.equal(await pass(), 'deployed');
     assert.deepEqual(restarts, [b]);
     assert.equal(readControlPlaneRecord(controlFile)?.waiting ?? null, null);
-    assert.equal(await next(), fixTheCheck);
+    assert.equal(await next(), stillRunning);
   } finally { check.release(); restore(); }
 });

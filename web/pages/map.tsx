@@ -7,7 +7,7 @@ import type { Work } from '../../src/model';
 import type { Overlays } from '../../src/architecture/overlays';
 import { shippedCounts } from '../../src/model/board';
 import { poll } from '../poll';
-import { DEFAULT_MAP_PREFERENCE, MAP_THEMES, mapPreferenceSchema, type MapPreference, type MapTheme, type MapView } from '../../src/model/map-preferences';
+import { DEFAULT_MAP_PREFERENCE, MAP_THEMES, keepsMapLook, mapPreferenceSchema, type MapPreference, type MapTheme, type MapView } from '../../src/model/map-preferences';
 import type { Dashboard } from './dashboard';
 import { EmptyState, MoreDetails, PageHeader } from '../components/page-layout';
 import {
@@ -624,8 +624,8 @@ export default function MapPage(dashboard: Dashboard) {
   const choose = (next: MapPreference) => {
     setPreference(next);
     setSaveError('');
-    // The local viewer only reads: their look lasts this visit.
-    if (!token) return;
+    // A viewer's look lasts this visit; a tokenless owner (GY-5349) keeps theirs as a signed-in session does.
+    if (!keepsMapLook(token, status?.actor?.role)) return;
     const save = saving.current.then(() => api('map-preferences', next));
     // A save that lands clears an earlier one's notice; the last choice's own answer is the one left showing.
     saving.current = save.then(() => setSaveError(''), () => setSaveError('Your choice could not be saved, so it lasts this visit only. Choose it again to retry.'));

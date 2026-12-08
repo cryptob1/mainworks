@@ -19,6 +19,7 @@ import { launchTokenSql } from './review-verdict.js';
 import { signinClaimFromEnv } from './routes/signin.js';
 import { infraProviders } from '../infra-access.js';
 import { setting } from '../setting.js';
+import { checkInOwner } from '../store/check-in-owner.js';
 
 /**
  * Resolve the bearer token to a principal: a configured credential first, then a human session a
@@ -26,14 +27,14 @@ import { setting } from '../setting.js';
  * (GY-3285), a live operator-agent credential,
  * then an unused durable reviewer launch. A lease command (`method` and `pathname`)
  * authenticates on the lease pool (GY-558), so an exhausted
- * general pool cannot stop a renewal before it reaches its own connections. A tokenless `localRead`
- * request is the local viewer.
+ * general pool cannot stop a renewal before it reaches its own connections. A tokenless request
+ * is the `tokenless` principal (`browserActor` below), when it has one.
  */
-export async function authenticate(services: Services, authorization: string | undefined, repository: string, method?: string, pathname = '', localRead = false): Promise<Principal> {
+export async function authenticate(services: Services, authorization: string | undefined, repository: string, method?: string, pathname = '', tokenless: Principal | null = null): Promise<Principal> {
   const lease = leaseCommandRequest(method, pathname);
   // A browser trims the empty token's "Bearer " to "Bearer".
   const token = String(authorization ?? '').replace(/^Bearer\s*/, '');
-  if (!token && localRead) return localViewer;
+  if (!token && tokenless) return tokenless;
   const hash = createHash('sha256').update(token).digest();
   const configured = configuredCredential(services, hash);
   if (configured) await services.operatorAgents.assertConfiguredPrincipalSafe({ id: configured.actor.id, tokenHash: hash.toString('hex') }, { lease });
@@ -119,16 +120,54 @@ const loopbackHost = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::(\d+))?$/i;
  * DNS-rebinding page, the tailnet proxy), a forwarded request or a cross-origin browser request
  * is not one. Headerless local clients and direct browser navigation remain readable.
  */
-export function localRead(req: IncomingMessage) {
+export function localRead(req: IncomingMessage) { return req.method === 'GET' && localBrowser(req); }
+function localBrowser(req: IncomingMessage) {
+  if (viaTailscale.has(req)) return false;
   const host = loopbackHost.exec(req.headers.host ?? '');
   // Compose publishes only on host loopback, but NAT changes both the port and socket peer.
   // This installer-owned setting declares that boundary; direct servers still require loopback.
   const publishedPort = setting('LOCAL_VIEW_PORT');
-  return req.method === 'GET' && !!host && Number(host[1] ?? 80) === (publishedPort ? Number(publishedPort) : req.socket.localPort)
+  return !!host && Number(host[1] ?? 80) === (publishedPort ? Number(publishedPort) : req.socket.localPort)
     && (!!publishedPort || ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? ''))
     && !req.headers.forwarded && !req.headers['x-forwarded-for']
     && (req.headers.origin === undefined || req.headers.origin === new URL(`http://${req.headers.host}`).origin)
     && (req.headers['sec-fetch-site'] === undefined || ['same-origin', 'none'].includes(String(req.headers['sec-fetch-site'])));
+}
+
+/** Requests that arrived on the serve socket (server/index.ts), which only tailscaled reaches. */
+export const viaTailscale = new WeakSet<IncomingMessage>();
+/** Not from another site's page: no foreign Origin, and no cross-site or same-site fetch. */
+const sameOrigin = (req: IncomingMessage) => (req.headers.origin === undefined || [`http://${req.headers.host}`, `https://${req.headers.host}`].includes(req.headers.origin))
+  && (req.headers['sec-fetch-site'] === undefined || ['same-origin', 'none'].includes(String(req.headers['sec-fetch-site'])));
+/** The install's owner: its configured human admin. */
+const ownerActor = (services: Services): Principal => services.principals.find(p => p.actor.role === 'admin' && p.actor.sessionKind === 'human')?.actor
+  ?? { id: 'owner', role: 'admin', sessionKind: 'human', displayName: 'Owner' };
+
+/**
+ * A browser's request: its fetches and navigations carry Sec-Fetch-Site, and its WebSocket handshakes (the
+ * Lead's terminal) carry Origin instead; agents' clients send neither.
+ */
+const fromBrowser = (req: IncomingMessage) => req.headers['sec-fetch-site'] !== undefined
+  || (String(req.headers.upgrade ?? '').toLowerCase() === 'websocket' && req.headers.origin !== undefined);
+
+/**
+ * GY-5349: who a tokenless request is. Mainworks serves only this machine and its owner's tailnet, so a
+ * person's browser needs no token: on the serve socket Tailscale-User-Login names them (the owner's login,
+ * their `config owner` email, is the owner; anyone else on the tailnet reads), and a browser on this machine
+ * is the owner. requireBrowserToken in settings turns both off for browsers. A headerless local read stays
+ * the local viewer.
+ */
+export async function browserActor(services: Services, req: IncomingMessage): Promise<Principal | null> {
+  const browser = fromBrowser(req);
+  if (/^(?:1|true|on|yes)$/i.test(setting('REQUIRE_BROWSER_TOKEN') ?? '')) return !browser && localRead(req) ? localViewer : null;
+  const login = viaTailscale.has(req) ? req.headers['tailscale-user-login'] : undefined;
+  if (typeof login === 'string' && login) {
+    if (!sameOrigin(req)) return null;
+    const owner = ownerActor(services), email = (await checkInOwner(services.engine.store.pool))?.email;
+    return [owner.id, email].some(name => name?.toLowerCase() === login.toLowerCase()) ? owner : { id: login, role: 'reader', displayName: login, sessionKind: 'human' };
+  }
+  if (browser && localBrowser(req)) return ownerActor(services);
+  return localRead(req) ? localViewer : null;
 }
 
 const configuredCredential = (services: Services, hash: Buffer) => services.principals.find(p => timingSafeEqual(p.hash, hash));

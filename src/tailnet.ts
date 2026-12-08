@@ -22,3 +22,23 @@ export const servesInstall = (address: string, proxy: string | undefined, port: 
   } catch { /* not a URL */ }
   return !!proxy?.startsWith('unix:') && address.slice(address.lastIndexOf(':') + 1) === port;
 };
+
+type Tailscale = (args: string[]) => Promise<string>;
+const tailscaleCli: Tailscale = async args => (await promisify(execFile)('tailscale', args, { encoding: 'utf8', timeout: 30_000 })).stdout;
+/**
+ * GY-5349: on upgrade, move this install's tailnet mapping from its loopback PORT to its serve SOCKET, the one
+ * place Tailscale-User-Login is trusted, so tailnet browsers sign in without a token. One line, or null when nothing moved.
+ */
+export async function pointServeAtSocket(port: string, socket: string, tailscale: Tailscale = tailscaleCli): Promise<string | null> {
+  let status: ServeStatus;
+  try { status = JSON.parse(await tailscale(['serve', 'status', '--json'])) ?? {}; } catch { return null; }
+  const moved: string[] = [];
+  for (const [address, web] of Object.entries(status.Web ?? {})) {
+    const proxies = Object.values(web?.Handlers ?? {}).map(handler => handler?.Proxy), servedPort = address.slice(address.lastIndexOf(':') + 1);
+    if (!proxies.length || !proxies.every(proxy => servesInstall(address, proxy, port)) || proxies.every(proxy => proxy === `unix:${socket}`)) continue;
+    const flag = status.TCP?.[servedPort]?.HTTPS ? `--https=${servedPort}` : `--http=${servedPort}`;
+    try { await tailscale(['serve', '--bg', flag, `unix:${socket}`]); moved.push(servedPort); }
+    catch (error: any) { return `tailscale serve ${flag} unix:${socket} did not finish (${String(error?.stderr || error?.message || error).trim().split('\n')[0]}); tailnet browsers still need a token until you run it.`; }
+  }
+  return moved.length ? `The tailnet now reaches the dashboard through its serve socket (port ${moved.join(', ')}), so tailnet browsers need no token.` : null;
+}

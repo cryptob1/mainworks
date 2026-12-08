@@ -40,8 +40,9 @@ test('e2e:master-page-terminal — the operator types into the master pane live;
   const calls = async () => (await readFile(log, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
   const rows = (page: Page) => page.locator('.xterm-rows');
   try {
-    // Unauthenticated, or with a token nobody holds, the handshake is refused before any upgrade.
-    expect(await handshake(url)).toBe(401);
+    // With no token, a client that is no browser is the local viewer, who may not open the pane (GY-5349); a
+    // token nobody holds is refused as unauthenticated. Each is refused before any upgrade.
+    expect(await handshake(url)).toBe(403);
     expect(await handshake(url, 'not-a-token')).toBe(401);
 
     // The operator signs in from a link straight to the Lead's live session and sees the master's screen.

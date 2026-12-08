@@ -48,7 +48,7 @@ The first install serves at `127.0.0.1:4310`, each next one takes the first free
 
 ## Signing in
 
-Each install has its own sign-in; one signs you in to no other. Sign in with the one-time link `up` prints, or `mainworks login` for a fresh one.
+A browser opens the dashboard without signing in. On the server itself you are the owner; on the tailnet, your Tailscale login says who you are: the owner's (the `mainworks config owner` email) acts as the owner, anyone else reads. To require sign-in anyway, set `MAINWORKS_REQUIRE_BROWSER_TOKEN=true`; then sign in with the one-time link `up` prints, or `mainworks login` for a fresh one. Each install has its own sign-in; one signs you in to no other.
 
 ## The missing desktop keyring
 

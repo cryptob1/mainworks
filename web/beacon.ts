@@ -17,10 +17,11 @@ export const faultPage = (view: string) => { page = view; };
 export const faultVersion = (commit: string | null | undefined) => { if (commit) version ??= commit; };
 
 function report(kind: Kind, detail: string) {
+  // Any session reports, a tokenless browser with it (GY-5349): the control plane names who did.
   const token = storedToken(), key = `${token}\n${page}\n${kind}`;
-  if (!token || sent.has(key)) return;
+  if (sent.has(key)) return;
   sent.add(key);
-  void fetch(endpoint, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ route: page, kind, detail, version }) })
+  void fetch(endpoint, { method: 'POST', headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), 'Content-Type': 'application/json' }, body: JSON.stringify({ route: page, kind, detail, version }) })
     .then(response => { if (!response.ok) throw response.status; }, () => { throw 0; })
     // A report the control plane did not take may be sent again by a later repeat, a minute on.
     .catch(() => setTimeout(() => { sent.delete(key); }, 60_000));

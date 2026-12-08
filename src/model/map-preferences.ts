@@ -16,3 +16,9 @@ export type MapPreference = z.infer<typeof mapPreferenceSchema>;
 
 /** What a viewer who has not chosen sees: Frontier, in 3D. */
 export const DEFAULT_MAP_PREFERENCE: MapPreference = Object.freeze({ theme: 'frontier', view: '3d' }) as MapPreference;
+
+/**
+ * GY-5349: whose choice is kept for the next visit. A session holding a token, or a tokenless browser the
+ * server made the owner; a viewer's lasts the visit.
+ */
+export const keepsMapLook = (token: string, role: unknown) => !!token || role === 'admin';

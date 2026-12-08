@@ -62,7 +62,7 @@ test('unit:incidents-from-status — held accounts fire above a quarter; busy or
   // Above a quarter held (broken, logged out, failed smoke, or held from worker) fires with Open accounts.
   const [broken] = incidentsFromStatus({ fleet: { accounts: [account('a', { quota: 'broken' }), account('b', { loggedIn: false }), account('c'), account('d')] } }, [], now);
   assert.equal(broken.kind, 'accounts');
-  assert.equal(broken.broke, '2 of 4 Builder accounts are held, so the team runs slower.');
+  assert.equal(broken.broke, '2 of 4 Builder accounts are unavailable (1 failing, 1 signed out), so the team runs slower.');
   assert.equal(broken.action?.label, 'Open accounts');
   assert.deepEqual(kinds({ fleet: { accounts: [account('a', { smoke: { result: 'fail' } }), account('b', { held: [{ role: 'worker' }] }), account('c')] } }), ['accounts']);
   // Exhausted with a known future reset heals itself; an unknown reset window still asks for Open accounts.

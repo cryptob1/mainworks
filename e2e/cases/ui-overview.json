@@ -6,7 +6,7 @@
   "target": "any",
   "required": false,
   "steps": [
-    {"kind": "command", "name": "while a verified deploy waits, the Overview's release line names the wait and its holder, never a fix for the release check (GY-5148)", "run": "test ! -e tests/overview-names-deploy-wait.test.ts || node --import tsx tests/helpers/run-tests.ts tests/overview-names-deploy-wait.test.ts tests/deploy-wait-line.test.ts", "timeoutSeconds": 300},
+    {"kind": "command", "name": "while a verified deploy waits, the Overview's release line names the wait and its holder, never a fix for the release check (GY-5148); any other delay names its revert, bisect, failing check, hold or slot wait (GY-5388)", "run": "test ! -e tests/overview-names-deploy-wait.test.ts || node --import tsx tests/helpers/run-tests.ts tests/overview-names-deploy-wait.test.ts tests/deploy-wait-line.test.ts tests/overview-release-delayed-names-cause.test.ts", "timeoutSeconds": 300},
     { "kind": "command", "name": "Overview browser contract", "run": "npm run test:browser -- browser-tests/ui-overview.spec.ts", "timeoutSeconds": 1800}
   ]
 }

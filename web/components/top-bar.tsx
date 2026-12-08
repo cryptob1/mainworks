@@ -278,6 +278,16 @@ export function ThemeButton() {
   return <button type="button" className="text-button theme-button" aria-label={`Switch theme to ${theme === 'night' ? 'Daylight' : 'Night Yard'}`} title="Night Yard is the default look; Daylight is the light one" onClick={() => setTheme(theme === 'night' ? 'daylight' : 'night')}>{theme === 'night' ? '☀ Daylight' : '☾ Night Yard'}</button>;
 }
 
+/**
+ * GY-5349: the one sign-in button (the account menu and Settings › More). A stored token signs out. A browser
+ * the server left a viewer, holding no token, may sign in for more. A tokenless owner is signed in already, as
+ * the owner, and has no session to end, so nothing is offered.
+ */
+export function SessionButton({ token, status, signOut }: Pick<Dashboard, 'token' | 'status' | 'signOut'>) {
+  const action = token ? 'Sign out' : status?.actor?.role === 'admin' ? null : 'Sign in';
+  return action ? <button type="button" className="text-button" onClick={signOut}>{action}</button> : null;
+}
+
 /** GY-3598: the Mainworks product mark from the approved prototype, reading the active theme tokens. */
 function MainworksMark() {
   return <svg className="brand-mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="30" height="30" fill="none" aria-hidden="true">
@@ -370,7 +380,7 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
       <div className="account-menu-panel">
         {actor && <span className="signed-in" title="Signed in as">{[actor.displayName, roleName(actor.role)].filter(Boolean).join(' · ')}</span>}
         <ThemeButton/>
-        <button type="button" className="text-button" onClick={signOut}>{dashboard.token ? 'Sign out' : 'Sign in'}</button>
+        <SessionButton token={dashboard.token} status={status} signOut={signOut}/>
       </div>
     </details>
   </header>;

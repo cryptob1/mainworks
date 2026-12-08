@@ -712,7 +712,7 @@ test('e2e:ui-lead — GY-5223: at 390 px the status pill is one line and its Car
 
 // GY-5250: a release check whose in-flight wait for test slots is most of its run shows on the Overview
 // as waiting for test slots with the minutes waited and what holds them; a failing check on main still says to fix it.
-test('e2e:ui-lead — a release check waiting most of its run for test slots says so on the Overview, while a failing check still says to fix it', async ({ page, context }, testInfo) => {
+test('e2e:ui-lead — a release check waiting most of its run for test slots says so on the Overview, while a held check names its hold', async ({ page, context }, testInfo) => {
   test.setTimeout(180_000);
   page.setDefaultTimeout(15_000);
   const scratch = await temporaryDirectory('overview-slot-wait'), a = 'a'.repeat(40), b = 'b'.repeat(40), c = 'c'.repeat(40), repository = 'fixture/shop';
@@ -758,9 +758,9 @@ test('e2e:ui-lead — a release check waiting most of its run for test slots say
       }
     }
 
-    // Failing check on main: still says to fix the release check on main.
+    // Held on main: names the hold's reason (GY-5388).
     await writeGateRecord(gateRecordPath(root), { ...baseGate, inFlight: null, held: { tip: c, reason: 'the batch failed its test check', at: startedAt } });
-    await expect(await openRecovery('test-human-operator')).toHaveText('Fix the release check on main so finished work can go live');
+    await expect(await openRecovery('test-human-operator')).toHaveText('the batch failed its test check');
   } finally {
     restore();
     await plane.close();

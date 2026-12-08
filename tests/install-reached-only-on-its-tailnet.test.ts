@@ -28,9 +28,13 @@ async function sources(dir: string): Promise<string[]> {
   return (await Promise.all(entries.map(entry => entry.isDirectory() ? sources(join(dir, entry.name)) : [join(dir, entry.name)]))).flat();
 }
 
-/** One GET over the install's serve socket, as `tailscale serve` proxies the tailnet to it. */
-const overSocket = (socketPath: string, path: string, headers: Record<string, string>) => new Promise<number>((resolve, reject) => {
-  const req = request({ socketPath, path, headers: { Host: 'yard.tail-test.ts.net:4310', ...headers } }, res => { res.resume(); resolve(res.statusCode ?? 0); });
+/** One GET over the install's serve socket, as `tailscale serve` proxies the tailnet to it: its status and JSON body. */
+const overSocket = (socketPath: string, path: string, headers: Record<string, string>) => new Promise<{ status: number; body: any }>((resolve, reject) => {
+  const req = request({ socketPath, path, headers: { Host: 'yard.tail-test.ts.net:4310', ...headers } }, res => {
+    const chunks: Buffer[] = [];
+    res.on('data', chunk => chunks.push(chunk));
+    res.on('end', () => resolve({ status: res.statusCode ?? 0, body: JSON.parse(Buffer.concat(chunks).toString('utf8') || 'null') }));
+  });
   req.on('error', reject);
   req.end();
 });
@@ -66,9 +70,12 @@ test('e2e:install-reached-only-on-its-tailnet — no public link, invite or team
     const status = (await as(install.operator, 'status')).body;
     assert.equal('publicLink' in status, false, 'status has no public link');
 
-    // AC-2: a Tailscale login on the serve socket is nobody: the tailnet reaches the install, and the owner still signs in.
-    assert.equal(await overSocket(join(directory, 'serve.sock'), '/api/status', { 'Tailscale-User-Login': 'ana@example.com' }), 401, 'a Tailscale login header admits no one');
-    assert.equal(await overSocket(join(directory, 'serve.sock'), '/api/status', { Authorization: `Bearer ${install.operator}` }), 200, 'the owner reaches the install over the tailnet');
+    // GY-5349: the tailnet reaches the install through Tailscale's own login, so nobody needs a token there:
+    // anyone else on the tailnet reads, a request with no login is nobody, and the owner's token still works.
+    const guest = await overSocket(join(directory, 'serve.sock'), '/api/status', { 'Tailscale-User-Login': 'ana@example.com' });
+    assert.deepEqual([guest.status, guest.body.actor?.role], [200, 'reader'], 'a Tailscale login reads over the tailnet with no token');
+    assert.equal((await overSocket(join(directory, 'serve.sock'), '/api/status', {})).status, 401, 'a request with no Tailscale login admits no one');
+    assert.equal((await overSocket(join(directory, 'serve.sock'), '/api/status', { Authorization: `Bearer ${install.operator}` })).status, 200, 'the owner reaches the install over the tailnet');
     phase('routes-and-socket:done');
 
     // AC-1: up shares the install with tailscale serve on its own port, never Funnel, and no source runs Funnel.

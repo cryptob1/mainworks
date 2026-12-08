@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { Engine } from '../engine.js';
 import { Refusal, demand, type Principal } from '../model.js';
 import { Next, Sent, matchRoute, requestFailure, type RouteContext, type RouteModule } from './routes.js';
-import { assembleServices, authenticate, configuredActor, confinedLaneProducer, laneProducerScope, localRead, operatorAgentRouteGuard, operatorVisible, type ServerOptions } from './auth.js';
+import { assembleServices, authenticate, browserActor, configuredActor, confinedLaneProducer, laneProducerScope, operatorAgentRouteGuard, viaTailscale, operatorVisible, type ServerOptions } from './auth.js';
 import { type Credential } from './principals.js';
 import { loopStateRoutes } from './routes/loop-state.js';
 import { mapPreferenceRoutes } from './routes/map-preferences.js';
@@ -97,7 +97,7 @@ export function server(engine: Engine, credentials: Credential[], options: Serve
       const lane = url.pathname.startsWith('/api/') ? configuredActor(services, req.headers.authorization) : null;
       if (!(lane && confinedLaneProducer(lane)) && await dispatch(publicRoutes)) return;
       if (url.pathname.startsWith('/api/')) {
-        context.actor = await authenticate(services, req.headers.authorization, services.repository, req.method, url.pathname, localRead(req));
+        context.actor = await authenticate(services, req.headers.authorization, services.repository, req.method, url.pathname, await browserActor(services, req));
         if (await dispatch([laneProducerScope, reporterScope, caretakerScope, ...apiRoutes])) return;
         return send(404, { error: 'Route not found' });
       }
@@ -114,12 +114,12 @@ export function server(engine: Engine, credentials: Credential[], options: Serve
   http.on('upgrade', (req, socket) => { terminalUpgrade(services, req, socket).catch(error => { console.error(requestFailure(req.method, req.url, error)); socket.destroy(); }); });
   /**
    * GY-3486: the serve socket `tailscale serve` proxies the tailnet to (up.ts). Its requests run through
-   * this server's own handlers and authenticate like any other.
+   * this server's own handlers, marked as tailscaled's, so Tailscale's identity header is trusted there alone (GY-5349).
    */
   const serveSocket = async (path: string): Promise<Server> => {
     await rm(path, { force: true });
-    const socket = createServer((req, res) => http.emit('request', req, res));
-    socket.on('upgrade', (req, stream, head) => http.emit('upgrade', req, stream, head));
+    const socket = createServer((req, res) => { viaTailscale.add(req); http.emit('request', req, res); });
+    socket.on('upgrade', (req, stream, head) => { viaTailscale.add(req); http.emit('upgrade', req, stream, head); });
     await new Promise<void>((resolve, reject) => { socket.once('error', reject); socket.listen(path, () => resolve()); });
     await chmod(path, 0o600);
     return socket;

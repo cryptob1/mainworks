@@ -161,8 +161,8 @@ test('integration:dashboard-navigation — seven destinations (Overview, Work, G
   // Admin-only pages are hidden from reader and worker sessions, even when configured.
   const configured = { validation: true, releases: true, automation: true, scenarios: true };
   const rows = (d: Dashboard, view: string) => [...markup(createElement(SettingsPage, { ...d, view })).matchAll(/class="settings-label">([^<]+)</g)].map(match => match[1]);
-  assert.deepEqual(rows(dashboard({}, 'admin', configured), 'guide'), ['Setup', 'Access for people', 'Slack', 'Operator automation', 'Help', 'SRE actions', 'Pause team', 'Theme and sign out']);
-  assert.deepEqual(rows(dashboard({}, 'reader', configured), 'guide'), ['Access for people', 'Help', 'Pause team', 'Theme and sign out'], 'a reader sees no Setup, Slack, automation or SRE switch');
+  assert.deepEqual(rows(dashboard({}, 'admin', configured), 'guide'), ['Setup', 'Access for people', 'Slack', 'Operator automation', 'Help', 'SRE actions', 'Pause team', 'Theme and account']);
+  assert.deepEqual(rows(dashboard({}, 'reader', configured), 'guide'), ['Access for people', 'Help', 'Pause team', 'Theme and account'], 'a reader sees no Setup, Slack, automation or SRE switch');
   assert.deepEqual(rows(dashboard({}, 'reader', configured), 'environments'), ['Environments'], 'a reader sees no Release settings');
   for (const role of ['reader', 'worker']) assert.ok(!visibleViews(dashboard({}, role, configured)).some(view => view.adminOnly), role);
   // A feature with nothing configured is hidden, not rendered as an empty explainer; an unknown one stays.

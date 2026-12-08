@@ -9,7 +9,7 @@ import { herdrTarget } from '../master/herdr.js';
 import { terminalStream, terminalSessionReader, type TerminalRequest } from '../master/terminal-session.js';
 import { maxUploadBytes, saveInboxFile } from '../master/inbox.js';
 import { loadMasterConfig } from '../master/config.js';
-import { authenticate } from './auth.js';
+import { authenticate, browserActor } from './auth.js';
 import type { Services } from './routes.js';
 
 /** The history event each line a human types into the master's pane is recorded as. */
@@ -148,7 +148,7 @@ export async function terminalUpgrade(services: Services, req: IncomingMessage, 
   if (url.pathname !== '/api/terminal') return refuse(socket, 404, 'Not Found');
   const [protocol, token = ''] = String(req.headers['sec-websocket-protocol'] ?? '').split(',').map(part => part.trim());
   let actor: Principal;
-  try { actor = await authenticate(services, `Bearer ${token}`, services.repository); } catch { return refuse(socket, 401, 'Unauthorized'); }
+  try { actor = await authenticate(services, `Bearer ${token}`, services.repository, undefined, '', await browserActor(services, req)); } catch { return refuse(socket, 401, 'Unauthorized'); }
   if (!canViewMasterPane(actor)) return refuse(socket, 403, 'Forbidden');
   const panes = loopPanesRegistry(services.engine).latest, pane = panes?.master ?? null;
   const control = actor.role === 'admin' && actor.sessionKind === 'human';

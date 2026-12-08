@@ -14,7 +14,7 @@ import { DeliveryDefaults } from '../components/delivery-slices';
 import { WhereItRuns } from '../components/where-it-runs';
 import { CheckInOwner } from '../components/check-in-owner';
 import { SreActionSwitch } from '../components/sre-actions';
-import { PauseTeamButton, ThemeButton, teamPause } from '../components/top-bar';
+import { PauseTeamButton, SessionButton, ThemeButton, teamPause } from '../components/top-bar';
 import { workersView } from '../workers-view';
 
 export const settingTabs = ['Workers', 'Costs', 'Accounts', 'Delivery', 'More'] as const;
@@ -79,7 +79,7 @@ export const settingRows: readonly SettingRow[] = [
   // GY-5034: the owner's off switch for SRE actions.
   { id: 'sre', label: 'SRE actions', tab: 'More', visible: owner, bare: true, render: d => <SreActionSwitch api={d.api}/> },
   { id: 'pause', label: 'Pause team', tab: 'More', bare: true, status: d => teamPause(d.status).paused ? 'Paused' : 'Running', render: d => <div className="panel"><PauseTeamButton {...d}/></div> },
-  { id: 'look', label: 'Theme and sign out', tab: 'More', bare: true, render: d => <div className="panel settings-actions"><ThemeButton/><button type="button" className="text-button" onClick={d.signOut}>{d.token ? 'Sign out' : 'Sign in'}</button></div> },
+  { id: 'look', label: 'Theme and account', tab: 'More', bare: true, render: d => <div className="panel settings-actions"><ThemeButton/><SessionButton {...d}/></div> },
 ];
 
 /** Show ADDRESS in the location bar without a page load. */

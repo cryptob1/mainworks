@@ -37,7 +37,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     await heading(page, 'Settings');
     await expect(settingsTabs(page).getByRole('tab')).toHaveText(['Workers', 'Costs', 'Accounts', 'Delivery', 'More']);
     await settingsTabs(page).getByRole('tab', { name: 'More' }).click();
-    await expect(rowLabels(page)).toHaveText(['Setup', 'Access for people', 'Slack', 'Operator automation', 'Help', 'SRE actions', 'Pause team', 'Theme and sign out']);
+    await expect(rowLabels(page)).toHaveText(['Setup', 'Access for people', 'Slack', 'Operator automation', 'Help', 'SRE actions', 'Pause team', 'Theme and account']);
     await openSetting(page, 'setup');
     await heading(page, 'Set up Mainworks');
     await openSetting(page, 'automation');
@@ -90,7 +90,7 @@ test('e2e:settings-navigation — identities without the permission gain no conf
   await entry(page, 'Settings');
   await heading(page, 'Settings');
   await settingsTabs(page).getByRole('tab', { name: 'More' }).click();
-  await expect(rowLabels(page)).toHaveText(['Access for people', 'Help', 'Pause team', 'Theme and sign out']);
+  await expect(rowLabels(page)).toHaveText(['Access for people', 'Help', 'Pause team', 'Theme and account']);
   await settingsTabs(page).getByRole('tab', { name: 'Delivery' }).click();
   await expect(rowLabels(page)).toHaveText(['Environments']);
   await expect(page.getByRole('button', { name: 'Open the first-run Setup checklist' })).toHaveCount(0);
@@ -104,7 +104,7 @@ test('e2e:settings-navigation — a worker has no admin configuration controls',
   await entry(page, 'Settings');
   await expect(rowLabels(page)).toHaveText(['Agent sessions']);
   await settingsTabs(page).getByRole('tab', { name: 'More' }).click();
-  await expect(rowLabels(page)).toHaveText(['Help', 'Pause team', 'Theme and sign out']);
+  await expect(rowLabels(page)).toHaveText(['Help', 'Pause team', 'Theme and account']);
   await entry(page, 'Delivery');
   // An empty test-case library is the admin's to fill, so a worker sees no Test cases tab (GY-3485).
   await expect(tabs(page).getByRole('button', { name: 'Test cases', exact: true, includeHidden: true })).toHaveCount(0);

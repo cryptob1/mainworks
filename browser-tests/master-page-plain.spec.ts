@@ -98,7 +98,7 @@ test('e2e:master-page-plain — blockers and the terminal first, install message
       }
       expect(await page.evaluate(() => document.scrollingElement!.scrollWidth <= innerWidth), `no horizontal scroll at ${width} px`).toBe(true);
 
-      // A viewer reads 'View only' on the Live session tab; signed out reads 'Sign in to see the terminal.'
+      // A viewer reads 'View only' on the Live session tab; a browser with no token is the owner (GY-5349).
       const viewer = await context.newPage();
       await viewer.addInitScript(() => sessionStorage.setItem('mainworks-token', 'test-reader'));
       await viewer.goto(`${url}/#master/live`);
@@ -113,10 +113,16 @@ test('e2e:master-page-plain — blockers and the terminal first, install message
       await context.close();
     }
 
-    const signedOut = await browser.newPage(); await serveXterm(signedOut);
-    await signedOut.goto(`${url}/#master/live`);
-    await expect(signedOut.getByText('Sign in to see the terminal.')).toBeVisible(settled);
-    await signedOut.close();
+    // GY-5349: a browser on this machine holds no token and needs none: it is the owner, it types here, and
+    // nothing asks it to sign in or offers a sign-out.
+    const owner = await browser.newPage(); await serveXterm(owner);
+    await owner.goto(`${url}/#master/live`);
+    await expect(owner.locator('.live-terminal')).toHaveAttribute('data-terminal', 'control', settled);
+    await expect(owner.getByText('Sign in to see the terminal.')).toHaveCount(0);
+    await owner.locator('details.account-menu > summary').click();
+    await expect(owner.locator('.account-menu-panel .signed-in')).toContainText('Owner', settled);
+    await expect(owner.locator('.account-menu-panel').getByRole('button', { name: /^Sign (in|out)$/ })).toHaveCount(0);
+    await owner.close();
   } finally {
     const ended = once(child, 'exit'); child.send('stop'); await ended;
     await database.close(); await rm(site, { recursive: true, force: true });

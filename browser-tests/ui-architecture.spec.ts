@@ -333,6 +333,9 @@ test('e2e:ui-architecture — GY-5166: the real repository\'s graph draws within
   // As on the live install, the loop has posted a graph after each of the last 1000 merges to main.
   const map = await architectureWorld(context, 'ui-architecture-real-size', real, 1000);
   const { world } = map;
+  // GY-5395: nobody renews these claims, as the loop would; the last Working here check runs minutes after them, so each
+  // lease outlasts the test's whole budget rather than the engine's 120 s, which lapsed the earliest Builders under load.
+  world.engine.leaseSeconds = 3600;
   /** The page's reads of one /api path from now until `off()`: how many, and a wait for the first. */
   const reads = (path: string) => {
     let count = 0, firstAt = 0;

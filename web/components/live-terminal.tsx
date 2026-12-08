@@ -61,7 +61,8 @@ const loadTerminal = () => loading ??= new Promise((done, fail) => {
  * The master pane's live terminal (GY-3211), over the control plane's /api/terminal WebSocket; workers
  * run headless and show their run log on the item page instead (GY-3259). The server decides who may type —
  * the operator or an invited maintainer, on the master's pane — and says so in its first message; everyone else
- * watches. Unmounting closes the socket, which detaches without stopping the pane.
+ * watches. A stored token rides as the second subprotocol; with none the server goes by the browser itself
+ * (GY-5349) and words its own refusal. Unmounting closes the socket, which detaches without stopping the pane.
  */
 export default function LiveTerminal({ token, label, onSession, handle }: { token: string; label: string; onSession?: (session: Session | null, mode: string, reason: string) => void; handle?: (api: TerminalHandle | null) => void }) {
   const host = useRef<HTMLDivElement>(null);
@@ -77,7 +78,6 @@ export default function LiveTerminal({ token, label, onSession, handle }: { toke
   useEffect(() => { reported.current?.(session, state, reason); }, [session, state, reason]);
   useEffect(() => {
     setSession(null); setReason(''); setState('connecting'); setHistoryReady(false);
-    if (!token) { setReason('Sign in to see the terminal.'); setState('refused'); return; }
     let live = true, stop = () => {};
     loadTerminal().then(Terminal => {
       if (!live) return;
@@ -135,7 +135,8 @@ export default function LiveTerminal({ token, label, onSession, handle }: { toke
         writable = false; setHistoryReady(false);
         let opened = false, established = false, refused = false;
         const query = new URLSearchParams({ cols: String(terminal.cols), rows: String(terminal.rows) });
-        const attempt = socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/terminal?${query}`, ['mainworks', token]);
+        // With no stored token the server names this browser itself (GY-5349: the owner here, a Tailscale login on the tailnet).
+        const attempt = socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/terminal?${query}`, token ? ['mainworks', token] : ['mainworks']);
         socket.binaryType = 'arraybuffer';
         // GY-4404: an attempt whose upgrade is never answered is closed and retried, never waited on for
         // good: nothing else ever closes it, so the terminal sat at 'reconnecting' after a drop.
@@ -207,7 +208,7 @@ export default function LiveTerminal({ token, label, onSession, handle }: { toke
           // Browsers hide HTTP upgrade refusal details. Distinguish an unavailable
           // terminal from an offline server before deciding whether to retry.
           if (!opened) {
-            const response = await fetch('/api/status', { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(1500) }).catch(() => null);
+            const response = await fetch('/api/status', { headers: token ? { Authorization: `Bearer ${token}` } : {}, signal: AbortSignal.timeout(1500) }).catch(() => null);
             if (!live) return;
             if (response && response.status < 500) {
               // A socket that failed while the network was down answers this check once it is back,

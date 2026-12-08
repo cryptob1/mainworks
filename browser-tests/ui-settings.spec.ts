@@ -20,7 +20,7 @@ const rows: Record<Tab, { label: string; owner?: boolean }[]> = {
   Costs: [{ label: 'Spend and usage' }],
   Accounts: [{ label: 'Provider accounts' }],
   Delivery: [{ label: 'Release settings', owner: true }, { label: 'Environments' }],
-  More: [{ label: 'Setup', owner: true }, { label: 'Access for people' }, { label: 'Slack', owner: true }, { label: 'Operator automation', owner: true }, { label: 'Help' }, { label: 'SRE actions', owner: true }, { label: 'Pause team' }, { label: 'Theme and sign out' }],
+  More: [{ label: 'Setup', owner: true }, { label: 'Access for people' }, { label: 'Slack', owner: true }, { label: 'Operator automation', owner: true }, { label: 'Help' }, { label: 'SRE actions', owner: true }, { label: 'Pause team' }, { label: 'Theme and account' }],
 };
 
 /** Every route the replaced pages served (inventoried in the GY-4959 commit), the tab it opens and the row it unfolds. */
@@ -189,7 +189,7 @@ for (const width of [1280, 390]) {
       await pause.click();
       await expect.poll(concurrency, { timeout: 20_000 }).toBe(2);
       await expect(row(page, 'Pause team').locator('.settings-status')).toHaveText('Running', { timeout: 20_000 });
-      const look = await openRow(page, 'Theme and sign out');
+      const look = await openRow(page, 'Theme and account');
       const theme = await page.evaluate(() => document.documentElement.dataset.theme ?? '');
       await look.getByRole('button', { name: /Switch theme/ }).click();
       expect(await page.evaluate(() => document.documentElement.dataset.theme ?? '')).not.toBe(theme);
@@ -239,7 +239,7 @@ for (const width of [1280, 390]) {
       ];
       for (const [path, body] of refused) expect((await call('test-viewer', path, body)).status, `viewer POST ${path}`).toBe(403);
       for (const path of ['slack', 'principals']) expect((await call('test-viewer', path)).status, `viewer GET ${path}`).toBe(403);
-      const viewerLook = await openRow(page, 'Theme and sign out');
+      const viewerLook = await openRow(page, 'Theme and account');
       const viewerTheme = await page.evaluate(() => document.documentElement.dataset.theme ?? '');
       await viewerLook.getByRole('button', { name: /Switch theme/ }).click();
       expect(await page.evaluate(() => document.documentElement.dataset.theme ?? '')).not.toBe(viewerTheme);

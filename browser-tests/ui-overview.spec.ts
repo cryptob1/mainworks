@@ -491,16 +491,17 @@ test('e2e:ui-overview — a verified deploy waiting in the deploy watch is what 
       await expect(details).not.toContainText('Fix the release check');
       await widthsFit(token);
     }
-    // The check ends and the tip deploys: the release check is still trying, so the line asks for it again.
+    // The check ends and the tip deploys: the release check is still running the next batch, so the line says so (GY-5388).
     check.release();
     expect(await pass()).toBe('deployed');
-    await expect(await openRecovery('test-human-operator')).toHaveText('Fix the release check on main so finished work can go live');
+    await expect(await openRecovery('test-human-operator')).toHaveText('The release check is still running; finished work goes live once it passes');
+    await expect(page.locator('[data-overview-alert]')).toContainText('Release delayed: release check still running');
     await widthsFit('deployed');
   } finally { check.release(); await plane.close(); restore(); }
 });
 
 // GY-5347: Overview at 1024/1280/1440px with a long Caretaker fault pill ('Reconnecting… · Caretaker: 7 faults'),
-// all 5 stat cards, a bottleneck banner without a timestamp ('Builder accounts held'), and /api/flow retry on reconnect.
+// all 5 stat cards, a bottleneck banner naming the accounts' state with its age ('Builder accounts failing · 0m'), and /api/flow retry on reconnect.
 test('e2e:ui-overview — mid-desktop widths fit without clipping, omit Age unknown, and retry flow on reconnect', async ({ page, context }) => {
   test.setTimeout(120_000);
   page.setDefaultTimeout(15_000);
@@ -513,7 +514,7 @@ test('e2e:ui-overview — mid-desktop widths fit without clipping, omit Age unkn
   });
   try {
     // Register two broken Builder accounts so 'Pause team' is enabled, fleet.attention adds 2 faults,
-    // and overviewBottleneck produces 'Builder accounts held' with at: null.
+    // and overviewBottleneck names them 'Builder accounts failing', aged from their observation (GY-5378).
     await apiOk(plane.url, 'test-human-operator', 'agent-registry/apply', {
       body: {
         runtimes: [proposedRuntimes.find(runtime => runtime.name === 'claude')!],
@@ -565,7 +566,7 @@ test('e2e:ui-overview — mid-desktop widths fit without clipping, omit Age unkn
 
     const alert = page.locator('[data-overview-alert]');
     await expect(alert).toBeVisible();
-    await expect(alert).toContainText('Builder accounts held');
+    await expect(alert).toContainText('Builder accounts failing · ');
     await expect(alert).not.toContainText('Age unknown');
 
     for (const [width, height] of [[900, 800], [1024, 800], [1280, 800], [1440, 900]]) {

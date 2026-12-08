@@ -32,7 +32,7 @@ import { appRelease } from '../../app-url.js';
 import { thisWeekReport } from '../../project-memory.js';
 import { currentMergeStep } from '../../model/merge-ledger.js';
 import { codeSizeSummary, gateRecordPath, readGateRecord } from '../../batch-gate.js';
-import { releaseCheckNotice } from '../../batch-gate-status.js';
+import { gateInFlightSummary, releaseCheckNotice } from '../../batch-gate-status.js';
 import { boundedSnapshot, workDocument } from '../../store/bounded-snapshot.js';
 import { snapshotPage } from '../../store/paged-snapshot.js';
 import { pipelineItems, pipelineTime } from '../../pipeline-speed.js';
@@ -150,11 +150,14 @@ export const statusRoutes = defineRoutes('status', [
         deploys: gate?.deploy ?? null,
         // GY-5163: each merge the batch gate judged, by item, verified or reverted, for each item's stage strip.
         gateMerges: gate?.repository?.toLowerCase() === repository?.toLowerCase() ? gate?.merges ?? [] : [],
-        // GY-3601, GY-4934, GY-5250: since when the release check on main has tried without passing, any bisect-ended notice, and a green in-flight check's slot-wait timing, for Home.
-        releaseCheck: ((since, note, flight) => since || note ? { ...(since ? { since } : {}), ...(note ? { note } : {}), ...(flight ? { startedAt: flight.startedAt, waitedMs: flight.waitedMs ?? 0 } : {}) } : null)(
+        // GY-3601, GY-4934, GY-5250, GY-5388: since when the release check on main has tried without passing, any bisect-ended notice,
+        // the in-flight check's slot-wait timing, live step and failing checks, and a hold's reason, for Home to name the cause.
+        releaseCheck: ((since, note, flight) => since || note ? { ...(since ? { since } : {}), ...(note ? { note } : {}),
+          ...(flight ? { startedAt: flight.startedAt, waitedMs: flight.waitedMs ?? 0, step: gateInFlightSummary(flight)?.step ?? null, failing: [...new Set(Object.values(flight.results ?? {}).flat())].sort() } : {}),
+          ...(gate?.held ? { held: gate.held.reason } : {}) } : null)(
           releaseCheckSince(gate, visibleWork),
           releaseCheckNotice(gate),
-          gate?.inFlight && !gate.held && !Object.values(gate.inFlight.results ?? {}).some(failed => failed.length > 0) ? gate.inFlight : null,
+          gate?.held ? null : gate?.inFlight ?? null,
         ),
         // GY-3850: who every commit is authored by, for Settings and the attention line while none is named.
         owner: (owner => owner && { name: owner.name, email: owner.email })(await checkInOwner(engine.store.pool)),

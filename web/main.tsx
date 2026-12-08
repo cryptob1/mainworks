@@ -120,6 +120,8 @@ function App() {
           const response = await fetch(`/api/${path}`, { headers: { Authorization: `Bearer ${token}`, 'X-Mainworks-View': 'dashboard', 'X-Mainworks-Day-Start': String(new Date().setHours(0, 0, 0, 0)) }, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) });
           // GY-4072: only the server saying the session ended drops it; a refusal shows its reason, anything else reconnects.
           if (await endedSession(response)) throw Object.assign(new Error(SESSION_ENDED), { unauthorized: true });
+          // GY-5349: a browser holding no token that the server now refuses (requireBrowserToken turned on) is asked to sign in.
+          if (!token && response.status === 401) throw Object.assign(new Error(SIGN_IN_NEEDED), { unauthorized: true });
           if (response.status === 403) throw Object.assign(new Error('refused'), { refusal: (await response.json().catch(() => null))?.error });
           if (!response.ok) throw new Error(RECONNECTING);
           return response.json();
