@@ -10,7 +10,7 @@
 import { createHash } from 'node:crypto';
 import { trialLauncher } from './merge-writer/trial-container.js';
 import { dockerProbeLine, helperGuards } from './helper-docker.js';
-import { trialAppArmorProfile } from './merge-writer/trial-apparmor.js';
+import { formerTrialAppArmorProfile, trialAppArmorProfile } from './merge-writer/trial-apparmor.js';
 import { cpuSensorNames, defaultDiskFloorGb, e2eCpuShares, k10tempTctlHotCelsius, minimumTrialContainers, trialCpuShares, trialFaultLine, trialHotCelsius, trialPressureBoundSeconds, trialStartOrder } from './merge-writer/trial-load.js';
 import { sessionNice } from './session-share.js';
 
@@ -254,6 +254,8 @@ def atomic_write(path, data, mode=None, dir_mode=None):
 def valid_rel_path(value): return isinstance(value, str) and bool(value) and not value.startswith('/') and '..' not in value.split('/') and '\\0' not in value
 def mem_total_mb(): return next((int(line.split()[1]) for line in open('/proc/meminfo') if line.startswith('MemTotal:')), 4 << 20) // 1024
 def has_apparmor(): return 'apparmor' in subprocess.run(['docker', 'info', '--format', '{{json .SecurityOptions}}'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout
+# GY-5025: the profile this host loads: this release's, else the one an install under the former name loaded (the same rules under its former name).
+def trial_apparmor(): return next((name for name in ('${trialAppArmorProfile}', '${formerTrialAppArmorProfile}') if os.path.exists('/etc/apparmor.d/' + name)), '${trialAppArmorProfile}')
 def require_run_image(run_dir):
     img = open(os.path.join(run_dir, 'image')).read().strip()
     if not has_image(img): sys.exit('${trialFaultLine}missing image ' + img)
@@ -497,7 +499,7 @@ elif verb == 'run-session':
     name = 'mainworks-session-' + args[0][len('trial-'):]
     create = ['docker', 'create', '-i', '--init', '--name', name, '--user', '1000:0', '--workdir', cwd, '--log-driver', 'none', '--memory', '%dm' % max(1024, mem_total_mb() // 2),
               '--cpu-shares', '${trialCpuShares}', '--pids-limit', '4096', '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges', '--security-opt', 'seccomp=unconfined', '--tmpfs', '/tmp:mode=1777']
-    if has_apparmor(): create += ['--security-opt', 'apparmor=${trialAppArmorProfile}']
+    if has_apparmor(): create += ['--security-opt', 'apparmor=' + trial_apparmor()]
     create += [word for h in homes for word in ('--tmpfs', h + ':uid=1000,gid=0,mode=0700')] + ['--mount', 'type=bind,src=' + os.path.join(run, 'repo') + ',dst=' + cwd]
     create += [word for key, value in sorted(env.items()) for word in ('--env', key + '=' + value)]
     create += ['--entrypoint', '/usr/bin/timeout', require_run_image(run), '--kill-after=10', '${sessionHours}h', 'nice', '-n', '${sessionNice}'] + argv
@@ -561,7 +563,7 @@ else:
         spec = {'image': run_image, 'mounts': [[run, run, False], [scratch, '/var/tmp', False], *extra_mounts], 'network': network,
                 'deadline': min(deadline, int(time.time() * 1000) + 3 * 3600 * 1000), 'docker': os.environ['DOCKER_HOST'], 'user': '1000:0', 'dockerHung': DOCKER_HUNG, 'dockerSeconds': DOCKER_SECONDS,
                 'limits': {'cpus': max(min(4, cores) if verb == 'run-e2e' else 1, min(cpus, cores)), 'pids': 4096},
-                'apparmor': '${trialAppArmorProfile}' if has_apparmor() else None, 'load': load_spec}
+                'apparmor': trial_apparmor() if has_apparmor() else None, 'load': load_spec}
         prelude = ('umask 0002; warm="\${MAINWORKS_WARM_DIR:-/warm}"; if [ ! -e node_modules ] && [ -d /deps/node_modules ]; then ln -sfn /deps/node_modules node_modules; fi; '
             'if [ -d "$warm/compile-cache" ] && [ -z "\${NODE_COMPILE_CACHE:-}" ]; then export NODE_COMPILE_CACHE="$warm/compile-cache"; fi; '
             'if [ -f "$warm/commit" ] && [ -f "$warm/dist/cli.mjs" ]; then   mkdir -p dist; exec 9>dist/.warm-lock; flock 9;   if [ ! -f dist/.warm-done ]; then '

@@ -1,4 +1,3 @@
-import { oldTrialImage } from "../../bin/legacy-names.mjs";
 // The outer trial has a private filesystem, rather than a host Landlock domain:
 // its tests can establish their own mount namespaces before applying Landlock.
 import { chmodSync, existsSync, lstatSync, mkdtempSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
@@ -14,13 +13,13 @@ import { execFileSync } from 'node:child_process';
 import { mkdtemp } from 'node:fs/promises';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { e2eCpuShares, trialAdmission, trialContainerWaiting, trialCpuShares, trialFaultLine, type TrialLoad } from './trial-load.js';
-import { appArmorEnabled, trialAppArmorProfile } from './trial-apparmor.js';
+import { appArmorEnabled, trialAppArmorProfileOnHost } from './trial-apparmor.js';
 import { setting } from '../setting.js';
 import { timedDocker } from '../helper-docker.js';
 import { allowedCpus } from '../reserved-cpus.js';
 import { stateDirectory } from '../install/layout.js';
 
-export const trialContainerImage = 'mainworks-trial:local', legacyTrialContainerImage = oldTrialImage;
+export const trialContainerImage = 'mainworks-trial:local';
 /** GY-3214: where an install names the published trial image it pulled for the release tree at `root`. */
 export const pulledTrialImageFile = (root: string) => join(stateDirectory(root), 'trial-image');
 /** The image trials run: MAINWORKS_TRIAL_IMAGE, else the published image the install pulled for this release, else the one built on this host. */
@@ -83,10 +82,6 @@ if guardian == 0:
     removed = False
     try:
         created = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-        if created.returncode != 0 and spec['image'] == '${trialContainerImage}':
-            lower = (created.stderr or '').lower()
-            if ('unable to find image' in lower or 'no such image:' in lower) and subprocess.run(docker + ['tag', '${legacyTrialContainerImage}', spec['image']], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
-                created = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         if created.returncode != 0:
             if created.stderr:
                 sys.stderr.write(created.stderr)
@@ -144,7 +139,7 @@ finally:
 
 /** The Docker launcher's words: commands run after them in a fresh `mainworks-trial-` container, stopped at `deadline` (epoch ms) when one is given, started once `load` admits it (GY-3189), under the trial AppArmor profile on an AppArmor host (GY-3339). */
 export const trialContainerLaunch = (spec: { image: string; mounts: [string, string, boolean][]; network: string; deadline?: number; load?: TrialLoad }) =>
-  ['/usr/bin/python3', '-I', '-S', '-c', trialLauncher, JSON.stringify({ ...spec, allowedCpus: allowedCpus(), apparmor: appArmorEnabled() ? trialAppArmorProfile : null })];
+  ['/usr/bin/python3', '-I', '-S', '-c', trialLauncher, JSON.stringify({ ...spec, allowedCpus: allowedCpus(), apparmor: appArmorEnabled() ? trialAppArmorProfileOnHost() : null })];
 
 /** The first writable directory is the disposable allocation that owns boundary scratch; `deadline` (epoch ms) is when the trial's container stops. */
 export function trialContainerWords(writable: readonly (string | null)[], dependencies: readonly string[] = [], image = trialImage(), network = 'bridge', deadline?: number, load?: TrialLoad, overlays: readonly [string, string][] = []): string[] {

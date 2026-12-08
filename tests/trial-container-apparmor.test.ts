@@ -2,12 +2,12 @@ import { test } from 'node:test';
 import { withEnv } from './helpers/env.js';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmod,mkdir,readFile,writeFile } from 'node:fs/promises';
+import { chmod,mkdir,readFile,unlink,writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trialContainerLaunch } from '../src/merge-writer/trial-container.js';
-import { trialAppArmorProfile,trialAppArmorProfilePath } from '../src/merge-writer/trial-apparmor.js';
+import { formerTrialAppArmorProfile,trialAppArmorProfile,trialAppArmorProfilePath,trialAppArmorProfileOnHost,trialAppArmorProfileText } from '../src/merge-writer/trial-apparmor.js';
 import { provisionTrialAppArmor,trialAppArmorPlan } from '../src/install/trial-image.js';
 import type { AdapterContext } from '../src/install/adapters.js';
 import { setupFromZeroChecks,setupLine } from '../src/setup-from-zero.js';
@@ -31,7 +31,7 @@ async function host(enabled: boolean) {
   await writeFile(join(bin, 'docker'), `#!/bin/sh
 echo "$*" >> '${log}'
 case " $* " in
-  *" create "*) case " $* " in *apparmor=${trialAppArmorProfile}*) [ -f '${loaded}' ] || { echo "docker: Error response from daemon: AppArmor enabled on system but the ${trialAppArmorProfile} profile could not be loaded." >&2; exit 125; } ;; esac ;;
+  *" create "*) case " $* " in *apparmor=${trialAppArmorProfile}*|*apparmor=${formerTrialAppArmorProfile}*) [ -f '${loaded}' ] || { echo "docker: Error response from daemon: AppArmor enabled on system but the ${trialAppArmorProfile} profile could not be loaded." >&2; exit 125; } ;; esac ;;
   *" start "*) [ -n "$STUB_SANDBOX_ERROR" ] && { echo "$STUB_SANDBOX_ERROR" >&2; exit 1; } ;;
 esac
 exit 0
@@ -104,6 +104,39 @@ test('e2e:trial-container-apparmor — on an AppArmor host install plans and loa
   const [createdPlain] = await plain.createArgs();
   assert.ok(createdPlain, 'the trial container was created');
   assert.doesNotMatch(createdPlain!, /--security-opt=apparmor/);
+});
+
+// GY-5025: an install under the former name loaded the same profile under that name. A host that holds it and has
+// no root (sudo refused) keeps running trials after the rename: install asks for nothing and trial containers run under it.
+test('e2e:trial-container-apparmor — a host that loaded the profile under its former name needs no root: install is satisfied and trial containers run under that profile; other rules, or none, are loaded again', async () => {
+  const apparmor = await host(true);
+  const former = join(apparmor.root, formerTrialAppArmorProfile);
+  await writeFile(former, trialAppArmorProfileText.replace(`profile ${trialAppArmorProfile} `, `profile ${formerTrialAppArmorProfile} `));
+  assert.equal(trialAppArmorProfileOnHost(), formerTrialAppArmorProfile);
+  assert.deepEqual(trialAppArmorPlan(), [], 'no sudo action is planned: the former profile holds the same rules');
+  const asked: unknown[] = [];
+  const noRoot = { transport: { description: 'no-sudo', putFile: async () => {}, exec: async (...call: unknown[]) => { asked.push(call); throw new Error('sudo not available'); } } } as unknown as AdapterContext;
+  await provisionTrialAppArmor(noRoot);
+  assert.deepEqual(asked, [], 'a host with the former profile needs no root');
+  await writeFile(apparmor.loaded, '');
+  const [command, ...args] = trialContainerLaunch({ image: 'mainworks-trial:local', mounts: [], network: 'none' });
+  execFileSync(command!, [...args, 'true'], { cwd: '/', env: process.env });
+  const [created] = await apparmor.createArgs();
+  assert.match(created!, new RegExp(`--security-opt=apparmor=${formerTrialAppArmorProfile} `));
+
+  // This release's profile, once installed, is the one named.
+  await writeFile(apparmor.profile, trialAppArmorProfileText);
+  assert.equal(trialAppArmorProfileOnHost(), trialAppArmorProfile);
+
+  // A former profile with other rules, or none left, is loaded again as for a new host: that needs root.
+  await writeFile(apparmor.profile, '');
+  await unlink(apparmor.profile);
+  await writeFile(former, trialAppArmorProfileText.replace('userns,', '# stale').replace(`profile ${trialAppArmorProfile} `, `profile ${formerTrialAppArmorProfile} `));
+  assert.equal(trialAppArmorPlan()[0]?.id, 'provider.trial-apparmor', 'other rules are planned again');
+  await assert.rejects(provisionTrialAppArmor(noRoot), /needs root .*sudo not available.*Run: /);
+  await unlink(former);
+  assert.equal(trialAppArmorProfileOnHost(), trialAppArmorProfile, 'with no profile on the host the new one is named, and install says the one command');
+  assert.equal(trialAppArmorPlan()[0]?.id, 'provider.trial-apparmor');
 });
 
 const doctorLines = async (root: string) => (await setupFromZeroChecks({ root, status: null, environments: root, sandbox: () => null, loopCode: null, systemctl: () => '', platform: 'darwin' }))

@@ -23,7 +23,7 @@ import { access, chmod, lstat, readdir, readFile, rename, stat, symlink, unlink,
 import { homedir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { foreignUnitText, userUnitDirectory } from './units.js';
-import { localTransport, type Transport } from './transport.js';
+import { localTransport, type CommandResult, type Transport } from './transport.js';
 import { setting } from '../setting.js';
 import { canonical, temporaryDirectories, underTestRunner } from '../runtime-environment.js';
 // GY-5025: the old name is spelled in one module alone (bin/legacy-names.mjs); the values here are what they were.
@@ -181,6 +181,18 @@ async function migrateImages(transport: Transport, changes: string[]) {
     if (images.has(renamed)) continue;
     if ((await docker(['tag', image, renamed])).code === 0) changes.push(`tagged ${image} as ${renamed}`);
   }
+  return migrateTrialImage(transport, changes, listed);
+}
+
+/**
+ * GY-5025: the trial image as the renamed release runs it, for the install's image provisioning as well:
+ * the new tag, holding the trial paths under their new names too. False when Docker has not answered.
+ */
+export async function migrateTrialImage(transport: Transport, changes: string[], listing?: CommandResult | Promise<CommandResult>): Promise<boolean> {
+  const docker = (args: string[], input?: string) => transport.exec('docker', args, { allowFailure: true, timeout: 600_000, ...(input === undefined ? {} : { input }) });
+  const listed = await (listing ?? transport.exec('docker', ['image', 'ls', '--format', '{{.Repository}}:{{.Tag}}'], { allowFailure: true, timeout: 600_000 }));
+  if (listed.code !== 0) return false;
+  const images = new Set(listed.stdout.split('\n').map(line => line.trim()).filter(line => line && !line.endsWith(':<none>')));
   // The trial image: the new tag, holding the trial paths under their new names too.
   const base = images.has(trialImage.new) ? trialImage.new : images.has(trialImage.old) ? trialImage.old : null;
   if (!base) return true;
