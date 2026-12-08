@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import type { Figure } from '../../src/architecture/overlays';
 import {
-  FACTORY_ID, LABEL_HEIGHT, hoverCard, isSelected as selected, labelWidth, navigationFor, placeLabels, roadShown, selectedKey, frameBounds, freeRegion, coversOf, statusCardOf,
+  FACTORY_ID, LABEL_HEIGHT, PHONE_WIDTH, hoverCard, isSelected as selected, labelWidth, navigationFor, placeLabels, roadShown, selectedKey, frameBounds, freeRegion, coversOf, statusCardOf,
   type Box, type MapSelection, type MapZoom, type SceneProps, type TagKind, type TagLabel, type TownBuilding, type View,
 } from './map-town';
 import { FactoryBoard, Hover } from './map-parts';
@@ -11,7 +11,7 @@ import { FactoryBoard, Hover } from './map-parts';
  * so a browser without WebGL has it (AC-3). The same districts, buildings, blocks, factory, yard and
  * roads as the 3D scene, the same labels under the same rule, the same clicks. The base takes the room
  * the side card and the minimap leave; the factory's board is the page's own, so its six station counts
- * never pile up whatever the zoom.
+ * never pile up whatever the zoom. GY-5332: on a phone the whole base names its districts only, as the 3D scene does.
  */
 
 /** How far a building's roof rises up-left for its height: the town seen from above. */
@@ -155,8 +155,8 @@ export default function MapScene2D({ town, knowledge, figures, stuck, zoom, sele
       const x = building.x, z = building.z - building.size.depth / 2 - RISE * building.size.height;
       if (building.id === selectedId) push(building.id, 'selected', 'building', x, z, building.label, 0);
       else if (building.id === hovered) push(building.id, 'hovered', 'building', x, z, building.label, 0);
-      // GY-5330: a district's largest buildings are named on the whole base too.
-      else if (near || building.main) {
+      // GY-5330: a district's largest buildings are named on the whole base too; GY-5332: not on a phone, which has no room for them.
+      else if (near || (size.width > PHONE_WIDTH && building.main)) {
         const point = screen(x, z);
         push(building.id, 'building', 'building', x, z, building.label, Math.round((point.x - centre.x) ** 2 + (point.y - centre.y) ** 2));
       }

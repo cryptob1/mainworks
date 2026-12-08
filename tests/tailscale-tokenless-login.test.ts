@@ -178,7 +178,28 @@ test('e2e:tailscale-tokenless-login — tailnet and loopback browsers sign in wi
     assert.deepEqual([caretaker.status, caretaker.body.actor.id, caretaker.body.actor.role], [200, 'caretaker', 'caretaker']);
     assert.equal((await localRequest(plane.url, '/api/status', { headers: { ...browser, Authorization: 'Bearer not-a-token' } })).status, 401, 'a wrong token is refused, never the owner');
 
-    // requireBrowserToken in settings: every tokenless browser request is refused, the terminal's too.
+    // GY-5350: persisted browser-access settings — default off, reader cannot write, owner toggles tokenless auth and invited tailnet logins.
+    const defaultAccess = await localRequest(plane.url, '/api/browser-access', { headers: browser });
+    assert.deepEqual([defaultAccess.status, defaultAccess.body.requireBrowserToken, defaultAccess.body.invitedTailnetUsers], [200, false, []]);
+    assert.equal((await socketRequest(plane.socketPath, '/api/browser-access', { 'Tailscale-User-Login': guestLogin, 'Sec-Fetch-Site': 'same-origin' }, 'POST', { requireBrowserToken: true })).status, 403, 'reader cannot change browser access');
+    const invitedOnly = await localRequest(plane.url, '/api/browser-access', { method: 'POST', headers: browser, body: { invitedTailnetUsers: [guestLogin] } });
+    assert.deepEqual([invitedOnly.status, invitedOnly.body.invitedTailnetUsers], [200, [guestLogin]]);
+    assert.equal((await socketRequest(plane.socketPath, '/api/status', { 'Tailscale-User-Login': guestLogin })).status, 200, 'invited tailnet user still reads');
+    assert.equal((await socketRequest(plane.socketPath, '/api/status', { 'Tailscale-User-Login': 'stranger@example.com' })).status, 401, 'uninvited tailnet user is refused');
+    assert.equal((await socketRequest(plane.socketPath, '/api/status', { 'Tailscale-User-Login': ownerLogin })).status, 200, 'owner is always allowed');
+    const cleared = await localRequest(plane.url, '/api/browser-access', { method: 'POST', headers: browser, body: { invitedTailnetUsers: [] } });
+    assert.deepEqual([cleared.status, cleared.body.invitedTailnetUsers], [200, []]);
+    assert.equal((await socketRequest(plane.socketPath, '/api/status', { 'Tailscale-User-Login': 'stranger@example.com' })).status, 200, 'clearing invited list restores default tailnet reader');
+
+    const persistedOn = await localRequest(plane.url, '/api/browser-access', { method: 'POST', headers: browser, body: { requireBrowserToken: true } });
+    assert.deepEqual([persistedOn.status, persistedOn.body.requireBrowserToken], [200, true]);
+    assert.equal((await localRequest(plane.url, '/api/status', { headers: browser })).status, 401, 'persisted requireBrowserToken refuses localhost browser');
+    assert.equal((await socketRequest(plane.socketPath, '/api/status', { 'Tailscale-User-Login': ownerLogin })).status, 401, 'persisted requireBrowserToken refuses tailnet owner');
+    const persistedOff = await localRequest(plane.url, '/api/browser-access', { method: 'POST', headers: { ...browser, Authorization: `Bearer ${adminToken}` }, body: { requireBrowserToken: false } });
+    assert.deepEqual([persistedOff.status, persistedOff.body.requireBrowserToken], [200, false]);
+    assert.equal((await localRequest(plane.url, '/api/status', { headers: browser })).status, 200, 'turning requireBrowserToken back off restores tokenless localhost');
+
+    // requireBrowserToken in settings (env override): every tokenless browser request is refused, the terminal's too.
     process.env.MAINWORKS_REQUIRE_BROWSER_TOKEN = 'true';
     assert.equal((await localRequest(plane.url, '/api/status', { headers: browser })).status, 401);
     assert.equal((await socketRequest(plane.socketPath, '/api/status', { 'Tailscale-User-Login': ownerLogin })).status, 401);
@@ -228,7 +249,7 @@ test('e2e:tailscale-tokenless-login — in a real browser with no token the owne
   await ensureDashboardBuilt(process.cwd());
   setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
   const plane = await terminalPlane('tokenless-browser');
-  const ownerFront = await tailnetFront(plane.socketPath, ownerLogin), guestFront = await tailnetFront(plane.socketPath, guestLogin);
+  const ownerFront = await tailnetFront(plane.socketPath, ownerLogin), guestFront = await tailnetFront(plane.socketPath, guestLogin), strangerFront = await tailnetFront(plane.socketPath, 'stranger@example.com');
   const restoreEnv = patchEnv(unset);
   const browser = await chromium.launch();
   try {
@@ -237,6 +258,19 @@ test('e2e:tailscale-tokenless-login — in a real browser with no token the owne
       const context = await browser.newContext({ viewport: { width, height: width === 390 ? 844 : 900 } });
       await serveXterm(context);
       const page = await context.newPage();
+      // GY-5350: watch the DOM from before first paint so any flash of the token login splash is caught.
+      await page.addInitScript(() => {
+        const seen: string[] = [];
+        (window as any).__sawLoginSplash = seen;
+        const check = () => {
+          const text = document.body?.textContent ?? '';
+          for (const phrase of ['Keep the work', 'Use another token']) {
+            if (text.includes(phrase) && !seen.includes(phrase)) seen.push(phrase);
+          }
+        };
+        const observer = new MutationObserver(check);
+        observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+      });
       await page.goto(`${address}/${hash}`);
       return { context, page };
     };
@@ -264,6 +298,7 @@ test('e2e:tailscale-tokenless-login — in a real browser with no token the owne
     for (const width of [1280, 390]) {
       const { context, page } = await open(plane.url, '#master/live', width);
       await lead(page);
+      assert.deepEqual(await page.evaluate(() => (window as any).__sawLoginSplash), [], `no login splash ever rendered on localhost at ${width} px`);
       await page.locator('.live-terminal[data-terminal="control"]').waitFor({ timeout: 20_000 });
       assert.equal(await page.getByText('Sign in to see the terminal.').count(), 0, 'no false refusal on the Lead page');
       await type(page, `typed on this machine at ${width} px with no token`);
@@ -285,6 +320,7 @@ test('e2e:tailscale-tokenless-login — in a real browser with no token the owne
     // On the tailnet, behind `tailscale serve`: the owner's Tailscale login is the owner.
     const away = await open(ownerFront.url);
     await lead(away.page);
+    assert.deepEqual(await away.page.evaluate(() => (window as any).__sawLoginSplash), [], 'no login splash ever rendered on tailnet');
     await away.page.locator('.live-terminal[data-terminal="control"]').waitFor({ timeout: 20_000 });
     assert.equal(await away.page.getByText('Sign in to see the terminal.').count(), 0, 'no false refusal on the tailnet');
     await type(away.page, 'typed on the tailnet with no token');
@@ -315,7 +351,7 @@ test('e2e:tailscale-tokenless-login — in a real browser with no token the owne
     await guest.page.getByLabel('Access token').waitFor({ state: 'visible', timeout: 10_000 });
     await guest.context.close();
 
-    // requireBrowserToken in settings: each of the owner's open tabs is asked to sign in at its next read, and a
+    // requireBrowserToken in settings (env override): each of the owner's open tabs is asked to sign in at its next read, and a
     // browser with no token gets the sign-in form at once, here and on the tailnet.
     process.env.MAINWORKS_REQUIRE_BROWSER_TOKEN = 'true';
     for (const { context, page } of locals) {
@@ -330,9 +366,46 @@ test('e2e:tailscale-tokenless-login — in a real browser with no token the owne
       assert.equal(await page.locator('.main-top-bar').count(), 0, `no dashboard without a token at ${address}`);
       await context.close();
     }
+    delete process.env.MAINWORKS_REQUIRE_BROWSER_TOKEN;
+
+    // GY-5350: in Settings › More › Access for people, inviting a tailnet user restricts uninvited logins to the token form; removing them restores default access.
+    const settingsOwner = await open(plane.url, '#access');
+    const accessRow = settingsOwner.page.locator('details.settings-row[data-setting="access"]');
+    const requireToggle = accessRow.getByLabel('Require browser token');
+    await requireToggle.waitFor({ state: 'visible', timeout: 20_000 });
+    assert.equal(await requireToggle.isChecked(), false, 'Require browser token defaults to off');
+    await accessRow.getByLabel('Tailnet login').fill(guestLogin);
+    await accessRow.getByRole('button', { name: 'Add' }).click();
+    await accessRow.locator('[data-invited-tailnet-users] li', { hasText: guestLogin }).waitFor({ state: 'visible', timeout: 10_000 });
+    const uninvited = await open(strangerFront.url, '');
+    await uninvited.page.getByLabel('Access token').waitFor({ state: 'visible', timeout: 20_000 });
+    await uninvited.context.close();
+    await accessRow.locator('[data-invited-tailnet-users] li', { hasText: guestLogin }).getByRole('button', { name: 'Remove' }).click();
+    await accessRow.getByText('Anyone on your tailnet can view.').waitFor({ state: 'visible', timeout: 10_000 });
+
+    // GY-5350: turning on 'Require browser token' in Settings causes a fresh browser session to see the token sign-in form and sign in with a token; turning it back off restores tokenless opening.
+    await requireToggle.check();
+    await accessRow.getByText('Every browser must sign in with a token.').waitFor({ state: 'visible', timeout: 10_000 });
+    const fresh = await open(plane.url, '#access');
+    await fresh.page.getByLabel('Access token').waitFor({ state: 'visible', timeout: 20_000 });
+    await fresh.page.getByLabel('Access token').fill(plane.adminToken);
+    await fresh.page.getByRole('button', { name: 'Open control plane' }).click();
+    await fresh.page.locator('header.main-top-bar').waitFor({ state: 'visible', timeout: 20_000 });
+    const freshToggle = fresh.page.locator('details.settings-row[data-setting="access"]').getByLabel('Require browser token');
+    await freshToggle.waitFor({ state: 'visible', timeout: 15_000 });
+    assert.equal(await freshToggle.isChecked(), true, 'Require browser token stays on');
+    await freshToggle.uncheck();
+    await fresh.page.locator('details.settings-row[data-setting="access"]').getByText('Off by default.').waitFor({ state: 'visible', timeout: 10_000 });
+    await fresh.context.close();
+    await settingsOwner.context.close();
+
+    const restored = await open(plane.url, '#master/live');
+    await lead(restored.page);
+    assert.deepEqual(await restored.page.evaluate(() => (window as any).__sawLoginSplash), [], 'no login splash after turning Require browser token back off');
+    await restored.context.close();
   } finally {
     await browser.close();
-    await ownerFront.close(); await guestFront.close();
+    await ownerFront.close(); await guestFront.close(); await strangerFront.close();
     restoreEnv();
     await plane.close();
   }
