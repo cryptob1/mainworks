@@ -81,7 +81,7 @@ async function seededDashboard() {
   return { url: bound.url, reached, close: async () => { for (const res of stalled) res.destroy(); proxy.closeAllConnections(); await bound.close(); } };
 }
 
-test('e2e:qa-live-explore — two deploys inside an hour that changed the Overview page start one read-only walk of the live dashboard; its stuck "Loading…" disclosure is filed once under (home, stuck_loading) with a guard criterion, the next walk adds its sha to that item, and lead status shows owner escapes and walker precision', { timeout: 420_000 }, async () => {
+test('e2e:qa-live-explore — two deploys inside an hour that changed the Overview page start one read-only walk of the live dashboard; its stuck "Loading…" disclosure is filed once under stuck_loading with a guard criterion, the next walk adds its sha to that item, and lead status shows owner escapes and walker precision', { timeout: 420_000 }, async () => {
   const dashboard = await seededDashboard();
   try {
     const { root } = await gitRepo({ label: 'qa-walk-repo', files: { 'web/pages/home.tsx': 'export default 1;\n', 'src/a.ts': '1\n' } });
