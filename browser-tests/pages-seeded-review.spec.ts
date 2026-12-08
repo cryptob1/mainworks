@@ -506,19 +506,32 @@ test('e2e:pages-seeded-review — GY-5423: a slow /api/status does not keep the 
   await expect(page.locator('.repo-pill')).toHaveCount(0);
   expect(status.held, 'the status read is still held').toBeGreaterThan(0);
   // Every seeded page stands without its status: opened by its address, each shows its heading and none faults on the
-  // status's absence. (Environments reads "Reading the delivery settings…" until the status answers, so open() is not used.)
-  for (const [id] of pages) {
+  // status's absence. Overview and Work read true without it; every other page, and an opened item, states facts only
+  // the status knows (who is signed in, what is live, which settings apply), so it reads 'Loading…' under its heading
+  // and never the refusal, 'You are watching', 'Not verified' or a settings count the status has not said.
+  const held = [...pages.map(([id]) => id), 'needs-you', 'releases', 'settings'];
+  for (const id of held) {
     await page.evaluate(hash => { location.hash = hash; }, id === 'item' ? 'GY-21' : id);
     await expect(page.locator('main.main h1').first(), `${id} shows its heading while the status is held`).toBeVisible({ timeout: 15_000 });
+    if (id !== 'home' && id !== 'work') {
+      await expect(fact, `${id} says it is loading while the status is held`).toHaveText('Loading…');
+      await expect(page.getByRole('main'), `${id} states nothing the status has not said`).not.toContainText(/sign in as|You are watching|Not verified|reverts|answer/i);
+    }
     await expect(page.locator('.caretaker-pill'), `${id}'s top bar shows no all-clear while the status is held`).toContainText('Caretaker: checking…');
     await expect(page.locator('.caretaker-pill')).not.toContainText('✓');
     expect(faults, `${id} raised no fault while the status was held`).toEqual([]);
   }
   await expect(page.locator('.repo-pill')).toHaveCount(0);
-  // The status answers: the header fills in.
+  // The status answers: the header fills in, and the page that was loading shows its facts.
   status.release();
   await expect(page.locator('.repo-pill')).toContainText('fixture/shop', { timeout: 15_000 });
   await expect(page.locator('.caretaker-pill')).not.toContainText('checking…');
+  await expect(fact, 'Settings shows its facts once the status answers').not.toHaveText('Loading…', { timeout: 15_000 });
+  for (const id of ['lead', 'needs-you', 'releases', 'item']) {
+    await page.evaluate(hash => { location.hash = hash; }, id === 'item' ? 'GY-21' : id);
+    await expect(page.locator('main.main h1').first(), `${id} shows its heading once the status answers`).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('main .page-fact', { hasText: 'Loading…' }), `${id} shows its facts once the status answers`).toHaveCount(0, { timeout: 15_000 });
+  }
   await open(page, 'goals');
   await expect(page.locator(`.goal-row[data-goal="${LONG_GOAL}"]`)).toBeVisible();
   await expect(fact).toHaveText('1 open · 0 delivered');
