@@ -16,7 +16,7 @@ import { serveXterm } from './xterm';
 import { knowledgeAt } from '../src/architecture/knowledge';
 import { PRIMARY_ROADS } from '../web/pages/map-town';
 import { knowledgeOf, tangledRepository } from './map-world';
-import { expectLabelsPlaced, expectedRoads, mainBuildings, noSideScroll, sceneState, shownRoads, rendererRefusedOnce } from './map-scene';
+import { expectLabelsPlaced, expectedRoads, mainBuildings, noSideScroll, sceneState, shownRoads, rendererRefusedOnce, gpuProcessCrashes } from './map-scene';
 
 // GY-3714: the pages an owner reads, opened over the seed fixture (browser-tests/ui-board.ts: work in
 // every stage, a human-only request, agent sessions) plus a connected agent account, a week of usage
@@ -204,6 +204,11 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
 
     // GY-5330 AC-2: the seeded Map at 1440 names every district and its largest buildings, and draws a bounded set of roads, not every linked pair.
     if (viewport.width !== 1440) return;
+    // Proof seam (GY-5405): under PAGES_SEEDED_REVIEW_GPU_CRASHES the browser's GPU process crashes three times before the Map opens.
+    if (process.env.PAGES_SEEDED_REVIEW_GPU_CRASHES) {
+      await gpuProcessCrashes(page);
+      console.log("pages-seeded-review: the browser's GPU process crashed three times");
+    }
     await page.evaluate(() => { location.hash = 'map'; });
     await expect(page.locator('[data-map-canvas][data-camera]')).toHaveAttribute('data-camera', /^-?[\d.]+,-?[\d.]+$/, { timeout: 15_000 });
     await expect.poll(async () => (await sceneState(page)).buildings.length, { timeout: 15_000 }).toBe(map.knowledge.components.length);

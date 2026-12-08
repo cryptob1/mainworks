@@ -12,12 +12,31 @@ import { runTests } from './helpers/run-tests.js';
 test('unit:e2e-pages-seeded-review-pinned — the 3D Map comes once the browser refused its renderer\'s first WebGL context', async () => {
   const suite = await runTests({
     browser: true,
-    args: ['browser-tests/pages-seeded-review.spec.ts', '--grep', 'at 1440 px', '--reporter=line'],
+    args: ['browser-tests/pages-seeded-review.spec.ts', '--grep', 'plainly at 1440 px', '--reporter=line'],
     environment: { ...process.env, PAGES_SEEDED_REVIEW_RENDERER_REFUSED: '1' },
     stdio: 'pipe',
   });
   const output = `${suite.stdout}\n${suite.stderr}`;
   assert.match(output, /the browser refused the 3D Map's first renderer context/, `seam must be active:\n${output}`);
+  assert.equal(suite.code, 0, output);
+  assert.match(suite.stdout, /\b1 passed\b/, output);
+});
+
+// GY-5405: it failed the same way again on c1c58a25dc5e, after GY-5398. The browser itself refused WebGL: a GPU process
+// killed under load a few times (its watchdog, on a starved host) makes Chromium's defaults block 3D for the page and
+// stop restarting GPU for WebGL, for the rest of that browser's life, so every ask the Map makes each second is refused
+// and it rightly stays 2D. The suite's Chromium now launches with --disable-domain-blocking-for-3d-apis and
+// --disable-gpu-process-crash-limit (playwright.config.ts), so a restarted GPU process answers the Map's next ask.
+// The injected condition, through a seam in the spec: the GPU process crashes three times before the Map opens.
+test('unit:e2e-pages-seeded-review-pinned — the 3D Map comes after the browser\'s GPU process crashed three times', async () => {
+  const suite = await runTests({
+    browser: true,
+    args: ['browser-tests/pages-seeded-review.spec.ts', '--grep', 'plainly at 1440 px', '--reporter=line'],
+    environment: { ...process.env, PAGES_SEEDED_REVIEW_GPU_CRASHES: '1' },
+    stdio: 'pipe',
+  });
+  const output = `${suite.stdout}\n${suite.stderr}`;
+  assert.match(output, /the browser's GPU process crashed three times/, `seam must be active:\n${output}`);
   assert.equal(suite.code, 0, output);
   assert.match(suite.stdout, /\b1 passed\b/, output);
 });

@@ -38,7 +38,7 @@ const OWNER_COMMAND_ASK_ALLOWLIST: readonly AllowlistEntry[] = [
   { file: 'src/up.ts', match: /onboarding: .*rerun mainworks up/, needs: 'credential', reason: 'Initial onboarding during mainworks up uses the owner GitHub credential' },
   { file: 'src/up.ts', match: /accounts: .*mainworks install/, needs: 'credential', reason: 'Re-issuing deployment worker credentials requires the owner install credentials' },
   { file: 'src/up.ts', match: /master-loop: .*mainworks master init --token-stdin/, needs: 'credential', reason: 'Supplying the master credential via stdin requires the owner token' },
-  { file: 'src/up.ts', match: /publishOnboarding refuses: .*rerun mainworks init/, needs: 'credential', reason: 'Initial repository setup before mainworks up uses the owner session' },
+  { file: 'src/up-deps.ts', match: /publishOnboarding refuses: .*rerun mainworks init/, needs: 'credential', reason: 'Initial repository setup before mainworks up uses the owner session' },
   { file: 'src/setup-from-zero.ts', match: /'run mainworks up from this checkout'/, needs: 'credential', reason: 'Initial install requires the owner credentials and accounts' },
   { file: 'src/setup-from-zero.ts', match: /'run mainworks up and connect agent accounts/, needs: 'credential', reason: 'Connecting agent accounts requires personal account logins' },
   { file: 'src/setup-from-zero.ts', match: /'run mainworks master init --token-stdin/, needs: 'credential', reason: 'Rewriting the unit with a new master credential requires the owner token' },
