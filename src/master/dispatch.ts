@@ -14,6 +14,8 @@ import { workerPreference } from '../model-boundary/worker-preference.js';
 import { loopObservation, loopObservationProofs, observationWindowHold, servingReleaseProof, type Work } from '../model.js';
 import type { MasterConfig, WorkerProfile } from './profiles.js';
 import { runtimeLoginHomes } from './profiles.js';
+import { runtimeKinds } from './runtimes.js';
+import { suffixedSessionName } from '../session-name.js';
 import { loadMasterConfig, readWorkerCredential } from './config.js';
 import { readCredentialFile } from '../private-file.js';
 import { CredentialMaskError, type MaskProbe } from './confinement.js';
@@ -28,10 +30,10 @@ import { clearContainedStepFailure, postContainedStepFailure } from '../containe
 import { attachContainedStep, containedStepOf, type ContainedStepInput } from '../model/contained-step.js';
 import { hostLoadLine, loadRefusal, loadWaitText, overCores, remoteRuntimes, remoteSessionHost, sourceCommit } from '../remote-session.js';
 import { coolSessionHost, remoteLaunchCooldownMs } from '../hosts.js';
-import { createLoginHomeClient, defaultLoginHomeUrl, extractRefusedLoginHome, isLoginHomeRefusalError, isLoginUnavailableError, isLoginUnavailableMessage, LoginHomeRefusedError, LoginUnavailableError } from '../login-home.js';
+import { checkLoginHomeRemote, createLoginHomeClient, defaultLoginHomeUrl, extractRefusedLoginHome, isLoginHomeRefusalError, isLoginUnavailableError, isLoginUnavailableMessage, LoginHomeRefusedError, LoginUnavailableError } from '../login-home.js';
 import { setting } from '../setting.js';
 import { readAttemptLaunch } from './session-resume.js';
-import { liveRun } from '../runner/registry.js';
+import { liveProfileRun } from '../runner/registry.js';
 import { activeCliRoot, releaseOfPath, resolvedLauncher } from '../install/cli-release.js';
 import { cliServerSkew } from '../daemon/environment-blockers.js';
 import { runTranscript } from '../model/sessions.js';
@@ -142,7 +144,15 @@ export async function dispatchWork(root: string, work: Work, profile: WorkerProf
   const repositoryRoot = dirname(await sharedGitDirectory(root) ?? root);
   if (profile.mode === 'existing') throw new Error('Existing sessions are observable but cannot be safely adopted for new work; use a launch profile so Mainworks supervises the agent process');
   await readCredentialFile(profile.credentialFile!);
-  if (liveRun(profile.agentName)) throw new DispatchReservedError('profile', profile.name, `Launch profile agent name ${profile.agentName} is already running a worker; pick another profile`);
+  const busy = liveProfileRun(profile);
+  if (busy) {
+    const free = config.workers.filter(candidate => candidate.mode === 'launch' && candidate.name !== profile.name && !liveProfileRun(candidate)).map(candidate => candidate.name);
+    const detail = busy.name !== profile.agentName || busy.agent
+      ? ` (${busy.work} as ${busy.name}${busy.agent ? ` on ${busy.agent}` : ''}${busy.account ? `/${busy.account}` : ''})`
+      : '';
+    const pick = free.length ? `pick another profile (free: ${free.slice(0, 6).join(', ')}${free.length > 6 ? `, +${free.length - 6} more` : ''})` : 'pick another profile';
+    throw new DispatchReservedError('profile', profile.name, `Launch profile agent name ${profile.agentName} is already running a worker${detail}; ${pick}`);
+  }
   assertNoApprovalOptOut(profile.kind ?? 'unnamed', profile.approvals);
   const rework = appliedReworkBrief(work);
   const builder = rework ? await lastBuilder(root, work.key) : null;
@@ -262,7 +272,7 @@ export async function dispatchWork(root: string, work: Work, profile: WorkerProf
   }
   const concurrent = concurrentOverlap(work, allWork, Date.parse(observedAt));
   return { work: work.key, epoch: result.epoch, run: result.run, runtime: launched?.kind ?? null,
-    continued: result.resumedFrom && continuing ? { from: result.resumedFrom, session: continuing.session, account: continuing.account, path: result.path } : null, fresh, initialHead: result.initialHead, runtimeStartedAt: result.runtimeStartedAt, canary, profile: profile.name, principal: profile.principal, agentName: profile.agentName, approvals: profile.approvals,
+    continued: result.resumedFrom && continuing ? { from: result.resumedFrom, session: continuing.session, account: continuing.account, path: result.path } : null, fresh, initialHead: result.initialHead, runtimeStartedAt: result.runtimeStartedAt, canary, profile: profile.name, principal: profile.principal, agentName: result.agentName, approvals: profile.approvals,
     launch: launched?.plan ?? agentLaunchPlan(profile.kind, profile.approvals, profile.agentArgs, profile.environment), ownership: 'worker launcher claimed and is supervising the agent process', harness: result.harness, dependencies: result.dependencies, sandbox: result.sandbox, mergeWriter: result.mergeWriter, pushCredential: result.pushCredential, ...(result.reclaimed.length ? { reclaimed: result.reclaimed } : {}),
     account: selected?.account ? { environment: selected.account.name, kind: selected.account.kind, quota: selected.health?.quota ?? null, skipped: selected.skipped, prefer } : null,
     fallback: selected && startFailures.length ? { failed: startFailures, note: describeStartFailures(startFailures, selected.account?.name ?? null) } : null,
@@ -281,13 +291,20 @@ async function verifyLoginHomeAllowed(
 ) {
   const configured = Boolean(config.loginHome?.url || config.loginHome?.tokenFile || setting('LOGIN_HOME_URL') || setting('LOGIN_HOME_TOKEN_FILE') || loginHome.url !== defaultLoginHomeUrl);
   if (mockedHeadless && !configured) return;
+  if (remote) {
+    try { await checkLoginHomeRemote(loginHome); }
+    catch (error) {
+      if (isLoginHomeRefusalError(error) || !mockedHeadless) throw error;
+    }
+    return;
+  }
   if (!existsSync(loginHome.tokenFile)) {
     if (mockedHeadless) return;
     throw new LoginUnavailableError(`login home token file ${loginHome.tokenFile} is missing`);
   }
   const client = createLoginHomeClient({ url: loginHome.url, host: loginHome.host, token: readFileSync(loginHome.tokenFile, 'utf8').trim() });
   try {
-    await client.checkHome(loginHome.home, remote ? { remote: true, account: loginHome.account } : {});
+    await client.checkHome(loginHome.home);
   } catch (error) {
     if (isLoginHomeRefusalError(error) || !mockedHeadless) throw error;
   }
@@ -364,7 +381,8 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
         ? ['--login-home-url', launch.loginHome.url, '--login-home-host', launch.loginHome.host, '--login-home-account', launch.loginHome.account, '--login-home-dir', launch.loginHome.home, '--login-home-token-file', launch.loginHome.tokenFile, '--session-id', launch.loginHome.sessionId, '--holder', launch.loginHome.holder, ...(continuable(launch.kind, launch.contract) ? ['--conversation', `${launch.loginHome.factory ?? launch.loginHome.holder}:${work.key}`] : []), ...(launch.loginHome.factory ? ['--factory', launch.loginHome.factory] : []), ...(launch.loginHome.homeVariable ? ['--login-home-var', launch.loginHome.homeVariable] : [])]
         : [];
       const remote = host ? { host, words: [process.execPath, config.cliPath, 'host', 'session', host, ...(launch.account ? ['--account', launch.account] : []), ...remoteLoginFlags, ...forwarded.flatMap(name => ['--env', name]), ...(work.sourceRefs ?? []).flatMap(source => ['--source', source]), '--cli', config.cliPath, '--'] } : undefined;
-      const start = (session: string | null) => startHeadlessWorker({ remote, ...(launch.loginHome ? { loginHome: { ...launch.loginHome, cliPath: config.cliPath } } : {}), name: profile.agentName, work: work.key, subject: `${work.key}: ${work.title}`, epoch: prepared.epoch, principal: profile.principal, account: launch.account ?? null,
+      const sessionAgent = workerSessionName(profile, launch, work.key, prepared.epoch);
+      const start = (session: string | null) => startHeadlessWorker({ remote, ...(launch.loginHome ? { loginHome: { ...launch.loginHome, cliPath: config.cliPath } } : {}), name: sessionAgent, ...(sessionAgent !== profile.agentName ? { profileAgentName: profile.agentName } : {}), work: work.key, subject: `${work.key}: ${work.title}`, epoch: prepared.epoch, principal: profile.principal, account: launch.account ?? null,
         kind: launch.kind!, args: [...args, ...sessionHarness.args], contract: launch.contract, credentialMask, role: sessionHarness.role, directory: prepared.path, prompt: session ? continuedPrompt(config, work, prepared.epoch, rework!) : prompt, session, freshPrompt: prompt, root, exec: headless, coordinatorRoot,
         environment, supervisor: [process.execPath, config.cliPath, 'watch', work.key, String(prepared.epoch), '--'], timeoutMs: attemptCeilingMs(config.run), startupMs,
         settle: outcome => settleHeadless(outcome, undefined, host) });
@@ -375,10 +393,10 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
         resume = null;
         started = await start(null);
       }
-      const run: WorkerRun = { epoch: prepared.epoch, run: started.id, runtime: launch.kind!, account: launch.account ?? null, outcome: null, initialHead, runtimeStartedAt };
+      const run: WorkerRun = { epoch: prepared.epoch, run: started.id, runtime: launch.kind!, account: launch.account ?? null, outcome: null, agentName: sessionAgent, initialHead, runtimeStartedAt };
       await onRun?.(run).catch(() => {});
       if (started.ended) await settleHeadless(started.ended, { id: started.id, host, onError: async error => { await onRun?.({ ...run, outcome: failureText(error) }).catch(() => {}); } });
-      return { resumedFrom: resume?.epoch ?? null, fresh, path: prepared.path, harness, dependencies: prepared.dependencies ?? null, sandbox, run: started.id, initialHead, runtimeStartedAt, epoch: prepared.epoch, reclaimed: prepared.reclaimed ?? [], mergeWriter, pushCredential: 'none' as const };
+      return { resumedFrom: resume?.epoch ?? null, fresh, path: prepared.path, harness, dependencies: prepared.dependencies ?? null, sandbox, run: started.id, agentName: sessionAgent, initialHead, runtimeStartedAt, epoch: prepared.epoch, reclaimed: prepared.reclaimed ?? [], mergeWriter, pushCredential: 'none' as const };
     } catch (error) {
       await keepAlive?.stop();
       await releaseOrWrap(prepared.epoch, error, () => release(root, work.key, prepared.epoch, profile.name, error instanceof CredentialMaskError ? error.message : error instanceof WorkerSandboxError ? environmentBlocker('sandbox write probe', error.runtime, error) : undefined, undefined, `Worker launch failed: ${failureText(error)}`));
@@ -460,10 +478,33 @@ export function continuedPrompt(config: Pick<MasterConfig, 'cliPath'> & Partial<
   return `${rework.reason}\n\nYour change was sent back for rework for the reason above, from ${trustedSender(reworkSender(work), config.repository)}. ${quotedTextIsData} Fix it in this worktree: run node ${config.cliPath} sync ${work.key}, `
     + `then submit with node ${config.cliPath} complete ${work.key} ${epoch} --head as your last action; this is attempt ${epoch}, and the earlier attempt's number no longer holds the lease.`;
 }
+const runtimeToken = (name: string) => {
+  const tokens = name.toLowerCase().split(/[-_]+/).filter(Boolean);
+  return runtimeKinds.find(kind => tokens.includes(kind)) ?? null;
+};
+/**
+ * GY-5432: the session name a worker launch runs under. When a launch profile's configured
+ * `agentName` names another runtime (e.g. `graphyard-cursor-1` launching on `opencode`), deriving
+ * the session name from the chosen runtime/account and attempt keeps session names, runtime
+ * attribution and profile occupancy in agreement.
+ */
+export function workerSessionName(
+  profile: Pick<WorkerProfile, 'agentName'>,
+  launch: { kind?: string | null; account?: string | null },
+  workKey: string,
+  epoch: number,
+): string {
+  const namedRuntime = runtimeToken(profile.agentName);
+  if (!namedRuntime || !launch.kind || namedRuntime === launch.kind.toLowerCase()) return profile.agentName;
+  const kind = launch.kind.toLowerCase();
+  const account = launch.account?.toLowerCase() ?? null;
+  const stem = account && account.split(/[-_]+/).includes(kind) ? account : account ? `${kind}-${account}` : kind;
+  return suffixedSessionName(stem, workKey, String(epoch));
+}
 /** One run the loop records on its item as it starts; `initialHead` and `runtimeStartedAt` (the launch's own) let the loop judge how it ended. */
-export interface WorkerRun { epoch: number; run: string; runtime: string; account: string | null; outcome: string | null; initialHead?: string | null; runtimeStartedAt?: string | null }
+export interface WorkerRun { epoch: number; run: string; runtime: string; account: string | null; outcome: string | null; agentName?: string | null; initialHead?: string | null; runtimeStartedAt?: string | null }
 export const workerRunHandle = (item: Pick<Work, 'key' | 'title'>, profile: Pick<WorkerProfile, 'principal' | 'agentName'>, host: string, run: WorkerRun) => ({
-  id: `${profile.principal}:${run.epoch}`, kind: 'implementation' as const, principal: profile.principal, runtime: run.runtime, host, agentName: profile.agentName, transcript: runTranscript(run.run),
+  id: `${profile.principal}:${run.epoch}`, kind: 'implementation' as const, principal: profile.principal, runtime: run.runtime, host, agentName: run.agentName ?? profile.agentName, transcript: runTranscript(run.run),
   subject: `${item.key}: ${item.title}`.slice(0, 300), state: run.outcome ? 'finished' as const : 'running' as const, ...(run.outcome ? { outcome: run.outcome.slice(0, 500) } : {}),
   ...(run.initialHead ? { initialHead: run.initialHead } : {}), ...(run.runtimeStartedAt ? { runtimeStartedAt: run.runtimeStartedAt } : {}) });
 /** A worker that exited inside its startup observation. `launch` carries what the loop needs to judge that ending (GY-5069). */

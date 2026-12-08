@@ -7,7 +7,7 @@ import { newestVersion, pinnedInstall, versionEntry, versionName, type AgentRegi
 import { resumeExitWindowMs } from '../master/session-resume.js';
 import { lastIdleStoppedAccount } from '../model/attempt-bound.js';
 import { type WorkerProfile } from '../master/profiles.js';
-import { liveRun } from '../runner/registry.js';
+import { liveProfileRun } from '../runner/registry.js';
 import type { DaemonState } from './state.js';
 
 export interface ProfileHealth { profile: WorkerProfile; healthy: boolean; busy: boolean; reason: string | null }
@@ -21,12 +21,14 @@ export interface ProfileHealth { profile: WorkerProfile; healthy: boolean; busy:
 export function profileHealth(profiles: WorkerProfile[], credentials: Record<string, { available: boolean; reason: string | null }>, agents: RuntimeSession[], _state: DaemonState, _now: number, _work: readonly Work[] = []): ProfileHealth[] {
   return profiles.map(profile => {
     const credential = credentials[profile.name] ?? { available: true, reason: null };
-    // GY-5295: a live run under the agent name is the same refusal dispatchWork makes, so the loop skips it.
-    const agent = agents.find(candidate => candidate.name === profile.agentName) ?? liveRun(profile.agentName);
+    // GY-5295, GY-5432: a live run under the profile's agent name or principal is the same refusal dispatchWork makes, so the loop skips it.
+    const run = liveProfileRun(profile);
+    const agent = agents.find(candidate => candidate.name === profile.agentName) ?? run;
     const busy = profile.mode === 'launch' && credential.available && !!agent;
     const reason = profile.mode !== 'launch' ? 'Existing sessions are observed only; Mainworks will not inject new work into an unsupervised process'
       : !credential.available ? credential.reason ?? 'Worker credential is unavailable'
-        : agent ? `${profile.agentName} is running a worker` : null;
+        : run && run.name !== profile.agentName ? `${profile.agentName} is running ${run.work} as ${run.name}${run.agent ? ` (${run.agent})` : ''}`
+          : agent ? `${profile.agentName} is running a worker` : null;
     return { profile, healthy: !reason, busy, reason };
   });
 }
