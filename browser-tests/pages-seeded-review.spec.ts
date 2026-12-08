@@ -14,10 +14,9 @@ import { installApiFixture, openSignedIn, signIn } from './signed-in';
 import { expectStripFits } from './overview-strip';
 import { serveXterm } from './xterm';
 import { knowledgeAt } from '../src/architecture/knowledge';
-import { PRIMARY_ROADS } from '../web/pages/map-town';
 import { knowledgeOf, tangledRepository } from './map-world';
 import { testsLedger } from './tests-ledger';
-import { expectDistrictSignsPlaced, expectHolds, expectLabelsPlaced, expectedRoads, mainBuildings, noSideScroll, sceneState, shownRoads, rendererRefusedOnce, gpuProcessCrashes } from './map-scene';
+import { clickBuilding, expectDistrictSignsPlaced, expectHolds, expectLabelsPlaced, expectedRoads, mainBuildings, noSideScroll, sceneState, shownRoads, rendererRefusedOnce, gpuProcessCrashes } from './map-scene';
 
 // GY-3714: the pages an owner reads, opened over the seed fixture (browser-tests/ui-board.ts: work in
 // every stage, a human-only request, agent sessions) plus a connected agent account, a week of usage
@@ -247,10 +246,23 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
     const main = await mainBuildings(page), named = tags.filter(tag => tag.kind === 'building').map(tag => tag.id);
     expect(named.length, 'the largest buildings are named on the whole base').toBeGreaterThanOrEqual(districts.size);
     for (const id of named) expect(main).toContain(id);
-    const roads = await shownRoads(page);
-    expect(expectedRoads(map.knowledge.edges).length, 'the seeded repository links more pairs than the base draws').toBeGreaterThan(PRIMARY_ROADS);
-    expect(roads.length, 'the Map draws roads').toBeGreaterThan(0);
-    expect(roads.length, 'the Map draws a bounded set of roads').toBeLessThanOrEqual(PRIMARY_ROADS);
+    // GY-5390 AC-1: no road shows with nothing hovered or selected; a selected building shows its roads alone, through the next live read, and none once cleared.
+    const linked = expectedRoads(map.knowledge.edges).map(entry => entry.road);
+    expect(linked.length, 'the seeded repository links its packages').toBeGreaterThan(0);
+    expect(await shownRoads(page), 'the Map draws no road until something is hovered or selected').toEqual([]);
+    await expect(page.locator('[data-map-minimap] .map-mini-road')).toHaveCount(0);
+    const chosen = linked[0]!.split('->')[0]!;
+    await clickBuilding(page, chosen);
+    await expect(page.locator('[data-map-panel="building"]')).toHaveAttribute('data-building', chosen);
+    await page.mouse.move(2, 2);
+    const chosenRoads = linked.filter(road => road.split('->').includes(chosen)).sort();
+    expect(await shownRoads(page), 'a selected building shows its roads alone').toEqual(chosenRoads);
+    await expect(page.locator('[data-map-minimap] .map-mini-road')).toHaveCount(chosenRoads.length);
+    await page.waitForResponse(response => new URL(response.url()).pathname === '/api/architecture');
+    expect(await shownRoads(page), 'its roads stay shown across a live read').toEqual(chosenRoads);
+    await page.evaluate(() => { location.hash = 'map'; });
+    await expect(page.locator('[data-map-panel="building"]')).toHaveCount(0);
+    expect(await shownRoads(page), 'clearing the selection hides its roads again').toEqual([]);
     await noSideScroll(page, 'the seeded Map at 1440');
   });
 }

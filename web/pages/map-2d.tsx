@@ -225,7 +225,7 @@ export default function MapScene2D({ town, knowledge, figures, stuck, zoom, sele
       onPointerDown={pointerDown} onClickCapture={swallow} onDoubleClickCapture={swallow}>
       <rect x={view.x} y={view.y} width={view.w} height={view.h} className="map-ground"/>
       <g className="map-roads">
-        {/* GY-5330: only the primary roads show until a building is hovered or selected. */}
+        {/* GY-5390: a road shows only while one of its ends is hovered or selected. */}
         {town.roads.map(road => { const shown = roadShown(road, [selectedKey(selection), hovered]); return <line key={`${road.from}->${road.to}`} className={road.confidence === 'inferred' ? 'map-road map-road-inferred' : 'map-road'}
           data-road={`${road.from}->${road.to}`} data-links={road.links} data-confidence={road.confidence} data-shown={shown} display={shown ? undefined : 'none'}
           x1={road.x.from} y1={road.z.from} x2={road.x.to} y2={road.z.to} strokeWidth={0.45 + 0.14 * Math.min(4, road.links)}/>; })}

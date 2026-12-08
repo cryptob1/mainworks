@@ -371,9 +371,9 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
       return box;
     }));
 
-    // Roads: one strip per linked pair, as wide as it carries links, lighter where a link is only inferred.
-    // GY-5330: only the primary roads stand until a building is hovered or selected; the rest are folded flat (`paintRoads`).
-    const roads = new THREE.InstancedMesh(geometry(new THREE.BoxGeometry(1, 0.06, 1)), material({ color: '#ffffff', roughness: 0.85 }), Math.max(1, town.roads.length));
+    // Roads: one strip per linked pair, as wide as it carries links.
+    // GY-5390: a road stands only while one of its ends is hovered or selected, in the accent; the rest are folded flat (`paintRoads`).
+    const roads = new THREE.InstancedMesh(geometry(new THREE.BoxGeometry(1, 0.06, 1)), material({ color: theme.hud.accent, roughness: 0.85 }), Math.max(1, town.roads.length));
     const matrix = new THREE.Matrix4(), quaternion = new THREE.Quaternion(), position = new THREE.Vector3(), scale = new THREE.Vector3(), colour = new THREE.Color(), up = new THREE.Vector3(0, 1, 0), tiltAxis = new THREE.Vector3(0, 0, 1);
     const paintRoads = (ends: readonly (string | null)[]) => {
       town.roads.forEach((road, index) => {
@@ -384,10 +384,8 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
         if (roadShown(road, ends)) scale.set(0.6 + 0.16 * Math.min(4, road.links), 1, length); else scale.set(0, 0, 0);
         matrix.compose(position, quaternion, scale);
         roads.setMatrixAt(index, matrix);
-        roads.setColorAt(index, colour.set(ends.some(end => end && (road.from === end || road.to === end)) ? theme.hud.accent : road.confidence === 'inferred' ? theme.roadInferred : theme.road));
       });
       roads.instanceMatrix.needsUpdate = true;
-      if (roads.instanceColor) roads.instanceColor.needsUpdate = true;
     };
     paintRoads([]);
     roads.count = town.roads.length;
