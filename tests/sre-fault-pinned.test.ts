@@ -35,7 +35,7 @@ import { workFixture } from './helpers/work-fixture.js';
 const proof = 'unit:sre-fault-pinned';
 
 test(`${proof} — a live account check borrows through the login-home lease so a remote lend is not refused for a session outside the lease`, { timeout: 120_000 }, async () => {
-  const dir = await temporaryDirectory('gy-5435-live-check-lease');
+  const dir = await temporaryDirectory('gy-5435-live-check-lease', join(process.cwd(), '.graphyard'));
   const accountHome = join(dir, 'claude-a');
   const bin = join(dir, 'bin');
   const tokenFile = join(dir, 'login-home.token');
@@ -117,7 +117,7 @@ process.stdout.write('OK\\n');
 // GY-5462: the owner's own Claude sessions read claude-a's login home on and off. When a Builder on a build machine
 // borrowed it, the login home answered 409, and every later dispatch tried claude-a on a build machine again.
 test(`${proof} — a 409 for a session outside the lease passes the account over for other hosts on later dispatches, naming the shared sign-in`, { timeout: 120_000 }, async () => {
-  const dir = await temporaryDirectory('gy-5462-shared-sign-in');
+  const dir = await temporaryDirectory('gy-5462-shared-sign-in', join(process.cwd(), '.graphyard'));
   const bin = join(dir, 'bin'), homeA = join(dir, 'login-user', 'claude-a'), homeB = join(dir, 'login-user', 'claude-b');
   for (const path of [bin, homeA, homeB]) await mkdir(path, { recursive: true, mode: 0o700 });
   for (const home of [homeA, homeB]) await writeFile(join(home, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'access-1', refreshToken: 'refresh-1' } }), { mode: 0o600 });
