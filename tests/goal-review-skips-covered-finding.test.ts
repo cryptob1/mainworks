@@ -45,7 +45,7 @@ const stored = async (id: string) => (await store.pool.query('SELECT document FR
 // The page-wide fault of 2026-12-08 — the goal page says its review waits for a deploy that is already live — as each
 // goal's review words it for its own page, as the reviews of that day did; and a finding only one goal has.
 const deploys = 'Quiet deploys', releases = 'Quiet releases', map = 'Quiet map';
-const waits = {
+const waits: Record<string, string> = {
   [deploys]: "The goal page still says 'Goal review waits for the deploy' even though Delivery shows 2c994fb4 merged, serving and verified live with 0 awaiting release.",
   [releases]: "The goal page says 'Goal review waits for the deploy' even though it also shows 'Verified live 6 of 6 changes' and every item Live, so the page contradicts itself.",
   [map]: "The goal page says 'Goal review waits for the deploy' while every item is Live.",
