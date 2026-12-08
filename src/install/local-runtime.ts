@@ -1,4 +1,4 @@
-import { installedDatabaseIdentity } from "../../bin/legacy-names.mjs";
+import { installedDatabaseIdentity, legacyDatabaseIdentity } from "../../bin/legacy-names.mjs";
 // The local provider's supervised process (GY-1500): the control plane on this machine against an
 // embedded Postgres cluster, with no Docker. One process owns both: it starts the cluster under the
 // install directory, migrates through the same Store `mainworks db migrate` uses, then serves. On
@@ -46,7 +46,7 @@ export const localPaths = (directory: string): LocalPaths => {
     environment: join(root, 'local-server.json'), deployed: join(root, 'local-deployed'), log: join(root, 'local-server.log'), pid: join(root, 'local-server.pid') };
 };
 
-export const localDatabaseUrl = (password: string, port: number) => `postgres://${LOCAL_USER}:${encodeURIComponent(password)}@127.0.0.1:${port}/${LOCAL_DATABASE}`;
+export const localDatabaseUrl = (password: string, port: number, identity = { user: LOCAL_USER, database: LOCAL_DATABASE }) => `postgres://${identity.user}:${encodeURIComponent(password)}@127.0.0.1:${port}/${identity.database}`;
 
 /** The npm package that carries this platform's Postgres binaries, as embedded-postgres names it. */
 export const postgresPackage = (platform: NodeJS.Platform = process.platform, arch: string = process.arch) => `@embedded-postgres/${platform === 'win32' ? 'windows' : platform}-${arch}`;
@@ -154,6 +154,14 @@ export async function ensureDatabase(password: string, port: number, template?: 
   } finally { await client.end(); }
 }
 
+/** The cluster's own role: the current one, or the old one a cluster initialised before the rename holds (Postgres refuses an unknown role with 28P01). */
+export async function clusterDatabaseIdentity(password: string, port: number) {
+  const client = new pg.Client({ host: '127.0.0.1', port, user: LOCAL_USER, password, database: 'postgres' });
+  try { await client.connect(); return installedDatabaseIdentity(); }
+  catch (error: any) { if (error.code === '28P01') return legacyDatabaseIdentity; throw error; }
+  finally { await client.end().catch(() => {}); }
+}
+
 /** Migrates through the same Store `mainworks db migrate` runs, then closes it. */
 export async function migrate(url: string) {
   const store = new Store(url, { max: 2 });
@@ -202,8 +210,9 @@ export async function startLocalRuntime(directory: string, options: { serve?: Se
   await initialiseCluster(paths, binaries);
   const cluster = await startCluster(paths, port, binaries, options.log);
   try {
-    await ensureDatabase(password, port, options.template, installedDatabaseIdentity(environment.DATABASE_URL));
-    const databaseUrl = environment.DATABASE_URL ?? localDatabaseUrl(password, port);
+    const identity = environment.DATABASE_URL ? installedDatabaseIdentity(environment.DATABASE_URL) : await clusterDatabaseIdentity(password, port);
+    await ensureDatabase(password, port, options.template, identity);
+    const databaseUrl = environment.DATABASE_URL ?? localDatabaseUrl(password, port, identity);
     await migrate(databaseUrl);
     const served = await (options.serve ?? serveControlPlane)({ ...environment, DATABASE_URL: databaseUrl });
     let stopping: Promise<void> | null = null;

@@ -21,6 +21,8 @@ export function installedDatabaseIdentity(url) {
     }
     return { user: 'mainworks', database: 'mainworks' };
 }
+/** A cluster initialised before the rename (an upgraded local install, a review snapshot) holds only the old role and database. */
+export const legacyDatabaseIdentity = { user: legacyName, database: legacyName };
 /** Keep an existing Compose project's volume and database together on its first renamed deployment. */
 export function installedComposeNames(text, installId) {
     const old = new RegExp(`^name:\\s*${legacyName}-`, 'm').test(text);
