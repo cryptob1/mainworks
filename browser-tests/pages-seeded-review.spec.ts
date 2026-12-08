@@ -6,6 +6,7 @@ import { overviewBottleneck } from '../src/model/overview-bottleneck';
 import { flowAttention, flowNumbers, flowWindows, type FlowItem } from '../src/flow-numbers';
 import { NOW, boardWork, realDeliveredWork } from './ui-board';
 import { ownerBar, pillFits, pillWhole, rowReadsWhole } from './status-pill';
+import { checkBuilderList } from './builder-ui-preflight';
 import { dashboardWork } from '../src/store/dashboard-snapshot';
 import { dashboardCounts } from '../src/model/dashboard-snapshot';
 import { releaseView } from '../src/model/release';
@@ -344,6 +345,7 @@ for (const width of [1280, 390]) {
     await pill.locator('summary.caretaker-count').click();
     const list = page.getByRole('list', { name: 'Faults filed to Mainworks' }), rows = list.getByRole('listitem');
     await expect(rows).toHaveCount(2);
+    await checkBuilderList(list, 'li', 2);
     const [filed, refused] = await rows.all();
     await expect(filed).toContainText('Claude launcher loops on the folder trust prompt');
     await expect(filed).toContainText("· filed to Mainworks as GY-5436 · not in this project's backlog");

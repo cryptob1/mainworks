@@ -13,6 +13,7 @@ import type { MasterConfig } from '../src/master/profiles';
 import { loopConfig } from '../tests/helpers/loop-fixture';
 import { openLivePlane, startPlane } from './signed-in';
 import { openSetting } from './settings-row';
+import { checkBuilderList } from './builder-ui-preflight';
 import { pillFits, rowReadsWhole } from './status-pill';
 
 // e2e:dashboard-header-plain — GY-3483: the header shows only what is happening now. Over a real
@@ -132,8 +133,10 @@ for (const width of [1280, 390]) {
 // plane and a second real one standing for Mainworks's install, the loop serves the caretaker's fault requests as it does
 // when a run ends (serveCaretakerRequests): each is filed to Mainworks for real, as the project's reporter identity, and
 // the control plane keeps where it went. The list names each fault, the Mainworks item it was filed as (a link to it) and
-// that it is not in this project's backlog; over five rows it keeps five and an expanding count; a refused filing says
-// why in one line; a filing that lands while the list is open appears without a reload; with none, the list says so.
+// that it is not in this project's backlog, its key opening that item on Mainworks; over five rows it keeps five and an
+// expanding count; a filing Mainworks refused, or could not be reached for, says why in one line with no key; a filing that
+// lands while the list is open appears without a reload; with none, the list says so. On Mainworks's own install the item is
+// this project's: its row opens it here and the list folds away.
 /** One Mainworks fault as the caretaker's `caretaker fault` command leaves it. */
 type Fault = Extract<CaretakerRequest, { command: 'fault' }>;
 const fault = (n: number): Fault => ({ command: 'fault', title: `Claude launcher loops on the folder trust prompt ${n}`, description: `Every Builder run ${n} stops at the folder trust prompt.` });
@@ -194,20 +197,17 @@ for (const width of [1280, 390]) {
       expect(filed.map(item => item.title).sort(), 'each fault is an item on Mainworks').toEqual(six.map(request => request.title).sort());
       expect(await items(url, bearer('loop')), 'none of them is an item in this project').toEqual([]);
 
-      // Open again: the list arrived by the live poll with five rows and the expanding count; the sixth is behind it.
+      // Open again: the list arrived by the live poll with five rows and the expanding count, over the six filings made.
       await count.click();
       await expect(rows, 'over five filings the list keeps five rows').toHaveCount(5, { timeout: 15_000 });
       await expect(panel).not.toContainText('No faults filed in 24 h');
-      const more = panel.getByRole('button', { name: 'Show 1 more', exact: true });
-      await expect(more).toBeVisible();
       await expect(rows.filter({ hasText: fault(1).title }), 'the oldest filing waits behind the count').toHaveCount(0);
       await expect(rows.first(), 'the newest filing leads').toContainText(fault(6).title);
-      await more.click();
+      await checkBuilderList(panel, 'li', 6);
+      // Expanded, newest filing first, each row names the fault, the Mainworks item it was filed as (a link to it) and that
+      // it is not in this project's backlog.
+      await panel.getByRole('button', { name: 'Show 1 more', exact: true }).click();
       await expect(rows).toHaveCount(6);
-      const fewer = panel.getByRole('button', { name: 'Show fewer', exact: true });
-      await expect(fewer).toBeVisible();
-      // Newest filing first; each row names the fault, the Mainworks item it was filed as (a link to it) and that it is
-      // not in this project's backlog.
       for (const [index, request] of [...six].reverse().entries()) {
         const row = rows.nth(index), item = filed.find(entry => entry.title === request.title)!;
         await expect(row).toContainText(request.title);
@@ -215,27 +215,50 @@ for (const width of [1280, 390]) {
         await expect(row.getByRole('link'), 'the key opens the item on Mainworks').toHaveAttribute('href', `${mainworks.url}/#${item.key}`);
         await rowReadsWhole(row, width);
       }
-      await fewer.click();
-      await expect(rows, 'the count folds the sixth away again').toHaveCount(5);
-      await expect(more).toBeVisible();
+      // The key opens that item on Mainworks's install, in a tab of its own; this page and its list stay.
+      const [abroad] = await Promise.all([context.waitForEvent('page'), rows.filter({ hasText: fault(6).title }).getByRole('link').click()]);
+      await expect(abroad, 'the link opens the item on Mainworks').toHaveURL(`${mainworks.url}/#${filed.find(item => item.title === fault(6).title)!.key}`);
+      await abroad.close();
+      await expect(panel, 'the list stays open on this page').toBeVisible();
+      await expect(rows).toHaveCount(6);
 
       // A seventh fault is reported while the list is open, this time with the credential Mainworks refuses: the loop keeps
       // why it was not filed, and its row appears without a reload.
       await page.evaluate(() => { (window as unknown as { kept: boolean }).kept = true; });
-      await more.click();
-      await expect(rows).toHaveCount(6);
       const refused = await serve(root, await loop(url, { url: mainworks.url, token: bearer('viewer') }), fault(7));
       expect(refused).toMatch(/^Mainworks fault not filed: 403 Operator permission required\. /);
       await expect(rows, 'the new filing appears while the list is open').toHaveCount(7, { timeout: 15_000 });
-      const seventh = rows.first();
-      await expect(seventh, 'the newest filing leads the list').toContainText(fault(7).title);
-      await expect(seventh).toContainText('· not filed: 403 Operator permission required');
-      await expect(seventh.getByRole('link'), 'a refused filing shows no key at all').toHaveCount(0);
-      await expect(seventh).not.toContainText(/GY-\d+/);
-      await rowReadsWhole(seventh, width);
+      let newest = rows.first();
+      await expect(newest, 'the newest filing leads the list').toContainText(fault(7).title);
+      await expect(newest).toContainText('· not filed: 403 Operator permission required');
+      await expect(newest.getByRole('link'), 'a refused filing shows no key at all').toHaveCount(0);
+      await expect(newest).not.toContainText(/GY-\d+/);
+      await rowReadsWhole(newest, width);
       expect(await page.evaluate(() => (window as unknown as { kept?: boolean }).kept), 'the page was not reloaded').toBe(true);
-      expect((await items(mainworks.url, bearer('mainworks-loop'))).filter(item => item.reportedBy === 'fixture-shop' && item.title === fault(7).title), 'Mainworks holds no item for the refused filing').toEqual([]);
 
+      // An eighth fault, with no way to reach Mainworks at all: the loop keeps that too, in one line, with no key.
+      const unreachable = await serve(root, await loop(url, { url: 'http://127.0.0.1:9', token: bearer('reporter') }), fault(8));
+      expect(unreachable).toMatch(/^Mainworks fault not filed: the Mainworks install could not be reached \(.+\)\. $/);
+      await expect(rows).toHaveCount(8, { timeout: 15_000 });
+      newest = rows.first();
+      await expect(newest).toContainText(fault(8).title);
+      await expect(newest).toContainText('· not filed: the Mainworks install could not be reached (');
+      await expect(newest.getByRole('link')).toHaveCount(0);
+      await rowReadsWhole(newest, width);
+      expect((await items(mainworks.url, bearer('mainworks-loop'))).filter(item => item.reportedBy === 'fixture-shop'), 'Mainworks holds the six filed faults and neither failed one').toHaveLength(6);
+
+      // On Mainworks's own install the item is this project's: the loop records it with the item's address here, its row
+      // claims no backlog line, and clicking it opens the item on this page, the list folding away.
+      const post = (path: string, token: string, body: unknown) => fetch(`${url}/api/${path}`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'Idempotency-Key': `gy-5436-${path}` }, body: JSON.stringify(body) });
+      const own = await (await post('work', 'test-human-owner', { title: 'A fault in this project', type: 'bug', why: 'It proves the local row.', simplest: 'One filed fault.', criteria: [{ id: 'AC-1', text: 'Filed', proofs: ['e2e:fixture'] }] })).json() as { key: string };
+      expect(own.key).toMatch(/^GY-\d+$/);
+      expect((await post('caretaker/filings', bearer('loop'), { faultKey: 'caretaker-fault:own', title: 'A fault in this project', key: own.key, href: `#${own.key}`, reason: null })).status).toBe(200);
+      await expect(rows).toHaveCount(9, { timeout: 15_000 });
+      newest = rows.first();
+      await expect(newest).toContainText(`· filed as ${own.key}`);
+      await expect(newest).not.toContainText('backlog');
+      await expect(newest.getByRole('link')).toHaveAttribute('href', `#${own.key}`);
+      await rowReadsWhole(newest, width);
       // The open list stays on screen, above the page, and the page does not scroll sideways.
       const open = (await panel.boundingBox())!;
       expect(open.x).toBeGreaterThanOrEqual(0);
@@ -244,7 +267,17 @@ for (const width of [1280, 390]) {
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `no sideways scroll at ${width} px`).toBe(true);
       mkdirSync(shots, { recursive: true });
       await page.screenshot({ path: `${shots}/filed-faults-${width}.png` });
-      // The count closes its list.
+      await newest.getByRole('link').click();
+      await expect(page).toHaveURL(new RegExp(`#${own.key}$`));
+      await expect(page.locator('article.item-page'), 'the local item opens on this page').toBeVisible();
+      await expect(panel, 'and the list folds away').toBeHidden();
+
+      // Back on Work from another page the count opens the list afresh: nine filings keep five rows and an expanding count
+      // over the rest.
+      await go(page, 'Lead');
+      await go(page, 'Work');
+      await count.click();
+      await checkBuilderList(panel, 'li', 9);
       await count.click();
       await expect(panel).toBeHidden();
     } finally { await page.close(); await close(); await mainworks.close(); }

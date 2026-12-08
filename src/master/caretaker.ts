@@ -240,7 +240,7 @@ async function fileCaretakerFault(root: string, config: MasterConfig, request: {
       if (filed.key) { filing.key = filed.key; filing.href = `${serverOrigin(config.upstream.url)}/#${filed.key}`; }
       return { filing, line: `Filed ${filed.key ?? 'an item'} to the upstream install` };
     } catch (error) {
-      return notFiled(error instanceof UpstreamRefusal ? refused(error.status, error.body, error.text) : `the Mainworks install could not be reached: ${failureText(error)}`);
+      return notFiled(error instanceof UpstreamRefusal ? refused(error.status, error.body, error.text) : `the Mainworks install could not be reached (${failureText(error)})`);
     }
   }
   if (config.repository.toLowerCase() !== mainworksRepository)
