@@ -16,8 +16,8 @@ export async function expectRowsHoldTheirText(page: Page, where: string) {
     const named = (row: Element) => row.tagName.toLowerCase() + (row.className ? `.${row.className.trim().split(/\s+/).join('.')}` : '');
     const found: string[] = [];
     const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
-    let node: Node | null;
-    while ((node = walker.nextNode())) {
+    let node: Text | null;
+    while ((node = walker.nextNode() as Text | null)) {
       const holder = node.parentElement;
       if (!node.data.trim() || !holder || !holder.getClientRects().length || getComputedStyle(holder).visibility !== 'visible') continue;
       let row: Element | null = holder;
