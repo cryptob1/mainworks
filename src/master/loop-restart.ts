@@ -5,7 +5,7 @@ import { homedir, hostname } from 'node:os';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { localDirectory } from '../onboarding.js';
-import { loopStopTimeoutSeconds, loopUnitDirectory, loopUnitOf, testSuiteHomeGuard, type LoopSupervisorHost } from '../install/loop-unit.js';
+import { loopStopTimeoutSeconds, loopUnitDirectory, loopUnitOf, rewriteLoginHomeExecStart, testSuiteHomeGuard, type LoopSupervisorHost } from '../install/loop-unit.js';
 import { systemdCommandLineWords } from '../install/units.js';
 import type { MasterConfig } from './profiles.js';
 import { atomicPrivateText } from '../private-file.js';
@@ -216,6 +216,18 @@ export async function restartMasterLoop(root: string, config: MasterConfig, lock
           await writeUnitFile(lhPath, lhText);
           await systemctl(['daemon-reload']);
           await systemctl(['enable', '--now', loginHomeUnitName]);
+        } else {
+          // GY-5424: rewrite any pinned cli-releases/<sha> ExecStart onto the stable launcher and restart when active.
+          const currentLh = await readFile(lhPath, 'utf8').catch(() => null);
+          const nextLh = currentLh ? rewriteLoginHomeExecStart(currentLh, stableLauncher ?? null) : null;
+          if (nextLh !== null && nextLh !== currentLh) {
+            await writeUnitFile(lhPath, nextLh);
+            await systemctl(['daemon-reload']);
+          }
+          const lhActive = await Promise.resolve(systemctl(['is-active', loginHomeUnitName])).then(out => out.trim(), () => '').catch(() => '');
+          if (['active', 'activating', 'reloading'].includes(lhActive)) {
+            await systemctl(['restart', loginHomeUnitName]);
+          }
         }
       }
       await systemctl(['restart', found.unit], (loopStopTimeoutSeconds + 60) * 1000);
