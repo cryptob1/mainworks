@@ -452,13 +452,18 @@ test('e2e:pages-seeded-review — GY-5421: the Lead page at 390 px loads, names 
   release();
   await expect(latest).toHaveText("Nothing yet: the Lead's decisions and plan reviews show here.");
   await expect(page.locator('[data-plan-review]')).toHaveCount(0);
-  ledger.push({ seq: '43', work_id: itemId(title), actor: 'lead', kind: 'create', created_at: iso(-60_000), details: {} });
+  ledger.push({ seq: '43', work_id: itemId(title), actor: 'lead', kind: 'create', created_at: iso(-3 * 60_000), details: {} });
   const filed = latest.getByRole('button', { name: title });
   await expect(filed).toBeVisible({ timeout: 20_000 });
   await expect(page.getByText(title, { exact: true })).toHaveCount(1);
   expect(await filed.evaluate(element => getComputedStyle(element).textAlign)).toBe('left');
+  // Older than the operator's long line, the filing is still what the feed opens at, its top on screen.
+  await expect(latest).toHaveAttribute('data-kind', 'task');
   const heading = (await page.getByRole('heading', { name: 'Latest update' }).boundingBox())!;
+  const feedBox = (await page.locator('.lead-feed').boundingBox())!;
   const card = (await latest.locator('.lead-card').boundingBox())!;
+  expect(card.y, 'the filed card opens at the top of the feed').toBeGreaterThanOrEqual(feedBox.y - 1);
+  expect(card.y, 'the filed card starts inside the feed').toBeLessThan(feedBox.y + feedBox.height);
   expect(card.x, 'the filed card lines up with the Latest update heading').toBeLessThanOrEqual(heading.x + 1);
   expect(card.x + card.width, 'the filed card ends on screen').toBeLessThanOrEqual(390);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);

@@ -287,11 +287,11 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
     return () => { live = false; };
   }, [canType]);
   const entries = leadFeed({ typed: [...shownHistory(typed, mine), ...queuedLines(mine)], requests, ledger, registry, incidents: incidents as never, work });
-  // GY-5421: the newest entry opens at its first line, never at the tail of a message taller than the feed.
+  // GY-5421: the feed opens at the top of the Lead's latest card, else of the newest entry — never at the tail of a message taller than the feed.
   useEffect(() => {
-    const last = feed.current?.lastElementChild;
-    if (feed.current && last) feed.current.scrollTop += last.getBoundingClientRect().top - feed.current.getBoundingClientRect().top;
-  }, [entries.length, activeTab]);
+    const target = feed.current?.querySelector('[data-latest-update]') ?? feed.current?.lastElementChild;
+    if (feed.current && target) feed.current.scrollTop += target.getBoundingClientRect().top - feed.current.getBoundingClientRect().top;
+  }, [entries.length, activeTab, ledgerLoaded]);
   useEffect(() => { if (activeTab === 'live') terminal.current?.focus(); }, [activeTab]);
   const prefill = (text: string) => { setDraft(text); box.current?.focus(); };
   const send = () => {
@@ -319,7 +319,7 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
   const approvals = entries.flatMap(entry => entry.kind === 'approval' ? [entry] : []);
   const recovery = conversation.filter(entry => entry.kind !== 'message').reverse();
   // GY-5421: the latest update is the Lead's own newest card or plan review, whichever is newer; never a typed line.
-  // Until the Lead's events load it says so; the card it shows leaves the feed, so it never shows twice.
+  // Until the Lead's events load it says so. A latest card is marked where it stands in the feed and the feed opens at it, so it shows once.
   const latest = recovery[0];
   const reviewIsLatest = ledgerLoaded && !!lastReview && (!latest || Date.parse(lastReview.at) >= latest.at);
   const latestCard = ledgerLoaded && !reviewIsLatest ? latest : undefined;
@@ -419,10 +419,9 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
         <h3 className="lead-heading">Latest update</h3>
         {!ledgerLoaded ? <p className="lead-latest muted" data-latest-update>Loading the Lead's latest update…</p>
           : reviewIsLatest ? planReview
-          : latestCard ? <div className="lead-latest lead-entry" data-latest-update data-kind={latestCard.kind}>{card(latestCard)}<p className="muted">{formatAge(new Date(latestCard.at).toISOString(), now)}</p></div>
-          : <p className="lead-latest muted" data-latest-update>Nothing yet: the Lead's decisions and plan reviews show here.</p>}
+          : !latestCard && <p className="lead-latest muted" data-latest-update>Nothing yet: the Lead's decisions and plan reviews show here.</p>}
         <ol className="lead-feed" ref={feed} aria-label="Lead conversation, newest last">
-          {conversation.filter(entry => entry !== latestCard).map((entry, index) => <li key={index} className="lead-entry" data-kind={entry.kind} data-who={entry.kind === 'message' ? entry.who : undefined}>{card(entry)}</li>)}
+          {conversation.map((entry, index) => <li key={index} className="lead-entry" data-latest-update={entry === latestCard ? '' : undefined} data-kind={entry.kind} data-who={entry.kind === 'message' ? entry.who : undefined}>{card(entry)}</li>)}
         </ol>
         {maySteer ? <form className="lead-box" onSubmit={event => { event.preventDefault(); send(); }}>
           <button type="button" aria-label="Attach an image" title="Attach an image" onClick={() => fileInput.current?.click()}>＋</button>
