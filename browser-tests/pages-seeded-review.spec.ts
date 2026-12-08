@@ -291,7 +291,8 @@ for (const width of [1440, 390]) {
 
 // GY-5423: a slow /api/status does not hold the first load on 'Verifying connection…'. Over the seed and its
 // long-titled goal, with every status read held back, the dashboard opens on its snapshot — Goals lists the goal
-// under a top bar that does not yet know the repository — and the header fills in when the status answers.
+// under a top bar that does not yet know the repository, and every seeded page stands without its status — and
+// the header fills in when the status answers.
 test('e2e:pages-seeded-review — GY-5423: a slow /api/status does not keep the first load on Verifying connection…', async ({ page }) => {
   await page.clock.setFixedTime(new Date(NOW));
   await page.routeWebSocket(/\/api\/terminal/, () => {});
@@ -299,19 +300,27 @@ test('e2e:pages-seeded-review — GY-5423: a slow /api/status does not keep the 
   const goal = longGoalBoard();
   await installApiFixture(page, { board: true, routes: goal.routes });
   const status = await holdStatus(page);
+  const faults: string[] = [];
+  page.on('pageerror', error => faults.push(error.message));
   await signIn(page, '#goals');
-  const row = page.locator(`.goal-row[data-goal="${LONG_GOAL}"]`);
-  await expect(row).toBeVisible({ timeout: 15_000 });
-  await expect(page.locator('main .page-fact').first()).toHaveText('1 open · 0 delivered');
+  const fact = page.locator('main .page-fact').first();
+  // The status has not answered: the sign-in page is gone and Goals lists its goal on the snapshot alone, under a
+  // top bar that does not yet know the repository.
+  await expect(page.locator(`.goal-row[data-goal="${LONG_GOAL}"]`)).toBeVisible({ timeout: 15_000 });
+  await expect(fact).toHaveText('1 open · 0 delivered');
   await expect(page.getByText('Verifying connection…')).toHaveCount(0);
-  await expect(page.locator('.login')).toHaveCount(0);
   await expect(page.locator('.repo-pill')).toHaveCount(0);
   expect(status.held, 'the status read is still held').toBeGreaterThan(0);
+  // Every seeded page stands without its status: none waits for it or faults on its absence.
+  for (const [id] of pages) { await open(page, id); expect(faults, `${id} raised no fault while the status was held`).toEqual([]); }
+  await expect(page.locator('.repo-pill')).toHaveCount(0);
+  // The status answers: the header fills in.
   status.release();
   await expect(page.locator('.repo-pill')).toContainText('fixture/shop', { timeout: 15_000 });
-  await expect(row).toBeVisible();
-  await expect(page.locator('main .page-fact').first()).toHaveText('1 open · 0 delivered');
-  await expect(page.locator('.login')).toHaveCount(0);
+  await open(page, 'goals');
+  await expect(page.locator(`.goal-row[data-goal="${LONG_GOAL}"]`)).toBeVisible();
+  await expect(fact).toHaveText('1 open · 0 delivered');
+  expect(faults).toEqual([]);
 });
 
 // GY-5375: on the Goal page every item title wraps between words and shows its whole text at 1280 and 390 px,

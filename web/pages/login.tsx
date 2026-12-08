@@ -87,27 +87,31 @@ async function redeemClaim(code: string, fetcher: typeof fetch): Promise<string 
   return typeof body?.token === 'string' && body.token ? body.token : null;
 }
 
-/** What the sign-in page shows: the token form, the first status read in flight, or that read gone unanswered. */
+/** What the sign-in page shows: the token form, the first reads in flight, or the status read gone unanswered. */
 export type LoginState = { kind: 'form' } | { kind: 'verifying' } | { kind: 'unreachable'; host: string; problem?: string };
 /** `problem`: the server answered, but with an error, in its own words (GY-3962: never called unreachable). */
 export type VerifyOutcome = { kind: 'accepted'; status: unknown } | { kind: 'rejected' } | { kind: 'unreachable'; problem?: string };
 export interface VerifyClock { setTimeout(run: () => void, ms: number): unknown; clearTimeout(timer: unknown): void }
 
 /**
- * Reads /api/status with the token once, then runs `load` (the dashboard's first read) with the status. It
- * settles accepted with the status, rejected when the server says the session ended (or, with no token, on 401
- * or 403, or when `load` throws an error marked unauthorized), and unreachable on any other failure, a refusal
+ * Reads /api/status with the token once, beside `open` (the dashboard's first read); both start together
+ * (GY-5423). The page opens when `open` answers — on a loaded host /api/status took 7-14 s, and the page
+ * waited for it — and the status reaches `onStatus` the moment its read answers, before or after that.
+ * It settles accepted once both answered, rejected when the server says the session ended (or, with no token, on 401
+ * or 403, or when `open` throws an error marked unauthorized), and unreachable on any other failure, a refusal
  * naming the server's reason or when the status reply has not arrived within VERIFY_TIMEOUT_MS. The
  * deadline covers only reaching the server: once /api/status has answered, the server is reachable, so a slow
- * dashboard load keeps the page verifying (with its "Use another token" escape) instead of calling it unreachable.
+ * first read keeps the page verifying (with its "Use another token" escape) instead of calling it unreachable.
+ * `cancel()` abandons the first read; a status read still in flight is left to land through `onStatus`,
+ * bounded by the deadline.
  */
-export function verifyToken(token: string, fetcher: typeof fetch, clock: VerifyClock, load: (status: unknown, signal: AbortSignal) => Promise<void> = async () => {}): { result: Promise<VerifyOutcome>; cancel(): void } {
-  const controller = new AbortController();
+export function verifyToken(token: string, fetcher: typeof fetch, clock: VerifyClock, open: (signal: AbortSignal) => Promise<void> = async () => {}, onStatus: (status: unknown) => void = () => {}): { result: Promise<VerifyOutcome>; cancel(): void } {
+  const deadline = new AbortController(), abandoned = new AbortController();
   let timer: unknown;
-  const timedOut = new Promise<VerifyOutcome>(resolve => { timer = clock.setTimeout(() => { controller.abort(); resolve({ kind: 'unreachable' }); }, VERIFY_TIMEOUT_MS); });
-  const replied = (async (): Promise<VerifyOutcome> => {
+  const timedOut = new Promise<VerifyOutcome>(resolve => { timer = clock.setTimeout(() => { deadline.abort(); resolve({ kind: 'unreachable' }); }, VERIFY_TIMEOUT_MS); });
+  const statusRead = (async (): Promise<VerifyOutcome> => {
     try {
-      const response = await fetcher('/api/status', { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal });
+      const response = await fetcher('/api/status', { headers: { Authorization: `Bearer ${token}` }, signal: deadline.signal });
       if (await endedSession(response) || (!token && response.status === 401)) return { kind: 'rejected' };
       if (response.status === 401 || response.status === 403) return { kind: 'unreachable', problem: (await response.json().catch(() => null))?.error ?? `it answered ${response.status}` };
       if (!response.ok) {
@@ -116,16 +120,21 @@ export function verifyToken(token: string, fetcher: typeof fetch, clock: VerifyC
         return problem ? { kind: 'unreachable', problem } : { kind: 'unreachable' };
       }
       const status = await response.json();
-      // The server answered: the reachability deadline is met, and the dashboard's first read runs without it.
+      // The server answered: the reachability deadline is met.
       clock.clearTimeout(timer);
-      try { await load(status, controller.signal); } catch (error) {
-        if ((error as { unauthorized?: boolean })?.unauthorized) return { kind: 'rejected' };
-        return { kind: 'unreachable', problem: error instanceof Error && error.message ? error.message : 'the dashboard did not load' };
-      }
+      onStatus(status);
       return { kind: 'accepted', status };
     } catch (error) { return (error as { unauthorized?: boolean })?.unauthorized ? { kind: 'rejected' } : { kind: 'unreachable' }; }
   })();
-  return { result: Promise.race([replied, timedOut]).finally(() => clock.clearTimeout(timer)), cancel() { controller.abort(); clock.clearTimeout(timer); } };
+  const refused = (error: unknown): VerifyOutcome => (error as { unauthorized?: boolean })?.unauthorized ? { kind: 'rejected' }
+    : { kind: 'unreachable', problem: error instanceof Error && error.message ? error.message : 'the dashboard did not load' };
+  // The first read settles the verdict with its own refusal, else with whatever the status says.
+  const firstRead = open(AbortSignal.any([deadline.signal, abandoned.signal])).then(() => statusRead, refused);
+  // The verdict is the first failure of either read, or accepted once both answered.
+  const pending = new Promise<VerifyOutcome>(() => {});
+  const result = Promise.race([timedOut, statusRead.then(outcome => outcome.kind === 'accepted' ? pending : outcome), firstRead])
+    .finally(() => clock.clearTimeout(timer));
+  return { result, cancel() { abandoned.abort(); } };
 }
 
 export interface LoginViewProps {
@@ -168,8 +177,8 @@ export function LoginView({ state, error, draftToken, setDraftToken, submit, ret
   </main>;
 }
 
-/** The token prompt, and the verifying state while the first status read is in flight. */
-export default function LoginPage({ install, token, error, signOut, forget, setError, sessionEpoch, setToken, draftToken, setDraftToken, host, onVerified, signingIn, setSigningIn }: Pick<Dashboard, 'token' | 'error' | 'signOut' | 'setError' | 'sessionEpoch'> & { install: string | null; forget(): void; setToken(token: string): void; draftToken: string; setDraftToken(value: string): void; host: string; onVerified(status: unknown, signal: AbortSignal): Promise<void>; signingIn: boolean; setSigningIn(value: boolean): void }) {
+/** The token prompt, and the verifying state while the dashboard's first reads are in flight. */
+export default function LoginPage({ install, token, error, signOut, forget, setError, sessionEpoch, setToken, draftToken, setDraftToken, host, onOpened, onStatus, signingIn, setSigningIn }: Pick<Dashboard, 'token' | 'error' | 'signOut' | 'setError' | 'sessionEpoch'> & { install: string | null; forget(): void; setToken(token: string): void; draftToken: string; setDraftToken(value: string): void; host: string; /** The dashboard's first read; the page opens when it answers. */ onOpened(signal: AbortSignal): Promise<void>; /** The status, whenever its read answers. */ onStatus(status: unknown): void; signingIn: boolean; setSigningIn(value: boolean): void }) {
   const [unreachable, setUnreachable] = useState<false | { problem?: string }>(false);
   const [attempt, setAttempt] = useState(0);
   const [linked, setLinked] = useState(false);
@@ -201,10 +210,13 @@ export default function LoginPage({ install, token, error, signOut, forget, setE
     if (!token && signingIn) return;
     setUnreachable(false);
     const epoch = sessionEpoch.current; let active = true, retryTimer: ReturnType<typeof setTimeout> | undefined;
-    const check = verifyToken(token, (input, init) => fetch(input, init), { setTimeout: (run, ms) => setTimeout(run, ms), clearTimeout: timer => clearTimeout(timer as ReturnType<typeof setTimeout>) }, onVerified);
+    // GY-5423: the status lands whenever it answers, unless the session changed while it was in flight.
+    const check = verifyToken(token, (input, init) => fetch(input, init), { setTimeout: (run, ms) => setTimeout(run, ms), clearTimeout: timer => clearTimeout(timer as ReturnType<typeof setTimeout>) }, onOpened, status => { if (epoch === sessionEpoch.current) onStatus(status); });
     void check.result.then(outcome => {
-      if (!active || epoch !== sessionEpoch.current) return;
+      if (epoch !== sessionEpoch.current) return;
+      // The page may have opened on its first read before the status answered; the late verdict then only offers the accepted token to the password store.
       if (outcome.kind === 'accepted') { if (token) offerToSavePassword(token, install); return; }
+      if (!active) return;
       if (outcome.kind === 'rejected') { if (!token) { setSigningIn(true); return; } forget(); setError(token.startsWith('gyh_') ? SESSION_ENDED : REJECTED_NOTICE); return; }
       setUnreachable({ problem: outcome.problem });
       // GY-4072: a held token is kept through a refusal, an error or a restart; the read retries on its own.
