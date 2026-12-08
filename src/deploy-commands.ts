@@ -89,7 +89,7 @@ async function checkRunning(release: ReleaseStageCall, stage: 'test' | 'live', c
   await release('release-stage/loop', { check: { stage, commit, ...running } });
 }
 
-/** The loop's port: the checkout's declared commands for `commit`, the install's env file, and its uat-targeted cases against MAINWORKS_UAT_URL (falling back to MAINWORKS_UAT_URL). */
+/** The loop's port: the checkout's declared commands for `commit`, the install's env file, and its uat-targeted cases against MAINWORKS_UAT_URL (falling back to that setting's former name). */
 export async function deployProject(root: string, installDirectory: string, commit: string, release?: ReleaseStageCall, fetcher: typeof fetch = fetch): Promise<DeployAttempt> {
   const declared = JSON.parse(readFileSync(configPath({ existsSync }, { join }, root), 'utf8')).delivery?.deploy;
   if (declared?.adapter !== 'command') return { commit, runs: [], problem: null };
