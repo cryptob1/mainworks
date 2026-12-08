@@ -9,8 +9,8 @@ import { gitRepo } from '../tests/helpers/git-repo';
 import { pointRepositoryRoot } from '../tests/helpers/repository-root';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 
-// GY-5199: at 390 px a goal's item row stacks its title above its stage label, the title takes at most
-// two lines, and the stage label and the Open in Work link are fully visible and never overlap.
+// GY-5199: at 390 px a goal's item row stacks its title above its stage label, the title shows in full
+// (GY-5375: no longer cut at two lines), and the stage label and the Open in Work link are fully visible and never overlap.
 
 const principals = [{ id: 'operator', displayName: 'Avery', role: 'admin', sessionKind: 'human', token: 'test-human-operator' }] as const;
 const title = 'Goal review: On mobile the goal page still shows the hotfix as \'Merged, not live yet\' with the outcome not measured, and the item title wraps over five lines in a cramped column while the build label';
@@ -55,8 +55,8 @@ test('GY-5199: a goal item row with a long real title reads at 390 px', async ({
     await expect(stage).toContainText(/Merged, not live yet · \d/, { timeout: 15_000 });
     const link = items.getByRole('button', { name: 'Open in Work ›' });
 
-    const lineHeight = await name.evaluate(el => { const style = getComputedStyle(el); return parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.2; });
-    expect((await box(name)).height, 'the title takes at most two lines').toBeLessThanOrEqual(lineHeight * 2 + 1);
+    await expect(name).toHaveText(title);
+    expect(await name.evaluate(el => el.scrollHeight - el.clientHeight), 'the title shows in full').toBeLessThanOrEqual(0);
     for (const [label, locator] of [['stage label', stage], ['Open in Work link', link]] as const) {
       const b = await box(locator);
       expect(b.x, `${label} starts on screen`).toBeGreaterThanOrEqual(0);

@@ -14,7 +14,7 @@ import { knownGoodCli, knownGoodState } from './known-good.js';
 import { installDirectory } from '../install/secrets.js';
 import { installIdFor } from '../install/types.js';
 import { launchdSystemctl } from '../install/launchd.js';
-import { installLauncherPath, resolvedLauncher } from '../install/cli-release.js';
+import { installLauncherPath, releaseOfPath, resolvedLauncher } from '../install/cli-release.js';
 import { defaultLoginHomeDirs, defaultLoginHomePort, defaultLoginHomeTokenFile, ensureLoginHomeTokenFile, loginHomeUnitContent, loginHomeUnitName } from '../login-home.js';
 
 /** `systemctl --user ARGS`, returning stdout and throwing on a failed command; through the bounded asynchronous runner, since the loop reaches this module (GY-125). */
@@ -156,7 +156,9 @@ export async function restartMasterLoop(root: string, config: MasterConfig, lock
   const found = await inspectLoopUnit(root, config, options);
   const unitDirectory = loopUnitDirectory(options.host ?? {});
   const unitPath = found ? join(unitDirectory, found.unit) : null;
-  const desiredCli = options.targetCli ?? (found?.mismatch ? preferredCli(config) : undefined);
+  const installDir = resolveInstallDir(config);
+  const stableLauncher = installDir && existsSync(installLauncherPath(installDir)) ? installLauncherPath(installDir) : undefined;
+  const desiredCli = options.targetCli ?? (found?.mismatch ? preferredCli(config) : stableLauncher);
   let previousText: string | null = null;
   let rewritten = false;
   if (found && unitPath && desiredCli && canEditUnitDirectory(unitDirectory) && existsSync(unitPath)) {
@@ -169,6 +171,7 @@ export async function restartMasterLoop(root: string, config: MasterConfig, lock
     const needsRewrite = isNodeLoop && (
       canonical(currentLauncher) !== canonical(desiredCli)
       || (resolvedCurrent !== null && canonical(resolvedCurrent) !== canonical(desiredCli))
+      || (releaseOfPath(currentLauncher) !== null && releaseOfPath(desiredCli) === null)
     );
     if (needsRewrite) {
       previousText = currentText;

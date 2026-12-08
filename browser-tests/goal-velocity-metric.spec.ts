@@ -14,6 +14,7 @@ import { masterStatusReport } from '../src/cli/master-status';
 import { herdrSubcommand, isHerdrCommand } from '../src/master/herdr';
 import { forgetFlow } from '../src/server/flow';
 import { openLivePlane, signInWithLink } from './signed-in';
+import { expectStripFits } from './overview-strip';
 
 // e2e:goal-velocity-metric — GY-5236: lead status flow and the Overview page lead with goal velocity,
 // read from real merges on a real control plane and temporary Postgres. Three goal-linked merges in
@@ -21,6 +22,8 @@ import { openLivePlane, signInWithLink } from './signed-in';
 // goal do not count. Goal merges a day is 3 and the median goal-chain lead time 3 h.
 // GY-5303: Overview opens on that figure as its headline block, the largest type on the page, with
 // its change against the 7-day average and the goal-chain lead time; before any goal merge it says so.
+// GY-5355: live speed, merges an hour over the last 6 hours from the same flow read, sits beside it
+// as the page's other largest figure: 0.3 with two merges in 6 hours, 0.8 with five.
 const operator: Principal = { id: 'operator', role: 'admin', sessionKind: 'human' };
 const worker: Principal = { id: 'builder', role: 'worker' };
 const hour = 3_600_000;
@@ -66,16 +69,16 @@ const firstInMain = (selector: string) => {
     return element.contains(block) || block.contains(element) || !box.height || fixed(element) || box.top >= top - 0.5;
   });
 };
-/** The figure's own font size, and the largest of any other visible text on the page. */
+/** The smallest font size of the figures `selector` matches, and the largest of any other visible text on the page. */
 const fontSizes = (selector: string) => {
-  const figure = document.querySelector(selector)!;
-  const others = [...document.querySelectorAll('body *')].filter(element => !figure.contains(element) && element.getBoundingClientRect().height > 0
+  const figures = [...document.querySelectorAll(selector)];
+  const others = [...document.querySelectorAll('body *')].filter(element => !figures.some(figure => figure.contains(element)) && element.getBoundingClientRect().height > 0
     && [...element.childNodes].some(node => node.nodeType === Node.TEXT_NODE && node.textContent!.trim())).map(element => parseFloat(getComputedStyle(element).fontSize));
-  return { own: parseFloat(getComputedStyle(figure).fontSize), others: Math.max(...others) };
+  return { own: Math.min(...figures.map(figure => parseFloat(getComputedStyle(figure).fontSize))), others: Math.max(...others) };
 };
 
-for (const width of [390, 1140, 1440]) {
-  test(`e2e:goal-velocity-metric — lead status flow and Overview's headline with 3 goal merges a day and a 3 h goal-chain lead time at ${width}px`, async ({ page, context }) => {
+for (const width of [390, 1140, 1280, 1440]) {
+  test(`e2e:goal-velocity-metric — lead status flow and Overview's strip with 0.8 merges an hour and 3 goal merges a day, a 3 h goal-chain lead time, at ${width}px`, async ({ page, context }) => {
     test.setTimeout(240_000);
     const coordinatorToken = 'test-loop';
     const { engine, url, close } = await openLivePlane(context, `goal_velocity_${randomUUID().slice(0, 8)}`);
@@ -95,23 +98,29 @@ for (const width of [390, 1140, 1440]) {
       await seed.notCounted();
       await page.setViewportSize({ width, height: 900 });
       await signInWithLink(page, url, 'overview');
-      const block = page.locator('[data-velocity]'), figure = page.locator('[data-velocity-figure]'), trend = page.locator('[data-velocity-trend]');
+      const block = page.locator('[data-velocity]'), speed = page.locator('[data-velocity-speed]'), planned = page.locator('[data-velocity-planned]'),
+        figure = page.locator('[data-velocity-figure]'), trend = page.locator('[data-velocity-trend]');
       const noSideScroll = () => expect(page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).resolves.toBe(true);
 
       // While the flow loads the block says so, first in the main area, instead of showing nothing.
       await expect(block).toHaveText('Reading goal merges…', { timeout: 20_000 });
       expect(await page.evaluate(firstInMain, '[data-velocity]')).toBe(true);
       release(); flowRead = 'pass';
-      // Before any goal merge, the headline says so instead of disappearing.
-      await expect(block).toHaveText('No goal merges in the last 24 hours; merges for a goal show here.', { timeout: 20_000 });
+      // Before any goal merge, live speed already reads (the two merges of the last 6 hours) and planned progress says so instead of disappearing.
+      await expect(speed).toContainText('0.3 merges/hr', { timeout: 20_000 });
+      await expect(speed).toContainText('last 6 hours');
+      await expect(planned).toHaveText('No goal merges in the last 24 hours; merges for a goal show here.');
       expect(await page.evaluate(firstInMain, '[data-velocity]')).toBe(true);
+      await expectStripFits(page, width);
+      await noSideScroll();
       // A quiet day after a busy week: one line with the week's average, no arrow and no number twice.
       await seed.week(7); forgetFlow(engine.store);
       await page.evaluate(() => { location.hash = 'overview'; });
       await page.reload();
-      await expect(block).toHaveText('No goal merges in the last 24 hours; the 7-day average is 1.0 a day.', { timeout: 20_000 });
+      await expect(planned).toHaveText('No goal merges in the last 24 hours; the 7-day average is 1.0 a day.', { timeout: 20_000 });
       await expect(trend).toHaveCount(0);
       await expect(figure).toHaveCount(0);
+      await expectStripFits(page, width);
       await noSideScroll();
 
       await seed.goalMerges();
@@ -130,24 +139,28 @@ for (const width of [390, 1140, 1440]) {
       expect(day.merges).toBe(5);
       expect(Object.keys(day).indexOf('mergesPerHour')).toBeGreaterThan(1);
       expect(status.flow!['6h'].goalMergesPerDay).toBe(12);
+      expect(status.flow!['6h'].mergesPerHour).toBe(5 / 6); // live speed: every merge of the last 6 hours, goal or not
 
-      // Overview opens with goal velocity: the first thing in the main area, the page's largest figure.
+      // Overview opens with the strip: live speed beside planned progress, the first thing in the main area, the page's largest figures.
       // Sign-in clears the hash and the Map is home, so the reloads below keep Overview in the address.
       await page.evaluate(() => { location.hash = 'overview'; });
       await page.reload();
       await expect(page.getByRole('heading', { name: 'Overview', level: 1 })).toBeVisible({ timeout: 20_000 });
       await expect(figure).toHaveText('3.0', { timeout: 20_000 });
-      await expect(block).toContainText('goal merges a day');
+      await expect(planned).toContainText('3.0 planned/day');
+      await expect(speed).toContainText('0.8 merges/hr');
+      await expect(speed).toContainText('last 6 hours');
       // Ten goal merges in 7 days average 1.4 a day; the last day is 1.6 above that.
       await expect(trend).toHaveText('↑ 1.6 above the 7-day average of 1.4');
       await expect(page.locator('[data-velocity-lead]')).toHaveText('Goal chains take 3 h');
       expect(await page.evaluate(firstInMain, '[data-velocity]')).toBe(true);
-      const sizes = await page.evaluate(fontSizes, '[data-velocity-figure]');
+      const sizes = await page.evaluate(fontSizes, '[data-velocity] strong');
       expect(sizes.own).toBeGreaterThan(sizes.others);
       const blockBox = (await block.boundingBox())!;
       const stationsBox = (await page.getByRole('region', { name: 'Changes by state' }).boundingBox())!;
       expect(blockBox.y).toBeLessThan(stationsBox.y);
       await noSideScroll();
+      await expectStripFits(page, width);
       // Merges an hour sits further down, under Details.
       await page.locator('.overview-more summary').click();
       await page.getByRole('button', { name: 'Incidents and health' }).click();
@@ -164,6 +177,8 @@ for (const width of [390, 1140, 1440]) {
       await page.reload();
       await expect(trend).toHaveText('↓ 0.4 below the 7-day average of 3.4', { timeout: 20_000 });
       await expect(figure).toHaveText('3.0');
+      await expectStripFits(page, width);
+      await noSideScroll();
 
       // A failed flow read says so instead of loading forever.
       flowRead = 'fail';
@@ -171,7 +186,7 @@ for (const width of [390, 1140, 1440]) {
       await expect(block).toHaveText('Could not read goal merges. Reload to retry.', { timeout: 20_000 });
       flowRead = 'pass';
 
-      // The headline opens Goals.
+      // The strip opens Goals.
       await page.reload();
       await expect(figure).toHaveText('3.0', { timeout: 20_000 });
       await block.click();

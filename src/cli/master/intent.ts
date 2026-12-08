@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { agentToken, intentInput, autonomySubcommands, runAutonomyCommand } from '../../master/autonomy.js';
+import { resolvedLauncher, stableCliPath } from '../../install/cli-release.js';
 import { installationRoot } from '../../release.js';
 import { remainingBlockerNotice } from '../../master/unblock.js';
 import { holdNotice } from '../../model/next-action.js';
@@ -56,9 +57,11 @@ export async function intentCommand(session: MasterSession): Promise<unknown> {
   if (id === 'autonomy') assertPromotionRoute(master, args);
   if ((autonomySubcommands as readonly string[]).includes(id ?? '')) {
     const runningCli = join(installationRoot, 'bin', 'mainworks.mjs');
+    const stableCli = stableCliPath(runningCli);
+    const targetCli = stableCli !== runningCli && existsSync(stableCli) && resolvedLauncher(stableCli) === resolvedLauncher(runningCli) ? stableCli : runningCli;
     const result = await runAutonomyCommand(root, master, id!, args,
       { coordinator: masterApi, readSecret: () => readSecretFromStdin(10_000), agents: listHerdrAgents, daemonLock: async () => (await readDaemonState(root, master)).lock,
-        ...(id === 'restart' && existsSync(runningCli) ? { restartOptions: { targetCli: runningCli } } : {}) });
+        ...(id === 'restart' && existsSync(targetCli) ? { restartOptions: { targetCli } } : {}) });
     print(result);
     if (id === 'release') {
       const notice = remainingBlockerNotice(result as Work);

@@ -242,7 +242,7 @@ export const daemonStateSchema = z.object({
   mergeWriter: mergeWriterStateSchema.default(() => emptyMergeWriterState()), // GY-1524: the control-plane merge executor's queue, flight, last delivery and refusals
   /** The release the running loop process loaded, recorded by each process at its startup (GY-437). */
   release: loopReleaseSchema.nullable().default(null),
-  releaseRestart: z.object({ loaded: z.string(), expected: z.string(), cliPath: z.string(), pinned: z.boolean() }).nullable().default(null),
+  releaseRestart: z.object({ loaded: z.string(), expected: z.string(), cliPath: z.string(), pinned: z.boolean(), unitLauncher: z.string().nullable().optional() }).nullable().default(null),
   /** The last reload of .mainworks/master.json: what the running loop adopted, or why it refused. */
   config: z.object({ at: z.string(), changed: z.array(z.string().max(100)).max(100), refused: z.string().max(1000).nullable() }).strict().nullable().default(null),
   /** How the loop itself has been failing, as distinct from the steps it runs (see `cycleFailureSchema`). */

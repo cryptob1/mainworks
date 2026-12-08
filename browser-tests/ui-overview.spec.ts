@@ -498,3 +498,102 @@ test('e2e:ui-overview — a verified deploy waiting in the deploy watch is what 
     await widthsFit('deployed');
   } finally { check.release(); await plane.close(); restore(); }
 });
+
+// GY-5347: Overview at 1024/1280/1440px with a long Caretaker fault pill ('Reconnecting… · Caretaker: 7 faults'),
+// all 5 stat cards, a bottleneck banner without a timestamp ('Builder accounts held'), and /api/flow retry on reconnect.
+test('e2e:ui-overview — mid-desktop widths fit without clipping, omit Age unknown, and retry flow on reconnect', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  page.setDefaultTimeout(15_000);
+  const plane = await openLivePlane(context, 'overview-mid-desktop', {
+    repository: 'cryptob1/mainworks',
+    principals: [
+      { ...operator, token: 'test-human-operator' },
+      { id: 'loop', role: 'coordinator', token: 'test-loop' },
+    ],
+  });
+  try {
+    // Register two broken Builder accounts so 'Pause team' is enabled, fleet.attention adds 2 faults,
+    // and overviewBottleneck produces 'Builder accounts held' with at: null.
+    await apiOk(plane.url, 'test-human-operator', 'agent-registry/apply', {
+      body: {
+        runtimes: [proposedRuntimes.find(runtime => runtime.name === 'claude')!],
+        models: [{ name: 'opus', id: 'claude-opus-5-5' }],
+        accounts: [
+          { name: 'builder-1', runtime: 'claude', model: 'opus', credential: { host: 'build-host', home: '/home/builder-1' } },
+          { name: 'builder-2', runtime: 'claude', model: 'opus', credential: { host: 'build-host', home: '/home/builder-2' } },
+        ],
+        roles: [{ name: 'worker', accounts: ['builder-1', 'builder-2'], concurrency: 2 }],
+        reason: 'Connect test Builders',
+      },
+    });
+    await apiOk(plane.url, 'test-loop', 'agent-registry/observe', {
+      body: {
+        host: 'build-host',
+        observations: [
+          { account: 'builder-1', quota: { loggedIn: true, state: 'broken', usage: [], resetsAt: null, reason: 'Account 1 rejected.' }, smoke: { result: 'fail', reason: 'Account 1 rejected.' } },
+          { account: 'builder-2', quota: { loggedIn: true, state: 'broken', usage: [], resetsAt: null, reason: 'Account 2 rejected.' }, smoke: { result: 'fail', reason: 'Account 2 rejected.' } },
+        ],
+      },
+    });
+    // Add loop presence with an outdated host so Caretaker reports 7 faults total (with the broken accounts + flow outage).
+    const since = new Date(Date.now() - 3_600_000).toISOString();
+    await apiOk(plane.url, 'test-loop', 'work-snapshot', {
+      headers: {
+        [loopPresenceHeader]: '5',
+        [loopHostsHeader]: encodeURIComponent(JSON.stringify([{ host: 'test-update', away: true, update: true, since }])),
+      },
+    });
+
+    // Simulate /api/flow failing on first load; it must retry and clear when the connection recovers.
+    let failFlow = true;
+    await page.route('**/api/flow', async route => {
+      if (failFlow) return route.fulfill({ status: 503, json: { error: 'Temporary flow outage' } });
+      const response = await route.fetch({ url: `${plane.url}/api/flow` });
+      await route.fulfill({ response });
+    });
+
+    await signIn(page, '#overview', 'test-human-operator');
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
+    await expect(page.locator('header.main-top-bar .caretaker-pill')).toHaveAttribute('data-caretaker-faults', '7');
+
+    // Trigger Reconnecting… so the Caretaker pill reads 'Reconnecting… · Caretaker: 7 faults'.
+    await page.route('**/api/status', route => route.fulfill({ status: 503, json: { error: 'Offline' } }));
+    const pill = page.locator('header.main-top-bar .caretaker-pill');
+    await expect(pill).toContainText('Reconnecting', { timeout: 20_000 });
+    await expect(pill).toContainText('7 faults');
+
+    const alert = page.locator('[data-overview-alert]');
+    await expect(alert).toBeVisible();
+    await expect(alert).toContainText('Builder accounts held');
+    await expect(alert).not.toContainText('Age unknown');
+
+    for (const [width, height] of [[900, 800], [1024, 800], [1280, 800], [1440, 900]]) {
+      await page.setViewportSize({ width, height });
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow, `no horizontal overflow at ${width}x${height}`).toBeLessThanOrEqual(0);
+      const pause = (await page.getByRole('button', { name: 'Pause team', exact: true }).boundingBox())!;
+      expect(pause.x, `Pause team starts inside viewport at ${width}px`).toBeGreaterThanOrEqual(0);
+      expect(pause.x + pause.width, `Pause team not right-clipped at ${width}px`).toBeLessThanOrEqual(width + 0.5);
+      const fifth = (await page.getByRole('button', { name: /Awaiting release$/ }).boundingBox())!;
+      expect(fifth.x, `5th stat card starts inside viewport at ${width}px`).toBeGreaterThanOrEqual(0);
+      expect(fifth.x + fifth.width, `5th stat card not right-clipped at ${width}px`).toBeLessThanOrEqual(width + 0.5);
+      for (const control of await page.locator('header.main-top-bar > *').all()) {
+        if (!await control.isVisible()) continue;
+        const box = (await control.boundingBox())!;
+        expect(box.x + box.width, `top-bar control fits inside ${width}px`).toBeLessThanOrEqual(width + 0.5);
+      }
+      for (const card of await page.locator('.overview-stations button').all()) {
+        const box = (await card.boundingBox())!;
+        expect(box.x + box.width, `stat card fits inside ${width}px`).toBeLessThanOrEqual(width + 0.5);
+      }
+    }
+
+    // Reconnect: /api/flow retries and clears the loading/error text to show real goal velocity.
+    failFlow = false;
+    await page.unroute('**/api/status');
+    await expect(pill).not.toContainText('Reconnecting', { timeout: 20_000 });
+    await expect(page.locator('[data-velocity]')).toContainText('No goal merges in the last 24 hours', { timeout: 20_000 });
+    await expect(page.locator('[data-velocity]')).not.toContainText('Reading goal merges');
+  } finally { await plane.close(); }
+});

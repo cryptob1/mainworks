@@ -13,7 +13,7 @@ export { actionLine } from './state.js';
 import { boundedPersist, cycleFailureCeiling, cycleFailureIncidentThreshold, describeFailingCall, loopLiveness, markedEffects, namedEffects, noteCycleFailure, noteCycleSuccess, noteUnhandled, watchdogPlan } from './liveness.js';
 import type { DaemonEffects } from './effects.js';
 import { Launcher, defaultLaunchConcurrency, runCycle } from './cycle.js';
-import { awaitSupervisorRestart, detectLoopSupervisorUnit, loopUnitDirectory, repointDeployUnit, restartEndedBySupervisorStop } from '../install/loop-unit.js';
+import { awaitSupervisorRestart, detectLoopSupervisorUnit, loopUnitDirectory, readUnitLauncher, repointDeployUnit, repointLoopUnit, restartEndedBySupervisorStop } from '../install/loop-unit.js';
 import { launchdSystemctl } from '../install/launchd.js';
 import { installDirectory } from '../install/secrets.js';
 import { installIdFor } from '../install/types.js';
@@ -25,7 +25,8 @@ import { loopRestartRequestPath } from './state.js';
 import { deployRecordPath, readDeployRecord } from '../deploy-watch.js';
 import { cliCommit } from '../protocol-version.js';
 import { deployUnitOf } from '../install/units.js';
-import { activeCliRoot } from '../install/cli-release.js';
+import { activeCliRoot, releaseOfPath, resolvedLauncher, stableCliPath } from '../install/cli-release.js';
+import { recordedCommit } from '../release.js';
 import { loopCodeRoot } from './checkout-state.js';
 import { noteControlPlane } from './compose-recovery.js';
 
@@ -95,7 +96,19 @@ const defaultHandoverMinutes = 15;
  * control plane's own regardless of which repository it names (GY-2955): an install managing a
  * different repository still restarts its loop onto the revision the upgrade served.
  */
-export function restartCause(config: Pick<MasterConfig, 'credentialFile' | 'cliPath'>, root: string, loaded: string | null, head = () => cliCommit(activeCliRoot(loopCodeRoot(config.cliPath, root)))): string | null {
+const effectiveCliPath = (cliPath: string) => {
+  const stable = stableCliPath(cliPath);
+  const candidate = stable !== cliPath && existsSync(stable) ? stable : cliPath;
+  return resolvedLauncher(candidate) ?? candidate;
+};
+const launcherCommit = (launcher: string | null): string | null => {
+  const target = launcher ? resolvedLauncher(launcher) : null;
+  if (!target) return null;
+  const tree = dirname(dirname(target));
+  return cliCommit(tree) ?? recordedCommit(tree) ?? releaseOfPath(tree);
+};
+
+export function restartCause(config: Pick<MasterConfig, 'credentialFile' | 'cliPath'>, root: string, loaded: string | null, head = () => cliCommit(activeCliRoot(loopCodeRoot(effectiveCliPath(config.cliPath), root)))): string | null {
   if (existsSync(loopRestartRequestPath(config))) return restartRequestedCause;
   const serving = readDeployRecord(deployRecordPath(root))?.tip ?? null;
   return serving && loaded && serving !== loaded && head() === serving ? `the deploy unit serves ${serving.slice(0, 12)}, not ${loaded.slice(0, 12)} this loop loaded` : null;
@@ -176,6 +189,10 @@ export async function runDaemon(config: MasterConfig, state: DaemonState, raw: D
   /** The checkout whose deploy record names the serving commit; absent, the loop never restarts itself. */
   root?: string;
   restartLoop?: () => Promise<unknown>;
+  /** GY-5380: points the loop unit at the install's stable launcher before restart. */
+  repointLoop?: () => Promise<{ changed: boolean; refused: string | null }>;
+  /** Override for the loop's systemd unit file path (defaults to the detected supervisor unit). */
+  loopUnitPath?: string | null;
   /** Reads what runs in the deploy unit (GY-3136); defaults to its cgroup. */
   deployUnit?: () => DeployUnitProcess | null;
   restartDeploy?: (unit: string) => Promise<unknown>;
@@ -214,6 +231,7 @@ export async function runDaemon(config: MasterConfig, state: DaemonState, raw: D
     state.release = carryUndeclared(state.release, (raw.loadedRelease && { ...raw.loadedRelease }) ?? null);
     if (state.releaseRestart) {
       if (state.releaseRestart.loaded === state.release?.commit
+        && state.releaseRestart.loaded !== state.releaseRestart.expected
         && state.releaseRestart.cliPath === config.cliPath
         && options.root && state.releaseRestart.expected === readDeployRecord(deployRecordPath(options.root))?.tip) state.releaseRestart.pinned = true;
       else state.releaseRestart = null;
@@ -252,6 +270,18 @@ export async function runDaemon(config: MasterConfig, state: DaemonState, raw: D
       } catch { return false; }
     };
     const restartPending = () => !!options.root && existsSync(loopRestartRequestPath(config));
+    const resolvedLoopUnitPath = () => {
+      if (options.loopUnitPath !== undefined) return options.loopUnitPath;
+      const unit = detectLoopSupervisorUnit();
+      return unit ? join(loopUnitDirectory(), unit) : null;
+    };
+    const repointLoop = options.repointLoop ?? (async () => {
+      const unitPath = resolvedLoopUnitPath();
+      if (!unitPath) return { changed: false, refused: null };
+      let installDir: string;
+      try { installDir = installDirectory(installIdFor(config.repository)); } catch { return { changed: false, refused: null }; }
+      return repointLoopUnit({ unitPath, installDir });
+    });
     const sleep = async (ms: number) => {
       if (!options.events) return pause(ms);
       const end = now() + ms;
@@ -321,10 +351,25 @@ export async function runDaemon(config: MasterConfig, state: DaemonState, raw: D
         let found = options.root && !stopping ? restartCause(movedCli ? { ...config, cliPath: movedCli } : config, options.root, state.release?.commit ?? null) : null;
         const expected = options.root ? readDeployRecord(deployRecordPath(options.root))?.tip : null;
         const cliPath = movedCli ?? config.cliPath;
-        const attempt = state.releaseRestart;
-        if (attempt && (attempt.expected !== expected || attempt.cliPath !== cliPath || attempt.loaded !== state.release?.commit)) {
+        let attempt = state.releaseRestart;
+        if (attempt && (attempt.expected !== expected || attempt.cliPath !== cliPath || attempt.loaded !== state.release?.commit || attempt.loaded === attempt.expected)) {
           state.releaseRestart = null;
+          attempt = null;
           await effects.persist(state);
+        }
+        // GY-5380: if a stale releaseRestart.pinned state exists, repoint the loop unit onto the
+        // install's stable launcher and clear the stale pin once the launch path resolves expected.
+        if (attempt?.pinned && expected && state.release?.commit && expected !== state.release.commit) {
+          const repointed = await repointLoop().catch(error => ({ changed: false, refused: message(error) }));
+          if (repointed.refused) log(`[mainworks-master] could not repoint loop unit: ${repointed.refused}`);
+          const unitPath = resolvedLoopUnitPath();
+          const currentUnitLauncher = unitPath ? await readUnitLauncher(unitPath) : null;
+          const resolvesExpected = currentUnitLauncher !== null && launcherCommit(currentUnitLauncher) === expected;
+          if (repointed.changed || (resolvesExpected && currentUnitLauncher !== attempt.unitLauncher)) {
+            state.releaseRestart = null;
+            attempt = null;
+            await effects.persist(state);
+          }
         }
         if (found !== restartRequestedCause && state.releaseRestart) found = null;
         const windowMs = (config.run.handoverMinutes ?? defaultHandoverMinutes) * 60_000;
@@ -341,8 +386,12 @@ export async function runDaemon(config: MasterConfig, state: DaemonState, raw: D
           log(`[mainworks-master] restarting through the supervisor unit${running.length ? `; the merge trial(s) of ${running.join(', ')} run on, detached, and the next loop adopts them` : ''}: ${cause}`);
           const previousRestart = state.releaseRestart;
           try {
+            const repointed = await repointLoop().catch(error => ({ changed: false, refused: message(error) }));
+            if (repointed.refused) log(`[mainworks-master] could not repoint loop unit before restart: ${repointed.refused}`);
+            const unitPath = resolvedLoopUnitPath();
+            const currentUnitLauncher = unitPath ? await readUnitLauncher(unitPath) : null;
             if (cause !== restartRequestedCause && expected && state.release?.commit) {
-              state.releaseRestart = { loaded: state.release.commit, expected, cliPath, pinned: false };
+              state.releaseRestart = { loaded: state.release.commit, expected, cliPath, pinned: false, unitLauncher: currentUnitLauncher };
               await effects.persist(state);
             }
             rmSync(loopRestartRequestPath(config), { force: true });
@@ -359,7 +408,12 @@ export async function runDaemon(config: MasterConfig, state: DaemonState, raw: D
         try { await sleep(wait); } catch { /* woken to stop */ }
         if (!stopping && restartPending()) {
           log(`[mainworks-master] restarting through the supervisor unit: ${restartRequestedCause}`);
-          try { rmSync(loopRestartRequestPath(config), { force: true }); await (options.restartLoop ?? restartThroughUnit)(); }
+          try {
+            const repointed = await repointLoop().catch(error => ({ changed: false, refused: message(error) }));
+            if (repointed.refused) log(`[mainworks-master] could not repoint loop unit before restart: ${repointed.refused}`);
+            rmSync(loopRestartRequestPath(config), { force: true });
+            await (options.restartLoop ?? restartThroughUnit)();
+          }
           catch (error) { log(`[mainworks-master] the restart could not be asked: ${message(error)}`); }
         }
       }

@@ -28,11 +28,13 @@
 .incident-action:hover{border-color:var(--text-2)}
 @media(max-width:650px){.incident{flex-direction:column;align-items:flex-start}}
 /* Overview mirrors the owner handoff: five stations, decisions, goals, then details. */
-.overview-console { max-width: 1040px; }
+.overview-console { width: 100%; max-width: 1040px; min-width: 0; }
 .overview-console .page-heading { margin: 14px 0 16px; }
 .overview-console .page-fact:empty { display: none; }
 /* GY-5303: goal velocity opens the page in its largest type, a figure card rather than a bar; the title follows it. */
-.overview-velocity { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: fit-content; max-width: 100%; padding: 14px 16px; text-align: left; background: var(--surface); color: var(--text-2); border-color: var(--border); font-weight: 500; overflow-wrap: anywhere; }
+/* GY-5355: live speed (merges an hour over 6 hours) sits beside planned progress, each figure its own column; on a phone the columns stack. */
+.overview-velocity { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 32px; width: fit-content; max-width: 100%; padding: 14px 16px; text-align: left; background: var(--surface); color: var(--text-2); border-color: var(--border); font-weight: 500; overflow-wrap: anywhere; }
+.overview-velocity-figure { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
 .overview-velocity-headline { color: var(--text); font-size: 18px; overflow-wrap: anywhere; }
 .overview-velocity [data-velocity-trend] { color: var(--text); }
 .overview-velocity strong { font-size: 56px; line-height: 1; margin-right: 8px; color: var(--text); }
@@ -42,7 +44,7 @@
 .overview-row > span:last-child { color: var(--text-2); font-size: 12px; flex-shrink: 0; max-width: 50%; text-align: right; }
 .overview-alert { background: color-mix(in srgb, var(--blocked) 15%, var(--surface)); color: var(--blocked); }
 .overview-stations { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; margin: 14px 0; }
-.overview-stations button { background: var(--surface); color: var(--text); border-color: var(--border); text-align: left; padding: 10px; min-width: 0; }
+.overview-stations button { background: var(--surface); color: var(--text); border-color: var(--border); text-align: left; padding: 10px; min-width: 0; overflow-wrap: anywhere; }
 .overview-stations strong { display: block; font-size: clamp(18px, 3vw, 24px); }
 .overview-goals h2 { font-size: 14px; margin: 18px 0 8px; }
 .overview-goals .track { display: block; height: 4px; margin-top: 6px; background: var(--border); border-radius: 5px; overflow: hidden; }

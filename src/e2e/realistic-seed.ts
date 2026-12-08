@@ -4,7 +4,7 @@
 // never falls below what e2e/cases/realistic-seed.json names: 5,000 closed items, 40 open items, 5
 // Caretaker faults and titles at the 200-character limit. It is built once into its own template
 // cluster beside the migrated one (src/e2e/warm-postgres.ts) and restored with `CREATE DATABASE …
-// TEMPLATE`, a file copy that takes well under a second.
+// TEMPLATE`, a file copy that takes well under a second (src/e2e/realistic-seed-server.ts).
 //
 // One delivered item, one closed item and every open item are written by the engine's own commands —
 // create, ready, hold, claim, workspace, submit, blocked, evidence, close and the merge writer's
@@ -14,31 +14,19 @@
 // its first save. The template stays small that way, and its restore under 2 s. No real title, name
 // or text is in the seed: its words are a made-up shop's, laid out to the measured lengths.
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
-import { appendFile, chmod, cp, mkdtemp, readdir, rename, rm, stat } from 'node:fs/promises';
-import type { AddressInfo } from 'node:net';
-import { hostname, tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import pg from 'pg';
 import { Engine } from '../engine.js';
 import { closeWork } from '../server/close.js';
 import { recordMergeEvent } from '../server/merge-record.js';
-import { server } from '../server/index.js';
-import { coordinationViewHeader } from '../server/work-view.js';
 import type { Services } from '../server/routes.js';
 import { sreFaultItem } from '../daemon/control-plane.js';
 import { repositoryPolicy, setRepositoryPolicy } from '../model-boundary/repository-policy.js';
-import { encodeLoopHosts, encodeLoopLastReview, loopHostsHeader, loopLastReviewHeader, loopPresenceHeader, type LoopHost } from '../model/loop-presence.js';
 import type { Observation, Principal, Work } from '../model.js';
-import { reserveTestPorts } from '../cli/test-isolation.js';
-import { tempOwnerMarker, writeTempOwner } from '../tmp-reclaim.js';
-import { postgresBinaries, startCluster, type LocalPaths } from '../install/local-runtime.js';
 import { Store } from '../store.js';
-import { templateCluster, templateDatabase, warmPassword, warmUser } from './warm-postgres.js';
+import { serveSeed as serve, startSeededPostgres as startPostgres, type SeedTemplate } from './realistic-seed-server.js';
 
-/** The seeded database each seeded cluster holds, for `CREATE DATABASE … TEMPLATE`. */
-export const seedDatabase = 'mainworks_realistic_seed';
+export { serveSeeded } from './realistic-seed-server.js';
 
 type Lengths = { p50: number; p90: number; p99: number };
 /** The seed's shape as scripts/realistic-seed-profile.mjs measured it from a live install. */
@@ -260,123 +248,17 @@ async function seed(url: string) {
   }
 }
 
-/** The sources of the seed: a change to either is a new template. */
-const seedSource = readFileSync(fileURLToPath(import.meta.url), 'utf8');
-/** The template is rebuilt every six hours, so its latest week stays the latest: a screenshot the day after shows the same pace. */
-const bucket = Math.floor(Date.now() / (6 * 3_600_000));
-const seedDigest = createHash('sha256').update(`${seedSource}\n${profileText}\n${bucket}`).digest('hex').slice(0, 12);
-
-/** How long a seed template an earlier bucket built outlives its bucket, as the migrated template's do (src/e2e/warm-postgres.ts). */
-const staleMs = 3_600_000;
-/** The seed templates an earlier bucket built, an hour old and no longer the one in use. */
-async function removeStaleSeedTemplates(template: string, current: string) {
-  for (const name of await readdir(dirname(template))) {
-    const other = join(dirname(template), name);
-    if (!name.startsWith(`${basename(template)}-seed-`) || name.includes('.') || other === current) continue;
-    if (Date.now() - (await stat(other).catch(() => ({ mtimeMs: Date.now() }))).mtimeMs > staleMs) await rm(other, { recursive: true, force: true });
-  }
-}
-
-/** The seeded template cluster beside the migrated one: built on first use with Postgres on `port`, which the caller holds. */
-export async function seedCluster(port: number): Promise<string> {
-  const template = await templateCluster(port);
-  const directory = `${template}-seed-${seedDigest}`;
-  if (!existsSync(join(directory, 'PG_VERSION'))) {
-    const staging = await mkdtemp(`${directory}.`);
-    try {
-      await cp(template, staging, { recursive: true });
-      const cluster = await startCluster({ data: staging } as LocalPaths, port, await postgresBinaries());
-      try {
-        const admin = new pg.Client({ host: '127.0.0.1', port, user: warmUser, password: warmPassword, database: 'postgres' });
-        await admin.connect();
-        try { await admin.query(`CREATE DATABASE ${seedDatabase} TEMPLATE ${templateDatabase}`); } finally { await admin.end(); }
-        await seed(`postgres://${warmUser}:${warmPassword}@127.0.0.1:${port}/${seedDatabase}`);
-      } finally { await cluster.stop(); }
-      await rename(staging, directory).catch(error => { if (!existsSync(join(directory, 'PG_VERSION'))) throw error; });
-    } finally { await rm(staging, { recursive: true, force: true }); }
-  }
-  await removeStaleSeedTemplates(template, directory);
-  return directory;
-}
+/** The seed as its template cluster is built from it (src/e2e/realistic-seed-server.ts): this file and the profile are its sources. */
+const template: SeedTemplate = { source: `${readFileSync(fileURLToPath(import.meta.url), 'utf8')}\n${profileText}`, fill: seed };
 
 /**
  * A disposable cluster holding the seed: `restore(name)` copies it into a new database `name` and
- * answers its URL; `stop` stops the cluster and removes it. A killed process leaves its directory
- * marked with its owner, so the suite's sweep (tests/helpers/run-tests.ts) removes it once that is gone.
+ * answers its URL; `stop` stops the cluster and removes it.
  */
-export async function startSeededPostgres() {
-  const reservation = await reserveTestPorts();
-  const port = reservation.base;
-  // Named as the suite's own temporary directories are (tests/helpers/temp-dirs.ts), so its sweep knows it.
-  const label = 'seed';
-  const parent = await mkdtemp(join(tmpdir(), `mainworks-${label}-`));
-  await writeTempOwner(parent);
-  const data = join(parent, 'data');
-  const remove = async () => { await rm(parent, { recursive: true, force: true }); await rm(tempOwnerMarker(parent), { force: true }); reservation.release(); };
-  try {
-    await cp(await seedCluster(port), data, { recursive: true });
-    await chmod(data, 0o700);
-    await appendFile(join(data, 'postgresql.auto.conf'), 'max_connections = 500\n');
-    const cluster = await startCluster({ data } as LocalPaths, port, await postgresBinaries());
-    const url = (database: string) => `postgres://${warmUser}:${warmPassword}@127.0.0.1:${port}/${database}`;
-    return {
-      /** The cluster's URL for `database`: the seed, or the migrated empty `mainworks_template` beside it. */
-      url,
-      /** A copy of the seed as a new database `name`, and its URL: a file copy, in well under a second. */
-      async restore(name: string) {
-        const admin = new pg.Client({ connectionString: url('postgres') });
-        await admin.connect();
-        try { await admin.query(`CREATE DATABASE ${admin.escapeIdentifier(name)} TEMPLATE ${seedDatabase} STRATEGY FILE_COPY`); } finally { await admin.end(); }
-        return url(name);
-      },
-      stop: async () => { try { await cluster.stop(); } finally { await remove(); } },
-    };
-  } catch (error) { await remove(); throw error; }
-}
-
-/** The build machines the seeded plane's loop reports, as a real loop's poll does: this one, a second one at work and one away. */
-const seedHosts: LoopHost[] = [{ host: hostname(), local: true, away: false, cores: 12, celsius: 46, steal: 0.3, runs: 2 }, { host: 'build-2', away: false, cores: 16, celsius: 58, steal: 1.1, runs: 3 }, { host: 'build-3', away: true, reason: 'ssh: connect to host build-3 port 22: No route to host', since: iso(Date.now() - 3 * hour), cores: 16, celsius: null, steal: null, runs: null }];
-
-/**
- * The real control plane serving the built dashboard in `dist` over the seeded database at `url`, on a
- * loopback port: what a reviewer's screenshots of a dashboard change are taken from. `token` is its
- * loop identity's. `dist` is a directory named dist; the process moves into its parent, where the
- * server serves it from.
- */
-export async function serveSeeded(url: string, dist: string) {
-  const store = new Store(url);
-  await store.init();
-  const engine = new Engine(store, 365 * day / 1000, 'shopfloor/storefront-platform');
-  engine.gitRunner = null;
-  const token = randomUUID(), ownerToken = randomUUID();
-  const http = server(engine, [
-    { id: 'seed-loop', role: 'coordinator', sessionKind: 'ai', token },
-    { id: 'seed-owner', role: 'admin', sessionKind: 'human', token: ownerToken },
-  ]);
-  // The server serves the dashboard from ./dist, as an install serves it.
-  process.chdir(dirname(dist));
-  await new Promise<void>(done => http.listen(0, '127.0.0.1', done));
-  const origin = `http://127.0.0.1:${(http.address() as AddressInfo).port}`;
-  // The loop's own poll reports its build machines and last plan review, so Workers and Lead show them.
-  const seedLastReview = { at: iso(Date.now() - 45 * 60_000), cause: `Goal "Ship checkout" has 2 open item(s) and none could move since ${iso(Date.now() - 90 * 60_000)}: each is held, blocked or waits on an unfinished item. Review the plan: unblock, split, reorder or drop items so the goal moves.` };
-  await fetch(`${origin}/api/work-snapshot`, { headers: { Authorization: `Bearer ${token}`, [coordinationViewHeader]: 'coordination', [loopPresenceHeader]: '30', [loopHostsHeader]: encodeLoopHosts(seedHosts), [loopLastReviewHeader]: encodeLoopLastReview(seedLastReview) } }).then(response => response.arrayBuffer());
-  return {
-    url: origin, token, ownerToken,
-    close: async () => {
-      await new Promise(done => { http.close(done); http.closeAllConnections(); });
-      await store.close();
-    },
-  };
-}
+export const startSeededPostgres = () => startPostgres(template);
 
 /**
  * The real control plane serving the built dashboard in `dist` on a fresh copy of the seed: what a
  * reviewer's screenshots of a dashboard change are taken from.
  */
-export async function serveSeed(dist: string) {
-  const postgres = await startSeededPostgres();
-  try {
-    const plane = await serveSeeded(await postgres.restore(`seed_${randomUUID().replaceAll('-', '')}`), dist);
-    return { url: plane.url, ownerToken: plane.ownerToken, close: async () => { try { await plane.close(); } finally { await postgres.stop(); } } };
-  } catch (error) { await postgres.stop(); throw error; }
-}
+export const serveSeed = (dist: string) => serve(dist, template);

@@ -2,8 +2,11 @@ import { test, expect, type Page } from '@playwright/test';
 import { applyRegistryMutation } from '../src/model-boundary/registry.js';
 import { emptyRegistry, fleetView, foldObservation, proposedRuntimes } from '../src/model/registry';
 import { costSummary } from '../src/model/token-costs';
+import { flowAttention, flowNumbers, flowWindows, type FlowItem } from '../src/flow-numbers';
 import { NOW } from './ui-board';
+import { expectGoalTitlesRead, longGoalBoard } from './goal-titles';
 import { openSignedIn } from './signed-in';
+import { expectStripFits } from './overview-strip';
 import { serveXterm } from './xterm';
 import { knowledgeAt } from '../src/architecture/knowledge';
 import { PRIMARY_ROADS } from '../web/pages/map-town';
@@ -17,6 +20,24 @@ import { expectLabelsPlaced, expectedRoads, mainBuildings, noSideScroll, sceneSt
 // out the body of a closed Details fold, which is where internals belong.
 const internal = /\b(?:trial|epoch|lease)s?\b/i;
 const iso = (offset: number) => new Date(NOW + offset).toISOString();
+
+// GY-5355: the flow Overview's strip reads, from real item histories: five merges in the last 6 hours
+// (0.8 an hour), nine in the last day, three of them for the goal "Ship checkout" (3.0 planned/day),
+// against 17 goal merges over 7 days (2.4 a day), with goal chains taking 2, 3 and 4 hours.
+const minute = 60_000;
+const merged = (n: number, minutesAgo: number, goal: string | null = null, filedMinutesAgo = minutesAgo + 90): FlowItem =>
+  ({ key: `GY-${n}`, title: `Merged change ${n}`, stage: 'done', stageEnteredAt: iso(-minutesAgo * minute), mergedAt: iso(-minutesAgo * minute), createdAt: iso(-filedMinutesAgo * minute),
+    goal, chainStartedAt: iso(-filedMinutesAgo * minute), attempts: [], events: [] });
+const mergedItems: FlowItem[] = [
+  // The last 6 hours: five merges, two for the goal.
+  merged(1, 30, 'Ship checkout', 30 + 180), merged(2, 100), merged(3, 150, 'Ship checkout', 150 + 120), merged(4, 200), merged(5, 300),
+  // The rest of the last day: four more, one for the goal.
+  merged(6, 8 * 60, 'Ship checkout', 8 * 60 + 240), merged(7, 10 * 60), merged(8, 15 * 60), merged(9, 20 * 60),
+  // Earlier in the week: fourteen more goal merges.
+  ...Array.from({ length: 14 }, (_, i) => merged(10 + i, (30 + i * 8) * 60, 'Ship checkout')),
+];
+const windows = Object.fromEntries(Object.entries(flowWindows).map(([name, hours]) => [name, flowNumbers(mergedItems, hours, NOW)]));
+const flow = { ...windows, attention: flowAttention(windows['24h']), asOf: iso(-30_000), ageSeconds: 30 };
 
 const registry = (() => {
   const document = applyRegistryMutation(emptyRegistry(), 'apply', {
@@ -64,7 +85,7 @@ const seededMap = async () => {
   };
 };
 
-for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 800 }, { width: 390, height: 844 }]) {
   test(`e2e:pages-seeded-review — seeded pages show their items, fit and read plainly at ${viewport.width} px`, async ({ page }) => {
     test.setTimeout(180_000);
     await page.clock.setFixedTime(new Date(NOW));
@@ -72,13 +93,35 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await serveXterm(page);
     await page.setViewportSize(viewport);
     const map = await seededMap();
-    await openSignedIn(page, { board: true, hash: '', status: { project: { delivery }, setup: { lastReview: seededPlanReview } }, routes: { 'agent-registry': fleetView(registry, NOW), costs, architecture: map.architecture, 'architecture/overlays': map.overlays } });
+    await openSignedIn(page, { board: true, hash: '', status: { project: { delivery }, setup: { lastReview: seededPlanReview } }, routes: { flow, 'agent-registry': fleetView(registry, NOW), costs, architecture: map.architecture, 'architecture/overlays': map.overlays } });
     await expect(page.getByRole('heading', { name: 'Work', level: 1 })).toBeVisible({ timeout: 15_000 });
     const found: string[] = [];
-    for (const [id, seeded] of pages) {
+    const targetPages = viewport.width === 1024 ? pages.filter(([id]) => id === 'home') : pages;
+    for (const [id, seeded] of targetPages) {
       await open(page, id);
       if (seeded) await expect(page.getByRole('main'), `${id} shows its seeded items`).toContainText(seeded);
       await expect(page.locator('main .empty'), `${id} is not in its empty state`).toHaveCount(0);
+      if (id === 'home') {
+        await expect(page.locator('[data-velocity]'), `home finishes reading goal merges at ${viewport.width} px`).not.toContainText('Reading goal merges…', { timeout: 15_000 });
+        for (const control of await page.locator('header.main-top-bar > *').all()) {
+          if (!await control.isVisible()) continue;
+          const box = (await control.boundingBox())!;
+          expect(box.x, `top-bar control starts on screen at ${viewport.width} px`).toBeGreaterThanOrEqual(0);
+          expect(box.x + box.width, `top-bar control not right-clipped at ${viewport.width} px`).toBeLessThanOrEqual(viewport.width + 0.5);
+        }
+        const cards = await page.locator('.overview-stations button').all();
+        expect(cards.length, `home shows all 5 stat cards at ${viewport.width} px`).toBe(5);
+        for (const card of cards) {
+          const box = (await card.boundingBox())!;
+          expect(box.x, `stat card starts on screen at ${viewport.width} px`).toBeGreaterThanOrEqual(0);
+          expect(box.x + box.width, `stat card not right-clipped at ${viewport.width} px`).toBeLessThanOrEqual(viewport.width + 0.5);
+        }
+        // GY-5355: the strip shows live speed beside planned progress with its change on the week; neither overlaps, leaves the strip or the screen.
+        await expect(page.locator('[data-velocity-speed]')).toContainText('0.8 merges/hr');
+        await expect(page.locator('[data-velocity-planned]')).toContainText('3.0 planned/day');
+        await expect(page.locator('[data-velocity-trend]')).toHaveText('↑ 0.6 above the 7-day average of 2.4');
+        await expectStripFits(page, viewport.width);
+      }
       if (id === 'lead') {
         const review = page.locator('[data-plan-review]');
         const summary = review.locator('summary');
@@ -103,6 +146,10 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       }
       const read = await page.evaluate(() => ({ sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth, text: document.body.innerText }));
       expect(read.sideways, `${id} never scrolls sideways at ${viewport.width} px`).toBeLessThanOrEqual(0);
+      if (id === 'home') {
+        expect(read.text, `home never shows Age unknown at ${viewport.width} px`).not.toContain('Age unknown');
+        expect(read.text, `home never shows stuck Reading goal merges at ${viewport.width} px`).not.toContain('Reading goal merges…');
+      }
       for (const line of read.text.split('\n')) if (internal.test(line)) found.push(`${id}: ${line.trim()}`);
     }
     expect(found, `internal words outside Details at ${viewport.width} px`).toEqual([]);
@@ -123,5 +170,22 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     expect(roads.length, 'the Map draws roads').toBeGreaterThan(0);
     expect(roads.length, 'the Map draws a bounded set of roads').toBeLessThanOrEqual(PRIMARY_ROADS);
     await noSideScroll(page, 'the seeded Map at 1440');
+  });
+}
+
+// GY-5375: on the Goal page every item title wraps between words and shows its whole text at 1280 and 390 px,
+// before and after a live poll moves the goal's items on.
+for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+  test(`e2e:pages-seeded-review — long goal item titles read in full at ${viewport.width} px`, async ({ page }) => {
+    test.setTimeout(120_000);
+    await page.clock.setFixedTime(new Date(NOW));
+    await page.routeWebSocket(/\/api\/terminal/, () => {});
+    await page.setViewportSize(viewport);
+    const goal = longGoalBoard();
+    await openSignedIn(page, { board: true, hash: '#goals', routes: goal.routes });
+    await expectGoalTitlesRead(page, viewport.width, 'on load');
+    goal.moveOn();
+    await expect(page.getByRole('region', { name: 'Goal items' }).locator('.goal-row .muted').first()).toContainText('In review', { timeout: 15_000 });
+    await expectGoalTitlesRead(page, viewport.width, 'after a live update');
   });
 }

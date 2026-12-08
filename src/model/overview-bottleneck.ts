@@ -70,9 +70,11 @@ export function overviewBottleneck(status: Status, work: readonly Work[], now: n
     owner: worker ? 'Builder' : ['accounts', 'login'].includes(incident.kind) ? 'Caretaker' : 'Lead', worker, count: open.length, list: 'Work', item: subject(item), next: incident.broke };
 }
 
-/** The banner's line: what stands and for how long. */
-export const bottleneckLine = (bottleneck: Pick<Bottleneck, 'title' | 'at'>, now: number) =>
-  `${bottleneck.title} · ${bottleneck.at ? formatDuration(Math.max(0, now - Date.parse(bottleneck.at)) / 60000) : 'Age unknown'}`;
+/** The banner's line: what stands and for how long (omitting the age when no timestamp is known). */
+export const bottleneckLine = (bottleneck: Pick<Bottleneck, 'title' | 'at'>, now: number) => {
+  const at = bottleneck.at ? Date.parse(bottleneck.at) : NaN;
+  return Number.isFinite(at) ? `${bottleneck.title} · ${formatDuration(Math.max(0, now - at) / 60000)}` : bottleneck.title;
+};
 
 /** GY-5238: an away test machine (already away 5 minutes before it shows) wakes the Lead once per episode, at once and never again while it stands. */
 export const onceBottleneck = (bottleneck: Pick<Bottleneck, 'title'>) => bottleneck.title === incidentNames['machine-away'];

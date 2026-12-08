@@ -66,6 +66,24 @@ export function boardWork(): any[] {
   ];
 }
 
+/** GY-5375: a goal whose items carry the long titles a goal review files, clipped mid-word on the Goal page before. */
+export const LONG_GOAL = 'Mainworks faults reach Mainworks';
+export const longGoalTitles = [
+  'Goal review: At 1280px two of the five listed goal items are clipped mid-word at the end of one line, so the owner cannot read what they changed',
+  'Goal review: The hotfix row on the live install only says the build is merged and does not say whether the fault it fixed has stopped reaching the owner',
+  'Goal review: Faults the plane records on its own host don\'t say where they came from or which work item will fix them, so the owner cannot follow one up',
+  'Report every crash the control plane catches to Mainworks as a work item with its stack and the release it ran',
+];
+
+/** The board's items with the long-titled goal's items added: three open and one merged. */
+export function longGoalWork(): any[] {
+  const work = boardWork();
+  const template = work.find(item => item.key === 'GY-13');
+  return [...work, ...longGoalTitles.map((title, index) => ({ ...template, id: id(40 + index), key: `GY-${40 + index}`, title, description: `${title}.`, goal: LONG_GOAL,
+    stage: index === 3 ? 'done' : 'build', stageEnteredAt: at(-(index + 1) * hour), updatedAt: at(-(index + 1) * hour), sessions: [],
+    ...(index === 3 ? { delivery: { mergeSha: sha('9'), mergedAt: at(-2 * hour), authorizationRevision: 1 } } : {}) }))];
+}
+
 /**
  * Delivered items in the shape the real board returns them (GY-161, AC-11 and AC-12), modelled on
  * GY-163 as `GET /api/work-snapshot` served it: merged, with a `delivery` that carries no per-item
