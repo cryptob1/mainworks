@@ -100,7 +100,7 @@ export default function FeatureMapPage({ api, work, status, setSelected, setCrea
       </div>
       <input type="search" aria-label="Search features" placeholder="Search features" value={query} onChange={event => setQuery(event.currentTarget.value)}/>
       <div className="fm-chips" role="group" aria-label="Status">
-        {(['all', 'live', 'building', 'planned'] as const).map(value => <button key={value} type="button" className="chip" aria-pressed={filter === value} onClick={() => setFilter(value)}>
+        {(['all', 'live', 'building', 'planned'] as const).filter(value => value === 'all' || count(value) > 0).map(value => <button key={value} type="button" className="chip" aria-pressed={filter === value} onClick={() => setFilter(value)}>
           {value === 'all' ? 'All' : statusLabel[value]} {count(value)}</button>)}
       </div>
     </div>}

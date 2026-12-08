@@ -563,8 +563,12 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     await expect(main.locator('[data-capabilities="Ship checkout"] li')).toHaveCount(first.capabilities.length);
     await expectCardsFit(page, viewport.width, 'with capabilities open');
 
-    // Status chips and search filter the cards.
-    const building = featureSeed.pillars.flatMap(pillar => pillar.features).filter(feature => feature.status === 'building').length;
+    // Status chips and search filter the cards; a status names its count, and one with no feature offers no chip.
+    const ofStatus = (status: string) => featureSeed.pillars.flatMap(pillar => pillar.features).filter(feature => feature.status === status).length;
+    for (const [label, status] of [['Live', 'live'], ['Building', 'building'], ['Planned', 'planned']] as const) {
+      await expect(main.getByRole('button', { name: new RegExp(`^${label} ${ofStatus(status)}$`) }), `${label} shows its count, or no chip when it holds none`).toHaveCount(ofStatus(status) ? 1 : 0);
+    }
+    const building = ofStatus('building');
     await main.getByRole('button', { name: /^Building/ }).click();
     await expect(main.locator('[data-feature-card]')).toHaveCount(building);
     await main.getByRole('button', { name: /^All/ }).click();
