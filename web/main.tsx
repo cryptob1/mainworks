@@ -20,6 +20,7 @@ import { requestedView } from '../src/model/setup-checklist';
 const itemLink = (hash: string) => /^#([A-Z][A-Z0-9]*-[A-Z0-9]+)$/.exec(hash)?.[1] ?? null;
 import { idempotencyKey } from './idempotency-key';
 import { poll } from './poll';
+import { PRODUCT_NAME } from '../src/model/product';
 import { ShippedToast, finishedGoal } from './fun';
 import { applyTheme } from './theme';
 import { boot } from './boot';
@@ -96,18 +97,11 @@ function App() {
   function forget() {
     sessionEpoch.current++; snapshotCursor.current = ''; setSigningIn(true); setBusy(false); sessionStorage.removeItem(HUMAN_SESSION_KEY); localStorage.removeItem(HUMAN_SESSION_KEY); setToken(''); setDraftToken(''); setStatus(null); setBoard(null); setCounts(undefined); setWork([]); setJobs([]); setView(route(location.hash, location.search).view ?? 'map'); setEditingRequirements(false); setObservedAt(Number.NaN); setSelected(null); setEvents([]); setCreating(false); setDelegating(false); setConnected(false); setLastUpdated(null); setError('');
   }
-  /** Once status accepts the token, read the independent snapshot and board together before opening the dashboard. */
-  async function firstLoad(system: any, signal: AbortSignal) {
-    const epoch = sessionEpoch.current, headers = { ...(token ? { Authorization: `Bearer ${token}` } : {}), 'X-Graphyard-View': 'dashboard', 'X-Graphyard-Day-Start': String(new Date().setHours(0, 0, 0, 0)) };
-    const [response, served] = await Promise.all([
-      fetch('/api/work-snapshot', { headers, signal }),
-      fetch('/api/board', { headers, signal }).then(r => r.ok ? r.json() : null, () => null),
-    ]);
-    if (await endedSession(response)) throw Object.assign(new Error(SESSION_ENDED), { unauthorized: true });
-    if (!response.ok) throw new Error((await response.json().catch(() => null))?.error ?? `Unable to load dashboard (${response.status}).`);
-    const items = await response.json(); if (signal.aborted || epoch !== sessionEpoch.current) throw new Error('Superseded');
-    keepSnapshot(items); keepBoard(served); setJobs(items.jobs ?? []); setObservedAt(Date.parse(items.now)); setStatus(system); setConnected(true); setLastUpdated(new Date().toLocaleTimeString()); setError('');
-  }
+  /**
+   * GY-5444: once status accepts the token the owner is signed in, so the dashboard opens; its poll reads the snapshot and board.
+   * Waiting for the snapshot here kept a signed-in owner on the sign-in splash while the control plane started after a deploy.
+   */
+  async function firstLoad(system: any, signal: AbortSignal) { if (!signal.aborted) setStatus(system); }
   async function refresh(epoch: number) { const version = ++refreshVersion.current; const [items, system, served] = await Promise.all([api('work-snapshot'), api('status'), api('board').catch(() => null)]); if (epoch !== sessionEpoch.current || version !== refreshVersion.current) return; keepSnapshot(items); keepBoard(served); setJobs(items.jobs ?? []); setObservedAt(Date.parse(items.now)); setStatus(system); setConnected(true); setLastUpdated(new Date().toLocaleTimeString()); setError(''); }
   // The sign-in page verifies the token first (web/pages/login.tsx); polling starts once it is accepted.
   const live = !!status;
@@ -291,7 +285,7 @@ function App() {
   return <div className="shell"><MainTopBar {...dashboard} onPalette={() => setPalette(true)}/>
     <div className="shell-body"><MainNav {...dashboard}/>
     <main className="main">{error && error !== RECONNECTING && <div role="alert" className="notice danger">{error}{error === SIGN_IN_NEEDED && <> <button type="button" onClick={signOut}>Sign in</button></>}</div>}
-      <PageHeader {...dashboard}/><MainPage dashboard={dashboard} item={item}/></main></div>
+      {lastUpdated ? <><PageHeader {...dashboard}/><MainPage dashboard={dashboard} item={item}/></> : !error ? <p role="status" className="page-fact">Reading work…</p> : error === RECONNECTING && <p role="status" className="page-fact">{PRODUCT_NAME} is not answering yet; retrying every 5 s.</p>}</main></div>
     {creating && <CreateWork {...dashboard}/>}
     {delegating && <DelegateGoal {...dashboard}/>}
     {shipped && <ShippedToast key={shipped.item.id} item={shipped.item} goal={shipped.goal} onClose={() => setShipped(null)}/>}
