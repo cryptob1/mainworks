@@ -128,7 +128,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
     }
     const map = await seededMap();
     const bar = ownerBar();
-    await openSignedIn(page, { board: true, hash: '', status: () => ({ ...bar.status(), project: { delivery }, setup: { lastReview: seededPlanReview }, ...releaseDelay }),
+    await openSignedIn(page, { board: true, status: () => ({ ...bar.status(), project: { delivery }, setup: { lastReview: seededPlanReview }, ...releaseDelay }),
       onRoute: bar.onRoute, routes: { flow, 'agent-registry': fleetView(registry, NOW), costs, architecture: map.architecture, 'architecture/overlays': map.overlays } });
     await expect(page.getByRole('heading', { name: 'Work', level: 1 })).toBeVisible({ timeout: 15_000 });
     const found: string[] = [];
