@@ -159,6 +159,20 @@ export async function rendererRefusedOnce(context: BrowserContext) {
 }
 
 /**
+ * GY-5405: the browser's GPU process crashes three times, as a starved one on a loaded host is killed by its watchdog;
+ * after each crash the page asks for WebGL so the browser starts a new GPU process. Chromium's defaults then refuse
+ * WebGL to the page for the rest of the browser's life; every later ask is the browser's own answer.
+ */
+export async function gpuProcessCrashes(page: Page, times = 3) {
+  const browser = await page.context().browser()!.newBrowserCDPSession();
+  for (let crash = 0; crash < times; crash++) {
+    await browser.send('Browser.crashGpuProcess');
+    await page.evaluate(() => { document.createElement('canvas').getContext('webgl2'); });
+  }
+  await browser.detach();
+}
+
+/**
  * GY-5379: delays any timer scheduled with `DOUBLE_CLICK_MS` past Playwright's default 5s expect window,
  * reproducing a stalled/throttled click timer on a loaded host without loading the host or lengthening timeouts.
  */
