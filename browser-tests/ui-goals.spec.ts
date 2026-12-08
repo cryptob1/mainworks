@@ -844,6 +844,14 @@ test('e2e:ui-goals — GY-5427: goal page Target shows its own recorded outcome 
       await expect(page.locator('main.main h1')).toHaveText(goal, { timeout: 15_000 });
     };
     const facts = page.getByRole('region', { name: 'Goal', exact: true });
+    // The Goals list, read from the server's work index, gives the same answer as the goal page.
+    const listedUnder = async (section: 'Open goals' | 'Delivered goals') => {
+      await page.reload();
+      await expect(header(page)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
+      await goalsNav(page).click();
+      await expect(page.getByRole('region', { name: section, exact: true }).locator(`.goal-row[data-goal="${goal}"]`)).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByRole('region', { name: section === 'Open goals' ? 'Delivered goals' : 'Open goals', exact: true }).locator(`.goal-row[data-goal="${goal}"]`)).toHaveCount(0);
+    };
 
     // Before any goal review: Target is the goal's own outcome (not the older item's why) and Outcome check is Not yet reviewed.
     await signInWithLink(page, url, 'goals');
@@ -860,6 +868,7 @@ test('e2e:ui-goals — GY-5427: goal page Target shows its own recorded outcome 
     await openGoal();
     await expect(facts).toContainText(firstOutcome);
     await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Met');
+    await listedUnder('Delivered goals');
 
     // After the goal's recorded outcome changes: Target shows the new outcome and Outcome check reads Not yet reviewed.
     const { rows } = await store.pool.query('SELECT document FROM work_items WHERE id = $1', [anchor.id]);
@@ -868,13 +877,16 @@ test('e2e:ui-goals — GY-5427: goal page Target shows its own recorded outcome 
     await openGoal();
     await expect(facts).toContainText(updatedOutcome);
     await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Not yet reviewed');
-    await expect(page.locator('[data-fact="goal-review"]')).not.toHaveText('Delivered');
+    await expect(page.locator('[data-fact="goal-review"]')).toHaveText('Its last review judged an earlier outcome');
+    await expect(page.getByText('Not yet reviewed', { exact: true })).toHaveCount(1);
+    await listedUnder('Open goals');
 
     // After the next goal review taken against the updated outcome text: Outcome check reads Met again.
     await recordReview(anchor, [older.key, anchor.key], updatedOutcome);
     await openGoal();
     await expect(facts).toContainText(updatedOutcome);
     await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Met');
+    await listedUnder('Delivered goals');
   } finally {
     await page.close();
     await close();

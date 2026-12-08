@@ -538,12 +538,16 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     });
     const row = page.locator(`.goal-row[data-goal="${goal}"]`);
     await expect(row).toBeVisible({ timeout: 15_000 });
+    // The Goals list agrees with the page: the goal is open, not under Delivered.
+    await expect(page.getByRole('region', { name: 'Open goals', exact: true }).locator(`.goal-row[data-goal="${goal}"]`)).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Delivered goals', exact: true }).locator(`.goal-row[data-goal="${goal}"]`)).toHaveCount(0);
     await row.click();
     await expect(page.locator('main.main h1')).toHaveText(goal, { timeout: 15_000 });
     const facts = page.getByRole('region', { name: 'Goal', exact: true });
     await expect(facts).toContainText(currentOutcome);
     await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Not yet reviewed');
     await expect(facts.locator('[data-fact="outcome"]')).not.toHaveText('Met');
+    await expect(page.getByText('Not yet reviewed', { exact: true })).toHaveCount(1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `stale-review goal page never scrolls sideways at ${viewport.width} px`).toBeLessThanOrEqual(0);
   });
 }
