@@ -947,29 +947,32 @@ test('e2e:ui-lead — GY-5425: the Lead page shows goal velocity beside the reac
     }
     await page.setViewportSize({ width: 1280, height: 800 });
 
-    // A merge lands while the page is open: the line follows it on its next read, with no reload.
-    await merge((await serverNow()).getTime(), { goal }, 0);
+    // A merge lands while the page is open: a goal item filed 30 minutes ago merges now, so both figures move on the
+    // page's next read (the median of 0, 30, 180 and 240 minutes is 30), with no reload.
+    await merge((await serverNow()).getTime(), { goal }, 0, 30 * minute);
     forgetFlow(engine.store);
-    await expect(line, 'the line follows a merge without a reload').toHaveText('Goal work: 4 merges/day · 1 h 30 min chain lead time · 17% reactive fixes', { timeout: 30_000 });
+    await expect(line, 'the line follows a merge without a reload').toHaveText('Goal work: 4 merges/day · 30 min chain lead time · 17% reactive fixes', { timeout: 30_000 });
 
     // A failed read keeps the last value and says how old it is, as an ordinary line, not an error block.
     flowRead = 'aged'; await flowAnswered();
     expect(await line.innerText(), 'a good read, however old, shows its value alone').not.toMatch(/ago$/);
     flowRead = 'fail';
-    await expect(line, 'a failed read keeps the last value with its age').toHaveText(/^Goal work: 4 merges\/day · 1 h 30 min chain lead time · 17% reactive fixes · [34]m ago$/, { timeout: 30_000 });
+    await expect(line, 'a failed read keeps the last value with its age').toHaveText(/^Goal work: 4 merges\/day · 30 min chain lead time · 17% reactive fixes · [34]m ago$/, { timeout: 30_000 });
     await expect(conversation.locator('[role="alert"]'), 'a failed flow read raises no error block').toHaveCount(0);
     expect(await line.getAttribute('role'), 'the line is not an alert').not.toBe('alert');
     // The next good read drops the age.
     flowRead = 'pass';
-    await expect(line, 'a good read drops the age').toHaveText('Goal work: 4 merges/day · 1 h 30 min chain lead time · 17% reactive fixes', { timeout: 30_000 });
+    await expect(line, 'a good read drops the age').toHaveText('Goal work: 4 merges/day · 30 min chain lead time · 17% reactive fixes', { timeout: 30_000 });
 
     // A first read that fails has no value to keep: one line says it is retrying, and the next read fills it in.
+    // Sign-in clears the hash and the Map is home, so the reload keeps the Lead in the address.
     flowRead = 'fail';
+    await page.evaluate(() => { location.hash = 'lead'; });
     await page.reload();
     await expect(line, 'a failed first read').toHaveText('Goal merges could not be read; retrying.', { timeout: 20_000 });
     expect(await page.locator('[role="alert"]:visible').count(), 'a failed first read raises no error block').toBe(0);
     flowRead = 'pass';
-    await expect(line, 'the retry fills the line in').toHaveText('Goal work: 4 merges/day · 1 h 30 min chain lead time · 17% reactive fixes', { timeout: 30_000 });
+    await expect(line, 'the retry fills the line in').toHaveText('Goal work: 4 merges/day · 30 min chain lead time · 17% reactive fixes', { timeout: 30_000 });
   } finally {
     setRepositoryPolicy(policy);
     await page.close();

@@ -5,6 +5,8 @@ import { isClosed, type Work } from '../../src/model';
 import { blockerSince } from '../../src/model/work';
 import { itemHumanOnlyRows, parkedOnHuman, humanOnlyRefusal, openHumanOnly, recommendedFirst, type HumanRequestRow } from '../../src/model/human-request';
 import { formatAge, durationMinutes, formatDuration } from '../../src/model/duration';
+import type { FlowNumbers } from '../../src/flow-numbers';
+import { plainDuration } from '../../src/pipeline-speed';
 import { humanAsk } from '../../src/model/human-ask';
 import { idempotencyKey } from '../idempotency-key';
 import LiveTerminal, { type TerminalHandle } from '../components/live-terminal';
@@ -128,6 +130,23 @@ function planReviewAge(at: string, now: number): string {
   return minutes < 1 ? 'just now' : `${formatDuration(minutes)} ago`;
 }
 
+/** GY-5425: the flow's last 24 hours as the goal-velocity line reads them. */
+type Day = Pick<FlowNumbers, 'goalMergesPerDay' | 'goalChainLeadMinutes' | 'merges' | 'reactiveMerges'>;
+/**
+ * GY-5425: goal velocity in one line, as `lead status flow` reads it: goal merges a day and their chain lead time,
+ * beside the share of the day's merges that are repairs. With no goal merge it says so, never a blank or a zero;
+ * `ageMinutes` is set only while reads fail, and then the last reading shows how old it is.
+ */
+export function goalVelocityWords(day: Partial<Day> | null | undefined, ageMinutes: number | null): string {
+  const merges = day?.merges ?? 0, reactive = day?.reactiveMerges;
+  const share = merges > 0 && reactive !== undefined ? ` · ${Math.round(100 * reactive / merges)}% reactive fixes` : '';
+  const age = ageMinutes === null ? '' : ` · ${ageMinutes < 1 ? 'just now' : `${formatDuration(ageMinutes)} ago`}`;
+  const perDay = Math.round(day?.goalMergesPerDay ?? 0);
+  if (!perDay) return `No goal merges yet${share}${age}`;
+  const lead = day?.goalChainLeadMinutes;
+  return `Goal work: ${perDay} ${perDay === 1 ? 'merge' : 'merges'}/day${lead == null ? '' : ` · ${plainDuration(lead)} chain lead time`}${share}${age}`;
+}
+
 /**
  * The Lead page (GY-3211, GY-3602): a conversation with the Lead. Its replies are cards acted on
  * where they stand — approvals answered, decisions undone or questioned, incidents and filings
@@ -149,6 +168,8 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
   const [draft, setDraft] = useState('');
   const [boxNote, setBoxNote] = useState('');
   const [pane, setPane] = useState<Pane>({ session: null, mode: 'connecting', reason: '' });
+  // GY-5425: the flow's last 24 hours for the goal-velocity line. The last good reading stands through a failed one, with its age.
+  const [velocity, setVelocity] = useState<{ day: Day | null; at: number; failed: boolean } | 'loading' | 'failed'>('loading');
   // GY-4822: what was sent while no Lead session was attached, kept in this browser across reloads.
   const [queue, setQueue] = useState<QueuedMessage[]>(() => readQueue());
   const tabRefs = useRef<Partial<Record<MasterTab, HTMLButtonElement | null>>>({});
@@ -162,8 +183,13 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
     return () => removeEventListener('hashchange', onHash);
   }, []);
   const refreshTyped = () => { void api('typed-input').then(body => setTyped(body.typed ?? []), () => {}); };
+  const refreshVelocity = () => void api('flow').then(body => {
+    const day = body?.['24h'], asOf = Date.parse(body?.asOf);
+    setVelocity({ day: day && typeof day === 'object' ? day : null, at: Number.isFinite(asOf) ? asOf : Date.now(), failed: false });
+  }, () => setVelocity(current => current === 'loading' || current === 'failed' ? 'failed' : { ...current, failed: true }));
   const load = () => {
     refreshTyped();
+    refreshVelocity();
     // `view=rows` answers with the bare event array (src/events-history.ts), not an envelope.
     void api(`events?kind=${ledgerKinds.join(',')}&payload=details&order=desc&limit=60&view=rows`).then(body => setLedger(Array.isArray(body) ? body : []), () => {});
     void api('sre-actions').then(body => setSre(Array.isArray(body?.actions) ? body : null), () => {});
@@ -396,6 +422,10 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
       {/* GY-4958: decisions, the latest update and the composer first; held and not-moving work one line each. */}
       {activeTab === 'conversation' && <section className="lead-conversation" aria-label="Conversation with the Lead">
         <p className="lead-status" role="status" data-lead-state={line.state}><span className="lead-dot" aria-hidden="true"/>{line.words}{line.age && <> · {line.age}</>}</p>
+        {/* GY-5425: goal velocity from the flow's last 24 hours beside the reactive-fix share; a failed read keeps the last value with its age. */}
+        <p className="lead-velocity" data-goal-velocity>
+          {velocity === 'loading' ? 'Reading goal merges…' : velocity === 'failed' ? 'Goal merges could not be read; retrying.' : goalVelocityWords(velocity.day, velocity.failed ? durationMinutes(velocity.at, now) : null)}
+        </p>
         {approvals.length > 0 && <details className="lead-summary" data-decisions aria-label="Decisions">
           <summary>Decisions ({approvals.length})</summary>
           <ol className="lead-decision-cards">{approvals.map(entry => <li key={entry.row.id + entry.row.request.at} className="lead-entry" data-kind="approval">{card(entry)}</li>)}</ol>
