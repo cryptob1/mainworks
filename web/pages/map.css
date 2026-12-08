@@ -122,10 +122,11 @@
 .map-brief .overview-row{margin:3px 0}
 .map-brief-link{align-self:flex-start;font-size:var(--type-small);font-weight:600}
 @media(min-width:900px){
-  .map-scene~.map-brief{position:absolute;top:12px;left:12px;width:min(360px,calc(100% - 24px - 356px));max-height:calc(100% - 24px - 190px);overflow:auto;
+  /* GY-5331: the gate alarm (while main is red) and the status card stack in the top left corner, so neither covers the other. */
+  .map-scene~.map-corner{position:absolute;top:12px;left:12px;display:flex;flex-direction:column;gap:8px;width:min(300px,calc(100% - 24px - 356px));max-height:calc(100% - 24px - 190px)}
+  .map-corner .map-alarm{position:static;max-width:none}
+  .map-scene~.map-corner .map-brief{min-height:0;overflow:auto;
     border-color:var(--map-edge);background:color-mix(in srgb,var(--surface) 78%,transparent);backdrop-filter:blur(14px) saturate(1.2);box-shadow:0 10px 30px rgba(0,0,0,.35)}
-  /* Under the gate alarm, which sits where the panel does while main is red. */
-  .map-scene[data-storm=true]~.map-brief{top:52px}
 }
 /* GY-5119: the base reacts to the line. A stuck bot's red tag; the railway to Production with the train and a banner on a merge; a storm and the gate alarm while main is red; night from the clock. */
 .map-stuck{display:block;background:#e5484d;color:#fff;font-weight:700;border-radius:999px;padding:0 .5em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -147,5 +148,5 @@
 @keyframes map-train{from{left:0}to{left:calc(100% - 46px - 84px)}}
 @media(max-width:899px){.map-rail{left:194px}}
 @media(prefers-reduced-motion:reduce){.map-storm,.map-alarm,.map-train{animation:none}.map-train{left:calc(100% - 46px - 84px)}}
-.map-live[data-motion=off] .map-storm,.map-live[data-motion=off] .map-alarm{animation:none}
+.map-live[data-motion=off] .map-storm,.map-page[data-motion=off] .map-alarm{animation:none}
 .map-trace{margin:0;font-size:var(--type-small);color:var(--amber, #c88a12)}

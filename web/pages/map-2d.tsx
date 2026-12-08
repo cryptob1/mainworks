@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import type { Figure } from '../../src/architecture/overlays';
 import {
-  FACTORY_ID, LABEL_HEIGHT, hoverCard, isSelected as selected, labelWidth, navigationFor, placeLabels, roadShown, selectedKey, frameBounds, freeRegion,
+  FACTORY_ID, LABEL_HEIGHT, hoverCard, isSelected as selected, labelWidth, navigationFor, placeLabels, roadShown, selectedKey, frameBounds, freeRegion, coversOf, statusCardOf,
   type Box, type MapSelection, type MapZoom, type SceneProps, type TagKind, type TagLabel, type TownBuilding, type View,
 } from './map-town';
 import { FactoryBoard, Hover } from './map-parts';
@@ -33,7 +33,8 @@ export default function MapScene2D({ town, knowledge, figures, stuck, zoom, sele
   const board = useRef<HTMLButtonElement>(null);
   // The view needs a shape before the scene is measured: a plain one stands in for the first moment (and for a page rendered on the server).
   const [size, setSize] = useState({ width: 1280, height: 720 });
-  const [mini, setMini] = useState<Box | null>(null);
+  /** What covers the scene: the minimap bottom left and the status card top left. */
+  const [covers, setCovers] = useState<Box[]>([]);
   const [hovered, setHovered] = useState<string | null>(null);
   const [labels, setLabels] = useState<Map<string, { left: number; top: number }>>(new Map());
   /** The factory board's size on the page, read once it shows; until then a guess from its text. */
@@ -45,12 +46,15 @@ export default function MapScene2D({ town, knowledge, figures, stuck, zoom, sele
   useEffect(() => {
     const element = host.current!;
     const measure = () => {
-      const here = element.getBoundingClientRect(), map = minimap?.current?.getBoundingClientRect();
       setSize({ width: element.clientWidth, height: element.clientHeight });
-      setMini(here.height && map?.height ? { left: map.left - here.left, top: map.top - here.top, width: map.width, height: map.height } : null);
+      const next = coversOf(element, minimap?.current);
+      setCovers(current => JSON.stringify(current) === JSON.stringify(next) ? current : next);
     };
     const observer = new ResizeObserver(measure);
     observer.observe(element);
+    // The status card grows as what needs the owner loads: the base is fitted to the room it leaves.
+    const statusCard = statusCardOf(element);
+    if (statusCard) observer.observe(statusCard);
     measure();
     return () => observer.disconnect();
   }, [minimap]);
@@ -59,8 +63,8 @@ export default function MapScene2D({ town, knowledge, figures, stuck, zoom, sele
     if (element?.offsetWidth && (element.offsetWidth !== boardSize.width || element.offsetHeight !== boardSize.height)) setBoardSize({ width: element.offsetWidth, height: element.offsetHeight });
   });
 
-  // The side card covers the scene's right side on a wide screen and the minimap its corner bottom left: the base takes the larger of the room beside the minimap and the room above it.
-  const room = useMemo(() => freeRegion(town.bounds, size, insetRight, mini), [town, size, insetRight, mini]);
+  // The side card covers the scene's right side on a wide screen, the minimap its corner bottom left and the status card its top left: the base takes the largest room they leave.
+  const room = useMemo(() => freeRegion(town.bounds, size, insetRight, covers), [town, size, insetRight, covers]);
   const elementShape = size.width / size.height;
   const home = useMemo(() => frameBounds(town.bounds, room, size), [town, room, size]);
   const lots = useMemo(() => new Map(town.districts.map(lot => [lot.id, lot])), [town]);
@@ -157,8 +161,8 @@ export default function MapScene2D({ town, knowledge, figures, stuck, zoom, sele
         push(building.id, 'building', 'building', x, z, building.label, Math.round((point.x - centre.x) ** 2 + (point.y - centre.y) ** 2));
       }
     }
-    setLabels(placeLabels(candidates, size, mini ? [mini] : []));
-  }, [town, view, size, near, hovered, selectedId, scale, waiting, mini, boardSize, room]); // eslint-disable-line react-hooks/exhaustive-deps
+    setLabels(placeLabels(candidates, size, covers));
+  }, [town, view, size, near, hovered, selectedId, scale, waiting, covers, boardSize, room]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const pick = (id: string) => { const next = navigationFor(town, id); onNavigate(next.zoom, next.selection); };
   // A click selects and flies at once; the second click of a double-click (detail > 1) is ignored so the view does not re-pick what moved under the pointer.
