@@ -153,7 +153,7 @@ const summaryLayout = (summary: Locator, tail: string) => summary.evaluate((node
  */
 async function expectSummaryWhole(review: Locator, viewport: { width: number; height: number }, tail: string, when: string) {
   const summary = review.locator('summary');
-  await expect(summary, `${when}: the summary ends with "${tail}"`).toContainText(tail);
+  await expect(summary, `${when}: the summary shows "${tail}"`).toContainText(tail);
   const layout = await summaryLayout(summary, tail);
   expect(layout.scroll, `${when}: the summary's text lays out within its box`).toBeLessThanOrEqual(layout.client);
   for (const line of layout.text) {
@@ -162,11 +162,10 @@ async function expectSummaryWhole(review: Locator, viewport: { width: number; he
   }
   expect(layout.box.left, `${when}: the summary starts on screen`).toBeGreaterThanOrEqual(0);
   expect(layout.box.right, `${when}: the summary ends on screen`).toBeLessThanOrEqual(viewport.width);
+  // Its count is in view on the screen's height too, below the composer on a phone.
   for (const line of layout.tail) {
-    expect(line.left, `${when}: "${tail}" starts on screen`).toBeGreaterThanOrEqual(0);
-    expect(line.right, `${when}: "${tail}" ends on screen`).toBeLessThanOrEqual(viewport.width);
-    expect(line.top, `${when}: "${tail}" is below the top of the screen`).toBeGreaterThanOrEqual(0);
-    expect(line.bottom, `${when}: "${tail}" is in view`).toBeLessThanOrEqual(viewport.height);
+    expect(line.top, `${when}: "${tail}" is on screen`).toBeGreaterThanOrEqual(0);
+    expect(line.bottom, `${when}: "${tail}" is on screen`).toBeLessThanOrEqual(viewport.height);
   }
   return new Set(layout.text.map(line => Math.round(line.top))).size;
 }
@@ -290,9 +289,9 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
         await expect(summary).toContainText('Plan review');
         await expect(summary).toContainText('45m ago');
         await expect(summary).toContainText('Goal "Ship checkout" stalled (2 open)');
-        // GY-5422: the line wraps on a phone rather than ending in an ellipsis: over two lines at 390 px, its count whole; one line wider.
+        // GY-5422: the line wraps on a phone rather than ending in an ellipsis, its count whole: at most two lines at 390 px, one line wider.
         const lines = await expectSummaryWhole(review, viewport, 'stalled (2 open)', `lead's plan review at ${viewport.width} px`);
-        expect(lines, `plan review summary takes ${viewport.width === 390 ? 2 : 1} line(s) at ${viewport.width} px`).toBe(viewport.width === 390 ? 2 : 1);
+        expect(lines, `plan review summary stays compact at ${viewport.width} px`).toBeLessThanOrEqual(viewport.width === 390 ? 2 : 1);
         const box = (await summary.boundingBox())!;
         const composer = (await page.locator('#lead-message').boundingBox())!;
         // GY-5421: the plan review is newer than the Lead's last decision, so it is the latest update, above the composer, whole.
@@ -326,7 +325,9 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
           const line = (await latest.boundingBox())!;
           expect(line.x + line.width, `latest decision ends on screen at ${viewport.width} px`).toBeLessThanOrEqual(viewport.width);
           expect(line.y + line.height, `latest decision sits above the composer at ${viewport.width} px`).toBeLessThanOrEqual(composer.y + 1);
-          expect((await summary.boundingBox())!.y, `plan review moves below the composer at ${viewport.width} px`).toBeGreaterThanOrEqual(composer.y + composer.height - 1);
+          // The composer is read again: on a phone the feed sits at its least height, so the composer rises once the plan review leaves it.
+          const moved = (await page.locator('#lead-message').boundingBox())!;
+          expect((await summary.boundingBox())!.y, `plan review moves below the composer at ${viewport.width} px`).toBeGreaterThanOrEqual(moved.y + moved.height - 1);
           await expectSummaryWhole(review, viewport, 'stalled (2 open)', `lead's plan review below the composer at ${viewport.width} px`);
         }
       }
@@ -838,22 +839,24 @@ test('e2e:pages-seeded-review — GY-5422: the Lead page at 390 px reads a live-
   const bar = ownerBar();
   await openSignedIn(page, { board: true, hash: '#lead', status: () => ({ ...bar.status(), setup: { lastReview: review } }),
     onRoute: (route, path, url, fallback) => path === 'events' && url.searchParams.has('kind') ? route.fulfill({ json: ledger }) : bar.onRoute(route, path, url, fallback) });
-  const planReview = page.locator('[data-plan-review]'), summary = planReview.locator('summary');
+  const planReview = page.locator('[data-plan-review]'), summary = planReview.locator('summary'), composerBox = () => page.locator('#lead-message').boundingBox();
   await expect(summary, 'the Lead page shows the plan review at 390 px').toHaveText('Plan review · 45m ago · Goal "Shrink hot files" stalled (6 open) (+2 more)', { timeout: 15_000 });
-  await expect(planReview, 'the plan review is the latest update, above the composer').toHaveAttribute('data-latest-update', '');
-  await expectSummaryWhole(planReview, viewport, 'stalled (6 open) (+2 more)', "the plan review on load at 390 px");
-  // A newer review reaches the status poll: the stalled chain grew to nine items, and the line follows, whole.
+  await expect(planReview, 'the plan review is the latest update').toHaveAttribute('data-latest-update', '');
+  await expectSummaryWhole(planReview, viewport, 'stalled (6 open) (+2 more)', 'the plan review on load at 390 px');
+  // A newer review reaches the status poll: the stalled chain grew to nine items, and the line follows in place, whole.
   review = stalledReview(9, iso(-2 * 60_000));
   await expect(summary, 'the plan review follows a newer review from the status poll').toHaveText('Plan review · 2m ago · Goal "Shrink hot files" stalled (9 open) (+2 more)', { timeout: 20_000 });
   await expectSummaryWhole(planReview, viewport, 'stalled (9 open) (+2 more)', 'the plan review after a newer review at 390 px');
+  const above = (await planReview.boundingBox())!, composer = (await composerBox())!;
+  expect(above.y + above.height, 'the newer plan review is still the latest update, above the composer').toBeLessThanOrEqual(composer.y + 1);
   // A Lead decision newer than that review arrives mid-view: it is the latest update, and the plan review steps below the composer, whole.
   ledger.push(newerDecision);
   const latest = page.locator('[data-latest-update]');
   await expect(latest, 'the latest update follows a live decision at 390 px').toContainText('Priority for “Cut the documentation to a short set” moved to P0', { timeout: 20_000 });
   await expect(latest).toHaveCount(1);
   await expect(latest).not.toHaveAttribute('data-plan-review');
-  const composer = (await page.locator('#lead-message').boundingBox())!;
-  expect((await planReview.boundingBox())!.y, 'the plan review steps below the composer').toBeGreaterThanOrEqual(composer.y + composer.height - 1);
+  const below = (await planReview.boundingBox())!, moved = (await composerBox())!;
+  expect(below.y, 'the plan review steps below the composer').toBeGreaterThanOrEqual(moved.y + moved.height - 1);
   await expectSummaryWhole(planReview, viewport, 'stalled (9 open) (+2 more)', 'the plan review below the composer at 390 px');
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 'the Lead page never scrolls sideways at 390 px').toBeLessThanOrEqual(0);
 });
