@@ -12,7 +12,7 @@ import { runTests } from './helpers/run-tests.js';
 test('unit:e2e-pages-seeded-review-pinned — the 3D Map comes once the browser refused its renderer\'s first WebGL context', async () => {
   const suite = await runTests({
     browser: true,
-    args: ['browser-tests/pages-seeded-review.spec.ts', '--grep', 'at 1440 px', '--reporter=line'],
+    args: ['browser-tests/pages-seeded-review.spec.ts', '--grep', 'fit and read plainly at 1440 px', '--reporter=line'],
     environment: { ...process.env, PAGES_SEEDED_REVIEW_RENDERER_REFUSED: '1' },
     stdio: 'pipe',
   });

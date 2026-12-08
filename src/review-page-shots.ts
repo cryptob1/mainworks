@@ -8,7 +8,7 @@ import type { ChildRun } from './child-runner.js';
  * Every dashboard page, by the `#id` it opens at: the `views` registry of web/pages/index.tsx, in
  * its order (tests/product-review-any-web-change.test.ts holds the two lists together).
  */
-export const dashboardPages = ['home', 'work', 'needs-you', 'goals', 'releases', 'tests', 'scenarios', 'map', 'lead', 'product', 'settings'] as const;
+export const dashboardPages = ['home', 'work', 'needs-you', 'goals', 'releases', 'tests', 'scenarios', 'map', 'features', 'lead', 'product', 'settings'] as const;
 /** The widths each page is captured at, full page; the viewport is 800 px high. */
 export const pageShotWidths = [1280, 1140, 390] as const;
 
