@@ -19,7 +19,7 @@ import type { ArchitectureReply } from '../web/pages/map';
 import { DOUBLE_CLICK_MS, PRIMARY_ROADS, buildingSize, largestModuleLines, shapeOf, shapeTop, type Shape } from '../web/pages/map-town';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { openLivePlane, signInWithLink } from './signed-in';
-import { building, clickBuilding, clickTimerDelayed, paintedAround, settled, doubleClickBuilding, expectedRoads, hoverBuilding, noSideScroll, sceneState, expectLabelsPlaced, expectLotsWhole, expectStationsLegible, mainBuildings, shownRoads, visibleTags, wholeBase } from './map-scene';
+import { building, clickTimerDelayed, paintedAround, settled, expectedRoads, noSideScroll, sceneState, expectLabelsPlaced, expectLotsWhole, expectStationsLegible, expectBaseKeepsPlan, expectDistrictSignsPlaced, expectHolds, mainBuildings, reachBuilding, shownRoads, visibleTags, wholeBase } from './map-scene';
 
 // e2e:map-3d-mainworks — GY-5117 AC-1 and AC-4. On this repository's served revision (the candidate
 // checkout's HEAD, in a clone without a working tree) the loop's architecture pass posts the knowledge
@@ -28,8 +28,9 @@ import { building, clickBuilding, clickTimerDelayed, paintedAround, settled, dou
 // link as a road. Labels never overlap: district signs always, building names when near, hovered or
 // selected; none is under the minimap, at either width, with a side card open; a selected tall building
 // keeps its name. GY-5330: the whole base draws a bounded set of roads and names each district's largest
-// buildings; hovering or selecting a building shows all its roads. Screenshots at 1280x800 and 390x844 for
-// review against design/map.
+// buildings; hovering or selecting a building shows all its roads. GY-5332: at 390x844 the base keeps its
+// plan's shape (not squashed) and no two districts' signs cross or leave the viewport. Screenshots at
+// 1280x800 and 390x844 for review against design/map.
 
 const repository = 'mainworks/map-3d';
 const coordinatorToken = `map-3d-coordinator-${'x'.repeat(32)}`;
@@ -55,6 +56,8 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
   await page.setViewportSize({ width: 1280, height: 800 });
   mkdirSync(shots, { recursive: true });
   const shot = (name: string) => page.screenshot({ path: `${shots}/${name}.png`, fullPage: true });
+  /** Clicks a building where the pointer reaches it (GY-5332: what stands in front of a building can cover the middle of its record). */
+  const click = async (id: string) => { const at = await reachBuilding(page, id); await page.mouse.click(at.x, at.y); };
 
   // This repository at its served revision: the candidate checkout's HEAD, in a clone that holds no working tree.
   const checkout = process.cwd();
@@ -171,7 +174,7 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
     // The scene paints the hover ring with the camera standing still: nothing but the pointer moved.
     await settled(page, building(page, store.id));
     const unhovered = await paintedAround(page, store.id);
-    await hoverBuilding(page, store.id);
+    await reachBuilding(page, store.id);
     const hovered = await paintedAround(page, store.id);
     expect(hovered.equals(unhovered), 'the hover ring is painted on the canvas while the camera stands still').toBe(false);
     const tooltip = page.locator('[data-map-tooltip]');
@@ -193,7 +196,7 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
     expect(await shownRoads(page), 'moving away folds the hovered building\'s roads again').toEqual(homeRoads);
 
     // Click selects: the side card fills from the knowledge base, the building is marked, and its name shows.
-    await clickBuilding(page, store.id);
+    await click(store.id);
     const panel = page.locator('[data-map-panel="building"]');
     await expect(panel).toHaveAttribute('data-building', store.id);
     await expect(panel.locator('[data-building-name]')).toHaveText(store.name);
@@ -215,7 +218,8 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
 
     // Double-click flies to a far building: the camera comes to rest on it.
     await wholeBase(page);
-    await doubleClickBuilding(page, biggest.id);
+    const far = await reachBuilding(page, biggest.id);
+    await page.mouse.dblclick(far.x, far.y);
     await expect.poll(async () => {
       const state = await sceneState(page);
       const target = state.buildings.find(entry => entry.id === biggest.id)!;
@@ -229,7 +233,7 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
     const mergeWriter = knowledge.components.find(component => component.name === 'src/merge-writer');
     for (const [index, tall] of [tallest, ...(mergeWriter && mergeWriter.id !== tallest.id ? [mergeWriter] : [])].entries()) {
       await wholeBase(page);
-      await clickBuilding(page, tall.id);
+      await click(tall.id);
       await expect(panel).toHaveAttribute('data-building', tall.id);
       await expect.poll(async () => {
         const state = await sceneState(page), target = state.buildings.find(entry => entry.id === tall.id)!;
@@ -271,14 +275,19 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
     expect(named390).toContain(guide.id);
     for (const id of named390.filter(id => id !== guide.id)) expect(main).toContain(id);
     await tagsAt('the default view at 390 with a selection');
+    // GY-5332 AC-1: at 390x844 the base is not squashed — it keeps its plan's shape — and every district's sign shows, none crossing another or leaving the viewport.
+    await expectHolds(async () => {
+      await expectBaseKeepsPlan(page, 'the 3D map at 390');
+      expect((await expectDistrictSignsPlaced(page, 'the 3D map at 390')).map(tag => tag.id).sort(), 'every district is named at 390').toEqual(districts.map(entry => entry.id).sort());
+    }, 'the 3D map at 390 keeps its plan\'s shape with every district\'s sign apart inside the viewport');
     await noSideScroll(page, 'the 3D map at 390');
     await page.mouse.move(2, 2);
-    await hoverBuilding(page, biggest.id);
+    await reachBuilding(page, biggest.id);
     await expect(tooltip).toBeVisible();
     await tagsAt('a hovered building at 390');
     await shot('hover-390x844');
     // The tall building keeps its name at 390 too, with its card stacked under the view.
-    await clickBuilding(page, tallest.id);
+    await click(tallest.id);
     await expect(panel).toHaveAttribute('data-building', tallest.id);
     await expect.poll(async () => {
       const state = await sceneState(page), target = state.buildings.find(entry => entry.id === tallest.id)!;
@@ -312,6 +321,11 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
     await expectStationsLegible(page, 'the 2D view at 390');
     await expectLotsWhole(page, 'the 2D view at 390');
     expect((await tagsAt('the 2D view at 390')).filter(tag => tag.kind === 'district').map(tag => tag.id).sort()).toEqual(districts.map(entry => entry.id).sort());
+    // GY-5332 AC-1: the 2D view from above keeps the base's plan's shape at 390 too, its districts' signs apart inside the viewport.
+    await expectHolds(async () => {
+      await expectBaseKeepsPlan(page, 'the 2D map at 390');
+      expect((await expectDistrictSignsPlaced(page, 'the 2D map at 390')).map(tag => tag.id).sort(), 'every district is named in 2D at 390').toEqual(districts.map(entry => entry.id).sort());
+    }, 'the 2D map at 390 keeps its plan\'s shape with every district\'s sign apart inside the viewport');
     await shot('2d-390x844');
     await noSideScroll(page, 'the 2D map at 390');
     await page.locator('[data-map-view="3d"]').click();
