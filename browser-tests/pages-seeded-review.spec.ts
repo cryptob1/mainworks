@@ -5,7 +5,7 @@ import { costSummary } from '../src/model/token-costs';
 import { overviewBottleneck } from '../src/model/overview-bottleneck';
 import { flowAttention, flowNumbers, flowWindows, type FlowItem } from '../src/flow-numbers';
 import { LONG_GOAL, NOW, boardWork, realDeliveredWork } from './ui-board';
-import { ownerBar, pillWhole } from './status-pill';
+import { ownerBar, pillFits, pillWhole } from './status-pill';
 import { dashboardWork } from '../src/store/dashboard-snapshot';
 import { dashboardCounts } from '../src/model/dashboard-snapshot';
 import { goalName } from '../src/model/project-memory';
@@ -16,6 +16,7 @@ import { serveXterm } from './xterm';
 import { knowledgeAt } from '../src/architecture/knowledge';
 import { PRIMARY_ROADS } from '../web/pages/map-town';
 import { knowledgeOf, tangledRepository } from './map-world';
+import { testsLedger } from './tests-ledger';
 import { expectLabelsPlaced, expectedRoads, mainBuildings, noSideScroll, sceneState, shownRoads, rendererRefusedOnce, gpuProcessCrashes } from './map-scene';
 
 // GY-3714: the pages an owner reads, opened over the seed fixture (browser-tests/ui-board.ts: work in
@@ -24,6 +25,9 @@ import { expectLabelsPlaced, expectedRoads, mainBuildings, noSideScroll, sceneSt
 // empty state, never scrolls sideways, and its visible text names no internal word. innerText leaves
 // out the body of a closed Details fold, which is where internals belong.
 const internal = /\b(?:trial|epoch|lease)s?\b/i;
+// GY-5366: a line still verifying, reading, loading or reconnecting, as the live dashboard's QA walk
+// (scripts/goal-review-pages.mjs) finds one; a page still showing it after 15 s is stuck.
+const loadingLine = /(?:Verifying|Reading|Loading|Reconnecting)[^\n]*…/;
 const iso = (offset: number) => new Date(NOW + offset).toISOString();
 
 // GY-5355: the flow Overview's strip reads, from real item histories: five merges in the last 6 hours
@@ -96,6 +100,7 @@ async function open(page: Page, id: string) {
   const fact = id === 'home' ? page.getByRole('region', { name: 'Changes by state' }) : page.locator('main .page-fact').first();
   await expect(fact, `${id} shows its primary fact`).toBeVisible({ timeout: 15_000 });
   await expect(fact, `${id} finishes reading`).not.toHaveText(/…$/, { timeout: 15_000 });
+  await expect(page.getByRole('main'), `${id} leaves no loading line`).not.toHaveText(loadingLine, { timeout: 15_000 });
 }
 
 // GY-5330: the seeded Map — a 36-package repository whose links would tangle the base if all were drawn.
@@ -131,7 +136,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
     for (const [id, seeded] of targetPages) {
       await open(page, id);
       if (seeded) await expect(page.getByRole('main'), `${id} shows its seeded items`).toContainText(seeded);
-      if (viewport.width === 1280) await pillWhole(page, id);
+      // GY-5369: at 1280 px and GY-5376: at 390 px the owner's real-sized figures reach the pill mid-view and it reads whole.
+      if (viewport.width === 1280 || viewport.width === 390) await pillWhole(page, id, viewport.width);
       await expect(page.locator('main .empty'), `${id} is not in its empty state`).toHaveCount(0);
       if (id === 'home') {
         await expect(page.locator('[data-velocity]'), `home finishes reading goal merges at ${viewport.width} px`).not.toContainText('Reading goal merges…', { timeout: 15_000 });
@@ -213,6 +219,25 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
   });
 }
 
+// GY-5376 AC-1: a stalled day — 120 faults, the last health pass 1200 min ago and 120 checks, more than the phone's row holds —
+// still reads the whole fault status at 390 px; the activity figures alone trim, once the live poll has grown them too.
+test('e2e:pages-seeded-review — a busier day keeps the whole fault status at 390 px, the activity figures trimming first', async ({ page }) => {
+  await page.clock.setFixedTime(new Date(NOW));
+  await page.routeWebSocket(/\/api\/terminal/, () => {});
+  await page.setViewportSize({ width: 390, height: 844 });
+  const bar = ownerBar(), seeded = bar.status().caretaker.faults.slice(0, 3);
+  await openSignedIn(page, { board: true, hash: '#lead', onRoute: bar.onRoute, status: () => ({ ...bar.status(), checksRunning: 120,
+    caretaker: { checkedAt: iso(-1200 * minute), faults: [...seeded, ...Array.from({ length: 117 }, (_, n) => ({ view: 'lead', summary: `Job ${n + 1} starved for an hour.` }))] } }) });
+  await expect(page.locator('#lead-message')).toBeVisible({ timeout: 15_000 });
+  const pill = page.locator('header.main-top-bar .caretaker-pill');
+  await expect(pill.locator('.caretaker-count')).toContainText('120 faults · 1200 min ago');
+  await expect(pill.locator('.activity-strip'), 'the live figures reach the pill').toHaveAttribute('data-shipped-tonight', '137', { timeout: 15_000 });
+  await pillFits(page, 'lead', 390, false);
+  // The day is busier than the row holds, so the strip did give way; the count, which shrinks no share, did not.
+  const strip = await pill.locator('.activity-strip').evaluate(node => ({ scroll: node.scrollWidth, client: node.clientWidth }));
+  expect(strip.scroll, 'the activity figures trim on a busier day').toBeGreaterThan(strip.client);
+});
+
 // GY-5348: every work snapshot the owner's pages read stays within a per-item budget, and the first
 // load of Overview and Goals carries no done item. The seed's board plus 600 deliveries under a goal
 // with open items, served as the control plane serves them: the default read is the open items in
@@ -271,6 +296,42 @@ test('e2e:pages-seeded-review — GY-5348: Overview, Goals, Work, Lead and Map r
   expect(reads.filter(read => read.page === 'lead' && read.done > 0).length, 'Lead still reads its history').toBeGreaterThan(0);
 });
 
+// GY-5366: the Tests page over a live-sized ledger (browser-tests/tests-ledger-main.ts: 600 cases, 20 runs
+// each with their step output) served by a real control plane finishes reading within the QA walk's 15 s
+// at 1440 and 390 px in one read of at most 32 KB a case, and a run's step output still shows when its
+// evidence is opened.
+test.describe('e2e:pages-seeded-review — the Tests page over a live-sized ledger', () => {
+  test.describe.configure({ mode: 'serial' });
+  let ledger: Awaited<ReturnType<typeof testsLedger>>;
+  test.beforeAll(async () => { test.setTimeout(300_000); ledger = await testsLedger(); });
+  test.afterAll(async () => { await ledger?.close(); });
+  for (const width of [1440, 390]) {
+    test(`e2e:pages-seeded-review — the Tests page finishes reading a live-sized ledger at ${width} px`, async ({ page }) => {
+      test.setTimeout(120_000);
+      await page.setViewportSize({ width, height: 900 });
+      const reads: number[] = [];
+      page.on('requestfinished', request => { if (new URL(request.url()).pathname === '/api/tests') void request.sizes().then(sizes => reads.push(sizes.responseBodySize)); });
+      await openSignedIn(page, { board: true, hash: '#tests', onRoute: (route, path, url, fallback) => path.startsWith('tests') ? ledger.serve(route, path, url.search) : fallback() });
+      const runs = page.locator('summary').filter({ hasText: 'Latest test runs' });
+      await expect(runs, `the Tests page shows at ${width} px`).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByRole('main'), `the Tests page leaves no loading line at ${width} px`).not.toHaveText(loadingLine, { timeout: 15_000 });
+      await expect(runs).toContainText('600 proofs');
+      // What a run prints stays out of the page's one read: each case's summary keeps within 32 KB, however long its steps' output.
+      expect(reads.length, 'the Tests page read /api/tests').toBeGreaterThan(0);
+      for (const bytes of reads) expect(bytes, `/api/tests: ${bytes} bytes for 600 cases`).toBeLessThanOrEqual(600 * 32_000);
+      if (width !== 1440) { expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0); return; }
+      await runs.click();
+      await page.getByRole('button', { name: 'By item and criterion' }).click();
+      const row = page.locator('tr[data-case="ledger-case-000"]');
+      await row.locator('summary', { hasText: 'History' }).click();
+      const evidence = row.locator('ul.run-history > li').first().locator('details.run-evidence');
+      await expect(evidence.locator('summary')).toContainText('Evidence & Screenshots · 1 step');
+      await evidence.locator('summary').click();
+      await expect(evidence, 'opening a run shows its step output').toContainText('[chromium] › browser-tests/ledger-case-000.spec.ts:41:3');
+    });
+  }
+});
+
 // GY-5378 AC-2: the Overview banner names the states Settings › Agents shows for those accounts, with their age.
 for (const width of [1440, 390]) {
   test(`e2e:pages-seeded-review — the Overview account banner names signed-out and out-of-quota accounts at ${width} px`, async ({ page }) => {
@@ -311,8 +372,13 @@ test('e2e:pages-seeded-review — GY-5423: a slow /api/status does not keep the 
   await expect(page.getByText('Verifying connection…')).toHaveCount(0);
   await expect(page.locator('.repo-pill')).toHaveCount(0);
   expect(status.held, 'the status read is still held').toBeGreaterThan(0);
-  // Every seeded page stands without its status: none waits for it or faults on its absence.
-  for (const [id] of pages) { await open(page, id); expect(faults, `${id} raised no fault while the status was held`).toEqual([]); }
+  // Every seeded page stands without its status: opened by its address, each shows its heading and none faults on the
+  // status's absence. (Environments reads "Reading the delivery settings…" until the status answers, so open() is not used.)
+  for (const [id] of pages) {
+    await page.evaluate(hash => { location.hash = hash; }, id === 'item' ? 'GY-21' : id);
+    await expect(page.locator('main.main h1').first(), `${id} shows its heading while the status is held`).toBeVisible({ timeout: 15_000 });
+    expect(faults, `${id} raised no fault while the status was held`).toEqual([]);
+  }
   await expect(page.locator('.repo-pill')).toHaveCount(0);
   // The status answers: the header fills in.
   status.release();
