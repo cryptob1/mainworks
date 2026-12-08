@@ -131,7 +131,7 @@ function planReviewAge(at: string, now: number): string {
 }
 
 /** GY-5425: the flow's last 24 hours as the goal-velocity line reads them. */
-type Day = Pick<FlowNumbers, 'goalMergesPerDay' | 'goalChainLeadMinutes' | 'merges' | 'reactiveMerges'>;
+type DayWindow = Pick<FlowNumbers, 'goalMergesPerDay' | 'goalChainLeadMinutes' | 'merges' | 'reactiveMerges'>;
 /**
  * GY-5425: goal velocity in one line, as `lead status flow` reads it: goal merges a day and their chain lead time,
  * beside the share of the day's merges that are repairs. With no goal merge it says so, never a blank or a zero;

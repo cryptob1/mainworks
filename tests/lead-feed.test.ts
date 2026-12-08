@@ -88,12 +88,14 @@ test('unit:lead-goal-velocity — goal merges a day and their chain lead time be
   assert.equal(goalVelocityWords({ goalMergesPerDay: 72, goalChainLeadMinutes: 109, merges: 33, reactiveMerges: 4 }, null), 'Goal work: 72 merges/day · 1 h 49 min chain lead time · 12% reactive fixes');
   assert.equal(goalVelocityWords({ goalMergesPerDay: 3, goalChainLeadMinutes: 180, merges: 5, reactiveMerges: 1 }, null), 'Goal work: 3 merges/day · 3 h chain lead time · 20% reactive fixes');
   // One merge reads in the singular; a window with no chain start yet carries no lead time.
-  assert.equal(goalVelocityWords({ goalMergesPerDay: 1, goalChainLeadMinutes: null, merges: 1 }, null), 'Goal work: 1 merge/day · 0% reactive fixes');
+  assert.equal(goalVelocityWords({ goalMergesPerDay: 1, goalChainLeadMinutes: null, merges: 1, reactiveMerges: 0 }, null), 'Goal work: 1 merge/day · 0% reactive fixes');
   // No goal merge: never a blank or a zero; the day's reactive share still shows when there were merges.
   assert.equal(goalVelocityWords({ goalMergesPerDay: 0, goalChainLeadMinutes: null, merges: 5, reactiveMerges: 2 }, null), 'No goal merges yet · 40% reactive fixes');
   assert.equal(goalVelocityWords({ goalMergesPerDay: 0, goalChainLeadMinutes: null, merges: 0, reactiveMerges: 0 }, null), 'No goal merges yet');
   assert.equal(goalVelocityWords(null, null), 'No goal merges yet');
   assert.equal(goalVelocityWords({ '24h': {} }['24h'], null), 'No goal merges yet');
+  // An answer that carries no reactive count shows no share rather than call it zero.
+  assert.equal(goalVelocityWords({ goalMergesPerDay: 2, goalChainLeadMinutes: 45, merges: 4 }, null), 'Goal work: 2 merges/day · 45 min chain lead time');
   // The age joins only a reading that failed: under a minute is just now, then the duration.
   assert.equal(goalVelocityWords({ goalMergesPerDay: 3, goalChainLeadMinutes: 180, merges: 5, reactiveMerges: 1 }, 0.4), 'Goal work: 3 merges/day · 3 h chain lead time · 20% reactive fixes · just now');
   assert.equal(goalVelocityWords({ goalMergesPerDay: 3, goalChainLeadMinutes: 180, merges: 5, reactiveMerges: 1 }, 26), 'Goal work: 3 merges/day · 3 h chain lead time · 20% reactive fixes · 26m ago');
