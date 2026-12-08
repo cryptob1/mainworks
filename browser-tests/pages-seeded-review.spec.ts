@@ -533,12 +533,11 @@ for (const width of [1440, 390]) {
     await openSignedIn(page, { board: true, hash: '#overview', status, routes: { board: boardFromStatus(work, NOW, boardStatus('admin')) }, onRoute: bar.onRoute });
     const stations = page.getByRole('region', { name: 'Changes by state' });
     await expect(stations, `home shows its stations at ${width} px`).toBeVisible({ timeout: 15_000 });
-    await expect(stations.getByRole('button', { name: /Held/ })).toContainText(/0 Held/, 'nothing is held: the returned item has no blocker and no hold');
+    await expect(stations.getByRole('button', { name: /Held/ }), 'nothing is held: the returned item has no blocker and no hold').toContainText(/0 Held/);
     await expect(page.locator('[data-overview-alert]'), `no Work blocked banner for an item with no blocker and no hold at ${width} px`).toHaveCount(0);
     await stations.getByRole('button', { name: /Queued/ }).click();
     const row = page.locator('.overview-items .overview-row', { hasText: returnedTitle });
-    await expect(row).toContainText('Waiting for a Builder · 2h 35m ›');
-    await expect(row.locator('span').last()).toHaveText('Waiting for a Builder · 2h 35m ›', 'the row names what it waits for and its age, nothing else');
+    await expect(row.locator('span').last(), 'the row names what it waits for and its age, nothing else').toHaveText('Waiting for a Builder · 2h 35m ›');
     await expect(page.locator('[data-builders-wait]')).toHaveText(`No new Builder can start: ${buildersWait}`);
     const text = await page.locator('main').innerText();
     expect(text, `the Overview never says Work blocked at ${width} px`).not.toContain('Work blocked');
