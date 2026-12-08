@@ -8,7 +8,7 @@ import { expectGoalTitlesRead, longGoalBoard } from './goal-titles';
 // at phone and desktop width, as a reader and as an admin, scroll no wider than the window. GY-5375: the seed holds a goal
 // with long item titles, and its Goal page shows each title in full, before and after a live update. GY-5369: at 1280 px the
 // top bar carries the owner's real-sized status and its status pill shows its whole text on every page; GY-5376: at 390 px
-// the same pill keeps one compact line and still reads its whole fault status with 'ago'.
+// the same pill keeps one compact line and still reads its whole fault status with 'Caretaker:' and 'ago' (GY-5437), its figures trimming.
 
 for (const role of ['reader', 'admin']) for (const width of [390, 1280]) {
   test(`e2e:ux-layout — no page scrolls sideways at ${width} px as ${role}`, async ({ page }) => {

@@ -27,11 +27,16 @@ export function hostLoadFor(host: string | undefined, machines: readonly FlakeBu
   return { host: machineName(host), cores: fallback?.cores ?? null, load: fallback?.load ?? null };
 }
 
-/** `since`: a post-verify sweep, running the tests the change from that commit affects and the catalog; without it, the daily full run. */
-export type DiagnosePort = (commit: string, since?: string) => Promise<{ failed: string[]; passed?: string[]; catalogMs: number; shards?: CatalogShard[]; previewCases?: PreviewCaseRun[]; onboarding?: OnboardingRun; details?: Record<string, string>; outputs?: Record<string, string[]>; loads?: Record<string, HostLoad> }>;
+/** `since`: a post-verify sweep, running the tests the change from that commit affects and the catalog; without it, the daily full run.
+ * Aborting `stop` ends a sweep's running trials and answers what its finished ones found (GY-5448). */
+export type DiagnosePort = (commit: string, since?: string, stop?: AbortSignal) => Promise<{ failed: string[]; passed?: string[]; catalogMs: number; shards?: CatalogShard[]; previewCases?: PreviewCaseRun[]; onboarding?: OnboardingRun; details?: Record<string, string>; outputs?: Record<string, string[]>; loads?: Record<string, HostLoad> }>;
 
-/** Runs the daily full run, else the post-verify sweep of a newly verified commit, and files failures without blocking the gate. */
-export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'faultDedup' | 'open'> & Partial<Pick<GatePorts, 'run' | 'machines' | 'seen' | 'fetch'>> & { diagnose: DiagnosePort }, record: GateRecord, paused = false): Promise<string[] | null> {
+/**
+ * Runs the daily full run, else the post-verify sweep of a newly verified commit, and files failures without blocking the gate.
+ * GY-5448: aborting `superseded` (a newer commit verified) stops a sweep, never the daily run: what it already found is filed,
+ * and `swept` stays put so the next sweep covers its change.
+ */
+export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'faultDedup' | 'open'> & Partial<Pick<GatePorts, 'run' | 'machines' | 'seen' | 'fetch'>> & { diagnose: DiagnosePort }, record: GateRecord, paused = false, superseded?: AbortSignal): Promise<string[] | null> {
   const verified = record.verified;
   if (!verified) return null;
   // GY-5165: paused schedules hold the daily full run; a verified commit's sweep still runs.
@@ -39,7 +44,8 @@ export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'fa
   const since = !daily && record.swept && record.swept !== verified ? record.swept : null;
   if (!daily && !since) return null;
   const started = ports.now();
-  const { failed: firstFailed, passed = [], catalogMs, shards, previewCases = [], onboarding, details: found = {}, outputs = {}, loads: firstLoads = {} } = await ports.diagnose(verified, ...since ? [since] : []);
+  const { failed: firstFailed, passed = [], catalogMs, shards, previewCases = [], onboarding, details: found = {}, outputs = {}, loads: firstLoads = {} } = await (since ? ports.diagnose(verified, since, superseded) : ports.diagnose(verified));
+  const stopped = !!since && !!superseded?.aborted;
   const elapsed = ports.now() - started, at = iso(ports.now()), defaultFirstLoad = hostLoadFor(undefined, ports.machines?.());
   // GY-5101: a failing test or case reruns once, as the batch gate's do; only a second failure is filed, with each case's host and load in both runs.
   // GY-5325: the rerun is on newest main, so a case a later merge fixed is not filed; one that passes on the same commit is a flake.
@@ -71,7 +77,7 @@ export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'fa
   // GY-5289: a check this run, or the batch gate that verified this commit, passed on it is no longer failing.
   const gated = record.lastOutcome?.outcome === 'verified' && record.lastOutcome.tip === verified ? Object.entries(record.lastOutcome.cases ?? {}).filter(([, verdict]) => verdict === 'pass').map(([id]) => `e2e:${id}`) : [];
   for (const check of [...passed, ...gated, ...cleared]) if (!failed.includes(check)) delete record.diagnosticFailures[check];
-  record.swept = verified;
+  if (!stopped) record.swept = verified;
   // A failing E2E case is one of the main journeys: one that fails again on its rerun wakes the Lead.
   record.journeysRed = checks.filter(check => check.startsWith('e2e:') && again.includes(check)).map(check => ({ check, commit: verified }));
   if (!since && record.notes?.length) record.notes = record.notes.filter(note => !isDiagnosticNote(note));
