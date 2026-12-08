@@ -1,5 +1,6 @@
 /* GY-5393: the Feature Map — pillar columns of one-line cards, a Directory of rows, a right-hand inspector that sits under every dialog (the New work item form above it). */
 .feature-map{min-width:0}
+.feature-map .page-heading{margin:0 0 var(--space-4)}
 .fm-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-3);margin-bottom:var(--space-4)}
 .fm-toolbar input{width:220px;max-width:100%;padding:8px 11px}
 .fm-toggle,.fm-chips{display:flex;flex-wrap:wrap;gap:var(--space-2)}
