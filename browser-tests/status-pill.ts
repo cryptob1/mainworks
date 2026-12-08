@@ -1,4 +1,4 @@
-import { expect, type Page, type Route } from '@playwright/test';
+import { expect, type Locator, type Page, type Route } from '@playwright/test';
 import { dashboardCounts } from '../src/model/dashboard-snapshot';
 import { NOW, boardApi } from './ui-board';
 
