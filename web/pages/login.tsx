@@ -94,19 +94,24 @@ export type VerifyOutcome = { kind: 'accepted'; status: unknown } | { kind: 'rej
 export interface VerifyClock { setTimeout(run: () => void, ms: number): unknown; clearTimeout(timer: unknown): void }
 
 /**
- * Reads /api/status with the token once, then runs `load` (the dashboard's first read) with the status. It
- * settles accepted with the status, rejected when the server says the session ended (or, with no token, on 401
- * or 403, or when `load` throws an error marked unauthorized), and unreachable on any other failure, a refusal
- * naming the server's reason or when the status reply has not arrived within VERIFY_TIMEOUT_MS. The
- * deadline covers only reaching the server: once /api/status has answered, the server is reachable, so a slow
- * dashboard load keeps the page verifying (with its "Use another token" escape) instead of calling it unreachable.
+ * Reads /api/status with the token once and starts the dashboard's first read (`load`) beside it: on a
+ * loaded install each takes seconds, and the owner waits for the slower one, not for both (GY-5443).
+ * `load` answers a function that opens the dashboard on what it read, run with the status once the server
+ * has accepted the token. It settles accepted with the status, rejected when the server says the session
+ * ended (or, with no token, on 401 or 403, or when the first read throws an error marked unauthorized),
+ * and unreachable on any other failure, a refusal naming the server's reason or when the status reply has
+ * not arrived within VERIFY_TIMEOUT_MS. The deadline covers only reaching the server: once /api/status has
+ * answered, the server is reachable, so a slow first read keeps the page verifying (with its "Use another
+ * token" escape) instead of calling it unreachable.
  */
-export function verifyToken(token: string, fetcher: typeof fetch, clock: VerifyClock, load: (status: unknown, signal: AbortSignal) => Promise<void> = async () => {}): { result: Promise<VerifyOutcome>; cancel(): void } {
+export function verifyToken(token: string, fetcher: typeof fetch, clock: VerifyClock, load: (signal: AbortSignal) => Promise<(status: unknown) => void> = async () => () => {}): { result: Promise<VerifyOutcome>; cancel(): void } {
   const controller = new AbortController();
   let timer: unknown;
   const timedOut = new Promise<VerifyOutcome>(resolve => { timer = clock.setTimeout(() => { controller.abort(); resolve({ kind: 'unreachable' }); }, VERIFY_TIMEOUT_MS); });
   const replied = (async (): Promise<VerifyOutcome> => {
     try {
+      // A first read that fails early is read once the status has answered, so a refused token keeps its own verdict.
+      const reading = load(controller.signal).then(open => ({ open }), (error: unknown) => ({ error }));
       const response = await fetcher('/api/status', { headers: token ? { Authorization: `Bearer ${token}` } : undefined, signal: controller.signal });
       if (await endedSession(response) || (!token && response.status === 401)) return { kind: 'rejected' };
       if (response.status === 401 || response.status === 403) return { kind: 'unreachable', problem: (await response.json().catch(() => null))?.error ?? `it answered ${response.status}` };
@@ -118,7 +123,11 @@ export function verifyToken(token: string, fetcher: typeof fetch, clock: VerifyC
       const status = await response.json();
       // The server answered: the reachability deadline is met, and the dashboard's first read runs without it.
       clock.clearTimeout(timer);
-      try { await load(status, controller.signal); } catch (error) {
+      try {
+        const read = await reading;
+        if ('error' in read) throw read.error;
+        read.open(status);
+      } catch (error) {
         if ((error as { unauthorized?: boolean })?.unauthorized) return { kind: 'rejected' };
         return { kind: 'unreachable', problem: error instanceof Error && error.message ? error.message : 'the dashboard did not load' };
       }
@@ -169,7 +178,7 @@ export function LoginView({ state, error, draftToken, setDraftToken, submit, ret
 }
 
 /** The token prompt, and the verifying state while the first status read is in flight. */
-export default function LoginPage({ install, token, error, signOut, forget, setError, sessionEpoch, setToken, draftToken, setDraftToken, host, onVerified, signingIn, setSigningIn }: Pick<Dashboard, 'token' | 'error' | 'signOut' | 'setError' | 'sessionEpoch'> & { install: string | null; forget(): void; setToken(token: string): void; draftToken: string; setDraftToken(value: string): void; host: string; onVerified(status: unknown, signal: AbortSignal): Promise<void>; signingIn: boolean; setSigningIn(value: boolean): void }) {
+export default function LoginPage({ install, token, error, signOut, forget, setError, sessionEpoch, setToken, draftToken, setDraftToken, host, onVerified, signingIn, setSigningIn }: Pick<Dashboard, 'token' | 'error' | 'signOut' | 'setError' | 'sessionEpoch'> & { install: string | null; forget(): void; setToken(token: string): void; draftToken: string; setDraftToken(value: string): void; host: string; onVerified(signal: AbortSignal): Promise<(status: unknown) => void>; signingIn: boolean; setSigningIn(value: boolean): void }) {
   const [unreachable, setUnreachable] = useState<false | { problem?: string }>(false);
   const [attempt, setAttempt] = useState(0);
   const [linked, setLinked] = useState(false);
