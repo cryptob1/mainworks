@@ -49,12 +49,13 @@ async function adoptDiagnosticsTrial(file: string, root: string, commit: string,
   adopt: NonNullable<MergeWriterReads['adoptTrialRun']>): Promise<{ handle: TrialRunHandle; commit: string; fromDisk: boolean } | null> {
   const latest = readGateRecord(file), input = trialInput(job.proofs, job.files, job.e2e, job.rerun);
   const recorded = latest?.diagnosticsTrials?.find(run => run.input === input);
-  const earlier = recorded && (recorded.commit === commit || await replayable(recorded.directory)) ? recorded : undefined;
+  // GY-5448: a run a superseded sweep stopped is never adopted.
+  const earlier = recorded && !existsSync(runFiles(recorded.directory).stopped) && (recorded.commit === commit || await replayable(recorded.directory)) ? recorded : undefined;
   const runsRoot = trialRunsDirectory(root), wanted = JSON.stringify([job.proofs, job.files, job.e2e]);
   const onDisk: { commit: string; directory: string; startedAt: string; fromDisk: boolean }[] = [];
   for (const entry of await readdir(runsRoot).catch(() => [] as string[])) {
     const directory = join(runsRoot, entry);
-    if (directory === latest?.inFlight?.run?.directory || directory === earlier?.directory || existsSync(runFiles(directory).exit)) continue;
+    if (directory === latest?.inFlight?.run?.directory || directory === earlier?.directory || existsSync(runFiles(directory).exit) || existsSync(runFiles(directory).stopped)) continue;
     const spec = await readTrialRunSpec(directory);
     if (spec?.key === gateKey && JSON.stringify([spec.proofs, spec.changedFiles, spec.e2eProofs]) === wanted) onDisk.push({ commit: spec.head, directory, startedAt: spec.startedAt, fromDisk: true });
   }
@@ -108,6 +109,8 @@ async function settleFlight(job: () => Promise<void>, failed: (error: unknown) =
   finally { settled(); }
 }
 
+/** GY-5448: the diagnostics in flight, by the verified commit they run on; a newer verified commit stops a sweep. */
+const diagnosing = new WeakMap<object, { commit: string | null; stop: AbortController }>();
 const stopped = new WeakSet<object>(), gateRuns = new WeakMap<object, AbortController>(), verifiedPushes = new WeakMap<object, Promise<void>>(), tagPushes = new WeakMap<object, Promise<void>>(), deploys = new WeakMap<object, Promise<void>>();
 /** GY-4802: how long batchGateStep waits on a verified-ref catch-up push before letting it finish beside the cycle. */
 export const verifiedPushWaitMs = 10_000;
@@ -212,7 +215,9 @@ export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'sn
   let heavyWait = false;
   // Ending a gate frees every check/probe slot and prevents later launches (GY-3449, GY-3606).
   let ended = new AbortController();
-  const trial: MergeWriterReads['trial'] = async (sha, files, item, base, step, timing, heads, _share, signal, timeout) => {
+  const trial: MergeWriterReads['trial'] = async (sha, files, item, base, step, timing, heads, _share, gateSignal, timeout) => {
+    // GY-5448: a sweep's stop is no gate check's signal: its trials run as the diagnostics' do and end when it stops.
+    const sweepStop = gateSignal && gateSignal === diagnosing.get(cycle.state)?.stop.signal ? gateSignal : undefined, signal = sweepStop ? undefined : gateSignal;
     // GY-4751: the full-suite diagnostic (no signal, test files) runs every test under the fixed gate limit, so it keeps the machine's
     // cores: cut by the share, its Lead-only test files got 2 lanes and ran past 2700 s. Gate checks and catalog lanes still share.
     const share = signal || !files.length ? Math.max(1, busyTrialSlots(cycle.state)) : 1, flight = gated.inFlight, proofs = criterionProofs(item), run = ended.signal;
@@ -229,7 +234,7 @@ export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'sn
         handle = launch();
         await record(handle);
       }
-      return handle.trial(onStep, timing, gateCheck ? signal : undefined);
+      return handle.trial(onStep, timing, gateCheck ? signal : sweepStop);
     };
     // Diagnostics adopt across verified commits; each catalog lane keeps its own run, and reruns never adopt the first run's lane (GY-3811, GY-3974, GY-5101).
     if (!signal && detached) {
@@ -244,7 +249,7 @@ export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'sn
     }
     // Gate probes/bisects share its reserved slot and lifetime; diagnostics use an ordinary slot (GY-3800).
     if (flight?.tip !== sha) {
-      const other = () => reads.trial(sha, files, item, base, step, timing, heads, share, signal && AbortSignal.any([signal, run]), timeout);
+      const other = () => reads.trial(sha, files, item, base, step, timing, heads, share, signal ? AbortSignal.any([signal, run]) : sweepStop, timeout);
       return signal ? heavyTrial(gateKey, step, signal, other, run, true) : other();
     }
     // GY-3474: what the check is doing now — its wait, then its run's own steps — rides the record for status.
@@ -368,11 +373,15 @@ export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'sn
     }, () => { live.gate = null; ended.abort(); gateRuns.delete(cycle.state); gateStarts.delete(cycle.state); });
   }
   await gateStartAlarm(cycle, file);
+  // GY-5448: a newer verified commit stops the sweep of an older one within this cycle; runDiagnostics keeps the daily run going.
+  const inFlight = diagnosing.get(cycle.state);
+  if (inFlight && inFlight.commit !== record.verified) inFlight.stop.abort(new Error(`a newer commit ${record.verified?.slice(0, 12)} is verified`));
   // Diagnostics start without a slot wait and count toward busy slots.
   if (!live.diagnostics && !reads.drain?.()) {
     live.diagnostics = settleFlight(async () => {
-      const fresh = readGateRecord(file) ?? record;
-      const failed = await runDiagnostics(ports, fresh, !!cycle.config && schedulesPaused(cycle.config.run, cycle.now()));
+      const fresh = readGateRecord(file) ?? record, stop = new AbortController();
+      diagnosing.set(cycle.state, { commit: fresh.verified, stop });
+      const failed = await runDiagnostics(ports, fresh, !!cycle.config && schedulesPaused(cycle.config.run, cycle.now()), stop.signal).finally(() => diagnosing.delete(cycle.state));
       if (failed) {
         // Keep the gate's concurrent changes and merge both writers' filings and flakes (GY-3147, GY-5101).
         await updateRecord(fresh, latest => {
