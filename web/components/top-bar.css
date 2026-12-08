@@ -86,6 +86,9 @@ header.main-top-bar .pill-sep{margin:0 6px}
 .caretaker-faults-panel .caretaker-filings{margin:0 0 6px}
 .caretaker-filings>li>span{display:block;padding:6px 8px;border-radius:6px;overflow-wrap:anywhere}
 .caretaker-filings .filing-place{color:var(--text-3);overflow-wrap:anywhere}
+/* GY-5436: each part of the open list — the faults reported in 24 h, the faults open here — under its own plain heading. */
+.caretaker-panel-heading{margin:6px 8px 2px;font-size:var(--type-small);font-weight:600;color:var(--text-2)}
+.caretaker-panel-heading:first-child{margin-top:0}
 .caretaker-filings-none{margin:0;padding:6px 8px;font-size:var(--type-small);color:var(--text-3)}
 header.main-top-bar .pause-team-btn{min-height:32px;padding:0 12px;font-size:var(--type-small);flex-shrink:0}
 header.main-top-bar .palette-button{flex-shrink:0}

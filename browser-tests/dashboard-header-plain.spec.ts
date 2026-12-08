@@ -178,7 +178,7 @@ for (const width of [1280, 390]) {
       await openWork(page, url);
       const pill = page.locator('header.main-top-bar .caretaker-pill'), count = pill.locator('summary.caretaker-count');
       const panel = pill.locator('.caretaker-faults-panel');
-      const list = page.getByRole('list', { name: 'Faults filed to Mainworks' }), rows = list.getByRole('listitem');
+      const list = page.getByRole('list', { name: 'Faults reported · 24 h', exact: true }), rows = list.getByRole('listitem');
       await expect(count, 'with no fault the count is the quiet pill, and still opens its list').toHaveText(/Caretaker ✓ \d+ min ago/);
 
       // No fault was filed in 24 h: the list opens, and says so.
@@ -186,6 +186,7 @@ for (const width of [1280, 390]) {
       await expect(panel).toBeVisible();
       await expect(panel).toContainText('No faults filed in 24 h');
       await expect(rows).toHaveCount(0);
+      await expect(panel.getByRole('heading'), 'with nothing at all the one line stands alone').toHaveCount(0);
       await count.click();
       await expect(panel).toBeHidden();
 
@@ -201,6 +202,7 @@ for (const width of [1280, 390]) {
       await count.click();
       await expect(rows, 'over five filings the list keeps five rows').toHaveCount(5, { timeout: 15_000 });
       await expect(panel).not.toContainText('No faults filed in 24 h');
+      await expect(panel.getByRole('heading', { name: 'Faults reported · 24 h', exact: true }), 'the filings sit under their own plain heading').toBeVisible();
       await expect(rows.filter({ hasText: fault(1).title }), 'the oldest filing waits behind the count').toHaveCount(0);
       await expect(rows.first(), 'the newest filing leads').toContainText(fault(6).title);
       await checkBuilderList(panel, 'li', 6);

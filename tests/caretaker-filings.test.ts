@@ -87,6 +87,12 @@ test('unit:caretaker-filings-list — the Caretaker count always opens the list:
   // A status from before the record existed reads the same.
   assert.match(markup(undefined), /No faults filed in 24 h/);
   assert.match(markup(null), /No faults filed in 24 h/);
+  assert.doesNotMatch(quiet, /<h3/, 'with nothing at all the one line needs no heading');
+  // Under open faults with none reported, each part has its own heading and the empty line never says there are no faults.
+  const open = renderToStaticMarkup(createElement(MainTopBar, { view: 'work', setView: () => {}, status: { repository: 'owner/project', caretakerFilings: [], caretaker: { faults: [{ summary: 'Builder stalled', view: 'lead' }] } },
+    selected: null, features: {}, work: [], observedAt: 0, connected: true } as unknown as Parameters<typeof MainTopBar>[0]));
+  assert.match(open, /<h3 class="caretaker-panel-heading">Faults reported · 24 h<\/h3><p class="caretaker-filings-none">None reported in 24 h<\/p><h3 class="caretaker-panel-heading">Open here<\/h3><ul aria-label="Caretaker faults">/);
+  assert.doesNotMatch(open, /No faults filed/);
 
   const seven = [
     { faultKey: 'f7', title: 'Seventh fault', key: null, href: null, reason: '403 Operator permission required', at: '2026-12-08T20:00:00.000Z' },
@@ -95,6 +101,7 @@ test('unit:caretaker-filings-list — the Caretaker count always opens the list:
   ];
   const html = markup(seven), shown = rows(html);
   assert.equal(shown.length, 5, 'five rows over five filings');
+  assert.match(html, /<h3 class="caretaker-panel-heading">Faults reported · 24 h<\/h3><ul class="caretaker-filings" aria-label="Faults reported · 24 h">/, 'the list is named for every row it holds: filed to Mainworks, filed here or refused');
   assert.doesNotMatch(html, /Fault 1</, 'the oldest filing waits behind the count');
   assert.match(html, /<button type="button" class="text-button" aria-expanded="false">Show 2 more<\/button>/);
   // A refused filing: its reason in one line, and no key at all — no link in its row.

@@ -343,7 +343,7 @@ for (const width of [1280, 390]) {
     await expect(pill.locator('.caretaker-count')).toContainText('faults', { timeout: 15_000 });
     // The list opens from the header's count.
     await pill.locator('summary.caretaker-count').click();
-    const list = page.getByRole('list', { name: 'Faults filed to Mainworks' }), rows = list.getByRole('listitem');
+    const list = page.getByRole('list', { name: 'Faults reported · 24 h', exact: true }), rows = list.getByRole('listitem');
     await expect(rows).toHaveCount(2);
     await checkBuilderList(list, 'li', 2);
     const [filed, refused] = await rows.all();
@@ -360,7 +360,10 @@ for (const width of [1280, 390]) {
     expect(panel.x).toBeGreaterThanOrEqual(0);
     expect(panel.x + panel.width).toBeLessThanOrEqual(width);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `no sideways scroll at ${width} px`).toBe(true);
-    // The faults still open here stay their own list under the filed ones.
+    // The faults still open here stay their own list under the filed ones, each part under its own plain heading.
+    const panelBox = pill.locator('.caretaker-faults-panel');
+    await expect(panelBox.getByRole('heading')).toHaveText(['Faults reported · 24 h', 'Open here']);
+    await expect(panelBox).not.toContainText('No faults filed');
     await expect(page.getByRole('list', { name: 'Caretaker faults' }).getByRole('link').first()).toBeVisible();
     await pill.locator('summary.caretaker-count').click();
     await expect(list).toBeHidden();

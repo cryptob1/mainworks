@@ -286,15 +286,19 @@ const filingsOf = (status: Dashboard['status']): CaretakerFiling[] => {
  * filed as (opening that item, here or on Mainworks's install) and that it is not in this project's backlog,
  * or why it was not filed; five rows, the rest behind Show N more. With none, it says so.
  */
-function CaretakerFilings({ filings }: { filings: CaretakerFiling[] }) {
+function CaretakerFilings({ filings, openFaults }: { filings: CaretakerFiling[]; openFaults: number }) {
   const [expanded, setExpanded] = useState(false);
-  if (!filings.length) return <p className="caretaker-filings-none">No faults filed in 24 h</p>;
+  // With nothing at all, one line; under open faults it heads its own part and says none was reported, never that there are no faults.
+  if (!filings.length) return openFaults
+    ? <><h3 className="caretaker-panel-heading">{filingsHeading}</h3><p className="caretaker-filings-none">None reported in 24 h</p></>
+    : <p className="caretaker-filings-none">No faults filed in 24 h</p>;
   const here = (filing: CaretakerFiling) => filing.href?.startsWith('#') ?? false;
   const place = (filing: CaretakerFiling) => filing.key
     ? <> <span className="filing-place">· filed{here(filing) ? '' : ' to Mainworks'} as <span className="mono">{filing.key}</span>{here(filing) ? '' : " · not in this project's backlog"}</span></>
     : <> <span className="filing-place">· {filing.reason ? 'not filed:' : 'filed, with no item key in the answer'}</span> {filing.reason}</>;
   return <>
-    <ul className="caretaker-filings" aria-label="Faults filed to Mainworks">
+    <h3 className="caretaker-panel-heading">{filingsHeading}</h3>
+    <ul className="caretaker-filings" aria-label={filingsHeading}>
       {filings.slice(0, expanded ? filings.length : 5).map(filing => <li key={filing.faultKey}>
         {filing.href?.startsWith('#')
           ? <a href={filing.href} onClick={event => { event.currentTarget.closest('details')!.open = false; }}>{filing.title}{place(filing)}</a>
@@ -306,6 +310,9 @@ function CaretakerFilings({ filings }: { filings: CaretakerFiling[] }) {
     {filings.length > 5 && <button type="button" className="text-button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Show fewer' : `Show ${filings.length - 5} more`}</button>}
   </>;
 }
+
+/** The heading and name of the filings part: every row is a fault reported, filed to Mainworks, filed here or refused. */
+const filingsHeading = 'Faults reported · 24 h';
 
 /** Switch between Night Yard and Daylight (the account menu and Settings › More). */
 export function ThemeButton() {
@@ -404,8 +411,8 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
       <details className="caretaker-faults">
         <summary className="caretaker-count">{faults.length > 0 && <span className="caretaker-dot" aria-hidden="true"/>}{caretakerText}</summary>
         <div className="caretaker-faults-panel">
-          <CaretakerFilings filings={filingsOf(status)}/>
-          {faults.length > 0 && <CaretakerFaultList faults={faults} open={target => openView(dashboard, target)}/>}
+          <CaretakerFilings filings={filingsOf(status)} openFaults={faults.length}/>
+          {faults.length > 0 && <><h3 className="caretaker-panel-heading">Open here</h3><CaretakerFaultList faults={faults} open={target => openView(dashboard, target)}/></>}
         </div>
       </details>
     </div>
