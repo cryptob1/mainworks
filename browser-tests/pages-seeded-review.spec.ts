@@ -414,12 +414,15 @@ test('e2e:pages-seeded-review — GY-5423: a slow /api/status does not keep the 
   for (const [id] of pages) {
     await page.evaluate(hash => { location.hash = hash; }, id === 'item' ? 'GY-21' : id);
     await expect(page.locator('main.main h1').first(), `${id} shows its heading while the status is held`).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('.caretaker-pill'), `${id}'s top bar shows no all-clear while the status is held`).toContainText('Caretaker: checking…');
+    await expect(page.locator('.caretaker-pill')).not.toContainText('✓');
     expect(faults, `${id} raised no fault while the status was held`).toEqual([]);
   }
   await expect(page.locator('.repo-pill')).toHaveCount(0);
   // The status answers: the header fills in.
   status.release();
   await expect(page.locator('.repo-pill')).toContainText('fixture/shop', { timeout: 15_000 });
+  await expect(page.locator('.caretaker-pill')).not.toContainText('checking…');
   await open(page, 'goals');
   await expect(page.locator(`.goal-row[data-goal="${LONG_GOAL}"]`)).toBeVisible();
   await expect(fact).toHaveText('1 open · 0 delivered');

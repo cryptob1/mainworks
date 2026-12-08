@@ -486,6 +486,10 @@ for (const late of ['answers', 'fails'] as const) {
       await expect(page.getByText('Verifying connection…')).toHaveCount(0);
       await expect(header(page)).toBeVisible();
       await expect(page.locator('.repo-pill')).toHaveCount(0);
+      // The top bar does not know the Caretaker's verdict or the checks running yet, and says so: no ✓, no 0 checks.
+      await expect(page.locator('.caretaker-pill')).toContainText('Caretaker: checking…');
+      await expect(page.locator('.caretaker-pill')).not.toContainText('✓');
+      await expect(page.locator('.caretaker-pill')).not.toContainText(/\d+ checks?\b/);
       expect(status.held, 'the status read is still held').toBeGreaterThan(0);
       if (late === 'fails') {
         // The sign-in page's read and the live poll's are both at the gate; each fails once released.
@@ -503,6 +507,9 @@ for (const late of ['answers', 'fails'] as const) {
         status.release();
         await expect(page.locator('.repo-pill')).toContainText('fixture/shop', { timeout: 15_000 });
       }
+      // Once the status has answered, the pill reports it: no longer checking, and the checks running are counted.
+      await expect(page.locator('.caretaker-pill')).not.toContainText('checking…');
+      await expect(page.locator('.caretaker-pill')).toContainText(/\d+ checks?\b/);
       await standing();
     } finally {
       await page.close();
