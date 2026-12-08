@@ -320,8 +320,8 @@ kbd{font-family:var(--font-mono);font-size:11px;color:var(--text);background:var
 
 /* GY-3310: the served build, part of the sidebar foot (GY-3479), pinned to the bottom-left corner; the sidebar keeps its strip clear, and the page's own bottom padding (never the shell's, which would make the document scroll) clears it in main.
    On a phone the folded foot shows only the label; the open menu shows it in the foot's own flow. */
-.version-label{position:fixed;left:0;bottom:0;z-index:5;padding:2px 8px;font-size:10px;line-height:14px;color:var(--text-3);background:var(--bg);font-family:var(--font-mono,monospace);pointer-events:none}@media(min-width:651px){.sidebar-inner{padding-bottom:calc(var(--space-5) + 18px)}}
-@media(max-width:650px){.sidebar:not(.open) .sidebar-bottom{display:contents}.sidebar:not(.open) .sidebar-bottom>:not(.version-label){display:none}/* GY-3601: on a phone the label reads up the page's left gutter, so it never covers a control wherever the page flows. */.sidebar:not(.open) .version-label{writing-mode:vertical-rl;padding:6px 1px;line-height:12px}.sidebar.open .version-label{position:static;padding:0}}
+/* GY-5202: readable — 12 px in the secondary text colour, wrapping inside the 168 px sidebar on a laptop; a deploy this page saw lights it up. */.version-label{position:fixed;left:0;bottom:0;z-index:5;display:flex;flex-wrap:wrap;column-gap:4px;max-width:168px;padding:3px 8px;font-size:12px;line-height:16px;color:var(--text-2);background:var(--bg);cursor:default}.version-label.fresh{color:var(--on-accent);background:var(--accent);font-weight:600}@media(min-width:651px){.sidebar-inner{padding-bottom:calc(var(--space-5) + 18px)}}
+@media(max-width:650px){.sidebar:not(.open) .sidebar-bottom{display:contents}.sidebar:not(.open) .sidebar-bottom>*{display:none}}
 /* Figure tables (GY-3315, GY-3322): the shared table for numbers, right-aligned under their headers in tabular figures;
    it stays a table on a phone, where the detail columns fold away. Inside a card the table drops its own border. */
 .table-scroll{overflow-x:auto;max-width:100%}.panel .sessions-table{border:0}
@@ -341,7 +341,7 @@ header.main-top-bar{height:auto;min-height:60px;display:flex;flex-wrap:wrap;alig
 .nav-link:hover{color:var(--text);background:var(--raised)}
 .nav-link.active{background:var(--raised);color:var(--text);font-weight:600}
 .nav-badge{padding:1px 7px;border-radius:999px;background:var(--blocked);color:var(--on-accent);font-size:12px;font-weight:600}
-.caretaker-pill{margin-left:auto;min-height:36px;display:inline-flex;align-items:center;gap:8px;padding:0 12px;border-radius:999px;border:1px solid var(--border);font-size:var(--type-small);text-decoration:none;white-space:nowrap;max-width:100%}
+.caretaker-pill{position:relative;margin-left:auto;min-height:36px;display:inline-flex;align-items:center;padding:0 12px;border-radius:999px;border:1px solid var(--border);font-size:var(--type-small);text-decoration:none;white-space:nowrap;max-width:100%}
 .caretaker-pill.ok{color:var(--text-2);background:transparent}
 .caretaker-pill.faults{color:var(--blocked);border-color:color-mix(in srgb,var(--blocked) 55%,var(--border));background:color-mix(in srgb,var(--blocked) 12%,var(--bg));font-weight:600}
 .caretaker-dot{width:8px;height:8px;border-radius:50%;background:var(--blocked);flex-shrink:0}
@@ -354,7 +354,6 @@ header.main-top-bar{height:auto;min-height:60px;display:flex;flex-wrap:wrap;alig
   .caretaker-pill{margin-left:0;font-size:12px;padding:0 10px;min-height:32px}
   .pause-team-btn{margin-left:auto;min-height:36px;padding:0 12px;font-size:13px}
   .main{padding:var(--space-4) 14px 80px}
-  .version-label{z-index:25;bottom:57px}
 }
 /* GY-4762: one compact 48px top bar — brand, repository pill with the live commit, one status pill, Pause team, ⌘K and a menu. */
 header.main-top-bar{height:48px;min-height:0;flex-wrap:nowrap;gap:12px;padding:0 24px}
@@ -366,11 +365,23 @@ header.main-top-bar .brand-name{font-size:18px}
 .repo-sha{color:var(--text-2);flex-shrink:0}
 header.main-top-bar .open-app{min-height:30px;flex-shrink:0;white-space:nowrap}
 /* The status pill is the one item that gives way: it trims to an ellipsis so the bar keeps one row. */
-header.main-top-bar .caretaker-pill{display:block;flex:0 1 auto;min-width:0;height:30px;min-height:0;line-height:28px;overflow:hidden;text-overflow:ellipsis}
+header.main-top-bar .caretaker-pill{flex:0 1 auto;min-width:0;height:30px;min-height:0;line-height:28px}
 header.main-top-bar .caretaker-dot{display:inline-block;margin-right:8px;vertical-align:1px}
 header.main-top-bar .pill-sep{margin:0 6px}
-.caretaker-pill .activity-strip{display:inline;font-size:inherit;color:inherit}
+.caretaker-pill .activity-strip{display:inline;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:inherit;color:inherit}
 .caretaker-pill .activity-strip .beacon{margin-right:6px}
+/* GY-5223: the Caretaker count is the pill's link. Under faults it opens the list of the faults it counts, each leading to its page, hanging under the pill. Where the bar is narrow the activity figures give way first; the count stays whole. */
+.caretaker-faults,.caretaker-pill>.caretaker-count{flex-shrink:0}
+.caretaker-faults>summary{display:block;overflow:hidden;text-overflow:ellipsis;list-style:none;cursor:pointer}
+.caretaker-faults>summary::-webkit-details-marker{display:none}
+.caretaker-count{color:inherit;text-decoration:underline;text-decoration-color:color-mix(in srgb,currentColor 45%,transparent);text-underline-offset:3px}
+.caretaker-count:hover,.caretaker-count:focus-visible{text-decoration-color:currentColor}
+.caretaker-faults-panel{position:absolute;top:calc(100% + 6px);left:0;right:0;z-index:40;max-height:min(60vh,420px);overflow:auto;padding:8px;border:1px solid var(--border);border-radius:var(--radius);background:var(--raised);color:var(--text);font-weight:400;line-height:1.5;white-space:normal;text-align:left}
+.caretaker-faults-panel ul{list-style:none;margin:0;padding:0;display:grid;gap:2px;font-size:var(--type-small)}
+.caretaker-faults-panel a{display:block;padding:6px 8px;border-radius:6px;color:var(--text);text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--text-3) 70%,transparent);text-underline-offset:3px;overflow-wrap:anywhere}
+.caretaker-faults-panel a:hover,.caretaker-faults-panel a:focus-visible{background:var(--bg)}
+.caretaker-faults-panel .fault-place{display:inline-block;white-space:nowrap;color:var(--text-3)}
+.caretaker-faults-panel .text-button{padding:6px 8px}
 header.main-top-bar .pause-team-btn{min-height:32px;padding:0 12px;font-size:var(--type-small);flex-shrink:0}
 header.main-top-bar .palette-button{flex-shrink:0}
 header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);color:var(--needs-you);flex-shrink:0}
@@ -383,9 +394,12 @@ header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);c
 @media(max-width:1180px){header.main-top-bar .brand-name{display:none}header.main-top-bar{gap:8px;padding:0 16px}}
 @media(max-width:650px){
   header.main-top-bar{height:auto;min-height:48px;flex-wrap:wrap;padding:8px 14px;gap:8px}
-  header.main-top-bar .caretaker-pill{margin-left:0;white-space:normal;flex-shrink:1;min-width:0;height:auto;min-height:30px;line-height:1.4;padding:4px 10px}
+  header.main-top-bar .caretaker-pill{margin-left:0;flex-shrink:1;min-width:0;height:auto;min-height:30px;line-height:1.4;padding:4px 8px}
   .repo-pill{flex:1 1 calc(100% - 48px);max-width:none}
   header.main-top-bar .caretaker-pill{flex:1 1 auto}
+  /* GY-5223: a phone keeps the pill to its figures on one line: 'Caretaker:' and ' ago' leave the line (readers still get them), and a wider day trims with an ellipsis rather than wrapping. */
+  header.main-top-bar .caretaker-label,header.main-top-bar .caretaker-ago{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  header.main-top-bar .caretaker-dot{margin-right:6px}
 }
 
 /* GY-4953 + GY-4978: seven destinations — a left sidebar on desktop, a fixed bottom bar under 575 px. */
@@ -398,5 +412,9 @@ header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);c
   .shell-body>.main-nav{position:fixed;top:auto;bottom:0;left:0;right:0;z-index:30;height:auto;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:0;padding:0;border-right:0;border-top:1px solid var(--border);background:var(--bg)}
   .shell-body .nav-link{min-height:52px;padding:0 2px;justify-content:center;border-radius:0;font-size:11px}
   .shell-body .nav-badge{padding:0 4px;font-size:10px}
+  /* GY-5168: on every page the content ends, and anything the browser scrolls to stops, above the fixed bar and the version label. */
   .main{padding-bottom:76px}
+  html{scroll-padding-bottom:76px}
+  /* GY-5202: one line just above the bottom bar. */
+  .version-label{z-index:25;bottom:53px;max-width:none}
 }

@@ -69,7 +69,7 @@ export interface World {
   /** Every item the loops in this process filed, with main-gate.json as it stood on disk at that moment. */
   filings: { key: string; gate: GateRecord | null }[];
   /** Commits a branch from main's tip writing `files` (null deletes) and submits it as a reviewed item (`unreviewed`: a sensitive delta whose review gate holds). */
-  submit(title: string, files: Record<string, string | null>, options?: { unreviewed?: boolean; proofs?: string[] }): Promise<Work>;
+  submit(title: string, files: Record<string, string | null>, options?: { unreviewed?: boolean; proofs?: string[]; goal?: string; type?: Work['type'] }): Promise<Work>;
   /** Every item's current document. */
   work(): Promise<Work[]>;
   /** main's tip on the remote. */
@@ -107,7 +107,7 @@ export async function pipelineWorld(label: string, extra: Record<string, string>
     root, origin, checkout, trials, url, database, config, store, engine, base, trialLog: [], filings: [],
     work,
     main: () => git(origin, 'rev-parse', 'main'),
-    submit: async (title, files, options: { unreviewed?: boolean; proofs?: string[] } = {}) => {
+    submit: async (title, files, options: { unreviewed?: boolean; proofs?: string[]; goal?: string; type?: Work['type'] } = {}) => {
       const branch = `mainworks/pipeline-${++branches}-1`;
       git(checkout, 'fetch', '-q', 'origin', 'main');
       git(checkout, 'checkout', '-qb', branch, 'origin/main');
@@ -115,7 +115,7 @@ export async function pipelineWorld(label: string, extra: Record<string, string>
       git(checkout, 'add', '-A'); git(checkout, 'commit', '-qm', title);
       const head = git(checkout, 'rev-parse', 'HEAD');
       git(checkout, 'checkout', '-q', '--detach');
-      let item = await engine.execute(operator, 'create', null, { type: 'chore', title, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:declared', 'e2e:fixture', ...(options.proofs ?? [])] }, { id: 'AC-2', text: 'Observe after deployment', proofs: ['manual:post-deploy/observed'] }] }, randomUUID());
+      let item = await engine.execute(operator, 'create', null, { type: options.type ?? 'chore', title, ...(options.goal ? { goal: options.goal } : {}), criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:declared', 'e2e:fixture', ...(options.proofs ?? [])] }, { id: 'AC-2', text: 'Observe after deployment', proofs: ['manual:post-deploy/observed'] }] }, randomUUID());
       item = await engine.execute(operator, 'ready', item.id, {}, randomUUID());
       item = await engine.execute(worker, 'claim', item.id, {}, randomUUID());
       await engine.execute(worker, 'workspace', item.id, { epoch: item.epoch, host: 'fixture', path: join(root, branch), branch }, randomUUID());
@@ -213,23 +213,23 @@ export function loopReads(where: Where, options: { gate: boolean; attribute?: bo
 }
 
 /** One loop process: its own daemon state and effects over the world; `cycle()` runs one coordination cycle. `architecture` is the loop's architecture step over the world's checkout, posting to the world's plane. */
-export function pipelineLoop(where: Where, options: { gate: boolean; attribute?: boolean; wrapMergeWriter?: (reads: MergeWriterReads) => MergeWriterReads; architecture?: ArchitectureEffects }) {
+export function pipelineLoop(where: Where, options: { gate: boolean; attribute?: boolean; wrapMergeWriter?: (reads: MergeWriterReads) => MergeWriterReads; architecture?: ArchitectureEffects; now?: () => number; planner?: DaemonEffects['planner'] }) {
   const state: DaemonState = emptyDaemonState(where.config);
   const lines: string[] = [], reworks: string[] = [];
   let gate = options.gate, lastSnapshot: Work[] = [];
   const effects = () => {
     const mergeWriter = loopReads(where, { gate, attribute: options.attribute });
     return { agents: () => [], herdr: () => ({ agents: [], available: true }), credentials: async () => ({}),
-      snapshot: async () => ({ work: lastSnapshot = await where.snapshot(), now: new Date().toISOString() }), closeSession: () => {}, dispatch: async () => {},
+      snapshot: async () => ({ work: lastSnapshot = await where.snapshot(), now: new Date((options.now ?? Date.now)()).toISOString() }), closeSession: () => {}, dispatch: async () => {},
       decisions: async () => ({ decisions: [] }), persist: async () => {}, github: githubDouble, merge: githubDouble,
       mergeWriter: options.wrapMergeWriter ? options.wrapMergeWriter(mergeWriter) : mergeWriter, rework: async (item: Work) => { reworks.push(item.key); },
-      ...(options.architecture ? { architecture: options.architecture } : {}) } as unknown as DaemonEffects;
+      ...(options.architecture ? { architecture: options.architecture } : {}), ...(options.planner ? { planner: options.planner } : {}) } as unknown as DaemonEffects;
   };
   return {
     state, lines, reworks,
     get lastSnapshot() { return lastSnapshot; },
     gating: (on: boolean) => { gate = on; },
-    cycle: () => runCycle(where.config, state, effects(), Date.now, undefined, line => { lines.push(line); }),
+    cycle: () => runCycle(where.config, state, effects(), options.now ?? Date.now, undefined, line => { lines.push(line); }),
   };
 }
 

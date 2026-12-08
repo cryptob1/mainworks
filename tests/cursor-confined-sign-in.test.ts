@@ -9,7 +9,8 @@ import { credentialMaskFor, readOnlyMountWrapper, sessionMountNamespaceWorks, ty
 import { sessionConfinement } from '../src/master/launch.js';
 import { accountLaunch, checkAgentEnvironment } from '../src/master/environments.js';
 import { runtimeLoginHomes } from '../src/master/profiles.js';
-import { connectProvider, observeAccount, relaySubscriptionLogin, type FleetLaunchAccount } from '../src/fleet.js';
+import { observeAccount, type FleetLaunchAccount } from '../src/fleet.js';
+import { connectProvider, relaySubscriptionLogin } from '../src/connect-providers.js';
 import { runSmokePrompt } from '../src/master/connect-accounts.js';
 import { headlessArgs } from '../src/headless-argv.js';
 import { chooseSession, foldObservations, proposedRuntimes } from '../src/model/registry.js';

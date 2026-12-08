@@ -15,7 +15,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { withEnv } from './helpers/env.js';
 import { apiOk } from './helpers/api.js';
 import { launcher, moveFixture, standInSource, standInTarget, which } from './helpers/install-move.js';
-import { startLoginHomeServer } from '../src/login-home.js';
+import { startLoginHomeServer } from '../src/login-home-service.js';
 import { atomicPrivateText, atomicPrivateWrite } from '../src/master/config.js';
 
 const proof = 'integration:install-move-warns-login-home';

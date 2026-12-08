@@ -47,6 +47,46 @@ test('unit:worker-affected-tests — selects the tests reached by committed, unc
   assert.deepEqual(full.files, ['tests/a.test.ts', 'tests/b.test.ts', 'tests/c.test.ts', 'tests/proof.test.ts']);
 });
 
+test('integration:tests/worker-affected-tests.test.ts — a change selecting more than 60 test files runs only the tests importing a changed file directly plus the named test files, and says how many it left to the batch gate (GY-5258)', async () => {
+  const many = Object.fromEntries(Array.from({ length: 61 }, (_, i) => [`tests/via-mid-${i}.test.ts`, "import { mid } from '../src/mid.js';\nvoid mid;\n"]));
+  const { root, git } = await gitRepo({ label: 'worker-affected-cap', files: {
+    'package.json': '{}',
+    'src/core.ts': 'export const core = 1;\n',
+    'src/mid.ts': "import { core } from './core.js';\nexport const mid = core + 1;\n",
+    'tests/core.test.ts': "import { core } from '../src/core.js';\nvoid core;\n",
+    'tests/proof.test.ts': 'export {};\n',
+    ...many,
+  } });
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+
+  // 61 tests reach src/mid.ts directly: 61 selected, at most 60 run unchanged — so this one runs as selected.
+  await write(root, { 'src/mid.ts': "import { core } from './core.js';\nexport const mid = core + 2;\n" });
+  const direct = affectedTests(root, ['tests/proof.test.ts']);
+  assert.equal(direct.mode, 'narrowed', 'the 61 direct importers exceed the cap, but they are all direct importers');
+  assert.equal(direct.files.length, 62, 'every direct importer plus the named proof file');
+
+  // src/core.ts reaches 62 tests, only one of them directly: the run narrows to it plus the named proof file.
+  git('checkout', '--', 'src/mid.ts');
+  await write(root, { 'src/core.ts': 'export const core = 2;\n' });
+  const narrowed = affectedTests(root, ['tests/proof.test.ts']);
+  assert.equal(narrowed.mode, 'narrowed');
+  assert.deepEqual(narrowed.files, ['tests/core.test.ts', 'tests/proof.test.ts']);
+  assert.match(narrowed.reason, /62 test files exceed 60: running the 1 importing a changed file directly and left 61 to the batch gate/);
+
+  // Without a merge-base with origin/main the changes are unknown: the 63-file full suite narrows to the named files.
+  git('update-ref', '-d', 'refs/remotes/origin/main');
+  const unknown = affectedTests(root, ['tests/proof.test.ts']);
+  assert.equal(unknown.mode, 'narrowed');
+  assert.deepEqual(unknown.files, ['tests/proof.test.ts']);
+  assert.match(unknown.reason, /63 test files exceed 60: running the 0 importing a changed file directly and left 63 to the batch gate/);
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+
+  // A selection of 60 or fewer runs unchanged.
+  git('checkout', '--', 'src/core.ts');
+  await write(root, { 'tests/via-mid-0.test.ts': "import { mid } from '../src/mid.js';\nvoid mid + 1;\n" });
+  assert.deepEqual(affectedTests(root, ['tests/proof.test.ts']), { mode: 'affected', reason: '1 of 63 test files are affected by 1 changed file(s)', files: ['tests/via-mid-0.test.ts', 'tests/proof.test.ts'] });
+});
+
 test('unit:worker-affected-tests — the npm script, AGENTS.md, the guide and the worker and master instructions point workers at test:affected with their bound proof test files', async () => {
   const root = join(import.meta.dirname, '..');
   const scripts = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).scripts;

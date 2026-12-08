@@ -7,7 +7,7 @@
 // or recently done item with the same faultKey instead of filing a duplicate), and otherwise raised
 // as one attention line — never filed again per cycle. Once a day it reports the staleness the record shows.
 import { readConfig } from '../model/repository-policy.js';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { controlPlaneRecordPath, controlPlaneStaleLines, readControlPlaneRecord, type ControlPlaneRecord } from '../deploy-watch.js';
 import type { Work } from '../model.js';
 import { readCredentialFile } from '../private-file.js';
@@ -76,6 +76,18 @@ export const stepStallItem = (step: string, repository: string) => faultItem({
   reason: 'Filed by the master loop from a stalled cycle step (GY-3233)',
 });
 
+/** GY-5230: the bug item `mainworks sre report-fault` files upstream after redaction. */
+export function sreFaultItem(input: { title: string; description: string; reason: string; faultKey?: string }): FaultItem {
+  const hash = createHash('sha256').update(`${input.title}\0${input.description}`).digest('hex').slice(0, 16);
+  return faultItem({
+    faultKey: input.faultKey ?? `sre-fault:${hash}`,
+    title: input.title,
+    description: input.description,
+    proof: 'unit:sre-fault-pinned',
+    reason: input.reason,
+  });
+}
+
 /** Every fault item the loop files is one faultItem. */
 export type FaultItem = ReturnType<typeof faultItem>;
 
@@ -104,14 +116,14 @@ function existingFaultItem(work: readonly Work[], faultKey: string, now: number,
  * (delivered or closed) within the last 24 hours, and records an observation note on it instead.
  * GY-3973: `openOnly` — a recurrence after its recorded item is done — notes an open item only.
  */
-export async function fileLoopFault(
+export async function fileLoopFault<Item extends { faultKey: string } = FaultItem>(
   ports: {
     work: readonly Work[];
     now: number;
-    createWork?: (input: FaultItem, idempotencyKey: string) => Promise<{ key?: string } | null>;
+    createWork?: (input: Item, idempotencyKey: string) => Promise<{ key?: string } | null>;
     note?: (item: Pick<Work, 'id' | 'key'>, text: string, idempotencyKey: string) => Promise<unknown>;
   },
-  item: FaultItem,
+  item: Item,
   observation: string,
   idempotencyKey = item.faultKey,
   openOnly = false,

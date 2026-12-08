@@ -8,7 +8,7 @@ import { runTrial } from './trial.js';
 import { trialHiddenPaths } from './trial-environment.js';
 import { workerVerificationTimeoutMs } from './worker-verification.js';
 import { checkProofsOf, criterionProofs, e2eProofsOf, proofTestFiles, runMergeTrial } from './executor.js';
-import { heavyJobsDirectory, projectVariable, readMachines, tryTakeHostTrialSlot, tryTakeIdleHostTrialSlot } from '../master/verification-slots.js';
+import { heavyJobsDirectory, projectVariable, readMachines, tryTakeIdleHostTrialSlot, tryTakeOffloadHostTrialSlot } from '../master/verification-slots.js';
 import { setting } from '../setting.js';
 import type { Work } from '../model.js';
 
@@ -22,11 +22,12 @@ async function headChanges(root: string, baseBranch: string, head: string) {
   return { baseTip, changedFiles: (await git('diff', '--name-only', '--no-renames', baseTip, head)).split('\n').filter(Boolean) };
 }
 
-export async function runWorkerCheck(input: { root: string; base: string; baseBranch: string; key: string; head: string; check: string; trial?: typeof runTrial }): Promise<WorkerCheckResult> {
+export async function runWorkerCheck(input: { root: string; base: string; baseBranch: string; key: string; head: string; check: string; trial?: typeof runTrial; onHost?: (host?: string) => void }): Promise<WorkerCheckResult> {
   const { baseTip, changedFiles } = await headChanges(input.root, input.baseBranch, input.head);
-  const label = `worker verification ${input.key}: check ${input.check}`, directory = heavyJobsDirectory(), local = readMachines(directory)?.[0];
+  const label = `worker verification ${input.key}: check ${input.check}`, directory = heavyJobsDirectory();
   // GY-5147: while this machine's one-minute load is at or over its cores, the check takes a ready, cool test machine's free trial slot, as a merge trial does, and runs whole there; without one it runs here.
-  const machine = local?.cores && local.busy !== null && local.busy >= local.cores ? await tryTakeHostTrialSlot(directory, label, setting(projectVariable)).catch(() => null) : null;
+  const machine = await tryTakeOffloadHostTrialSlot(directory, label, setting(projectVariable));
+  if (machine) input.onHost?.(machine.host);
   // GY-3447: a worker's own check takes no host heavy-job slot; the trial load cap bounds it. GY-3446: under a host strict cap it does,
   // and GY-3526: only while its tests run on this machine — its shards on other hosts hold none, so a merge trial or the gate can start.
   try {
@@ -43,7 +44,7 @@ export async function runWorkerCheck(input: { root: string; base: string; baseBr
 const sleep = (ms: number) => new Promise(done => setTimeout(done, ms));
 
 export async function runBuilderTrial(input: { root: string; base: string; baseBranch: string; head: string; work: Pick<Work, 'key' | 'criteria'>;
-  trial?: typeof runMergeTrial; slots?: string; pollMs?: number; onWait?: (line: string) => void;
+  trial?: typeof runMergeTrial; slots?: string; pollMs?: number; onWait?: (line: string) => void; onHost?: (host?: string) => void;
   trialCap?: number | null | (() => number | null) }): Promise<BuilderTrialResult> {
   const { root, head, work } = input, directory = input.slots ?? heavyJobsDirectory(), label = `builder trial check ${work.key}`;
   if (!readMachines(directory)?.some(machine => !machine.local)) throw new Error('check trial runs only on a build machine, and this install has none');
@@ -74,6 +75,7 @@ export async function runBuilderTrial(input: { root: string; base: string; baseB
   };
   let held: Awaited<ReturnType<typeof take>> | null = await take();
   const host = held.host;
+  input.onHost?.(host);
   const yieldHost = {
     release: (line: string) => { held?.release(); held = null; input.onWait?.(line); },
     retake: async () => { held?.release(); held = null; held = await take(host); },

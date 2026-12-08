@@ -14,9 +14,9 @@ import {
   defaultLoginHomeDirs,
   defaultLoginHomeTokenFile,
   ensureLoginHomeTokenFile,
-  startLoginHomeServer,
   withBorrowedLogin,
 } from '../src/login-home.js';
+import { startLoginHomeServer } from '../src/login-home-service.js';
 import { runRemoteSession } from '../src/remote-session.js';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { alignLoopUnit, deployUnitText, loopUnitText } from '../src/install/loop-unit.js';

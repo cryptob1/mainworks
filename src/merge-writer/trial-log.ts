@@ -22,6 +22,7 @@ import { addressPoolsSpent, dockerEnvironment, previewNetworkCount } from '../co
 import { heatWaitSeconds, TrialHeatError, trialContainerFault, missingImageFault } from './trial-load.js';
 import { nestedSandboxDenied, trialAppArmorFix } from './trial-apparmor.js';
 import { maskSecrets } from '../redaction.js';
+import { wrapReport } from '../proof-runner.js';
 import { stateDirectory } from '../install/layout.js';
 import type { TrialRun, RunTrialInput, TrialGroup } from './trial.js';
 
@@ -607,15 +608,9 @@ export function trialAttemptLog(a: TrialAttempt) {
         readReport: async report => reports.get(report) ?? null,
         runner: async (command, args) => {
           a.enterStep(a.stepLabelFor('tests: proof runner'));
-          const reportArg = args.find(arg => arg.startsWith('--outputFile=') || arg.startsWith('--junitxml='));
-          const reportPath = reportArg ? reportArg.slice(reportArg.indexOf('=') + 1) : '';
-          const marker = `GY-PROOF-REPORT-${randomUUID()}`, start = `---${marker}-START---`, end = `---${marker}-END---`;
-          const script = 'report="$1"; start="$2"; end="$3"; shift 3; if [ -n "$report" ]; then rm -f "$report"; fi; "$@"; status=$?; if [ -n "$report" ] && [ -f "$report" ]; then printf "\\n%s\\n" "$start"; cat "$report"; printf "\\n%s\\n" "$end"; fi; exit "$status"';
-          const ran = await remoteStep('tests', ['/bin/sh', '-c', script, 'sh', reportPath, start, end, command, ...args]);
-          if (reportPath) {
-            const from = ran.out.indexOf(`${start}\n`), to = from >= 0 ? ran.out.indexOf(`\n${end}`, from + start.length + 1) : -1;
-            if (from >= 0 && to >= 0) reports.set(reportPath, ran.out.slice(from + start.length + 1, to));
-          }
+          const wrapped = wrapReport(command, args), ran = await remoteStep('tests', wrapped.argv);
+          const xml = wrapped.read(ran.out);
+          if (wrapped.report && xml !== null) reports.set(wrapped.report, xml);
         },
       } : {
         root: a.worktree, scratch: a.temporary!, git: proofGit,

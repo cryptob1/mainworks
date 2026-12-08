@@ -10,7 +10,7 @@ export function dashboardWork(work: Work): Work {
   return { ...rest, summary: true,
     observation: observation && { source: observation.source, merged: observation.merged, mergedAt: observation.mergedAt, mergeSha: observation.mergeSha, at: observation.at },
     mergeLedger: mergeLedger && { key: mergeLedger.key, state: mergeLedger.state, head: mergeLedger.head, refusal: mergeLedger.refusal, intentAt: mergeLedger.intentAt, pushedAt: mergeLedger.pushedAt, trialStep: mergeLedger.trialStep, trial: mergeLedger.trial && { head: mergeLedger.trial.head } },
-    evidence: (evidence ?? []).map(({ id, proof, result, sha, baseSha, policyRevision, trusted, at, producer, executed, skipped }) => ({ id, proof, result, sha, baseSha, policyRevision, trusted, at, producer, executed, skipped })),
+    evidence: (evidence ?? []).map(({ id, proof, result, sha, baseSha, policyRevision, trusted, at, producer, executed, skipped, revocation }) => ({ id, proof, result, sha, baseSha, policyRevision, trusted, at, producer, executed, skipped, revocation })),
     gates: (gates ?? []).map(({ name, passed, reasons }) => ({ name, passed, reasons })),
     pipeline: pipeline && { submittedAt: pipeline.submittedAt, resubmittedAt: pipeline.resubmittedAt, reworkRounds: pipeline.reworkRounds, attempts: pipeline.attempts.slice(-1).map(({ epoch, owner, claimedAt, endedAt, end }) => ({ epoch, owner, claimedAt, endedAt, end })) },
     autoDispatch: autoDispatch && { ...autoDispatch, history: [] },

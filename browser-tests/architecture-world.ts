@@ -5,7 +5,8 @@ import type { BrowserContext } from '@playwright/test';
 import { adminToken, git, pipelineWorld, type World } from '../tests/helpers/pipeline-world';
 import { pointRepositoryRoot } from '../tests/helpers/repository-root';
 import type { Principal, Work } from '../src/model';
-import { extractArchitecture } from '../src/architecture/extract';
+import { extractArchitecture, type ArchitectureDocument } from '../src/architecture/extract';
+import { withoutWebGL } from './map-scene';
 
 // GY-4979: the Map's browser world, with agents at work. A real plane over a real checkout (pipeline-world):
 // every item is a real commit submitted and observed from the checkout, claimed by named accounts,
@@ -24,6 +25,8 @@ const files = {
 
 /** The dashboard loads from the preview server; every /api request it makes is answered by the control plane at `url`. */
 export async function proxyApi(context: BrowserContext, url: string) {
+  // GY-5117: these cases read the Map's 2D view, so the browser has no WebGL.
+  await withoutWebGL(context);
   await context.route('**/*', async route => {
     const { pathname, search } = new URL(route.request().url());
     await route.fetch(pathname.startsWith('/api/') ? { url: url + pathname + search } : {})
@@ -31,18 +34,39 @@ export async function proxyApi(context: BrowserContext, url: string) {
   });
 }
 
-export async function architectureWorld(context: BrowserContext, label: string) {
+/**
+ * `document`, when given, is main's graph instead of the fixture's own, posted at main and at each of `history` commits merged
+ * before it, as the loop posts a graph after each merge (GY-5166: a real-sized graph with a real-sized history).
+ */
+export async function architectureWorld(context: BrowserContext, label: string, document?: ArchitectureDocument, history = 0) {
   const world = await pipelineWorld(label, files);
   const restore = pointRepositoryRoot(world.checkout);
+  const post = (revision: string, graph: ArchitectureDocument) => fetch(`${world.url}/api/architecture/graphs`, { method: 'POST', headers: { Authorization: `Bearer ${adminToken}`, 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID() },
+    body: JSON.stringify({ repository: world.config.repository, revision, document: { ...graph, revision } }) });
+  if (history) {
+    git(world.checkout, 'checkout', '-q', 'main');
+    const merges: string[] = [];
+    for (let merged = 0; merged < history; merged++) {
+      git(world.checkout, 'commit', '-q', '--allow-empty', '-m', `Merge ${merged}`);
+      merges.push(git(world.checkout, 'rev-parse', 'HEAD'));
+    }
+    git(world.checkout, 'commit', '-q', '--allow-empty', '-m', 'Main');
+    git(world.checkout, 'push', '-q', 'origin', 'main');
+    git(world.checkout, 'checkout', '-q', '--detach');
+    for (let at = 0; at < merges.length; at += 8) {
+      for (const answer of await Promise.all(merges.slice(at, at + 8).map(revision => post(revision, document!)))) {
+        if (!answer.ok) throw new Error(`posting a past graph answered ${answer.status}: ${await answer.text()}`);
+      }
+    }
+  }
   // The loop posts main's graph, as it does after a release; the Map draws it and the overlays stand on it.
   const revision = git(world.checkout, 'rev-parse', 'main');
-  const posted = await fetch(`${world.url}/api/architecture/graphs`, { method: 'POST', headers: { Authorization: `Bearer ${adminToken}`, 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID() },
-    body: JSON.stringify({ repository: world.config.repository, revision, document: await extractArchitecture({ repo: world.checkout, revision }) }) });
+  const posted = await post(revision, document ?? await extractArchitecture({ repo: world.checkout, revision }));
   if (!posted.ok) throw new Error(`posting the graph answered ${posted.status}: ${await posted.text()}`);
-  proxyApi(context, world.url);
+  await proxyApi(context, world.url);
   const run = (actor: Principal, command: string, item: Work, data: Record<string, unknown>) => world.engine.execute(actor, command as never, item.id, data, randomUUID());
   /** The loop sees `who`'s session on the item working, as its session report records it. */
-  const working = async (item: Work, handle: { id: string; kind: 'implementation' | 'review'; principal?: string; head?: string }) =>
+  const working = async (item: Work, handle: { id: string; kind: 'implementation' | 'review' | 'proof'; principal?: string; head?: string }) =>
     run(coordinator, 'session', item, { ...handle, runtime: 'claude', host: 'fixture', subject: item.title, observed: 'working', observedAt: new Date().toISOString() });
   return {
     world, run,
@@ -77,6 +101,8 @@ export async function architectureWorld(context: BrowserContext, label: string) 
     },
     /** A reviewer session bound to the item's submitted head, seen working. */
     reviewing: (item: Work) => working(item, { id: `review-${item.key}-${item.candidate!.sha.slice(0, 7)}`, kind: 'review', principal: 'reviewer', head: item.candidate!.sha }),
+    /** A proof session bound to the item's submitted head, seen working: its Producer. */
+    producing: (item: Work) => working(item, { id: `proof-${item.key}-${item.candidate!.sha.slice(0, 7)}`, kind: 'proof', principal: 'producer', head: item.candidate!.sha }),
     async signIn(page: import('@playwright/test').Page) {
       const { code } = await (await fetch(`${world.url}/api/sign-in-links`, { method: 'POST', headers: { Authorization: `Bearer ${adminToken}` } })).json() as { code: string };
       await page.goto(`/#sign-in=${code}&work`);

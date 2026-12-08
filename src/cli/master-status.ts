@@ -1,33 +1,32 @@
-import { signedOutLines } from '../model/incidents.js';
-import { shellBroken, shellFailurePrefix } from '../model/account-quota.js';
 // Concern: `mainworks master status` — one page: the managed repository's served commit against its base tip (only what a deployment provider records; unconfigured when none does), each open item, the merge writer, live sessions and free worker profiles.
 import { leadSandboxLine } from '../master/launch.js';
 import type { pendingWorkerVerifications } from '../server/worker-verification-queue.js';
 import { latestReleaseNote, releaseNotesPath } from '../release-notes.js';
 import { type MasterConfig } from '../master/profiles.js';
 import { inspectWorkerCredentials } from '../master/config.js';
-import { herdrEnvironmentCause, observeHerdrAgents } from '../master/herdr.js';
+import { observeHerdrAgents } from '../master/herdr.js';
 import { readSessionScreenOrError } from '../master/prompt-delivery.js';
+import { detectPaneLoggedOut } from '../master/runtime-prompt.js';
 import type { Work } from '../model/work.js';
 import { type ChildRun, defaultChildRun } from '../child-runner.js';
 import { daemonSummary, pinnedCliLine } from '../daemon/run.js';
 import { cycleFailureIncident } from '../daemon/liveness.js';
 import { diskHeadroomSummary } from '../daemon/disk-headroom.js';
-import { emptyMasterSession, masterSummary, readDaemonState, type DaemonAction, type DaemonState } from '../daemon/state.js';
+import { emptyMasterSession, masterSummary, readDaemonState, type DaemonAction } from '../daemon/state.js';
 import { deployReleaseAttention } from '../daemon/deploy-release.js';
-import { herdrSnapshotKey, standingStepFailures } from '../daemon/cycle.js';
+import { standingStepFailures } from '../daemon/cycle.js';
 import { testQueueStatus, workerGrowthKey } from '../daemon/cycle-dispatch.js';
-import { masterLaunchKey, masterLaunchBackoffAfter, nextHeartbeatLine } from '../daemon/cycle-master.js';
+import { masterLaunchKey, masterLaunchBackoffAfter, trustHoldLine, trustHoldNext, nextHeartbeatLine } from '../daemon/cycle-master.js';
 import { fetchRefusalKey, gateStallKey } from '../daemon/cycle-batch-gate.js';
 import { cpuPerMergedItem, cpuWaiting } from '../daemon/cpu-pressure.js';
 import { heatReading } from '../merge-writer/trial-load.js';
 import { overloadAlarm, overloaded, sessionFigures } from '../session-share.js';
-import { liveCooldowns, profileHealth, repeatedLaunchFailures } from '../daemon/sessions.js';
-import { unlaunchableLine, unlaunchableNext, workerAccounts, workersAllowed } from '../master/worker-pool.js';
+import { profileHealth, repeatedLaunchFailures } from '../daemon/sessions.js';
+import { workersAllowed } from '../master/worker-pool.js';
 import { fixedHeavyJobLimit, heavyDrainLine, heavyJobBudget, heavyJobLimit, heavyJobsDirectory, imbalanceLine, liveSlots, readHeavyDrain, readMachines, readStrictCap, shardsOnHost, slotHolders, trialPlacementLines } from '../master/verification-slots.js';
 import { budgetLine, fallbackLine, machineLine, machineName, mergeFactories, stripHostAdd } from '../model/machine-load.js';
 import { lastHostFallbacks } from '../merge-writer/trial-run.js';
-import { standingLimit } from '../master/profiles.js';
+import { schedulesPaused, standingLimit } from '../master/profiles.js';
 import { attemptBoundSummary } from '../master/attempt-bound.js';
 import { mergeWriterSummary, quietedBaseFailures, trialImageKey, unconfirmedWriteAttention } from '../daemon/cycle-merge-writer.js';
 import { baseFailureName } from '../merge-writer/base-failure-revert.js';
@@ -37,6 +36,7 @@ import { deployLines } from '../deploy-commands.js';
 import { codeSizeSummary, diagnosticsAttention, gateRecordPath, gateHoldAttention, gateSummary, readGateRecord } from '../batch-gate.js';
 import { readLoopBehind } from '../daemon/host-diagnostics.js';
 import { thisWeekReport } from '../project-memory.js';
+import { qaFigures } from '../model/qa-walk.js';
 import { trialTestGateStatus } from '../merge-writer/trial-environment.js';
 import { benchedHostAttention, connectionResetAttention, heatFallbacksInLastHour, outdatedShimAttention, readHeatFallbacks, readRemoteShardRuns, remoteShardSummary, zeroRemoteShareAttention } from '../merge-writer/remote-shards.js';
 import { attemptLabel, readAttemptLaunch, type AttemptLaunch } from '../master/session-resume.js';
@@ -52,7 +52,7 @@ import { starvedShare } from '../daemon/supply-history.js';
 import { stoppedRoles, type StoppedRole } from '../master/stopped-roles.js';
 import { deliverySpeed, reviewTimes, type MergedItem, type SpeedEvent } from '../pipeline-speed.js';
 import type { FlowReport } from '../server/flow.js';
-import { unspecifiedModel, type FleetView } from '../model/registry.js';
+import { type FleetView } from '../model/registry.js';
 import { observeApplications } from '../production-watch.js';
 import { appRelease } from '../app-url.js';
 import { applicationAttention, reworkAttention } from '../master/attention.js';
@@ -66,13 +66,11 @@ import { quotedTextIsData, trustedSender } from '../trusted-sender.js';
 import { loadProjectDelivery, parseProjectDelivery } from '../model-boundary/project-applications.js';
 import { readConfigWithName } from '../model/repository-policy.js';
 import { currentConfigName } from '../model-boundary/repository-policy.js';
-import { backedOffProfiles, readDispatchCursor, standingHostCauses, type DispatchCursor } from '../dispatch/cursor.js';
-import { liveReviewRequest } from '../model/dispatch.js';
+import { backedOffProfiles, readDispatchCursor } from '../dispatch/cursor.js';
 import { remoteWorkerRuns, runningReviewPlaces, runningWorkerPlaces } from '../headless-session.js';
 import { configuredHostReadings, readHosts, sessionCooldown } from '../hosts.js';
 import { builderSessionCounts, loadWaitPhrase } from '../remote-session.js';
-import { readReviewLedger, staleReviewReason, type ReviewRecord } from '../reviewer.js';
-import { allowanceSentence, allowanceWarning } from '../model/allowance.js';
+import { readReviewLedger } from '../reviewer.js';
 import { benchResultsPath, benchStatus, readBenchResults } from '../bench.js';
 import { repeatedFailureAttention } from '../model/incidents.js';
 import { ownerAttentionLine } from '../check-in-author.js';
@@ -80,6 +78,8 @@ import { readImagePulls, slowPullAttention } from '../install/image-pulls.js';
 import { githubCallsSummary } from '../daemon/github-calls.js';
 import { activeContainedFailures, containedStepLabel } from '../model/contained-step.js';
 import type { LockHold, SlowQuery } from '../store/slow-queries.js';
+import { accountAllowances, allowanceAttention, brokenShellAttention, checkFaultAttention, gateHostCauseAttention, herdrSnapshotAttention, hostCauseAttention, launchCooldownAttention, lockHoldAttention, loggedOutAttention, reconciliationLine, reviewLaunchAttention, slowQueryAttention, slowReconcileAttention, staleHoldAttention, unlaunchableWorkerAttention, unspecifiedModelAttention, wrongModelAttention, workerFleet, type LastReconcile } from './master-status-attention.js';
+export { accountAllowances, allowanceAttention, brokenShellAttention, checkFaultAttention, gateHostCauseAttention, herdrSnapshotAttention, hostCauseAttention, launchCooldownAttention, lockHoldAttention, loggedOutAttention, reconciliationLine, reviewLaunchAttention, slowQueryAttention, slowReconcileAttention, slowReconcileBoundMs, unspecifiedModelAttention, wrongModelAttention, type LastReconcile } from './master-status-attention.js';
 
 /** GY-3105: an item's whole non-routine ledger, oldest first, paged by cursor to the end; null when any page cannot be read.
  *  GY-3762: each row's stage alone; the whole documents were 580 MB a run on the live install. */
@@ -221,6 +221,8 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
   const session = master.forPerson ? state?.personalMasters[master.forPerson] : state?.master;
   const masterAgent = session?.agentName ? runtime.agents.find(agent => agent.name === session.agentName || (!!session.pane && agent.pane_id === session.pane)) : undefined;
   const { screen: masterScreen, error: screenError } = session?.agentName ? await readSessionScreenOrError(masterAgent?.pane_id ?? session.agentName, run) : { screen: undefined, error: null };
+  // GY-5304: a Lead whose pane shows its runtime's login refusal, or whose account the registry already holds as not logged in, says so until the loop relaunches it.
+  const loginExpired = (!!masterScreen && !!detectPaneLoggedOut(masterScreen)) || fleet?.accounts?.find(account => account.name === session?.account)?.loggedIn === false;
   const loop = state ? daemonSummary(state, now, master.run.intervalSeconds * 1000, master.hostId, masterAgent) : null;
   const sessions = snapshot.work.flatMap(item => (item.sessions ?? []).filter(session => session.state === 'running')
     .map(session => ({ work: item.key, id: session.id, kind: session.kind, pane: session.pane, live: runtime.available ? runtime.agents.some(agent => !!session.pane && agent.pane_id === session.pane) : null,
@@ -320,8 +322,11 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
   const fetchRefused = state?.actions[fetchRefusalKey]?.state === 'failed' ? [{ subject: 'the repository', text: state.actions[fetchRefusalKey]!.detail, next: 'Fix what the line names; the loop fetches again once its backoff passes and clears this' }] : [];
   // GY-3336: the master session's launch failing the same way three times — one line while the
   // loop's backoff stands, instead of a failed pane per cycle.
+  // GY-5246: a Lead launch held on the folder-trust prompt for a settings file — one line until the file changes.
   const launchRefused = state?.actions[masterLaunchKey];
-  const launchBackoff = launchRefused?.state === 'failed' && launchRefused.attempts >= masterLaunchBackoffAfter
+  const trustHold = session?.trustHold;
+  const launchBackoff = trustHold ? [{ subject: 'the Lead', text: trustHoldLine(trustHold.file), next: trustHoldNext(trustHold.file, trustHold.leadRules) }]
+    : launchRefused?.state === 'failed' && launchRefused.attempts >= masterLaunchBackoffAfter
     ? [{ subject: 'the master session', text: launchRefused.detail, next: 'Repair the cause the failure names; the loop launches the master again once its backoff passes' }] : [];
   // GY-3293: a cycle step failing the same way ten consecutive cycles — attention naming the step
   // and the error, raised by the loop itself (the same line the dashboard's Setup page carries as
@@ -410,6 +415,8 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
     // GY-4332: when the deploy watch's last pass ran, what it saw, and whether it is stale (>10m).
     deployWatch: deployWatchStatus(controlRecord, now),
     // GY-3890, GY-4396, GY-4585, GY-5043: whether the planner is on (or off with who turned it off), how many open planner drafts await criteria, the waiting drafts+ready buffer count against its minimum, and the loop's planner record (at, filedAt, result, failures, nextAt).
+    // GY-5165: while the owner's pause stands, the one line saying the daily full run and planner are paused, by whom, since and until when.
+    ...(schedulesPaused(master.run, now) ? { schedules: `Full runs and planner paused by ${master.run.schedules!.by} since ${master.run.schedules!.at}${master.run.schedules!.until ? ` until ${master.run.schedules!.until}` : ''}. Resume: mainworks lead config schedules=on` } : {}),
     planner: {
       ...(master.run.planner?.enabled === false
         ? { on: false, by: master.run.planner.by, at: master.run.planner.at }
@@ -418,6 +425,8 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
       buffer: { count: plannerBuffer.count, min: plannerBuffer.min },
       ...(state?.planner ? { lastRun: state.planner } : {}),
     },
+    // GY-5233: the last plan review the Lead was woken for, and its cause.
+    ...(state?.master.lastReview ? { lastReview: state.master.lastReview } : {}),
     // GY-4302: every remaining owner ask in one line with the reason it needs a person.
     ownerAsks: ownerAskLines({
       openHumanRequests: openHumanRequests(open, now),
@@ -474,7 +483,8 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
     loop: loop ? { state: loop.liveness.state, detail: loop.liveness.detail, cycle: loop.cycle, steps: loop.metrics?.steps ?? null } : { state: 'absent', detail: 'The loop cursor cannot be read' },
     // The loop's own master session (GY-2949): working / idle / `limited until T` while the account hold stands / absent.
     // GY-4194: nextHeartbeat shows the next Lead heartbeat time (or paused when no work can move) in one line.
-    masterSession: { ...masterSummary(session ?? emptyMasterSession(), now, masterAgent, masterScreen), nextHeartbeat: nextHeartbeatLine(session ?? emptyMasterSession(), open, master.run.masterHeartbeatMinutes, now), screenError,
+    masterSession: { ...masterSummary(session ?? emptyMasterSession(), now, masterAgent, masterScreen), nextHeartbeat: nextHeartbeatLine(session ?? emptyMasterSession(), open, master.run.masterHeartbeatMinutes, now),
+      screenError: loginExpired ? 'login expired' : screenError,
       // GY-4899: whether the running Lead is sandboxed, and what its next launch changes.
       ...((sandbox) => sandbox ? { sandbox } : {})(leadSandboxLine(root, master.run.leadSandbox)) },
     delivery: stalled.length ? { state: 'stalled', reason: stalled.map(cause => cause.detail).join('\n'), nextAction: stalledDeliveryAction }
@@ -483,6 +493,8 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
         nextAction: 'Wait: the revert lands on its own and the held items resume after it' }
       : { state: state?.mergeWriter.inFlight ? 'validating' : 'no shared base failure', reason: null, nextAction: null },
     deliverySpeed: deliverySpeed(merged, open, now),
+    // GY-5267: bugs the owner found this week, and the share of the QA walk's settled filings that merged as fixes.
+    qa: qaFigures(snapshot.work, now).line,
     flow: flow ? {
       '6h': { ...flow['6h'], starvedShare: starvedShare(state?.supplyHistory ?? [], 6, now) },
       '24h': { ...flow['24h'], starvedShare: starvedShare(state?.supplyHistory ?? [], 24, now) },
@@ -544,101 +556,6 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
     freeWorkers: health.filter(entry => entry.healthy).map(entry => entry.profile.name),
   };
 }
-/**
- * GY-5108: one line per hold with no release condition held for over 12 hours (an older hold without
- * `heldAt` counts from its stage entry). A resume time written only in a hold's reason is never acted
- * on — GY-4772 sat 22 hours that way — so the line names the item, how long, the reason and both ways out.
- */
-const staleHoldMs = 12 * 3_600_000;
-const staleHoldAttention = (open: readonly Work[], now: number) => open
-  .filter(item => item.hold && !item.holdUntil && now - Date.parse(item.heldAt ?? item.stageEnteredAt) > staleHoldMs)
-  .map(item => { const since = item.heldAt ?? item.stageEnteredAt, reason = item.holdReason?.trim(); return { subject: item.key,
-    text: `${item.key} has been held for ${formatAge(since, now)} with no release condition${reason ? `: ${reason}` : ''}`,
-    next: `Resume it with mainworks lead release ${item.key} REASON; to keep waiting, release it, then mainworks lead hold ${item.key} --until ISO REASON so the loop lifts it at that instant` }; });
-/** GY-4121: each host cause once, with how many items it blocks and the operator's one-line fix. */
-export const hostCauseAttention = (cursor: Pick<DispatchCursor, 'hostCauses' | 'failures'>) => standingHostCauses(cursor).map(cause => ({ subject: 'this host',
-  text: `${cause.key[0]!.toUpperCase()}${cause.key.slice(1)} blocks ${cause.items.length} item${cause.items.length === 1 ? '' : 's'} (${cause.items.join(', ')}); their retries are paused`,
-  next: cause.tool ? `${cause.fix}, or mainworks master host-causes clear once fixed` : cause.fix }));
-/** GY-5087: one standing attention line when the loop's Herdr snapshot failed, naming the missing piece and its fix. */
-export const herdrSnapshotAttention = (state: Pick<DaemonState, 'actions'> | null | undefined) => {
-  const action = state?.actions?.[herdrSnapshotKey];
-  if (!action || action.state !== 'failed') return [];
-  const cause = herdrEnvironmentCause(action.detail);
-  return [{
-    subject: 'Herdr',
-    text: action.detail,
-    next: cause?.fix ?? 'Fix the Herdr error named above and restart the loop unit; this clears on the next cycle Herdr answers',
-  }];
-};
-/** GY-5085: a host cause the batch gate or its diagnostics hit on another repository's install, standing as the fault reporter's line: filed nowhere for want of an upstream, or refused by one that is asked again later. */
-export const gateHostCauseAttention = (state: Pick<DaemonState, 'actions'> | null | undefined) =>
-  Object.entries(state?.actions ?? {}).filter(([key, action]) => key.startsWith('host-cause:') && action.state === 'failed')
-    .map(([, action]) => ({ subject: 'the batch gate', text: action.detail, next: /Could not file it to the upstream install/.test(action.detail)
-      ? 'The next gate or diagnostics run that hits the cause asks the upstream install again an hour later; once the host is fixed, the Lead clears this line with mainworks lead host-causes clear'
-      : 'Once the host is fixed, the Lead clears this line with mainworks lead host-causes clear' }));
-/** GY-4490: the server's last reconciliation time in one line, flagged when it exceeds 10 seconds. */
-export interface LastReconcile { at: string; ms: number }
-export const slowReconcileBoundMs = 10_000;
-export const reconciliationLine = (last: LastReconcile | null, now: number): string | null => {
-  if (!last || !Number.isFinite(last.ms)) return null;
-  const duration = last.ms >= 1000 ? `${(last.ms / 1000).toFixed(1)} s` : `${Math.round(last.ms)} ms`;
-  return `Last reconciliation: ${duration} (${formatAge(Date.parse(last.at), now)} ago)${last.ms > slowReconcileBoundMs ? ' — slow, over 10 s bound' : ''}`;
-};
-export const slowReconcileAttention = (last: LastReconcile | null, now: number) =>
-  last && last.ms > slowReconcileBoundMs
-    ? [{ subject: 'reconciliation', text: `The server's last reconciliation took ${(last.ms / 1000).toFixed(1)} s (${formatAge(Date.parse(last.at), now)} ago), over the 10 s bound`,
-      next: 'Check CPU contention on the control-plane host; trial containers and builder sessions must run at lower priority than the server' }]
-    : [];
-/** GY-3757: one line naming the slowest database query of the last 10 minutes, when the server reports one past 3 s. */
-export const slowQueryAttention = (slowest: SlowQuery | null, now: number) => slowest ? [{ subject: 'database',
-  text: `The slowest database query of the last 10 minutes took ${(slowest.ms / 1000).toFixed(1)} s, ${formatAge(slowest.at, now)} ago${slowest.caller ? `, asked by ${slowest.caller}` : ''}: ${slowest.name}`,
-  next: 'File a fix for the query it names if it repeats' }] : [];
-/** GY-3799: one line naming the longest coordination-lock hold of the last 10 minutes, when one held it 1 s or more. */
-export const lockHoldAttention = (hold: LockHold | null, now: number) => hold ? [{ subject: 'database',
-  text: `The longest coordination-lock hold of the last 10 minutes was ${(hold.ms / 1000).toFixed(1)} s, ${formatAge(hold.at, now)} ago, by ${hold.name}`,
-  next: 'File a fix moving its slow work out of the transaction if it repeats' }] : [];
-/**
- * GY-3421: an item whose review request the loop could not launch — every launch refused, its
- * attempts spent, or reviewer capacity exhausted — one line naming the item, why no reviewer is
- * eligible and what would make one eligible. GY-3729: none while a reviewer session is live on the
- * item's current head — the same pending record master review refuses a second launch for.
- */
-export function reviewLaunchAttention(open: readonly Work[], cursor: Pick<DispatchCursor, 'failures' | 'abandoned' | 'capacity'> & Partial<Pick<DispatchCursor, 'hostCauses'>>, now: number, reviews: readonly ReviewRecord[] = []) {
-  const capacity = cursor.capacity.review && Date.parse(cursor.capacity.review.recheckAt) > now ? cursor.capacity.review : null;
-  return open.flatMap(item => {
-    const request = liveReviewRequest(item);
-    const live = reviews.some(record => record.state === 'pending' && record.key === item.key && !staleReviewReason(record, [...open]));
-    // GY-4121: a refusal for a standing host cause is named once, on the cause's own line.
-    if (request && cursor.hostCauses?.[cursor.failures[request.id]?.hostCause ?? '']) return [];
-    const reason = request && !live && ((cursor.abandoned[request.id] ?? cursor.failures[request.id])?.reason ?? capacity?.reason);
-    return reason ? [{ subject: item.key, text: `${item.key}'s review of ${request.sha.slice(0, 12)} has no reviewer: ${reason}`,
-      next: `Make a reviewer account eligible — log it in, wait for its reset, or add one to the reviewer role (mainworks master registry role set reviewer ACCOUNT[,ACCOUNT…] --reason R) — then mainworks master review ${item.key}` }] : [];
-  });
-}
-/** GY-3441: each enabled account serving a role that is held as not logged in, with why, so a skipped reviewer is named. */
-/** The registry as the worker count reads it: the view's roles under their role names. */
-const workerFleet = (fleet: FleetView | null) => fleet?.roles ? { runtimes: fleet.runtimes ?? [], accounts: fleet.accounts ?? [], roles: fleet.roles.map(role => ({ ...role, name: role.role })) } : null;
-/** GY-3730: one attention line naming the worker accounts no worker launch can start; they are not counted as workers. */
-const unlaunchableWorkerAttention = (fleet: FleetView | null) => { const fleetView = workerFleet(fleet), line = fleetView && unlaunchableLine(workerAccounts(fleetView).unlaunchable);
-  return line ? [{ subject: 'workers', text: line, next: unlaunchableNext }] : []; };
-export const launchCooldownAttention = (state: Pick<DaemonState, 'launchCooldowns'>, now: number) => liveCooldowns(state, now).map(entry =>
-  ({ subject: `account ${entry.account} on ${entry.host}`, text: `${entry.account} is cooled down on ${entry.host} until ${entry.until}: ${entry.reason}`, next: `Nothing to do; ${entry.account} launches on ${entry.host} again after ${entry.until}` }));
-export const loggedOutAttention = (fleet: (Pick<FleetView, 'accounts'> & Partial<Pick<FleetView, 'roles' | 'runtimes'>>) | null) => signedOutLines(fleet).map(({ account, text }) =>
-  ({ subject: `account ${account}`, text, next: text.slice(text.indexOf(': ') + 2) }));
-/** GY-3499: `NAME: about 24% of this week left, back Sun 22 Nov 05:00`, one line per account. */
-export const accountAllowances = (fleet: Pick<FleetView, 'accounts'> | null, now: number) => (fleet?.accounts ?? []).map(account => `${account.name}: ${allowanceSentence(account.usage, now)}`);
-/** GY-3499: each account with live sessions past 80% of a window; the row goes once the window resets or a reading drops under 80%. */
-export const allowanceAttention = (fleet: Pick<FleetView, 'accounts'> | null, now: number) => (fleet?.accounts ?? []).flatMap(account => { const row = allowanceWarning(account, now); return row ? [row] : []; });
-/** GY-3596: each enabled account caught running a model other than its own, naming both. */
-export const wrongModelAttention = (fleet: Pick<FleetView, 'accounts'> | null) => (fleet?.accounts ?? []).filter(account => account.enabled && account.quota === 'broken' && account.reason?.startsWith('ran on ')).map(account =>
-  ({ subject: `account ${account.name}`, text: `${account.name} ${account.reason}; it takes no new session`, next: `Make ${account.name} run ${account.model}, or register the model it runs; its next live check, within 30 minutes, clears the hold` }));
-/** GY-5055: each runtime whose shell failed on a machine, with the failure line; it takes no session there until a live shell check passes. */
-export const brokenShellAttention = (fleet: Pick<FleetView, 'accounts'> | null) => [...new Map((fleet?.accounts ?? []).filter(account => account.enabled && shellBroken(account))
-  .map(account => [`${account.runtime}@${account.host}`, { subject: `runtime ${account.runtime}`, text: `The ${account.runtime} runtime cannot start its shell on ${account.host}: ${account.reason!.slice(shellFailurePrefix.length)}`,
-    next: `Repair the sandbox on ${account.host}; a live check that runs a shell command, within 30 minutes, returns ${account.runtime}` }])).values()];
-/** GY-3788: each enabled account whose live check hit its own environment fault, recorded once as attention while leaving the account usable. */
-export const checkFaultAttention = (fleet: Pick<FleetView, 'accounts'> | null) => (fleet?.accounts ?? []).filter(account => account.enabled && account.fault).map(account =>
-  ({ subject: `account ${account.name}`, text: `${account.name}: ${account.fault}`, next: `Fix the live check environment for ${account.name}; the account stays usable and its next passing check clears this` }));
 /** GY-4302: every remaining owner ask in one plain line with the reason it needs a person. */
 export function ownerAskLines(input: {
   openHumanRequests: readonly { work: string; request: { kind: string; ask?: string | null; needed: string } }[];
@@ -668,9 +585,3 @@ export function ownerAskLines(input: {
   }
   return lines;
 }
-
-/** GY-3302: each enabled account serving a role whose model names no concrete id runs its runtime's default, perhaps a free model. */
-export const unspecifiedModelAttention = (fleet: Pick<FleetView, 'accounts'> | null) => (fleet?.accounts ?? []).filter(account => account.enabled && account.roles.length).flatMap(account => {
-  const text = unspecifiedModel(account);
-  return text ? [{ subject: `account ${account.name}`, text, next: `mainworks master registry model set ${account.model} --id ID --reason REASON names the model it runs` }] : [];
-});

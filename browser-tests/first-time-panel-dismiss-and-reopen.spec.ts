@@ -9,8 +9,8 @@ import { openSetting } from './settings-row';
 
 const hour = 3_600_000;
 const at = (ago: number) => new Date(Date.now() - ago).toISOString();
-/** The owner's public guide for new factory managers. */
-const guide = 'https://claude.ai/artifact/WdyKuULnFYMx8qF5eTmFbg';
+/** GY-5190: How Mainworks works, served by the dashboard itself. */
+const guide = '/how-mainworks-works.html';
 const merged = { dependencies: [], scenarioRequirements: [], id: 'fixture-GY-1', key: 'GY-1', title: 'Earlier change', description: 'Earlier change', type: 'feature', priority: 2,
   stage: 'done', stageEnteredAt: at(hour), createdAt: at(2 * hour), ready: true, policy: { review: true, checks: ['test'] }, policyRevision: 1, revision: 1, violations: [], workspaces: [], criteria: [], evidence: [], gates: [], sessions: [], lease: null,
   delivery: { mergedAt: at(hour), mergeSha: 'a'.repeat(40) } };
@@ -23,7 +23,7 @@ const helpTab = (page: Page) => openSetting(page, 'guide');
 const show = (page: Page) => page.getByRole('button', { name: 'Show the first-time checklist', exact: true });
 /** Help shows the guide link line at its top, offers one Show the first-time checklist button, and pressing it opens Home with the checklist. */
 async function reopenedFromHelp(page: Page) {
-  const line = page.getByRole('link', { name: 'Read the factory manager guide', exact: true });
+  const line = page.getByRole('link', { name: 'How Mainworks works', exact: true });
   await expect(line).toHaveAttribute('href', guide);
   await expect(line).toHaveAttribute('target', '_blank');
   await expect(page.locator('[data-setting="guide"] .page-heading')).toContainText('New to running a factory?');

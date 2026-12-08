@@ -1,4 +1,4 @@
-import { test, expect, type Browser, type Locator, type Page } from '@playwright/test';
+import { test, expect, type Browser, type Locator, type Page, type Route } from '@playwright/test';
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync } from 'node:fs';
@@ -7,14 +7,30 @@ import { randomUUID } from 'node:crypto';
 import { delimiter, join, resolve } from 'node:path';
 import { temporaryDirectory } from '../tests/helpers/temp-dirs';
 import { signInDatabase } from '../tests/helpers/sign-in-database';
-import { openLivePlane, signInWithLink } from './signed-in';
+import { openLivePlane, signIn, signInWithLink } from './signed-in';
 import { boardFromStatus } from '../src/model/board';
 import { dashboardCounts } from '../src/model/dashboard-snapshot';
 import { serveXterm } from './xterm';
+import { checkBuilderList } from './builder-ui-preflight';
+import { saveMasterState } from './master-state';
+import { encodeLoopCheckoutTrust, encodeLoopPanes, loopFetchRefusalHeader, loopPanesHeader, loopPresenceHeader, loopStallAlarmHeader, loopStepFailureHeader, loopSupervisionHeader, loopWorkerGrowthHeader, loopCheckoutTrustHeader } from '../src/model/loop-presence';
+import { coordinationViewHeader } from '../src/server/work-view';
+import { lifecycle } from '../tests/helpers/work-lifecycle';
+import { itemObservation } from '../tests/helpers/observation-fixture';
+import { deliverThroughLedger } from '../tests/helpers/ledger-delivery';
+import { mergeIntent } from '../tests/helpers/merge-ledger';
+import { repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/repository-policy';
+import { bootstrapGate, gateRecordPath, writeGateRecord } from '../src/batch-gate';
+import { gitRunnerFor } from '../src/merge-writer/local-observation';
+import { gitRepo } from '../tests/helpers/git-repo';
+import { pointRepositoryRoot } from '../tests/helpers/repository-root';
 
 // e2e:ui-lead — GY-4958 (Factory UI 6/7): the Lead page is four tabs — Conversation, Live session,
 // History and Product — with decisions, the latest update and the composer first, and held and
 // not-moving work one collapsed line each (docs/design/factory-ui/index.html, parity-lead.png).
+// GY-5305: this spec asserts relative text ("0 min ago"), so it reads no clock of its own: the
+// wall-clock audit in tests/browser-burst-cause-pinned.test.ts flags a spec that does. A relative
+// instant comes from the plane's own database clock, as the Overview test at the end of this file does.
 
 const settled = { timeout: 15_000 };
 const shots = 'test-results/screenshots/ui-lead';
@@ -27,6 +43,60 @@ async function aboveFold(locator: Locator, height: number, label: string) {
   expect(box.y, `${label} starts on screen`).toBeGreaterThanOrEqual(0);
   expect(box.y + box.height, `${label} above the fold`).toBeLessThanOrEqual(height);
 }
+/** GY-5240: every card showing in the feed is whole — its text and its buttons — with nothing above clipping it. */
+async function wholeCards(page: Page, label: string) {
+  const feed = page.locator('.lead-feed');
+  await page.waitForTimeout(500);
+  const [header, list] = await Promise.all([page.locator('header.main-top-bar'), feed].map(async box => (await box.boundingBox())!));
+  expect(list.y, `${label}: the feed starts below the header`).toBeGreaterThanOrEqual(header.y + header.height);
+  let showing = 0;
+  for (const card of await feed.locator('.lead-card').all()) {
+    const box = (await card.boundingBox())!;
+    if (box.y + box.height <= list.y || box.y >= list.y + list.height) continue;
+    showing++;
+    // 1 px for the feed's whole-pixel scroll offset; the cut this catches is a card's height.
+    expect(box.y, `${label}: a showing card is not cut off at the top`).toBeGreaterThanOrEqual(list.y - 1);
+    expect(box.y + box.height, `${label}: a showing card is not cut off at the bottom`).toBeLessThanOrEqual(list.y + list.height + 1);
+  }
+  expect(showing, `${label}: a card shows`).toBeGreaterThan(0);
+}
+/** AC-1 (GY-5175): at 390 px every card showing in the feed shows its whole text, and the line under the
+ *  composer sits whole above the version label and the bottom navigation. */
+async function phoneBoxes(page: Page, footer: Locator, label: string) {
+  await expect(page.locator('.version-label'), `${label}: version label`).toBeVisible(settled);
+  await expect(footer, `${label}: footer`).toBeVisible(settled);
+  await wholeCards(page, label);
+  const [version, nav, note] = await Promise.all([page.locator('.version-label'), page.locator('.shell-body>.main-nav'), footer].map(async box => (await box.boundingBox())!));
+  expect(await footer.evaluate(element => element.scrollHeight - element.clientHeight), `${label}: footer clipped`).toBeLessThanOrEqual(0);
+  const clip = await footer.evaluate(element => element.closest('.lead-conversation')!.getBoundingClientRect().bottom);
+  expect(note.y + note.height, `${label}: footer cut off by the conversation`).toBeLessThanOrEqual(clip);
+  expect(note.y + note.height, `${label}: footer over the version label`).toBeLessThanOrEqual(version.y);
+  expect(note.y + note.height, `${label}: footer over the bottom navigation`).toBeLessThanOrEqual(nav.y);
+}
+/** GY-5170: painted whole where it stands — near every corner it is this element, not clipped by a scroll box or under the navigation. */
+async function painted(locator: Locator, label: string) {
+  await expect(locator, label).toBeVisible(settled);
+  const whole = await locator.evaluate(node => {
+    const box = node.getBoundingClientRect();
+    if (box.top < 0 || box.left < 0 || box.bottom > innerHeight || box.right > innerWidth) return false;
+    const inset = Math.min(8, box.width / 3, box.height / 3); // past a rounded corner, still at the box's edges
+    return [[box.left + inset, box.top + inset], [box.right - inset, box.top + inset], [box.left + inset, box.bottom - inset], [box.right - inset, box.bottom - inset]]
+      .every(([x, y]) => { const hit = document.elementFromPoint(x, y); return hit !== null && (hit === node || node.contains(hit)); });
+  });
+  expect(whole, `${label} is painted whole on screen`).toBe(true);
+}
+/** GY-5170: every box of `text` inside `row` lies within the row and the screen, so it is read, not cut off. */
+const textInside = (row: Locator, text: string) => row.evaluate((node, wanted) => {
+  const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+  for (let current = walker.nextNode(); current; current = walker.nextNode()) {
+    const at = current.textContent!.indexOf(wanted);
+    if (at < 0) continue;
+    const range = document.createRange(); range.setStart(current, at); range.setEnd(current, at + wanted.length);
+    const outer = node.getBoundingClientRect();
+    return [...range.getClientRects()].every(rect => rect.left >= outer.left - 0.5 && rect.right <= outer.right + 0.5 && rect.top >= outer.top - 0.5 && rect.bottom <= outer.bottom + 0.5 && rect.right <= innerWidth && rect.bottom <= innerHeight);
+  }
+  return false;
+}, text);
 const sideways = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
 /** A page signed in as one fixed token, as a saved session reads. */
@@ -71,6 +141,71 @@ test('e2e:ui-lead — AC-2/3: steering, live session, history, product brief, go
     await expect(conversation).toBeVisible(settled);
     await expect(tablist.getByRole('tab')).toHaveText(['Conversation', 'Live session', 'History', 'Product', 'Messages'], settled);
     await expect(page.locator('.lead-status')).toContainText('Lead is working', settled);
+    // GY-5170: the SRE action log sits in the default Conversation view, with its count and an empty state.
+    let sre = conversation.getByRole('region', { name: 'SRE actions' });
+    await expect(sre.getByRole('heading', { name: 'SRE actions' })).toHaveText('SRE actions 0', settled);
+    await expect(sre).toContainText('No SRE actions yet; each setting the SRE changes shows here.');
+    const recorded = await (await post('test-coordinator', 'sre-actions', { setting: 'Builder concurrency', from: '2', to: '3', reason: 'Builders queue for 40 minutes', metric: 'Merges an hour', before: 8.5 })).json() as { actions: { id: number }[] };
+    expect((await post('test-coordinator', 'sre-actions/after', { action: recorded.actions[0].id, after: 9.5 })).ok).toBe(true);
+    expect((await post('test-coordinator', 'sre-actions', { setting: 'Reviewer concurrency', from: '1', to: '2', reason: 'Reviews wait an hour', metric: 'Approval to live (minutes)', before: 42 })).ok).toBe(true);
+    await page.reload();
+    sre = conversation.getByRole('region', { name: 'SRE actions' });
+    await expect(sre.getByRole('heading', { name: 'SRE actions' })).toHaveText('SRE actions 2', settled);
+    // Each line: the setting, the number it expects to move, before and after; the reason stays in History.
+    await expect(sre.locator('li')).toHaveText([
+      /^Reviewer concurrency 1 → 2 · Approval to live \(minutes\) 42 → … · \d+[smhd]$/,
+      /^Builder concurrency 2 → 3 · Merges an hour 8\.5 → 9\.5 \(\+1\) · \d+[smhd]$/,
+    ]);
+    await expect(sre).not.toContainText('No SRE actions yet');
+    // Twenty recorded actions, the newest measured: before any click, at 1280x800, 1366x768 and 390x844, the five
+    // newest rows and the count that expands are painted whole, the newest row's numbers inside it, and the composer on screen.
+    for (let n = 3; n <= 19; n++) expect((await post('test-coordinator', 'sre-actions', { setting: 'Trial slots', from: String(n), to: String(n + 1), reason: 'Trials wait 20 minutes for a slot', metric: 'Merges an hour', before: n })).ok).toBe(true);
+    const newest = await (await post('test-coordinator', 'sre-actions', { setting: 'Builder concurrency', from: '3', to: '4', reason: 'Builders still queue', metric: 'Merges an hour', before: 9.5 })).json() as { actions: { id: number }[] };
+    expect((await post('test-coordinator', 'sre-actions/after', { action: newest.actions[0].id, after: 11 })).ok).toBe(true);
+    const firstView = async (total: number, more: string, off: boolean) => {
+      for (const viewport of [{ width: 1280, height: 800 }, { width: 1366, height: 768 }, { width: 390, height: 844 }]) {
+        const view = await openAs(browser, url, 'test-human-operator', '#lead', viewport); pages.push(view);
+        const list = view.getByRole('region', { name: 'Conversation with the Lead' }).getByRole('region', { name: 'SRE actions' });
+        await expect(list.getByRole('heading', { name: 'SRE actions' })).toHaveText(`SRE actions ${total}`, settled);
+        await expect(list.locator('li')).toHaveCount(5);
+        const at = `at ${viewport.width}x${viewport.height}${off ? ' with SRE actions off' : ''}`;
+        for (const [index, row] of (await list.locator('li').all()).entries()) await painted(row, `SRE row ${index + 1} ${at}`);
+        await painted(list.getByRole('button', { name: more, exact: true }), `${more} ${at}`);
+        if (off) await painted(list.locator('[data-sre-off]'), `the off line ${at}`);
+        await painted(view.locator('#lead-message'), `the composer ${at}`);
+        await painted(view.getByRole('button', { name: 'Send', exact: true }), `Send ${at}`);
+        const measured = list.locator('li').filter({ hasText: 'Builder concurrency 3 → 4' });
+        await expect(measured).toContainText('Builder concurrency 3 → 4 · Merges an hour 9.5 → 11 (+1.5)');
+        expect(await textInside(measured, 'Merges an hour 9.5 → 11 (+1.5)'), `the newest row's numbers show whole ${at}`).toBe(true);
+        expect(await sideways(view), `SRE actions scroll sideways ${at}`).toBeLessThanOrEqual(0);
+        mkdirSync(shots, { recursive: true });
+        await view.screenshot({ path: `${shots}/sre-actions-${viewport.width}x${viewport.height}${off ? '-off' : ''}.png` });
+        await view.context().close();
+      }
+    };
+    await firstView(20, 'Show 15 more', false);
+    // Show 15 more reveals all twenty and Show fewer restores five.
+    await page.reload();
+    sre = conversation.getByRole('region', { name: 'SRE actions' });
+    await checkBuilderList(sre, 'li', 20, settled.timeout);
+    // Expanded on a phone, the rows scroll inside the section: the oldest reaches the screen, nothing is clipped and the composer stays.
+    const phone = await openAs(browser, url, 'test-human-operator', '#lead', { width: 390, height: 844 }); pages.push(phone);
+    const phoneSre = phone.getByRole('region', { name: 'Conversation with the Lead' }).getByRole('region', { name: 'SRE actions' });
+    await phoneSre.getByRole('button', { name: 'Show 15 more', exact: true }).click();
+    await expect(phoneSre.locator('li')).toHaveCount(20, settled);
+    expect(await sideways(phone), 'SRE actions open at 390 px scroll sideways').toBeLessThanOrEqual(0);
+    expect(await phone.getByRole('region', { name: 'Conversation with the Lead' }).evaluate(node => node.scrollHeight - node.clientHeight), 'the conversation clips its content').toBeLessThanOrEqual(0);
+    await phoneSre.locator('li').last().scrollIntoViewIfNeeded();
+    await painted(phoneSre.locator('li').last(), 'the oldest SRE action');
+    await painted(phoneSre.getByRole('button', { name: 'Show fewer', exact: true }), 'Show fewer while scrolled');
+    await painted(phone.locator('#lead-message'), 'the composer with SRE actions open');
+    await phone.context().close();
+    // The owner turns SRE actions off: the Conversation says so, the flip is the newest row, and the count still fits.
+    expect((await post('test-human-operator', 'sre-actions/switch', { enabled: false })).ok).toBe(true);
+    await firstView(21, 'Show 16 more', true);
+    expect((await post('test-human-operator', 'sre-actions/switch', { enabled: true })).ok).toBe(true);
+    await page.reload();
+    await expect(conversation).toBeVisible(settled);
     // Decisions: one collapsed line with its count; open, the request's own choices answer in place.
     const decisions = conversation.locator('[data-decisions]');
     await expect(decisions.locator('summary')).toHaveText('Decisions (1)', settled);
@@ -167,6 +302,47 @@ test('e2e:ui-lead — AC-2/3: steering, live session, history, product brief, go
   }
 });
 
+// GY-5172: with the Lead running, the page shows it within 10 s at both widths, before its terminal answers.
+// The status line read the Lead only from the terminal socket, which on the live install answers late
+// (xterm.js from a CDN, then herdr reads on a loaded host), so the page said 'Lead is connecting…'. The loop
+// names the Lead's pane on its own read; the page shows the Lead running from that, then the terminal's state.
+test('e2e:ui-lead — GY-5172: a running Lead shows as running within 10 s at 1280 and 390 px while its terminal has not answered, then as working', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const database = await signInDatabase();
+  const site = await temporaryDirectory('ui-lead-running');
+  await symlink(process.env.MAINWORKS_BROWSER_DIST!, join(site, 'dist'));
+  const stateFile = join(site, 'master.daemon.json');
+  await saveMasterState(stateFile, { master: { agentName: 'master', pane: 'w1:master', account: 'test-account', runtime: 'codex' }, status: 'working' });
+  const child = fork(resolve('tests/helpers/terminal-server.ts'), [database.url, site], { execArgv: ['--import', 'tsx'], stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+    env: { ...process.env, PATH: `${resolve('fixtures/herdr-terminal-stub')}${delimiter}${process.env.PATH}`, HOME: site, HERDR_STUB_LOG: join(site, 'herdr.log'), HERDR_STUB_STATE: stateFile, MAINWORKS_TEST_BRIDGE_STATE: stateFile, MAINWORKS_HERDR_CONFIG_HOME: '', MAINWORKS_HERDR_SESSION: '' } });
+  const [{ url }] = await once(child, 'message') as [{ url: string }];
+  const terminals = async (type: 'hold-terminals' | 'release-terminals') => { const answered = once(child, 'message'); child.send({ type }); await answered; };
+  try {
+    for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+      // The loop's own read names the Lead's pane, as it does every cycle.
+      const read = await fetch(`${url}/api/status`, { headers: { Authorization: 'Bearer test-coordinator', [loopPresenceHeader]: '30',
+        [loopPanesHeader]: encodeLoopPanes({ configHome: null, session: null, host: 'host-1', running: true, master: 'w1:master' }) } });
+      expect(read.status).toBe(200);
+      // The page's terminal has not answered yet, as on a loaded host.
+      await terminals('hold-terminals');
+      const page = await openAs(browser, url, 'test-human-operator', '#master', viewport);
+      const status = page.locator('.lead-status');
+      await expect(status, `at ${viewport.width} px the Lead shows as running`).toHaveAttribute('data-lead-state', 'running', { timeout: 10_000 });
+      await expect(status).toHaveText('Lead is running');
+      expect(await sideways(page), `no sideways scroll at ${viewport.width} px`).toBeLessThanOrEqual(0);
+      await page.screenshot({ path: `${shots}/running-${viewport.width}.png`, fullPage: true });
+      // The terminal answers: its reading replaces the loop's.
+      await terminals('release-terminals');
+      await expect(status, `at ${viewport.width} px the Lead shows as working`).toHaveAttribute('data-lead-state', 'working', { timeout: 10_000 });
+      await expect(status).toContainText('Lead is working');
+      await page.context().close();
+    }
+  } finally {
+    const ended = once(child, 'exit'); child.send('stop'); await ended;
+    await database.close(); await rm(site, { recursive: true, force: true });
+  }
+});
+
 // ── AC-1/4/5: a crowded project with failed and stale states, and a Lead that is not attached ──
 const minute = 60_000, hour = 60 * minute;
 const NOW = Date.parse('2026-12-05T10:00:00Z');
@@ -193,17 +369,25 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     const counts = dashboardCounts([...open, ...delivered] as never[], NOW, new Date(NOW).setHours(0, 0, 0, 0));
     expect(counts.delivered).toBeGreaterThanOrEqual(4000);
     await page.setViewportSize(viewport);
-    const { url, engine, close } = await openLivePlane(context, `ui_lead_${viewport.width}_${Date.now()}`);
+    const { url, engine, close } = await openLivePlane(context, `ui_lead_${viewport.width}`, { principals: [
+      { id: 'operator', role: 'admin', sessionKind: 'human', token: 'test-human-operator' },
+      { id: 'watcher', role: 'reader', sessionKind: 'human', token: 'test-watch' },
+    ] });
     // The Lead's latest update is a real decision on the real ledger: a priority change on a real item.
     const operator = { id: 'operator', role: 'admin', sessionKind: 'human' } as const;
     let goal = await engine.execute(operator, 'create', null, { type: 'chore', title: 'Release check repair', priority: 2, criteria: [{ id: 'AC-1', text: 'Proven', proofs: ['e2e:fixture'] }] }, randomUUID());
+    // Earlier decisions fill the feed above it, as on a live Lead, so the feed scrolls.
+    for (const title of ['Docs refresh', 'Settings copy', 'Agent seat review']) {
+      const earlier = await engine.execute(operator, 'create', null, { type: 'chore', title, priority: 2, criteria: [{ id: 'AC-1', text: 'Proven', proofs: ['e2e:fixture'] }] }, randomUUID());
+      await engine.execute(operator, 'priority', earlier!.id, { priority: 1, reason: `${title} waits on the release check.` }, randomUUID());
+    }
     goal = await engine.execute(operator, 'priority', goal!.id, { priority: 0, reason: 'The release check blocks every merge.' }, randomUUID());
     await serveXterm(context);
     // No Lead session answers: the page must say the Lead is not attached.
     await page.routeWebSocket(/\/api\/terminal/, () => {});
     const notMoving = open.slice(0, 25).map(row => ({ key: row.key, title: row.title, stage: row.stage, ageMs: NOW - Date.parse(row.stageEnteredAt as string), owner: 'nobody', blocker: row.blocker }));
     const held = open.slice(25, 30).map(row => ({ key: row.key, title: row.title, stage: 'ready', ageMs: 3 * hour, reason: 'Waiting for goal order' }));
-    await page.route('**/api/**', async route => {
+    const mock = async (route: Route) => {
       const request = new URL(route.request().url()), path = request.pathname.replace(/^\/api\//, '');
       if (path === 'work-snapshot') {
         const real = await (await route.fetch({ url: `${url}/api/work-snapshot` })).json();
@@ -214,10 +398,11 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       if (path === 'not-moving') return route.fulfill({ json: { notMoving, held } });
       if (path === 'status' && route.request().method() === 'GET') {
         const real = await (await route.fetch({ url: `${url}/api/status` })).json();
-        return route.fulfill({ json: { ...real, now: at(0), production: { observedAt: at(-6 * hour), serving: 'c'.repeat(40), error: 'Production watch has not answered for 6 h', incidents: [] } } });
+        return route.fulfill({ json: { ...real, now: at(0), build: { ...real.build, commit: 'c6ddb5d'.padEnd(40, '0') }, production: { observedAt: at(-6 * hour), serving: 'c'.repeat(40), error: 'Production watch has not answered for 6 h', incidents: [] } } });
       }
       return route.fallback();
-    });
+    };
+    await page.route('**/api/**', mock);
     try {
       await signInWithLink(page, url, 'lead');
       const conversation = page.getByRole('region', { name: 'Conversation with the Lead' });
@@ -227,6 +412,24 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await aboveFold(update, viewport.height, 'the latest update');
       await aboveFold(page.locator('#lead-message'), viewport.height, 'the composer');
       await aboveFold(page.getByRole('button', { name: 'Send', exact: true }), viewport.height, 'Send');
+      // GY-5240: at 1280 px too, the top card under 'Latest update' shows its whole text and its buttons.
+      if (viewport.width === 1280) {
+        await wholeCards(page, '1280');
+        await painted(update.getByRole('button', { name: 'Ask why' }), 'Ask why');
+        await painted(update.getByRole('button', { name: 'Do it differently' }), 'Do it differently');
+      }
+      if (viewport.width === 390) {
+        await expect(conversation).toContainText('Messages you send are queued in this browser', { timeout: 30_000 });
+        await phoneBoxes(page, conversation.locator('.lead-box-note').last(), 'operator');
+        const watcher = await context.newPage();
+        await watcher.setViewportSize(viewport);
+        // The viewer sees the real project: nothing held or not moving, so the watch note is the page's last line.
+        await watcher.route('**/api/status', mock);
+        await watcher.addInitScript(() => sessionStorage.setItem('mainworks-token', 'test-watch'));
+        await watcher.goto('/#lead');
+        await phoneBoxes(watcher, watcher.getByText(watchNote), 'viewer');
+        await watcher.close();
+      }
       // Not moving and held: one collapsed line each with its count; open, each row a short status and an age.
       for (const [selector, label, count] of [['[data-not-moving]', 'Not moving', 25], ['[data-held]', 'Held', 5]] as const) {
         const section = conversation.locator(selector), summary = section.locator('summary');
@@ -269,3 +472,245 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     }
   });
 }
+
+// ── GY-5223 AC-1: at 390 px the header's one status pill reads on one line, and its Caretaker count opens the faults it counts ──
+const pillHead = 'a'.repeat(40), pillBase = 'b'.repeat(40);
+/** The lines the pill's readable text takes, and whether any of it runs past the pill: clipped words kept for readers are skipped. */
+const pillText = (pill: Locator) => pill.evaluate(node => {
+  const outer = node.getBoundingClientRect(), lines = new Set<number>(); let cut = node.scrollWidth > node.clientWidth;
+  const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+  for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+    let element: HTMLElement | null = text.parentElement, clipped = false;
+    for (; element && element !== node && !clipped; element = element.parentElement) {
+      const style = getComputedStyle(element);
+      clipped = element.classList.contains('caretaker-faults-panel') || style.display === 'none' || style.visibility === 'hidden' || style.clip !== 'auto';
+    }
+    if (clipped || !text.textContent!.trim()) continue;
+    const range = document.createRange(); range.selectNodeContents(text);
+    for (const rect of range.getClientRects()) {
+      if (!rect.width) continue;
+      lines.add(Math.round((rect.top + rect.bottom) / 2));
+      cut ||= rect.left < outer.left || rect.right > outer.right;
+    }
+  }
+  return { lines: lines.size, cut, height: outer.height, box: outer.toJSON() };
+});
+
+test('e2e:ui-lead — GY-5223: at 390 px the status pill is one line and its Caretaker count opens the five faults it counts', async ({ page, context }) => {
+  test.setTimeout(300_000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const policy = repositoryPolicy();
+  setRepositoryPolicy({ ...policy, e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
+  const { url, engine, close } = await openLivePlane(context, 'ui_lead_pill', { principals: [
+    { id: 'operator', role: 'admin', sessionKind: 'human', token: 'test-human-operator' },
+    { id: 'loop', role: 'coordinator', sessionKind: 'ai', token: 'test-loop' },
+  ] });
+  const scratch = await temporaryDirectory('ui-lead-pill');
+  const operator = { id: 'operator', role: 'admin', sessionKind: 'human' } as const;
+  const builder = (n: number) => ({ id: `builder-${n}`, role: 'worker' as const });
+  const input = (title: string) => ({ type: 'chore', title, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['e2e:fixture'] }] });
+  const approved = (change: { id: string; revision: number }) => engine.observe(change.id, change.revision, itemObservation(change as never, pillHead, pillBase, { files: [], reviews: [{ reviewer: 'independent', sha: pillHead, state: 'APPROVED' }] }));
+  try {
+    // Real-sized figures, each written through the plane's own commands: thirteen merges today, …
+    for (let n = 1; n <= 13; n++) {
+      const merged = await approved(await lifecycle(engine, operator, input(`Merged change ${n}`), { claim: builder(n), workspace: { path: await temporaryDirectory(`merged-${n}`, scratch) }, submit: { pr: n } }));
+      expect((await deliverThroughLedger(engine, merged.id, n.toString(16).padStart(2, '0').repeat(20))).stage).toBe('done');
+    }
+    // … two changes whose trial passed and that wait on the merge writer (the checks running), …
+    for (let n = 14; n <= 15; n++) {
+      expect((await mergeIntent(engine, await approved(await lifecycle(engine, operator, input(`Waiting change ${n}`), { claim: builder(n), workspace: { path: await temporaryDirectory(`waiting-${n}`, scratch) }, submit: { pr: n } })))).stage).toBe('merge');
+    }
+    // … and thirteen Builders, each with a live session.
+    for (let n = 1; n <= 13; n++) {
+      const claimed = await lifecycle(engine, operator, input(`Running change ${n}`), { claim: builder(n) });
+      await engine.execute(builder(n), 'session', claimed.id, { id: `builder-${n}:${claimed.epoch}`, kind: 'implementation', epoch: claimed.epoch, runtime: 'claude', host: 'build-host', transcript: `run:${randomUUID()}`, subject: claimed.key, state: 'running' }, randomUUID());
+    }
+    // The live loop's own coordination read names the Lead's pane (the fourteenth agent) and five standing faults, in the order the pill counts them.
+    const faults = [
+      { view: 'lead', summary: 'Stalled: 1 ready item, 1 free worker slot, no launch since 2026-12-07T10:58:00.000Z. Cause: launches waiting: merge trial slots full.' },
+      { view: 'setup', summary: 'The checkout carries Claude configuration that no registered Claude account trusts.' },
+      { view: 'setup', summary: 'Cycle step dispatch failed the same way ten cycles running: Compiler service unavailable.' },
+      { view: 'setup', summary: 'The remote refused the fetch of main: Repository not found.' },
+      { view: 'needs-you', summary: 'The worker pool cannot grow: every account is held.' },
+    ];
+    const read = await fetch(`${url}/api/work-snapshot`, { headers: { Authorization: 'Bearer test-loop', [coordinationViewHeader]: 'coordination', [loopPresenceHeader]: '900', [loopSupervisionHeader]: 'autonomous',
+      [loopStallAlarmHeader]: encodeLoopCheckoutTrust(faults[0].summary), [loopCheckoutTrustHeader]: encodeLoopCheckoutTrust(faults[1].summary), [loopStepFailureHeader]: encodeLoopCheckoutTrust(faults[2].summary),
+      [loopFetchRefusalHeader]: encodeLoopCheckoutTrust(faults[3].summary), [loopWorkerGrowthHeader]: encodeLoopCheckoutTrust(faults[4].summary),
+      [loopPanesHeader]: encodeLoopPanes({ configHome: null, session: null, host: 'host-1', running: true, master: 'w1:master' }) } });
+    expect(read.status).toBe(200);
+
+    await serveXterm(context);
+    await page.routeWebSocket(/\/api\/terminal/, () => {});
+    await signInWithLink(page, url, 'lead');
+    const bar = page.locator('header.main-top-bar'), pill = bar.locator('.caretaker-pill');
+    await expect(pill).toHaveAttribute('data-caretaker-faults', '5', settled);
+    await expect(pill.locator('.activity-strip')).toHaveAttribute('data-on-shift', '14', settled);
+    await expect(pill.locator('.activity-strip')).toHaveAttribute('data-in-trial', '2');
+    await expect(pill.locator('.activity-strip')).toHaveAttribute('data-shipped-tonight', '13');
+    /** One line, whole, on screen, and over no other header control. */
+    const oneLine = async (label: string) => {
+      const { lines, cut, height, box } = await pillText(pill);
+      expect(lines, `${label}: the pill reads on one line`).toBe(1);
+      expect(cut, `${label}: nothing in the pill is cut off`).toBe(false);
+      expect(height, `${label}: the pill is one line tall`).toBeLessThan(40);
+      expect(box.x, `${label}: the pill starts on screen`).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width, `${label}: the pill ends on screen`).toBeLessThanOrEqual(page.viewportSize()!.width);
+      for (const control of await bar.locator(':scope > *:not(.caretaker-pill)').all()) {
+        if (!await control.isVisible()) continue;
+        const other = (await control.boundingBox())!;
+        const apart = other.x >= box.right || other.x + other.width <= box.x || other.y >= box.bottom || other.y + other.height <= box.y;
+        expect(apart, `${label}: the pill overlaps ${await control.evaluate(node => node.className)}`).toBe(true);
+      }
+      expect(await sideways(page), `${label}: the page does not scroll sideways`).toBeLessThanOrEqual(0);
+    };
+    await oneLine('at 390 px');
+    for (const figure of ['14', '2', '13', '5']) await expect(pill).toContainText(figure);
+    mkdirSync(shots, { recursive: true });
+    await page.screenshot({ path: `${shots}/status-pill-390.png` });
+
+    // The Caretaker count opens the list of the five faults it counts, each a link to the page that shows it.
+    const count = pill.locator('.caretaker-count');
+    await expect(pill.locator('summary')).toHaveAccessibleName('Caretaker: 5 faults · 0 min ago');
+    await count.click();
+    const list = page.getByRole('list', { name: 'Caretaker faults' }), links = list.getByRole('link');
+    await expect(links).toHaveCount(5);
+    for (const [index, fault] of faults.entries()) {
+      await expect(links.nth(index)).toContainText(fault.summary);
+      await expect(links.nth(index)).toHaveAttribute('href', `#${fault.view}`);
+    }
+    const panel = (await list.boundingBox())!;
+    expect(panel.x, 'the list starts on screen').toBeGreaterThanOrEqual(0);
+    expect(panel.x + panel.width, 'the list ends on screen').toBeLessThanOrEqual(390);
+    await page.screenshot({ path: `${shots}/status-pill-faults-390.png` });
+    // The count closes its list, and opens it again.
+    await count.click();
+    await expect(list).toBeHidden();
+    await count.click();
+    await expect(list).toBeVisible();
+    // A fault opens the page that shows it, and the list closes.
+    await links.nth(4).click();
+    await expect(list).toBeHidden();
+    await expect(page).toHaveURL(/#needs-you$/);
+    await expect(page.locator('[data-worker-growth]')).toContainText(faults[4].summary);
+    // From another page the same count opens the same list, and leaving the page folds it away.
+    await count.click();
+    await expect(links).toHaveCount(5);
+    await page.screenshot({ path: `${shots}/status-pill-faults-needs-you-390.png` });
+    await page.locator('[data-nav="work"]').click();
+    await expect(list).toBeHidden();
+    await count.click();
+    await links.nth(0).click();
+    await expect(page).toHaveURL(/#lead$/);
+    await page.getByText('Status details', { exact: true }).click();
+    await expect(page.getByText(faults[0].summary, { exact: true })).toBeVisible();
+    await oneLine('at 390 px on the way back');
+
+    // The wide header keeps the long wording, on one line, with the same list.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await oneLine('at 1280 px');
+    await expect(count).toHaveText('Caretaker: 5 faults · 0 min ago');
+    await count.click();
+    await expect(links).toHaveCount(5);
+    const wide = (await list.boundingBox())!;
+    expect(wide.x).toBeGreaterThanOrEqual(0);
+    expect(wide.x + wide.width).toBeLessThanOrEqual(1280);
+    await page.screenshot({ path: `${shots}/status-pill-faults-1280.png` });
+    await count.click();
+    // Between the two, a narrower bar gives way in its activity figures, and the count stays whole on its one line.
+    await page.setViewportSize({ width: 1024, height: 800 });
+    await oneLine('at 1024 px');
+    await expect(count).toHaveText('Caretaker: 5 faults · 0 min ago');
+    await expect(count).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: `${shots}/status-pill-1024.png` });
+
+    // Back on the phone, three Builders stand blocked for the Lead to clear: the count reads 8, still on one line, and its list starts with five rows.
+    await page.setViewportSize({ width: 390, height: 844 });
+    const blocked: { key: string; id: string; epoch: number }[] = [];
+    for (const n of [16, 17, 18]) {
+      const claimed = await lifecycle(engine, operator, input(`Blocked change ${n}`), { claim: builder(n) });
+      await engine.execute(builder(n), 'blocked', claimed.id, { epoch: claimed.epoch, reason: 'Merge trial host refused the launch' }, randomUUID());
+      blocked.push(claimed);
+    }
+    await expect(pill).toHaveAttribute('data-caretaker-faults', '8', settled);
+    await expect(count).toHaveAccessibleName('Caretaker: 8 faults · 0 min ago');
+    await oneLine('at 390 px with eight faults');
+    await count.click();
+    const panelBox = page.locator('.caretaker-faults-panel');
+    await checkBuilderList(panelBox, 'li', 8);
+    await expect(panelBox).not.toContainText('Merge trial host refused the launch');
+    await panelBox.getByRole('button', { name: 'Show 3 more', exact: true }).click();
+    await expect(panelBox.locator('li')).toHaveCount(8);
+    await expect(panelBox.locator('li').filter({ hasText: 'Merge trial host refused the launch · Lead' })).toHaveCount(3);
+    for (const { key } of blocked) await expect(panelBox).toContainText(`${key}: Merge trial host refused the launch`);
+    const open = (await panelBox.boundingBox())!;
+    expect(open.x).toBeGreaterThanOrEqual(0);
+    expect(open.x + open.width).toBeLessThanOrEqual(390);
+    expect(open.y + open.height, 'the open list ends above the bottom navigation').toBeLessThanOrEqual((await page.locator('.shell-body>.main-nav').boundingBox())!.y);
+    expect(await sideways(page)).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: `${shots}/status-pill-faults-eight-390.png` });
+    await panelBox.getByRole('link', { name: new RegExp(`${blocked[0].key}:`) }).click();
+    await expect(page.getByRole('list', { name: 'Caretaker faults' })).toBeHidden();
+    await expect(page).toHaveURL(/#lead$/);
+  } finally {
+    setRepositoryPolicy(policy);
+    await page.close();
+    await close();
+  }
+});
+
+// GY-5250: a release check whose in-flight wait for test slots is most of its run shows on the Overview
+// as waiting for test slots with the minutes waited and what holds them; a failing check on main still says to fix it.
+test('e2e:ui-lead — a release check waiting most of its run for test slots says so on the Overview, while a failing check still says to fix it', async ({ page, context }, testInfo) => {
+  test.setTimeout(180_000);
+  page.setDefaultTimeout(15_000);
+  const scratch = await temporaryDirectory('overview-slot-wait'), a = 'a'.repeat(40), b = 'b'.repeat(40), c = 'c'.repeat(40), repository = 'fixture/shop';
+  const { root } = await gitRepo({ root: await temporaryDirectory('checkout', scratch) });
+  const restore = pointRepositoryRoot(root);
+  const plane = await openLivePlane(context, 'overview-slot-wait', {
+    repository,
+    gitRunner: gitRunnerFor(root),
+    principals: [
+      { id: 'owner', role: 'admin', sessionKind: 'human', token: 'test-human-operator' },
+      { id: 'viewer', role: 'reader', token: 'test-viewer' },
+    ],
+  });
+  // GY-5305: the check started 47 min before the plane's own database clock, the clock the status route judges it by.
+  const minute = 60_000, serverNow = (await plane.store.pool.query('SELECT clock_timestamp() AS now')).rows[0].now as Date;
+  const startedAt = new Date(serverNow.getTime() - 47 * minute).toISOString();
+  const baseGate = { ...bootstrapGate(repository, a), verified: b, verifiedAt: startedAt };
+  await writeGateRecord(gateRecordPath(root), { ...baseGate, inFlight: { tip: c, startedAt, waitedMs: 43 * minute } });
+  const openRecovery = async (token: string) => {
+    if (await page.getByLabel('Account menu').isVisible()) {
+      await page.getByLabel('Account menu').click();
+      await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    }
+    await signIn(page, '#overview', token);
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview', exact: true }).click();
+    const alert = page.locator('[data-overview-alert]');
+    await expect(alert).toContainText('Release delayed', settled);
+    await alert.click();
+    const next = page.locator('[data-bottleneck-next]');
+    await expect(next).toBeVisible(settled);
+    return next;
+  };
+  const details = page.getByRole('region', { name: 'Details', exact: true });
+  try {
+    // Waiting check (43 of 47 min waited for test slots): names the wait, minutes waited and what holds them.
+    for (const token of ['test-human-operator', 'test-viewer']) {
+      await expect(await openRecovery(token)).toHaveText(/^Release check waits for test slots: 43 min of 4[78]; builder checks hold them$/);
+      await expect(details).not.toContainText('Fix the release check');
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 800 });
+        expect(await sideways(page)).toBeLessThanOrEqual(0);
+        await page.screenshot({ path: testInfo.outputPath(`overview-slot-wait-${token}-${width}.png`), fullPage: true });
+      }
+    }
+
+    // Failing check on main: still says to fix the release check on main.
+    await writeGateRecord(gateRecordPath(root), { ...baseGate, inFlight: null, held: { tip: c, reason: 'the batch failed its test check', at: startedAt } });
+    await expect(await openRecovery('test-human-operator')).toHaveText('Fix the release check on main so finished work can go live');
+  } finally {
+    restore();
+    await plane.close();
+  }
+});

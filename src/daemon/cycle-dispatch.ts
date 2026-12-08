@@ -20,6 +20,7 @@ import { hotspots } from './hotspots.js';
 import { hostCauseRefusal, loopOwnedRefusal, ownerHoldRefusal } from '../model/loop-owned.js';
 import { actionStallDelay, actionStallThreshold } from '../model/action-progress.js';
 import { backedOffAccounts, canaryOffer, canaryVerdict, profileHealth, recordLaunchFailure } from './sessions.js';
+import { lastIdleStoppedOwner } from '../model/attempt-bound.js';
 import { pinnedInstall, repinRuntime, type CanaryOffer } from '../model/registry.js';
 import { snapshotLedger } from './cycle-merge-writer.js';
 import type { MergeWriterState } from './merge-writer-state.js';
@@ -41,6 +42,8 @@ import type { Cycle } from './cycle.js';
 export const tickWaitMs = 10_000;
 /** GY-4992: how long the dispatch step waits its control-plane writes out; slower ones finish beside the cycle. */
 export const writeWaitMs = 10_000;
+/** GY-5191: how long the dispatch step waits the Lead session's upkeep out; a slower one runs on beside the cycle. */
+export const masterWaitMs = 10_000;
 
 /** The cursor key of the standing checkout-trust attention line (GY-3225). */
 export const checkoutTrustKey = 'checkout-trust';
@@ -168,7 +171,11 @@ async function dispatchScope(cycle: Cycle) {
     if (launched.some(other => sharedPlannedTestFiles(item, other).length) || reworkCapHeld(item) || failureHeld(state.failureRuns[item.id])
       || (incident?.state === 'failed' && incident.attempts >= actionStallThreshold && clock - Date.parse(incident.at) < actionStallDelay(incident.attempts))
       || launcher.busy(key) || state.actions[key]?.state === 'done' || item.priority > slotHeldAbove) continue;
-    const free = health.filter(entry => entry.busy || taken.has(entry.profile.name)).length < allowed ? health.find(entry => entry.healthy && !taken.has(entry.profile.name)) : undefined;
+    const idleOwner = lastIdleStoppedOwner(item);
+    const free = health.filter(entry => entry.busy || taken.has(entry.profile.name)).length < allowed
+      ? health.find(entry => entry.healthy && !taken.has(entry.profile.name) && (!idleOwner || entry.profile.principal !== idleOwner))
+        ?? health.find(entry => entry.healthy && !taken.has(entry.profile.name))
+      : undefined;
     if (!free) continue;
     const held = backedOffAccounts(state, registry, free.profile, item, clock, config.hostId);
     if (held.all) continue;
@@ -266,9 +273,25 @@ async function dispatchScope(cycle: Cycle) {
   const tick = ticking.has(state) ? undefined : effects.dispatchTick?.(snapshot, cpuWaitingLine)?.finally(() => ticking.delete(state));
   if (tick) ticking.add(state);
   try { if (tick) await Promise.race([tick, new Promise(resolve => { timer = setTimeout(resolve, tickWaitMs); })]); }
-  finally { clearTimeout(timer); await masterSession(cycle, open); }
+  finally { clearTimeout(timer); await tendMaster(cycle, open, registry); }
 }
 const ticking = new WeakSet<DaemonState>();
+const tending = new WeakMap<DaemonState['actions'], Map<string, number>>();
+
+/** GY-5191: the Lead session's upkeep gets masterWaitMs; a slower one finishes beside the cycle, one per scope at a time. GY-5304: it judges the Lead's account against `registry`, the document this scope already read. */
+async function tendMaster(cycle: Cycle, open: Work[], registry: Parameters<typeof masterSession>[2]) {
+  const { state, config } = cycle, scope = config.forPerson ?? '';
+  const running = tending.get(state.actions) ?? new Map<string, number>();
+  tending.set(state.actions, running);
+  const since = running.get(scope);
+  if (since !== undefined) { cycle.log(`[mainworks-master] cycle ${state.cycle}: the Lead session upkeep is still running since ${iso(since)}; skipping it until it settles`); return; }
+  running.set(scope, cycle.now());
+  let timer: NodeJS.Timeout | undefined, late = false;
+  const upkeep = masterSession(cycle, open, registry).finally(() => running.delete(scope));
+  upkeep.catch(error => { if (late) cycle.log(`[mainworks-master] cycle ${state.cycle}: the Lead session upkeep failed and runs again next cycle: ${message(error)}`); });
+  try { await Promise.race([upkeep, new Promise(resolve => { timer = setTimeout(() => { late = true; resolve(undefined); }, masterWaitMs); })]); }
+  finally { clearTimeout(timer); }
+}
 const dispatchWriting = new WeakMap<DaemonState['actions'], Set<string>>();
 
 /** The dispatch step's control-plane writes: release cleared holds (GY-4917), fill the pipeline from backlog (GY-2991), apply reworks. */

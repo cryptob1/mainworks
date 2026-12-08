@@ -64,7 +64,7 @@ test('e2e:map-knowledge-follows-merge — after a merge adds a module to src/mer
     expect(mergeWriter.modules).toEqual(['src/merge-writer/push.ts', 'src/merge-writer/trial.ts']);
 
     // The dashboard over the plane: its reads without a token are the local viewer's.
-    proxyApi(context, world.url);
+    await proxyApi(context, world.url);
     await page.goto('/#map');
     const header = page.locator('[data-map-header]');
     await expect(header).toContainText('Live revision', { timeout: 15_000 });

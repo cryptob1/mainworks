@@ -11,8 +11,8 @@ import { dirname, join } from 'node:path';
 /** What the caretaker reads; none of these changes anything. */
 export const caretakerReads = ['status', 'list', 'diagnose', 'caretaker registry', 'caretaker registry account probe'] as const;
 
-/** A dispatch or loop restart the caretaker asks for; the loop serves it, with its own identity, when the run ends. */
-export type CaretakerRequest = { command: 'restart'; reason: string } | { command: 'dispatch'; key: string; profile: string };
+/** A dispatch, loop restart or Mainworks fault the caretaker asks for; the loop serves it, with its own identity, when the run ends. */
+export type CaretakerRequest = { command: 'restart'; reason: string } | { command: 'dispatch'; key: string; profile: string } | { command: 'fault'; title: string; description: string };
 /** Where the run's requests wait: beside its token, in the one directory its sandbox may write. */
 export const caretakerRequestsFile = (tokenFile: string) => join(dirname(tokenFile), 'requests.json');
 
@@ -38,7 +38,8 @@ export function caretakerPrompt(cli: string) {
     '',
     'For each failing check do exactly one of these:',
     `- run one permitted command: ${run('caretaker registry account quota NAME available|exhausted --reason "PROVIDER SENTENCE"')}; ${run('unblock GY-N REASON')} for an environment blocker; ${run('caretaker dispatch GY-N PROFILE')}; ${run('caretaker restart REASON')} to request a loop restart;`,
-    `- or file one hotfix item carrying the evidence with ${run('create FILE')}, after checking with ${run('list')} that no open item already names the fault.`,
+    `- or, for a fault in Mainworks itself (its CLI, loop, launchers, runtimes or hosts), ${run('caretaker fault TITLE DESCRIPTION')}: the loop files it to Mainworks, never as an item here;`,
+    `- or, for a fault in this project's own code, file one hotfix item carrying the evidence with ${run('create FILE')}, after checking with ${run('list')} that no open item already names the fault.`,
     'Anything only a person can do (money, accounts, credentials for people) goes in your report under "needs the owner".',
     '',
     'You cannot release, close, rework or revise requirements, answer a human request, change roles or edit code. Do not try.',

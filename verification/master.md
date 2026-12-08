@@ -8,6 +8,7 @@ Paths: src/master/**, src/master.ts, src/daemon/**, src/reviewer.ts
 - `tests/master.test.ts`, `tests/master-daemon.test.ts`, `tests/managed-worktree-root.test.ts`.
 - `tests/reviewer-session-release.test.ts`, `tests/review-verdict.test.ts`: review launch/settlement, no App credentials.
 - `tests/lost-review-session-relaunched.test.ts`: verdictless reviewer stops relaunch on another profile next cycle.
+- `tests/review-lease-expiry-relaunches.test.ts`: a review whose lease ran out is relaunched in the same cycle on another profile, never abandoned; `e2e:review-lease-expiry-relaunches`.
 - `tests/reviews-run-on-a-build-machine.test.ts`: on a host with room, else here.
 - `tests/master-config-retired-keys.test.ts`: legacy `githubAppId`/`mergeMethod` load without App IDs.
 - `tests/rework-review-findings.test.ts`: CHANGES_REQUESTED puts BLOCKING findings in `lastRework` and brief.

@@ -159,7 +159,7 @@ test('unit:pi-launch-failure-falls-back — a Pi run that stops at once on its l
 });
 
 test('unit:pi-default-worker-roles — a Pi account joins the worker role by default on connection and in a discovery proposal', async () => {
-  const { connectDefaultRoles } = await import('../src/fleet.js');
+  const { connectDefaultRoles } = await import('../src/connect-providers.js');
   assert.ok(connectDefaultRoles('fast', 'pi').includes('worker'));
   assert.ok(!connectDefaultRoles('fast', 'opencode').includes('worker'), 'a Settings-connected fast OpenCode account stays out of the worker role');
   const { proposedRuntimeRoles } = await import('../src/model/registry-proposal.js');

@@ -7,9 +7,11 @@ import { accessSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, 
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { defaultPiModel, piRunner, piSmoke, runEnvironment, type SmokeResult } from './pi.js';
-import { headlessConfinementWrapper, launcherCoordinatorRoot } from '../master/launch.js';
+import { headlessConfinementWrapper, launcherCoordinatorRoot, sessionConfinement } from '../master/launch.js';
+import { detectShellFailure } from '../master/runtime-prompt.js';
 import { bwrapOnPath, type CredentialMask } from '../master/confinement.js';
-import { acceptedFlags, accountHomeEnvironment, openCodeConfig, withModel, zaiLimitSentence } from '../master/runtimes.js';
+import { acceptedFlags, accountHomeEnvironment, openCodeConfig, runtimeAdapter, withModel, zaiLimitSentence } from '../master/runtimes.js';
+import { confinedRuntimeArgs } from '../worker-sandbox.js';
 import type { FleetLaunchAccount } from '../fleet.js';
 import type { FleetAccount } from '../model/registry.js';
 import { loginHomeRunPrefix } from '../login-home.js';
@@ -263,7 +265,10 @@ function smokeScratch(prefix: string) {
 /** GY-5055: the shell check's request: only a shell that runs can print the variable's value. */
 export const shellCheckVariable = 'MAINWORKS_SHELL_CHECK';
 const shellCheckRequest = `Run the shell command echo "$${shellCheckVariable}" and reply with exactly what it printed.`;
-export async function smokeRegistryAccount(account: FleetLaunchAccount, options: { cwd?: string; timeoutMs?: number; command?: string; commandArgs?: string[]; shell?: boolean } = {}): Promise<SmokeResult> {
+/** GY-5186: whether a shell check failed on the runtime's shell: it named the sandbox's own error, or answered without running the command. */
+const shellDidNotStart = (nonce: string | null, text: string, answered: boolean, failure: boolean, answeredCleanly: boolean): { shellFailed?: boolean } =>
+  nonce && !answered && !failure && (answeredCleanly || !!detectShellFailure(text)) ? { shellFailed: true } : {};
+export async function smokeRegistryAccount(account: FleetLaunchAccount, options: { cwd?: string; timeoutMs?: number; command?: string; commandArgs?: string[]; shell?: boolean; coordinatorRoot?: string | null } = {}): Promise<SmokeResult> {
   if (options.shell && (account.kind === 'agy' || account.kind === 'pi')) return { ok: false, error: `the ${account.kind} live check runs no shell command` };
   if (account.kind === 'agy') return agySmoke(account, options);
   const launch = registryHeadlessLaunch({ ...account, fleet: { ...account.fleet, policy: undefined } });
@@ -272,12 +277,22 @@ export async function smokeRegistryAccount(account: FleetLaunchAccount, options:
   if (account.kind !== 'pi') {
     const nonce = options.shell ? randomUUID() : null;
     const env = runEnvironment(process.env, { ...launch.environment, ...key, ...nonce ? { [shellCheckVariable]: nonce } : {} });
+    // GY-5186: a runtime whose shell tool keeps a sandbox of its own is asked for the shell command under the
+    // session confinement a launch carries, from a scratch workspace as a session's worktree is: its sandbox
+    // cannot start inside that boundary, so only an answer given there says whether a session's first command
+    // will run. `coordinatorRoot` is the checkout that confinement binds read-only; unset, the launcher's own.
+    const scratch = nonce && runtimeAdapter(account.kind)?.ownShellSandbox ? smokeScratch('mainworks-muse-smoke-') : null;
     try {
       // GY-3592: `opencode run` takes --model though its contract names no flag (the TUI refuses it); unnamed, OpenCode answers on its free model.
       // GY-3749: Cursor's check trusts the folder as its sessions do (the recipe's flags), from the install's checkout.
       const cursor = account.kind === 'cursor';
       const args = withModel(account.kind, cursor ? launchPlan('cursor', 'auto', launch.args).args : launch.args, account.fleet.contract, account.fleet.modelId);
-      const [command, ...argv] = await headlessArgv({ kind: account.kind, args, contract: account.fleet.contract }, nonce ? shellCheckRequest : 'Reply with the single word OK.', env);
+      let wrapper: readonly string[] = [];
+      if (scratch) {
+        try { wrapper = (await sessionConfinement(account.kind, args, { directory: scratch.work, cwd: scratch.work, environment: launch.environment, secretsBus: null }, options.coordinatorRoot))?.wrapper ?? []; }
+        catch (error) { return { ok: false, error: error instanceof Error ? error.message : String(error) }; }
+      }
+      const [command, ...argv] = await headlessArgv({ kind: account.kind, args: wrapper.length ? confinedRuntimeArgs(account.kind, args) : args, contract: account.fleet.contract }, nonce ? shellCheckRequest : 'Reply with the single word OK.', env);
       // GY-3819 / GY-3823: OpenCode's log carries the provider's answer its own error event may leave out.
       const logs = account.kind === 'opencode' && !account.fleet.contract.headlessArgs
         ? await acceptedFlags(options.command ?? command!, ['run'], ['--print-logs'], env)
@@ -285,17 +300,19 @@ export async function smokeRegistryAccount(account: FleetLaunchAccount, options:
         : [];
       const childArgs = logs.length && argv.length > 0 ? [...argv.slice(0, -1), ...logs, argv.at(-1)!] : argv;
       let stderr = '';
-      const output = await runChild(options.command ?? command!, [...(options.commandArgs ?? []), ...childArgs], { env, cwd: options.cwd ?? (cursor ? process.cwd() : account.home ?? undefined), timeoutMs: options.timeoutMs ?? 120_000, onStderr: chunk => { stderr += chunk; } });
+      const output = await runChild(options.command ?? command!, [...(options.commandArgs ?? []), ...childArgs], { env, cwd: scratch?.work ?? options.cwd ?? (cursor ? process.cwd() : account.home ?? undefined), timeoutMs: options.timeoutMs ?? 120_000, onStderr: chunk => { stderr += chunk; }, ...(wrapper.length ? { wrapper, group: true } : {}) });
       // Print-mode runtimes can report provider errors with exit zero (OpenCode).
       const combined = [output, stderr].filter(Boolean).join('\n');
       const failure = failureEvents(output).length > 0;
       const answered = nonce ? output.includes(nonce) : /\bOK\b/i.test(output);
       if (answered && !failure && planModelUnused(output, account.fleet.modelId)) return { ok: false, error: wrongModelBanner.exec(output)![0] };
-      return { output, ok: answered && !failure, error: failure ? Object.values(key).reduce((text, secret) => text.replaceAll(secret, '[redacted]'), smokeFailureReason(combined)) : answered ? null : nonce ? 'The shell check printed no output from a shell command' : 'The smoke request returned no answer' };
+      // GY-5186: a shell check that answered without its command names the shell's own error where the runtime printed one.
+      const shellError = nonce && !answered ? detectShellFailure(combined) : null;
+      return { output, ok: answered && !failure, error: failure ? Object.values(key).reduce((text, secret) => text.replaceAll(secret, '[redacted]'), smokeFailureReason(combined)) : answered ? null : shellError ?? (nonce ? 'The shell check printed no output from a shell command' : 'The smoke request returned no answer'), ...shellDidNotStart(nonce, combined, answered, failure, true) };
     } catch (error) {
       const message = error instanceof ChildProcessError ? [error.stdout, error.stderr].filter(Boolean).join('\n') || error.message : String(error);
-      return { ok: false, error: Object.values(key).reduce((text, secret) => text.replaceAll(secret, '[redacted]'), smokeFailureReason(message)) };
-    }
+      return { ok: false, error: Object.values(key).reduce((text, secret) => text.replaceAll(secret, '[redacted]'), smokeFailureReason(message)), ...shellDidNotStart(nonce, message, false, false, false) };
+    } finally { if (scratch) rmSync(scratch.root, { recursive: true, force: true }); }
   }
   // GY-3788, GY-3806, GY-3829: give Pi a writable scratch environment, resolve its auth.json `!`
   // key command into the provider's key variable as worker launches do, and when the account home

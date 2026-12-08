@@ -18,7 +18,7 @@ export const find = (key: string, work: Work[] = board()): Work => work.find(ite
 
 function make(overrides: Partial<Dashboard>, defaults: Pick<Dashboard, 'work' | 'status' | 'events' | 'api'>): Dashboard {
   const d: Dashboard = {
-    token: 'fixture', ...defaults, error: '', connected: true, lastUpdated: '12:00:00', view: 'work', setView: noop,
+    token: 'fixture', historyLoaded: true, ...defaults, error: '', connected: true, lastUpdated: '12:00:00', view: 'work', setView: noop,
     filter: null, setFilter: noop, selected: null, setSelected: noop, creating: false, setCreating: noop, delegating: false, setDelegating: noop, busy: false, setBusy: noop,
     observedAt: NOW, jobs: [], query: '', setQuery: noop, operatorAgents: [], operatorAgentsError: null, features: unknownFeatures,
     editingRequirements: false, setEditingRequirements: noop, sessionEpoch: { current: 0 },

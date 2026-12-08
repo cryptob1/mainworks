@@ -33,7 +33,9 @@ export interface ConsentRule {
   /** The option chosen, as the documentation and the session's record name it. */
   answer: string;
 }
-export interface ConsentPrompt { kind: ConsentKind; text: string; rule: ConsentRule | null; keys: string[] | null }
+export interface ConsentPrompt { kind: ConsentKind; text: string; rule: ConsentRule | null; keys: string[] | null;
+  /** GY-5246: the repository settings file a folder-trust prompt says trusting would load (`.claude/settings.local.json`); such a prompt is never answered. */
+  loads?: string }
 export interface ConsentAnswer { rule: string; kind: ConsentKind; prompt: string; answer: string; keys: string[]; at: string }
 
 /** The prompts the launcher answers by itself, and how. Nothing here grants hook execution or a sandbox escape. */
@@ -65,7 +67,9 @@ const settingsSuggestionAnswer: ConsentRule = {
  * there confined, its HOME a scratch home, so the trust record the launch wrote never reaches the
  * runtime and it stops at the dialog; the operator already chose that folder, so the launcher
  * accepts its "Yes" for that folder alone. It is never in the global allow-list: a trust prompt in
- * any other folder — a fresh worktree, a review checkout — still fails the launch naming it.
+ * any other folder — a fresh worktree, a review checkout — still fails the launch naming it. And
+ * it never answers a folder-trust prompt that says trusting loads a settings file (GY-5246):
+ * detectConsentPrompt returns that one unanswered whatever rules it was given.
  */
 export const ownCheckoutTrustAnswer: ConsentRule = {
   id: 'folder-trust-own-checkout', kind: 'folder',
@@ -184,6 +188,13 @@ export function detectConsentPrompt(screen: string | null | undefined, answers: 
   const shown = lines.slice(Math.max(0, first)).join(' / ');
   const text = shown.length > consentTextLimit ? `${shown.slice(0, consentTextLimit - 1)}…` : shown;
   if (neverAnswered.includes(kind)) return { kind, text, rule: null, keys: null };
+  // GY-5246: trusting a folder whose own settings the runtime would then load ("Trusting this folder
+  // loads .claude/settings.local.json") grants those settings, so not even the install's own
+  // checkout answers it; the launch fails naming the file for its owner. Only the dialog's own
+  // lines say what it would load: the same words in the session's output above it do not. The
+  // file may be named after "loads" on the same line, or listed under it ("loads:" then one a line).
+  const loads = kind === 'folder' ? /\bloads\b[\s\S]*?(\S*settings(?:\.local)?\.json)/i.exec(bottom)?.[1] : undefined;
+  if (loads) return { kind, text, rule: null, keys: null, loads };
   // A rule matches the question; a launch that carries the install's own checkout's folder-trust
   // rule (GY-3336) also matches its options' labels, so the wrapped dialog GY-1561 classifies from
   // its options is answered too — that rule never rides the global allow-list.

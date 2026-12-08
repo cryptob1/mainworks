@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { setHostSessions } from '../src/hosts.js';
 import { remoteRuntimes, remoteSessionHost, runRemoteSession } from '../src/remote-session.js';
-import { createLoginHomeClient, startLoginHomeServer } from '../src/login-home.js';
+import { createLoginHomeClient } from '../src/login-home.js';
+import { startLoginHomeServer } from '../src/login-home-service.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { dockerCreates, git, shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';
 

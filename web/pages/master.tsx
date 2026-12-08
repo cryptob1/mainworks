@@ -85,6 +85,17 @@ export function leadMissing(pane: Pane): boolean {
   const state = pane.session?.state;
   return state === undefined || state === 'connecting' || state === 'reconnecting' || state === 'absent';
 }
+/** GY-5172: how recently the loop must have named the Lead's pane for the page to call the Lead running. */
+export const leadRunningWithinMs = 2 * 60_000;
+/**
+ * GY-5172: the status line before the page's terminal answers. The loop names the Lead's pane on every
+ * read, so a pane named moments ago means the Lead is running; the terminal's reading replaces this
+ * once it arrives. Null when the loop has not named a pane lately.
+ */
+export function runningStatus(lastAttached: string | null | undefined, now: number): { words: string; age: null; state: 'running' } | null {
+  const since = lastAttached ? now - Date.parse(lastAttached) : Number.NaN;
+  return since <= leadRunningWithinMs ? { words: 'Lead is running', age: null, state: 'running' } : null;
+}
 /**
  * GY-4822: the status line once no Lead session has reached the page for 15 s: the Lead is not attached
  * here, and when it last was, as the loop last named a pane. Never seen attached names no time.
@@ -269,7 +280,8 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
     else await api('agent-registry/roles', entry.undo.body).then(() => setBoxNote(''), (error: unknown) => setBoxNote(`Not undone: ${error instanceof Error ? error.message : error}`));
     void load();
   };
-  const line = missing && unattachedLong ? unattachedStatus(status?.setup?.leadAttachedAt, now) : leadStatus(pane, now);
+  const running = missing && pane.session?.state !== 'absent' ? runningStatus(status?.setup?.leadAttachedAt, now) : null;
+  const line = missing && unattachedLong ? unattachedStatus(status?.setup?.leadAttachedAt, now) : running ?? leadStatus(pane, now);
   const conversation = entries.filter(entry => entry.kind !== 'approval');
   const approvals = entries.flatMap(entry => entry.kind === 'approval' ? [entry] : []);
   const recovery = conversation.filter(entry => entry.kind !== 'message').reverse();
@@ -378,6 +390,8 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
           : pane.mode !== 'control' && <p className="lead-box-note muted">{pane.reason || 'Connecting to the Lead…'}</p>)}
         {summaryList('Not moving', 'data-not-moving', stalled, row => `${row.stage}, ${(row as NotMovingRow).owner === 'nobody' ? 'no owner' : (row as NotMovingRow).owner}`)}
         {summaryList('Held', 'data-held', held, () => 'held')}
+        {/* GY-5170: the SRE's latest five actions as brief lines; History keeps the full lines with each reason. */}
+        <SreActionList view={sre} now={now} brief/>
         {typeof status?.setup?.stallAlarm === 'string' && <MoreDetails className="lead-summary" summary="Status details"><p>{status.setup.stallAlarm}</p></MoreDetails>}
       </section>}
       {/* GY-4958: what the Lead did to recover, newest first, one short line each; what was typed into it below. */}

@@ -16,7 +16,8 @@ import { emptyDaemonState } from '../src/daemon/state.js';
 import { hostCommands } from '../src/cli/hosts.js';
 import { dispatchWork } from '../src/master/dispatch.js';
 import type { HeadlessExec } from '../src/headless-session.js';
-import { createLoginHomeClient, ensureLoginHomeTokenFile, isLoginUnavailableMessage, LoginUnavailableError, startLoginHomeServer } from '../src/login-home.js';
+import { createLoginHomeClient, ensureLoginHomeTokenFile, isLoginUnavailableMessage, LoginUnavailableError } from '../src/login-home.js';
+import { startLoginHomeServer } from '../src/login-home-service.js';
 import { runRemoteSession, type RemoteSession } from '../src/remote-session.js';
 import { runLogLines } from '../src/session-watch.js';
 import type { MasterConfig, WorkerProfile } from '../src/master/profiles.js';
@@ -297,16 +298,18 @@ test(`${proof} — AC-2: an account with a live session outside the lease is not
     const work = workFixture({ id: 'w-5114', key: 'GY-9114', title: 'Lend a login', stage: 'build', criteria: [{ id: 'AC-1', text: 'works', proofs: [] }] });
     const probe = { registry: registry.client, quota: false, cacheMs: 0 }, prepared = { epoch: 1, path: worktree, branch: 'mainworks/gy-9-1', base: git(worktree, 'rev-parse', 'HEAD') };
 
-    // A remote lend of claude-a is refused with the reason and takes no lease; a local session on it still borrows through the lease.
+    // A remote lend of claude-a is refused with the reason and takes no lease; a local session on it still borrows the access token without the refresh lease (GY-5296).
     const refusal = await client.lend({ account: 'claude-a', home: homeA, sessionId: 'remote-a', holder: 'lead-a', remote: true }).then(() => null, (error: Error) => error.message);
     assert.match(refusal ?? '', /claude-a has a live session outside the lease on lead-a/, 'the login home refuses to lend claude-a to another host');
     assert.ok(isLoginUnavailableMessage(refusal!), 'the refusal reads as an unusable login, so no strike is recorded for the account');
     assert.equal(loginHome.activeLease('claude-a'), null, 'the refused lend took no lease');
     const local = await client.lend({ account: 'claude-a', home: homeA, sessionId: 'local-a', holder: 'lead-a' });
-    assert.equal(local.canRefresh, true, 'a local session still borrows claude-a through the lease');
+    assert.equal(local.canRefresh, false, 'a local session borrows claude-a without the refresh lease while an outside reader runs');
+    assert.equal(local.leaseId, null, 'no refresh lease is granted while an outside reader runs');
+    const localCreds = JSON.parse(Buffer.from(local.files[join(homeA, '.credentials.json')]!, 'base64').toString('utf8')).claudeAiOauth;
+    assert.equal(localCreds.refreshToken, undefined, 'the lent copy holds no refresh token');
     const heldRefusal = await client.lend({ account: 'claude-a', home: homeA, sessionId: 'remote-b', holder: 'lead-a', remote: true }).then(() => null, (error: Error) => error.message);
-    assert.match(heldRefusal ?? '', /claude-a has a live session outside the lease on lead-a/, 'nor is claude-a lent to another host while that local session holds the lease');
-    await client.release({ account: 'claude-a', leaseId: local.leaseId! });
+    assert.match(heldRefusal ?? '', /claude-a has a live session outside the lease on lead-a/, 'nor is claude-a lent to another host while the outside reader runs');
 
     // Dispatch to a remote host passes claude-a over and launches on opencode-b, saying why.
     const result = await dispatchWork(root, work, worker, { probe, remoteHost: async () => target, prepare: async () => prepared, release: async () => {}, headless, startupMs: 60_000 }) as { account: { environment: string } | null; passedOver?: { account: string; reason: string }[] };

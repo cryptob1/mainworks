@@ -136,6 +136,8 @@ export interface RunOptions {
 }
 
 const cancelledRun = 'cancelled';
+/** A step the run's cancel stopped or kept from starting (GY-5300): in a trial, its budget ran out. */
+export const cancelledStep = 'the run was cancelled';
 const cancellable = (fetcher: typeof fetch, signal: AbortSignal): typeof fetch =>
   (input, init) => fetcher(input, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal });
 
@@ -306,7 +308,7 @@ async function attemptCase(entry: CaseFile, options: Required<Pick<RunOptions, '
     idempotency: index => `e2e:${definition.id}:${options.runId}:${options.attempt}:${index}`,
     page: async () => {
       if (!page) {
-        if (options.signal?.aborted) throw new Error('the run was cancelled');
+        if (options.signal?.aborted) throw new Error(cancelledStep);
         try {
           browser = await (await options.launcher()).launch({ headless: true });
           page = await browser.newPage();
@@ -344,7 +346,8 @@ async function attemptCase(entry: CaseFile, options: Required<Pick<RunOptions, '
       if (error instanceof HostBusyError || error instanceof HostDroppedError) throw error;
       const unanswered = error instanceof StepTimeoutError && step.kind === 'command' && printed ? unansweredCommandStep(step, printed, secrets) : null;
       const record = unanswered?.record ?? (error as { record?: Omit<StepRecord, 'index' | 'name'> }).record;
-      const reason = record ? redact(`${error instanceof Error ? error.message : String(error)}${unanswered ? `; ${unanswered.reason}` : ''}`, secrets).slice(0, 2400) : redactedMessage(error, secrets);
+      // GY-5300: the run's cancel (its budget) killed the step's process group: the run's time ran out, not the step.
+      const reason = options.signal?.aborted ? cancelledStep : record ? redact(`${error instanceof Error ? error.message : String(error)}${unanswered ? `; ${unanswered.reason}` : ''}`, secrets).slice(0, 2400) : redactedMessage(error, secrets);
       steps.push(record ? { index, name: name(step), ...record } : { index, name: name(step), kind: step.kind, outcome: 'fail', output: [reason] });
       const failed = { index, name: name(step), reason };
       failures.push(failed); hostFailure ||= error instanceof E2eHostError;
@@ -357,7 +360,7 @@ async function attemptCase(entry: CaseFile, options: Required<Pick<RunOptions, '
       if (stopped()) break;
       const step = definition.steps[cursor]!;
       if (serialOnly || orderedStep(step)) {
-        if (options.signal?.aborted) { failures.push({ index: cursor, name: name(step), reason: 'the run was cancelled' }); break; }
+        if (options.signal?.aborted) { failures.push({ index: cursor, name: name(step), reason: cancelledStep }); break; }
         executed++;
         options.onProgress?.(`[e2e] ${definition.id} step ${cursor + 1}/${definition.steps.length} (${Math.ceil(timeoutOf(step, context) / 1000)}s): ${name(step)}`);
         await runOne(cursor, step, context.general.run);
@@ -371,7 +374,7 @@ async function attemptCase(entry: CaseFile, options: Required<Pick<RunOptions, '
       }
       if (batch.length === 1 && placed.length === 1) {
         const only = batch[0]!;
-        if (options.signal?.aborted) { failures.push({ index: only.index, name: name(only.step), reason: 'the run was cancelled' }); break; }
+        if (options.signal?.aborted) { failures.push({ index: only.index, name: name(only.step), reason: cancelledStep }); break; }
         executed++;
         options.onProgress?.(`[e2e] ${definition.id} step ${only.index + 1}/${definition.steps.length} (${Math.ceil(timeoutOf(only.step, context) / 1000)}s): ${name(only.step)}`);
         await runOne(only.index, only.step, context.general.run);
@@ -384,7 +387,7 @@ async function attemptCase(entry: CaseFile, options: Required<Pick<RunOptions, '
         browser: batch.map(item => commandStepFiles(item.step).some(file => isBrowserTestFile(file, '')) || /\bplaywright\b|\bchromium\b/.test(item.step.run)),
         run: async (host, pos) => {
           const item = batch[pos]!;
-          if (options.signal?.aborted) { failures.push({ index: item.index, name: name(item.step), reason: 'the run was cancelled' }); return; }
+          if (options.signal?.aborted) { failures.push({ index: item.index, name: name(item.step), reason: cancelledStep }); return; }
           if (!counted.has(item.index)) { counted.add(item.index); executed++; }
           options.onProgress?.(`[e2e] ${definition.id} step ${item.index + 1}/${definition.steps.length} (${Math.ceil(timeoutOf(item.step, context) / 1000)}s): ${name(item.step)}`);
           await runOne(item.index, item.step, host.remote!.run, host.remote!.bounded);

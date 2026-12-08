@@ -2,6 +2,7 @@ import { repeatingPaths as loopRepeatingPaths, touchesRepeatingPath } from './mo
 import { verificationMapDigest, type VerificationMap } from './verification-maps.js';
 import { declaredPostDeploy, pinnedCases, type Work } from './model.js';
 import type { ChangedAssertion } from './model/changed-assertions.js';
+import { seamReviewSection } from './model/goal-seam.js';
 export type ReviewCriterion = { id: string; text: string; proofs?: readonly string[] };
 /**
  * The shared simplicity paragraph (GY-1999): defined once here and interpolated verbatim into every
@@ -84,10 +85,11 @@ export function criteriaListing(criteria: ReviewCriterion[] = [], scenarioRequir
  * GY-3166: this is the judging half, ending mid-sentence so the worker's checklist can carry it;
  * a reviewer's request continues with criteriaVerdictRule.
  */
-export function criteriaRuleSection(key: string, sha: string, criteria: ReviewCriterion[] = [], scenarioRequirements: Work['scenarioRequirements'] = []) {
+export function criteriaRuleSection(key: string, sha: string, criteria: ReviewCriterion[] = [], scenarioRequirements: Work['scenarioRequirements'] = [], seam?: string) {
   const { listed, proofs } = criteriaListing(criteria, scenarioRequirements);
   return `Review against the acceptance criteria of ${key}${listed ? `: ${listed}` : ''}. `
     + (proofs ? `Launch snapshot proof bindings: ${proofs}. Unlisted scenario pins are absent from this snapshot; do not invent revisions. ${featureCaseRule}` : '')
+    + seamReviewSection(seam)
     + `Every feature or bug needs at least one proof that fails without the change. Judge every criterion met or unmet at head ${sha} from code and test coverage, including bound E2E cases`;
 }
 /** What a verdict-posting reviewer adds to the criteria rule: nothing here is a worker's to do. */
@@ -119,10 +121,10 @@ const productQuestions = 'is this a good idea? Does it make the app better for t
  * `head` defaults to HEAD, the worker's own commit, which does not exist when its brief is built;
  * `files` left null asks the repetition question conditionally, as for a review with no observation.
  */
-export function reviewStandards(work: Pick<Work, 'key'> & { criteria?: ReviewCriterion[]; scenarioRequirements?: Work['scenarioRequirements'] }, head = 'HEAD', files?: readonly string[] | null) {
+export function reviewStandards(work: Pick<Work, 'key'> & { criteria?: ReviewCriterion[]; scenarioRequirements?: Work['scenarioRequirements']; seam?: string }, head = 'HEAD', files?: readonly string[] | null) {
   return {
     simplicity: simplicityParagraph,
-    criteria: criteriaRuleSection(work.key, head, work.criteria, work.scenarioRequirements),
+    criteria: criteriaRuleSection(work.key, head, work.criteria, work.scenarioRequirements, work.seam),
     repetition: repetitionReviewSection(files),
     product: productQuestions,
     ux: uxStandard,
@@ -154,8 +156,8 @@ function changedAssertionsReviewSection(assertions?: readonly ChangedAssertion[]
     + 'Before you can APPROVE, rule on each changed assertion line above on its own line as "PATH:LINE — kept meaning" or "PATH:LINE — weakened". If any assertion was weakened, post REQUEST_CHANGES with a BLOCKING finding naming it. ';
 }
 
-export function reviewStandard(binding: { key: string; head: string; base: string }, criteria?: ReviewCriterion[], files?: readonly string[] | null, verification?: { maps: readonly VerificationMap[]; paths: readonly string[] } | null, context?: { memory?: string; round?: string; scenarioRequirements?: Work['scenarioRequirements']; changedAssertions?: readonly ChangedAssertion[] } | null) {
-  const standards = reviewStandards({ key: binding.key, criteria, scenarioRequirements: context?.scenarioRequirements }, binding.head, files);
+export function reviewStandard(binding: { key: string; head: string; base: string }, criteria?: ReviewCriterion[], files?: readonly string[] | null, verification?: { maps: readonly VerificationMap[]; paths: readonly string[] } | null, context?: { memory?: string; round?: string; scenarioRequirements?: Work['scenarioRequirements']; changedAssertions?: readonly ChangedAssertion[]; seam?: string } | null) {
+  const standards = reviewStandards({ key: binding.key, criteria, scenarioRequirements: context?.scenarioRequirements, seam: context?.seam }, binding.head, files);
   return `Read the change with: git diff ${binding.base} ${binding.head} (both commits are in this session's object store; git show --stat ${binding.head} lists its files). `
     + (context?.memory ?? '')
     + verificationMapDigest(verification?.maps, verification?.paths, 'reviewer')

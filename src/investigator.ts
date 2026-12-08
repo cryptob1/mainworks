@@ -168,6 +168,8 @@ export async function runInvestigator(input: {
   repository?: string | null;
   head: string;
   question: string;
+  /** GY-5113: the repository digest, one line per component, that the request starts with; omitted when no knowledge base is stored. */
+  knowledgeDigest?: string | null;
   candidates: InvestigatorCandidate[];
   registryError?: string | null;
   explicitKind?: string | null;
@@ -187,7 +189,8 @@ export async function runInvestigator(input: {
     baseEnv,
   );
   const subject = input.repository ? `repository ${input.repository}` : input.work ? `${input.work.key} (${input.work.title})` : 'the repository';
-  const request = `You are a read-only investigator on a copy of ${subject} at ${input.head}. Read the files here to answer one question; change nothing. Question: ${input.question}\nEnd with one JSON object: {"summary": "the plain answer in at most five sentences", "evidence": ["path/file.ts:LINE"]}.`;
+  const digest = input.knowledgeDigest?.trim() ? `Repository map:\n${input.knowledgeDigest.trim()}\n\n` : '';
+  const request = `${digest}You are a read-only investigator on a copy of ${subject} at ${input.head}. Read the files here to answer one question; change nothing. Question: ${input.question}\nEnd with one JSON object: {"summary": "the plain answer in at most five sentences", "evidence": ["path/file.ts:LINE"]}.`;
   const checkout = mkdtempSync(join(tmpdir(), 'mainworks-ask-'));
   const runDir = mkdtempSync(join(tmpdir(), 'mainworks-ask-run-'));
   try {

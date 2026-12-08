@@ -23,3 +23,24 @@ test('unit:e2e-ui-delivery-pinned — the 566-case library spec shows its five r
   assert.equal(result.code, 0, output);
   assert.match(result.stdout, /\b2 passed\b/, output);
 });
+
+// GY-5201: the batch gate on c6d8291061db failed e2e:ui-delivery in the GY-5174 serving test
+// (Observed serving at line 49) and retained controls as admin (Delivery heading at line 243):
+// both hit expect's 5000 ms timeout immediately after signInWithLink because that window had to
+// cover sign-in's status read, firstLoad's /api/work-snapshot and /api/board, and the render.
+// Waiting for firstDashboardLoad(page) around sign-in makes the 5 s window cover only the render.
+// Holding sign-in's first open snapshot 5.5 s (BROWSER_BURST_LATE_LOAD_MS) pins both cases.
+test('unit:e2e-ui-delivery-pinned — Delivery specs render after sign-in when the first snapshot answers after 5 s', { timeout: 240_000 }, async () => {
+  const late = 5500;
+  const result = await runTests({
+    browser: true,
+    args: ['browser-tests/ui-delivery.spec.ts', '--grep', 'without healthUrl|retained controls and API authorization as admin', '--reporter=line', '--retries=0'],
+    environment: { ...process.env, BROWSER_BURST_LATE_LOAD_MS: String(late) },
+    stdio: 'pipe',
+  });
+  const output = `${result.stdout}\n${result.stderr}`;
+  const marker = `ui-delivery: late first load ${late} ms`;
+  assert.equal(output.split(marker).length - 1, 2, `each spec's first open snapshot is held once:\n${output}`);
+  assert.equal(result.code, 0, output);
+  assert.match(result.stdout, /\b2 passed\b/, output);
+});

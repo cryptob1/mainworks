@@ -1,7 +1,8 @@
 import './tests.css';
 import { useEffect, useRef, useState } from 'react';
 import Term from '../components/term';
-import type { CaseRun, CoverageSummary, FeatureCoverage, TrackedCase } from '../../src/scenarios';
+import type { CaseRun, TrackedCase } from '../../src/scenarios';
+import type { CoverageSummary, FeatureCoverage } from '../../src/test-coverage';
 import type { RunScreenshotMeta } from '../../src/model/test-cases';
 import type { JudgedProof } from '../../src/test-runs';
 import { matrixColumns, type MatrixCell, type MatrixColumn } from '../../src/test-matrix';

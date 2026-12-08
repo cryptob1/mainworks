@@ -497,7 +497,11 @@ function watchRun<T>(directory: string, meta: RunMeta, options: Pick<RunOptions<
 }
 
 /** `output`: what the runtime printed, from which its adapter reads the model it ran (GY-3596). */
-export interface SmokeResult { ok: boolean; error: string | null; output?: string }
+export interface SmokeResult {
+  ok: boolean; error: string | null; output?: string;
+  /** GY-5186: a shell check answered without running its command under the session confinement, so the runtime's shell did not start there. */
+  shellFailed?: boolean;
+}
 /**
  * One prompt on a Pi account before it is trusted with a session (GY-446): Pi in JSON mode, no
  * session, no extension and no tools, asked for one word. It passes when Pi answers — an assistant

@@ -5,7 +5,9 @@ import type { Work } from '../model.js';
 import type { CoordinationRounds } from '../server/work-view.js';
 import { newestVersion, pinnedInstall, versionEntry, versionName, type AgentRegistry, type CanaryOffer, type FleetRuntime } from '../model/registry.js';
 import { resumeExitWindowMs } from '../master/session-resume.js';
+import { lastIdleStoppedAccount } from '../model/attempt-bound.js';
 import { type WorkerProfile } from '../master/profiles.js';
+import { liveRun } from '../runner/registry.js';
 import type { DaemonState } from './state.js';
 
 export interface ProfileHealth { profile: WorkerProfile; healthy: boolean; busy: boolean; reason: string | null }
@@ -19,7 +21,8 @@ export interface ProfileHealth { profile: WorkerProfile; healthy: boolean; busy:
 export function profileHealth(profiles: WorkerProfile[], credentials: Record<string, { available: boolean; reason: string | null }>, agents: RuntimeSession[], _state: DaemonState, _now: number, _work: readonly Work[] = []): ProfileHealth[] {
   return profiles.map(profile => {
     const credential = credentials[profile.name] ?? { available: true, reason: null };
-    const agent = agents.find(candidate => candidate.name === profile.agentName);
+    // GY-5295: a live run under the agent name is the same refusal dispatchWork makes, so the loop skips it.
+    const agent = agents.find(candidate => candidate.name === profile.agentName) ?? liveRun(profile.agentName);
     const busy = profile.mode === 'launch' && credential.available && !!agent;
     const reason = profile.mode !== 'launch' ? 'Existing sessions are observed only; Mainworks will not inject new work into an unsupervised process'
       : !credential.available ? credential.reason ?? 'Worker credential is unavailable'
@@ -94,12 +97,14 @@ export function launchBackoff(state: DaemonState, runtime: string, item: Pick<Wo
  * whether that is every worker account — then the item waits. Without the registry, the profile's
  * own runtime decides.
  */
-export function backedOffAccounts(state: DaemonState, registry: Pick<AgentRegistry, 'runtimes' | 'accounts' | 'roles'> | null, profile: WorkerProfile, item: Pick<Work, 'id'>, now: number, host?: string) {
+export function backedOffAccounts(state: DaemonState, registry: Pick<AgentRegistry, 'runtimes' | 'accounts' | 'roles'> | null, profile: WorkerProfile, item: Pick<Work, 'id'> & Partial<Pick<Work, 'epoch' | 'capacity' | 'pipeline'>>, now: number, host?: string) {
   if (!registry?.accounts.length) return { exclude: [], all: !!launchBackoff(state, profile.kind ?? profile.mode, item, now) };
   const kind = (runtime: string) => registry.runtimes.find(entry => entry.name === runtime)?.launch.kind ?? runtime;
   const workers = registry.roles.find(role => role.name === 'worker')?.accounts ?? registry.accounts.map(account => account.name);
   const cooled = new Set(host ? liveCooldowns(state, now, host).map(entry => entry.account) : []);
   const exclude = workers.filter(name => { const account = registry.accounts.find(entry => entry.name === name); return !!account && (cooled.has(name) || !!launchBackoff(state, kind(account.runtime), item, now)); });
+  const idleAccount = item.epoch ? lastIdleStoppedAccount({ epoch: item.epoch, capacity: item.capacity, pipeline: item.pipeline }) : null;
+  if (idleAccount && workers.includes(idleAccount) && !exclude.includes(idleAccount) && workers.some(name => name !== idleAccount && !exclude.includes(name))) exclude.push(idleAccount);
   return { exclude, all: exclude.length > 0 && exclude.length === workers.length };
 }
 

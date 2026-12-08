@@ -1,5 +1,6 @@
 import { legacyName } from '../bin/legacy-names.mjs';
 // Concern: how a unit or integration proof's cases are counted (GY-3170), one function for the merge trial and `mainworks verify`.
+import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ChildRun } from './child-runner.js';
@@ -43,6 +44,20 @@ export function countJunitCases(cases: readonly JunitCase[], proof: string, runn
     if (entry.skipped) skipped++; else { executed++; if (entry.failed) failed++; }
   }
   return { executed, failed, skipped };
+}
+
+/**
+ * A runner on a test machine — a merge trial's since GY-4176, a `verify` run's since GY-5187 — brings its JUnit report back on its own
+ * output, between two marker lines, because the machine counting cannot read that machine's scratch directory. `wrapReport` turns the
+ * runner's command into the argv that prints its report after it ran; `read` takes the report back out of what the step printed.
+ */
+export function wrapReport(command: string, args: readonly string[]) {
+  const reportArg = args.find(arg => arg.startsWith('--outputFile=') || arg.startsWith('--junitxml='));
+  const report = reportArg ? reportArg.slice(reportArg.indexOf('=') + 1) : '';
+  const marker = `GY-PROOF-REPORT-${randomUUID()}`, start = `---${marker}-START---`, end = `---${marker}-END---`;
+  const script = 'report="$1"; start="$2"; end="$3"; shift 3; if [ -n "$report" ]; then rm -f "$report"; fi; "$@"; status=$?; if [ -n "$report" ] && [ -f "$report" ]; then printf "\\n%s\\n" "$start"; cat "$report"; printf "\\n%s\\n" "$end"; fi; exit "$status"';
+  return { report, argv: ['/bin/sh', '-c', script, 'sh', report, start, end, command, ...args],
+    read: (output: string) => { const from = output.indexOf(`${start}\n`), to = from >= 0 ? output.indexOf(`\n${end}`, from + start.length + 1) : -1; return from >= 0 && to >= 0 ? output.slice(from + start.length + 1, to) : null; } };
 }
 
 export interface RunnerCount { executed: number; failed: number; skipped: number; files: string[]; reason?: string }

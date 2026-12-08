@@ -56,6 +56,24 @@ test('integration:review-rework-reasons — review and product-review rework of 
   assert.doesNotMatch(html, /Regression 1/, 'only the top three labels show');
 });
 
+// GY-5229: the 8 of 26 review refusals of the 24 h to 2026-12-07T12:10Z that the base labeled 'other', as stored (first lines verbatim).
+// Four name a state or input the change does not handle, the Builder miss the complete guide now names.
+test('integration:review-rework-reasons — the 24 h of review refusals labeled other each get a concrete label', () => {
+  const refusal = (key: string, minutesAgo: number, text: string) => ({ kind: 'rework', at: at(minutesAgo), binding: `abc${minutesAgo}:verdict:review-codex`, reason: `${key}: ${text}${tail}` });
+  const cases: [FlowItem['events'][number], string][] = [
+    [refusal('GY-5069', 10, 'review-codex requested changes on 1b5ccbee913a: BLOCKING: src/daemon/sessions.ts:101 - The cooled account is passed to the registry as `exclude`, and the registry reports every excluded account as `X already failed to start a session under this dispatch` (src/model/registry-sessions.ts:367). `capacityWaitOnly` (src/fleet.ts:54-60) does not read that reason'), 'unhandled case'],
+    [refusal('GY-5075', 20, 'review-claude-1 requested changes on 460e9741f166: BLOCKING: src/merge-writer/local-observation.ts:112 — checksChanged compares an added mainworks.json with {} instead of with the mainworks.json it now overrides; a head adding a mainworks.json without checks/mergeGate/gate/risk sections beside an existing mainworks.json drops those preMerge checks and sensiti'), 'unhandled case'],
+    [refusal('GY-5117', 30, 'review-codex requested changes on 23f9523dc060: BLOCKING: web/pages/map-3d.tsx:370 — `botBody` and `botHead` `InstancedMesh` instances are allocated with capacity `Math.max(1, figures.length)` when the scene mounts (typically 1 before `/api/architecture/overlays` resolves), so when 2+ builders are active `drawPeople` writes past the allocated buffer and se\nBLOCKING: web/pages/map-2d.tsx:168 — `const size = \'size\' in thing ? thing.size : thing;` shadows the component\'s viewport `size` state'), 'unhandled case'],
+    [refusal('GY-5194', 40, 'review-codex requested changes on cd60046ed79c: BLOCKING: src/fleet.ts:59 - `capacityWaitOnly` filters out every `attendedElsewhere` entry (which includes `quota is exhausted` and `is broken: `) and then requires `usable.length > 0`. When every worker account is skipped because its quota is exhausted until a known reset (with none at its session limit), `u'), 'unhandled case'],
+    [refusal('GY-5087', 50, 'review-codex requested changes on 1d9af3052d72: BLOCKING: src/master/herdr.ts:194 — herdrEnvironmentCause\'s /herdr.*not found/i (reached through src/dispatch/host-cause.ts:20) classifies any herdr refusal containing \'not found\' (e.g. \'herdr tab create ... exited 1: {"code":"workspace_not_found","message":"workspace w1V not found"}\', now on one line via for'), 'overbroad match'],
+    [refusal('GY-5074', 60, 'the product review requested changes on 575db22fe5c8: Judged head 575db22fe5c896861c340c3f1cf1c03488e0b424.\n\nAC-1 MET.\nBLOCKING: Lead status, the waiting item\'s own line — an item held for machine load is reported as waiting for a worker slot, which is false. The head tags the load wait as roleAtCapacity (src/master/dispatch.ts:284)'), 'false status text'],
+    [refusal('GY-5074', 70, 'the product review requested changes on 8aa2b131f816: Head 8aa2b131f816 conflicts with main 33e2925e1ec7 in src/cli/master-status.ts; merge main into the head and resolve them.'), 'merge conflict'],
+    [refusal('GY-5170', 80, 'the product review requested changes on 253800672b3b: GY-5170 at head 253800672b3b4997a17c0de4aaecf348ba7f0b3f: REQUEST_CHANGES.\n\nBLOCKING findings\n1. Lead › Conversation, the SRE actions panel with five or more actions, at 1280x800, 1366x768 and 390x844. The collapsed panel needs about 242 px (heading, five 30 px rows, \'Show N more\').'), 'UI defect'],
+  ];
+  for (const [event, label] of cases) assert.equal(flowNumbers([item('GY-1', [event])], 6, now).reviewReasons[0]?.label, label, event.reason ?? undefined);
+  assert.deepEqual(flowNumbers([item('GY-1', cases.map(([event]) => event))], 6, now).reviewReasons[0], { label: 'unhandled case', count: 4 });
+});
+
 // The e2e case: a running test install with one changes-requested review; master status shows its reason label.
 const admin: Principal = { id: 'operator', role: 'admin' };
 const adminToken = `operator-${'t'.repeat(32)}`;

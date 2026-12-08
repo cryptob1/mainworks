@@ -5,9 +5,14 @@ import { referenceStateWords, type GoalReference, type ReferenceDecision } from 
 import { isClosed, type Work } from '../../src/model';
 import { formatAge, formatDuration } from '../../src/model/duration';
 import { plainStage, serveView } from '../../src/model/plain-stage';
+import { flowTarget } from '../../src/flow-numbers';
+import type { FlowReport } from '../../src/server/flow';
 import { verifiedLive } from '../../src/model/dashboard-snapshot';
-import { releaseView } from '../../src/model/release';
+import { evidenceProves } from '../../src/model/mechanical-proofs';
+import { postDeployProof, postDeployProofPrefix } from '../../src/model/post-merge-proofs';
+import { releaseView, type ReleaseView } from '../../src/model/release';
 import { goalAnchor, goalDelivered, goalItems, goalReviewLine, goalReviewLookbackMs, goalReviewOn } from '../../src/model/goal-review';
+import { seamLines } from '../../src/model/goal-seam';
 import { EmptyState, MoreDetails, PageHeader } from '../components/page-layout';
 import { Agent } from '../fun';
 import { ProductScreenshot } from './work-details';
@@ -35,8 +40,10 @@ function ShortList({ items, label, render }: { items: string[]; label: string; r
  * status.
  */
 export default function GoalsPage(dashboard: Dashboard) {
-  const { work, counts, status, setDelegating } = dashboard;
+  const { work, counts, status, setDelegating, historyLoaded } = dashboard;
   const [open, setOpen] = useState<string | null>(null);
+  // GY-5243: a goal opens from its top, however far down the list its row was; so does the list it returns to.
+  useEffect(() => { window.scrollTo?.(0, 0); }, [open]);
   const release = releaseView(status);
   const tally = (goal: string) => {
     const all = work.filter(w => w.goal && goalName(w.goal) === goal && !isClosed(w));
@@ -47,8 +54,11 @@ export default function GoalsPage(dashboard: Dashboard) {
   // review, while older unreviewed goals rest as they did before.
   const now = Number.isNaN(dashboard.observedAt) ? Date.now() : dashboard.observedAt;
   const all = [...new Set(work.flatMap(w => w.goal && !isClosed(w) ? [goalName(w.goal)] : []))].sort((a, b) => a.localeCompare(b));
-  const goals = all.filter(goal => goalOpen(work, goal, now));
-  const delivered = all.filter(goal => goalDelivered(work, goal));
+  // GY-5214: one list for every width, counted only once the done items have arrived; delivered needs
+  // the review's verdict and every item verified live, and every other goal the week keeps is open.
+  const delivered = all.filter(goal => goalDelivered(work, goal) && goalItems(work, goal).every(w => verifiedLive(w, release.environment, release)));
+  const goals = all.filter(goal => !delivered.includes(goal) && goalOpen(work, goal, now));
+  if (!historyLoaded) return <PageHeader title="Goals" fact="Loading goals…"/>;
   if (open && (goals.includes(open) || delivered.includes(open))) return <GoalPanel key={open} dashboard={dashboard} goal={open} tally={tally(open)} onBack={() => setOpen(null)}/>;
   const admin = status?.actor?.role === 'admin';
   const row = (goal: string) => { const { verifiedLive: verified = 0, total } = tally(goal), review = goalReviewLine(work, goal);
@@ -68,25 +78,62 @@ export default function GoalsPage(dashboard: Dashboard) {
 function goalOpen(work: Work[], goal: string, now: number): boolean {
   const items = goalItems(work, goal);
   if (items.some(w => w.stage !== 'done')) return true;
-  if (goalDelivered(work, goal)) return false;
   return !!goalReviewOn(work, goal) || items.some(w => now - Date.parse(w.delivery?.mergedAt ?? w.stageEnteredAt ?? w.updatedAt) < goalReviewLookbackMs);
 }
 
-type Outcome = 'Not measured' | 'Pending' | 'Failing' | 'Met';
+/** GY-5220: the most checks each state of a goal's outcome line names before it counts the rest. */
+const namedChecks = 3;
 
 /**
- * The outcome check: the goal's criteria that state its success criterion. Met once every item carrying
- * one is delivered, failing when a trusted check of one failed on the current head, else pending; not
- * measured while no item carries it. Verified live is the separate delivery fact.
+ * The outcome check of a goal whose target names no flow number. While an item stating the target as
+ * one of its criteria is still open, that criterion decides: failing when a trusted check of it failed
+ * on the current head, else pending. Every other goal is read by its items' delivery (`deliveryCheck`),
+ * so Met means the same for each: every item is live and each post-deploy check passed. Verified live is
+ * the separate delivery fact.
  */
-export function outcomeCheck(items: Work[], target: string | null): Outcome {
+export function outcomeCheck(items: Work[], target: string | null, release: ReleaseView): string {
   const wanted = target?.trim().toLowerCase();
   const carrying = wanted ? items.filter(w => w.criteria.some(ac => ac.text.trim().toLowerCase() === wanted)) : [];
-  if (!carrying.length) return 'Not measured';
-  if (carrying.every(w => w.stage === 'done')) return 'Met';
-  const failing = carrying.some(w => w.criteria.filter(ac => ac.text.trim().toLowerCase() === wanted).some(ac => ac.proofs.some(proof =>
-    w.evidence?.findLast(e => e.proof === proof && e.trusted && e.sha === w.candidate?.sha)?.result === 'fail')));
-  return failing ? 'Failing' : 'Pending';
+  if (carrying.some(w => w.stage !== 'done')) {
+    const failing = carrying.some(w => w.criteria.filter(ac => ac.text.trim().toLowerCase() === wanted).some(ac => ac.proofs.some(proof =>
+      w.evidence?.findLast(e => e.proof === proof && e.trusted && e.sha === w.candidate?.sha)?.result === 'fail')));
+    return failing ? 'Failing' : 'Pending';
+  }
+  return deliveryCheck(items, release);
+}
+
+/**
+ * GY-5220: a goal is read by its items' delivery: Met once every item is live and each post-deploy check
+ * passed, else how many items are live and which checks are failing or pending. The newest trusted record
+ * of a check on its item decides; a declared check with none stands pending. Not measured only while the
+ * goal has no item.
+ */
+export function deliveryCheck(items: Work[], release: ReleaseView): string {
+  if (!items.length) return 'Not measured';
+  const live = items.filter(w => verifiedLive(w, release.environment, release)).length;
+  const owed = new Map<string, 'Failing' | 'Pending'>();
+  for (const w of items) for (const proof of new Set(w.criteria.flatMap(ac => ac.proofs).filter(postDeployProof))) {
+    const newest = w.evidence?.findLast(e => e.proof === proof && e.trusted && !e.revocation && e.policyRevision === w.policyRevision);
+    if (newest && evidenceProves(proof, newest)) continue;
+    if (owed.get(proof) !== 'Failing') owed.set(proof, newest ? 'Failing' : 'Pending');
+  }
+  if (live === items.length && !owed.size) return 'Met';
+  const named = (state: 'Failing' | 'Pending') => {
+    const checks = [...owed].filter(([, how]) => how === state).map(([proof]) => proof.slice(postDeployProofPrefix.length));
+    return checks.length ? `${state}: ${checks.slice(0, namedChecks).join(', ')}${checks.length > namedChecks ? ` + ${checks.length - namedChecks} more` : ''}` : null;
+  };
+  return [`${live} of ${items.length} live`, named('Failing'), named('Pending')].filter(Boolean).join(' · ');
+}
+
+/** GY-5177: a target naming a flow measure lead status reports reads its 6 h and 24 h values; Met while both meet it, pending while a window has none. */
+export function flowOutcome(target: string | null, flow: FlowReport | null): string | null {
+  const bound = target ? flowTarget(target) : null;
+  if (!bound || !flow) return null;
+  const values = [flow['6h'], flow['24h']].map(window => bound.read(window) ?? null);
+  const meets = (value: number | null) => value !== null && (bound.below ? value < bound.value : value >= bound.value);
+  const shown = (value: number | null) => value === null ? '—' : String(Math.round(value * 10) / 10);
+  const state = values.includes(null) ? 'Pending' : values.every(meets) ? 'Met' : 'Failing';
+  return `${state} · ${shown(values[0])} over 6 h · ${shown(values[1])} over 24 h`;
 }
 
 function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; goal: string; tally: { shipped: number; total: number; verifiedLive?: number }; onBack(): void }) {
@@ -103,16 +150,24 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
     return () => { active = false; };
   }, [goal, api, observedAt]);
   const [target, setTarget] = useState<string | null>(null);
+  const [seam, setSeam] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
   useEffect(() => {
     if (!first) return;
     let active = true;
     void api(`work/${encodeURIComponent(first.key)}`).then((item: Work) => {
-      if (active) setTarget(item.why?.trim() || null);
+      if (active) { setTarget(item.why?.trim() || null); setSeam(item.goalSeam?.trim() || null); }
     }, () => {});
     return () => { active = false; };
   }, [first?.key, api]);
-  const outcome = outcomeCheck(items, target);
+  // GY-5177: the flow numbers, for a target that names one of them.
+  const [flow, setFlow] = useState<FlowReport | null>(null);
+  useEffect(() => {
+    let active = true;
+    void api('flow').then((value: FlowReport) => { if (active) setFlow(value); }, () => {});
+    return () => { active = false; };
+  }, [api]);
+  const outcome = flowOutcome(target, flow) ?? outcomeCheck(items, target, release);
   const line = goalReviewLine(work, goal), reviewed = goalReviewOn(work, goal);
   const open = items.filter(w => w.stage !== 'done');
   const merged = (w: Work) => w.delivery?.mergedAt ?? w.stageEnteredAt ?? '';
@@ -128,6 +183,7 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
         <dt>Outcome check</dt><dd data-fact="outcome">{outcome}</dd>
       </dl>
     </section>
+    {seam && <GoalSeam seam={seam}/>}
     {reference && <ReferencePanel goal={goal} reference={reference} admin={status?.actor?.role === 'admin'} now={now} api={api} onDecided={setReference}/>}
     {(reviewed ?? first) && (reviewed?.goalReview || line) && <GoalReviewPanel dashboard={dashboard} carrier={(reviewed ?? first)!} line={line}/>}
     <section className="panel goal-rows" aria-label="Goal items"><ul>{listed.map(w => {
@@ -141,6 +197,14 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
     </section>
     <MoreDetails summary="Details"><p>{first && `Filed as ${first.key} · `}{listed.length} of {tally.total} items listed</p></MoreDetails>
   </>;
+}
+
+/** GY-5234: the goal's seam spec — where its code goes, what to reuse, what is out of scope — one line per row, as its reviewers check it. */
+export function GoalSeam({ seam }: { seam: string }) {
+  return <section className="panel goal-seam" aria-label="Seam spec">
+    <h2>Seam spec</h2>
+    <ul>{seamLines(seam).map((line, index) => <li key={index}>{line}</li>)}</ul>
+  </section>;
 }
 
 /**

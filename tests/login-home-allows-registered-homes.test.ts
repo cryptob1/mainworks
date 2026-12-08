@@ -6,7 +6,8 @@ import { useTestStore } from './helpers/test-store.js';
 import { apiOk } from './helpers/api.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { registryApplyFixture } from './helpers/registry-fixture.js';
-import { createLoginHomeClient, ensureLoginHomeTokenFile, startLoginHomeServer, withBorrowedLogin } from '../src/login-home.js';
+import { createLoginHomeClient, ensureLoginHomeTokenFile, withBorrowedLogin } from '../src/login-home.js';
+import { startLoginHomeServer } from '../src/login-home-service.js';
 import type { Principal } from '../src/model.js';
 
 const proof = 'unit:login-home-allows-registered-homes';

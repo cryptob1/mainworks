@@ -1,0 +1,112 @@
+// Concern: GY-5267 — the QA walk. After deploys that changed web/, the goal review's browser walk
+// (scripts/goal-review-pages.mjs --explore) opens the changed pages of the live dashboard read-only, at
+// most once an hour, and every defect it sees is filed under one structured key (route, symptom): a
+// defect whose key matches an open item adds its sha to that item instead of filing again.
+import type { Work } from './work.js';
+import { isDelivered } from './closure.js';
+
+/** The symptom classes the walk files under. */
+export const qaSymptoms = ['stuck_loading', 'auth_splash', 'error_text', 'overlap', 'sideways_scroll', 'feature_broken'] as const;
+export type QaSymptom = typeof qaSymptoms[number];
+export interface QaDefect { route: string; symptom: QaSymptom; detail: string; screenshot: string }
+
+/** The widths every walked page opens at, 1140 px among them (the width the owner's laptop shows). */
+export const qaViewports = [{ width: 390, height: 844 }, { width: 1140, height: 800 }, { width: 1280, height: 800 }] as const;
+/** At most one walk an hour: deploys inside the hour after a walk wait for the next one. */
+export const qaWalkIntervalMs = 60 * 60_000;
+/** The pages the walk rotates through beside the changed ones, two a walk. */
+export const qaRotation = ['home', 'work', 'goals', 'releases', 'tests', 'lead', 'settings', 'needs-you'] as const;
+
+/** The dashboard route each page file under web/pages/ renders. */
+const pageRoutes: Record<string, string> = { home: 'home', work: 'work', 'work-details': 'work', 'create-work': 'work', goals: 'goals', 'delegate-goal': 'goals', delivery: 'releases', release: 'releases', tests: 'tests', map: 'map', master: 'lead', product: 'product', settings: 'settings', slack: 'settings', fleet: 'settings', workers: 'settings', costs: 'settings', 'human-requests': 'needs-you' };
+/** The routes a deploy's changed files touch: each web/pages/ file's page (a map-* file is the Map). */
+export function changedRoutes(files: readonly string[]): string[] {
+  return [...new Set(files.flatMap(file => {
+    const page = /^web\/pages\/([a-z0-9-]+)\.(?:tsx?|css)$/.exec(file)?.[1];
+    const route = page && (pageRoutes[page] ?? (page.startsWith('map') ? 'map' : undefined));
+    return route ? [route] : [];
+  }))];
+}
+/** The changed routes plus the next two rotating pages not among them. */
+export function walkPages(changed: readonly string[], walk: number): string[] {
+  const rest = qaRotation.filter(page => !changed.includes(page));
+  return [...changed, ...[0, 1].map(offset => rest[(walk * 2 + offset) % rest.length]!)].filter((page, index, all) => all.indexOf(page) === index);
+}
+
+export const qaFaultKey = (defect: Pick<QaDefect, 'route' | 'symptom'>) => `qa:${defect.route}:${defect.symptom}`;
+const symptomText: Record<QaSymptom, string> = {
+  stuck_loading: 'stays on a loading line', auth_splash: 'shows the sign-in screen to a signed-in owner', error_text: 'shows an error',
+  overlap: 'has overlapping controls or text', sideways_scroll: 'scrolls sideways', feature_broken: 'does not do what its deployed item promised',
+};
+/** The shared page guard every defect item extends, so its kind is caught before merge, and the case that runs it. */
+export const pageGuard = 'browser-tests/pages-seeded-review.spec.ts';
+export const pageGuardProof = 'e2e:pages-seeded-review';
+/** The criterion every defect item (and every item filed from an owner report) carries. */
+export const guardCriterion = (symptom: string) =>
+  `Extend the shared page guard (${pageGuard}) or its realistic seed so a page that ${symptomText[symptom as QaSymptom] ?? `shows ${symptom}`} fails before merge, or say in one line why it cannot be`;
+
+/** The item one defect files: a bug under its structured key, fixing it and extending the guard that catches its kind. */
+export function qaDefectItem(defect: QaDefect, sha: string, url: string) {
+  return {
+    faultKey: qaFaultKey(defect),
+    title: `The ${defect.route} page ${symptomText[defect.symptom]} on the live dashboard`,
+    type: 'bug' as const, priority: 1, dependencies: [],
+    description: `The QA walk after the deploy of ${sha} saw this on ${url}/#${defect.route}:\n\n${defect.detail}\n\nScreenshot: ${defect.screenshot}. Key: route ${defect.route}, symptom ${defect.symptom}.`,
+    why: 'A defect only real data shows reaches the owner unless a walk of the live dashboard catches it.',
+    simplest: `Fix only what the walk saw on the ${defect.route} page, and extend the shared page guard so its kind is caught before merge.`,
+    criteria: [
+      { id: 'AC-1', text: `The ${defect.route} page is fixed on the live dashboard: ${defect.detail}`.slice(0, 2000), proofs: [pageGuardProof] },
+      { id: 'AC-2', text: guardCriterion(defect.symptom), proofs: [pageGuardProof] },
+    ],
+    reason: `The QA walk after the deploy of ${sha.slice(0, 12)} saw this defect on the live dashboard`,
+  };
+}
+/** The note a repeat adds to the open item of its key: the sha and the screenshot. */
+export const qaRepeatNote = (defect: QaDefect, sha: string) => `The QA walk after the deploy of ${sha} saw this again on #${defect.route}: ${defect.detail} (screenshot ${defect.screenshot})`.slice(0, 1000);
+
+/** The walk's defects, one per key: the first seen stands for the key. */
+export const distinctDefects = (defects: readonly QaDefect[]) => defects.filter((defect, index) => defects.findIndex(other => qaFaultKey(other) === qaFaultKey(defect)) === index);
+
+/** The judge's request: the deployed items' criteria and the walk's screenshots; one JSON answer naming each feature that does not work. */
+export function qaJudgePrompt(input: { url: string; sha: string; items: readonly Pick<Work, 'key' | 'title' | 'criteria'>[]; shots: readonly { name: string; path: string }[]; defects: readonly QaDefect[] }): string {
+  return [
+    `You are the QA walker of the live dashboard at ${input.url}, after the deploy of ${input.sha}. You see it read-only: every request but a read was refused.`,
+    'The deployed items and their criteria:',
+    ...input.items.map(item => `- ${item.key} ${item.title}: ${item.criteria.map(ac => ac.text).join(' | ')}`),
+    'Check each deployed feature works on these screenshots (each beside a .txt of the page text):',
+    ...input.shots.map(shot => `- ${shot.name}: ${shot.path}`),
+    ...input.defects.length ? [`The walk already found: ${input.defects.map(defect => `${defect.route} ${defect.symptom}`).join('; ')}.`] : [],
+    `Answer with one JSON object, the last thing you print: {"defects": [{"route": "the page, such as home", "symptom": "one of ${qaSymptoms.join(', ')}", "detail": "one plain sentence: what is wrong and where", "screenshot": "the screenshot name"}]}. Leave defects empty when every deployed feature works.`,
+  ].join('\n');
+}
+export function parseQaJudgeAnswer(output: string, shots: readonly string[]): QaDefect[] {
+  const from = [...output.matchAll(/\{\s*"defects"/g)].at(-1)?.index ?? -1, to = output.lastIndexOf('}');
+  let parsed: { defects?: unknown };
+  try { parsed = from < 0 ? {} : JSON.parse(output.slice(from, to + 1)); } catch { throw new Error('the QA walker answered no {"defects": [...]} JSON object'); }
+  if (!Array.isArray(parsed.defects)) throw new Error('the QA walker\'s answer has no defects list');
+  return parsed.defects.flatMap((entry: any) => typeof entry?.route === 'string' && /^[a-z-]+$/.test(entry.route) && qaSymptoms.includes(entry.symptom) && typeof entry.detail === 'string' && entry.detail.trim()
+    ? [{ route: entry.route, symptom: entry.symptom, detail: entry.detail.trim().slice(0, 600), screenshot: shots.includes(entry.screenshot) ? entry.screenshot : shots[0] ?? '' }] : []);
+}
+
+const weekMs = 7 * 24 * 3_600_000;
+/**
+ * A bug no check of Mainworks filed this week: not a loop filing (every one carries a fault key), the
+ * planner's, a goal review's or a post-merge review's. What is left, a person found — an escape: it
+ * reached the owner though every check passed it.
+ */
+const ownerFound = (item: Pick<Work, 'type' | 'faultKey' | 'origin' | 'title'>) =>
+  item.type === 'bug' && !item.faultKey && item.origin !== 'planner' && !(item.origin && typeof item.origin === 'object' && 'reviewFollowUps' in item.origin) && !item.title.startsWith('Goal review:');
+/**
+ * The two numbers lead status shows: owner-found bugs in the last week, and the walker's precision, the
+ * share of its settled filings that merged as real fixes.
+ */
+export function qaFigures(work: readonly Pick<Work, 'type' | 'faultKey' | 'origin' | 'title' | 'createdAt' | 'stage' | 'closure'>[], now: number) {
+  const ownerEscapesPerWeek = work.filter(item => now - Date.parse(item.createdAt) < weekMs && ownerFound(item)).length;
+  const walker = work.filter(item => item.faultKey?.startsWith('qa:')), settled = walker.filter(item => item.stage === 'done'), merged = settled.filter(isDelivered).length;
+  return {
+    ownerEscapesPerWeek,
+    walkerFilings: walker.length,
+    walkerPrecision: settled.length ? Math.round(merged / settled.length * 100) : null,
+    line: `${ownerEscapesPerWeek} owner-found bug${ownerEscapesPerWeek === 1 ? '' : 's'} this week · walker precision ${settled.length ? `${Math.round(merged / settled.length * 100)}% (${merged} of ${settled.length} settled filings merged as fixes)` : `not yet measured (${walker.length} filing${walker.length === 1 ? '' : 's'}, none settled)`}`,
+  };
+}

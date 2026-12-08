@@ -24,6 +24,8 @@ import { pathsCommands } from './paths.js';
 import { reproCommands } from './repro.js';
 import { trialCommands } from './trial.js';
 import { architectureCommands } from './architecture.js';
+import { mapCommands } from './map.js';
+import { sreCommands } from './sre.js';
 import { COMMAND_NAME, PRODUCT_NAME } from '../model/product.js';
 
 /**
@@ -34,7 +36,7 @@ export const commands: readonly CliCommand[] = [
   ...accountsCommands, ...installCommands, ...pathsCommands, ...dbCommands, ...masterCommands, ...workCommands, ...briefCommands, ...askCommands, ...admissionAuditCommands, ...policyCommands,
   ...deliveryCommands, ...scenarioCommands,
   ...operatorAgentCommands, ...leaseCommands, ...workspaceCommands,
-  ...reviewCommands, ...guideCommands, ...versionCommands, ...upgradeCommands, ...hostCommands, ...benchCommands, ...infraCommands, ...reproCommands, ...trialCommands, ...architectureCommands,
+  ...reviewCommands, ...guideCommands, ...versionCommands, ...upgradeCommands, ...hostCommands, ...benchCommands, ...infraCommands, ...reproCommands, ...trialCommands, ...architectureCommands, ...mapCommands, ...sreCommands,
 ];
 
 export function renderHelp() {
@@ -56,6 +58,7 @@ export async function main(argv = process.argv.slice(2)) {
   // A subcommand's help flag is answered by the launcher before any command runs, so
   // `mainworks login --help` prints login's help instead of minting a sign-in link (GY-3172).
   if (selected && [id, ...args].some(word => word === '--help' || word === '-h')) { console.log(selected.help.join('\n')); return; }
+  await (await import('../install/old-name-migration.js')).migrateBeforeCommand(argv);
   const { createContext, resolveWork } = await import('./context.js');
   const context = await createContext(command, id, args, selected?.readsConnection?.(id) ?? true);
   if (selected && selected.scope !== 'work') return selected.run(context, undefined);

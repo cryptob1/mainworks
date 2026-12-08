@@ -4,7 +4,7 @@ import { onboardingBranch } from '../model/onboarding-work.js';
 import { unproducedManualProofs } from '../model/unproduced-attestation.js';
 import type { DeployHistoryEntry, GitRead } from '../deploy-watch.js';
 import { flowAttention, flowNumbers, flowWindows, type FlakeEvent, type FlowEvent, type FlowItem, type FlowNumbers, type FlowWindow } from '../flow-numbers.js';
-import { deriveNotMoving, type HeldItem, type NotMovingItem } from '../daemon/stall-alarm.js';
+import { deriveNotMoving, isRepairItem, type HeldItem, type NotMovingItem } from '../daemon/stall-alarm.js';
 
 interface Queryable { query: (text: string, values: unknown[]) => Promise<{ rows: any[] }> }
 export const flowKinds = ['rework', 'merge.intent', 'merge.trial', 'merge.refused', 'merge.serve-revert', 'blocked', 'unblock', 'hold', 'ready', 'complete.base-failure'];
@@ -41,7 +41,7 @@ export const flowLedgerSql = `SELECT ${columns} FROM events WHERE work_id IS NOT
  * changed within it are read; an item with neither had no attempt end inside the window.
  */
 export const flowAttemptsSql = `SELECT id, attempts FROM work_index WHERE attempts IS NOT NULL AND (NOT settled OR merged_at > $1 OR touched_at > $1)`;
-type Attempts = Map<string, { claimedAt: string; endedAt: string | null; end?: string | null; cause?: string }[]>;
+type Attempts = Map<string, { claimedAt: string; endedAt: string | null; end?: string | null; cause?: string; ending?: string }[]>;
 
 const onboardingItemSql = `(COALESCE(w.document->>'title' = 'Add Mainworks onboarding', false)
   OR COALESCE(w.document->'candidate'->>'branch' = '${onboardingBranch}', false)
@@ -77,7 +77,7 @@ async function rows(pool: Queryable, now: number) {
   return { ledger: ledger.rows, attempts: new Map(attempts.rows.filter(row => Array.isArray(row.attempts)).map(row => [row.id, row.attempts])) as Attempts };
 }
 
-type Flowed = Pick<Work, 'id' | 'key' | 'title' | 'stage' | 'stageEnteredAt' | 'delivery' | 'observation'> & { createdAt?: string };
+type Flowed = Pick<Work, 'id' | 'key' | 'title' | 'stage' | 'stageEnteredAt' | 'delivery' | 'observation'> & Partial<Pick<Work, 'goal' | 'dependencies' | 'faultKey'>> & { createdAt?: string };
 /**
  * Each item's history: its attempts from its timeline, its stages, reworks and trials from the
  * ledger. A trial is flaky when its rerun passed, or when the refusal that answers it — the item's
@@ -110,6 +110,18 @@ export function flowItems(work: readonly Flowed[], ledger: readonly any[], attem
     }
     events.set(row.work_id, list);
   }
+  // GY-5236: an item's chain is it and every item it depends on, transitively; the chain starts at the earliest filing.
+  const byRef = new Map(work.flatMap(item => [[item.id, item], [item.key, item]] as const));
+  const chainStarts = new Map<string, string | null>();
+  const chainStart = (item: Flowed, seen = new Set<string>()): string | null => {
+    if (chainStarts.has(item.id)) return chainStarts.get(item.id)!;
+    seen.add(item.id);
+    const starts = [item.createdAt, ...(item.dependencies ?? []).flatMap(ref => { const dep = byRef.get(ref); return dep && !seen.has(dep.id) ? [chainStart(dep, seen)] : []; })]
+      .filter((at): at is string => !!at && Number.isFinite(Date.parse(at)));
+    const start = starts.length ? starts.reduce((a, b) => Date.parse(b) < Date.parse(a) ? b : a) : null;
+    chainStarts.set(item.id, start);
+    return start;
+  };
   const full = work.filter((item): item is Work => 'gates' in item && Array.isArray((item as Work).gates) && Array.isArray((item as Work).criteria) && Array.isArray((item as Work).violations));
   const atNow = new Date(now);
   return work.map(item => {
@@ -117,10 +129,11 @@ export function flowItems(work: readonly Flowed[], ledger: readonly any[], attem
       ? unproducedManualProofs(item as Work, full, atNow).length > 0 : false;
     return { key: item.key, title: item.title, stage: item.stage, stageEnteredAt: item.stageEnteredAt,
       ...(item.createdAt ? { createdAt: item.createdAt } : {}),
+      goal: item.goal ?? null, reactive: !!item.faultKey || isRepairItem(item as Work), chainStartedAt: chainStart(item),
       mergedAt: item.delivery?.mergedAt ?? item.observation?.mergedAt ?? null,
       ...(deployed.has(item.id) ? { deployedAt: deployed.get(item.id) } : {}),
       ...(awaitingSignoff ? { awaitingSignoff: true } : {}),
-      attempts: (attempts.get(item.id) ?? []).map(attempt => ({ claimedAt: attempt.claimedAt, endedAt: attempt.endedAt, end: attempt.end ?? null, ...(attempt.cause ? { cause: attempt.cause } : {}) })),
+      attempts: (attempts.get(item.id) ?? []).map(attempt => ({ claimedAt: attempt.claimedAt, endedAt: attempt.endedAt, end: attempt.end ?? null, ...(attempt.cause ? { cause: attempt.cause } : {}), ...(attempt.ending ? { ending: attempt.ending } : {}) })),
       events: events.get(item.id) ?? [] };
   });
 }

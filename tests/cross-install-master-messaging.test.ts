@@ -11,7 +11,7 @@ import { Engine } from '../src/engine.js';
 import { server } from '../src/server.js';
 import type { Store } from '../src/store.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
-import { peerCommand } from '../src/cli/master/peers.js';
+import { peerCommand, peerRetry } from '../src/cli/master/peers.js';
 import type { MasterSession } from '../src/cli/master/session.js';
 import { loadMasterConfig, setupMaster } from '../src/master/config.js';
 import { emptyDaemonState } from '../src/daemon/state.js';
@@ -75,7 +75,7 @@ async function install(name: string, peer: string) {
   return { name, url, issued, master, attention, messages, stored, inputs, cycles, stop };
 }
 
-test('e2e:cross-install-master-messaging — a Master messages another install\'s Master, which gets it once and replies into one thread; an unreachable peer fails at once and stores nothing', async () => {
+test('e2e:cross-install-master-messaging — a Master messages another install\'s Master, which gets it once and replies into one thread; an unreachable peer fails and stores nothing', async () => {
   const a = await install('install-a', 'install-b'), b = await install('install-b', 'install-a');
   // Each Master adds the other as a peer, with the reporter token the other issued.
   assert.deepEqual(await a.master('peer', 'add', 'install-b', b.url, '--token-file', b.issued), { added: 'install-b', url: b.url, as: 'install-a' });
@@ -130,10 +130,11 @@ test('e2e:cross-install-master-messaging — a Master messages another install\'
   await b.cycles(2);
   assert.equal(b.inputs.filter(input => input.includes(question)).length, 1);
 
-  // With B stopped, A's send fails at once, naming B, and nothing is stored on either side.
+  // With B stopped past the retry window (GY-5164: shortened here), A's send fails naming B, and nothing is stored on either side.
+  peerRetry.windowMs = 1_000; peerRetry.pauseMs = 200;
   await b.stop();
   const before = { a: await a.stored(), b: await b.stored() }, started = Date.now();
-  await assert.rejects(a.master('send', 'install-b', 'Are', 'you', 'there?'), /Peer install-b at http:\/\/127\.0\.0\.1:\d+ is unreachable .*nothing was sent or stored/);
+  await assert.rejects(a.master('send', 'install-b', 'Are', 'you', 'there?'), /Peer install-b at http:\/\/127\.0\.0\.1:\d+ is unreachable after \d+ tries .*last error ECONNREFUSED/);
   assert.ok(Date.now() - started < 5_000, `the send failed in ${Date.now() - started} ms`);
   assert.deepEqual({ a: await a.stored(), b: await b.stored() }, before);
 });

@@ -70,7 +70,7 @@ test('unit:product-review-any-web-change — the dashboard pages a diff touches 
   assert.deepEqual(touchedPages(['web/pages/home.tsx', 'web/components/top-bar.tsx']), [...dashboardPages], 'the shell is on every page');
   assert.deepEqual(touchedPages(['web/style.css']), [...dashboardPages]);
   assert.equal(touchedPages(['src/a.ts', 'tests/a.test.ts']), null, 'a change outside web/ captures no page');
-  assert.deepEqual(pageShotNames(['home']), ['before-home-1280.png', 'after-home-1280.png', 'before-home-390.png', 'after-home-390.png']);
+  assert.deepEqual(pageShotNames(['home']), ['before-home-1280.png', 'after-home-1280.png', 'before-home-1140.png', 'after-home-1140.png', 'before-home-390.png', 'after-home-390.png']);
 });
 
 test('unit:product-review-any-web-change — the product review request carries the four page rules, and a change that breaks one is changes-requested', () => {

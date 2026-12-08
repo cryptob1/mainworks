@@ -13,7 +13,7 @@ export interface WorkerVerificationJob {
   id: string; host: string; branch: string; work: Work; input: WorkerVerificationInput; baseBranch: string;
 }
 interface Pending {
-  job: WorkerVerificationJob; executor?: string; requestedAt: number;
+  job: WorkerVerificationJob; executor?: string; runHost?: string; requestedAt: number;
   /** The host's launcher lines so far (GY-3332): what the waiting worker's `verify` prints. */
   lines: string[];
   /** GY-3525: what every caller asking for this same verification awaits. */
@@ -75,7 +75,7 @@ export function pendingWorkerVerifications(services: Services, actor: Principal,
   const ids = new Set(visible.map(work => work.id));
   return [...queue(services).values()].filter(pending => ids.has(pending.job.work.id)).map(pending => ({
     key: pending.job.work.key, head: pending.job.input.head, epoch: pending.job.input.epoch,
-    host: pending.job.host, executor: pending.executor ?? null,
+    host: pending.runHost ?? pending.job.host, executor: pending.executor ?? null,
     requestedAt: new Date(pending.requestedAt).toISOString(), ageSeconds: Math.max(0, (now - pending.requestedAt) / 1000),
     state: pending.executor ? 'running' : 'queued', progress: [...pending.lines],
   }));
@@ -103,13 +103,15 @@ export function finishWorkerVerification(services: Services, actor: Principal, b
   else pending!.resolve(input.result!);
   return { accepted: true };
 }
-/** GY-3332: one launcher line from the host running a verification (waiting, starting, giving up). */
+/** GY-3332 / GY-5187: one launcher line or execution host update from the coordinator running a verification. */
 export function progressWorkerVerification(services: Services, actor: Principal, body: unknown) {
   demand(actor.role === 'coordinator', 'Only the host coordinator reports worker verification', 403);
-  const input = z.object({ id: z.string().uuid(), line: z.string().max(2000) }).strict().parse(body);
+  const input = z.object({ id: z.string().uuid(), line: z.string().max(2000).optional(), host: z.string().min(1).max(200).optional() }).strict()
+    .refine(value => value.line !== undefined || value.host !== undefined, 'Report a progress line or host').parse(body);
   const pending = queue(services).get(input.id);
   demand(pending && pending.executor === actor.id, 'No verification assigned to this coordinator', 409);
-  if (pending!.lines.length < 100) pending!.lines.push(input.line);
+  if (input.line !== undefined && pending!.lines.length < 100) pending!.lines.push(input.line);
+  if (input.host !== undefined) pending!.runHost = input.host;
   return { accepted: true };
 }
 /** The verifications pending for work item `id`, oldest first: their launcher lines, and (GY-5029) what each session waits on. */

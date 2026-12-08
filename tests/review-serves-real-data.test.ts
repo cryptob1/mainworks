@@ -155,10 +155,10 @@ test('unit:review-serves-real-data — a head that changes web/ is served on the
   assert.equal(installRows.rows[0].n, 1, 'the install\'s own database is untouched');
   // Its screenshots show that data: the Work page is captured from the served head, and the capture names the marker.
   assert.match(request, /served for this review at http:\/\/127\.0\.0\.1:\d+ — its own e2e\.serve command running this exact head on the install's own repository checkout and a snapshot of its database taken at \d{4}-\d{2}-\d{2}T/);
-  assert.match(request, /Whole-page screenshots of every dashboard page this change touches \(work\), full page at 1280x800 and 390 px, of the head [0-9a-f]{40} served as this install's own control plane/);
+  assert.match(request, /Whole-page screenshots of every dashboard page this change touches \(work\), full page at 1280x800, 1140 px and 390 px, of the head [0-9a-f]{40} served as this install's own control plane/);
   const directory = /Open and read every one in (.*?) before judging: /.exec(request)?.[1];
   assert.ok(directory, 'the request names where the screenshots are');
-  for (const name of ['after-work-1280.png', 'after-work-390.png']) {
+  for (const name of ['after-work-1280.png', 'after-work-1140.png', 'after-work-390.png']) {
     assert.ok(request.includes(name), `the request names ${name}`);
     const bytes: Buffer = await readFile(join(directory!, name));
     assert.equal(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', `${name} is a PNG`);
@@ -210,7 +210,7 @@ test('unit:review-serves-real-data — with a session host that has room and a p
   assert.ok(Math.abs(Date.now() - Date.parse((seen.snapshot as { takenAt: string }).takenAt)) < 24 * 60 * 60_000, 'the snapshot was taken within the last day');
   // Its screenshots show that data.
   assert.match(request, /served for this review at http:\/\/127\.0\.0\.1:\d+ — its own e2e\.serve command running this exact head on the install's own repository checkout and a snapshot of its database taken at \d{4}-\d{2}-\d{2}T/);
-  assert.match(request, /Whole-page screenshots of every dashboard page this change touches \(work\), full page at 1280x800 and 390 px, of the head [0-9a-f]{40} served as this install's own control plane/, 'the screenshots are read from that served head');
+  assert.match(request, /Whole-page screenshots of every dashboard page this change touches \(work\), full page at 1280x800, 1140 px and 390 px, of the head [0-9a-f]{40} served as this install's own control plane/, 'the screenshots are read from that served head');
   assert.doesNotMatch(request, /large fixture|\/preview\/GY-9603/, 'neither a fixture nor the preview stands in for the install\'s data');
   const directory = /Open and read every one in (.*?) before judging: /.exec(request)?.[1];
   assert.ok(directory, 'the request names where the screenshots are');

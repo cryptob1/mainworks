@@ -22,8 +22,8 @@ import { now, productReviewCoordinatorToken, useProductReviewFixture } from './h
 
 const goal = 'Strategy map';
 const referencePath = 'docs/references/strategy-map.html';
-/** Both pages read the work snapshot once, as the dashboard does: the capture waits for that read before it shoots. */
-const snapshotRead = `<script>fetch('/api/work-snapshot').then(response => response.json()).catch(() => {});</script>`;
+/** Both pages read the work snapshot once, as the dashboard does: the capture waits for that read before it shoots. A script file, as the control plane's content policy allows. */
+const snapshotRead = `<script src="/read.js"></script>`;
 /** The approved design: a dark bar over a painted stage over a three-part console. */
 const reference = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Strategy map</title>${snapshotRead}
 <style>
@@ -51,6 +51,7 @@ const fx = useProductReviewFixture('product-review-compares-reference', {
     'package.json': JSON.stringify({ name: 'fixture-map', private: true, type: 'module', scripts: { build: 'node build.mjs' } }, null, 2),
     'build.mjs': build,
     'site/index.html': shipped('Architecture'),
+    'site/read.js': `fetch('/api/work-snapshot').then(response => response.json()).catch(() => {});\n`,
     [referencePath]: reference,
   },
   proof: 'e2e:product-review-compares-reference',
@@ -97,16 +98,16 @@ test('unit:product-review-compares-reference — a change that looks like the go
   // The request carries the reference's screenshots beside the candidate's, with what the verdict must say.
   const prompt = reviewer.prompt();
   assert.match(prompt, /approved reference design, docs\/references\/strategy-map\.html, which the owner approved on \d{4}-\d{2}-\d{2} \(note: "The base as the owner wants it"\)/);
-  const directory = /(\S+)reference-1280\.png, (\S+)reference-390\.png\. Compare each/.exec(prompt)?.[1];
+  const directory = /(\S+)reference-1280\.png, \S+reference-1140\.png, (\S+)reference-390\.png\. Compare each/.exec(prompt)?.[1];
   assert.ok(directory, `the request names where the reference's screenshots are: ${prompt.slice(-1500)}`);
-  assert.match(prompt, /full page at 1280 px and 390 px \(visible text beside each as \.txt\)/);
-  assert.match(prompt, /Compare each with the after screenshots above of the same width; measured, at 1280 px the closest page, map, differs in 0% of the reference; at 390 px the closest page, map, differs in 0% of the reference\. /);
+  assert.match(prompt, /full page at 1280 px and 1140 px and 390 px \(visible text beside each as \.txt\)/);
+  assert.match(prompt, /Compare each with the after screenshots above of the same width; measured, at 1280 px the closest page, map, differs in 0% of the reference; at 1140 px the closest page, map, differs in 0% of the reference; at 390 px the closest page, map, differs in 0% of the reference\. /);
   assert.match(prompt, /State in the verdict body how the change differs from the reference, even when approving\. A candidate that meets every criterion but does not look like the reference is refused \(REQUEST_CHANGES or REJECT\) with the differences named\. /);
-  assert.ok(prompt.includes('after-map-1280.png') && prompt.includes('after-map-390.png'), "the candidate's screenshots are named beside it");
-  for (const name of ['reference-1280.png', 'reference-390.png']) assert.equal((await readFile(join(directory, name))).subarray(0, 8).toString('hex'), '89504e470d0a1a0a', `${name} is a PNG`);
+  assert.ok(prompt.includes('after-map-1280.png') && prompt.includes('after-map-1140.png') && prompt.includes('after-map-390.png'), "the candidate's screenshots are named beside it");
+  for (const name of ['reference-1280.png', 'reference-1140.png', 'reference-390.png']) assert.equal((await readFile(join(directory, name))).subarray(0, 8).toString('hex'), '89504e470d0a1a0a', `${name} is a PNG`);
   assert.match(await readFile(join(directory, 'reference-1280.txt'), 'utf8'), /Mainworks Map mockup\s+Minimap\s+NW campus\s+Selection\s+Repository hall\s+Commands\s+Build · Review · Merge/, "the reference's visible text is kept beside its image");
   // The verdict states the measured comparison under the reviewer's own words.
-  assert.equal(verdict.findings, `${approve.match(/"body": "([^"]+)"/)![1]}\n\nReference check: the owner approved docs/references/strategy-map.html for the goal "Strategy map" (${approved.history[0].at.slice(0, 10)}, by mainworks-master); its screenshots are reference-1280.png, reference-390.png. Measured against this change's whole-page screenshots: at 1280 px the closest page, map, differs in 0% of the reference; at 390 px the closest page, map, differs in 0% of the reference.`);
+  assert.equal(verdict.findings, `${approve.match(/"body": "([^"]+)"/)![1]}\n\nReference check: the owner approved docs/references/strategy-map.html for the goal "Strategy map" (${approved.history[0].at.slice(0, 10)}, by mainworks-master); its screenshots are reference-1280.png, reference-1140.png, reference-390.png. Measured against this change's whole-page screenshots: at 1280 px the closest page, map, differs in 0% of the reference; at 1140 px the closest page, map, differs in 0% of the reference; at 390 px the closest page, map, differs in 0% of the reference.`);
   assert.deepEqual(verdict.screenshots, []);
 
   // ── Clearly different: the page as it shipped. No reviewer session is spent on it. ──
@@ -117,13 +118,13 @@ test('unit:product-review-compares-reference — a change that looks like the go
   const refused = (await fx.stored(unlike.id)).productReview!;
   assert.equal(refused.verdict, 'changes-requested', 'a change that is not the reference is refused');
   const shares = [...refused.findings.matchAll(/at (\d+) px the closest page, map, differs in (\d+)% of the reference \(most of ([\d–, %]+) of its height\)/g)];
-  assert.deepEqual(shares.map(match => Number(match[1])), [1280, 390]);
+  assert.deepEqual(shares.map(match => Number(match[1])), [1280, 1140, 390]);
   assert.ok(shares.every(match => Number(match[2]) > 50), `the refusal names how much of the reference differs at each width: ${refused.findings}`);
   assert.match(refused.findings, /Make the page look like the reference, or ask the owner to request changes to the reference on the goal's page\.$/);
   // The reference and the closest candidate page at each width ride with the verdict, for the item's panel.
-  assert.deepEqual(refused.screenshots, ['reference-1280.png', 'after-map-1280.png', 'reference-390.png', 'after-map-390.png']);
+  assert.deepEqual(refused.screenshots, ['reference-1280.png', 'after-map-1280.png', 'reference-1140.png', 'after-map-1140.png', 'reference-390.png', 'after-map-390.png']);
   const kept = (await fx.store.pool.query('SELECT name FROM product_review_screenshots WHERE work_id=$1 ORDER BY name', [unlike.id])).rows.map((row: { name: string }) => row.name);
-  assert.deepEqual(kept, ['after-map-1280.png', 'after-map-390.png', 'reference-1280.png', 'reference-390.png'], 'the four screenshots are kept and served on the item');
+  assert.deepEqual(kept, ['after-map-1140.png', 'after-map-1280.png', 'after-map-390.png', 'reference-1140.png', 'reference-1280.png', 'reference-390.png'], 'the six screenshots are kept and served on the item');
 
   // ── A goal whose reference has changes requested is reviewed as before: nothing approved to judge against. ──
   const requested = await apiOk(fx.url, productReviewCoordinatorToken, 'goal-references', { body: { goal, decision: 'changes-requested', note: 'The stage should be wider' } });

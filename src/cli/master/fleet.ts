@@ -36,6 +36,11 @@ export async function fleetCommand(session: MasterSession): Promise<unknown> {
       await agentToken(root, master, 'operatorAgent');
       if (settings.planner === 'off') settings.planner = { enabled: false, by: master.operatorAgent!.id, at: new Date().toISOString() };
     }
+    if (settings.schedules) {
+      // GY-5165: the operator-agent identity pauses the install's schedules; the setting records who and when.
+      await agentToken(root, master, 'operatorAgent');
+      settings.schedules = { ...settings.schedules, by: master.operatorAgent!.id, at: new Date().toISOString() };
+    }
     if (settings.gateSmoke !== undefined) {
       // GY-4960: only the master's operator-agent identity turns the gate's smoke off or back on; the setting records who set it and when.
       await agentToken(root, master, 'operatorAgent');

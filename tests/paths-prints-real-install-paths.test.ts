@@ -22,7 +22,7 @@ const repository = fileURLToPath(new URL('..', import.meta.url));
 const cli = join(repository, 'bin', 'mainworks.mjs');
 
 const cleanEnv = (home: string) => ({
-  ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(MAINWORKS|MAINWORKS)_/.test(name))),
+  ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^MAINWORKS_/.test(name))),
   HOME: home,
   XDG_CONFIG_HOME: join(home, '.config'),
 });

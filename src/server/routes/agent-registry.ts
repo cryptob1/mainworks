@@ -5,7 +5,7 @@ import type pg from 'pg';
 import { demand } from '../../model.js';
 import { appendRegistry, lockAgentRegistry, readRegistry } from '../../agent-registry.js';
 import { unownedFamilySql } from '../../store/tables/work.js';
-import { connectDefaultRoles, connectProvider, connectProviders } from '../../fleet.js';
+import { connectDefaultRoles, connectProvider, connectProviders } from '../../connect-providers.js';
 import { applyRegistryMutation, registryMutationSchemas } from '../../model-boundary/registry.js';
 import { executorHostHeader, looksLikeSecret, proposedConcurrency, proposedRuntimes, fleetRoles, type RegistryMutation } from '../../model/registry.js';
 import { defineRoutes, parseJson, type Services } from '../routes.js';

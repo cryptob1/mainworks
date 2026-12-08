@@ -547,7 +547,7 @@ export async function watchPorts(input: { cliRoot: string; repoRoot: string; rep
       if (pulled) console.error(`[mainworks-deploy] ${pulled}`);
     }, { reserved: 'deploy', step: 'deploy restart' }),
     head: async () => git(activeCliRoot(cliRoot), 'rev-parse', 'HEAD'),
-    checkout: commit => publishCliRelease(directory, cliRoot, commit, repoRoot),
+    checkout: commit => publishCliRelease(directory, cliRoot, commit),
     health: deployHealth(cliRoot, url),
     serves: commit => deployHealth(cliRoot, url, 1)(commit).then(() => true, () => false),
     prune: keep => pruneImages(input.run, keep, undefined, repoRoot),

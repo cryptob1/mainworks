@@ -233,6 +233,8 @@ export const standingLimit = (limit: { value: number; until: string } | undefine
 /** GY-4960: one change of the gate's smoke setting (`lead config gateSmoke=off|on`), and how many earlier changes the setting keeps. */
 const gateSmokeChange = z.object({ enabled: z.boolean(), by: z.string().trim().min(1).max(200), at: z.string().datetime() }).strict();
 export const gateSmokeHistory = 20;
+/** GY-5165: whether the install's scheduled full run and planner are paused at `now`. */
+export const schedulesPaused = (run: { schedules?: { until?: string } }, now: number) => !!run.schedules && !(Date.parse(run.schedules.until ?? '') <= now);
 
 // Durable-loop settings. The daemon adds no credential of its own: a proof or smoke workflow is
 // requested from the provider, which holds the trusted producer secret, and a deployment probe only reads.
@@ -270,8 +272,7 @@ export const masterRunSchema = z.object({
   // before it is ended and its review relaunched once on another reviewer profile; unset, 10.
   reviewSilenceMinutes: z.number().int().min(1).max(240).optional(),
   // The loop-launched master session (GY-898): how long one master session may run before the
-  // loop rotates it (default 240 minutes; the 12h coordination maximum stays as the surfaced-only
-  // safety bound, and a rotation defers while a guarded merge is in flight), and how long the
+  // loop rotates it onto a fresh session (default 240 minutes; src/daemon/cycle-master.ts), and how long the
   // heartbeat fallback waits before it wakes a master that has had no material event (default 30).
   masterSessionMinutes: z.number().int().min(30).max(720).optional(),
   masterHeartbeatMinutes: z.number().int().min(5).max(240).optional(),
@@ -313,8 +314,8 @@ export const masterRunSchema = z.object({
   gateSmoke: gateSmokeChange.extend({ history: z.array(gateSmokeChange).max(gateSmokeHistory).optional() }).strict().optional(),
   // GY-4899: `off` launches the Lead session without the bwrap or Seatbelt wrapper, for hosts that are already a sandbox; absent, it is confined. Every other session stays confined.
   leadSandbox: z.literal('off').optional(),
-  // GY-4916: maximum total open items before the planner skips filing new drafts (default 25).
-  plannerWipCap: z.number().int().min(1).max(1000).optional(),
+  // GY-5165: `lead config schedules=paused [until=TIME]` pauses the daily full run and the planner while the project is frozen; absent, or past `until`, they run.
+  schedules: z.object({ paused: z.literal(true), by: z.string().trim().min(1).max(200), at: z.string().datetime(), until: z.string().datetime().optional() }).strict().optional(),
   // GY-5043: minimum waiting planner drafts plus ready items before the planner drafts again (default 4).
   plannerDraftBuffer: z.number().int().min(1).max(100).optional(),
   runtimes: narrowRoleRuntimeSchema.optional(),
@@ -322,7 +323,7 @@ export const masterRunSchema = z.object({
   mergeWriter: mergeWriterSettingsSchema.optional(),
   // GY-3964: retired settings nothing read; an older master.json still carrying them loads and drops them.
 }).passthrough().transform(({ research, decomposition, doctor, diagnostician, candidates, awaitReviewers, awaitReviewersMinutes,
-  dispatchIntervalSeconds, deploymentUrl, deploymentShaField, deploymentReuseMinutes, proofDispatchGraceMinutes, promoteEveryMinutes, worktreeRootBudgetGb, ...kept }) => kept);
+  dispatchIntervalSeconds, deploymentUrl, deploymentShaField, deploymentReuseMinutes, proofDispatchGraceMinutes, promoteEveryMinutes, worktreeRootBudgetGb, plannerWipCap, ...kept }) => kept);
 export type MasterRun = z.infer<typeof masterRunSchema>;
 
 export const agentIdentitySchema = z.object({ id: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/), credentialFile: z.string().min(1).max(1000) }).strict();

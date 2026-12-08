@@ -243,6 +243,9 @@ export function detectHeadlessExhaustion(output: string, runtime: string | null 
  * credentials: run `muse login`" (GY-3441).
  */
 // GY-5072: Claude Code's lapsed OAuth login answers `Failed to authenticate` / `OAuth session (token) expired`.
+const loginUnavailablePattern = /login home unreachable|login home token file .* is missing|no usable login|live session outside the lease|login home [^\n]+ answered (?:401|403|404|5\d\d)|is outside allowed login homes/i;
+/** Whether TEXT says a session could not borrow a usable login from the login home (GY-5056); kept here so the watch supervisor reads it without loading the login home. */
+export const isLoginUnavailableMessage = (text: string): boolean => loginUnavailablePattern.test(text);
 const loggedOutMessage = /login expired|failed to authenticate|oauth (?:session|token) (?:has )?expired|authentication required|not logged in|not authenticated|please run .{0,20}login|(codex|agent|auth|muse) login|missing \w+ credentials|no api key found|\bauth\.json\b.{0,60}\b(?:does not exist|not found|is missing)\b|\b(?:no such file or directory|does not exist|not found)\b.{0,80}\bauth\.json\b/i;
 /** The line of a failed run's output that says its account is not logged in, or null. Only short output is read: a login refusal is the whole of what the agent printed, never a line inside its work. */
 export function detectLoggedOut(output: string): string | null {
@@ -257,11 +260,29 @@ export function detectLoggedOut(output: string): string | null {
  * command (Muse: `bubblewrap setup failed before command execution: bwrap: Failed to make / slave`), or null.
  */
 export function detectShellFailure(output: string): string | null {
-  const lines = output.split('\n').map(text => text.trim()).filter(Boolean).slice(-20);
+  const rows = output.split('\n').map(text => text.trim()).filter(Boolean);
+  // GY-5189: a JSON stream is read for what the runtime itself reported as an error (an error event or a
+  // tool call that failed), never the agent's own text or the output of a command its shell did run.
+  const json = rows.some(text => /^\{.*\}$/.test(text) && !!parsedRow(text));
+  const lines = (json ? rows.flatMap(text => runtimeErrors(parsedRow(text))) : rows).slice(-20);
   // The sandbox's own error names the cause; the agent's summary of it is the fallback.
   const line = lines.find(text => /\b(?:bwrap|bubblewrap)\b.{0,120}\b(?:fail(?:ed)?|not permitted)\b/i.test(text))
     ?? lines.find(text => /\bsandbox (?:shell )?(?:is down|setup failed|failed to start)\b|\bshell (?:failed|could not start) before\b/i.test(text));
   return line ? line.replace(/^[-*•\s]+/u, '').slice(0, 300) : null;
+}
+const parsedRow = (text: string): any => { try { return JSON.parse(text); } catch { return null; } };
+/** The lines a JSON stream row holds as the runtime's own error: OpenCode's failed tool, Codex's failed command, Claude's error tool result, any error event. */
+function runtimeErrors(row: any): string[] {
+  const texts = [
+    /error/i.test(String(row?.type)) ? row.error?.message ?? row.error ?? row.message : null,
+    row?.item?.type === 'error' ? row.item.message : null,
+    // Codex's failed command: only its first line, where a shell that never started prints its error before any command output.
+    row?.item?.type === 'command_execution' && row.item.status === 'failed' ? String(row.item.aggregated_output ?? '').trim().split('\n')[0] : null,
+    row?.part?.state?.status === 'error' ? row.part.state.error : null,
+    ...(Array.isArray(row?.message?.content) ? row.message.content : []).filter((part: any) => part?.type === 'tool_result' && part.is_error)
+      .flatMap((part: any) => Array.isArray(part.content) ? part.content.map((entry: any) => entry?.text) : [part.content]),
+  ];
+  return texts.flatMap(text => typeof text === 'string' ? text.split('\n').map(line => line.trim()).filter(Boolean) : typeof text === 'object' && text ? [JSON.stringify(text)] : []);
 }
 
 /** Parse only a reset stated by this provider; a missing reset remains unknown. */
@@ -270,7 +291,7 @@ export const runtimeResetTime = (text: string, runtime: string, now: number) => 
 /** A pane's current login refusal, without its scrollback or terminal colour codes. */
 export function detectPaneLoggedOut(output: string): ExhaustionSignal | null {
   const tail = output.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').split('\n').filter(line => line.trim()).slice(-12);
-  const line = tail.map(line => line.trim().replace(/^[●✻❯>!⚠⎿\s]+/u, '')).find(line =>
+  const line = tail.map(line => line.trim().replace(/^[●✻❯>!⚠⎿■×✗\s]+/u, '').replace(/^error:\s*/i, '')).find(line =>
     /^(?:login expired|failed to authenticate|oauth (?:session|token) (?:has )?expired|not logged in|not authenticated|authentication required|invalid api key|please run .{0,20}login|no api key found|missing \w+ credentials)\b/i.test(line));
   const reason = line && detectLoggedOut(line);
   return reason ? { reason, resetsAt: null } : null;

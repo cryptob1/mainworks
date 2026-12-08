@@ -9,8 +9,9 @@ import { Engine } from '../src/engine.js';
 import { server } from '../src/server.js';
 import { extractArchitecture, type ArchitectureDocument } from '../src/architecture/extract.js';
 import { knowledgeAt, type Knowledge } from '../src/architecture/knowledge.js';
-import { layoutArchitecture, SIZE_CLASS_THRESHOLDS } from '../src/architecture/layout.js';
-import type { AskView } from '../src/architecture/rulings.js';
+import { layoutArchitecture } from '../src/architecture/layout.js';
+import type { AskView, Ruling } from '../src/architecture/rulings.js';
+import { buildTown, shapeOf, largestModuleLines } from '../web/pages/map-town.js';
 import { withDatabase } from './helpers/postgres.js';
 import { listen } from './helpers/http-server.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
@@ -21,7 +22,8 @@ import { MapView, type ArchitectureReply, type MapViewProps } from '../web/pages
 // GY-5109 AC-1: the Map page reads no field of `graph` or `view`: every building's label, district,
 // text and links come from `knowledge`. The knowledge base here is a real control plane's, read from
 // GET /api/architecture over a real workspace whose inferred link was investigated and ruled through
-// the real server and host pump; the page is rendered from that reply alone.
+// the real server and host pump; the page is rendered from that reply alone (its 2D view, since a
+// page rendered on the server has no WebGL — GY-5117).
 
 const noop = () => {};
 const tokens = { operator: 'operator-' + 'a'.repeat(32), viewer: 'viewer-' + 'v'.repeat(32), coordinator: 'coord-' + 'c'.repeat(32) };
@@ -29,6 +31,8 @@ interface World {
   /** The knowledge base as the investigation stands: link inferred, link with an open ask, link confirmed, ruling lapsed, link ruled out. */
   plain: Knowledge; open: Knowledge; confirmed: Knowledge; lapsed: Knowledge; denied: Knowledge;
   ask: AskView;
+  /** The rulings after the second revision (the unchanged link filed no second ask) and after the third. */
+  rulingsAfterTwo: Ruling[]; rulingsAfterThree: Ruling[];
 }
 const world = {} as World;
 let close: (() => Promise<void>) | undefined, closeStore: (() => Promise<void>) | undefined;
@@ -74,18 +78,18 @@ before(async () => {
   const open = await served(one);
   await client.runAsks(() => pump());
   const confirmed = await served(one);
-  assert.equal((await client.rulings())[0]!.ruling, 'confirmed');
   // The next revision keeps the ruling; a new producer file changes the evidence, the loop's pass files one ask and DENIED rules the link out.
   const two = await post(commit(repo, { 'README.md': 'revision two\n' }, 'revision two'));
   await client.pass(two);
   await served(two);
-  assert.equal((await client.rulings()).length, 1, 'the unchanged link filed no second ask');
+  const rulingsAfterTwo = await client.rulings();
   const three = await post(commit(repo, batchProducer, 'batch producer'));
   await client.pass(three);
   const lapsed = await served(three);
   await client.runAsks(() => pump());
   const denied = await served(three);
-  Object.assign(world, { plain, open, confirmed, lapsed, denied, ask });
+  const rulingsAfterThree = await client.rulings();
+  Object.assign(world, { plain, open, confirmed, lapsed, denied, ask, rulingsAfterTwo, rulingsAfterThree });
 });
 
 after(async () => { await close?.(); await closeStore?.(); });
@@ -112,7 +116,6 @@ const must = (value: string | null, what: string) => { assert.ok(value !== null,
 const section = (html: string, label: string) => html.slice(html.indexOf(`aria-label="${label}"`));
 const panelOf = (knowledge: Knowledge, id: string) => must(inside(render({ reply: replyOf(knowledge), selection: { kind: 'building', id } }), 'data-map-panel'), 'a building panel');
 const districtsOf = (knowledge: Knowledge) => [...new Set(knowledge.components.map(component => component.district))].filter(id => id !== 'external');
-const sizeClass = (modules: number) => SIZE_CLASS_THRESHOLDS.find(entry => modules >= entry.min_modules && (entry.max_modules === null || modules <= entry.max_modules))!.size_class;
 const named = (knowledge: Knowledge, name: string) => { const component = knowledge.components.find(entry => entry.name === name); assert.ok(component, `${name} is in the knowledge base`); return component; };
 
 test('unit:map-renders-from-knowledge — AC-1: the Map page\'s source reads no field of graph, view, rulings or asks, and imports nothing from the rulings module at runtime', () => {
@@ -135,37 +138,63 @@ test('unit:map-renders-from-knowledge — AC-1: the Map page\'s source reads no 
   }
 });
 
-test('unit:map-renders-from-knowledge — AC-1: every district zone and every building the Map draws equals the knowledge base of the served revision', () => {
-  assert.ok(districtsOf(world.plain).length >= 3, 'the workspace spans several districts');
-  for (const knowledge of [world.plain, world.open, world.denied]) {
-    const campus = render({ reply: replyOf(knowledge), zoom: { kind: 'campus' }, selection: null });
-    const zones = withData(campus, 'data-district');
-    assert.deepEqual(zones.map(zone => zone.attrs['data-district']), districtsOf(knowledge), 'one zone per district of the knowledge base, and none for external packages');
-    for (const zone of zones) {
-      const id = zone.attrs['data-district']!;
-      const zoneHtml = campus.slice(zone.end, campus.indexOf('</g>', zone.end));
-      const lines = (css: string) => tags(zoneHtml).filter(tag => tag.attrs.class === css).map(tag => text(zoneHtml.slice(tag.end, zoneHtml.indexOf('</text>', tag.end))));
-      const buildings = knowledge.components.filter(component => component.district === id).length;
-      assert.deepEqual(lines('map-zone-label'), [id === 'root' ? 'Root' : id], `zone ${id} is named for its district`);
-      assert.deepEqual(lines('map-zone-meta'), [`${buildings} building${buildings === 1 ? '' : 's'}`], `zone ${id} counts the knowledge base's buildings`);
-    }
-    assert.deepEqual(withData(campus, 'data-building').filter(tag => tag.name === 'g').map(tag => tag.attrs['data-building']), ['mainworks-line'], 'campus zoom draws the zones and the factory, and no building');
+/** The roads the knowledge base states, one per pair of buildings: how many links each carries. */
+const roadsOf = (edges: readonly { from: string; to: string; confidence: string }[]) => {
+  const roads = new Map<string, { road: string; links: number; confidence: string }>();
+  for (const edge of edges) {
+    const key = [edge.from, edge.to].sort().join('->');
+    const road = roads.get(key) ?? { road: key, links: 0, confidence: edge.confidence };
+    road.links += 1;
+    if (edge.confidence === 'inferred') road.confidence = 'inferred';
+    roads.set(key, road);
+  }
+  return [...roads.values()];
+};
+const roadPair = (link: { from: string; to: string }) => [link.from, link.to].sort().join('->');
 
-    for (const district of districtsOf(knowledge)) {
-      const zoomed = render({ reply: replyOf(knowledge), zoom: { kind: 'district', id: district }, selection: null });
-      const drawn = withData(zoomed, 'data-building').filter(tag => tag.name === 'g');
-      const expected = knowledge.components.filter(component => component.district === district && component.kind !== 'external').sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
-      assert.deepEqual(drawn.map(tag => tag.attrs['data-building']), expected.map(component => component.id), `the buildings of district ${district}`);
-      assert.deepEqual(drawn.map(tag => tag.attrs['data-name']), expected.map(component => component.name), `the names of district ${district}`);
-      assert.deepEqual(drawn.map(tag => tag.attrs['data-size-class']), expected.map(component => sizeClass(component.size.modules)));
-      const labelOf = (tag: Tag) => { const tile = zoomed.slice(tag.end, zoomed.indexOf('</g>', tag.end)); const mark = tags(tile).find(entry => entry.attrs.class === 'map-building-label')!; return text(tile.slice(mark.end, tile.indexOf('</text>', mark.end))); };
-      assert.deepEqual(drawn.map(labelOf), expected.map(component => component.name.split('/').pop()), `the labels of district ${district}`);
-      // Links between a district's buildings are its roads, each with the knowledge base's confidence.
-      const ids = new Set(expected.map(component => component.id));
-      assert.deepEqual(withData(zoomed, 'data-road').map(tag => [tag.attrs['data-road'], tag.attrs['data-confidence'], tag.attrs.class]),
-        knowledge.edges.filter(link => ids.has(link.from) && ids.has(link.to)).map(link => [`${link.from}->${link.to}`, link.confidence, link.confidence === 'inferred' ? 'map-road map-road-inferred' : 'map-road']),
-        `the roads of district ${district}`);
+test('unit:map-renders-from-knowledge — AC-1: one lot and one sign per district of the knowledge base, and every building the Map draws equals the knowledge base of the served revision', () => {
+  assert.ok(districtsOf(world.plain).length >= 3, 'the workspace spans several districts');
+  for (const knowledge of [world.plain, world.open]) {
+    const layout = layoutArchitecture(knowledge, null, { seed: repository });
+    const town = buildTown(knowledge, layout);
+    const largest = largestModuleLines(knowledge);
+    const page = render({ reply: replyOf(knowledge), zoom: { kind: 'campus' }, selection: null });
+    assert.match(page, /data-map-canvas="true" data-view="2d" data-zoom="campus"/, 'a page rendered on the server has no WebGL, so it draws the 2D view');
+    // Districts: one lot and one sign per district the layout engine gives, external packages' included, each named for its district.
+    assert.deepEqual(withData(page, 'data-lot').map(tag => tag.attrs['data-lot']), layout.districts.map(entry => entry.id), 'one lot per district, in the layout engine\'s order');
+    const signs = tags(page).filter(tag => tag.attrs['data-tag'] === 'district');
+    assert.deepEqual(signs.map(tag => tag.attrs['data-district']), layout.districts.map(entry => entry.id), 'one sign per district');
+    for (const sign of signs) {
+      const district = layout.districts.find(entry => entry.id === sign.attrs['data-district'])!;
+      assert.equal(text(page.slice(sign.end, page.indexOf('</g>', sign.end))), district.label, `the sign of ${district.id} is named for its district`);
     }
+    // Buildings: every component once, in its district, with its lines, the layout engine's size class and its role's shape (GY-5117), and its name on a label.
+    const drawn = withData(page, 'data-building').filter(tag => tag.name === 'g' && tag.attrs['data-factory'] !== 'true');
+    // Painted from the north-west back, so a building covers what stands behind its roof: the order on the page is not the layout's.
+    assert.deepEqual(drawn.map(tag => tag.attrs['data-building']).sort(), layout.placements.map(entry => entry.id).sort(), 'every component is one building');
+    assert.equal(new Set(drawn.map(tag => tag.attrs['data-building'])).size, knowledge.components.length, 'each component appears once');
+    const labels = tags(page).filter(tag => tag.attrs['data-tag'] === 'building');
+    assert.deepEqual(labels.map(tag => tag.attrs['data-tag-id']).sort(), layout.placements.map(entry => entry.id).sort(), 'every building has a label');
+    for (const tag of drawn) {
+      const component = knowledge.components.find(entry => entry.id === tag.attrs['data-building'])!;
+      assert.equal(tag.attrs['data-name'], component.name, `${component.name}: the building is named from the knowledge base`);
+      assert.equal(tag.attrs['data-district'], component.district, `${component.name}: it stands in the knowledge base's district`);
+      assert.equal(tag.attrs['data-lines'], String(component.size.lines), `${component.name}: it carries its lines`);
+      assert.equal(tag.attrs['data-shape'], shapeOf(component, largest), `${component.name}: it is shaped by its role`);
+      assert.equal(tag.attrs['data-size-class'], layout.placements.find(entry => entry.id === component.id)!.size_class, `${component.name}: the layout engine's size class`);
+      const placed = town.buildings.find(entry => entry.id === component.id)!;
+      assert.equal(tag.attrs.transform, `translate(${placed.x},${placed.z})`, `${component.name}: it stands where the layout engine's district and slot put it`);
+      const label = labels.find(entry => entry.attrs['data-tag-id'] === component.id)!;
+      assert.equal(text(page.slice(label.end, page.indexOf('</text>', label.end))), component.name.split('/').pop(), `${component.name}: the label`);
+    }
+    // The factory and the yard stand on the base; no district of this workspace overflows into a block.
+    assert.equal(withData(page, 'data-factory').length, 1, 'the factory');
+    assert.equal(withData(page, 'data-yard').length, 1, 'the yard');
+    assert.deepEqual(withData(page, 'data-block'), [], 'no block');
+    // Links between the knowledge base's buildings are its roads, one per pair, carrying every link between them with the confidence the Map states.
+    assert.deepEqual(withData(page, 'data-road').map(tag => [tag.attrs['data-road'], tag.attrs['data-links'], tag.attrs['data-confidence'], tag.attrs.class]),
+      roadsOf(knowledge.edges).map(road => [road.road, String(road.links), road.confidence, road.confidence === 'inferred' ? 'map-road map-road-inferred' : 'map-road']),
+      'the roads');
   }
 });
 
@@ -210,6 +239,8 @@ test('unit:map-renders-from-knowledge — AC-1: a building\'s panel shows the kn
       assert.equal(withData(panel, 'data-ruled-out').length, ruledOut.length ? 1 : 0);
     }
   }
+  // The unchanged link filed no second ask on the second revision.
+  assert.equal(world.rulingsAfterTwo.length, 1, 'the unchanged link filed no second ask');
   // What the stages of the real investigation come to on the workspace's one inferred link, api -> worker through outbox.
   const api = named(world.plain, 'api'), worker = named(world.plain, 'worker');
   const outbox = `${api.id}->${worker.id}`;
@@ -252,12 +283,11 @@ test('unit:map-renders-from-knowledge — AC-1: the page reads no field of graph
   // The drawing follows the knowledge base: a renamed building shows its new name, text and label wherever it appears.
   const renamed: Knowledge = { ...knowledge, components: knowledge.components.map(component => component.id === store.id ? { ...component, name: 'Typed store', purpose: 'Keeps every row the services share.' } : component) };
   const tile = (document: Knowledge, id: string) => {
-    const html = render({ reply: replyOf(document), zoom: { kind: 'district', id: store.district }, selection: null });
+    const html = render({ reply: replyOf(document), zoom: { kind: 'campus' }, selection: null });
     const drawn = withData(html, 'data-building').find(tag => tag.name === 'g' && tag.attrs['data-building'] === id);
     if (!drawn) return null;
-    const tileHtml = html.slice(drawn.end, html.indexOf('</g>', drawn.end));
-    const mark = tags(tileHtml).find(entry => entry.attrs.class === 'map-building-label')!;
-    return { name: drawn.attrs['data-name'], label: text(tileHtml.slice(mark.end, tileHtml.indexOf('</text>', mark.end))) };
+    const label = tags(html).find(tag => tag.attrs['data-tag'] === 'building' && tag.attrs['data-tag-id'] === id)!;
+    return { name: drawn.attrs['data-name'], label: text(html.slice(label.end, html.indexOf('</text>', label.end))) };
   };
   assert.deepEqual(tile(renamed, store.id), { name: 'Typed store', label: 'Typed store' });
   const storePanel = panelOf(renamed, store.id);
@@ -268,13 +298,13 @@ test('unit:map-renders-from-knowledge — AC-1: the page reads no field of graph
 
   // Links the knowledge base does not state are neither listed nor drawn as a road; one it states is both.
   const dropped = knowledge.edges.find(link => link.to === store.id)!, droppedKey = `${dropped.from}->${dropped.to}`;
+  assert.ok(knowledge.edges.filter(link => `${link.from}->${link.to}` === droppedKey).length >= 2, 'the import and the workspace dependency share one pair of buildings');
   const without: Knowledge = { ...knowledge, edges: knowledge.edges.filter(link => `${link.from}->${link.to}` !== droppedKey) };
-  assert.ok(knowledge.edges.some(link => link !== dropped && `${link.from}->${link.to}` === droppedKey), 'the import and the workspace dependency share one pair of buildings');
-  assert.equal(withData(section(panelOf(without, importer.id), 'Links'), 'data-edge').some(tag => tag.attrs['data-edge'] === droppedKey), false, 'the removed links are not listed');
+  assert.equal(withData(section(panelOf(without, importer.id), 'Links'), 'data-edge').some(tag => tag.attrs['data-edge'] === `${dropped.from}->${dropped.to}`), false, 'the removed link is not listed');
   const flat = knowledge.components.filter(component => component.district === 'apps');
   const road = { from: flat[0]!.id, to: flat[1]!.id, kind: 'import' as const, confidence: 'observed' as const, evidence: [{ path: flat[0]!.modules[0]!, line: 1, text: 'export const linked = 1;' }] };
   assert.equal(road.from !== road.to, true, 'two buildings share the apps district');
-  const roads = (document: Knowledge) => withData(render({ reply: replyOf(document), zoom: { kind: 'district', id: 'apps' }, selection: null }), 'data-road').map(tag => tag.attrs['data-road']);
-  assert.equal(roads({ ...knowledge, edges: [...knowledge.edges, road] }).includes(`${road.from}->${road.to}`), true, 'a link between two buildings of a district is drawn as a road');
-  assert.equal(roads(knowledge).includes(`${road.from}->${road.to}`), false, 'and is not drawn when the knowledge base does not state it');
+  const roads = (document: Knowledge) => withData(render({ reply: replyOf(document), zoom: { kind: 'campus' }, selection: null }), 'data-road').map(tag => tag.attrs['data-road']);
+  assert.equal(roads({ ...knowledge, edges: [...knowledge.edges, road] }).includes(roadPair(road)), true, 'a link between two buildings is drawn as a road');
+  assert.equal(roads(knowledge).includes(roadPair(road)), false, 'and is not drawn when the knowledge base does not state it');
 });

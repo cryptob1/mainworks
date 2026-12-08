@@ -1,6 +1,7 @@
 // Concern: GY-3835, GY-3865, GY-4292, GY-4314, GY-4591, GY-4636, GY-5043 — launch one headless planner session to draft up to three
 // unreleased items (why + simplest) when waiting drafts plus ready items fall below plannerDraftBuffer with free builder slots (or the
 // empty-board alarm holds 30m) and no draft was filed within the active cooldown (30m when freeSlots > 0, ready + releasable < plannerDraftBuffer and draftsAwaiting < maxPlannerDrafts, 2h otherwise).
+import { schedulesPaused } from '../master/profiles.js';
 import type { GateRecord } from '../batch-gate.js';
 import type { Cycle } from './cycle.js';
 import { consumePlannerRunRequest } from './state.js';
@@ -15,7 +16,6 @@ import { liveRun } from '../runner/registry.js';
 const minuteMs = 60_000, hourMs = 60 * minuteMs;
 const plannerHoldMs = 30 * minuteMs, plannerCooldownMs = 2 * hourMs, plannerMaxBackoffMs = 24 * hourMs, deliveredWindowMs = 7 * 24 * hourMs;
 const plannerKey = 'planner', maxPlannerDrafts = 3, maxSlotPlannerDrafts = 8, openTitleMax = 120, openSectionMax = 24_000;
-export const defaultPlannerWipCap = 25;
 export const defaultPlannerDraftBuffer = supplyLowWater;
 const plannerBackoffMs = (failures: number) => failures <= 1 ? plannerHoldMs : Math.min(plannerMaxBackoffMs, plannerCooldownMs * 2 ** Math.min(failures - 1, 10));
 /** GY-4601: asks for and keeps up to min(free builder slots + 2, 8) drafts when freeSlots is given, else 3. */
@@ -258,7 +258,8 @@ export function plannerStep(
   if (launcher.busy(plannerKey) || liveRun(plannerKey)) return;
   const runRequest = consumePlannerRunRequest(config);
   if (runRequest) { log(`[mainworks-master] cycle ${state.cycle}: planner run requested by ${runRequest.requestedBy}`); if (state.planner) state.planner = { ...state.planner, nextAt: null, requestedBy: runRequest.requestedBy }; }
-  const start = effects.planner; if (!start || config.run.planner?.enabled === false) return;
+  // GY-5165: paused schedules hold the planner; a run the Lead asks for still starts.
+  const start = effects.planner; if (!start || config.run.planner?.enabled === false || (!runRequest && schedulesPaused(config.run, clock))) return;
   const work = snapshot.work, open = work.filter(item => item.stage !== 'done'), alarmSince = emptyBoardAlarmSince(state);
   const buffer = plannerBufferStatus(open, clock, config.run.plannerDraftBuffer), { drafts: draftsAwaiting, ready: readyCount } = buffer;
   if (draftsAwaiting >= maxPlannerDrafts) return;
@@ -269,8 +270,7 @@ export function plannerStep(
   const cooldownMs = freeSlots > 0 && readyCount + releasableCount < buffer.min && draftsAwaiting < maxPlannerDrafts ? plannerHoldMs : plannerCooldownMs;
   const since = (when: string | null | undefined) => when ? clock - Date.parse(when) : Infinity;
   if (!runRequest && (work.some(item => isPlannerDraft(item) && since(item.createdAt) < cooldownMs) || since(prior?.filedAt) < cooldownMs || since(prior?.nextAt) < 0 || (!prior?.result.startsWith('Interrupted:') && since(prior?.at) < plannerHoldMs))) return;
-  const at = new Date(clock).toISOString(), priorFiledAt = state.planner?.filedAt ?? null, priorFailures = state.planner?.failures ?? 0, wipCap = config.run.plannerWipCap ?? defaultPlannerWipCap;
-  if (open.length > wipCap) { void finish(at, priorFiledAt, priorFailures, { skipped: `open WIP ${open.length} exceeds cap ${wipCap}` }, runRequest?.requestedBy); return; }
+  const at = new Date(clock).toISOString(), priorFiledAt = state.planner?.filedAt ?? null, priorFailures = state.planner?.failures ?? 0;
   const input: PlannerInput = {
     brief: state.projectMemory.brief?.markdown ?? null, openTitles: open.map(itemLabel),
     deliveredTitles: recentlyDeliveredTitles(work, clock), closedDrafts: recentlyClosedDrafts(work, clock), closedItems: recentlyClosedItems(work, clock),

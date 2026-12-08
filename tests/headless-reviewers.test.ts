@@ -97,6 +97,11 @@ async function configure(entries: { name: string; kind: string; failure?: string
       // The only substitute is the model executable. It records its actual argv, home and namespace.
       writeFile(join(bin, entry.kind === 'cursor' ? 'cursor-agent' : entry.kind), `#!/bin/sh
 for a in "$@"; do
+  case "$a" in
+    *MAINWORKS_SHELL_CHECK*)
+      ${failure ? `printf '%s\\n' ${shellQuote(failure)} >&2; exit 1` : `printf '%s\\n' "$MAINWORKS_SHELL_CHECK"; exit 0`}
+      ;;
+  esac
   if [ "$a" = "Reply with the single word OK." ]; then
     ${failure ? `printf '%s\\n' ${shellQuote(failure)} >&2; exit 1` : `printf 'OK\\n'; exit 0`}
   fi

@@ -39,7 +39,7 @@ async function fixture(config: object) {
   return { ...yard, ports, results, run };
 }
 
-test('integration:feature-map-fault-fails-only-its-case — a command repository gates without serve; placeholder onboarding still holds', async () => {
+test('integration:feature-map-fault-fails-only-its-case — a command repository gates without serve; placeholder onboarding is a base break', async () => {
   // Like Huck: no e2e.serve, but a delivery application serves the command cases.
   const yard = await fixture({ delivery: { mode: 'local', applications: [{ id: 'app', kind: 'node', directory: 'app', start: 'node app.cjs' }], cases: { write: 'app' } } });
   const record = yard.bootstrap();
@@ -51,10 +51,16 @@ test('integration:feature-map-fault-fails-only-its-case — a command repository
   for (const name of ['written', 'removed']) assert.equal(await readFile(join(yard.coordinator, name), 'utf8'), 'executed\n');
   assert.equal(existsSync(join(yard.coordinator, 'temporary')), false);
 
+  // GY-5071: a placeholder serve already on the verified commit is a base break: the feature-map case fails alone,
+  // is filed once as known red, and the gate verifies without holding Builders.
   const placeholder = await fixture({ e2e: { serve: onboardingServe } });
-  const held = placeholder.bootstrap();
-  assert.equal((await runGate(placeholder.ports, held)).outcome, 'held');
-  assert.ok(held.held);
+  const base = placeholder.bootstrap();
+  const outcome = await runGate(placeholder.ports, base);
+  assert.equal(outcome.outcome, 'verified', JSON.stringify(outcome));
+  assert.ok(outcome.outcome === 'verified' && outcome.knownRed.includes('e2e:mainworks-feature-map'), JSON.stringify(outcome));
+  assert.equal(base.held, null);
+  assert.equal(base.verified, placeholder.tip);
+  assert.ok(base.filed?.['known-red:e2e:mainworks-feature-map']?.item, JSON.stringify(base.filed));
   const fault = placeholder.results.flat().find(entry => entry.case === 'mainworks-feature-map');
   assert.equal(fault?.failed, 1);
   assert.match(fault?.failingStep ?? '', /Placeholder serve/);

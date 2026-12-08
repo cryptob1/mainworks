@@ -12,7 +12,7 @@ const now = Date.parse('2026-11-29T18:00:00Z');
 const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
 const brief = ['## Problem', 'Idle line.', '', '## Current bets', '- Bet A', '- Bet B', '', '## Open questions', '- Q1'].join('\n');
 const flow = (hours: number): FlowNumbers => ({
-  hours, attempts: 12, attemptsPerHour: 2, merges: 6, mergesPerHour: 1, firstPassYield: 0.5,
+  goalMergesPerDay: 0, goalChainLeadMinutes: null, hours, attempts: 12, attemptsPerHour: 2, merges: 6, mergesPerHour: 1, firstPassYield: 0.5,
   rework: { review: 2, 'merge trial': 1 } as FlowNumbers['rework'], reviewReasons: [], stations: {} as FlowNumbers['stations'],
   flakyChecks: [{ check: 'tests/flaky.test.ts', count: 2, assertion: 'expected 1' } as FlowNumbers['flakyChecks'][number], { check: 'tests/f2.test.ts', count: 1 } as FlowNumbers['flakyChecks'][number]],
   trialFailures: [

@@ -287,13 +287,13 @@ export async function recordBrokenAccount(config: Pick<MasterConfig, 'credential
   await client.observe({ host: config.hostId, observations: [{ account, quota: { loggedIn: true, state: 'broken', usage: [], resetsAt: null, reason: reason.slice(0, 500), since: new Date(now).toISOString() } }] });
 }
 
-/** GY-5055: a session's shell failed before running commands, so every account of its runtime on its host is broken until a live check runs a shell command. */
-export async function recordRuntimeBroken(config: Pick<MasterConfig, 'credentialFile'> & Partial<Pick<MasterConfig, 'url' | 'hostId'>>, account: string, line: string, registry?: Pick<FleetClient, 'observe' | 'document'>, now = Date.now()) {
+/** GY-5055: a session's shell failed before running commands (or, GY-5260, its runtime binary could not be started), so every account of its runtime on its host is broken until a live check passes. */
+export async function recordRuntimeBroken(config: Pick<MasterConfig, 'credentialFile'> & Partial<Pick<MasterConfig, 'url' | 'hostId'>>, account: string, line: string, registry?: Pick<FleetClient, 'observe' | 'document'>, now = Date.now(), prefix = shellFailurePrefix) {
   const client = registry ?? (config.url ? httpFleetClient({ url: config.url, credentialFile: config.credentialFile }) : null);
   if (!client?.observe || !config.hostId) throw new Error('Holding a broken runtime requires the control-plane registry');
   const accounts = (await client.document()).accounts, failed = accounts.find(entry => entry.name === account);
   if (!failed) return;
-  const quota = { loggedIn: true, state: 'broken' as const, usage: [], resetsAt: null, reason: `${shellFailurePrefix}${line}`.slice(0, 500), since: new Date(now).toISOString() };
+  const quota = { loggedIn: true, state: 'broken' as const, usage: [], resetsAt: null, reason: `${prefix}${line}`.slice(0, 500), since: new Date(now).toISOString() };
   await client.observe({ host: failed.credential.host, observations: accounts.filter(entry => entry.runtime === failed.runtime && entry.credential.host === failed.credential.host).map(entry => ({ account: entry.name, quota })) });
 }
 

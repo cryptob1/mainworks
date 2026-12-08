@@ -15,8 +15,12 @@ const slots = built ? await import(pathToFileURL(built).href)
 const [command, ...args] = process.argv.slice(2);
 const plan = slots.wrappedCommand(command, args);
 if (!plan.real) { console.error(`mainworks: ${command} is not on PATH`); process.exit(127); }
-const held = plan.heavy ? await slots.sessionVerificationSlot(`${command} ${args.join(' ')}`.trim()) : null;
+const held = plan.heavy || plan.affected
+  ? await slots.sessionVerificationSlot(`${command} ${args.join(' ')}`.trim(), process.env, undefined, { offload: plan.affected, local: plan.heavy })
+  : null;
 const env = { ...process.env, PATH: plan.path, ...(held || process.env[slots.heldVariable] ? { [slots.heldVariable]: '1' } : {}) };
+// GY-5187: in a session, test:affected runs on the test machine the slot names, else here.
+if (plan.affected && plan.session) env[slots.verificationHostVariable] = held?.host ?? '';
 const child = spawn(plan.real, args, { stdio: 'inherit', env });
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal));
 child.on('error', error => { console.error(error.message); held?.release(); process.exit(127); });

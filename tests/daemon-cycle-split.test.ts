@@ -90,9 +90,10 @@ test('unit:daemon-cycle-split — one cycle closes the ended session, dispatches
   assert.ok(done(state, 'close').some(detail => detail.startsWith('Closed w1-principal:1 (pane p3)')));
   assert.ok(done(state, 'dispatch').some(detail => detail.startsWith('Dispatched GY-1 to w1')));
 
-  // Cycle 2, six hours on: the launched Lead is visible and idle, so it is woken on its heartbeat; the settled close and dispatch are not repeated.
+  // Cycle 2, an hour on: the launched Lead is visible and idle, so it is woken on its heartbeat; the settled close and dispatch are not repeated.
+  // (GY-5304: six hours on it would be past its rotation interval and relaunched instead; tests/lead-login-expired-relaunch-e2e.test.ts covers that.)
   visible = [{ name: config.masterAgentName, pane_id: 'pm', agent_status: 'idle' }];
-  now = start + 6 * 3_600_000;
+  now = start + 3_600_000;
   const second = await runCycle(config, state, effects, () => now);
   assert.deepEqual(second.metrics.steps, steps);
   assert.deepEqual(wakes.map(wake => wake.target), ['pm']);
@@ -144,7 +145,8 @@ test('unit:daemon-cycle-split — each person\'s dispatch scope runs the extract
     }),
   });
   const state = loopState(config);
-  state.master = { ...state.master, agentName: config.masterAgentName, pane: 'p0', startedAt: iso(start - 6 * 3_600_000) };
+  // GY-5304: under its rotation interval, so the install Lead is neither rotated nor, with no movable work, woken.
+  state.master = { ...state.master, agentName: config.masterAgentName, pane: 'p0', startedAt: iso(start - 3_600_000) };
 
   await runCycle(config, state, effects, () => now);
   assert.deepEqual(dispatched, ['GY-7:w1'], 'alice\'s item is dispatched under her scope');
@@ -154,7 +156,7 @@ test('unit:daemon-cycle-split — each person\'s dispatch scope runs the extract
   assert.ok(!state.actions['master:launch'], 'the visible install Lead is not launched');
   assert.equal(state.master.pane, 'p0', 'her launch leaves the install Lead\'s state alone');
 
-  now = start + 6 * 3_600_000;
+  now = start + 3_600_000;
   await runCycle(config, state, effects, () => now);
   assert.deepEqual(woken, ['pane-alice'], 'her visible Lead is woken on its heartbeat and the install Lead, with no movable work, is not');
   assert.equal(state.personalMasters.alice?.lastWake?.heartbeat, true);

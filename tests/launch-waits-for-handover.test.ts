@@ -27,7 +27,7 @@ test('integration:launch-waits-for-handover — a CLI launched while the server 
     return response.end(JSON.stringify({ key: 'GY-1', commit: served }));
   }, t);
   // Only this test's settings: a worker session's own MAINWORKS_*/MAINWORKS_* would point elsewhere.
-  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(MAINWORKS|MAINWORKS)_/.test(name))), MAINWORKS_TOKEN: 'test-only', MAINWORKS_URL: url };
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^MAINWORKS_/.test(name))), MAINWORKS_TOKEN: 'test-only', MAINWORKS_URL: url };
 
   // GY-5066: the switch waits for its 5 s and for the launcher to report it is waiting (its first
   // `release handover: retry` line), so a CLI that takes over 5 s to start still meets the other commit.

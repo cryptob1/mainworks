@@ -100,7 +100,7 @@ test('e2e:first-run-start-task — step 3 starts the first task from a small iss
     await api('first-run/issues', coordinatorToken, { issues });
 
     await page.setViewportSize({ width: 1280, height: 900 });
-    await signIn(page, '', adminToken);
+    await signIn(page, '#overview', adminToken);
     await page.locator('.overview-more summary').click();
     await page.getByRole('button', { name: 'Onboarding', exact: true }).click();
 

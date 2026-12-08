@@ -23,6 +23,18 @@ export const removedGateSchema = z.object({
   at: z.string(),
 }).strict();
 
+/** GY-5235: a review nit counted across items by normalised text and path area; at the third item it becomes an automatic-check item, and once delivered it is no longer recorded. */
+export const memoryNitSchema = z.object({
+  id: z.string(),
+  area: z.string(),
+  normalized: z.string(),
+  text: z.string(),
+  items: z.array(z.string()).max(20).default([]),
+  at: z.string(),
+  filedAs: z.string().optional(),
+  enforcedAt: z.string().optional(),
+}).strict();
+
 export const memoryChangeSchema = z.object({
   key: z.string(),
   sha: z.string(),
@@ -55,4 +67,5 @@ export const projectMemorySchema = z.object({
   changes: z.array(memoryChangeSchema).max(100).default([]),
   brief: productBriefSchema.nullable().default(null),
   removedGates: z.array(removedGateSchema).max(100).optional(),
+  nits: z.array(memoryNitSchema).max(200).optional(),
 });

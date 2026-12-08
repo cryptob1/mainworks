@@ -17,6 +17,8 @@ export function deliveryStatus(serving: Pick<ServingReport, 'main' | 'pending'>,
       at: flight?.startedAt ?? outcome?.finishedAt ?? null,
       reason: gate?.held?.reason ?? outcome?.reason ?? null,
       cases: outcome?.cases ?? {},
+      // GY-5119: main is red from a failed, reverted or held batch until the gate verifies main again; a run in flight keeps the last verdict.
+      red: !!gate?.held || outcome?.outcome === 'reverted' || outcome?.outcome === 'error' || outcome?.outcome === 'held',
     },
   };
 }

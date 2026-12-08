@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { defaultChildRun } from '../child-runner.js';
-import { countByRunner, countProofCases } from '../proof-runner.js';
+import { countByRunner, countProofCases, wrapReport } from '../proof-runner.js';
 import { mechanicalProof } from '../model/dispatch.js';
 import type { CliCommand } from './registry.js';
 import { abnormalTestExit, isolatedTestEnvironment, reserveTestPorts, testPortEnvironment, type ReserveOptions } from './test-isolation.js';
@@ -88,6 +88,10 @@ async function proofFiles(root: string, proof: string) {
   return named;
 }
 
+export interface RemoteVerifyRunner {
+  run: (argv: string[], options?: { base?: string; changedTests?: { status: string; path: string }[] }) => Promise<{ stdout: string; stderr: string; status: number | null; signal: NodeJS.Signals | null; error?: Error }>;
+}
+
 /**
  * Run one proof's cases in `root` and count what the TAP stream, else the repository's runner, says about them. The proof's test
  * files run whole, and its cases are the ones whose title begins with the proof name: narrowing the
@@ -95,18 +99,32 @@ async function proofFiles(root: string, proof: string) {
  * producer then has to explain away. The run gets the suite's isolation (test-isolation.ts): this
  * session's credentials withheld and a window of free ports held for it alone.
  */
-export async function runProof(root: string, proof: string, files: string[], ports: ReserveOptions = {}): Promise<Pick<ProofRun, 'result' | 'executed' | 'failed' | 'skipped' | 'files' | 'abnormal'>> {
-  const reservation = await reserveTestPorts(ports);
-  const spawn = (command: string, args: string[]) => spawnSync(command, args, { cwd: root, encoding: 'utf8', env: isolatedTestEnvironment(process.env, testPortEnvironment(reservation.base)), maxBuffer: 64 * 1024 * 1024 });
-  const scratch = await mkdtemp(join(tmpdir(), 'mainworks-proof-'));
+export async function runProof(root: string, proof: string, files: string[], ports: ReserveOptions = {}, remote?: { runner: RemoteVerifyRunner; base?: string; changedTests?: { status: string; path: string }[] }): Promise<Pick<ProofRun, 'result' | 'executed' | 'failed' | 'skipped' | 'files' | 'abnormal'>> {
+  const reservation = remote ? null : await reserveTestPorts(ports);
+  const spawn = (command: string, args: string[]) => remote
+    ? remote.runner.run([command, ...args], { base: remote.base, changedTests: remote.changedTests })
+    : Promise.resolve(spawnSync(command, args, { cwd: root, encoding: 'utf8', env: isolatedTestEnvironment(process.env, testPortEnvironment(reservation!.base)), maxBuffer: 64 * 1024 * 1024 }));
+  // GY-5187: a test machine shares no directory with this one, so its runner writes its report in the container's /tmp and prints it between marker lines; this machine reads it back from the step's output.
+  const reports = new Map<string, string>();
+  const runner = async (command: string, args: string[]) => {
+    if (!remote) return spawn(command, args);
+    const wrapped = wrapReport(command, args), ran = await remote.runner.run(wrapped.argv, { base: remote.base, changedTests: remote.changedTests });
+    const xml = wrapped.read(ran.stdout);
+    if (wrapped.report && xml !== null) reports.set(wrapped.report, xml);
+    return ran;
+  };
+  const scratch = remote ? '/tmp' : await mkdtemp(join(tmpdir(), 'mainworks-proof-'));
   try {
     const needsTsx = files.some(file => /\.(ts|mts)$/.test(file));
     const cssHook = join(root, 'tests', 'helpers', 'ignore-css.mjs');
-    const run = files.length ? spawn(process.execPath, [...(needsTsx ? ['--import', import.meta.resolve('tsx'), ...(existsSync(cssHook) ? ['--import', pathToFileURL(cssHook).href] : [])] : []), '--test', '--test-reporter=tap', ...files]) : null;
+    const node = remote ? 'node' : process.execPath;
+    const tsxArg = remote ? 'tsx' : import.meta.resolve('tsx');
+    const cssArg = remote ? './tests/helpers/ignore-css.mjs' : pathToFileURL(cssHook).href;
+    const run = files.length ? await spawn(node, [...(needsTsx ? ['--import', tsxArg, ...(existsSync(cssHook) ? ['--import', cssArg] : [])] : []), '--test', '--test-reporter=tap', ...files]) : null;
     const tap = String(run?.stdout ?? ''), { executed, failed, skipped } = countProofCases(tap, proof);
     // GY-3170: what TAP counted nothing for, the repository's own runner counts, as the merge trial does.
     if (!executed && !skipped) {
-      const counted = (await countByRunner({ root, proofs: [proof], scratch, runner: async (command, args) => spawn(command, args), git: defaultChildRun }))[proof];
+      const counted = (await countByRunner({ root, proofs: [proof], scratch, runner, ...(remote ? { readReport: async (report: string) => reports.get(report) ?? null } : {}), git: defaultChildRun }))[proof];
       if (counted) return { result: counted.executed > 0 && counted.failed === 0 && counted.skipped === 0 ? 'pass' : 'fail', executed: counted.executed, failed: counted.failed, skipped: counted.skipped, files: counted.files, ...(counted.reason ? { abnormal: counted.reason } : {}) };
     }
     if (!run) return { result: 'fail', executed: 0, failed: 0, skipped: 0, files };
@@ -114,7 +132,7 @@ export async function runProof(root: string, proof: string, files: string[], por
     // result. A run that did not end normally — a hook, the file or the process failing — passes none.
     const abnormal = run.error ? `the test process could not run: ${run.error.message}` : abnormalTestExit(tap, run.status, run.signal);
     return { result: !abnormal && executed > 0 && failed === 0 && skipped === 0 ? 'pass' : 'fail', executed, failed, skipped, files, ...(abnormal ? { abnormal } : {}) };
-  } finally { reservation.release(); await rm(scratch, { recursive: true, force: true }); }
+  } finally { reservation?.release(); if (!remote) await rm(scratch, { recursive: true, force: true }); }
 }
 
 /**
@@ -200,7 +218,7 @@ async function exerciseIn(prepared: NonNullable<Awaited<ReturnType<typeof baseTr
  * without the declaration it would return a head the producer accepts (GY-1240). A declared proof
  * is not run against the base; the declaration is recorded for the reviewer to check.
  */
-export async function verifyWorkingTree(work: { key: string; criteria: Criterion[] }, root: string, now = () => new Date(), options: { baseBranch?: string; preserves?: string[]; ports?: ReserveOptions } = {}): Promise<VerifyRecord> {
+export async function verifyWorkingTree(work: { key: string; criteria: Criterion[] }, root: string, now = () => new Date(), options: { baseBranch?: string; preserves?: string[]; ports?: ReserveOptions; remote?: RemoteVerifyRunner } = {}): Promise<VerifyRecord> {
   const { runnable, outstanding } = classifyProofs(work.criteria);
   const preserves = [...new Set(options.preserves ?? [])];
   const unknown = preserves.filter(proof => !runnable.some(entry => entry.proof === proof));
@@ -212,7 +230,7 @@ export async function verifyWorkingTree(work: { key: string; criteria: Criterion
   const ran: { run: ProofRun; files: string[] }[] = [];
   for (const entry of runnable) {
     const files = await proofFiles(root, entry.proof);
-    const result = await runProof(root, entry.proof, files, ports);
+    const result = await runProof(root, entry.proof, files, ports, options.remote ? { runner: options.remote } : undefined);
     // The proof's own cases decide its criterion (GY-853): a failed, skipped or unexecuted case is
     // the item's own test failing and blocks, wherever its file sits. When every case of the proof
     // passed but the run still did not complete normally, the failure lies in the rest of the run —
@@ -231,7 +249,16 @@ export async function verifyWorkingTree(work: { key: string; criteria: Criterion
   if (!judged.length) return written(root, { key: work.key, head, clean, at: now().toISOString(), ran: ran.map(({ run }) => run), outstanding, ...(preserves.length ? { preserves } : {}) });
   if (!base) indeterminate(`no base to measure the change from: refs/remotes/origin/${options.baseBranch ?? 'main'} could not be resolved here`);
   else if (failedOnHead.length) indeterminate(`not run against the base: ${failedOnHead.join(', ')} failed on HEAD, so verify fails regardless`);
-  else {
+  else if (options.remote) {
+    const changes = changedFiles(root, base), reverted = changes.filter(change => !testSide(change.path)).map(change => change.path);
+    const changedTests = changes.filter(change => testSide(change.path));
+    if (reverted.length) for (const { run, files } of judged) {
+      const exercised = await runProof(root, run.proof, files, ports, { runner: options.remote, base, changedTests });
+      const exercise: BaseExercise = { base, result: exercised.result, executed: exercised.executed, reverted, ...(exercised.abnormal ? { abnormal: exercised.abnormal } : {}) };
+      run.exercise = exercise;
+      if (exercise.result === 'pass') run.unexercised = `${run.proof} does not exercise ${run.criteria.join(', ')}: it also passed against the base ${base.slice(0, 12)} with this change's tests and ${exercise.reverted.length} changed file(s) reverted (${exercise.reverted.slice(0, 5).join(', ')}${exercise.reverted.length > 5 ? ', …' : ''}), so it checks nothing the change adds; a producer would record it as not exercising its criterion. Bind a proof whose cases fail without the change, or, when the proof guards behaviour that predates the change, declare it with --preserves ${run.proof}`;
+    }
+  } else {
     const prepared = await baseTree(root, base);
     try {
       if (prepared) for (const { run, files } of judged) {

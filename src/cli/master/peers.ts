@@ -14,16 +14,24 @@ type Peer = NonNullable<import('../../master/profiles.js').MasterConfig['peers']
 /** One write's Idempotency-Key, from what it writes: a send retried after its response was lost replays the stored copy instead of storing a second. */
 const keyOf = (body: unknown) => createHash('sha256').update(JSON.stringify(body)).digest('hex').slice(0, 36);
 
-/** One call to a peer install as the reporter identity it issued this one; an unreachable or refusing peer is named. */
+/** GY-5164: how long a peer call keeps retrying a dropped or refused connection — a peer's server restarting mid-request — and the pause between tries. */
+export const peerRetry = { windowMs: 60_000, pauseMs: 2_000 };
+
+/** One call to a peer install as the reporter identity it issued this one. A dropped connection is retried for {@link peerRetry} (the Idempotency-Key makes a resent write replay, not store twice); a refusal fails at once. */
 async function peerCall(peer: Peer, path: string, body?: unknown) {
   const token = await readCredentialFile(peer.tokenFile);
+  const deadline = Date.now() + peerRetry.windowMs;
   let response: Response;
-  try {
-    response = await fetch(`${peer.url.replace(/\/+$/, '')}/api/${path}`, { method: body === undefined ? 'GET' : 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...(body === undefined ? {} : { 'Idempotency-Key': keyOf(body) }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(10_000) });
-  } catch (error) {
-    const cause = (error as { cause?: { code?: string } }).cause?.code ?? (error instanceof Error ? error.message : String(error));
-    throw new Error(`Peer ${peer.name} at ${peer.url} is unreachable (${cause}); nothing was sent or stored`);
+  for (let tries = 1; ; tries++) {
+    try {
+      response = await fetch(`${peer.url.replace(/\/+$/, '')}/api/${path}`, { method: body === undefined ? 'GET' : 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...(body === undefined ? {} : { 'Idempotency-Key': keyOf(body) }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(10_000) });
+      break;
+    } catch (error) {
+      const cause = (error as { cause?: { code?: string } }).cause?.code ?? (error instanceof Error ? error.message : String(error));
+      if (Date.now() + peerRetry.pauseMs >= deadline) throw new Error(`Peer ${peer.name} at ${peer.url} is unreachable after ${tries} tries over ${Math.round(peerRetry.windowMs / 1000)} s (last error ${cause}); try again later, resending is safe`);
+      await new Promise(resolve => setTimeout(resolve, peerRetry.pauseMs));
+    }
   }
   const text = await response.text();
   if (!response.ok) throw new Error(`Peer ${peer.name} refused it (${response.status}): ${text.slice(0, 300)}; nothing was stored`);

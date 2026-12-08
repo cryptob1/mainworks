@@ -60,9 +60,9 @@ test('unit:tests/where-things-run-docs.test.ts — the diagram SVG exists, names
   for (const fact of ['mainworks-master-OWNER-NAME.service', 'mainworks-deploy-OWNER-NAME.service', 'mainworks-OWNER-NAME-server-1', 'mainworks-OWNER-NAME-db-1', 'mainworks-trial-', '4310', 'YOUR HOST', 'DOCKER', 'GitHub', 'Agent providers', 'npm + GHCR', 'Your browser', 'Herdr'])
     assert.ok(svg.includes(fact), `the diagram names ${fact}`);
   // GY-3295: the Guide shows where things run as HTML panels, readable at any width, naming the same parts
-  // (test merges in plain words, not by their container name, GY-3714).
+  // (batch checks in plain words, not by their container name, GY-3714; GY-5169: the words `guide infra` uses since the per-head trial went).
   const guidePage = read('web/pages/guide.tsx');
-  for (const fact of ['mainworks-master-OWNER-NAME.service', 'mainworks-deploy-OWNER-NAME.service', 'mainworks-OWNER-NAME-server-1', 'mainworks-OWNER-NAME-db-1', 'Test merges', '4310', 'Your Linux host', 'GitHub', 'Agent providers', 'npm and GHCR', 'Your browser'])
+  for (const fact of ['mainworks-master-OWNER-NAME.service', 'mainworks-deploy-OWNER-NAME.service', 'mainworks-OWNER-NAME-server-1', 'mainworks-OWNER-NAME-db-1', 'Batch checks', '4310', 'Your Linux host', 'GitHub', 'Agent providers', 'npm and GHCR', 'Your browser'])
     assert.ok(guidePage.includes(fact), `the Guide's Where things run panels name ${fact}`);
 });
 

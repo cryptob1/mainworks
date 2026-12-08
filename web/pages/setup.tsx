@@ -28,7 +28,7 @@ export function initialView(pages: readonly string[]): string {
   if (opened !== undefined) return opened;
   const requested = requestedView(location.hash, pages);
   if (requested.hash !== location.hash) history.replaceState(null, '', `${location.pathname}${location.search}${requested.hash}`);
-  return opened = requested.view ?? 'home'; // GY-3603: an unhashed visit opens Home, which is the first-run page until work merges
+  return opened = requested.view ?? 'map'; // GY-5120: an unhashed visit opens the Map, with the Overview's bottleneck and decisions over it
 }
 
 function ItemAction({ item, onConnect }: { item: SetupItem; onConnect: () => void }) {

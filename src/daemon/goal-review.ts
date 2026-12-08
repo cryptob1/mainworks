@@ -3,7 +3,7 @@
 // The goals a deploy made live stay on the cursor until a review of them settles, so a review whose
 // launch failed is tried again rather than lost with the deploy that owed it.
 import type { Cycle } from './cycle.js';
-import { goalReviewLookbackMs, goalReviewsOwed, goalsMadeLive } from '../model/goal-review.js';
+import { goalReviewLookbackMs, goalReviewsOwed, goalsMadeLive, openItems } from '../model/goal-review.js';
 
 const running = new Set<string>();
 
@@ -34,6 +34,6 @@ export async function goalReviewStep(cycle: Pick<Cycle, 'config' | 'state' | 'ef
   if (!next || running.size) return [];
   running.add(next.goal);
   log(`[mainworks-master] cycle ${state.cycle}: goal review of "${next.goal}" launched`);
-  return [Promise.resolve().then(() => launch(next)).catch(error => log(`[mainworks-master] goal review of "${next.goal}" failed: ${error instanceof Error ? error.message : String(error)}`))
+  return [Promise.resolve().then(() => launch({ ...next, open: openItems(snapshot.work) })).catch(error => log(`[mainworks-master] goal review of "${next.goal}" failed: ${error instanceof Error ? error.message : String(error)}`))
     .finally(() => running.delete(next.goal))];
 }

@@ -1,4 +1,5 @@
-import { caseLibrary, computeTestCoverage, defineScenario, recordCaseRun, scenarios, testRunScreenshotBodyLimit, trackedCases } from '../../scenarios.js';
+import { caseLibrary, defineScenario, recordCaseRun, scenarios, testRunScreenshotBodyLimit, trackedCases } from '../../scenarios.js';
+import { computeTestCoverage } from '../../test-coverage.js';
 import { runHistory } from '../../test-runs.js';
 import { caseDirectory, casesAt, scenarioDefinition } from '../../e2e/case.js';
 import type { Engine } from '../../engine.js';

@@ -1,10 +1,12 @@
 import { test, expect } from '@playwright/test';
-import { openLivePlane, signInWithLink, signIn, answered } from './signed-in';
+import { openLivePlane, signInWithLink, signIn, answered, firstDashboardLoad } from './signed-in';
 
 test('e2e:ui-delivery — Delivery defaults to Releases with three independent facts', async ({ page, context }) => {
   const plane = await openLivePlane(context, 'ui_delivery');
   try {
+    const loaded = firstDashboardLoad(page);
     await signInWithLink(page, plane.url, 'delivery');
+    await loaded;
     await expect(page.getByRole('heading', { name: 'Delivery', exact: true })).toBeVisible();
     for (const label of ['Merged on main', 'Observed serving', 'Verified live']) {
       await expect(page.getByLabel(label, { exact: true })).toBeVisible();
@@ -32,6 +34,7 @@ test('e2e:ui-delivery — GY-5174: without healthUrl, Delivery Releases shows th
   await writeGateRecord(gateRecordPath(repo.root), gate);
   const restore = pointRepositoryRoot(repo.root);
   const plane = await openLivePlane(context, `ui_delivery_serving_${Date.now()}`, { repository: 'owner/project', gitRunner: gitRunnerFor(repo.root) });
+  await holdFirstLoad(context);
   try {
     const goal = 'SRE role in every install';
     const created = await apiOk(plane.url, operatorToken, 'work', {
@@ -45,7 +48,9 @@ test('e2e:ui-delivery — GY-5174: without healthUrl, Delivery Releases shows th
     const mergedAt = new Date(Date.now() - 60 * 60_000).toISOString();
     await plane.store.pool.query('UPDATE work_items SET document = $2 WHERE id = $1', [created.id, JSON.stringify({ ...rows[0].document, stage: 'done', stageEnteredAt: mergedAt, updatedAt: mergedAt, delivery: { mergeSha: merge1, mergedAt, authorizationRevision: 1 } })]);
 
+    const loaded = firstDashboardLoad(page);
     await signInWithLink(page, plane.url, 'delivery');
+    await loaded;
     await expect(page.getByLabel('Observed serving', { exact: true })).toContainText(servingSha.slice(0, 8));
     await expect(page.getByLabel('Verified live', { exact: true })).toContainText(servingSha.slice(0, 8));
     await go(page, 'goals');
@@ -82,6 +87,21 @@ const openFold = async (page: import('@playwright/test').Page, text: string) => 
   if (await summary.evaluate(node => !(node.parentElement as HTMLDetailsElement).open)) await summary.click();
 };
 const go = async (page: import('@playwright/test').Page, route: string) => { await page.evaluate(hash => { location.hash = hash; }, route); };
+// GY-5201: BROWSER_BURST_LATE_LOAD_MS holds sign-in's first open snapshot past expect's 5 s, as a loaded trial host does.
+async function holdFirstLoad(context: import('@playwright/test').BrowserContext) {
+  const late = Number(process.env.BROWSER_BURST_LATE_LOAD_MS ?? 0);
+  if (!late) return;
+  let delayed = false;
+  await context.route('**/api/work-snapshot', async route => {
+    const url = new URL(route.request().url());
+    if (!delayed && !url.searchParams.has('view') && !url.searchParams.has('since')) {
+      delayed = true;
+      console.log(`ui-delivery: late first load ${late} ms`);
+      await new Promise(resolve => setTimeout(resolve, late));
+    }
+    await route.fallback();
+  });
+}
 
 test('e2e:ui-delivery — health observation, passed release check, failed candidate and stale health stay distinct', async ({ page, context }, info) => {
   test.setTimeout(120_000); page.setDefaultTimeout(10_000);
@@ -110,7 +130,9 @@ test('e2e:ui-delivery — health observation, passed release check, failed candi
     await runGate(ports, gate); await writeGateRecord(gateRecordPath(repo.root), gate);
   };
   try {
+    const loaded = firstDashboardLoad(page);
     await signInWithLink(page, plane.url, 'delivery');
+    await loaded;
     await expect(page.getByLabel('Merged on main', { exact: true })).toContainText(pass.slice(0, 8));
     await expect(page.getByLabel('Merged on main', { exact: true })).toContainText('1 awaiting release');
     await expect(page.getByLabel('Observed serving', { exact: true })).toContainText(repo.head.slice(0, 8));
@@ -227,6 +249,7 @@ for (const role of ['admin', 'reader'] as const) {
       { id: 'release-builder', role: 'producer', token: 'test-release-builder' },
       { id: 'release-observer', role: 'producer', token: 'test-release-observer' },
     ] });
+    await holdFirstLoad(context);
     try {
       await releaseFixture(plane.url, repo.head);
       await apiOk(plane.url, operatorToken, 'scenarios', { body: { ...scenarioDefinition(await loadCase(repo.root, 'e2e/cases/delivery-check.json')), expectedRevision: 0 } });
@@ -238,8 +261,10 @@ for (const role of ['admin', 'reader'] as const) {
         failingStep: index % 2 ? { index: 0, name: 'Open Delivery', reason: 'Expected failed run' } : null,
         steps: [{ index: 0, name: 'Open Delivery', kind: 'http', outcome: index % 2 ? 'fail' : 'pass', output: ['Delivery response inspected'] }],
       } });
+      const loaded = firstDashboardLoad(page);
       if (role === 'admin') await signInWithLink(page, plane.url, 'delivery');
       else await signIn(page, '#delivery', 'test-viewer');
+      await loaded;
       await expect(page.getByRole('heading', { name: 'Delivery', exact: true })).toBeVisible();
       await apiOk(plane.url, operatorToken, 'scenarios/delivery-check/runs', { body: {
         revision: 1, runId: 'delivery-screenshot', baseUrl: plane.url, sha: repo.head, environment: 'local', durationMs: 10,
@@ -409,7 +434,9 @@ test('e2e:ui-delivery — 25 not-moving, 5 held and 4000 delivered at desktop an
       checkpoint: () => writeGateRecord(gateRecordPath(repo.root), gate),
     }), gate);
     await writeGateRecord(gateRecordPath(repo.root), gate);
+    const loaded = firstDashboardLoad(page);
     await signInWithLink(page, plane.url, 'delivery');
+    await loaded;
     await expect(page.getByLabel('Merged on main', { exact: true })).toContainText(repo.git('rev-parse', 'HEAD').slice(0, 8));
     await expect(page.locator('.delivery-row').first()).toContainText(/Failed|Held/);
     for (const state of ['failed', 'stale']) {

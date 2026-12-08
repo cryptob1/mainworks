@@ -12,20 +12,23 @@ import type { InvestigatorNote } from '../investigator.js';
  * src/server/architecture-rulings.ts; the knowledge base applies them (./knowledge.ts).
  */
 
-/** One investigator ask on an inferred link, as the panel and /api/investigator-asks show it. */
+/** One investigator ask on an inferred link (`subject = 'edge'`) or a component brief (`subject = 'component'`), as the panel and /api/investigator-asks show it. */
 export interface AskView {
   id: string;
   repository: string;
   /** The revision whose exported tree the investigator reads. */
   revision: string;
-  from: string;
-  to: string;
-  from_name: string;
-  to_name: string;
-  kind: string;
+  subject: 'edge' | 'component';
+  component_id: string | null;
+  component_name: string | null;
+  from: string | null;
+  to: string | null;
+  from_name: string | null;
+  to_name: string | null;
+  kind: string | null;
   table: string | null;
   fingerprint: string;
-  evidence: Evidence[];
+  evidence: Evidence[] | null;
   question: string;
   state: 'pending' | 'running' | 'answered' | 'failed';
   host: string | null;
@@ -60,8 +63,10 @@ export const evidenceFingerprint = (evidence: readonly Evidence[]) =>
   createHash('sha256').update([...new Set(evidence.map(entry => `${entry.path}\n${entry.text}`))].sort().join('\n')).digest('hex');
 
 /** Whether a ruling or ask speaks of the link `right` describes: both ends, the kind and the evidence's fingerprint. */
-export const sameKey = (left: { from: string; to: string; kind: string; fingerprint: string }, right: { from: string; to: string; kind: string; fingerprint: string }) =>
-  left.from === right.from && left.to === right.to && left.kind === right.kind && left.fingerprint === right.fingerprint;
+export const sameKey = (
+  left: { from: string | null; to: string | null; kind: string | null; fingerprint: string },
+  right: { from: string | null; to: string | null; kind: string | null; fingerprint: string },
+) => left.from !== null && left.from === right.from && left.to === right.to && left.kind === right.kind && left.fingerprint === right.fingerprint;
 export const isOpen = (ask: Pick<AskView, 'state'>) => ask.state === 'pending' || ask.state === 'running';
 
 /** The fixed question of an inferred link: both components and the evidence, and the verdict to start the answer with. */
@@ -85,5 +90,5 @@ export function investigable(document: ArchitectureDocument, rulings: readonly R
   const key = (edge: Edge) => ({ from: edge.from, to: edge.to, kind: edge.kind, fingerprint: evidenceFingerprint(edge.evidence) });
   return document.edges.filter(edge => edge.confidence === 'inferred')
     .filter(edge => !rulings.some(ruling => sameKey(ruling, key(edge))))
-    .filter(edge => !asks.some(ask => (isOpen(ask) || ask.revision === document.revision) && sameKey(ask, key(edge))));
+    .filter(edge => !asks.some(ask => ask.subject !== 'component' && (isOpen(ask) || ask.revision === document.revision) && sameKey(ask, key(edge))));
 }

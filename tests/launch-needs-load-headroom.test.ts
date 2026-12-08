@@ -135,7 +135,7 @@ test(`${proof} — an added host turned away for heat, not load, still leaves th
   const yard = await fixture({ [idle]: { cores: 8, load: 1 } });
   await yard.setLoad(idle, 8, 1, 95);
   const run = await yard.launch({ load: 10, cores: 8 });
-  assert.equal(loadRefusal(run.error), 'lead-host load 10 on 8 cores');
+  assert.equal(loadRefusal(run.error), `${idle} hot (95°C/85°C); lead-host load 10 on 8 cores`);
   assert.equal(run.claims, 0);
   const under = await yard.launch({ load: 2, cores: 8 });
   assert.equal(under.error, null, String(under.error));
@@ -153,7 +153,7 @@ test(`${proof} — the wait touches no running session, and the batch gate and m
   assert.equal(readyHost({ name: busy, cores: 8, busy: 8, steal: 0, celsius: 50, limit: 90, away: false }), true, 'the Builder rule does not hold shards');
 });
 
-test(`${proof} — the loop records the load wait in its own phrase, never as a slot wait, retries next cycle, and the Builders line lists only machines at or over the limit`, async () => {
+test(`${proof} — the loop records the load wait in its own phrase, never as a slot wait, retries next cycle, and the Builders line lists each host it considered`, async () => {
   // The build machine is under its core count (turned away only by its stricter shard-room rule), the Lead over it.
   const yard = await fixture({ [busy]: { cores: 8, load: 6.7 } });
   const refused = (await yard.launch({ load: 9, cores: 8 })).error;
@@ -169,14 +169,15 @@ test(`${proof} — the loop records the load wait in its own phrase, never as a 
   assert.equal(tries, 2, 'the wait is retried on the next cycle');
   const action = state.actions[dispatchKey(item)];
   assert.equal(action?.state, 'waiting', action?.detail);
-  assert.equal(action.detail, 'Dispatch of GY-1 waits for machine load headroom, retried next cycle: lead-host load 9 on 8 cores');
+  const expectedMachines = `${busy} load 6 on 8 cores (no shard room); lead-host load 9 on 8 cores`;
+  assert.equal(action.detail, `Dispatch of GY-1 waits for machine load headroom, retried next cycle: ${expectedMachines}`);
   assert.equal(isSlotWait(action.detail), false, 'stalled-delivery and status do not count it as a worker slot wait');
   assert.equal(Object.keys(state.launchBackoff).length, 0, 'no launch back-off is placed: the skip costs the item nothing');
   await writeDaemonState(master, state);
   const status = await masterStatusReport((await gitRepo({ root: await temporaryDirectory('launch-needs-load-headroom-root'), files: { 'README.md': '# repo\n' } })).root, master, async () => ({ work: [item], now: new Date(at).toISOString() }), async () => { throw new Error('no git in the fixture'); });
   const line = status.attention.find((entry: { subject: string }) => entry.subject === 'Builders');
   assert.ok(line, `Lead status carries the wait: ${JSON.stringify(status.attention)}`);
-  assert.equal(line.text, 'No machine has load headroom for a new Builder: lead-host load 9 on 8 cores');
+  assert.equal(line.text, `No machine has load headroom for a new Builder: ${expectedMachines}`);
   const row = status.items.find((entry: { key: string }) => entry.key === 'GY-1');
-  assert.equal(row?.waiting, 'waits for machine load headroom, retried next cycle: lead-host load 9 on 8 cores', JSON.stringify(row));
+  assert.equal(row?.waiting, `waits for machine load headroom, retried next cycle: ${expectedMachines}`, JSON.stringify(row));
 });

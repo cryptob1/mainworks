@@ -9,7 +9,8 @@ import { remoteWorkerRuns, startHeadlessWorker } from '../src/headless-session.j
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { setHostSessions } from '../src/hosts.js';
 import { remoteSessionHost } from '../src/remote-session.js';
-import { ensureLoginHomeTokenFile, startLoginHomeServer } from '../src/login-home.js';
+import { ensureLoginHomeTokenFile } from '../src/login-home.js';
+import { startLoginHomeServer } from '../src/login-home-service.js';
 import { clearRuns } from '../src/runner/registry.js';
 import { patchEnv } from './helpers/env.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';

@@ -137,6 +137,31 @@ test('e2e:app-test-environments — a declared environment is provisioned from t
   assert.equal(state.runs.staging.url, '[redacted]', 'a URL made of a secrets-file value is redacted in the record, though the case got the real one');
 });
 
+test('e2e:app-test-environments — a culprit revert for a case of a declared environment provisions it around the revert trial, so the check runs there before the revert is pushed (GY-5283)', async () => {
+  const fx = await fixture();
+  const { batchGatePorts } = await import('../src/daemon/cycle-batch-gate.js');
+  const { reads, trials } = await readsFor(fx, fx.lifecycle());
+  const item = { id: 'w1', key: 'GY-1', type: 'feature', title: 'staged', priority: 1, criteria: [{ id: 'AC-1', text: 'staged', proofs: ['e2e:staged-app'] }] } as unknown as Work;
+  const pushes: string[] = [];
+  const ports = batchGatePorts({ ...reads, git: reads.git!, push: async sha => { pushes.push(sha); return 'pushed' as const; } }, [item], () => fx.base);
+
+  // The revert of the candidate, for the check its case failed: trialled on that case alone, in its environment.
+  const out = await ports.revert({ sha: fx.candidate, before: fx.base, subject: 'Merge GY-1', item }, fx.candidate, 'e2e:staged-app', [], undefined, undefined);
+  assert.ok('revertSha' in out, `the revert lands once its trial passed: ${JSON.stringify(out)}`);
+  assert.deepEqual(pushes, [out.revertSha], 'the revert is pushed once');
+  const trial = trials[0]!.item as { key: string; type?: string; boundOnly?: boolean; criteria: { proofs: string[] }[]; environments?: Record<string, string> };
+  assert.deepEqual({ key: trial.key, type: trial.type, boundOnly: trial.boundOnly, proofs: trial.criteria.flatMap(criterion => criterion.proofs) },
+    { key: 'GY-1', type: 'chore', boundOnly: true, proofs: ['e2e:staged-app'] }, 'the revert is trialled as a chore bound to its failing check alone');
+  assert.deepEqual(trial.environments, { 'staged-app': fx.url }, 'the provisioned URL is handed to the revert trial');
+  assert.deepEqual(trials[0]!.groups, [{ target: 'environment', origin: fx.url, proofs: ['e2e:staged-app'] }], 'the case ran against the provisioned environment, not left out');
+  assert.ok(fx.app.hits >= 1, 'the case reached the app at the URL up printed');
+  const [up, down, ...rest] = await fx.calls();
+  assert.equal(rest.length, 0, 'one up and one down');
+  assert.match(up!, new RegExp(`^up ${out.revertSha} gy-[0-9a-f-]{36} base$`), 'up runs the trusted base script and receives the revert commit');
+  assert.equal(down, `down ${out.revertSha} ${runIdOf(up)} inst-${runIdOf(up)}`, 'down receives the same commit, run id and instance');
+  assert.ok(!existsSync(join(fx.provider, 'leaked')), 'the candidate\'s up script never executed');
+});
+
 test('e2e:app-test-environments — max-concurrent holds across competing gate runs: exhaustion waits, failing and reverting nothing', async () => {
   const fx = await fixture({ maxConcurrent: 1 });
   const { batchGatePorts } = await import('../src/daemon/cycle-batch-gate.js');

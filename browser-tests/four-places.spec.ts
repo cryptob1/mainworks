@@ -125,7 +125,12 @@ for (const width of [1280, 390]) {
       await loopRead(url, alarm);
       await expect(pill).toHaveAttribute('data-caretaker-faults', '1', { timeout: 20_000 });
       await expect(pill).toContainText(/1 fault/);
-      await pill.click();
+      // GY-5223: the count opens the list of the faults it counts, and the fault there opens the page that shows it.
+      await pill.locator('summary').click();
+      const faults = page.getByRole('list', { name: 'Caretaker faults' });
+      await expect(faults.getByRole('link')).toHaveText(`${alarm} · Lead`);
+      await faults.getByRole('link').click();
+      await expect(faults).toBeHidden();
       await assertTopBar(page, 'Lead', width);
       await expect(page.locator('.stall-alarm')).toHaveCount(0);
       await page.getByText('Status details', { exact: true }).click();

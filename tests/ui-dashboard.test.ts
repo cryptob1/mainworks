@@ -12,6 +12,8 @@ import { classify, groupLabel, groupWithin, mergedAt, nextActor, timedGroups } f
 import { groupOf, groups, humanOnlyIds } from '../src/model/board.js';
 import { prSteps, stateIds } from '../src/model/pr-steps.js';
 import { noRelease } from '../src/model/release.js';
+import { deliveryStages } from '../src/model/delivery-stages.js';
+import { stripStages } from '../web/stages.js';
 import WorkPage, { WorkList, workFilters } from '../web/pages/work.js';
 import WorkDetails from '../web/pages/work-details.js';
 import GuidePage from '../web/pages/guide.js';
@@ -250,9 +252,9 @@ test('unit:ui-pr-steps — every moving item shows the four states from its gate
     const row = rowOf(home(), key);
     assert.match(row, /data-col="now">(<span class="status-age[^"]*"[^>]*>)?(\d+d( \d+h)?|\d+h( \d+m)?|\d+m)(<\/span>)?<\/td>/, `${key} row Now shows age only: ${row}`);
     const detail = firstScreen(itemPage(key));
-    // GY-3599: the item page shows the pipeline row, one stage current.
+    // GY-3599: the item page shows the pipeline row, one stage current; GY-5169: one per stage of the loop's list the strip times.
     assert.match(detail, /aria-label="Pipeline"/);
-    assert.equal((detail.match(/data-stage="/g) ?? []).length, 5, `${key} item page`);
+    assert.equal((detail.match(/data-stage="/g) ?? []).length, deliveryStages.filter(stage => stripStages[stage]).length, `${key} item page`);
   }
   const css = readdirSync(new URL('web/', root)).includes('style.css');
   assert.ok(css);

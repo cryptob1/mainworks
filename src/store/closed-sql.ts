@@ -7,8 +7,12 @@
  * Workers page counts, so the poll every open browser issues every few seconds reads the index row
  * alone. It used to join work_items and detoast each done document two or three times to read one
  * field of it (GY-4918).
+ *
+ * The one history it keeps beyond those sessions is the item's post-deploy records (GY-5220): a
+ * goal's outcome check reads of each of its items whether its declared `manual:post-deploy/*`
+ * checks passed, and a merged item is the one that carries them.
  */
-const fields = ['id', 'key', 'revision', 'type', 'priority', 'dependencies', 'exclusiveResources', 'workspaces', 'title', 'stage', 'goal', 'closure', 'delivery', 'releaseDeliveries', 'candidate', 'submission', 'lastAssignment', 'createdAt', 'updatedAt', 'stageEnteredAt', 'humanRequests', 'lastRework', 'policy', 'criteria', 'violations', 'ready', 'nextAction', 'humanRequest', 'goalReview'];
+const fields = ['id', 'key', 'revision', 'type', 'priority', 'dependencies', 'exclusiveResources', 'workspaces', 'title', 'stage', 'goal', 'closure', 'delivery', 'releaseDeliveries', 'candidate', 'submission', 'lastAssignment', 'createdAt', 'updatedAt', 'stageEnteredAt', 'policyRevision', 'humanRequests', 'lastRework', 'policy', 'criteria', 'violations', 'ready', 'nextAction', 'humanRequest', 'goalReview'];
 
 /**
  * The sessions that ended, or were last seen, within a day of now, in their document's order.
@@ -18,7 +22,13 @@ const fields = ['id', 'key', 'revision', 'type', 'priority', 'dependencies', 'ex
 export const recentSessionsSql = (sessions: string) => `(SELECT COALESCE(jsonb_agg(s.value ORDER BY s.position), '[]'::jsonb) FROM jsonb_array_elements(${sessions}) WITH ORDINALITY AS s(value, position)
   WHERE mainworks_timestamptz(COALESCE(s.value->>'endedAt', s.value->>'updatedAt', s.value->>'startedAt')) >= statement_timestamp() - interval '24 hours')`;
 
+/** The item's `manual:post-deploy/*` records with the fields `dashboardWork` keeps of an open item's evidence, in the document's order. */
+const postDeployEvidence = (d: string) => `(SELECT COALESCE(jsonb_agg(jsonb_build_object('id', e.entry->'id', 'proof', e.entry->'proof', 'result', e.entry->'result', 'sha', e.entry->'sha', 'baseSha', e.entry->'baseSha',
+    'policyRevision', e.entry->'policyRevision', 'trusted', e.entry->'trusted', 'at', e.entry->'at', 'producer', e.entry->'producer', 'executed', e.entry->'executed', 'skipped', e.entry->'skipped', 'revocation', e.entry->'revocation') ORDER BY e.position), '[]'::jsonb)
+  FROM jsonb_array_elements(CASE WHEN jsonb_typeof(${d}->'evidence') = 'array' THEN ${d}->'evidence' ELSE '[]'::jsonb END) WITH ORDINALITY AS e(entry, position)
+  WHERE e.entry->>'proof' LIKE 'manual:post-deploy/%')`;
+
 /** The board's form of a done item, from its document read once as `d`. */
-export const closedWorkSql = (d: string) => `jsonb_build_object(${fields.map(k => `'${k}', ${d}->'${k}'`).join(',')}, 'summary', true, 'gates', '[]'::jsonb, 'evidence', '[]'::jsonb,
+export const closedWorkSql = (d: string) => `jsonb_build_object(${fields.map(k => `'${k}', ${d}->'${k}'`).join(',')}, 'summary', true, 'gates', '[]'::jsonb, 'evidence', ${postDeployEvidence(d)},
   'pipeline', jsonb_build_object('submittedAt', ${d}->'pipeline'->'submittedAt', 'reworkRounds', ${d}->'pipeline'->'reworkRounds'),
   'observation', jsonb_build_object('source', ${d}->'observation'->'source', 'mergedAt', ${d}->'observation'->'mergedAt', 'mergeSha', ${d}->'observation'->'mergeSha'))`;

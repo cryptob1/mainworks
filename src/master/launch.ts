@@ -48,8 +48,9 @@ export async function preservePartialWork(path: string, label: string, run: Chil
   if (!await git('status', '--porcelain')) return { state: 'clean', commit: await git('rev-parse', 'HEAD'), ...described, detail: 'the worktree held no uncommitted change; every commit of the attempt is on its branch' };
   try {
     await git('add', '-A');
-    // GY-3850: authored by the owner's 'NAME (Mainworks)'; the committer stays Mainworks.
-    await run('git', ['-C', path, '-c', 'user.name=Mainworks', '-c', 'user.email=mainworks@localhost', 'commit', '--no-verify', '-m', `WIP: ${label}`], { env: { ...process.env, ...loopAuthorEnvironment() } });
+    // GY-3850: authored by the owner's 'NAME (Mainworks)'; the committer stays Mainworks even when the
+    // loop's environment carries an agent's GIT_COMMITTER_* (GY-5292), which would override `-c user.name`.
+    await run('git', ['-C', path, '-c', 'user.name=Mainworks', '-c', 'user.email=mainworks@localhost', 'commit', '--no-verify', '-m', `WIP: ${label}`], { env: { ...process.env, ...loopAuthorEnvironment(), GIT_COMMITTER_NAME: 'Mainworks', GIT_COMMITTER_EMAIL: 'mainworks@localhost' } });
     return { state: 'committed', commit: await git('rev-parse', 'HEAD'), ...described, detail: 'uncommitted changes were committed on the attempt branch, unpushed' };
   } catch (error) {
     await git('reset', '--hard'); await git('clean', '-fd');
@@ -276,10 +277,15 @@ export const startedStates = ['idle', 'done', 'working'];
 export type StartState = 'ready' | 'starting' | 'absent' | 'blocked' | 'consent' | 'exited';
 export interface StartObservation { state: StartState; agent: HerdrAgent | null; detail: string; line: string; prompt?: ConsentPrompt }
 export interface StartBounds { timeoutMs?: number; ceilingMs?: number; pollMs?: number; clock?: () => number; /** The pause between polls; a test's advances a virtual clock, the process's awaits a timer. */ wait?: (ms: number) => void | Promise<void>; /** The states that count as ready; `startedStates` unless the runtime is still to be prompted. */ readyStates?: string[];
-  /** GY-3336: the launch runs in the install's own checkout, so its folder-trust prompt is answered "Yes"; any other folder's still fails the launch. */
+  /** GY-3336: the launch runs in the install's own checkout, so its folder-trust prompt is answered "Yes" — never one that says trusting loads a settings file (GY-5246); any other folder's still fails the launch. */
   trustFolder?: boolean;
   /** Where the start's duration is logged (GY-413); standard error unless a caller collects it. */ log?: (line: string) => void }
 export class SessionStartError extends Error {
+  /**
+   * GY-5246: the settings file the folder-trust prompt says trusting would load — relative as the
+   * runtime named it, absolute once the launcher resolves it against the session's folder.
+   */
+  settingsFile?: string;
   constructor(readonly startCase: 'never started' | 'still starting' | 'blocked' | 'awaiting consent' | 'exited', readonly pane: string, readonly screen: string, readonly waitedMs: number, message: string) { super(message); }
 }
 /** How often one allow-listed prompt is answered, and how long an answered dialog is given to close before it is answered again. */
@@ -458,7 +464,10 @@ export async function awaitRuntimeStart(pane: string, kind: string, command: str
       // A workspace-trust prompt means the recipe's trust step did not take (GY-1152): the launch
       // fails naming it, and is never held as a session keeping its lease while it waits. The one
       // exception is the install's own checkout (GY-3336), whose "Yes" the launcher answered above
-      // and which still showing here has run out its bounded attempts.
+      // and which still showing here has run out its bounded attempts. A prompt that says trusting
+      // the folder loads a settings file was never answered, not even there (GY-5246): the refusal
+      // names that file for the loop to hold the launch on.
+      if (prompt.loads) throw Object.assign(new SessionStartError('awaiting consent', pane, prompt.text, waitedMs, `the ${kind} runtime stopped at its folder-trust prompt in pane ${pane}, and trusting the folder would load ${prompt.loads}, which ${PRODUCT_NAME} never trusts, so the launch failed rather than holding the lease for a human: "${prompt.text}"`), { settingsFile: prompt.loads });
       if (prompt.kind === 'folder') throw new SessionStartError('awaiting consent', pane, prompt.text, waitedMs, `the ${kind} runtime stopped at a workspace-trust prompt in pane ${pane}${bounds.trustFolder ? ' although the launcher answered it for the install\'s own checkout' : ' although its launch records the folder trusted'}, so the launch failed rather than holding the lease for a human: "${prompt.text}"`);
       const why = rule ? `the launcher answered it ${consentAnswerAttempts} times and it is still showing` : `it is outside the launcher's consent allow-list`;
       // A prompt nobody here answers refuses the launch with the prompt's own text.
@@ -557,6 +566,7 @@ export async function startAgentSession(name: string, kind: string, pane: string
     try { started = await awaitRuntimeStart(pane, kind, command, run, { ...options, readyStates: startedStates, ...(own ? { trustFolder: true } : {}) }); }
     catch (error) {
       if (error instanceof SessionStartError) logStart('start failed', error.waitedMs, `${error.startCase}; `);
+      if (error instanceof SessionStartError && error.settingsFile) error.settingsFile = resolve(options.cwd ?? options.directory, error.settingsFile);
       throw error;
     }
     const runtimeStartedAt = new Date().toISOString();

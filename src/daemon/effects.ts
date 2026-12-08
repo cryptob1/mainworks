@@ -23,7 +23,7 @@ import type { MergeWriterReads } from './cycle-merge-writer.js';
 import type { AdoptedRun } from './run-adoption.js';
 import type { ComposeServer } from './compose-recovery.js';
 import type { FaultItem } from './control-plane.js';
-import type { MemoryNote, ProductBrief } from '../model/project-memory.js';
+import type { MemoryNit, MemoryNote, ProductBrief } from '../model/project-memory.js';
 import type { EnvironmentReadings } from './environment-blockers.js';
 export { retriedSnapshot } from './snapshot-retry.js';
 
@@ -44,12 +44,14 @@ export function refusedBodyDetail(result: unknown): string {
   return `${body.error}: ${named}`;
 }
 
+/** The loop's reading of an attempt's checkout; `testing` while a test script runs in it (GY-5259). */
+export interface WorktreeReading { head: string | null; dirty: string | null; testing?: true }
 export interface DaemonEffects {
   /** GY-4976: the base checkout the architecture step maps after each merge, and where it posts; absent, no map is kept. */
   architecture?: import('./architecture-step.js').ArchitectureEffects;
   inventory?: () => Promise<SessionInventory>;
   /** The coordination read: the work snapshot, one GET. */
-  snapshot: () => Promise<{ work: Work[]; now: string; workerVerifications?: { key: string; host: string; state: string }[] }>;
+  snapshot: () => Promise<{ work: Work[]; now: string; workerVerifications?: { key: string; epoch?: number; host: string; state: string }[] }>;
   /** Full session history, read only to recover ownership of leftover panes omitted by coordination. */
   sessionHistory?: (work: Work) => Promise<SessionHandle[]>;
   /** Herdr's agent inventory: an empty list when Herdr cannot be read. */
@@ -89,7 +91,7 @@ export interface DaemonEffects {
    * of its uncommitted changes — the reading whose change is the worktree progress that extends
    * the attempt bound. Null when the worktree cannot be read. Absent, no progress is recorded.
    */
-  worktreeState?: (space: { path: string; epoch: number }) => { head: string | null; dirty: string | null } | null | Promise<{ head: string | null; dirty: string | null } | null>;
+  worktreeState?: (space: { path: string; epoch: number }) => WorktreeReading | null | Promise<WorktreeReading | null>;
   /**
    * Ends a worker attempt the attempt bound stopped (GY-2961): keeps what the attempt had not
    * committed as one WIP commit on its own branch (a successor receives the diff), and records the
@@ -207,6 +209,8 @@ export interface DaemonEffects {
   servingCommit?: () => string | null;
   /** GY-5104: one goal review of a goal a deploy just made live (src/goal-review.ts), run beside the cycle. */
   goalReview?: (input: import('../goal-review.js').GoalReviewInput) => Promise<unknown>;
+  /** GY-5267: one read-only QA walk of the live dashboard after deploys that changed web/ (src/qa-walk.ts), run beside the cycle. */
+  qaWalk?: (input: import('../qa-walk.js').QaWalkInput) => Promise<{ defects: unknown[]; filed: string[]; noted: string[]; refused: string[] }>;
   /** GY-4917: the served commit when it is `sha` or descends from it, else null, for a hold until a commit is deployed. */
   deployed?: (sha: string) => Promise<string | null>;
   /** The loop's own master session (GY-898): absent, none is launched. */
@@ -241,7 +245,7 @@ export interface DaemonEffects {
   /** GY-4152: queued Lead host repairs executed by the loop outside the Lead's sandbox. */
   leadRepairs?: import('./lead-repair.js').LeadRepairEffects;
   /** GY-3274: the master lessons and product brief recorded in `.mainworks/project-memory.json`; absent, none are adopted. */
-  recordedMasterMemory?: () => Promise<{ lessons: MemoryNote[]; brief: ProductBrief | null } | null>;
+  recordedMasterMemory?: () => Promise<{ lessons: MemoryNote[]; brief: ProductBrief | null; nits?: MemoryNit[]; reviewNotes?: MemoryNote[] } | null>;
   /** The release this process loaded, read once at startup. */
   loadedRelease?: LoopRelease | null;
   persist: (state: DaemonState) => Promise<void>;

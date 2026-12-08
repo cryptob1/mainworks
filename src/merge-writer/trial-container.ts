@@ -290,7 +290,8 @@ export async function containerTrialE2e(input: {
       const lanes = join(directory, 'lanes'), stepHosts = input.stepHosts ?? [];
       if (stepHosts.length) await mkdir(lanes, { recursive: true });
       const innerBudgetMs = Math.max(1_000, left() - (left() > 30_000 ? 15_000 : 0));
-      const data = { worktree: input.worktree, mergeSha: input.mergeSha, env: input.env, scratch: directory, budgetMs: innerBudgetMs, ...(stepHosts.length ? { relay: { directory: lanes, hosts: stepHosts.map(({ name, slots }) => ({ name, slots })) } } : {}) };
+      // GY-5280: pass the absolute end time alongside budgetMs so a wait on the machine-wide cap before the container starts comes out of the cases' budget, not past the trial's deadline.
+      const data = { worktree: input.worktree, mergeSha: input.mergeSha, env: input.env, scratch: directory, budgetMs: innerBudgetMs, endsAt: Date.now() + innerBudgetMs, ...(stepHosts.length ? { relay: { directory: lanes, hosts: stepHosts.map(({ name, slots }) => ({ name, slots })) } } : {}) };
       // GY-3914: the nonce travels on stdin only (never in candidate env or files) and the harness reports its verdict on stdout; any result file the candidate writes is ignored.
       await writeFile(script, `
 import { readFileSync } from 'node:fs';
@@ -307,6 +308,12 @@ process.stdout.write('\\n' + ${JSON.stringify(trialVerdictPrefix)} + nonce + ' '
       const onParentAbort = () => silenceAbort.abort(input.signal?.reason);
       if (input.signal?.aborted) onParentAbort(); else input.signal?.addEventListener('abort', onParentAbort, { once: true });
       let silenceTimer: NodeJS.Timeout | undefined, silentCause: string | null = null, lastLine = '', stepUntil = 0;
+      // GY-5193: the runner's kill bound leaves out its container's wait on a slot: that wait is capacity, not the runner's time.
+      let heldMs = 0, heldSince: number | null = null;
+      const hold = (waiting: boolean) => {
+        if (waiting && heldSince === null) heldSince = Date.now();
+        else if (!waiting && heldSince !== null) { heldMs += Date.now() - heldSince; heldSince = null; }
+      };
       const stepProgress = /^\[e2e\] .+? step \d+\/\d+ \((\d+)s\):/, caseDone = /^\[e2e\] .+ done$/;
       const armSilence = () => {
         if (silenceTimer) clearTimeout(silenceTimer);
@@ -337,6 +344,7 @@ process.stdout.write('\\n' + ${JSON.stringify(trialVerdictPrefix)} + nonce + ' '
             if (match) stepUntil = Math.max(stepUntil, Date.now() + Number(match[1]) * 1000 + Math.min(silenceMs, 30_000));
             else if (caseDone.test(entry)) stepUntil = 0;
           }
+          hold(trialContainerWaiting(lastLine));
           armSilence();
         };
       };
@@ -344,7 +352,7 @@ process.stdout.write('\\n' + ${JSON.stringify(trialVerdictPrefix)} + nonce + ' '
       let output: string;
       try {
         output = String(await input.run('node', ['--import', `${trialHarness}/node_modules/tsx/dist/loader.mjs`, script], {
-          cwd: input.worktree, env: input.env, timeoutMs: left(), wrapper, input: `${nonce}\n`,
+          cwd: input.worktree, env: input.env, timeoutMs: left(), heldMs: () => heldMs + (heldSince === null ? 0 : Date.now() - heldSince), wrapper, input: `${nonce}\n`,
           signal: silenceAbort.signal, group: true, onStdout: noteStream(), onStderr: noteStream(),
         }));
       } catch (error) {

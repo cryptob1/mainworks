@@ -14,7 +14,8 @@ import { git, gitRepo } from './helpers/git-repo.js';
 import { registryFixture } from './helpers/registry-fixture.js';
 import { workFixture } from './helpers/work-fixture.js';
 
-import { releaseWorkerLaunch, accountStartFailurePath } from '../src/master/dispatch.js';
+import { releaseWorkerLaunch } from '../src/master/dispatch.js';
+import { accountStartFailurePath } from '../src/master/launch-faults.js';
 import { runCycle } from '../src/daemon/cycle.js';
 import { emptyDaemonState } from '../src/daemon/state.js';
 import { loopEffects } from './helpers/loop-fixture.js';

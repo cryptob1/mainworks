@@ -157,6 +157,8 @@ const statusFixture = {
 const flowFixture = {
   ageSeconds: 12,
   '24h': {
+    goalMergesPerDay: 20,
+    goalChainLeadMinutes: 150,
     attemptsPerHour: 11.4,
     firstPassYield: 0.72,
     trials: 25,

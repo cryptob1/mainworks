@@ -6,14 +6,48 @@
 import type { Work } from './work.js';
 import type { z } from 'zod';
 import type { removedGateSchema } from '../model-boundary/project-memory.js';
-import { masterLessons, type MemoryNote, type ProjectMemory } from './project-memory.js';
+import { masterLessons, type MemoryNit, type MemoryNote, type ProjectMemory } from './project-memory.js';
 
 export type RemovedGate = z.infer<typeof removedGateSchema>;
 const weekMs = 7 * 24 * 3_600_000;
 const retainedRemovedGates = 100;
+/** GY-5235: distinct items on which the same nit must appear before filing one automatic-check item. */
+export const repeatedNitThreshold = 3;
 
 /** The enforceable lessons that have no item yet. */
 export const lessonsToFile = (memory: ProjectMemory) => masterLessons(memory).filter(lesson => lesson.enforceable && !lesson.filedAs);
+
+/** GY-5235: repeated nits that have reached the threshold and have no check item yet. */
+export const nitsToFile = (memory: ProjectMemory) =>
+  (memory.nits ?? []).filter(nit => !nit.filedAs && !nit.enforcedAt && nit.items.length >= repeatedNitThreshold);
+
+/** GY-5235: the item that turns one repeated nit into an automatic check in npm test. */
+export const nitCheckItem = (nit: MemoryNit) => {
+  const where = nit.area ? ` in ${nit.area}` : '';
+  const trigger = nit.items.slice(0, repeatedNitThreshold);
+  return {
+    title: `Nit to check${where}: ${nit.text}`.slice(0, 200),
+    type: 'chore' as const,
+    priority: 2,
+    dependencies: [],
+    description: `The same review nit${where} was recorded on ${trigger.length} items (${trigger.join(', ')}): "${nit.text}". Encode it as a fast deterministic check that runs in npm test (a lint rule, import or layer rule, or structural test) so builders catch it in their own loop. Once this item is delivered the loop stops recording this nit (id ${nit.id}).`,
+    why: 'Recurring review nits become automatic checks so the same design problem stops recurring across merges.',
+    simplest: 'The smallest deterministic lint rule, type or structural test in npm test that catches this nit; nothing else changes.',
+    criteria: [
+      { id: 'AC-1', text: `An automatic check in npm test enforces this nit${where} and fails when it is broken: ${nit.text}`.slice(0, 500), proofs: [`unit:nit-${nit.id.slice(0, 8).toLowerCase()}-enforced`] },
+      { id: 'AC-2', text: 'The app still serves its smoke case', proofs: ['e2e:smoke'] },
+    ],
+    reason: 'Filed by the master loop: a review nit recorded three times becomes an automatic check (GY-5235)',
+  };
+};
+
+/** GY-5235: marks each filed nit whose check item the snapshot shows delivered as enforced; returns those nits. */
+export function markDeliveredNitChecks(memory: ProjectMemory, work: readonly Work[], now: number): MemoryNit[] {
+  const delivered = new Set(work.filter(item => item.stage === 'done' && !item.closure && (item.delivery?.mergedAt || item.observation?.merged)).map(item => item.key));
+  const enforced = (memory.nits ?? []).filter(nit => nit.filedAs && !nit.enforcedAt && delivered.has(nit.filedAs));
+  for (const nit of enforced) nit.enforcedAt = new Date(now).toISOString();
+  return enforced;
+}
 
 /** The item that turns one lesson into code. */
 export const lessonCodeItem = (lesson: MemoryNote) => ({

@@ -1,12 +1,12 @@
 import { detectLoggedOut, runtimeResetTime } from './master/runtime-prompt.js';
 import { foldObservations } from './model/registry-sessions.js';
 import { randomUUID } from 'node:crypto';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { access, readFile, readdir, realpath, stat } from 'node:fs/promises';
 import { launchRecipe } from './harness.js';
 import { isMiseShim, onSearchPath, realRuntimeBinary } from './runtime-binary.js';
-import { runtimeAdapter, runtimeAdapters, reportedModel, providerUsageErrors, cursorLoginFile, cursorLoggedIn, accountHomeEnvironment } from './master/runtimes.js';
+import { runtimeAdapter, runtimeAdapters, reportedModel, providerUsageErrors } from './master/runtimes.js';
 import { dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { expandLoginHome, localLoginHome as accountHomeHere, runtimeDefaultHome } from './model/login-homes.js';
@@ -21,12 +21,12 @@ import { fleetOrder, roleUnsupported } from './model/worker-preference.js';
 import type { SmokeResult } from './runner/pi.js';
 import { accountIneligibility, lastGoodUsage, windowHold, deriveAccountPlan, pinnedInstall, fleetRoles, liveSessions, roleLimit, proposedConcurrency, proposedRuntimeRoles, proposedRuntimes, rolePolicy, roleRuntimeKinds, roleRuntimeRefusal, smokeFailureDue, smokeTestedKinds, type AccountKey, type AgentRegistry, type MachineLogin, type RolePolicy, type FleetAccount, type FleetAccountInput, type FleetModel, type FleetRole, type FleetRoleName, type FleetRuntime, type FleetSession, type LaunchContract, type QuotaObservation, type RunOutcome, type SessionSkip, type SmokeObservation } from './model/registry.js';
 import { hostAccountCheck, hostAccountUsage, readMachineLogins, recordHostAccountCheck, recordHostAccountUsage, withHostAccountUsageLock, clearEndedHostAccountSessions, clearHostAccountSession, hostAccountSessions, registerHostAccountSession } from './host-accounts.js';
-import { defaultLoginHomeTokenFile, defaultLoginHomeUrl, LoginUnavailableError, probeLoginHome, type LoginHomeReachability } from './login-home.js';
+import { defaultLoginHomeTokenFile, defaultLoginHomeUrl, LoginUnavailableError, probeLoginHome, sessionsOutsideLease, type LoginHomeReachability } from './login-home.js';
 import { setting } from './setting.js';
 
 /** Executor-side agent registry client (GY-91): reads the registry, probes local logins, and asks the control plane to select a session. */
 export type FleetConfig = Pick<MasterConfig, 'credentialFile'> & Partial<Pick<MasterConfig, 'url' | 'hostId' | 'run' | 'repository' | 'loginHome'>>;
-export interface FleetProbe extends EnvironmentProbe { work?: string; prefer?: 'fast' | 'strong'; exclude?: string[]; only?: string; principal?: string; group?: string; registry?: FleetClient; runtime?: RuntimeInventory; smoke?: (account: FleetLaunchAccount, options?: { shell?: boolean }) => Promise<SmokeResult>; smokeTimeoutMs?: number; loginHomeProbe?: (target: string, host: string) => Promise<LoginHomeReachability>; /** GY-4785: what is logged in on this machine, in place of the real discovery (`machineLogins`). */ logins?: () => Promise<HostLogin[]> }
+export interface FleetProbe extends EnvironmentProbe { work?: string; prefer?: 'fast' | 'strong'; exclude?: string[]; only?: string; principal?: string; group?: string; registry?: FleetClient; runtime?: RuntimeInventory; smoke?: (account: FleetLaunchAccount, options?: { shell?: boolean }) => Promise<SmokeResult>; smokeTimeoutMs?: number; loginHomeProbe?: (target: string, host: string) => Promise<LoginHomeReachability>; /** GY-4785: what is logged in on this machine, in place of the real discovery (`machineLogins`). */ logins?: () => Promise<HostLogin[]>; /** GY-5186: the checkout a Muse account's live check is confined against, as its session will be; unset, the launcher's own; null, no confinement. */ coordinatorRoot?: string | null }
 interface RuntimeInventory { agents: { name?: string | null }[]; available: boolean }
 export interface FleetClient {
   document(): Promise<AgentRegistry>;
@@ -46,19 +46,24 @@ const roleAtCapacity = (reason: string) => /^role \S+ (?:is at its concurrency l
 /** The refusal's reason when `error` is a launch refused for its role's capacity, else null. */
 export const capacityRefusal = (error: unknown): string | null => { const tag = error instanceof Error ? (error as Error & { roleAtCapacity?: unknown }).roleAtCapacity : null; return typeof tag === 'string' ? tag : null; };
 
-/**
- * GY-5082: a skip that is only queueing — at its session limit, exhausted until a known reset, or broken on the
- * registry's record (its live check raised it, and checks again within 30 minutes). A logged-out, smoke-failed or
- * unconfigured account is a fault the master can act on now, and still wakes it.
- */
+const atSessionLimit = (reason: string) => /^\S+ is at its (?:\S+ )?session limit \(/.test(reason);
+/** GY-5082, GY-5125: a skip that is only queueing — at its session limit, exhausted until a known reset, or broken on record. */
 export const accountCapacityWait = (reason: string) =>
-  /^\S+ is at its (?:\S+ )?session limit \(/.test(reason)
+  atSessionLimit(reason)
   || /^\S+ quota is exhausted until \d{4}-\d{2}-\d{2}T/.test(reason)
   || /^\S+ quota is exhausted: .+ back \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC$/.test(reason)
   || /^\S+ is broken: /.test(reason);
 const excludedByDispatch = (reason: string) => /^\S+ already failed to start a session under this dispatch$/.test(reason);
-/** GY-5082, GY-5069: every account the registry passed over is only waiting for capacity or excluded by this dispatch (backed off or cooled down on this host), so the launch waits for a slot instead of failing. */
-export const capacityWaitOnly = (skipped: readonly { reason: string }[]) => skipped.length > 0 && skipped.every(entry => accountCapacityWait(entry.reason) || excludedByDispatch(entry.reason));
+/** GY-5194: a signed-out, spent or broken account has its own attention line or owner ask, so it is left out when judging a wait. */
+const attendedElsewhere = (reason: string) => /^\S+ (?:is not logged in|quota is exhausted|is broken: )/.test(reason);
+/** GY-5082, GY-5069, GY-5194: every account is waiting for capacity or excluded by this dispatch, or every usable account (leaving out signed-out, spent or broken ones) is at its session limit (with at least one at its session limit). */
+export const capacityWaitOnly = (skipped: readonly { reason: string }[]) => {
+  if (!skipped.length) return false;
+  if (skipped.every(entry => accountCapacityWait(entry.reason) || excludedByDispatch(entry.reason))) return true;
+  const usable = skipped.filter(entry => !attendedElsewhere(entry.reason));
+  return usable.some(entry => atSessionLimit(entry.reason))
+    && usable.every(entry => atSessionLimit(entry.reason) || excludedByDispatch(entry.reason));
+};
 /** GY-5125: a review waits only on what clears by itself — a session limit or a known reset; a broken account still refuses, so master status names it. */
 const reviewWaitOnly = (skipped: readonly { reason: string }[]) => skipped.length > 0 && skipped.every(entry => accountCapacityWait(entry.reason) && !/^\S+ is broken: /.test(entry.reason));
 /** GY-5082: the earliest free slot or reset a capacity wait's reason names, for the loop's record and lead status. */
@@ -173,6 +178,8 @@ export const nextLiveCheck = (quota: Pick<QuotaObservation, 'since' | 'resetsAt'
   Math.min(Date.parse(quota.since!) + accountCheckIntervalMs, quota.resetsAt ? Date.parse(quota.resetsAt) : Infinity);
 export const needsSmoke = (account: FleetAccount, runtime: FleetRuntime, now = Date.now()) => account.enabled &&
   (account.quota.source === 'operator' || account.quota.state === 'exhausted' || account.quota.state === 'broken' || !!account.quota.session && !account.quota.since || account.quota.loggedIn === false || smokeTestedKinds.includes(runtime.launch.kind) && (!account.smoke || smokeFailureDue(account, now)));
+/** GY-5186: a runtime whose shell tool keeps a sandbox of its own (Muse) is checked with a shell command under the session confinement, before any session is chosen on it and after its shell failed (GY-5055). */
+const shellChecked = (kind: string) => runtimeAdapter(kind)?.ownShellSandbox === true;
 
 /** Live requests alone set availability: pass, provider limit until reset, or broken (GY-3555). */
 export async function checkAccountLive(account: FleetAccount, runtime: FleetRuntime, probe: FleetProbe = {}, model: string | null = null, usage: QuotaObservation['usage'] = [], ownKey?: string): Promise<QuotaObservation> {
@@ -185,8 +192,9 @@ export async function checkAccountLive(account: FleetAccount, runtime: FleetRunt
       fleet: { runtime: runtime.name, contract: runtime.launch, model: account.model, modelId: model, session: 'smoke', reason: 'live account check' } };
     let result: SmokeResult;
     // GY-5055: a runtime whose shell failed returns only once a check on this host runs a shell command.
-    const shell = shellBroken(account.quota);
-    try { result = await (probe.smoke ?? ((target, options) => smokeRegistryAccount(target, { timeoutMs: probe.smokeTimeoutMs, ...options })))(target, shell ? { shell } : undefined); }
+    // GY-5186: Muse's check always asks for one, under the session confinement a session runs in.
+    const shell = shellBroken(account.quota) || shellChecked(runtime.launch.kind);
+    try { result = await (probe.smoke ?? ((target, options) => smokeRegistryAccount(target, { timeoutMs: probe.smokeTimeoutMs, coordinatorRoot: probe.coordinatorRoot, ...options })))(target, shell ? { shell } : undefined); }
     catch (error) { result = { ok: false, error: String(error) }; }
     // A request that reported a model other than the account's own is broken, naming both, passing or
     // failing (GY-3596): a failing OpenCode smoke reports the banner as its error (`build · big-pickle`, GY-3592).
@@ -205,14 +213,18 @@ export async function checkAccountLive(account: FleetAccount, runtime: FleetRunt
     const parsed = result.ok ? null : parseProbeFailure(result.error, now, (text, at) => runtimeResetTime(text, runtime.launch.kind, at));
     // GY-3592: OpenCode answering on another model says the plan's model never ran, not that the plan is spent.
     const unused = !!parsed && planModelUnused(parsed.reason, model);
-    const reason = parsed ? unused ? `${account.name}'s plan model ${model} was not used: OpenCode answered on another model` : parsed.reason : null;
+    // GY-5055: a shell-broken runtime stays so through any failure of its shell check, so the next check still asks for a shell command.
+    const heldShell = shellBroken(account.quota);
     // The answer to a one-word prompt is the provider's alone, never an agent's prose, so any runtime's limit notice reads as one.
-    const limited = !shell && !!parsed && !unused && (parsed.apiError === 'usage_limit_reached' || liveLimitNotices().some(notice => notice.test(parsed.reason)));
-    const reset = limited ? parsed.resetsAt : null;
+    const limited = !heldShell && !!parsed && !unused && (parsed.apiError === 'usage_limit_reached' || liveLimitNotices().some(notice => notice.test(parsed.reason)));
+    // GY-5186: a check whose shell command did not start under the session confinement holds the runtime with that shell error, whole.
+    const shellFailure = !result.ok && !limited && (heldShell || result.shellFailed === true);
+    const reason = parsed ? result.shellFailed ? (result.error ?? parsed.reason).slice(0, 300) : unused ? `${account.name}'s plan model ${model} was not used: OpenCode answered on another model` : parsed.reason : null;
+    const reset = limited ? parsed!.resetsAt : null;
     const since = new Date(now).toISOString();
     // GY-3788: a failure from the check's own environment leaves the account's quota mark unchanged and records the fault.
     // GY-5055: a shell check tests the runtime's own sandbox, so failures keep the shell-broken mark with a fresh since.
-    const fault = !result.ok && !limited && !unused && !shell ? checkEnvironmentFault(reason) : null;
+    const fault = !result.ok && !limited && !unused && !shellFailure ? checkEnvironmentFault(reason) : null;
     if (fault) {
       const { source: _source, observedAt: _at, observedBy: _by, ...previous } = account.quota;
       const quota: QuotaObservation = { ...previous, usage: usage.length ? usage : previous.usage, fault, ...(ownKey ? { key: ownKey } : {}) };
@@ -221,7 +233,7 @@ export async function checkAccountLive(account: FleetAccount, runtime: FleetRunt
     }
     // A refusal that names no reset is held for one check interval, shown as reset unknown.
     const quota: QuotaObservation = { loggedIn: result.ok || !detectLoggedOut(reason ?? ''), state: result.ok ? 'available' : limited ? 'exhausted' : 'broken', usage, since,
-      resetsAt: limited ? reset ?? new Date(now + accountCheckIntervalMs).toISOString() : null, reason: shell && !result.ok ? `${shellFailurePrefix}${reason}` : reason, ...(limited ? { session: reset ? 'named' as const : 'guessed' as const } : {}), ...ownKey ? { key: ownKey } : {} };
+      resetsAt: limited ? reset ?? new Date(now + accountCheckIntervalMs).toISOString() : null, reason: shellFailure ? `${shellFailurePrefix}${reason}` : reason, ...(limited ? { session: reset ? 'named' as const : 'guessed' as const } : {}), ...ownKey ? { key: ownKey } : {} };
     if (home) recordHostAccountCheck(home, { key: account.credential.key ?? null, at: since, nextCheck: new Date(nextLiveCheck(quota)).toISOString(), quota });
     return quota;
   })().finally(() => checksInFlight.delete(key));
@@ -378,11 +390,14 @@ export async function selectFleetSession(config: FleetConfig, role: FleetRoleNam
   return { account, health: observations.find(entry => entry.account === chosen.account!.name)?.health ?? null, skipped, selection: chosen, release: (reason: string, outcome?: RunOutcome) => { record?.clear(); return client.end(chosen.session!.id, reason, outcome).then(() => true, () => false); } };
 }
 
+/** GY-5296: a login a person's own session reads directly (such as ~/.claude linked to it) is shared with that person's sign-in. */
+const withOwnSignIn = <T extends { home: string }>(logins: T[] | null) => logins?.map(login => sessionsOutsideLease(login.home).length ? { ...login, ownSignIn: true as const } : login) ?? null;
+
 /** Refresh due account checks before judging capacity. No session is created by this read. */
 export async function fleetRoleHealth(config: FleetConfig, role: FleetRoleName, probe: FleetProbe = {}) {
   let fleet: FleetRead;
   try { fleet = await readFleet(config, role, probe); } catch (error) { return { available: false, reason: error instanceof Error ? error.message : 'The agent registry is unreachable', accounts: [], running: null, failover: null }; }
-  const host = config.hostId ?? null, now = probe.now?.() ?? Date.now(), logins = host ? await readMachineLogins(probe, () => discoverHostLogins()) : null;
+  const host = config.hostId ?? null, now = probe.now?.() ?? Date.now(), logins = host ? withOwnSignIn(await readMachineLogins(probe, () => discoverHostLogins())) : null;
   // GY-4785: a fresh install reports its machine's logins too; the report is best effort, so a refusal never fails account health.
   if (!fleet.managed) { if (logins && host && fleet.client?.observe) await fleet.client.observe({ host, observations: [], logins }).catch(() => undefined); return null; }
   const definition = fleet.registry.roles.find(entry => entry.name === role)!;
@@ -558,201 +573,3 @@ export function proposeFleet(logins: readonly (Pick<HostLogin, 'name' | 'runtime
   });
   return { runtimes, models, accounts, roles };
 }
-
-// Provider contracts shared by the browser, control plane and host executor.
-
-/** A provider an operator connects from Settings › Agents. */
-export interface ConnectProvider {
-  /** Stable id on the wire (`connect.provider`). */
-  id: string;
-  /** The operator-facing name the UI shows. */
-  label: string;
-  /** `api-key` providers take a pasted key sealed to the agent host; `subscription` providers run their own login. */
-  kind: 'api-key' | 'subscription';
-  /** The registry runtime the account runs on. */
-  runtime: string;
-  /** The registry model the account runs; added when the registry lacks it, left alone when it has one. */
-  model: string;
-  /** The capability class the default role placement follows (GY-409 AC-4). */
-  tier: 'strong' | 'fast';
-  /** Path of the provider's own auth file inside the login home, for `api-key` providers. */
-  authFile?: string;
-  /** The provider's auth file content: what `key` becomes, laid over whatever the file already held. */
-  authDocument?: (existing: Record<string, unknown>, key: string) => Record<string, unknown>;
-  /** A settings file the runtime needs beside the key, laid over whatever it held — no credential in it. */
-  settings?: { file: string; document: (existing: Record<string, unknown>) => Record<string, unknown> };
-  /**
-   * The provider's own login command for `subscription` providers, and the env variable that selects
-   * the login home. `env` is laid over the host's environment (to keep a login from opening a
-   * browser on the host). `pasteCode` marks a login that, after the sign-in, asks for the code the
-   * provider's page shows to be pasted back: the card asks the operator for it and the host writes
-   * it to the login's stdin.
-   */
-  login?: { command: string; args: string[]; envVariable: string; env?: Record<string, string>; pasteCode?: boolean };
-  /** Path inside the login home whose presence means the login completed. */
-  loginFile?: string;
-  /** The one-line smoke prompt: what is run inside the login home to decide the card's health. */
-  smoke: { command: string; args: string[]; envVariable: string };
-  /** One line of UI help under the provider's picker entry. */
-  help: string;
-}
-
-const smokePrompt = 'Reply with the single word: ok';
-
-/** The providers Settings › Agents offers, in the order the picker shows them. */
-export const connectProviders: readonly ConnectProvider[] = [
-  {
-    id: 'z.ai', label: 'z.ai (GLM 5.4 plan)', kind: 'api-key', runtime: 'opencode', model: 'opencode-default', tier: 'fast',
-    authFile: 'opencode/auth.json',
-    // OpenCode's auth entries are a union discriminated on `type`: without `type: 'api'` it
-    // discards the entry, so the pasted key would never be used and the smoke would pass on
-    // whatever other provider the host still had.
-    authDocument: (existing, key) => ({ ...existing, 'zai-coding-plan': { ...(existing['zai-coding-plan'] as Record<string, unknown> | undefined ?? {}), type: 'api', key } }),
-    // The smoke pins the provider and model, so "healthy" means this key answered.
-    smoke: { command: 'opencode', args: ['run', '--model', 'zai-coding-plan/glm-5.3-flash', smokePrompt], envVariable: 'XDG_DATA_HOME' },
-    help: 'Your z.ai coding-plan key, wrapped by OpenCode. Cheap-model accounts join research, approval and proofs.',
-  },
-  {
-    id: 'pi-zai', label: 'Pi (z.ai key)', kind: 'api-key', runtime: 'pi', model: 'pi-default', tier: 'fast',
-    // Pi's own auth document under PI_CODING_AGENT_DIR: one entry per provider, a key as `api_key`.
-    authFile: 'auth.json',
-    authDocument: (existing, key) => ({ ...existing, zai: { type: 'api_key', key } }),
-    // A registry account launches `pi` with no provider flag, so the home names z.ai as its default.
-    settings: { file: 'settings.json', document: existing => ({ ...existing, defaultProvider: 'zai', defaultModel: 'glm-5.4' }) },
-    smoke: { command: 'pi', args: ['-p', '--no-session', '--provider', 'zai', '--model', 'glm-5.4', smokePrompt], envVariable: 'PI_CODING_AGENT_DIR' },
-    help: 'Your z.ai coding-plan key, run by the Pi coding agent. Pi accounts join approval and proofs.',
-  },
-  {
-    id: 'anthropic-api', label: 'Anthropic API', kind: 'api-key', runtime: 'claude', model: 'claude-default', tier: 'strong',
-    authFile: 'settings.json',
-    authDocument: (existing, key) => {
-      const updated = { ...existing, env: { ...((existing.env ?? {}) as Record<string, unknown>), ANTHROPIC_API_KEY: key } };
-      return updated;
-    },
-    smoke: { command: 'claude', args: ['-p', smokePrompt], envVariable: 'CLAUDE_CONFIG_DIR' },
-    help: 'An Anthropic API key Claude Code bills to your API account.',
-  },
-  {
-    id: 'openai-api', label: 'OpenAI API', kind: 'api-key', runtime: 'codex', model: 'codex-default', tier: 'strong',
-    authFile: 'auth.json',
-    authDocument: (existing, key) => ({ ...existing, OPENAI_API_KEY: key }),
-    smoke: { command: 'codex', args: ['exec', smokePrompt], envVariable: 'CODEX_HOME' },
-    help: 'An OpenAI API key Codex bills to your API account.',
-  },
-  {
-    id: 'claude', label: 'Claude (subscription)', kind: 'subscription', runtime: 'claude', model: 'claude-default', tier: 'strong',
-    // Claude Code signs in with `claude auth login` (`claude login` is a session whose prompt is
-    // "login"). Off a terminal it prints the sign-in URL and waits on stdin for the code the
-    // provider's page shows after the sign-in, so the operator pastes that code back on the card.
-    login: { command: 'claude', args: ['auth', 'login'], envVariable: 'CLAUDE_CONFIG_DIR', pasteCode: true }, loginFile: '.credentials.json',
-    smoke: { command: 'claude', args: ['-p', smokePrompt], envVariable: 'CLAUDE_CONFIG_DIR' },
-    help: 'Your Claude subscription. Finish the sign-in in your own browser.',
-  },
-  {
-    id: 'chatgpt', label: 'ChatGPT / Codex (subscription)', kind: 'subscription', runtime: 'codex', model: 'codex-default', tier: 'strong',
-    // The device flow: a URL and a one-time code that work from any browser, where plain `codex
-    // login` waits on a localhost callback only a browser on the agent host can reach.
-    login: { command: 'codex', args: ['login', '--device-auth'], envVariable: 'CODEX_HOME' }, loginFile: 'auth.json',
-    smoke: { command: 'codex', args: ['exec', smokePrompt], envVariable: 'CODEX_HOME' },
-    help: 'Your ChatGPT plan, through the Codex CLI. Finish the sign-in in your own browser.',
-  },
-  {
-    id: 'cursor', label: 'Cursor (subscription)', kind: 'subscription', runtime: 'cursor', model: 'cursor-default', tier: 'strong',
-    // Without NO_OPEN_BROWSER the login opens a browser on the host; the card's URL is the only path.
-    // GY-3329: the login also runs with XDG_CONFIG_HOME on the account home, so on a host with no
-    // desktop keyring the sign-in lands at ACCOUNT_HOME/cursor/auth.json, where a confined session
-    // reads it — never in the operator's own ~/.config.
-    login: { command: 'agent', args: ['login'], envVariable: 'CURSOR_CONFIG_DIR', env: { NO_OPEN_BROWSER: '1' } }, loginFile: cursorLoginFile,
-    smoke: { command: 'agent', args: ['-p', '--trust', smokePrompt], envVariable: 'CURSOR_CONFIG_DIR' },
-    help: 'Your Cursor plan. Finish the sign-in in your own browser.',
-  },
-];
-
-/** The provider a connect request names, or null when it names no known one. */
-export const connectProvider = (id: string): ConnectProvider | null => connectProviders.find(entry => entry.id === id) ?? null;
-
-/** Strong accounts join worker/reviewer; cheap accounts join producer. Research placement is configured separately on the host. */
-export function connectDefaultRoles(tier: ConnectProvider['tier'], runtime?: string): readonly string[] {
-  // Only a Pi account joins the worker role among the cheap ones: worker dispatch treats every other runtime as strong (GY-1746).
-  return tier === 'fast' ? [...(runtime === 'pi' ? ['worker'] : []), 'producer'] : ['worker', 'reviewer'];
-}
-
-/** Parse login URL and a digit-bearing code outside URLs, ignoring terminal colours and prose. */
-export function parseLoginOutput(text: string): { url: string | null; code: string | null } {
-  const plain = text.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '');
-  const url = plain.match(/https?:\/\/[^\s"'<>]+/)?.[0] ?? null;
-  const prose = plain.replace(/https?:\/\/[^\s"'<>]+/g, ' ');
-  const code = [...prose.matchAll(/code\b(?:\s*is)?(?:\s*\([^)\n]*\))?[:\s]+([A-Za-z0-9][A-Za-z0-9-]{3,30})\b/gi)]
-    .map(match => match[1]).find(candidate => /\d/.test(candidate)) ?? null;
-  return { url, code };
-}
-
-/** Relay provider sign-in output and one pasted answer; finish on login-file arrival, cancellation, exit or timeout. */
-export async function relaySubscriptionLogin(provider: ConnectProvider, home: string, options: { login?: { command: string; args: string[] }; pollMs?: number; loginTimeoutMs?: number; onPrinted?: (printed: { url: string | null; code: string | null }) => unknown; answer?: () => Promise<string | null>; isCancelled?: () => Promise<boolean> } = {}): Promise<{ url: string | null; code: string | null; loggedIn: boolean; error: string | null }> {
-  const login = options.login ?? { command: provider.login!.command, args: provider.login!.args };
-  const pollMs = options.pollMs ?? 2_000, timeoutMs = options.loginTimeoutMs ?? 10 * 60_000;
-  const file = resolve(home, provider.loginFile ?? '');
-  // GY-3831: a logged-out Cursor home can already hold a profile-only cli-config.json ({});
-  // wait for a real sign-in instead of treating that pre-existing file as login completion.
-  // GY-4141: wait for a non-empty (and, for JSON login files, parseable) login file so the poll
-  // never kills the login child with SIGTERM between file creation/truncation and write completion.
-  const loginFileReady = () => readFile(file, 'utf8').then(text => {
-    if (!text.trim()) return false;
-    if (file.endsWith('.json')) JSON.parse(text);
-    return true;
-  }).catch(() => false);
-  const seen = () => provider.runtime === 'cursor' ? cursorLoggedIn(home) : loginFileReady();
-  return await new Promise(done => {
-    let child: ReturnType<typeof spawn>;
-    const pasteCode = !!provider.login!.pasteCode;
-    // GY-3329: a cursor login also runs with XDG_CONFIG_HOME on the account home, so the sign-in
-    // it writes is the one a confined session reads; other runtimes name no such variable.
-    try { child = spawn(login.command, login.args, { env: { ...process.env, ...provider.login!.env, [provider.login!.envVariable]: home, ...accountHomeEnvironment(provider.runtime, home) }, stdio: [pasteCode ? 'pipe' : 'ignore', 'pipe', 'pipe'] }); }
-    catch (error) { done({ url: null, code: null, loggedIn: false, error: `${login.command} could not be started: ${error instanceof Error ? error.message : 'unknown reason'}` }); return; }
-    let text = '', found: { url: string | null; code: string | null } | null = null, settled = false;
-    const finish = (error: string | null, output = printed()) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(limit); clearInterval(polling); clearTimeout(settle);
-      try { child.kill('SIGTERM'); } catch { /* already gone */ }
-      done({ ...output, loggedIn: error === null, error });
-    };
-    const printed = () => { found ??= parseLoginOutput(text); return found; };
-    // The login blocks until the operator signs in, and the operator needs the URL to do that: hand
-    // it on the moment it is printed (with the code, once both are out or the output settles).
-    let announced = false, settle: ReturnType<typeof setTimeout> | undefined, lastAnnounced: { url: string | null; code: string | null } | null = null;
-    const tell = () => {
-      if (settled) return;
-      const now = parseLoginOutput(text);
-      if (!now.url && !now.code) return;
-      clearTimeout(settle);
-      const announce = () => { if (settled) return; found = parseLoginOutput(text); if (!announced || found.url !== lastAnnounced?.url || found.code !== lastAnnounced?.code) { announced = true; lastAnnounced = found; void Promise.resolve(options.onPrinted?.(found)).catch(() => {}); } };
-      if (now.url && now.code) announce(); else settle = setTimeout(announce, 500);
-    };
-    const read = (chunk: Buffer) => { text += chunk.toString(); tell(); };
-    child.stdout?.on('data', read);
-    child.stderr?.on('data', read);
-    const limit = setTimeout(() => finish(`${login.command} did not finish within ${Math.round(timeoutMs / 1000)}s and was stopped`, found ?? { url: null, code: null }), timeoutMs);
-    // The pasted code goes to the login exactly once; a wrong one fails the login, and the card says so.
-    let answered = !pasteCode || !options.answer, asking = false;
-    child.stdin?.on('error', () => { /* the login exited before reading the code; its exit reports why */ });
-    const ask = () => {
-      if (answered || asking || !announced || settled) return;
-      asking = true;
-      void options.answer!().then(code => { if (code && !answered && !settled) { answered = true; child.stdin?.end(`${code.trim()}\n`); } }, () => {}).finally(() => { asking = false; });
-    };
-    const polling = setInterval(() => { if (settled) return; ask(); void seen().then(there => { if (there) finish(null); }); void (options.isCancelled?.() ?? Promise.resolve(false)).then(cancelled => { if (cancelled) finish('The connect was cancelled'); }, () => { /* a failed cancellation poll leaves the login running, as the answer poll does */ }); }, pollMs);
-    limit.unref?.(); polling.unref?.();
-    child.on('error', error => finish(`${login.command} failed: ${error instanceof Error ? error.message : 'unknown reason'}`));
-    child.on('close', status => { void seen().then(there => {
-      if (there) return finish(null);
-      // The login's own last word (a rejected code, an expired sign-in) is what the card shows.
-      const last = text.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').split('\n').map(line => line.trim()).filter(Boolean).at(-1);
-      finish(`${login.command} exited ${status ?? 'to a signal'} before the login file appeared${last ? `: ${last.slice(0, 300)}` : ''}`);
-    }); });
-  });
-}
-
-/** Remove an echoed credential before a provider error reaches the UI, history or logs. */
-export const redactKey = (text: string, key: string) => key.length > 8 ? text.split(key).join('[redacted]') : text;
-

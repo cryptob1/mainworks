@@ -1,6 +1,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sessionRetry } from '../src/producer.js';
+import { sessionAttemptCeiling } from '../src/reviewer-ledger.js';
 import { reviewAbandonHarness } from './helpers/review-abandon.js';
 
 // GY-3428: four items sat in review with no reviewer. Every attempt had died on a broken opencode
@@ -55,4 +56,23 @@ test('integration:review-abandon-recovery — sessions whose runtime could not s
   const tick = await harness.tick(work, cursor);
   assert.equal(cursor.abandoned[request.id], undefined, JSON.stringify(tick.waiting));
   assert.deepEqual(tick.launched.map(entry => entry.work), ['GY-9602'], JSON.stringify(tick));
+});
+
+test('integration:review-abandon-recovery — a review whose lease ran out with no verdict is due at once and spends none of the request’s budget, until the ledger can number no more session; failures beside it still count, and a producer keeps its retry schedule', () => {
+  const at = Date.parse('2026-11-16T12:00:00Z'), hour = 3_600_000, iso = (ms: number) => new Date(at + ms).toISOString();
+  const ranOut = (index: number) => ({ requestId: 'r', state: 'expired', requestedAt: iso(index * hour), closedAt: iso((index + 1) * hour), resolution: 'the reviewer token expired at 2026-11-16T13:00:00.000Z without a verdict on 0123456789ab' });
+  const failed = (index: number) => ({ requestId: 'r', state: 'failed', requestedAt: iso(index * hour), closedAt: iso(index * hour + 60_000), resolution: 'the reviewer session finished (headless opencode: opencode exited with code 1: the session crashed mid-review) without posting a verdict' });
+  // Every lease but the last runs out: far past the four sessions that used to abandon a request and the twelve that bound every other kind.
+  const runOut = Array.from({ length: sessionAttemptCeiling }, (_, index) => ranOut(index));
+  const review = sessionRetry(runOut.slice(0, -1), 'r', at + sessionAttemptCeiling * hour, true);
+  assert.deepEqual([review.exhausted, review.launch, review.nextAt, review.started, review.attempts], [false, true, iso((sessionAttemptCeiling - 1) * hour), 0, sessionAttemptCeiling - 1], JSON.stringify(review));
+  // The ledger numbers a request's sessions up to its ceiling: the request is then spent like any other, never launched past what its record can hold.
+  const spent = sessionRetry(runOut, 'r', at + (sessionAttemptCeiling + 1) * hour, true);
+  assert.deepEqual([spent.exhausted, spent.launch, spent.nextAt], [true, false, null], JSON.stringify(spent));
+  const producer = sessionRetry([ranOut(0)], 'r', at + hour, false);
+  assert.deepEqual([producer.exhausted, producer.launch, producer.nextAt, producer.started], [false, false, iso(hour + 60_000), 1], 'a producer whose lease ran out keeps the widening retry schedule');
+  // Sessions that ran and failed still count beside them: the fourth spends the request.
+  const beside = [...runOut.slice(0, 12), ...[0, 1, 2].map(failed)];
+  assert.equal(sessionRetry(beside, 'r', at + 21 * hour, true).exhausted, false);
+  assert.equal(sessionRetry([...beside, failed(3)], 'r', at + 21 * hour, true).exhausted, true);
 });

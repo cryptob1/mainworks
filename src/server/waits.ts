@@ -245,7 +245,7 @@ export async function recordCapacity(services: Services, actor: Principal, id: s
           work!.blocker = null;
           work!.blockedAt = null;
         }
-        if (work!.lease?.epoch === report.epoch) await endLease(services, db, work!, all, report.epoch, now, report.cause === 'interrupted' ? 'capacity.interrupted' : 'capacity.exhausted');
+        if (work!.lease?.epoch === report.epoch) await endLease(services, db, work!, all, report.epoch, now, report.ending ?? (report.cause === 'interrupted' ? 'capacity.interrupted' : 'capacity.exhausted'));
       }
       const record: ExhaustionRecord = { ...report, at: now.toISOString(), owner, recordedBy: actor.id };
       // A worker that died is not a spent account: the same record, its own history entry.

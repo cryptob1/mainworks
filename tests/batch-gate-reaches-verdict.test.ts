@@ -235,7 +235,7 @@ test('integration:batch-gate-reaches-verdict — a passing, a failing, a known-r
       name: 'a test file failing the batch and its merge, not the verified commit, reverts the merge',
       land: land => land.merge('item-1', 'src/f1.ts', 'ok\n', 'change 1', 'Merge GY-1: change 1'), work: [item('GY-1')],
       scripts: [{ tests: fail }, { tests: fail }, { tests: ['pass'] }, { tests: ['pass'] }],
-      calls: world => [batchCall(world, ['src/f1.ts']), ...retest(world, [], [testFile]), call('', ['src/f1.ts'], [])],
+      calls: world => [batchCall(world, ['src/f1.ts']), ...retest(world, [], [testFile]), call('', [testFile], [])],
       check: (record, world, calls) => {
         assert.equal(record.lastOutcome?.outcome, 'reverted');
         assert.equal(record.lastOutcome?.reason, `reverted GY-1 for failing ${testCheck}`);
@@ -290,8 +290,8 @@ test('integration:batch-gate-reaches-verdict — a passing, a failing, a known-r
   ];
   for (const scenario of scenarios) {
     const world = await gateWorld(`gate-lanes-${scenario.name.replace(/\W+/g, '-').slice(0, 60)}`, { files, ...(scenario.land ? { change: scenario.land } : {}) });
-    // The revert commit's sha is each run's own: that call is told by its files, not its commit.
-    const shape = (calls: Call[]) => calls.map(entry => !entry.e2e.length && entry.files.length === 1 && entry.files[0] === 'src/f1.ts' ? { ...entry, commit: '' } : entry);
+    // The revert commit's sha is each run's own: normalize any commit other than tip or verified.
+    const shape = (calls: Call[]) => calls.map(entry => entry.commit !== world.tip.slice(0, 7) && entry.commit !== world.verified.slice(0, 7) ? { ...entry, commit: '' } : entry);
     const besideRun = await gateRun(world, scenario.scripts, scenario.lanes ?? lanes, { work: scenario.work });
     scenario.check(besideRun.record, world, besideRun.calls, besideRun.elapsedMs, besideRun.runs);
     assert.ok(beside(besideRun.spans[0]), `${scenario.name}: the batch's lanes ran beside each other`);

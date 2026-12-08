@@ -188,6 +188,8 @@ export const machineLoginSchema = z.object({
   reason: text(500).nullable().default(null),
   /** A login whose credential is a Z.AI key, so Add gives it the strong Z.AI model. */
   provider: z.literal('zai').optional(),
+  /** GY-5296: a person's own session reads this home directly (such as ~/.claude linked to it), so builders share that sign-in. */
+  ownSignIn: z.literal(true).optional(),
 }).strict();
 /** GY-4785: Add on the Agents page: register a login a machine reported, by the host and the home it named. */
 export const loginAddSchema = z.object({ host: hostName, home: homePath, reason }).strict();

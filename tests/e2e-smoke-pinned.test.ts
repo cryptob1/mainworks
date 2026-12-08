@@ -210,3 +210,34 @@ test('unit:e2e-smoke-pinned — compaction retries a one-row batch whose audit w
   assert.equal(round.removed['loop-state.saved'], 3);
   assert.equal(Number((await store.pool.query(`SELECT count(*) FROM events WHERE kind = 'loop-state.saved'`)).rows[0].count), 0);
 });
+
+// GY-5204: e2e:smoke's merge-preview step failed "the timed-out build's background child never ran on" on 08c50cabef7b and
+// passed on its re-run. The group-kill check's background child touched its file after a 0.5 s sleep, so the check held only
+// when the build's 200 ms timer (or the test's abort) fired first; a late timer let the child finish before the kill. The
+// injected condition: the test process's event loop stalls for 700 ms right after each such build spawns, without load.
+const mergePreview = fileURLToPath(new URL('./merge-preview.test.ts', import.meta.url));
+
+test('unit:e2e-smoke-pinned — the preview group-kill check passes when the build\'s kill comes late', { timeout: 90_000 }, async () => {
+  const directory = await temporaryDirectory('smoke-pinned-late-kill'), hook = join(directory, 'stall-after-spawn.mjs');
+  await writeFile(hook, [
+    "import { createRequire, syncBuiltinESMExports } from 'node:module';",
+    "const processes = createRequire(import.meta.url)('node:child_process');",
+    'const spawn = processes.spawn;',
+    'processes.spawn = function (file, argv, ...rest) {',
+    '  const child = spawn.call(this, file, argv, ...rest);',
+    "  if (Array.isArray(argv) && argv.some(word => String(word).includes('-orphan'))) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 700); process.stderr.write('stalled after a build spawn\\n'); }",
+    '  return child;',
+    '};',
+    'syncBuiltinESMExports();',
+    '',
+  ].join('\n'));
+  const { NODE_TEST_CONTEXT: _, ...environment } = process.env;
+  const child = spawn(process.execPath, ['--import', 'tsx', '--import', hook, '--test', '--test-name-pattern=unit:preview-capped-and-cleaned-up', mergePreview], { env: environment, stdio: ['ignore', 'pipe', 'pipe'] });
+  let output = '';
+  child.stdout.on('data', chunk => { output += chunk; });
+  child.stderr.on('data', chunk => { output += chunk; });
+  const code = await new Promise<number | null>(resolve => child.once('exit', resolve));
+  assert.equal(output.split('stalled after a build spawn').length - 1, 2, `both builds' kills came late: ${output}`);
+  assert.match(output, /\bpass 1\b/, output);
+  assert.equal(code, 0, output);
+});

@@ -19,7 +19,7 @@ table.agents-table .usage-window-label,table.agents-table .account-name,table.ag
 table.agents-table .account-cell{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px}
 table.agents-table .account-name{font-weight:500;color:var(--text)}
 table.agents-table .account-sub{display:inline-flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;font-size:var(--type-tiny);color:var(--text-2)}
-table.agents-table .account-placement{white-space:normal;overflow-wrap:break-word;color:var(--text-2)}
+table.agents-table .account-placement,table.agents-table .account-shared{white-space:normal;overflow-wrap:break-word;color:var(--text-2)}
 table.agents-table .model-cell{display:inline-flex;align-items:center;gap:6px;flex-wrap:nowrap}
 table.agents-table .unpinned-badge{cursor:help}
 table.agents-table .status-cell{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}

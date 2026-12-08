@@ -1,6 +1,6 @@
 // What a worker runs before complete (GY-3139): the tests scripts/ci-tests.mjs selects for the files
 // this checkout changes against its merge-base with origin/main — committed, uncommitted and
-// untracked — plus the test files named as arguments (the item's bound proof test files), on a ready
+// untracked — plus the test files named as arguments (the item's bound proof test files); above 60, only the direct importers (GY-5258); on a ready
 // compute host or through the suite's own runner here (GY-3610). The merge writer's trial runs the same selection; `npm test` stays for
 // whole-suite runs by hand.
 //
@@ -22,11 +22,18 @@ export function changedFiles(root = repositoryRoot, base = 'main') {
   return [...new Set([...lines(git(root, ['diff', '--name-only', '--no-renames', mergeBase])), ...lines(git(root, ['ls-files', '--others', '--exclude-standard']))])].sort();
 }
 
+// GY-5258: a selection above this many test files runs only the tests importing a changed file directly; the batch gate runs the rest on main.
+const cap = 60;
+
 /** The selection for this checkout's changes, narrowed to the declarations they touch, with the named test files appended. */
 export function affectedTests(root = repositoryRoot, extra = []) {
-  const tests = listTestFiles(root), changed = changedFiles(root), mergeBase = mergeBaseOf(root, 'main');
-  const selection = selectAffected(changed, dependencyMap(root, tests, changed), tests, changed && mergeBase ? changedDeclarations(changed, mergeBase, root) : undefined);
-  return { ...selection, files: [...new Set([...selection.files, ...extra])] };
+  const tests = listTestFiles(root), changed = changedFiles(root), mergeBase = mergeBaseOf(root, 'main'), map = dependencyMap(root, tests, changed);
+  const selection = selectAffected(changed, map, tests, changed && mergeBase ? changedDeclarations(changed, mergeBase, root) : undefined);
+  if (selection.files.length <= cap) return { ...selection, files: [...new Set([...selection.files, ...extra])] };
+  // Unknown changes (no merge-base with origin/main) have no direct importers: only the named files run.
+  const direct = new Set((changed ?? []).flatMap(file => [file, ...[...(map.importers?.get(file)?.values() ?? [])].flat(), ...(map.readers?.get(file) ?? [])]));
+  const files = selection.files.filter(test => direct.has(test));
+  return { mode: 'narrowed', reason: `${selection.files.length} test files exceed ${cap}: running the ${files.length} importing a changed file directly and left ${selection.files.length - files.length} to the batch gate`, files: [...new Set([...files, ...extra])] };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

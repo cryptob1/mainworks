@@ -5,7 +5,7 @@ import { appendFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { HeadlessExec } from '../src/headless-session.js';
 import { fileURLToPath } from 'node:url';
-import { accountStartFailurePath, clearAccountStartFailures, readAccountStartFailures } from '../src/master/dispatch.js';
+import { accountStartFailurePath, clearAccountStartFailures, readAccountStartFailures } from '../src/master/launch-faults.js';
 import { atomicPrivateWrite, loadMasterConfig, setupMaster } from '../src/master/config.js';
 import { awaitRuntimeStart, observeStart, SessionStartError } from '../src/master/launch.js';
 import { dispatchWork } from '../src/master/dispatch.js';

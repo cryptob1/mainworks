@@ -47,18 +47,42 @@ END $$;
 CREATE INDEX IF NOT EXISTS architecture_rulings_ask ON architecture_rulings(ask_id);`,
 });
 
-/** GY-4980: read-only investigator asks filed for inferred architecture links, each with its question, state and verdict. */
+/** GY-4980, GY-5111: read-only investigator asks filed for inferred architecture links (`subject = 'edge'`) or component briefs (`subject = 'component'`). */
 export const architectureAsks = defineTable({
   name: 'architecture_asks', orderBy: 'repository, created_at, id',
   ddl: `CREATE TABLE IF NOT EXISTS architecture_asks (
     id uuid PRIMARY KEY, repository text NOT NULL, revision text NOT NULL,
-    from_id text NOT NULL, to_id text NOT NULL, from_name text NOT NULL, to_name text NOT NULL,
-    kind text NOT NULL, table_name text, fingerprint text NOT NULL, evidence jsonb NOT NULL, question text NOT NULL,
+    subject text NOT NULL DEFAULT 'edge' CHECK (subject IN ('edge', 'component')),
+    component_id text, component_name text,
+    from_id text, to_id text, from_name text, to_name text,
+    kind text, table_name text, fingerprint text NOT NULL, evidence jsonb, question text NOT NULL,
     host text, state text NOT NULL CHECK (state IN ('pending', 'running', 'answered', 'failed')), executor text,
     by_principal text NOT NULL, note jsonb, ruling text CHECK (ruling IN ('confirmed', 'denied')),
     created_at timestamptz NOT NULL DEFAULT now(), finished_at timestamptz
   );
-CREATE INDEX IF NOT EXISTS architecture_asks_open ON architecture_asks(repository, from_id, to_id, kind, fingerprint) WHERE state IN ('pending', 'running');`,
+ALTER TABLE architecture_asks ADD COLUMN IF NOT EXISTS subject text NOT NULL DEFAULT 'edge';
+ALTER TABLE architecture_asks ADD COLUMN IF NOT EXISTS component_id text;
+ALTER TABLE architecture_asks ADD COLUMN IF NOT EXISTS component_name text;
+ALTER TABLE architecture_asks ALTER COLUMN from_id DROP NOT NULL;
+ALTER TABLE architecture_asks ALTER COLUMN to_id DROP NOT NULL;
+ALTER TABLE architecture_asks ALTER COLUMN from_name DROP NOT NULL;
+ALTER TABLE architecture_asks ALTER COLUMN to_name DROP NOT NULL;
+ALTER TABLE architecture_asks ALTER COLUMN kind DROP NOT NULL;
+ALTER TABLE architecture_asks ALTER COLUMN evidence DROP NOT NULL;
+CREATE INDEX IF NOT EXISTS architecture_asks_open ON architecture_asks(repository, from_id, to_id, kind, fingerprint) WHERE state IN ('pending', 'running');
+CREATE INDEX IF NOT EXISTS architecture_asks_component_open ON architecture_asks(repository, component_id, fingerprint) WHERE subject = 'component' AND state IN ('pending', 'running');`,
 });
 
-export const architectureTables = [architectureGraphs, architectureComponents, architectureRulings, architectureAsks];
+/** GY-5111: investigator-written component briefs keyed by (repository, component_id, public-shape fingerprint). */
+export const architectureBriefs = defineTable({
+  name: 'architecture_briefs', orderBy: 'repository, component_id, at',
+  ddl: `CREATE TABLE IF NOT EXISTS architecture_briefs (
+    repository text NOT NULL, component_id text NOT NULL, fingerprint text NOT NULL, revision text NOT NULL,
+    name text NOT NULL, purpose text NOT NULL, responsibilities jsonb NOT NULL, gotchas jsonb NOT NULL, evidence jsonb NOT NULL,
+    ask_id uuid, by_principal text NOT NULL, at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (repository, component_id, fingerprint)
+  );
+CREATE INDEX IF NOT EXISTS architecture_briefs_component_at ON architecture_briefs(repository, component_id, at DESC);`,
+});
+
+export const architectureTables = [architectureGraphs, architectureComponents, architectureRulings, architectureAsks, architectureBriefs];

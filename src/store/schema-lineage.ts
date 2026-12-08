@@ -123,8 +123,12 @@ export const schemaGenerations: readonly (string | null)[] = [
   'sha256:d2d503aefff51f08878c592a32197dc0a0fb0789c827e1f93413f0ac690ef54d',
   // GY-5104: the work index's board form of a done item keeps its goal review, so a delivered goal is read from the index row.
   'sha256:a3a887c32c524dd26ae00e90946ace0814c2f32c7df0abfde5acfa771488459a',
-  // GY-5025: rename schema metadata and SQL functions while retaining generation history.
-  'sha256:1577a13aef7204bfba3a853ac1692f8bf96752d6d97939507914803a86998f5f',
+  // GY-5220: the work index's board form of a done item keeps its post-deploy records and policy revision, so a goal's outcome check reads its items' checks.
+  'sha256:d0dea2c0078ea019746f736c986997873de996fc13969c4b41eb81cf4300abef',
+  // GY-5234: the work index carries a goal's seam spec, with a partial index on the items that hold one.
+  'sha256:7888bd5cf2a8319b09943f3fd559b561eb9ca1bc609cae9afe9dc77bbba91b86',
+  // GY-5287: the work index carries each attempt's bound ending from its capacity record.
+  'sha256:ab019ce3764219f709c791f45e5035f6c6e59e4db45e6f928a14bcde02942943',
 ];
 /** The schema generation the code in this process expects: its table definitions' place in the lineage. */
 export const schemaVersion = schemaGenerations.length - 1;

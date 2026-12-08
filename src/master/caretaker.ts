@@ -1,4 +1,4 @@
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -7,6 +7,8 @@ import { fleetRequest, probeRegistryAccount, type FleetLaunchAccount } from '../
 import { defaultHeadlessExec, headlessRunMs, startHeadlessWorker, type HeadlessExec } from '../headless-session.js';
 import { installInboxDirectory } from '../install/secrets.js';
 import { loopRestartRequestPath } from '../daemon/state.js';
+import { redactUpstreamFault, sreFaultItem, upstreamFiler } from '../daemon/control-plane.js';
+import { mainworksRepository } from '../scenarios.js';
 import type { AgentRegistry } from '../model/registry.js';
 import { atomicPrivateWrite } from '../private-file.js';
 import type { SmokeResult } from '../runner/pi.js';
@@ -193,9 +195,33 @@ export async function serveCaretakerRequests(root: string, config: MasterConfig,
         outcomes.push('Loop restart requested');
         continue;
       }
+      if (request.command === 'fault') {
+        outcomes.push(await fileCaretakerFault(config, request));
+        continue;
+      }
       const result = await executeCaretakerDispatch(root, config, request, dispatch);
       outcomes.push(result.dispatched ? result.detail : `Dispatch ${result.key} refused: ${result.refused}`);
-    } catch (error) { outcomes.push(`${request.command === 'restart' ? 'Restart' : `Dispatch ${request.key}`} failed: ${failureText(error)}`); }
+    } catch (error) { outcomes.push(`${request.command === 'restart' ? 'Restart' : request.command === 'fault' ? 'Mainworks fault' : `Dispatch ${request.key}`} failed: ${failureText(error)}`); }
   }
   return outcomes.map(line => `${line}. `).join('');
+}
+
+/**
+ * GY-5247: a fault the caretaker attributes to Mainworks goes where Mainworks faults go: to the
+ * upstream install once (idempotent on its fault key), redacted; into this install only when it
+ * manages Mainworks itself; never as an item in a managed project.
+ */
+async function fileCaretakerFault(config: MasterConfig, request: { title: string; description: string }) {
+  const faultKey = `caretaker-fault:${createHash('sha256').update(`${request.title}\0${request.description}`).digest('hex').slice(0, 16)}`;
+  const item = sreFaultItem({ ...request, faultKey, reason: 'Filed by the caretaker' });
+  if (config.upstream) {
+    const [snapshot, status] = await Promise.all([fleetRequest(config, 'work-snapshot'), fleetRequest(config, 'status')]);
+    const redact = (text: string) => redactUpstreamFault(text, config, snapshot.work, status.hosts ?? []);
+    const filed = await upstreamFiler(config.upstream)({ ...item, title: redact(item.title), description: redact(item.description) }, faultKey);
+    return `Filed ${filed.key ?? 'an item'} to the upstream install`;
+  }
+  if (config.repository.toLowerCase() !== mainworksRepository)
+    return `Mainworks fault not filed: no upstream install is configured (upstream in master.json); report it to Mainworks, never as work in ${config.repository}`;
+  const filed = await fleetRequest(config, 'work', { body: item, idempotencyKey: faultKey });
+  return `Filed ${filed.key ?? 'an item'}`;
 }

@@ -9,6 +9,8 @@ import type { HeadlessExec } from '../headless-session.js';
 import { runtimeReport } from '../model/token-costs.js';
 import { runGoalReview, type GoalReviewInput } from '../goal-review.js';
 import { goalReviewViewports, goalShotName } from '../model/goal-review.js';
+import { qaViewports } from '../model/qa-walk.js';
+import { runQaWalk, type QaCapture, type QaWalkInput, type QaWalkPorts } from '../qa-walk.js';
 import { selectAccount } from './environments.js';
 import { headlessRun } from './planner.js';
 import type { MasterConfig } from './profiles.js';
@@ -49,6 +51,38 @@ export async function goalReviewOnInstall(root: string, config: MasterConfig, in
       },
       createWork: deps.createWork,
       record: (anchor, body, requestId) => deps.mutate(`work/${anchor.id}/goal-review`, body, requestId),
+    });
+  } finally { await rm(out, { recursive: true, force: true }); }
+}
+
+/**
+ * GY-5267: the QA walk as the loop runs it — the same browser walk, read-only with --explore, over the
+ * deployed pages at every QA width; the deployed items' criteria judged by one headless run, as the goal review's.
+ */
+export async function qaWalkOnInstall(root: string, config: MasterConfig, input: QaWalkInput, deps: {
+  run: ChildRun; headless?: HeadlessExec; coordinatorRoot?: string; select?: typeof selectAccount;
+  createWork: QaWalkPorts['createWork']; note: QaWalkPorts['note'];
+}) {
+  const out = join(root, '.mainworks-goal-review', `qa-${input.sha.slice(0, 12)}-${Date.now()}`);
+  await mkdir(out, { recursive: true });
+  try {
+    return await runQaWalk(input, {
+      url: config.url, now: Date.now, createWork: deps.createWork, note: deps.note,
+      capture: async pages => {
+        const stdout = String(await deps.run(process.execPath, [goalShotsTool, '--url', config.url, '--token-file', config.credentialFile, '--explore', '--pages', pages.join(','),
+          '--viewports', qaViewports.map(({ width, height }) => `${width}x${height}`).join(','), '--out', out], { cwd: root, timeoutMs: 15 * 60_000 }));
+        const report = JSON.parse(stdout.trim().split('\n').at(-1) || '{}') as { shots?: string[]; defects?: QaCapture['defects']; refused?: string[] };
+        return { shots: (report.shots ?? []).map(name => ({ name, path: join(out, name) })), defects: report.defects ?? [], refused: report.refused ?? [] };
+      },
+      judge: async prompt => {
+        const selected = await (deps.select ?? selectAccount)(config, 'worker', { name: 'qa-walk', principal: 'qa-walk' });
+        try {
+          const { ended, captured } = await headlessRun(root, config, selected, { name: 'qa-walk', work: 'qa-walk', subject: `QA walk of ${input.sha.slice(0, 12)}`, prompt, headless: deps.headless, coordinatorRoot: deps.coordinatorRoot });
+          const output = captured || ended.output;
+          if (!ended.ok) throw new Error(`the QA walker's run failed: ${ended.containedStep?.error ?? output.slice(-300)}`);
+          return runtimeReport(output).reply ?? output;
+        } finally { await selected.release?.('the QA walk ended').catch(() => false); }
+      },
     });
   } finally { await rm(out, { recursive: true, force: true }); }
 }

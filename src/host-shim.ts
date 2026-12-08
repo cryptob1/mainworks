@@ -42,6 +42,8 @@ const warmImagePattern = /^mainworks-warm:[0-9a-f]{12}-(?:[0-9a-f]{12}|none)(?:-
 const sessionHours = 8;
 /** run-session's exit when every session slot on the host is taken: it answers at once (EX_TEMPFAIL, as a trial start that gave up waiting). */
 export const noSessionSlotExit = 75;
+/** The line the helper prints when it ends a run holding a borrowed share because the share's own install took it back. */
+export const yieldedShareLine = 'mainworks-host-shim: yielded borrowed share';
 /** GY-3517: the verbs this shim speaks, each with a revision; bump only when a release changes behaviour a trial relies on. */
 export const hostShimVerbs = ['probe:1', 'probe:2', 'probe:3', 'receive-pack:1', 'receive-image:3', 'receive-image:4', 'prepare-run:2', 'run-shard:3', 'run-shard:4', 'run-shard:5', 'run-shard:6', 'run-e2e:1', 'run-e2e:2', 'run-e2e:3', 'fetch-records:1', 'clean:1', 'run-session:1', 'update-shim:2', 'share:1', 'share:2', 'shares:1'];
 /** The verbs a merge trial uses: a host whose shim lacks any of them (and every older form the coordinator still speaks) takes no shards until prepare runs again there. */
@@ -256,7 +258,7 @@ def require_run_image(run_dir):
     img = open(os.path.join(run_dir, 'image')).read().strip()
     if not has_image(img): sys.exit('${trialFaultLine}missing image ' + img)
     return img
-def yield_borrowed(code): print('mainworks-host-shim: yielded borrowed share', file=sys.stderr, flush=True); sys.exit(code)
+def yield_borrowed(code): print('${yieldedShareLine}', file=sys.stderr, flush=True); sys.exit(code)
 def read_or_empty(path):
     try: return open(path).read()
     except OSError: return ''
@@ -349,11 +351,15 @@ def load_compose_config(run_dir, project_name, file_path):
     return base, config
 if verb in ('receive-pack', 'prepare-run'):
     mirror = os.path.join(mirrors, args[0] + '.git')
-    if not os.path.isfile(os.path.join(mirror, 'HEAD')):
+    # GY-5261: a mirror that is missing or not a valid repository (an empty or half-written directory) is made anew.
+    valid = lambda: quiet('git', '--git-dir=' + mirror, 'rev-parse', '--git-dir')
+    if not valid():
         os.makedirs(mirrors, exist_ok=True)
         with open(mirror + '.lock', 'a') as init_lock:
             fcntl.flock(init_lock, fcntl.LOCK_EX)
-            if not os.path.isfile(os.path.join(mirror, 'HEAD')): subprocess.check_call(['git', 'init', '-q', '--bare', mirror])
+            if not valid():
+                shutil.rmtree(mirror, ignore_errors=True)
+                subprocess.check_call(['git', 'init', '-q', '--bare', mirror])
     def has_commit(sha):
         return quiet('git', '--git-dir=' + mirror, 'cat-file', '-e', sha + '^{commit}')
 if verb == 'receive-pack':

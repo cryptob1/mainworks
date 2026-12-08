@@ -1,0 +1,759 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import type { Figure } from '../../src/architecture/overlays';
+import {
+  DOUBLE_CLICK_MS, FACTORY_ID, hoverCard, isSelected as selected, labelWidth, navigationFor, placeLabels, shapeTop, freeRegion,
+  type Box, type MapSelection, type SceneProps, type TagLabel,
+} from './map-town';
+import { FactoryBoard, Hover } from './map-parts';
+
+/**
+ * GY-5117: the Map's 3D scene — the town the knowledge base gives, drawn with Three.js (a pinned
+ * dependency the dashboard bundle carries, so nothing is asked of any other host). District lots on
+ * the layout engine's spiral, one building per component sized by its lines and shaped by its role,
+ * links as roads, the factory and its yard. It draws only when the camera or the page changes. The
+ * page keeps a record of every building — where it stands on the screen — so a pointer, a test and a
+ * keyboard all reach the same building, and labels are placed under the same rule as the 2D view.
+ * The base takes the room the side card and the minimap leave; no label is placed over the minimap.
+ */
+
+/** The base's look: design/map's warm toy-town palette. */
+const THEME = {
+  sky: '#d2ad7c', ground: '#b8925c', groundSpecks: ['rgba(120,86,50,.18)', 'rgba(214,180,124,.2)', 'rgba(96,70,44,.16)'], pad: '#7c7466',
+  walls: ['#8d9294', '#7f8689'], windowFrame: '#5c6266', windowGlass: '#1d2a31', windowTop: '#4f7486',
+  road: '#2c2e31', roadInferred: '#7d8186', roadLit: '#ffc35c', metal: '#d9e0e3', dark: '#36414a', tank: '#f2f4f5', chimney: '#f2ede4',
+  crate: ['#c79a5d', '#9d7a4c', '#b58a52'], trunk: '#7a5a3c', pine: ['#4d5a34', '#5b6338', '#43502f'], bush: ['#8a8170', '#77705f', '#6f6a55', '#7b8048', '#9a8c6c'],
+  line: '#d4874a', accent: '#ffc35c', glass: '#8fd3ea', bots: ['#ff8a4c', '#2fd6b4', '#a98bff', '#f2f4f6', '#4ea8ff', '#ffd166'],
+} as const;
+/** The top of a district's pad, and of a road that runs over pads and ground alike. */
+const PAD_TOP = 0.24;
+/** The most builder bots the scene draws at once. */
+const BOT_CAPACITY = 64;
+const ROAD_TOP = 0.46;
+const HALF_FOV = Math.tan(THREE.MathUtils.degToRad(16));
+/** The camera's home direction: from the south-west, high enough to read roofs and walls. */
+const HOME_DIRECTION = new THREE.Vector3(-0.06, 0.66, 0.75).normalize();
+
+/** Something a pointer can reach, in the town's units: `kind` is a building's shape, a block, the factory or the yard. */
+interface Thing { id: string; kind: string; x: number; z: number; width: number; depth: number; height: number; top: number }
+/** One unseen volume of a thing, in its own coordinates: where it stands on the base and how far it rises. */
+interface Part { dx?: number; dz?: number; width: number; height: number; depth: number }
+
+/** A seeded generator, so a repository's trees stand where they stood last time. */
+function seeded(seed: string): () => number {
+  let state = 2166136261;
+  for (let index = 0; index < seed.length; index++) state = Math.imul(state ^ seed.charCodeAt(index), 16777619);
+  return () => { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; return state / 4294967296; };
+}
+
+function canvasTexture(width: number, height: number, draw: (context: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = width; canvas.height = height;
+  draw(canvas.getContext('2d')!);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
+
+/** A box whose side faces tile the window texture once per 3.2 by 3 units of wall. */
+function facadeBox(width: number, height: number, depth: number): THREE.BoxGeometry {
+  const geometry = new THREE.BoxGeometry(width, height, depth);
+  const uv = geometry.attributes.uv as THREE.BufferAttribute;
+  for (let face = 0; face < 6; face++) {
+    const horizontal = face < 2 ? depth : face < 4 ? 1 : width, vertical = face < 2 || face >= 4 ? height : 1;
+    for (let corner = 0; corner < 4; corner++) {
+      const index = face * 4 + corner;
+      uv.setXY(index, uv.getX(index) * Math.max(1, Math.round(horizontal / 3.2)), uv.getY(index) * Math.max(1, Math.round(vertical / 3)));
+    }
+  }
+  return geometry;
+}
+
+/** What the scene keeps between the effects that build it, fly it and mark it. */
+interface World {
+  fly(thing: { x: number; z: number; top: number; size: number } | null): void;
+  layout(): void;
+  highlight(selection: MapSelection): void;
+  drawPeople(people: readonly Figure[], waiting: number, stuck: Readonly<Record<string, string>>): void;
+  /** The side card opened, closed or the window changed shape: keep the base clear of the card. */
+  reframe(): void;
+}
+
+export default function MapScene3D({ town, knowledge, figures, stuck, zoom, selection, waiting, stations, lineTotal, sizeClasses, focus, cameraMark, minimap, onNavigate, seed = '', insetRight = 0, onUnavailable }: SceneProps & { seed?: string; insetRight?: number; onUnavailable?(): void }) {
+  const host = useRef<HTMLDivElement>(null);
+  const gl = useRef<HTMLDivElement>(null);
+  const overlay = useRef<HTMLDivElement>(null);
+  const tip = useRef<HTMLDivElement>(null);
+  const [hovered, setHovered] = useState<string | null>(null);
+  const pins = useRef(new Map<string, HTMLElement>());
+  const tags = useRef(new Map<string, HTMLElement>());
+  const world = useRef<World | null>(null);
+  /** Every label's size on the page, read once while it shows. */
+  const sizes = useRef(new Map<string, { width: number; height: number }>());
+
+  const isSelected = (id: string) => selected(selection, id);
+  const pick = (id: string) => { const next = navigationFor(town, id); onNavigate(next.zoom, next.selection); };
+  /** Everything a pointer can reach, in the town's units: the buildings (as high as their role raises them), the blocks, the factory and the yard. */
+  const things = useMemo<Thing[]>(() => [
+    ...town.buildings.map(entry => ({ id: entry.id, kind: entry.shape, x: entry.x, z: entry.z, width: entry.size.width, depth: entry.size.depth, height: entry.size.height, top: PAD_TOP + shapeTop(entry.shape, entry.size) })),
+    ...town.blocks.map(entry => ({ id: `block:${entry.district}`, kind: 'block', x: entry.x, z: entry.z, width: entry.size.width, depth: entry.size.depth, height: entry.size.height, top: entry.size.height * 1.5 + 1.5 })),
+    { id: FACTORY_ID, kind: 'factory', x: town.factory.x, z: town.factory.z, width: town.factory.width, depth: town.factory.depth, height: town.factory.height, top: town.factory.height + 5.6 },
+    { id: 'yard', kind: 'yard', x: town.yard.x, z: town.yard.z, width: town.yard.width, depth: town.yard.depth, height: 0, top: 2.5 },
+  ], [town]);
+  const thingOf = (id: string) => things.find(entry => entry.id === id);
+  /** What the scene's own handlers need from the latest render. */
+  const latest = useRef({ selection, hovered, insetRight, waiting, pick, cameraMark, minimap });
+  latest.current = { selection, hovered, insetRight, waiting, pick, cameraMark, minimap };
+
+  const ref = (map: Map<string, HTMLElement>, id: string) => (element: HTMLElement | null) => { if (element) map.set(id, element); else map.delete(id); };
+  const pinRef = (id: string) => ref(pins.current, id);
+  const tagRef = (id: string) => ref(tags.current, id);
+  const colourOf = (district: string) => town.districts.find(lot => lot.id === district)!.colour;
+  const style = (district: string): CSSProperties => ({ '--lot': colourOf(district) } as CSSProperties);
+  const card = hovered ? hoverCard(town, knowledge, figures, waiting, lineTotal, hovered) : null;
+
+  // The scene is built from the town, and built again only when the town changes.
+  useEffect(() => {
+    const surface = host.current!, container = gl.current!, layer = overlay.current!;
+    sizes.current.clear();
+    let renderer: THREE.WebGLRenderer;
+    try { renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'low-power' }); }
+    catch { onUnavailable?.(); return; }
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    const canvas = renderer.domElement;
+    canvas.setAttribute('aria-label', 'The base in 3D: drag to turn it, scroll to zoom, double-click a building to fly to it');
+    container.appendChild(canvas);
+    const reduced = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const disposables: { dispose(): void }[] = [];
+    const track = <T extends { dispose(): void }>(value: T): T => { disposables.push(value); return value; };
+    const material = (parameters: THREE.MeshStandardMaterialParameters) => track(new THREE.MeshStandardMaterial(Object.assign({ roughness: 0.8, metalness: 0.03 }, parameters)));
+    const geometry = <T extends THREE.BufferGeometry>(value: T): T => track(value);
+    const statics = new THREE.Group();
+    const still = (mesh: THREE.Mesh) => { mesh.castShadow = mesh.receiveShadow = true; mesh.updateMatrix(); mesh.matrixAutoUpdate = false; statics.add(mesh); return mesh; };
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(THEME.sky);
+    const fog = new THREE.Fog(THEME.sky, 400, 1000);
+    scene.fog = fog;
+    const camera = new THREE.PerspectiveCamera(32, 1, 0.5, 4000);
+    const controls = new OrbitControls(camera, canvas);
+    controls.enableDamping = !reduced;
+    controls.dampingFactor = 0.08;
+    controls.maxPolarAngle = 1.12;
+    controls.screenSpacePanning = false;
+    controls.minDistance = 8;
+    const bounds = town.bounds, span = Math.max(bounds.maxX - bounds.minX, bounds.maxZ - bounds.minZ);
+    const lotOf = new Map(town.districts.map(lot => [lot.id, lot]));
+    const reachable = new Map(things.map(thing => [thing.id, thing]));
+
+    // Light, ground and trees.
+    scene.add(new THREE.HemisphereLight('#ffe6c2', '#6b4a2a', 0.62));
+    const sun = new THREE.DirectionalLight('#ffc98f', 1.6);
+    sun.position.set(-85, 88, 58).multiplyScalar(span / 150);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    const reach = span * 0.75 + 40;
+    Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: 1, far: span * 3 + 200 });
+    sun.shadow.camera.updateProjectionMatrix();
+    sun.shadow.bias = -0.0004;
+    sun.shadow.normalBias = 0.03;
+    scene.add(sun);
+    const random = seeded(seed);
+    const ground = canvasTexture(512, 320, (context) => {
+      context.fillStyle = THEME.ground; context.fillRect(0, 0, 512, 320);
+      for (let index = 0; index < 26; index++) { context.fillStyle = THEME.groundSpecks[index % 3]; context.beginPath(); context.ellipse(random() * 512, random() * 320, random() * 70 + 50, random() * 40 + 24, random() * 3, 0, 7); context.fill(); }
+      for (let index = 0; index < 900; index++) { context.fillStyle = THEME.groundSpecks[index % 3]; context.beginPath(); context.ellipse(random() * 512, random() * 320, random() * 6 + 2, random() * 3 + 1, random() * 3, 0, 7); context.fill(); }
+    });
+    ground.wrapS = ground.wrapT = THREE.RepeatWrapping;
+    ground.repeat.set(5, 5);
+    track(ground);
+    const plain = new THREE.Mesh(geometry(new THREE.PlaneGeometry(span * 9, span * 9)), material({ map: ground, roughness: 1 }));
+    plain.rotation.x = -Math.PI / 2;
+    plain.receiveShadow = true;
+    scene.add(plain);
+
+    // Shared skins: walls tiled with windows, a roof per district colour, the rest of the palette.
+    const roofs = new Map<string, THREE.MeshStandardMaterial>();
+    const roof = (colour: string) => { if (!roofs.has(colour)) roofs.set(colour, material({ color: colour, roughness: 0.55 })); return roofs.get(colour)!; };
+    const facade = canvasTexture(96, 96, (context) => {
+      context.fillStyle = '#ffffff'; context.fillRect(0, 0, 96, 96);
+      for (let row = 0; row < 2; row++) for (let column = 0; column < 3; column++) {
+        const x = 10 + column * 29, y = 12 + row * 44;
+        context.fillStyle = THEME.windowFrame; context.fillRect(x - 2, y - 2, 22, 30);
+        context.fillStyle = THEME.windowGlass; context.fillRect(x, y, 18, 26);
+        context.fillStyle = THEME.windowTop; context.fillRect(x, y, 18, 5);
+      }
+    });
+    facade.wrapS = facade.wrapT = THREE.RepeatWrapping;
+    track(facade);
+    const walls = THEME.walls.map(colour => material({ color: colour, map: facade, roughness: 0.7 }));
+    const dark = material({ color: THEME.dark }), metal = material({ color: THEME.metal, metalness: 0.5, roughness: 0.3 });
+    const tank = material({ color: THEME.tank, metalness: 0.35, roughness: 0.3 }), chimney = material({ color: THEME.chimney });
+    const glass = material({ color: THEME.glass, metalness: 0.35, roughness: 0.12, emissive: '#2a7c99', emissiveIntensity: 0.35 });
+    const lamp = material({ color: '#ff5a4a', emissive: '#ff3a2a', emissiveIntensity: 1.2 });
+    const crate = THEME.crate.map(colour => material({ color: colour }));
+    const pad = material({ color: THEME.pad, roughness: 0.95 }), trunk = material({ color: THEME.trunk });
+    const pine = material({ color: '#ffffff', roughness: 0.9, flatShading: true }), blob = material({ color: '#ffffff', roughness: 0.9, flatShading: true });
+
+    /** A box of walls tiled with windows under a roof in `colour`, standing on `y`. */
+    const house = (width: number, height: number, depth: number, colour: string, x: number, y: number, z: number, tone = 0) => {
+      const wall = walls[tone]!;
+      const mesh = new THREE.Mesh(geometry(facadeBox(width, height, depth)), [wall, wall, roof(colour), roof(colour), wall, wall]);
+      mesh.position.set(x, y + height / 2, z);
+      still(mesh);
+      const rim = new THREE.Mesh(geometry(new THREE.BoxGeometry(width + 0.3, 0.35, depth + 0.3)), roof(colour));
+      rim.position.set(x, y + height, z);
+      still(rim);
+      return mesh;
+    };
+    const cylinder = (radius: number, radiusTop: number, height: number, skin: THREE.Material, x: number, y: number, z: number, segments = 24) => {
+      const mesh = new THREE.Mesh(geometry(new THREE.CylinderGeometry(radius, radiusTop, height, segments)), skin);
+      mesh.position.set(x, y + height / 2, z);
+      return still(mesh);
+    };
+    const block = (width: number, height: number, depth: number, skin: THREE.Material | THREE.Material[], x: number, y: number, z: number) => {
+      const mesh = new THREE.Mesh(geometry(new THREE.BoxGeometry(width, height, depth)), skin);
+      mesh.position.set(x, y + height / 2, z);
+      return still(mesh);
+    };
+
+    // District lots: a pad with a kerb in the district's colour.
+    for (const lot of town.districts) {
+      const width = lot.half * 2, depth = lot.halfDepth * 2;
+      block(width, PAD_TOP, depth, pad, lot.x, 0, lot.z).castShadow = false;
+      for (const [dx, dz, lw, ld] of [[0, -depth / 2, width + 0.5, 0.5], [0, depth / 2, width + 0.5, 0.5], [-width / 2, 0, 0.5, depth + 0.5], [width / 2, 0, 0.5, depth + 0.5]]) {
+        block(lw!, 0.36, ld!, roof(lot.colour), lot.x + dx!, 0, lot.z + dz!).castShadow = false;
+      }
+    }
+
+    // Buildings, each shaped by its role as design/map draws it.
+    for (const entry of town.buildings) {
+      const x = entry.x, z = entry.z, w = entry.size.width, d = entry.size.depth, h = entry.size.height, colour = lotOf.get(entry.district)!.colour;
+      const y = PAD_TOP, tone = Math.abs(Math.round(x * 7 + z)) % 2;
+      if (entry.shape === 'warehouse') {
+        house(w, h * 0.6, d, colour, x, y, z, tone);
+        for (let index = 0; index < 4; index++) {
+          const tooth = cylinder(d * 0.12, d * 0.12, w * 0.94, roof(colour), x, y + h * 0.6 + d * 0.08, z - d * 0.36 + index * d * 0.24, 3);
+          tooth.rotation.set(Math.PI / 6, 0, Math.PI / 2);
+          tooth.updateMatrix();
+        }
+        for (let index = 0; index < 4; index++) block(w * 0.13, h * 0.32, 0.12, roof(colour), x - w * 0.36 + index * w * 0.24, y, z + d / 2 + 0.06);
+        house(w * 0.28, h * 0.34, d * 0.4, colour, x + w * 0.64, y, z + d * 0.2, 1 - tone);
+      } else if (entry.shape === 'tower') {
+        house(w, h * 0.32, d, colour, x, y, z, tone);
+        block(w * 0.42, h * 0.95, d * 0.48, glass, x, y + h * 0.32, z);
+        block(w * 0.5, 0.5, d * 0.56, roof(colour), x, y + h * 1.27, z);
+        const dish = new THREE.Mesh(geometry(new THREE.SphereGeometry(1.1, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2.4)), metal);
+        dish.position.set(x - w * 0.12, y + h * 1.27 + 1.1, z);
+        dish.rotation.x = Math.PI * 0.8;
+        still(dish);
+        cylinder(0.09, 0.12, 3.6, metal, x + w * 0.14, y + h * 1.27 + 0.5, z, 8);
+        const beacon = new THREE.Mesh(geometry(new THREE.SphereGeometry(0.34, 12, 8)), lamp);
+        beacon.position.set(x + w * 0.14, y + h * 1.27 + 4.3, z);
+        still(beacon);
+      } else if (entry.shape === 'office') {
+        house(w, h, d, colour, x, y, z, tone);
+        block(w * 0.3, 0.8, d * 0.3, metal, x - w * 0.15, y + h, z - d * 0.1);
+        cylinder(0.5, 0.5, 1, roof(colour), x + w * 0.25, y + h, z + d * 0.15, 12);
+      } else if (entry.shape === 'tanks') {
+        for (const [a, b] of [[-0.3, -0.22], [0.26, -0.26], [-0.08, 0.22], [0.36, 0.2]]) {
+          const radius = w * 0.2;
+          cylinder(radius, radius, h * 0.55, tank, x + a! * w, y, z + b! * w, 24);
+          cylinder(radius + 0.03, radius + 0.03, 0.5, roof(colour), x + a! * w, y + h * 0.36, z + b! * w, 24);
+          const dome = new THREE.Mesh(geometry(new THREE.SphereGeometry(radius, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2)), tank);
+          dome.position.set(x + a! * w, y + h * 0.55, z + b! * w);
+          still(dome);
+        }
+        block(w * 0.9, 0.35, 0.3, metal, x, y + 0.85, z);
+      } else if (entry.shape === 'plant') {
+        house(w, h * 0.5, d, colour, x, y, z, tone);
+        for (let index = 0; index < 2; index++) {
+          const cx = x - w * 0.22 + index * w * 0.42;
+          cylinder(0.55, 0.75, h * 1.25, chimney, cx, y + h * 0.5, z - d * 0.15, 16);
+          for (let band = 0; band < 2; band++) cylinder(0.6, 0.6, 0.45, roof(colour), cx, y + h * 0.5 + h * 1.25 - 1 - band * 1.1, z - d * 0.15, 16);
+        }
+      } else if (entry.shape === 'depot') {
+        for (let index = 0; index < 3; index++) {
+          house(w * 0.3, h * 0.55, d, colour, x - w * 0.34 + index * w * 0.34, y, z, tone);
+          block(w * 0.2, h * 0.3, 0.1, dark, x - w * 0.34 + index * w * 0.34, y, z + d / 2 + 0.05);
+        }
+        for (let index = 0; index < 5; index++) block(0.9, 0.9, 0.9, crate[index % 3]!, x - w * 0.45 + index * 1.15, y, z + d / 2 + 1.3);
+      } else {
+        house(w * 0.8, h * 0.55, d * 0.8, colour, x, y, z, tone);
+        const peak = new THREE.Mesh(geometry(new THREE.ConeGeometry(w * 0.62, h * 0.5, 4)), roof(colour));
+        peak.position.set(x, y + h * 0.8, z);
+        peak.rotation.y = Math.PI / 4;
+        peak.scale.z = 0.8;
+        still(peak);
+      }
+    }
+    // A district's overflow: one wide shed with a taller office on it, roof in the district's colour.
+    for (const entry of town.blocks) {
+      const colour = lotOf.get(entry.district)!.colour;
+      house(entry.size.width, entry.size.height, entry.size.depth, colour, entry.x, PAD_TOP, entry.z);
+      house(entry.size.width * 0.4, entry.size.height * 1.5, entry.size.depth * 0.5, colour, entry.x + entry.size.width * 0.2, PAD_TOP, entry.z - entry.size.depth * 0.1, 1);
+    }
+    // The factory: the Mainworks line under sawtooth roofs, a chimney and a belt; the yard beside it.
+    const factory = town.factory, yard = town.yard, line = THEME.line;
+    house(factory.width, factory.height, factory.depth, line, factory.x, PAD_TOP, factory.z);
+    for (let index = 0; index < 5; index++) {
+      const tooth = cylinder(2.2, 2.2, 4, roof(line), factory.x - 8 + index * 4, factory.height + PAD_TOP, factory.z, 3);
+      tooth.rotation.set(Math.PI / 2, 0, Math.PI / 2);
+      tooth.updateMatrix();
+      block(0.3, 1.6, factory.depth - 0.4, glass, factory.x - 7 + index * 4, factory.height + PAD_TOP - 0.3, factory.z).castShadow = false;
+    }
+    cylinder(0.8, 1.1, 10, chimney, factory.x + 8, PAD_TOP, factory.z - 3.4, 16);
+    cylinder(0.85, 0.85, 0.9, roof('#e5675a'), factory.x + 8, 8.4 + PAD_TOP, factory.z - 3.4, 16);
+    block(factory.width + 1, 0.5, 1.6, dark, factory.x, 0, factory.z + factory.depth / 2 + 1.2).castShadow = false;
+    for (let index = 0; index < 8; index++) block(0.9, 0.8, 0.9, crate[index % 3]!, factory.x - 9 + index * 2.6, 0.5, factory.z + factory.depth / 2 + 1.2);
+    block(yard.width + 1, PAD_TOP, yard.depth + 1, pad, yard.x, 0, yard.z).castShadow = false;
+    block((yard.x - yard.width / 2) - (factory.x + factory.width / 2) + 2, 0.06, 1.6, material({ color: '#7a6248', roughness: 0.9 }), (yard.x - yard.width / 2 + factory.x + factory.width / 2) / 2, ROAD_TOP, yard.z + 2).castShadow = false;
+    scene.add(statics);
+    // What a pointer can hit: unseen boxes the size of what each thing builds, so a tall building is reached by its wall, not only by its foot, and the air over a tower's or a plant's slender top is not taken from the lower building behind it.
+    const unseen = material({ visible: false });
+    const parts = (thing: Thing): Part[] => {
+      const w = thing.width, d = thing.depth, h = thing.height;
+      switch (thing.kind) {
+        case 'tower': return [{ width: w, height: h * 0.32, depth: d }, { width: w * 0.5, height: h * 1.27 + 0.5, depth: d * 0.56 }];
+        case 'plant': return [{ width: w, height: h * 0.5, depth: d }, ...[-0.22, 0.2].map(at => ({ dx: at * w, dz: -d * 0.15, width: 1.5, height: h * 1.75, depth: 1.5 }))];
+        case 'block': return [{ width: w, height: h, depth: d }, { dx: w * 0.2, dz: -d * 0.1, width: w * 0.4, height: h * 1.5, depth: d * 0.5 }];
+        case 'factory': return [{ width: w, height: h + 2.2, depth: d }, { dx: 8, dz: -3.4, width: 2.2, height: 10, depth: 2.2 }];
+        default: return [{ width: w, height: thing.top - PAD_TOP, depth: d }];
+      }
+    };
+    const pickables = [...reachable.values()].flatMap(thing => parts(thing).map(part => {
+      const box = new THREE.Mesh(geometry(new THREE.BoxGeometry(part.width, part.height, part.depth)), unseen);
+      box.position.set(thing.x + (part.dx ?? 0), PAD_TOP + part.height / 2, thing.z + (part.dz ?? 0));
+      box.updateMatrixWorld(true);
+      box.userData.id = thing.id;
+      return box;
+    }));
+
+    // Roads: one strip per linked pair, as wide as it carries links, lighter where a link is only inferred.
+    const roads = new THREE.InstancedMesh(geometry(new THREE.BoxGeometry(1, 0.06, 1)), material({ color: '#ffffff', roughness: 0.85 }), Math.max(1, town.roads.length));
+    const matrix = new THREE.Matrix4(), quaternion = new THREE.Quaternion(), position = new THREE.Vector3(), scale = new THREE.Vector3(), colour = new THREE.Color(), up = new THREE.Vector3(0, 1, 0), tiltAxis = new THREE.Vector3(0, 0, 1);
+    town.roads.forEach((road, index) => {
+      const dx = road.x.to - road.x.from, dz = road.z.to - road.z.from, length = Math.hypot(dx, dz) || 1;
+      // The strip lies along its own z, so it turns about y until that points from one end to the other.
+      quaternion.setFromAxisAngle(up, Math.atan2(dx, dz));
+      position.set((road.x.from + road.x.to) / 2, ROAD_TOP, (road.z.from + road.z.to) / 2);
+      scale.set(0.6 + 0.16 * Math.min(4, road.links), 1, length);
+      matrix.compose(position, quaternion, scale);
+      roads.setMatrixAt(index, matrix);
+      roads.setColorAt(index, colour.set(road.confidence === 'inferred' ? THEME.roadInferred : THEME.road));
+    });
+    roads.count = town.roads.length;
+    roads.instanceMatrix.needsUpdate = true;
+    if (roads.instanceColor) roads.instanceColor.needsUpdate = true;
+    scene.add(roads);
+
+    // Trees: cones and rounds, never on a lot, the factory or the yard.
+    const overlaps = (x: number, z: number, thing: { x: number; z: number; width: number; depth: number }, margin: number) => Math.abs(x - thing.x) < thing.width / 2 + margin && Math.abs(z - thing.z) < thing.depth / 2 + margin;
+    const spots: [number, number, number, boolean][] = [];
+    for (let tries = 0; tries < 6000 && spots.length < Math.min(420, 90 + span * span / 260); tries++) {
+      const x = (random() - 0.5) * span * 2.4, z = (random() - 0.5) * span * 2.4;
+      if ([...lotOf.values()].some(lot => overlaps(x, z, { x: lot.x, z: lot.z, width: lot.half * 2, depth: lot.halfDepth * 2 }, 6)) || overlaps(x, z, { x: factory.x, z: factory.z, width: factory.width, depth: factory.depth }, 14) || overlaps(x, z, { x: yard.x, z: yard.z, width: yard.width, depth: yard.depth }, 10)) continue;
+      spots.push([x, z, 0.75 + random() * 0.9, random() < 0.45]);
+    }
+    const place = (mesh: THREE.InstancedMesh, x: number, y: number, z: number, size: number, index: number, tint?: string, tilt = 0) => {
+      position.set(x, y, z); scale.set(size, size, size); quaternion.setFromAxisAngle(tiltAxis, tilt);
+      matrix.compose(position, quaternion, scale);
+      mesh.setMatrixAt(index, matrix);
+      if (tint) mesh.setColorAt(index, colour.set(tint));
+    };
+    const forest = (spots: [number, number, number, boolean][], shape: THREE.BufferGeometry, skin: THREE.MeshStandardMaterial, height: number, tints: readonly string[]) => {
+      const mesh = new THREE.InstancedMesh(shape, skin, Math.max(1, spots.length));
+      spots.forEach(([x, z, size], index) => place(mesh, x, height * size, z, size, index, tints.length ? tints[index % tints.length] : undefined));
+      mesh.count = spots.length;
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.castShadow = true;
+      scene.add(mesh);
+      return mesh;
+    };
+    forest(spots.filter(spot => !spot[3]), geometry(new THREE.ConeGeometry(1.25, 3.2, 7)), pine, 2.6, THEME.pine);
+    forest(spots.filter(spot => spot[3]), geometry(new THREE.IcosahedronGeometry(1.35, 0)), blob, 2.3, THEME.bush);
+    forest(spots, geometry(new THREE.CylinderGeometry(0.18, 0.24, 1.3, 6)), trunk, 0.65, []);
+
+    // Builder bots at the buildings they change, in their account's colour; crates in the yard for what waits.
+    // The bots' meshes hold up to BOT_CAPACITY: the builders arrive after the scene is built, so their number is not known here.
+    const botBody = new THREE.InstancedMesh(geometry(new THREE.CapsuleGeometry(0.42, 0.5, 4, 12)), material({ color: '#ffffff', roughness: 0.4 }), BOT_CAPACITY);
+    const botHead = new THREE.InstancedMesh(geometry(new THREE.SphereGeometry(0.46, 16, 12)), material({ color: '#f7f9fa', roughness: 0.3 }), BOT_CAPACITY);
+    botBody.castShadow = botHead.castShadow = true;
+    scene.add(botBody, botHead);
+    const crateGeometry = geometry(new THREE.BoxGeometry(1.4, 1.2, 1.4));
+    const crates = new THREE.Group();
+    scene.add(crates);
+    let crateCount = -1;
+    // A frame is drawn only when something changed: the camera, the people, a ring or a highlight.
+    let dirty = true;
+    const requestRender = () => { dirty = true; };
+    // A stuck bot tilts and dims, as design/map draws it.
+    const drawPeople = (people: readonly Figure[], waitingCount: number, stuckKeys: Readonly<Record<string, string>>) => {
+      const shown = people.flatMap(figure => { const building = town.buildings.find(entry => entry.id === figure.at); return building ? [{ figure, building }] : []; }).slice(0, BOT_CAPACITY);
+      shown.forEach(({ figure, building }, index) => {
+        const at = reachable.get(building.id)!;
+        const held = !!stuckKeys[figure.key];
+        const tint = held ? '#6b6f72' : THEME.bots[[...figure.name].reduce((sum, char) => sum + char.charCodeAt(0), 0) % THEME.bots.length];
+        const x = building.x + building.size.width / 2 + 1.6, y = PAD_TOP + Math.min(at.top * 0.7 + 2, 16) + (index % 2) * 1.9, z = building.z + ((index % 3) - 1) * 2.2;
+        place(botBody, x, y, z, 1.25, index, tint, held ? 0.35 : 0);
+        place(botHead, x + (held ? -0.3 : 0), y + 0.9, z, 1.25, index, undefined, held ? 0.35 : 0);
+      });
+      botBody.count = botHead.count = shown.length;
+      for (const mesh of [botBody, botHead]) { mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true; }
+      requestRender();
+      if (crateCount === Math.min(12, waitingCount)) return;
+      crateCount = Math.min(12, waitingCount);
+      crates.clear();
+      for (let index = 0; index < crateCount; index++) {
+        const box = new THREE.Mesh(crateGeometry, crate[index % crate.length]);
+        box.position.set(yard.x - 4 + (index % 6) * 1.7, PAD_TOP + 0.6, yard.z - 1 + Math.floor(index / 6) * 1.9);
+        box.castShadow = false;
+        box.receiveShadow = true;
+        box.updateMatrix();
+        box.matrixAutoUpdate = false;
+        crates.add(box);
+      }
+    };
+
+    // The rings that mark the selection and the hover, on the ground under the thing.
+    const ring = (tint: string) => {
+      const mesh = new THREE.Mesh(geometry(new THREE.TorusGeometry(1, 0.16, 10, 72)), material({ color: tint, roughness: 0.4, emissive: tint, emissiveIntensity: 0.6 }));
+      mesh.rotation.x = Math.PI / 2;
+      mesh.visible = false;
+      scene.add(mesh);
+      return mesh;
+    };
+    const selectedRing = ring(THEME.accent), hoveredRing = ring('#ffffff');
+    const mark = (mesh: THREE.Mesh, thing: Thing | undefined) => {
+      const radius = thing ? Math.max(thing.width, thing.depth) * 0.72 + 1 : 0;
+      if (mesh.visible === Boolean(thing) && (!thing || (mesh.position.x === thing.x && mesh.position.z === thing.z && mesh.scale.x === radius))) return;
+      requestRender();
+      mesh.visible = Boolean(thing);
+      if (!thing) return;
+      mesh.position.set(thing.x, ROAD_TOP + 0.08, thing.z);
+      mesh.scale.set(radius, radius, radius);
+      mesh.updateMatrix();
+    };
+
+    // The camera: home shows the whole base in the room the side card and the minimap leave; a fly brings one thing close.
+    const direction = HOME_DIRECTION.clone();
+    /** The room the base has, in the view's pixels; `reframe` measures it. Until then it is the whole view. */
+    let room: Box = { left: 0, top: 0, width: Math.max(1, surface.clientWidth - latest.current.insetRight), height: Math.max(1, surface.clientHeight) };
+    const homeDistance = () => {
+      // The base fits the room's width and height: the same scale holds across the whole view.
+      return Math.max((bounds.maxZ - bounds.minZ) * direction.y * 1.3 * surface.clientHeight / room.height, (bounds.maxX - bounds.minX) * 1.22 / (room.width / surface.clientHeight)) / (2 * HALF_FOV);
+    };
+    /** Once the camera is at a distance, nothing near it changes until it is told to. */
+    let flight: { from: THREE.Vector3; fromTarget: THREE.Vector3; to: THREE.Vector3; toTarget: THREE.Vector3; started: number } | null = null;
+    const goTo = (to: THREE.Vector3, toTarget: THREE.Vector3, animate: boolean) => {
+      if (!animate || reduced) { flight = null; camera.position.copy(to); controls.target.copy(toTarget); controls.update(); return; }
+      flight = { from: camera.position.clone(), fromTarget: controls.target.clone(), to, toTarget, started: performance.now() };
+    };
+    // Whether the camera shows the whole base: a resize refits it then, and leaves a flown-to or orbited view alone.
+    let atHome = true;
+    const leaveHome = () => { atHome = false; };
+    controls.addEventListener('start', leaveHome);
+    const home = (animate: boolean) => {
+      atHome = true;
+      const fit = homeDistance();
+      fog.near = fit * 1.3;
+      fog.far = fit * 3;
+      camera.near = Math.max(0.5, fit / 400);
+      camera.far = fit * 6 + 400;
+      camera.updateProjectionMatrix();
+      controls.maxDistance = fit * 1.8;
+      goTo(direction.clone().multiplyScalar(fit), new THREE.Vector3(0, 0, 0), animate);
+    };
+    const fly = (thing: { x: number; z: number; top: number; size: number } | null) => {
+      if (!thing) return home(true);
+      atHome = false;
+      // The camera aims at the middle of the thing's height and stands far enough back that the whole thing, and the name over it, stay inside the room (AC-4).
+      const toTarget = new THREE.Vector3(thing.x, thing.top / 2, thing.z);
+      const offset = camera.position.clone().sub(controls.target).normalize();
+      if (offset.y < direction.y * 0.7) offset.copy(direction);
+      const back = Math.max(surface.clientHeight / room.height, surface.clientWidth / room.width);
+      goTo(toTarget.clone().add(offset.multiplyScalar(Math.max(34, thing.size * 3.8, (thing.top * 1.8 + thing.size * 2.4) * back))), toTarget, true);
+    };
+
+    // The page's records of the scene: each thing's box on the screen, then the labels under their rule, then the hover's card.
+    const corner = new THREE.Vector3();
+    let boxes = new Map<string, Box>();
+    const project = (x: number, y: number, z: number) => {
+      corner.set(x, y, z).project(camera);
+      return { x: (corner.x + 1) / 2 * surface.clientWidth, y: (1 - corner.y) / 2 * surface.clientHeight, behind: corner.z > 1 };
+    };
+    const layout = () => {
+      const width = surface.clientWidth, height = surface.clientHeight;
+      if (!width || !height || !layer.clientWidth) return;
+      const { selection: current, hovered: currentHover } = latest.current;
+      const near = camera.position.distanceTo(controls.target) < homeDistance() * 0.62;
+      surface.dataset.near = near ? 'true' : 'false';
+      surface.dataset.camera = `${controls.target.x.toFixed(1)},${controls.target.z.toFixed(1)}`;
+      // The minimap's mark shows where the camera looks and how much it holds.
+      const pointer = latest.current.cameraMark?.current;
+      if (pointer) {
+        const [dot, ring] = pointer.children as unknown as [SVGCircleElement | undefined, SVGCircleElement | undefined];
+        pointer.setAttribute('transform', `translate(${controls.target.x.toFixed(1)},${controls.target.z.toFixed(1)})`);
+        ring?.setAttribute('r', (camera.position.distanceTo(controls.target) * 0.5).toFixed(1));
+        dot?.setAttribute('r', Math.max(camera.position.distanceTo(controls.target) / 60, 1.5).toFixed(1));
+      }
+      const selectedId = current?.kind === 'building' ? current.id : current?.kind === 'block' ? `block:${current.id}` : null;
+      const labels: TagLabel[] = [];
+      const next = new Map<string, Box>();
+      const record = (id: string, thing: Thing) => {
+        const element = pins.current.get(id);
+        if (!element) return;
+        let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity, behind = false;
+        for (const [dx, dz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) for (const y of [PAD_TOP, thing.top]) {
+          const point = project(thing.x + dx! * thing.width / 2, y, thing.z + dz! * thing.depth / 2);
+          behind = behind || point.behind;
+          left = Math.min(left, point.x); right = Math.max(right, point.x); top = Math.min(top, point.y); bottom = Math.max(bottom, point.y);
+        }
+        const hidden = behind || right < -40 || left > width + 40 || bottom < -40 || top > height + 40;
+        element.style.display = hidden ? 'none' : '';
+        element.classList.toggle('selected', id === selectedId || current?.kind === 'factory' && id === FACTORY_ID || current?.kind === 'yard' && id === 'yard');
+        if (hidden) return;
+        left = Math.max(-400, left); top = Math.max(-400, top);
+        element.style.transform = `translate(${left.toFixed(1)}px,${top.toFixed(1)}px)`;
+        element.style.width = `${(right - left).toFixed(1)}px`;
+        element.style.height = `${(bottom - top).toFixed(1)}px`;
+        next.set(id, { left, top, width: right - left, height: bottom - top });
+        const anchor = project(thing.x, thing.top + 0.6, thing.z);
+        if (!anchor.behind && anchor.x > -40 && anchor.x < width + 40 && anchor.y > -40 && anchor.y < height + 40) labels.push({ id, kind: 'building', tag: 'building', x: anchor.x, y: anchor.y, width: 0, height: 0, order: 0 });
+      };
+      for (const thing of reachable.values()) record(thing.id, thing);
+      // A label's size is read while it shows, and kept; one that has just shown at another size than was guessed for it is placed again next frame.
+      let resized = false;
+      for (const [id, element] of tags.current) {
+        if (!element.offsetWidth) continue;
+        const measured = { width: element.offsetWidth, height: element.offsetHeight }, known = sizes.current.get(id);
+        if (!known || known.width !== measured.width || known.height !== measured.height) { sizes.current.set(id, measured); resized = true; }
+      }
+      const size = (id: string, fallback: string) => sizes.current.get(id) ?? { width: labelWidth(fallback), height: 24 };
+      for (const lot of town.districts) {
+        const id = `district:${lot.id}`, anchor = project(lot.x, PAD_TOP, lot.z + lot.halfDepth + 2.4);
+        if (anchor.behind || anchor.x < -40 || anchor.x > width + 40 || anchor.y < -40 || anchor.y > height + 40) continue;
+        const box = size(id, lot.label);
+        labels.push({ id, kind: 'district', tag: 'district', x: anchor.x, y: anchor.y, width: box.width, height: box.height, order: lot.index });
+      }
+      // A thing's name shows when it is selected or hovered; a block's, the factory's and the yard's always; a building's also once the camera is near.
+      const showing: TagLabel[] = [];
+      for (const label of labels) {
+        // A district's sign keeps its kind, its order and its measured size: it is placed first and always.
+        if (label.kind === 'district') { showing.push(label); continue; }
+        const isBuilding = town.buildings.some(entry => entry.id === label.id);
+        if (label.id === selectedId) label.kind = 'selected';
+        else if (label.id === currentHover) label.kind = 'hovered';
+        else if (label.id === 'yard') { if (!latest.current.waiting) continue; label.kind = 'block'; }
+        else if (!isBuilding) label.kind = 'block';
+        else if (near) label.kind = 'building';
+        else continue;
+        Object.assign(label, size(label.id, isBuilding ? town.buildings.find(entry => entry.id === label.id)!.label : 'more'));
+        label.order = Math.round((label.x - room.left - room.width / 2) ** 2 + (label.y - room.top - room.height / 2) ** 2);
+        showing.push(label);
+      }
+      // No label is placed over the minimap, in the corner bottom left.
+      const here = surface.getBoundingClientRect(), map = latest.current.minimap?.current?.getBoundingClientRect();
+      const placed = placeLabels(showing, { width, height }, here.height && map?.height ? [{ left: map.left - here.left, top: map.top - here.top, width: map.width, height: map.height }] : []);
+      for (const [id, element] of tags.current) {
+        const spot = placed.get(id);
+        element.style.display = spot ? '' : 'none';
+        if (spot) element.style.transform = `translate(${spot.left.toFixed(1)}px,${spot.top.toFixed(1)}px)`;
+        element.classList.toggle('selected', id === selectedId);
+      }
+      if (resized) requestRender();
+      mark(hoveredRing, currentHover ? reachable.get(currentHover) : undefined);
+      const card = tip.current, box = currentHover ? next.get(currentHover) : undefined;
+      // The card stands beside the thing, inside the room the side card and the minimap leave.
+      if (card && box) {
+        card.style.transform = `translate(${Math.max(room.left + 4, Math.min(room.left + room.width - card.offsetWidth - 4, box.left + box.width + 10)).toFixed(1)}px,${Math.max(4, Math.min(height - card.offsetHeight - 4, box.top)).toFixed(1)}px)`;
+      }
+      boxes = next;
+    };
+
+    // A selection lights the roads of what is selected, and its ring.
+    const highlight = (current: MapSelection) => {
+      const key = current?.kind === 'building' ? current.id : current?.kind === 'block' ? `block:${current.id}` : null;
+      mark(selectedRing, key ? reachable.get(key) : current?.kind === 'factory' ? reachable.get(FACTORY_ID) : current?.kind === 'yard' ? reachable.get('yard') : undefined);
+      town.roads.forEach((road, index) => roads.setColorAt(index, colour.set(key && (road.from === key || road.to === key) ? THEME.roadLit : road.confidence === 'inferred' ? THEME.roadInferred : THEME.road)));
+      if (roads.instanceColor) roads.instanceColor.needsUpdate = true;
+      requestRender();
+    };
+
+    // The pointer reaches a thing by its volume, else by its record on the page, else by a label: a district's sign, a name, a block, the board.
+    const raycaster = new THREE.Raycaster(), pointer = new THREE.Vector2();
+    const under = (clientX: number, clientY: number) => {
+      const rect = surface.getBoundingClientRect(), x = clientX - rect.left, y = clientY - rect.top;
+      // The ray through the pointer meets the nearest thing's volume; a thing the ray misses (seen edge-on) still has its record on the page.
+      pointer.set(x / rect.width * 2 - 1, -(y / rect.height) * 2 + 1);
+      raycaster.setFromCamera(pointer, camera);
+      const hit = raycaster.intersectObjects(pickables, false)[0];
+      if (hit) return hit.object.userData.id as string;
+      const record = [...boxes].filter(([, box]) => x >= box.left && x <= box.left + box.width && y >= box.top && y <= box.top + box.height).sort((a, b) => a[1].width * a[1].height - b[1].width * b[1].height)[0];
+      if (record) return record[0];
+      // Then a label: a district's sign, a building's name, a block's, the factory's board, the yard's.
+      for (const [id, element] of tags.current) {
+        if (!element.offsetWidth) continue;
+        const box = element.getBoundingClientRect();
+        if (clientX >= box.left && clientX <= box.right && clientY >= box.top && clientY <= box.bottom) return id;
+      }
+      return null;
+    };
+    // A click selects what was pressed, after a moment in case a second click follows: a double-click flies there instead, once.
+    let pressed: { x: number; y: number; id: string | null } | null = null, lastPressed: string | null = null, clickTimer = 0;
+    const onMove = (event: PointerEvent) => {
+      if (event.buttons) return;
+      const id = under(event.clientX, event.clientY);
+      setHovered(current => current === id ? current : id);
+      canvas.style.cursor = id ? 'pointer' : 'grab';
+    };
+    const onDown = (event: PointerEvent) => {
+      pressed = { x: event.clientX, y: event.clientY, id: under(event.clientX, event.clientY) };
+      lastPressed = pressed.id;
+    };
+    const onUp = (event: PointerEvent) => {
+      const start = pressed;
+      pressed = null;
+      if (!start?.id || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 5) return;
+      clearTimeout(clickTimer);
+      clickTimer = window.setTimeout(() => latest.current.pick(start.id!), DOUBLE_CLICK_MS);
+    };
+    const onLeave = () => { setHovered(null); pressed = null; };
+    // The double-click lands on what the second press found, before anything has moved.
+    const onDouble = () => {
+      clearTimeout(clickTimer);
+      if (lastPressed) latest.current.pick(lastPressed);
+    };
+    const onLost = (event: Event) => { event.preventDefault(); onUnavailable?.(); };
+    const removals: (() => void)[] = [];
+    const listen = (type: string, listener: (event: never) => void) => {
+      canvas.addEventListener(type, listener as EventListener);
+      removals.push(() => canvas.removeEventListener(type, listener as EventListener));
+    };
+    listen('pointermove', onMove);
+    listen('pointerdown', onDown);
+    listen('pointerup', onUp);
+    listen('pointerleave', onLeave);
+    listen('dblclick', onDouble);
+    listen('contextmenu', (event: Event) => event.preventDefault());
+    listen('webglcontextlost', onLost);
+
+    // Drawing only when something moved; the records follow every drawing.
+    let frame = 0, placed = false;
+    controls.addEventListener('change', requestRender);
+    // The side card covers the scene's right side and the minimap its corner bottom left: the base takes the larger of the room beside the minimap and the room above it, and a view of the whole base is fitted again.
+    const reframe = () => {
+      const width = Math.max(1, surface.clientWidth), height = Math.max(1, surface.clientHeight);
+      const { insetRight: card, minimap: map } = latest.current;
+      const here = surface.getBoundingClientRect(), mini = map?.current?.getBoundingClientRect();
+      room = freeRegion(bounds, { width, height }, card, here.height && mini?.height ? { left: mini.left - here.left, top: mini.top - here.top, width: mini.width, height: mini.height } : null);
+      // The base's centre (the camera's target at home, and whatever it flew to) stands in the middle of the room.
+      camera.setViewOffset(width + card, height, (width + card) / 2 - (room.left + room.width / 2), height / 2 - (room.top + room.height / 2), width, height);
+      if (placed && atHome) home(false);
+      requestRender();
+    };
+    const resize = () => {
+      renderer.setSize(Math.max(1, surface.clientWidth), Math.max(1, surface.clientHeight), false);
+      camera.aspect = surface.clientWidth / Math.max(1, surface.clientHeight);
+      reframe();
+      if (!placed) { placed = true; home(false); }
+      requestRender();
+    };
+    const observer = new ResizeObserver(resize);
+    observer.observe(surface);
+    resize();
+    const tick = () => {
+      frame = requestAnimationFrame(tick);
+      if (flight) {
+        const t = Math.min(1, (performance.now() - flight.started) / 900), eased = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
+        camera.position.lerpVectors(flight.from, flight.to, eased);
+        controls.target.lerpVectors(flight.fromTarget, flight.toTarget, eased);
+        if (t >= 1) flight = null;
+      }
+      const moved = controls.update();
+      if (dirty || moved) { dirty = false; renderer.render(scene, camera); layout(); }
+    };
+    drawPeople(figures, waiting, stuck);
+    highlight(latest.current.selection);
+    tick();
+
+    world.current = { fly, layout, highlight, drawPeople, reframe };
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(clickTimer);
+      observer.disconnect();
+      controls.removeEventListener('change', requestRender);
+      controls.removeEventListener('start', leaveHome);
+      for (const remove of removals) remove();
+      controls.dispose();
+      world.current = null;
+      for (const item of disposables) item.dispose();
+      renderer.dispose();
+      renderer.forceContextLoss();
+      canvas.remove();
+    };
+  }, [town, seed]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Bots and crates follow who is working and what waits, without rebuilding the town.
+  useEffect(() => { world.current?.drawPeople(figures, waiting, stuck); }, [figures, waiting, stuck, town]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A selection's ring and roads.
+  useEffect(() => { world.current?.highlight(selection); }, [selection, town]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The side card covers the scene's right side on a wide screen: the base is kept clear of it.
+  useEffect(() => { world.current?.reframe(); }, [insetRight]);
+  // A click, a link or the Whole base button: the camera flies to the whole base, the selected thing, or the district's lot.
+  useEffect(() => {
+    const scene = world.current;
+    if (!scene) return;
+    const thing = selection?.kind === 'building' ? thingOf(selection.id) : selection?.kind === 'block' ? thingOf(`block:${selection.id}`) : undefined;
+    if (zoom.kind === 'campus') return scene.fly(null);
+    if (thing) return scene.fly({ x: thing.x, z: thing.z, top: thing.top, size: Math.max(thing.width, thing.depth) });
+    const lot = town.districts.find(entry => entry.id === zoom.id);
+    scene.fly(lot ? { x: lot.x, z: lot.z, top: PAD_TOP, size: Math.max(lot.half, lot.halfDepth) * 2 * 0.75 } : null);
+  }, [focus]); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => { world.current?.layout(); }, [hovered, selection, town, waiting, stations, lineTotal]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return <div ref={host} className="map-canvas" data-map-canvas data-view="3d" data-zoom={zoom.kind} data-near="false" data-camera="">
+    <div ref={gl} className="map-gl"/>
+    <div ref={overlay} className="map-overlay">
+      {town.buildings.map(entry => <button key={entry.id} type="button" className="map-pin" ref={pinRef(entry.id)} data-building={entry.id} data-name={entry.name} data-district={entry.district}
+        data-shape={entry.shape} data-lines={entry.lines} data-width={entry.size.width} data-depth={entry.size.depth} data-height={entry.size.height} data-x={entry.x} data-z={entry.z} data-size-class={sizeClasses[entry.id]}
+        aria-label={`${entry.name}: ${entry.lines.toLocaleString('en-US')} lines`} aria-pressed={isSelected(entry.id)}
+        onFocus={() => setHovered(entry.id)} onBlur={() => setHovered(null)} onClick={() => pick(entry.id)}>
+        <span className="map-sr">{entry.name}</span>
+        {figures.filter(figure => figure.at === entry.id).map(figure => <span key={`${figure.key}-${figure.role}`} className="map-sr" data-figure={figure.key}>{`${figure.role} ${figure.name}`}</span>)}
+        {figures.filter(figure => figure.at === entry.id && stuck[figure.key]).map(figure => <span key={`stuck-${figure.key}-${figure.role}`} className="map-stuck map-stuck-pin" data-stuck={figure.key}>{figure.key} · {stuck[figure.key]}</span>)}
+        {figures.filter(figure => figure.at !== entry.id && figure.counts.some(count => count.building === entry.id)).map(figure => <span key={`${figure.key}-${figure.role}`} className="map-sr" data-marker={figure.key}>{`${figure.role} ${figure.name}`}</span>)}
+      </button>)}
+      {town.blocks.map(entry => <button key={entry.district} type="button" className="map-pin" ref={pinRef(`block:${entry.district}`)} data-block={entry.district} data-count={entry.count} data-x={entry.x} data-z={entry.z}
+        aria-label={`${entry.count} more buildings in ${town.districts.find(lot => lot.id === entry.district)!.label}`} aria-pressed={isSelected(`block:${entry.district}`)}
+        onFocus={() => setHovered(`block:${entry.district}`)} onBlur={() => setHovered(null)} onClick={() => pick(`block:${entry.district}`)}>
+        <span className="map-sr">{entry.count} more</span>
+        {entry.ids.map(id => <span key={id} className="map-sr" data-block-member={id}>{knowledge.components.find(component => component.id === id)?.name ?? id}</span>)}
+      </button>)}
+      <button type="button" className="map-pin" ref={pinRef(FACTORY_ID)} aria-label="The Mainworks line" aria-pressed={isSelected(FACTORY_ID)} onFocus={() => setHovered(FACTORY_ID)} onBlur={() => setHovered(null)} onClick={() => pick(FACTORY_ID)}>
+        <span className="map-sr">{lineTotal} items on the line</span>
+      </button>
+      <button type="button" className="map-pin" ref={pinRef('yard')} data-yard="true" data-count={waiting} aria-label="The waiting yard" aria-pressed={isSelected('yard')}
+        onFocus={() => setHovered('yard')} onBlur={() => setHovered(null)} onClick={() => pick('yard')}>
+        <span className="map-sr">{waiting} waiting</span>
+      </button>
+      {town.districts.map(lot => <button key={lot.id} type="button" className="map-tag map-sign" ref={tagRef(`district:${lot.id}`)} data-tag="district" data-tag-id={lot.id} data-district={lot.id}
+        style={style(lot.id)} aria-label={`${lot.label} district`} onClick={() => pick(`district:${lot.id}`)}>{lot.label}</button>)}
+      {town.buildings.map(entry => <button key={entry.id} type="button" className="map-tag map-building-label" ref={tagRef(entry.id)} data-tag="building" data-tag-id={entry.id} tabIndex={-1}
+        style={style(entry.district)} onClick={() => pick(entry.id)}>{entry.label}</button>)}
+      {town.blocks.map(entry => <button key={entry.district} type="button" className="map-tag map-sign" ref={tagRef(`block:${entry.district}`)} data-tag="block" data-tag-id={entry.district} tabIndex={-1}
+        style={style(entry.district)} onClick={() => pick(`block:${entry.district}`)}>{`${entry.count} more`}</button>)}
+      <FactoryBoard ref={tagRef(FACTORY_ID)} lineTotal={lineTotal} stations={stations} aria-pressed={isSelected(FACTORY_ID)} data-x={town.factory.x} data-z={town.factory.z} onClick={() => pick(FACTORY_ID)}/>
+      {waiting > 0 && <button type="button" className="map-tag map-sign" ref={tagRef('yard')} data-tag="yard" data-tag-id="yard" tabIndex={-1} onClick={() => pick('yard')}>{`Waiting · ${Math.min(waiting, 99)}`}</button>}
+      <span className="map-sr" aria-hidden="true">{town.roads.map(road => <span key={`${road.from}->${road.to}`} data-road={`${road.from}->${road.to}`} data-links={road.links} data-confidence={road.confidence}/>)}</span>
+      {card && <div ref={tip} className="map-tip" data-map-tooltip data-map-hover-card={card.id} role="tooltip"><Hover card={card}/></div>}
+    </div>
+  </div>;
+}

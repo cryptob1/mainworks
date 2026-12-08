@@ -11,6 +11,7 @@ import review from './guide/review.js';
 import proof from './guide/proof.js';
 import upgrade from './guide/upgrade.js';
 import lead from './guide/lead.js';
+import sre from './guide/sre.js';
 import setup from './guide/setup.js';
 import infra from './guide/infra.js';
 import publishing from './guide/publishing.js';
@@ -31,6 +32,7 @@ export const guideTopics = {
   proof,
   upgrade,
   lead,
+  sre,
   setup,
   infra,
   publishing,

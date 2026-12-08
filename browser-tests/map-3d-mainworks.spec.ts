@@ -1,0 +1,286 @@
+import { test, expect, type Page } from '@playwright/test';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { temporaryDirectory } from '../tests/helpers/temp-dirs';
+import { servedClone } from '../tests/helpers/served-clone';
+import { apiOk } from '../tests/helpers/api';
+import { git } from '../tests/helpers/git-repo';
+import { pointRepositoryRoot } from '../tests/helpers/repository-root';
+import { loopConfig, loopEffects, loopState } from '../tests/helpers/loop-fixture';
+import { servingFixture } from '../tests/helpers/architecture-serve';
+import { until } from '../tests/helpers/until';
+import { runCycle } from '../src/daemon/cycle';
+import type { ArchitectureEffects, GraphPost } from '../src/daemon/architecture-step';
+import type { ArchitectureDocument } from '../src/architecture/extract';
+import { knowledgeAt, type Knowledge } from '../src/architecture/knowledge';
+import { layoutArchitecture } from '../src/architecture/layout';
+import type { AskView, Ruling } from '../src/architecture/rulings';
+import type { ArchitectureReply } from '../web/pages/map';
+import { buildingSize, largestModuleLines, shapeOf, shapeTop, type Shape } from '../web/pages/map-town';
+import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
+import { openLivePlane, signInWithLink } from './signed-in';
+import { building, clickBuilding, paintedAround, settled, doubleClickBuilding, expectedRoads, hoverBuilding, noSideScroll, sceneState, expectLabelsPlaced, expectLotsWhole, expectStationsLegible, visibleTags, wholeBase } from './map-scene';
+
+// e2e:map-3d-mainworks — GY-5117 AC-1 and AC-4. On this repository's served revision (the candidate
+// checkout's HEAD, in a clone without a working tree) the loop's architecture pass posts the knowledge
+// base, the real serve pass marks it served, and the 3D Map in a real browser (WebGL) draws every
+// component once as a building in its district, sized by its lines and shaped by its role, with every
+// link as a road. Labels never overlap: district signs always, building names when near, hovered or
+// selected; none is under the minimap, at either width, with a side card open; a selected tall building
+// keeps its name. Screenshots at 1280x800 and 390x844 for review against design/map.
+
+const repository = 'mainworks/map-3d';
+const coordinatorToken = `map-3d-coordinator-${'x'.repeat(32)}`;
+const adminToken = 'test-human-operator';
+const shots = 'test-results/screenshots/map-3d-mainworks';
+const short = (sha: string) => sha.slice(0, 12);
+
+/** Opens the Map signed in and waits until its scene is the 3D view of the served knowledge base. */
+async function open3D(page: Page, url: string, served: string) {
+  await signInWithLink(page, url, 'map');
+  await expect(page.locator('[data-map-canvas][data-view="3d"]')).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
+  await expect(page.locator('[data-map-rev-shown]')).toHaveText(short(served), { timeout: VERIFY_TIMEOUT_MS });
+  await expect(page.locator('[data-map-canvas][data-camera]')).toHaveAttribute('data-camera', /^-?[\d.]+,-?[\d.]+$/, { timeout: VERIFY_TIMEOUT_MS });
+}
+
+test('e2e:map-3d-mainworks — on this repository\'s served revision every component is one building in its district, sized by lines, shaped by role, links as roads, and labels never overlap', async ({ page, context }) => {
+  test.setTimeout(480_000);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  mkdirSync(shots, { recursive: true });
+  const shot = (name: string) => page.screenshot({ path: `${shots}/${name}.png`, fullPage: true });
+
+  // This repository at its served revision: the candidate checkout's HEAD, in a clone that holds no working tree.
+  const checkout = process.cwd();
+  const scratch = await temporaryDirectory('map-3d-mainworks');
+  const { clone, served } = await servedClone(checkout, scratch);
+  expect(git(clone, 'rev-parse', 'HEAD')).toBe(served);
+
+  // The loop's architecture pass extracts the revision and posts the knowledge base to a real control plane, as it does after every merge.
+  const restoreRoot = pointRepositoryRoot(clone);
+  const plane = await openLivePlane(context, `map_3d_mainworks_${Date.now()}`, { repository, gitRunner: 'default', principals: [
+    { id: 'operator', role: 'admin', sessionKind: 'human', token: adminToken },
+    { id: 'loop', role: 'coordinator', sessionKind: 'ai', token: coordinatorToken },
+  ] });
+  const read = async <T>(path: string): Promise<T> => (await (await fetch(`${plane.url}/api/${path}`, { headers: { Authorization: `Bearer ${adminToken}` } })).json()) as T;
+  const posts: GraphPost[] = [];
+  const effects: ArchitectureEffects = {
+    repo: clone, ref: served, repository, cacheDir: join(scratch, 'architecture'),
+    postGraph: async body => { posts.push(structuredClone(body)); await apiOk(plane.url, coordinatorToken, 'architecture/graphs', { body }); },
+    postOverlays: async () => {},
+  };
+  const config = loopConfig();
+  try {
+    await runCycle(config, loopState(config), loopEffects({ snapshot: async () => ({ work: [], now: new Date().toISOString() }), architecture: effects }), Date.now);
+    await until(() => posts.some(post => 'document' in post), 'the loop pass posts the knowledge base', 240_000);
+    const document = (posts.find(post => 'document' in post) as { document: ArchitectureDocument }).document;
+    expect(document.revision).toBe(served);
+
+    // The real serve pass marks the revision served; the control plane answers its knowledge base.
+    await servingFixture(clone)(served);
+    const reply = await read<ArchitectureReply>('architecture');
+    expect([reply.served, reply.shown, reply.pending, reply.rolledBackFrom]).toEqual([served, served, null, null]);
+    const knowledge: Knowledge = knowledgeAt(document, (await read<{ rulings: Ruling[] }>('architecture/rulings')).rulings, (await read<{ asks: AskView[] }>('investigator-asks')).asks);
+    expect(reply.knowledge).toEqual(knowledge);
+    expect(knowledge.components.length).toBeGreaterThan(30);
+
+    // What the scene must state: the knowledge base's districts, one building per component sized by its lines and shaped by its role, and one road per linked pair.
+    const layout = layoutArchitecture(knowledge, null, { seed: repository });
+    const largest = largestModuleLines(knowledge);
+    const districts = layout.districts.map(entry => ({ id: entry.id, text: entry.label })).sort((a, b) => a.id.localeCompare(b.id));
+    expect(districts.length).toBeGreaterThan(5);
+    const buildings = knowledge.components.map(component => {
+      const size = buildingSize(component.size.lines);
+      return { id: component.id, name: component.name, district: component.district, shape: shapeOf(component, largest), lines: component.size.lines, width: size.width, depth: size.depth, height: size.height };
+    }).map(entry => ({ ...entry, x: expect.any(Number), z: expect.any(Number), selected: false })).sort((a, b) => a.id.localeCompare(b.id));
+    const roads = expectedRoads(knowledge.edges);
+
+    await open3D(page, plane.url, served);
+    const internal = knowledge.components.filter(component => component.kind !== 'external');
+    const internalDistricts = new Set(internal.map(component => component.district)).size;
+    await expect(page.locator('[data-map-header]')).toHaveText(`Live revision · ${internalDistricts} districts · ${internal.length} buildings`, { timeout: VERIFY_TIMEOUT_MS });
+
+    // The default view: the whole base. Every component once, in its district, with the size and shape the knowledge base's lines and role give it.
+    await expect.poll(async () => (await sceneState(page)).buildings.length, { timeout: VERIFY_TIMEOUT_MS }).toBe(knowledge.components.length);
+    const home = await sceneState(page);
+    expect(home.view).toBe('3d');
+    expect(home.zoom).toBe('campus');
+    expect(home.districts).toEqual(districts);
+    expect(home.buildings).toEqual(buildings);
+    expect(new Set(home.buildings.map(entry => entry.id)).size, 'every component appears once').toBe(knowledge.components.length);
+    expect(home.blocks).toEqual([]);
+    expect(home.roads).toEqual(roads);
+    // Every building stands inside its district's sign's neighbourhood: no two buildings share a place.
+    const places = home.buildings.map(entry => `${Math.round(entry.x)},${Math.round(entry.z)}`);
+    expect(new Set(places).size, 'no two buildings stand on the same spot').toBe(places.length);
+    // Roles as design/map/README.md maps them: storage is tanks, a service is an office, and the shapes are the seven the reference draws.
+    const byId = new Map(home.buildings.map(entry => [entry.id, entry]));
+    for (const component of knowledge.components) {
+      const shape = byId.get(component.id)!.shape;
+      if (component.kind === 'storage') expect(shape, `${component.name} is storage`).toBe('tanks');
+      if (component.kind === 'service') expect(shape, `${component.name} is a service`).toBe('office');
+      expect(['tower', 'warehouse', 'tanks', 'plant', 'depot', 'office', 'hut'], `${component.name} has a role's shape`).toContain(shape);
+    }
+    expect(new Set(home.buildings.map(entry => entry.shape)).size, 'the roles give several shapes').toBeGreaterThanOrEqual(4);
+    // Sized by lines: the more lines a component has, the wider and taller its building, and never nothing.
+    const sorted = [...home.buildings].sort((a, b) => a.lines - b.lines);
+    for (let i = 1; i < sorted.length; i++) {
+      expect(sorted[i]!.width, `${sorted[i]!.name} is at least as wide as ${sorted[i - 1]!.name}`).toBeGreaterThanOrEqual(sorted[i - 1]!.width - 1e-9);
+      expect(sorted[i]!.height, `${sorted[i]!.name} is at least as tall as ${sorted[i - 1]!.name}`).toBeGreaterThanOrEqual(sorted[i - 1]!.height - 1e-9);
+    }
+    expect(sorted.at(-1)!.width, 'the largest component is wider than the smallest').toBeGreaterThan(sorted[0]!.width);
+    expect(sorted.at(-1)!.height).toBeGreaterThan(sorted[0]!.height);
+    // The factory carries the line's board; the yard waits beside it.
+    expect(home.factory?.stations && Object.keys(home.factory.stations).sort()).toEqual(['Build', 'Gate', 'Live', 'Merge', 'Ready', 'Review']);
+    await expect(page.locator('[data-map-canvas] [data-yard]')).toHaveCount(1);
+
+    // Labels at the default view: every district's sign, no building name (nothing is near, hovered or selected), and nothing overlaps or sits under the minimap.
+    const tagsAt = (what: string) => expectLabelsPlaced(page, what);
+    const defaultTags = await tagsAt('the default view at 1280');
+    expect(defaultTags.filter(tag => tag.kind === 'district').map(tag => tag.id).sort()).toEqual(districts.map(entry => entry.id).sort());
+    expect(defaultTags.filter(tag => tag.kind === 'building')).toEqual([]);
+    await shot('map-1280x800');
+    await noSideScroll(page, 'the 3D map at 1280');
+
+    // Hover names a building: what it does, its size and who is building there; its label shows and still nothing overlaps.
+    const store = knowledge.components.find(component => component.kind === 'storage')!;
+    const biggest = [...knowledge.components].sort((a, b) => b.size.lines - a.size.lines)[0]!;
+    // The scene paints the hover ring with the camera standing still: nothing but the pointer moved.
+    await settled(page, building(page, store.id));
+    const unhovered = await paintedAround(page, store.id);
+    await hoverBuilding(page, store.id);
+    const hovered = await paintedAround(page, store.id);
+    expect(hovered.equals(unhovered), 'the hover ring is painted on the canvas while the camera stands still').toBe(false);
+    const tooltip = page.locator('[data-map-tooltip]');
+    await expect(tooltip).toBeVisible();
+    await expect(tooltip).toContainText(store.name);
+    await expect(tooltip).toContainText(store.purpose);
+    await expect(tooltip).toContainText(`${store.size.lines.toLocaleString('en-US')} lines`);
+    await expect(page.locator('[data-map-canvas] .map-tag[data-tag="building"][data-tag-id="' + store.id + '"]')).toBeVisible();
+    expect((await tagsAt('a hovered building')).filter(tag => tag.kind === 'building').map(tag => tag.id)).toEqual([store.id]);
+    await page.mouse.move(5, 5);
+    await expect(tooltip).toBeHidden();
+
+    // Click selects: the side card fills from the knowledge base, the building is marked, and its name shows.
+    await clickBuilding(page, store.id);
+    const panel = page.locator('[data-map-panel="building"]');
+    await expect(panel).toHaveAttribute('data-building', store.id);
+    await expect(panel.locator('[data-building-name]')).toHaveText(store.name);
+    await expect(panel.locator('[data-responsibility]')).toHaveText(store.purpose);
+    await expect(panel.locator('[data-size-class]')).toHaveText(layout.panels.find(entry => entry.id === store.id)!.size_summary);
+    await expect(panel.locator('[data-source-path]')).toHaveText(store.modules.length ? store.modules : store.paths);
+    await expect(building(page, store.id)).toHaveClass(/selected/);
+    expect((await sceneState(page)).buildings.find(entry => entry.id === store.id)?.selected).toBe(true);
+    expect((await tagsAt('a selected building')).filter(tag => tag.kind === 'building').map(tag => tag.id)).toContain(store.id);
+    // Selecting flew to its district, so the buildings around it are near and named, still apart.
+    await expect.poll(async () => (await sceneState(page)).near, { timeout: VERIFY_TIMEOUT_MS }).toBe(true);
+    const nearTags = await tagsAt('near buildings');
+    expect(nearTags.filter(tag => tag.kind === 'building').length, 'near buildings are named').toBeGreaterThan(1);
+    await shot('selected-1280x800');
+    await noSideScroll(page, 'a selected building at 1280');
+
+    // Double-click flies to a far building: the camera comes to rest on it.
+    await wholeBase(page);
+    await doubleClickBuilding(page, biggest.id);
+    await expect.poll(async () => {
+      const state = await sceneState(page);
+      const target = state.buildings.find(entry => entry.id === biggest.id)!;
+      return Math.hypot(state.camera[0]! - target.x, state.camera[1]! - target.z);
+    }, { timeout: VERIFY_TIMEOUT_MS, message: 'the camera rests on the double-clicked building' }).toBeLessThan(3);
+    await shot('flown-1280x800');
+
+    // A selected tall building keeps its own name (AC-4): the tallest on the base, and src/merge-writer, a plant with tall chimneys, where the knowledge base has it.
+    const topOf = (entry: { shape: string; width: number; depth: number; height: number }) => shapeTop(entry.shape as Shape, { width: entry.width, depth: entry.depth, height: entry.height });
+    const tallest = [...home.buildings].sort((a, b) => topOf(b) - topOf(a))[0]!;
+    const mergeWriter = knowledge.components.find(component => component.name === 'src/merge-writer');
+    for (const [index, tall] of [tallest, ...(mergeWriter && mergeWriter.id !== tallest.id ? [mergeWriter] : [])].entries()) {
+      await wholeBase(page);
+      await clickBuilding(page, tall.id);
+      await expect(panel).toHaveAttribute('data-building', tall.id);
+      await expect.poll(async () => {
+        const state = await sceneState(page), target = state.buildings.find(entry => entry.id === tall.id)!;
+        return Math.hypot(state.camera[0]! - target.x, state.camera[1]! - target.z);
+      }, { timeout: VERIFY_TIMEOUT_MS, message: `the camera rests on ${tall.name}` }).toBeLessThan(3);
+      await settled(page, building(page, tall.id));
+      const name = page.locator(`[data-map-canvas] .map-tag[data-tag="building"][data-tag-id="${tall.id}"]`);
+      await expect(name, `${tall.name}'s own name shows while it is selected`).toBeVisible();
+      expect((await tagsAt(`${tall.name} selected at 1280`)).filter(tag => tag.kind === 'building').map(tag => tag.id)).toContain(tall.id);
+      if (index === 0) await shot('selected-tall-1280x800');
+    }
+
+    // The minimap draws the same base; a building clicked on it is selected and flown to.
+    const minimap = page.locator('[data-map-minimap]');
+    await expect(minimap.locator('[data-minimap-building]')).toHaveCount(knowledge.components.length);
+    await expect(minimap.locator(`[data-minimap-building="${store.id}"]`)).toHaveAttribute('fill', /.+/);
+    const guide = knowledge.components.find(component => component.name === 'src/guide')!;
+    await wholeBase(page);
+    await minimap.locator(`[data-minimap-building="${guide.id}"]`).click();
+    await expect(panel).toHaveAttribute('data-building', guide.id);
+    await expect(page.locator('[data-map-canvas]')).toHaveAttribute('data-zoom', 'district');
+    await expect.poll(async () => {
+      const state = await sceneState(page), target = state.buildings.find(entry => entry.id === guide.id)!;
+      return Math.hypot(state.camera[0]! - target.x, state.camera[1]! - target.z);
+    }).toBeLessThan(3);
+    await noSideScroll(page, 'the minimap at 1280');
+
+    // Whole base returns to the default view, and the same page works at 390 px.
+    await page.getByRole('button', { name: 'Whole base' }).click();
+    await expect.poll(async () => (await sceneState(page)).zoom).toBe('campus');
+    await expect.poll(async () => (await sceneState(page)).near).toBe(false);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.mouse.move(2, 2);
+    await page.waitForTimeout(400);
+    await shot('map-390x844');
+    await expect.poll(async () => (await tagsAt('the default view at 390')).filter(tag => tag.kind === 'district').length, { timeout: VERIFY_TIMEOUT_MS }).toBe(districts.length);
+    // Nothing is near or hovered: only the building chosen on the minimap, still selected, keeps its name.
+    expect((await visibleTags(page)).filter(tag => tag.kind === 'building').map(tag => tag.id)).toEqual([guide.id]);
+    await tagsAt('the default view at 390 with a selection');
+    await noSideScroll(page, 'the 3D map at 390');
+    await page.mouse.move(2, 2);
+    await hoverBuilding(page, biggest.id);
+    await expect(tooltip).toBeVisible();
+    await tagsAt('a hovered building at 390');
+    await shot('hover-390x844');
+    // The tall building keeps its name at 390 too, with its card stacked under the view.
+    await clickBuilding(page, tallest.id);
+    await expect(panel).toHaveAttribute('data-building', tallest.id);
+    await expect.poll(async () => {
+      const state = await sceneState(page), target = state.buildings.find(entry => entry.id === tallest.id)!;
+      return Math.hypot(state.camera[0]! - target.x, state.camera[1]! - target.z);
+    }, { timeout: VERIFY_TIMEOUT_MS }).toBeLessThan(3);
+    await settled(page, building(page, tallest.id));
+    await expect(page.locator(`[data-map-canvas] .map-tag[data-tag="building"][data-tag-id="${tallest.id}"]`), `${tallest.name}'s own name shows at 390`).toBeVisible();
+    expect((await tagsAt(`${tallest.name} selected at 390`)).filter(tag => tag.kind === 'building').map(tag => tag.id)).toContain(tallest.id);
+    await shot('selected-tall-390x844');
+
+    // The 2D switch shows the same base from above with the same side card.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.locator('[data-map-view="2d"]').click();
+    await expect(page.locator('[data-map-canvas][data-view="2d"]')).toBeVisible();
+    const flat = await sceneState(page);
+    expect(flat.buildings.map(entry => [entry.id, entry.district, entry.shape, entry.lines])).toEqual(home.buildings.map(entry => [entry.id, entry.district, entry.shape, entry.lines]));
+    expect(flat.districts).toEqual(districts);
+    expect(flat.roads).toEqual(roads);
+    await expect(panel).toHaveAttribute('data-building', tallest.id);
+    await expect(page.locator('[data-map-view="2d"]')).toHaveAttribute('aria-pressed', 'true');
+    // The 2D view at its default zoom with the side card open is legible at 1280x800: the six station counts apart on the factory's board, every lot whole inside the canvas, no label under the minimap.
+    await page.getByRole('button', { name: 'Whole base' }).click();
+    await settled(page, building(page, store.id));
+    await expectStationsLegible(page, 'the 2D view at 1280 with a card open');
+    await expectLotsWhole(page, 'the 2D view at 1280 with a card open');
+    expect((await tagsAt('the 2D view at 1280 with a card open')).filter(tag => tag.kind === 'district').map(tag => tag.id).sort()).toEqual(districts.map(entry => entry.id).sort());
+    await shot('2d-1280x800');
+    await noSideScroll(page, 'the 2D map at 1280');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await settled(page, building(page, store.id));
+    await expectStationsLegible(page, 'the 2D view at 390');
+    await expectLotsWhole(page, 'the 2D view at 390');
+    expect((await tagsAt('the 2D view at 390')).filter(tag => tag.kind === 'district').map(tag => tag.id).sort()).toEqual(districts.map(entry => entry.id).sort());
+    await shot('2d-390x844');
+    await noSideScroll(page, 'the 2D map at 390');
+    await page.locator('[data-map-view="3d"]').click();
+    await expect(page.locator('[data-map-canvas][data-view="3d"]')).toBeVisible();
+  } finally {
+    await plane.close();
+    restoreRoot();
+  }
+});

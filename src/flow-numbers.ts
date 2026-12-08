@@ -26,8 +26,12 @@ export interface FlowItem {
   deployedAt?: string | null;
   /** GY-3770: true when this open item in acceptance currently waits only on Lead-attestable manual proofs. */
   awaitingSignoff?: boolean;
-  /** GY-5019: `cause` is the reason the watch supervisor recorded when it ended the attempt. */
-  attempts: { claimedAt: string; endedAt: string | null; end: string | null; cause?: string }[];
+  /** GY-5236: the goal the item serves; `reactive` marks a repair (fault, hotfix, base or gate repair, priority 0); `chainStartedAt` is when the first item of its dependency chain was filed. */
+  goal?: string | null;
+  reactive?: boolean;
+  chainStartedAt?: string | null;
+  /** GY-5019: `cause` is the reason the watch supervisor recorded when it ended the attempt; GY-5287: `ending` the attempt bound's, which the supervisor's signal precedes. */
+  attempts: { claimedAt: string; endedAt: string | null; end: string | null; cause?: string; ending?: string }[];
   events: FlowEvent[];
 }
 /** GY-4069: `lastFailedAt` is kept for the planner prompt, which prints it as an age. */
@@ -43,6 +47,8 @@ interface StationWait { median: number; p90: number; samples: number; oldest: { 
 export interface LiveSpread { median: number; p90: number; samples: number; slowest: { key: string; title: string; minutes: number } }
 interface MergeCohort { items: number; attempts: number; attemptsPerMerge: number | null }
 export interface FlowNumbers {
+  /** GY-5236: goal velocity, first: merges of goal-linked, non-reactive items a day, and the median minutes from their chain's first filing to their merge. */
+  goalMergesPerDay: number; goalChainLeadMinutes: number | null;
   hours: number; attempts: number; attemptsPerHour: number; merges: number; mergesPerHour: number;
   /** Attempts merged with no rework request ÷ attempts ended; null when none ended. */
   firstPassYield: number | null;
@@ -59,6 +65,8 @@ export interface FlowNumbers {
   /** GY-5032: creation-to-live and merge-to-live spreads over items that went live in the window; items merged in the window and not yet live are excluded and counted in `notYetLive`. */
   filingToLive?: LiveSpread | null;
   mergeToLive?: LiveSpread | null;
+  /** GY-5252: filing-to-live over the reactive items (fault or repair) among them: how long a small fix takes. */
+  smallFixToLive?: LiveSpread | null;
   notYetLive?: number;
   /** GY-3849: the five test files that most often failed a trial or release check then passed on rerun, with the latest occurrence's first failing assertion line. */
   flakyChecks: CheckCount[];
@@ -82,9 +90,9 @@ function reworkCause(reason: string, binding: string | null | undefined): Rework
   return 'lead';
 }
 
-/** GY-3839 / GY-4171: a short label for a review's first BLOCKING finding (past its `PATH:LINE — ` or `SCREEN — ` prefix). */
+/** GY-3839 / GY-4171: a short label for a review's first BLOCKING finding (past its `PATH:LINE — ` or `SCREEN — ` prefix; GY-5229: under a `BLOCKING findings` heading, its first item). */
 function reviewReason(reason: string): string {
-  const blocking = /BLOCKING:?\s*(.*)/.exec(reason)?.[1];
+  const blocking = /BLOCKING(?: findings\s*\n\s*(?:\d+\.\s*)?|:?\s*)(.*)/.exec(reason)?.[1];
   const line = blocking ?? reason;
   const prefix = blocking ? /\s[-–—]\s/.exec(line) : null;
   const head = prefix ? line.slice(0, prefix.index) : '';
@@ -102,6 +110,11 @@ function reviewReason(reason: string): string {
   if (/\bUI\b|\bUX\b|page|screen|screenshot|layout|overflow|button|scroll|\d+ ?px|render|display|click|false state/i.test(finding) || /Settings\s*[›→]/i.test(head)) return 'UI defect';
   if (/\b(tests?|proofs?)\b/i.test(finding)) return 'missing test';
   if (/^(?:tests|browser-tests)\//i.test(head)) return 'flawed proof test';
+  // GY-5229: the 'other' refusals of 2026-12-06/07, by the miss they name.
+  if (/does not (?:read|handle)|instead of with|writes past|\bwhen (?:every|all|\d\+?)\b/i.test(finding)) return 'unhandled case';
+  if (/classifies any|\bany [^.]* containing\b/i.test(finding)) return 'overbroad match';
+  if (/reported as [^.]*, which is false/i.test(finding)) return 'false status text';
+  if (/conflicts with main|merge main into the head/i.test(finding)) return 'merge conflict';
   return 'other';
 }
 
@@ -161,8 +174,8 @@ function visits(item: FlowItem, now: number): Visit[] {
 
 /** GY-5019: the cause the watch supervisor recorded on an attempt, without its attempt number, so the same cause on other attempts groups together. */
 export const supervisorCause = (cause: string) => cause.replace(/^Watch supervisor ended attempt \d+: /, '');
-/** GY-5019: why an attempt was released or lapsed. */
-const endingReason = (attempt: FlowItem['attempts'][number]) => (attempt.cause ? supervisorCause(attempt.cause) : null)
+/** GY-5019: why an attempt was released or lapsed; GY-5287: the bound that stopped it ahead of the signal its supervisor received. */
+const endingReason = (attempt: FlowItem['attempts'][number]) => attempt.ending ?? (attempt.cause ? supervisorCause(attempt.cause) : null)
   ?? (attempt.end === 'expired' ? 'the lease lapsed' : 'released with no recorded reason');
 
 /** How each attempt ended, and when: reworked (with the cause), abandoned (with its reason), merged, or not yet. */
@@ -184,6 +197,8 @@ export function flowNumbers(items: readonly FlowItem[], hours: number, now: numb
   const from = now - hours * 3_600_000, inWindow = (at: number) => at > from && at <= now;
   const ended = items.flatMap(attemptOutcomes).filter(outcome => inWindow(outcome.at));
   const merged = items.filter(item => inWindow(ms(item.mergedAt))), merges = merged.length;
+  const goalMerged = merged.filter(item => item.goal && !item.reactive);
+  const goalChainLeadMinutes = spread(goalMerged.flatMap(item => Number.isFinite(ms(item.chainStartedAt)) ? [Math.max(0, ms(item.mergedAt) - ms(item.chainStartedAt))] : []))?.median ?? null;
   const cohort = (affected: boolean): MergeCohort => {
     const members = merged.filter(item => item.events.some(event => event.unchangedBaseFailure && ms(event.at) <= ms(item.mergedAt)) === affected);
     const attempts = members.reduce((sum, item) => sum + item.attempts.filter(attempt => ms(attempt.claimedAt) <= ms(item.mergedAt)).length, 0);
@@ -245,10 +260,11 @@ export function flowNumbers(items: readonly FlowItem[], hours: number, now: numb
     const deployed = ms(item.deployedAt);
     return Number.isFinite(deployed) && inWindow(deployed) ? [{ item, deployed }] : [];
   });
-  const filingToLive = liveSpread(liveInWindow.flatMap(({ item, deployed }) => {
+  const filingSamples = liveInWindow.flatMap(({ item, deployed }) => {
     const created = ms(item.createdAt);
     return Number.isFinite(created) ? [{ item, ms: Math.max(0, deployed - created) }] : [];
-  }));
+  });
+  const filingToLive = liveSpread(filingSamples), smallFixToLive = liveSpread(filingSamples.filter(sample => sample.item.reactive));
   const mergeToLive = liveSpread(liveInWindow.flatMap(({ item, deployed }) => {
     const merged = ms(item.mergedAt);
     return Number.isFinite(merged) ? [{ item, ms: Math.max(0, deployed - merged) }] : [];
@@ -261,9 +277,10 @@ export function flowNumbers(items: readonly FlowItem[], hours: number, now: numb
   const reverts = events.filter(event => event.kind === 'merge.serve-revert' && event.reverted).length;
   const ratio = (part: number, whole: number) => whole ? part / whole : null;
   return {
+    goalMergesPerDay: goalMerged.length / (hours / 24), goalChainLeadMinutes,
     hours, unchangedBaseFailures, attempts: ended.length, attemptsPerHour: ended.length / hours, merges, mergesPerHour: merges / hours,
     firstPassYield: ratio(ended.filter(outcome => outcome.merged).length, ended.length), rework, reviewReasons, leadReasons, endings, flakyChecks, trialFailures, stations,
-    filingToLive, mergeToLive, notYetLive,
+    filingToLive, mergeToLive, smallFixToLive, notYetLive,
     trials: trials.length, flaky, flakyRate: ratio(flaky, trials.length), reverts, revertRate: ratio(reverts, merges),
   };
 }
@@ -290,9 +307,23 @@ const namedNumbers: Record<string, (flow: FlowNumbers) => number | null | undefi
   'attempts an hour': flow => flow.attemptsPerHour,
   'attempts per merge': flow => flow.merges ? flow.attempts / flow.merges : null,
   'first-pass yield': flow => flow.firstPassYield === null ? null : flow.firstPassYield * 100,
-  'approval to live': flow => flow.mergeToLive ? flow.mergeToLive.median / 60_000 : null,
+  'approval to live': flow => flow.mergeToLive?.median ?? null,
+  'small fix to live': flow => flow.smallFixToLive?.median ?? null,
   'flaky rate': flow => flow.flakyRate === null ? null : flow.flakyRate * 100,
   reverts: flow => flow.reverts,
 };
 /** The reader of the number an SRE action's metric names, such as "Merges an hour" or "Approval to live (minutes)"; undefined when it names none. */
 export const namedFlowNumber = (metric: string) => namedNumbers[metric.toLowerCase().replace(/\(.*?\)|%/g, '').trim()];
+
+/**
+ * GY-5177: the flow measure a goal's target names and its bound, such as "Attempts per merge under 1.5"
+ * or "First-pass yield 70% or more"; null when the target names no measure with a number after it.
+ */
+export function flowTarget(target: string): { read: (flow: FlowNumbers) => number | null | undefined; below: boolean; value: number } | null {
+  const text = target.toLowerCase();
+  const name = Object.keys(namedNumbers).find(measure => text.includes(measure));
+  const bound = name && /(under|below|less than|at most|over|above|more than|at least)?\s*(\d+(?:\.\d+)?)\s*(%)?(\s+or (?:more|less|fewer))?/.exec(text.slice(text.indexOf(name) + name.length));
+  if (!name || !bound) return null;
+  const below = /under|below|less|most|fewer/.test(`${bound[1] ?? ''}${bound[4] ?? ''}`);
+  return { read: namedNumbers[name], below, value: Number(bound[2]) };
+}

@@ -8,7 +8,7 @@ import { assertCredentialsMasked, CredentialMaskError, credentialMaskFor, master
 import { prepareConfinedGitPaths } from '../src/master/launch.js';
 import { dispatchWork } from '../src/master/dispatch.js';
 import { loadMasterConfig } from '../src/master/config.js';
-import { readAccountStartFailures } from '../src/master/dispatch.js';
+import { readAccountStartFailures } from '../src/master/launch-faults.js';
 import { cycleBaseTip } from '../src/master/worktrees.js';
 import { WorkerSandboxError } from '../src/worker-sandbox.js';
 import { registryFixture } from './helpers/registry-fixture.js';

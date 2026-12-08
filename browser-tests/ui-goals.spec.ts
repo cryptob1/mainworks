@@ -1,12 +1,15 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { deflateSync } from 'node:zlib';
 import { checkBuilderList } from './builder-ui-preflight';
 import { openLivePlane, signIn, signInWithLink } from './signed-in';
 import { serveXterm } from './xterm';
 import { deployRecordPath } from '../src/deploy-watch';
+import { flowNumbers, type FlowItem } from '../src/flow-numbers';
 import { gitRunnerFor } from '../src/merge-writer/local-observation';
 import { boardFromStatus } from '../src/model/board';
+import type { Work } from '../src/model';
 import { dashboardCounts } from '../src/model/dashboard-snapshot';
 import { gitRepo } from '../tests/helpers/git-repo';
 import { pointRepositoryRoot } from '../tests/helpers/repository-root';
@@ -29,6 +32,54 @@ const goalsNav = (page: Page) => page.getByRole('navigation', { name: 'Main' }).
 async function noSideScroll(page: Page, label: string) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${label} scrolls sideways`).toBeLessThanOrEqual(0);
 }
+
+type Box = { x: number; y: number; width: number; height: number };
+const overlaps = (a: Box | null, b: Box | null) => !!a && !!b && a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+
+/**
+ * GY-5168: no part of the main navigation bar or the version label overlaps any Goals card when the
+ * card is in view. On a phone the bar is fixed to the bottom of every page, so each card is scrolled
+ * to the bottom edge the browser picks for it (as a tap, a link or keyboard focus does), and the page
+ * is scrolled to its end: in both, the card must sit clear of the bar and the label.
+ */
+async function clearOfNavigation(page: Page, cards: Locator, label: string) {
+  const nav = page.getByRole('navigation', { name: 'Main' });
+  const tag = page.locator('.version-label');
+  await expect(nav, `${label}: main navigation shows`).toBeVisible();
+  await expect(tag, `${label}: version label shows`).toBeVisible();
+  const allCards = await cards.all();
+  expect(allCards.length, `${label}: at least one Goals card shows`).toBeGreaterThan(0);
+  const span = (rect: Box | null) => rect ? `y ${Math.round(rect.y)}–${Math.round(rect.y + rect.height)}` : 'none';
+  const clear = async (card: Locator, where: string) => {
+    const [box, bar, version] = await Promise.all([card.boundingBox(), nav.boundingBox(), tag.boundingBox()]);
+    expect(box && bar && version, `${label} (${where}): card, navigation and version label have boxes`).toBeTruthy();
+    expect(overlaps(box, bar) || overlaps(box, version), `${label} (${where}): card sits under the navigation (card ${span(box)}, nav ${span(bar)}, version label ${span(version)})`).toBe(false);
+  };
+  for (let i = 0; i < allCards.length; i++) {
+    await allCards[i].evaluate(el => el.scrollIntoView({ block: 'end' }));
+    await clear(allCards[i], `card #${i + 1} scrolled into view`);
+  }
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await clear(allCards[allCards.length - 1], 'end of page');
+  await page.evaluate(() => window.scrollTo(0, 0));
+}
+
+/**
+ * GY-5243: where the page stands, in pixels from the top of the screen — how far it is scrolled, where the top bar
+ * ends and the side menu starts, the first (Overview) and last (Settings) destination, and the page's title.
+ */
+const standing = (page: Page) => page.evaluate(() => {
+  const box = (element: Element) => element.getBoundingClientRect();
+  const links = [...document.querySelectorAll('nav.main-nav a')];
+  return {
+    scroll: Math.round(scrollY), barBottom: Math.round(box(document.querySelector('header.main-top-bar')!).bottom), menuTop: Math.round(box(document.querySelector('nav.main-nav')!).top),
+    overviewTop: Math.round(box(links[0]!).top), settingsBottom: Math.round(box(links.at(-1)!).bottom), titleBottom: Math.round(box(document.querySelector('main.main h1') ?? document.querySelector('main.main')!).bottom),
+  };
+});
+/** Every destination, and the page's own title, is whole on the first screen. */
+const firstScreen = ({ overviewTop, settingsBottom, titleBottom }: Awaited<ReturnType<typeof standing>>) => overviewTop >= 48 && settingsBottom <= 800 && titleBottom <= 800;
+/** The page is unscrolled and the side menu starts where the top bar ends. */
+const atTop = { scroll: 0, barBottom: 48, menuTop: 48 };
 
 const outcome = 'Owners find the bottleneck fast';
 const criterion = 'The owner names the bottleneck within 30 seconds of opening Overview';
@@ -104,7 +155,8 @@ test('e2e:ui-goals — AC-1/2/3: delegate a goal with its plan, read its two fac
     const facts = page.getByRole('region', { name: 'Goal', exact: true });
     await expect(facts).toContainText(criterion);
     await expect(facts.locator('[data-fact="verified"]')).toHaveText('0 of 1 changes');
-    await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Not measured');
+    // GY-5220: no item states the target yet, so the check reads the items' delivery: none live.
+    await expect(facts.locator('[data-fact="outcome"]')).toHaveText('0 of 1 live');
     const itemRow = page.getByRole('region', { name: 'Goal items' }).locator(`[data-item="${item!.key}"]`);
     await expect(itemRow).toContainText(/Not started · \d/);
 
@@ -182,14 +234,22 @@ const item = (n: number, title: string, fields: Record<string, unknown> = {}) =>
   blocker: null, reworkRequested: false, createdAt: at(-30 * hour), updatedAt: at(-5 * minute), stage: 'build', stageEnteredAt: at(-20 * minute), ...fields,
 });
 const trialsTarget = 'A merge trial finishes within 20 minutes';
+const flowGoal = 'Red main never blocks Builders', flowTarget = 'Attempts per merge under 1.5';
+// The flow numbers lead status reports: 24 attempts for 10 merges over 6 h, 42 for 20 over 24 h.
+// GY-5252: small fix to live from the real flow numbers: fixes live 30, 50 and 80 minutes after filing, features 10 to 12 hours after.
+const smallFixTarget = 'Small fix to live under 60 minutes';
+const liveItem = (key: string, reactive: boolean, filed: number): FlowItem => ({ key, title: key, stage: 'done', createdAt: at(-filed * minute), stageEnteredAt: at(-20 * minute), mergedAt: at(-20 * minute), deployedAt: at(-10 * minute), reactive, attempts: [], events: [] });
+const liveItems = [liveItem('GY-1', true, 40), liveItem('GY-2', true, 60), liveItem('GY-3', true, 90), liveItem('GY-4', false, 610), liveItem('GY-5', false, 660), liveItem('GY-6', false, 730)];
+const flowWindow = (attempts: number, merges: number, hours: number) => ({ goalMergesPerDay: merges / hours * 24, goalChainLeadMinutes: 120, hours, attempts, merges, attemptsPerHour: attempts / hours, mergesPerHour: merges / hours, firstPassYield: 0.4, smallFixToLive: flowNumbers(liveItems, hours, NOW).smallFixToLive });
 
 function crowdedProject() {
   const goalItem = item(99, 'Faster trials', { goal: 'Faster trials', createdAt: at(-40 * hour), stage: 'ready', stageEnteredAt: at(-40 * hour), why: trialsTarget });
   const stuck = Array.from({ length: 25 }, (_, n) => item(100 + n, `Not moving ${n + 1}`, { goal: n % 2 ? 'Faster trials' : 'Factory clarity', stage: n % 3 ? 'test' : 'build', stageEnteredAt: at(-(n + 2) * hour), blocker: 'Trial host unreachable', blockedAt: at(-(n + 2) * hour) }));
   const held = Array.from({ length: 5 }, (_, n) => item(200 + n, `Held ${n + 1}`, { stage: 'ready', stageEnteredAt: at(-3 * hour), hold: true, holdReason: 'Waiting for goal order' }));
   // Extra open goals so the Goals list is longer than five rows and must collapse.
-  const extraGoals = Array.from({ length: 5 }, (_, n) => item(400 + n, `Extra goal ${n + 1}`, {
-    goal: `Extra goal ${n + 1}`, stage: 'ready', stageEnteredAt: at(-(n + 1) * hour), createdAt: at(-(n + 1) * hour),
+  // GY-5177: the first is a goal whose target is a flow number, so its outcome check reads the flow numbers.
+  const extraGoals = Array.from({ length: 5 }, (_, n) => item(400 + n, n ? `Extra goal ${n + 1}` : flowGoal, {
+    goal: n ? `Extra goal ${n + 1}` : flowGoal, stage: 'ready', stageEnteredAt: at(-(n + 1) * hour), createdAt: at(-(n + 1) * hour), ...(n < 2 ? { why: [flowTarget, smallFixTarget][n] } : {}),
   }));
   // Failed: the item that checks the goal's target failed its trusted check on its current head.
   const failed = item(300, 'Shorten the browser check', {
@@ -215,10 +275,14 @@ function crowdedProject() {
   const mapItem = item(501, 'Map columns fit 390 px', { goal: 'Readable map', stage: 'done', delivery: { mergedAt: at(-90 * minute), mergeSha: sha('6'), authorizationRevision: 1 } });
   const mapShortfall = item(502, 'Goal review: The Map is an unreadable 270 px column at 1280 px.', { goal: 'Readable map', stage: 'ready' });
   const shipped = item(503, 'Clear deploys', { goal: 'Clear deploys', stage: 'done', delivery: { mergedAt: at(-3 * hour), mergeSha: sha('7'), authorizationRevision: 1 },
+    releaseDeliveries: [{ environment: 'production', policyRevision: 1, releaseId: 'r1', releaseRevision: 1, generation: 1, verifiedAt: at(-2 * hour), interval: { from: at(-3 * hour), to: at(0) } }],
     goalReview: { goal: 'Clear deploys', state: 'delivered', at: at(-hour), items: ['GY-503'], screenshots: [], shortfalls: [] } });
+  // GY-5214: a review that says delivered while its item is not verified live leaves the goal open.
+  const notLive = item(505, 'Quiet alerts', { goal: 'Quiet alerts', stage: 'done', delivery: { mergedAt: at(-3 * hour), mergeSha: sha('9'), authorizationRevision: 1 },
+    goalReview: { goal: 'Quiet alerts', state: 'delivered', at: at(-hour), items: ['GY-505'], screenshots: [], shortfalls: [] } });
   // One whose items are all live but which no goal review has looked at yet: it waits, in the row.
   const waiting = item(504, 'Speedy setup', { goal: 'Speedy setup', stage: 'done', delivery: { mergedAt: at(-2 * hour), mergeSha: sha('8'), authorizationRevision: 1 } });
-  return { open: [goalItem, ...stuck, ...held, ...extraGoals, failed, stale, mapShortfall], delivered: [...delivered, mapGoal, mapItem, shipped, waiting] };
+  return { open: [goalItem, ...stuck, ...held, ...extraGoals, failed, stale, mapShortfall], delivered: [...delivered, mapGoal, mapItem, shipped, waiting, notLive] };
 }
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 
@@ -236,17 +300,31 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       const request = new URL(route.request().url()), path = request.pathname.replace(/^\/api\//, '');
       if (path === 'work-snapshot') {
         const closed = request.searchParams.get('view') === 'closed';
+        // GY-5214: the done items answer after the open ones, as on a large install, so a count taken early shows.
+        if (closed) await new Promise(resolve => setTimeout(resolve, 1500));
         return route.fulfill({ json: { work: closed ? delivered : open, counts, now: at(0), jobs: [] } });
       }
       if (path === 'board') return route.fulfill({ json: boardFromStatus(open as never[], NOW, null) });
       if (path === 'work/GY-99') return route.fulfill({ json: open[0] });
+      if (path === 'work/GY-400') return route.fulfill({ json: open.find(w => w.key === 'GY-400') });
+      if (path === 'work/GY-401') return route.fulfill({ json: open.find(w => w.key === 'GY-401') });
+      if (path === 'flow') return route.fulfill({ json: { '6h': flowWindow(24, 10, 6), '24h': flowWindow(42, 20, 24), '7d': flowWindow(100, 50, 168), asOf: at(0), ageSeconds: 30 } });
       if (path.includes('/product-review/screenshots/')) return route.fulfill({ contentType: 'image/png', body: png });
       if (path === 'work/GY-500') return route.fulfill({ json: delivered.find(w => w.key === 'GY-500') });
       if (path === 'status' && route.request().method() === 'GET') {
         const real = await (await route.fetch({ url: `${url}/api/status` })).json();
-        return route.fulfill({ json: { ...real, now: at(0), production: { observedAt: at(-6 * hour), serving: sha('c'), error: 'Production watch has not answered for 6 h', incidents: [] } } });
+        // The served commit, as on a live install, so the version label shows.
+        return route.fulfill({ json: { ...real, build: { ...real.build, commit: sha('c') }, now: at(0), production: { observedAt: at(-6 * hour), serving: sha('c'), error: 'Production watch has not answered for 6 h', incidents: [] } } });
       }
       return route.fallback();
+    });
+    // GY-5214: every count the Goals header ever shows, so one taken before the done items arrive is caught.
+    await page.addInitScript(() => {
+      const seen: string[] = ((window as any).goalFacts = []);
+      new MutationObserver(() => {
+        const fact = document.querySelector('main.main .page-heading h1')?.textContent === 'Goals' ? document.querySelector('main.main .page-fact')?.textContent : null;
+        if (fact && seen.at(-1) !== fact) seen.push(fact);
+      }).observe(document, { subtree: true, childList: true, characterData: true });
     });
     try {
       await signInWithLink(page, url, 'goals');
@@ -267,13 +345,18 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await expect(rows).toHaveCount(5, { timeout: 15_000 });
       for (const text of await rows.allTextContents()) expect(text, 'a goal row is a name and a count').toMatch(/^[^.]+\d+\/\d+ verified live ›$/);
       await check('Goals');
+      await clearOfNavigation(page, main.locator('.goal-row'), 'Goals');
       const firstRow = (await rows.first().boundingBox())!;
       expect(firstRow.y + firstRow.height, 'the first goal sits above the fold').toBeLessThanOrEqual(viewport.height);
       await page.screenshot({ path: `${shots}/goals-${viewport.width}.png`, fullPage: true });
-      // GY-5104: this crowded fixture holds nine open goals — five rows, then all nine, then five again.
-      await checkBuilderList(goalsList, '.goal-row', 9);
-      await goalsList.getByRole('button', { name: 'Show 4 more', exact: true }).click();
-      await expect(rows).toHaveCount(9);
+      // GY-5104: this crowded fixture holds ten open goals — five rows, then all ten, then five again.
+      await checkBuilderList(goalsList, '.goal-row', 10);
+      // GY-5214: the header counts the list it shows, at every width, and never an earlier partial count:
+      // ten open, and one delivered — the one goal whose review found nothing short and whose items are all live.
+      await expect(main.locator('.page-fact').first()).toHaveText('10 open · 1 delivered');
+      expect((await page.evaluate(() => (window as any).goalFacts as string[])).filter(fact => fact !== 'Loading goals…')).toEqual(['10 open · 1 delivered']);
+      await goalsList.getByRole('button', { name: 'Show 5 more', exact: true }).click();
+      await expect(rows).toHaveCount(10);
       // A goal whose items are all live and which no review has looked at yet says it waits for one.
       await expect(rows.filter({ hasText: 'Speedy setup' })).toContainText('Goal review waits for the deploy ›');
       await check('Goals');
@@ -282,6 +365,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await checkBuilderList(deliveredList, '.goal-row', 1);
       await expect(deliveredList.locator('.goal-row[data-goal="Clear deploys"]')).toContainText('verified live ›');
       await expect(rows.filter({ hasText: 'Clear deploys' })).toHaveCount(0);
+      await expect(rows.filter({ hasText: 'Quiet alerts' })).toContainText('0/1 verified live ›');
       await expect(page.locator('.goal-row[data-goal="Factory clarity"]')).toContainText('1000/4014 verified live');
       await expect(page.locator('.goal-row[data-goal="Faster trials"]')).toContainText('0/14 verified live');
 
@@ -289,7 +373,8 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await page.locator('.goal-row[data-goal="Factory clarity"]').click();
       const facts = page.getByRole('region', { name: 'Goal', exact: true });
       await expect(facts.locator('[data-fact="verified"]')).toHaveText('1000 of 4014 changes');
-      await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Not measured');
+      // GY-5220: no item states the target, so the check counts the items live instead of reading not measured.
+      await expect(facts.locator('[data-fact="outcome"]')).toHaveText('1000 of 4014 live');
       const goalItems = page.getByRole('region', { name: 'Goal items' });
       const items = goalItems.locator('.goal-row');
       await expect(items).toHaveCount(5);
@@ -297,6 +382,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       for (const text of await items.allTextContents()) expect(text, 'an item row is a title, a short status and an age').toMatch(/(Not started|Waiting|Building|Testing|In review|Merging|Merged, not live yet|Live|Live and verified|Done) · \d+ ?[a-z]+/);
       await expect(page.locator('.more-details')).not.toHaveAttribute('open', '');
       await check('Factory clarity');
+      await clearOfNavigation(page, items, 'Factory clarity');
       const box = (await facts.boundingBox())!;
       expect(box.y, 'the goal facts start above the fold').toBeLessThan(viewport.height);
       await page.screenshot({ path: `${shots}/goal-delivered-${viewport.width}.png`, fullPage: true });
@@ -307,13 +393,15 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
 
       // GY-5104: the goal review — its shortfall with the item it filed, and the screenshots from the live install.
       await page.getByRole('button', { name: '← All goals' }).click();
-      await page.getByRole('region', { name: 'Open goals' }).getByRole('button', { name: 'Show 4 more', exact: true }).click();
+      await page.getByRole('region', { name: 'Open goals' }).getByRole('button', { name: 'Show 5 more', exact: true }).click();
       await page.locator('.goal-row[data-goal="Readable map"]').click();
       const review = page.getByRole('region', { name: 'Goal review' });
       await expect(review).toContainText('The Map is an unreadable 270 px column at 1280 px.');
       await expect(review.locator('img[alt="Goal review screenshot goal-review-map-1280.png"]')).toBeVisible();
       await expect(review.locator('img')).toHaveCount(2);
       await check('Readable map');
+      // GY-5168: the review panel above the items puts the first item card near the bottom of the screen, where the tab bar and version label sit.
+      await clearOfNavigation(page, page.getByRole('region', { name: 'Goal items' }).locator('.goal-row'), 'Readable map');
       await page.screenshot({ path: `${shots}/goal-review-${viewport.width}.png`, fullPage: true });
       await review.locator('[data-item="GY-502"]').click();
       await expect(main).toContainText('Goal review: The Map is an unreadable 270 px column at 1280 px.');
@@ -321,19 +409,125 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       // The failed state: the item checking the target failed, so the outcome check says so beside 0 verified live.
       await goalsNav(page).click();
       if (await page.getByRole('button', { name: '← All goals' }).isVisible()) await page.getByRole('button', { name: '← All goals' }).click();
-      await page.getByRole('region', { name: 'Open goals' }).getByRole('button', { name: 'Show 4 more', exact: true }).click();
+      await page.getByRole('region', { name: 'Open goals' }).getByRole('button', { name: 'Show 5 more', exact: true }).click();
       await page.locator('.goal-row[data-goal="Faster trials"]').click();
       await expect(facts).toContainText(trialsTarget);
       await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Failing');
       await expect(facts.locator('[data-fact="verified"]')).toHaveText('0 of 14 changes');
       await check('Faster trials');
+      await clearOfNavigation(page, page.getByRole('region', { name: 'Goal items' }).locator('.goal-row'), 'Faster trials');
       await page.screenshot({ path: `${shots}/goal-failing-${viewport.width}.png`, fullPage: true });
+
+      // GY-5177: a goal whose target is attempts per merge reads its 6 h and 24 h values from the flow numbers against the target.
+      await page.getByRole('button', { name: '← All goals' }).click();
+      await page.getByRole('region', { name: 'Open goals' }).getByRole('button', { name: 'Show 5 more', exact: true }).click();
+      await page.locator(`.goal-row[data-goal="${flowGoal}"]`).click();
+      await expect(facts).toContainText(flowTarget);
+      await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Failing · 2.4 over 6 h · 2.1 over 24 h');
+      // GY-5252: a goal whose target is small fix to live reads the median over fixes alone, not the features beside them.
+      await page.getByRole('button', { name: '← All goals' }).click();
+      await page.getByRole('region', { name: 'Open goals' }).getByRole('button', { name: 'Show 5 more', exact: true }).click();
+      await page.locator('.goal-row[data-goal="Extra goal 2"]').click();
+      await expect(facts).toContainText(smallFixTarget);
+      await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Met · 50 over 6 h · 50 over 24 h');
+      // Under the target in both windows, it is met.
+      await page.route('**/api/flow', route => route.fulfill({ json: { '6h': flowWindow(14, 10, 6), '24h': flowWindow(26, 20, 24), '7d': flowWindow(60, 50, 168), asOf: at(0), ageSeconds: 30 } }));
+      await page.getByRole('button', { name: '← All goals' }).click();
+      await page.getByRole('region', { name: 'Open goals' }).getByRole('button', { name: 'Show 5 more', exact: true }).click();
+      await page.locator(`.goal-row[data-goal="${flowGoal}"]`).click();
+      await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Met · 1.4 over 6 h · 1.3 over 24 h');
+      await check(flowGoal);
+      await page.screenshot({ path: `${shots}/goal-flow-${viewport.width}.png`, fullPage: true });
     } finally {
       await page.close();
       await close();
     }
   });
 }
+
+// ── GY-5243: the side menu starts at the top of every page ──
+/** A real PNG of one flat colour, `width` by `height`: a kept review screenshot has a screenshot's shape, so its thumbnail does too. */
+function screenshot(width: number, height: number, [r, g, b]: [number, number, number]) {
+  const table = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc32 = (buffer: Buffer) => { let c = 0xffffffff; for (const byte of buffer) c = table[(c ^ byte) & 0xff]! ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const length = Buffer.alloc(4); length.writeUInt32BE(data.length);
+    const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(body));
+    return Buffer.concat([length, body, crc]);
+  };
+  const header = Buffer.alloc(13); header.writeUInt32BE(width, 0); header.writeUInt32BE(height, 4); header[8] = 8; header[9] = 2;
+  const row = Buffer.concat([Buffer.from([0]), Buffer.alloc(width * 3).map((_, i) => [r, g, b][i % 3]!)]);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header), chunk('IDAT', deflateSync(Buffer.concat(Array.from({ length: height }, () => row)))), chunk('IEND', Buffer.alloc(0))]);
+}
+
+const diskGoal = 'The host stays above the disk floor', diskShot = 'goal-review-goals-1280.png';
+/** A goal reviewed on the live install with two screenshots and a shortfall filed, behind thirty goals that sort before it. */
+function reviewedProject() {
+  const anchor = item(700, diskGoal, { goal: diskGoal, stage: 'done', why: 'The host never fills its disk', delivery: { mergedAt: at(-2 * hour), mergeSha: sha('5'), authorizationRevision: 1 },
+    goalReview: { goal: diskGoal, state: 'shortfalls', at: at(-hour), items: ['GY-700', 'GY-701'], screenshots: [diskShot, 'goal-review-goals-390.png'], shortfalls: [{ text: 'The side menu starts halfway down the goal page.', screenshot: diskShot, key: 'GY-702' }] } });
+  const merged = item(701, 'Keep the disk above the floor', { goal: diskGoal, stage: 'done', delivery: { mergedAt: at(-90 * minute), mergeSha: sha('6'), authorizationRevision: 1 } });
+  const filed = item(702, 'Goal review: The side menu starts halfway down the goal page.', { goal: diskGoal, stage: 'ready' });
+  // Once the list is expanded, the goal's row sits below the first screen, as a goal far down a long list does.
+  const earlier = Array.from({ length: 30 }, (_, n) => item(710 + n, `A goal ${n + 1}`, { goal: `A goal ${n + 1}`, stage: 'ready', stageEnteredAt: at(-(n + 1) * hour) }));
+  return { open: [filed, ...earlier], delivered: [anchor, merged] };
+}
+
+test('e2e:ui-goals — GY-5243: at 1280 px the side menu starts at the top of a goal page with review screenshots and of every page opened from the side menu, and stays there as the page scrolls', async ({ page, context }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const { open, delivered } = reviewedProject();
+  const counts = dashboardCounts([...open, ...delivered] as never[], NOW, new Date(NOW).setHours(0, 0, 0, 0));
+  const kept = { [diskShot]: screenshot(320, 400, [74, 111, 165]), 'goal-review-goals-390.png': screenshot(98, 450, [165, 74, 111]) };
+  const { url, close } = await openLivePlane(context, `ui_goals_menu_${Date.now()}`, { principals: principals as never });
+  await serveXterm(context);
+  await page.routeWebSocket(/\/api\/terminal/, () => {});
+  await page.route('**/api/**', async route => {
+    const request = new URL(route.request().url()), path = request.pathname.replace(/^\/api\//, '');
+    if (path === 'work-snapshot') {
+      const closed = request.searchParams.get('view') === 'closed';
+      if (closed) await new Promise(resolve => setTimeout(resolve, 1500));
+      return route.fulfill({ json: { work: closed ? delivered : open, counts, now: at(0), jobs: [] } });
+    }
+    if (path === 'board') return route.fulfill({ json: boardFromStatus(open as never[], NOW, null) });
+    if (path === 'work/GY-700') return route.fulfill({ json: delivered[0] });
+    if (path.includes('/product-review/screenshots/')) return route.fulfill({ contentType: 'image/png', body: kept[path.split('/').pop() as keyof typeof kept] });
+    return route.fallback();
+  });
+  try {
+    await signInWithLink(page, url, 'goals');
+    await expect(header(page)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
+    const main = page.locator('main.main');
+    // As the goal review opens it: every list expanded, then the goal's row.
+    const list = page.getByRole('region', { name: 'Open goals' });
+    await expect(list.locator('.goal-row')).toHaveCount(5, { timeout: 15_000 });
+    await list.getByRole('button', { name: 'Show 26 more', exact: true }).click();
+    await expect(list.locator('.goal-row')).toHaveCount(31);
+    const row = list.locator(`.goal-row[data-goal="${diskGoal}"]`);
+    expect((await row.boundingBox())!.y, 'the goal sorts below the first screen').toBeGreaterThan(800);
+    await row.click();
+    await expect(main.locator('h1')).toHaveText(diskGoal);
+    await expect(page.getByRole('region', { name: 'Goal review' }).locator('img')).toHaveCount(2);
+    // On the base tip the click leaves the window scrolled to the row, so the page opens halfway down and the menu with it.
+    await expect.poll(() => standing(page), { message: 'the side menu starts at the top of the goal page' }).toMatchObject(atTop);
+    expect(firstScreen(await standing(page)), 'every destination and the goal\'s title are on the first screen').toBe(true);
+
+    // Scrolled, the menu stays at the top of the screen with every destination on it.
+    await page.evaluate(() => window.scrollTo(0, 600));
+    const scrolled = await standing(page);
+    expect(scrolled, 'the side menu stays at the top as the page scrolls').toMatchObject({ scroll: 600, barBottom: -552, menuTop: 0 });
+    expect(scrolled.overviewTop >= 0 && scrolled.settingsBottom <= 800, 'every destination is still on the screen').toBe(true);
+
+    // Every page: one opened from the side menu while this page is scrolled starts at its top too.
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Work', exact: true }).click();
+    await expect(main.locator('h1')).toHaveText('Work');
+    await expect.poll(() => standing(page), { message: 'the side menu starts at the top of Work, opened while the goal page was scrolled' }).toMatchObject(atTop);
+    expect(firstScreen(await standing(page)), 'every destination and Work\'s title are on the first screen').toBe(true);
+  } finally {
+    await page.close();
+    await close();
+  }
+});
 
 test('e2e:ui-goals — GY-5174: a merged item whose merge commit is an ancestor of the serving release shows Live and counts in Verified live', async ({ page, context }) => {
   test.setTimeout(180_000);
@@ -398,6 +592,124 @@ test('e2e:ui-goals — GY-5174: a merged item whose merge commit is an ancestor 
     await expect(facts.locator('[data-fact="verified"]')).toHaveText('2 of 2 changes', { timeout: 15_000 });
     await expect(items.locator(`[data-item="${item1.key}"]`)).toContainText(/Live · \d/);
     await expect(items.locator(`[data-item="${item2.key}"]`)).toContainText(/Live · \d/);
+  } finally {
+    await page.close();
+    await close();
+    restore();
+  }
+});
+
+// ── GY-5220: a goal whose target names no flow number is read by its items' delivery ──
+const upstream = 'Faults reach upstream', clean = 'Backlog stays clean';
+const upstreamTarget = 'Host faults of a managed project reach upstream Mainworks';
+const cleanTarget = "A managed project's backlog holds no Mainworks fault";
+
+test('e2e:ui-goals — GY-5220: a goal whose target names no flow number reads Met once every item is live and its post-deploy checks passed, else how many are live and which checks are failing or pending', async ({ page, context }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const repo = await gitRepo({ label: 'ui-goals-delivery', files: { 'README.md': 'base\n' } });
+  const commit = (message: string) => { repo.git('commit', '-q', '--allow-empty', '-m', message); return repo.git('rev-parse', 'HEAD'); };
+  const first = commit('Merge GY-1: the fault is filed upstream');
+  const serving = commit('Merge the release serving GY-1 and GY-2');
+  const later = commit('Merge GY-3: not deployed yet');
+  const { url, store, close } = await openLivePlane(context, `ui_goals_delivery_${Date.now()}`, {
+    repository: 'fixture/shop', gitRunner: gitRunnerFor(repo.root),
+    principals: [...principals, { id: 'checker', displayName: 'Remy', role: 'producer', sessionKind: 'ai', token: 'test-checker', proofs: ['manual:post-deploy/*'] }] as never,
+  });
+  await serveXterm(context);
+  const call = (token: string, path: string, body?: unknown) => fetch(`${url}/api/${path}`, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'Idempotency-Key': `ui-goals-delivery-${path}-${Math.random()}` },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const read = async (id: string) => (await store.pool.query('SELECT document FROM work_items WHERE id = $1', [id])).rows[0].document as Work;
+  // Each item files through the work route as the operator; a post-deploy check is a criterion declared with its manual:post-deploy/ proof.
+  // An item that states the goal's target as a criterion (the Lead's own wording, GY-4956) carries it as AC-1.
+  const file = async (title: string, goal: string, why: string, checks: string[] = [], states?: string) => {
+    const response = await call('test-human-operator', 'work', { title, goal, why, simplest: 'Show it on the goal page', dependencies: [], policy: { review: true, checks: ['test'] },
+      criteria: [{ id: 'AC-1', text: states ?? 'A browser test covers it', proofs: ['e2e:ui-goals'] }, ...checks.map((check, n) => ({ id: `AC-${n + 2}`, text: `After deploy, the live install shows ${check}`, proofs: [`manual:post-deploy/${check}`] }))] });
+    expect(response.status, await response.clone().text()).toBe(200);
+    return await response.json() as { id: string; key: string };
+  };
+  // The producer granted post-deploy proofs records a check; a pass is trusted beside the run that failed with the behaviour removed.
+  const record = async (item: { id: string }, check: string, result: 'pass' | 'fail') => {
+    const response = await call('test-checker', `work/${item.id}/evidence`, { proof: `manual:post-deploy/${check}`, sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), policyRevision: (await read(item.id)).policyRevision, result, executed: 1, skipped: 0,
+      ...(result === 'pass' ? { exercise: { result: 'fail' as const, executed: 1, behaviour: 'the fault filed upstream' } } : {}) });
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect((await read(item.id)).evidence.at(-1)).toMatchObject({ proof: `manual:post-deploy/${check}`, result, trusted: true });
+  };
+  // The operator withdraws a check's record, as they can a pass taken on the wrong release.
+  const revoke = async (item: { id: string }, check: string) => {
+    const document = await read(item.id), last = document.evidence.findLast(entry => entry.proof === `manual:post-deploy/${check}`)!;
+    const response = await call('test-human-operator', `work/${item.id}/revoke`, { proof: last.proof, sha: last.sha, baseSha: last.baseSha, policyRevision: document.policyRevision, reason: 'The check ran against the wrong release' });
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect((await read(item.id)).evidence.findLast(entry => entry.proof === last.proof)?.revocation).toBeTruthy();
+  };
+  const deliver = async (item: { id: string }, mergeSha: string, mergedAt: string) => {
+    const merged = { ...await read(item.id), stage: 'done', stageEnteredAt: mergedAt, updatedAt: mergedAt, delivery: { mergeSha, mergedAt, authorizationRevision: 1 } };
+    await store.pool.query('UPDATE work_items SET document = $2 WHERE id = $1', [item.id, JSON.stringify(merged)]);
+  };
+  const writeDeploy = (tip: string) => {
+    const target = deployRecordPath(repo.root);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, JSON.stringify({ tip, failed: null, reason: null, at: new Date().toISOString(), repository: 'fixture/shop' }));
+  };
+  const hour = 3_600_000, ago = new Date(Date.now() - hour).toISOString(), earlier = new Date(Date.now() - 2 * hour).toISOString();
+  // Fully delivered once served: its first item states the target as a criterion and declares a post-deploy check that passed.
+  const fault = await file(upstream, upstream, upstreamTarget, ['upstream-holds-fault'], upstreamTarget);
+  const peer = await file('Show the upstream peer on Lead', upstream, upstreamTarget);
+  // Partly delivered: one item's check was withdrawn (so it is pending) and the other, which states the target, fails its check and is not live.
+  const backlog = await file(clean, clean, cleanTarget, ['backlog-clean']);
+  const row = await file('Clear the fault row', clean, cleanTarget, ['fault-row-clears'], cleanTarget);
+  await record(fault, 'upstream-holds-fault', 'pass');
+  await record(backlog, 'backlog-clean', 'pass');
+  await revoke(backlog, 'backlog-clean');
+  await record(row, 'fault-row-clears', 'fail');
+  await deliver(fault, first, earlier);
+  await deliver(peer, serving, ago);
+  await deliver(backlog, serving, ago);
+  await deliver(row, later, ago);
+
+  writeDeploy(serving);
+  const restore = pointRepositoryRoot(repo.root);
+  try {
+    await signInWithLink(page, url, 'goals');
+    await expect(header(page)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
+    const facts = page.getByRole('region', { name: 'Goal', exact: true });
+    const open = async (goal: string) => { await page.locator(`.goal-row[data-goal="${goal}"]`).click(); await expect(page.locator('main.main h1')).toHaveText(goal); };
+    const reload = async () => { await page.reload(); await expect(header(page)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS }); await goalsNav(page).click(); };
+    // Fully delivered: every item live and its post-deploy check passed.
+    await open(upstream);
+    await expect(facts).toContainText(upstreamTarget);
+    await expect(facts.locator('[data-fact="verified"]')).toHaveText('2 of 2 changes', { timeout: 15_000 });
+    await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Met');
+    // Partly delivered: the count live, the failing check and the pending one, by name.
+    await page.getByRole('button', { name: '← All goals' }).click();
+    await open(clean);
+    await expect(facts).toContainText(cleanTarget);
+    await expect(facts.locator('[data-fact="verified"]')).toHaveText('1 of 2 changes');
+    await expect(facts.locator('[data-fact="outcome"]')).toHaveText('1 of 2 live · Failing: fault-row-clears · Pending: backlog-clean');
+    // The long line wraps on a phone; nothing scrolls sideways.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(facts.locator('[data-fact="outcome"]')).toHaveText('1 of 2 live · Failing: fault-row-clears · Pending: backlog-clean');
+    await noSideScroll(page, 'partly delivered goal at 390px');
+    await page.setViewportSize({ width: 1280, height: 800 });
+    // The release before the second merge leaves that item not live, and the serving release back makes the goal Met again.
+    writeDeploy(first);
+    await reload();
+    await open(upstream);
+    await expect(facts.locator('[data-fact="verified"]')).toHaveText('1 of 2 changes', { timeout: 15_000 });
+    await expect(facts.locator('[data-fact="outcome"]')).toHaveText('1 of 2 live');
+    writeDeploy(serving);
+    await reload();
+    await open(upstream);
+    await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Met', { timeout: 15_000 });
+    // The later release makes the failing item live; its failed check keeps the goal from Met.
+    writeDeploy(later);
+    await reload();
+    await open(clean);
+    await expect(facts.locator('[data-fact="verified"]')).toHaveText('2 of 2 changes', { timeout: 15_000 });
+    await expect(facts.locator('[data-fact="outcome"]')).toHaveText('2 of 2 live · Failing: fault-row-clears · Pending: backlog-clean');
   } finally {
     await page.close();
     await close();

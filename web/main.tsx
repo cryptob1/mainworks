@@ -22,6 +22,7 @@ import { poll } from './poll';
 import { ShippedToast, finishedGoal } from './fun';
 import { applyTheme } from './theme';
 import { boot } from './boot';
+import { faultPage, faultVersion } from './beacon';
 import KeyboardNav from './keyboard';
 
 applyTheme();
@@ -77,8 +78,8 @@ function App() {
   const [query, setQuery] = useState('');
   const [palette, setPalette] = useState(false);
   // Keep api stable per token so page load effects (Fleet, Slack, Setup) do not restart and discard in-flight reads on every 5 s poll (GY-4482).
-  const api = useCallback(async (path: string, data?: unknown) => {
-    const response = await fetch(`/api/${path}`, { method: data === undefined ? 'GET' : 'POST', headers: { Authorization: `Bearer ${token}`, 'X-Mainworks-View': 'dashboard', 'X-Mainworks-Day-Start': String(new Date().setHours(0, 0, 0, 0)), 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey() }, body: data === undefined ? undefined : JSON.stringify(data) });
+  const api = useCallback(async (path: string, data?: unknown, signal?: AbortSignal) => {
+    const response = await fetch(`/api/${path}`, { method: data === undefined ? 'GET' : 'POST', headers: { Authorization: `Bearer ${token}`, 'X-Mainworks-View': 'dashboard', 'X-Mainworks-Day-Start': String(new Date().setHours(0, 0, 0, 0)), 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey() }, body: data === undefined ? undefined : JSON.stringify(data), signal });
     const body = await response.json(); if (!response.ok) throw Object.assign(new Error(!token && response.status === 401 ? SIGN_IN_NEEDED : body.error + (body.issues ? `: ${body.issues.map((i: any) => i.message).join(', ')}` : '')), { status: response.status }); return body;
   }, [token]);
   async function signOut() {
@@ -92,7 +93,7 @@ function App() {
   }
   /** Drop this browser's stored session and return to the sign-in page, without asking the server. */
   function forget() {
-    sessionEpoch.current++; snapshotCursor.current = ''; setSigningIn(true); setBusy(false); sessionStorage.removeItem(HUMAN_SESSION_KEY); localStorage.removeItem(HUMAN_SESSION_KEY); setToken(''); setDraftToken(''); setStatus(null); setBoard(null); setCounts(undefined); setWork([]); setJobs([]); setView('work'); setEditingRequirements(false); setObservedAt(Number.NaN); setSelected(null); setEvents([]); setCreating(false); setDelegating(false); setConnected(false); setLastUpdated(null); setError('');
+    sessionEpoch.current++; snapshotCursor.current = ''; setSigningIn(true); setBusy(false); sessionStorage.removeItem(HUMAN_SESSION_KEY); localStorage.removeItem(HUMAN_SESSION_KEY); setToken(''); setDraftToken(''); setStatus(null); setBoard(null); setCounts(undefined); setWork([]); setJobs([]); setView(route(location.hash, location.search).view ?? 'map'); setEditingRequirements(false); setObservedAt(Number.NaN); setSelected(null); setEvents([]); setCreating(false); setDelegating(false); setConnected(false); setLastUpdated(null); setError('');
   }
   /** Once status accepts the token, read the independent snapshot and board together before opening the dashboard. */
   async function firstLoad(system: any, signal: AbortSignal) {
@@ -145,7 +146,12 @@ function App() {
   useEffect(() => { void readInstall().then(setInstall); }, []);
   const project = typeof status?.repository === 'string' && status.repository ? status.repository : install;
   useEffect(() => { document.title = pageTitle(project); }, [project]);
+  // GY-5269: the page reports its own faults (web/beacon.ts) from the page it shows and the commit it runs.
+  useEffect(() => { faultPage(selected ? 'item' : view); }, [view, selected]);
+  useEffect(() => { faultVersion(status?.build?.commit); }, [status?.build?.commit]);
   useEffect(() => { setEvents([]); setEditingRequirements(false); window.scrollTo?.(0, 0); }, [selected, token]);
+  // GY-5243: every page opens from its top, however far down the last one was scrolled, so the side menu starts at the top bar.
+  useEffect(() => { window.scrollTo?.(0, 0); }, [view]);
   // A read answered while the same item is still open is kept even when a work poll re-ran the effect meanwhile, so a later failed read never leaves history empty.
   const selectedRef = useRef(selected); selectedRef.current = selected;
   useEffect(() => { const epoch = sessionEpoch.current, current = () => selectedRef.current === selected && epoch === sessionEpoch.current; if (selected) void api(`events?work=${selected}&payload=details`).then((rows: any[]) => { if (current()) setEvents(rows.map(row => 'details' in row ? (({ details, ...rest }) => ({ ...rest, payload: { details } }))(row) : row)); }).catch(e => { if (current()) setError(e.message); }); }, [selected, work]);
@@ -211,11 +217,14 @@ function App() {
     return () => { active = false; };
   }, [work, linked, !!status, api]);
   const [historical, setHistorical] = useState<Work[]>([]);
+  // GY-5214: which read the history came from, so a page that counts it (Goals) waits for its own read.
+  const historyRead = selected ? 'work-snapshot?view=details' : `work-snapshot?view=closed${view === 'workers' ? '&sessions=recent' : ''}`;
+  const [historyFrom, setHistoryFrom] = useState<string | null>(null);
   useEffect(() => {
     if (!connected) return;
-    if (!status || !counts || (!selected && !palette && !['workers', 'releases', 'needs-you', 'lead', 'goals'].includes(view))) { setHistorical([]); return; }
+    if (!status || !counts || (!selected && !palette && !['workers', 'releases', 'needs-you', 'lead', 'goals'].includes(view))) { setHistorical([]); setHistoryFrom(null); return; }
     let active = true; const epoch = sessionEpoch.current;
-    void api(selected ? 'work-snapshot?view=details' : `work-snapshot?view=closed${view === 'workers' ? '&sessions=recent' : ''}`).then(result => { if (active && epoch === sessionEpoch.current) setHistorical(result.work); }, error => {
+    void api(historyRead).then(result => { if (active && epoch === sessionEpoch.current) { setHistorical(result.work); setHistoryFrom(historyRead); } }, error => {
       if (!active || epoch !== sessionEpoch.current) return;
       // History reads share the polling connection state; a failed read is not a second banner.
       if (error.status >= 500 || error instanceof TypeError) { setConnected(false); setError(RECONNECTING); }
@@ -227,7 +236,7 @@ function App() {
   const item = useOpenedWork(work, selected, token, api, sessionEpoch, setError, observedAt);
   async function action(id: string, command: string, data: unknown = {}) { const epoch = sessionEpoch.current; setBusy(true); try { await api(`work/${id}/${command}`, data); if (epoch !== sessionEpoch.current) return; await refresh(epoch); } catch (e) { if (epoch === sessionEpoch.current) setError((e as Error).message); } finally { if (epoch === sessionEpoch.current) setBusy(false); } }
   const { features, operatorAgents, operatorAgentsError } = useFeatures(token, !!status, api, status?.actor?.role === 'admin', work.some(w => w.scenarioRequirements?.length > 0));
-  const dashboard: Dashboard = { token, work: pageWork, counts, board, status, error, connected, lastUpdated, view, setView, filter, setFilter, selected, setSelected, creating, setCreating, delegating, setDelegating, busy, setBusy, observedAt, jobs, query, setQuery, operatorAgents, operatorAgentsError, features, events, editingRequirements, setEditingRequirements, sessionEpoch, api, refresh, action, setError, signOut };
+  const dashboard: Dashboard = { token, work: pageWork, historyLoaded: historyFrom === historyRead, counts, board, status, error, connected, lastUpdated, view, setView, filter, setFilter, selected, setSelected, creating, setCreating, delegating, setDelegating, busy, setBusy, observedAt, jobs, query, setQuery, operatorAgents, operatorAgentsError, features, events, editingRequirements, setEditingRequirements, sessionEpoch, api, refresh, action, setError, signOut };
   if (!status) return <LoginPage install={install} signingIn={signingIn} setSigningIn={setSigningIn} token={token} error={error} signOut={signOut} forget={forget} setError={setError} sessionEpoch={sessionEpoch} setToken={setToken} draftToken={draftToken} setDraftToken={setDraftToken} host={location.host} onVerified={firstLoad}/>;
   // One page at a time: one Mainworks top bar across every page; an open item replaces the page it was opened from, and "← Back" returns to it.
   return <div className="shell"><MainTopBar {...dashboard} onPalette={() => setPalette(true)}/>

@@ -13,6 +13,12 @@ import { hostShimScript } from '../src/host-shim.js';
 import { parseHostProbe } from '../src/hosts.js';
 import { gateShardRunner, shardRepository } from './helpers/shard-hosts.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { bootstrapGate, runGate } from '../src/batch-gate.js';
+import type { CaseFile } from '../src/e2e/case.js';
+import { runCases } from '../src/e2e/runner.js';
+import { neverRanStep } from '../src/merge-writer/e2e-trial.js';
+import type { MergeTrialRun } from '../src/merge-writer/executor.js';
+import { mergeTrialRunFixture, mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 
 // GY-5007: e2e:verification-uses-remote-hosts failed on a82c7c5d908d (GY-4884) and d69d49305619.
 // 1. host-shim's `probe)` ran `timeout 4 docker compose version --short` BEFORE `hostProbeScript`
@@ -118,4 +124,32 @@ test(`${proof} — the gate proof's runner records how long each file took, so a
   assert.equal(saved[gateLongest], 90_000, `a passing trial saves what its runner recorded, so the longest file stays longest: ${JSON.stringify(saved)}`);
   await trial();
   assert.equal((await answered())[20]!.file, gateLongest, 'the next trial starts the longest recorded shard first');
+});
+
+// GY-5301: the batch gate on eb5b18730118 ran out of E2E budget before e2e:verification-uses-remote-hosts started: the runner
+// marked it unrun ('the run stopped at required case cancelled'), its re-run passed, and the gate filed it as a flaky check
+// though it never ran. The seam injects that one condition: the runner's abort signal has fired before the case starts.
+test(`${proof} — a case the batch gate's run never started, then passed on its re-run, is no flaky check; a case that failed and then passed still is`, async () => {
+  const { batchGatePorts } = await import('../src/daemon/cycle-batch-gate.js');
+  const unrun = 'e2e:verification-uses-remote-hosts', flaky = 'e2e:create-work-item';
+  const definition = { id: unrun.slice(4), title: 'verification', required: true, steps: [] };
+  const report = await runCases([{ file: `e2e/cases/${definition.id}.json`, definition } as unknown as CaseFile],
+    { url: 'http://127.0.0.1:9', token: 't', signal: AbortSignal.abort(), fetcher: async () => new Response('', { status: 404 }) });
+  const stopped = report.cases[0]!;
+  assert.equal(stopped.verdict, 'unrun', 'the aborted run never starts the case');
+  const filed: string[] = [];
+  let calls = 0;
+  const reads = mergeWriterReadsFixture({
+    git: async () => '',
+    trial: async (_commit, _files, trialItem) => {
+      const first = calls++ === 0;
+      return mergeTrialRunFixture({ e2e: trialItem.criteria.flatMap(criterion => criterion.proofs).map(proof => !first ? { proof, case: proof.slice(4), executed: 1, failed: 0 }
+        : proof === unrun ? { proof, case: proof.slice(4), executed: 0, failed: 1, failingStep: neverRanStep(stopped.stoppedBy) }
+          : { proof, case: proof.slice(4), executed: 1, failed: 1, failingStep: 'step 2 create the item: expected 201, received 500' }) } as unknown as MergeTrialRun);
+    },
+    createWork: async (_input, key) => { filed.push(key); return { key: `GY-${9000 + filed.length}` }; } });
+  const tip = '2'.repeat(40);
+  const ports = { ...batchGatePorts(reads, []), now: () => 0, fetch: async () => tip, landings: async () => [], files: async () => [], core: async () => [flaky.slice(4), unrun.slice(4)] };
+  assert.equal((await runGate(ports, bootstrapGate('owner/project', '1'.repeat(40)))).outcome, 'verified', 'both cases pass their re-run');
+  assert.deepEqual(filed, [`flake:${flaky}`], 'only the case that failed and then passed is filed as flaky');
 });

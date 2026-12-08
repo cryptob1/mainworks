@@ -65,6 +65,8 @@ export interface RuntimeAdapter {
   modelFlag?: string;
   /** GY-5124: the runtime answers on another model than the one its check names (OpenCode, when the model is not its catalog's, GY-3592), so a passing check that names no model cannot vouch that the account's own model is served. */
   substitutesModel?: boolean;
+  /** GY-5186: the runtime's shell tool keeps a sandbox of its own (Muse's bubblewrap), which cannot start inside the session confinement; a confined launch turns it off, and the account's live check asks for a shell command under that confinement before any session is chosen on it. */
+  ownShellSandbox?: true;
 }
 
 /** The usage-limit messages the provider APIs themselves return, in a runtime's error output. */
@@ -304,6 +306,9 @@ const builtInAdapters = {
     endedStates: [...endedRuntimeStates, 'exited-error', 'terminated'],
     // Muse locks and writes its sessions under `$XDG_DATA_HOME/muse` and its settings lock under `$XDG_CONFIG_HOME/muse`.
     state: { variables: { XDG_DATA_HOME: '.local/share', XDG_CONFIG_HOME: '.config' }, directory: 'muse' },
+    // Its `muse.bash` runs in its own bubblewrap sandbox (`bubblewrap setup failed before command execution:
+    // bwrap: Failed to make / slave` under the session confinement, GY-5055), which a confined launch turns off.
+    ownShellSandbox: true,
   },
   // Google Antigravity CLI (agy 1.2+): one flag auto-approves every tool permission request; no
   // flag skips its workspace-trust prompt, so the folder is recorded trusted first (trustAgyFolder).

@@ -26,6 +26,8 @@ const reference = `<!doctype html><html lang="en"><head><meta charset="utf-8"><t
 <style>body{margin:0;padding:24px;font:16px system-ui;background:#14232a;color:#ecf2e9}h1{margin:0 0 8px}</style></head>
 <body><h1>Star base</h1><p>The repository as a base seen from above.</p></body></html>`;
 const shots = 'test-results/screenshots/goal-reference-approve';
+// GY-5234: the goal's seam spec, one row per line on its page; the long path must wrap at 390 px.
+const seam = 'Code goes in web/pages/goals.tsx and src/server/goal-references-and-their-decisions-recorded-on-the-ledger.ts.\nReuse the reference panel.\nOut of scope: the Work page.';
 const header = (page: Page) => page.locator('header.main-top-bar');
 
 for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
@@ -51,7 +53,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await expect(page.frameLocator('iframe[title="Reference design for Star base"]').getByRole('heading', { name: goal })).toBeVisible({ timeout: 15_000 });
     };
     try {
-      const filed = await call('test-human-operator', 'work', { title: goal, goal, why: 'The owner sees the base they asked for', simplest: 'One goal item carrying the reference', criteria: [], dependencies: [], policy: { review: true, checks: ['test'] } });
+      const filed = await call('test-human-operator', 'work', { title: goal, goal, why: 'The owner sees the base they asked for', simplest: 'One goal item carrying the reference', seam, criteria: [], dependencies: [], policy: { review: true, checks: ['test'] } });
       expect(filed.status, await filed.clone().text()).toBe(200);
       for (let n = 2; n <= items; n++) {
         const more = await call('test-human-operator', 'work', { title: `${goal} part ${n}`, goal, why: 'The owner sees the base they asked for', simplest: 'One more item in the goal', criteria: [], dependencies: [], policy: { review: true, checks: ['test'] } });
@@ -63,6 +65,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await expect(header(page)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
       await openGoal();
       await expect(state).toHaveText('Draft');
+      await expect(page.getByRole('region', { name: 'Seam spec', exact: true }).getByRole('listitem')).toHaveText(seam.split('\n'));
       const frame = panel.locator('iframe');
       await expect(frame).toHaveAttribute('sandbox', 'allow-scripts');
       await expect(frame).toHaveAttribute('src', '/reference/star-base.html');

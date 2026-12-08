@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { defaultChildRun, type ChildRun } from '../../src/child-runner.js';
 import { HostDroppedError, isLoadTestFile, readShardHosts, realFreeCores, remoteShardSession, runShardsOnHosts, shardHosts, shardSshSession, splitLocalOnlyTests, underHeatLimit, type HostReading, type PlacedHost, type ShardSshSession } from '../../src/merge-writer/remote-shards.js';
 import { trialImage } from '../../src/merge-writer/trial-container.js';
+import { verificationHostVariable } from '../../src/master/verification-slots.js';
+import { setting } from '../../src/setting.js';
 
 // GY-3610: what `npm run test:affected` runs its selected files with. Workers' own test runs were the
 // largest CPU load on the coordinator, so with a compute host ready (`mainworks host add`, answering
@@ -43,7 +45,8 @@ export interface ComputeRunOptions { root: string; files: readonly string[]; run
 /** Run `files` on the ready compute hosts, local-only files here; the run's exit code, or null when no host is ready (run them all here). */
 export async function runOnComputeHosts(input: ComputeRunOptions): Promise<number | null> {
   const run = input.run ?? defaultChildRun, command = input.command ?? suiteCommand, print = input.print ?? (text => process.stdout.write(text));
-  const hosts = input.hosts ?? await shardHosts();
+  const assigned = setting(verificationHostVariable);
+  const hosts = input.hosts ?? (assigned === undefined ? await shardHosts() : assigned ? [assigned] : []);
   if (!hosts.length || !input.files.length) return null;
   const transport = shardSshSession(run);
   try {

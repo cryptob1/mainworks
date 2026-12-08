@@ -2,6 +2,7 @@ import { defaultChildRun } from '../child-runner.js';
 import { runWorkerVerification, runningVerificationChildren } from '../merge-writer/worker-verification.js';
 import { runBuilderTrial, runWorkerCheck } from '../merge-writer/worker-check.js';
 import { heavyJobsDirectory, readHeavyDrain, releaseSettledVerificationSlots } from '../master/verification-slots.js';
+import { machineName } from '../model/machine-load.js';
 import type { WorkerVerificationJob } from '../server/worker-verification-queue.js';
 import type { Work } from '../model.js';
 
@@ -48,11 +49,12 @@ export function workerVerificationPump(root: string, host: () => string,
         try {
           await moveBranchToHead(root, job.branch, job.input.head);
           const progress = (line: string) => { void mutate('worker-verifications/progress', { id: job.id, line }).catch(() => {}); };
+          const onHost = (runHost?: string) => { void mutate('worker-verifications/progress', { id: job.id, host: runHost ? machineName(runHost) : host() }).catch(() => {}); };
           const result = job.input.mode === 'check'
-            ? await check({ root, base: base(), baseBranch: job.baseBranch, key: job.work.key, head: job.input.head, check: job.input.check! })
+            ? await check({ root, base: base(), baseBranch: job.baseBranch, key: job.work.key, head: job.input.head, check: job.input.check!, onHost })
             : job.input.mode === 'trial'
-              ? await trial({ root, base: base(), baseBranch: job.baseBranch, head: job.input.head, work: job.work, onWait: progress, trialCap })
-              : await verify(root, job.work, job.input, job.baseBranch, undefined, progress);
+              ? await trial({ root, base: base(), baseBranch: job.baseBranch, head: job.input.head, work: job.work, onWait: progress, onHost, trialCap })
+              : await verify(root, job.work, job.input, job.baseBranch, undefined, progress, { onHost });
           reply = { id: job.id, result };
         } catch (error) { reply = { id: job.id, error: error instanceof Error ? error.message : String(error) }; }
         await mutate('worker-verifications/finish', reply);

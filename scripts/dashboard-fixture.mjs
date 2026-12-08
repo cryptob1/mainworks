@@ -98,6 +98,8 @@ export function fixtureApi(path, role = 'admin') {
   if (route.startsWith('validation')) return { requests: [], candidates: [], nextCursor: null };
   if (route === 'operator-agents') return [];
   if (route === 'scenarios/library') return { commit: null, cases: [], invalid: [] };
+  if (route === 'architecture') return { repository: fixtureStatus(role).repository, served: null, shown: null, pending: null, rolledBackFrom: null, main: null, knowledge: null };
+  if (route === 'architecture/overlays') return { revision: '', buildings: [], figures: [], lobby: [], changed: [] };
   return [];
 }
 

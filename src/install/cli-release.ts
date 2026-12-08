@@ -1,5 +1,4 @@
-import { migrateInstalledCommands, retireInstalledLauncher, legacyName, legacyPrefix } from "../../bin/legacy-names.mjs";
-import { userUnitDirectory } from './units.js';
+import { legacyName, legacyPrefix } from "../../bin/legacy-names.mjs";
 // Deployment artifacts stay at their original paths for processes that already loaded them.
 // Only current moves; neither the source tree nor node_modules of a published CLI is rebuilt.
 import { randomUUID } from 'node:crypto';
@@ -133,7 +132,7 @@ export async function ensureDeployCheckout(checkout: string, source: string, run
 }
 
 /** Publish after health. The legacy build path remains loadable, including on the first handover. */
-export async function publishCliRelease(directory: string, source: string, commit: string, repositoryRoot = source) {
+export async function publishCliRelease(directory: string, source: string, commit: string) {
   const target = cliReleasePath(directory, commit), current = currentCliPath(directory);
   await swapSymlink(current, target);
   for (const root of new Set([source, join(directory, 'deploy', 'build'), target])) {
@@ -151,10 +150,7 @@ export async function publishCliRelease(directory: string, source: string, commi
     const pointer = join(stateDirectory(root), 'cli-current');
     if (!existsSync(pointer)) await swapSymlink(pointer, current);
   }
-  await writeInstallLauncher(directory);
-  const changedUnits = await migrateInstalledCommands(directory, [repositoryRoot, source, join(directory, 'deploy', 'build'), target], userUnitDirectory());
-  if (changedUnits.length) await defaultChildRun('systemctl', ['--user', 'daemon-reload']);
-  await retireInstalledLauncher(directory);
+  await writeInstallLauncher(directory).catch(() => {});
 }
 
 /** The release a path names: the commit under a `cli-releases` store, null when it names none. */

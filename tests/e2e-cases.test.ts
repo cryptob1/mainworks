@@ -73,6 +73,11 @@ test('unit:e2e-case-format — a case is a JSON file under e2e/cases/ with id, t
   for (const entry of shipped) if (!entry.definition.tags.includes('dashboard')) assert.ok(!dashboardIds.includes(entry.definition.id), `the untagged ${entry.definition.id} case is not selected`);
   assert.equal(selectCases(shipped, { id: 'board' }).length, 1);
   assert.throws(() => selectCases(shipped, { id: 'missing' }), /No E2E case missing/);
+  // GY-5286: create-work-item's own file holds only its own steps; each item's proof step is its own create-work-item.d/GY-N.json, as the proof guide tells Builders.
+  const ownSteps = parseCase('e2e/cases/create-work-item.json', await readFile(join(root, caseDirectory, 'create-work-item.json'), 'utf8')).steps;
+  assert.deepEqual(ownSteps.filter(step => /GY-\d+/.test(step.name ?? '')), [], 'no item proof step lives in create-work-item.json');
+  assert.ok(ownSteps.filter(step => step.kind === 'http').length === 4 && ownSteps.length === 5, 'the case keeps its four http steps and its seed check');
+  assert.match((await import('../src/guide/proof.js')).default, /e2e\/cases\/create-work-item\.d\/GY-N\.json[^.]*never by editing/);
 
   const file = 'e2e/cases/broken.json';
   assert.match(refusal(file, { ...http200('broken'), steps: [{ kind: 'http', method: 'GET', path: '/api/tests' }] })!, /^e2e\/cases\/broken\.json: steps\.0\.status: /);
@@ -230,11 +235,13 @@ test('unit:e2e-runner-results — browser steps open, fill, click and expect tex
   const launcher = (missing: string): E2eLauncher => ({ launch: async () => { launches++; return { newPage: async () => page(missing), close: async () => {} }; } });
   const signIn = (await loadCases(root)).filter(entry => entry.definition.id === 'sign-in');
   const health = (async () => new Response('{}')) as typeof fetch;
-  const ok = await runCases(signIn, { url: 'https://uat.example.test', token: 'uat-token', launcher: launcher('nothing'), fetcher: health });
+  // GY-5173 added a command step to sign-in; stub command execution alongside the fake browser and fetcher.
+  const processRunner = async () => ({ code: 0, output: '', timedOut: false });
+  const ok = await runCases(signIn, { url: 'https://uat.example.test', token: 'uat-token', launcher: launcher('nothing'), fetcher: health, processRunner });
   assert.equal(ok.cases[0].outcome, 'pass', JSON.stringify(ok.cases[0].failingStep));
   assert.deepEqual(actions, ['open https://uat.example.test/?sign-in#work', 'fill Access token=uat-token', 'click button:Open control plane:false', 'see navigation:Main:true', 'see heading:Work:true']);
   assert.equal(launches, 1);
-  const bad = await runCases(signIn, { url: 'https://uat.example.test', token: 'uat-token', launcher: launcher('heading:Work'), fetcher: health });
+  const bad = await runCases(signIn, { url: 'https://uat.example.test', token: 'uat-token', launcher: launcher('heading:Work'), fetcher: health, processRunner });
   assert.deepEqual(bad.cases[0].failingStep, { index: 4, name: 'expect heading "Work"', reason: 'Timeout waiting for heading:Work:true' });
 });
 
@@ -448,8 +455,8 @@ test('unit:e2e-command-and-agent-steps — a case accepts command and agent step
   assert.match(refusal(file, { ...http200('general'), steps: [{ kind: 'shell', run: 'true' }] })!, /steps\.0\.kind: /);
   assert.match(refusal(file, { ...http200('general'), steps: [{ kind: 'browser', action: 'click', role: 'button' }, { kind: 'http', method: 'GET', path: '/', status: 200 }] })!, /steps\.0\.text: a browser click step needs text/);
   const shipped = await loadCases(root);
-  // Contract UI cases stay http|browser-only; GY-1708's capacity-limit-redispatch and GY-3692's create-work-item may use command.
-  const contractIds = new Set(['sign-in', 'board', 'work-item-detail', 'tests-page']);
+  // Contract UI cases stay http|browser-only; GY-1708's capacity-limit-redispatch, GY-3692's create-work-item and GY-5173's sign-in may use command.
+  const contractIds = new Set(['board', 'work-item-detail', 'tests-page']);
   assert.ok(shipped.filter(entry => contractIds.has(entry.definition.id)).every(entry =>
     entry.definition.secrets.length === 0 && entry.definition.steps.every(step => step.kind === 'http' || step.kind === 'browser')),
   'the contract UI cases are untouched');
@@ -777,9 +784,9 @@ test('integration:e2e-cases — CaseOutcome.durationMs equals the sum of recorde
   assert.equal(retriedRuns.reduce((total, run) => total + run.e2e!.durationMs, 0), retried.durationMs, 'sum of recorded attempt runs equals CaseOutcome.durationMs');
 });
 
-test('unit:e2e-cases-pinned — create-work-item runs in a scratch case-only repository without failing on absent checkout test files', async () => {
+test('unit:e2e-cases-scratch-create-work-item — create-work-item runs in a scratch case-only repository without failing on absent checkout test files', async () => {
   const dir = await repository({});
-  await cp(join(root, caseDirectory, 'create-work-item.json'), join(dir, caseDirectory, 'create-work-item.json'));
+  for (const name of ['create-work-item.json', 'create-work-item.d']) await cp(join(root, caseDirectory, name), join(dir, caseDirectory, name), { recursive: true });
   const cases = await loadCases(dir);
   const step = cases[0].definition.steps.find(s => s.kind === 'command' && s.run.includes('tests/managed-worktree-root.test.ts'));
   assert.ok(step, 'create-work-item still runs the GY-3773 test in a real checkout');
@@ -787,7 +794,7 @@ test('unit:e2e-cases-pinned — create-work-item runs in a scratch case-only rep
   assert.equal(report.cases[0].outcome, 'pass', JSON.stringify(report.cases[0].failingStep));
 });
 
-test('unit:e2e-cases-pinned — a case whose <case>.d/ step files take it past the 50 steps one case file holds still syncs as a scenario revision (GY-4435)', async () => {
+test('unit:e2e-cases-dropin-over-50-steps — a case whose <case>.d/ step files take it past the 50 steps one case file holds still syncs as a scenario revision (GY-4435)', async () => {
   const step = (n: number) => ({ kind: 'http', name: `read the tests ${n}`, method: 'GET', path: '/api/tests', status: 200 });
   const dir = await repository({ 'long.json': http200('long', { steps: Array.from({ length: 50 }, (_, n) => step(n)) }) });
   await mkdir(join(dir, caseDirectory, 'long.d'), { recursive: true });

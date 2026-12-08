@@ -128,7 +128,7 @@ test('unit:usage-limit-message-marks-exhausted — a Builder that fails on its o
     let stopped = await workers.stored(work.id);
     for (let n = 0; n < 2000 && stopped.lease; n++) { await new Promise(resolve => setTimeout(resolve, 15)); stopped = await workers.stored(work.id); }
     assert.equal(stopped.lease, null);
-    assert.equal(stopped.pipeline?.attempts.find(entry => entry.epoch === 1)?.cause, 'Watch supervisor ended attempt 1: the agent process exited (code 1) while its lease was live');
+    assert.equal(stopped.pipeline?.attempts.find(entry => entry.epoch === 1)?.cause, "Watch supervisor ended attempt 1: the agent process exited (code 1) while its lease was live: TypeError: cannot read properties of undefined (reading 'head')", 'the ending names the crash it printed (GY-5232)');
     assert.equal(stopped.capacity?.exhaustions.length ?? 0, 0, 'no account is held for a crash');
     assert.equal((await workers.registry.snapshot(workers.hostId)).accounts.find(account => account.name === 'crashing')!.eligible, true);
     const config = await loadMasterConfig(workers.root), state = loopState(config);

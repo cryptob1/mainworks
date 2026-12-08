@@ -14,8 +14,8 @@ import { boardWork } from '../browser-tests/ui-board.js';
 // opens only once work has shipped, so it shows there only after Help asks for it, to a reader too, until Got
 // it; the first-run page shows none. Help shows the guide link line at its top.
 
-/** The owner's public guide for new factory managers. */
-const guide = 'https://claude.ai/artifact/WdyKuULnFYMx8qF5eTmFbg';
+/** GY-5190: How Mainworks works, served by the dashboard itself. */
+const guide = '/how-mainworks-works.html';
 /** The checklist's copy, exactly as GY-4066 wrote it; each page it names, and where that page is. */
 const copy = {
   heading: 'First time here?',
@@ -29,9 +29,9 @@ const copy = {
     'Type one goal with a number into Tell the Lead below, then press Send.',
     'Use your app for ten minutes and tell the Lead what felt wrong.',
   ],
-  guide: `The full guide for new factory managers: ${guide}`,
+  guide: 'The full guide for new factory managers: How Mainworks works',
   button: 'Got it',
-  links: [['Home', '#home'], ['Needs you', '#needs-you'], ['Work', '#work'], ['Work', '#work'], ['Lead', '#lead'], ['Lead', '#lead'], ['Product', '#product'], [guide, guide]] as [string, string][],
+  links: [['Home', '#home'], ['Needs you', '#needs-you'], ['Work', '#work'], ['Work', '#work'], ['Lead', '#lead'], ['Lead', '#lead'], ['Product', '#product'], ['How Mainworks works', guide]] as [string, string][],
 };
 
 const owner = { id: 'operator', role: 'admin', sessionKind: 'human' };
@@ -85,9 +85,9 @@ test('unit:first-time-panel-copy — Home shows the checklist only once Help ask
 
 test('unit:first-time-panel-copy — Help shows the guide link line at its top, opening the public guide in a new tab', () => {
   const html = help();
-  assert.match(html, /<div class="page-heading"><div><h1>.*?<\/h1><p class="page-fact">.*?<\/p><p class="summary">New to running a factory\? <a href="https:\/\/claude\.ai\/artifact\/WdyKuULnFYMx8qF5eTmFbg" target="_blank" rel="noopener noreferrer">Read the factory manager guide<\/a><\/p>/,
+  assert.match(html, /<div class="page-heading"><div><h1>.*?<\/h1><p class="page-fact">.*?<\/p><p class="summary">New to running a factory\? Read <a href="\/how-mainworks-works\.html" target="_blank" rel="noopener noreferrer">How Mainworks works<\/a><\/p>/,
     'the guide link line sits in the page heading, under the primary fact');
-  assert.ok(html.indexOf('Read the factory manager guide') < html.indexOf('aria-label="On this page"'), 'above everything else the page shows');
+  assert.ok(html.indexOf('How Mainworks works</a>') < html.indexOf('aria-label="On this page"'), 'above everything else the page shows');
 });
 
 test('unit:first-time-panel-copy — Got it remembers the dismissal in this browser and Help brings the checklist back; a browser with no storage shows it on that page only', () => {

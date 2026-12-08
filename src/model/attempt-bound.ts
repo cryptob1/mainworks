@@ -15,6 +15,8 @@ export const workerReclaimBoundMs = 2 * workerSubmissionBoundMs;
 export const submissionProgressCadenceMs = 15 * 60_000;
 /** How fresh worktree progress must be to extend the attempt past its bound (GY-2961): the loop records the attempt worktree's new commit or changed files on the session handle, and a stop needs this many minutes without either. */
 export const attemptProgressWindowMs = 20 * 60_000;
+/** GY-5231: the ending recorded when an attempt is stopped after 20 minutes with no file change. */
+export const noFileChangeEnding = `no file change for ${Math.round(attemptProgressWindowMs / 60_000)} minutes`;
 
 export interface UnsubmittedAttempt {
   key: string; epoch: number; owner: string; claimedAt: string;
@@ -85,8 +87,19 @@ export function attemptProgressFresh(work: Work, epoch: number, owner: string, c
   const submitted = submissionProgressAt(work, epoch, owner, claimedAt);
   if (submitted && now - Date.parse(submitted) <= submissionProgressCadenceMs) return true;
   const tree = worktreeProgressAt(work, epoch, owner, claimedAt);
-  return !!tree && now - Date.parse(tree) <= attemptProgressWindowMs;
+  return !!tree && now - Date.parse(tree) < attemptProgressWindowMs;
 }
+
+/** GY-5231: when the item's latest attempt ended with no file change, the account and owner that ran it so the next cycle hands off to another account without holding the first. */
+function lastIdleStopped(work: Pick<Work, 'epoch' | 'capacity' | 'pipeline'>) {
+  if (!work.epoch) return null;
+  const attempt = work.pipeline?.attempts?.findLast(entry => entry.epoch === work.epoch && entry.end === 'released');
+  const exhaustion = work.capacity?.exhaustions?.findLast(entry => entry.role === 'worker' && entry.epoch === work.epoch && entry.cause === 'interrupted');
+  if (attempt?.cause !== noFileChangeEnding && !exhaustion?.reason.includes(noFileChangeEnding)) return null;
+  return { account: exhaustion?.account ?? null, owner: attempt?.owner ?? exhaustion?.owner ?? exhaustion?.profile ?? null };
+}
+export const lastIdleStoppedAccount = (work: Pick<Work, 'epoch' | 'capacity' | 'pipeline'>): string | null => lastIdleStopped(work)?.account ?? null;
+export const lastIdleStoppedOwner = (work: Pick<Work, 'epoch' | 'capacity' | 'pipeline'>): string | null => lastIdleStopped(work)?.owner ?? null;
 
 /**
  * The attempt holding `work`'s lease past the worker bound with no submission, or null (GY-1460).

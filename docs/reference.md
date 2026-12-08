@@ -135,6 +135,12 @@ The detail the [getting-started guide](setup.md) leaves out.
 - The loop posts each revision's document to `POST /api/architecture/graphs` (`document`, or `sameAs` an unchanged earlier revision). Revisions are immutable, so a repeat post stores nothing.
 - `GET /api/architecture?repository=` answers `served`, `shown` (the served revision or its nearest ancestor with a graph), `pending` (the served revision while its graph is missing), `rolledBackFrom`, `main` and `knowledge`. `GET /api/architecture/blob?revision=&path=` answers a file at a revision.
 - `knowledge` is the knowledge base at the shown revision, the one read the Map and agents share: the document's components, each with its `district` and `purpose`, and its links with the rulings applied (`ruled_out` holds the denied ones).
+- The Map draws `knowledge` as a town (`web/pages/map-town.ts`): one building per component on the layout engine's lots, sized by its lines and shaped by its role (tanks, tower, office, plant, then hut or warehouse by size, else office).
+- The 24 largest of a district stand on their own and the rest share one labelled block; one road per linked pair.
+- Three.js draws the town in 3D (`map-3d.tsx`, a chunk of the dashboard bundle), and a browser without WebGL gets the same town from above in SVG (`map-2d.tsx`).
+- `mainworks map PATH|NAME` prints what the Map's building panel shows for the file's component: purpose, responsibilities, gotchas, source, and each link with the line it is observed at.
+- With no argument `map` prints the digest: one line per internal component. `ask` starts its investigator with it, and the Lead adds the planned components' lines to a Builder's brief.
+- Both read `GET /api/architecture/card?query=`: the digest and the internal `components` with no query, else one component's card.
 - Override in `mainworks.json`; a malformed entry becomes a document warning and extraction continues:
 
 ```json

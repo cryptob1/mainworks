@@ -26,9 +26,20 @@ export interface Bottleneck {
 /** The Lead is woken once a bottleneck has stood this long. */
 const bottleneckWakeMs = 30 * 60_000;
 
-const incidentNames = { 'release-check': 'Release delayed', 'not-pushed': 'Push delayed', accounts: 'Builder accounts held', 'machine-away': 'Test machine offline', 'no-merge': 'Merges delayed', 'repeated-failure': 'Repeated failure', 'loop-failing': 'Loop stopped', login: 'Account signed out' } as const;
+const incidentNames = { 'release-check': 'Release delayed', 'not-pushed': 'Push delayed', accounts: 'Builder accounts held', 'machine-away': 'Test machine offline', 'machine-benched': 'Test machine benched', 'no-merge': 'Merges delayed', 'repeated-failure': 'Repeated failure', 'loop-failing': 'Loop stopped', login: 'Account signed out' } as const;
 
-type Status = StatusSnapshot & { setup?: { stallAlarm?: string | null; cycleFailure?: string | null } | null; releaseCheck?: { since?: string; note?: string } | null };
+type Status = StatusSnapshot & { setup?: { stallAlarm?: string | null; cycleFailure?: string | null } | null; releaseCheck?: { since?: string; note?: string; startedAt?: string; waitedMs?: number } | null };
+
+/** GY-5250: an in-flight release check that spent most of its run waiting for test slots names that wait, never a fix for main. */
+export function releaseSlotWaitLine(releaseCheck: Status['releaseCheck'], now: number): string | null {
+  if (!releaseCheck?.startedAt || !releaseCheck.waitedMs) return null;
+  const runMs = now - Date.parse(releaseCheck.startedAt);
+  if (!Number.isFinite(runMs) || runMs <= 0) return null;
+  const waitedMs = Math.min(releaseCheck.waitedMs, runMs);
+  const waitedMin = Math.round(waitedMs / 60_000), runMin = Math.round(runMs / 60_000);
+  if (waitedMin < 1 || waitedMs * 2 <= runMs) return null;
+  return `Release check waits for test slots: ${waitedMin} min of ${runMin}; builder checks hold them`;
+}
 
 /**
  * `deployWait` (GY-5148) is the verified deploy the deploy watch holds just now, as one line naming the wait and its holder,
@@ -40,7 +51,7 @@ export function overviewBottleneck(status: Status, work: readonly Work[], now: n
   const subject = (item: Work | undefined) => item ? { id: item.id, key: item.key, title: item.title } : null;
   const incident = incidentsFromStatus(status, list, now)[0];
   if (incident?.kind === 'release-check' && status.releaseCheck?.since)
-    return { title: 'Release delayed', at: status.releaseCheck.since, owner: 'Lead', worker: null, count: Array.isArray(status.live?.waiting) ? status.live.waiting.length : 0, list: 'Awaiting release', item: null, next: deployWait ?? 'Fix the release check on main so finished work can go live' };
+    return { title: 'Release delayed', at: status.releaseCheck.since, owner: 'Lead', worker: null, count: Array.isArray(status.live?.waiting) ? status.live.waiting.length : 0, list: 'Awaiting release', item: null, next: deployWait ?? releaseSlotWaitLine(status.releaseCheck, now) ?? 'Fix the release check on main so finished work can go live' };
   // A Lead's hold is deliberate: only a real blocker on an unheld item raises the banner, aged by the oldest one.
   const groups = classify(list, now).byGroup;
   const grouped = new Map(Object.entries(groups).flatMap(([group, items]) => items.map(item => [item.id, group] as const)));
@@ -54,8 +65,8 @@ export function overviewBottleneck(status: Status, work: readonly Work[], now: n
   if (status.setup?.stallAlarm) return { title: 'Work stalled', at: null, owner: 'Lead', worker: null, count: open.length, list: 'Queued', item: null, next: status.setup.stallAlarm };
   if (!incident) return null;
   const item = list.find(entry => entry.id === incident.action?.item), worker = live(item);
-  const host = status.hosts?.find(host => host.away && !host.update);
-  return { title: incidentNames[incident.kind], at: item?.stageEnteredAt ?? (incident.kind === 'machine-away' ? host?.since ?? host?.at ?? null : null),
+  const host = status.hosts?.find(host => host.away && !host.update && incident.broke.startsWith(`Test machine ${host.host} `));
+  return { title: incidentNames[incident.kind], at: item?.stageEnteredAt ?? (['machine-away', 'machine-benched'].includes(incident.kind) ? host?.since ?? host?.at ?? null : null),
     owner: worker ? 'Builder' : ['accounts', 'login'].includes(incident.kind) ? 'Caretaker' : 'Lead', worker, count: open.length, list: 'Work', item: subject(item), next: incident.broke };
 }
 
@@ -63,8 +74,11 @@ export function overviewBottleneck(status: Status, work: readonly Work[], now: n
 export const bottleneckLine = (bottleneck: Pick<Bottleneck, 'title' | 'at'>, now: number) =>
   `${bottleneck.title} · ${bottleneck.at ? formatDuration(Math.max(0, now - Date.parse(bottleneck.at)) / 60000) : 'Age unknown'}`;
 
+/** GY-5238: an away test machine (already away 5 minutes before it shows) wakes the Lead once per episode, at once and never again while it stands. */
+export const onceBottleneck = (bottleneck: Pick<Bottleneck, 'title'>) => bottleneck.title === incidentNames['machine-away'];
+
 /** The Lead's wake for a bottleneck that has stood 30 minutes: the banner's line, the item and the next action. Null before then. */
 export function bottleneckWake(bottleneck: Bottleneck | null | undefined, now: number): string | null {
-  if (!bottleneck?.at || now - Date.parse(bottleneck.at) < bottleneckWakeMs) return null;
+  if (!bottleneck?.at || (!onceBottleneck(bottleneck) && now - Date.parse(bottleneck.at) < bottleneckWakeMs)) return null;
   return `The Overview shows "${bottleneckLine(bottleneck, now)}"${bottleneck.item ? ` for ${bottleneck.item.key} (${bottleneck.item.title})` : ''}, ${bottleneck.count} affected. Next action: ${bottleneck.next}.`;
 }

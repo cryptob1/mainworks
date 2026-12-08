@@ -33,6 +33,8 @@ export const createSchema = z.object({
   simplest: z.string().trim().min(1).max(300).optional(),
   /** GY-3600: the goal the task serves, in a few words; the Work list groups tasks under it. */
   goal: z.string().trim().min(1).max(120).optional(),
+  /** GY-5234: on a goal's first item, the goal's seam spec — 5 to 10 lines naming where the code goes, what to reuse and what is out of scope; each of the goal's items is built and reviewed against it. */
+  seam: z.string().trim().min(1).max(2000).optional(),
   /** Held items stay in backlog, out of dispatch, until someone releases them (`ready`). */
   hold: z.boolean().optional(),
   type: z.enum(['feature', 'bug', 'chore']).default('feature'),

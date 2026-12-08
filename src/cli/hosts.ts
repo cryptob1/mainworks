@@ -44,8 +44,8 @@ export const hostCommands = defineCommands([{
       console.log(remove ? `Unshared ${host} from ${name}.` : `Shared ${host} with ${name}: that install can now run mainworks host add ${host}.`);
       return;
     }
-    const [{ addHost, hostBench, hostPrepareScript, localPublicKey, probeHost, readHosts, removeHost, sessionHelperProblem, setHostSessions, sessionCooldown, syncClusterHosts }, { runRemoteSession }, { createLoginHomeClient, defaultLoginHomeDirs, defaultLoginHomeTokenFile, ensureLoginHomeTokenFile, injectMemoryHomeIntoBwrap, borrowedEnvironment, LoginUnavailableError, loginHomeUnitContent, startLoginHomeServer, withBorrowedLogin }, { stripHostAdd }, { setting }, { loadMasterConfig }] = await Promise.all([
-      import('../hosts.js'), import('../remote-session.js'), import('../login-home.js'), import('../model/machine-load.js'), import('../setting.js'), import('../master/config.js'),
+    const [{ addHost, hostBench, hostPrepareScript, localPublicKey, probeHost, readHosts, removeHost, sessionHelperProblem, setHostSessions, sessionCooldown, syncClusterHosts }, { runRemoteSession }, { createLoginHomeClient, defaultLoginHomeDirs, defaultLoginHomeTokenFile, ensureLoginHomeTokenFile, injectMemoryHomeIntoBwrap, borrowedEnvironment, LoginUnavailableError, loginHomeUnitContent, withBorrowedLogin }, { startLoginHomeServer }, { stripHostAdd }, { setting }, { loadMasterConfig }] = await Promise.all([
+      import('../hosts.js'), import('../remote-session.js'), import('../login-home.js'), import('../login-home-service.js'), import('../model/machine-load.js'), import('../setting.js'), import('../master/config.js'),
     ]);
     const currentFactory = async () => setting('REPOSITORY') ?? (await loadMasterConfig(process.cwd()).catch(() => null))?.repository ?? undefined;
     if (context.id === 'prepare') {

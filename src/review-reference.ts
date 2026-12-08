@@ -31,7 +31,7 @@ export interface ReferenceCheck {
   /** Where the reference's screenshots are, one `reference-<width>.png` per width. */
   directory: string;
   shots: string[];
-  /** Per width, each captured page's difference from the reference and the closest of them; empty when no page was captured. */
+  /** Per width, each captured page's difference from the reference and the closest of them; a width where no page loaded is left out (GY-5244), as is one where no page was captured. */
   widths: { width: number; pages: { page: string; difference: CellDifference }[]; closest: { page: string; difference: CellDifference } }[];
   /** False when every width's closest page is clearly not the reference. */
   alike: boolean;
@@ -59,14 +59,18 @@ export async function referenceShotsFor(input: { run: ChildRun; cwd: string; htm
   return { directory: input.out, shots };
 }
 
-/** Each captured page's difference from the reference at each width, with the closest page. */
+/** Each captured page's difference from the reference at each width, with the closest page. GY-5244: a page that did not load is no comparison, so a width where none loaded is left out. */
 export async function compareReference(shots: { directory: string }, pages: PageShots): Promise<ReferenceCheck['widths']> {
-  return Promise.all(pages.widths.map(async width => {
+  const compared = await Promise.all(pages.widths.map(async width => {
     const reference = decodePng(await readFile(join(shots.directory, `reference-${width}.png`)));
-    const compared = [];
-    for (const page of pages.pages) compared.push({ page, difference: cellDifference(reference, decodePng(await readFile(join(pages.directory, pageShotName('after', page, width))))) });
-    return { width, pages: compared, closest: compared.reduce((best, entry) => entry.difference.share < best.difference.share ? entry : best) };
+    const loaded = [];
+    for (const page of pages.pages) {
+      if (pages.notLoaded.some(line => line.startsWith(`after-${page} at ${width} px `))) continue;
+      loaded.push({ page, difference: cellDifference(reference, decodePng(await readFile(join(pages.directory, pageShotName('after', page, width))))) });
+    }
+    return { width, pages: loaded };
   }));
+  return compared.filter(width => width.pages.length).map(width => ({ ...width, closest: width.pages.reduce((best, entry) => entry.difference.share < best.difference.share ? entry : best) }));
 }
 
 /**
@@ -87,6 +91,8 @@ export async function referenceCheckFor(input: { config: Pick<MasterConfig, 'url
   if (!approved) return null;
   const { directory, shots } = await referenceShotsFor({ run: input.run, cwd: input.cwd, html: approved.html, out: input.out, widths: input.pages.widths });
   const widths = await compareReference({ directory }, input.pages);
+  // GY-5244: with no page loaded there is nothing to compare, so the review has no reference verdict, as a goal without an approved reference.
+  if (!widths.length) return null;
   return { reference: approved.reference, directory, shots, widths, alike: widths.some(width => width.closest.difference.share <= referenceDifferenceLimit) };
 }
 

@@ -71,7 +71,7 @@ test('integration:master-stalled-delivery-wake — working master receives diagn
   await f.cycle();
   assert.equal(f.prompts.length, 3);
   assert.deepEqual(Object.keys(f.state.master.subjects), [`base:${nextBase}`]);
-  f.work([{ ...held(), stage: 'done' }]);
+  f.work([{ ...held(), stage: 'done', type: 'chore' }]); // a chore: one merged bug alone is a reactive spike (GY-5233)
   await f.cycle();
   assert.deepEqual(f.state.master.subjects, {});
   f.work([held(failure(nextBase))]);

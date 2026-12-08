@@ -47,3 +47,6 @@ export function socketConfinementWords(writable: readonly string[], keyringSocke
   return ['/usr/bin/python3', '-I', '-S', '-c', restrictSockets,
     JSON.stringify([[...new Set(['/tmp', '/var/tmp', ...writable])], [...new Set(keyringSockets)]]), '--'];
 }
+
+/** The confinement's own stderr line when it could not start the runtime binary (GY-5260): a launch failure of that runtime on this host, never the item's. */
+export const confinedExecFailure = (stderr: string) => /^Mainworks confinement: execvp [^\n]+$/m.exec(stderr)?.[0] ?? null;

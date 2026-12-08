@@ -14,6 +14,7 @@ import { leftoversStep } from './leftovers.js';
 import { yardAlertStep } from './yard-alerts.js';
 import { deliveryAlertStep } from './delivery-alerts.js';
 import { goalReviewStep } from './goal-review.js';
+import { qaWalkStep } from './qa-walk.js';
 import { sreAfterStep } from './sre-after.js';
 import { controlPlaneStep } from './control-plane.js';
 import { leadRepairStep } from './lead-repair.js';
@@ -210,6 +211,7 @@ export async function runCycle(config: MasterConfig, state: DaemonState, effects
       await yardAlertStep(cycle);
       await deliveryAlertStep(cycle);
       await goalReviewStep(cycle).catch(error => log(`[mainworks-master] goal reviews were not launched and are tried again next cycle: ${message(error)}`));
+      await qaWalkStep(cycle).catch(error => log(`[mainworks-master] the QA walk was not launched and is tried again next cycle: ${message(error)}`));
       await sreAfterStep(cycle).catch(error => log(`[mainworks-master] SRE action after values were not recorded and are tried again next cycle: ${message(error)}`));
       await leadRepairStep(cycle, { background: true });
       await controlPlaneStep(cycle, stalled);

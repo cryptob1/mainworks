@@ -402,6 +402,8 @@ export function buildDemoState(heroPhase = 'static') {
   const flow = {
     ageSeconds: 12,
     '24h': {
+      goalMergesPerDay: 9,
+      goalChainLeadMinutes: 190,
       attemptsPerHour: 3.4,
       firstPassYield: 0.74,
       trials: 19,

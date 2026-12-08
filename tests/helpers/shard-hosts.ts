@@ -276,7 +276,7 @@ elif command == 'run':
                     m = re.search(r"printf '%s\\\\n' '?([0-9a-f]{40})'? > (?:/home/node)?/warm/commit", ' '.join(args))
                     if m:
                         open(os.path.join(warm_dir, 'commit'), 'w').write(m.group(1) + '\\n')
-                    subprocess.check_call(['node', 'bin/mainworks.mjs', '--help'], cwd=build, stdout=subprocess.DEVNULL,
+                    subprocess.check_call(['node', os.path.join(warm_dir, 'dist', 'cli.mjs'), '--help'], cwd=build, stdout=subprocess.DEVNULL,
                                           env={**os.environ, 'NODE_COMPILE_CACHE': os.path.join(warm_dir, 'compile-cache')})
                     shutil.rmtree(build, ignore_errors=True)
         except tarfile.TarError:

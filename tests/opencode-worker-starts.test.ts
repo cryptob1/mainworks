@@ -22,6 +22,8 @@ test('e2e:opencode-worker-starts — a headless opencode worker launch on this h
   child.stderr.on('data', chunk => { output += chunk; });
   const exit = await Promise.race([new Promise<number | null>(done => child.on('close', done)), new Promise<'running'>(done => setTimeout(() => done('running'), 5_000))]);
   child.kill('SIGKILL');
-  assert.doesNotMatch(output, /\bUSAGE\b|Invalid value for flag|Unknown flag/i, `${argv.join(' ')} printed its usage: ${output.slice(0, 600)}`);
-  assert.ok(exit === 'running' || (exit === 0 && /"type"/.test(output)), `${argv.join(' ')} exited at once (${exit}): ${output.slice(0, 600)}`);
+  // GY-5279: OpenCode's usage is an upper-case USAGE header; a provider error such as "Free usage limit reached" is not usage.
+  assert.doesNotMatch(output, /^USAGE$|Invalid value for flag|Unknown flag/m, `${argv.join(' ')} printed its usage: ${output.slice(0, 600)}`);
+  // A step_start event is the run past start; what the provider answers after it (a usage limit) is the account's, not the launch's.
+  assert.ok(exit === 'running' || (exit === 0 && /"type"/.test(output)) || /"type"\s*:\s*"step_start"/.test(output), `${argv.join(' ')} exited at once (${exit}): ${output.slice(0, 600)}`);
 });

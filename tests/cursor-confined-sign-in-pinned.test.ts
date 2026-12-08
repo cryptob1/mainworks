@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { connectProvider, relaySubscriptionLogin } from '../src/fleet.js';
+import { connectProvider, relaySubscriptionLogin } from '../src/connect-providers.js';
 import { checkAgentEnvironment } from '../src/master/environments.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 

@@ -34,7 +34,7 @@ export interface StatusSnapshot {
   /** The fleet as the registry holds it: each account's roles, health and quota, each role's live sessions and limit. */
   fleet?: { accounts?: StatusAccount[]; roles?: { role: string; live: number; limit?: number; next?: string | null; blocked?: string | null }[] } | null;
   /** The test machines the loop reads; `since` is when an away machine stopped answering. */
-  hosts?: { host: string; away: boolean; update?: boolean; at?: string; since?: string }[];
+  hosts?: { host: string; away: boolean; update?: boolean; at?: string; since?: string; bench?: { reason: string; until: string } }[];
   /** When the live commit was deployed. */
   app?: { deployedAt?: string | null } | null;
   /** GY-3833: non-blank lines in src/ and tests/ at the latest verified commit, with the seven-day change. */
@@ -43,7 +43,7 @@ export interface StatusSnapshot {
   setup?: { cycleFailure?: string | null } | null;
 }
 
-type IncidentKind = 'release-check' | 'not-pushed' | 'accounts' | 'machine-away' | 'no-merge' | 'repeated-failure' | 'loop-failing' | 'login';
+type IncidentKind = 'release-check' | 'not-pushed' | 'accounts' | 'machine-away' | 'machine-benched' | 'no-merge' | 'repeated-failure' | 'loop-failing' | 'login';
 /** One card: what broke, the impact, what the team is doing, and the one action — none when it heals itself. */
 export interface Incident {
   kind: IncidentKind;
@@ -250,7 +250,11 @@ export function incidentsFromStatus(status: StatusSnapshot, work: Work[], now: n
   for (const host of status.hosts ?? []) {
     if (host.update) continue;
     const away = host.away ? now - Date.parse(host.since ?? host.at ?? new Date(now).toISOString()) : 0;
-    if (away >= 5 * minute) incidents.push({ kind: 'machine-away', broke: `Test machine ${host.host} has not answered for ${span(away)}.`,
+    // GY-5237: a machine Mainworks benched answers; say until when and why, not that it went quiet.
+    const bench = host.bench && Date.parse(host.bench.until) > now ? host.bench : null;
+    if (away >= 5 * minute && bench) incidents.push({ kind: 'machine-benched', broke: `Test machine ${host.host} is benched until ${bench.until.slice(11, 16)}Z: ${bench.reason.replace(/\.$/, '')}.`,
+      impact: 'Checks run on fewer machines and take longer.', doing: 'It returns on its own. Nothing needed.', action: null });
+    else if (away >= 5 * minute) incidents.push({ kind: 'machine-away', broke: `Test machine ${host.host} has not answered for ${span(away)}.`,
       impact: 'Checks run on fewer machines and take longer.', doing: 'The loop probes it every cycle.', action: { label: 'Open machines', open: 'workers' } });
   }
 

@@ -226,6 +226,7 @@ export function AccountsTable({ fleet, connects = [], now, onChangeRoles }: {
           <span className="account-name">{account.name}</span>
           <span className="account-sub">
             <span className="account-host">{account.loginHome ? 'Login home' : account.host}</span>
+            {account.ownSignIn && <small className="account-shared" data-own-sign-in>Shared with your own sign-in</small>}
             {account.runsOn?.includes('not build machines') && <small className="account-placement" data-runs-on={account.runsOn}>{account.loginHome ? account.runsOn : 'This machine only (not build machines)'}</small>}
           </span>
         </div>

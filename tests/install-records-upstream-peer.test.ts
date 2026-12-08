@@ -11,11 +11,13 @@ import { loadMasterConfig, setupMaster } from '../src/master/config.js';
 import { peerTokenDirectory } from '../src/master/confinement.js';
 import { runCycle } from '../src/daemon/cycle.js';
 import { upstreamFiler } from '../src/daemon/control-plane.js';
+import { serveCaretakerRequests } from '../src/master/caretaker.js';
+import { caretakerRequestsFile } from '../src/master/caretaker-prompt.js';
 import { controlPlaneRecordPath, writeControlPlaneRecord } from '../src/deploy-watch.js';
 import { Engine } from '../src/engine.js';
 import { server } from '../src/server.js';
 import type { Store } from '../src/store.js';
-import type { Principal } from '../src/model.js';
+import type { Principal, Work } from '../src/model.js';
 import { withDatabase } from './helpers/postgres.js';
 import { harness } from './install-harness.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
@@ -123,4 +125,26 @@ test('e2e:install-records-upstream-peer — installing a project beside Mainwork
   const items = await apiOk(mainworks.url, token(mainworksCoordinator), 'work') as { key: string; title: string; reportedBy?: string }[];
   const filed = items.filter(item => item.reportedBy === 'project');
   assert.equal(filed.length, 1, `one item on Mainworks reported by the project: ${JSON.stringify(items.map(item => item.title))}`);
+
+  // GY-5247: the project's caretaker finds one Mainworks fault (a launcher loop, reported twice) and one fault in the project's
+  // own code. The Mainworks fault goes upstream once, redacted, and becomes no project item; the project fault stays a project item.
+  const coordinatorToken = readFileSync(projectConfig.credentialFile, 'utf8').trim();
+  const caretakerDirectory = await temporaryDirectory('upstream-peer-caretaker', home), caretakerToken = join(caretakerDirectory, 'caretaker.token');
+  writeFileSync(caretakerToken, `${(await apiOk(project!.url, coordinatorToken, 'caretaker-identity', { body: {} }) as { token: string }).token}\n`, { mode: 0o600 });
+  const caretakerEnv: NodeJS.ProcessEnv = { ...env, MAINWORKS_URL: project!.url, MAINWORKS_TOKEN_FILE: caretakerToken };
+  const caretaker = async (...args: string[]) => JSON.parse((await exec(process.execPath, [launcher, ...args], { cwd: caretakerDirectory, env: caretakerEnv, timeout: 120_000 })).stdout);
+  const launcherFault = ['Claude launcher loops on the folder trust prompt', `Every Builder run on owner/project at ${join(home, 'worktrees', 'GY-7')} stops at the trust prompt on ${projectConfig.hostId}.`];
+  await caretaker('caretaker', 'fault', ...launcherFault);
+  await caretaker('caretaker', 'fault', ...launcherFault);
+  writeFileSync(join(caretakerDirectory, 'project-fault.json'), JSON.stringify({ title: 'Checkout form drops the postcode', type: 'bug', priority: 1, why: 'Orders ship to the wrong place.', simplest: 'Keep the postcode field in the submitted form.',
+    criteria: [{ id: 'AC-1', text: 'The submitted order carries the postcode', proofs: ['unit:checkout-postcode', 'e2e:checkout'] }] }));
+  await caretaker('create', join(caretakerDirectory, 'project-fault.json'));
+  const served = await serveCaretakerRequests(fixture.root, projectConfig, caretakerRequestsFile(caretakerToken));
+  assert.match(served, /Filed GY-\d+ to the upstream install/, served);
+  const upstreamItems = (await apiOk(mainworks.url, token(mainworksCoordinator), 'work') as Work[]).filter(item => item.reportedBy === 'project' && item.title === launcherFault[0]);
+  assert.equal(upstreamItems.length, 1, 'the Mainworks fault is filed upstream once');
+  assert.doesNotMatch(upstreamItems[0]!.description, /owner\/project|GY-7|\/worktrees\//, 'the upstream item is redacted');
+  assert.ok(!upstreamItems[0]!.description.includes(projectConfig.hostId), 'the upstream item names no host');
+  const projectItems = await apiOk(project!.url, coordinatorToken, 'work') as Work[];
+  assert.deepEqual(projectItems.map(item => item.title), ['Checkout form drops the postcode'], 'only the project-code fault is a project item');
 });

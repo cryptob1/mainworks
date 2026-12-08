@@ -36,7 +36,7 @@ async function waitForHealth(url: string, timeoutMs = 10_000): Promise<void> {
 
 test(`${proof} — host login-home serve --install restarts an already-running service when the unit changes so the new --home list is in force`, async t => {
   const dir = await temporaryDirectory('gy-5115-install-restart');
-  const dataHome = process.env.MAINWORKS_DATA_HOME ?? process.env.MAINWORKS_DATA_HOME;
+  const dataHome = process.env.MAINWORKS_DATA_HOME;
   const binDir = dataHome ? await temporaryDirectory('gy-5115-bin', dataHome) : join(dir, 'bin');
   const fakeHome = join(dir, 'home');
   const homeA = join(dir, 'home-a');

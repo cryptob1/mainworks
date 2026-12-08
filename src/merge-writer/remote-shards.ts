@@ -12,7 +12,7 @@ import { imageLock, withHostLock } from '../host-lock.js';
 import type { ChildRun } from '../child-runner.js';
 import { shellQuote } from '../shell-quote.js';
 import { allowedCpus } from '../reserved-cpus.js';
-import { hostShimDigest, probeShimVerbs, supportsCheckImages, supportsHeatLimit, supportsNetworkedE2e, supportsRunShardNonce, supportsWarmImageV2 } from '../host-shim.js';
+import { hostShimDigest, probeShimVerbs, supportsCheckImages, supportsHeatLimit, supportsNetworkedE2e, supportsRunShardNonce, supportsWarmImageV2, yieldedShareLine } from '../host-shim.js';
 import { benchHost, hostAddCommand, hostBench, hostLoginTarget, probeHost, readHosts, refreshHostHelper, type HostReading as HostProbe } from '../hosts.js';
 import { HostBusyError, HostDroppedError, readyHost, realFreeCores, underHeatLimit, type HostReading } from '../shard-placement.js';
 export * from '../shard-placement.js';
@@ -223,7 +223,7 @@ export async function ensureWarmImage(input: { root: string; commit: string; ima
         `mkdir -p ${warmDepsDirectory} ${warmDirectory}/build ${warmDirectory}/dist ${warmCompileCacheDirectory}`,
         `cd ${warmDirectory}/build && tar -xf -`,
         `if [ -f package-lock.json ]; then cp package.json package-lock.json ${warmDepsDirectory}/ && (cd ${warmDepsDirectory} && ${installDeps}) && ln -s ${warmDepsDirectory}/node_modules ${warmDirectory}/build/node_modules && ln -s ${warmDepsDirectory}/node_modules ${warmDirectory}/node_modules && ${linkDeps}; fi`,
-        `if [ -f bin/built-entry.mjs ] && [ -d node_modules ]; then node bin/built-entry.mjs && mv dist/cli.mjs ${warmDirectory}/dist/cli.mjs && mv dist/server.mjs ${warmDirectory}/dist/server.mjs && ln -s ${warmDirectory}/dist/cli.mjs dist/cli.mjs && ln -s ${warmDirectory}/dist/server.mjs dist/server.mjs && printf '%s\\n' ${shellQuote(input.commit)} > ${warmDirectory}/commit && chmod -R a+rX ${warmDirectory} && chmod 777 ${warmCompileCacheDirectory} && NODE_COMPILE_CACHE=${warmCompileCacheDirectory} node bin/mainworks.mjs --help >/dev/null; fi`,
+        `if [ -f bin/built-entry.mjs ] && [ -d node_modules ]; then node bin/built-entry.mjs && mv dist/cli.mjs ${warmDirectory}/dist/cli.mjs && mv dist/server.mjs ${warmDirectory}/dist/server.mjs && ln -s ${warmDirectory}/dist/cli.mjs dist/cli.mjs && ln -s ${warmDirectory}/dist/server.mjs dist/server.mjs && printf '%s\\n' ${shellQuote(input.commit)} > ${warmDirectory}/commit && chmod -R a+rX ${warmDirectory} && chmod 777 ${warmCompileCacheDirectory} && NODE_COMPILE_CACHE=${warmCompileCacheDirectory} node ${warmDirectory}/dist/cli.mjs --help >/dev/null; fi`,
         `rm -rf ${warmDirectory}/build`,
       ].join(' && ');
     const changes = (input.v1 ? [`MAINWORKS_DEPS_DIR=${warmDepsDirectory}`] : [`MAINWORKS_WARM_DIR=${warmDirectory}`, `MAINWORKS_DEPS_DIR=${warmDepsDirectory}`, `NODE_COMPILE_CACHE=${warmCompileCacheDirectory}`]).flatMap(env => ['--change', `ENV ${env}`]);
@@ -275,7 +275,7 @@ export async function warmCommitOnHosts(input: { root: string; commit: string; i
 
 export const warmInUseDirectory = (home = homedir()) => join(home, '.mainworks', 'warm-in-use');
 
-/** GY-4198: abort a remote shard and bench its host when it goes silent with no CPU activity for `silenceMs`. */
+/** GY-4198: abort a remote shard that goes silent with no CPU activity for `silenceMs`, so it reruns elsewhere; GY-5238: bench its host only if its probe fails. */
 function watchShardSilence(target: string, id: number, silenceMs: number, pollMs: number, readHost: (target: string) => Promise<HostReading | null>, signal?: AbortSignal, hostsFile?: string, onLog?: (line: string) => void) {
   const abort = new AbortController(), onAbort = () => abort.abort(signal?.reason);
   if (signal?.aborted) onAbort(); else signal?.addEventListener('abort', onAbort, { once: true });
@@ -291,9 +291,12 @@ function watchShardSilence(target: string, id: number, silenceMs: number, pollMs
       if (reading && !reading.away && reading.busy >= remoteHostBusyThreshold) { lastActiveAt = Date.now(); continue; }
       if (Date.now() - lastActiveAt >= silenceMs) {
         const duration = formatSilenceDuration(Date.now() - lastActiveAt);
+        // GY-5238: the silence is the shard's failure; its host is benched only when its own probe fails too.
+        const probeFailed = !reading || reading.away;
         silentReason = `shard ${id} silent for ${duration} with no CPU use or output`;
-        onLog?.(`[remote] dropped shard ${id} on ${target} after ${duration} with no CPU use or output; re-running elsewhere and benching ${target}`);
-        await benchHost(target, silentReason, { file: hostsFile }).catch(() => {}); abort.abort(); break;
+        onLog?.(`[remote] dropped shard ${id} on ${target} after ${duration} with no CPU use or output; re-running elsewhere${probeFailed ? ` and benching ${target}` : ''}`);
+        if (probeFailed) await benchHost(target, silentReason, { file: hostsFile }).catch(() => {});
+        abort.abort(); break;
       }
     }
   })();
@@ -375,7 +378,7 @@ export function remoteShardSession(input: { withHostStep?: HostStep; root: strin
       if (failed.timedOut) throw remoteRunTimeoutError(kind, stepTimeoutMs, failed);
       end = { ok: false, out: `${String(failed.stdout ?? '')}${String(failed.stderr ?? '')}`, status: failed.status ?? null };
     } finally { watcher?.stop(); }
-    if (!end.ok && /mainworks-host-shim: yielded borrowed share/i.test(end.out)) throw new HostBusyError(target);
+    if (!end.ok && end.out.includes(yieldedShareLine)) throw new HostBusyError(target);
     const fault = trialContainerFault(end.out);
     const said = /Cannot find (?:package|module) '[^'\n]+'[^\n]*/.exec(end.out)?.[0] ?? end.out.replace(new RegExp("^(?:" + legacyName + "|mainworks) trial container: (waiting|starting).*\\n", "gm"), '').slice(-500).trim();
     const drop = async (reason: string): Promise<never> => { if (withRecords) await noteMissingImage(target, end.out); throw new HostDroppedError(target, reason); };

@@ -25,6 +25,7 @@ export function investigatorAskPump(
             repository: job.repository,
             head: job.head,
             question: job.question,
+            knowledgeDigest: job.knowledgeDigest ?? null,
             candidates: job.candidates,
             explicitKind: job.explicitKind,
             boundSeconds: job.boundSeconds,

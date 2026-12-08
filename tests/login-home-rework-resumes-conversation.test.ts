@@ -8,8 +8,9 @@ import { promisify } from 'node:util';
 import { startHeadlessWorker } from '../src/headless-session.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
-import { sessionBoot } from '../src/remote-session.js';
-import { startLoginHomeServer, createLoginHomeClient, ensureLoginHomeTokenFile, withBorrowedLogin } from '../src/login-home.js';
+import { sessionBoot } from '../src/remote-session-scripts.js';
+import { createLoginHomeClient, ensureLoginHomeTokenFile, withBorrowedLogin } from '../src/login-home.js';
+import { startLoginHomeServer } from '../src/login-home-service.js';
 
 test('integration:login-home-rework-resumes-conversation — a custom one-shot contract does not retain worker transcripts', async () => {
   const dir = await temporaryDirectory('login-home-one-shot');

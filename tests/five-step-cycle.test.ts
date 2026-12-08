@@ -60,7 +60,8 @@ test('unit:five-step-cycle — one cycle records exactly snapshot, close, dispat
     persist: async state => { persisted = structuredClone(state); },
   });
   const state = loopState(config);
-  state.master = { ...state.master, agentName: config.masterAgentName, pane: 'pm', startedAt: iso(start - 6 * 3_600_000) };
+  // GY-5304: an hour old, under its rotation interval, so the Lead is woken on its heartbeat rather than rotated.
+  state.master = { ...state.master, agentName: config.masterAgentName, pane: 'pm', startedAt: iso(start - 3_600_000) };
   const result = await runCycle(config, state, effects, () => start);
   await mergeWriterIdle(state);
 

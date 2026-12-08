@@ -1,0 +1,186 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { createServer, request as httpRequest, type ServerResponse } from 'node:http';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { useTestStore } from './helpers/test-store.js';
+import { api, apiOk } from './helpers/api.js';
+import { RefusedResponse } from '../src/model/refusal.js';
+import { git, gitRepo } from './helpers/git-repo.js';
+import { listen } from './helpers/http-server.js';
+import { loopConfig, loopEffects, loopState } from './helpers/loop-fixture.js';
+import { mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
+import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { workFixture } from './helpers/work-fixture.js';
+import { defaultChildRun } from '../src/child-runner.js';
+import type { HeadlessExec } from '../src/headless-session.js';
+import type { Cycle } from '../src/daemon/cycle.js';
+import type { DaemonEffects } from '../src/daemon/effects.js';
+import { daemonStatePath } from '../src/daemon/state.js';
+import { qaWalkStep } from '../src/daemon/qa-walk.js';
+import type { selectAccount } from '../src/master/environments.js';
+import { qaWalkOnInstall } from '../src/master/goal-review.js';
+import { herdrSubcommand, isHerdrCommand } from '../src/master/herdr.js';
+import { masterStatusReport } from '../src/cli/master-status.js';
+import type { QaWalkInput } from '../src/qa-walk.js';
+import type { Principal, Work } from '../src/model.js';
+import type { Store } from '../src/store.js';
+
+// GY-5267: after deploys that changed web/, the loop runs the goal review's browser walk read-only over
+// the changed pages of the live dashboard, at most once an hour, and files each defect once under its
+// key (route, symptom) with a criterion to extend the shared page guard; a later walk adds its sha to
+// the same item. Over a real control plane and its served dashboard, with the real walk script in
+// Playwright's chromium; only the model is stood in for. A proxy in front of the dashboard seeds the
+// two things the walk must handle: a disclosure whose read never answers ("Loading work…" forever),
+// and a page script that POSTs on load.
+
+const admin: Principal = { id: 'human-operator', role: 'admin', sessionKind: 'human' };
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
+const operatorToken = `qa-walk-operator-agent-${'z'.repeat(32)}`;
+const credentials = [admin, coordinator].map(principal => ({ ...principal, token: `${principal.id}-token-${'x'.repeat(32)}` }));
+const tokenOf = (principal: Principal) => credentials.find(credential => credential.id === principal.id)!.token;
+let store: Store, url: string;
+useTestStore('qa-live-explore', { repository: 'owner/project', credentials }, async ctx => {
+  ({ store, url } = ctx);
+  await apiOk(url, tokenOf(admin), 'operator-agents', { body: { id: 'master-operator-agent', displayName: 'Master Operator Agent', capabilities: [], scope: { repositories: ['owner/project'], workItems: ['*'] }, token: operatorToken, reason: 'File the QA walk\'s defect items' } });
+});
+
+const all = async () => (await store.pool.query('SELECT document FROM work_items')).rows.map(row => row.document as Work);
+const coordination = async () => {
+  const response = await fetch(`${url}/api/work-snapshot`, { headers: { Authorization: `Bearer ${tokenOf(coordinator)}`, 'X-Mainworks-View': 'coordination' } });
+  assert.equal(response.status, 200);
+  return await response.json() as { work: Work[]; now: string };
+};
+
+/** The served dashboard as the owner's browser reaches it, with the seeded stuck read and the page script that POSTs. */
+async function seededDashboard() {
+  const reached: string[] = [], stalled: ServerResponse[] = [];
+  // A same-origin script, as the dashboard's script-src 'self' allows: on load it POSTs a message to the Lead.
+  const injected = '<script src="/seeded-post.js"></script>';
+  const seededPost = `fetch('/api/master/messages',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:'written by the walk'})})`;
+  const proxy = createServer((req, res) => {
+    reached.push(`${req.method} ${req.url}`);
+    // The seeded stuck disclosure: Overview's "Awaiting release" reads the closed list, and this read never answers.
+    if (req.url?.startsWith('/api/work-snapshot?view=closed')) { stalled.push(res); return; }
+    if (req.url === '/seeded-post.js') { res.writeHead(200, { 'Content-Type': 'text/javascript' }); res.end(seededPost); return; }
+    const { host: _host, 'accept-encoding': _encoding, ...headers } = req.headers;
+    const upstream = httpRequest(`${url}${req.url}`, { method: req.method, headers }, answer => {
+      if (!String(answer.headers['content-type']).startsWith('text/html')) { res.writeHead(answer.statusCode!, answer.headers); answer.pipe(res); return; }
+      const chunks: Buffer[] = [];
+      answer.on('data', chunk => chunks.push(chunk)).on('end', () => {
+        const { 'content-length': _length, ...rest } = answer.headers;
+        res.writeHead(answer.statusCode!, rest);
+        res.end(Buffer.concat(chunks).toString('utf8').replace('</head>', `${injected}</head>`));
+      });
+    });
+    req.pipe(upstream);
+  });
+  const bound = await listen(proxy);
+  return { url: bound.url, reached, close: async () => { for (const res of stalled) res.destroy(); proxy.closeAllConnections(); await bound.close(); } };
+}
+
+test('e2e:qa-live-explore — two deploys inside an hour that changed the Overview page start one read-only walk of the live dashboard; its stuck "Loading…" disclosure is filed once under (home, stuck_loading) with a guard criterion, the next walk adds its sha to that item, and lead status shows owner escapes and walker precision', { timeout: 420_000 }, async () => {
+  const dashboard = await seededDashboard();
+  try {
+    const { root } = await gitRepo({ label: 'qa-walk-repo', files: { 'web/pages/home.tsx': 'export default 1;\n', 'src/a.ts': '1\n' } });
+    const scratch = await temporaryDirectory('qa-walk-loop');
+    const credentialFile = join(scratch, 'coordinator.token');
+    await writeFile(credentialFile, tokenOf(coordinator), { mode: 0o600 });
+    const change = async (file: string, text: string, message: string) => { await mkdir(join(root, file, '..'), { recursive: true }); await writeFile(join(root, file), text); git(root, 'add', '.'); git(root, 'commit', '-q', '-m', message); return git(root, 'rev-parse', 'HEAD'); };
+    const base = git(root, 'rev-parse', 'HEAD');
+    const first = await change('web/pages/home.tsx', 'export default 2;\n', 'GY-1: Overview shows release waits');
+    const second = await change('web/pages/home.tsx', 'export default 3;\n', 'GY-2: Overview counts');
+    const quiet = await change('src/a.ts', '2\n', 'GY-3: server only');
+    // The item the first deploy carries, whose criteria the walker checks.
+    const deployed = workFixture({ id: randomUUID(), key: 'GY-1', title: 'Overview shows what awaits release', stage: 'done', ready: true,
+      criteria: [{ id: 'AC-1', text: 'Overview\'s Awaiting release opens the changes waiting for the deploy', proofs: ['unit:x'] }], delivery: { mergedAt: new Date().toISOString(), mergeSha: first, authorizationRevision: 1 } });
+    await store.pool.query('INSERT INTO work_items(id, document) VALUES ($1,$2)', [deployed.id, JSON.stringify(deployed)]);
+
+    // The stub runtime: the walker's model run answers from the prompt it is given.
+    const prompts: string[] = [], lines: string[] = [], results: Awaited<ReturnType<NonNullable<DaemonEffects['qaWalk']>>>[] = [], walks: QaWalkInput[] = [];
+    const headless: HeadlessExec = async (_command, args, options) => {
+      prompts.push(options.stdin ?? args.find(arg => arg.includes('You are the QA walker')) ?? args.at(-1) ?? '');
+      return `Checked.\n${JSON.stringify({ defects: [] })}`;
+    };
+    const select: typeof selectAccount = async () => ({ account: { name: 'qa-walk', kind: 'claude', environment: {} } as never, health: null, skipped: [], release: async () => true });
+    // As the loop's own operator-agent call answers: the item, or the plane's refusal itself.
+    const createWork = async (body: unknown, requestId: string): Promise<{ key: string }> => {
+      const answer = await api(url, operatorToken, 'work', { body, key: requestId });
+      if (answer.status !== 200) throw new RefusedResponse(`Mainworks refused work (${answer.status}): ${answer.body?.error ?? ''}`, answer.status, answer.body);
+      return answer.body;
+    };
+    const note = (item: Pick<Work, 'id'>, text: string, key: string) => apiOk(url, tokenOf(coordinator), `work/${item.id}/request`, { body: { type: 'note', reason: text }, key });
+    // The walk signs in to the dashboard the owner opens; the loop's writes go to the plane.
+    const config = loopConfig({ url: dashboard.url, credentialFile, cliPath: '/bin/mainworks' });
+    const state = loopState(config);
+    let skew = 0;
+    const cycle = async (served: string) => {
+      const snapshot = await coordination();
+      const effects = loopEffects({
+        servingCommit: () => served,
+        qaWalk: async input => { walks.push(input); const result = await qaWalkOnInstall(root, config, input, { run: defaultChildRun, headless, select, createWork, note }); results.push(result); return result; },
+        mergeWriter: mergeWriterReadsFixture({ serveRecord: async () => null, git: async args => git(root, ...args) }),
+      } as Partial<DaemonEffects>);
+      return Promise.all(await qaWalkStep({ config, state, effects, snapshot, clock: Date.parse(snapshot.now) + skew, log: (line: string) => lines.push(line) } as unknown as Cycle));
+    };
+    const homeItems = async () => (await all()).filter(item => item.faultKey === 'qa:home:stuck_loading');
+
+    // The loop's first read of what is served starts there: nothing is walked.
+    await cycle(base);
+    assert.equal(walks.length, 0);
+    // Two deploys inside the hour that changed web/pages/home.tsx start one walk.
+    await cycle(first);
+    await cycle(second);
+    assert.equal(walks.length, 1, 'two deploys inside an hour start one walk');
+    assert.equal(walks[0]!.sha, first);
+    assert.equal(walks[0]!.pages[0], 'home', 'the walk opens the page the deploy changed first');
+    assert.equal(walks[0]!.pages.length, 3, 'and two rotating pages');
+    assert.deepEqual(walks[0]!.items.map(item => item.key), ['GY-1'], 'the walker checks the deployed item');
+    assert.match(prompts[0]!, /Awaiting release opens the changes waiting for the deploy/, 'the model run reads the deployed item\'s criteria');
+
+    assert.equal(results.length, 1, `the walk ran: ${lines.join('\n')}`);
+    // The walk is read-only: the page's POST is refused in the browser and never reaches the plane.
+    assert.ok(results[0]!.refused.includes('POST /api/master/messages'), `the POST is refused: ${JSON.stringify(results[0]!.refused)}`);
+    assert.deepEqual(dashboard.reached.filter(line => !/^(GET|HEAD) /.test(line)), [], 'no request but a read reached the dashboard');
+    assert.equal((await apiOk(url, tokenOf(admin), 'master/messages')).messages?.length ?? 0, 0, 'no message was written');
+
+    // The seeded stuck disclosure is filed once, under (home, stuck_loading), with the guard-extension criterion.
+    let [filed, ...more] = await homeItems();
+    assert.ok(filed, `the stuck disclosure is filed: ${lines.join('\n')}`);
+    assert.equal(more.length, 0, 'once');
+    assert.equal(filed!.type, 'bug');
+    assert.match(filed!.description ?? '', /Loading work…/, 'naming what stayed on screen');
+    assert.match(filed!.description ?? '', new RegExp(`route home, symptom stuck_loading`));
+    assert.ok(filed!.criteria.some(ac => /Extend the shared page guard \(browser-tests\/pages-seeded-review\.spec\.ts\) or its realistic seed so a page that stays on a loading line fails before merge, or say in one line why it cannot be/.test(ac.text)), 'with the guard-extension criterion');
+    assert.ok(results[0]!.filed.includes(filed!.key), "the walk filed it");
+
+    // A deploy that changed no page owes no walk; past the hour, the coalesced deploy is walked once.
+    await cycle(quiet);
+    assert.equal(walks.length, 1);
+    skew = 61 * 60_000;
+    await cycle(quiet);
+    assert.equal(walks.length, 2, 'the deploy inside the hour is walked once the hour is up');
+    assert.equal(walks[1]!.sha, quiet);
+    assert.ok(walks[1]!.pages.includes('home'), 'opening the page the coalesced deploy changed');
+    await cycle(quiet);
+    assert.equal(walks.length, 2, 'and not again');
+
+    // The second walk adds its sha to the same item instead of filing again.
+    [filed, ...more] = await homeItems();
+    assert.equal(more.length, 0, 'still one item for the key');
+    assert.deepEqual(results[1]!.noted.filter(key => key === filed!.key), [filed!.key]);
+    assert.ok(filed!.agentRequests?.some(entry => entry.type === 'note' && entry.reason.includes(quiet)), 'the second walk\'s sha is on the item');
+
+    // Lead status: owner-found escapes per week and the walker's precision.
+    await apiOk(url, tokenOf(admin), 'work', { body: { title: 'Settings page loses my Slack channel', type: 'bug', description: 'Reported by the owner.', why: 'The owner loses Slack alerts.', simplest: 'Keep the saved channel.' } });
+    const status = async () => {
+      await writeFile(daemonStatePath(config), JSON.stringify(state));
+      return masterStatusReport(root, config, path => apiOk(url, tokenOf(coordinator), path), async (command, args) => isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [] }) : '') : `${'b'.repeat(40)}\n`);
+    };
+    const walker = (await all()).filter(item => item.faultKey?.startsWith('qa:')).length;
+    assert.equal((await status()).qa, `1 owner-found bug this week · walker precision not yet measured (${walker} filing${walker === 1 ? '' : 's'}, none settled)`);
+    await apiOk(url, tokenOf(admin), `work/${filed!.id}/close`, { body: { kind: 'obsolete', reason: 'The seeded read was the cause' } });
+    assert.match((await status()).qa, /^1 owner-found bug this week · walker precision 0% \(0 of 1 settled filings merged as fixes\)$/);
+  } finally { await dashboard.close(); }
+});

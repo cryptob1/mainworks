@@ -1,7 +1,8 @@
 import type { z } from 'zod';
-import type { memoryNoteSchema, memoryChangeSchema, productBriefSchema, productBriefChangeSchema, projectMemorySchema } from '../model-boundary/project-memory.js';
+import type { memoryNoteSchema, memoryNitSchema, memoryChangeSchema, productBriefSchema, productBriefChangeSchema, projectMemorySchema } from '../model-boundary/project-memory.js';
 import type { Work } from './work.js';
 import { docsWords } from './documentation.js';
+import { parseFinding } from './post-merge-review.js';
 export const retainedMemoryNotes = 20;
 export const retainedMemoryChanges = 30;
 export const recentChangesWindowMs = 24 * 3_600_000;
@@ -13,8 +14,12 @@ const masterLessonCharacterLimit = 300;
 /** The stored lessons' total stays under this many words, by dropping the oldest. */
 const masterLessonWordTotal = 1200;
 export type MemoryNote = z.infer<typeof memoryNoteSchema>;
+export type MemoryNit = z.infer<typeof memoryNitSchema>;
 type MemoryChange = z.infer<typeof memoryChangeSchema>; // not strict: a memory written before GY-2873 carries `pitfalls`, and one before GY-2874 its retired records, which parsing drops
 export type ProjectMemory = z.infer<typeof projectMemorySchema>;
+const retainedMemoryNits = 200;
+const retainedNitItems = 20;
+const nitTextLimit = 300;
 
 /** The install's one product brief, kept in project memory (GY-3274). */
 const productBriefWordLimit = 800;
@@ -64,6 +69,101 @@ export function recordNoteInMemory(memory: ProjectMemory, note: MemoryNote): boo
   return true;
 }
 
+/** Deterministic 16-hex id for a (path area, normalised text) nit pair. */
+function nitId(area: string, normalized: string): string {
+  const input = `${area}\0${normalized}`;
+  let h1 = 0x811c9dc5, h2 = 0x9e3779b9;
+  for (let i = 0; i < input.length; i++) {
+    const c = input.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+/** Path area a finding belongs to (e.g. `src/model`, `src/server`, `src`), or '' when it names no file. */
+function nitPathArea(path: string | null): string {
+  if (!path) return '';
+  // The file's directory, at most two levels deep: a top-level file has no area.
+  return path.replace(/^\.\//, '').replace(/^\/+/, '').toLowerCase().split('/').filter(Boolean).slice(0, -1).slice(0, 2).join('/');
+}
+
+/** A review nit line, as `guide review` asks for it: `Nit: PATH:LINE — FINDING (class: CATEGORY)`, optionally a list item. */
+const nitLine = /^\s*(?:[-*+]|\d+[.)])?\s*\**nit\**\s*[:\-–—]/i;
+/** The class a nit line ends with, which is no part of the finding. */
+const nitClass = /\s*\((?:mechanical|substantive)\s*:[^)]*\)\s*$/i;
+
+/** Normalise one review nit by path area and stripped rule text (GY-5235). */
+export function normalizeNit(line: string): { id: string; area: string; normalized: string; text: string } | null {
+  const finding = line.replace(nitClass, '');
+  const parsed = parseFinding(finding);
+  const area = nitPathArea(parsed.path);
+  let body = finding.trim().replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '');
+  body = body.replace(/^\**(?:follow-?up(?:\s+finding)?|nit(?:\s*\([^)]*\))?)\**\s*[:\-–—]\s*/i, '');
+  if (parsed.path) {
+    const escaped = parsed.path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    body = body.replace(new RegExp(`^[\`'"(]*(?:\\.\\/)?${escaped}(?::\\d+(?:[-–]\\d+)?)?[\`'")\\]]*\\s*[:\\-–—]+\\s*`, 'i'), '');
+  }
+  body = body.trim() || finding.trim();
+  const normalized = body
+    .toLowerCase()
+    .replace(/[^a-z0-9/._-]+/g, ' ')
+    .replace(/(^|\s)[._-]+|[._-]+(?=\s|$)/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!normalized) return null;
+  return { id: nitId(area, normalized), area, normalized: normalized.slice(0, nitTextLimit), text: body.slice(0, nitTextLimit) };
+}
+
+/** Keep nits bounded: enforced and filed nits stay first, then newest. */
+export function boundMemoryNits(nits: readonly MemoryNit[]): MemoryNit[] {
+  const rank = (nit: MemoryNit) => nit.enforcedAt ? 2 : nit.filedAs ? 1 : 0;
+  return [...nits].sort((a, b) => rank(b) - rank(a) || Date.parse(b.at) - Date.parse(a.at)).slice(0, retainedMemoryNits);
+}
+
+/**
+ * Record non-blocking review findings in project memory (GY-5235): counts each nit by normalised
+ * text and path area across distinct items, skips any nit whose automatic-check item is already
+ * delivered, and writes the post-merge-review note only when at least one finding remains.
+ */
+export function recordReviewNits(
+  memory: ProjectMemory,
+  input: { id: string; key: string; sha: string; by: string; at: string; findings: readonly string[] },
+): { recorded: string[]; skipped: string[] } {
+  const nits = [...(memory.nits ?? [])];
+  const byId = new Map(nits.map(entry => [entry.id, entry]));
+  const recorded: string[] = [];
+  const skipped: string[] = [];
+  for (const finding of input.findings) {
+    // Only Nit lines are counted; any other line (the event, a ruling, prose) is kept in the note uncounted.
+    const kept = finding.split('\n').filter(line => {
+      const parsed = nitLine.test(line) ? normalizeNit(line) : null;
+      if (!parsed) return true;
+      const existing = byId.get(parsed.id);
+      if (existing?.enforcedAt) { skipped.push(line.trim()); return false; }
+      if (existing) {
+        if (!existing.items.includes(input.key)) existing.items = [...existing.items, input.key].slice(-retainedNitItems);
+        existing.at = input.at;
+      } else {
+        const entry: MemoryNit = { id: parsed.id, area: parsed.area, normalized: parsed.normalized, text: parsed.text, items: [input.key], at: input.at };
+        nits.push(entry);
+        byId.set(entry.id, entry);
+      }
+      return true;
+    }).join('\n').trim();
+    if (kept) recorded.push(kept);
+  }
+  memory.nits = boundMemoryNits(nits);
+  if (recorded.length) {
+    recordNoteInMemory(memory, {
+      id: input.id, key: input.key, kind: 'post-merge-review', by: input.by, at: input.at,
+      // Every finding, uncut: the entry is bounded by the verdict body the API accepted (65,536 characters).
+      text: `Post-merge review of ${input.sha.slice(0, 12)} noted: ${recorded.join(' | ')}`,
+    });
+  }
+  return { recorded, skipped };
+}
+
 /** Record one of the master's own lessons (GY-3274): a short note the next master launch prompt carries. */
 export function recordMasterLesson(memory: ProjectMemory, input: { id: string; text: string; by: string; at: string; forWorkers?: boolean; enforceable?: boolean }): MemoryNote {
   const text = input.text.trim();
@@ -95,11 +195,40 @@ export function removeMasterLesson(memory: ProjectMemory, id: string): MemoryNot
  * once its item turned it into code (GY-3399), which a stale write of the file never brings back.
  * `null` (no readable file) changes nothing.
  */
-export function reconcileMasterMemory(memory: ProjectMemory, recorded: { lessons: MemoryNote[]; brief: ProductBrief | null } | null): ProjectMemory {
+export function reconcileMasterMemory(memory: ProjectMemory, recorded: { lessons: MemoryNote[]; brief: ProductBrief | null; nits?: MemoryNit[]; reviewNotes?: MemoryNote[] } | null): ProjectMemory {
   if (!recorded) return memory;
   const removed = new Set((memory.removedGates ?? []).map(entry => entry.id));
-  memory.notes = boundMemoryNotes([...recorded.lessons.filter(lesson => !removed.has(lesson.id)), ...memory.notes.filter(note => note.kind !== masterLessonKind)]);
+  const otherNotes = memory.notes.filter(note => note.kind !== masterLessonKind);
+  if (recorded.reviewNotes?.length) {
+    const byId = new Map(otherNotes.map(note => [note.id, note]));
+    for (const note of recorded.reviewNotes) {
+      const prev = byId.get(note.id);
+      if (!prev || Date.parse(note.at) > Date.parse(prev.at)) byId.set(note.id, note);
+    }
+    otherNotes.splice(0, otherNotes.length, ...byId.values());
+  }
+  memory.notes = boundMemoryNotes([...recorded.lessons.filter(lesson => !removed.has(lesson.id)), ...otherNotes]);
   memory.brief = recorded.brief;
+  if (recorded.nits?.length) {
+    const merged = new Map((memory.nits ?? []).map(nit => [nit.id, { ...nit, items: [...nit.items] }]));
+    for (const fileNit of recorded.nits) {
+      const existing = merged.get(fileNit.id);
+      if (!existing) {
+        merged.set(fileNit.id, { ...fileNit, items: [...fileNit.items] });
+        continue;
+      }
+      const items = [...new Set([...existing.items, ...fileNit.items])].slice(-retainedNitItems);
+      const at = Date.parse(fileNit.at) > Date.parse(existing.at) ? fileNit.at : existing.at;
+      merged.set(fileNit.id, {
+        ...existing,
+        items,
+        at,
+        ...(existing.filedAs ?? fileNit.filedAs ? { filedAs: existing.filedAs ?? fileNit.filedAs } : {}),
+        ...(existing.enforcedAt ?? fileNit.enforcedAt ? { enforcedAt: existing.enforcedAt ?? fileNit.enforcedAt } : {}),
+      });
+    }
+    memory.nits = boundMemoryNits([...merged.values()]);
+  }
   return memory;
 }
 

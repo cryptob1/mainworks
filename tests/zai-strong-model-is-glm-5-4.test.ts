@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
-import { connectProviders, discoverHostLogins, proposeFleet } from '../src/fleet.js';
+import { discoverHostLogins, proposeFleet } from '../src/fleet.js';
+import { connectProviders } from '../src/connect-providers.js';
 import { seedPrices } from '../src/model/price-sheet.js';
 import { costFigure, costSummary } from '../src/model/token-costs.js';
 

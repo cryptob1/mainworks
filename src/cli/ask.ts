@@ -40,6 +40,8 @@ export const askCommands = defineCommands([{
       ...(explicitKind ? { explicitKind } : {}),
       ...(Number.isFinite(bound) && bound > 0 ? { boundSeconds: Math.round(bound) } : {}),
     }).catch((error: Error & { status?: number }) => (error?.status === 404 ? { delegated: false } : Promise.reject(error)));
+    // GY-5113: a local investigator starts with the same repository digest the delegated job carries.
+    const knowledgeDigest = delegated?.knowledgeDigest ?? null;
     if (delegated?.delegated) {
       const { delegated: _ignored, ...recorded } = delegated;
       return print(recorded);
@@ -56,6 +58,7 @@ export const askCommands = defineCommands([{
       work: { key: work.key, title: work.title },
       head,
       question,
+      knowledgeDigest,
       candidates: registered,
       registryError,
       explicitKind,

@@ -97,13 +97,13 @@ test('unit:attempt-bound-extends-while-progressing — an attempt whose worktree
 
   }
 
-  // The idle attempt was stopped once, at the bound (130 minutes), with its lease released.
+  // The idle attempt was stopped once, after 20 minutes with no file change, with its lease released.
   const idleAfter = await reload(idle.id);
-  assert.equal(idleAfter.lease, null, 'the idle attempt\'s lease is released at the bound');
+  assert.equal(idleAfter.lease, null, 'the idle attempt\'s lease is released after 20 minutes with no file change');
   assert.equal(idleAfter.pipeline?.attempts?.[0]?.end, 'released');
   const idleStop = stops.find(stop => stop.key === idle.key);
   assert.ok(idleStop, 'the idle attempt was stopped');
-  assert.match(idleStop.why, /no commit and no file change for 20m past the 130m bound/);
+  assert.equal(idleStop.why, 'no file change for 20 minutes');
   assert.equal(idleAfter.capacity?.exhaustions.at(-1)?.partialWork?.commit, 'a'.repeat(40), 'the idle stop keeps the uncommitted work for the successor');
   assert.equal(idleAfter.sessions?.find(entry => entry.id === `${worker.id}:1`)?.state, 'finished', 'the stopped session is recorded finished');
 

@@ -13,7 +13,7 @@ import { readEnvironmentLog, recordObservedExhaustion, selectionKey, type Observ
 import { type MasterConfig, type ProducerProfile, type ReviewerProfile } from '../master/profiles.js';
 import { endRegistrySessionById, registryDocument } from '../master/registry-slot.js';
 import { launchReview, reconcileReviews, updateReviewLedger, type ReviewRecord } from '../reviewer.js';
-import { readProjectMemory, recordNoteInMemory, writeProjectMemory } from '../project-memory.js';
+import { readProjectMemory, recordReviewNits, writeProjectMemory } from '../project-memory.js';
 import { agentToken } from '../master/autonomy.js';
 import { launchProducer, reconcileProducers, type ProducerRecord } from '../producer.js';
 import { type DispatchCursor, observationWakeIntervalMs, writeDispatchCursor } from './cursor.js';
@@ -27,12 +27,12 @@ export interface DispatchEffects {
   /** Herdr's agent list, or null when Herdr could not be read; read asynchronously, never blocking the loop beside it. */
   agents: () => RuntimeSession[] | null | Promise<RuntimeSession[] | null>;
   credentials: (profiles: ProducerProfile[]) => Promise<Record<string, { available: boolean; reason: string | null }>>;
-  /** `released` names the panes, with their names, of settled sessions the pass closed (GY-1072): those names are free for this tick's launches. */
+  /** `released` names the panes, with their names, of settled sessions the pass closed (GY-1072), and the headless sessions it stopped (GY-5262): those names are free for this tick's launches. */
   reconcileReviews: (work: Work[], agents: RuntimeSession[] | null, registry?: AgentRegistry | null) => Promise<{ reviews: ReviewRecord[]; released?: { pane: string; agentName: string }[]; notLive?: { key: string; sha: string; requestId?: string; id: string; agentName: string; account?: string; session?: string; resolution: string }[] }>;
   reconcileProducers: (work: Work[], agents: RuntimeSession[] | null) => Promise<{ producers: ProducerRecord[] }>;
   launchReview: (work: Work, request: DispatchRequest, profile: ReviewerProfile, agents: RuntimeSession[], observedAt: string) => Promise<unknown>;
   /** GY-2989: the product review of a user-facing feature, launched like a review on the same reviewer lanes. A dispatcher wired without it waits the request instead. */
-  launchProductReview?: (work: Work, request: DispatchRequest, profile: ReviewerProfile, agents: RuntimeSession[], observedAt: string) => Promise<unknown>;
+  launchProductReview?: (work: Work, request: DispatchRequest, profile: ReviewerProfile, agents: RuntimeSession[], observedAt: string, handoff: <T>(start: () => Promise<T>) => Promise<T>) => Promise<unknown>;
   launchProducer: (work: Work, request: DispatchRequest, profile: ProducerProfile, agents: RuntimeSession[], observedAt: string) => Promise<unknown>;
   /**
    * Records a launched reviewer or producer session's durable handle on the item. Without it a
@@ -100,6 +100,8 @@ export function dispatchEffects(root: string, config: MasterConfig | (() => Mast
   const current = typeof config === 'function' ? config : () => config;
   // The coordinator mutation every handle, closure and wake is recorded through: the loop's own (effects-production.ts).
   const mutate = deps.mutate;
+  // The clock the session recorders read (deps.now, else the wall clock), so a launched review's lease runs out on the same clock its expiry is judged by.
+  const clock = deps.now ? { now: () => new Date(deps.now!()) } : {};
   // An answered request's observation is woken at most once a minute per item (GY-1429): a prioritized
   // resync that waits on no tick, the same wake the loop sends for a refused step (GY-710).
   const observationWakes = new Map<string, number>();
@@ -119,13 +121,13 @@ export function dispatchEffects(root: string, config: MasterConfig | (() => Mast
     },
     // Each launch's reads of its own pane are watched: a runtime that exited on its provider's
     // limit notice is failed over below rather than counted as a refusal.
-    launchReview: (work, request, profile, agents, observedAt) => launchReview(root, work, profile.name, agents, observedAt, { run, headless: deps.headless, ...(deps.headlessStartupMs !== undefined ? { headlessStartupMs: deps.headlessStartupMs } : {}), ...(deps.probe ? { probe: deps.probe } : {}), coordinatorRoot: deps.coordinatorRoot, requestId: request.id, request: { sha: request.sha, baseSha: request.baseSha, policyRevision: request.policyRevision } }),
+    launchReview: (work, request, profile, agents, observedAt) => launchReview(root, work, profile.name, agents, observedAt, { run, headless: deps.headless, ...(deps.headlessStartupMs !== undefined ? { headlessStartupMs: deps.headlessStartupMs } : {}), ...(deps.probe ? { probe: deps.probe } : {}), coordinatorRoot: deps.coordinatorRoot, requestId: request.id, request: { sha: request.sha, baseSha: request.baseSha, policyRevision: request.policyRevision }, ...clock }),
     // The product review (GY-2989): the same session machinery, with the product prompt and a product launch registration.
-    launchProductReview: (work, request, profile, agents, observedAt) => launchReview(root, work, profile.name, agents, observedAt, { run, headless: deps.headless, coordinatorRoot: deps.coordinatorRoot, requestId: request.id, request: { sha: request.sha, baseSha: request.baseSha, policyRevision: request.policyRevision }, product: true, refuseServeTurn: true }),
+    launchProductReview: (work, request, profile, agents, observedAt, handoff) => launchReview(root, work, profile.name, agents, observedAt, { run, headless: deps.headless, coordinatorRoot: deps.coordinatorRoot, requestId: request.id, request: { sha: request.sha, baseSha: request.baseSha, policyRevision: request.policyRevision }, product: true, refuseServeTurn: true, handoff, ...clock }),
     launchProducer: (work, request, profile, agents, observedAt) => { const watch = watchInstantExit(run, deps.now); return launchProducer(root, work, request, profile, agents, observedAt, { run: watch.run, start: watch.start, coordinatorRoot: deps.coordinatorRoot }).catch(error => { throw watch.classify(error); }); },
     // Post-merge reviews (GY-1525): launched like a review of the delivered merge commit; the follow-ups
     // are filed as the master's operator-agent identity, the one that may create work, never the coordinator's.
-    launchPostMergeReview: (work, request, profile, agents, observedAt) => launchReview(root, work, profile.name, agents, observedAt, { run, headless: deps.headless, coordinatorRoot: deps.coordinatorRoot, requestId: request.id, postMerge: { mergeSha: request.sha, ...(request.baseSha !== unknownParent ? { baseTip: request.baseSha } : {}) } }),
+    launchPostMergeReview: (work, request, profile, agents, observedAt) => launchReview(root, work, profile.name, agents, observedAt, { run, headless: deps.headless, coordinatorRoot: deps.coordinatorRoot, requestId: request.id, postMerge: { mergeSha: request.sha, ...(request.baseSha !== unknownParent ? { baseTip: request.baseSha } : {}) }, ...clock }),
     createWork: async (body, requestId) => {
       const config = current();
       if (!config.operatorAgent) throw new Error('No master operator-agent identity is provisioned; run mainworks master autonomy --admin-token-stdin --apply so the loop can file follow-up items');
@@ -133,9 +135,14 @@ export function dispatchEffects(root: string, config: MasterConfig | (() => Mast
     },
     recordFindings: async (work, record, findings) => {
       const memory = await readProjectMemory(root), at = new Date((deps.now ?? Date.now)()).toISOString();
-      recordNoteInMemory(memory, { id: `post-merge-review:${work.key}:${record.sha.slice(0, 12)}`, key: work.key, kind: 'post-merge-review', by: record.verdict?.reviewer ?? 'reviewer', at,
-        // Every finding, uncut: the entry is bounded by the verdict body the API accepted (65,536 characters).
-        text: `Post-merge review of ${record.sha.slice(0, 12)} noted: ${findings.join(' | ')}` });
+      recordReviewNits(memory, {
+        id: `post-merge-review:${work.key}:${record.sha.slice(0, 12)}`,
+        key: work.key,
+        sha: record.sha,
+        by: record.verdict?.reviewer ?? 'reviewer',
+        at,
+        findings,
+      });
       await writeProjectMemory(root, memory);
     },
     settlePostMerge: (record, outcome) => updateReviewLedger(root, ledger => { const entry = ledger.reviews.find(candidate => candidate.id === record.id); if (entry) entry.postMergeFollowUps = outcome; }),

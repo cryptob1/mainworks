@@ -153,7 +153,7 @@ function lastBuilderStartAt(state: StallReadings['state'], work: readonly Work[]
 
 type WorkWithRounds = Work & { attemptCount?: number; reworkRounds?: number };
 const isOpenUnmerged = (item: Work) => item.stage !== 'done' && !isClosed(item) && !item.delivery?.mergedAt && !item.observation?.merged;
-const isRepairItem = (item: Work) => item.priority === 0 || isBaseRepair(item) || isGateRepair(item) || isHotfix(item) || !!item.yardRepair;
+export const isRepairItem = (item: Work) => item.priority === 0 || isBaseRepair(item) || isGateRepair(item) || isHotfix(item) || !!item.yardRepair;
 
 function attemptCountOf(item: WorkWithRounds): number {
   return Math.max(item.epoch ?? 0, item.pipeline?.attempts?.length ?? item.attemptCount ?? 0, item.reworkHistory?.length ?? 0);

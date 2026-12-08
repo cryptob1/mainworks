@@ -1,8 +1,8 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { temporaryDirectory } from '../tests/helpers/temp-dirs';
+import { servedClone } from '../tests/helpers/served-clone';
 import { apiOk } from '../tests/helpers/api';
 import { git } from '../tests/helpers/git-repo';
 import { pointRepositoryRoot } from '../tests/helpers/repository-root';
@@ -13,18 +13,23 @@ import { runCycle } from '../src/daemon/cycle';
 import type { ArchitectureEffects, GraphPost } from '../src/daemon/architecture-step';
 import type { ArchitectureDocument } from '../src/architecture/extract';
 import { knowledgeAt, type Knowledge } from '../src/architecture/knowledge';
-import { layoutArchitecture, SIZE_CLASS_THRESHOLDS } from '../src/architecture/layout';
+import { layoutArchitecture } from '../src/architecture/layout';
 import type { AskView, Ruling } from '../src/architecture/rulings';
-import { DISTRICT_SCALE, type ArchitectureReply } from '../web/pages/map';
+import { buildTown, largestModuleLines, shapeOf } from '../web/pages/map-town';
+import type { ArchitectureReply } from '../web/pages/map';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { openLivePlane, signInWithLink } from './signed-in';
+import { withoutWebGL } from './map-scene';
 import { checkBuilderList } from './builder-ui-preflight';
 
 // e2e:map-knowledge-mainworks — GY-5109 AC-2. On this repository's served revision: the candidate
 // checkout's HEAD, cloned without a working tree so the checkout's own state stays untouched. The loop's
 // real architecture pass extracts it and posts the knowledge base, the real serve pass marks it served,
-// and a real browser on Map (the built dashboard over a real control plane) shows districts, buildings,
-// names and link evidence equal to knowledgeAt(served) for every component. Screenshots at 1280 and 390 px.
+// and a real browser on Map (the built dashboard over a real control plane, in the 2D view of a browser
+// without WebGL since GY-5117) shows one lot and one sign per district, every component once as a building
+// with its name and size class, one road per linked pair, and every component's panel with its name, text,
+// sources and links with their file:line evidence, all equal to knowledgeAt(served). Screenshots at 1280
+// and 390 px, with no sideways scroll.
 
 const repository = 'mainworks/map-knowledge';
 const coordinatorToken = `map-knowledge-coordinator-${'x'.repeat(32)}`;
@@ -32,19 +37,22 @@ const adminToken = 'test-human-operator';
 const shots = 'test-results/screenshots/map-knowledge-mainworks';
 const short = (sha: string) => sha.slice(0, 12);
 
-/** Everything the canvas draws. */
+/** Everything the canvas draws, in the 2D view. */
 const canvasState = (page: Page) => page.locator('[data-map-canvas]').evaluate(canvas => ({
   zoom: canvas.getAttribute('data-zoom'),
-  zones: [...canvas.querySelectorAll('[data-district]')].map(zone => ({ id: zone.getAttribute('data-district'), label: zone.querySelector('.map-zone-label')?.textContent, meta: zone.querySelector('.map-zone-meta')?.textContent })),
-  buildings: [...canvas.querySelectorAll('g[data-building]')].map(tile => ({ id: tile.getAttribute('data-building'), name: tile.getAttribute('data-name'), size: tile.getAttribute('data-size-class'), transform: tile.getAttribute('transform'), label: tile.querySelector('.map-building-label')?.textContent })),
-  roads: [...canvas.querySelectorAll('[data-road]')].map(road => ({ road: road.getAttribute('data-road'), confidence: road.getAttribute('data-confidence'), kind: road.getAttribute('class') })),
+  lots: [...canvas.querySelectorAll('[data-lot]')].map(lot => lot.getAttribute('data-lot')),
+  signs: [...canvas.querySelectorAll('[data-tag="district"][data-district]')].map(sign => ({ id: sign.getAttribute('data-district'), text: sign.textContent })),
+  buildings: [...canvas.querySelectorAll('g[data-building]:not([data-factory])')].map(tile => ({ id: tile.getAttribute('data-building'), name: tile.getAttribute('data-name'), district: tile.getAttribute('data-district'), size: tile.getAttribute('data-size-class'), shape: tile.getAttribute('data-shape'), lines: tile.getAttribute('data-lines') })),
+  labels: [...canvas.querySelectorAll('[data-tag="building"]')].map(label => ({ id: label.getAttribute('data-tag-id'), text: label.textContent })),
+  roads: [...canvas.querySelectorAll('[data-road]')].map(road => ({ road: road.getAttribute('data-road'), links: road.getAttribute('data-links'), confidence: road.getAttribute('data-confidence'), kind: road.getAttribute('class') })).sort((a, b) => (a.road ?? '').localeCompare(b.road ?? '')),
 }));
 
 /** Minimum rendered font size in CSS pixels for every text element matching `selector` inside the SVG canvas. */
-const minRenderedFontPx = (page: Page, selector: string) => page.locator('[data-map-canvas]').evaluate((svg, sel) => {
+/** Minimum rendered font size in CSS pixels for every text element matching `selector` inside the SVG canvas. */
+const minRenderedFontPx = (page: Page, selector: string) => page.locator('[data-map-canvas] svg').evaluate((svg, sel) => {
   const ctm = (svg as SVGSVGElement).getScreenCTM();
   const scale = ctm ? Math.min(Math.abs(ctm.a), Math.abs(ctm.d)) : 1;
-  const sizes = [...svg.querySelectorAll(sel)].map(node => parseFloat(getComputedStyle(node).fontSize) * scale);
+  const sizes = [...svg.querySelectorAll(sel)].filter(node => node.getBoundingClientRect().width > 0).map(node => parseFloat(getComputedStyle(node).fontSize) * scale);
   return sizes.length ? Math.min(...sizes) : 0;
 }, selector);
 
@@ -74,18 +82,15 @@ const noSideScroll = async (page: Page, label: string) => {
 test('e2e:map-knowledge-mainworks — on this repository\'s served revision the Map\'s districts, buildings, names and link evidence equal knowledgeAt(served) for every component', async ({ page, context }) => {
   test.setTimeout(480_000);
   await page.setViewportSize({ width: 1280, height: 800 });
+  // GY-5117: the Map's 2D view, in a browser without WebGL.
+  await withoutWebGL(context);
   mkdirSync(shots, { recursive: true });
   const shot = (name: string) => page.screenshot({ path: `${shots}/${name}.png`, fullPage: true });
 
   // This repository at its served revision: the candidate checkout's HEAD, in a clone that holds no working tree.
   const checkout = process.cwd();
-  const served = git(checkout, 'rev-parse', 'HEAD');
   const scratch = await temporaryDirectory('map-knowledge-mainworks');
-  const clone = join(scratch, 'repository');
-  // A trial host's checkout belongs to another user: trust it for this clone. Git clears -c for the local upload-pack, so the trust is a global config file.
-  const trust = join(scratch, 'gitconfig');
-  writeFileSync(trust, '[safe]\n\tdirectory = *\n');
-  execFileSync('git', ['clone', '--quiet', '--shared', '--no-checkout', checkout, clone], { env: { ...process.env, GIT_CONFIG_GLOBAL: trust } });
+  const { clone, served } = await servedClone(checkout, scratch);
   expect(git(clone, 'rev-parse', 'HEAD')).toBe(served);
 
   // The loop's architecture pass extracts the revision and posts the knowledge base to a real control plane, as it does after every merge.
@@ -122,7 +127,6 @@ test('e2e:map-knowledge-mainworks — on this repository\'s served revision the 
 
     // The layout the page computes from the same knowledge base: where each district and building stands.
     const layout = layoutArchitecture(knowledge, null, { seed: repository });
-    const footprint = (size: string) => SIZE_CLASS_THRESHOLDS.find(entry => entry.size_class === size)!.footprint;
     const nameOf = (id: string) => knowledge.components.find(component => component.id === id)!.name;
     const districts = [...new Set(knowledge.components.map(component => component.district))].filter(id => id !== 'external').sort();
     expect(districts.length).toBeGreaterThan(5);
@@ -133,37 +137,39 @@ test('e2e:map-knowledge-mainworks — on this repository\'s served revision the 
     await expect(page.locator('[data-map-header]')).toHaveText(`Live revision · ${districts.length} districts · ${internalCount} buildings`, { timeout: VERIFY_TIMEOUT_MS });
     await expect(page.locator('[data-map-rev-shown]')).toHaveText(short(served));
 
-    // Campus: one zone per district of the knowledge base, each counting its buildings, with no single-file root zones.
-    await expect(page.locator('[data-map-canvas]')).toHaveAttribute('data-zoom', 'campus');
+    // The whole base: one lot and one sign per district of the knowledge base, external packages' included.
+    await expect(page.locator('[data-map-canvas][data-view="2d"]')).toBeVisible();
     const campus = await canvasState(page);
-    expect(campus.zones).toEqual(districts.map(id => {
-      const count = knowledge.components.filter(component => component.district === id).length;
-      return { id, label: id === 'root' ? 'Root' : id, meta: `${count} building${count === 1 ? '' : 's'}` };
-    }));
-    expect(districts.some(id => ['Dockerfile', 'compose.yaml', 'package.json'].includes(id))).toBe(false);
-    expect(campus.buildings.map(building => building.id)).toEqual(['mainworks-line']);
-    expect(campus.roads).toEqual([]);
-    expect(await minRenderedFontPx(page, '.map-zone-label'), 'campus zone labels at 1280').toBeGreaterThanOrEqual(11);
-    expect(await minRenderedFontPx(page, '.map-zone-meta'), 'campus zone counts at 1280').toBeGreaterThanOrEqual(11);
-    await shot('campus-1280');
-    await noSideScroll(page, 'campus at 1280');
+    expect(campus.zoom).toBe('campus');
+    expect(campus.lots).toEqual(layout.districts.map(entry => entry.id));
+    expect(campus.signs).toEqual(layout.districts.map(entry => ({ id: entry.id, text: entry.label })));
+    expect(layout.districts.some(entry => ['Dockerfile', 'compose.yaml', 'package.json'].includes(entry.id))).toBe(false);
+    expect(await minRenderedFontPx(page, '[data-tag="district"]'), 'district signs at 1280').toBeGreaterThanOrEqual(11);
+    await shot('base-1280');
+    await noSideScroll(page, 'the base at 1280');
 
-    // Each district: exactly the knowledge base's internal buildings, named and sized as it states them, at the layout's places; the links between them are its roads.
-    for (const district of districts) {
-      const expected = knowledge.components.filter(component => component.district === district && component.kind !== 'external').sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
-      await go(page, `map/district/${encodeURIComponent(district)}`);
-      await expect.poll(async () => {
-        const state = await canvasState(page);
-        return state.zoom === 'district' && state.buildings.length === expected.length ? state.buildings.map(building => building.id) : null;
-      }).toEqual(expected.map(component => component.id));
-      const drawn = await canvasState(page);
-      expect(drawn.buildings).toEqual(expected.map(component => {
-        const placed = layout.placements.find(entry => entry.id === component.id)!;
-        return { id: component.id, name: component.name, size: placed.size_class, transform: `translate(${Math.round(placed.x * DISTRICT_SCALE) - footprint(placed.size_class).width / 2},${Math.round(placed.y * DISTRICT_SCALE) - footprint(placed.size_class).height / 2})`, label: component.name.split('/').pop() };
-      }));
-      const ids = new Set(expected.map(component => component.id));
-      expect(drawn.roads).toEqual(knowledge.edges.filter(link => ids.has(link.from) && ids.has(link.to)).map(link => ({ road: `${link.from}->${link.to}`, confidence: link.confidence, kind: link.confidence === 'inferred' ? 'map-road map-road-inferred' : 'map-road' })));
+    // Every component once as a building, in its district, named and sized as the knowledge base and the layout state it.
+    const sorted = <T,>(entries: T[]) => [...entries].sort((x, y) => JSON.stringify(x).localeCompare(JSON.stringify(y)));
+    const largest = largestModuleLines(knowledge);
+    expect(sorted(campus.buildings)).toEqual(sorted(layout.placements.map(placed => {
+      const component = knowledge.components.find(entry => entry.id === placed.id)!;
+      return { id: component.id, name: component.name, district: component.district, size: placed.size_class, shape: shapeOf(component, largest), lines: String(component.size.lines) };
+    })));
+    expect(sorted(campus.labels)).toEqual(sorted(knowledge.components.map(component => ({ id: component.id, text: component.name.split('/').pop()! }))));
+    // Each building stands where the layout engine's district and slot put it.
+    const town = buildTown(knowledge, layout);
+    const places = await page.locator('[data-map-canvas] g[data-building]:not([data-factory])').evaluateAll(nodes => nodes.map(node => [node.getAttribute('data-building'), Number(node.getAttribute('data-x')), Number(node.getAttribute('data-z'))]));
+    expect(sorted(places)).toEqual(sorted(town.buildings.map(entry => [entry.id, entry.x, entry.z])));
+    // Links are roads: one per pair of buildings, carrying the knowledge base's links with their confidence.
+    const pairs = new Map<string, { road: string; links: number; confidence: string }>();
+    for (const link of knowledge.edges) {
+      const key = [link.from, link.to].sort().join('->');
+      const road = pairs.get(key) ?? { road: key, links: 0, confidence: link.confidence };
+      road.links += 1;
+      if (link.confidence === 'inferred') road.confidence = 'inferred';
+      pairs.set(key, road);
     }
+    expect(campus.roads).toEqual([...pairs.values()].map(road => ({ road: road.road, links: String(road.links), confidence: road.confidence, kind: road.confidence === 'inferred' ? 'map-road map-road-inferred' : 'map-road' })).sort((x, y) => x.road.localeCompare(y.road)));
 
     // Every component, external packages included: its panel states the knowledge base's name, text, sources and links with their evidence.
     const panel = page.locator('[data-map-panel="building"]');
@@ -188,36 +194,35 @@ test('e2e:map-knowledge-mainworks — on this repository\'s served revision the 
       });
     }
 
-    // Screenshots for the record: the district holding the merge writer, and its building's panel.
+    // Screenshots for the record: the merge writer's district, its building's panel, and the whole base at 390 px.
     const mergeWriter = knowledge.components.find(component => component.name === 'src/merge-writer')!;
     // Its lists over five rows: five shown, a count that names every remaining row, and Show fewer restoring five.
     await page.reload();
-    await expect(page.locator('[data-map-canvas]')).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
+    await expect(page.locator('[data-map-canvas][data-view="2d"]')).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
     await go(page, `map/building/${encodeURIComponent(mergeWriter.id)}`);
     await expect(panel).toHaveAttribute('data-building', mergeWriter.id, { timeout: VERIFY_TIMEOUT_MS });
     await checkBuilderList(panel.locator('section[aria-label="Source paths"]'), '[data-source-path]', mergeWriter.modules.length);
     await checkBuilderList(panel.locator('section[aria-label="Links"]'), '[data-edge]', knowledge.edges.filter(link => link.from === mergeWriter.id || link.to === mergeWriter.id).length);
-    await go(page, `map/district/${encodeURIComponent(mergeWriter.district)}`);
+    await expect(page.locator('[data-map-canvas]')).toHaveAttribute('data-zoom', 'district');
     await expect(page.locator(`[data-map-canvas] g[data-building="${mergeWriter.id}"]`)).toBeVisible();
-    expect(await minRenderedFontPx(page, '.map-building-label'), 'src building labels at 1280').toBeGreaterThanOrEqual(11);
+    await expect(page.locator(`[data-map-canvas] [data-tag="building"][data-tag-id="${mergeWriter.id}"]`)).toBeVisible();
+    expect(await minRenderedFontPx(page, '[data-tag="building"]'), 'the names of the buildings around at 1280').toBeGreaterThanOrEqual(11);
     await shot('district-src-1280');
-    await go(page, `map/building/${encodeURIComponent(mergeWriter.id)}`);
-    await expect(panel).toHaveAttribute('data-building', mergeWriter.id);
-    await expect(page.locator(`[data-map-canvas] g[data-building="${mergeWriter.id}"]`)).toBeVisible();
     await shot('src-merge-writer-1280');
     await noSideScroll(page, 'a building panel at 1280');
 
-    // The same page at 390 px: legible labels and nothing scrolls sideways.
+    // The same page at 390 px: a building's panel under the base, then the whole base with every sign legible, and nothing scrolls sideways.
     await page.setViewportSize({ width: 390, height: 844 });
     await noSideScroll(page, 'a building panel at 390');
-    expect(await minRenderedFontPx(page, '.map-building-label'), 'src building labels at 390').toBeGreaterThanOrEqual(11);
+    expect(await minRenderedFontPx(page, '[data-tag="building"]'), 'the selected building\'s name at 390').toBeGreaterThanOrEqual(11);
     await shot('src-merge-writer-390');
     await go(page, 'map');
     await expect(page.locator('[data-map-canvas]')).toHaveAttribute('data-zoom', 'campus');
-    expect(await minRenderedFontPx(page, '.map-zone-label'), 'campus zone labels at 390').toBeGreaterThanOrEqual(11);
-    expect(await minRenderedFontPx(page, '.map-zone-meta'), 'campus zone counts at 390').toBeGreaterThanOrEqual(11);
-    await noSideScroll(page, 'campus at 390');
-    await shot('campus-390');
+    await expect(page.locator('[data-map-panel]')).toHaveCount(0);
+    expect(await minRenderedFontPx(page, '[data-tag="district"]'), 'district signs at 390').toBeGreaterThanOrEqual(11);
+    expect((await canvasState(page)).signs.map(sign => sign.id as string).sort()).toEqual(layout.districts.map(entry => entry.id).sort());
+    await noSideScroll(page, 'the base at 390');
+    await shot('base-390');
   } finally {
     await plane.close();
     restoreRoot();

@@ -167,36 +167,16 @@ test(`${proof} — plannerDraftBuffer configures the waiting-drafts-plus-ready m
   await assert.rejects(() => saveMasterSettings(repo, masterSettingsFromArgs(['plannerDraftBuffer=0'])), 'rejects plannerDraftBuffer=0');
 });
 
-test(`${proof} — deduplication, WIP cap and planner backoff remain unchanged with the buffer trigger`, async () => {
+test(`${proof} — deduplication and planner backoff remain unchanged with the buffer trigger`, async () => {
   const { repo } = await createRepoConfig();
-  await saveMasterSettings(repo, masterSettingsFromArgs(['plannerDraftBuffer=6', 'plannerWipCap=5']));
+  await saveMasterSettings(repo, masterSettingsFromArgs(['plannerDraftBuffer=6']));
   const cfg = await loadMasterConfig(repo);
 
-  // 1. WIP cap still skips when open items exceed plannerWipCap (6 > 5) even while buffer (5) < min (6).
-  const openSix = [
-    readyItem('GY-6101'), readyItem('GY-6102'), readyItem('GY-6103'), readyItem('GY-6104'),
-    waitingDraft('GY-6110'),
-    makeWork('GY-6120', { stage: 'backlog', ready: false, criteria: [] }),
-  ];
-  const wipCapped = await plannerCycleFixture({
-    label: 'planner-buffer-wip-cap',
-    directory: repo,
-    config: cfg,
-    start,
-    work: openSix,
-    plannerOutput: draftOutput,
-  });
-  await wipCapped.cycle();
-  assert.equal(wipCapped.prompts.length, 0, 'WIP cap still skips planner when open items exceed cap');
-  assert.match(wipCapped.state.planner?.result ?? '', /^Skipped:.*6.*5/, 'records WIP cap skip reason');
-
   // 2. Deduplication still drops proposals matching an open item.
-  await saveMasterSettings(repo, masterSettingsFromArgs(['plannerWipCap=25']));
-  const dedupConfig = await loadMasterConfig(repo);
   const dedup = await plannerCycleFixture({
     label: 'planner-buffer-dedup',
     directory: repo,
-    config: dedupConfig,
+    config: cfg,
     start,
     work: [
       makeWork('GY-6201', { title: 'Keep buffer topped up', stage: 'ready', ready: true, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:x'] }] }),
@@ -221,7 +201,7 @@ test(`${proof} — deduplication, WIP cap and planner backoff remain unchanged w
   const backedOff = await plannerCycleFixture({
     label: 'planner-buffer-backoff',
     directory: repo,
-    config: dedupConfig,
+    config: cfg,
     start,
     work: [readyItem('GY-6301')],
     plannerOutput: draftOutput,

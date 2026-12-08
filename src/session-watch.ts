@@ -13,7 +13,7 @@ import { maskSecrets } from './redaction.js';
 import { reservedCpuPrefix, reservedCpuProperties } from './reserved-cpus.js';
 import { quotaTestConcurrency, sessionNice, sessionScopeProperties } from './session-share.js';
 import { setting } from './setting.js';
-import { detectHeadlessExhaustion } from './master/runtime-prompt.js';
+import { detectHeadlessExhaustion, detectLoggedOut, isLoginUnavailableMessage } from './master/runtime-prompt.js';
 
 interface Renewal { lease: { epoch: number; expiresAt: string } | null; updatedAt: string }
 
@@ -493,10 +493,10 @@ export async function supervise(command: string, args: string[], epoch: number, 
     void (async () => {
       try {
         if (prelaunchInterrupted) { finish(null, 1); return; }
-        let fresh = options.log ? freshCommand(options.log) : null;
+        let fresh = options.log ? freshCommand(options.log) : null, reborrowed = false;
         const launch = (file: string, words: string[]) => {
           const started = file === containment?.command ? [file, ...words] : [...reservedCpuPrefix(), ...(platform === 'linux' ? ['nice', '-n', String(sessionNice)] : []), file, ...words];
-          const logStart = scanned = options.log ? fileSize(options.log) : 0;
+          const logStart = scanned = options.log ? fileSize(options.log) : 0, launchedAt = Date.now();
           child = spawn(started[0]!, started.slice(1), { stdio: options.log ? ['inherit', 'pipe', 'pipe'] : 'inherit', detached, env });
           if (options.log) for (const stream of ['stdout', 'stderr'] as const) runLogLines(child[stream]!, stream, options.log);
           child.on('error', error => { console.error(error.message); stop(1); });
@@ -517,7 +517,18 @@ export async function supervise(command: string, args: string[], epoch: number, 
               return;
             }
             const spent = code && options.log && !stopping && limitNotice(options.log);
-            endAttempt(spent ? quotaExhaustedEnding : `the agent process exited (${signal ?? `code ${code}`}) while its lease was live`, code ?? 1);
+            const why = code && options.log && !stopping && !spent ? exitCause(options.log, logStart) : null;
+            // GY-5232: a sign-in that expired mid-run (Claude's borrowed OAuth token) is started once more under the same
+            // lease; the start borrows the login afresh, with the refresh the lease holder handed back, and the work goes on.
+            // One refused within its first seconds is a launch failure that dispatch moves to another account (GY-5072).
+            if (why?.signedOut && !reborrowed && Date.now() - launchedAt >= midRunMs) {
+              reborrowed = true;
+              appendRunLogLine(options.log!, 'stderr', `mainworks: ${why.line}; starting the session again so it borrows the login afresh`);
+              launch(file, words);
+              return;
+            }
+            // GY-5232: the ending names what the run printed last as its cause, so the flow's endings split by cause.
+            endAttempt(spent ? quotaExhaustedEnding : `the agent process exited (${signal ?? `code ${code}`}) while its lease was live${why ? `: ${why.line}` : ''}`, code ?? 1);
           });
         };
         launch(containment?.command ?? command, containment?.args ?? args);
@@ -567,6 +578,8 @@ export async function supervise(command: string, args: string[], epoch: number, 
   });
 }
 
+/** GY-5232: how long a run works before a sign-in failure counts as mid-run rather than at launch. */
+const midRunMs = 10_000;
 const resumeFailure = /thread\/resume failed|no rollout found for thread id|no conversation found/i;
 const unresumable = (output: string) => resumeFailure.test(output);
 /**
@@ -584,6 +597,30 @@ function limitNotice(log: string): boolean {
     }).join('\n').slice(-4000) : '';
     return !!printed && !!detectHeadlessExhaustion(printed, setting('HERDR_AGENT_KIND') ?? null, Date.now(), false);
   } catch { return false; }
+}
+/**
+ * GY-5232: why a failed run stopped, from its stderr and the runtime's own error events after byte FROM: the login
+ * home's refusal, the runtime's sign-in failure (Claude reports it as an error result), or else its last error line.
+ */
+function exitCause(log: string, from: number): { line: string; signedOut: boolean } | null {
+  try {
+    const lines = logSince(log, Math.max(from, fileSize(log) - 16_384)).split('\n').flatMap(row => {
+      let entry: any, event: any = null;
+      try { entry = JSON.parse(row); } catch { return []; }
+      const text = String(entry?.text ?? '');
+      try { event = JSON.parse(text); } catch { return entry?.stream === 'stderr' ? [text.trim()] : []; }
+      if (event?.is_error && typeof event.result === 'string') return [event.result.trim()];
+      const error = event?.type === 'error' ? event.error?.data?.message ?? event.error?.message ?? event.message : null;
+      return typeof error === 'string' ? [error.trim()] : [];
+    }).filter(Boolean).slice(-40);
+    const named = (line: string, signedOut: boolean) => ({ line: maskSecrets(line).slice(0, 300), signedOut });
+    const login = lines.findLast(line => isLoginUnavailableMessage(line));
+    if (login) return named(login, false);
+    const signedOut = lines.findLast(line => detectLoggedOut(line));
+    if (signedOut) return named(signedOut, true);
+    const error = lines.findLast(line => /\b(?:error|failed|refused|denied|cannot|could not|invalid|not found|required)\b/i.test(line) && !/^at\s/.test(line));
+    return error ? named(error, false) : null;
+  } catch { return null; }
 }
 /** The first fatal runtime error the run log's stderr reports after byte FROM, and where the log ends. */
 function fatalRuntimeError(log: string, from: number): { line: string | null; end: number } {

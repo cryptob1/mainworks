@@ -26,6 +26,8 @@ export interface ArchitectureEffects {
   postOverlays: (body: OverlayPost) => Promise<unknown>;
   /** GY-4980: file at most five investigator asks per pass for inferred links without a standing ruling. */
   investigate?: (body: { repository: string; revision: string }) => Promise<unknown>;
+  /** GY-5111: file at most three investigator asks per pass for internal components whose shape fingerprint has no brief and no brief in 24 h. */
+  brief?: (body: { repository: string; revision: string }) => Promise<unknown>;
 }
 
 export type GraphPost = { repository: string; revision?: string }
@@ -42,6 +44,7 @@ export interface OverlayPost { repository: string; host: string; overlays: Overl
 interface Saved { posted: string | null; document: ArchitectureDocument | null }
 const lastOverlays = new WeakMap<ArchitectureEffects, string>();
 const investigatedRevision = new WeakMap<ArchitectureEffects, string>();
+const briefedRevision = new WeakMap<ArchitectureEffects, string>();
 
 async function readSaved(file: string): Promise<Saved> {
   try { return JSON.parse(await readFile(file, 'utf8')) as Saved; }
@@ -147,6 +150,12 @@ async function architecturePass(cycle: Cycle) {
     try {
       const result = await effects.investigate({ repository: effects.repository, revision: next.document.revision }) as { asks?: unknown[] } | undefined;
       if (!result?.asks?.length) investigatedRevision.set(effects, next.document.revision);
+    } catch (error) { failure ??= error; }
+  }
+  if (effects.brief && next.document && briefedRevision.get(effects) !== next.document.revision && next.document.components.some(component => component.kind !== 'external')) {
+    try {
+      const result = await effects.brief({ repository: effects.repository, revision: next.document.revision }) as { asks?: unknown[] } | undefined;
+      if (!result?.asks?.length) briefedRevision.set(effects, next.document.revision);
     } catch (error) { failure ??= error; }
   }
   await overlayPass(cycle, effects, next.document, gitFor);

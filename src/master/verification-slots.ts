@@ -18,7 +18,7 @@ import { flockCommand } from '../flock.js';
  * plus `gateSlot` (GY-3450), atomic `slot-N` dirs with flock-locked `owner.json` and fair `queue/` (GY-3460).
  */
 
-export const slotsDirectoryVariable = 'MAINWORKS_VERIFICATION_SLOTS_DIR', projectVariable = 'MAINWORKS_HEAVY_JOB_PROJECT', heldVariable = 'MAINWORKS_VERIFICATION_SLOT_HELD';
+export const slotsDirectoryVariable = 'MAINWORKS_VERIFICATION_SLOTS_DIR', projectVariable = 'MAINWORKS_HEAVY_JOB_PROJECT', heldVariable = 'MAINWORKS_VERIFICATION_SLOT_HELD', verificationHostVariable = 'MAINWORKS_VERIFICATION_HOST';
 /** How many heavy jobs a host runs at once unless its `limit` file says otherwise. */
 export const defaultHeavyJobs = 2;
 /** The one lock directory every Mainworks project of this user shares: under the data directory, outside every repository. */
@@ -129,11 +129,11 @@ export interface AcquireOptions {
   onWait?: (line: string) => void;
   signal?: AbortSignal;
   pollMs?: number; firstSlot?: number; files?: number;
-  /** Wait while drained (`master drain`, GY-3304); deploy path (`reserved`, GY-3450) takes gateSlot first; a deploy (GY-4834) goes before the batch gate. */
+  /** Wait while drained (`master drain`, GY-3304); deploy path (`reserved`, GY-3450) takes gateSlot first; a deploy (GY-4834) goes before the batch gate, one queueing during its take included (GY-5224). */
   drainable?: boolean; reserved?: boolean | 'deploy';
   /** Sensors for strict-cap heat wait (GY-3446); `preferHost` tries build machines first (GY-4176). */
   hwmon?: string; preferHost?: boolean;
-  /** Test seam before reading the live queue (GY-4286). */
+  /** Test seam before reading the live queue (GY-4286), and before the post-take read of a non-deploy reserved take (GY-5224). */
   onBeforeQueueRead?: () => Promise<void> | void;
 }
 
@@ -460,6 +460,13 @@ export async function tryTakeHostTrialSlot(directory: string, label: string, pro
   }
   return null;
 }
+/** GY-5147 / GY-5187: while this machine's one-minute load is at or over its cores, take a ready, cool test machine's free trial slot; otherwise null. */
+export async function tryTakeOffloadHostTrialSlot(directory: string, label: string, project?: string, step?: string): Promise<(HeldSlot & { host: string }) | null> {
+  const local = readMachines(directory)?.[0];
+  return local?.cores && local.busy !== null && local.busy >= local.cores
+    ? tryTakeHostTrialSlot(directory, label, project, step).catch(() => null)
+    : null;
+}
 /** GY-3706: the shards `host` accepts at once — while busy cores plus placed shards and whole trials stay under cores less two. */
 export function hostShardRoom(directory: string, host: string): number {
   const machines = scaledMachines(directory);
@@ -663,6 +670,7 @@ export async function takeIdleSlot(directory: string, label: string, project?: s
 const queuedProjects = (directory: string) =>
   readdirSync(queueDirectory(directory)).sort().flatMap(name => { try { return [readFileSync(join(queueDirectory(directory), name), 'utf8')]; } catch { return []; } });
 const isDeploy = (name: string) => name.endsWith('-deploy');
+const deployQueued = async (directory: string) => (await liveWaiters(directory, false)).some(waiter => isDeploy(waiter.name));
 /** GY-3487, GY-3803, GY-4834: deploys go first, then other deploy-path waiters (`0-`); within each tier, oldest waiter whose project holds none, else oldest. */
 function admitted(waiters: { name: string; project: string }[], holders: string[], free: number) {
   const holding = new Map<string, number>();
@@ -712,9 +720,12 @@ export async function acquireVerificationSlot(options: AcquireOptions): Promise<
         notify('heat', `mainworks: ${options.label} waits: the host's strict heavy-job cap (until ${strict!.until}) starts nothing while the CPU ${heat.mean === null ? 'reads' : 'averages'} ${heat.celsius}C, ${trialHotCelsius}C or more`);
         await sleep(pollMs); continue;
       }
-      // GY-4834: the batch gate leaves the reserved slot to a waiting deploy.
-      const deployWaits = options.reserved && options.reserved !== 'deploy' && (await liveWaiters(options.directory, false)).some(waiter => isDeploy(waiter.name));
-      const reserved = options.reserved && !strict && !deployWaits ? await tryTake(options.directory, 1, owner, gateSlot) : null;
+      // GY-4834: the batch gate leaves the reserved slot to a waiting deploy. GY-5224: a deploy can queue while the gate takes that slot,
+      // so once the take holds it the take re-reads queue/ and steps back for the deploy.
+      const yieldsToDeploys = options.reserved === true;
+      const reserved = options.reserved && !strict && !(yieldsToDeploys && await deployQueued(options.directory))
+        ? await tryTake(options.directory, 1, owner, gateSlot, yieldsToDeploys ? async () => { await options.onBeforeQueueRead?.(); return !await deployQueued(options.directory); } : undefined)
+        : null;
       if (reserved) return reserved;
       const limit = options.slots ?? heavyJobLimit(options.directory);
       let holders = await running(options.directory), free = limit - holders.length, waiters: { name: string; project: string }[] = [];
@@ -755,9 +766,15 @@ async function tryAcquireSlot(options: AcquireOptions): Promise<HeldSlot | null>
 }
 
 /** Take a slot for `label` when this process runs in a Mainworks session and holds none yet, or null. Releases on exit. */
-export async function sessionVerificationSlot(label: string, environment: NodeJS.ProcessEnv = process.env, log?: (line: string) => void): Promise<HeldSlot | null> {
+export async function sessionVerificationSlot(label: string, environment: NodeJS.ProcessEnv = process.env, log?: (line: string) => void,
+  options: { offload?: boolean; local?: boolean } = {}): Promise<HeldSlot | null> {
   const directory = setting(slotsDirectoryVariable, environment);
   if (!directory || setting(heldVariable, environment)) return null;
+  if (options.offload) {
+    const remote = await tryTakeOffloadHostTrialSlot(directory, label, setting(projectVariable, environment), label);
+    if (remote) { process.once('exit', remote.release); return remote; }
+    if (options.local === false) return null;
+  }
   const held = await tryAcquireSlot({ directory, label, project: setting(projectVariable, environment), step: label, onWait: log, drainable: true, pollMs: envPollMs(environment) });
   if (held) process.once('exit', held.release);
   return held;
@@ -813,6 +830,12 @@ export function heavyCommand(command: string, args: string[], cwd = process.cwd(
   if (strict ? !/^(t|test)(:|$)/.test(script[0] ?? '') : !['test', 't'].includes(script[0]!) || script.length > 1) return false;
   return !existsSync(join(cwd, 'tests/helpers/run-tests.ts'));
 }
+/** GY-5187: whether a wrapped npm/pnpm command runs `test:affected`. */
+export function isAffectedTestCommand(command: string, args: string[]) {
+  if (command !== 'npm' && command !== 'pnpm') return false;
+  const words = args.filter(word => !word.startsWith('-')), script = ['run', 'run-script'].includes(words[0]!) ? words.slice(1) : words;
+  return script[0] === 'test:affected';
+}
 
 /** PATH without the wrapper directory, so the wrapper runs the real command. */
 export const pathWithout = (path: string | undefined, directory: string) => (path ?? '').split(delimiter).filter(entry => entry && resolve(entry) !== resolve(directory)).join(delimiter);
@@ -851,10 +874,10 @@ export function withVerificationPath(harness: Record<string, string>, launch: Re
   return merged;
 }
 
-/** The wrapper's plan for one command: real executable, unwrapped PATH, and whether it is a heavy job. */
+/** The wrapper's plan for one command: real executable, unwrapped PATH, whether it is a heavy job or test:affected, and whether a session's slot directory is set. */
 export function wrappedCommand(command: string, args: string[], environment: NodeJS.ProcessEnv = process.env) {
   const path = pathWithout(environment.PATH, verificationBin), directory = setting(slotsDirectoryVariable, environment);
-  return { real: onPathOf(command, path), path, heavy: heavyCommand(command, args, process.cwd(), !!directory && !!readStrictCap(directory)) };
+  return { real: onPathOf(command, path), path, session: !!directory, heavy: heavyCommand(command, args, process.cwd(), !!directory && !!readStrictCap(directory)), affected: isAffectedTestCommand(command, args) };
 }
 
 /** The label a worker verification's heavy job holds its slot under. */

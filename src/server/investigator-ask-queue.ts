@@ -21,6 +21,8 @@ export interface InvestigatorAskJob {
   repository: string | null;
   head: string;
   question: string;
+  /** GY-5113: the repository digest the request starts with, or null when no knowledge base is stored. */
+  knowledgeDigest?: string | null;
   explicitKind: string | null;
   boundSeconds: number;
   candidates: InvestigatorCandidate[];
@@ -81,8 +83,11 @@ const architectureJob = (ask: AskView, host: string, candidates: InvestigatorAsk
   id: ask.id, host: ask.host ?? host, work: null, repository: ask.repository, head: ask.revision, question: ask.question, explicitKind: null, boundSeconds: 600, candidates,
 });
 
-/** Delegate an investigator ask to an active unconfined host coordinator when one is polling; else return `{ delegated: false }` so standalone callers fall back locally. */
-export async function dispatchInvestigatorAsk(services: Services, actor: Principal, id: string, body: unknown) {
+/**
+ * Delegate an investigator ask to an active unconfined host coordinator when one is polling; else return `{ delegated: false }` so standalone callers fall back locally.
+ * Either road carries `knowledgeDigest` — the digest `mainworks map` prints, read by the route from the knowledge base the Map shows (GY-5113); an ask needs no knowledge base, so null adds nothing.
+ */
+export async function dispatchInvestigatorAsk(services: Services, actor: Principal, id: string, body: unknown, knowledgeDigest: string | null = null) {
   demand(!['reader', 'reporter'].includes(actor.role), 'A viewer reads items; ask a worker or the master to ask', 403);
   const input = askSchema.parse(body);
   const work = (await services.engine.store.pool.query(
@@ -93,7 +98,7 @@ export async function dispatchInvestigatorAsk(services: Services, actor: Princip
 
   const state = stateFor(services);
   const targetHost = activeHost(state, input.host);
-  if (!targetHost) return { delegated: false as const };
+  if (!targetHost) return { delegated: false as const, knowledgeDigest };
 
   const { candidates } = await services.agentRegistry.investigatorCandidates(actor, targetHost);
   const boundSeconds = input.boundSeconds ?? 600;
@@ -104,6 +109,7 @@ export async function dispatchInvestigatorAsk(services: Services, actor: Princip
     repository: null,
     head: input.head,
     question: input.question,
+    knowledgeDigest,
     explicitKind: input.explicitKind ?? null,
     boundSeconds,
     candidates,

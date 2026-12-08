@@ -11,7 +11,8 @@ import { selectFleetSession } from '../src/fleet.js';
 import { startHeadlessWorker, spawnHeadless, workerRunsDirectory } from '../src/headless-session.js';
 import { liveRun } from '../src/runner/registry.js';
 import { runFiles } from '../src/runner/pi.js';
-import { startLoginHomeServer, createLoginHomeClient, ensureLoginHomeTokenFile } from '../src/login-home.js';
+import { createLoginHomeClient, ensureLoginHomeTokenFile } from '../src/login-home.js';
+import { startLoginHomeServer } from '../src/login-home-service.js';
 import type { Principal } from '../src/model.js';
 import { registryApplyFixture } from './helpers/registry-fixture.js';
 

@@ -1,244 +1,274 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, readlink, realpath, stat, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { cliCheckout } from './helpers/cli-checkout.js';
-import { temporaryDirectory } from './helpers/temp-dirs.js';
-import { cliReleasePath, publishCliRelease } from '../src/install/cli-release.js';
-import { legacyName } from "../bin/legacy-names.mjs";
-
-// The release publisher is also the watch upgrader's checkout port. The old release
-// stays loadable while the installed launcher switches to the new command.
-test('unit:old-name-install-migrates — publishing a release replaces the installed command without changing credentials', async () => {
-  const install = await temporaryDirectory('old-name-install');
-  const source = await temporaryDirectory('old-name-source');
-  const pinned = await cliCheckout('bf767934126052b8d8e0258d4d3ce992e54a4036', 'before-name-migration');
-  const previous = await import(pathToFileURL(join(pinned.root, 'src/install/cli-release.ts')).href);
-  const old = previous.cliReleasePath(install, 'a'.repeat(40));
-  await mkdir(join(old, 'bin'), { recursive: true });
-  await writeFile(join(old, 'bin', `${legacyName}.mjs`), '#!/usr/bin/env node\nconsole.log("old");\n');
-  await previous.publishCliRelease(install, source, 'a'.repeat(40));
-  assert.ok(await readlink(join(install, 'bin', `${legacyName}.mjs`)), 'the old publisher wrote the installed launcher');
-  const credential = join(install, 'worker.token');
-  await writeFile(credential, 'fixture-worker-token', { mode: 0o600 });
-  const next = cliReleasePath(install, 'b'.repeat(40));
-  await mkdir(join(next, 'bin'), { recursive: true });
-  await writeFile(join(next, 'bin', 'mainworks.mjs'), '#!/usr/bin/env node\nconsole.log("new");\n');
-  await publishCliRelease(install, source, 'b'.repeat(40));
-  assert.match(await readlink(join(install, 'bin', 'mainworks.mjs')), /mainworks\.mjs$/);
-  assert.equal((await stat(credential)).mode & 0o777, 0o600);
-});
-
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { cp, readFile, symlink } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { existsSync, lstatSync, readlinkSync } from 'node:fs';
+import { chmod, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { main } from '../src/cli/index.js';
+import type { Principal } from '../src/model.js';
 import { useTestStore } from './helpers/test-store.js';
-import { git, gitRepo } from './helpers/git-repo.js';
-import { api, apiOk } from './helpers/api.js';
-import { loopConfigWithToken } from './helpers/loop-fixture.js';
-import { gitRunnerFor } from '../src/merge-writer/local-observation.js';
-import { mergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
-import { mergeOne } from '../src/merge-writer/executor.js';
-import { defaultChildRun } from '../src/child-runner.js';
-import { checkoutRepositoryPolicy, repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
-import type { Engine } from '../src/engine.js';
-import type { Work } from '../src/model.js';
+import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { cliCheckout } from './helpers/cli-checkout.js';
+import { gitRepo } from './helpers/git-repo.js';
+import { withEnv } from './helpers/env.js';
+import { loadMasterConfig } from '../src/master/config.js';
+import { legacyName, legacyPrefix } from '../bin/legacy-names.mjs';
+import { readInstallUnits } from '../src/install/units.js';
+import { installDirectory } from '../src/install/secrets.js';
+import { stateDirectory } from '../src/install/layout.js';
+import { ensureTrialImage } from '../src/install/trial-image.js';
+import { trialContainerImage } from '../src/merge-writer/trial-container.js';
+import { trialAppArmorProfileText } from '../src/merge-writer/trial-apparmor.js';
+import { migrateOldNames } from '../src/install/old-name-migration.js';
 
-const owner = { id: 'owner', role: 'admin' as const }, worker = { id: 'builder', role: 'worker' as const };
-const ownerToken = 'a'.repeat(40), workerToken = 'w'.repeat(40), loopToken = 'l'.repeat(40);
-let engine: Engine, url: string;
-useTestStore('old-name-upgrade', { repository: 'owner/project', credentials: [
-  { ...owner, token: ownerToken }, { ...worker, token: workerToken }, { id: 'loop', role: 'coordinator', token: loopToken },
-] }, ctx => { engine = ctx.engine; url = ctx.url; });
+// GY-5239: an install laid out under the old name upgrades to the Mainworks names with no owner
+// action. The fixture is written by the old release's own writers (master setup, the units record,
+// the Compose bundle), run from a pinned checkout, and as older installs wrote it elsewhere (the
+// loop unit with the old variables, ~/.local/bin/<old name>, a loaded old trial AppArmor profile and
+// an old trial image holding /etc/<old name>-trial). Docker, systemd, sudo and apparmor_parser
+// are stand-ins that keep their state in files; the control plane, the CLI and the migration are real.
+const exec = promisify(execFile);
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
+const token = `${coordinator.id}-token-${'x'.repeat(32)}`;
+const repository = fileURLToPath(new URL('..', import.meta.url));
+const oldLauncher = join(repository, 'bin', `${legacyName}.mjs`);
+let url: string;
+/** Managed worktrees need durable storage, which the system temporary directory may not be. */
+const durable = async () => { const dir = join(process.cwd(), '.mainworks'); await mkdir(dir, { recursive: true }); return dir; };
 
-// This fixture runs the pinned publisher and setup writers, then the current publisher
-// used by upgrade --watch. Work enters through the installed CLI and lands through the
-// production merge writer; no work item, observation or delivery row is inserted by the test.
-test('unit:old-name-install-migrates — a pinned install upgrades its generated commands and creates and lands work', { timeout: 300_000 }, async () => {
-  const scratch = await temporaryDirectory('pinned-name-upgrade');
-  const home = join(scratch, 'home'), install = join(home, '.config', legacyName, 'owner-project');
-  const project = join(scratch, 'project');
-  await gitRepo({ root: project, files: { 'README.md': '# Fixture\n' } });
-  const origin = join(scratch, 'origin.git');
-  git(project, 'init', '--bare', '-q', origin);
-  git(project, 'remote', 'add', 'origin', origin);
-  git(project, 'push', '-qu', 'origin', 'main');
-  git(project, 'remote', 'set-url', 'origin', 'https://github.com/owner/project.git');
-  engine.gitRunner = gitRunnerFor(project);
-  const pinned = await cliCheckout('bf767934126052b8d8e0258d4d3ce992e54a4036', 'pinned-installed-source');
-  const previous = await import(pathToFileURL(join(pinned.root, 'src/install/cli-release.ts')).href);
-  const previousSetup = await import(pathToFileURL(join(pinned.root, 'src/master/config.ts')).href);
-  const previousUnits = await import(pathToFileURL(join(pinned.root, 'src/install/loop-unit.ts')).href);
-  const repository = new URL('..', import.meta.url).pathname;
-  const materialize = async (target: string, source: string) => {
-    await mkdir(target, { recursive: true });
-    await cp(join(source, 'bin'), join(target, 'bin'), { recursive: true });
-    await cp(join(source, 'package.json'), join(target, 'package.json'));
-    await symlink(join(source, 'src'), join(target, 'src'));
-    await symlink(join(repository, 'node_modules'), join(target, 'node_modules'));
-  };
-  const old = previous.cliReleasePath(install, 'a'.repeat(40));
-  await materialize(old, pinned.root);
-  await previous.publishCliRelease(install, project, 'a'.repeat(40));
-  const oldLauncher = join(install, 'bin', `${legacyName}.mjs`);
-  const setup = await previousSetup.setupMaster(project, { url, token: loopToken, cliPath: join(old, 'bin', `${legacyName}.mjs`), credentialDirectory: join(install, 'tokens') });
-  const units = await previousUnits.installLoopSupervisor({ root: project, cliPath: oldLauncher, repository: 'owner/project', intervalSeconds: 20, execPath: process.execPath, installDir: install }, { home, temporaryDirectories: [join(home, 'volatile')], run: () => '' });
-  assert.equal(units.refused, null);
-  const masterFile = join(project, `.${legacyName}`, 'master.json');
-  const before = JSON.parse(await readFile(masterFile, 'utf8'));
-  const credentials = await readFile(before.credentialFile, 'utf8');
-  assert.equal((await stat(before.credentialFile)).mode & 0o777, 0o600);
-  assert.ok(setup);
+useTestStore('old-name-install-migrates', { storeOptions: { migrated: true }, credentials: [{ ...coordinator, token }] }, ctx => { url = ctx.url; });
 
-  const next = cliReleasePath(install, 'b'.repeat(40));
-  await materialize(next, repository);
-  // Use the fixture's unit directory without changing the runner's own HOME.
-  const { migrateInstalledCommands } = await import("../bin/legacy-names.mjs");
-  await publishCliRelease(install, project, 'b'.repeat(40));
-  await migrateInstalledCommands(install, [project], join(home, '.config', 'systemd', 'user'));
-  const after = JSON.parse(await readFile(join(project, '.mainworks', 'master.json'), 'utf8'));
-  assert.equal(after.cliPath, join(install, 'bin', 'mainworks.mjs'));
-  assert.equal(await readFile(before.credentialFile, 'utf8'), credentials);
-  assert.equal((await stat(before.credentialFile)).mode & 0o777, 0o600);
-  const unit = await readFile(join(home, '.config', 'systemd', 'user', `${legacyName}-master-owner-project.service`), 'utf8');
-  assert.ok(unit.includes(`${install}/bin/mainworks.mjs`), 'the installed service now invokes the current command');
-  assert.ok(!unit.includes(`/bin/${legacyName}.mjs`));
-  // Repeating the migration neither regenerates credentials nor changes the installed pointer.
-  const pointer = await readlink(join(install, 'bin', 'mainworks.mjs'));
-  await migrateInstalledCommands(install, [project], join(home, '.config', 'systemd', 'user'));
-  assert.equal(await readlink(join(install, 'bin', 'mainworks.mjs')), pointer);
-  assert.equal(await readFile(before.credentialFile, 'utf8'), credentials);
-
-  const exec = promisify(execFile), launcher = join(install, 'bin', 'mainworks.mjs');
-  const clean = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('MAINWORKS_') && !name.startsWith(legacyName.toUpperCase() + '_')));
-  const cli = async (token: string, cwd: string, ...args: string[]) => JSON.parse((await exec(process.execPath, [launcher, ...args], { cwd, env: { ...clean, HOME: home, MAINWORKS_URL: url, MAINWORKS_TOKEN: token } })).stdout);
-  const input = join(scratch, 'work.json');
-  await writeFile(input, JSON.stringify({ type: 'chore', title: 'Work after upgrading', why: 'Keep an existing installation working.', simplest: 'Write one version file.', criteria: [{ id: 'AC-1', text: 'Version file exists', proofs: ['unit:version', 'e2e:migrated-install'] }] }));
-  const created = await cli(ownerToken, project, 'create', input) as Work;
-  const refusal = await api(url, workerToken, `work/${created.id}/ready`, { body: {} });
-  assert.equal(refusal.status, 403, 'upgrading preserves principal enforcement');
-  await apiOk(url, ownerToken, `work/${created.id}/ready`, { body: {} });
-  const claimed = await cli(workerToken, project, 'claim', created.key) as Work;
-  const workspace = await temporaryDirectory('upgraded-work', scratch), branch = `mainworks/${created.key.toLowerCase()}-${claimed.epoch}`;
-  await engine.execute(worker, 'workspace', created.id, { epoch: claimed.epoch, host: 'test-host', path: workspace, branch }, randomUUID());
-  git(project, 'worktree', 'add', '-qb', branch, workspace, 'origin/main');
-  await writeFile(join(workspace, 'version.txt'), 'v1\n');
-  await mkdir(join(workspace, 'e2e/cases'), { recursive: true });
-  await writeFile(join(workspace, 'e2e/cases/migrated-install.json'), JSON.stringify({ id: 'migrated-install', title: 'Upgraded install', target: 'any', steps: [{ kind: 'command', name: 'version exists', run: 'test -s version.txt' }] }));
-  git(workspace, 'add', '.'); git(workspace, 'commit', '-qm', 'work after upgrading\n\nAC-1 — met: version.txt is committed and the e2e case checks it exists.');
-  await cli(workerToken, workspace, 'complete', created.key, String(claimed.epoch), '--head', git(workspace, 'rev-parse', 'HEAD'));
-  const policy = repositoryPolicy();
-  setRepositoryPolicy({ ...policy, e2e: { ...policy.e2e, pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
-  try {
-    const { config } = await loopConfigWithToken('upgraded-merge', { url, repository: 'owner/project', hostId: 'test-host', run: { mergeWriter: { deployKeyFile: join(scratch, 'unused-local-key') } } });
-    git(project, 'config', `url.${origin}.insteadOf`, 'https://github.com/owner/project.git');
-    const writer = mergeWriterReads(config, project, defaultChildRun, { base: scratch, record: (work, event) => apiOk(url, loopToken, `work/${work.id}/merge-record`, { body: event }) });
-    assert.equal((await mergeOne(writer, (await engine.store.workItem(created.id))!)).outcome, 'merged');
-    const delivered = (await engine.store.workItem(created.id))!;
-    assert.equal(git(project, '--git-dir', origin, 'rev-parse', 'main'), delivered.delivery!.mergeSha);
-    assert.equal(git(project, '--git-dir', origin, 'show', 'main:version.txt'), 'v1');
-    git(project, 'config', '--unset', `url.${origin}.insteadOf`);
-    assert.equal((await cli(ownerToken, project, 'status', created.key)).key, created.key);
-  } finally { setRepositoryPolicy(policy); }
-});
-
-import { existsSync } from 'node:fs';
-
-test('unit:old-name-install-migrates — the pinned upgrader can invoke its old path after the new release install hook, without publishing that command', async () => {
-  const pinned = await cliCheckout('bf767934126052b8d8e0258d4d3ce992e54a4036', 'pinned-upgrade-driver');
-  const current = new URL('..', import.meta.url).pathname;
-  const { root } = await gitRepo({ label: 'upgrade-handover' });
-  await cp(join(current, 'bin'), join(root, 'bin'), { recursive: true });
-  await cp(join(current, 'package.json'), join(root, 'package.json'));
-  await symlink(join(current, 'src'), join(root, 'src'));
-  await symlink(join(current, 'node_modules'), join(root, 'node_modules'));
-  const run = promisify(execFile);
-  const legacyEntry = join(root, 'bin', `${legacyName}.mjs`);
-  await run('npm', ['run', 'postinstall'], { cwd: root });
-  assert.equal(existsSync(legacyEntry), false, 'ordinary installs never create the retired entry');
-  const { liveEffects } = await import(pathToFileURL(join(pinned.root, 'src/cli/upgrade.ts')).href);
-  // The real pinned upgrader records its next release before checkout and npm ci.
-  await liveEffects({}, join(root, `.${legacyName}`, 'upgrade.json')).record({ previous: { version: 'old' }, target: { revision: 'b'.repeat(40) }, rollback: 'restore the preceding release' });
-  await run('npm', ['run', 'postinstall'], { cwd: root });
-  const help = await run(process.execPath, [legacyEntry, '--help'], { cwd: root });
-  assert.match(help.stdout, /^Mainworks /);
-  assert.match(help.stdout, /Usage: mainworks COMMAND/);
-  assert.equal(git(root, 'check-ignore', `bin/${legacyName}.mjs`), `bin/${legacyName}.mjs`, 'the temporary handover is generated state, not source');
-  const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
-  assert.deepEqual(Object.keys(manifest.bin), ['mainworks']);
-  const once = await readFile(legacyEntry, 'utf8');
-  await run('npm', ['run', 'postinstall'], { cwd: root });
-  assert.equal(await readFile(legacyEntry, 'utf8'), once, 'retrying npm ci keeps the same handover');
-});
-
-import { spawn, type ChildProcess } from 'node:child_process';
-import { once } from 'node:events';
-import { freePort } from './helpers/http-server.js';
-import { until } from './helpers/until.js';
-import { legacyPrefix } from '../bin/legacy-names.mjs';
-
-test('unit:old-name-install-migrates — the pinned local installer keeps its database and authenticated writes across upgrade', { timeout: 240_000 }, async () => {
-  const pinned = await cliCheckout('bf767934126052b8d8e0258d4d3ce992e54a4036', 'pinned-local-installer');
-  const previous = await import(pathToFileURL(join(pinned.root, 'src/install/index.ts')).href);
-  const previousHarness = await import(pathToFileURL(join(pinned.root, 'tests/install-harness.ts')).href);
-  const fixture = await previousHarness.harness({ provider: 'local' });
-  await writeFile(join(fixture.root, `${legacyName}.json`), JSON.stringify({ e2e: { serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } }));
-  const unitDirectory = await temporaryDirectory('migration-local-units');
-  const port = await freePort();
-  const supervisor = { systemd: { unitDirectory }, reason: null, systemctl: async () => 'inactive\n', detach: async () => { throw new Error('systemd expected'); }, kill: async () => {} };
-  let child: ChildProcess | undefined;
-  let output = '';
-  const stop = async () => {
-    if (child && child.exitCode === null && child.signalCode === null) {
-      const exited = once(child, 'exit'); child.kill('SIGTERM'); await exited;
+/** The stand-in commands: each a Node script reading and writing STATE (JSON) and appending its argv to LOG. */
+async function standIns(bin: string, state: string, log: string, root: string) {
+  const script = (body: string) => `#!${process.execPath}
+import fs from 'node:fs';
+import { basename } from 'node:path';
+const args = process.argv.slice(2), state = JSON.parse(fs.readFileSync(${JSON.stringify(state)}, 'utf8'));
+fs.appendFileSync(${JSON.stringify(log)}, basename(process.argv[1]) + ' ' + args.join(' ') + '\\n');
+const save = () => fs.writeFileSync(${JSON.stringify(state)}, JSON.stringify(state));
+const stdin = () => { try { return fs.readFileSync(0, 'utf8'); } catch { return ''; } };
+${body}`;
+  const files: Record<string, string> = {
+    docker: script(`
+const old = ${JSON.stringify(legacyName)}, images = state.images, image = args.find(a => a in images);
+if (args[0] === 'image' && args[1] === 'ls') { console.log(Object.keys(images).join('\\n')); process.exit(0); }
+if (args[0] === 'image' && args[1] === 'inspect') { if (image && args.includes('--format')) console.log(state.users[image] ?? ''); process.exit(image ? 0 : 1); }
+if (args[0] === 'tag') { if (!(args[1] in images)) process.exit(1); images[args[2]] = images[args[1]]; state.users[args[2]] = state.users[args[1]]; save(); process.exit(0); }
+if (args[0] === 'run') {
+  if (!image) process.exit(125);
+  const probe = /test -e (\\S+) && test ! -e (\\S+)/.exec(args.at(-1));
+  process.exit(probe ? (images[image].includes(probe[1]) && !images[image].includes(probe[2]) ? 0 : 1) : 0);
+}
+if (args[0] === 'build') {
+  // Each RUN runs as the current USER: one that is not root cannot write under /etc or /opt.
+  const lines = stdin().trim().split('\\n'), from = /^FROM (\\S+)$/.exec(lines[0])[1], paths = images[from];
+  if (!paths) process.exit(1);
+  let user = state.users[from] ?? '', made = [];
+  for (const line of lines.slice(1)) {
+    if (line.startsWith('USER ')) user = line.slice(5);
+    else if (line.startsWith('RUN ')) {
+      if (user && user !== 'root') { if (!/; true$/.test(line)) process.exit(1); continue; }
+      made = paths.filter(p => p.includes('/' + old + '-')).map(p => p.replace('/' + old + '-', '/mainworks-'));
     }
-    child = undefined;
+  }
+  const tag = args[args.indexOf('--tag') + 1];
+  images[tag] = [...paths, ...made]; state.users[tag] = user;
+  save(); process.exit(0);
+}
+process.exit(1);`),
+    systemctl: script(`
+// The migrating process runs in state.self: once that unit's stop is queued it is ended, so a call
+// it makes after that never happens and is only recorded in state.afterEnd.
+if (state.ended) { state.afterEnd.push(args.slice(1).join(' ')); save(); process.exit(0); }
+const [verb, ...rest] = args.slice(1), names = rest.filter(a => !a.startsWith('--'));
+const unit = name => state.units[name] ??= { enabled: false, active: false };
+if (verb === 'is-enabled') { const u = unit(names[0]); console.log(u.enabled ? 'enabled' : 'disabled'); process.exit(u.enabled ? 0 : 1); }
+if (verb === 'is-active') { const u = unit(names[0]); console.log(u.active ? 'active' : 'inactive'); process.exit(u.active ? 0 : 3); }
+for (const name of names) {
+  if (verb === 'enable') unit(name).enabled = true;
+  if (verb === 'disable') unit(name).enabled = false;
+  if (verb === 'start') unit(name).active = true;
+  if (verb === 'stop') {
+    unit(name).active = false;
+    // What the install reads at the moment the old unit (which may be running this) is stopped.
+    const read = file => { try { return JSON.parse(fs.readFileSync(${JSON.stringify(root)} + '/.mainworks/' + file, 'utf8')); } catch { return null; } };
+    state.atStop[name] = { master: read('units.json')?.master ?? null, cliPath: read('master.json')?.cliPath ?? null, loaded: [...state.loaded] };
+  }
+}
+if (verb === 'stop' && names.includes(state.self)) state.ended = true;
+save();`),
+    sudo: script(`
+const [command, ...rest] = args.slice(1);
+if (command === 'true') process.exit(0);
+if (command === 'tee') { fs.writeFileSync(rest[0], stdin()); process.exit(0); }
+if (command === 'apparmor_parser') { state.loaded.push(/^profile (\\S+)/m.exec(fs.readFileSync(rest.at(-1), 'utf8'))[1]); save(); process.exit(0); }
+process.exit(1);`),
   };
-  const directory = join(fixture.configHome, 'owner-project');
-  const url = `http://127.0.0.1:${port}`;
-  const start = async (source: string) => {
-    source = await realpath(source);
-    output = '';
-    const env = { ...process.env };
-    for (const key of Object.keys(env)) if (key.startsWith('MAINWORKS_') || key.startsWith(`${legacyPrefix}_`)) delete env[key];
-    child = spawn(process.execPath, ['--import', 'tsx', join(source, 'src/install/local-runtime.ts'), directory], { cwd: source, env, stdio: ['ignore', 'pipe', 'pipe'] });
-    child.stdout!.on('data', chunk => { output += chunk; }); child.stderr!.on('data', chunk => { output += chunk; });
-    await until(async () => {
-      if (child!.exitCode !== null) throw new Error(`runtime exited ${child!.exitCode}: ${output}`);
-      return fetch(`${url}/healthz`).then(r => r.ok, () => false);
-    }, 'the installed runtime serves its existing database', 60_000, 250);
-  };
-  try {
-    const session = await previous.prepareInstall(fixture.root, { repository: 'owner/project', provider: 'local', port }, { ...fixture.deps, localSupervisor: supervisor }, 'apply');
-    assert.equal(checkoutRepositoryPolicy(fixture.root).e2e.serve?.command, 'true', 'the new reader preserves the managed repository’s old policy');
-    await previous.materializeInstall(session);
-    await session.adapter.provision(session.context, await session.adapter.observe(session.context));
-    await session.adapter.setEnv(session.context, previous.coreEnv(session));
-    await session.adapter.deploy(session.context);
-    const file = join(directory, 'local-server.json');
-    const environment = JSON.parse(await readFile(file, 'utf8'));
-    const admin = JSON.parse(environment[`${legacyPrefix}_PRINCIPALS`]).find((p: any) => p.role === 'admin');
-    assert.equal(new URL(environment.DATABASE_URL).pathname, `/${legacyName}`);
-    await start(pinned.root);
-    const created = await until(async () => {
-      const response = await api(url, admin.token, 'work', { body: { type: 'chore', title: 'Survives the name migration', why: 'Keep installed data', simplest: 'Upgrade the runtime', criteria: [{ id: 'AC-1', text: 'Retained', proofs: ['unit:retained', 'e2e:create-work-item'] }] } });
-      return response.status === 503 ? null : response;
-    }, 'the pinned runtime accepts a real write', 30_000, 250);
-    assert.equal(created.status, 200, JSON.stringify(created.body));
-    await stop();
-    await start(new URL('..', import.meta.url).pathname);
-    const work = await apiOk(url, admin.token, `work/${created.body.key}`);
-    assert.equal(work.title, 'Survives the name migration');
-    const refused = await api(url, 'invalid-token', 'work', { body: { title: 'Unauthorized' } });
-    assert.equal(refused.status, 401);
-    assert.equal(JSON.parse(await readFile(file, 'utf8')).DATABASE_URL, environment.DATABASE_URL);
-    assert.equal((await stat(file)).mode & 0o777, 0o600);
-    await stop();
-    await start(new URL('..', import.meta.url).pathname);
-    assert.equal((await apiOk(url, admin.token, `work/${created.body.key}`)).title, work.title);
-    await stop();
-    await assert.rejects(start(pinned.root), /newer than this release supports/, 'a rollback cannot silently reapply the older schema');
-  } finally { await stop(); await fixture.cleanup(); }
+  for (const [name, text] of Object.entries(files)) { await writeFile(join(bin, name), text); await chmod(join(bin, name), 0o755); }
+}
+
+test('unit:old-name-install-migrates — an install under the old names moves to the Mainworks names on its next start, keeps credentials 0600, then starts its loop, runs a trial and serves its dashboard; a second run changes nothing', async () => {
+  const home = await temporaryDirectory('old-name-home'), root = await temporaryDirectory('old-name-checkout');
+  const bin = await temporaryDirectory('old-name-bin', await durable()), state = join(home, 'stand-in-state.json'), log = join(home, 'stand-in.log');
+  const apparmor = join(home, 'apparmor.d'), units = join(home, '.config', 'systemd', 'user');
+  await Promise.all([bin, apparmor, units, join(home, '.local', 'bin')].map(dir => mkdir(dir, { recursive: true })));
+  await standIns(bin, state, log, root);
+  const clean = Object.fromEntries(Object.entries(process.env).filter(([name]) => !new RegExp(`^(${legacyPrefix}|MAINWORKS)_`).test(name)));
+  // The control plane serves from the small fixture checkout, not this repository, whose git reads its status answer would wait on.
+  const env = { HOME: home, XDG_CONFIG_HOME: undefined, PATH: `${bin}:${process.env.PATH}`, MAINWORKS_APPARMOR_DIRECTORY: apparmor, MAINWORKS_REPOSITORY_ROOT: root, [`${legacyPrefix}_REPOSITORY_ROOT`]: undefined, [`${legacyPrefix}_CONFIG_HOME`]: undefined, MAINWORKS_CONFIG_HOME: undefined, MAINWORKS_TRIAL_IMAGE: undefined };
+  await withEnv(env, async () => {
+    // The old release's own writers lay the fixture out, from a pinned checkout of this repository.
+    const pinned = await cliCheckout('bf767934126052b8d8e0258d4d3ce992e54a4036', 'old-name-writers');
+    const at = (path: string) => import(pathToFileURL(join(pinned.root, path)).href);
+    const previous = { config: await at('src/master/config.ts'), units: await at('src/install/units.ts'), adapters: await at('src/install/adapters.ts'), layout: await at('src/install/layout.ts') };
+    // --- The old layout ---
+    const { git } = await gitRepo({ root, files: { 'README.md': 'Fixture.\n' } });
+    git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
+    const oldConfig = join(home, '.config', legacyName), oldInstall = join(oldConfig, 'owner-project');
+    const credentials = join(oldInstall, 'credentials');
+    await mkdir(credentials, { recursive: true, mode: 0o700 });
+    await previous.config.setupMaster(root, { url, token, cliPath: oldLauncher, credentialDirectory: credentials, run: { worktreeRoot: await temporaryDirectory('old-name-checkouts', await durable()) } });
+    await previous.units.recordInstallUnits(root, previous.units.perInstallUnits('owner/project'));
+    git('add', '-A'); git('-c', 'user.name=o', '-c', 'user.email=o@example.invalid', 'commit', '-qm', 'onboarding');
+    assert.equal(git('status', '--porcelain'), '');
+    assert.equal(previous.layout.stateDirectory(root), join(root, `.${legacyName}`), 'the old release keeps its state under the old name');
+    assert.equal(stateDirectory(root), join(root, `.${legacyName}`), 'the new release reads an existing state directory where it is until the move');
+    await writeFile(join(oldInstall, 'install.json'), JSON.stringify({ version: 1, installId: 'owner-project', repository: 'owner/project', provider: 'compose', baseBranch: 'main', url }), { mode: 0o600 });
+    await writeFile(join(oldInstall, 'cli-path'), `${oldLauncher}\n`, { mode: 0o600 });
+    const compose = join(oldInstall, 'compose');
+    await mkdir(compose, { recursive: true });
+    const bundle = previous.adapters.composeBundle({ installId: 'owner-project', workdir: compose, image: `${legacyName}-local:owner-project`, port: 4310, databasePassword: 'p'.repeat(24) }, [{ name: `${legacyPrefix}_URL`, value: url }]);
+    for (const file of bundle) { await mkdir(dirname(file.path), { recursive: true }); await writeFile(file.path, file.content, { mode: file.mode }); }
+    const loop = `${legacyName}-master-owner-project.service`, deploy = `${legacyName}-deploy-owner-project.service`;
+    await writeFile(join(units, loop), `[Service]\nWorkingDirectory=${root}\nEnvironment=${legacyPrefix}_CONFIG_HOME=${oldConfig}\nExecStart=${process.execPath} ${oldLauncher} master run\nRestart=always\n`);
+    await writeFile(join(units, deploy), `[Service]\nWorkingDirectory=${root}\nExecStart=${process.execPath} ${oldLauncher} master deploy watch\n`);
+    await writeFile(join(units, `${legacyName}-herdr.service`), `[Service]\nExecStart=/usr/bin/herdr server\n`);
+    await writeFile(join(home, '.local', 'bin', legacyName), `#!/bin/sh\nexec ${process.execPath} ${oldLauncher} "$@"\n`, { mode: 0o755 });
+    await writeFile(join(apparmor, `${legacyName}-trial`), trialAppArmorProfileText);
+    await writeFile(state, JSON.stringify({
+      images: { [`${legacyName}-trial:local`]: [`/etc/${legacyName}-trial`, `/opt/${legacyName}-browsers`, `/opt/${legacyName}-hard-math-oracle`], [`${legacyName}-local:owner-project`]: [] },
+      users: { [`${legacyName}-trial:local`]: 'node' },
+      atStop: {},
+      // The upgrade runs as upgrade --watch in the deploy unit, the first of the two in directory order.
+      self: deploy, ended: false, afterEnd: [],
+      units: { [loop]: { enabled: true, active: true }, [deploy]: { enabled: true, active: true }, [`${legacyName}-herdr.service`]: { enabled: true, active: true } },
+      loaded: [`${legacyName}-trial`],
+    }));
+    const tokenFile = (await previous.config.loadMasterConfig(root)).credentialFile;
+    assert.ok(tokenFile.startsWith(credentials), 'the coordinator credential lives in the old config directory');
+    assert.equal((await stat(tokenFile)).mode & 0o777, 0o600);
+
+    // --- The upgrade: the next start of the CLI from the checkout, with no owner step ---
+    const cwd = process.cwd();
+    process.chdir(root);
+    try { await main(['lead', 'guide']); } finally { process.chdir(cwd); }
+
+    // Config and credentials directory, state directory: moved, the old names left as links.
+    const newConfig = join(home, '.config', 'mainworks');
+    assert.equal(readlinkSync(oldConfig), 'mainworks');
+    assert.equal(readlinkSync(join(root, `.${legacyName}`)), '.mainworks');
+    assert.equal(installDirectory('owner-project'), join(newConfig, 'owner-project'));
+    assert.equal(stateDirectory(root), join(root, '.mainworks'));
+    const config = await loadMasterConfig(root);
+    assert.equal(config.credentialFile, tokenFile.replace(oldConfig, newConfig), 'master.json names the moved credential');
+    assert.equal(config.cliPath, join(repository, 'bin', 'mainworks.mjs'), 'master.json invokes the mainworks command');
+    assert.equal((await stat(config.credentialFile)).mode & 0o777, 0o600, 'credentials stay 0600');
+    assert.equal((await stat(join(newConfig, 'owner-project', 'compose', 'server.env'))).mode & 0o777, 0o600);
+    assert.equal((await readFile(join(newConfig, 'owner-project', 'cli-path'), 'utf8')).trim(), join(repository, 'bin', 'mainworks.mjs'));
+    assert.equal(git('status', '--porcelain'), '', 'the moved state directory and its link stay out of Git');
+
+    // Units: the loop and deploy units run under the new names, rewritten; the old ones are stopped.
+    const stand = JSON.parse(await readFile(state, 'utf8'));
+    assert.ok(!existsSync(join(units, loop)) && !existsSync(join(units, deploy)));
+    assert.deepEqual(readInstallUnits(root, units, home).master, 'mainworks-master-owner-project.service');
+    const loopUnit = await readFile(join(units, 'mainworks-master-owner-project.service'), 'utf8');
+    assert.match(loopUnit, new RegExp(`^Environment=MAINWORKS_CONFIG_HOME=${newConfig}$`, 'm'));
+    assert.match(loopUnit, new RegExp(`^ExecStart=\\S+ ${join(repository, 'bin', 'mainworks.mjs')} master run$`, 'm'));
+    assert.doesNotMatch(loopUnit, new RegExp(`${legacyPrefix}_|\\.config/${legacyName}|${legacyName}\\.mjs`), 'no old variable, directory or command is left (the fixture paths themselves say the old name)');
+    assert.deepEqual(stand.units['mainworks-master-owner-project.service'], { enabled: true, active: true });
+    assert.deepEqual(stand.units['mainworks-deploy-owner-project.service'], { enabled: true, active: true });
+    assert.deepEqual(stand.units[loop], { enabled: false, active: false });
+    assert.deepEqual(stand.units[deploy], { enabled: false, active: false });
+    // Stopping the deploy unit this upgrade runs in ends it: every unit was handed over before that.
+    assert.deepEqual(stand.afterEnd.filter((call: string) => !call.startsWith('daemon-reload')), []);
+    // The old loop unit is stopped only once every file the install reads names the new layout.
+    assert.deepEqual(stand.atStop[loop], { master: 'mainworks-master-owner-project.service', cliPath: join(repository, 'bin', 'mainworks.mjs'), loaded: [`${legacyName}-trial`, 'mainworks-trial'] });
+    assert.ok(existsSync(join(units, `${legacyName}-herdr.service`)), 'a unit whose name the code still derives keeps it');
+    // Shim: the old command's shim became the mainworks launcher, the old name a link to it.
+    assert.equal(readlinkSync(join(home, '.local', 'bin', legacyName)), 'mainworks');
+    assert.match(await readFile(join(home, '.local', 'bin', 'mainworks'), 'utf8'), /bin\/mainworks\.mjs "\$@"/);
+    // AppArmor: the trial profile is loaded under the new name too; the old stays for running containers.
+    assert.match(await readFile(join(apparmor, 'mainworks-trial'), 'utf8'), /^profile mainworks-trial flags=\(unconfined\) \{$/m);
+    assert.deepEqual(stand.loaded, [`${legacyName}-trial`, 'mainworks-trial']);
+    // Images: tagged under the new names; the trial image holds the new trial paths.
+    assert.deepEqual(stand.images['mainworks-local:owner-project'], []);
+    assert.deepEqual(stand.images['mainworks-trial:local'], [`/etc/${legacyName}-trial`, `/opt/${legacyName}-browsers`, `/opt/${legacyName}-hard-math-oracle`, '/etc/mainworks-trial', '/opt/mainworks-browsers', '/opt/mainworks-hard-math-oracle']);
+    assert.equal(stand.users['mainworks-trial:local'], 'node', 'the trial image still runs as its unprivileged user');
+    // Compose project, volume and database: kept, and recorded for the rename.
+    assert.deepEqual(JSON.parse(await readFile(join(newConfig, 'owner-project', 'reused-names.json'), 'utf8')),
+      { composeProject: `${legacyName}-owner-project`, dataVolume: `${legacyName}-owner-project_${legacyName}-data`, database: legacyName });
+
+    // --- The install then starts, runs a trial and serves its dashboard ---
+    // Starts: the loop unit's own command line, with its own environment, reaches the control plane as the coordinator.
+    const [execPath, cli] = /^ExecStart=(\S+) (\S+)/m.exec(loopUnit)!.slice(1);
+    const unitEnv = Object.fromEntries([...loopUnit.matchAll(/^Environment=([A-Z_]+)=(.*)$/gm)].map(match => [match[1], match[2]]));
+    const status = await exec(execPath!, [cli!, 'lead', 'status', '--json'], { cwd: root, env: { ...clean, ...unitEnv, HOME: home, PATH: env.PATH } });
+    assert.match(status.stdout, /"/, 'lead status answers');
+    // Runs a trial: the trial image is found under its new name; nothing is built or pulled.
+    const before = (await readFile(log, 'utf8')).length;
+    await ensureTrialImage(root);
+    assert.equal(trialContainerImage, 'mainworks-trial:local');
+    assert.doesNotMatch((await readFile(log, 'utf8')).slice(before), /build|pull/);
+    // Serves its dashboard: the moved connection names the control plane, which answers with the dashboard.
+    const dashboard = await fetch(`${config.url}/`);
+    assert.equal(dashboard.status, 200);
+    assert.match(dashboard.headers.get('content-type') ?? '', /text\/html/);
+
+    // A second run changes nothing.
+    const snapshot = async () => JSON.stringify([await readFile(state, 'utf8'), (await exec('find', [home, root, '-not', '-path', '*/.git/*', '-printf', '%p %m %s\\n'])).stdout]);
+    const was = await snapshot();
+    assert.deepEqual(await migrateOldNames({ home, root, appArmorDirectory: apparmor }), []);
+    assert.equal(await snapshot(), was);
+    assert.ok(lstatSync(oldConfig).isSymbolicLink());
+  });
+});
+
+test('unit:old-name-install-migrates — a home with nothing under the old names is left untouched', async () => {
+  const home = await temporaryDirectory('old-name-empty-home');
+  await withEnv({ PATH: '/nonexistent' }, async () => {
+    assert.deepEqual(await migrateOldNames({ home, root: null, appArmorDirectory: join(home, 'apparmor.d') }), []);
+  });
+  assert.deepEqual((await exec('find', [home, '-mindepth', '1'])).stdout, '');
+});
+
+test('unit:old-name-install-migrates — a home holding entries under both names moves every other entry and links it at its old path; Docker not answering and sudo refused report nothing', async () => {
+  const home = await temporaryDirectory('old-name-both-homes'), bin = await temporaryDirectory('old-name-both-bin');
+  const old = join(home, '.config', legacyName), current = join(home, '.config', 'mainworks');
+  await mkdir(join(old, 'masters'), { recursive: true });
+  await mkdir(join(current, 'masters'), { recursive: true });
+  await writeFile(join(old, 'masters', 'a.json'), 'old-a');
+  await writeFile(join(current, 'masters', 'a.json'), 'new-a');
+  await writeFile(join(old, 'masters', 'b.json'), 'old-b');
+  await mkdir(join(old, 'owner-project', 'credentials'), { recursive: true, mode: 0o700 });
+  await writeFile(join(old, 'owner-project', 'credentials', 'token'), 'secret', { mode: 0o600 });
+  const apparmor = join(home, 'apparmor.d');
+  await mkdir(apparmor);
+  await writeFile(join(apparmor, `${legacyName}-trial`), trialAppArmorProfileText);
+  // A Docker CLI whose daemon is down, and a sudo that needs a password.
+  await writeFile(join(bin, 'docker'), '#!/bin/sh\necho "Cannot connect to the Docker daemon" >&2\nexit 1\n', { mode: 0o755 });
+  await writeFile(join(bin, 'sudo'), '#!/bin/sh\necho "sudo: a password is required" >&2\nexit 1\n', { mode: 0o755 });
+  await withEnv({ PATH: `${bin}:/usr/bin:/bin` }, async () => {
+    const changes = await migrateOldNames({ home, root: null, appArmorDirectory: apparmor });
+    assert.deepEqual(changes.sort(), [`moved ${join(old, 'masters', 'b.json')} to ${join(current, 'masters', 'b.json')}`, `moved ${join(old, 'owner-project')} to ${join(current, 'owner-project')}`]);
+    // Every recorded old path still resolves; the file held under both names keeps both.
+    assert.equal(await readFile(join(old, 'owner-project', 'credentials', 'token'), 'utf8'), 'secret');
+    assert.equal((await stat(join(current, 'owner-project', 'credentials', 'token'))).mode & 0o777, 0o600);
+    assert.equal(await readFile(join(old, 'masters', 'b.json'), 'utf8'), 'old-b');
+    assert.equal(await readFile(join(current, 'masters', 'a.json'), 'utf8'), 'new-a');
+    assert.equal(await readFile(join(old, 'masters', 'a.json'), 'utf8'), 'old-a');
+    assert.ok(!existsSync(join(apparmor, 'mainworks-trial')));
+    assert.deepEqual(await migrateOldNames({ home, root: null, appArmorDirectory: apparmor }), []);
+  });
 });

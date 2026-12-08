@@ -79,7 +79,7 @@ test('unit:caretaker-checklist-is-complete — the one prompt file holds all six
   assert.match(prompt, /no open item already names the fault/, 'it looks for an open item before filing one');
   const named = [...prompt.matchAll(/mainworks ((?:[a-z]+ ?)+)/g)].map(match => match[1]!.trim());
   assert.ok(named.length >= 8);
-  const permitted = ['caretaker registry account quota', 'unblock', 'caretaker dispatch', 'caretaker restart', 'create', 'caretaker report'];
+  const permitted = ['caretaker registry account quota', 'unblock', 'caretaker dispatch', 'caretaker restart', 'caretaker fault', 'create', 'caretaker report'];
   const allowed = [...permitted, ...caretakerReads];
   for (const command of named) assert.ok(allowed.some(entry => command === entry || command.startsWith(`${entry} `)), `${command} is a permitted command`);
   // A master command needs the coordinator identity: the caretaker's token runs none of them.

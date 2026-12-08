@@ -351,7 +351,7 @@ test('integration:prompt-delivery-confirmed — a launch counts only once the ru
   // A reviewer on Muse, once prompted after start, starts on its own request: nothing is pasted, so no prompt can drop.
   await saveReviewerProfile(root, { name: 'review-muse', agentName: 'review-muse', kind: 'muse' });
   const reviewCalls: string[][] = [];
-  const reviewed = await launchReview(root, work(), 'review-muse', [], new Date().toISOString(), { run: herdr(reviewCalls, args => args[1] === 'prompt' ? stalled : undefined), registerLaunch: async () => ({ launch: 'fixture-launch' }), prompt: fast, probe: { cacheMs: 0, registry: homeRegistry([{ name: 'muse-a', kind: 'muse', home: null }], { reviewer: ['muse-a'] }) } });
+  const reviewed = await launchReview(root, work(), 'review-muse', [], new Date().toISOString(), { run: herdr(reviewCalls, args => args[1] === 'prompt' ? stalled : undefined), registerLaunch: async () => ({ launch: 'fixture-launch' }), prompt: fast, probe: { cacheMs: 0, registry: homeRegistry([{ name: 'muse-a', kind: 'muse', home: null }], { reviewer: ['muse-a'] }), smoke: async () => ({ ok: true, error: null }) } });
   assert.equal(reviewed.delivery, 'request'); assert.equal(reviewCalls.filter(args => args[1] === 'prompt').length, 0);
 
   // The loop relaunches such a session once before it records a refusal.
@@ -372,7 +372,7 @@ test('integration:prompt-delivery-confirmed — a launch counts only once the ru
   const profile = { name: 'muse-worker', principal: 'worker-oc', agentName: 'eng-oc', mode: 'launch' as const, kind: 'muse' as const, credentialFile: credential, agentArgs: [], approvals: 'auto' as const, environment: {} };
   const muse = recordedRuns(); const claims: number[] = [];
   await dispatchWork(root, ready(), profile, { allWork: [ready()], prepare: async () => { claims.push(claims.length + 1); return { epoch: claims.length, path: join(root, `assigned-${claims.length}`), base: 'c'.repeat(40) }; }, release: async () => {}, headless: muse.exec,
-    probe: { cacheMs: 0, registry: homeRegistry([{ name: 'muse-a', kind: 'muse', home: null }], { worker: ['muse-a'] }) } as FleetProbe });
+    probe: { cacheMs: 0, registry: homeRegistry([{ name: 'muse-a', kind: 'muse', home: null }], { worker: ['muse-a'] }), smoke: async () => ({ ok: true, error: null }) } as FleetProbe });
   assert.deepEqual(claims, [1]); assert.equal(muse.runs.length, 1); assert.match(muse.runs[0]!.request, /Implement GY-68: /);
 });
 

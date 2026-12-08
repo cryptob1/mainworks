@@ -60,7 +60,7 @@ export interface HeadlessWorkers {
   /** One registry account per entry, each with a stub model executable for its runtime kind. */
   configure: (entries: { name: string; kind: string; failure?: string; result?: string; printed?: string; exit?: number; smokePass?: boolean; wait?: boolean; afterWait?: string }[]) => Promise<void>;
   /** One host dispatch invocation: the real launcher, its origin fetch answered from the local base; `startupMs` is how long its start is watched, `exclude` the accounts the registry must pass over. */
-  dispatch: (work: Work, startupMs?: HeadlessWorker['startupMs'], overrides?: { agentName?: string; accounts?: string[]; exclude?: string[]; onRuntime?: DispatchOptions['onRuntime']; watchLeaseSeconds?: number }) => Promise<Awaited<ReturnType<typeof dispatchWork>>>;
+  dispatch: (work: Work, startupMs?: HeadlessWorker['startupMs'], overrides?: { agentName?: string; accounts?: string[]; exclude?: string[]; onRuntime?: DispatchOptions['onRuntime']; watchLeaseSeconds?: number; probe?: DispatchOptions['probe'] }) => Promise<Awaited<ReturnType<typeof dispatchWork>>>;
   submitted: (id: string, epoch: number, liveAgentName?: string) => Promise<Work>;
   started: (name: string) => Promise<{ args: string[]; cwd: string; tty: boolean }>;
   runLog: (work: Work, run: string) => Promise<{ status: number; body: any }>;
@@ -166,9 +166,17 @@ export async function headlessWorkers(label: string, leaseSeconds = 120, agentNa
         // The model executable: it records its argv, prints on both streams, leaves uncommitted work, and
         // then either stops on its failure or commits and submits its head as the leased worker.
         // Failure-only stubs use /bin/sh so limit-exit runs and live smoke probes avoid a Node startup each.
+        // GY-5186: Muse's live check asks for a shell command (MAINWORKS_SHELL_CHECK names the request): a healthy
+        // stub runs it, a failing one refuses as it refuses the smoke request. A test whose Muse's shell is its own
+        // replaces the stub's shell-check line, or places its own before it.
         writeFile(join(accountBin, executable), entry.failure && !entry.result && !entry.printed && !entry.wait && !entry.afterWait
           ? `#!/bin/sh
 for a in "$@"; do
+  case "$a" in
+    *MAINWORKS_SHELL_CHECK*)
+      ${entry.smokePass ? "printf '%s\\n' \"$MAINWORKS_SHELL_CHECK\"; exit 0" : `printf '%s\\n' ${shellQuote(entry.failure)} >&2; exit 1`}
+      ;;
+  esac
   if [ "$a" = "Reply with the single word OK." ]; then
     ${entry.smokePass ? "printf 'OK\\n'; exit 0" : `printf '%s\\n' ${shellQuote(entry.failure)} >&2; exit 1`}
   fi
@@ -195,6 +203,7 @@ exit 1
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 const home = process.env.RUNTIME_HOME, args = process.argv.slice(2);
+if (args.some(arg => arg.includes('MAINWORKS_SHELL_CHECK'))) { const error = ${JSON.stringify(entry.smokePass ? '' : entry.failure ?? entry.result ?? entry.printed ?? '')}; if (error) { console.error(error); process.exit(1); } console.log(execFileSync('/bin/sh', ['-c', 'echo "$MAINWORKS_SHELL_CHECK"'], { encoding: 'utf8' }).trim()); process.exit(0); }
 if (args.includes('Reply with the single word OK.')) { const error = ${JSON.stringify(entry.smokePass ? '' : entry.failure ?? entry.result ?? entry.printed ?? '')}; if (error) { console.error(error); process.exit(1); } console.log('OK'); process.exit(0); }
 fs.appendFileSync(home + '/starts', '1');
 fs.writeFileSync(home + '/started.json', JSON.stringify({ args, cwd: process.cwd(), tty: !!process.stdout.isTTY }));
@@ -231,7 +240,7 @@ if (${JSON.stringify(entry.failure ?? '')}) { console.error(${JSON.stringify(ent
       roles: [{ name: 'worker', accounts: entries.map(entry => entry.name), concurrency: Math.max(4, entries.length) }], reason: 'fixture runtime matrix' }, randomUUID());
     await registry.observe(coordinator, { host: hostId, observations: entries.map(entry => ({ account: entry.name, quota: { loggedIn: true, state: 'available' }, smoke: { result: 'pass', reason: null } })) }, randomUUID());
   }
-  async function dispatch(work: Work, startupMs: HeadlessWorker['startupMs'] = 5000, overrides?: { agentName?: string; accounts?: string[]; exclude?: string[]; onRuntime?: DispatchOptions['onRuntime']; watchLeaseSeconds?: number }) {
+  async function dispatch(work: Work, startupMs: HeadlessWorker['startupMs'] = 5000, overrides?: { agentName?: string; accounts?: string[]; exclude?: string[]; onRuntime?: DispatchOptions['onRuntime']; watchLeaseSeconds?: number; probe?: DispatchOptions['probe'] }) {
     const config = await loadMasterConfig(root);
     const profile = { ...config.workers[0]!, ...(overrides?.agentName ? { agentName: overrides.agentName } : {}), ...(overrides?.accounts ? { accounts: overrides.accounts } : {}) };
     const exclude = overrides?.exclude ?? (overrides?.accounts ? [...homes.keys()].filter(name => !overrides.accounts!.includes(name)) : undefined);
@@ -266,7 +275,7 @@ if (${JSON.stringify(entry.failure ?? '')}) { console.error(${JSON.stringify(ent
     };
     // GY-3715: a short startup observation. Every fixture run that ends at once (a limit exit) has
     // ended well inside it, and a live successor no longer holds each dispatch for the full ten seconds.
-    return dispatchWork(root, work, profile, { allWork: [work], observedAt: now(), headless: spawnHeadless, startupMs, exclude, remoteHost: async () => null, verificationMaps: async () => [], onRuntime: overrides?.onRuntime,
+    return dispatchWork(root, work, profile, { allWork: [work], observedAt: now(), headless: spawnHeadless, startupMs, exclude, remoteHost: async () => null, verificationMaps: async () => [], onRuntime: overrides?.onRuntime, ...(overrides?.probe ? { probe: overrides.probe } : {}),
       prepare: async (at, key, profileName, _run, claimBy, keep, cycle) => {
         const prepared = await prepareWorkerLaunch(at, key, profileName, inProcessWorkerCommand, claimBy, keep, cycle);
         if (overrides?.watchLeaseSeconds !== undefined) engine.leaseSeconds = overrides.watchLeaseSeconds;

@@ -2,9 +2,12 @@ import { test, expect, type Page } from '@playwright/test';
 import { friendlyName } from '../web/fun';
 import { firstDashboardLoad, openSignedIn } from './signed-in';
 
-// GY-3599: the Task page shows the evidence. A task whose merge trial failed on one slow file opens on its
-// title, state, pull request, Builder, model, diff stats and one action; a pipeline row says where the
-// time went; tabs hold the checks and diff, the Builder's read-only session, the Lead's decisions and the details.
+// GY-3599: the Task page shows the evidence. A task whose head the merge writer refused, with a run of
+// checks recorded on it that failed on one slow file, opens on its title, state, pull request, Builder,
+// model, diff stats and one action; a pipeline row says where the time went; tabs hold the checks and
+// diff, the Builder's read-only session, the Lead's decisions and the details.
+// GY-5169: the strip reads the loop's one stage list (web/stages.ts). The per-head test stage went with
+// 193de141b6e6, so the row is Built, Reviewed, Queued, Merged, Verified and Shipped (GY-5163), and the merge stage is the one that fails.
 // GY-3975: one instant, read once: every fixture time and the snapshot's now count from it, so a worker that spends
 // minutes in this file still sees the same times in state.
 const fixtureNow = Date.now();
@@ -78,8 +81,9 @@ for (const width of [1280, 390]) {
 
     // AC-1: title, state with time in state, pull request, Builder, diff stats and one action; the model, key and commit sit in Details (GY-3962).
     await expect(header.getByRole('heading', { level: 1 })).toHaveText(item.title);
-    // Its time in state counts from when the trial failed, two minutes ago, not from when the change was handed in; the badge says it is blocked.
-    await expect(header.locator('[data-task-state]')).toHaveText(/^Blocked\s*Test merge failed · 2m$/);
+    // Its time in state counts from when the run on this head failed, two minutes ago, not from when the change was handed in; the badge says it is blocked.
+    // No test merge runs on a head any more (GY-5169): the merge writer could not land it.
+    await expect(header.locator('[data-task-state]')).toHaveText(/^Blocked\s*Could not merge · 2m$/);
     await expect(header.locator('[data-task-state]')).not.toContainText('Stuck');
     await expect(header.getByRole('link', { name: /PR #412/ })).toHaveAttribute('href', 'https://github.com/fixture/repository/pull/412');
     await expect(header.locator('[data-builder]')).toHaveText(`Builder ${friendlyName(builder)}`);
@@ -95,15 +99,18 @@ for (const width of [1280, 390]) {
     for (const part of [header.getByRole('heading', { level: 1 }), header.locator('[data-task-state]'), header.getByRole('link', { name: /PR #412/ }), header.locator('[data-builder]'), header.locator('[data-diff-stats]'), task.locator('[data-stuck-why]'), task.locator('[data-stuck-next]')])
       await expect(part).toBeVisible();
 
-    // AC-2: each stage with this task's time in it, the total beside the median, the trial's counts and its slowest file.
+    // AC-2: each stage with this task's time in it, the total beside the median, and the merge stage's run counts and slowest file.
+    // The first three are done; the merge stage is where it stands, failed, with the 19 minutes its run on this head took.
     const pipeline = task.getByRole('region', { name: 'Pipeline' });
     await expect(pipeline.locator('[data-pipeline-total]')).toHaveText('This task 41 min so far · median 29 min');
-    await expect(pipeline.locator('[data-stage]')).toHaveText([/^Built\s*11 min$/, /^Reviewed\s*4 min$/, /^Queued\s*5 min$/, /^Test merge\s*19 min/, /^Ship/]);
-    const trial = pipeline.locator('[data-stage="trial"]');
-    await expect(trial).toContainText('tests 39/40');
-    await expect(trial).toContainText('e2e 2/2');
-    await expect(trial).toContainText(`slowest: ${slow} 14 min`);
-    await expect(trial).not.toContainText('So far'); // a finished trial's counts are final
+    await expect(pipeline.locator('[data-stage]')).toHaveText([/^Built\s*11 min$/, /^Reviewed\s*4 min$/, /^Queued\s*5 min$/, /^Merged\s*19 min/, /^Verified$/, /^Shipped$/]);
+    await expect(pipeline.locator('[data-stage][data-state="done"]')).toHaveCount(3);
+    const merge = pipeline.locator('[data-stage="merge"]');
+    await expect(merge).toHaveAttribute('data-state', 'failed');
+    await expect(merge).toContainText('tests 39/40');
+    await expect(merge).toContainText('e2e 2/2');
+    await expect(merge).toContainText(`slowest: ${slow} 14 min`);
+    await expect(merge).not.toContainText('So far'); // a finished run's counts are final
 
     // AC-3: Checks and diff is the default tab.
     const tabs = task.getByRole('tablist', { name: 'Task evidence' });
@@ -176,27 +183,30 @@ test('e2e:task-shows-evidence — a trial that passed ahead of review is not sho
   const held = { ...item, mergeLedger: { ...item.mergeLedger, refusal: { kind: 'merge', cause: 'ahead-of-review', reason: 'trial passed ahead of review: the trial that passed is kept and the head lands once the same head is approved' } } };
   await open(page, 1280, held, { ...timings, trial: { ...timings.trial, steps: timings.trial.steps.map(step => ({ ...step, result: 'passed' })) } });
   const task = page.locator('article.item-page');
-  await expect(task.locator('[data-task-state]')).not.toContainText('Test merge failed');
-  await expect(task.locator('[data-stage="trial"]')).not.toHaveAttribute('data-state', 'failed');
+  await expect(task.locator('[data-task-state]')).not.toContainText('Could not merge');
+  await expect(task.locator('[data-stage="merge"]')).not.toHaveAttribute('data-state', 'failed');
   await expect(task.getByText(/It goes back to a Builder/)).toHaveCount(0);
   await expect(task.getByLabel('Test output')).toHaveCount(0);
 });
 
-// A running trial shows the output of the tests that ran so far, the counts so far and the slowest file so far; its time in state is its Work row's number.
-test('e2e:task-shows-evidence — a running trial shows its test output, counts and slowest file so far', async ({ page }) => {
+// A run in progress on the head shows the output of the tests that ran so far, and the merge stage its time so far; its time in state is its Work row's number.
+test('e2e:task-shows-evidence — a run in progress on the head shows its test output so far, and the merge stage its time so far', async ({ page }) => {
   const running = { ...item, mergeLedger: { ...item.mergeLedger, state: 'intent', refusal: null }, gates: item.gates.map(gate => ({ ...gate, passed: gate.name !== 'test' && gate.name !== 'merge', reasons: [] })) };
   const sofar = `$ node --test (shard 2)\nnot ok 3 - ${slow}\n  a CPU sensor reads 96C, at or over 85C`;
   await open(page, 390, running as unknown as typeof item, { ...timings, trial: { ...timings.trial, finishedAt: null, groups: [{ name: 'tests', passed: 12, failed: 0, total: 40 }], slowest: { file: 'tests/shard-hosts.test.ts', durationMs: 4 * 60_000 }, soFar: true, output: sofar,
     steps: [...timings.trial.steps.slice(0, 3), { step: 'tests', durationMs: 17 * 60_000, result: 'running' }] } });
   const task = page.locator('article.item-page');
-  await expect(task.locator('[data-task-state]')).not.toContainText('Test merge failed');
+  await expect(task.locator('[data-task-state]')).not.toContainText('Could not merge');
   await expect(task.locator('[data-task-state]')).toHaveText(/^Queued for testing · 30m$/);
   const checks = task.getByRole('region', { name: 'Checks' });
   await expect(checks.locator('[data-check="tests"]')).toHaveText(/tests.*running.*17 min/);
   await expect(checks.getByLabel('Test output')).toHaveText(sofar);
-  const trial = task.locator('[data-stage="trial"]');
-  await expect(trial).toContainText('So far: tests 12/40');
-  await expect(trial).toContainText('slowest: tests/shard-hosts.test.ts 4 min');
+  // Twenty-one minutes since the merge writer took the head: nothing has failed, so the merge stage is current and still counting.
+  const merge = task.locator('[data-stage="merge"]');
+  await expect(merge).toHaveAttribute('data-state', 'current');
+  await expect(merge).toHaveText(/^Merged\s*21 min/);
+  await expect(merge).toContainText('So far: tests 12/40');
+  await expect(merge).toContainText('slowest: tests/shard-hosts.test.ts 4 min');
   expect(await noSideScroll(page)).toBe(true);
 });
 
@@ -213,9 +223,9 @@ for (const width of [1280, 390]) {
     await expect(task.locator('[data-stuck-why]')).toHaveText('Why: Its merge trial failed: 1 of 40 test files failed.');
     await expect(task.locator('[data-stuck-next]')).toHaveText(/^Next: Mainworks \(assigns a builder\) — Hands it to the next free builder agent$/);
     await expect(task.getByText(/It goes back to a Builder/)).toHaveCount(0);
-    // The trial's failure stays on the record: its stage, its counts and its output.
-    await expect(task.locator('[data-stage="trial"]')).toHaveAttribute('data-state', 'failed');
-    await expect(task.locator('[data-stage="trial"]')).toContainText('tests 39/40');
+    // The failure stays on the record: its stage, its counts and its output.
+    await expect(task.locator('[data-stage="merge"]')).toHaveAttribute('data-state', 'failed');
+    await expect(task.locator('[data-stage="merge"]')).toContainText('tests 39/40');
     await expect(task.getByLabel('Test output')).toContainText('a CPU sensor reads 96C, at or over 85C');
     expect(await noSideScroll(page)).toBe(true);
   });

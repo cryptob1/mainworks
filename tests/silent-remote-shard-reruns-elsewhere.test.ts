@@ -11,8 +11,8 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';
 
 // GY-4198: a remote shard whose host shows no CPU use and no new output for the silence bound
-// is dropped and re-run on another ready machine (the Lead last), its host benched with the
-// reason, and one loop line names the host, shard and how long it was silent; a shard that is
+// is dropped and re-run on another ready machine (the Lead last), its host left ready while its probe
+// passes (GY-5238), and one loop line names the host, shard and how long it was silent; a shard that is
 // busy or printing is never dropped however long it runs.
 
 const image = 'mainworks-trial:silent-shard';
@@ -48,7 +48,7 @@ before(async () => {
 after(() => restoreEnv?.());
 
 describe('integration:silent-remote-shard-reruns-elsewhere', { concurrency: true }, () => {
-test('integration:silent-remote-shard-reruns-elsewhere — a silent idle remote shard is dropped, re-run on another ready host within the silence bound, benches its host, and logs one loop line', { timeout: 60_000 }, async () => {
+test('integration:silent-remote-shard-reruns-elsewhere — a silent idle remote shard is dropped, re-run on another ready host within the silence bound, leaves its host ready, and logs one loop line', { timeout: 60_000 }, async () => {
   const run = runnerFor(['tests/only.test.ts']);
   const answers = join(hosts.root, 'answers-drop.jsonl');
   await rm(answers, { force: true });
@@ -113,16 +113,12 @@ for (const file of listed) {
   assert.match(loopLines[0]!, /shard 1/i, loopLines[0]);
   assert.match(loopLines[0]!, /\d+(?:\.\d+)?\s*(?:s|min)/i, loopLines[0]);
 
-  // host-a is benched for a cooldown with the reason, and readShardHosts reports it away.
-  const hostsMod = await import('../src/hosts.js') as { hostBench?: (target: string, file?: string) => Promise<{ reason: string; until: string } | null> };
-  assert.equal(typeof hostsMod.hostBench, 'function', 'hosts.ts must export hostBench');
-  const benched = await hostsMod.hostBench!('gy-compute@host-a', hostsFile);
-  assert.ok(benched, 'host-a should be benched after dropping a silent shard');
-  assert.match(benched.reason, /silent|no CPU|output/i, benched.reason);
-  assert.equal(await hostsMod.hostBench!('gy-compute@host-b', hostsFile), null, 'healthy host-b should not be benched');
+  // GY-5238: host-a's probe still answers, so it is not benched and reads ready for the next trial.
+  const { hostBench } = await import('../src/hosts.js');
+  assert.equal(await hostBench('gy-compute@host-a', hostsFile), null, 'host-a whose probe passes is not benched');
+  assert.equal(await hostBench('gy-compute@host-b', hostsFile), null, 'healthy host-b should not be benched');
   const readingsAfter = await (readShardHosts as (t: readonly string[], r: ChildRun, c: number, tr?: undefined, f?: string) => Promise<Awaited<ReturnType<typeof readShardHosts>>>)(['gy-compute@host-a', 'gy-compute@host-b'], run, 2, undefined, hostsFile);
-  assert.equal(readingsAfter[1]?.away, true, 'benched host-a should read away during cooldown');
-  assert.match(readingsAfter[1]?.reason ?? '', /silent/i, readingsAfter[1]?.reason);
+  assert.equal(readingsAfter[1]?.away, false, 'host-a stays ready');
   assert.equal(readingsAfter[2]?.away, false, 'healthy host-b should remain ready');
 });
 

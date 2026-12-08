@@ -31,7 +31,7 @@ import { stageLabel, serveView } from '../../src/model/plain-stage';
 import { groupWithin, nextActor, releasedAt, timedGroups, type Group } from '../groups';
 import { workState } from '../../src/model/work-state';
 import { checkStates, prSteps, stepHeld } from '../../src/model/pr-steps';
-import { releaseView } from '../../src/model/release';
+import { releaseView, servedFor } from '../../src/model/release';
 import { shownRisk } from '../../src/model-boundary/risk-class.js';
 import StatusBadge from '../components/status-badge';
 import StatusAge from '../components/status-age';
@@ -312,7 +312,12 @@ export default function WorkDetails({ item, work, status, token, observedAt, job
   const inState = closed ? null : trialFailed ? statusDuration(trial?.finishedAt ?? item.stageEnteredAt, now)
     : group && timedGroups.has(group) ? held : statusDuration(entered, now, true);
   const add = files?.reduce((sum, file) => sum + file.additions, 0), del = files?.reduce((sum, file) => sum + file.deletions, 0);
-  const stepText = trialFailed ? 'Test merge failed' : stageLabel(item, now, release, serve);
+  // No per-head test stage exists to fail (193de141b6e6): what failed is the merge writer's attempt to land this head, in the strip's merge stage.
+  const stepText = trialFailed ? 'Could not merge' : stageLabel(item, now, release, serve);
+  // GY-5163: the batch gate's verdict on this item — it verified a commit containing its merge, or reverted it and the item is being rebuilt.
+  const gateMerges: { sha: string; item: string; reverted: boolean }[] = status?.gateMerges ?? [];
+  const gateVerdict = { verified: !!item.delivery && gateMerges.some(entry => entry.sha === item.delivery!.mergeSha && !entry.reverted),
+    reverted: !item.delivery && ['backlog', 'ready', 'build'].includes(item.stage) && !!gateMerges.findLast(entry => entry.item === item.key)?.reverted };
   const showStep = !badgeGroup || (stepText !== state.label
     && !(state.label === 'Waiting for review' && stepText === 'In review')
     && !(state.label === 'Queued for testing' && stepText === 'Testing'));
@@ -349,7 +354,7 @@ export default function WorkDetails({ item, work, status, token, observedAt, job
         answer={(text, post) => action(row.id, row.answer.post.command, { ...post, [row.answer.post.field]: text })} send={body => action(row.id, row.answer.post.command, body)}/>)}
       {item.violations.map(v => <div className="notice danger" key={v}>{shortShas(v)}</div>)}
     </section>
-    {!closed && <PipelineRow item={item} timings={timings} median={status?.pipelineTime?.median ?? null} now={now}/>}
+    {!closed && <PipelineRow item={item} timings={timings} gate={gateVerdict} servedAt={servedFor(item, release)} median={status?.pipelineTime?.median ?? null} now={now}/>}
     <div role="tablist" aria-label="Task evidence" className="task-tabs">{tabs.map(name => <button key={name} type="button" role="tab" aria-selected={tab === name} onClick={() => setTab(name)}>{name}</button>)}</div>
     {panel('Checks and diff', <>
       <div className="task-evidence"><Checks trial={trial} output={refusal ?? trial?.output ?? null}/><ChangedFiles item={item} files={files} api={api}/></div>

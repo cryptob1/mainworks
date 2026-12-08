@@ -158,8 +158,9 @@ export const operatorAgentRouteGuard: Route = {
       // The release-filing identity reads imported runs and seals a released candidate; never imports.
       || (req.method === 'GET' && /^\/api\/validation\/import\/[a-f0-9]{40}$/.test(url.pathname))
       || (req.method === 'POST' && /^\/api\/validation\/import\/[a-f0-9]{40}\/seal$/.test(url.pathname))
-      // GY-4975, GY-4980: the loop posts each revision's architecture graph, reads what the map shows, and investigates inferred links.
-      || /^\/api\/architecture(?:\/graphs|\/blob|\/rulings|\/investigate)?$/.test(url.pathname) || url.pathname === '/api/investigator-asks',
+      // GY-4975, GY-4980, GY-5111: the loop posts each revision's architecture graph, reads what the map shows, investigates inferred links, and files component brief asks.
+      // GY-5113: `card` is a read-only slice of what the map shows, so the identity that reads the one reads the other.
+      || /^\/api\/architecture(?:\/graphs|\/blob|\/rulings|\/investigate|\/briefs|\/brief|\/card)?$/.test(url.pathname) || url.pathname === '/api/investigator-asks',
       'Route is not available to operator agents', 403);
     return Next;
   },

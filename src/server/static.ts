@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve, extname } from 'node:path';
 import { demand } from '../model.js';
@@ -10,6 +11,16 @@ import { itemDocument } from '../store/bounded-snapshot.js';
 import type { Services } from './routes.js';
 import { setting } from '../setting.js';
 import { serveGoalReference } from './goal-references.js';
+
+/**
+ * GY-5190: a standalone page shipped in web/public, such as how-mainworks-works.html, runs its own inline
+ * scripts and loads its web font; the dashboard's policy allows neither, so it gets one naming exactly its
+ * scripts by hash.
+ */
+const pagePolicy = (html: string) => {
+  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(([, body]) => `'sha256-${createHash('sha256').update(body!).digest('base64')}'`);
+  return `default-src 'self'; script-src 'self' ${scripts.join(' ')}; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'`;
+};
 
 const plain = (res: ServerResponse, status: number, text: string) => { res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end(`${text}\n`); return Sent; };
 
@@ -119,7 +130,10 @@ export const staticRoutes = defineRoutes('static', [
       const path = resolve(root, `.${decodeURIComponent(url.pathname)}`);
       demand(path.startsWith(root + '/') || path === root, 'Invalid path', 400);
       let file: Buffer; let extension = extname(path);
-      try { file = await readFile(path); } catch { file = await readFile(resolve(root, 'index.html')); extension = '.html'; }
+      try {
+        file = await readFile(path);
+        if (extension === '.html' && path !== resolve(root, 'index.html')) res.setHeader('Content-Security-Policy', pagePolicy(file.toString()));
+      } catch { file = await readFile(resolve(root, 'index.html')); extension = '.html'; }
       res.writeHead(200, { 'Content-Type': ({ '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' } as Record<string, string>)[extension] ?? 'application/octet-stream' });
       res.end(req.method === 'HEAD' ? undefined : file);
       return Sent;

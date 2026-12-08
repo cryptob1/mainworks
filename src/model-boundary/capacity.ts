@@ -25,6 +25,8 @@ export const exhaustionReportSchema = z.object({
   account: z.string().min(1).max(80).nullable(),
   runtime: z.string().min(1).max(40).nullable(),
   reason: z.string().trim().min(1).max(500),
+  /** GY-5231: specific attempt ending to record on the pipeline attempt (e.g. 'no file change for 20 minutes'). */
+  ending: z.string().trim().min(1).max(200).optional(),
   resetsAt: instant.nullable(),
   partialWork: partialWorkSchema,
   /**

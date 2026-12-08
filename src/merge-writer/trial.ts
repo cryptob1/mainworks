@@ -24,6 +24,7 @@ import { gateTrialKey, trialFileTimeoutMs, trialShardLanes } from './trial-load.
 import { maskSecrets } from '../redaction.js';
 import { setting } from '../setting.js';
 import { loopAuthorEnvironment } from '../check-in-author.js';
+import { cancelledStep } from '../e2e/runner.js';
 import { type TrialPhaseDurations, type TrialNoVerdict, type TrialStepReport, TrialCleanupError, trialNoVerdict, TrialReadOnlyError, TrialHostFaultError, TrialNetworkPoolError, TrialSandboxFaultError, setTrialAttempts, tailLength, type TrialPhase, TrialTimeoutError, repositoryCheckFailure, TrialRunnerError, failureTail, errorMessage, networkPoolFault, checkoutDurations, runnerRecords, failingFilesInLog, slowestFile, runningFiles, durationRecords, refreshDurations, attemptContext, TrialEnvironmentError, type TrialAttempt, trialAttemptLog, type Ended } from './trial-log.js';
 import { trialTemporaryRoots, keptBaseBuild, trialCheckoutRoot, trialCheckoutRoots, lookupPoisoned, trialAttemptEnvironment, type RepositoryTrialCheck, noTestCheckConfigured, checkCommandArgv, type TrialCheckDeclaration, declaredPreMerge, repositoryTrialChecks } from './trial-environment.js';
 
@@ -401,6 +402,8 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
         return [...remote.cases, ...local].sort((a, b) => (order.get(a.proof) ?? 0) - (order.get(b.proof) ?? 0));
       });
       const ran = overlay.length ? await withLocalFallbackSlot('reproduce on base', runE2e) : await runE2e();
+      // GY-5300: a case the E2E run's budget cut ran out of the trial's time; no step of it failed.
+      if (!signal?.aborted && ran.some(entry => entry.failed && (entry.failingStep?.split('\n')[0] ?? '').endsWith(`: ${cancelledStep}`))) throw timeoutError('tests');
       const failures = ran.filter(entry => entry.failed);
       if (!ran.length || ran.some(entry => !entry.host)) cpu.finish(e2eStep.label, cpuBefore, failures.length > 0 && failures.every(entry => /timed?\s*out|did not answer .* within \d+s|timeout/i.test(entry.failingStep ?? '')), line => log.push(line));
       const host = ran.find(entry => entry.hostFailure);
@@ -434,7 +437,9 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     const failServices = (name: string, why: string) => { checkResults[name] = 'fail'; failed.push(name); detail = { failingCase: why }; runnerExit = null; };
     for (const check of checks) {
       if (check.paths && !touchesPaths(input.changedFiles, check.paths) && !requestedChecks.has(check.check)) continue;
-      if (input.boundOnly && !requestedChecks.has(check.check) && !covers(check) && !(viaRunner && !check.selection && (check.check === 'test' || check.argv.includes('test')))) continue;
+      // A bound-only trial (GY-5144, GY-5283) runs a check that covers or is touched by its bound files alone: never the selection over its diff.
+      // Only a first run — a gate revert's narrowed trial — runs a check for its bound files touching the check's paths; a rerun keeps to what covers them (GY-4417).
+      if (input.boundOnly && !requestedChecks.has(check.check) && !covers(check) && !(!input.rerun && check.paths && touchesPaths(boundFiles, check.paths)) && !(viaRunner && !check.selection && (check.check === 'test' || check.argv.includes('test')))) continue;
       if (check.selection) {
         const selected = await withServices(check, () => runSelected(check, localOnly));
         if ('services' in selected) { failServices(check.check, selected.services); break; }
@@ -521,8 +526,10 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       if (cached.size) { log.push(`test-result cache: ${cached.size} file(s) passed in an earlier trial with the same content, imports and dependencies, so they are not run again: ${[...cached].join(', ')}`); selected = selected.filter(file => !cached.has(file)); }
       return { selected, cached };
     };
-    const given = input.files?.filter(file => pattern.test(file));
-    const reruns = given && (given.length || !input.files!.length);
+    // The files given for this check run as they are, with no selection: a rerun's (`files`), or a bound-only trial's changed files (GY-5283).
+    const explicit = input.files ?? (input.boundOnly ? input.changedFiles : undefined);
+    const given = explicit?.filter(file => pattern.test(file));
+    const reruns = given && (given.length || !explicit!.length);
     let chosen = reruns ? { selected: given, cached: new Set<string>() } : input.selections?.get(check.check);
     if (!chosen) {
       enter('selection'); enterStep(stepLabelFor('selection'));

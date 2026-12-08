@@ -3,12 +3,13 @@ import { COMMAND_NAME, PRODUCT_NAME } from '../../src/model/product';
 import { useState } from 'react';
 import { glossary, type GlossaryTerm } from '../glossary';
 import Term from './term';
-import { firstViewOfSection, sections, viewFor, visibleViews, type Section, type View } from '../pages';
+import { firstViewOfSection, resolveViewId, sections, viewFor, visibleViews, type Section, type View } from '../pages';
 import type { Dashboard } from '../pages/dashboard';
 import { mergedAt, shippedCounts } from '../groups';
 import { workersView } from '../workers-view';
 import type { Work } from '../../src/model';
 import { OpenApp } from './where-it-runs';
+import { formatAge } from '../../src/model/duration';
 import { masterOwes } from '../pages/master';
 import { setTheme, useTheme } from '../theme';
 
@@ -162,7 +163,7 @@ export interface CaretakerFault { summary: string; view: string }
 
 /**
  * GY-3598: what the Caretaker pill reports. Once GY-3593 reports `status.caretaker`, it reads that;
- * until then, it reads from master status attention and the stall alarm.
+ * until then, it reads the faults the dashboard itself reported (GY-5269), master status attention and the stall alarm.
  */
 function caretakerSummary(status: Dashboard['status'], work: Work[], now: number): { faults: CaretakerFault[]; minutesAgo: number } {
   const reported = status?.caretaker as { faults?: { summary?: string; view?: string }[]; checkedAt?: string } | null | undefined;
@@ -175,7 +176,9 @@ function caretakerSummary(status: Dashboard['status'], work: Work[], now: number
       minutesAgo,
     };
   }
-  const faults: CaretakerFault[] = [];
+  // GY-5269: each fault the control plane stored for the dashboard, once per page and kind, as a link to the page that saw it.
+  const faults: CaretakerFault[] = (Array.isArray(status?.dashboardFaults) ? status.dashboardFaults as { summary?: string; view?: string }[] : [])
+    .map(f => ({ summary: String(f.summary ?? 'Fault'), view: resolveViewId(typeof f.view === 'string' ? f.view : 'lead') }));
   if (typeof status?.setup?.stallAlarm === 'string' && status.setup.stallAlarm.trim()) {
     faults.push({ summary: status.setup.stallAlarm, view: 'lead' });
   }
@@ -255,6 +258,20 @@ export function PauseTeamButton({ status, api, refresh, sessionEpoch, setError }
   </button>;
 }
 
+/**
+ * GY-5223: the faults the Caretaker count opens — five rows, the rest behind Show N more (GY-5030) —
+ * each a link to the page that shows it; choosing one folds the list away.
+ */
+function CaretakerFaultList({ faults, open }: { faults: CaretakerFault[]; open: (target: string) => void }) {
+  const [expanded, setExpanded] = useState(false);
+  return <>
+    <ul aria-label="Caretaker faults">
+      {faults.slice(0, expanded ? faults.length : 5).map((fault, index) => <li key={index}><a href={`#${fault.view}`} onClick={event => { event.preventDefault(); event.currentTarget.closest('details')!.open = false; open(fault.view); }}>{fault.summary} <span className="fault-place">· {viewFor(fault.view).label}</span></a></li>)}
+    </ul>
+    {faults.length > 5 && <button type="button" className="text-button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Show fewer' : `Show ${faults.length - 5} more`}</button>}
+  </>;
+}
+
 /** Switch between Night Yard and Daylight (the account menu and Settings › More). */
 export function ThemeButton() {
   const theme = useTheme();
@@ -274,9 +291,15 @@ function MainworksMark() {
 
 /** Open a destination: its first page this session may see, with the destination's own address. */
 function goTo(dashboard: Dashboard, section: Section) {
+  openView(dashboard, firstViewOfSection(dashboard, section).id);
+}
+
+/** Open one page by view id, an open work item closed: the first page of a destination opens under the address of that destination, any other page under its own. */
+function openView(dashboard: Dashboard, view: string) {
   dashboard.setSelected(null);
-  dashboard.setView(firstViewOfSection(dashboard, section).id);
-  if (typeof history !== 'undefined' && typeof location !== 'undefined') history.replaceState(null, '', `${location.pathname}${location.search}#${section}`);
+  dashboard.setView(view);
+  const hash = sections.find(section => firstViewOfSection(dashboard, section.id).id === view)?.id ?? view;
+  if (typeof history !== 'undefined' && typeof location !== 'undefined') history.replaceState(null, '', `${location.pathname}${location.search}#${hash}`);
 }
 
 /**
@@ -303,7 +326,7 @@ export function MainNav(dashboard: Dashboard) {
  * pill, the Caretaker pill, Pause team, the command palette, Delegate goal and the account menu.
  */
 export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
-  const { view, setView, setSelected, selected, status, work, observedAt, onPalette, signOut } = dashboard;
+  const { view, selected, status, work, observedAt, onPalette, signOut } = dashboard;
   const actor = status?.actor;
   const live = liveCommit(status);
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
@@ -311,21 +334,14 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
 
   const go = (section: Section) => goTo(dashboard, section);
 
-  const openFaults = () => {
-    const target = faults[0]?.view ?? 'lead';
-    setSelected(null);
-    setView(target);
-    if (typeof history !== 'undefined' && typeof location !== 'undefined') {
-      history.replaceState(null, '', `${location.pathname}${location.search}#${target}`);
-    }
-  };
-
-  const faultHref = `#${faults[0]?.view ?? 'lead'}`;
-  const healthText = faults.length > 0
-    ? `Caretaker: ${faults.length} ${faults.length === 1 ? 'fault' : 'faults'} · ${minutesAgo} min ago`
-    : `Caretaker ✓ ${minutesAgo} min ago`;
-
-  const pillText = dashboard.connected ? healthText : `Reconnecting…${faults.length ? ` · ${faults.length} ${faults.length === 1 ? 'fault' : 'faults'}` : ''}`;
+  const faultWord = `${faults.length} ${faults.length === 1 ? 'fault' : 'faults'}`;
+  // GY-5223: the words a phone leaves out (style.css) stay in the count's name for readers.
+  const caretakerText = <>
+    {!dashboard.connected && <>Reconnecting…{faults.length > 0 && ' · '}</>}
+    {faults.length > 0 && <span className="caretaker-label">Caretaker: </span>}
+    {faults.length > 0 ? faultWord : dashboard.connected ? 'Caretaker ✓' : null}
+    {dashboard.connected && <>{faults.length > 0 ? ' · ' : ' '}{minutesAgo} min<span className="caretaker-ago"> ago</span></>}
+  </>;
 
   return <header className="main-top-bar top-bar">
     <a href="#overview" className="brand-link" onClick={event => { event.preventDefault(); go('overview'); }}>
@@ -336,11 +352,16 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
       {live && <span className="repo-sha mono" data-live-sha={live}>{live.slice(0, 8)}</span>}
     </div>}
     <OpenApp status={status}/>
-    <a href={faultHref} className={faults.length > 0 || !dashboard.connected ? 'caretaker-pill faults' : 'caretaker-pill ok'} data-caretaker-faults={faults.length} title={[!dashboard.connected && 'Offline · retrying', faults[0]?.summary ?? 'Last health pass found no faults'].filter(Boolean).join(' · ')} onClick={event => { event.preventDefault(); openFaults(); }}>
+    {/* GY-5223: under faults the Caretaker count is the pill's link: it opens the list of the faults it counts, each a link to the page that shows it. */}
+    <div key={view} className={faults.length > 0 || !dashboard.connected ? 'caretaker-pill faults' : 'caretaker-pill ok'} data-caretaker-faults={faults.length} title={[!dashboard.connected && 'Offline · retrying', faults[0]?.summary ?? 'Last health pass found no faults'].filter(Boolean).join(' · ')}>
       {(view !== 'home' || selected) && <><ActivityStrip counts={dashboard.counts} work={work} observedAt={observedAt} status={status} onWork={view === 'work' && !selected}/><span className="pill-sep" aria-hidden="true">·</span></>}
-      {faults.length > 0 && <span className="caretaker-dot" aria-hidden="true"/>}
-      {pillText}
-    </a>
+      {faults.length > 0
+        ? <details className="caretaker-faults">
+          <summary className="caretaker-count"><span className="caretaker-dot" aria-hidden="true"/>{caretakerText}</summary>
+          <div className="caretaker-faults-panel"><CaretakerFaultList faults={faults} open={target => openView(dashboard, target)}/></div>
+        </details>
+        : <a className="caretaker-count" href="#lead" onClick={event => { event.preventDefault(); go('lead'); }}>{caretakerText}</a>}
+    </div>
     <PauseTeamButton {...dashboard}/>
     {onPalette && <button type="button" className="palette-button" title="Ctrl K / ⌘ K" aria-label="Command palette (Ctrl K)" onClick={onPalette}><kbd>⌘</kbd><kbd>K</kbd></button>}
     <button type="button" className="delegate-goal" aria-label="Delegate goal" disabled={actor?.role !== 'admin'} title={actor?.role !== 'admin' ? 'Only the owner can delegate a goal' : undefined} onClick={() => dashboard.setDelegating(true)}>＋ Delegate goal</button>
@@ -358,13 +379,25 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
 /** GY-3483: a role as the owner names it — Owner, Maintainer or Viewer. */
 const roleName = (role: unknown) => role === 'admin' ? 'Owner' : role === 'reader' ? 'Viewer' : 'Maintainer';
 
-/** GY-3310: the version and serving commit each status poll reports. */
+/**
+ * GY-3310, GY-5202: the version and serving commit each status poll reports, and when it was updated — the deploy time
+ * status reports for this commit, else when this page saw the commit change. A change this page saw reads "just now", highlighted.
+ */
 function VersionLabel({ status }: { status: any }) {
-  const commit: string | undefined = status.build?.commit;
+  const commit: string | undefined = status.build?.commit ?? undefined;
+  const now = Date.parse(status.now) || Date.now();
+  const [seen, setSeen] = useState<{ commit?: string; at?: number }>({ commit });
+  if (commit && commit !== seen.commit) setSeen({ commit, at: seen.commit ? now : undefined });
   const version: string | undefined = status.release?.version && !status.release.version.startsWith('unreleased') ? status.release.version : undefined;
   const parts = [version && `v${version}`, commit && commit.slice(0, 7)].filter(Boolean);
   if (!parts.length) return null;
-  return <span className="version-label" title={commit}>{PRODUCT_NAME} {parts.join(' · ')}</span>;
+  const deployed = status.serving?.commit === commit ? Date.parse(status.serving?.deployedAt ?? '') : NaN;
+  const at = Number.isFinite(deployed) ? deployed : seen.commit === commit ? seen.at : undefined;
+  const updated = at === undefined ? null : now - at < 60_000 ? 'Updated just now' : `Updated ${formatAge(at, now)} ago`;
+  const fresh = seen.commit === commit && seen.at !== undefined && now - seen.at < 60_000;
+  return <span className={fresh ? 'version-label fresh' : 'version-label'} title={[commit, at !== undefined && `Updated ${new Date(at).toLocaleString()}`].filter(Boolean).join('\n')}>
+    <span>{PRODUCT_NAME} {parts.join(' · ')}</span>{updated && <>{' '}<span>· {updated}</span></>}
+  </span>;
 }
 
 /**

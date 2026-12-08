@@ -54,7 +54,8 @@ export const reviewLaunchBodySchema = z.object({ reviewer: identifier, head: sha
  * (`GET /api/work/:id/product-review/screenshots/:name`), so the panel shows what the reviewer saw.
  */
 export const productScreenshotBytesMax = 2 * 1024 * 1024;
-const productScreenshotsMax = 5;
+// GY-5264: a refused reference check carries a reference and a candidate shot at each of the three captured widths.
+const productScreenshotsMax = 6;
 export const screenshotUpload = z.object({ name: z.string().trim().min(1).max(1000), mediaType: z.enum(['image/png', 'image/jpeg']), bytes: z.string().min(4).max(Math.ceil(productScreenshotBytesMax / 3) * 4) }).strict();
 type ScreenshotUpload = z.infer<typeof screenshotUpload>;
 /** The body limit of a route that may carry screenshots: every one at its largest, base64, with room for the rest. */

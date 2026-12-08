@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { flowNumbers, flowWindows, type FlowItem, type FlowWindow } from '../src/flow-numbers.js';
+import { flowNumbers, flowTarget, flowWindows, namedFlowNumber, type FlowItem, type FlowWindow } from '../src/flow-numbers.js';
 import { flowItems } from '../src/server/flow.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
@@ -139,4 +139,43 @@ test('unit:flow-filing-to-live — flowItems carries createdAt and lead status s
     });
     assert.equal(report.flow[win].notYetLive, 1);
   }
+});
+
+// GY-5252: 'small fix to live' is the median minutes from filing to live over reactive items (fault or repair)
+// that went live in the window; lead status carries it and a goal whose target names it reads it.
+test('unit:flow-filing-to-live — small fix to live reads reactive items only, in lead status and a goal target', async () => {
+  const done = (id: string, key: string, title: string, created: number, merged: number, fields: Record<string, unknown> = {}) =>
+    ({ id, key, title, stage: 'done', createdAt: at(created), stageEnteredAt: at(merged), delivery: { mergedAt: at(merged), mergeSha: id.padEnd(40, '0'), authorizationRevision: 1 }, observation: null, ...fields });
+  const work = [
+    done('f1', 'GY-301', 'Fix the red main', 40, 20, { faultKey: 'main-red' }),
+    done('f2', 'GY-302', 'Fix the stuck lease', 70, 30, { faultKey: 'lease-stuck' }),
+    done('f3', 'GY-303', 'Hotfix the deploy', 130, 60, { faultKey: 'deploy' }),
+    done('n1', 'GY-304', 'New goals page', 900, 40),
+    done('n2', 'GY-305', 'New map', 800, 50),
+    done('n3', 'GY-306', 'New chat', 700, 60),
+  ];
+  // Each went live 10 minutes after its merge: fixes 30, 50 and 80 minutes from filing, features 870, 760 and 650.
+  const deployed = new Map(work.map(w => [w.id, new Date(Date.parse(w.delivery.mergedAt) + 10 * 60_000).toISOString()]));
+  const items = flowItems(work as any, [], new Map(), deployed, now);
+  const six = flowNumbers(items, 6, now);
+  assert.deepEqual(six.smallFixToLive, { median: 50, p90: 80, samples: 3, slowest: { key: 'GY-303', title: 'Hotfix the deploy', minutes: 80 } });
+  assert.equal(six.filingToLive?.samples, 6);
+  assert.equal(namedFlowNumber('Small fix to live (minutes)')!(six), 50);
+  assert.equal(namedFlowNumber('Approval to live (minutes)')!(six), 10);
+  const target = flowTarget('Small fix to live under 60 minutes');
+  assert.ok(target, 'a target naming small fix to live is a flow target');
+  assert.equal(target.read(six), 50);
+  assert.equal(target.below, true);
+  assert.equal(target.value, 60);
+  assert.equal(flowNumbers(items.map(item => ({ ...item, reactive: false })), 6, now).smallFixToLive, null);
+
+  const report = { ...Object.fromEntries(Object.entries(flowWindows).map(([name, hours]) => [name, flowNumbers(items, hours, now)])), attention: null, onboarding: [], asOf: new Date(now).toISOString(), ageSeconds: 0 };
+  const root = await temporaryDirectory('flow-small-fix-status');
+  const config = loopConfig({ url: 'http://127.0.0.1:9', repository: 'owner/repo', credentialFile: join(root, 'coordinator.token'), cliPath: '/bin/mainworks', hostId: 'test-host', masterAgentName: 'master', run: { masterHeartbeatMinutes: 240 } });
+  const status = await masterStatusReport(root, config, async (path: string) => {
+    if (path === 'flow') return report;
+    if (path === 'not-moving') return { notMoving: [], waitingOnPerson: [], held: [] };
+    return { work: [], now: new Date(now).toISOString() };
+  }, async () => '');
+  for (const win of ['6h', '24h', '7d'] as const) assert.equal(status.flow![win].smallFixToLive?.median, 50);
 });

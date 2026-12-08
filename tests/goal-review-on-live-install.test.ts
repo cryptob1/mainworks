@@ -392,7 +392,7 @@ test('unit:goal-review-on-live-install — the verdict is recorded with its scre
   const alike = ['Cramped.', 'Cramped.', 'Unreadable.'];
   const records: { state: string; screenshots: unknown[]; shortfalls: { key?: string }[] }[] = [];
   /** One review run over one captured page and three findings, the first two worded alike; `createWork` stands in for the loop's operator-agent call. */
-  const review = (createWork: GoalReviewPorts['createWork']) => runGoalReview({ goal, anchor, items: [anchor] }, {
+  const review = (createWork: GoalReviewPorts['createWork']) => runGoalReview({ goal, anchor, items: [anchor], open: [] }, {
     url: 'http://127.0.0.1:4000', capture: async () => [{ name: 'goal-review-goals-1280.png', path: shot }],
     judge: async () => JSON.stringify({ shortfalls: alike.map(finding => ({ finding, screenshot: 'goal-review-goals-1280.png' })) }),
     createWork, record: async (_anchor, body) => { records.push(structuredClone(body) as never); },

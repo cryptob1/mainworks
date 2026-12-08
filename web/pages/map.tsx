@@ -1,19 +1,27 @@
 import './map.css';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import type { Knowledge, KnowledgeComponent, RuledEdge } from '../../src/architecture/knowledge';
 import type { AskView } from '../../src/architecture/rulings';
-import { layoutArchitecture, SIZE_CLASS_THRESHOLDS, SLOT_SPACING, type ArchitectureLayout, type ComponentPlacement, type SizeClass } from '../../src/architecture/layout';
+import { layoutArchitecture, type ArchitectureLayout } from '../../src/architecture/layout';
 import type { Work } from '../../src/model';
-import type { Figure, Overlays } from '../../src/architecture/overlays';
+import type { Overlays } from '../../src/architecture/overlays';
 import { shippedCounts } from '../../src/model/board';
+import { poll } from '../poll';
 import type { Dashboard } from './dashboard';
 import { EmptyState, MoreDetails, PageHeader } from '../components/page-layout';
+import {
+  FACTORY_ID, LINE_STATIONS as lineStations, buildTown, knowledgeFingerprint, navigationFor, webglAvailable,
+  type LineStation, type MapSelection, type MapZoom, type SceneProps, type Town,
+} from './map-town';
+import MapScene2D from './map-2d';
+import OverviewBrief from '../components/overview-brief';
+import { LiveLayer } from './map-parts';
+import { gateAlarm, isNight, mergeArrival, stuckTags, traceItem, traceLine, traceSteps, type GateCheck, type MergeTrain, type TraceStep } from './map-live';
 
-/** Pipeline stations the factory building shows, from the same work snapshot Work reads. */
-export const lineStations = ['Ready', 'Build', 'Review', 'Merge', 'Gate', 'Live'] as const;
-export type LineStation = typeof lineStations[number];
+export { lineStations };
+export type { LineStation };
 
-const FACTORY_ID = 'mainworks-line';
+type Scene3DProps = SceneProps & { seed?: string; insetRight?: number; onUnavailable?(): void };
 
 /** Build progress while the loop is reading a repository's blobs across passes. */
 export type ArchitectureProgress = {
@@ -39,15 +47,8 @@ export type ArchitectureReply = {
   emptyReason?: string | null;
 };
 
-type Zoom = { kind: 'campus' } | { kind: 'district'; id: string };
-
-type Selection =
-  | { kind: 'building'; id: string }
-  | { kind: 'factory' }
-  | null;
-
 /** Map destination hash: `#map`, `#map/lobby`, `#map/building/<id>`, `#map/district/<id>`. */
-export function mapFocus(hash = typeof location !== 'undefined' ? location.hash : '#map'): { zoom: Zoom; selection: Selection } {
+export function mapFocus(hash = typeof location !== 'undefined' ? location.hash : '#map'): { zoom: MapZoom; selection: MapSelection } {
   const rest = hash.replace(/^#map\/?/, '');
   if (!rest) return { zoom: { kind: 'campus' }, selection: null };
   if (rest === 'lobby') return { zoom: { kind: 'campus' }, selection: { kind: 'factory' } };
@@ -59,7 +60,7 @@ export function mapFocus(hash = typeof location !== 'undefined' ? location.hash 
   return { zoom: { kind: 'campus' }, selection: null };
 }
 
-export function mapHash(zoom: Zoom, selection: Selection): string {
+export function mapHash(zoom: MapZoom, selection: MapSelection): string {
   if (selection?.kind === 'factory') return '#map/lobby';
   if (selection?.kind === 'building') return `#map/building/${encodeURIComponent(selection.id)}`;
   if (zoom.kind === 'district') return `#map/district/${encodeURIComponent(zoom.id)}`;
@@ -114,6 +115,26 @@ export function mapHeaderLabel(reply: Pick<ArchitectureReply, 'shown' | 'pending
 
 const MAX_READ_ERROR_DETAIL = 240;
 
+/** GY-5166: how long a Map read waits before the header says the control plane has not answered, and how long before it is given up as failed. */
+const mapReadSlowMs = 10_000, mapReadGiveUpMs = 60_000;
+/** Plain header line while the Map's read has waited past `mapReadSlowMs` and nothing is drawn yet; it keeps the 'Reading…' the goal review's capture waits past. */
+const mapSlowLabel = `Reading the map… The control plane has not answered in ${mapReadSlowMs / 1000} seconds; it keeps waiting.`;
+
+/**
+ * GY-5166: one Map read whose wait is seen. `waiting` turns true once `mapReadSlowMs` passed without an
+ * answer and false when the read ends; a read still unanswered at `mapReadGiveUpMs` fails as 'no answer
+ * in N seconds', so the page never sits on one read forever. A slow answer is kept: it still draws.
+ */
+async function mapRead<T>(api: Dashboard['api'], path: string, waiting: (value: boolean) => void = () => {}): Promise<T> {
+  const controller = new AbortController();
+  const slow = setTimeout(() => waiting(true), mapReadSlowMs), giveUp = setTimeout(() => controller.abort(), mapReadGiveUpMs);
+  try { const body: T = await api(path, undefined, controller.signal); return body; }
+  catch (error) {
+    if (controller.signal.aborted) throw new Error(`no answer in ${mapReadGiveUpMs / 1000} seconds`);
+    throw error;
+  } finally { clearTimeout(slow); clearTimeout(giveUp); waiting(false); }
+}
+
 /** Plain build-progress line while the loop is reading the repository across passes. */
 export function mapProgressLabel(progress: ArchitectureProgress): string {
   if (progress.blobs <= 0) return 'Building map…';
@@ -155,8 +176,6 @@ function FirstFive<T>({ items, className, data, children }: { items: T[]; classN
   </>;
 }
 
-const footprint = (size: SizeClass) => SIZE_CLASS_THRESHOLDS.find(entry => entry.size_class === size)!.footprint;
-
 function componentOf(knowledge: Knowledge, id: string): KnowledgeComponent | undefined {
   return knowledge.components.find(entry => entry.id === id);
 }
@@ -172,47 +191,146 @@ export interface MapViewProps {
   reply: ArchitectureReply | null;
   /** Why that read failed, when it did; it retries every 5 seconds. */
   error: string;
+  /** GY-5166: that read has waited past 10 seconds without an answer and nothing is drawn yet. */
+  waiting?: boolean;
   /** Who is changing which building, read live; null until it answers. */
   overlays: Overlays | null;
-  zoom: Zoom;
-  selection: Selection;
+  /** GY-5166: why the overlays read failed, when it did; it retries every 5 seconds. */
+  overlaysError?: string;
+  zoom: MapZoom;
+  selection: MapSelection;
   /** The Work snapshot and what is live, for the factory's stations. */
   work: Work[];
   live: { commit?: unknown; waiting?: unknown } | null | undefined;
   observedAt: number;
+  /** GY-5119: the items the stall detector names (GET /api/not-moving), each with how long it has not moved. */
+  notMoving?: readonly { key: string; ageMs: number }[];
+  /** Whether `work` holds the line's deliveries yet: until it does, no merge is new. */
+  mergesKnown?: boolean;
+  /** The batch gate's check on main, and the merges it judged, from GET /api/status. */
+  gate?: GateCheck | null;
+  gateMerges?: readonly { sha: string; item: string; reverted: boolean }[];
+  /** For Trace: the item whole, with its histories (the snapshot keeps a summary of a settled one), and when it was released (GET /api/work/:id, /timings). */
+  readTraced?(id: string): Promise<{ item: Work; releasedAt: string | null }>;
   /** Whether this actor may file an investigation; a viewer reads rulings. */
   canInvestigate: boolean;
   /** The open panel's state: a source file shown, an investigation starting and its error, and the ask whose detail is open. */
-  source: { path: string; text: string } | null;
+  source: { path: string; revision?: string; text: string } | null;
   openAsk: AskView | null;
   investigating: string | null;
   investigateError: string;
-  onNavigate(zoom: Zoom, selection: Selection): void;
-  onSource(path: string): void;
+  onNavigate(zoom: MapZoom, selection: MapSelection): void;
+  onSource(path: string, revision?: string): void;
   onInvestigate(edge: RuledEdge): void;
   onAsk(ask: AskView): void;
+  /** GY-5120: the Overview's bottleneck and the owner's decisions, over the scene. */
+  brief?: ReactNode;
 }
 
-/**
- * GY-4978: Map — seventh shell destination. Top-down campus: district zones, buildings by size class,
- * links as roads, one factory for the Mainworks line.
- * GY-5109: everything it draws comes from the knowledge base at the shown revision (`reply.knowledge`):
- * every district, building, name, text and link. Who is working where is the overlays', read live.
- */
-export function MapView({ reply, error, overlays, zoom, selection, work, live, observedAt, canInvestigate, source, openAsk, investigating, investigateError, onNavigate, onSource, onInvestigate, onAsk }: MapViewProps) {
-  const knowledge = reply?.knowledge ?? null;
-  const layout: ArchitectureLayout | null = useMemo(() => knowledge ? layoutArchitecture(knowledge, null, { seed: reply!.repository || 'map' }) : null, [knowledge, reply?.repository]);
+/** The side card's width on a wide screen, which the scene keeps the base clear of. */
+export const CARD_WIDTH = 356;
 
-  // A building opened from a link (Work's Map row) zooms to its district once the layout is known.
-  const linkedDistrict = selection?.kind === 'building' && zoom.kind === 'campus' ? layout?.placements.find(entry => entry.id === selection.id)?.district : undefined;
-  useEffect(() => { if (linkedDistrict) onNavigate({ kind: 'district', id: linkedDistrict }, selection); }, [linkedDistrict]);
+/**
+ * GY-4978: Map — seventh shell destination. GY-5109: everything it draws comes from the knowledge
+ * base at the shown revision (`reply.knowledge`): every district, building, name, text and link; who
+ * is working where is the overlays', read live. GY-5117: the base is a 3D scene (design/map) drawn
+ * from the layout engine's districts, with the 2D view from above for a browser without WebGL.
+ */
+export function MapView({ reply, error, waiting = false, overlays, overlaysError = '', zoom, selection, work, live, observedAt, notMoving = [], mergesKnown = true, gate = null, gateMerges = [], readTraced, canInvestigate, source, openAsk, investigating, investigateError, onNavigate, onSource, onInvestigate, onAsk, brief }: MapViewProps) {
+  const knowledge = reply?.knowledge ?? null;
+  const repository = reply?.repository || 'map';
+  const fingerprint = knowledge ? knowledgeFingerprint(knowledge) : '';
+  const { town, layout } = useMemo<{ town: Town | null; layout: ArchitectureLayout | null }>(() => {
+    if (!knowledge) return { town: null, layout: null };
+    const layout = layoutArchitecture(knowledge, null, { seed: repository });
+    return { town: buildTown(knowledge, layout), layout };
+  }, [fingerprint, repository]);
+  const figures = useMemo(() => overlays?.figures ?? [], [(overlays?.figures ?? []).map(figure => `${figure.key} ${figure.role} ${figure.at} ${figure.previous ?? ''} ${figure.contested.join(',')}`).join('\n')]);
+  const sizeClasses = useMemo<Record<string, string>>(() => Object.fromEntries(layout?.placements.map(entry => [entry.id, entry.size_class]) ?? []), [layout]);
+
+  // A building opened from a link (Work's Map row, a shared address) arrives with the whole base in view: the view flies to its district
+  // once the layout is known. Whole base later keeps the card and stays wide, so this follows the selected building alone, not the zoom.
+  const linkedBuilding = selection?.kind === 'building' ? selection.id : null;
+  const linkedDistrict = linkedBuilding ? layout?.placements.find(entry => entry.id === linkedBuilding)?.district : undefined;
+  useEffect(() => {
+    if (linkedDistrict && zoom.kind === 'campus') onNavigate({ kind: 'district', id: linkedDistrict }, selection);
+  }, [linkedBuilding, linkedDistrict]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Every change of zoom or selection — a click, a link, the Whole base button — is one more place for the view to fly to.
+  useEffect(() => { setFocus(count => count + 1); }, [zoom, selection]);
+
+  const [webgl] = useState(webglAvailable);
+  const [view, setView] = useState<'3d' | '2d'>(webgl ? '3d' : '2d');
+  const [Scene3D, setScene3D] = useState<ComponentType<Scene3DProps> | null>(null);
+  const [note, setNote] = useState('');
+  const [wide, setWide] = useState(() => typeof window === 'undefined' || window.innerWidth >= 900);
+  const [focus, setFocus] = useState(0);
+  const cameraMark = useMemo<{ current: SVGGElement | null }>(() => ({ current: null }), []);
+  const minimap = useMemo<{ current: SVGSVGElement | null }>(() => ({ current: null }), []);
+
+  // The 3D scene is a chunk of the dashboard's own bundle: it loads from the same server, only when a browser can draw it.
+  useEffect(() => {
+    if (!webgl) { setNote('This browser cannot draw 3D, so the map is shown from above.'); return; }
+    let alive = true;
+    import('./map-3d').then(
+      module => { if (alive) setScene3D(() => module.default); },
+      () => { if (alive) { setView('2d'); setNote('The 3D view could not load, so the map is shown from above. Reload the page to try again.'); } });
+    return () => { alive = false; };
+  }, [webgl]);
+  useEffect(() => {
+    const update = () => setWide(window.innerWidth >= 900);
+    addEventListener('resize', update);
+    return () => removeEventListener('resize', update);
+  }, []);
 
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
+  // GY-5119: the base reacts to the line. Stuck tags from the stall detector; a merge recorded since the last refresh plays the train with a banner; main red brings the storm and the gate alarm; night follows the clock.
+  const stuck = useMemo(() => stuckTags(notMoving), [notMoving.map(row => `${row.key} ${row.ageMs}`).join(',')]);
+  const seen = useRef<Set<string> | null>(null);
+  const [train, setTrain] = useState<MergeTrain | null>(null);
+  useEffect(() => {
+    if (!mergesKnown) return;
+    const next = mergeArrival(seen.current, work);
+    seen.current = next.seen;
+    if (next.train) setTrain(next.train);
+  }, [work, mergesKnown]);
+  useEffect(() => {
+    if (!train) return;
+    const timer = setTimeout(() => setTrain(null), 20_000);
+    return () => clearTimeout(timer);
+  }, [train]);
+  const alarm = gateAlarm(gate);
+  const night = isNight(new Date(now));
+  // Trace an item: the newest merged item's recorded stations, one step a press, the view flying to the building that did each.
+  const [trace, setTrace] = useState<{ item: Work; steps: TraceStep[]; index: number } | null>(null);
+  const traced = traceItem(work);
+  const stepTrace = async () => {
+    if (!town || !knowledge || !traced) return;
+    if (trace && trace.index === trace.steps.length - 1) { setTrace(null); return; }
+    const read = trace ? null : await readTraced?.(traced.id).catch(() => null);
+    const item = read?.item ?? traced;
+    const current = trace ?? { item, steps: traceSteps(item, { releasedAt: read?.releasedAt ?? null, gateMerges, live }, knowledge, town), index: -1 };
+    const index = current.index + 1;
+    setTrace({ ...current, index });
+    const next = navigationFor(town, current.steps[index]!.place);
+    onNavigate(next.zoom, next.selection);
+  };
   const line = useMemo(() => lineCounts(work, live, now), [work, live, now]);
   const lineTotal = lineStations.reduce((sum, station) => sum + line[station].length, 0);
+  const stations = useMemo(() => Object.fromEntries(lineStations.map(station => [station, line[station].length])) as Record<LineStation, number>, [line]);
+  /** Released items with no files yet wait in the yard, and so does whoever holds one with nothing observed. */
+  const waitingItems = useMemo(() => [
+    ...(overlays?.lobby ?? []).map(entry => ({ key: entry.key, role: entry.role, name: entry.name, reason: entry.reason, lobby: true })),
+    ...work.filter(item => item.stage === 'ready' && !buildingForItem(item, knowledge)).map(item => ({ key: item.key, role: '', name: '', reason: 'No planned files yet', lobby: false })),
+  ], [overlays?.lobby, work, fingerprint]);
+  const sourceRef = useRef<HTMLPreElement>(null);
+  useEffect(() => {
+    if (source) sourceRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [source?.path, source?.revision]);
 
+  const go = onNavigate;
   const panel: ReactNode = (() => {
-    if (!knowledge || !reply || !layout) return null;
+    if (!knowledge || !reply || !layout || !town) return null;
+    const missing = <aside className="panel map-panel" data-map-panel="missing"><p className="muted">That building is not on this revision's map.</p></aside>;
     if (selection?.kind === 'factory') {
       return <aside className="panel map-panel" data-map-panel="factory" aria-label="Mainworks line">
         <h2>Mainworks line</h2>
@@ -226,28 +344,64 @@ export function MapView({ reply, error, overlays, zoom, selection, work, live, o
         </ul>
       </aside>;
     }
+    if (selection?.kind === 'yard') {
+      return <aside className="panel map-panel" data-map-panel="yard" aria-label="Waiting yard">
+        <h2>Waiting yard · {waitingItems.length}</h2>
+        <p className="page-fact">Released items with no files yet. A crate leaves when dispatch picks an account for it.</p>
+        <FirstFive items={waitingItems} className="map-working">{entry => <li key={`${entry.key}-${entry.role}`} data-lobby={entry.key}>
+          <strong>{entry.key}</strong>{entry.role ? ` ${entry.role} ${entry.name}` : ''}: {entry.reason}
+        </li>}</FirstFive>
+      </aside>;
+    }
+    if (selection?.kind === 'block') {
+      const block = town.blocks.find(entry => entry.district === selection.id);
+      const lot = town.districts.find(entry => entry.id === selection.id);
+      if (!block || !lot) return missing;
+      const members = block.ids.map(id => componentOf(knowledge, id)!).sort((a, b) => a.name.localeCompare(b.name));
+      return <aside className="panel map-panel" data-map-panel="block" data-block={selection.id} aria-label={`More buildings in ${lot.label}`}>
+        <h2>{block.count} more in {lot.label}</h2>
+        <p className="page-fact">The smaller buildings of {lot.label} share one block. Each is one click from its own card.</p>
+        <FirstFive items={members} className="map-working">{component => <li key={component.id}>
+          <button type="button" className="text-button" data-block-building={component.id} onClick={() => onNavigate({ kind: 'district', id: selection.id }, { kind: 'building', id: component.id })}>{component.name}</button>
+          <br/><small>{component.size.lines.toLocaleString('en-US')} lines · {component.purpose}</small>
+        </li>}</FirstFive>
+      </aside>;
+    }
     if (selection?.kind !== 'building') return null;
-    const placement = layout.placements.find(entry => entry.id === selection.id);
     const panelData = layout.panels.find(entry => entry.id === selection.id);
     const component = componentOf(knowledge, selection.id);
-    if (!placement || !panelData || !component) return <aside className="panel map-panel" data-map-panel="missing"><p className="muted">That building is not on this revision's map.</p></aside>;
+    if (!panelData || !component) return missing;
     const edges = edgesOf(knowledge, selection.id);
     const ruledOut = knowledge.ruled_out.filter(edge => edge.from === selection.id || edge.to === selection.id);
     const rev = reply.shown!;
     const names = new Map((overlays?.buildings ?? []).map(entry => [entry.id, entry.name]));
-    const working = overlays?.figures.filter(figure => figure.counts.some(entry => entry.building === selection.id)) ?? [];
-    const changed = overlays?.changed.filter(entry => entry.buildings.includes(selection.id)) ?? [];
+    const working = (overlays?.figures ?? []).filter(figure => figure.counts.some(entry => entry.building === selection.id));
+    const changed = (overlays?.changed ?? []).filter(entry => entry.buildings.includes(selection.id));
     return <aside className="panel map-panel" data-map-panel="building" data-building={selection.id} aria-label={component.name}>
       <h2 data-building-name>{component.name}</h2>
-      <p className="page-fact" data-size-class={placement.size_class}>{panelData.size_summary}</p>
+      <p className="page-fact" data-size-class={panelData.size_class}>{panelData.size_summary}</p>
       <p data-responsibility>{component.purpose}</p>
-      <section aria-label="Working here"><h3>Working here</h3>
+      {component.brief?.stale && component.brief.label && <p className="muted" data-brief-stale>{component.brief.label}</p>}
+      {component.responsibilities && component.responsibilities.length > 0 && <section aria-label="Responsibilities"><h3>Responsibilities</h3>
+        <FirstFive items={component.responsibilities} data="data-brief-responsibilities">{item => <li key={item}>{item}</li>}</FirstFive>
+      </section>}
+      {component.gotchas && component.gotchas.length > 0 && <section aria-label="Gotchas"><h3>Gotchas</h3>
+        <FirstFive items={component.gotchas} data="data-brief-gotchas">{item => <li key={item}>{item}</li>}</FirstFive>
+      </section>}
+      {component.brief && component.brief.evidence.length > 0 && <section aria-label="Brief evidence"><h3>Evidence</h3>
+        <FirstFive items={component.brief.evidence} className="map-sources" data="data-brief-evidence">{ref => {
+          const path = ref.replace(/:\d+(?:-\d+)?$/, '');
+          return <li key={ref}><button type="button" className="text-button mono" data-brief-evidence-ref={ref} onClick={() => onSource(path, component.brief!.revision)}>{ref}</button></li>;
+        }}</FirstFive>
+      </section>}
+      {/* GY-5166: nobody is named until who is working has answered; the page's own line says it is being read. */}
+      {overlays && <section aria-label="Working here"><h3>Working here</h3>
         {working.length ? <FirstFive items={working} className="map-working">{figure => <li key={`${figure.key}-${figure.role}`} data-working={figure.key}>
           <strong>{figure.role} {figure.name}</strong>{figure.previous && <> · previously {figure.previous}</>} · {figure.key} {figure.title}
           <br/><small>{figure.counts.map(entry => `${names.get(entry.building) ?? entry.building} ${entry.files}`).join(' · ')}{figure.source === 'planned' ? ' (planned)' : ''}</small>
           {figure.contested.length > 0 && <><br/><small className="contested">Shared file: {figure.contested.join(', ')}</small></>}
         </li>}</FirstFive> : <p className="muted">Nobody is changing it now.</p>}
-      </section>
+      </section>}
       {changed.length > 0 && <section aria-label="Changed since served"><h3>Changed since served</h3>
         <FirstFive items={changed} className="map-working">{entry => <li key={entry.key} data-changed={entry.key}>{entry.key} {entry.title}</li>}</FirstFive>
       </section>}
@@ -255,7 +409,7 @@ export function MapView({ reply, error, overlays, zoom, selection, work, live, o
         <FirstFive items={component.modules.length ? component.modules : component.paths} className="map-sources" data="data-sources">{path => (
           <li key={path}><button type="button" className="text-button mono" data-source-path={path} onClick={() => onSource(path)}>{path}</button></li>
         )}</FirstFive>
-        {source && <pre className="map-source" data-source-text={source.path}><strong>{source.path} at {shortRev(rev)}</strong>{'\n'}{source.text}</pre>}
+        {source && <pre ref={sourceRef} className="map-source" data-source-text={source.path} data-source-revision={source.revision ?? rev}><strong>{source.path} at {shortRev(source.revision ?? rev)}</strong>{'\n'}{source.text}</pre>}
       </section>
       <section aria-label="Links"><h3>Links</h3>
         {investigateError && <p className="error" role="alert">{investigateError}</p>}
@@ -267,7 +421,7 @@ export function MapView({ reply, error, overlays, zoom, selection, work, live, o
           const key = edgeId(edge);
           return <li key={key} data-edge={`${edge.from}->${edge.to}`} data-confidence={edge.confidence}>
             <div className="map-edge-row">
-              <button type="button" className="text-button" data-trace-edge onClick={() => onNavigate({ kind: 'district', id: layout.placements.find(entry => entry.id === otherId)?.district ?? placement.district }, { kind: 'building', id: otherId })}>
+              <button type="button" className="text-button" data-trace-edge onClick={() => onNavigate({ kind: 'district', id: layout.placements.find(entry => entry.id === otherId)?.district ?? panelData.district }, { kind: 'building', id: otherId })}>
                 {edge.from === selection.id ? '→' : '←'} {other?.name ?? otherId} · {edge.kind}{edge.table ? ` (${edge.table})` : ''}
               </button>
               {edge.confidence === 'inferred' && (edge.ask
@@ -298,9 +452,33 @@ export function MapView({ reply, error, overlays, zoom, selection, work, live, o
     </aside>;
   })();
 
+  const scene = town && knowledge && layout && <div className="map-scene" data-map-scene data-night={night ? 'true' : 'false'} data-storm={alarm ? 'true' : 'false'}>
+    {view === '3d' && Scene3D
+      ? <Scene3D town={town} knowledge={knowledge} figures={figures} stuck={stuck} zoom={zoom} selection={selection} waiting={waitingItems.length} stations={stations} lineTotal={lineTotal}
+        sizeClasses={sizeClasses} focus={focus} cameraMark={cameraMark} minimap={minimap} seed={repository} insetRight={wide && panel ? CARD_WIDTH : 0} onNavigate={go}
+        onUnavailable={() => { setView('2d'); setNote('This browser cannot draw 3D, so the map is shown from above.'); }}/>
+      : <MapScene2D town={town} knowledge={knowledge} figures={figures} stuck={stuck} zoom={zoom} selection={selection} waiting={waitingItems.length} stations={stations} lineTotal={lineTotal}
+        sizeClasses={sizeClasses} focus={focus} cameraMark={cameraMark} minimap={minimap} insetRight={wide && panel ? CARD_WIDTH : 0} onNavigate={go}/>}
+    <LiveLayer train={train} alarm={alarm} night={night} insetRight={wide && panel ? CARD_WIDTH : 0}/>
+    <Minimap town={town} selection={selection} cameraMark={cameraMark} minimap={minimap} onPick={go}/>
+  </div>;
+
   return <div className="map-page" data-map-page>
-    <PageHeader title="Map" fact={<span data-map-header>{error || (reply ? mapHeaderLabel(reply) : 'Reading the map…')}</span>}
-      actions={zoom.kind === 'district' && <button type="button" onClick={() => onNavigate({ kind: 'campus' }, null)}>Campus</button>}/>
+    <PageHeader title="Map" fact={<span data-map-header>{error || (reply ? mapHeaderLabel(reply) : waiting ? mapSlowLabel : 'Reading the map…')}</span>}
+      actions={town && <>
+        <div className="map-views" role="group" aria-label="View">
+          <button type="button" data-map-view="2d" aria-pressed={view === '2d'} onClick={() => setView('2d')}>2D</button>
+          <button type="button" data-map-view="3d" aria-pressed={view === '3d'} disabled={!webgl} title={webgl ? 'The base in 3D' : 'This browser cannot draw 3D'} onClick={() => setView('3d')}>3D</button>
+        </div>
+        <button type="button" data-map-trace-button disabled={!traced} title={traced ? undefined : 'Nothing has merged yet'} onClick={() => { void stepTrace(); }}>
+          {!trace ? 'Trace an item' : trace.index === trace.steps.length - 1 ? 'Finish trace' : 'Next step'}</button>
+        <button type="button" onClick={() => onNavigate({ kind: 'campus' }, selection)}>Whole base</button>
+      </>}/>
+    {/* GY-5166: who is working is its own read, the slow one on a busy control plane; until it answers this line says so, and a failed read says that. */}
+    {knowledge && (overlaysError || !overlays) && <p className="map-note" data-map-who>{overlaysError || 'Reading who is working…'}</p>}
+    {trace && <p className="map-trace" data-map-trace={trace.item.key} data-trace-station={trace.steps[trace.index]!.station} data-trace-place={trace.steps[trace.index]!.place}
+      data-trace-reached={trace.steps[trace.index]!.reached ? 'true' : 'false'}>{traceLine(trace.item, trace.steps, trace.index)}</p>}
+    {view === '2d' && note && <p className="map-note" data-map-fallback>{note}</p>}
     <div className={panel ? 'map-stage has-panel' : 'map-stage'} data-map-stage>
       {reply && !knowledge && reply.progress && <EmptyState title="Reading repository">
         <p data-map-progress-text>The map appears here automatically once all files are read.</p>
@@ -321,22 +499,12 @@ export function MapView({ reply, error, overlays, zoom, selection, work, live, o
           return detail ? <MoreDetails summary="Details"><pre className="map-source" data-map-read-error>{detail}</pre></MoreDetails> : null;
         })()}
       </div>}
-      {layout && knowledge && <CampusCanvas
-        layout={layout}
-        knowledge={knowledge}
-        zoom={zoom}
-        selection={selection}
-        lineTotal={lineTotal}
-        line={line}
-        figures={overlays?.figures ?? []}
-        onDistrict={id => onNavigate({ kind: 'district', id }, null)}
-        onBuilding={(id, district) => onNavigate(zoom.kind === 'campus' ? { kind: 'district', id: district } : zoom, { kind: 'building', id })}
-        onFactory={() => onNavigate({ kind: 'campus' }, { kind: 'factory' })}
-      />}
+      {scene}
       {panel}
+      {brief}
     </div>
-    {knowledge && overlays && overlays.lobby.length > 0 && <section className="panel map-lobby" aria-label="Lobby"><h2>Lobby · {overlays.lobby.length}</h2>
-      <FirstFive items={overlays.lobby} className="map-working">{entry => <li key={`${entry.key}-${entry.role}`} data-lobby={entry.key}><strong>{entry.key}</strong> {entry.role} {entry.name}: {entry.reason}</li>}</FirstFive>
+    {knowledge && (overlays?.lobby?.length ?? 0) > 0 && selection?.kind !== 'yard' && <section className="panel map-lobby" aria-label="Lobby"><h2>Lobby · {overlays!.lobby.length}</h2>
+      <FirstFive items={overlays!.lobby} className="map-working">{entry => <li key={`${entry.key}-${entry.role}`} data-lobby={entry.key}><strong>{entry.key}</strong> {entry.role} {entry.name}: {entry.reason}</li>}</FirstFive>
     </section>}
     {reply?.shown && knowledge && <MoreDetails summary="Details" className="map-details">
       <dl className="facts" data-map-revision-details>
@@ -349,35 +517,83 @@ export function MapView({ reply, error, overlays, zoom, selection, work, live, o
   </div>;
 }
 
+/** The whole base at a glance, bottom left: its lots and buildings, what is selected, and where the camera looks. A click flies to the nearest thing. The scenes read its box, so the base and its labels keep clear of it. */
+function Minimap({ town, selection, cameraMark, minimap, onPick }: { town: Town; selection: MapSelection; cameraMark: { current: SVGGElement | null }; minimap: { current: SVGSVGElement | null }; onPick(zoom: MapZoom, selection: MapSelection): void }) {
+  const bounds = town.bounds, width = Math.max(1, bounds.maxX - bounds.minX), depth = Math.max(1, bounds.maxZ - bounds.minZ);
+  const selected = selection?.kind === 'building' ? selection.id : selection?.kind === 'block' ? `block:${selection.id}` : selection?.kind === 'factory' ? FACTORY_ID : selection?.kind === 'yard' ? 'yard' : null;
+  const lots = new Map(town.districts.map(lot => [lot.id, lot]));
+  const click = (event: ReactMouseEvent<SVGSVGElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const x = bounds.minX + (event.clientX - rect.left) / rect.width * width, z = bounds.minZ + (event.clientY - rect.top) / rect.height * depth;
+    const near = [...town.buildings.map(entry => ({ id: entry.id, x: entry.x, z: entry.z, district: entry.district, kind: 'building' as const })),
+      ...town.blocks.map(entry => ({ id: `block:${entry.district}`, x: entry.x, z: entry.z, district: entry.district, kind: 'block' as const })),
+      { id: FACTORY_ID, x: town.factory.x, z: town.factory.z, district: '', kind: 'factory' as const }, { id: 'yard', x: town.yard.x, z: town.yard.z, district: '', kind: 'yard' as const }]
+      .sort((a, b) => (a.x - x) ** 2 + (a.z - z) ** 2 - ((b.x - x) ** 2 + (b.z - z) ** 2))[0]!;
+    onPick(near.kind === 'building' || near.kind === 'block' ? { kind: 'district', id: near.district } : { kind: 'campus' }, { kind: near.kind, id: near.id.replace(/^block:/, '') } as MapSelection);
+  };
+  return <svg ref={minimap} className="map-minimap" data-map-minimap viewBox={`${bounds.minX} ${bounds.minZ} ${width} ${depth}`} role="img" aria-label="Minimap of the base" onClick={click}>
+    <rect x={bounds.minX} y={bounds.minZ} width={width} height={depth} className="map-mini-ground"/>
+    {town.roads.map(road => <line key={`${road.from}->${road.to}`} className="map-mini-road" x1={road.x.from} y1={road.z.from} x2={road.x.to} y2={road.z.to}/>)}
+    {town.districts.map(lot => <rect key={lot.id} data-minimap-lot={lot.id} className="map-mini-lot" x={lot.x - lot.half} y={lot.z - lot.halfDepth} width={lot.half * 2} height={lot.halfDepth * 2} style={{ '--lot': lot.colour } as CSSProperties}/>)}
+    {town.buildings.map(entry => <rect key={entry.id} data-minimap-building={entry.id} className={entry.id === selected ? 'map-mini-building selected' : 'map-mini-building'}
+      fill={lots.get(entry.district)!.colour} x={entry.x - entry.size.width / 2} y={entry.z - entry.size.depth / 2} width={entry.size.width} height={entry.size.depth}/>)}
+    {town.blocks.map(entry => <rect key={entry.district} data-minimap-building={`block:${entry.district}`} className={`map-mini-building${`block:${entry.district}` === selected ? ' selected' : ''}`}
+      fill={lots.get(entry.district)!.colour} x={entry.x - entry.size.width / 2} y={entry.z - entry.size.depth / 2} width={entry.size.width} height={entry.size.depth}/>)}
+    <rect data-minimap-factory="true" className={FACTORY_ID === selected ? 'map-mini-building selected' : 'map-mini-building'} fill="#d4874a" x={town.factory.x - town.factory.width / 2} y={town.factory.z - town.factory.depth / 2} width={town.factory.width} height={town.factory.depth}/>
+    <rect data-minimap-yard="true" className={'yard' === selected ? 'map-mini-building selected' : 'map-mini-building'} fill="#d4874a" x={town.yard.x - town.yard.width / 2} y={town.yard.z - town.yard.depth / 2} width={town.yard.width} height={town.yard.depth}/>
+    <g ref={cameraMark} className="map-mini-camera"><circle r={Math.max(2, width / 60)} className="map-mini-dot"/><circle r={Math.max(5, width / 16)} className="map-mini-ring"/></g>
+  </svg>;
+}
+
 /** The Map page: it reads the knowledge base every 5 seconds and draws it through {@link MapView}; nothing else reaches the drawing. */
 export default function MapPage(dashboard: Dashboard) {
   const { api, work, status, observedAt } = dashboard;
   const [reply, setReply] = useState<ArchitectureReply | null>(null);
   const [error, setError] = useState('');
   const initial = mapFocus();
-  const [zoom, setZoom] = useState<Zoom>(initial.zoom);
-  const [selection, setSelection] = useState<Selection>(initial.selection);
-  const [source, setSource] = useState<{ path: string; text: string } | null>(null);
-  // GY-4979: who is changing which building, read on the same poll; it never touches the layout, zoom or selection.
+  const [zoom, setZoom] = useState<MapZoom>(initial.zoom);
+  const [selection, setSelection] = useState<MapSelection>(initial.selection);
+  const [source, setSource] = useState<{ path: string; revision: string; text: string } | null>(null);
+  // GY-4979: who is changing which building, read live; it never touches the layout, zoom or selection.
   const [overlays, setOverlays] = useState<Overlays | null>(null);
+  const [overlaysError, setOverlaysError] = useState('');
+  const [waiting, setWaiting] = useState(false);
+  const [notMoving, setNotMoving] = useState<{ key: string; ageMs: number }[]>([]);
+  const [closed, setClosed] = useState<Work[] | null>(null);
+  const line = useMemo(() => closed && [...work, ...closed.filter(item => !work.some(open => open.id === item.id))], [work, closed]);
   const [openAsk, setOpenAsk] = useState<AskView | null>(null);
   const [investigating, setInvestigating] = useState<string | null>(null);
   const [investigateError, setInvestigateError] = useState('');
 
+  // GY-5166: each read is asked again 5 seconds after its last run began, never on top of one still waiting (web/poll),
+  // so a busy control plane is not buried under the reads queued behind the first; each read's wait and failure show on the page.
   useEffect(() => {
     let active = true;
-    const load = () => {
-      void api('architecture').then((body: ArchitectureReply) => {
-        if (!active) return;
-        setReply(body);
-        setError('');
-      }, (err: Error) => { if (active) setError(`The map could not be read (${err.message}); it retries every 5 seconds.`); });
-      void api('architecture/overlays').then((body: Overlays) => { if (active) setOverlays(body); }, () => {});
-    };
-    load();
-    const timer = setInterval(load, 5000);
-    return () => { active = false; clearInterval(timer); };
+    const read = <T,>(path: string, keep: (body: T) => void, fail: (message: string) => void = () => {}, waitFor: (value: boolean) => void = () => {}) => () =>
+      mapRead<T>(api, path, value => { if (active) waitFor(value); }).then(
+        body => { if (active) keep(body); },
+        (err: Error) => { if (active) fail(err.message); },
+      );
+    const map = poll(read<ArchitectureReply>('architecture', body => { if (body && !Array.isArray(body) && typeof body === 'object') { setReply(body); setError(''); } },
+      message => setError(`The map could not be read (${message}); it retries every 5 seconds.`), setWaiting), 5000);
+    const who = poll(read<Overlays>('architecture/overlays', body => {
+      if (body && Array.isArray(body.figures) && Array.isArray(body.lobby) && Array.isArray(body.changed) && Array.isArray(body.buildings)) setOverlays(body);
+      setOverlaysError('');
+    }, message => setOverlaysError(`Who is working could not be read (${message}); it retries every 5 seconds.`)), 5000);
+    const stuck = poll(read<{ notMoving?: { key: string; ageMs: number }[] }>('not-moving', body => setNotMoving(Array.isArray(body?.notMoving) ? body.notMoving : [])), 5000);
+    return () => { active = false; map.stop(); who.stop(); stuck.stop(); };
   }, [api]);
+
+  // The dashboard's snapshot holds open items; the week's deliveries are read beside it whenever the delivered count moves, so a merge and the factory's Gate and Live counts show here without polling closed work when nothing has merged.
+  useEffect(() => {
+    if (dashboard.counts?.delivered === 0) { setClosed([]); return; }
+    let active = true;
+    void api(`work-snapshot?view=closed&after=${encodeURIComponent(new Date(Date.now() - 7 * 24 * 3_600_000).toISOString())}`).then(
+      (body: { work?: Work[] }) => { if (active) setClosed(Array.isArray(body?.work) ? body.work : []); },
+      (err: Error & { status?: number }) => { if (active && err.status === 403) dashboard.setError(err.message); },
+    );
+    return () => { active = false; };
+  }, [api, dashboard.counts?.delivered]);
 
   // Deep links from Work's Map row (and browser back) update zoom/selection without wiping state on poll.
   useEffect(() => {
@@ -390,7 +606,7 @@ export default function MapPage(dashboard: Dashboard) {
     return () => removeEventListener('hashchange', follow);
   }, []);
 
-  const go = (nextZoom: Zoom, nextSelection: Selection) => {
+  const go = (nextZoom: MapZoom, nextSelection: MapSelection) => {
     setZoom(nextZoom);
     setSelection(nextSelection);
     setSource(null);
@@ -399,11 +615,12 @@ export default function MapPage(dashboard: Dashboard) {
     if (typeof history !== 'undefined') history.replaceState(null, '', `${location.pathname}${location.search}${mapHash(nextZoom, nextSelection)}`);
   };
 
-  const openSource = (path: string) => {
-    setSource({ path, text: 'Reading…' });
-    void api(`architecture/blob?revision=${reply?.shown}&path=${encodeURIComponent(path)}`).then(
-      (body: { text: string }) => setSource({ path, text: body.text }),
-      (err: Error) => setSource({ path, text: err.message }));
+  const openSource = (path: string, revision?: string) => {
+    const targetRev = revision ?? reply?.shown ?? '';
+    setSource({ path, revision: targetRev, text: 'Reading…' });
+    void api(`architecture/blob?revision=${targetRev}&path=${encodeURIComponent(path)}`).then(
+      (body: { text: string }) => setSource({ path, revision: targetRev, text: body.text }),
+      (err: Error) => setSource({ path, revision: targetRev, text: err.message }));
   };
 
   // An investigation is filed, and the knowledge base is read again: its link then carries the open ask.
@@ -422,12 +639,20 @@ export default function MapPage(dashboard: Dashboard) {
   return <MapView
     reply={reply}
     error={error}
+    waiting={waiting}
     overlays={overlays}
+    overlaysError={overlaysError}
     zoom={zoom}
     selection={selection}
-    work={work}
+    work={line ?? work}
+    mergesKnown={!!line}
     live={status?.live}
     observedAt={observedAt}
+    notMoving={notMoving}
+    gate={status?.deliveryStatus?.check ?? null}
+    gateMerges={status?.gateMerges ?? []}
+    readTraced={id => Promise.all([api(`work/${encodeURIComponent(id)}`), api(`work/${encodeURIComponent(id)}/timings`)])
+      .then(([item, timings]: [Work, { releasedAt?: string | null }]) => ({ item, releasedAt: timings?.releasedAt ?? null }))}
     canInvestigate={status?.actor?.role !== 'reader' && status?.actor?.role !== 'reporter'}
     source={source}
     openAsk={openAsk}
@@ -438,125 +663,6 @@ export default function MapPage(dashboard: Dashboard) {
     onInvestigate={investigate}
     // Ask opens an investigation's summary on its link, and Ask again closes it.
     onAsk={ask => setOpenAsk(open => open?.id === ask.id ? null : ask)}
+    brief={<OverviewBrief {...dashboard}/>}
   />;
-}
-
-const ZONE_WIDTH = 240;
-const ZONE_HEIGHT = 92;
-const ZONE_GAP = 16;
-const CAMPUS_PAD = 16;
-const FACTORY_HEIGHT = 116;
-/** Scales district slot coordinates so building labels sit in open space between footprints instead of under the next row. */
-export const DISTRICT_SCALE = 1.45;
-
-function campusGrid(count: number) {
-  const cols = count <= 4 ? Math.max(2, count) : 3;
-  const rows = Math.max(1, Math.ceil(count / cols));
-  const contentWidth = cols * ZONE_WIDTH + (cols - 1) * ZONE_GAP;
-  const width = contentWidth + CAMPUS_PAD * 2;
-  const factoryY = CAMPUS_PAD + rows * ZONE_HEIGHT + rows * ZONE_GAP;
-  const height = factoryY + FACTORY_HEIGHT + CAMPUS_PAD;
-  return { cols, contentWidth, width, height, factoryY };
-}
-
-function CampusCanvas({ layout, knowledge, zoom, selection, lineTotal, line, figures, onDistrict, onBuilding, onFactory }: {
-  layout: ArchitectureLayout;
-  knowledge: Knowledge;
-  zoom: Zoom;
-  selection: Selection;
-  lineTotal: number;
-  line: Record<LineStation, Work[]>;
-  figures: Figure[];
-  onDistrict(id: string): void;
-  onBuilding(id: string, district: string): void;
-  onFactory(): void;
-}) {
-  const placements = zoom.kind === 'campus'
-    ? []
-    : layout.placements
-      .filter(entry => entry.district === zoom.id && entry.kind !== 'external')
-      .map(entry => ({ ...entry, x: Math.round(entry.x * DISTRICT_SCALE), y: Math.round(entry.y * DISTRICT_SCALE) }));
-  const byId = new Map(placements.map(entry => [entry.id, entry]));
-  const districts = layout.districts.filter(entry => entry.id !== 'external');
-  const grid = campusGrid(districts.length);
-  const districtBox = zoom.kind === 'district' ? districtBounds(placements, districts.find(entry => entry.id === zoom.id)) : null;
-  const viewBox = zoom.kind === 'campus'
-    ? `0 0 ${grid.width} ${grid.height}`
-    : `${districtBox!.x} ${districtBox!.y} ${districtBox!.width} ${districtBox!.height}`;
-  const minWidth = districtBox && districtBox.width > 560 ? `${Math.round(districtBox.width * (12 / 18))}px` : undefined;
-  const roads = zoom.kind === 'district'
-    ? knowledge.edges.filter(edge => byId.has(edge.from) && byId.has(edge.to))
-    : [];
-
-  return <div className="map-canvas-wrap">
-    <svg className="map-canvas" data-map-canvas data-zoom={zoom.kind} viewBox={viewBox} style={minWidth ? { minWidth } : undefined} role="img" aria-label={zoom.kind === 'campus' ? 'Campus map' : `District ${zoom.id}`}>
-      {roads.map(edge => {
-        const from = byId.get(edge.from)!, to = byId.get(edge.to)!;
-        return <line key={edgeId(edge)} className={edge.confidence === 'inferred' ? 'map-road map-road-inferred' : 'map-road'} data-road={`${edge.from}->${edge.to}`} data-confidence={edge.confidence} x1={from.x} y1={from.y} x2={to.x} y2={to.y}/>;
-      })}
-      {zoom.kind === 'campus' && districts.map((district, index) => {
-        const x = CAMPUS_PAD + (index % grid.cols) * (ZONE_WIDTH + ZONE_GAP);
-        const y = CAMPUS_PAD + Math.floor(index / grid.cols) * (ZONE_HEIGHT + ZONE_GAP);
-        return <g key={district.id} data-district={district.id} className="map-district" transform={`translate(${x},${y})`} onClick={() => onDistrict(district.id)} style={{ cursor: 'pointer' }}>
-          <rect width={ZONE_WIDTH} height={ZONE_HEIGHT} rx="12" className="map-zone"/>
-          <text x="16" y="40" className="map-zone-label">{district.label}</text>
-          <text x="16" y="74" className="map-zone-meta">{district.occupied_slots} building{district.occupied_slots === 1 ? '' : 's'}</text>
-        </g>;
-      })}
-      {zoom.kind === 'district' && placements.map(building => <Building key={building.id} building={building} figures={figures} selected={selection?.kind === 'building' && selection.id === building.id} onSelect={() => onBuilding(building.id, building.district)}/>)}
-      {zoom.kind === 'campus' && <Factory x={CAMPUS_PAD} y={grid.factoryY} width={grid.contentWidth} selected={selection?.kind === 'factory'} lineTotal={lineTotal} line={line} onSelect={onFactory}/>}
-    </svg>
-  </div>;
-}
-
-/** A building with the agents standing at it below its name, and a marker for each item that also touches it. */
-function Building({ building, figures, selected, onSelect }: { building: ComponentPlacement; figures: Figure[]; selected: boolean; onSelect(): void }) {
-  const size = footprint(building.size_class);
-  const here = figures.filter(figure => figure.at === building.id);
-  const markers = figures.filter(figure => figure.at !== building.id && figure.counts.some(entry => entry.building === building.id));
-  // Keep canvas figure labels inside the building's scaled slot bounds so adjacent buildings never overlap.
-  const labelWidth = Math.round(SLOT_SPACING * DISTRICT_SCALE) - 6;
-  const lineCount = here.reduce((sum, figure) => sum + 1 + (figure.previous ? 1 : 0) + (figure.contested.length ? 1 : 0), 0) + markers.length;
-  return <g data-building={building.id} data-name={building.name} data-size-class={building.size_class} className={selected ? 'map-building selected' : 'map-building'} transform={`translate(${building.x - size.width / 2},${building.y - size.height / 2})`} onClick={onSelect} style={{ cursor: 'pointer' }}>
-    <rect width={size.width} height={size.height} rx="6" className={`map-footprint map-${building.size_class}`}/>
-    <text x={size.width / 2} y={size.height + 19} textAnchor="middle" className="map-building-label">{building.name.split('/').pop()}</text>
-    {lineCount > 0 && <foreignObject x={size.width / 2 - labelWidth / 2} y={size.height + 24} width={labelWidth} height={lineCount * 11 + 4} className="map-figure-box">
-      <div className="map-figures">
-        {here.map(figure => <div key={`${figure.key}-${figure.role}`} className="map-figure" data-figure={figure.key}>
-          <div className="map-figure-line" title={`${figure.role} ${figure.name}`}>{figure.role} {figure.name}</div>
-          {figure.previous && <div className="map-figure-line map-figure-note" title={`previously ${figure.previous}`}>previously {figure.previous}</div>}
-          {figure.contested.length > 0 && <div className="map-figure-line map-figure-note contested" title={`Shared file: ${figure.contested.join(', ')}`}>Shared file: {figure.contested.join(', ')}</div>}
-        </div>)}
-        {markers.map(figure => <div key={`${figure.key}-${figure.role}`} className="map-figure-line map-marker" data-marker={figure.key} title={`${figure.key} ${figure.title}`}>◆ {figure.key}</div>)}
-      </div>
-    </foreignObject>}
-  </g>;
-}
-
-/** The Mainworks line as one factory building: its stations in two rows of three, each with its count. */
-function Factory({ x, y, width, selected, lineTotal, line, onSelect }: { x: number; y: number; width: number; selected: boolean; lineTotal: number; line: Record<LineStation, Work[]>; onSelect(): void }) {
-  const colWidth = Math.floor((width - 32) / 3);
-  return <g data-building={FACTORY_ID} data-factory="true" className={selected ? 'map-factory selected' : 'map-factory'} transform={`translate(${x},${y})`} onClick={onSelect} style={{ cursor: 'pointer' }}>
-    <rect width={width} height={FACTORY_HEIGHT} rx="12" className="map-footprint map-factory-body"/>
-    <text x="16" y="38" className="map-zone-label">Mainworks line · {lineTotal}</text>
-    {lineStations.map((station, index) => <text key={station} x={16 + (index % 3) * colWidth} y={index < 3 ? 74 : 104} className="map-zone-meta" data-station-count={station}>{station} {line[station].length}</text>)}
-  </g>;
-}
-
-function districtBounds(placements: ComponentPlacement[], district?: { x: number; y: number }) {
-  if (!placements.length) {
-    const x = Math.round((district?.x ?? 0) * DISTRICT_SCALE), y = Math.round((district?.y ?? 0) * DISTRICT_SCALE);
-    return { x: x - 160, y: y - 100, width: 320, height: 200 };
-  }
-  const xs = placements.map(p => p.x), ys = placements.map(p => p.y);
-  const minX = Math.min(...xs) - 72, minY = Math.min(...ys) - 56;
-  const maxX = Math.max(...xs) + 72, maxY = Math.max(...ys) + 78;
-  const width = Math.max(320, maxX - minX);
-  const height = Math.max(220, maxY - minY);
-  return {
-    x: Math.round((minX + maxX - width) / 2),
-    y: Math.round((minY + maxY - height) / 2),
-    width: Math.round(width),
-    height: Math.round(height),
-  };
 }

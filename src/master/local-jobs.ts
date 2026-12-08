@@ -1,5 +1,5 @@
 // Concern: what is loading this machine (GY-3722): CPU per process between two readings of /proc, summed per job and named by its item and kind.
-import { readdirSync, readFileSync, readlinkSync } from 'node:fs';
+import { readdirSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { gateTrialKey } from '../merge-writer/trial-load.js';
 
@@ -10,7 +10,8 @@ interface Sample { at: number; processes: Map<string, Process> }
 
 // Linux reports CPU time in clock ticks of 1/100 s.
 const ticksPerSecond = 100;
-const testRun = /vitest|playwright|run-tests|node:test|--test\b|\bnpm (run )?test|\btsc\b/;
+const testCommand = /vitest|playwright|run-tests|test-affected|node:test|--test\b|\bnpm (run )?test/;
+const testRun = new RegExp(`${testCommand.source}|\\btsc\\b`);
 
 /** Every process's CPU ticks, working directory and command line, keyed by pid and start time. */
 function readProcesses(proc: string): Map<string, Process> {
@@ -21,7 +22,8 @@ function readProcesses(proc: string): Map<string, Process> {
       const fields = stat.slice(close + 2).split(' ');
       let cwd = '', command = '';
       try { cwd = readlinkSync(join(proc, pid, 'cwd')); } catch { /* another user's process */ }
-      try { command = readFileSync(join(proc, pid, 'cmdline'), 'utf8').replace(/\0/g, ' ').trim(); } catch { /* gone */ }
+      // A session's request rides on its command line (GY-5259): long arguments are prose, never the command.
+      try { command = readFileSync(join(proc, pid, 'cmdline'), 'utf8').split('\0').filter(arg => arg.length < 200).join(' ').trim(); } catch { /* gone */ }
       processes.set(`${pid}:${fields[19]}`, { ticks: Number(fields[11]) + Number(fields[12]), cwd, command: command || stat.slice(stat.indexOf('(') + 1, close) });
     } catch { /* the process ended while read */ }
   }
@@ -36,6 +38,13 @@ function classify(cwd: string, command: string): Omit<LocalJob, 'cores'> {
   if (checkout?.[2] === gateTrialKey) return { item: null, kind: 'batch gate' };
   if (checkout) return { item: checkout[2]!.toUpperCase(), kind: checkout[1] === 'review' ? 'review' : checkout[1] === 'trial' ? 'merge trial' : 'other' };
   return { item: null, kind: 'other', name: basename(command.split(' ')[0] ?? '') || 'unknown' };
+}
+
+/** GY-5259: whether a test run (a test script, not a build) is live in the checkout at `root`: a process working inside it whose command runs tests. */
+export function testRunIn(root: string, proc = '/proc'): boolean {
+  let real: string;
+  try { real = realpathSync(root); } catch { return false; }
+  try { return [...readProcesses(proc).values()].some(({ cwd, command }) => (cwd === real || cwd.startsWith(`${real}/`)) && testCommand.test(command)); } catch { return false; }
 }
 
 const previous = new Map<string, Sample>();

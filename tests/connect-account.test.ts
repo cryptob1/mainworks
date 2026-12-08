@@ -10,7 +10,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { useTestStore } from './helpers/test-store.js';
 import type { Store } from '../src/store.js';
-import { connectDefaultRoles, connectProvider, connectProviders, parseLoginOutput, redactKey, relaySubscriptionLogin } from '../src/fleet.js';
+import { connectDefaultRoles, connectProvider, connectProviders, parseLoginOutput, redactKey, relaySubscriptionLogin } from '../src/connect-providers.js';
 import { checkAgentEnvironment } from '../src/master/environments.js';
 import { hostKeyPair, processConnectAccounts, unsealToHost, writeProviderAuthFile } from '../src/master/connect-accounts.js';
 import { type FleetView } from '../src/model/registry.js';

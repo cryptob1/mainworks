@@ -13,17 +13,32 @@ export function sreActionLine(action: SreAction) {
   return `${action.setting} ${action.from} → ${action.to} · ${action.reason} · ${action.metric} ${number(action.before)} → ${number(action.after)}${change(action.before, action.after)}`;
 }
 
-/** GY-5034: the Lead page's list of SRE actions, newest first, and whether they are off. */
-export function SreActionList({ view, now }: { view: SreActionsView | null; now: number }) {
+/** GY-5170: the brief line the Conversation shows — what changed and the number it expects to move, before, after and the change; the reason stays in History. */
+export function sreActionBrief(action: SreAction) {
+  if (action.kind === 'switch') return sreActionLine(action);
+  return `${action.setting} ${action.from} → ${action.to} · ${action.metric} ${number(action.before)} → ${number(action.after)}${change(action.before, action.after)}`;
+}
+
+/**
+ * GY-5034: the Lead page's list of SRE actions, newest first, and whether they are off. History shows
+ * the full lines; the Conversation (`brief`, GY-5170) shows wrapping brief lines with the count and its
+ * Show more on the heading, so five rows and the count fit beside the composer on a phone.
+ */
+export function SreActionList({ view, now, brief = false }: { view: SreActionsView | null; now: number; brief?: boolean }) {
   const [expanded, setExpanded] = useState(false);
   if (!view) return null;
   const shown = expanded ? view.actions : view.actions.slice(0, 5);
-  return <section className="panel" aria-label="SRE actions" data-sre-actions>
-    <h2>SRE actions <span className="count">{view.actions.length}</span></h2>
-    {!view.enabled && <p className="amber" data-sre-off>SRE actions are off: none is recorded or applied until the owner turns them on in Settings › More.</p>}
+  const toggle = view.actions.length > 5 && <button type="button" className="text-button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Show fewer' : `Show ${view.actions.length - 5} more`}</button>;
+  return <section className={brief ? 'lead-sre' : 'panel'} aria-label="SRE actions" data-sre-actions>
+    {brief
+      ? <div className="lead-sre-head"><h2>SRE actions <span className="count">{view.actions.length}</span></h2>{toggle}</div>
+      : <h2>SRE actions <span className="count">{view.actions.length}</span></h2>}
+    {!view.enabled && <p className="amber" data-sre-off>{brief ? 'Off: the owner turns them on in Settings › More.' : 'SRE actions are off: none is recorded or applied until the owner turns them on in Settings › More.'}</p>}
     {view.actions.length > 0
-      ? <><ul className="lead-rows">{shown.map(action => <li key={action.id} data-kind={action.kind}><span title={sreActionLine(action)}>{sreActionLine(action)}</span><span className="muted">{formatAge(action.at, now)}</span></li>)}</ul>
-        {view.actions.length > 5 && <button type="button" className="text-button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Show fewer' : `Show ${view.actions.length - 5} more`}</button>}</>
+      ? <><ul className="lead-rows">{shown.map(action => <li key={action.id} data-kind={action.kind}>{brief
+          ? <span title={sreActionLine(action)}>{sreActionBrief(action)} <span className="muted">· {formatAge(action.at, now)}</span></span>
+          : <><span title={sreActionLine(action)}>{sreActionLine(action)}</span><span className="muted">{formatAge(action.at, now)}</span></>}</li>)}</ul>
+        {!brief && toggle}</>
       : <p className="muted">No SRE actions yet; each setting the SRE changes shows here.</p>}
   </section>;
 }

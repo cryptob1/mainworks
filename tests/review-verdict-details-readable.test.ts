@@ -40,7 +40,7 @@ const insert = async (work: Work) => { await store.pool.query('INSERT INTO work_
 
 /** The command a person or an agent runs, against this server and with no ambient Mainworks setting. */
 async function cli(...args: string[]) {
-  const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(MAINWORKS|MAINWORKS)_/.test(name)));
+  const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^MAINWORKS_/.test(name)));
   const { stdout } = await promisify(execFile)(process.execPath, [launcher, 'events', ...args], {
     cwd: await temporaryDirectory('events-cli'), env: { ...environment, MAINWORKS_URL: url, MAINWORKS_TOKEN: tokenOf(admin) }, maxBuffer: 64 * 1024 * 1024 });
   return JSON.parse(stdout);

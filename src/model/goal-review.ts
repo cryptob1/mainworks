@@ -9,7 +9,7 @@ import { duplicateTitleCode } from './refusal.js';
 
 export const goalReviewStates = ['running', 'delivered', 'shortfalls', 'could-not-run'] as const;
 export type GoalReviewState = typeof goalReviewStates[number];
-/** One thing the live pages fail the goal's outcome on, with the screenshot that shows it and the item filed for it. */
+/** One thing the live pages fail the goal's outcome on, with the screenshot that shows it and the item filed for it, or the open item it repeats. */
 export interface GoalShortfall { text: string; screenshot: string; key?: string }
 export interface GoalReview {
   goal: string; state: GoalReviewState; at: string;
@@ -40,6 +40,8 @@ export const goalShotName = (page: string, width: number) => `goal-review-${page
 /** The goal's items: every open or delivered item under it, closed ones excluded, oldest first. */
 export const goalItems = (work: readonly Work[], goal: string) =>
   work.filter(item => item.goal && goalName(item.goal) === goal && !isClosed(item)).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+/** The board's open items (any goal): what a goal review's finding may repeat instead of filing a draft (GY-5209). */
+export const openItems = (work: readonly Work[]) => work.filter(item => !isClosed(item) && item.stage !== 'done').map(({ key, title }) => ({ key, title }));
 /** The goal's first item: the one Delegate goal filed, titled as the goal, else the oldest. It carries the outcome (its why) and the review. */
 export const goalAnchor = (items: readonly Work[]): Work | undefined => items.find(item => item.goal && item.title === goalName(item.goal)) ?? items[0];
 /** Whether a review stands for a goal's items: it walked every one of them. An item closed since it ran takes nothing from it; an item added since is not one it judged. */
@@ -100,26 +102,27 @@ export function goalPages(goal: string, outcome: string | null, items: readonly 
 }
 
 /** The judge's request: the outcome, the items, the screenshots (each with what the capture measured of its page) — one JSON answer naming each shortfall and its screenshot. */
-export function goalReviewPrompt(input: { goal: string; outcome: string | null; items: readonly Pick<Work, 'key' | 'title'>[]; url: string; shots: readonly { name: string; path: string; note?: string }[] }): string {
+export function goalReviewPrompt(input: { goal: string; outcome: string | null; items: readonly Pick<Work, 'key' | 'title'>[]; open: readonly Pick<Work, 'key' | 'title'>[]; url: string; shots: readonly { name: string; path: string; note?: string }[] }): string {
   return [
     `You are the goal reviewer for the goal "${input.goal}". Every item of the goal is live on the install's running dashboard at ${input.url}, with its own repository and data.`,
     `The goal's stated outcome: ${input.outcome ?? input.goal}`,
     `Its items: ${input.items.map(item => `${item.key} ${item.title}`).join('; ')}.`,
     'Judge the finished goal as its owner would use it, on these screenshots of the live pages (each beside a .txt of the page text). Judge the stated outcome, not any item\'s criteria. A page that is unreadable, cramped, scrolls sideways, or does not show what the outcome promises falls short. Read every screenshot:',
     ...input.shots.map(shot => `- ${shot.name}: ${shot.path}${shot.note ? ` (${shot.note})` : ''}`),
-    'Answer with one JSON object, the last thing you print: {"shortfalls": [{"finding": "one plain sentence: what falls short of the outcome and where", "screenshot": "the screenshot name that shows it"}]}. Leave shortfalls empty when the live pages deliver the outcome.',
+    ...input.open.length ? [`Open items already filed (any goal): ${input.open.map(item => `${item.key} ${item.title}`).join('; ')}.`] : [],
+    `Answer with one JSON object, the last thing you print: {"shortfalls": [{"finding": "one plain sentence: what falls short of the outcome and where", "screenshot": "the screenshot name that shows it"${input.open.length ? ', "repeats": "the key of the open item above this finding repeats; omit it when none does"' : ''}}]}. Leave shortfalls empty when the live pages deliver the outcome.`,
   ].join('\n');
 }
 
-/** The answer's shortfalls; a screenshot it names that was not captured is replaced by the first one taken. */
-export function parseGoalReviewAnswer(output: string, shots: readonly string[]): GoalShortfall[] {
+/** The answer's shortfalls; a screenshot it names that was not captured is replaced by the first one taken, and a finding repeating one of the `open` keys carries that key. */
+export function parseGoalReviewAnswer(output: string, shots: readonly string[], open: readonly string[] = []): GoalShortfall[] {
   const from = [...output.matchAll(/\{\s*"shortfalls"/g)].at(-1)?.index ?? -1, to = output.lastIndexOf('}');
   let parsed: { shortfalls?: unknown };
   try { parsed = from < 0 ? {} : JSON.parse(output.slice(from, to + 1)); }
   catch { throw new Error('the goal reviewer answered no {"shortfalls": [...]} JSON object'); }
   if (!Array.isArray(parsed.shortfalls)) throw new Error('the goal reviewer\'s answer has no shortfalls list');
   return parsed.shortfalls.flatMap((entry: any) => typeof entry?.finding === 'string' && entry.finding.trim()
-    ? [{ text: entry.finding.trim().slice(0, 1000), screenshot: shots.includes(entry.screenshot) ? entry.screenshot : shots[0]! }] : []);
+    ? [{ text: entry.finding.trim().slice(0, 1000), screenshot: shots.includes(entry.screenshot) ? entry.screenshot : shots[0]!, ...(open.includes(entry.repeats) ? { key: entry.repeats as string } : {}) }] : []);
 }
 
 /** The item one shortfall files under the goal: a draft the Lead writes criteria for, naming its screenshot. */

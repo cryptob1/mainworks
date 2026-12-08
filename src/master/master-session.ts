@@ -95,6 +95,8 @@ export async function launchMasterSession(root: string, config: MasterConfig, he
   // tokens it issues them (master peer issue), created where missing before the confinement binds.
   const stateDirectories = [resolve(config.credentialFile, '../..', 'reviewers'), worktreeRoot(root, config), ...preparePeerExchange(config)];
   let pane: string | undefined, tabId: string | undefined, delivery: RequestDelivery | undefined;
+  /** GY-5246: the settings file the Lead's own rules were written into for this launch, where one is written. */
+  let rulesFile: string | null = null;
   const current = previous?.current ?? null;
   const resume = native && !!current && current.runtime === kind && current.account === selected.account.name;
   const launch = randomUUID(), since = Date.now();
@@ -118,7 +120,7 @@ export async function launchMasterSession(root: string, config: MasterConfig, he
     const request = await mainworksInput(origins, 'launch', masterRequest(config, `${handover}\n${context.handover}`, lessons));
     // The same harness the human launch writes (master start): the master's own commands, and the
     // deny rules that keep it from borrowing another identity — never a worker or producer credential.
-    await writeHarnessPermissions(root, masterHarness(root, config, kind), true);
+    rulesFile = (await writeHarnessPermissions(root, masterHarness(root, config, kind), true)).file;
 
     // Confined exactly as `master start` launches it (GY-1658): the checkout read-only at the OS
     // level, its managed .mainworks state and the shared Git areas writable. A host that cannot
@@ -138,6 +140,8 @@ export async function launchMasterSession(root: string, config: MasterConfig, he
   } catch (error) {
     const failure = await abandon(error, 'master session launch failed');
     const login = watched.loginReason();
+    // GY-5246: the folder-trust prompt named the file the Lead's own rules were just written into, so removing it would not last.
+    if (rulesFile && (failure as { settingsFile?: unknown }).settingsFile === resolve(root, rulesFile)) Object.assign(failure, { leadRules: true });
     if (login) {
       await recordLoggedOut(config, selected.account.name, login, probe.registry);
       Object.assign(failure, { signedOutAccount: selected.account.name });

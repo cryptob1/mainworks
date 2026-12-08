@@ -8,12 +8,14 @@ import { loopEffects } from './helpers/loop-fixture.js';
 import { dispatchWorkItem, dispatchWorkerProfile, setupDispatchMaster } from './helpers/dispatch-fixture.js';
 import { memoryRegistry } from './helpers/registry-fixture.js';
 import { loadMasterConfig } from '../src/master/config.js';
-import { dispatchWork, readAccountStartFailures } from '../src/master/dispatch.js';
+import { dispatchWork } from '../src/master/dispatch.js';
+import { readAccountStartFailures } from '../src/master/launch-faults.js';
 import { runCycle } from '../src/daemon/cycle.js';
 import { dispatchKey } from '../src/daemon/reconcile.js';
 import { emptyDaemonState } from '../src/daemon/state.js';
 import { earlyExitKey } from '../src/daemon/worker-launch-health.js';
-import { ensureLoginHomeTokenFile, startLoginHomeServer } from '../src/login-home.js';
+import { ensureLoginHomeTokenFile } from '../src/login-home.js';
+import { startLoginHomeServer } from '../src/login-home-service.js';
 import { clearRuns } from '../src/runner/registry.js';
 import type { HeadlessExec } from '../src/headless-session.js';
 

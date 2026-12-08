@@ -11,8 +11,8 @@ import { serveXterm } from './xterm';
 
 const hour = 3_600_000;
 const at = (ago: number) => new Date(Date.now() - ago).toISOString();
-/** The owner's public guide for new factory managers. */
-const guide = 'https://claude.ai/artifact/WdyKuULnFYMx8qF5eTmFbg';
+/** GY-5190: How Mainworks works, served by the dashboard itself. */
+const guide = '/how-mainworks-works.html';
 const merged = { dependencies: [], scenarioRequirements: [], id: 'fixture-GY-1', key: 'GY-1', title: 'Earlier change', description: 'Earlier change', type: 'feature', priority: 2,
   stage: 'done', stageEnteredAt: at(hour), createdAt: at(2 * hour), ready: true, policy: { review: true, checks: ['test'] }, policyRevision: 1, revision: 1, violations: [], workspaces: [], criteria: [], evidence: [], gates: [], sessions: [], lease: null,
   delivery: { mergedAt: at(hour), mergeSha: 'a'.repeat(40) } };
@@ -36,7 +36,7 @@ const copy = {
     'Type one goal with a number into Tell the Lead below, then press Send.',
     'Use your app for ten minutes and tell the Lead what felt wrong.',
   ],
-  guide: `The full guide for new factory managers: ${guide}`,
+  guide: 'The full guide for new factory managers: How Mainworks works',
 };
 /** Every page the copy names, in order: the link's text, where it goes, and the title of the page it opens. */
 const pages: [string, string, string][] = [
@@ -83,7 +83,7 @@ test('e2e:first-time-panel-shows-for-new-manager — the checklist with its exac
     await expect(checklist.getByRole('heading', { level: 2 })).toHaveText(copy.heading);
     await expect(checklist.locator(':scope > p')).toHaveText([copy.intro, copy.guide]);
     await expect(checklist.getByRole('listitem')).toHaveText(copy.steps);
-    await expect(checklist.getByRole('link')).toHaveText([...pages.map(([name]) => name), guide]);
+    await expect(checklist.getByRole('link')).toHaveText([...pages.map(([name]) => name), 'How Mainworks works']);
     expect(await checklist.getByRole('link').evaluateAll(links => links.map(link => link.getAttribute('href')))).toEqual([...pages.map(([, href]) => href), guide]);
     // The page links stay in this tab; the guide line opens the public guide in a new one.
     expect(await checklist.getByRole('link').evaluateAll(links => links.map(link => link.getAttribute('target')))).toEqual([...pages.map(() => null), '_blank']);

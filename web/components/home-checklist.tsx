@@ -2,15 +2,15 @@ import { useState } from 'react';
 
 /**
  * GY-4066: the day-one checklist on Home for a new manager. One static panel with the copy below, each page
- * it names a link to that page and its guide line a link to the owner's public guide, in a new tab. GY-4763:
+ * it names a link to that page and its guide line a link to How Mainworks works, in a new tab. GY-4763:
  * Home opens only once work has shipped, so it shows there only after Help's Show the first-time checklist,
  * until Got it, remembered the way web/theme.ts keeps the theme. Help links to the same guide at its top.
  * GY-4071: the key says mainworks. A new name a person could read says Mainworks (GY-3872); the older
  * browser keys keep the old name only because open sessions already hold them.
  */
 const KEY = 'mainworks.first-time-checklist';
-/** The owner's public guide for new factory managers. */
-export const MANAGER_GUIDE = 'https://claude.ai/artifact/WdyKuULnFYMx8qF5eTmFbg';
+/** GY-5190: How Mainworks works, the owner's explainer, served by the dashboard from web/public. */
+export const MANAGER_GUIDE = '/how-mainworks-works.html';
 
 /** Help's request in this page, for a browser with no storage. */
 let reopened = false;
@@ -45,7 +45,7 @@ export default function FirstTimeChecklist({ force = false }: { force?: boolean 
       <li>Type one goal with a number into Tell the Lead below, then press Send.</li>
       <li>Use your app for ten minutes and tell the Lead what felt wrong.</li>
     </ol>
-    <p>The full guide for new factory managers: <a href={MANAGER_GUIDE} target="_blank" rel="noopener noreferrer">{MANAGER_GUIDE}</a></p>
+    <p>The full guide for new factory managers: <a href={MANAGER_GUIDE} target="_blank" rel="noopener noreferrer">How Mainworks works</a></p>
     <button type="button" onClick={() => { dismissChecklist(); setHidden(true); }}>Got it</button>
   </section>;
 }

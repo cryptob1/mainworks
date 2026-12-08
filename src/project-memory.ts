@@ -1,15 +1,14 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { emptyProjectMemory, masterLessons, updateProjectMemoryFromWork, type MemoryNote, type ProductBrief, type ProjectMemory } from './model/project-memory.js';
+import { emptyProjectMemory, masterLessons, updateProjectMemoryFromWork, type MemoryNit, type MemoryNote, type ProductBrief, type ProjectMemory } from './model/project-memory.js';
 import { projectMemorySchema } from './model-boundary/project-memory.js';
 import type { Work } from './model/work.js';
 import { thisWeek, type ThisWeek } from './model/lessons-to-code.js';
 import { gateRecordPath, readGateRecord } from './batch-gate.js';
 import { stateDirectory } from './install/layout.js';
 
-export { recordNoteInMemory, type MemoryNote, type ProjectMemory, type ProductBrief } from './model/project-memory.js';
-;
+export { recordReviewNits, type MemoryNit, type MemoryNote, type ProjectMemory, type ProductBrief } from './model/project-memory.js';
 
 export const projectMemoryPath = (root: string) => resolve(stateDirectory(root), 'project-memory.json');
 
@@ -18,10 +17,15 @@ export const projectMemoryPath = (root: string) => resolve(stateDirectory(root),
  * product brief — or null when that file is absent or unreadable: the loop reads them back from the
  * file rather than trusting its own older copy.
  */
-export async function recordedMasterMemory(root: string): Promise<{ lessons: MemoryNote[]; brief: ProductBrief | null } | null> {
+export async function recordedMasterMemory(root: string): Promise<{ lessons: MemoryNote[]; brief: ProductBrief | null; nits: MemoryNit[]; reviewNotes: MemoryNote[] } | null> {
   try {
     const memory = projectMemorySchema.parse(JSON.parse(await readFile(projectMemoryPath(root), 'utf8')));
-    return { lessons: masterLessons(memory), brief: memory.brief };
+    return {
+      lessons: masterLessons(memory),
+      brief: memory.brief,
+      nits: memory.nits ?? [],
+      reviewNotes: memory.notes.filter(note => note.kind === 'post-merge-review'),
+    };
   } catch { return null; }
 }
 

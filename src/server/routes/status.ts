@@ -2,7 +2,7 @@ import { deliveryStatus } from '../../model/delivery-status.js';
 import { shippedCounts } from '../../model/board.js';
 import { noRelease } from '../../model/release.js';
 import { dashboardSnapshot, dashboardWork } from '../../store/dashboard-snapshot.js';
-import { newestCaretakerReport } from './caretaker.js';
+import { caretakerFaults, newestCaretakerReport } from './caretaker.js';
 import { pendingWorkerVerifications } from '../worker-verification-queue.js';
 import { readWorkReplay } from '../work-replay.js';
 import { z } from 'zod';
@@ -24,11 +24,9 @@ import { executorHost } from './agent-registry.js';
 import { projectDelivery } from '../../model-boundary/project-applications.js';
 import { repositoryPolicy } from '../../model-boundary/repository-policy.js';
 import { productionEnvironmentFromEnv } from '../../production-environment.js';
-import { controlPlaneRecordPath, deployWaitLine, healthUrlIn, liveRelease, observedServing, managedDeploy, readControlPlaneRecord, readDeployHistory, readMainAndPending, repositoryToplevel, servingReport } from '../../deploy-watch.js';
+import { controlPlaneRecordPath, deployWaitLine, healthUrlIn, liveRelease, observedServing, managedDeploy, readControlPlaneRecord, readDeployHistory, readMainAndPending, servingReport } from '../../deploy-watch.js';
 import { mainworksRepository } from '../../scenarios.js';
-import { gitRunnerFor } from '../../merge-writer/local-observation.js';
 import { boardFromStatus } from '../../model/board.js';
-import { resolve } from 'node:path';
 import { hostname } from 'node:os';
 import { appRelease } from '../../app-url.js';
 import { thisWeekReport } from '../../project-memory.js';
@@ -45,21 +43,13 @@ import { longestLockHold, slowestQuery } from '../../store/slow-queries.js';
 import { checkInOwner } from '../../store/check-in-owner.js';
 import { setting } from '../../setting.js';
 import { overviewBottleneck } from '../../model/overview-bottleneck.js';
-import type { Engine } from '../../engine.js';
-
+import { servingCheckout } from '../serving-checkout.js';
+import { goalSeamsSql, withGoalSeams } from '../../model/goal-seam.js';
 
 /** Control-plane status and the work reads every client polls. */
 
-/**
- * The checkout this process serves from — MAINWORKS_REPOSITORY_ROOT, else its own working directory's
- * git toplevel — with a git runner and a reader that throws on a failed command, for every read of what serves.
- */
-export function servingCheckout(engine: Engine) {
-  const runner = engine.gitRunner === undefined ? engine.gitRunner = gitRunnerFor(setting('REPOSITORY_ROOT') ?? process.cwd()) : engine.gitRunner;
-  const servingRoot = setting('REPOSITORY_ROOT')?.trim() ? resolve(setting('REPOSITORY_ROOT')!) : runner ? repositoryToplevel(process.cwd()) : null;
-  const read = runner ? async (args: readonly string[]) => { const result = await runner(args); if (result.status !== 0) throw new Error(result.stderr); return result.stdout; } : null;
-  return { runner, servingRoot, read };
-}
+// GY-5113: `servingCheckout` lives in ../serving-checkout.ts, a leaf outside this module's import cycle, so readers inside it re-export it.
+export { servingCheckout };
 
 export const statusRoutes = defineRoutes('status', [
   { method: 'GET', path: '/api/work-replay', async handle({ services, url, operatorVisible }) {
@@ -154,8 +144,14 @@ export const statusRoutes = defineRoutes('status', [
         codeSize: codeSizeSummary(gate),
         // GY-4116: the deploy commands run for the latest verified commit, with the changes it carries, for each change's page.
         deploys: gate?.deploy ?? null,
-        // GY-3601, GY-4934: since when the release check on main has tried without passing, and any bisect-ended notice, for Home.
-        releaseCheck: ((since, note) => since || note ? { ...(since ? { since } : {}), ...(note ? { note } : {}) } : null)(releaseCheckSince(gate, visibleWork), releaseCheckNotice(gate)),
+        // GY-5163: each merge the batch gate judged, by item, verified or reverted, for each item's stage strip.
+        gateMerges: gate?.repository?.toLowerCase() === repository?.toLowerCase() ? gate?.merges ?? [] : [],
+        // GY-3601, GY-4934, GY-5250: since when the release check on main has tried without passing, any bisect-ended notice, and a green in-flight check's slot-wait timing, for Home.
+        releaseCheck: ((since, note, flight) => since || note ? { ...(since ? { since } : {}), ...(note ? { note } : {}), ...(flight ? { startedAt: flight.startedAt, waitedMs: flight.waitedMs ?? 0 } : {}) } : null)(
+          releaseCheckSince(gate, visibleWork),
+          releaseCheckNotice(gate),
+          gate?.inFlight && !gate.held && !Object.values(gate.inFlight.results ?? {}).some(failed => failed.length > 0) ? gate.inFlight : null,
+        ),
         // GY-3850: who every commit is authored by, for Settings and the attention line while none is named.
         owner: (owner => owner && { name: owner.name, email: owner.email })(await checkInOwner(engine.store.pool)),
         // GY-3483: the checks running now, for the header — merge trials the merge writer has in flight
@@ -171,6 +167,8 @@ export const statusRoutes = defineRoutes('status', [
         sessions: loopRegistry(engine).live(observedAt)?.sessions ?? [],
         // GY-3593: the caretaker's newest report; Home shows its "needs the owner" lines under Needs you.
         caretaker: actor.role === 'operator-agent' || actor.role === 'reporter' ? null : await newestCaretakerReport(engine.store.pool),
+        // GY-5269: the faults the dashboard itself reported, each once per page and kind, for the Caretaker list.
+        dashboardFaults: actor.role === 'operator-agent' || actor.role === 'reporter' ? null : await caretakerFaults(engine.store.pool),
         // The installation facts the master and doctor raise as attention: capacity variables
         // that no longer cover the roster, what production serves against the base branch, and
         // the build/protocol the CLI checks before brokering a merge. Production names work
@@ -246,8 +244,10 @@ export const statusRoutes = defineRoutes('status', [
       if (loopInterval !== null) loopRegistry(services.engine).observe({ principal: actor.id, intervalSeconds: loopInterval, supervision: loopSupervision(req.headers[loopSupervisionHeader.toLowerCase()]), alerts: loopAlerts(req.headers[loopAlertsHeader.toLowerCase()]), checkoutTrust: loopCheckoutTrust(req.headers[loopCheckoutTrustHeader.toLowerCase()]) ?? undefined, workerGrowth: loopCheckoutTrust(req.headers[loopWorkerGrowthHeader.toLowerCase()]), stepFailure: loopCheckoutTrust(req.headers[loopStepFailureHeader.toLowerCase()]), fetchRefusal: loopCheckoutTrust(req.headers[loopFetchRefusalHeader.toLowerCase()]), stallAlarm: loopCheckoutTrust(req.headers[loopStallAlarmHeader.toLowerCase()]), cycleFailure: loopCheckoutTrust(req.headers[loopCycleFailureHeader.toLowerCase()]), pinnedCli: loopCheckoutTrust(req.headers[loopPinnedCliHeader.toLowerCase()]), cpu: loopCpu(req.headers[loopCpuHeader.toLowerCase()]), hosts: loopHosts(req.headers[loopHostsHeader.toLowerCase()]), sessions: loopSessions(req.headers[loopSessionsHeader.toLowerCase()]) }, new Date());
       if (loopInterval !== null) loopPanesRegistry(services.engine).observe(loopPanes(req.headers[loopPanesHeader.toLowerCase()]), new Date());
       if (loopInterval !== null) loopWhereRegistry(services.engine).observe(loopWhere(req.headers[loopWhereHeader.toLowerCase()]));
+      // GY-5234: each item carries its goal's seam spec, so the builder and reviewer the loop launches quote it.
+      const seams = view === 'dashboard' || view === 'closed' ? [] : (await services.engine.store.pool.query(goalSeamsSql)).rows;
       const scope = <T extends { work: Work[]; jobs: IntegrationJob[] }>(snapshot: T) => {
-        const visibleWork = operatorVisible(snapshot.work);
+        const visibleWork = withGoalSeams(operatorVisible(snapshot.work), seams);
         return { ...snapshot, workerVerifications: pendingWorkerVerifications(services, actor, visibleWork), work: visibleWork, jobs: actor.role === 'operator-agent' ? snapshot.jobs.filter(job => visibleWork.some(work => work.id === job.work_id)) : snapshot.jobs };
       };
       if (view === 'dashboard' || view === 'closed') {
@@ -322,7 +322,8 @@ export const statusRoutes = defineRoutes('status', [
     async handle({ services, operatorVisible }, [id]) {
       const work = await workDocument(services.engine.store.pool, decodeURIComponent(id));
       demand(work && operatorVisible([work]).length, 'Work item not found', 404);
-      return work!;
+      // GY-5234: with its goal's seam spec, so `review self` judges the diff by it as the reviewer will.
+      return work!.goal ? withGoalSeams([work!], (await services.engine.store.pool.query(goalSeamsSql)).rows)[0]! : work!;
     },
   },
   {

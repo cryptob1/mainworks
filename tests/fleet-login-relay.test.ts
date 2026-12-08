@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { connectProvider, relaySubscriptionLogin } from '../src/fleet.js';
+import { connectProvider, relaySubscriptionLogin } from '../src/connect-providers.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 for (const ending of ['exit', 'cancel', 'timeout'] as const) test(`fleet login relay preserves output on ${ending}`, async () => {
   const home = await temporaryDirectory(`fleet-relay-${ending}`);

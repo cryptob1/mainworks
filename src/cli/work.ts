@@ -85,7 +85,8 @@ export const workCommands = defineCommands([
     name: 'caretaker',
     help: ['  caretaker report FILE|-       Save the caretaker run\'s report (at most 12 lines: checked:, fixed:, filed:, needs the owner:)',
       '  caretaker registry [account probe NAME | account quota NAME STATE --reason TEXT]  Read the fleet, probe an account, or correct its quota mark',
-      '  caretaker restart REASON | dispatch GY-N PROFILE  Ask the loop to restart when this run ends, or dispatch an item immediately'],
+      '  caretaker restart REASON | dispatch GY-N PROFILE  Ask the loop to restart when this run ends, or dispatch an item immediately',
+      '  caretaker fault TITLE DESCRIPTION  A fault in Mainworks itself: the loop files it to Mainworks, never as an item here'],
     run: async ({ id, args, api, print }) => {
       if (id === 'report' && args[0]) {
         const text = args[0] === '-' ? readFileSync(0, 'utf8') : readFileSync(args[0], 'utf8');
@@ -127,15 +128,15 @@ export const workCommands = defineCommands([
         if (!response.ok) throw new Error(body?.error ?? body?.refused ?? `dispatch refused (${response.status})`);
         return print(body);
       }
-      if ((id === 'restart' && reason || id === 'dispatch' && key && profile) && setting('TOKEN_FILE')) {
+      if ((id === 'restart' && reason || id === 'dispatch' && key && profile || id === 'fault' && key && profile) && setting('TOKEN_FILE')) {
         const { caretakerRequestsFile } = await import('../master/caretaker-prompt.js');
         const file = caretakerRequestsFile(setting('TOKEN_FILE')!);
         const requests: CaretakerRequest[] = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : [];
-        requests.push(id === 'restart' ? { command: 'restart', reason } : { command: 'dispatch', key: key!, profile: profile! });
+        requests.push(id === 'restart' ? { command: 'restart', reason } : id === 'fault' ? { command: 'fault', title: key!, description: profile! } : { command: 'dispatch', key: key!, profile: profile! });
         writeFileSync(file, JSON.stringify(requests), { mode: 0o600 });
         return print({ requested: requests.at(-1), detail: 'the loop serves it when this caretaker run ends' });
       }
-      throw new Error('Use caretaker report FILE|-, caretaker registry …, caretaker restart REASON or caretaker dispatch GY-N PROFILE (a run with MAINWORKS_TOKEN_FILE)');
+      throw new Error('Use caretaker report FILE|-, caretaker registry …, caretaker restart REASON, caretaker dispatch GY-N PROFILE or caretaker fault TITLE DESCRIPTION (a run with MAINWORKS_TOKEN_FILE)');
     },
   },
   {

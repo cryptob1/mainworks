@@ -8,14 +8,14 @@ import { fileURLToPath } from 'node:url';
 import type { Work } from '../src/model.js';
 import { launchReview, readReviewLedger } from '../src/reviewer.js';
 import type { HeadlessExec } from '../src/headless-session.js';
-import { buildDemoState, demoAnswer } from '../scripts/docs-media-demo.mjs';
+import { seedCounts } from '../src/e2e/realistic-seed.js';
 import { now, useProductReviewFixture } from './helpers/product-review-fixture.js';
 
 // GY-4790: a change to the dashboard (web/) is product-reviewed on the whole page at real volume.
 // The review launcher builds the base tip's dashboard and the head's from their own checkouts with
-// the repository's own build command, captures every page the diff touches full page at 1280x800
-// and 390 px on the large fixture (25 not moving, 5 held, 4,000 delivered items, a failing read)
-// in a real browser, and the request the reviewer session receives names both screenshot pairs.
+// the repository's own build command, captures every page the diff touches full page at 1280x800,
+// 1140 and 390 px from a real control plane on the realistic seed (GY-5264: 5,000 closed items, 40
+// open, 5 Caretaker faults, 200-character titles) in a real browser, and the request the reviewer session receives names both screenshot pairs.
 // The fixture repository's build is this repository's own dashboard bundle (Vite builds web/), so
 // the screenshots are of the real pages; its head stamps the built page, as a real change would,
 // so before and after can be told apart.
@@ -52,8 +52,9 @@ const fx = useProductReviewFixture('product-review-whole-page', {
     await writeFile(join(root, 'web/pages/home.tsx'), 'export const home = true;\n');
     await writeFile(join(root, 'build.mjs'), build(`const index = fileURLToPath(new URL('dist/index.html', import.meta.url));
 writeFileSync(index, readFileSync(index, 'utf8').replace('</body>', '<p id="fixture-after">after the change</p></body>'));
-// A slow first read must finish before the capture, even though the empty page already renders.
-writeFileSync(index, readFileSync(index, 'utf8').replace('<head>', '<head><script>const originalFetch = window.fetch.bind(window); window.fetch = (input, init) => String(input).includes("/api/work-snapshot") ? new Promise(resolve => setTimeout(resolve, 1500)).then(() => originalFetch(input, init)) : originalFetch(input, init);</script>'));
+// A slow first read must finish before the capture, even though the empty page already renders. A script file, as the control plane's content policy allows.
+writeFileSync(fileURLToPath(new URL('dist/slow-read.js', import.meta.url)), 'const originalFetch = window.fetch.bind(window); window.fetch = (input, init) => String(input).includes("/api/work-snapshot") ? new Promise(resolve => setTimeout(resolve, 1500)).then(() => originalFetch(input, init)) : originalFetch(input, init);');
+writeFileSync(index, readFileSync(index, 'utf8').replace('<head>', '<head><script src="/slow-read.js"></script>'));
 `));
     const head = commit('head: the home page');
     return { head };
@@ -77,15 +78,7 @@ const runBuild = (command: string, args: string[], options?: { cwd?: string; env
 };
 const pngSize = (bytes: Buffer) => ({ width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) });
 
-test('integration:product-review-whole-page — the product review request of a web/ change carries whole-page before and after screenshots of every page it touches, captured in a real browser on the large fixture', { timeout: 300_000 }, async () => {
-  // The large fixture, as the capture serves it: 25 items not moving, 5 held, 4,000 delivered, one failing read.
-  const large = buildDemoState('large' as never) as unknown as { work: Work[]; notMoving: { notMoving: unknown[]; held: unknown[] }; failingRead: { route: string; error: string } };
-  assert.equal(large.notMoving.notMoving.length, 25);
-  assert.equal(large.notMoving.held.length, 5);
-  assert.equal((demoAnswer(large as never, 'not-moving') as { held: unknown[] }).held.length, 5, 'the Lead page reads the 5 held items from the same answer');
-  assert.equal(large.work.filter(item => item.stage === 'done' && !!item.delivery?.mergedAt).length, 4000, '4,000 delivered items in all');
-  assert.deepEqual(large.failingRead, { route: 'costs', error: 'Costs are not answering; they show again on their own.' });
-
+test('integration:product-review-whole-page — the product review request of a web/ change carries whole-page before and after screenshots of every page it touches, captured in a real browser on the realistic seed', { timeout: 300_000 }, async () => {
   const shaped = fx.item('GY-9601', fx.commits.head);
   const files = ['build.mjs', 'web/pages/home.tsx'];
   const work = await fx.insert({ ...shaped, observation: { ...shaped.observation!, files, scopeFiles: files.map(path => ({ path, status: 'added', sha: fx.commits.head, additions: 1, deletions: 0, binary: false })) } } as Work);
@@ -101,15 +94,15 @@ test('integration:product-review-whole-page — the product review request of a 
   })();
   assert.equal(record.verdict?.state, 'APPROVED', JSON.stringify(record));
 
-  // The request names the capture: both pairs, both widths, of every page the diff touches, on the large fixture.
+  // The request names the capture: both pairs, every width, of every page the diff touches, on the realistic seed.
   assert.match(prompt, /Whole-page screenshots of every dashboard page this change touches \(home\)/);
-  assert.match(prompt, /25 not moving, 5 held, 4,000 delivered items, one failing read/);
-  assert.match(prompt, /full page at 1280x800 and 390 px: before is the base tip [0-9a-f]{40} and after is the head [0-9a-f]{40}/);
+  assert.match(prompt, /5,000 closed items, 40 open, 5 Caretaker faults, 200-character titles/);
+  assert.match(prompt, /full page at 1280x800, 1140 px and 390 px: before is the base tip [0-9a-f]{40} and after is the head [0-9a-f]{40}/);
   assert.ok(prompt.includes(`before is the base tip ${fx.base} and after is the head ${fx.commits.head}`), 'before is the base tip and after is the head');
   assert.match(prompt, /A change that breaks one is changes-requested/);
   const directory = /Open and read every pair in (.*?) before judging: /.exec(prompt)?.[1];
   assert.ok(directory, 'the request names where the screenshots are');
-  for (const name of ['before-home-1280.png', 'after-home-1280.png', 'before-home-390.png', 'after-home-390.png']) {
+  for (const name of ['before-home-1280.png', 'after-home-1280.png', 'before-home-1140.png', 'after-home-1140.png', 'before-home-390.png', 'after-home-390.png']) {
     assert.ok(prompt.includes(name), `the request names ${name}`);
     const bytes: Buffer = await readFile(join(directory!, name));
     assert.equal(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', `${name} is a PNG`);
@@ -123,12 +116,11 @@ test('integration:product-review-whole-page — the product review request of a 
   assert.ok(!(await text('before-home-1280.txt')).includes('after the change') && (await text('after-home-1280.txt')).includes('after the change'));
   assert.ok(!(await text('before-home-390.txt')).includes('after the change') && (await text('after-home-390.txt')).includes('after the change'));
   assert.notDeepEqual(await readFile(join(directory!, 'before-home-1280.png')), await readFile(join(directory!, 'after-home-1280.png')), 'the pair differs');
-  // The real Overview preserves the delivered volume and distinguishes it from verification.
+  // The real Overview reads the seed: its open items wait at their stations, and its delivered items wait for release.
   const overview = await text('after-home-1280.txt');
-  const goals = [...overview.matchAll(/(\d+)\s+of\s+(\d+)\s+merged/g)];
-  assert.ok(goals.reduce((sum, match) => sum + Number(match[2]), 0) >= 1900, 'active goal totals include the delivered workload');
-  assert.match(overview, /of 1995 merged · 3 live-verified/, 'only the three independently verified members count as live');
-  assert.match(overview, /0\s+Awaiting release/, 'the fixture reports no changes waiting to serve');
+  for (const station of ['Building', 'In review', 'Queued', 'Held']) assert.match(overview, new RegExp(`\\d+\\s+${station}`), `the Overview counts the seed's items at ${station}`);
+  assert.match(overview, new RegExp(`${seedCounts.done.delivered}\\s+Awaiting release`), 'the Overview counts the seed\'s delivered items');
+  assert.match(overview, /\d+ of \d+ merged · 0 live-verified/, 'a delivery counts as live only once a release verified it, and none did');
   // A head that changes only src/ is given no capture, as it is given no product review.
   const elsewhere = await fx.insert('GY-9602', fx.commits.head, { type: 'bug', observation: { ...shaped.observation!, files: ['feature-a.ts'], scopeFiles: [] } } as never);
   let plain = '';

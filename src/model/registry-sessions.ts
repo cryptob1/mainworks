@@ -1,7 +1,7 @@
 import { PRODUCT_NAME } from './product.js';
 import type { Work } from './work.js';
 import { fleetRoles, remoteRuntimeKinds, rolePolicy, roleRuntimeRefusal } from './registry.js';
-import { allowanceHold, exhaustionEvidence, foldObservation, shellBroken, utcClock } from './account-quota.js';
+import { allowanceHold, exhaustionEvidence, foldObservation, runtimeLaunchBroken, shellBroken, utcClock } from './account-quota.js';
 import type { AccountSmoke, AgentRegistry, AvailableLogin, FleetAccount, FleetModel, FleetRefusal, FleetRoleName, FleetRuntime, FleetSession, LoginHome, ObservedQuota, RolePolicy, RunOutcome, SelectionRequest, SessionSkip } from './registry.js';
 import { accountProvider, busyDifferentProvider, sameProviderFallback, sharedProviderSkip, type ReviewDiversity } from './review-diversity.js';
 import { workerOrder, planSpreadOrder, fleetOrder, roleUnsupported } from './worker-preference.js';
@@ -119,8 +119,8 @@ export function supersededByRequest(registry: Pick<AgentRegistry, 'sessions'>, r
  * outage during the one prompt would otherwise keep a sound account out until an operator changed it.
  */
 export const smokeRetestMs = 30 * 60_000;
-/** The runtimes whose accounts are smoke-tested before a session is chosen on them: Pi's headless runs, and agy, whose interactive session waits silently at a missing login (GY-3108). */
-export const smokeTestedKinds: readonly string[] = ['pi', 'agy'];
+/** The runtimes whose accounts are smoke-tested before a session is chosen on them: Pi's headless runs, agy, whose interactive session waits silently at a missing login (GY-3108), and Muse, whose shell must start under the session confinement (GY-5186). */
+export const smokeTestedKinds: readonly string[] = ['pi', 'agy', 'muse'];
 /**
  * Whether an account's failed smoke test is due for the retest its executor runs (GY-515): the age
  * rule `needsSmoke` applies. A due failure no longer bars a launch — the launch is what tests the
@@ -157,6 +157,8 @@ export function accountIneligibility(registry: AgentRegistry, account: FleetAcco
   if (account.smoke?.result === 'fail' && !(options.expiredSmokeRetestable && pi && smokeFailureDue(account, now))) return `${account.name} failed its smoke test${account.smoke.reason ? `: ${account.smoke.reason}` : ''}; it is tested again after ${smokeRetestMs / 60_000} minutes, or at once when the account is changed (master registry account set)`;
   if (account.quota.state === 'broken' && account.quota.reason?.startsWith('ran on ')) return `${account.name} is broken: it ${account.quota.reason}; checked again within 30 minutes`;
   if (shellBroken(account.quota)) return `${account.name} is broken: its ${account.quota.reason}; checked again within 30 minutes`;
+  // GY-5260: no live request was refused here — the confinement could not start the runtime's binary — so the hold names that.
+  if (runtimeLaunchBroken(account.quota)) return `${account.name} is broken: its ${account.quota.reason}; checked again within 30 minutes`;
   if (account.quota.state === 'broken') return `${account.name} is broken: its live request failed${account.quota.reason ? ` (${account.quota.reason})` : ''}; checked again within 30 minutes`;
   if (exhaustionEvidence(account.quota, now)) {
     // A limit-list window's sentence already names its window and reset: one plain sentence, nothing twice (GY-3497).
@@ -220,7 +222,7 @@ export function endRegistrySession(registry: AgentRegistry, session: FleetSessio
   return true;
 }
 /** GY-4785: the fields of a machine login a report is compared by, in one order whatever the store gave them in. */
-const loginKeys = ['name', 'runtime', 'home', 'loggedIn', 'quota', 'reason', 'provider'];
+const loginKeys = ['name', 'runtime', 'home', 'loggedIn', 'quota', 'reason', 'provider', 'ownSignIn'];
 /**
  * Fold what an executor observed about the accounts on its own host into the registry: each quota,
  * and each smoke test it ran. Returns whether anything an eligibility decision reads has changed.
@@ -427,6 +429,8 @@ export interface FleetAccountView {
   factories?: string[];
   /** GY-4086: where sessions using this account can run (e.g. build machines vs Lead machine only). */
   runsOn?: string;
+  /** GY-5296: a person's own session on its host reads its login home directly, so builders share that sign-in. */
+  ownSignIn?: boolean;
   /** Its last smoke test (GY-446); null until an executor has run one since the account last changed. */
   smoke: AccountSmoke | null;
   /** The roles it is held from after runs that ended without a result, and why. */
@@ -483,11 +487,14 @@ export function fleetView(registry: AgentRegistry, now: number, host: string | n
     const planInfo = deriveAccountPlan(account, registry.accounts);
     // An account is reported exhausted only on evidence that still holds, and the report names it (GY-3094).
     const evidence = exhaustionEvidence(account.quota, now);
+    const ownSignIn = (registry.machineLogins ?? []).some(report => report.host === account.credential.host && Date.parse(report.at) > now - machineLoginsStaleMs
+      && report.logins.some(login => login.ownSignIn && login.home === account.credential.home));
     return { name: account.name, runtime: account.runtime, model: account.model, modelId: model?.id ?? null, cost: model?.cost ?? null, capability: model?.capability ?? null,
       host: account.credential.host, home: account.credential.home, enabled: account.enabled, maxSessions: account.maxSessions, note: account.note ?? null,
       ...(isLoginHome ? { loginHome: true } : {}),
       ...(factories ? { factories } : {}),
       runsOn,
+      ...(ownSignIn ? { ownSignIn } : {}),
       plan: account.plan ?? planInfo.planName,
       roles: registry.roles.filter(role => role.accounts.includes(account.name)).map(role => ({ role: role.name, preference: role.accounts.indexOf(account.name) + 1, of: role.accounts.length })),
       liveSessions: live.filter(session => session.account === account.name).map(session => ({ id: session.id, role: session.role, work: session.work, host: session.host, since: session.selectedAt })),

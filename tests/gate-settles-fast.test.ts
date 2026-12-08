@@ -54,7 +54,8 @@ test('integration:gate-probes-in-one-run — several failing checks that need th
   assert.deepEqual(probes[0]!.checks.sort(), tests, 'the one run holds every check that needs its verdict');
   assert.deepEqual(record.results[verified], { 'test:tests/a.test.ts': true, 'test:tests/b.test.ts': true, 'test:tests/c.test.ts': false }, 'each check\'s verdict is recorded');
   assert.deepEqual(filed, ['known-red:test:tests/a.test.ts', 'known-red:test:tests/b.test.ts']);
-  assert.deepEqual(outcome, { outcome: 'reverted', tip, check: 'test:tests/c.test.ts', culprit: 'GY-3', revertSha: 'e'.repeat(40) });
+  // GY-5071: the reverted verdict names the base breaks filed for this batch.
+  assert.deepEqual(outcome, { outcome: 'reverted', tip, check: 'test:tests/c.test.ts', culprit: 'GY-3', revertSha: 'e'.repeat(40), knownRed: ['test:tests/a.test.ts', 'test:tests/b.test.ts'] });
   assert.deepEqual(reverted, ['GY-3']);
 });
 

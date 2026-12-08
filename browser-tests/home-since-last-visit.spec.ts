@@ -90,7 +90,8 @@ test('e2e:home-since-last-visit — the second visit counts exactly the merge in
     await expect(box).toHaveValue('Why did you send “Rows are one line” back?');
 
     // Active goals with progress, what is being built now, and the box that sends its text to the Lead.
-    await expect(page.getByRole('region', { name: 'Active goals' }).locator('[data-goal="Six merges an hour"]')).toContainText('0 live-verified');
+    // GY-1 is merged and absent from status.live.waiting (['GY-5']), so the serving release already contains it (GY-5174).
+    await expect(page.getByRole('region', { name: 'Active goals' }).locator('[data-goal="Six merges an hour"]')).toContainText('1 of 3 merged · 1 live-verified');
     await page.getByRole('button', { name: /^1 Building$/ }).click();
     await expect(page.getByRole('region', { name: 'Details', exact: true })).toContainText('Rows are one line');
     await page.getByRole('button', { name: 'Activity since last visit' }).click();

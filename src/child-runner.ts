@@ -26,6 +26,8 @@ export interface ChildRunOptions {
   env?: NodeJS.ProcessEnv;
   /** Kill the child after this long; the default is `defaultChildTimeoutMs`. */
   timeoutMs?: number;
+  /** Time so far the timeout does not count, such as a trial container's wait on the machine-wide cap (GY-5193). */
+  heldMs?: () => number;
   /** Kill the child when, `startupTimeoutMs` in, this still returns false: a child that has not shown startup by then is not going to, and the caller refuses it instead of waiting out the full timeout (GY-2437). */
   started?: () => boolean;
   /** How long the child has to satisfy `started`; the default is `defaultChildStartupTimeoutMs`. */
@@ -107,7 +109,13 @@ export function runChild(command: string, args: string[], options: ChildRunOptio
     child.stderr?.on('data', (chunk: Buffer) => { errBytes += chunk.length; if (errBytes > maxBuffer) overflow('stderr'); else err.push(chunk); options.onStderr?.(chunk.toString('utf8')); });
     const signal = (name: NodeJS.Signals) => { try { if (options.group && child.pid) process.kill(-child.pid, name); else child.kill(name); } catch { /* already gone */ } };
     const kill = () => { signal('SIGTERM'); killTimer = setTimeout(() => signal('SIGKILL'), childKillGraceMs); killTimer.unref?.(); };
-    const timer = setTimeout(() => { timedOut = true; kill(); }, timeoutMs);
+    const startedAt = Date.now();
+    const expire = () => {
+      const due = startedAt + timeoutMs + (options.heldMs?.() ?? 0) - Date.now();
+      if (due > 0) { timer = setTimeout(expire, due); return; }
+      timedOut = true; kill();
+    };
+    let timer = setTimeout(expire, timeoutMs);
     const aborted = () => { if (!settled) kill(); };
     if (options.signal?.aborted) aborted(); else options.signal?.addEventListener('abort', aborted, { once: true });
     // GY-2437: a caller that can tell the child has begun its work (`started`) refuses one that has

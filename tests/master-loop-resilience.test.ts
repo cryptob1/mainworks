@@ -167,7 +167,8 @@ test('integration:producer-session-retry — a failed or expired producer sessio
   await assert.rejects(launchProducer(root, item, request, config.producers[0], [], new Date().toISOString(), { run: herdr([]), probe: fleet() }), /no further automatic attempt/);
   void credentials;
 
-  // The loop: a failed session waits for its retry time, then is relaunched for the same request; a reviewer session likewise.
+  // The loop: a failed session waits for its retry time, then is relaunched for the same request; a reviewer session
+  // whose lease ran out with no verdict is relaunched at once (GY-5262), since nothing it posts later can count.
   const directory = await temporaryDirectory('resilience-loop');
   {
     const coordinator = join(directory, 'coordinator.token'); await writeFile(coordinator, coordinatorToken, { mode: 0o600 });
@@ -198,10 +199,10 @@ test('integration:producer-session-retry — a failed or expired producer sessio
     const waiting = await runDispatchTick(config, cursor, effects, () => t0 + 1000);
     const unitWait = waiting.waiting.find(entry => entry.requestId === unit.requestId)!;
     assert.match(unitWait.reason, /producer session attempt 1 failed: the session finished \(done\) without trusted evidence .*; attempt 2 of 4 at /);
-    assert.match(waiting.waiting.find(entry => entry.kind === 'review')!.reason, /reviewer session attempt 1 expired: .*attempt 2 of 4 at/);
-    assert.deepEqual(log.slice(2), ['producer:integration:producer-a'], 'nothing relaunches before its retry time; the freed slot takes the group that waited');
+    assert.deepEqual(waiting.waiting.filter(entry => entry.kind === 'review'), [], 'a review whose lease ran out waits for no retry time');
+    assert.deepEqual([...log.slice(2)].sort(), ['producer:integration:producer-a', 'review:GY-69:claude-reviewer'], 'the producer relaunches nothing before its retry time and the freed slot takes the group that waited; the run-out review is relaunched at once');
     await runDispatchTick(config, cursor, effects, () => t0 + sessionRetryBaseMs + 1);
-    assert.deepEqual(log.slice(3), ['review:GY-69:claude-reviewer'], 'the review is launched again once due; the unit retry waits for the slot the integration session holds');
+    assert.deepEqual(log.slice(4), [], 'the relaunched review is the request’s live session, so nothing more launches for it; the unit retry waits for the slot the integration session holds');
     await settle(effects.producers[1], { state: 'completed', closedAt: new Date(t0).toISOString(), resolution: 'trusted passing evidence recorded for integration:producer-session-retry' });
     await runDispatchTick(config, cursor, effects, () => t0 + sessionRetryBaseMs + 2);
     assert.deepEqual(log.slice(4), ['producer:unit:producer-a'], 'the same request is launched again once a slot frees');

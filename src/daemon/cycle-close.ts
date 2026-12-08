@@ -8,8 +8,8 @@ import type { Work } from '../model/work.js';
 import { alreadyFixedClosure } from '../model/closure.js';
 import type { CoordinationRounds } from '../server/work-view.js';
 import { settledPurpose } from '../model/session-state.js';
-import { attemptClaimedAt, attemptProgressFresh, attemptProgressWindowMs } from '../model/attempt-bound.js';
-import { attemptBoundMs, attemptCeilingMs, boundMinutes } from '../master/attempt-bound.js';
+import { attemptClaimedAt, attemptProgressFresh, attemptProgressWindowMs, noFileChangeEnding } from '../model/attempt-bound.js';
+import { attemptCeilingMs, boundMinutes } from '../master/attempt-bound.js';
 import { liveSessions } from '../model/registry-sessions.js';
 import { reworkWorktreePath } from '../cli/workspace-worktree.js';
 import { skipHostHelperUpdate } from '../hosts.js';
@@ -60,7 +60,7 @@ export async function closeStep(cycle: Cycle) {
   // Close ended, failed-launch, or attempt-bound sessions and record worktree progress on live ones (GY-2961).
   await Promise.all(snapshot.work.flatMap(item => (item.sessions ?? []).map(async session => {
     const here = session.host === config.hostId, key = `close:${item.id}:${session.id}`;
-    if ((!here && session.state !== 'running') || state.actions[key]?.state === 'done' || (session.state !== 'running' && item.stage === 'done')) return;
+    if ((!here && session.state !== 'running') || state.actions[key]?.state === 'done' || cycle.launcher.busy(key) || (session.state !== 'running' && item.stage === 'done')) return;
     const failure = item.stage === 'done' || !here ? null : await workerLaunchHealth(cycle, item, session);
     if (session.state !== 'running' && !failure) return;
     const epoch = sessionEpoch(session), lease = item.lease;
@@ -111,19 +111,28 @@ export async function closeStep(cycle: Cycle) {
     if (!claimedAt || !Number.isFinite(Date.parse(claimedAt))) return;
     const space = item.workspaces?.find(entry => entry.epoch === epoch && entry.host === config.hostId);
     const reading = space ? await Promise.resolve(effects.worktreeState?.(space)).catch(() => null) ?? null : null;
-    const changed = !!reading && (!session.workTree || session.workTree.head !== reading.head || session.workTree.dirty !== reading.dirty);
-    if (reading && changed && !planeUnreachable) try {
-      await trackPlane(() => recordSessionPatch(effects, item, session, { state: 'running', workTree: { ...reading, at: iso(clock) } }));
+    const baseline = !session.workTree && !!reading && !reading.dirty && (!session.initialHead || reading.head === session.initialHead);
+    // GY-5259: a test script live in the checkout, or the attempt's own verification still pending, is progress like a file change.
+    const running = !!reading?.testing || !!snapshot.workerVerifications?.some(job => job.key === item.key && job.epoch === epoch);
+    const changed = (!!reading && !baseline && (!session.workTree || session.workTree.head !== reading.head || session.workTree.dirty !== reading.dirty)) || running;
+    const tree = reading ?? (running ? { head: session.workTree?.head ?? session.initialHead ?? null, dirty: session.workTree?.dirty ?? null } : null);
+    if (tree && (changed || baseline) && !planeUnreachable) try {
+      await trackPlane(() => recordSessionPatch(effects, item, session, { state: 'running', workTree: { head: tree.head, dirty: tree.dirty, at: baseline && !running ? claimedAt : iso(clock) } }));
       session.updatedAt = iso(clock);
     } catch { /* the reading stands for the next cycle */ }
-    const age = clock - Date.parse(claimedAt), bound = attemptBoundMs(config.run), ceiling = attemptCeilingMs(config.run);
-    if (age < bound || (age < ceiling && (changed || attemptProgressFresh(item, epoch, session.principal, claimedAt, clock)))) return;
+    const age = clock - Date.parse(claimedAt), ceiling = attemptCeilingMs(config.run);
+    if (age < attemptProgressWindowMs || (age < ceiling && (changed || attemptProgressFresh(item, epoch, session.principal, claimedAt, clock)))) return;
     const why = age >= ceiling
       ? `it ran past the ${boundMinutes(ceiling)} ceiling with no submission, however steadily it progressed`
-      : `it made no commit and no file change for ${boundMinutes(attemptProgressWindowMs)} past the ${boundMinutes(bound)} bound`;
-    await closeAndRecord(`stopped by the attempt bound: ${why}`, `Could not end ${session.id} at its attempt bound`, async () => {
-      const kept = await trackPlane(() => effects.endAttemptBound!(item, session, why));
-      return `Ended ${session.id}${session.pane ? ` (pane ${session.pane})` : ''}: the attempt ${why}${kept?.state === 'committed' && kept.commit ? `; its uncommitted work is kept as ${kept.commit.slice(0, 12)}` : kept?.state === 'discarded' ? `; its uncommitted work could not be kept (${kept.detail ?? 'no detail'})` : ', and its worktree is as the attempt left it'}`;
+      : noFileChangeEnding;
+    // GY-5203: the stop commits the attempt's uncommitted work and writes the capacity record, which on a loaded host outlasts the step; it runs beside the cycle.
+    cycle.launcher.submit(key, [], async sink => {
+      try {
+        await closePane(effects, session.pane);
+        const kept = await effects.endAttemptBound!(item, session, why);
+        await recordSessionPatch(effects, item, session, { state: 'finished', outcome: `stopped by the attempt bound: ${why}`.slice(0, 500) });
+        sink.push(await recordAction(cycle, key, 'close', item.key, 'done', `Ended ${session.id}${session.pane ? ` (pane ${session.pane})` : ''}: the attempt ${why}${kept?.state === 'committed' && kept.commit ? `; its uncommitted work is kept as ${kept.commit.slice(0, 12)}` : kept?.state === 'discarded' ? `; its uncommitted work could not be kept (${kept.detail ?? 'no detail'})` : ', and its worktree is as the attempt left it'}`, { principal: session.principal }));
+      } catch (error) { sink.push(await recordAction(cycle, key, 'close', item.key, 'failed', `Could not end ${session.id} at its attempt bound: ${message(error)}`, { principal: session.principal })); }
     });
   })));
   // GY-3346: end live registry sessions recorded on another host so their role slots return before dispatch.

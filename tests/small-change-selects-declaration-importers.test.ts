@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { changedDeclarations, changedExports, dependencyMap, listTestFiles, selectAffected } from '../scripts/ci-tests.mjs';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
+import { declarationTrialGit } from './helpers/declaration-trial-git.js';
 
 // GY-3750: test compute is the line's cost and trials are most of it. An item's trial of a change
 // confined to function bodies or non-exported src code runs only the tests importing the exported
@@ -99,15 +100,11 @@ test('unit:small-change-selects-declaration-importers — a body-only edit in a 
 
 test('unit:small-change-selects-declaration-importers — the bound proof file always runs beside a narrowed selection', async () => {
   const { runMergeTrial } = await import('../src/merge-writer/executor.js');
-  const { readFileSync } = await import('node:fs');
+  const fakeGit = declarationTrialGit();
   const base = await temporaryDirectory('declaration-importers-trial');
   let listed: string[] = [], selectionEnv: Record<string, string | undefined> = {};
   const run = async (command: string, args: string[], options?: { env?: Record<string, string | undefined> }) => {
-    if (command === 'git' && args.includes('worktree') && args.includes('add')) {
-      const worktree = args[args.indexOf('--detach') + 1]!;
-      await mkdir(join(worktree, 'scripts'), { recursive: true });
-      await writeFile(join(worktree, 'mainworks.json'), readFileSync(new URL('../mainworks.json', import.meta.url), 'utf8'));
-    }
+    await fakeGit(command, args);
     if (command === 'node' && args[0]?.endsWith('scripts/ci-tests.mjs')) { selectionEnv = options?.env ?? {}; return 'affected: selected 1 of 7 reachable: the change is confined to function bodies or non-exported code of 1 file(s)\ntests/widen.test.ts\n'; }
     if (command === 'node' && args.includes('tests/helpers/run-tests.ts')) {
       const group = (await (await import('node:fs/promises')).readFile(args[args.indexOf('--files-from') + 1]!, 'utf8')).split('\n').filter(Boolean);
@@ -123,16 +120,12 @@ test('unit:small-change-selects-declaration-importers — the bound proof file a
 
 test('unit:small-change-selects-declaration-importers — a rerun of a failing file neither narrows nor counts as a trial', async () => {
   const { runMergeTrial } = await import('../src/merge-writer/executor.js');
-  const { readFileSync } = await import('node:fs');
+  const fakeGit = declarationTrialGit();
   const base = await temporaryDirectory('declaration-importers-trial');
   const envs: Record<string, string | undefined>[] = [];
   let runs = 0;
   const run = async (command: string, args: string[], options?: { env?: Record<string, string | undefined> }) => {
-    if (command === 'git' && args.includes('worktree') && args.includes('add')) {
-      const worktree = args[args.indexOf('--detach') + 1]!;
-      await mkdir(join(worktree, 'scripts'), { recursive: true });
-      await writeFile(join(worktree, 'mainworks.json'), readFileSync(new URL('../mainworks.json', import.meta.url), 'utf8'));
-    }
+    await fakeGit(command, args);
     if (command === 'node' && args[0]?.endsWith('scripts/ci-tests.mjs')) { envs.push(options?.env ?? {}); return 'affected: selected 1 of 7 reachable: the change is confined to function bodies or non-exported code of 1 file(s)\ntests/widen.test.ts\n'; }
     if (command === 'node' && args.includes('tests/helpers/run-tests.ts')) {
       const group = (await (await import('node:fs/promises')).readFile(args[args.indexOf('--files-from') + 1]!, 'utf8')).split('\n').filter(Boolean);

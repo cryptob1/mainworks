@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page, type Route } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -11,16 +11,19 @@ import { layoutArchitecture } from '../src/architecture/layout';
 import { repositoryPolicyAssignment } from '../src/model-boundary/repository-policy';
 import { makeRevisions } from '../fixtures/architecture-world/make-revisions.mjs';
 import { openLivePlane, signIn, signInWithLink } from './signed-in';
+import { withoutWebGL } from './map-scene';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { mapFocus, mapHash } from '../web/pages/map';
 import { account, architectureWorld, source } from './architecture-world';
+import { checkBuilderList } from './builder-ui-preflight';
 
 // e2e:ui-architecture — GY-4978: Map, the seventh shell destination, over a real control plane serving
-// the Architecture world fixture through the real serve pass. Campus zoom shows district zones, a
-// district's buildings draw at their size class, a building's panel opens its files at the shown
-// revision and traces an edge to the other building; the header follows what serves (pending, then
-// rollback) keeping zoom and selection; the factory building counts the Work snapshot's items per
-// station and a Work item's Map row opens the map. Screenshots at workshop, districts and shrink.
+// the Architecture world fixture through the real serve pass, in its 2D view (a browser without
+// WebGL, GY-5117): district signs sit on their lots, every building draws at its size class, a
+// building's panel opens its files at the shown revision and traces an edge to the other building; a
+// district's sign flies to its district; the header follows what serves (pending, then rollback)
+// keeping zoom and selection; the factory building counts the Work snapshot's items per station and
+// a Work item's Map row opens the map. Screenshots at workshop, districts and shrink.
 
 const destinations = ['Overview', 'Work', 'Goals', 'Delivery', 'Map', 'Lead', 'Settings'] as const;
 const shots = 'test-results/screenshots/ui-architecture';
@@ -50,6 +53,8 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     mkdirSync(shots, { recursive: true });
     const shot = (name: string) => page.screenshot({ path: `${shots}/${name}-${viewport.width}.png`, fullPage: true });
 
+    // GY-5117: the Map's 2D view, in a browser without WebGL.
+    await withoutWebGL(context);
     const world = makeRevisions(await temporaryDirectory(`ui-architecture-${viewport.width}`));
     const named = (name: string) => world.revisions.find(entry => entry.name === name)!.sha;
     const [workshop, districts, shrink] = [named('workshop'), named('growth'), named('shrink')];
@@ -128,25 +133,29 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         await expect(destination(page, name)).toHaveAttribute('aria-current', 'page');
       }
 
-      // Districts: zones at campus zoom with their names.
+      // Districts: every district's sign on its lot, with its name.
       await serve(districts);
       await expect(header(page)).toContainText('Live revision', { timeout: 20_000 });
       await expect(page.locator('[data-map-rev-shown]')).toHaveText(short(districts), { timeout: 20_000 });
       const layout = layoutArchitecture(documents[districts]!, null, { seed: repository });
-      const zones = layout.districts.filter(entry => entry.id !== 'external');
+      const zones = layout.districts;
       expect(zones.length, 'the districts revision has several districts').toBeGreaterThan(1);
-      for (const zone of zones) await expect(page.locator(`[data-district="${zone.id}"] .map-zone-label`)).toHaveText(zone.label);
+      await expect(page.locator('[data-map-canvas][data-view="2d"]')).toBeVisible();
+      for (const zone of zones) await expect(page.locator(`[data-map-canvas] [data-tag="district"][data-district="${zone.id}"]`)).toHaveText(zone.label);
       await expect(page.locator('[data-map-canvas]')).toHaveAttribute('data-zoom', 'campus');
 
-      // Zoom into src: each building at its size class.
-      await page.locator('[data-district="src"]').click();
+      // Every building of every district is on the base at its size class (GY-5117: the whole base is one view).
+      await expect(page.locator('[data-map-canvas] g[data-building]:not([data-factory])')).toHaveCount(layout.placements.length);
+      for (const entry of layout.placements) await expect(page.locator(`[data-map-canvas] g[data-building="${entry.id}"]`)).toHaveAttribute('data-size-class', entry.size_class);
+      // Links are roads: one per pair of buildings the document links.
+      const pairs = new Set(documents[districts]!.edges.filter(entry => layout.placements.some(place => place.id === entry.from) && layout.placements.some(place => place.id === entry.to)).map(entry => [entry.from, entry.to].sort().join('->')));
+      await expect(page.locator('[data-map-canvas] [data-road]')).toHaveCount(pairs.size);
+
+      // A district's sign flies the view to its district.
+      await page.locator(`[data-map-canvas] [data-tag="district"][data-district="src"]`).click();
       await expect(page.locator('[data-map-canvas]')).toHaveAttribute('data-zoom', 'district');
       const inSrc = layout.placements.filter(entry => entry.district === 'src');
-      await expect(page.locator('[data-map-canvas] [data-building]')).toHaveCount(inSrc.length);
-      for (const entry of inSrc) await expect(page.locator(`[data-map-canvas] [data-building="${entry.id}"]`)).toHaveAttribute('data-size-class', entry.size_class);
-      // Links between a district's buildings are its roads.
-      const srcIds = new Set(inSrc.map(entry => entry.id));
-      await expect(page.locator('[data-map-canvas] [data-road]')).toHaveCount(documents[districts]!.edges.filter(entry => srcIds.has(entry.from) && srcIds.has(entry.to)).length);
+      for (const entry of inSrc) await expect(page.locator(`[data-map-canvas] g[data-building="${entry.id}"]`)).toBeVisible();
 
       // The packing building's panel: responsibility, size basis, sources opening at the revision, edges with evidence.
       const packing = documents[districts]!.components.find(entry => entry.name === 'src/packing')!;
@@ -176,8 +185,9 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await expect(panel.locator('[data-building-name]')).toHaveText('src/quality');
       await expect(page.locator(`[data-map-canvas] [data-building="${quality.id}"]`)).toHaveClass(/selected/);
 
-      // Back on packing; the shrink releases: quality is gone, packing stays, zoom and selection kept.
-      await page.locator(`[data-map-canvas] [data-building="${packing.id}"]`).click();
+      // Back on packing, by the link from quality to it (the view flew to quality); the shrink releases: quality is gone, packing stays, zoom and selection kept.
+      await panel.locator(`[data-edge="${packing.id}->${quality.id}"] [data-trace-edge]`).click();
+      await expect(panel.locator('[data-building-name]')).toHaveText('src/packing');
       await serve(shrink);
       await expect(header(page)).toContainText('Live revision', { timeout: 20_000 });
       await expect(page.locator('[data-map-rev-shown]')).toHaveText(short(shrink), { timeout: 20_000 });
@@ -204,7 +214,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await expect(panel.locator('[data-building-name]')).toHaveText('src/packing');
 
       // The factory building: station counts from the Work snapshot, and its items listed.
-      await page.getByRole('button', { name: 'Campus' }).click();
+      await page.getByRole('button', { name: 'Whole base' }).click();
       const factory = page.locator('[data-factory="true"]');
       await factory.click();
       const line = page.locator('[data-map-panel="factory"]');
@@ -305,3 +315,161 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     } finally { await map.close(); }
   });
 }
+
+// GY-5166: on the live install the Map sat on 'Reading the map…' for good: each read of the map and of who is working loaded
+// every stored graph of the last 1000 merges in full to pick one, and every 5 seconds it asked two more reads while the last
+// pair still waited, so the reads queued behind the first buried the control plane; nothing said the Map was waiting.
+// Over this repository's own graph (real-sized) at 1280 px: the Map draws within 10 s with its Builder, Reviewer and Producer,
+// and a building's Working here list over five rows grows and shrinks; one read is asked at a time; a slow answer still draws;
+// a read with no answer and a failed read each show in the header, again on a second failed read, and the Map draws again once
+// the reads answer; the same lines at 390 px wrap inside the page.
+test('e2e:ui-architecture — GY-5166: the real repository\'s graph draws within 10 s with Builder, Reviewer and Producer; one read is asked at a time, a slow answer still draws, and a read with no answer or a failure shows in the header at 1280 px', async ({ page, context }) => {
+  // It waits out a 60 s unanswered read and stores 1001 graphs; a loaded test machine needs more than the usual 300 s.
+  test.setTimeout(600_000);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const real = await extractArchitecture({ repo: process.cwd(), revision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() });
+  expect(real.components.length, 'a real-sized graph').toBeGreaterThanOrEqual(30);
+  const store = real.components.find(component => component.paths.includes('src/store'))!;
+  // As on the live install, the loop has posted a graph after each of the last 1000 merges to main.
+  const map = await architectureWorld(context, 'ui-architecture-real-size', real, 1000);
+  const { world } = map;
+  /** The page's reads of one /api path from now until `off()`: how many, and a wait for the first. */
+  const reads = (path: string) => {
+    let count = 0, firstAt = 0;
+    const listener = (request: { url(): string }) => { if (new URL(request.url()).pathname === path) { count++; firstAt ||= Date.now(); } };
+    page.on('request', listener);
+    return { count: () => count, firstAt: () => firstAt, arrived: () => expect.poll(() => firstAt, { timeout: 15_000 }).toBeGreaterThan(0), off: () => { page.off('request', listener); } };
+  };
+  /** A busy control plane: the read is answered only after `ms`. */
+  const delayed = (ms: number) => async (route: Route) => { await new Promise(resolve => setTimeout(resolve, ms)); await route.fallback().catch(() => {}); };
+  /** A refused read: the control plane's own error, as its routes answer. */
+  const refusing = (error: string) => (route: Route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error }) });
+  /** A read that is never answered. */
+  const hung = () => { /* never fulfilled */ };
+  const slowLabel = 'Reading the map… The control plane has not answered in 10 seconds; it keeps waiting.';
+  const whoUnread = 'Who is working could not be read (The fleet is closed); it retries every 5 seconds.';
+  /** The page's line for who is working while it is being read, or could not be read. */
+  const whoNote = page.locator('[data-map-who]');
+  const givenUp = 'The map could not be read (no answer in 60 seconds); it retries every 5 seconds.';
+  /** The Map's drawn header over this graph names its districts. */
+  const drawnLabel = 'district';
+  try {
+    const reviewed = await world.submit('Server answers the lease page', { 'src/server/a.ts': source('page') });
+    await map.reviewing(reviewed);
+    const proved = await world.submit('Merge writer keeps the lease', { 'src/merge-writer/a.ts': source('keep') });
+    await map.producing(proved);
+    const built = await world.submit('Store keeps a second lease', { 'src/store/d.ts': source('second') });
+    await map.reworkedBy(built, grace);
+    // Six more Builders at src/store: seven at work on one building.
+    for (const [at, name] of ['Ada Lovelace', 'Alan Turing', 'Barbara Liskov', 'Radia Perlman', 'Ken Thompson', 'Margaret Hamilton'].entries()) {
+      await map.reworkedBy(await world.submit(`Store keeps lease ${at}`, { [`src/store/lease-${at}.ts`]: source(`lease${at}`) }), account(`worker-list-${at}`, name));
+    }
+
+    // The real-sized graph is read, laid out and drawn within 10 s of the Map's first read, with who is working on it.
+    const opening = reads('/api/architecture');
+    await map.signIn(page);
+    const drawn = Date.now();
+    await expect(header(page)).not.toHaveText('Reading the map…');
+    await expect(header(page)).not.toContainText('could not be read');
+    expect(drawn - opening.firstAt(), 'the Map leaves Reading the map… within 10 s of its first read').toBeLessThan(10_000);
+    await map.open(page, store.name);
+    await expect(page.locator(`[data-figure="${built.key}"]`)).toContainText('Builder Grace Hopper', onePoll);
+    await expect(page.locator(`[data-figure="${reviewed.key}"]`)).toContainText('Reviewer reviewer', onePoll);
+    await expect(page.locator(`[data-figure="${proved.key}"]`)).toContainText('Producer producer', onePoll);
+    await noSideScroll(page, 'real-sized map at 1280');
+    // Its Working here list starts at five rows, Show 2 more reveals all seven, and Show fewer restores five.
+    await checkBuilderList(page.locator('[data-map-panel="building"] section[aria-label="Working here"]'), '[data-working]', 7);
+    mkdirSync(shots, { recursive: true });
+    await page.screenshot({ path: `${shots}/real-size-1280.png`, fullPage: true });
+    opening.off();
+
+    // A busy control plane answers after 14 s: the header says so at 10 s instead of 'Reading the map…', no second read is
+    // asked behind the first, and the slow answer still draws.
+    const slow = delayed(14_000), slowReads = reads('/api/architecture');
+    await context.route('**/api/architecture', slow);
+    await page.reload();
+    await slowReads.arrived();
+    await expect(header(page)).toHaveText(slowLabel, { timeout: 12_000 });
+    mkdirSync(shots, { recursive: true });
+    await page.screenshot({ path: `${shots}/slow-read-1280.png`, fullPage: true });
+    await page.waitForTimeout(1_500);
+    expect(slowReads.count(), 'no read is asked behind one still waiting').toBe(1);
+    await expect(header(page)).toContainText(drawnLabel, { timeout: 10_000 });
+    await context.unroute('**/api/architecture', slow);
+    slowReads.off();
+
+    // The read is never answered: the header says so at 10 s, one read is asked, and at 60 s it is given up as failed.
+    // Opened again, the Map reads afresh and draws.
+    const never = reads('/api/architecture');
+    await context.route('**/api/architecture', hung);
+    await page.reload();
+    await never.arrived();
+    await expect(header(page)).toHaveText(slowLabel, { timeout: 12_000 });
+    await page.waitForTimeout(1_500);
+    expect(never.count(), 'no read is asked behind one that was never answered').toBe(1);
+    await expect(header(page)).toHaveText(givenUp, { timeout: 60_000 });
+    await context.unroute('**/api/architecture', hung);
+    await page.reload();
+    await expect(header(page)).toContainText(drawnLabel, { timeout: 15_000 });
+    await expect(header(page)).not.toContainText('could not be read');
+    never.off();
+
+    // The read fails: the header shows the control plane's own error, again on a second refused read, and the Map draws again
+    // once the read answers.
+    const refuseMap = refusing('The map store is closed'), refused = reads('/api/architecture');
+    const refusedLabel = 'The map could not be read (The map store is closed); it retries every 5 seconds.';
+    await context.route('**/api/architecture', refuseMap);
+    await page.reload();
+    await refused.arrived();
+    await expect(header(page)).toHaveText(refusedLabel, { timeout: 15_000 });
+    await expect.poll(() => refused.count(), { timeout: 15_000 }).toBeGreaterThanOrEqual(2);
+    await expect(header(page)).toHaveText(refusedLabel);
+    await context.unroute('**/api/architecture', refuseMap);
+    await expect(header(page)).toContainText(drawnLabel, { timeout: 15_000 });
+    await expect(header(page)).not.toContainText('could not be read');
+    refused.off();
+
+    // Who is working cannot be read: the page says so under its drawn base. At 1280 px first, then at 390 px, where a
+    // building's card names nobody rather than claiming nobody is working and its Working here list returns.
+    const refuseWho = refusing('The fleet is closed');
+    await context.route('**/api/architecture/overlays', refuseWho);
+    await page.reload();
+    await expect(whoNote).toHaveText(whoUnread, { timeout: 15_000 });
+    await expect(header(page)).toContainText(drawnLabel);
+    await expect(header(page)).not.toContainText('could not be read');
+    await page.screenshot({ path: `${shots}/overlays-unread-1280.png`, fullPage: true });
+    await context.unroute('**/api/architecture/overlays', refuseWho);
+
+    // The same lines at 390 px wrap inside the page, with nothing scrolled sideways.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await context.route('**/api/architecture', refuseMap);
+    await page.reload();
+    await expect(header(page)).toHaveText(refusedLabel, { timeout: 15_000 });
+    await noSideScroll(page, 'a refused read at 390');
+    await context.unroute('**/api/architecture', refuseMap);
+    await expect(header(page)).toContainText(drawnLabel, { timeout: 15_000 });
+    const late = delayed(14_000);
+    await context.route('**/api/architecture', late);
+    await page.reload();
+    await expect(header(page)).toHaveText(slowLabel, { timeout: 20_000 });
+    await noSideScroll(page, 'a slow read at 390');
+    await page.screenshot({ path: `${shots}/slow-read-390.png`, fullPage: true });
+    await context.unroute('**/api/architecture', late);
+    await expect(header(page)).toContainText(drawnLabel, { timeout: 15_000 });
+    await context.route('**/api/architecture/overlays', refuseWho);
+    await page.reload();
+    await expect(whoNote).toHaveText(whoUnread, { timeout: 15_000 });
+    await expect(header(page)).toContainText(drawnLabel);
+    await expect(header(page)).not.toContainText('could not be read');
+    await noSideScroll(page, 'who is working unreadable at 390');
+    await map.open(page, store.name);
+    await expect(page.locator('[data-map-panel="building"] [data-building-name]')).toHaveText(store.name);
+    await expect(page.locator('[data-map-panel="building"] section[aria-label="Working here"]')).toHaveCount(0);
+    await expect(page.locator('[data-map-panel="building"]')).not.toContainText('Nobody is changing it now.');
+    await noSideScroll(page, 'a building card with who is working unreadable at 390');
+    await page.screenshot({ path: `${shots}/overlays-unread-390.png`, fullPage: true });
+    await context.unroute('**/api/architecture/overlays', refuseWho);
+    await expect(whoNote).toHaveCount(0, { timeout: 15_000 });
+    await checkBuilderList(page.locator('[data-map-panel="building"] section[aria-label="Working here"]'), '[data-working]', 7);
+  } finally { await map.close(); }
+});

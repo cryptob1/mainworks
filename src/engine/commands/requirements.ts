@@ -61,6 +61,7 @@ async function reviseRequirements(engine: Engine, db: PoolClient, actor: Princip
   // GY-3382: the item's two lead sentences are revised here, as its description is.
   if (data.why !== undefined) work.why = data.why;
   if (data.simplest !== undefined) work.simplest = data.simplest;
+  if (data.seam !== undefined) work.seam = data.seam;
   if (data.plannedFiles !== undefined) work.plannedFiles = data.plannedFiles;
   if (data.landsAlone !== undefined) work.landsAlone = data.landsAlone;
   work.dependencies = dependencies; work.exclusiveResources = data.exclusiveResources; work.producerProofs = data.producerProofs;

@@ -8,7 +8,8 @@ import { HostDroppedError, caseTestsRemoteable, localOnlyTestPattern, realFreeCo
 import type { MergeWriterReads } from './cycle-merge-writer.js';
 import { message } from './state.js';
 
-export type CatalogRun = { failed: string[]; details: Record<string, string>; outputs: Record<string, string[]>; loads?: Record<string, HostLoad> };
+/** `passed`: the checks the run executed and passed (GY-5289). */
+export type CatalogRun = { failed: string[]; passed?: string[]; details: Record<string, string>; outputs: Record<string, string[]>; loads?: Record<string, HostLoad> };
 /** How many lines of a failure's output its diagnostic filing carries (GY-3265). */
 export const outputLines = 80;
 export const lines = (out: string) => out.split('\n').map(line => line.trim()).filter(Boolean);
@@ -150,10 +151,10 @@ export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullabl
         try {
           // A case the trial leaves out (a Compose preview or the fixture's own application) returns no
           // result, here as on this machine; the daily served run proves it.
-          const failing = (await remote!.run(host.name, index + 1, group)).filter(caseFailed);
+          const results = await remote!.run(host.name, index + 1, group), failing = results.filter(caseFailed);
           const current = machines();
           const loads = Object.fromEntries(failing.map(entry => [entry.proof, hostLoadFor(entry.host ?? host.name, current, { cores: host.cores, load: host.busy })]));
-          return shard(host.name, group, { failed: failing.map(entry => entry.proof), details: caseDetails(failing), outputs: caseOutputs(failing), loads });
+          return shard(host.name, group, { failed: failing.map(entry => entry.proof), passed: results.filter(entry => !caseFailed(entry)).map(entry => entry.proof), details: caseDetails(failing), outputs: caseOutputs(failing), loads });
         } catch (error) {
           if (!(error instanceof HostDroppedError)) return shard(host.name, group, failure(`shard ${index + 1} on ${host.name}: ${message(error)}`));
           dropped.add(host.name);
@@ -169,7 +170,7 @@ export async function shardedCatalog(reads: MergeWriterReads & { git: NonNullabl
       ...shards.map((group, index) => group.length ? onHost(index) : shard('none', group, { failed: [], details: {}, outputs: {} })),
       ...local.map(async group => shard('local', group, await runHere(group))),
     ]);
-    return { failed: [...new Set(ran.flatMap(shard => shard.failed))], outputs: Object.assign({}, ...ran.map(shard => shard.outputs)),
+    return { failed: [...new Set(ran.flatMap(shard => shard.failed))], passed: ran.flatMap(shard => shard.passed ?? []), outputs: Object.assign({}, ...ran.map(shard => shard.outputs)),
       loads: Object.assign({}, ...ran.map(shard => shard.loads ?? {})),
       details: ran.reduce<Record<string, string>>((all, shard) => {
         for (const [check, detail] of Object.entries(shard.details)) all[check] = all[check] ? `${all[check]}; ${detail}` : detail;

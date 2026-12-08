@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { sessionBoot } from '../src/remote-session.js';
+import { sessionBoot } from '../src/remote-session-scripts.js';
 import { findNetworkSpawns } from './architecture.test.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
