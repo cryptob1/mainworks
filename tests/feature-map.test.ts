@@ -6,6 +6,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Engine } from '../src/engine.js';
 import type { Principal, Work } from '../src/model.js';
+import { goalName } from '../src/model/project-memory.js';
 import { extractFeatureMap, type MapWork } from '../src/feature-map/extract.js';
 import { concise, featureMapLimits, featureMapSchema, type FeatureMapDocument } from '../src/model/feature-map.js';
 import { api, apiOk } from './helpers/api.js';
@@ -75,6 +76,13 @@ test('unit:feature-map-extract-and-api — GET /api/feature-map answers signed-i
   const newest = big.pillars.flatMap(pillar => pillar.features).sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))[0]!;
   assert.deepEqual(newest.recentChanges.map(change => change.key), ['GY-900', 'GY-810', 'GY-720'], 'newest delivered changes first');
   assert.equal(newest.capabilities[0]!.e2e, 'board', 'a capability names the E2E case that proves it');
+  // A feature carries its whole goal, so work filed from its card lands in it even when the card's name is cut short.
+  const whole = new Set(many.map(item => goalName(item.goal!)));
+  for (const feature of big.pillars.flatMap(pillar => pillar.features)) {
+    if (bigApps.includes(feature)) { assert.equal(feature.goal, feature.name, `a declared feature files under its own name: ${feature.name}`); continue; }
+    assert.ok(whole.has(feature.goal), `${feature.name} carries its whole goal`);
+    assert.equal(feature.name, concise(feature.goal, featureMapLimits.label));
+  }
   assert.equal(concise('one two three four', 10), 'one two…');
 
   // The served route, over a ledger the real lifecycle wrote, with the served checkout's declared features.
@@ -101,6 +109,7 @@ test('unit:feature-map-extract-and-api — GET /api/feature-map answers signed-i
     assert.equal(product.length, 1, 'a goal named as a bet and by its plain name is one feature');
     const feature = product[0]!;
     assert.equal(feature.name, 'Feature Map');
+    assert.equal(feature.goal, 'Feature Map', 'a goal named as a bet and by its plain name files under the plain name');
     assert.equal(feature.status, 'live');
     assert.equal(feature.summary, 'Owners see what shipped.');
     assert.deepEqual(feature.capabilities, [

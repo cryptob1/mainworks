@@ -111,7 +111,7 @@ export default function FeatureMapPage({ api, work, status, setSelected, setCrea
       <h2>{selected.feature.name}</h2>
       <p className="fm-meta"><span className={`fm-dot ${selected.feature.status}`} aria-hidden="true"/>{statusLabel[selected.feature.status]} · {selected.pillar}{selected.feature.updatedAt && ` · updated ${age(selected.feature.updatedAt, now)} ago`}</p>
       {selected.feature.summary && <p>{selected.feature.summary}</p>}
-      {status?.actor?.role === 'admin' && <button type="button" onClick={() => setCreating(true)}>+ File work here</button>}
+      {status?.actor?.role === 'admin' && <button type="button" onClick={() => setCreating(true, selected.feature.goal)}>+ File work here</button>}
       {selected.feature.capabilities.length > 0 && <><h3>Capabilities</h3><ul className="fm-rows">
         {selected.feature.capabilities.map(capability => {
           const changed = selected.feature.recentChanges.find(change => change.key === capability.key);
