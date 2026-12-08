@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
+import { withEnv } from './helpers/env.js';
 import { cliReleasePath, installLauncherPath, publishCliRelease, stableCliPath } from '../src/install/cli-release.js';
 import { alignLoopUnit, deployUnitText, loopUnitText } from '../src/install/loop-unit.js';
 import { defaultLoginHomeDirs, defaultLoginHomeTokenFile, loginHomeUnitContent, loginHomeUnitName } from '../src/login-home.js';
@@ -71,11 +72,7 @@ test(`${proof} — deployWatch checkout rewrites stale cli-releases/<sha> ExecSt
   await mkdir(unitDir, { recursive: true, mode: 0o700 });
 
   const repository = 'owner/gy-5424-fixture';
-  const prevConfigHome = process.env.MAINWORKS_CONFIG_HOME;
-  const prevLegacyConfigHome = process.env.GRAPHYARD_CONFIG_HOME;
-  process.env.MAINWORKS_CONFIG_HOME = join(fakeHome, '.config', 'mainworks');
-  delete process.env.GRAPHYARD_CONFIG_HOME;
-  try {
+  await withEnv({ MAINWORKS_CONFIG_HOME: join(fakeHome, '.config', 'mainworks'), GRAPHYARD_CONFIG_HOME: undefined }, async () => {
     const installDir = installDirectory(installIdFor(repository));
     await mkdir(installDir, { recursive: true });
     await writeFile(join(installDir, 'install.json'), JSON.stringify({
@@ -146,12 +143,7 @@ test(`${proof} — deployWatch checkout rewrites stale cli-releases/<sha> ExecSt
     activeState = 'inactive';
     await ports.checkout(shaB);
     assert.equal(calls.some(c => c.join(' ') === `systemctl --user restart ${loginHomeUnitName}`), false, 'inactive login-home service is not restarted');
-  } finally {
-    if (prevConfigHome === undefined) delete process.env.MAINWORKS_CONFIG_HOME;
-    else process.env.MAINWORKS_CONFIG_HOME = prevConfigHome;
-    if (prevLegacyConfigHome === undefined) delete process.env.GRAPHYARD_CONFIG_HOME;
-    else process.env.GRAPHYARD_CONFIG_HOME = prevLegacyConfigHome;
-  }
+  });
 });
 
 test(`${proof} — restartMasterLoop (mainworks upgrade) and alignLoopUnit rewrite pinned login-home unit and restart when active`, async () => {
