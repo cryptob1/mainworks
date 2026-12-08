@@ -70,8 +70,9 @@ async function repo(label: string) {
   return { checkout, swept, file: gateRecordPath(checkout) };
 }
 
-/** What the gate's checkpoint writes when it verifies `tip`. */
-async function verify(file: string, tip: string) {
+/** What the gate's checkpoint writes when it verifies `tip`, once the loop has recorded the running lane (its own write). */
+async function verify(file: string, tip: string, running: string) {
+  await until(() => readGateRecord(file)?.diagnosticsTrials?.some(lane => lane.directory === running), 'the loop records the running lane');
   await writeGateRecord(file, { ...readGateRecord(file)!, verified: tip, verifiedAt: new Date(now).toISOString() });
 }
 
@@ -96,7 +97,7 @@ test('unit:superseded-post-verify-sweep-stops — a newer verified commit stops 
   const sweepA = await until(() => line.launches.find(launch => launch.request.head === a && catalogLane(launch.request)), "A's sweep reaches its catalog lane");
 
   b = await commit(checkout, { 'b.ts': 'export const b = 1;\n' }, 'B');
-  await verify(file, b);
+  await verify(file, b, sweepA.directory);
   const second = await line.step();
   await second!.gate;
   await until(() => sweepA.cancelled, "the next loop cycle stops A's sweep run", 2_000);
@@ -126,7 +127,7 @@ test('unit:superseded-post-verify-sweep-stops — the daily full run is never st
   await first!.gate;
   const daily = await until(() => line.launches.find(launch => launch.request.head === a && launch.request.changedFiles.includes('package.json')), 'the daily full run starts');
 
-  await verify(file, await commit(checkout, { 'b.ts': 'export const b = 1;\n' }, 'B'));
+  await verify(file, await commit(checkout, { 'b.ts': 'export const b = 1;\n' }, 'B'), daily.directory);
   const second = await line.step();
   await second!.gate;
   await new Promise(resolve => setTimeout(resolve, 100));

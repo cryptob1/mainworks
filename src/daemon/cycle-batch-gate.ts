@@ -249,7 +249,7 @@ export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'sn
     }
     // Gate probes/bisects share its reserved slot and lifetime; diagnostics use an ordinary slot (GY-3800).
     if (flight?.tip !== sha) {
-      const other = () => reads.trial(sha, files, item, base, step, timing, heads, share, signal ? AbortSignal.any([signal, run]) : sweepStop, timeout);
+      const other = () => reads.trial(sha, files, item, base, step, timing, heads, share, signal && AbortSignal.any([signal, run]), timeout);
       return signal ? heavyTrial(gateKey, step, signal, other, run, true) : other();
     }
     // GY-3474: what the check is doing now — its wait, then its run's own steps — rides the record for status.
