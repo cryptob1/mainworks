@@ -177,6 +177,21 @@ export interface LoginHomeClient {
   release(request: { account: string; leaseId: string }): Promise<{ ok: true; released: boolean }>;
 }
 
+/** GY-5114 / GY-5447: one login-home ask — whether `home` may be lent to another host (as dispatch.ts verifyLoginHomeAllowed does with `remote`). */
+export type LoginHomeCheck = (
+  loginHome: { url: string; host: string; home: string; tokenFile: string; account?: string },
+  ask?: { remote?: boolean; account?: string },
+) => Promise<void>;
+
+/** Ask the login home whether the account may be lent to a build machine; a 409 outside-lease refusal raises LoginUnavailableError. */
+export async function checkLoginHomeRemote(
+  loginHome: { url: string; host: string; home: string; tokenFile: string; account?: string },
+): Promise<void> {
+  if (!existsSync(loginHome.tokenFile)) throw new LoginUnavailableError(`login home token file ${loginHome.tokenFile} is missing`);
+  const client = createLoginHomeClient({ url: loginHome.url, host: loginHome.host, token: readFileSync(loginHome.tokenFile, 'utf8').trim() });
+  await client.checkHome(loginHome.home, { remote: true, account: loginHome.account });
+}
+
 // GY-5114: the programs a session on a build machine can run, each naming the kind whose login home it reads: the kind, its recipe's program and its one-task form's.
 let programs: Map<string, string> | undefined;
 const runtimePrograms = () => programs ??= new Map(remoteRuntimes.flatMap(kind => [kind, runtimeAdapter(kind)?.recipe?.program, runtimeAdapter(kind)?.headless?.program]
