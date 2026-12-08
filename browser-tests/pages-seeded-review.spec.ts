@@ -33,15 +33,16 @@ const iso = (offset: number) => new Date(NOW + offset).toISOString();
 // GY-5355: the flow Overview's strip reads, from real item histories: five merges in the last 6 hours
 // (0.8 an hour), nine in the last day, three of them for the goal "Ship checkout" (3.0 planned/day),
 // against 17 goal merges over 7 days (2.4 a day), with goal chains taking 2, 3 and 4 hours.
+// GY-5425: two of the day's merges are repairs (reactive), the share the Lead page shows beside goal velocity.
 const minute = 60_000;
-const merged = (n: number, minutesAgo: number, goal: string | null = null, filedMinutesAgo = minutesAgo + 90): FlowItem =>
+const merged = (n: number, minutesAgo: number, goal: string | null = null, filedMinutesAgo = minutesAgo + 90, reactive = false): FlowItem =>
   ({ key: `GY-${n}`, title: `Merged change ${n}`, stage: 'done', stageEnteredAt: iso(-minutesAgo * minute), mergedAt: iso(-minutesAgo * minute), createdAt: iso(-filedMinutesAgo * minute),
-    goal, chainStartedAt: iso(-filedMinutesAgo * minute), attempts: [], events: [] });
+    goal, chainStartedAt: iso(-filedMinutesAgo * minute), ...(reactive ? { reactive: true } : {}), attempts: [], events: [] });
 const mergedItems: FlowItem[] = [
-  // The last 6 hours: five merges, two for the goal.
-  merged(1, 30, 'Ship checkout', 30 + 180), merged(2, 100), merged(3, 150, 'Ship checkout', 150 + 120), merged(4, 200), merged(5, 300),
-  // The rest of the last day: four more, one for the goal.
-  merged(6, 8 * 60, 'Ship checkout', 8 * 60 + 240), merged(7, 10 * 60), merged(8, 15 * 60), merged(9, 20 * 60),
+  // The last 6 hours: five merges, two for the goal, one a repair.
+  merged(1, 30, 'Ship checkout', 30 + 180), merged(2, 100), merged(3, 150, 'Ship checkout', 150 + 120), merged(4, 200, null, 290, true), merged(5, 300),
+  // The rest of the last day: four more, one for the goal, one a repair.
+  merged(6, 8 * 60, 'Ship checkout', 8 * 60 + 240), merged(7, 10 * 60), merged(8, 15 * 60), merged(9, 20 * 60, null, 1290, true),
   // Earlier in the week: fourteen more goal merges.
   ...Array.from({ length: 14 }, (_, i) => merged(10 + i, (30 + i * 8) * 60, 'Ship checkout')),
 ];
@@ -192,6 +193,15 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
         expect(toggleBox.height, `toggle label stays on one line at ${viewport.width} px`).toBeLessThanOrEqual(36);
       }
       if (id === 'lead') {
+        // GY-5425: the goal-velocity line, under the status line: three goal merges a day, chains taking 3 h, beside the share of the day's nine merges that are repairs.
+        const velocity = page.locator('[data-goal-velocity]');
+        await expect(velocity, `lead shows goal velocity at ${viewport.width} px`).toBeVisible({ timeout: 15_000 });
+        await expect(velocity, `lead's goal velocity reads the seed at ${viewport.width} px`).toHaveText('Goal work: 3 merges/day · 3 h chain lead time · 22% reactive fixes');
+        const velocityBox = (await velocity.boundingBox())!;
+        expect(velocityBox.x, `goal velocity starts on screen at ${viewport.width} px`).toBeGreaterThanOrEqual(0);
+        expect(velocityBox.x + velocityBox.width, `goal velocity ends on screen at ${viewport.width} px`).toBeLessThanOrEqual(viewport.width);
+        expect(velocityBox.y, `goal velocity sits above the composer at ${viewport.width} px`).toBeLessThan((await page.locator('#lead-message').boundingBox())!.y);
+        await expect(page.locator('.lead-status'), `the Lead's session line keeps its own line at ${viewport.width} px`).not.toContainText('Goal work');
         const review = page.locator('[data-plan-review]');
         const summary = review.locator('summary');
         await expect(summary, `lead shows plan review at ${viewport.width} px`).toBeVisible({ timeout: 15_000 });
@@ -312,7 +322,8 @@ test('e2e:pages-seeded-review — GY-5348: Overview, Goals, Work, Lead and Map r
     goals: () => page.locator('.goal-row[data-goal="Ship checkout"]'),
     work: () => page.getByRole('heading', { name: 'Work', level: 1 }),
     lead: () => page.locator('#lead-message'),
-    map: () => page.locator('main .page-fact').first(),
+    // This fixture serves no map, so the Map's fact line is empty once its reply lands: the heading is what stays.
+    map: () => page.getByRole('heading', { name: 'Map', level: 1 }),
   };
   // Each page's first load: the dashboard opened at its address, signed in afresh.
   for (const [id, landmark] of Object.entries(landmarks)) {
