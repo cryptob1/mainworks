@@ -18,6 +18,7 @@ import { mergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
 import { gitRunnerFor } from '../src/merge-writer/local-observation.js';
 import { cliReleasePath, publishCliRelease } from '../src/install/cli-release.js';
 import { migrateOldNames } from '../src/install/old-name-migration.js';
+import { chooseInstallLayout } from '../src/install/layout.js';
 import { legacyName, legacyPrefix } from '../bin/legacy-names.mjs';
 import { api, apiOk } from './helpers/api.js';
 import { cliCheckout } from './helpers/cli-checkout.js';
@@ -93,7 +94,13 @@ test('unit:old-name-install-migrates — a pinned install upgrades its recorded 
   };
   const appArmorDirectory = join(scratch, 'apparmor.d');
   await mkdir(appArmorDirectory, { recursive: true });
+  // install --apply runs on the new build before its health check, ahead of the move (upgrade --watch): the
+  // old-named state directory is left as it is, so the move that follows is a move and not a merge through it.
+  chooseInstallLayout(project, home);
+  assert.equal(existsSync(join(project, '.mainworks')), false, 'the install step writes nothing under the new name into the checkout before the move');
   await migrateOldNames({ home, root: project, appArmorDirectory, transport });
+  assert.equal(await readlink(join(project, `.${legacyName}`)), '.mainworks', 'the state directory moved once: a directory under the new name, its old name a link to it');
+  assert.ok((await stat(join(project, '.mainworks'))).isDirectory(), 'the new state directory is a directory of its own');
   const after = JSON.parse(await readFile(join(project, '.mainworks', 'master.json'), 'utf8'));
   assert.match(after.cliPath, /\/bin\/mainworks\.mjs$/, 'the recorded command is the mainworks command');
   assert.ok(existsSync(after.cliPath), 'the recorded command exists');

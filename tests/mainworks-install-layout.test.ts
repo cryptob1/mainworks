@@ -96,7 +96,7 @@ test('e2e:mainworks-install-layout — a fresh home gets only the Mainworks name
     const oldDirectory = await install(oldRoot, oldHome);
     assert.equal(oldDirectory, join(oldHome, '.config', (legacyName), INSTALL));
     const after = await tree(oldHome);
-    assert.ok(after.some(entry => entry.startsWith('code/project/.mainworks ')), 'the current state name reuses the existing directory');
+    assert.deepEqual(named(after, 'mainworks'), ['.config/mainworks 700', '.config/mainworks/login-home.token 600', '.config/systemd/user/mainworks-login-home.service 644'], 'only the new GY-5056 login-home lease service and token use the mainworks name in an upgraded legacy home');
     for (const entry of before) assert.ok(after.includes(entry), `${entry} is still where it was`);
     assert.deepEqual((await readdir(join(oldHome, '.config', 'systemd', 'user'))).sort(), [`${legacyName}-deploy-${INSTALL}.service`, `${legacyName}-master-${INSTALL}.service`, 'mainworks-login-home.service'], 'the existing install units keep their ' + legacyName + '-* names beside the new login-home service');
     const again = await status(oldRoot, oldHome);

@@ -14,8 +14,8 @@ import { deployKeyTitle } from '../src/install/deploy-key.js';
 import { mainworksGitIdentity } from '../src/up.js';
 import { managedInstructions } from '../src/repository-setup.js';
 
-// GY-3872: the strings Mainworks shows a person say Mainworks. 'mainworks' stays only in the
-// machine-facing names below, each kept because an existing install, branch or file still uses it.
+// GY-3872, GY-5025: the strings Mainworks shows a person say Mainworks. The former name appears
+// in none of them; installs created under it keep working through bin/legacy-names.mjs alone.
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const source = (path: string) => readFileSync(join(root, path), 'utf8');
@@ -29,10 +29,10 @@ const shown: Record<string, string[]> = {
   'commit identities': [trialAuthor, `${trialAuthor}@users.noreply.invalid`, ...Object.values(workerCommitterEnvironment('mainworks-codex-2')), authorLine(null), ...Object.values(mainworksGitIdentity)],
   'key titles': [deployKeyTitle('host')],
   'AGENTS.md': [source('AGENTS.md'), managedInstructions('')],
-  'README.md': [source('README.md').replace('Mainworks was previously called Mainworks;', '')],
+  'README.md': [source('README.md')],
 };
 
-test('unit:no-old-name-where-a-person-reads — CLI output, status text, page text, commit identities, key titles, AGENTS.md and README.md say Mainworks; Mainworks or mainworks appears only as an allowed machine-facing name, each with its reason', () => {
+test('unit:no-old-name-where-a-person-reads — CLI output, status text, page text, commit identities, key titles, AGENTS.md and README.md say Mainworks, and the former name appears in none of them', () => {
   const found: string[] = [];
   for (const [where, texts] of Object.entries(shown)) {
     for (const text of texts) for (const word of text.match(new RegExp('[\\w.@~/$*…-]*' + legacyName + '[\\w.@~/$*…-]*', 'gi')) ?? []) {

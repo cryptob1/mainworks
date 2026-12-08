@@ -282,10 +282,13 @@ const keptCredentialPaths = (mask: CredentialMask | undefined): string[] => exis
  * name still listens there, so that endpoint is the one bound while it is the only one that exists.
  */
 export const secretsBusPath = (uid: number | undefined = process.getuid?.(), env: NodeJS.ProcessEnv = process.env): string | null => {
+  // An explicit endpoint is the endpoint, with or without a runtime directory to derive one from.
+  const override = setting('SECRETS_BUS', env);
+  if (override) return override;
   const directory = env.XDG_RUNTIME_DIR || (uid === undefined ? null : `/run/user/${uid}`);
   if (!directory) return null;
   const current = join(directory, 'mainworks-secrets-bus'), former = join(directory, `${legacyName}-secrets-bus`);
-  return setting('SECRETS_BUS', env) || (!existsSync(current) && existsSync(former) ? former : current);
+  return !existsSync(current) && existsSync(former) ? former : current;
 };
 
 /** Host process-launch channels (systemd, dbus, docker, herdr, ssh-agent) to mask in the namespace. */

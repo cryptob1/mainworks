@@ -1,8 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 /** Whether `path` is a directory; mirrors the launcher's own check for re-exposed paths. */
@@ -251,6 +250,7 @@ test('unit:sandbox-keyring-proxy — the session bus is replaced by the keyring-
     assert.deepEqual(processLaunchMaskWords({ busSockets: [bus], secretsBus: stale }, []), ['--ro-bind', '/dev/null', canonicalBus], 'a regular file is never taken for the proxy');
     assert.deepEqual(processLaunchMaskWords({ busSockets: [bus], secretsBus: 'relative/socket' }, []), ['--ro-bind', '/dev/null', canonicalBus], 'a relative proxy path is ignored');
     assert.equal(secretsBusPath(1000, { MAINWORKS_SECRETS_BUS: proxy }), proxy, 'the environment names the proxy socket');
+    assert.equal(secretsBusPath(undefined, { MAINWORKS_SECRETS_BUS: proxy }), proxy, 'the environment names the proxy socket with no uid to derive a runtime directory from');
     assert.equal(secretsBusPath(1000, { XDG_RUNTIME_DIR: '/run/user/1000' }), '/run/user/1000/mainworks-secrets-bus', 'the default lives in the runtime directory');
     assert.equal(secretsBusPath(4242, {}), '/run/user/4242/mainworks-secrets-bus', 'without XDG_RUNTIME_DIR the default is the uid runtime directory');
     // GY-5025: a host that set the unit up under the former name still listens there; the endpoint bound follows it.
@@ -342,7 +342,7 @@ test('unit:linked-worktree-coordinator-reviewer-confined — a reviewer or produ
   }
 });
 
-test('unit:keyring-proxy-units — the shipped units keep the proxy read-only and its endpoint stable across restarts (GY-1039)', () => {
+test('unit:keyring-proxy-units — the shipped units keep the proxy read-only and its endpoint stable across restarts (GY-1039)', async () => {
   const unit = (name: string) => readFileSync(fileURLToPath(new URL(`../deploy/systemd/${name}`, import.meta.url)), 'utf8');
   const filter = unit('mainworks-secrets-bus-filter.service');
   assert.doesNotMatch(filter, /--talk=|--own=/, 'no bus name is opened wholesale');
@@ -354,7 +354,7 @@ test('unit:keyring-proxy-units — the shipped units keep the proxy read-only an
   const forwarder = unit('mainworks-secrets-bus.service');
   assert.match(forwarder, /systemd-socket-proxyd %t\/mainworks-secrets-bus-filter$/m);
   assert.doesNotMatch(forwarder + filter, /rm -f %t\/mainworks-secrets-bus\s/, 'no unit unlinks the endpoint');
-  const runtime = mkdtempSync(join(tmpdir(), 'launcher-secrets-bus-'));
+  const runtime = await temporaryDirectory('launcher-secrets-bus');
   assert.equal(secretsBusPath(1000, { XDG_RUNTIME_DIR: runtime }), join(runtime, 'mainworks-secrets-bus'), 'the launcher binds the socket unit\'s endpoint');
 });
 
