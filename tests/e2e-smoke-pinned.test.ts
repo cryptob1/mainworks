@@ -241,3 +241,34 @@ test('unit:e2e-smoke-pinned — the preview group-kill check passes when the bui
   assert.match(output, /\bpass 1\b/, output);
   assert.equal(code, 0, output);
 });
+
+// GY-5397: e2e:smoke failed trial-shard-grandchild-cannot-hang's timeout case on main, at load 24 on 24 cores, twice. Its
+// 3 second watchdog ran from the shard's print until runTrial returned, so it also timed the trial's cleanup, whose /proc
+// scan (stopProcessesUnder) is synchronous and slow on a busy host. And with `cores: 1` the host's real load turned the
+// timeout into a host-overload error. The injected conditions, without load: the /proc scan stalls 3.5 s, and the host
+// reads as saturated (load 50, no idle CPU).
+const grandchildTest = fileURLToPath(new URL('./trial-shard-grandchild-cannot-hang.test.ts', import.meta.url));
+
+test('unit:e2e-smoke-pinned — the shard grandchild test passes on a busy host whose /proc scan is slow', { timeout: 90_000 }, async () => {
+  const directory = await temporaryDirectory('smoke-pinned-busy-host'), hook = join(directory, 'busy-host.mjs');
+  await writeFile(hook, [
+    "import { createRequire, syncBuiltinESMExports } from 'node:module';",
+    "const require = createRequire(import.meta.url), fs = require('node:fs'), os = require('node:os');",
+    'const { readdirSync, readFileSync } = fs;',
+    'let ticks = 0;',
+    "fs.readdirSync = function (path, ...rest) { if (path === '/proc') { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3500); process.stderr.write('stalled the /proc scan\\n'); } return readdirSync.call(this, path, ...rest); };",
+    "fs.readFileSync = function (path, ...rest) { if (path === '/proc/stat') return `cpu  ${ticks += 1000} 0 0 0 0 0 0 0\\n`; return readFileSync.call(this, path, ...rest); };",
+    'os.loadavg = () => [50, 50, 50];',
+    'syncBuiltinESMExports();',
+    '',
+  ].join('\n'));
+  const { NODE_TEST_CONTEXT: _, ...environment } = process.env;
+  const child = spawn(process.execPath, ['--import', 'tsx', '--import', hook, '--test', grandchildTest], { env: environment, stdio: ['ignore', 'pipe', 'pipe'] });
+  let output = '';
+  child.stdout.on('data', chunk => { output += chunk; });
+  child.stderr.on('data', chunk => { output += chunk; });
+  const code = await new Promise<number | null>(resolve => child.once('exit', resolve));
+  assert.ok(output.split('stalled the /proc scan').length - 1 >= 2, `both trials' cleanup scanned /proc: ${output}`);
+  assert.match(output, /\bpass 2\b/, output);
+  assert.equal(code, 0, output);
+});

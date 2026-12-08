@@ -345,7 +345,7 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
   const go = (section: Section) => goTo(dashboard, section);
 
   const faultWord = `${faults.length} ${faults.length === 1 ? 'fault' : 'faults'}`;
-  // GY-5223: the words a phone leaves out (style.css) stay in the count's name for readers.
+  // GY-5223: the words a phone leaves out (top-bar.css) stay in the count's name for readers.
   const caretakerText = <>
     {!dashboard.connected && <>Reconnecting…{faults.length > 0 && ' · '}</>}
     {faults.length > 0 && <span className="caretaker-label">Caretaker: </span>}
