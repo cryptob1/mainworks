@@ -6,10 +6,9 @@ import { formatAge, formatDuration } from '../../src/model/duration';
 import { plainStage, serveView } from '../../src/model/plain-stage';
 import { flowTarget } from '../../src/flow-numbers';
 import type { FlowReport } from '../../src/server/flow';
-import { verifiedLive } from '../../src/model/dashboard-snapshot';
 import { evidenceProves } from '../../src/model/mechanical-proofs';
 import { postDeployProof, postDeployProofPrefix } from '../../src/model/post-merge-proofs';
-import { releaseView, type ReleaseView } from '../../src/model/release';
+import { releaseView, verifiedLive, type ReleaseView } from '../../src/model/release';
 import { goalAnchor, goalItems, goalReviewLine, goalReviewOn, reviewCoversItems, reviewMatchesOutcome, type GoalReview } from '../../src/model/goal-review';
 import { seamLines } from '../../src/model/goal-seam';
 import { EmptyState, MoreDetails, PageHeader } from '../components/page-layout';
@@ -125,16 +124,17 @@ export function flowOutcome(target: string | null, flow: FlowReport | null): str
   return `${state} · ${shown(values[0])} over 6 h · ${shown(values[1])} over 24 h`;
 }
 
-function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; goal: string; tally: { shipped: number; total: number; verifiedLive?: number }; onBack(): void }) {
+function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; goal: string; tally: { shipped: number; total: number; verifiedLive?: number; review?: string | null }; onBack(): void }) {
   const { status, observedAt, api, setSelected, setQuery, setView } = dashboard;
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   // GY-5348: the goal's own done items, read again when a delivery lands; the open ones are the snapshot's.
+  // GY-5455: and when the goal's review line moves (a review started, or its verdict landed), so the page open says so.
   const [done, setDone] = useState<Work[] | null>(null);
   useEffect(() => {
     let active = true;
     void api(`work-snapshot?view=closed&goal=${encodeURIComponent(goal)}`).then(result => { if (active) setDone(result.work); }, error => { if (active) dashboard.setError(error.message); });
     return () => { active = false; };
-  }, [goal, api, dashboard.counts?.delivered, dashboard.counts?.closed]);
+  }, [goal, api, dashboard.counts?.delivered, dashboard.counts?.closed, tally.review]);
   const work = [...dashboard.work, ...(done ?? []).filter(w => !dashboard.work.some(o => o.id === w.id))];
   const release = releaseView(status), serve = serveView(status);
   // The goal's items and its first — the item Delegate goal filed, titled as the goal — are the loop's own (src/model/goal-review.ts).
@@ -169,7 +169,7 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
   }, [api]);
   const reviewed = goalReviewOn(work, goal);
   const outcome = flowOutcome(target, flow) ?? outcomeCheck(items, target, release, reviewed?.goalReview);
-  const line = goalReviewLine(work, goal, target);
+  const line = goalReviewLine(work, goal, release, target);
   const open = items.filter(w => w.stage !== 'done');
   const merged = (w: Work) => w.delivery?.mergedAt ?? w.stageEnteredAt ?? '';
   const ordered = [...open, ...items.filter(w => w.stage === 'done').sort((a, b) => merged(b).localeCompare(merged(a)))].slice(0, panelCap);

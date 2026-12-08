@@ -22,6 +22,7 @@ import { runGoalReview } from '../src/goal-review.js';
 import type { selectAccount } from '../src/master/environments.js';
 import { goalReviewOnInstall } from '../src/master/goal-review.js';
 import { goalAnchor, goalDelivered, goalItems, goalPages, goalReviewLine, goalReviewViewports, goalReviewsOwed, goalShotName, goalShortfallItem, itemAlreadyFiled, parseGoalReviewAnswer, type GoalReview } from '../src/model/goal-review.js';
+import { noRelease } from '../src/model/release.js';
 import type { Principal, Work } from '../src/model.js';
 import type { Store } from '../src/store.js';
 
@@ -359,16 +360,19 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
 // reads Not yet reviewed — as does one whose outcome is no longer the one its review judged. The loop reads such
 // goals off the board and queues each for one review again, without a deploy making it live; once its review
 // stands the goal rests. A goal whose anchor carries no outcome keeps the review it has. Over its own board: the
-// first test's goals would each be owed too.
+// first test's goals would each be owed too. The goals merged a week ago, so the loop's own read (open items and the
+// day's deliveries) holds none of them: the server's board of reviewed goals does, and the loop carries it.
 test(`unit:goal-review-on-live-install — a goal whose standing review stands for none of its outcome, recorded before reviews named it or judging one edited since, is queued and reviewed again, then rests; one whose anchor carries no outcome is left alone`, { timeout: 120_000 }, async () => {
   const { store: board, url: plane } = unrecorded!;
   const all = async () => (await board.pool.query('SELECT document FROM work_items')).rows.map(row => row.document as Work);
   const stored = async (id: string) => (await board.pool.query('SELECT document FROM work_items WHERE id=$1', [id])).rows[0].document as Work;
-  const coordination = async () => {
-    const response = await fetch(`${plane}/api/work-snapshot`, { headers: { Authorization: `Bearer ${tokenOf(coordinator)}`, 'X-Graphyard-View': 'coordination' } });
-    assert.equal(response.status, 200);
-    return await response.json() as { work: Work[]; now: string };
+  const get = async (path: string, token: string, headers: Record<string, string> = {}) => {
+    const response = await fetch(`${plane}/api/${path}`, { headers: { Authorization: `Bearer ${token}`, ...headers } });
+    assert.equal(response.status, 200, `${path}: ${response.status}`);
+    return await response.json();
   };
+  /** The live loop's own read of the board, its presence named as `master run` polls (GY-5455): open items and the day's deliveries. */
+  const coordination = () => get('work-snapshot', tokenOf(coordinator), { 'X-Graphyard-View': 'coordination', 'X-Graphyard-Loop-Interval': '15' }) as Promise<{ work: Work[]; now: string }>;
   const { root } = await gitRepo({ label: 'goal-review-unrecorded' });
   const scratch = await temporaryDirectory('goal-review-unrecorded-loop');
   const credentialFile = join(scratch, 'coordinator.token');
@@ -409,6 +413,12 @@ test(`unit:goal-review-on-live-install — a goal whose standing review stands f
     // The judge finds nothing short below, so no review run files an item.
     createWork: async (_body: unknown, _requestId: string): Promise<{ key: string }> => { throw new Error('a review that finds nothing short files no item'); },
   };
+  // The loop's own read holds neither goal, merged before today: only the server's board of reviewed goals names them.
+  const { work: carried } = await get('goal-reviews/board', tokenOf(coordinator)) as { work: Work[] };
+  assert.deepEqual(carried.map(item => item.key).sort(), ['GY-601', 'GY-602'], "the server's board holds every item of a goal that carries a review");
+  assert.deepEqual([...new Set((await coordination()).work.map(item => item.key))], [], "the loop's own read holds a goal merged a week ago not at all");
+  const refusedBoard = await fetch(`${plane}/api/goal-reviews/board`, { headers: { Authorization: `Bearer ${operatorToken}` } });
+  assert.ok(refusedBoard.status === 401 || refusedBoard.status === 403, `the operator agent is refused the board (${refusedBoard.status})`);
   const config = loopConfig({ url: plane, credentialFile, cliPath: '/bin/graphyard' });
   const state = loopState(config);
   const launched: string[] = [];
@@ -416,6 +426,7 @@ test(`unit:goal-review-on-live-install — a goal whose standing review stands f
     const snapshot = await coordination();
     const effects = loopEffects({
       persist: async () => {}, servingCommit: () => served,
+      goalReviewBoard: async () => (await get('goal-reviews/board', tokenOf(coordinator))).work,
       goalReview: (input: GoalReviewInput) => { launched.push(input.goal); return goalReviewOnInstall(root, config, input, ports); },
       mergeWriter: mergeWriterReadsFixture({ serveRecord: async () => null, git: async args => git(root, ...args), gate: { root, repository: config.repository } }),
     } as unknown as Partial<import('../src/daemon/effects.js').DaemonEffects>);
@@ -459,6 +470,75 @@ test(`unit:goal-review-on-live-install — a goal whose standing review stands f
   assert.deepEqual([launched.length, state.goalReview.pending], [3, []], 'and never again for the same items');
 });
 
+// GY-5455: the live loop's own read is open-only (store.ts coordinationSnapshot: a cycle's open items, the deliveries
+// of the last day and what an open item names), so a goal's item merged before that day is not in it. Over that read
+// the loop's step recorded a review that named only the items it held, which never covered the goal's older item, and
+// the page — reading every item — said the goal waited for the deploy while the review ran. Over a real control plane,
+// launched by the loop's own step from the read `master run` polls; only the browser and the model are stood in.
+test(`unit:goal-review-on-live-install — GY-5455: over the loop's own open-only read, a goal with an item merged days ago is reviewed with a record naming every item, so the page says the review running while it runs and its verdict after`, { timeout: 120_000 }, async () => {
+  const { root } = await gitRepo({ label: 'goal-review-open-only' });
+  const scratch = await temporaryDirectory('goal-review-open-only');
+  const credentialFile = join(scratch, 'coordinator.token');
+  await writeFile(credentialFile, tokenOf(coordinator), { mode: 0o600 });
+  git(root, 'commit', '--allow-empty', '-q', '-m', 'GY-90');
+  const earlier = git(root, 'rev-parse', 'HEAD');
+  git(root, 'commit', '--allow-empty', '-q', '-m', 'GY-91');
+  const latest = git(root, 'rev-parse', 'HEAD');
+  const goal = 'Patient releases', day = 24 * 3_600_000, now = Date.now();
+  const merged = (mergeSha: string, mergedAt: number) => ({ mergedAt: new Date(mergedAt).toISOString(), mergeSha, authorizationRevision: 1 });
+  const older = workFixture({ id: randomUUID(), key: 'GY-90', title: goal, goal, why: 'Releases never wake the owner.', stage: 'done', createdAt: new Date(now - 4 * day).toISOString(), delivery: merged(earlier, now - 3 * day) });
+  const newer = workFixture({ id: randomUUID(), key: 'GY-91', title: 'Keep releases quiet', goal, stage: 'done', createdAt: new Date(now - 2 * day).toISOString(), delivery: merged(latest, now) });
+  for (const work of [older, newer]) await store.pool.query('INSERT INTO work_items(id, document) VALUES ($1,$2)', [work.id, JSON.stringify(work)]);
+  /** The live loop's own read of the board: its presence named, as `master run` polls (src/cli/master/loop.ts). */
+  const loopRead = async () => {
+    const response = await fetch(`${url}/api/work-snapshot`, { headers: { Authorization: `Bearer ${tokenOf(coordinator)}`, 'X-Graphyard-View': 'coordination', 'X-Graphyard-Loop-Interval': '15' } });
+    assert.equal(response.status, 200);
+    return await response.json() as { work: Work[]; now: string };
+  };
+  // The stood-in browser and model, each at its boundary; the capture is held, so the board is read while the review runs.
+  const png = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex');
+  let captured = () => {}, release: (() => void) | undefined, hold = new Promise<void>(resolve => { release = resolve; });
+  const run: ChildRun = async (_command, args) => {
+    const arg = (name: string) => args![args!.indexOf(name) + 1]!;
+    const shots = arg('--pages').split(',').flatMap(page => goalReviewViewports.map(({ width }) => goalShotName(page, width)));
+    for (const name of shots) await writeFile(join(arg('--out'), name), png);
+    captured();
+    await hold;
+    return JSON.stringify({ shots });
+  };
+  const prompts: string[] = [];
+  const headless: HeadlessExec = async (_command, args, options) => { prompts.push(options.stdin ?? args?.find(arg => arg.includes('You are the goal reviewer')) ?? ''); return JSON.stringify({ shortfalls: [] }); };
+  const select: typeof selectAccount = async () => ({ account: { name: 'goal-review', kind: 'claude', environment: {} } as never, health: null, skipped: [], release: async () => true });
+  const config = loopConfig({ url, credentialFile, cliPath: '/bin/graphyard' }), state = loopState(config);
+  const snapshot = await loopRead();
+  assert.deepEqual(snapshot.work.filter(work => work.goal === goal).map(work => work.key), ['GY-91'], "the loop's own read holds the day's delivery, not the item merged three days ago");
+  const effects = loopEffects({
+    persist: async () => {}, servingCommit: () => latest,
+    goalReview: (input: GoalReviewInput) => goalReviewOnInstall(root, config, input, { run, headless, select, served: () => latest, mutate: (path: string, body: unknown, requestId?: string) => apiOk(url, tokenOf(coordinator), path, { body, key: requestId }),
+      createWork: async () => { throw new Error('the judge finds nothing short, so nothing is filed'); } }),
+    mergeWriter: mergeWriterReadsFixture({ serveRecord: async () => null, git: async args => git(root, ...args), gate: { root, repository: config.repository } }),
+  } as unknown as Partial<import('../src/daemon/effects.js').DaemonEffects>);
+  const launched = await goalReviewStep({ config, state, effects, snapshot, clock: Date.parse(snapshot.now), log: () => {} } as unknown as Cycle);
+  await new Promise<void>(resolve => { captured = resolve; });
+
+  // While it runs: the record names every item of the goal, so a page reading every item says the review is running.
+  assert.deepEqual([goalReviewLine(await all(), goal), (await stored(newer.id)).goalReview?.items?.sort()], ['Goal review running', ['GY-90', 'GY-91']], 'the review running on the served commit reads as running, and walked the item the loop\'s own read lacks');
+  // GY-5427: the outcome it judges and records is the goal's own, its anchor's why, though that anchor is the item the loop's own read lacks.
+  assert.equal((await stored(newer.id)).goalReview?.outcome, 'Releases never wake the owner.', 'the review records the goal\'s own outcome');
+  // An item of the goal merged while the judge runs is one the review never walked: its verdict covers what it started with.
+  const late = workFixture({ id: randomUUID(), key: 'GY-92', title: 'Quiet retries', goal, stage: 'done', createdAt: new Date(now).toISOString(), delivery: merged(latest, now) });
+  await store.pool.query('INSERT INTO work_items(id, document) VALUES ($1,$2)', [late.id, JSON.stringify(late)]);
+  release!(); hold = Promise.resolve();
+  await Promise.all(launched);
+  assert.deepEqual([(await stored(newer.id)).goalReview?.state, (await stored(newer.id)).goalReview?.items?.sort()], ['delivered', ['GY-90', 'GY-91']], 'the verdict names the items the review started with, not one merged while it ran');
+  assert.match(prompts[0]!, /The goal's stated outcome: Releases never wake the owner\./, 'and the judge was asked the goal\'s own outcome');
+  assert.deepEqual([goalReviewLine(await all(), goal), goalDelivered(await all(), goal)], ['Goal review waits for the deploy', false], 'so the goal is not delivered on a review that never walked its latest item');
+  await store.pool.query('DELETE FROM work_items WHERE id=$1', [late.id]);
+  assert.deepEqual([goalReviewLine(await all(), goal), goalDelivered(await all(), goal)], ['Delivered', true], 'and its verdict stands for the items it walked');
+  await goalReviewStep({ config, state, effects, snapshot: await loopRead(), clock: Date.parse(snapshot.now), log: () => {} } as unknown as Cycle);
+  assert.deepEqual(state.goalReview.pending, [], 'settled once its review stands');
+});
+
 test('unit:goal-review-on-live-install — a judge that answers no JSON fails its review, one that names a screenshot never taken gets the first, and a goal naming no page is reviewed on the Goals page alone', () => {
   assert.throws(() => parseGoalReviewAnswer('The Map looks cramped at 1280 px.', ['goal-review-goals-1280.png']), /the goal reviewer's answer has no shortfalls list/);
   assert.throws(() => parseGoalReviewAnswer('{"verdict": "approve"}', ['goal-review-goals-1280.png']), /the goal reviewer's answer has no shortfalls list/);
@@ -489,6 +569,14 @@ test('unit:goal-review-on-live-install — a review stands while it walked every
   // An item added since the review is not one it walked: the goal owes a review again once that item is live.
   const before = under('GY-1', { goalReview: review('delivered', ['GY-1']) });
   assert.deepEqual(read([before, second]), [false, 'Goal review waits for the deploy', { due: [{ goal: 'Readable map', anchor: before, items: [before, second] }], settled: [] }], 'a goal with an item the review never walked is owed again');
+  // GY-5455: with no review of the items as they stand, the line reads what is served: a change the served commit lacks
+  // (here none is known to be served) is what it waits for; once every change is served, a review starts within the hour.
+  const served = { ...noRelease, live: { commit: 'c'.repeat(40), waiting: new Set<string>() } };
+  assert.equal(goalReviewLine([before, second], 'Readable map', served), 'Goal review starts within the hour', 'a served goal with a change no review walked is owed a review, not a deploy');
+  const running = under('GY-1', { goalReview: { ...review('delivered', ['GY-1', 'GY-2']), state: 'running' } });
+  assert.deepEqual([goalReviewLine([running, second], 'Readable map', served), goalReviewLine([running, second], 'Readable map', { ...served, live: { commit: 'c'.repeat(40), waiting: new Set(['GY-2']) } })],
+    ['Goal review running', 'Goal review running'], 'a review that walked every item reads as running from the moment it starts, whatever is served since');
+  assert.equal(goalReviewLine([running, { ...second, closure: closed }], 'Readable map', served), 'Goal review running', 'and an item closed since it ran takes nothing from it');
 });
 
 test('unit:goal-review-on-live-install — the verdict is recorded with its screenshots before anything is filed; two findings worded alike file one item between them, and a filing the plane refuses leaves the verdict standing', async () => {
@@ -502,7 +590,7 @@ test('unit:goal-review-on-live-install — the verdict is recorded with its scre
   const review = (createWork: GoalReviewPorts['createWork']) => runGoalReview({ goal, anchor, items: [anchor], open: [] }, {
     url: 'http://127.0.0.1:4000', capture: async () => [{ name: 'goal-review-goals-1280.png', path: shot }],
     judge: async () => JSON.stringify({ shortfalls: alike.map(finding => ({ finding, screenshot: 'goal-review-goals-1280.png' })) }),
-    createWork, served: () => null, record: async (_anchor, body) => { records.push(structuredClone(body) as never); },
+    createWork, served: () => null, record: async (_anchor, body) => { records.push(structuredClone(body) as never); }, note: async () => {},
   });
   const filed: string[] = []; let calls = 0;
   const outcome = await review(async (_body, requestId) => {
