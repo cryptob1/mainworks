@@ -54,6 +54,8 @@ export async function goalReviewOnInstall(root: string, config: MasterConfig, in
       createWork: deps.createWork,
       served: deps.served,
       record: (anchor, body, requestId) => deps.mutate(`work/${anchor.id}/goal-review`, body, requestId),
+      // GY-5461: a finding that repeats an open item is noted on it, as the QA walk notes a repeat.
+      note: (item, text, requestId) => deps.mutate(`work/${item.id}/request`, { type: 'note', reason: text }, requestId),
     });
   } finally { await rm(out, { recursive: true, force: true }); }
 }

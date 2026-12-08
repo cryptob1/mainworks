@@ -37,12 +37,14 @@ export const goalReviewRetryMs = 60 * 60_000;
 /** How far back a goal the loop finds already live is reviewed: the week the Goals page keeps an unreviewed goal open. */
 export const goalReviewLookbackMs = 7 * 24 * 3_600_000;
 export const goalShotName = (page: string, width: number) => `goal-review-${page}-${width}.png`;
+/** The title every shortfall item carries: what a goal review's finding is known by, on the board and to the next review. */
+export const goalReviewPrefix = 'Goal review: ';
 
 /** The goal's items: every open or delivered item under it, closed ones excluded, oldest first. */
 export const goalItems = (work: readonly Work[], goal: string) =>
   work.filter(item => item.goal && goalName(item.goal) === goal && !isClosed(item)).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-/** The board's open items (any goal): what a goal review's finding may repeat instead of filing a draft (GY-5209). */
-export const openItems = (work: readonly Work[]) => work.filter(item => !isClosed(item) && item.stage !== 'done').map(({ key, title }) => ({ key, title }));
+/** The board's open items (any goal): what a goal review's finding may repeat instead of filing a draft (GY-5209), and is then noted on (GY-5461). */
+export const openItems = (work: readonly Work[]) => work.filter(item => !isClosed(item) && item.stage !== 'done').map(({ id, key, title }) => ({ id, key, title }));
 /** The goal's first item: the one Delegate goal filed, titled as the goal, else the oldest. It carries the outcome (its why) and the review. */
 export const goalAnchor = (items: readonly Work[]): Work | undefined => items.find(item => item.goal && item.title === goalName(item.goal)) ?? items[0];
 /** Whether a review stands for a goal's items: it walked every one of them. An item closed since it ran takes nothing from it; an item added since is not one it judged. */
@@ -116,13 +118,19 @@ export function goalPages(goal: string, outcome: string | null, items: readonly 
 
 /** The judge's request: the outcome, the items, the screenshots (each with what the capture measured of its page) — one JSON answer naming each shortfall and its screenshot. */
 export function goalReviewPrompt(input: { goal: string; outcome: string | null; items: readonly Pick<Work, 'key' | 'title'>[]; open: readonly Pick<Work, 'key' | 'title'>[]; url: string; shots: readonly { name: string; path: string; note?: string }[] }): string {
+  // GY-5461: the findings a goal review already filed come first, one a line by key and title; every other open item follows.
+  const filed = input.open.filter(item => item.title.startsWith(goalReviewPrefix)), other = input.open.filter(item => !item.title.startsWith(goalReviewPrefix));
   return [
     `You are the goal reviewer for the goal "${input.goal}". Every item of the goal is live on the install's running dashboard at ${input.url}, with its own repository and data.`,
     `The goal's stated outcome: ${input.outcome ?? input.goal}`,
     `Its items: ${input.items.map(item => `${item.key} ${item.title}`).join('; ')}.`,
     'Judge the finished goal as its owner would use it, on these screenshots of the live pages (each beside a .txt of the page text). Judge the stated outcome, not any item\'s criteria. A page that is unreadable, cramped, scrolls sideways, or does not show what the outcome promises falls short. Read every screenshot:',
     ...input.shots.map(shot => `- ${shot.name}: ${shot.path}${shot.note ? ` (${shot.note})` : ''}`),
-    ...input.open.length ? [`Open items already filed (any goal): ${input.open.map(item => `${item.key} ${item.title}`).join('; ')}.`] : [],
+    ...(filed.length ? [
+      'Findings a goal review already filed, still open. The panel is the same for every goal (its Target, Verified live, Outcome check and Goal review lines), so a fault one of these names can show on your goal\'s page too. When your finding is the same fault, name its key as "repeats": it is noted on that item with your goal and screenshot instead of filed again:',
+      ...filed.map(item => `- ${item.key} ${item.title}`),
+    ] : []),
+    ...(other.length ? [`Open items already filed (any goal): ${other.map(item => `${item.key} ${item.title}`).join('; ')}.`] : []),
     `Answer with one JSON object, the last thing you print: {"shortfalls": [{"finding": "one plain sentence: what falls short of the outcome and where", "screenshot": "the screenshot name that shows it"${input.open.length ? ', "repeats": "the key of the open item above this finding repeats; omit it when none does"' : ''}}]}. Leave shortfalls empty when the live pages deliver the outcome.`,
   ].join('\n');
 }
@@ -141,7 +149,7 @@ export function parseGoalReviewAnswer(output: string, shots: readonly string[], 
 /** The item one shortfall files under the goal: a draft the Lead writes criteria for, naming its screenshot. */
 export function goalShortfallItem(goal: string, anchor: Pick<Work, 'id' | 'key'>, shortfall: GoalShortfall) {
   return {
-    title: `Goal review: ${shortfall.text}`.slice(0, 200),
+    title: `${goalReviewPrefix}${shortfall.text}`.slice(0, 200),
     description: `The goal review of "${goal}" found this on the live dashboard:\n\n${shortfall.text}\n\nScreenshot: ${shortfall.screenshot} (on ${anchor.key}, /api/work/${anchor.id}/product-review/screenshots/${shortfall.screenshot})`,
     why: `The goal "${goal}" is not delivered until its live pages meet its outcome.`.slice(0, 300),
     simplest: `Fix only what the goal review saw: ${shortfall.text}`.slice(0, 300),
@@ -150,6 +158,12 @@ export function goalShortfallItem(goal: string, anchor: Pick<Work, 'id' | 'key'>
     reason: `The goal review of "${goal}" found this shortfall on the live dashboard`,
   };
 }
+
+/**
+ * The line a finding repeating an open item adds to it (GY-5461): the goal whose review saw it again, and the screenshot.
+ */
+export const goalRepeatNote = (goal: string, shortfall: Pick<GoalShortfall, 'text' | 'screenshot'>) =>
+  `The goal review of "${goal}" saw this again on its goal page: ${shortfall.text} (screenshot ${shortfall.screenshot})`;
 
 /**
  * The open item a shortfall's filing was refused for already holding its title (src/engine/commands/create.ts) —

@@ -469,7 +469,7 @@ test('unit:goal-review-on-live-install — the verdict is recorded with its scre
   const review = (createWork: GoalReviewPorts['createWork']) => runGoalReview({ goal, anchor, items: [anchor], open: [] }, {
     url: 'http://127.0.0.1:4000', capture: async () => [{ name: 'goal-review-goals-1280.png', path: shot }],
     judge: async () => JSON.stringify({ shortfalls: alike.map(finding => ({ finding, screenshot: 'goal-review-goals-1280.png' })) }),
-    createWork, served: () => null, record: async (_anchor, body) => { records.push(structuredClone(body) as never); },
+    createWork, served: () => null, record: async (_anchor, body) => { records.push(structuredClone(body) as never); }, note: async () => {},
   });
   const filed: string[] = []; let calls = 0;
   const outcome = await review(async (_body, requestId) => {
