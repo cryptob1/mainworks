@@ -252,10 +252,13 @@ test(`${proof} — a reviewer launch on Pi resolves the auth.json ! key command 
     host: hostId, binDir: bin, pathEnv: `${bin}:/usr/bin:/bin`, model,
     accounts: [{ name: 'pi-a', home }], role: 'reviewer', concurrency: 2, reason: 'GY-5464 fixture',
   }));
-  await registry.client.observe({
+  await registry.client.observe!({
     host: hostId,
-    observations: [{ account: 'pi-a', quota: { loggedIn: true, state: 'available', usage: [], resetsAt: null, reason: null }, smoke: { result: 'pass', reason: null, at: new Date().toISOString(), by: 'test' } }],
+    observations: [{ account: 'pi-a', quota: { loggedIn: true, state: 'available', usage: [], resetsAt: null, reason: null } }],
   });
+  // Mark the live check as already passed so select does not re-smoke before the launch under test.
+  const held = registry.current().accounts.find(entry => entry.name === 'pi-a')!;
+  held.smoke = { result: 'pass', reason: null, at: new Date().toISOString(), by: 'test' };
   const runtime = registry.current().runtimes.find(entry => entry.name === 'pi')!;
   const account = registry.current().accounts.find(entry => entry.name === 'pi-a')!;
   const launchAccount: FleetLaunchAccount = {
@@ -295,10 +298,12 @@ test(`${proof} — a reviewer launch on Pi resolves the auth.json ! key command 
         autoDispatch: { producers: [], history: [], review: { id: 'req-5464', kind: 'review', provider: 'github', pr: 5464, sha: head, baseSha: base, policyRevision: 1, state: 'requested', requestedAt: at, reason: 'review required' } },
       } as never);
 
-      let launchEnv: NodeJS.ProcessEnv | null = null;
+      let launchKey: string | undefined;
+      let launchHome: string | undefined;
       // Hang after capturing env: throwing "No API key found for zai" would move accounts before launch returns.
       const headless: HeadlessExec = async (_command, _args, options) => {
-        launchEnv = options.env;
+        launchKey = options.env.ZAI_API_KEY;
+        launchHome = options.env.PI_CODING_AGENT_DIR;
         return new Promise(() => {});
       };
       const launched = await launchReview(repository.root, work, 'reviewer-pi', [], at, {
@@ -313,11 +318,11 @@ test(`${proof} — a reviewer launch on Pi resolves the auth.json ! key command 
         headlessStartupMs: 50,
       });
       const deadline = Date.now() + 5_000;
-      while (!launchEnv && Date.now() < deadline) await new Promise(r => setTimeout(r, 20));
+      while (launchKey === undefined && launchHome === undefined && Date.now() < deadline) await new Promise(r => setTimeout(r, 20));
       assert.equal(launched.account?.environment, 'pi-a');
-      assert.equal(launchEnv?.PI_CODING_AGENT_DIR, home, 'the reviewer session runs on the Pi account home');
+      assert.equal(launchHome, home, 'the reviewer session runs on the Pi account home');
       // Without the fix, prepareAccountLaunch never resolves the ! command and this is undefined while the probe passed.
-      assert.equal(launchEnv?.ZAI_API_KEY, 'fixture-zai-key', 'reviewer prepareAccountLaunch must resolve the ! key command into ZAI_API_KEY before confinement');
+      assert.equal(launchKey, 'fixture-zai-key', 'reviewer prepareAccountLaunch must resolve the ! key command into ZAI_API_KEY before confinement');
       endRun(launched.agentName, { ok: false, reason: 'exit', detail: 'fixture done', startedAt: at, endedAt: at } as never);
     });
   } finally {
