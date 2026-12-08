@@ -50,7 +50,7 @@ process.stdout.write('OK\\n');
     name: 'claude-a', runtime: 'claude', model: 'opus', enabled: true, maxSessions: 2,
     credential: { host: 'lead-a', home: accountHome },
     quota: { loggedIn: null, state: 'unknown', usage: [], resetsAt: null, reason: null },
-  } as FleetAccount;
+  } as unknown as FleetAccount;
 
   try {
     await withEnv({
