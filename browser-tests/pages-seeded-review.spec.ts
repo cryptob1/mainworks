@@ -4,7 +4,8 @@ import { emptyRegistry, fleetView, foldObservation, proposedRuntimes } from '../
 import { costSummary } from '../src/model/token-costs';
 import { overviewBottleneck } from '../src/model/overview-bottleneck';
 import { flowAttention, flowNumbers, flowWindows, type FlowItem } from '../src/flow-numbers';
-import { NOW } from './ui-board';
+import { NOW, boardApi, boardWork } from './ui-board';
+import { dashboardCounts } from '../src/model/dashboard-snapshot';
 import { expectGoalTitlesRead, longGoalBoard } from './goal-titles';
 import { openSignedIn } from './signed-in';
 import { expectStripFits } from './overview-strip';
@@ -113,7 +114,9 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 800
     await serveXterm(page);
     await page.setViewportSize(viewport);
     const map = await seededMap();
-    await openSignedIn(page, { board: true, hash: '', status: { project: { delivery }, setup: { lastReview: seededPlanReview }, ...releaseDelay }, routes: { flow, 'agent-registry': fleetView(registry, NOW), costs, architecture: map.architecture, 'architecture/overlays': map.overlays } });
+    // The server's snapshot always carries counts; the history read (and so the Milestones page) waits for them.
+    const snapshot = { ...boardApi('work-snapshot') as object, counts: dashboardCounts(boardWork(), NOW, NOW - NOW % 86_400_000) };
+    await openSignedIn(page, { board: true, hash: '', status: { project: { delivery }, setup: { lastReview: seededPlanReview }, ...releaseDelay }, routes: { 'work-snapshot': snapshot, flow, 'agent-registry': fleetView(registry, NOW), costs, architecture: map.architecture, 'architecture/overlays': map.overlays } });
     await expect(page.getByRole('heading', { name: 'Work', level: 1 })).toBeVisible({ timeout: 15_000 });
     const found: string[] = [];
     const targetPages = viewport.width === 1024 ? pages.filter(([id]) => id === 'home') : pages;

@@ -58,7 +58,7 @@ export default function GoalsPage(dashboard: Dashboard) {
   // the review's verdict and every item verified live, and every other goal the week keeps is open.
   const delivered = all.filter(goal => goalDelivered(work, goal) && goalItems(work, goal).every(w => verifiedLive(w, release.environment, release)));
   const goals = all.filter(goal => !delivered.includes(goal) && goalOpen(work, goal, now));
-  if (counts && !historyLoaded) return <PageHeader title="Milestones" fact="Loading milestones…"/>;
+  if (!historyLoaded) return <PageHeader title="Milestones" fact="Loading milestones…"/>;
   if (open && (goals.includes(open) || delivered.includes(open))) return <GoalPanel key={open} dashboard={dashboard} goal={open} tally={tally(open)} onBack={() => setOpen(null)}/>;
   const admin = status?.actor?.role === 'admin';
   const row = (goal: string) => { const { verifiedLive: verified = 0, total } = tally(goal), review = goalReviewLine(work, goal);
