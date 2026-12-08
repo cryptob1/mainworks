@@ -81,6 +81,49 @@ export async function expectLabelsPlaced(page: Page, what: string): Promise<TagB
   return tags;
 }
 
+/** GY-5332: the districts' signs in a view: every one shows, no two share a pixel of the page and each lies whole inside the viewport. Returns them. */
+export async function expectDistrictSignsPlaced(page: Page, what: string): Promise<TagBox[]> {
+  const [tags, size] = [await visibleTags(page), page.viewportSize()!];
+  const signs = tags.filter(tag => tag.kind === 'district');
+  expect(signs.length, `${what}: the districts are named`).toBeGreaterThan(0);
+  expectTagsApart(signs, what);
+  for (const sign of signs) {
+    expect(sign.x, `${what}: "${sign.text}" starts inside the viewport`).toBeGreaterThanOrEqual(0);
+    expect(sign.right, `${what}: "${sign.text}" ends inside the viewport`).toBeLessThanOrEqual(size.width);
+    expect(sign.y, `${what}: "${sign.text}" starts inside the viewport`).toBeGreaterThanOrEqual(0);
+    expect(sign.bottom, `${what}: "${sign.text}" ends inside the viewport`).toBeLessThanOrEqual(size.height);
+  }
+  return signs;
+}
+
+/** GY-5332: the base's shape on the page against its plan's, over the buildings shown: how much of the plan's depth-to-width the drawn depth-to-width keeps. */
+export const baseShape = (page: Page): Promise<{ shown: number; plan: number; drawn: number; kept: number }> => page.locator('[data-map-canvas]').evaluate(canvas => {
+  const shown = [...canvas.querySelectorAll('[data-building][data-x][data-width]')].flatMap(node => {
+    const rect = node.getBoundingClientRect();
+    if (!rect.width || !rect.height || getComputedStyle(node).display === 'none') return [];
+    const x = Number(node.getAttribute('data-x')), z = Number(node.getAttribute('data-z')), width = Number(node.getAttribute('data-width')), depth = Number(node.getAttribute('data-depth'));
+    return [{ left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, west: x - width / 2, east: x + width / 2, north: z - depth / 2, south: z + depth / 2 }];
+  });
+  const across = (high: 'right' | 'bottom' | 'east' | 'south', low: 'left' | 'top' | 'west' | 'north') => Math.max(...shown.map(box => box[high])) - Math.min(...shown.map(box => box[low]));
+  const plan = shown.length ? across('south', 'north') / across('east', 'west') : 0, drawn = shown.length ? across('bottom', 'top') / across('right', 'left') : 0;
+  return { shown: shown.length, plan, drawn, kept: plan ? drawn / plan : 0 };
+});
+
+/**
+ * GY-5332 AC-1: the base is not squashed. Its depth on the page is at least nine tenths of what its plan's
+ * depth-to-width gives, so it keeps its plan's shape: seen from a camera too low, a base loses a third of its depth.
+ */
+export async function expectBaseKeepsPlan(page: Page, what: string): Promise<void> {
+  const shape = await baseShape(page);
+  expect(shape.shown, `${what}: the base's buildings are on the page`).toBeGreaterThan(0);
+  expect(shape.kept, `${what}: the base is squashed, its depth ${shape.drawn.toFixed(3)} of its width against its plan's ${shape.plan.toFixed(3)}`).toBeGreaterThanOrEqual(0.9);
+}
+
+/** GY-5332: reads `check` until it holds: the scene refits over a frame or two after the viewport changes. */
+export async function expectHolds(check: () => Promise<unknown>, what: string): Promise<void> {
+  await expect.poll(async () => { try { await check(); return 'holds'; } catch (error) { return String(error); } }, { timeout: 10_000, message: what }).toBe('holds');
+}
+
 /** The factory's board is legible: its six station counts each render at 10 px or more, lie apart from each other and inside the board (AC-3). */
 export async function expectStationsLegible(page: Page, what: string) {
   const board = page.locator('[data-map-canvas] [data-factory="true"]');
@@ -203,6 +246,27 @@ export async function settled(page: Page, locator: Locator) {
 
 /** The pointer rests on the building; in 3D the scene's own pointer handling reads it off the canvas. */
 export const hoverBuilding = async (page: Page, id: string) => { const target = building(page, id); await settled(page, target); await target.hover({ force: true }); };
+
+/**
+ * GY-5332: where the pointer reaches `id` in 3D, and the pointer rests there. A building's record is its whole box on
+ * the screen and what stands in front of it can cover the middle of that box — the town's layout follows the served
+ * revision — so the point is the first down the box's middle that hovers `id`, its top first; the middle when none does.
+ */
+export async function reachBuilding(page: Page, id: string): Promise<{ x: number; y: number }> {
+  const target = building(page, id);
+  await settled(page, target);
+  const box = (await target.boundingBox())!;
+  const x = box.x + box.width / 2, tooltip = page.locator('[data-map-hover-card]');
+  for (const part of [0.15, 0.3, 0.45, 0.6, 0.75]) {
+    const y = box.y + box.height * part;
+    await page.mouse.move(x, y);
+    const hovers = await expect.poll(() => tooltip.getAttribute('data-map-hover-card').catch(() => null), { timeout: 500 }).toBe(id).then(() => true, () => false);
+    if (hovers) return { x, y };
+  }
+  const middle = { x, y: box.y + box.height / 2 };
+  await page.mouse.move(middle.x, middle.y);
+  return middle;
+}
 
 /** What the WebGL canvas itself has painted around the building, with every label, card and record on top of it hidden. */
 export async function paintedAround(page: Page, id: string): Promise<Buffer> {

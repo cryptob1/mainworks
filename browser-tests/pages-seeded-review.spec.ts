@@ -17,7 +17,7 @@ import { knowledgeAt } from '../src/architecture/knowledge';
 import { PRIMARY_ROADS } from '../web/pages/map-town';
 import { knowledgeOf, tangledRepository } from './map-world';
 import { testsLedger } from './tests-ledger';
-import { expectLabelsPlaced, expectedRoads, mainBuildings, noSideScroll, sceneState, shownRoads, rendererRefusedOnce, gpuProcessCrashes } from './map-scene';
+import { expectDistrictSignsPlaced, expectHolds, expectLabelsPlaced, expectedRoads, mainBuildings, noSideScroll, sceneState, shownRoads, rendererRefusedOnce, gpuProcessCrashes } from './map-scene';
 
 // GY-3714: the pages an owner reads, opened over the seed fixture (browser-tests/ui-board.ts: work in
 // every stage, a human-only request, agent sessions) plus a connected agent account, a week of usage
@@ -224,17 +224,25 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
     expect(found, `internal words outside Details at ${viewport.width} px`).toEqual([]);
 
     // GY-5330 AC-2: the seeded Map at 1440 names every district and its largest buildings, and draws a bounded set of roads, not every linked pair.
-    if (viewport.width !== 1440) return;
+    // GY-5332 AC-2: at 390 every district's sign shows, no two share a pixel of the page and each lies whole inside the viewport.
+    if (viewport.width !== 1440 && viewport.width !== 390) return;
     // Proof seam (GY-5405): under PAGES_SEEDED_REVIEW_GPU_CRASHES the browser's GPU process crashes three times before the Map opens.
-    if (process.env.PAGES_SEEDED_REVIEW_GPU_CRASHES) {
+    if (process.env.PAGES_SEEDED_REVIEW_GPU_CRASHES && viewport.width === 1440) {
       await gpuProcessCrashes(page);
       console.log("pages-seeded-review: the browser's GPU process crashed three times");
     }
     await page.evaluate(() => { location.hash = 'map'; });
     await expect(page.locator('[data-map-canvas][data-camera]')).toHaveAttribute('data-camera', /^-?[\d.]+,-?[\d.]+$/, { timeout: 15_000 });
     await expect.poll(async () => (await sceneState(page)).buildings.length, { timeout: 15_000 }).toBe(map.knowledge.components.length);
-    const tags = await expectLabelsPlaced(page, 'the seeded Map at 1440');
     const districts = new Set(map.knowledge.components.map(component => component.district));
+    if (viewport.width === 390) {
+      await expectHolds(async () => {
+        expect(new Set((await expectDistrictSignsPlaced(page, 'the seeded Map at 390')).map(tag => tag.id)), 'every district is named at 390').toEqual(districts);
+      }, 'the seeded Map at 390 names every district with its sign apart, inside the viewport');
+      await noSideScroll(page, 'the seeded Map at 390');
+      return;
+    }
+    const tags = await expectLabelsPlaced(page, 'the seeded Map at 1440');
     expect(new Set(tags.filter(tag => tag.kind === 'district').map(tag => tag.id)), 'every district is named').toEqual(districts);
     const main = await mainBuildings(page), named = tags.filter(tag => tag.kind === 'building').map(tag => tag.id);
     expect(named.length, 'the largest buildings are named on the whole base').toBeGreaterThanOrEqual(districts.size);
