@@ -5,6 +5,8 @@ import { NOW, boardApi } from './ui-board';
 // GY-5369: the top bar as the owner's install fills it — a full repository name with its live commit, Open app, and a
 // status pill with real-sized figures (137 merged today, 12 checks running, three caretaker faults checked 12 min ago)
 // that arrive by the live poll after the first read showed smaller ones — reads whole at 1280 px.
+// GY-5376: the same figures on a phone (390 px), where the pill keeps one compact line and still reads its whole
+// fault status with the age's 'ago'.
 const iso = (offset: number) => new Date(NOW + offset).toISOString();
 
 /** Seeds the owner's top bar over `snapshot` (the seeded board by default); spread `status()` into the fixture's status and pass `onRoute` to it. */
@@ -32,34 +34,57 @@ export function ownerBar(snapshot: () => { work: any[] } = () => boardApi('work-
   };
 }
 
-/** Fails when the status pill truncates its text, wraps, or overlaps or pushes off screen another top-bar control. */
-export async function pillWhole(page: Page, id: string) {
-  const bar = page.locator('header.main-top-bar'), pill = bar.locator('.caretaker-pill');
+/** The owner's figures once the live poll has grown them: today's merges in the strip, and the Caretaker at twelve faults. */
+export async function liveFigures(page: Page, id: string) {
+  const pill = page.locator('header.main-top-bar .caretaker-pill');
   // Work leaves today's merges to its Shipped today chip (GY-3987), and Home shows no activity strip.
   if (id !== 'home') await expect(pill.locator('.activity-strip'), `${id}: the live figures reach the pill`).toHaveAttribute('data-shipped-tonight', '137', { timeout: 15_000 });
   if (id !== 'home' && id !== 'work') await expect(pill.locator('.activity-strip')).toContainText('12 checks · 137 merged');
-  // The pill itself is listed explicitly alongside its strip and count, so its own scrollWidth is always checked.
   await expect(pill.locator('.caretaker-count'), `${id}: the live fault count reaches the pill`).toContainText('12 faults');
-  // scrollWidth rounds to whole pixels, so a text a fraction of a pixel wider than its box also counts: Chromium ellipsizes it.
-  for (const part of [pill, ...await pill.locator('.activity-strip, .caretaker-count').all()]) {
+}
+
+/**
+ * The status pill's text is whole and on one compact line at `width` px: fails on any clipped height or width, a word folded
+ * away, or a box taller than its line, and when it overlaps or pushes off screen another top-bar control. At 390 px (GY-5376)
+ * the fault status ends with the age's 'ago' ('Caretaker:' alone stays for readers); `stripWhole` is false where the
+ * activity figures give way.
+ */
+export async function pillFits(page: Page, id: string, width: number, stripWhole = true) {
+  const bar = page.locator('header.main-top-bar'), pill = bar.locator('.caretaker-pill'), count = pill.locator('.caretaker-count');
+  if (width === 390) await expect(count, `${id}: the fault status ends with its age's 'ago' at 390 px`).toHaveText(/min ago$/);
+  // The pill itself is listed explicitly alongside its count and (whole) strip, so its own scrollWidth is always checked.
+  for (const part of [pill, count, ...(stripWhole ? await pill.locator('.activity-strip').all() : [])]) {
     const fit = await part.evaluate(node => {
       const range = document.createRange();
       range.selectNodeContents(node);
       const box = node.getBoundingClientRect(), style = getComputedStyle(node);
       const inner = box.width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth);
-      return { name: node.className, scroll: node.scrollWidth, client: node.clientWidth, text: range.getBoundingClientRect().width, inner };
+      return { name: node.className, scroll: node.scrollWidth, client: node.clientWidth, scrollH: node.scrollHeight, clientH: node.clientHeight, text: range.getBoundingClientRect().width, inner };
     });
-    expect(fit.scroll, `${id}: the status pill's ${fit.name} shows its whole text at 1280 px`).toBeLessThanOrEqual(fit.client);
-    // The pill's own range spans its closed fault list; its strip and count hold all its text.
-    if (part !== pill) expect(fit.text, `${id}: the status pill's ${fit.name} text fits its box to the subpixel at 1280 px`).toBeLessThanOrEqual(fit.inner + 0.01);
+    expect(fit.scroll, `${id}: the status pill's ${fit.name} shows its whole text at ${width} px`).toBeLessThanOrEqual(fit.client);
+    expect(fit.scrollH, `${id}: the status pill's ${fit.name} shows its whole height at ${width} px`).toBeLessThanOrEqual(fit.clientH);
+    // The pill's own range spans its closed fault list; its strip and count hold all its text. A word folded away
+    // (' ago' on a phone) or a subpixel share of a shrink still lays out past its box, so the range names it where
+    // the rounded scrollWidth would not.
+    if (part !== pill) expect(fit.text, `${id}: the status pill's ${fit.name} text fits its box to the subpixel at ${width} px`).toBeLessThanOrEqual(fit.inner + 0.01);
   }
+  // A min-height or padding around one line of text reads as a double-height pill: the content box is the line itself.
+  const shape = await pill.evaluate(node => { const style = getComputedStyle(node); return { inner: node.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom), line: parseFloat(style.lineHeight) }; });
+  expect(shape.inner, `${id}: the status pill is one line of its text tall at ${width} px`).toBeLessThanOrEqual(shape.line + 1);
   const box = (await pill.boundingBox())!;
-  expect(box.height, `${id}: the status pill is one row at 1280 px`).toBeLessThan(40);
+  expect(box.height, `${id}: the status pill is one row at ${width} px`).toBeLessThan(40);
   for (const control of await bar.locator(':scope > *:not(.caretaker-pill)').all()) {
     if (!await control.isVisible()) continue;
-    const other = (await control.boundingBox())!;
-    const apart = other.x >= box.x + box.width || other.x + other.width <= box.x;
-    expect(apart, `${id}: the status pill overlaps ${await control.evaluate(node => node.className)} at 1280 px`).toBe(true);
-    expect(other.x + other.width, `${id}: ${await control.evaluate(node => node.className)} stays on screen at 1280 px`).toBeLessThanOrEqual(1280);
+    const other = (await control.boundingBox())!, name = await control.evaluate(node => node.className);
+    // A phone's bar wraps, so a control may sit above or below the pill as well as beside it.
+    const apart = other.x >= box.x + box.width || other.x + other.width <= box.x || other.y >= box.y + box.height || other.y + other.height <= box.y;
+    expect(apart, `${id}: the status pill overlaps ${name} at ${width} px`).toBe(true);
+    expect(other.x + other.width, `${id}: ${name} stays on screen at ${width} px`).toBeLessThanOrEqual(width);
   }
+}
+
+/** Fails when the status pill truncates its text, wraps, or overlaps or pushes off screen another top-bar control, at `width` px. */
+export async function pillWhole(page: Page, id: string, width = 1280) {
+  await liveFigures(page, id);
+  await pillFits(page, id, width);
 }

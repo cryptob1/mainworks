@@ -13,6 +13,7 @@ import GuidePage from './guide';
 import { DeliveryDefaults } from '../components/delivery-slices';
 import { WhereItRuns } from '../components/where-it-runs';
 import { CheckInOwner } from '../components/check-in-owner';
+import { BrowserAccess } from '../components/browser-access';
 import { SreActionSwitch } from '../components/sre-actions';
 import { PauseTeamButton, SessionButton, ThemeButton, teamPause } from '../components/top-bar';
 import { workersView } from '../workers-view';
@@ -68,8 +69,8 @@ export const settingRows: readonly SettingRow[] = [
   { id: 'environments', label: 'Environments', tab: 'Delivery', visible: readsFleet, status: () => 'Where it runs',
     render: d => <><DeliveryDefaults status={d.status}/><WhereItRuns status={d.status} now={now(d)}/></> },
   { id: 'setup', label: 'Setup', tab: 'More', visible: owner, render: d => <SetupPage status={d.status} api={d.api} setView={d.setView}/> },
-  // Who commits are authored by (GY-3850); only the owner changes it.
-  { id: 'access', label: 'Access for people', tab: 'More', visible: readsFleet, bare: true, render: d => <CheckInOwner api={d.api} status={d.status}/> },
+  // Who commits are authored by (GY-3850) and browser sign-in settings (GY-5350); only the owner changes them.
+  { id: 'access', label: 'Access for people', tab: 'More', visible: readsFleet, bare: true, render: d => <><CheckInOwner api={d.api} status={d.status}/><BrowserAccess api={d.api} status={d.status}/></> },
   // GY-4073: connect the factory's Slack app, step by step.
   { id: 'slack', label: 'Slack', tab: 'More', visible: owner, render: d => <SlackPage api={d.api} observedAt={d.observedAt}/> },
   { id: 'automation', label: 'Operator automation', tab: 'More', visible: d => owner(d) && d.features.automation !== false,

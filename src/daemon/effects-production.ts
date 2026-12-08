@@ -321,6 +321,7 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     get goalReview() {
       return current().operatorAgent
         ? (input: import('../goal-review.js').GoalReviewInput) => goalReviewOnInstall(root, current(), input, { run, headless: deps.headless, coordinatorRoot: deps.coordinatorRoot, mutate,
+            served: () => readServeRecord(serveRecordPath(root))?.commit ?? readDeployRecord(deployRecordPath(root))?.tip ?? null,
             createWork: async (body, key) => asOperatorAgent('work', body, key) as Promise<{ key: string }> })
         : undefined;
     },

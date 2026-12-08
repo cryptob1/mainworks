@@ -195,7 +195,11 @@ test('integration:test-run-evidence-and-screenshots — stores and serves run st
   assert.equal(e2eRun.steps[0].kind, 'http');
   assert.equal(e2eRun.steps[0].outcome, 'pass');
   assert.equal(e2eRun.steps[1].kind, 'command');
-  assert.ok(e2eRun.steps[1].output.some((line: string) => line.includes('rendered checkout total: 42 USD')));
+  // GY-5366: the summary lists each step without its output; the run's own read carries it, as the page reads it when opened.
+  assert.equal(e2eRun.steps[1].output, undefined, 'GET /api/tests leaves step output to the run read');
+  const opened = await call(operator, `tests/checkout-ui/runs?before=${e2eRun.seq + 1}&limit=1`);
+  assert.equal(opened.body.runs[0].run.id, 'e2e-run-1');
+  assert.ok(opened.body.runs[0].steps[1].output.some((line: string) => line.includes('rendered checkout total: 42 USD')));
   assert.equal(e2eRun.screenshots?.length, 1, 'e2e run has 1 screenshot metadata entry');
   assert.match(e2eRun.screenshots[0].url, /^\/api\/tests\/runs\/e2e-run-1\/screenshots\/.+\.png$/);
 

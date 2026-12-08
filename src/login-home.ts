@@ -15,6 +15,7 @@ import { expandLoginHome, runtimeDefaultHome } from './model/login-homes.js';
 import { runtimeAdapter } from './master/runtimes.js';
 import { setting } from './setting.js';
 import { isLoginUnavailableMessage } from './master/runtime-prompt.js';
+import { stableCliPath } from './install/cli-release.js';
 
 // Only resumable runtime state travels with a work item; login files stay under the account lease.
 export const conversationPaths = ['projects', 'sessions', 'archived_sessions', 'session_index.jsonl', 'opencode/storage', 'opencode/opencode.db', 'opencode/opencode.db-wal', 'opencode/opencode.db-shm'];
@@ -153,7 +154,7 @@ export function defaultLoginHomeDirs(home = homedir()): string[] {
 /** Systemd user unit for a persistent login-home service across reboots. */
 export function loginHomeUnitContent(options: { execPath: string; cliPath: string; host: string; tokenFile: string; homes: string[]; bind: string; port: number }): string {
   const quote = (word: string) => /[\s"'\\]/.test(word) ? JSON.stringify(word) : word;
-  const cmd = [options.execPath, options.cliPath, 'host', 'login-home', 'serve', '--host', options.host, '--token-file', options.tokenFile, ...options.homes.flatMap(dir => ['--home', dir]), '--bind', options.bind, '--port', String(options.port)].map(quote).join(' ');
+  const cmd = [options.execPath, stableCliPath(options.cliPath), 'host', 'login-home', 'serve', '--host', options.host, '--token-file', options.tokenFile, ...options.homes.flatMap(dir => ['--home', dir]), '--bind', options.bind, '--port', String(options.port)].map(quote).join(' ');
   return `[Unit]\nDescription=Mainworks login-home service (${options.host})\nAfter=network-online.target\n\n[Service]\nType=simple\nExecStart=${cmd}\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n`;
 }
 
@@ -174,6 +175,21 @@ export interface LoginHomeClient {
   renew(request: { account: string; leaseId: string; ttlMs?: number }): Promise<{ ok: boolean; expiresAt?: string }>;
   returnFiles(request: ReturnRequest): Promise<ReturnResponse>;
   release(request: { account: string; leaseId: string }): Promise<{ ok: true; released: boolean }>;
+}
+
+/** GY-5114 / GY-5447: one login-home ask — whether `home` may be lent to another host (as dispatch.ts verifyLoginHomeAllowed does with `remote`). */
+export type LoginHomeCheck = (
+  loginHome: { url: string; host: string; home: string; tokenFile: string; account?: string },
+  ask?: { remote?: boolean; account?: string },
+) => Promise<void>;
+
+/** Ask the login home whether the account may be lent to a build machine; a 409 outside-lease refusal raises LoginUnavailableError. */
+export async function checkLoginHomeRemote(
+  loginHome: { url: string; host: string; home: string; tokenFile: string; account?: string },
+): Promise<void> {
+  if (!existsSync(loginHome.tokenFile)) throw new LoginUnavailableError(`login home token file ${loginHome.tokenFile} is missing`);
+  const client = createLoginHomeClient({ url: loginHome.url, host: loginHome.host, token: readFileSync(loginHome.tokenFile, 'utf8').trim() });
+  await client.checkHome(loginHome.home, { remote: true, account: loginHome.account });
 }
 
 // GY-5114: the programs a session on a build machine can run, each naming the kind whose login home it reads: the kind, its recipe's program and its one-task form's.
