@@ -166,7 +166,7 @@ export function stableCliPath(cliPath: string): string {
     const launcher = installLauncherPath(resolve(root!, '../..'));
     return !existsSync(launcher) && existsSync(published) ? published : launcher;
   }
-  const deploy = new RegExp("^(.*)\\/deploy\\/build\\/(?:(?:\\." + legacyName + "|\\.mainworks)\\/cli-published\\/)?bin\\/(?:" + legacyName + "|mainworks)\\.mjs$", "").exec(cliPath);
+  const deploy = new RegExp("^(.*)\\/deploy\\/build\\/(?:(?:\\." + legacyName + "|\\.mainworks)\\/cli-published\\/)?(?:bin\\/(?:" + legacyName + "|mainworks)\\.mjs|dist\\/cli\\.mjs|src\\/cli\\.ts)$", "").exec(cliPath);
   const launcher = deploy && installLauncherPath(deploy[1]!);
   return launcher && existsSync(launcher) ? launcher : cliPath;
 }

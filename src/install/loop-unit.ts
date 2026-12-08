@@ -13,7 +13,7 @@ import { deployUnitOf, installUnitsPath, proposedInstallUnits, readInstallUnits,
 import { knownGoodCli, knownGoodState } from '../master/known-good.js';
 import { installDirectory } from './secrets.js';
 import { installIdFor } from './types.js';
-import { ensureInstallLauncher, installLauncherPath, releaseOfPath, resolvedLauncher, unitLauncherFault, writeInstallLauncher } from './cli-release.js';
+import { ensureInstallLauncher, installLauncherPath, releaseOfPath, resolvedLauncher, stableCliPath, unitLauncherFault, writeInstallLauncher } from './cli-release.js';
 import { canonical, temporaryDirectories, underTestRunner } from '../runtime-environment.js';
 import { stateDirectory } from './layout.js';
 import { launchdSystemctl, launchdUnit } from './launchd.js';
@@ -562,13 +562,68 @@ export async function installLoopSupervisor(input: LoopUnitInput, host: LoopSupe
 }
 
 /**
+ * GY-5424: rewrite a `mainworks-login-home.service` unit's ExecStart when it pins a versioned
+ * `cli-releases/<sha>` (or deploy/build) CLI path, preserving all flags (`--host`, `--bind`, `--home`, etc.).
+ * Returns the updated unit text, or null when no rewrite is needed.
+ */
+export function rewriteLoginHomeExecStart(text: string, preferredLauncher?: string | null): string | null {
+  const line = /^ExecStart=(.*)$/m.exec(text);
+  if (!line) return null;
+  const words = systemdCommandLineWords(line[1]!);
+  if (words.length < 5 || words[2] !== 'host' || words[3] !== 'login-home' || words[4] !== 'serve') return null;
+  const current = words[1]!;
+  const stable = stableCliPath(current);
+  let target: string | null = null;
+  if (stable !== current) {
+    target = existsSync(stable) || !preferredLauncher ? stable : preferredLauncher;
+  } else if (preferredLauncher && releaseOfPath(current) !== null) {
+    target = preferredLauncher;
+  }
+  if (!target || target === current) return null;
+  const nextWords = words.map((word, at) => unitValue(at === 1 ? target! : word, at === 1 ? 'CLI path' : 'ExecStart argument'));
+  return text.replace(line[0], `ExecStart=${nextWords.join(' ')}`);
+}
+
+/**
+ * GY-5424: rewrite any pinned `cli-releases/<sha>` ExecStart in `mainworks-login-home.service`
+ * onto the install's stable launcher and restart the unit when active so login-home runs the newly served release.
+ */
+export async function refreshLoginHomeService(input: { installDir?: string | null; host?: LoopSupervisorHost } = {}): Promise<{ rewritten: boolean; restarted: boolean }> {
+  const host = input.host ?? {};
+  const unitDirectory = loopUnitDirectory(host);
+  if (underTestRunner() && !within(canonical(unitDirectory), canonical(tmpdir()))) return { rewritten: false, restarted: false };
+  const lhPath = join(unitDirectory, loginHomeUnitName);
+  let text: string;
+  try { text = await readFile(lhPath, 'utf8'); } catch { return { rewritten: false, restarted: false }; }
+  const launcher = input.installDir ? await writeInstallLauncher(input.installDir).catch(() => null) : null;
+  const next = rewriteLoginHomeExecStart(text, launcher);
+  const support = supervisorSupport(host);
+  const run = support.supported ? supervisorRun(host) : null;
+  let rewritten = false;
+  if (next !== null && next !== text) {
+    const temporary = `${lhPath}.${randomUUID()}.tmp`;
+    await writeFile(temporary, next, { mode: 0o644, flag: 'wx' });
+    await rename(temporary, lhPath);
+    rewritten = true;
+    if (run) run('systemctl', ['--user', 'daemon-reload']);
+  }
+  if (!run) return { rewritten, restarted: false };
+  const active = supervisorState(run, ['--user', 'is-active', loginHomeUnitName]);
+  if (!active || !['active', 'activating', 'reloading'].includes(active)) return { rewritten, restarted: false };
+  run('systemctl', ['--user', 'restart', loginHomeUnitName]);
+  return { rewritten, restarted: true };
+}
+
+/**
  * GY-5056: install and enable the local login-home lease service (`mainworks-login-home.service`)
  * when missing, without clobbering an existing custom unit (e.g. bound to a tailnet address).
+ * GY-5424: if an existing unit pins a `cli-releases/<sha>` path, rewrite only its CLI path onto the stable launcher.
  */
 async function ensureLoginHomeUnit(input: LoopUnitInput, host: LoopSupervisorHost, unitDirectory: string, run: NonNullable<LoopSupervisorHost['run']>, performed: string[]) {
   const home = host.home ?? ((host.env ?? process.env).HOME?.trim() || homedir());
   const lhPath = join(unitDirectory, loginHomeUnitName);
   const tokenResult = ensureLoginHomeTokenFile(defaultLoginHomeTokenFile(home));
+  let lhUpdated = false;
   if (!existsSync(lhPath)) {
     const lhText = loginHomeUnitContent({
       execPath: input.execPath ?? process.execPath,
@@ -585,9 +640,29 @@ async function ensureLoginHomeUnit(input: LoopUnitInput, host: LoopSupervisorHos
     await rename(temporary, lhPath);
     run('systemctl', ['--user', 'daemon-reload']);
     performed.push(`wrote ${lhPath}`);
+  } else {
+    const existing = await readFile(lhPath, 'utf8').catch(() => null);
+    const installDir = inputInstallDir(input);
+    const launcher = installDir && existsSync(installLauncherPath(installDir)) ? installLauncherPath(installDir) : null;
+    const next = existing ? rewriteLoginHomeExecStart(existing, launcher) : null;
+    if (next !== null && next !== existing) {
+      const temporary = `${lhPath}.${randomUUID()}.tmp`;
+      await writeFile(temporary, next, { mode: 0o644, flag: 'wx' });
+      await rename(temporary, lhPath);
+      run('systemctl', ['--user', 'daemon-reload']);
+      performed.push(`updated ${lhPath}`);
+      lhUpdated = true;
+    }
   }
   run('systemctl', ['--user', 'enable', '--now', loginHomeUnitName]);
   performed.push(`systemctl --user enable --now ${loginHomeUnitName}`);
+  if (lhUpdated) {
+    const active = supervisorState(run, ['--user', 'is-active', loginHomeUnitName]);
+    if (active && ['active', 'activating', 'reloading'].includes(active)) {
+      run('systemctl', ['--user', 'restart', loginHomeUnitName]);
+      performed.push(`systemctl --user restart ${loginHomeUnitName}`);
+    }
+  }
 }
 
 /** Ensure the local login-home lease service is installed and running on this host (no-op without systemd). */
@@ -628,10 +703,12 @@ export async function alignLoopUnit(input: LoopUnitInput, host: LoopSupervisorHo
   const deployPath = join(loopUnitDirectory(host), deployUnitOf({ master: basename(unitPath) }));
   const deployStale = await readFile(deployPath, 'utf8').catch(() => null) !== deployUnitText(input);
   const lhPath = join(loopUnitDirectory(host), loginHomeUnitName);
-  const lhMissing = !existsSync(lhPath);
-  if (existing === wanted && !deployStale && !lhMissing) return { wrote: 'unchanged', reason: null, unitPath };
+  const lhExisting = await readFile(lhPath, 'utf8').catch(() => null);
+  const lhLauncher = installDir && existsSync(installLauncherPath(installDir)) ? installLauncherPath(installDir) : null;
+  const lhStale = lhExisting === null || rewriteLoginHomeExecStart(lhExisting, lhLauncher) !== null;
+  if (existing === wanted && !deployStale && !lhStale) return { wrote: 'unchanged', reason: null, unitPath };
   const installed = await installLoopSupervisor(input, host, { restart: false });
-  if ((deployStale || lhMissing) && installed.wrote === 'unchanged') return { wrote: 'created', reason: `wrote ${deployStale ? deployPath : lhPath}`, unitPath };
+  if ((deployStale || lhStale) && installed.wrote === 'unchanged') return { wrote: lhExisting === null || deployStale ? 'created' : 'updated', reason: `wrote ${deployStale ? deployPath : lhPath}`, unitPath };
   // GY-1790: a refused rewrite says whether the installed unit still starts a launcher other than
   // the one it must — the checkout's under a snapshot's pin, a snapshot's once the pin is lifted —
   // which withholds the restart that would go through it; a refusal over any other setting does not.
