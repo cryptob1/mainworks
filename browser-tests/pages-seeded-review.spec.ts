@@ -399,7 +399,7 @@ test('e2e:pages-seeded-review — command palette click-to-run, open item preser
 // GY-5393 AC-2: the Feature Map at #features over the realistic seed (browser-tests/ui-board.ts featureMapSeed: the board
 // and delivered items under named goals, a long-titled goal, 75 more long-named goals and two declared application features).
 // At 1280 and 390 px it opens on the Story Map, each pillar a column of one-line cards that starts at five and opens to
-// every served feature and no more, never scrolling sideways, clipping or overlapping a card; the status chip and search filter it, a card opens the inspector, the Directory lists
+// every served feature and no more, never scrolling sideways, clipping or overlapping a card; the status chip and search filter it, a card opens the inspector and its capabilities open their items, the Directory lists
 // the same features, a live update lands in the open inspector, and only an admin sees '+ File work here'.
 const featureSeed = featureMapSeed();
 const featureCount = featureSeed.pillars.reduce((sum, pillar) => sum + pillar.features.length, 0);
@@ -493,6 +493,14 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     await expect(inspector.getByRole('heading', { name: 'Ship checkout' })).toBeVisible();
     await inspector.getByRole('button', { name: 'Close' }).click();
     await expect(inspector).toHaveCount(0);
+
+    // A capability in the inspector opens its item, and Back returns to the map.
+    await checkout.click();
+    await inspector.getByRole('link', { name: 'Show live changes in the inspector' }).click();
+    await expect(main.getByRole('heading', { name: liveItem.title })).toBeVisible({ timeout: 15_000 });
+    await expect(main.getByText('Loading…')).toHaveCount(0);
+    await main.getByRole('button', { name: '← Back' }).click();
+    await expect(main.getByRole('heading', { name: 'Features', level: 1 })).toBeVisible();
 
     // The Directory lists the same features.
     await main.getByLabel('Search features').fill('');

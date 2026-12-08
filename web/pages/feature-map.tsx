@@ -108,7 +108,7 @@ export default function FeatureMapPage({ api, work, status, setSelected, setCrea
         {selected.feature.capabilities.map(capability => {
           const changed = selected.feature.recentChanges.find(change => change.key === capability.key);
           return <li key={capability.key ?? capability.label}>
-            {capability.key ? <button type="button" className="text-button" onClick={() => setSelected(capability.key)}>{capability.label}</button> : <span>{capability.label}</span>}
+            {capability.key ? <a href={`#${capability.key}`} onClick={event => { const id = work.find(item => item.key === capability.key)?.id; if (id) { event.preventDefault(); setSelected(id); } }}>{capability.label}</a> : <span>{capability.label}</span>}
             {(changed || capability.e2e) && <small>{[changed && `${age(changed.at, now)} ago`, capability.e2e && `proved by ${capability.e2e}`].filter(Boolean).join(' · ')}</small>}
           </li>;
         })}
