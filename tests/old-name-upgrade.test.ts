@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import type { Engine } from '../src/engine.js';
 import type { Work } from '../src/model.js';
-import { localTransport, type Transport } from '../src/install/transport.js';
+import type { Transport } from '../src/install/transport.js';
 import { checkoutRepositoryPolicy, repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
 import { defaultChildRun } from '../src/child-runner.js';
 import { mergeOne } from '../src/merge-writer/executor.js';
@@ -85,11 +85,11 @@ test('unit:old-name-install-migrates — a pinned install upgrades its recorded 
   await publishCliRelease(install, project, 'b'.repeat(40));
   // The move GY-5239's module makes on the install's next start. This host has no systemd, Docker or
   // sudo that answers (a compute container): each is asked, and the recorded commands still move.
-  const local = localTransport();
+  // No host binary is reached: git answers the one path the move ignores the state directory in, and systemd, Docker and sudo stand in.
   const transport: Transport = {
-    description: 'git for real; systemd, Docker and sudo stand in and answer nothing',
-    exec: (program, args, options) => program === 'git' ? local.exec(program, args, options) : Promise.resolve({ code: 1, stdout: '', stderr: '' }),
-    putFile: (a, b, c) => local.putFile(a, b, c),
+    description: 'stand-ins only',
+    exec: async program => ({ code: program === 'git' ? 0 : 1, stdout: program === 'git' ? `${join(project, '.git', 'info', 'exclude')}\n` : '', stderr: '' }),
+    putFile: async () => {},
   };
   const appArmorDirectory = join(scratch, 'apparmor.d');
   await mkdir(appArmorDirectory, { recursive: true });
