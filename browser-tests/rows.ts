@@ -3,9 +3,10 @@ import { expect, type Page } from '@playwright/test';
 /**
  * GY-5438: every list row on the page holds its text. A row is an li, a tr, an element carrying data-row or a
  * class `row` / `…-row`, other than a container (details, section, form, list or table), and a line of text
- * belongs to its nearest row. Each line's visible box must clear every bordered side of its row by the design
- * system's smallest space (--space-1, 4 px): a line within that of the border sits on it, as a goal item's
- * wrapped second line did in its 40 px row. Text an ellipsis or a fold clips is measured by what shows.
+ * belongs to its nearest row. No line overflows its row's box, and each line's visible box clears every bordered
+ * side of its row by the design system's smallest space (--space-1, 4 px): a line within that of the border sits
+ * on it, as a goal item's wrapped second line did in its 40 px row. Text an ellipsis or a fold clips is
+ * measured by what shows.
  */
 export async function expectRowsHoldTheirText(page: Page, where: string) {
   const sitting = await page.evaluate(() => {
@@ -40,12 +41,12 @@ export async function expectRowsHoldTheirText(page: Page, where: string) {
           ['left', style.borderLeftStyle, parseFloat(style.borderLeftWidth), rect.left - box.left], ['right', style.borderRightStyle, parseFloat(style.borderRightWidth), box.right - rect.right],
         ];
         for (const [side, line, width, gap] of sides) {
-          if (line === 'none' || line === 'hidden' || gap - width >= smallest) continue;
-          found.push(`${named(row)}: "${node.data.trim().slice(0, 40)}" sits on its ${side} border, ${Math.round((gap - width) * 10) / 10} px inside it`);
+          if (gap < -1) { found.push(`${named(row)}: "${node.data.trim().slice(0, 40)}" overflows its ${side} edge`); continue; }
+          if (line !== 'none' && line !== 'hidden' && gap - width < smallest) found.push(`${named(row)}: "${node.data.trim().slice(0, 40)}" sits on its ${side} border, ${Math.round((gap - width) * 10) / 10} px inside it`);
         }
       }
     }
     return found;
   });
-  expect(sitting, `${where}: no list row's text sits on its row's border`).toEqual([]);
+  expect(sitting, `${where}: every list row holds its text`).toEqual([]);
 }
