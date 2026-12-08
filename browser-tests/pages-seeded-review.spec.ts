@@ -160,6 +160,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
         // GY-5455: the goal whose every change is served never says it waits for the deploy, in its row or on its page: a review starts within the hour.
         const servedRow = page.locator(`.goal-row[data-goal="${servedGoal}"]`);
         await expect(servedRow, `${id}: the served goal's row names the review it is owed`).toContainText('Goal review starts within the hour ›');
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${id}: the Goals list never scrolls sideways`).toBeLessThanOrEqual(0);
         await servedRow.click();
         const review = page.getByRole('region', { name: 'Goal review' });
         await expect(review.locator('[data-fact="goal-review"]'), `${id}: the served goal's page says a review starts within the hour`).toHaveText('Goal review starts within the hour');

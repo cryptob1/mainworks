@@ -702,6 +702,8 @@ test('e2e:ui-goals — GY-5455: a goal whose every change the served commit hold
     await goals(); await open();
     await expect(line()).toHaveText('Goal review running');
     await noSideScroll(page, 'a goal under review');
+    mkdirSync(shots, { recursive: true });
+    await page.screenshot({ path: `${shots}/goal-review-line-1280.png`, fullPage: true });
     // Then its verdict.
     expect((await review('delivered', [second.key])).status).toBe(200);
     await expect(line()).toHaveText('Delivered', { timeout: 15_000 });
@@ -718,6 +720,15 @@ test('e2e:ui-goals — GY-5455: a goal whose every change the served commit hold
     await open();
     await expect(line()).toHaveText('Goal review running');
     await expect(page.getByRole('region', { name: 'Goal', exact: true }).locator('[data-fact="verified"]')).toHaveText('3 of 3 changes');
+    // On a phone the line reads whole, on the page and in the row, with nothing scrolling sideways.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await noSideScroll(page, 'a goal under review at 390 px');
+    mkdirSync(shots, { recursive: true });
+    await page.screenshot({ path: `${shots}/goal-review-line-390.png`, fullPage: true });
+    await page.getByRole('button', { name: '← All goals' }).click();
+    await expect(row()).toContainText('Goal review running ›');
+    await noSideScroll(page, 'the Goals list at 390 px');
+    await page.screenshot({ path: `${shots}/goals-review-line-390.png`, fullPage: true });
   } finally {
     await page.close();
     await close();
