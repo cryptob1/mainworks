@@ -203,6 +203,9 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
           await expect(latest, `lead's latest update follows a live decision at ${viewport.width} px`).toContainText('Priority for “Cut the documentation to a short set” moved to P0', { timeout: 20_000 });
           await expect(latest).toHaveCount(1);
           await expect(latest).not.toHaveAttribute('data-plan-review');
+          // Shown once: the decision under Latest update leaves the feed, keeping its buttons where it stands.
+          await expect(page.getByText('Priority for “Cut the documentation to a short set” moved to P0', { exact: true })).toHaveCount(1);
+          await expect(latest.getByRole('button', { name: 'Undo' })).toBeVisible();
           const line = (await latest.boundingBox())!;
           expect(line.x + line.width, `latest decision ends on screen at ${viewport.width} px`).toBeLessThanOrEqual(viewport.width);
           expect(line.y + line.height, `latest decision sits above the composer at ${viewport.width} px`).toBeLessThanOrEqual(composer.y + 1);
@@ -425,17 +428,40 @@ test('e2e:pages-seeded-review — command palette click-to-run, open item preser
   await expect(workSearch).toHaveValue('');
 });
 
-// GY-5421: with no decision and no plan review, the latest update says so in a sentence; the operator's line stays in the feed.
-test('e2e:pages-seeded-review — GY-5421: the Lead page at 390 px names an absent latest update, never a slice of the chat', async ({ page }) => {
+// GY-5421: while the Lead's events load, the latest update says it is loading, never a false 'Nothing yet'; with no
+// decision and no plan review it says so in a sentence. A filing that arrives shows once, its title left-aligned under the heading.
+test('e2e:pages-seeded-review — GY-5421: the Lead page at 390 px loads, names an absent latest update, then shows a new filing once', async ({ page }) => {
   await page.clock.setFixedTime(new Date(NOW));
   await page.routeWebSocket(/\/api\/terminal/, () => {});
   await serveXterm(page);
   await page.setViewportSize({ width: 390, height: 844 });
-  await openSignedIn(page, { board: true, hash: '#master', routes: { 'typed-input': leadTyped } });
+  let release!: () => void;
+  const held = new Promise<void>(done => { release = done; });
+  const ledger: unknown[] = [];
+  const title = 'Cut the documentation to a short set';
+  await openSignedIn(page, { board: true, hash: '#master', routes: { 'typed-input': leadTyped },
+    onRoute: async (route, path, url, fallback) => {
+      if (path !== 'events' || !url.searchParams.has('kind')) return fallback();
+      await held;
+      return route.fulfill({ json: ledger });
+    } });
   await expect(page.getByRole('heading', { name: 'Lead', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('.lead-feed > .lead-entry').last()).toContainText(operatorLine, { timeout: 15_000 });
-  await expect(page.locator('[data-latest-update]')).toHaveText("Nothing yet: the Lead's decisions and plan reviews show here.");
+  const latest = page.locator('[data-latest-update]');
+  await expect(latest).toHaveText("Loading the Lead's latest update…");
+  release();
+  await expect(latest).toHaveText("Nothing yet: the Lead's decisions and plan reviews show here.");
   await expect(page.locator('[data-plan-review]')).toHaveCount(0);
+  ledger.push({ seq: '43', work_id: itemId(title), actor: 'lead', kind: 'create', created_at: iso(-60_000), details: {} });
+  const filed = latest.getByRole('button', { name: title });
+  await expect(filed).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText(title, { exact: true })).toHaveCount(1);
+  expect(await filed.evaluate(element => getComputedStyle(element).textAlign)).toBe('left');
+  const heading = (await page.getByRole('heading', { name: 'Latest update' }).boundingBox())!;
+  const card = (await latest.locator('.lead-card').boundingBox())!;
+  expect(card.x, 'the filed card lines up with the Latest update heading').toBeLessThanOrEqual(heading.x + 1);
+  expect(card.x + card.width, 'the filed card ends on screen').toBeLessThanOrEqual(390);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 });
 
 // GY-5331 AC-2: on the seeded Map at 1440 the status card over the top left covers none of the base's buildings, stations

@@ -141,6 +141,7 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
   const [messagesLoaded, setMessagesLoaded] = useState(false);
   const [typed, setTyped] = useState<TypedLine[]>([]);
   const [ledger, setLedger] = useState<LedgerRow[]>([]);
+  const [ledgerLoaded, setLedgerLoaded] = useState(false);
   const [registry, setRegistry] = useState<RegistryRow[]>([]);
   const [notMoving, setNotMoving] = useState<NotMovingRow[]>([]);
   const [heldFromApi, setHeldFromApi] = useState<HeldRow[]>([]);
@@ -165,7 +166,7 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
   const load = () => {
     refreshTyped();
     // `view=rows` answers with the bare event array (src/events-history.ts), not an envelope.
-    void api(`events?kind=${ledgerKinds.join(',')}&payload=details&order=desc&limit=60&view=rows`).then(body => setLedger(Array.isArray(body) ? body : []), () => {});
+    void api(`events?kind=${ledgerKinds.join(',')}&payload=details&order=desc&limit=60&view=rows`).then(body => { setLedger(Array.isArray(body) ? body : []); setLedgerLoaded(true); }, () => { setLedgerLoaded(true); });
     void api('sre-actions').then(body => setSre(Array.isArray(body?.actions) ? body : null), () => {});
     void api('agent-registry/history?limit=60').then(body => setRegistry(Array.isArray(body) ? body : []), () => setRegistry([]));
     void api('not-moving').then(body => {
@@ -318,8 +319,10 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
   const approvals = entries.flatMap(entry => entry.kind === 'approval' ? [entry] : []);
   const recovery = conversation.filter(entry => entry.kind !== 'message').reverse();
   // GY-5421: the latest update is the Lead's own newest card or plan review, whichever is newer; never a typed line.
+  // Until the Lead's events load it says so; the card it shows leaves the feed, so it never shows twice.
   const latest = recovery[0];
-  const reviewIsLatest = !!lastReview && (!latest || Date.parse(lastReview.at) >= latest.at);
+  const reviewIsLatest = ledgerLoaded && !!lastReview && (!latest || Date.parse(lastReview.at) >= latest.at);
+  const latestCard = ledgerLoaded && !reviewIsLatest ? latest : undefined;
   /** One collapsed line with its count; open, each row is the item's title and a short status with its age. */
   const summaryList = (label: string, attribute: 'data-not-moving' | 'data-held', rows: { key: string; title: string; stage: string; ageMs: number; id?: string }[], state: (row: { stage: string }) => string) =>
     rows.length > 0 && <details className="lead-summary" {...{ [attribute]: '' }} aria-label={label}>
@@ -414,11 +417,12 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
           <ol className="lead-decision-cards">{approvals.map(entry => <li key={entry.row.id + entry.row.request.at} className="lead-entry" data-kind="approval">{card(entry)}</li>)}</ol>
         </details>}
         <h3 className="lead-heading">Latest update</h3>
-        {reviewIsLatest ? planReview
-          : latest ? <p className="lead-latest" data-latest-update>{historyRow(latest, setSelected)}<span className="muted"> · {formatAge(new Date(latest.at).toISOString(), now)}</span></p>
+        {!ledgerLoaded ? <p className="lead-latest muted" data-latest-update>Loading the Lead's latest update…</p>
+          : reviewIsLatest ? planReview
+          : latestCard ? <div className="lead-latest lead-entry" data-latest-update data-kind={latestCard.kind}>{card(latestCard)}<p className="muted">{formatAge(new Date(latestCard.at).toISOString(), now)}</p></div>
           : <p className="lead-latest muted" data-latest-update>Nothing yet: the Lead's decisions and plan reviews show here.</p>}
         <ol className="lead-feed" ref={feed} aria-label="Lead conversation, newest last">
-          {conversation.map((entry, index) => <li key={index} className="lead-entry" data-kind={entry.kind} data-who={entry.kind === 'message' ? entry.who : undefined}>{card(entry)}</li>)}
+          {conversation.filter(entry => entry !== latestCard).map((entry, index) => <li key={index} className="lead-entry" data-kind={entry.kind} data-who={entry.kind === 'message' ? entry.who : undefined}>{card(entry)}</li>)}
         </ol>
         {maySteer ? <form className="lead-box" onSubmit={event => { event.preventDefault(); send(); }}>
           <button type="button" aria-label="Attach an image" title="Attach an image" onClick={() => fileInput.current?.click()}>＋</button>
