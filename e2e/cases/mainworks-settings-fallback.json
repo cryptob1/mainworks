@@ -1,7 +1,7 @@
 {
   "id": "mainworks-settings-fallback",
-  "title": "MAINWORKS_* settings, with the MAINWORKS_* names still honoured",
-  "description": "status GY-1 runs once with only MAINWORKS_URL and once with only MAINWORKS_URL and both reach the same control plane; with both set the MAINWORKS_ name wins, and MAINWORKS_* from the checkout .env is honoured.",
+  "title": "MAINWORKS_* settings, with the settings' former names still honoured",
+  "description": "status GY-1 runs once with only MAINWORKS_URL and once with only the former name of that setting and both reach the same control plane; with both set MAINWORKS_ wins, and MAINWORKS_* from the checkout .env is honoured.",
   "tags": [
     "deployment",
     "regression"
