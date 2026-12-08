@@ -18,8 +18,8 @@ import FirstRunPage from './first-run';
 import { hostsNeedingUpdate, hostUpdateCommand } from '../components/top-bar';
 import { machineName } from '../../src/model/machine-load';
 import FirstTimeChecklist, { checklistShown } from '../components/home-checklist';
-import { dashboardCounts, verifiedLive } from '../../src/model/dashboard-snapshot';
-import { releaseView } from '../../src/model/release';
+import { dashboardCounts } from '../../src/model/dashboard-snapshot';
+import { releaseView, verifiedLive } from '../../src/model/release';
 import type { FlowReport } from '../../src/server/flow';
 import { plainDuration } from '../../src/pipeline-speed';
 

@@ -5,6 +5,7 @@
 import type { Work } from './work.js';
 import { isClosed } from './closure.js';
 import { goalName } from './project-memory.js';
+import { noRelease, verifiedLive, type ReleaseView } from './release.js';
 import { duplicateTitleCode } from './refusal.js';
 
 export const goalReviewStates = ['running', 'delivered', 'shortfalls', 'could-not-run'] as const;
@@ -13,7 +14,7 @@ export type GoalReviewState = typeof goalReviewStates[number];
 export interface GoalShortfall { text: string; screenshot: string; key?: string }
 export interface GoalReview {
   goal: string; state: GoalReviewState; at: string;
-  /** The goal's items the review walked, so a later deploy of an item filed for a shortfall reviews the goal again. */
+  /** Every item of the goal delivered when the review ran (the route names them all, GY-5455), so a later deploy of an item filed for a shortfall reviews the goal again. */
   items: string[];
   /** The screenshot names kept on the goal's first item (`GET /api/work/:id/product-review/screenshots/:name`). */
   screenshots: string[];
@@ -65,16 +66,21 @@ export function goalOpen(work: readonly Work[], goal: string, now: number): bool
 /**
  * What the Goals page says of a goal whose items are all merged, or null while any is open. Short enough
  * for a row; why a review could not run is the review's own reason (`GoalReview.reason`).
+ * GY-5455: a review that walked every item stands, and reads as its own state from the moment it starts. Until one
+ * has, the line reads what is served: a change the served commit lacks is what the goal waits for; once every change is
+ * served, the loop starts a review within the hour.
  */
-export function goalReviewLine(work: readonly Work[], goal: string): string | null {
+export function goalReviewLine(work: readonly Work[], goal: string, release: ReleaseView = noRelease): string | null {
   const items = goalItems(work, goal);
   if (!items.length || items.some(item => item.stage !== 'done')) return null;
   const review = goalReviewOn(work, goal)?.goalReview;
-  if (!review || !covers(review, items)) return 'Goal review waits for the deploy';
-  if (review.state === 'running') return 'Goal review running';
-  if (review.state === 'could-not-run') return 'Goal review could not run';
-  if (review.state === 'shortfalls') return `${review.shortfalls.length} shortfall${review.shortfalls.length === 1 ? '' : 's'} found`;
-  return 'Delivered';
+  if (review && covers(review, items)) {
+    if (review.state === 'running') return 'Goal review running';
+    if (review.state === 'could-not-run') return 'Goal review could not run';
+    if (review.state === 'shortfalls') return `${review.shortfalls.length} shortfall${review.shortfalls.length === 1 ? '' : 's'} found`;
+    return 'Delivered';
+  }
+  return items.some(item => !verifiedLive(item, release.environment, release)) ? 'Goal review waits for the deploy' : 'Goal review starts within the hour';
 }
 
 /** The goals whose every item is merged and one of which this deploy newly serves: the goals it made live. */
