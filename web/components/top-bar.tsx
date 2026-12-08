@@ -272,6 +272,40 @@ function CaretakerFaultList({ faults, open }: { faults: CaretakerFault[]; open: 
   </>;
 }
 
+/** GY-5436: a Mainworks fault the Caretaker asked the loop to file, and where it went, as `/api/status` lists it (src/server/routes/caretaker.ts). */
+export interface CaretakerFiling { faultKey: string; title: string; key: string | null; href: string | null; reason: string | null; at: string }
+
+/** The faults the Caretaker filed in the last 24 h, newest first; none before the first. */
+const filingsOf = (status: Dashboard['status']): CaretakerFiling[] => {
+  const listed = status?.caretakerFilings as CaretakerFiling[] | null | undefined;
+  return Array.isArray(listed) ? listed : [];
+};
+
+/**
+ * GY-5436: the faults the Caretaker filed in the last 24 h — each row the fault, the Mainworks item it was
+ * filed as (opening that item, here or on Mainworks's install) and that it is not in this project's backlog,
+ * or why it was not filed; five rows, the rest behind Show N more. With none, it says so.
+ */
+function CaretakerFilings({ filings }: { filings: CaretakerFiling[] }) {
+  const [expanded, setExpanded] = useState(false);
+  if (!filings.length) return <p className="caretaker-filings-none">No faults filed in 24 h</p>;
+  const place = (filing: CaretakerFiling) => filing.key
+    ? <> <span className="filing-place">· filed{filing.href?.startsWith('#') ? '' : ' to Mainworks'} as <span className="mono">{filing.key}</span>{filing.href?.startsWith('#') ? '' : " · not in this project's backlog"}</span></>
+    : <> <span className="filing-place">· not filed:</span> {filing.reason}</>;
+  return <>
+    <ul className="caretaker-filings" aria-label="Faults filed to Mainworks">
+      {filings.slice(0, expanded ? filings.length : 5).map(filing => <li key={filing.faultKey}>
+        {filing.href?.startsWith('#')
+          ? <a href={filing.href} onClick={event => { event.currentTarget.closest('details')!.open = false; }}>{filing.title}{place(filing)}</a>
+          : filing.href
+            ? <a href={filing.href} target="_blank" rel="noreferrer">{filing.title}{place(filing)}</a>
+            : <span>{filing.title}{place(filing)}</span>}
+      </li>)}
+    </ul>
+    {filings.length > 5 && <button type="button" className="text-button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Show fewer' : `Show ${filings.length - 5} more`}</button>}
+  </>;
+}
+
 /** Switch between Night Yard and Daylight (the account menu and Settings › More). */
 export function ThemeButton() {
   const theme = useTheme();
@@ -362,15 +396,17 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
       {live && <span className="repo-sha mono" data-live-sha={live}>{live.slice(0, 8)}</span>}
     </div>}
     <OpenApp status={status}/>
-    {/* GY-5223: under faults the Caretaker count is the pill's link: it opens the list of the faults it counts, each a link to the page that shows it. */}
+    {/* GY-5223: the Caretaker count is the pill's link: under faults it opens the list of the faults it counts, each a link to the page that shows it. */}
+    {/* GY-5436: the same list leads with the faults the Caretaker filed in the last 24 h and where each went, and opens with no fault too, saying so. */}
     <div key={view} className={faults.length > 0 || !dashboard.connected ? 'caretaker-pill faults' : 'caretaker-pill ok'} data-caretaker-faults={faults.length} title={[!dashboard.connected && 'Offline · retrying', faults[0]?.summary ?? 'Last health pass found no faults'].filter(Boolean).join(' · ')}>
       {(view !== 'home' || selected) && <><ActivityStrip counts={dashboard.counts} work={work} observedAt={observedAt} status={status} onWork={view === 'work' && !selected}/><span className="pill-sep" aria-hidden="true">·</span></>}
-      {faults.length > 0
-        ? <details className="caretaker-faults">
-          <summary className="caretaker-count"><span className="caretaker-dot" aria-hidden="true"/>{caretakerText}</summary>
-          <div className="caretaker-faults-panel"><CaretakerFaultList faults={faults} open={target => openView(dashboard, target)}/></div>
-        </details>
-        : <a className="caretaker-count" href="#lead" onClick={event => { event.preventDefault(); go('lead'); }}>{caretakerText}</a>}
+      <details className="caretaker-faults">
+        <summary className="caretaker-count">{faults.length > 0 && <span className="caretaker-dot" aria-hidden="true"/>}{caretakerText}</summary>
+        <div className="caretaker-faults-panel">
+          <CaretakerFilings filings={filingsOf(status)}/>
+          {faults.length > 0 && <CaretakerFaultList faults={faults} open={target => openView(dashboard, target)}/>}
+        </div>
+      </details>
     </div>
     <PauseTeamButton {...dashboard}/>
     {onPalette && <button type="button" className="palette-button" title="Ctrl K / ⌘ K" aria-label="Command palette (Ctrl K)" onClick={onPalette}><kbd>⌘</kbd><kbd>K</kbd></button>}

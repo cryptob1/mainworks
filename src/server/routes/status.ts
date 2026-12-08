@@ -2,7 +2,7 @@ import { deliveryStatus } from '../../model/delivery-status.js';
 import { shippedCounts } from '../../model/board.js';
 import { noRelease } from '../../model/release.js';
 import { dashboardSnapshot, dashboardWork } from '../../store/dashboard-snapshot.js';
-import { caretakerFaults, newestCaretakerReport } from './caretaker.js';
+import { caretakerFaults, caretakerFilings, newestCaretakerReport } from './caretaker.js';
 import { pendingWorkerVerifications } from '../worker-verification-queue.js';
 import { readWorkReplay } from '../work-replay.js';
 import { z } from 'zod';
@@ -178,6 +178,8 @@ export const statusRoutes = defineRoutes('status', [
         caretaker: actor.role === 'operator-agent' || actor.role === 'reporter' ? null : await newestCaretakerReport(engine.store.pool),
         // GY-5269: the faults the dashboard itself reported, each once per page and kind, for the Caretaker list.
         dashboardFaults: actor.role === 'operator-agent' || actor.role === 'reporter' ? null : await caretakerFaults(engine.store.pool),
+        // GY-5436: where each fault the caretaker filed in the last day went, for the Caretaker list.
+        caretakerFilings: actor.role === 'operator-agent' || actor.role === 'reporter' ? null : await caretakerFilings(engine.store.pool, observedAt.getTime()),
         // The installation facts the master and doctor raise as attention: capacity variables
         // that no longer cover the roster, what production serves against the base branch, and
         // the build/protocol the CLI checks before brokering a merge. Production names work

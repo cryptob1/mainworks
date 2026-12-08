@@ -30,10 +30,11 @@ const shots = 'test-results/screenshots/dashboard-header-plain';
 const bearer = (name: string) => `${name}-${'t'.repeat(32)}`;
 
 /** A managed repository with no deploy, whose batch gate is running on main's commit. */
-async function repository() {
+async function repository(files: Record<string, string> = {}) {
   const root = await temporaryDirectory('header-plain');
   git(root, 'init', '-q', '-b', 'main');
   await writeFile(join(root, 'README.md'), 'shop\n');
+  for (const [path, content] of Object.entries(files)) await writeFile(join(root, path), content);
   git(root, 'add', '.');
   git(root, 'commit', '-q', '-m', 'start');
   const commit = git(root, 'rev-parse', 'HEAD');
@@ -114,7 +115,9 @@ for (const width of [1280, 390]) {
 // the control plane keeps where it went. The list names each fault, the Mainworks item it was filed as (a link to it) and
 // that it is not in this project's backlog; over five rows it keeps five and an expanding count; a refused filing says
 // why in one line; a filing that lands while the list is open appears without a reload; with none, the list says so.
-const fault = (n: number): CaretakerRequest => ({ command: 'fault', title: `Claude launcher loops on the folder trust prompt ${n}`, description: `Every Builder run ${n} stops at the folder trust prompt.` });
+/** One Mainworks fault as the caretaker's `caretaker fault` command leaves it. */
+type Fault = Extract<CaretakerRequest, { command: 'fault' }>;
+const fault = (n: number): Fault => ({ command: 'fault', title: `Claude launcher loops on the folder trust prompt ${n}`, description: `Every Builder run ${n} stops at the folder trust prompt.` });
 
 /** The project's loop, its coordinator credential (and the upstream's, when one is named) real 0600 files, as the loop reads them. */
 async function loop(url: string, upstream?: { url: string; token: string }) {
@@ -137,7 +140,8 @@ for (const width of [1280, 390]) {
   test(`e2e:dashboard-header-plain — GY-5436: the Caretaker count opens the faults the Caretaker filed in the last 24 h, filed or refused, without a reload at ${width}px`, async ({ page, context }) => {
     test.setTimeout(120_000);
     await page.setViewportSize({ width, height: 900 });
-    const root = await repository();
+    // The checkout's declaration says how a head is served for an e2e proof, as a real one does: a fault filed carries one.
+    const root = await repository({ 'graphyard.json': JSON.stringify({ e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } }) });
     // Mainworks's own install: this project's reporter identity there (what `master peer issue` mints), and a viewer whose
     // token Mainworks refuses when a filing comes with it.
     const mainworks = await startPlane(`header_plain_mainworks_${Date.now()}`, { repository: 'cryptob1/graphyard', principals: [
@@ -153,7 +157,7 @@ for (const width of [1280, 390]) {
       const pill = page.locator('header.main-top-bar .caretaker-pill'), count = pill.locator('summary.caretaker-count');
       const panel = pill.locator('.caretaker-faults-panel');
       const list = page.getByRole('list', { name: 'Faults filed to Mainworks' }), rows = list.getByRole('listitem');
-      await expect(count, 'with no fault the count is the quiet pill, and still opens its list').toHaveText(/Caretaker ✓ · \d+ min ago/);
+      await expect(count, 'with no fault the count is the quiet pill, and still opens its list').toHaveText(/Caretaker ✓ \d+ min ago/);
 
       // No fault was filed in 24 h: the list opens, and says so.
       await count.click();
@@ -166,7 +170,7 @@ for (const width of [1280, 390]) {
       // The caretaker reports six Mainworks faults; the loop files each to Mainworks's install, once, as the project's reporter.
       const six = Array.from({ length: 6 }, (_, n) => fault(n + 1));
       const served = await serve(root, await loop(url, { url: mainworks.url, token: bearer('reporter') }), ...six);
-      expect(served.match(/Filed GY-\d+ to the upstream install\. /g)).toHaveLength(6);
+      expect(served.match(/Filed GY-\d+ to the upstream install\. /g) ?? [], `the loop's result line names each filing: ${served}`).toHaveLength(6);
       const filed = (await items(mainworks.url, bearer('mainworks-loop'))).filter(item => item.reportedBy === 'fixture-shop');
       expect(filed.map(item => item.title).sort(), 'each fault is an item on Mainworks').toEqual(six.map(request => request.title).sort());
       expect(await items(url, bearer('loop')), 'none of them is an item in this project').toEqual([]);
@@ -175,12 +179,13 @@ for (const width of [1280, 390]) {
       await count.click();
       await expect(rows, 'over five filings the list keeps five rows').toHaveCount(5, { timeout: 15_000 });
       await expect(panel).not.toContainText('No faults filed in 24 h');
-      const more = list.getByRole('button', { name: 'Show 1 more', exact: true });
+      const more = panel.getByRole('button', { name: 'Show 1 more', exact: true });
       await expect(more).toBeVisible();
-      await expect(rows.filter({ hasText: fault(6).title })).toHaveCount(0);
+      await expect(rows.filter({ hasText: fault(1).title }), 'the oldest filing waits behind the count').toHaveCount(0);
+      await expect(rows.first(), 'the newest filing leads').toContainText(fault(6).title);
       await more.click();
       await expect(rows).toHaveCount(6);
-      const fewer = list.getByRole('button', { name: 'Show fewer', exact: true });
+      const fewer = panel.getByRole('button', { name: 'Show fewer', exact: true });
       await expect(fewer).toBeVisible();
       // Newest filing first; each row names the fault, the Mainworks item it was filed as (a link to it) and that it is
       // not in this project's backlog.
