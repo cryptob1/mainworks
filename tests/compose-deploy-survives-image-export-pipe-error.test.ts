@@ -82,6 +82,7 @@ if (args[0] === 'buildx' && args[1] === 'build') {
   if (image.tag !== 'mainworks-trial:local') throw Error('archive lost its tag');
   fs.writeFileSync(${JSON.stringify(state)}, JSON.stringify(image));
 } else if (args[0] === 'run' && args[1] === '--rm' && args.at(-1) === 'mainworks-trial:local' && fs.existsSync(${JSON.stringify(state)})) process.exit(0);
+else if (args[0] === 'image' && args[1] === 'ls') process.exit(0); // no image under the former name: nothing to adopt
 else throw Error('unexpected Docker command: ' + args.join(' '));
 `, { mode: 0o755 });
   const transport = { ...real, exec: (program: string, args: string[], options?: Parameters<typeof real.exec>[2]) =>
@@ -92,9 +93,12 @@ else throw Error('unexpected Docker command: ' + args.join(' '));
     assert.equal(JSON.parse(await readFile(state, 'utf8')).revision, revision, 'load replaces the image with the new revision');
   }
   const commands = (await readFile(calls, 'utf8')).trim().split('\n').map(line => JSON.parse(line) as string[]);
+  // Before the first build the install asks whether the trial image runs, which images Docker holds, and, the
+  // listing settled with no image under the former name to adopt (GY-5025), whether it runs again; then it
+  // builds, loads and probes. The second time the loaded image runs, so no listing is asked.
   assert.deepEqual(commands.map(args => args.slice(0, 2)), [
-    ['buildx', 'inspect'], ['buildx', 'build'], ['load', '--input'], ['run', '--rm'],
-    ['buildx', 'inspect'], ['buildx', 'build'], ['load', '--input'], ['run', '--rm'],
+    ['run', '--rm'], ['image', 'ls'], ['run', '--rm'], ['buildx', 'inspect'], ['buildx', 'build'], ['load', '--input'], ['run', '--rm'],
+    ['run', '--rm'], ['buildx', 'inspect'], ['buildx', 'build'], ['load', '--input'], ['run', '--rm'],
   ]);
   for (const args of commands.filter(args => args[0] === 'load')) await assert.rejects(readFile(args[2]!), { code: 'ENOENT' }, 'export archives are removed after loading');
 });

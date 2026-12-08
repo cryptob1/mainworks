@@ -35,11 +35,13 @@ import { workFixture } from './helpers/work-fixture.js';
 import { withEnv } from './helpers/env.js';
 
 // GY-3594: an install created before the rename keeps running after it deploys, with no manual
-// step. The old layout is seeded in a temporary home — the config directory ~/.config/mainworks,
-// the loop unit mainworks-master.service and the trial image mainworks-trial:local — and the
-// renamed code still finds each, answers status through the old launcher and dispatches one item
-// into the old worktree path. Harness as tests/upgrade-keeps-old-names.test.ts: the real
-// control plane, registry, loop cycle and headless dispatch, with a stand-in model executable.
+// step. The old layout is seeded in a temporary home — the config directory, the loop unit
+// <former name>-master.service and the trial image <former name>-trial:local, each under the name
+// installs created before GY-5025 use — and the renamed code still finds each, answers status
+// through the old launcher and dispatches one item into the old worktree path. The image is a
+// Docker stand-in that answers the questions the install asks it, among them which images it
+// holds. Harness as tests/upgrade-keeps-old-names.test.ts: the real control plane, registry, loop
+// cycle and headless dispatch, with a stand-in model executable.
 const coordinator: Principal = { id: (legacyName + "-master"), role: 'coordinator' };
 const worker: Principal = { id: 'worker-a', role: 'worker' };
 const token = (principal: Principal) => `${principal.id}-token-${'x'.repeat(32)}`;
@@ -154,6 +156,7 @@ test('integration:upgrade-keeps-old-names — an install from before the rename 
     await writeFile(join(bin, 'docker'), `#!/bin/sh
 echo "$*" >> ${dockerLog}
 case "$1 $2" in
+  "image ls") cat ${images} ;;
   "image inspect") grep -qxF "$3" ${images} ;;
   "run --rm") for last; do :; done; grep -qxF "$last" ${images} ;;
   "tag "*) grep -qxF "$2" ${images} && echo "$3" >> ${images} ;;
