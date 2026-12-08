@@ -61,6 +61,6 @@ export function loopWhereRegistry(owner: object): LoopWhereRegistry {
   return registry;
 }
 
-/** How to read one named part's logs: a systemd user unit from journald, a Compose container from Docker, anything else (the local provider's embedded cluster) none. */
+/** How to read one named part's logs: a systemd user unit from journald, a Compose container from Docker, anything else (the local provider's embedded cluster) none. A Compose container is known by its shape: an install from before GY-5025's rename keeps its project's name, so the prefix is the install's, not the product's. */
 export const whereLogs = (part: string): string | null =>
-  part.endsWith('.service') ? `journalctl --user -u ${part}` : /^mainworks-[a-z0-9._-]+-(?:server|db)-1$/.test(part) ? `docker logs ${part}` : null;
+  part.endsWith('.service') ? `journalctl --user -u ${part}` : /^[a-z0-9][a-z0-9._-]*-(?:server|db)-1$/.test(part) ? `docker logs ${part}` : null;

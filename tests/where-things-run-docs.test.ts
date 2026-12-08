@@ -11,6 +11,7 @@ import { encodeLoopWhere, loopWhere, loopWhereRegistry, whereLogs, type WhereThi
 import { composeContainer, loopWhereReport } from '../src/master/where.js';
 import { WhereThingsRunPanel } from '../web/pages/setup.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { legacyName } from '../bin/legacy-names.mjs';
 
 // GY-3277: the docs, the walkthrough video and the Setup page show where every part of Mainworks
 // runs — one diagram embedded in the README section and the dashboard Guide, the guide topic `infra`
@@ -108,6 +109,9 @@ test('unit:tests/where-things-run-docs.test.ts — the loop reports its install\
   assert.equal(whereLogs('mainworks-master-fixture-shop.service'), 'journalctl --user -u mainworks-master-fixture-shop.service');
   assert.equal(whereLogs('mainworks-fixture-shop-server-1'), 'docker logs mainworks-fixture-shop-server-1');
   assert.equal(whereLogs(local!.database), null, 'the embedded cluster answers no docker logs command');
+  // GY-5025: an install from before the rename keeps its Compose project's name, so its containers keep the former prefix.
+  assert.equal(whereLogs(`${legacyName}-fixture-shop-server-1`), `docker logs ${legacyName}-fixture-shop-server-1`, 'a container of a kept project name reads its logs the same way');
+  assert.equal(whereLogs(`${legacyName}-fixture-shop`), null, 'a project name alone is no container');
 });
 
 test('unit:tests/where-things-run-docs.test.ts — the Setup panel names this install\'s units, containers, port, URL, directories and master pane, and says so while the loop has not reported', () => {

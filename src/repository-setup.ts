@@ -1,4 +1,4 @@
-import { oldRepositoryConfigName } from '../bin/legacy-names.mjs';
+import { legacyName, oldRepositoryConfigName } from '../bin/legacy-names.mjs';
 import { installDirectory } from './install/secrets.js';
 import { installIdFor } from './install/types.js';
 import { knownGoodDirectory, knownGoodState } from './master/known-good.js';
@@ -77,7 +77,9 @@ export async function loadConnection(cwd: string): Promise<Connection | null> {
   return null;
 }
 
-const start = '<!-- mainworks -->', end = '<!-- /mainworks -->';
+const currentStart = '<!-- mainworks -->', currentEnd = '<!-- /mainworks -->';
+/** The markers a release before GY-5025's rename wrote this block with: found where it stands, so it is replaced, never doubled. */
+const formerStart = `<!-- ${legacyName} -->`, formerEnd = `<!-- /${legacyName} -->`;
 /** Launch authorization carried into generated instructions and role-harness prompts (GY-93). */
 export const launchAuthorization = `Every session Mainworks launches — a worker under \`watch\`, and the reviewer and proof-producer
 sessions the Lead and its loop start — receives its instruction as the
@@ -92,9 +94,12 @@ session carries that authority.
 ${autonomyContract}`;
 // No control-plane URL here (GY-2240); full procedures live in `guide TOPIC` (GY-2972).
 export function managedInstructions(existing: string) {
-  const starts = existing.split(start).length - 1, ends = existing.split(end).length - 1;
-  if (starts !== ends || starts > 1 || starts === 1 && existing.indexOf(end) < existing.indexOf(start)) throw new Error('Malformed or duplicate Mainworks markers; resolve them before updating AGENTS.md');
-  const section = `${start}
+  // A block written before GY-5025's rename stands under the former markers: it is replaced where it stands. Anything else takes the current ones.
+  const former = !existing.includes(currentStart) && !existing.includes(currentEnd) && (existing.includes(formerStart) || existing.includes(formerEnd));
+  const found = former ? formerStart : currentStart, foundEnd = former ? formerEnd : currentEnd;
+  const starts = existing.split(found).length - 1, ends = existing.split(foundEnd).length - 1;
+  if (starts !== ends || starts > 1 || starts === 1 && existing.indexOf(foundEnd) < existing.indexOf(found)) throw new Error('Malformed or duplicate Mainworks markers; resolve them before updating AGENTS.md');
+  const section = `${currentStart}
 ## Mainworks coordination
 
 This repository uses Mainworks for ownership and delivery gates; ignored
@@ -107,8 +112,8 @@ implementation or proof. Act without asking, and record blockers with the CLI.
 Submit with \`complete GY-N EPOCH --head SHA\`; make \`complete\` your last action.
 For any procedure, run \`node $MAINWORKS_CLI guide TOPIC\`
 (worker: claim, sync, complete, park, blocked; reviewer: review; producer: proof; \`guide\` alone lists the rest).
-${end}`;
-  return starts ? existing.slice(0, existing.indexOf(start)) + section + existing.slice(existing.indexOf(end) + end.length) : `${existing}${existing.endsWith('\n') || !existing ? '' : '\n'}\n${section}\n`;
+${currentEnd}`;
+  return starts ? existing.slice(0, existing.indexOf(found)) + section + existing.slice(existing.indexOf(foundEnd) + foundEnd.length) : `${existing}${existing.endsWith('\n') || !existing ? '' : '\n'}\n${section}\n`;
 }
 async function prepareInstructions(root: string) {
   const file = resolve(root, 'AGENTS.md');

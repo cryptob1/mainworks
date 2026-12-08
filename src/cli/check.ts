@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { legacyName } from '../../bin/legacy-names.mjs';
 import { resolveWork, type CliContext } from './context.js';
 import type { CliCommand } from './registry.js';
 import type { BuilderTrialResult, WorkerCheckResult } from '../merge-writer/worker-check.js';
@@ -26,10 +27,10 @@ async function requestBuilderTrial(context: Pick<CliContext, 'api' | 'repository
   finally { clearInterval(progress); }
 }
 
-/** The item of an assigned `mainworks/<key>-<epoch>` branch. */
+/** The item of an assigned `mainworks/<key>-<epoch>` branch, or of one named under the former name before GY-5025's rename, as in-flight items' are. */
 const branchItem = (root: string) => {
   const branch = execFileSync('git', ['branch', '--show-current'], { cwd: root, encoding: 'utf8' }).trim();
-  const key = /^mainworks\/([a-z]+-\d+)-\d+$/i.exec(branch)?.[1];
+  const key = new RegExp(`^(?:mainworks|${legacyName})/([a-z]+-\\d+)-\\d+$`, 'i').exec(branch)?.[1];
   if (!key) throw new Error(`Name the item: mainworks check NAME GY-N (branch ${branch || '(detached)'} names none)`);
   return key.toUpperCase();
 };

@@ -9,6 +9,7 @@ import { copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { defaultChildRun, type ChildRun } from './child-runner.js';
+import { legacyName } from '../bin/legacy-names.mjs';
 import { cleanupSshSession, coolSessionHost, errorHeadAndTail, probeHost, readHosts, sessionCooldown, spawnSshSession, sshSessionEnv, type HostRecord, type SessionCooldown } from './hosts.js';
 import { remoteShardSession, shardSshSession } from './merge-writer/remote-shards.js';
 import { trialImage } from './merge-writer/trial-container.js';
@@ -167,12 +168,15 @@ async function runOnHost(input: RemoteSession): Promise<number> {
       finally { await rm(path, { force: true }); }
     };
     const priorAttempts = async () => {
-      const match = /^mainworks\/(.+)-(\d+)$/.exec(await git('rev-parse', '--abbrev-ref', 'HEAD').catch(() => ''));
+      const match = new RegExp(`^(?:mainworks|${legacyName})/(.+)-(\\d+)$`).exec(await git('rev-parse', '--abbrev-ref', 'HEAD').catch(() => ''));
       const epoch = match ? Number(match[2]) : 0, refs: Record<string, string> = {};
       if (!match || epoch <= 1) return refs;
-      for (const line of (await git('for-each-ref', '--format=%(refname) %(objectname)', `refs/heads/mainworks/${match[1]}-*`).catch(() => '')).split('\n')) {
-        const [ref, oid] = line.split(' '), prior = ref && /^refs\/heads\/mainworks\/(.+)-(\d+)$/.exec(ref);
-        if (prior && prior[1] === match[1] && oid && Number(prior[2]) >= 1 && Number(prior[2]) < epoch) refs[ref] = oid;
+      // An item's earlier attempts lie under either prefix: those from before GY-5025's rename under the former one.
+      for (const prefix of [legacyName, 'mainworks']) {
+        for (const line of (await git('for-each-ref', '--format=%(refname) %(objectname)', `refs/heads/${prefix}/${match[1]}-*`).catch(() => '')).split('\n')) {
+          const [ref, oid] = line.split(' '), prior = ref && new RegExp(`^refs/heads/${prefix}/(.+)-(\\d+)$`).exec(ref);
+          if (prior && prior[1] === match[1] && oid && Number(prior[2]) >= 1 && Number(prior[2]) < epoch) refs[ref] = oid;
+        }
       }
       return refs;
     };

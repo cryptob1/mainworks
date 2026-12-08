@@ -13,6 +13,7 @@ import { installInboxDirectory } from '../src/install/secrets.js';
 import { guideText } from '../src/guide.js';
 import { caretakerPrompt } from '../src/master/caretaker-prompt.js';
 import { readFileSync } from 'node:fs';
+import { legacyName } from '../bin/legacy-names.mjs';
 
 // GY-4125: mainworks paths [--install NAME] prints every real path for an install, read from where
 // the code uses it, whether the install lives under ~/.config/mainworks or ~/.config/mainworks.
@@ -32,7 +33,7 @@ const runPaths = (args: string[], options: { cwd: string; home: string; env?: Re
     .then(result => ({ code: 0, stdout: result.stdout, stderr: result.stderr }),
       (error: any) => ({ code: Number(error.code ?? 1), stdout: String(error.stdout ?? ''), stderr: String(error.stderr ?? '') }));
 
-test('integration:paths-prints-real-install-paths — prints every real path for a ~/.config/mainworks install and a ~/.config/mainworks install, guides point to it, and handles scratch HOME from a checkout', async () => {
+test(`integration:paths-prints-real-install-paths — prints every real path for a ~/.config/mainworks install and a ~/.config/${legacyName} install, guides point to it, and handles scratch HOME from a checkout`, async () => {
   // The real path: paths prints resolved release and checkout paths, and an e2e shard's TMPDIR is a /tmp link (GY-4685).
   const base = await realpath(await temporaryDirectory('paths-real-install'));
   const home = join(base, 'home');
@@ -72,10 +73,10 @@ test('integration:paths-prints-real-install-paths — prints every real path for
   }, host);
   assert.equal(freshUnits.refused, null, `fresh units install: ${freshUnits.reason}`);
 
-  // 2. Legacy-layout install under ~/.config/mainworks (local provider, .mainworks checkout, mainworks-* units).
+  // 2. Legacy-layout install under ~/.config/<former name> (local provider, a .<former name> checkout, <former name>-* units).
   const legacyInstall = 'acme-legacy';
   const legacyRepo = 'acme/legacy';
-  const legacyConfig = join(home, '.config', 'mainworks', legacyInstall);
+  const legacyConfig = join(home, '.config', legacyName, legacyInstall);
   const legacyCheckout = join(home, 'code', 'legacy');
   const legacyCred = join(legacyConfig, 'tokens', `${legacyInstall}-master.token`);
   const legacyDeployEnv = join(legacyConfig, 'deploy.env');
@@ -91,8 +92,8 @@ test('integration:paths-prints-real-install-paths — prints every real path for
     principals: [{ id: `${legacyInstall}-master`, role: 'coordinator', sessionKind: 'ai', fingerprint: 'abcdef123456' }],
     createdAt: at, updatedAt: at,
   }, null, 2), { mode: 0o600 });
-  await mkdir(join(legacyCheckout, '.mainworks'), { recursive: true });
-  await writeFile(join(legacyCheckout, '.mainworks', 'master.json'), JSON.stringify({
+  await mkdir(join(legacyCheckout, `.${legacyName}`), { recursive: true });
+  await writeFile(join(legacyCheckout, `.${legacyName}`, 'master.json'), JSON.stringify({
     version: 1, repository: legacyRepo, url: 'http://127.0.0.1:4311', credentialFile: legacyCred, cliPath: join(legacyRelease, 'bin', 'mainworks.mjs'),
   }, null, 2), { mode: 0o600 });
   const legacyUnits = await installLoopSupervisor({
@@ -123,8 +124,8 @@ test('integration:paths-prints-real-install-paths — prints every real path for
     configDir: legacyConfig,
     credentialsFile: legacyCred,
     deployEnvFile: legacyDeployEnv,
-    loopUnit: `mainworks-master-${legacyInstall}.service`,
-    deployUnit: `mainworks-deploy-${legacyInstall}.service`,
+    loopUnit: `${legacyName}-master-${legacyInstall}.service`,
+    deployUnit: `${legacyName}-deploy-${legacyInstall}.service`,
     cliRelease: legacyRelease,
     checkout: legacyCheckout,
     inbox: installInboxDirectory(legacyConfig),
@@ -143,7 +144,7 @@ test('integration:paths-prints-real-install-paths — prints every real path for
   assert.equal(legacyText.code, 0, `legacy paths failed: ${legacyText.stderr}`);
   for (const expected of [
     legacyConfig, legacyCred, legacyDeployEnv,
-    `mainworks-master-${legacyInstall}.service`, `mainworks-deploy-${legacyInstall}.service`,
+    `${legacyName}-master-${legacyInstall}.service`, `${legacyName}-deploy-${legacyInstall}.service`,
     legacyRelease, legacyCheckout, installInboxDirectory(legacyConfig),
   ]) assert.ok(legacyText.stdout.includes(expected), `legacy text output includes ${expected}:\n${legacyText.stdout}`);
 

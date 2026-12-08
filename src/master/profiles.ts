@@ -1,4 +1,4 @@
-import { legacyPrefix } from '../../bin/legacy-names.mjs';
+import { legacyName, legacyPrefix } from '../../bin/legacy-names.mjs';
 // Concern: worker, reviewer and producer profiles, the master config schema, and profile session naming.
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -504,9 +504,13 @@ const checkoutGitRun: CheckoutRun = (command, args) => defaultChildRun(command, 
 // Mainworks's own writing — the refresh step rewrites the committed block (GY-2240) — and a change
 // Mainworks itself writes must never block Mainworks. The checkout guard and the loop's release
 // reading both ignore a diff confined to that block; a change outside it still refuses as before.
-const managedBlockStart = '<!-- mainworks -->', managedBlockEnd = '<!-- /mainworks -->';
-/** AGENTS.md's text outside its managed block, or null when its markers are malformed — never judged confined. */
+// GY-5025: a release before the rename wrote the block under the former name's markers; a diff confined to that block is confined too.
+const currentBlockStart = '<!-- mainworks -->', currentBlockEnd = '<!-- /mainworks -->';
+const formerBlockStart = `<!-- ${legacyName} -->`, formerBlockEnd = `<!-- /${legacyName} -->`;
+/** AGENTS.md's text outside its managed block, under the markers the current release writes or the former ones, or null when its markers are malformed — never judged confined. */
 function outsideManagedBlock(text: string): string | null {
+  const former = !text.includes(currentBlockStart) && !text.includes(currentBlockEnd) && (text.includes(formerBlockStart) || text.includes(formerBlockEnd));
+  const managedBlockStart = former ? formerBlockStart : currentBlockStart, managedBlockEnd = former ? formerBlockEnd : currentBlockEnd;
   const starts = text.split(managedBlockStart).length - 1, ends = text.split(managedBlockEnd).length - 1;
   if (!starts && !ends) return text;
   const start = text.indexOf(managedBlockStart), end = text.indexOf(managedBlockEnd);

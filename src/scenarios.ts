@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import type pg from 'pg';
 import { z } from 'zod';
 import { admin, demand, type Principal } from './model.js';
+import { legacyName } from '../bin/legacy-names.mjs';
 import { flakiness, type RunIdentity, type ScenarioRun } from './model/test-cases.js';
 import { runScreenshotsMax, trialScreenshotBytesMax } from './merge-writer/e2e-trial.js';
 import { keepTestRunScreenshots } from './server/trial-screenshots.js';
@@ -282,7 +283,9 @@ export async function trackedCases(db: Store['pool'], repository?: string | null
   const placed = await placedRuns(db, [...await withdrawnEvidence(db)]), filed = await filedItems(db, gate);
   const definitions = new Map<string, Scenario>((await db.query('SELECT DISTINCT ON (id) document FROM scenarios ORDER BY id, revision DESC')).rows.map(row => [row.document.id, row.document]));
   const seededElsewhere = repository?.toLowerCase() !== mainworksRepository;
-  return { window: summary.window, manual: await judgedProofs(db), cases: summary.cases.filter(entry => !(seededElsewhere && !entry.runs && entry.changed?.by === 'mainworks')).map(entry => {
+  // The system actor id is recorded history: a release before GY-5025's rename seeded cases under the former name.
+  const seededByMainworks = (by: string | undefined) => by === 'mainworks' || by === legacyName;
+  return { window: summary.window, manual: await judgedProofs(db), cases: summary.cases.filter(entry => !(seededElsewhere && !entry.runs && seededByMainworks(entry.changed?.by))).map(entry => {
     const judged = entry.history.filter(run => !run.withdrawn && run.result !== 'skipped');
     const definition = definitions.get(entry.id);
     // A run whose target reported no commit is stored on `unknown`; such runs share no commit, so they never make a case flaky together.

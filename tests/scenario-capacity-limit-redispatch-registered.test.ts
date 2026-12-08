@@ -12,11 +12,14 @@ import {
   capacityLimitRedispatchRevision,
   capacityLimitRedispatchScenario,
   ensureShippedScenarios,
+  mainworksRepository,
   recordCaseRun,
   resolveScenario,
   scenarios,
   shippedScenario,
+  trackedCases,
 } from '../src/scenarios.js';
+import { legacyName } from '../bin/legacy-names.mjs';
 
 import { defaultRepositoryPolicy } from '../src/model/repository-policy.js';
 import { setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
@@ -204,4 +207,15 @@ test('unit:scenario-capacity-limit-redispatch-registered — listing materialize
     "SELECT count(*)::int AS n FROM events WHERE kind='scenario.defined' AND payload->'scenario'->>'id'=$1",
     [id],
   )).rows[0].n, 1);
+});
+
+let formerActorStore: Store;
+useTestStore('scenario-capacity-limit-redispatch-registered', {}, ctx => { formerActorStore = ctx.store; });
+test('unit:scenario-capacity-limit-redispatch-registered — a shipped case a release before GY-5025\'s rename seeded is still Mainworks\'s own seeding: another repository leaves it out of its tracked cases until it runs', async () => {
+  const id = capacityLimitRedispatchScenario;
+  // Seeded by the system actor id of that release, the former name, and never run.
+  await formerActorStore.transaction(db => ensureShippedScenarios(db, undefined, legacyName));
+  const ids = async (repository: string) => (await trackedCases(formerActorStore.pool, repository)).cases.map(entry => entry.id);
+  assert.ok((await ids(mainworksRepository)).includes(id), 'Mainworks\'s own repository lists its seeded case');
+  assert.ok(!(await ids('owner/other')).includes(id), 'another repository lists no case that was only seeded, never run');
 });

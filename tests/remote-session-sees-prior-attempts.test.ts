@@ -8,6 +8,7 @@ import { patchEnv } from './helpers/env.js';
 import { remoteSessionFixture } from './helpers/fake-hosts.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
+import { legacyName } from '../bin/legacy-names.mjs';
 
 // GY-4593 AC-1 & AC-2: a Builder session started on a build machine for epoch N of an item can read
 // every earlier attempt branch of that item (mainworks/<key>-M for M < N) and its commits; nothing
@@ -256,5 +257,44 @@ test "$(git rev-parse mainworks/gy-4588-1)" = "$BASE_TIP"
     assert.equal(code, 0, emptyOut.join(''));
   } finally {
     restoreEmpty();
+  }
+});
+
+// GY-5025: an item in flight across the rename has its branch, and maybe its earlier attempts, under the former name.
+test(`${proof} — a session on a branch named under the former name reads the item's earlier attempts under either name`, { timeout: 120_000 }, async () => {
+  const item = 'gy-4595';
+  git(mainRepo, 'checkout', '-qb', `${legacyName}/${item}-1`, baseTip);
+  await writeFile(join(mainRepo, 'gy4595-e1.txt'), 'gy-4595 epoch 1 work\n');
+  git(mainRepo, 'add', 'gy4595-e1.txt');
+  git(mainRepo, 'commit', '-qm', 'gy-4595 epoch 1 commit');
+  const formerHead = git(mainRepo, 'rev-parse', 'HEAD');
+  git(mainRepo, 'checkout', '-qb', `mainworks/${item}-2`, baseTip);
+  await writeFile(join(mainRepo, 'gy4595-e2.txt'), 'gy-4595 epoch 2 work\n');
+  git(mainRepo, 'add', 'gy4595-e2.txt');
+  git(mainRepo, 'commit', '-qm', 'gy-4595 epoch 2 commit');
+  const currentHead = git(mainRepo, 'rev-parse', 'HEAD');
+  git(mainRepo, 'checkout', '-q', 'main');
+
+  const worktree = join(dir, 'worktrees', 'GY-4595-3');
+  git(mainRepo, 'worktree', 'add', '-q', '-b', `${legacyName}/${item}-3`, worktree, baseTip);
+  const remoteCheckout = await createStubCheckout('former-name', baseTip);
+  const runtimeScript = join(fakeBin, 'run-former-name.sh');
+  await writeFile(runtimeScript, `#!/bin/sh
+set -e
+test "$(git rev-parse "$FORMER_BRANCH")" = "$FORMER_HEAD"
+test "$(git show "$FORMER_BRANCH":gy4595-e1.txt)" = "gy-4595 epoch 1 work"
+test "$(git rev-parse "$CURRENT_BRANCH")" = "$CURRENT_HEAD"
+`, { mode: 0o755 });
+
+  const restoreCheckout = patchEnv({ STUB_REMOTE_CHECKOUT: remoteCheckout });
+  const { options, output } = remoteSessionFixture({
+    target, worktree, hostsFile, noLocal: true, cli, argv: [runtimeScript], image, run: makeRun('trial-prior06'),
+    env: { PATH: process.env.PATH!, FORMER_BRANCH: `${legacyName}/${item}-1`, FORMER_HEAD: formerHead, CURRENT_BRANCH: `mainworks/${item}-2`, CURRENT_HEAD: currentHead },
+  });
+  try {
+    const code = await runRemoteSession(options);
+    assert.equal(code, 0, output.join(''));
+  } finally {
+    restoreCheckout();
   }
 });

@@ -1,4 +1,4 @@
-import { legacyPrefix } from "../bin/legacy-names.mjs";
+import { legacyName, legacyPrefix } from "../bin/legacy-names.mjs";
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -288,7 +288,7 @@ test(`${proof} — prepare once from factory A, then factory B runs trials, Buil
 
 test(`${proof} — removeHost and lowering setHostSessions persist when both legacy and mainworks hosts.json exist`, async () => {
   const home = await temporaryDirectory('gy4243-sibling-hosts');
-  const legacyDir = join(home, '.config', 'mainworks');
+  const legacyDir = join(home, '.config', legacyName);
   const mainworksDir = join(home, '.config', 'mainworks');
   const legacyFile = join(legacyDir, 'machine', 'hosts.json');
   const mainworksFile = join(mainworksDir, 'machine', 'hosts.json');

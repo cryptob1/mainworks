@@ -1,4 +1,4 @@
-import { legacyPrefix } from "../bin/legacy-names.mjs";
+import { legacyName, legacyPrefix } from "../bin/legacy-names.mjs";
 import { moveDeps } from './helpers/install-move.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -107,7 +107,7 @@ test('integration:moved-install-pushes-updates-and-deploys-on-target — a moved
 
   // 1. Written where the target's CLI looks (~/.config/mainworks/<id>), with a symlink under the legacy config folder.
   const targetMainworksDir = join(targetHome, '.config', 'mainworks', installId);
-  const targetLegacyDir = join(targetHome, '.config', 'mainworks', installId);
+  const targetLegacyDir = join(targetHome, '.config', legacyName, installId);
   assert.ok(existsSync(join(targetMainworksDir, 'deploy-key')), 'install written under ~/.config/mainworks/<id>');
   assert.ok(lstatSync(targetLegacyDir).isSymbolicLink(), 'legacy config path is a symlink');
   assert.equal(realpathSync(targetLegacyDir), realpathSync(targetMainworksDir), 'the symlink resolves to the moved install');
