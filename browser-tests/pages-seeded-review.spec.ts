@@ -352,7 +352,7 @@ test('e2e:pages-seeded-review — GY-5428: with two of a goal\'s three merges pa
       stageEnteredAt: iso(-hoursAgo * 60 * minute), updatedAt: iso(-hoursAgo * 60 * minute), delivery: { ...template.delivery, mergeSha, mergedAt: iso(-hoursAgo * 60 * minute) } });
     const done = [merged(300, 'Change one, live', world.first, 5), merged(301, 'Change two, merged after the release', world.second, 2), merged(302, 'Change three, merged after the release', world.third, 1)];
     // What /api/status derives from that history: the merges the served commit does not hold, and the commits past it.
-    const read = (args: readonly string[]) => world.repo.git(...args);
+    const read = async (args: readonly string[]) => world.repo.git(...args);
     const live = await liveRelease(world.repo.root, world.served, world.third, done, read);
     const { pending } = await readMainAndPending(world.repo.root, 'main', world.served, read);
     const status = { live: { ...live!, weeklyWaiting: pending }, deliveryStatus: deliveryStatus({ main: world.third, pending }, { commit: world.served, at: iso(-20 * minute), stale: false }, null) };
