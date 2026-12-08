@@ -1,0 +1,6 @@
+{
+  "kind": "command",
+  "name": "an install created under the old name keeps its recorded commands, its upgrader handover and its database across the rename, then creates and lands work (GY-5025)",
+  "run": "test ! -e tests/old-name-upgrade.test.ts || node --import tsx tests/helpers/run-tests.ts tests/old-name-upgrade.test.ts",
+  "timeoutSeconds": 600
+}

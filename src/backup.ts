@@ -1,4 +1,4 @@
-import { backupFormat, backupVersionField } from '../bin/legacy-names.mjs';
+import { backupFormat, backupVersionField, legacyName } from '../bin/legacy-names.mjs';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { open, readdir, readFile, rm, stat } from 'node:fs/promises';
@@ -31,7 +31,10 @@ import { recordedMigration, retryDeadlocks } from './store/migration-locks.js';
 // version field they read; inside, the version is mainworksVersion.
 const toDisk = <T extends { mainworksVersion?: unknown }>({ mainworksVersion, ...rest }: T) => ({ ...rest, [backupVersionField]: mainworksVersion });
 const fromDisk = (raw: any) => { if (!raw || typeof raw !== 'object' || !(backupVersionField in raw)) return raw; const { [backupVersionField]: mainworksVersion, ...rest } = raw; return { ...rest, mainworksVersion }; };
-const tableName = z.enum([...ledgerTables, ...retiredTables]);
+/** The schema history as a backup taken before the rename names it (GY-5025): read like mainworks_schema, and left to the target as that is, since a target keeps its own migrations. */
+const previousSchemaTable = `${legacyName}_schema`;
+const schemaHistory = ['mainworks_schema', previousSchemaTable];
+const tableName = z.enum([...ledgerTables, ...retiredTables, previousSchemaTable]);
 export const backupSchema = z.object({
   format: z.literal(backupFormat),
   takenAt: z.iso.datetime(),
@@ -274,7 +277,7 @@ async function restoreFrom(pool: pg.Pool, backup: RestoreSource) {
     // this time, and then either restores or refuses the ledger that writer left non-empty.
     await db.query(`LOCK TABLE ${ledgerTables.join(', ')} IN EXCLUSIVE MODE`);
     for (const name of ledgerTables) {
-      if (name === 'mainworks_schema' || ledgerSeeded.includes(name)) continue;
+      if (schemaHistory.includes(name) || ledgerSeeded.includes(name)) continue;
       const count = Number((await db.query(`SELECT count(*) AS n FROM ${name}`)).rows[0].n);
       if (count) throw new Error(`Restore requires an empty database: ${name} already holds ${count} row(s). Restoring over live state resurrects expired ownership and discards later evidence`);
     }
@@ -282,7 +285,7 @@ async function restoreFrom(pool: pg.Pool, backup: RestoreSource) {
     // Chunked so a large ledger does not become one enormous parameter.
     for await (const chunk of backup.chunks()) {
       const { name } = chunk;
-      if (name === 'mainworks_schema' || retiredTables.some(retired => retired === name)) continue;
+      if (schemaHistory.includes(name) || retiredTables.some(retired => retired === name)) continue;
       if (!(name in restored)) { restored[name] = 0; if (ledgerSeeded.includes(name)) await db.query(`DELETE FROM ${name}`); }
       const count = 'json' in chunk ? chunk.count : chunk.rows.length;
       if (count) await db.query(`INSERT INTO ${name} SELECT * FROM json_populate_recordset(NULL::${name}, $1::json)`, ['json' in chunk ? chunk.json : JSON.stringify(chunk.rows)]);

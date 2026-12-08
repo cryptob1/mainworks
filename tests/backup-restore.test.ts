@@ -1,4 +1,4 @@
-import { backupFormat } from '../bin/legacy-names.mjs';
+import { backupFormat, legacyName } from '../bin/legacy-names.mjs';
 import { before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -45,7 +45,7 @@ const url = (database: string) => urls.get(database)!;
 
 before(async () => {
   scratch = await temporaryDirectory('backup');
-  for (const name of ['source', 'restored', 'occupied', 'cli_restored', 'newer', 'authority', 'seeded', 'fenced', 'retired']) urls.set(name, await databaseUrl('backup-restore' + '-' + name));
+  for (const name of ['source', 'restored', 'occupied', 'cli_restored', 'newer', 'authority', 'seeded', 'fenced', 'retired', 'renamed']) urls.set(name, await databaseUrl('backup-restore' + '-' + name));
 });
 
 /**
@@ -213,6 +213,28 @@ test('the shipped db backup, verify and restore commands perform the exercise en
   await assert.rejects(run(process.execPath, [launcher, 'db', 'restore', file], { env: target, cwd: scratch }), /Restore requires an empty database/);
   await assert.rejects(run(process.execPath, [launcher, 'db', 'status'], { env: { ...env, DATABASE_URL: undefined }, cwd: scratch }), /Set DATABASE_URL/);
   await source.close();
+});
+
+test('a backup the release before the rename wrote verifies and restores: its schema history is read under its former name and left to the target', async () => {
+  const source = new Store(url('source'));
+  const target = new Store(url('renamed')); await target.init();
+  try {
+    const current = await createBackup(source.pool);
+    // As the release before the rename wrote it: one generation back, its schema history under the former table and column names.
+    const former = `${legacyName}_schema`;
+    const body = { ...current, schemaVersion: schemaVersion - 1, tables: current.tables.map(table => table.name === 'mainworks_schema'
+      ? { name: former, rows: table.rows.map(row => ({ version: row.version, applied_at: row.applied_at, [`${legacyName}Version`]: row.mainworks_version })) } : table) };
+    const previous = { ...body, digest: backupDigest(body) };
+    assert.ok(verifyBackup(previous).tables.some(table => table.name === former), 'the former schema history table is read');
+    const history = (await target.pool.query('SELECT version, mainworks_version FROM mainworks_schema ORDER BY version')).rows;
+    const result = await restoreBackup(target.pool, previous);
+    assert.ok(!('mainworks_schema' in result.restored) && !(former in result.restored), 'the target keeps its own schema history');
+    assert.deepEqual((await target.pool.query('SELECT version, mainworks_version FROM mainworks_schema ORDER BY version')).rows, history);
+    assert.deepEqual(result.tablesRetired, []);
+    assert.deepEqual(result.tablesLeftEmpty, []);
+    assert.deepEqual(await snapshot(target), await snapshot(source));
+    assert.deepEqual(await ledgerCounts(target.pool), await ledgerCounts(source.pool));
+  } finally { await source.close(); await target.close(); }
 });
 
 test('db fence ends every open writer and leaves the database read-only for new sessions, still backed up, until --release', async () => {

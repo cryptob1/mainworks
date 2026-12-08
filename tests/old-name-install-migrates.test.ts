@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { existsSync, lstatSync, readlinkSync } from 'node:fs';
-import { chmod, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, readdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { main } from '../src/cli/index.js';
@@ -33,7 +33,6 @@ const exec = promisify(execFile);
 const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
 const token = `${coordinator.id}-token-${'x'.repeat(32)}`;
 const repository = fileURLToPath(new URL('..', import.meta.url));
-const oldLauncher = join(repository, 'bin', `${legacyName}.mjs`);
 let url: string;
 /** Managed worktrees need durable storage, which the system temporary directory may not be. */
 const durable = async () => { const dir = join(process.cwd(), '.mainworks'); await mkdir(dir, { recursive: true }); return dir; };
@@ -123,6 +122,15 @@ test('unit:old-name-install-migrates — an install under the old names moves to
     const pinned = await cliCheckout('bf767934126052b8d8e0258d4d3ce992e54a4036', 'old-name-writers');
     const at = (path: string) => import(pathToFileURL(join(pinned.root, path)).href);
     const previous = { config: await at('src/master/config.ts'), units: await at('src/install/units.ts'), adapters: await at('src/install/adapters.ts'), layout: await at('src/install/layout.ts') };
+    // The checkout the upgrade lands in: it holds the old release's launcher, and the source, dependencies and
+    // manifest the new one runs from. On a checkout under the old release that launcher was the repository's own.
+    const release = await temporaryDirectory('old-name-release');
+    await mkdir(join(release, 'bin'), { recursive: true });
+    await cp(join(pinned.root, 'package.json'), join(release, 'package.json'));
+    await symlink(join(repository, 'src'), join(release, 'src'));
+    await symlink(join(repository, 'node_modules'), join(release, 'node_modules'));
+    const oldLauncher = join(release, 'bin', `${legacyName}.mjs`), launcher = join(release, 'bin', 'mainworks.mjs');
+    await cp(join(pinned.root, 'bin', `${legacyName}.mjs`), oldLauncher);
     // --- The old layout ---
     const { git } = await gitRepo({ root, files: { 'README.md': 'Fixture.\n' } });
     git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
@@ -160,7 +168,9 @@ test('unit:old-name-install-migrates — an install under the old names moves to
     assert.ok(tokenFile.startsWith(credentials), 'the coordinator credential lives in the old config directory');
     assert.equal((await stat(tokenFile)).mode & 0o777, 0o600);
 
-    // --- The upgrade: the next start of the CLI from the checkout, with no owner step ---
+    // --- The upgrade: the new release's files land in the checkout; its next CLI start moves the install, with no owner step ---
+    for (const name of await readdir(join(repository, 'bin'))) await cp(join(repository, 'bin', name), join(release, 'bin', name), { recursive: true });
+    await cp(join(repository, 'package.json'), join(release, 'package.json'));
     const cwd = process.cwd();
     process.chdir(root);
     try { await main(['lead', 'guide']); } finally { process.chdir(cwd); }
@@ -173,10 +183,10 @@ test('unit:old-name-install-migrates — an install under the old names moves to
     assert.equal(stateDirectory(root), join(root, '.mainworks'));
     const config = await loadMasterConfig(root);
     assert.equal(config.credentialFile, tokenFile.replace(oldConfig, newConfig), 'master.json names the moved credential');
-    assert.equal(config.cliPath, join(repository, 'bin', 'mainworks.mjs'), 'master.json invokes the mainworks command');
+    assert.equal(config.cliPath, launcher, 'master.json invokes the mainworks command');
     assert.equal((await stat(config.credentialFile)).mode & 0o777, 0o600, 'credentials stay 0600');
     assert.equal((await stat(join(newConfig, 'owner-project', 'compose', 'server.env'))).mode & 0o777, 0o600);
-    assert.equal((await readFile(join(newConfig, 'owner-project', 'cli-path'), 'utf8')).trim(), join(repository, 'bin', 'mainworks.mjs'));
+    assert.equal((await readFile(join(newConfig, 'owner-project', 'cli-path'), 'utf8')).trim(), launcher);
     assert.equal(git('status', '--porcelain'), '', 'the moved state directory and its link stay out of Git');
 
     // Units: the loop and deploy units run under the new names, rewritten; the old ones are stopped.
@@ -185,7 +195,7 @@ test('unit:old-name-install-migrates — an install under the old names moves to
     assert.deepEqual(readInstallUnits(root, units, home).master, 'mainworks-master-owner-project.service');
     const loopUnit = await readFile(join(units, 'mainworks-master-owner-project.service'), 'utf8');
     assert.match(loopUnit, new RegExp(`^Environment=MAINWORKS_CONFIG_HOME=${newConfig}$`, 'm'));
-    assert.match(loopUnit, new RegExp(`^ExecStart=\\S+ ${join(repository, 'bin', 'mainworks.mjs')} master run$`, 'm'));
+    assert.match(loopUnit, new RegExp(`^ExecStart=\\S+ ${launcher} master run$`, 'm'));
     assert.doesNotMatch(loopUnit, new RegExp(`${legacyPrefix}_|\\.config/${legacyName}|${legacyName}\\.mjs`), 'no old variable, directory or command is left (the fixture paths themselves say the old name)');
     assert.deepEqual(stand.units['mainworks-master-owner-project.service'], { enabled: true, active: true });
     assert.deepEqual(stand.units['mainworks-deploy-owner-project.service'], { enabled: true, active: true });
@@ -194,7 +204,7 @@ test('unit:old-name-install-migrates — an install under the old names moves to
     // Stopping the deploy unit this upgrade runs in ends it: every unit was handed over before that.
     assert.deepEqual(stand.afterEnd.filter((call: string) => !call.startsWith('daemon-reload')), []);
     // The old loop unit is stopped only once every file the install reads names the new layout.
-    assert.deepEqual(stand.atStop[loop], { master: 'mainworks-master-owner-project.service', cliPath: join(repository, 'bin', 'mainworks.mjs'), loaded: [`${legacyName}-trial`, 'mainworks-trial'] });
+    assert.deepEqual(stand.atStop[loop], { master: 'mainworks-master-owner-project.service', cliPath: launcher, loaded: [`${legacyName}-trial`, 'mainworks-trial'] });
     assert.ok(existsSync(join(units, `${legacyName}-herdr.service`)), 'a unit whose name the code still derives keeps it');
     // Shim: the old command's shim became the mainworks launcher, the old name a link to it.
     assert.equal(readlinkSync(join(home, '.local', 'bin', legacyName)), 'mainworks');
