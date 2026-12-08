@@ -21,7 +21,7 @@ const copy = {
   heading: 'First time here?',
   intro: 'You set goals and answer what only you can. The Lead and its builders do the rest.',
   steps: [
-    'Read the line at the top of Home. Moving is good; Slowed or Stopped shows a card with one button to press.',
+    'Open the Map — that is home. Glance at the bottleneck and your decisions over it; Overview is one click away for pace and next action.',
     'Answer everything under Needs you. Press Review request; the recommended answer comes first.',
     'Open Work. The header shows merges per hour and the median time from review to live.',
     'Press the Blocked filter on Work. For any change blocked there, ask the Lead why on the Lead page.',
@@ -31,7 +31,7 @@ const copy = {
   ],
   guide: 'The full guide for new factory managers: How Mainworks works',
   button: 'Got it',
-  links: [['Home', '#home'], ['Needs you', '#needs-you'], ['Work', '#work'], ['Work', '#work'], ['Lead', '#lead'], ['Lead', '#lead'], ['Product', '#product'], ['How Mainworks works', guide]] as [string, string][],
+  links: [['Map', '#map'], ['Overview', '#home'], ['Needs you', '#needs-you'], ['Work', '#work'], ['Work', '#work'], ['Lead', '#lead'], ['Lead', '#lead'], ['Product', '#product'], ['How Mainworks works', guide]] as [string, string][],
 };
 
 const owner = { id: 'operator', role: 'admin', sessionKind: 'human' };
@@ -70,7 +70,7 @@ test('unit:first-time-panel-copy — Home shows the checklist only once Help ask
   assert.deepEqual([...panel.matchAll(/<li>(.*?)<\/li>/g)].map(match => words(match[1])), copy.steps, 'the seven steps, one list item each');
   const anchors = links(panel);
   assert.deepEqual(anchors.map(({ text, href }) => [text, href]), copy.links, 'each named page links to that page, and the guide line to the public guide');
-  assert.deepEqual(anchors.map(anchor => anchor.newTab), [...copy.links.slice(0, 7).map(() => false), true], 'only the public guide opens a new tab');
+  assert.deepEqual(anchors.map(anchor => anchor.newTab), [...copy.links.slice(0, -1).map(() => false), true], 'only the public guide opens a new tab');
   assert.deepEqual([...panel.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map(match => words(match[1])), [copy.button], 'one button, Got it');
   const statusLine = html.indexOf('overview-stations');
   assert.ok(statusLine >= 0 && statusLine < html.indexOf('<section class="panel first-time"'), 'inside details, after the state counts');

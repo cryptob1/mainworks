@@ -51,8 +51,7 @@ const faq: [string, string, ReactNode][] = [
   ['faq-logs', 'Where are the logs, and what is a blocker?', <>Each item’s page keeps every attempt’s output (credentials masked), its reviews, trials and proofs. A blocker is an agent’s reason it cannot continue: the item shows as Blocked on Work (while items waiting on a reviewer or test slot show Waiting for review or Queued for testing) and the Lead resolves it. On the host, <code>journalctl --user -u graphyard-master-OWNER-NAME.service</code> shows the loop and <code>docker logs graphyard-OWNER-NAME-server-1</code> the server; {link('docs-reference', 'Reference')} lists every part.</>],
   ['faq-access', 'How do we sign in across installs?', <>Each repository has its own install, with its own dashboard and port. The first install serves at <code>http://127.0.0.1:4310</code>; the next takes the first free port after it, and <code>up --port N</code> picks one. On a Tailscale host <code>up</code> also serves each install on the tailnet at <code>http://HOST:PORT</code>, its own port, never a public address: one machine, many installs, one port each. A browser opens without a token: on the machine you are the owner, and on the tailnet your Tailscale login names you (the <code>{COMMAND_NAME} config owner</code> email is the owner; anyone else reads, or only invited logins if you set that under Settings → Access). To require a token anyway, turn on <strong>Require browser token</strong> there, or set <code>MAINWORKS_REQUIRE_BROWSER_TOKEN=true</code>; then sign in with the link <code>up</code> prints, or <code>{COMMAND_NAME} login</code> for a new one.</>],
   ['faq-decisions', 'Which decisions are left to me?', <>Three kinds: goals and priorities, money and accounts, and sign-ins for people. When an item needs one, it shows under Needs you with the question and a recommended answer; answer it there. Agents decide everything else: a blocker is the Lead&rsquo;s, listed on the Lead page.</>],
-  ['faq-map', 'What is the Map, and how does it update?', <>The Map is home: opening the dashboard lands there, with the bottleneck and your decisions over the picture of the code. Overview is one click away for pace and next action. After an upgrade or connect, the loop builds the Map automatically, showing progress until ready, refreshing after merges, and showing any repository’s failure reason and retry without affecting others.</>],
-  ['faq-guard', 'How are dashboard pages checked?', <>Before a dashboard change merges, the page guard opens every page at many screen widths on realistic data and fails on overlap, spill, stuck loading or errors. Batches that touch the dashboard run it. After each release a QA walk uses the live app in a real browser (read-only); bugs found there become new automatic checks.</>],
+  ['faq-map', 'How does the Map update?', <>The Map is home: opening the dashboard lands there, with the bottleneck and your decisions over it; Overview is one click away. After an upgrade or connect, the loop builds it automatically, refreshes after merges, and shows any repository’s failure. Before a dashboard change merges, the page guard opens every page at many screen widths on realistic data; after each release a QA walk uses the live app read-only.</>],
 ];
 
 const commands: [string, string][] = [
@@ -91,7 +90,7 @@ export default function GuidePage({ setView }: { setView(view: string): void }) 
     <section id="docs-overview" className="panel" aria-labelledby="docs-overview-title">
       <h2 id="docs-overview-title">Who decides what</h2>
       <ul>
-        <li><strong>You, the owner</strong>: goals and priorities, money and accounts, and sign-ins for people. Answer, or reverse an answer, under Needs you.</li>
+        <li><strong>You, the owner</strong>: goals and priorities, money and accounts, and sign-ins for people. Answer under Needs you.</li>
         <li><strong>The Lead</strong>: keeps the brief, plans work and unsticks it.</li>
         <li><strong>The loop</strong>: plain code, no AI. It hands out work, tests, merges and deploys.</li>
         <li><strong>Workers and reviewers</strong>: AI coding sessions. Nobody reviews their own work.</li>
@@ -103,10 +102,10 @@ export default function GuidePage({ setView }: { setView(view: string): void }) 
       <h2 id="docs-first-item-title">Your first item</h2>
       <ol className="guide-journey">
         <li><strong>Check the host.</strong> Linux with Docker, Node, Git and the GitHub CLI; <code>npx @cryptob1/graphyard doctor</code> names anything missing and its fix.</li>
-        <li><strong>Connect your repository.</strong> In its checkout, run <code>npx @cryptob1/graphyard up --repo OWNER/NAME</code>. It installs everything and prints the dashboard address.</li>
-        <li><strong>Open the dashboard.</strong> On this machine or your tailnet, open the address with no token — you land on the Map. Setup connects agent accounts.</li>
+        <li><strong>Connect your repository.</strong> In its checkout, run <code>npx @cryptob1/graphyard up --repo OWNER/NAME</code>. It installs everything and prints the address.</li>
+        <li><strong>Open the dashboard.</strong> On this machine or your tailnet, open it with no token — you land on the Map. Setup connects agent accounts.</li>
         <li><strong>State a goal.</strong> On Work, press <strong>New work item</strong> and title it. The Lead writes the criteria.</li>
-        <li><strong>Watch it move.</strong> The Map shows builders on the code; Work lists every task under its goal. Overview holds the bottleneck and next action.</li>
+        <li><strong>Watch it move.</strong> The Map shows builders; Work lists each task. Overview holds the bottleneck and next action.</li>
         <li><strong>Find the result.</strong> Work’s <strong>Shipped today</strong> filter lists what went live.</li>
         <li><strong>Meet a blocker.</strong> Blocked tasks are tinted, first in their group; the Lead clears them. Your decisions wait under Needs you.</li>
       </ol>
