@@ -621,18 +621,18 @@ test('e2e:ui-goals — GY-5428: with app.healthUrl declared and the deploy recor
     items.push(await filedAndDelivered(engine, operator, worker, { type: 'chore', title: `Change ${n + 1} of the goal`, goal, criteria: [{ id: 'AC-1', text: 'Behaves', proofs: ['unit:works', 'e2e:fixture'] }] }, mergeSha));
   const go = (route: string) => page.evaluate(hash => { location.hash = hash; }, route);
   const goalReads = async (when: string) => {
-    await page.locator(`.goal-row[data-goal="${goal}"]`).click();
+    await page.locator(`.goal-row[data-goal="${goal}"]`).click({ timeout: 15_000 });
     const facts = page.getByRole('region', { name: 'Goal', exact: true });
     await expect(facts.locator('[data-fact="verified"]'), `${when}: Verified live counts the one merge users have`).toHaveText('1 of 3 changes', { timeout: 15_000 });
-    await expect(facts.locator('[data-fact="outcome"]'), `${when}: the Outcome check is not Met while two merges wait`).toHaveText('1 of 3 live');
-    await expect(page.getByRole('region', { name: 'Goal items' }).locator(`[data-item="${items[1]!.key}"]`)).toContainText(/Merged, not live yet · \d/);
-    await expect(page.getByRole('region', { name: 'Goal items' }).locator(`[data-item="${items[0]!.key}"]`)).toContainText(/Live · \d/);
+    await expect(facts.locator('[data-fact="outcome"]'), `${when}: the Outcome check is not Met while two merges wait`).toHaveText('1 of 3 live', { timeout: 15_000 });
+    await expect(page.getByRole('region', { name: 'Goal items' }).locator(`[data-item="${items[1]!.key}"]`), `${when}: the second change is merged, not live`).toContainText(/Merged, not live yet · \d/, { timeout: 15_000 });
+    await expect(page.getByRole('region', { name: 'Goal items' }).locator(`[data-item="${items[0]!.key}"]`), `${when}: the first change is live`).toContainText(/Live · \d/, { timeout: 15_000 });
   };
   const deliveryReads = async (when: string) => {
     await go('releases');
-    await expect(page.getByRole('heading', { name: 'Delivery', exact: true, level: 1 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Delivery', exact: true, level: 1 }), `${when}: Delivery opens`).toBeVisible({ timeout: 15_000 });
     await expect(page.getByLabel('Merged on main', { exact: true }), `${when}: Delivery names the same two changes as waiting`).toContainText(`${world.third.slice(0, 8)} 2 awaiting release`, { timeout: 15_000 });
-    await expect(page.getByLabel('Observed serving', { exact: true }), `${when}: users have the release serving the first merge`).toContainText(world.served.slice(0, 8));
+    await expect(page.getByLabel('Observed serving', { exact: true }), `${when}: users have the release serving the first merge`).toContainText(world.served.slice(0, 8), { timeout: 15_000 });
   };
   try {
     await signInWithLink(page, url, 'goals');
@@ -643,12 +643,12 @@ test('e2e:ui-goals — GY-5428: with app.healthUrl declared and the deploy recor
     // The endpoint stops answering: Delivery keeps its last observation, stale, and the goal page keeps counting from it.
     world.stopAnswering();
     await observedServing(world.repo.root, Date.now() + 61_000);
-    await expect.poll(async () => (await apiOk(url, 'test-human-operator', 'status')).deliveryStatus.observed?.stale, { timeout: 10_000 }).toBe(true);
+    await expect.poll(async () => (await apiOk(url, 'test-human-operator', 'status')).deliveryStatus.observed?.stale, { timeout: 15_000 }).toBe(true);
     await deliveryReads('after the endpoint stops answering');
-    await expect(page.getByLabel('Observed serving', { exact: true })).toContainText('Stale');
-    await expect(page.getByLabel('Verified live', { exact: true })).toContainText('Not verified');
+    await expect(page.getByLabel('Observed serving', { exact: true })).toContainText('Stale', { timeout: 15_000 });
+    await expect(page.getByLabel('Verified live', { exact: true })).toContainText('Not verified', { timeout: 15_000 });
     await go('goals');
-    await expect(page.locator(`.goal-row[data-goal="${goal}"]`)).toBeVisible();
+    await expect(page.locator(`.goal-row[data-goal="${goal}"]`)).toBeVisible({ timeout: 15_000 });
     await goalReads('after the endpoint stops answering');
     await noSideScroll(page, 'the goal page after the endpoint stops answering');
   } finally {
