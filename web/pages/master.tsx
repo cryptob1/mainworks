@@ -286,7 +286,11 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
     return () => { live = false; };
   }, [canType]);
   const entries = leadFeed({ typed: [...shownHistory(typed, mine), ...queuedLines(mine)], requests, ledger, registry, incidents: incidents as never, work });
-  useEffect(() => { if (feed.current) feed.current.scrollTop = feed.current.scrollHeight; }, [entries.length, activeTab]);
+  // GY-5421: the newest entry opens at its first line, never at the tail of a message taller than the feed.
+  useEffect(() => {
+    const last = feed.current?.lastElementChild;
+    if (feed.current && last) feed.current.scrollTop += last.getBoundingClientRect().top - feed.current.getBoundingClientRect().top;
+  }, [entries.length, activeTab]);
   useEffect(() => { if (activeTab === 'live') terminal.current?.focus(); }, [activeTab]);
   const prefill = (text: string) => { setDraft(text); box.current?.focus(); };
   const send = () => {
@@ -313,6 +317,9 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
   const conversation = entries.filter(entry => entry.kind !== 'approval');
   const approvals = entries.flatMap(entry => entry.kind === 'approval' ? [entry] : []);
   const recovery = conversation.filter(entry => entry.kind !== 'message').reverse();
+  // GY-5421: the latest update is the Lead's own newest card or plan review, whichever is newer; never a typed line.
+  const latest = recovery[0];
+  const reviewIsLatest = !!lastReview && (!latest || Date.parse(lastReview.at) >= latest.at);
   /** One collapsed line with its count; open, each row is the item's title and a short status with its age. */
   const summaryList = (label: string, attribute: 'data-not-moving' | 'data-held', rows: { key: string; title: string; stage: string; ageMs: number; id?: string }[], state: (row: { stage: string }) => string) =>
     rows.length > 0 && <details className="lead-summary" {...{ [attribute]: '' }} aria-label={label}>
@@ -324,6 +331,12 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
         </li>)}
       </ul>
     </details>;
+  const planReview = lastReview && <details className="lead-summary lead-plan-review" data-plan-review data-latest-update={reviewIsLatest ? '' : undefined} aria-label="Plan review">
+    <summary>Plan review{reviewAge && <> · {reviewAge}</>} · {planReviewSummary(lastReview.cause)}</summary>
+    <div className="lead-plan-review-cause">
+      {lastReview.cause.split('\n').filter(Boolean).map((text, index) => <p key={index}>{text}</p>)}
+    </div>
+  </details>;
   const card = (entry: LeadEntry) => <>
     {entry.kind === 'message' && <div className="lead-message"><span className="lead-name">{entry.who}{entry.mark && <span className="lead-mark" data-lead-mark={entry.mark}>{entry.mark}</span>}</span><p>{entry.text}</p></div>}
     {entry.kind === 'approval' && <article className="lead-card approval">
@@ -401,9 +414,11 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
           <ol className="lead-decision-cards">{approvals.map(entry => <li key={entry.row.id + entry.row.request.at} className="lead-entry" data-kind="approval">{card(entry)}</li>)}</ol>
         </details>}
         <h3 className="lead-heading">Latest update</h3>
+        {reviewIsLatest ? planReview
+          : latest ? <p className="lead-latest" data-latest-update>{historyRow(latest, setSelected)}<span className="muted"> · {formatAge(new Date(latest.at).toISOString(), now)}</span></p>
+          : <p className="lead-latest muted" data-latest-update>Nothing yet: the Lead's decisions and plan reviews show here.</p>}
         <ol className="lead-feed" ref={feed} aria-label="Lead conversation, newest last">
           {conversation.map((entry, index) => <li key={index} className="lead-entry" data-kind={entry.kind} data-who={entry.kind === 'message' ? entry.who : undefined}>{card(entry)}</li>)}
-          {conversation.length === 0 && <li className="lead-entry lead-empty"><p className="muted">Nothing yet: message the Lead, or wait for its replies.</p></li>}
         </ol>
         {maySteer ? <form className="lead-box" onSubmit={event => { event.preventDefault(); send(); }}>
           <button type="button" aria-label="Attach an image" title="Attach an image" onClick={() => fileInput.current?.click()}>＋</button>
@@ -416,12 +431,7 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
         {maySteer && !boxNote && (missing && unattachedLong
           ? <p className="lead-box-note muted">Messages you send are queued in this browser and go to the Lead when it attaches.</p>
           : pane.mode !== 'control' && <p className="lead-box-note muted">{pane.reason || 'Connecting to the Lead…'}</p>)}
-        {lastReview && <details className="lead-summary lead-plan-review" data-plan-review aria-label="Plan review">
-          <summary>Plan review{reviewAge && <> · {reviewAge}</>} · {planReviewSummary(lastReview.cause)}</summary>
-          <div className="lead-plan-review-cause">
-            {lastReview.cause.split('\n').filter(Boolean).map((text, index) => <p key={index}>{text}</p>)}
-          </div>
-        </details>}
+        {!reviewIsLatest && planReview}
         {summaryList('Not moving', 'data-not-moving', stalled, row => `${row.stage}, ${(row as NotMovingRow).owner === 'nobody' ? 'no owner' : (row as NotMovingRow).owner}`)}
         {summaryList('Held', 'data-held', held, () => 'held')}
         {/* GY-5170: the SRE's latest five actions as brief lines; History keeps the full lines with each reason. */}
