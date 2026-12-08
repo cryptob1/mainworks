@@ -137,7 +137,7 @@ type DayWindow = Pick<FlowNumbers, 'goalMergesPerDay' | 'goalChainLeadMinutes' |
  * beside the share of the day's merges that are repairs. With no goal merge it says so, never a blank or a zero;
  * `ageMinutes` is set only while reads fail, and then the last reading shows how old it is.
  */
-export function goalVelocityWords(day: Partial<Day> | null | undefined, ageMinutes: number | null): string {
+export function goalVelocityWords(day: Partial<DayWindow> | null | undefined, ageMinutes: number | null): string {
   const merges = day?.merges ?? 0, reactive = day?.reactiveMerges;
   const share = merges > 0 && reactive !== undefined ? ` · ${Math.round(100 * reactive / merges)}% reactive fixes` : '';
   const age = ageMinutes === null ? '' : ` · ${ageMinutes < 1 ? 'just now' : `${formatDuration(ageMinutes)} ago`}`;
@@ -169,7 +169,7 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
   const [boxNote, setBoxNote] = useState('');
   const [pane, setPane] = useState<Pane>({ session: null, mode: 'connecting', reason: '' });
   // GY-5425: the flow's last 24 hours for the goal-velocity line. The last good reading stands through a failed one, with its age.
-  const [velocity, setVelocity] = useState<{ day: Day | null; at: number; failed: boolean } | 'loading' | 'failed'>('loading');
+  const [velocity, setVelocity] = useState<{ day: DayWindow | null; at: number; failed: boolean } | 'loading' | 'failed'>('loading');
   // GY-4822: what was sent while no Lead session was attached, kept in this browser across reloads.
   const [queue, setQueue] = useState<QueuedMessage[]>(() => readQueue());
   const tabRefs = useRef<Partial<Record<MasterTab, HTMLButtonElement | null>>>({});
