@@ -197,3 +197,12 @@ test(`${proof} — a 409 for a session outside the lease passes the account over
     await loginHome.close();
   }
 });
+
+// GY-5446: the caretaker brief listed `diagnose` with no argument, and the CLI then failed with
+// "Unknown work item undefined". The brief names the argument and the CLI says how to call it.
+test(`${proof} — diagnose with no work item prints its usage, and the caretaker brief names the item it needs`, async () => {
+  const { main } = await import('../src/cli/index.js');
+  const { caretakerPrompt } = await import('../src/master/caretaker-prompt.js');
+  await assert.rejects(main(['diagnose']), { message: 'Usage: mainworks diagnose GY-N' });
+  assert.match(caretakerPrompt('mainworks'), /mainworks diagnose GY-N/);
+});
