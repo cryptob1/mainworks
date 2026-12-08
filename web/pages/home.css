@@ -43,7 +43,7 @@
 .overview-alert { background: color-mix(in srgb, var(--blocked) 15%, var(--surface)); color: var(--blocked); }
 .overview-stations { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; margin: 14px 0; }
 .overview-stations button { background: var(--surface); color: var(--text); border-color: var(--border); text-align: left; padding: 10px; min-width: 0; }
-.overview-stations strong { display: block; font-size: 24px; }
+.overview-stations strong { display: block; font-size: clamp(18px, 3vw, 24px); }
 .overview-goals h2 { font-size: 14px; margin: 18px 0 8px; }
 .overview-goals .track { display: block; height: 4px; margin-top: 6px; background: var(--border); border-radius: 5px; overflow: hidden; }
 .overview-goals .track b { display: block; height: 100%; background: var(--accent); }

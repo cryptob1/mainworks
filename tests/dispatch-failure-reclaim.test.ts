@@ -95,8 +95,8 @@ test('unit:worktree-failure-names-git-error — a failing git worktree add repor
   const branch = 'mainworks/gy-7-3';
   const root = await repository(branch);
   const target = join(root, '.mainworks', 'worktrees', 'GY-7-3');
-  // Something already sits where the worktree goes: git refuses with its own reason.
-  await mkdir(target, { recursive: true }); await writeFile(join(target, 'left-behind.txt'), 'x\n');
+  // A registered worktree sits where the worktree goes — never removed, unlike an unregistered leftover (GY-5326) — so git refuses with its own reason.
+  git(root, 'worktree', 'add', '-q', '--detach', target, 'HEAD');
   const credentials = await temporaryDirectory('gy-1078-credentials');
   const plane = await controlPlane(item({ epoch: 3, live: true }));
   try {

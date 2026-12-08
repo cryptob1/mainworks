@@ -12,7 +12,7 @@ import { writeDaemonState } from '../src/daemon/state.js';
 import { diagnosticsLines, diagnosticsPath, writeHostDiagnostics, type DiagnosticsSnapshot } from '../src/daemon/host-diagnostics.js';
 import { hostShimDigest } from '../src/host-shim.js';
 import { readHostReadings } from '../src/hosts.js';
-import { launchTrialRun, trialRunsDirectory, type TrialRunSpec } from '../src/merge-writer/trial-run.js';
+import { launchTrialRun, stopTrialRun, trialRunsDirectory, type TrialRunSpec } from '../src/merge-writer/trial-run.js';
 import { readRunMeta, runAlive } from '../src/runner/pi.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { freePort } from './helpers/http-server.js';
@@ -75,12 +75,13 @@ async function install() {
 }
 
 /** A detached merge trial launched by the real launcher; its process is a stand-in that runs a test (and, asked, an e2e serve) under it. */
-async function trial(root: string, key: string, serve: number | null) {
+async function trial(root: string, key: string, serve: number | null, ignoresTerm = false) {
   const standIn = join(root, '..', `trial-stand-in-${key}.mjs`);
   writeFileSync(standIn, `import { spawn } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 spawn(process.execPath, ['-e', 'setInterval(() => {}, 1e6)', '--', '--test'], { stdio: 'ignore' });
 ${serve ? `spawn(process.execPath, ['-e', "require('node:http').createServer((q, r) => r.end('ok')).listen(${serve}, '127.0.0.1')", 'scripts/e2e-serve.mjs'], { stdio: 'ignore' });` : ''}
+${ignoresTerm ? "process.on('SIGTERM', () => {});" : ''}
 writeFileSync(process.argv[2] + '/stand-in-ready', '');
 setInterval(() => {}, 1e6);
 `);
@@ -164,4 +165,20 @@ test(`${proof} — each trial host's load and running trial containers with age 
   await f.cycle();
   const out = await runCliIn(root, ['lead', 'diagnose']);
   assert.match(out, new RegExp(`^Host gy-compute@build1: load 3.25 on \\d+ cores, shim ${short(hostShimDigest)}, 1 trial container mainworks-trial-gy4833-0 (?:4|5|6)m$`, 'm'), out);
+});
+
+test('unit:lead-diagnose-skips-stopped-trials — a cancelled trial whose process has exited is neither listed in flight nor reported as a fault', async () => {
+  const { root, f, snapshot } = await install();
+  // A trial that outlives SIGTERM is SIGKILLed with its shell, so the cancel leaves stopped.json and no exit.
+  const cancelled = await trial(root, 'GY-4', null, true);
+  await stopTrialRun({ directory: cancelled.directory }, []);
+  await until('the cancelled trial process to exit', () => !runAlive(readRunMeta(cancelled.directory)!), 20_000);
+  assert.ok(existsSync(join(cancelled.directory, 'stopped.json')), 'the cancel recorded stopped.json');
+  assert.ok(!existsSync(join(cancelled.directory, 'result.json')) && !existsSync(join(cancelled.directory, 'exit')), 'the cancelled run wrote no result or exit');
+
+  await f.cycle();
+  const out = await runCliIn(root, ['lead', 'diagnose']);
+  assert.doesNotMatch(out, new RegExp(cancelled.id), out);
+  assert.deepEqual(snapshot().trials, [], out);
+  assert.deepEqual(snapshot().faults.filter(fault => fault.startsWith('Trial run')), [], out);
 });

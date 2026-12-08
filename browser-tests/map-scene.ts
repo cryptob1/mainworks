@@ -198,6 +198,10 @@ export const noSideScroll = async (page: Page, label: string) => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${label} scrolls sideways`).toBeLessThanOrEqual(0);
 };
 
+/** GY-5330: the roads the scene draws now (the rest are folded away until an end is hovered or selected), and the buildings it names on the whole base. */
+export const shownRoads = (page: Page): Promise<string[]> => page.locator('[data-map-canvas] [data-road]:not([data-shown="false"])').evaluateAll(nodes => nodes.map(node => node.getAttribute('data-road') ?? '').sort());
+export const mainBuildings = (page: Page): Promise<string[]> => page.locator('[data-map-canvas] [data-building][data-main="true"]').evaluateAll(nodes => nodes.map(node => node.getAttribute('data-building') ?? '').sort());
+
 /** The roads the knowledge base states, one per pair of buildings: how many links it carries and whether any is inferred. */
 export function expectedRoads(edges: readonly { from: string; to: string; confidence: string }[]): SceneState['roads'] {
   const roads = new Map<string, { road: string; links: number; confidence: string }>();

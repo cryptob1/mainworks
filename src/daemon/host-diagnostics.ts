@@ -105,7 +105,7 @@ export async function collectDiagnostics(input: { root: string; baseBranch: stri
   const processes = readProcesses(), faults: string[] = [];
   const trials = (() => { try { return readdirSync(trialRunsDirectory(input.root)); } catch { return []; } })().flatMap(id => {
     const directory = join(trialRunsDirectory(input.root), id);
-    if (existsSync(trialRunFiles(directory).result) || existsSync(runFiles(directory).exit)) return [];
+    if (existsSync(trialRunFiles(directory).result) || existsSync(runFiles(directory).exit) || existsSync(runFiles(directory).stopped)) return [];
     let spec: { key?: string; head?: string; startedAt?: string; trialHost?: string };
     try { spec = JSON.parse(read(trialRunFiles(directory).spec)); } catch { return []; }
     const meta = readRunMeta(directory), alive = !!meta && runAlive(meta);

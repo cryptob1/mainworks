@@ -19,6 +19,7 @@ import { loadProjectDelivery, parseProjectDelivery } from '../model-boundary/pro
 import { previewable, type PreviewableApplication } from '../project-applications.js';
 import { isPlaceholderServe, onboardingCaseId, placeholderServeRefusalFor } from '../model/onboarding-work.js';
 import { commandApplication, serveHead, ServeCommandError, type CommandApplication, type ServedApplication } from './serve-head.js';
+import { legacyPrefix } from '../../bin/legacy-names.mjs';
 
 /** GY-5301: the failing step of a case the run never started: another required case failed first, or the run's budget ran out (`cancelled`). */
 export const neverRanStep = (stoppedBy?: string | null) => stoppedBy ? `the run stopped at required case ${stoppedBy}` : 'the case never ran';
@@ -222,13 +223,13 @@ export async function runTrialE2eGroup(target: ServedApplication, proofs: readon
   const left = () => Math.max(1_000, endsAt - Date.now());
   const loadBefore = loadavg()[0] ?? 0;
   let served: Served | null = null;
-  // The cases' bearer token, handed to a serve command as MAINWORKS_E2E_TOKEN so the head it serves can accept it.
+  // The cases' bearer token, handed to a serve command as MAINWORKS_E2E_TOKEN and beside it under the former prefix (GY-5333), so the head it serves accepts it under either name.
   const token = `trial-${randomUUID()}`;
   try {
     if (origin) served = { origin, close: async () => {} };
     else {
       // The cases' token reaches the head's processes, so a serve command's application can accept it.
-      const serving = serveHead(input.worktree, target, { sha: input.mergeSha, env: { ...input.env, MAINWORKS_E2E_TOKEN: token }, budgetMs: left(), wrapper: input.wrapper, log: input.log,
+      const serving = serveHead(input.worktree, target, { sha: input.mergeSha, env: { ...input.env, MAINWORKS_E2E_TOKEN: token, [`${legacyPrefix}_E2E_TOKEN`]: token }, budgetMs: left(), wrapper: input.wrapper, log: input.log,
         outputFile: join(input.scratch, serveOutputName(target.id, input.mergeSha)), scratch: join(input.scratch, `compose-${target.id}`), project: composeProjectName(`trial-e2e-${target.id}`, input.mergeSha) });
       // Whatever started is closed whatever happened while it came up: `served` holds it first.
       served = { origin: '', close: serving.close, ended: serving.ended };

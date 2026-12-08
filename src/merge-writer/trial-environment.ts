@@ -26,7 +26,8 @@ import { checkServiceVariables, startCheckServices, tcpAcceptProbe, type CheckSe
 import { diskFloorBytes, gateTrialKey, trialLoad, trialStartOwner } from './trial-load.js';
 import { setting } from '../setting.js';
 import { stateDirectory } from '../install/layout.js';
-import { type TrialAttempt, errorMessage, networkPoolFault, type Ended } from './trial-log.js';
+import { errorMessage, networkPoolFault, type Ended } from './trial-log.js';
+import { type TrialAttempt } from './trial-attempt-log.js';
 import type { TrialRun } from './trial.js';
 import { mergeGateSchema } from '../model-boundary/delivery-policy.js';
 import { configFile, configPath, readConfig } from '../model/repository-policy.js';

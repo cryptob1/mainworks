@@ -14,17 +14,24 @@ import { defaultChildRun } from './child-runner.js';
 export const onboardingCase = 'onboarding-time-measured';
 
 /** The brief's bound: a first merge slower than this files an item. */
-const onboardingLimitMinutes = 15;
+const onboardingLimitMinutes = 10;
 
 /** One daily onboarding run: seconds from connect to first merge, and each step that needed a hand fix. */
 export interface OnboardingRun { at: string; commit: string; /** Absent on historical runs. */ seconds?: number; minutes: number; result: 'passed' | 'failed'; handFixes: string[];
   /** GY-4215: the same run with one real Builder account in place of the stand-in; absent when the install has none to run. */
   realBuilder?: OnboardingRun }
 
-/** Why a run files an item — a hand fix or a first merge over the limit — or null when it needs none. */
+/** Why one run files an item — a hand fix, a failed run or a first merge over the limit — or null when it needs none. */
+const failureOf = (run: OnboardingRun, merge: string): string | null => {
+  if (run.handFixes.length) return `${merge} needed a hand fix: ${run.handFixes.join('; ')}`;
+  if (run.result === 'failed') return `${merge} failed`;
+  return run.minutes > onboardingLimitMinutes ? `${merge} took ${run.minutes} minutes, over ${onboardingLimitMinutes}` : null;
+};
+
+/** Why a daily run files an item — the stand-in's and the real Builder's (GY-5337), whichever failed — or null when it needs none. */
 export function onboardingFailure(run: OnboardingRun): string | null {
-  if (run.handFixes.length) return `the first merge needed a hand fix: ${run.handFixes.join('; ')}`;
-  return run.minutes > onboardingLimitMinutes ? `the first merge took ${run.minutes} minutes, over ${onboardingLimitMinutes}` : null;
+  const reasons = [failureOf(run, 'the first merge'), run.realBuilder && failureOf(run.realBuilder, "the real Builder's first merge")].filter(reason => reason);
+  return reasons.length ? reasons.join('; ') : null;
 }
 
 /**

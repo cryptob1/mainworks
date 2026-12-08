@@ -11,7 +11,7 @@ import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { checkBuilderList } from './builder-ui-preflight';
 import { openLivePlane, signInWithLink } from './signed-in';
 import { knowledgeOf, mainworksOnlyNames, pointRepositoryRoot, storeRepository, warehouseRepository } from './map-world';
-import { clickBuilding, expectedRoads, hoverBuilding, noSideScroll, sceneState, expectLabelsPlaced, webglRefusedAtFirstAsk, wholeBase } from './map-scene';
+import { clickBuilding, expectedRoads, hoverBuilding, mainBuildings, noSideScroll, sceneState, expectLabelsPlaced, webglRefusedAtFirstAsk, wholeBase } from './map-scene';
 
 // e2e:map-3d-generic-repos — GY-5117 AC-2. Repositories that are not this one, in another language and
 // layout (Python services started from their own directories and plain packages), through a real
@@ -106,7 +106,9 @@ test('e2e:map-3d-generic-repos — a Python store draws its own districts and bu
     // Every district's sign shows, nothing overlaps, and the page does not scroll sideways.
     const tags = await apart(page, 'the store at 1280');
     expect(tags.filter(tag => tag.kind === 'district').map(tag => tag.id).sort()).toEqual(districts.map(entry => entry.id).sort());
-    expect(tags.filter(tag => tag.kind === 'building')).toEqual([]);
+    // GY-5330: only each district's largest buildings are named on the whole base.
+    const main = new Set(await mainBuildings(page));
+    for (const tag of tags.filter(tag => tag.kind === 'building')) expect(main.has(tag.id), `${tag.text} is one of its district's largest`).toBe(true);
     await page.screenshot({ path: join(shots, 'store-1280x800.png'), fullPage: true });
     await noSideScroll(page, 'the store at 1280');
 

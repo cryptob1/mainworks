@@ -18,8 +18,10 @@ type Cause = 'heavy-job slot wait' | 'heat wait' | 'host verification timeout' |
 
 /** A blocker that names a person's decision or a fault of the change is never the loop's. */
 const notEnvironment = /\b(human|person|owner|operator|approv|credential|login|token|password|assert|AssertionError|TS\d{4}|type ?error|syntax ?error|test(s)? failed|failing test|build (error|failed)|criteri)/i;
+/** The CLI's refusal when its release and the server's differ (src/cli/context.ts versionSkewMessage). */
+export const cliServerSkew = /CLI (commit )?\S+ and server (commit )?\S+ differ/i;
 const causes: [Cause, RegExp][] = [
-  ['CLI/server commit mismatch', /CLI (commit )?\S+ and server (commit )?\S+ differ/i],
+  ['CLI/server commit mismatch', cliServerSkew],
   ['unwritable worktree', /\b(EACCES|EROFS|EPERM|read-only file system|not writable|unwritable)\b/i],
   ['heavy-job slot wait', /heavy-job slot|verification slot|\bslot (wait|timeout|timed out)|waiting for a (trial |worker )?slot/i],
   ['heat wait', /too hot|\bheat\b|CPU pressure|°C|celsius/i],

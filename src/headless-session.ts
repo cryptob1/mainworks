@@ -30,6 +30,7 @@ import { stateDirectory } from './install/layout.js';
 import { remoteFallbackExit, remoteRuntimes } from './remote-session.js';
 import type { LoginHomeHandover } from './fleet.js';
 import { loginHomeRunPrefix } from './login-home.js';
+import { legacyPrefix } from '../bin/legacy-names.mjs';
 
 /** One child run: command line, cwd/env and run directory on disk; returns stdout or throws why it failed. */
 export type HeadlessExec = (command: string, args: string[], options: { cwd: string; env: Record<string, string>; timeoutMs: number; signal: AbortSignal; run: string; detached: AbortSignal; stdin?: string; transcript?: string }) => Promise<string>;
@@ -422,7 +423,9 @@ export async function startHeadlessWorker(input: HeadlessWorker): Promise<{ id: 
   const id = randomUUID(), directory = resolve(workerRunsDirectory(input.root), id);
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   // GY-5069: the mark rides to the supervisor, which hands it to the agent alone; its own startup calls carry none.
-  const env = runEnvironment(process.env, { ...launch.environment, MAINWORKS_RUN_LOG: join(directory, runLogName), MAINWORKS_AGENT_CLI_MARK: cliCallMark(input.directory, input.root, input.epoch), MAINWORKS_E2E_SERVE_PORT: String(await freePort()) });
+  // GY-3584's own port rides under the former prefix as well, so a branch cut before GY-5025's rename serves on it too.
+  const servePort = String(await freePort());
+  const env = runEnvironment(process.env, { ...launch.environment, MAINWORKS_RUN_LOG: join(directory, runLogName), MAINWORKS_AGENT_CLI_MARK: cliCallMark(input.directory, input.root, input.epoch), MAINWORKS_E2E_SERVE_PORT: servePort, [`${legacyPrefix}_E2E_SERVE_PORT`]: servePort });
   const request = input.session ? input.prompt : launch.request;
   const { stdin, promptFile } = promptDelivery(launch, request, directory);
   const remoteBase = input.remote && stdin === undefined && !promptFile

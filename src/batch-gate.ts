@@ -274,15 +274,18 @@ function boundCases(record: Pick<GateRecord, 'merges'>, landings: readonly Serve
     landing.item?.criteria.flatMap(criterion => criterion.proofs.filter(proof => proof.startsWith('e2e:')).map(proof => ({ id: proof.slice(4), item: landing.item!.key }))) ?? []);
 }
 
-/** Checks one batch's verdict waits for: the build and the bound and core E2E cases, skipping deleted bound cases with one note; the rest is the post-verify sweep's. */
-export async function gateChecks(ports: Pick<GatePorts, 'catalog' | 'core'>, record: Pick<GateRecord, 'merges' | 'notes'>, tip: string, landings: readonly ServeLanding[]): Promise<string[]> {
+const pageGuardCase = 'page-guard';
+
+/** Checks one batch's verdict waits for: the build, the bound and core E2E cases, and page-guard when the batch changes web/, skipping deleted bound cases with one note; the rest is the post-verify sweep's. */
+export async function gateChecks(ports: Pick<GatePorts, 'catalog' | 'core'>, record: Pick<GateRecord, 'merges' | 'notes'>, tip: string, landings: readonly ServeLanding[], files: readonly string[] = []): Promise<string[]> {
   const catalog = await ports.catalog(tip), bound: string[] = [];
   if (record.notes?.length) record.notes = record.notes.filter(note => !isSkippedCaseNote(note));
   for (const { id, item } of boundCases(record, landings)) {
     if (catalog.includes(id)) bound.push(id);
     else setGateNote(record, id, `${item} bound this case; it is gone from the catalog, so the gate skips it`);
   }
-  const cases = [...new Set([...bound, ...await ports.core(tip)])];
+  const webGuard = files.some(file => file.startsWith('web/')) && catalog.includes(pageGuardCase) ? [pageGuardCase] : [];
+  const cases = [...new Set([...bound, ...await ports.core(tip), ...webGuard])];
   return ['build', ...cases.map(id => `e2e:${id}`)];
 }
 
@@ -330,7 +333,7 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
   const at = () => iso(ports.now());
   const landings = await ports.landings(verified, tip), files = adopted?.files?.length ? adopted.files : await ports.files(verified, tip);
   let reverting: NonNullable<GateRecord['culprit']> | null = null;
-  const cut = adopted?.checks?.length ? adopted.checks : await gateChecks(ports, record, tip, landings);
+  const cut = adopted?.checks?.length ? adopted.checks : await gateChecks(ports, record, tip, landings, files);
   // GY-4960: with the owner's gateSmoke=off, the shared smoke is left out of the batch's checks, and the outcome says so; a batch adopted after a restart keeps the list it was cut with.
   const smokeOff = adopted ? !!adopted.smokeOff : ports.runsSmoke?.() === false && cut.includes(smokeProof), checks = smokeOff && !adopted ? cut.filter(id => id !== smokeProof) : cut;
   // GY-5284: a revert that timed out keeps its verdict — a run on a tip that still holds the culprit's merge starts with that revert.

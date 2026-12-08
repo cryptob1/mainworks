@@ -357,7 +357,7 @@ export async function runTests(options: RunOptions = {}): Promise<RunResult> {
       [hostAccountsVariable]: join(dataHome, 'host-accounts'),
       // GY-3753: each browser run builds and serves its own bundle, removed with its scratch root.
       ...(options.browser ? { MAINWORKS_BROWSER_DIST: options.environment?.MAINWORKS_BROWSER_DIST ?? join(scratch, 'browser-dist') } : {}),
-      ...(options.environment?.MAINWORKS_PLAYWRIGHT_NO_WEBSERVER ? { MAINWORKS_PLAYWRIGHT_NO_WEBSERVER: options.environment.MAINWORKS_PLAYWRIGHT_NO_WEBSERVER } : {}) };
+      ...((options.environment ?? process.env).MAINWORKS_PLAYWRIGHT_NO_WEBSERVER ? { MAINWORKS_PLAYWRIGHT_NO_WEBSERVER: (options.environment ?? process.env).MAINWORKS_PLAYWRIGHT_NO_WEBSERVER } : {}) };
     const environment = isolatedTestEnvironment(options.environment ?? process.env, { ...set, COMPILED_LAUNCH_TESTS: '{}' });
     // The tail suites share this graph; compile it once per run, like the CLI entries above. A launch test is a
     // name on this line or one declared in tests/helpers/compiled-launch-tests.d/ (GY-4571): a new launch test

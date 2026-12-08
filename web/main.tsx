@@ -220,18 +220,67 @@ function App() {
   // GY-5214: which read the history came from, so a page that counts it (Goals) waits for its own read.
   const historyRead = selected ? 'work-snapshot?view=details' : `work-snapshot?view=closed${view === 'workers' ? '&sessions=recent' : ''}`;
   const [historyFrom, setHistoryFrom] = useState<string | null>(null);
+  const needsHistory = Boolean(status && counts && (selected || palette || ['workers', 'releases', 'needs-you', 'lead', 'goals'].includes(view)));
+  const historyInFlight = useRef<string | null>(null);
+  const historyReread = useRef(false);
+  const historyRun = useRef(0);
+  const [historyTick, setHistoryTick] = useState(0);
+  useEffect(() => () => { historyRun.current++; historyInFlight.current = null; historyReread.current = false; }, []);
   useEffect(() => {
     if (!connected) return;
-    if (!status || !counts || (!selected && !palette && !['workers', 'releases', 'needs-you', 'lead', 'goals'].includes(view))) { setHistorical([]); setHistoryFrom(null); return; }
-    let active = true; const epoch = sessionEpoch.current;
-    void api(historyRead).then(result => { if (active && epoch === sessionEpoch.current) { setHistorical(result.work); setHistoryFrom(historyRead); } }, error => {
-      if (!active || epoch !== sessionEpoch.current) return;
+    if (!needsHistory) {
+      historyRun.current++;
+      historyInFlight.current = null;
+      historyReread.current = false;
+      setHistorical([]);
+      setHistoryFrom(null);
+      return;
+    }
+    if (historyInFlight.current === historyRead) {
+      historyReread.current = true;
+      return;
+    }
+    const run = ++historyRun.current;
+    const epoch = sessionEpoch.current;
+    const target = historyRead;
+    const loadSelected = Boolean(selected);
+    historyInFlight.current = target;
+    historyReread.current = false;
+    const loadHistory = async () => {
+      if (loadSelected) {
+        const result = await api(target);
+        return result.work as Work[];
+      }
+      const all: Work[] = [];
+      let cursor = 0;
+      for (;;) {
+        const result = await api(`${target}&cursor=${cursor}&pageSize=500`);
+        if (run !== historyRun.current || epoch !== sessionEpoch.current) return null;
+        if (Array.isArray(result.work)) all.push(...result.work);
+        if (!result.hasMore || typeof result.nextCursor !== 'number' || result.nextCursor <= cursor) break;
+        cursor = result.nextCursor;
+      }
+      return all;
+    };
+    void loadHistory().then(rows => {
+      if (run === historyRun.current && epoch === sessionEpoch.current && rows) {
+        setHistorical(rows);
+        setHistoryFrom(target);
+      }
+    }, error => {
+      if (run !== historyRun.current || epoch !== sessionEpoch.current) return;
       // History reads share the polling connection state; a failed read is not a second banner.
       if (error.status >= 500 || error instanceof TypeError) { setConnected(false); setError(RECONNECTING); }
       else setError(error.message);
+    }).finally(() => {
+      if (run !== historyRun.current) return;
+      historyInFlight.current = null;
+      if (historyReread.current) {
+        historyReread.current = false;
+        setHistoryTick(t => t + 1);
+      }
     });
-    return () => { active = false; };
-  }, [view, !!status, connected, api, counts?.delivered, counts?.closed, selected, palette, selected ? observedAt : null]);
+  }, [historyRead, needsHistory, connected, api, counts?.delivered, counts?.closed, selected, selected ? observedAt : null, historyTick]);
   const pageWork = selected && historical.length ? historical : [...work, ...historical.filter(w => !work.some(o => o.id === w.id))];
   const item = useOpenedWork(work, selected, token, api, sessionEpoch, setError, observedAt);
   async function action(id: string, command: string, data: unknown = {}) { const epoch = sessionEpoch.current; setBusy(true); try { await api(`work/${id}/${command}`, data); if (epoch !== sessionEpoch.current) return; await refresh(epoch); } catch (e) { if (epoch === sessionEpoch.current) setError((e as Error).message); } finally { if (epoch === sessionEpoch.current) setBusy(false); } }

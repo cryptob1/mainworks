@@ -2,7 +2,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { runChild } from '../child-runner.js';
 import { releaseUnderFailure, registeredReworkHead, reserveReleasingHold, workspaceFailure } from '../master/branch-release.js';
@@ -86,7 +86,11 @@ export async function createWorktree(context: CliContext, work: any) {
     await mkdir(resolve(stateDirectory(root), 'worktrees'), { recursive: true });
     if (exists) reclaimed = reclaimBranchHolders(root, branch, path, work, now, { checkouts: !!work.submission });
     for (const entry of reclaimed) console.error(`Reclaimed ${entry.path}, which held ${branch}${entry.epoch !== null ? ` for ${entry.key} epoch ${entry.epoch}` : ''}: ${entry.action}`);
-    if (!released?.reused) await gitOrThrowAsync(exists ? ['worktree', 'add', path, branch] : ['worktree', 'add', '-b', branch, path, startPoint], root);
+    if (!released?.reused) {
+      // GY-5326: a directory a crashed attempt left at the path, which git no longer lists as a worktree, would fail the add below (GY-5025 epoch 17). It is the host's leftover, so it goes first; a directory git does list is a worktree and is never touched.
+      if (existsSync(path) && !(await gitOrThrowAsync(['worktree', 'list', '--porcelain', '-z'], root)).split('\0').some(field => field.startsWith('worktree ') && resolve(field.slice(9)) === resolve(path))) await rm(path, { recursive: true, force: true });
+      await gitOrThrowAsync(exists ? ['worktree', 'add', path, branch] : ['worktree', 'add', '-b', branch, path, startPoint], root);
+    }
     if (work.submission) await gitOrThrowAsync(['-C', path, 'reset', '--hard', startPoint]);
   }
   catch (error) { await workspaceFailure(mutate, epoch, error); } // GY-860: the host failed, not the attempt

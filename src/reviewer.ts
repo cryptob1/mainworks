@@ -55,6 +55,7 @@ import { endRegistrySessionById } from './master/registry-slot.js';
 import { stateDirectory } from './install/layout.js';
 import { remoteSessionHost } from './remote-session.js';
 import { freePort } from './serve-app.js';
+import { legacyPrefix } from '../bin/legacy-names.mjs';
 import { containedStepOf, type ContainedStepInput } from './model/contained-step.js';
 import { postContainedStepFailure, preparedContainedStepPayload } from './contained-failure-client.js';
 import { recentReviewSnapshot, type ReviewSnapshot } from './review-snapshot.js';
@@ -229,7 +230,7 @@ export function serveStarter(serve: E2eServe, url: string, port: string, build: 
   const quote = (word: string) => `'${word.replace(/'/g, "'\\''")}'`;
   return ['sh', '-c', `command=$0 url=$1 seconds=$2; shift 2
 ${build ? `${build.map(quote).join(' ')} >&2 || exit 1
-` : ''}PORT=${port} MAINWORKS_SERVE_PORT=${port} MAINWORKS_E2E_SERVE_PORT=${port} setsid sh -c "$command" </dev/null >&2 & served=$!
+` : ''}PORT=${port} MAINWORKS_SERVE_PORT=${port} MAINWORKS_E2E_SERVE_PORT=${port} ${legacyPrefix}_E2E_SERVE_PORT=${port} setsid sh -c "$command" </dev/null >&2 & served=$!
 trap 'kill -TERM -"$served" 2>/dev/null; wait "$served" 2>/dev/null' EXIT
 trap 'exit 143' HUP INT TERM
 node -e ${quote(wait)} "$url" "$seconds" >&2 || exit 1
@@ -553,8 +554,9 @@ export async function launchReview(root: string, work: Work, profileName: string
                 // A snapshot that cannot be taken is the review's environment failing, never the head's: could not run, and another reviewer is tried.
                 const snapshot = realData ? await recentReviewSnapshot(root, config.repository, run)
                   .catch(async error => { await couldNotRun(`the snapshot of the install's database for ${binding.key}'s review could not be taken: ${errorMessage(error)}`); throw error; }) : null;
+                // GY-5333: the snapshot and the repository root ride under MAINWORKS_ beside the former prefix, so a head's serve reads them before and after GY-5025's rename.
                 const served = await serveReviewHead({ root, id, worktree: checkout.worktree, serve: declared, refuseTurn: dependencies.refuseServeTurn,
-                  env: snapshot ? { ...env, MAINWORKS_E2E_SNAPSHOT: snapshot.directory, MAINWORKS_E2E_REPOSITORY_ROOT: root } : env });
+                  env: snapshot ? { ...env, MAINWORKS_E2E_SNAPSHOT: snapshot.directory, MAINWORKS_E2E_REPOSITORY_ROOT: root, [`${legacyPrefix}_E2E_SNAPSHOT`]: snapshot.directory, [`${legacyPrefix}_E2E_REPOSITORY_ROOT`]: root } : env });
                 return { ...served, snapshot };
               };
               if (host) {

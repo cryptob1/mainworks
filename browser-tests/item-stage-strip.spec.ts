@@ -53,28 +53,32 @@ test('e2e:item-stage-strip — Built, Reviewed, Queued, Merged, then Verified by
       await page.evaluate(hash => { location.hash = hash; }, `#${key}`);
       return page.getByRole('region', { name: 'Pipeline' }).locator('[data-stage]');
     };
+    // GY-5354: the seam for each late stage update — the server already holds it, so the test opens the page and
+    // waits for the page's own status and snapshot reads, which carry it, instead of racing the 5 s poll on a wall clock.
+    const read = (path: string) => page.waitForResponse(response => new URL(response.url()).pathname === `/api/${path}` && response.ok());
+    const load = async (open: () => Promise<unknown>) => { await Promise.all([read('status'), read('work-snapshot'), open()]); };
     const states = async (key: string, expected: string[]) => {
       const stages = await strip(key);
-      await expect(stages).toHaveText([/^Built/, /^Reviewed/, /^Queued/, /^Merged/, /^Verified/, /^Shipped/], { timeout: 20_000 });
-      await expect.poll(async () => await stages.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-state'))), { timeout: 20_000 }).toEqual(expected);
+      await expect(stages).toHaveText([/^Built/, /^Reviewed/, /^Queued/, /^Merged/, /^Verified/, /^Shipped/]);
+      await expect.poll(async () => await stages.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-state')))).toEqual(expected);
     };
     const noTestMerge = async () => { await expect(page.locator('body')).not.toContainText(/test merge/i); };
 
     // Merged, not yet verified: the batch gate has not run on a commit containing it.
-    await signInWithLink(page, plane.url, kept.key);
+    await load(() => signInWithLink(page, plane.url, kept.key));
     await states(kept.key, ['done', 'done', 'done', 'done', 'current', 'pending']);
     await noTestMerge();
 
     // The batch gate verifies main's tip, which contains it: Verified done, Shipped next.
     expect((await gate(null, async () => { throw new Error('nothing to revert'); })).outcome).toBe('verified');
-    await page.reload();
+    await load(() => page.reload());
     await states(kept.key, ['done', 'done', 'done', 'done', 'done', 'current']);
 
     // Main serves the verified commit: Shipped.
     const served = repo.git('rev-parse', 'HEAD'), deploy = deployRecordPath(repo.root);
     mkdirSync(dirname(deploy), { recursive: true });
     writeFileSync(deploy, JSON.stringify({ tip: served, failed: null, reason: null, at: new Date().toISOString(), repository: 'owner/project' }));
-    await page.reload();
+    await load(() => page.reload());
     await states(kept.key, ['done', 'done', 'done', 'done', 'done', 'done']);
     await noTestMerge();
 
@@ -88,7 +92,7 @@ test('e2e:item-stage-strip — Built, Reviewed, Queued, Merged, then Verified by
     });
     expect(outcome.outcome).toBe('reverted');
     expect((await work(culprit.id)).delivery).toBeUndefined();
-    await page.reload();
+    await load(() => page.reload());
     await states(culprit.key, ['done', 'done', 'done', 'done', 'failed', 'pending']);
     await noTestMerge();
     // The strip fits a phone and a laptop with no side scroll.

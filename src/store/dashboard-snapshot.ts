@@ -21,15 +21,28 @@ export function dashboardWork(work: Work): Work {
 
 // Done items come from the work index alone: their board fields and the pipeline fields the counts
 // read are stored there at write time (closed-sql.ts), so a poll never reads a done row's document.
-const closedSql = (sessions: boolean) => `SELECT ${sessions ? `i.closed || jsonb_build_object('sessions', ${recentSessionsSql(`COALESCE(i.sessions, '[]'::jsonb)`)})` : 'i.closed'} AS document FROM work_index i
-  WHERE i.stage = 'done' AND ($1::text[] IS NULL OR i.id::text = ANY($1) OR i.key = ANY($1)) ORDER BY i.number`;
+const closedSql = (sessions: boolean, paged: boolean) => `SELECT i.number, ${sessions ? `i.closed || jsonb_build_object('sessions', ${recentSessionsSql(`COALESCE(i.sessions, '[]'::jsonb)`)})` : 'i.closed'} AS document FROM work_index i
+  WHERE i.stage = 'done' AND ($1::text[] IS NULL OR i.id::text = ANY($1) OR i.key = ANY($1))${paged ? ' AND i.number > $2 ORDER BY i.number LIMIT $3' : ' ORDER BY i.number'}`;
 
-export async function dashboardSnapshot(pool: pg.Pool, options: { closed?: boolean; sessions?: boolean; after?: string | null; dayStart?: number; visible?: readonly string[]; release?: ReleaseView; liveFor?: (done: readonly Work[]) => Promise<LiveReleaseView | null> } = {}) {
+export async function dashboardSnapshot(pool: pg.Pool, options: { closed?: boolean; sessions?: boolean; after?: string | null; cursor?: number; pageSize?: number; dayStart?: number; visible?: readonly string[]; release?: ReleaseView; liveFor?: (done: readonly Work[]) => Promise<LiveReleaseView | null> } = {}) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     const visible = options.visible ?? null;
-    const closed = (await client.query(closedSql(!!options.sessions), [visible])).rows.map(r => r.document as Work);
+    const paged = !!options.closed && (options.cursor !== undefined || options.pageSize !== undefined);
+    if (paged) {
+      const cursor = options.cursor ?? 0, pageSize = options.pageSize ?? 500;
+      const rows = (await client.query(closedSql(!!options.sessions, true), [visible, cursor, pageSize + 1])).rows as { number: string; document: Work }[];
+      const now = (await client.query('SELECT statement_timestamp() AS now')).rows[0].now as Date;
+      await client.query('COMMIT');
+      const hasMore = rows.length > pageSize;
+      const slice = hasMore ? rows.slice(0, pageSize) : rows;
+      const after = options.after ? Date.parse(options.after) : Number.NaN;
+      const work = slice.map(r => r.document).filter(w => !Number.isFinite(after) || Date.parse(w.delivery?.mergedAt ?? w.closure?.at ?? w.updatedAt) >= after);
+      const nextCursor = slice.length ? Number(slice.at(-1)!.number) : cursor;
+      return { work, counts: dashboardCounts(work, now.getTime(), options.dayStart ?? new Date(now).setUTCHours(0, 0, 0, 0), options.release ?? noRelease), now: now.toISOString(), jobs: [], cursor: now.toISOString(), nextCursor, hasMore, view: 'closed' };
+    }
+    const closed = (await client.query(closedSql(!!options.sessions, false), [visible])).rows.map(r => r.document as Work);
     const open = options.closed ? [] : (await client.query(`SELECT w.document FROM work_index i JOIN work_items w ON w.id = i.id
       WHERE i.stage <> 'done' AND ($1::text[] IS NULL OR i.id::text = ANY($1) OR i.key = ANY($1)) ORDER BY i.number`, [visible])).rows.map(r => r.document as Work);
     const now = (await client.query('SELECT statement_timestamp() AS now')).rows[0].now as Date;

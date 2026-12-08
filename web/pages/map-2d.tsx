@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import type { Figure } from '../../src/architecture/overlays';
 import {
-  DOUBLE_CLICK_MS, FACTORY_ID, LABEL_HEIGHT, hoverCard, isSelected as selected, labelWidth, navigationFor, placeLabels, frameBounds, freeRegion,
+  DOUBLE_CLICK_MS, FACTORY_ID, LABEL_HEIGHT, hoverCard, isSelected as selected, labelWidth, navigationFor, placeLabels, roadShown, selectedKey, frameBounds, freeRegion,
   type Box, type MapSelection, type MapZoom, type SceneProps, type TagKind, type TagLabel, type TownBuilding, type View,
 } from './map-town';
 import { FactoryBoard, Hover } from './map-parts';
@@ -151,7 +151,8 @@ export default function MapScene2D({ town, knowledge, figures, stuck, zoom, sele
       const x = building.x, z = building.z - building.size.depth / 2 - RISE * building.size.height;
       if (building.id === selectedId) push(building.id, 'selected', 'building', x, z, building.label, 0);
       else if (building.id === hovered) push(building.id, 'hovered', 'building', x, z, building.label, 0);
-      else if (near) {
+      // GY-5330: a district's largest buildings are named on the whole base too.
+      else if (near || building.main) {
         const point = screen(x, z);
         push(building.id, 'building', 'building', x, z, building.label, Math.round((point.x - centre.x) ** 2 + (point.y - centre.y) ** 2));
       }
@@ -223,9 +224,10 @@ export default function MapScene2D({ town, knowledge, figures, stuck, zoom, sele
       onPointerDown={pointerDown} onClickCapture={swallow} onDoubleClickCapture={swallow}>
       <rect x={view.x} y={view.y} width={view.w} height={view.h} className="map-ground"/>
       <g className="map-roads">
-        {town.roads.map(road => <line key={`${road.from}->${road.to}`} className={road.confidence === 'inferred' ? 'map-road map-road-inferred' : 'map-road'}
-          data-road={`${road.from}->${road.to}`} data-links={road.links} data-confidence={road.confidence}
-          x1={road.x.from} y1={road.z.from} x2={road.x.to} y2={road.z.to} strokeWidth={0.45 + 0.14 * Math.min(4, road.links)}/>)}
+        {/* GY-5330: only the primary roads show until a building is hovered or selected. */}
+        {town.roads.map(road => { const shown = roadShown(road, [selectedKey(selection), hovered]); return <line key={`${road.from}->${road.to}`} className={road.confidence === 'inferred' ? 'map-road map-road-inferred' : 'map-road'}
+          data-road={`${road.from}->${road.to}`} data-links={road.links} data-confidence={road.confidence} data-shown={shown} display={shown ? undefined : 'none'}
+          x1={road.x.from} y1={road.z.from} x2={road.x.to} y2={road.z.to} strokeWidth={0.45 + 0.14 * Math.min(4, road.links)}/>; })}
       </g>
       {town.districts.map(lot => <g key={lot.id} data-lot={lot.id} className="map-district" style={style(lot.colour)} role="button" tabIndex={-1} aria-label={`${lot.label} district`}
         onClick={() => onNavigate({ kind: 'district', id: lot.id }, null)} onPointerEnter={() => setHovered(null)}>
@@ -281,7 +283,7 @@ function FlatBuilding({ building, colour, figures, stuck, scale, selected, hover
   const here = figures.filter(figure => figure.at === building.id);
   const markers = figures.filter(figure => figure.at !== building.id && figure.counts.some(entry => entry.building === building.id));
   const lines = here.reduce((sum, figure) => sum + 1 + (stuck[figure.key] ? 1 : 0) + (figure.previous ? 1 : 0) + (figure.contested.length ? 1 : 0), 0) + markers.length;
-  return <g data-building={building.id} data-name={building.name} data-district={building.district} data-shape={building.shape} data-lines={building.lines}
+  return <g data-building={building.id} data-name={building.name} data-district={building.district} data-main={building.main} data-shape={building.shape} data-lines={building.lines}
     data-width={w} data-depth={d} data-height={h} data-x={building.x} data-z={building.z} data-size-class={sizeClass}
     className={selected ? 'map-building selected' : hovered ? 'map-building hovered' : 'map-building'} style={style(colour)} transform={`translate(${building.x},${building.z})`}
     role="button" tabIndex={0} aria-label={`${building.name}: ${building.lines.toLocaleString('en-US')} lines`} aria-pressed={selected} {...events}>

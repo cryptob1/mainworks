@@ -214,7 +214,8 @@ test('e2e:map-knowledge-mainworks — on this repository\'s served revision the 
     // The same page at 390 px: a building's panel under the base, then the whole base with every sign legible, and nothing scrolls sideways.
     await page.setViewportSize({ width: 390, height: 844 });
     await noSideScroll(page, 'a building panel at 390');
-    expect(await minRenderedFontPx(page, '[data-tag="building"]'), 'the selected building\'s name at 390').toBeGreaterThanOrEqual(11);
+    // The view refits to the new width over a frame or two; the names are measured once it has (GY-5330: it failed 1 in 3 on main when measured mid-refit).
+    await expect.poll(() => minRenderedFontPx(page, '[data-tag="building"]'), { message: 'the selected building\'s name at 390', timeout: VERIFY_TIMEOUT_MS }).toBeGreaterThanOrEqual(11);
     await shot('src-merge-writer-390');
     await go(page, 'map');
     await expect(page.locator('[data-map-canvas]')).toHaveAttribute('data-zoom', 'campus');

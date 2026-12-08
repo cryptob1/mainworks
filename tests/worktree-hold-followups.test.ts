@@ -1,9 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { git, gitRepo } from './helpers/git-repo.js';
 import { runChild } from '../src/child-runner.js';
 import { releaseHeldBranch, releaseUnderFailure, reserveReleasingHold } from '../src/master/branch-release.js';
@@ -150,13 +149,12 @@ test('unit:worktree-hold-followups — the worktree command end to end: a held b
     assert.equal(git(sessionPath(root, 'GY-885', 1), 'rev-parse', 'HEAD'), tip, 'the new worktree is on the held branch');
     assert.equal(attached(moved), false, 'the earlier holder is detached');
 
-    // A worktree git cannot build releases the claim under a key of its own, not the reservation's.
-    await mkdir(sessionPath(root, 'GY-886', 1), { recursive: true });
-    await writeFile(join(sessionPath(root, 'GY-886', 1), 'occupied'), 'x');
+    // A worktree git cannot build releases the claim under a key of its own, not the reservation's. A registered worktree holds the path and is never removed (GY-5326).
+    git(root, 'worktree', 'add', '-q', '--detach', sessionPath(root, 'GY-886', 1), 'main');
     const failed = await run('GY-886', 1);
     assert.ok(failed.outcome instanceof Error && /Git worktree creation failed/.test(failed.outcome.message), String(failed.outcome));
     assert.deepEqual(failed.calls.map(call => [call.path.split('/').at(-1), call.requestId]), [['workspace', 'retry-1:worktree-workspace'], ['release', 'retry-1:worktree-release']]);
-    assert.ok(existsSync(resolve(sessionPath(root, 'GY-886', 1), 'occupied')));
+    assert.ok(git(root, 'worktree', 'list', '--porcelain').includes(`worktree ${sessionPath(root, 'GY-886', 1)}\n`), 'the registered worktree stays');
   } finally {
     process.chdir(previousCwd);
   }

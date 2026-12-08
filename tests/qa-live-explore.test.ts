@@ -2,8 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createServer, request as httpRequest, type ServerResponse } from 'node:http';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { inflateSync } from 'node:zlib';
 import { useTestStore } from './helpers/test-store.js';
 import { api, apiOk } from './helpers/api.js';
 import { RefusedResponse } from '../src/model/refusal.js';
@@ -20,7 +21,7 @@ import type { DaemonEffects } from '../src/daemon/effects.js';
 import { daemonStatePath } from '../src/daemon/state.js';
 import { qaWalkStep } from '../src/daemon/qa-walk.js';
 import type { selectAccount } from '../src/master/environments.js';
-import { qaWalkOnInstall } from '../src/master/goal-review.js';
+import { goalShotsTool, qaWalkOnInstall } from '../src/master/goal-review.js';
 import { herdrSubcommand, isHerdrCommand } from '../src/master/herdr.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
 import type { QaWalkInput } from '../src/qa-walk.js';
@@ -183,4 +184,72 @@ test('e2e:qa-live-explore — two deploys inside an hour that changed the Overvi
     await apiOk(url, tokenOf(admin), `work/${filed!.id}/close`, { body: { kind: 'obsolete', reason: 'The seeded read was the cause' } });
     assert.match((await status()).qa, /^1 owner-found bug this week · walker precision 0% \(0 of 1 settled filings merged as fixes\)$/);
   } finally { await dashboard.close(); }
+});
+
+/** Decodes an 8-bit RGB/RGBA PNG into a pixel reader. */
+function decodePng(bytes: Buffer) {
+  assert.deepEqual([...bytes.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10], 'valid PNG signature');
+  let width = 0, height = 0, bpp = 0;
+  const idats: Buffer[] = [];
+  for (let offset = 8; offset < bytes.length;) {
+    const length = bytes.readUInt32BE(offset), type = bytes.toString('ascii', offset + 4, offset + 8);
+    const data = bytes.subarray(offset + 8, offset + 8 + length);
+    if (type === 'IHDR') { width = data.readUInt32BE(0); height = data.readUInt32BE(4); bpp = data[9] === 6 ? 4 : 3; }
+    else if (type === 'IDAT') idats.push(data);
+    offset += 12 + length;
+  }
+  const raw = inflateSync(Buffer.concat(idats)), stride = width * bpp, pixels = Buffer.alloc(height * stride);
+  const paeth = (a: number, b: number, c: number) => { const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c); return pa <= pb && pa <= pc ? a : pb <= pc ? b : c; };
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)]!, src = y * (stride + 1) + 1, dst = y * stride;
+    for (let x = 0; x < stride; x++) {
+      const val = raw[src + x]!, left = x >= bpp ? pixels[dst + x - bpp]! : 0, up = y > 0 ? pixels[dst - stride + x]! : 0, upLeft = y > 0 && x >= bpp ? pixels[dst - stride + x - bpp]! : 0;
+      pixels[dst + x] = (filter === 0 ? val : filter === 1 ? val + left : filter === 2 ? val + up : filter === 3 ? val + ((left + up) >> 1) : val + paeth(left, up, upLeft)) & 0xff;
+    }
+  }
+  return { width, height, rgb: (x: number, y: number): [number, number, number] => [pixels[y * stride + x * bpp]!, pixels[y * stride + x * bpp + 1]!, pixels[y * stride + x * bpp + 2]!] };
+}
+
+test('e2e:qa-live-explore — 390x844 full-page capture of a tall page does not paint fixed bottom .main-nav or .version-label over mid-page content', { timeout: 120_000 }, async () => {
+  // GY-5323: mirrors the mobile bottom-chrome rules from web/style.css (.main-nav fixed bottom:0,
+  // .version-label fixed bottom:53px, .main padding-bottom:76px) with a solid green band across
+  // y=700..900 (middle of the 1600px tall page, right where fixed bottom chrome would paint).
+  const pageHtml = (tall: boolean) => `<!doctype html><html><head><style>
+    *{box-sizing:border-box}body{margin:0;background:#fff}
+    .shell-body>.main-nav{position:fixed;top:auto;bottom:0;left:0;right:0;z-index:30;height:53px;background:#0000ff;color:#fff}
+    .version-label{position:fixed;left:0;bottom:53px;z-index:25;height:22px;width:160px;background:#ff0000;color:#fff}
+    .main{padding-bottom:76px}
+    .spacer-top{height:${tall ? 700 : 200}px;background:#fff}
+    .mid-band{height:200px;background:#00c853}
+    .spacer-bottom{height:${tall ? 624 : 0}px;background:#fff}
+  </style></head><body><div class="shell"><div class="shell-body">
+    <nav class="main-nav">Overview Goals Settings</nav>
+    <main class="main"><div class="page-header"><span class="version-label">Mainworks v1.0</span></div>
+      <div class="spacer-top">Top content</div><div class="mid-band">Middle content</div><div class="spacer-bottom">Bottom content</div>
+    </main></div></div></body></html>`;
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(pageHtml(true).replace('</body>', `<script>if(location.hash==='#short'){document.querySelector('.spacer-top').style.height='200px';document.querySelector('.spacer-bottom').style.height='0px';}</script></body>`));
+  });
+  const bound = await listen(server);
+  try {
+    const scratch = await temporaryDirectory('goal-review-fixed-chrome');
+    const tokenFile = join(scratch, 'coordinator.token'), out = join(scratch, 'shots');
+    await writeFile(tokenFile, tokenOf(coordinator), { mode: 0o600 });
+    await defaultChildRun(process.execPath, [goalShotsTool, '--url', bound.url, '--token-file', tokenFile, '--explore', '--pages', 'tall,short', '--viewports', '390x844', '--out', out], { cwd: process.cwd(), timeoutMs: 90_000 });
+
+    const tallShot = decodePng(await readFile(join(out, 'goal-review-tall-390.png')));
+    assert.equal(tallShot.width, 390);
+    assert.equal(tallShot.height, 1600, 'full-page screenshot captures the 1600px tall page');
+    assert.deepEqual(tallShot.rgb(40, 780), [0, 200, 83], 'mid-page content at y=780 is not overlapped by fixed .version-label');
+    assert.deepEqual(tallShot.rgb(195, 820), [0, 200, 83], 'mid-page content at y=820 is not overlapped by fixed .main-nav');
+    assert.deepEqual(tallShot.rgb(150, 1536), [255, 0, 0], '.version-label sits at the document bottom in the bottom padding');
+    assert.deepEqual(tallShot.rgb(350, 1575), [0, 0, 255], '.main-nav sits at the document bottom');
+    assert.match(await readFile(join(out, 'goal-review-tall-390.txt'), 'utf8'), /Overview[\s\S]*Middle content/);
+
+    const shortShot = decodePng(await readFile(join(out, 'goal-review-short-390.png')));
+    assert.equal(shortShot.width, 390);
+    assert.equal(shortShot.height, 844);
+    assert.deepEqual(shortShot.rgb(350, 820), [0, 0, 255], 'on a short page that fits in the viewport, .main-nav stays at the viewport bottom');
+  } finally { server.closeAllConnections(); await bound.close(); }
 });

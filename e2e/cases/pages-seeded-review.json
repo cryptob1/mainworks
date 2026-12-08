@@ -1,7 +1,7 @@
 {
   "id": "pages-seeded-review",
   "title": "Every page an owner reads shows its seeded items, fits a phone and reads in plain words",
-  "description": "A real browser loads the seed fixture (browser-tests/ui-board.ts, plus a connected agent account, a week of usage and a declared application) and opens Home, Work, a Task page, Lead and every Settings tab (Agents, Workers, Costs, Setup, Delivery, Help) at 1440 px and 390 px. Each page shows its seeded items rather than its empty state, never scrolls sideways, and its visible text outside a closed Details fold contains none of the words trial, epoch or lease.",
+  "description": "A real browser loads the seed fixture (browser-tests/ui-board.ts, plus a connected agent account, a week of usage and a declared application) and opens Home, Work, a Task page, Lead and every Settings tab (Agents, Workers, Costs, Setup, Delivery, Help) at 1440 px and 390 px. Each page shows its seeded items rather than its empty state, never scrolls sideways, and its visible text outside a closed Details fold contains none of the words trial, epoch or lease. At 1440 px the seeded Map (a 36-package repository with 216 linked pairs) names every district and its largest buildings and draws at most 24 roads.",
   "tags": ["dashboard"],
   "target": "any",
   "required": false,

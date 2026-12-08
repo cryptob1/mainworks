@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { Figure } from '../../src/architecture/overlays';
 import {
-  DOUBLE_CLICK_MS, FACTORY_ID, WEBGL_ATTRIBUTES, hoverCard, isSelected as selected, labelWidth, navigationFor, placeLabels, shapeTop, freeRegion,
+  DOUBLE_CLICK_MS, FACTORY_ID, WEBGL_ATTRIBUTES, hoverCard, isSelected as selected, labelWidth, navigationFor, placeLabels, roadShown, selectedKey, shapeTop, freeRegion,
   type Box, type MapSelection, type SceneProps, type TagLabel,
 } from './map-town';
 import { FactoryBoard, Hover } from './map-parts';
@@ -368,21 +368,25 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
     }));
 
     // Roads: one strip per linked pair, as wide as it carries links, lighter where a link is only inferred.
+    // GY-5330: only the primary roads stand until a building is hovered or selected; the rest are folded flat (`paintRoads`).
     const roads = new THREE.InstancedMesh(geometry(new THREE.BoxGeometry(1, 0.06, 1)), material({ color: '#ffffff', roughness: 0.85 }), Math.max(1, town.roads.length));
     const matrix = new THREE.Matrix4(), quaternion = new THREE.Quaternion(), position = new THREE.Vector3(), scale = new THREE.Vector3(), colour = new THREE.Color(), up = new THREE.Vector3(0, 1, 0), tiltAxis = new THREE.Vector3(0, 0, 1);
-    town.roads.forEach((road, index) => {
-      const dx = road.x.to - road.x.from, dz = road.z.to - road.z.from, length = Math.hypot(dx, dz) || 1;
-      // The strip lies along its own z, so it turns about y until that points from one end to the other.
-      quaternion.setFromAxisAngle(up, Math.atan2(dx, dz));
-      position.set((road.x.from + road.x.to) / 2, ROAD_TOP, (road.z.from + road.z.to) / 2);
-      scale.set(0.6 + 0.16 * Math.min(4, road.links), 1, length);
-      matrix.compose(position, quaternion, scale);
-      roads.setMatrixAt(index, matrix);
-      roads.setColorAt(index, colour.set(road.confidence === 'inferred' ? theme.roadInferred : theme.road));
-    });
+    const paintRoads = (ends: readonly (string | null)[]) => {
+      town.roads.forEach((road, index) => {
+        const dx = road.x.to - road.x.from, dz = road.z.to - road.z.from, length = Math.hypot(dx, dz) || 1;
+        // The strip lies along its own z, so it turns about y until that points from one end to the other.
+        quaternion.setFromAxisAngle(up, Math.atan2(dx, dz));
+        position.set((road.x.from + road.x.to) / 2, ROAD_TOP, (road.z.from + road.z.to) / 2);
+        if (roadShown(road, ends)) scale.set(0.6 + 0.16 * Math.min(4, road.links), 1, length); else scale.set(0, 0, 0);
+        matrix.compose(position, quaternion, scale);
+        roads.setMatrixAt(index, matrix);
+        roads.setColorAt(index, colour.set(ends.some(end => end && (road.from === end || road.to === end)) ? theme.hud.accent : road.confidence === 'inferred' ? theme.roadInferred : theme.road));
+      });
+      roads.instanceMatrix.needsUpdate = true;
+      if (roads.instanceColor) roads.instanceColor.needsUpdate = true;
+    };
+    paintRoads([]);
     roads.count = town.roads.length;
-    roads.instanceMatrix.needsUpdate = true;
-    if (roads.instanceColor) roads.instanceColor.needsUpdate = true;
     scene.add(roads);
 
     // Trees: cones and rounds, never on a lot, the factory or the yard; as thick as the theme grows them.
@@ -605,7 +609,7 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
         const box = size(id, lot.label);
         labels.push({ id, kind: 'district', tag: 'district', x: anchor.x, y: anchor.y, width: box.width, height: box.height, order: lot.index });
       }
-      // A thing's name shows when it is selected or hovered; a block's, the factory's and the yard's always; a building's also once the camera is near.
+      // A thing's name shows when it is selected or hovered; a block's, the factory's and the yard's always; a district's largest buildings' always; the rest once the camera is near.
       const showing: TagLabel[] = [];
       for (const label of labels) {
         // A district's sign keeps its kind, its order and its measured size: it is placed first and always.
@@ -615,7 +619,8 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
         else if (label.id === currentHover) label.kind = 'hovered';
         else if (label.id === 'yard') { if (!latest.current.waiting) continue; label.kind = 'block'; }
         else if (!isBuilding) label.kind = 'block';
-        else if (near) label.kind = 'building';
+        // GY-5330: the largest buildings of each district are named on the whole base too.
+        else if (near || town.buildings.some(entry => entry.id === label.id && entry.main)) label.kind = 'building';
         else continue;
         Object.assign(label, size(label.id, isBuilding ? town.buildings.find(entry => entry.id === label.id)!.label : 'more'));
         label.order = Math.round((label.x - room.left - room.width / 2) ** 2 + (label.y - room.top - room.height / 2) ** 2);
@@ -640,12 +645,11 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
       boxes = next;
     };
 
-    // A selection lights the roads of what is selected, and its ring.
+    // A selection lights the roads of what is selected, and its ring; a hovered building shows and lights its own roads too.
     const highlight = (current: MapSelection) => {
-      const key = current?.kind === 'building' ? current.id : current?.kind === 'block' ? `block:${current.id}` : null;
+      const key = selectedKey(current);
       mark(selectedRing, key ? reachable.get(key) : current?.kind === 'factory' ? reachable.get(FACTORY_ID) : current?.kind === 'yard' ? reachable.get('yard') : undefined);
-      town.roads.forEach((road, index) => roads.setColorAt(index, colour.set(key && (road.from === key || road.to === key) ? theme.hud.accent : road.confidence === 'inferred' ? theme.roadInferred : theme.road)));
-      if (roads.instanceColor) roads.instanceColor.needsUpdate = true;
+      paintRoads([key, latest.current.hovered]);
       requestRender();
     };
 
@@ -787,7 +791,7 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
   // Bots and crates follow who is working and what waits, without rebuilding the town.
   useEffect(() => { world.current?.drawPeople(figures, waiting, stuck); }, [figures, waiting, stuck, town]); // eslint-disable-line react-hooks/exhaustive-deps
   // A selection's ring and roads.
-  useEffect(() => { world.current?.highlight(selection); }, [selection, town]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { world.current?.highlight(selection); }, [selection, hovered, town]); // eslint-disable-line react-hooks/exhaustive-deps
   // The side card covers the scene's right side on a wide screen: the base is kept clear of it.
   useEffect(() => { world.current?.reframe(); }, [insetRight]);
   // A click, a link or the Whole base button: the camera flies to the whole base, the selected thing, or the district's lot.
@@ -805,7 +809,7 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
   return <div ref={host} className="map-canvas" data-map-canvas data-view="3d" data-zoom={zoom.kind} data-near="false" data-camera="" data-motion={motion ? 'on' : 'off'}>
     <div ref={gl} className="map-gl"/>
     <div ref={overlay} className="map-overlay">
-      {town.buildings.map(entry => <button key={entry.id} type="button" className="map-pin" ref={pinRef(entry.id)} data-building={entry.id} data-name={entry.name} data-district={entry.district}
+      {town.buildings.map(entry => <button key={entry.id} type="button" className="map-pin" ref={pinRef(entry.id)} data-building={entry.id} data-name={entry.name} data-district={entry.district} data-main={entry.main}
         data-shape={entry.shape} data-lines={entry.lines} data-width={entry.size.width} data-depth={entry.size.depth} data-height={entry.size.height} data-x={entry.x} data-z={entry.z} data-size-class={sizeClasses[entry.id]}
         aria-label={`${entry.name}: ${entry.lines.toLocaleString('en-US')} lines`} aria-pressed={isSelected(entry.id)}
         onFocus={() => setHovered(entry.id)} onBlur={() => setHovered(null)} onClick={() => pick(entry.id)}>
@@ -835,7 +839,7 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
         style={style(entry.district)} onClick={() => pick(`block:${entry.district}`)}>{`${entry.count} more`}</button>)}
       <FactoryBoard ref={tagRef(FACTORY_ID)} lineTotal={lineTotal} stations={stations} aria-pressed={isSelected(FACTORY_ID)} data-x={town.factory.x} data-z={town.factory.z} onClick={() => pick(FACTORY_ID)}/>
       {waiting > 0 && <button type="button" className="map-tag map-sign" ref={tagRef('yard')} data-tag="yard" data-tag-id="yard" tabIndex={-1} onClick={() => pick('yard')}>{`Waiting · ${Math.min(waiting, 99)}`}</button>}
-      <span className="map-sr" aria-hidden="true">{town.roads.map(road => <span key={`${road.from}->${road.to}`} data-road={`${road.from}->${road.to}`} data-links={road.links} data-confidence={road.confidence}/>)}</span>
+      <span className="map-sr" aria-hidden="true">{town.roads.map(road => <span key={`${road.from}->${road.to}`} data-road={`${road.from}->${road.to}`} data-links={road.links} data-confidence={road.confidence} data-shown={roadShown(road, [selectedKey(selection), hovered])}/>)}</span>
       {card && <div ref={tip} className="map-tip" data-map-tooltip data-map-hover-card={card.id} role="tooltip"><Hover card={card}/></div>}
     </div>
   </div>;

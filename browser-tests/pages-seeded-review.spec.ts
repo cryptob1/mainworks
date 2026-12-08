@@ -5,6 +5,10 @@ import { costSummary } from '../src/model/token-costs';
 import { NOW } from './ui-board';
 import { openSignedIn } from './signed-in';
 import { serveXterm } from './xterm';
+import { knowledgeAt } from '../src/architecture/knowledge';
+import { PRIMARY_ROADS } from '../web/pages/map-town';
+import { knowledgeOf, tangledRepository } from './map-world';
+import { expectLabelsPlaced, expectedRoads, mainBuildings, noSideScroll, sceneState, shownRoads } from './map-scene';
 
 // GY-3714: the pages an owner reads, opened over the seed fixture (browser-tests/ui-board.ts: work in
 // every stage, a human-only request, agent sessions) plus a connected agent account, a week of usage
@@ -49,6 +53,17 @@ async function open(page: Page, id: string) {
   await expect(fact, `${id} finishes reading`).not.toHaveText(/…$/, { timeout: 15_000 });
 }
 
+// GY-5330: the seeded Map — a 36-package repository whose links would tangle the base if all were drawn.
+const seededMap = async () => {
+  const { repo, document } = await knowledgeOf(tangledRepository(), 'pages-seeded-map');
+  const knowledge = knowledgeAt(document, [], []);
+  return {
+    knowledge,
+    architecture: { repository: 'seeded/map', served: repo.head, shown: repo.head, pending: null, rolledBackFrom: null, main: repo.head, knowledge },
+    overlays: { revision: repo.head, buildings: [], figures: [], lobby: [], changed: [] },
+  };
+};
+
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
   test(`e2e:pages-seeded-review — seeded pages show their items, fit and read plainly at ${viewport.width} px`, async ({ page }) => {
     test.setTimeout(180_000);
@@ -56,7 +71,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await page.routeWebSocket(/\/api\/terminal/, () => {});
     await serveXterm(page);
     await page.setViewportSize(viewport);
-    await openSignedIn(page, { board: true, hash: '', status: { project: { delivery }, setup: { lastReview: seededPlanReview } }, routes: { 'agent-registry': fleetView(registry, NOW), costs } });
+    const map = await seededMap();
+    await openSignedIn(page, { board: true, hash: '', status: { project: { delivery }, setup: { lastReview: seededPlanReview } }, routes: { 'agent-registry': fleetView(registry, NOW), costs, architecture: map.architecture, 'architecture/overlays': map.overlays } });
     await expect(page.getByRole('heading', { name: 'Work', level: 1 })).toBeVisible({ timeout: 15_000 });
     const found: string[] = [];
     for (const [id, seeded] of pages) {
@@ -90,5 +106,22 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       for (const line of read.text.split('\n')) if (internal.test(line)) found.push(`${id}: ${line.trim()}`);
     }
     expect(found, `internal words outside Details at ${viewport.width} px`).toEqual([]);
+
+    // GY-5330 AC-2: the seeded Map at 1440 names every district and its largest buildings, and draws a bounded set of roads, not every linked pair.
+    if (viewport.width !== 1440) return;
+    await page.evaluate(() => { location.hash = 'map'; });
+    await expect(page.locator('[data-map-canvas][data-camera]')).toHaveAttribute('data-camera', /^-?[\d.]+,-?[\d.]+$/, { timeout: 15_000 });
+    await expect.poll(async () => (await sceneState(page)).buildings.length, { timeout: 15_000 }).toBe(map.knowledge.components.length);
+    const tags = await expectLabelsPlaced(page, 'the seeded Map at 1440');
+    const districts = new Set(map.knowledge.components.map(component => component.district));
+    expect(new Set(tags.filter(tag => tag.kind === 'district').map(tag => tag.id)), 'every district is named').toEqual(districts);
+    const main = await mainBuildings(page), named = tags.filter(tag => tag.kind === 'building').map(tag => tag.id);
+    expect(named.length, 'the largest buildings are named on the whole base').toBeGreaterThanOrEqual(districts.size);
+    for (const id of named) expect(main).toContain(id);
+    const roads = await shownRoads(page);
+    expect(expectedRoads(map.knowledge.edges).length, 'the seeded repository links more pairs than the base draws').toBeGreaterThan(PRIMARY_ROADS);
+    expect(roads.length, 'the Map draws roads').toBeGreaterThan(0);
+    expect(roads.length, 'the Map draws a bounded set of roads').toBeLessThanOrEqual(PRIMARY_ROADS);
+    await noSideScroll(page, 'the seeded Map at 1440');
   });
 }

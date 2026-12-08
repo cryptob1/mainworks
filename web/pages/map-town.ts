@@ -25,12 +25,17 @@ const FACTORY_GAP = 14;
 
 const clamp = (low: number, high: number, value: number) => Math.min(high, Math.max(low, value));
 
-/** A building's footprint and height from its component's lines: nothing is smaller than a hut's 3.5 by 2.4, nothing larger than 10 wide or 24 tall. */
+/** A building's footprint and height from its component's lines: nothing is smaller than a hut's 4.6 by 3.2, so it reads as a building at the whole base's zoom, nothing larger than 10 wide or 24 tall. */
 export function buildingSize(lines: number): { width: number; depth: number; height: number } {
   const root = Math.sqrt(Math.max(0, lines));
-  const width = clamp(3.5, 10, 2.6 + root / 12.5);
-  return { width, depth: width * 0.78, height: clamp(2.4, 24, 2.4 + root / 11) };
+  const width = clamp(4.6, 10, 2.6 + root / 12.5);
+  return { width, depth: width * 0.78, height: clamp(3.2, 24, 2.4 + root / 11) };
 }
+
+/** GY-5330: the buildings of a district named on the whole base — its largest — so the base reads at a glance. */
+export const MAIN_PER_DISTRICT = 2;
+/** GY-5330: the most roads the whole base draws until a building is hovered or selected: the busiest link between each pair of districts. */
+export const PRIMARY_ROADS = 24;
 
 /** The lines of the repository's largest module or library: the scale a module is large or small against. */
 export function largestModuleLines(knowledge: Pick<Knowledge, 'components'>): number {
@@ -74,6 +79,8 @@ export interface TownBuilding {
   slot: number;
   shape: Shape;
   lines: number;
+  /** GY-5330: one of its district's largest, named on the whole base. */
+  main: boolean;
   size: { width: number; depth: number; height: number };
   x: number;
   z: number;
@@ -110,6 +117,8 @@ export interface TownRoad {
   links: number;
   /** The links' confidence as the Map states it on a link: inferred when any of them is. */
   confidence: RuledEdge['confidence'];
+  /** GY-5330: drawn on the whole base: the busiest road between its two districts, among the {@link PRIMARY_ROADS} busiest such. The rest show only for a hovered or selected end. */
+  primary: boolean;
   /** The district whose block an end is, when it is one. */
   fromBlock: string | null;
   toBlock: string | null;
@@ -163,7 +172,7 @@ export function buildTown(knowledge: Knowledge, layout: ArchitectureLayout = lay
       const size = buildingSize(component.size.lines);
       const { gx, gy } = spiralCoord(slot);
       const x = gx * SLOT, z = gy * SLOT;
-      buildings.push({ id: entry.id, name: component.name, label: component.name.split('/').pop()!, district: district.id, slot, shape: shapeOf(component, largest), lines: component.size.lines, size, x, z });
+      buildings.push({ id: entry.id, name: component.name, label: component.name.split('/').pop()!, district: district.id, slot, shape: shapeOf(component, largest), lines: component.size.lines, main: byLines.indexOf(entry) < MAIN_PER_DISTRICT, size, x, z });
       anchors.set(entry.id, { key: entry.id, block: null, district: district.id, x, z });
       half = Math.max(half, Math.abs(x) + size.width / 2 + LOT_MARGIN);
       halfDepth = Math.max(halfDepth, Math.abs(z) + size.depth / 2 + LOT_MARGIN);
@@ -207,11 +216,21 @@ export function buildTown(knowledge: Knowledge, layout: ArchitectureLayout = lay
     if (!from || !to || from.key === to.key) continue;
     const [a, b] = [from, to].sort((left, right) => left.key.localeCompare(right.key));
     const key = `${a.key}->${b.key}`;
-    const road = roads.get(key) ?? { from: a.key, to: b.key, links: 0, confidence: edge.confidence, fromBlock: a.block, toBlock: b.block, x: { from: a.x, to: b.x }, z: { from: a.z, to: b.z } };
+    const road = roads.get(key) ?? { from: a.key, to: b.key, links: 0, confidence: edge.confidence, primary: false, fromBlock: a.block, toBlock: b.block, x: { from: a.x, to: b.x }, z: { from: a.z, to: b.z } };
     road.links += 1;
     if (edge.confidence === 'inferred') road.confidence = 'inferred';
     roads.set(key, road);
   }
+  // GY-5330: the whole base draws one road per pair of districts, its busiest, and only the busiest of those; a road inside a district shows on hover.
+  const districtOf = new Map([...anchors.values()].map(anchor => [anchor.key, anchor.district]));
+  const busiest = new Map<string, TownRoad>();
+  for (const road of roads.values()) {
+    const pair = [districtOf.get(road.from)!, districtOf.get(road.to)!].sort();
+    if (pair[0] === pair[1]) continue;
+    const best = busiest.get(pair.join('|'));
+    if (!best || road.links > best.links) busiest.set(pair.join('|'), road);
+  }
+  for (const road of [...busiest.values()].sort((a, b) => b.links - a.links).slice(0, PRIMARY_ROADS)) road.primary = true;
 
   // 4. The factory south of the lots and the yard beside it; then the whole base is centred on the origin.
   const minX = Math.min(...districts.map(lot => lot.x - lot.half)), maxX = Math.max(...districts.map(lot => lot.x + lot.half));
@@ -230,6 +249,12 @@ export function buildTown(knowledge: Knowledge, layout: ArchitectureLayout = lay
     bounds: { minX: left - 4 + shiftX, maxX: right + 4 + shiftX, minZ: minZ - 4 + shiftZ, maxZ: factory.z + factory.depth / 2 + 4 },
   };
 }
+
+/** GY-5330: whether a road is drawn: a primary road always, any other while one of its ends is hovered or selected (`ends`: building ids or `block:<district>`). */
+export const roadShown = (road: Pick<TownRoad, 'from' | 'to' | 'primary'>, ends: readonly (string | null | undefined)[]) => road.primary || ends.some(end => end && (road.from === end || road.to === end));
+
+/** The building or block id a selection names, for its roads. */
+export const selectedKey = (selection: MapSelection) => selection?.kind === 'building' ? selection.id : selection?.kind === 'block' ? `block:${selection.id}` : null;
 
 export type TagKind = 'district' | 'block' | 'selected' | 'hovered' | 'building';
 

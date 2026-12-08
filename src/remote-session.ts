@@ -20,6 +20,7 @@ import { noSessionSlotExit, yieldedShareLine } from './host-shim.js';
 import { expandLoginHome } from './model/login-homes.js';
 import { detectLoggedOut } from './master/runtime-prompt.js';
 import { machineSlots } from './master/verification-slots.js';
+import { markRemoteTest } from './master/local-jobs.js';
 
 export const remoteRuntimes: readonly string[] = ['claude', 'codex', 'opencode', 'cursor'];
 export const loginFiles = ['.credentials.json', '.claude.json', 'settings.json', 'auth.json', 'config.toml', 'opencode/auth.json', 'cursor/auth.json', 'cli-config.json'];
@@ -301,6 +302,8 @@ async function runOnHost(input: RemoteSession): Promise<number> {
           if (kind === 'started') { startup.clear(); agentStarted = true; if (input.account) await recordHostAccountReadiness(input.target, input.account, { ok: true }, input.hostsFile).catch(() => {}); }
           else if (kind === 'call') await relayCall(body, write);
           else if (kind === 'work') await mirror(body);
+          // GY-5324: a test run in the container keeps the attempt as a local one would (testRunIn).
+          else if (kind === 'testing') await markRemoteTest(input.worktree, JSON.parse(body) === true);
           // GY-5114: a login the lease holder's runtime refreshed goes back to the login home while the session runs.
           else if (kind === 'refresh') {
             const back = JSON.parse(body) as Record<string, string>, lh = input.loginHome;
@@ -348,6 +351,7 @@ async function runOnHost(input: RemoteSession): Promise<number> {
         ...(input.loginHome && leaseId && !borrowedReturned
           ? [() => input.loginHome!.client.release({ account: input.loginHome!.account, leaseId: leaseId! })] : []),
         () => shards.close(),
+        () => markRemoteTest(input.worktree, false),
       ],
       scratch,
     });

@@ -93,6 +93,23 @@ try {
       if (over > 0 && explore) defect(page, 'sideways_scroll', `The ${page} page scrolls ${over} px sideways at ${viewport.width} px`, name);
       // The whole page up to three screens tall, so each image stays within the control plane's 2 MB upload.
       const tall = await tab.evaluate(() => document.documentElement.scrollHeight);
+      // GY-5323: Chromium paints position:fixed bottom chrome (.main-nav, .version-label) at the first
+      // viewport's bottom across the middle of tall fullPage:true captures. Move them to document bottom
+      // for the shot so the scrollable layout shows without mid-page overlays.
+      if (tall > viewport.height) {
+        await tab.evaluate(height => {
+          for (const el of document.querySelectorAll('.main-nav, .version-label')) {
+            if (getComputedStyle(el).position !== 'fixed') continue;
+            const rect = el.getBoundingClientRect();
+            const fromBottom = window.innerHeight - rect.bottom;
+            el.style.position = 'absolute';
+            const parent = el.offsetParent && getComputedStyle(el.offsetParent).position !== 'static' ? el.offsetParent : null;
+            const offsetTop = parent ? parent.getBoundingClientRect().top + window.scrollY : 0;
+            el.style.top = `${Math.max(0, height - fromBottom - rect.height - offsetTop)}px`;
+            el.style.bottom = 'auto';
+          }
+        }, tall);
+      }
       await tab.screenshot({ path: join(out, name), fullPage: true, clip: { x: 0, y: 0, width: viewport.width, height: Math.min(tall, viewport.height * 3) } });
       await writeFile(join(out, name.replace(/\.png$/, '.txt')), await tab.evaluate(() => document.body.innerText));
       shots.push(name);

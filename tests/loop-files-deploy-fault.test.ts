@@ -34,11 +34,15 @@ useTestStore('loop-files-deploy-fault', { leaseSeconds: 7200, repository: 'crypt
   await writeFile(credentialFile, credentials[0]!.token, { mode: 0o600 });
 });
 
+// GY-5336: the reason leads with the long install command line; the stderr that names the cause comes last.
+const stderr = 'npm ERR! code ERESOLVE: could not resolve dependency peer react@19';
+const failedReason = `restart failed: Command failed: ${'npm ci --prefix /home/owner/.mainworks/cli-releases/deadbeef '.repeat(12)}\n${stderr}`;
+
 const work = async (): Promise<Work[]> => (await apiOk(url, credentials[0]!.token, 'work-snapshot') as { work: Work[] }).work;
 
 test('e2e:loop-files-deploy-fault — a deploy failing at restart is filed once as a bug with an e2e proof, and a second cycle files nothing more', async () => {
   const root = await temporaryDirectory('loop-files-deploy-fault');
-  await writeControlPlaneRecord(controlPlaneRecordPath(root), { commit: b, verified: c, verifiedSeenAt: new Date().toISOString(), failedStep: 'restart', failedReason: 'restart failed: the server did not come back', failedAt: new Date().toISOString() });
+  await writeControlPlaneRecord(controlPlaneRecordPath(root), { commit: b, verified: c, verifiedSeenAt: new Date().toISOString(), failedStep: 'restart', failedReason, failedAt: new Date().toISOString() });
   const upstream = { url, credentialFile };
   const { config, state, effects } = loopFixture({
     config: { cliPath: '/bin/mainworks', repository: 'owner/game', masterAgentName: 'mainworks-master-game', upstream },
@@ -56,6 +60,8 @@ test('e2e:loop-files-deploy-fault — a deploy failing at restart is filed once 
   const filed = (await work()).filter(item => item.title === 'Control-plane upgrade stuck at restart');
   assert.equal(filed.length, 1, 'exactly one item for the failed deploy');
   assert.equal(filed[0]!.type, 'bug');
+  assert.ok(failedReason.length > 500, 'the fixture reason is longer than the old 500-character cut');
+  assert.ok(filed[0]!.description.includes(stderr), `the filed description keeps the trailing stderr: ${filed[0]!.description}`);
   assert.ok(filed[0]!.criteria.some(criterion => criterion.proofs.some(proof => proof.startsWith('e2e:'))), 'the item carries a criterion with an e2e proof');
   assert.match(state.actions[key]!.detail, new RegExp(`Filed ${filed[0]!.key} to the upstream install`));
 

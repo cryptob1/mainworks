@@ -31,7 +31,7 @@ const declaredEntrySchema = sensitiveEntrySchema.extend({ only: z.enum(['risk', 
  * GY-2965: how a head is served for end-to-end runs in the merge writer's trial — `command` run in
  * the trial checkout until `url` answers, waited for at most `readySeconds`.
  * A `{port}` in the URL or command allocates a free port per launch, supplied as PORT,
- * MAINWORKS_SERVE_PORT and MAINWORKS_E2E_SERVE_PORT to the command. A repository that
+ * MAINWORKS_SERVE_PORT, MAINWORKS_E2E_SERVE_PORT and the former prefix's E2E_SERVE_PORT (GY-5333) to the command. A repository that
  * already declares a previewable application (delivery.applications) needs no `serve`: the trial
  * serves that application the way a preview does.
  */

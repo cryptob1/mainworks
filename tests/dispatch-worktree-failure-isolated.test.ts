@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { useTestStore } from './helpers/test-store.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
-import { gitRepo } from './helpers/git-repo.js';
+import { git, gitRepo } from './helpers/git-repo.js';
 import { AgentRegistry } from '../src/agent-registry.js';
 import { runCycle } from '../src/daemon/cycle.js';
 import { daemonEffects } from '../src/daemon/effects-production.js';
@@ -45,9 +45,9 @@ useTestStore('dispatch-worktree-failure-isolated', { leaseSeconds: 3600, credent
   root = await temporaryDirectory('coordinator', scratch);
   const bin = await temporaryDirectory('bin', scratch), home = await temporaryDirectory('home', scratch);
   ctx.engine.gitRunner = gitRunnerFor(root);
-  const { git } = await gitRepo({ root, files: { 'README.md': 'Fixture.\n' } });
-  git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
-  git('update-ref', 'refs/remotes/origin/main', git('rev-parse', 'HEAD'));
+  await gitRepo({ root, files: { 'README.md': 'Fixture.\n' } });
+  git(root, 'remote', 'add', 'origin', 'https://github.com/owner/project.git');
+  git(root, 'update-ref', 'refs/remotes/origin/main', git(root, 'rev-parse', 'HEAD'));
   process.env.PATH = `${bin}:${process.env.PATH}`;
   // GY-3627: inheriting NODE_COMPILE_CACHE lets bin/mainworks.mjs load dist/cli.mjs in-process instead of spawning a second Node per CLI call.
   process.env.NODE_COMPILE_CACHE ??= join(tmpdir(), 'node-compile-cache');
@@ -149,10 +149,10 @@ test('integration:dispatch-worktree-failure-isolated — git refuses the highest
   const state = emptyDaemonState(await loadMasterConfig(root));
   const broken = await readyItem('GY-9901', 0);
   await readyItem('GY-9902', 1);
-  // Something already sits where GY-9901's first two worktrees go, so the real `git worktree add` refuses them.
+  // A registered worktree sits where GY-9901's first two worktrees go, so the real `git worktree add` refuses them; an unregistered leftover directory would be removed (GY-5326).
   // A released attempt's epoch is never reused (GY-3905), so each retry claims the next number.
   const occupied = [1, 2].map(epoch => join(root, '.mainworks', 'worktrees', `GY-9901-${epoch}`));
-  for (const path of occupied) { await mkdir(path, { recursive: true }); await writeFile(join(path, 'left-behind.txt'), 'x\n'); }
+  for (const path of occupied) git(root, 'worktree', 'add', '-q', '--detach', path, 'HEAD');
   const attempts = () => state.launchBackoff[`claude:${broken}`]?.failures ?? 0;
 
   // Cycle 1: the first item's launch fails in git; the second launches on the free slot in the same cycle.
@@ -188,7 +188,7 @@ test('integration:dispatch-worktree-failure-isolated — git refuses the highest
   assert.deepEqual(running(), ['GY-9902', 'GY-9903']);
 
   // The workspace is repaired and the back-off over, but the worker role is full: capacity still holds the launch.
-  for (const path of occupied) await rm(path, { recursive: true });
+  for (const path of occupied) git(root, 'worktree', 'remove', path);
   skew += 121_000; await cycle(state);
   assert.deepEqual(running(), ['GY-9902', 'GY-9903']);
   assert.equal((await item('GY-9901')).lease, null);

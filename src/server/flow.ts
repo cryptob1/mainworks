@@ -4,7 +4,7 @@ import { onboardingBranch } from '../model/onboarding-work.js';
 import { unproducedManualProofs } from '../model/unproduced-attestation.js';
 import type { DeployHistoryEntry, GitRead } from '../deploy-watch.js';
 import { flowAttention, flowNumbers, flowWindows, type FlakeEvent, type FlowEvent, type FlowItem, type FlowNumbers, type FlowWindow } from '../flow-numbers.js';
-import { deriveNotMoving, isRepairItem, type HeldItem, type NotMovingItem } from '../daemon/stall-alarm.js';
+import { deriveNotMoving, isRepairItem, notMovingSubjects, type HeldItem, type NotMovingItem } from '../daemon/stall-alarm.js';
 
 interface Queryable { query: (text: string, values: unknown[]) => Promise<{ rows: any[] }> }
 export const flowKinds = ['rework', 'merge.intent', 'merge.trial', 'merge.refused', 'merge.serve-revert', 'blocked', 'unblock', 'hold', 'ready', 'complete.base-failure'];
@@ -33,6 +33,20 @@ export const flowLedgerSql = `SELECT ${columns} FROM events WHERE work_id IS NOT
   UNION ALL SELECT ${columns} FROM events WHERE created_at <= $1
     AND work_id IN (SELECT id FROM work_index WHERE merged_at > $1)
     AND kind IN ('complete.base-failure', 'merge.trial', 'merge.refused', 'merge.intent')
+  ORDER BY seq`;
+/**
+ * GY-5329: the same rows, only for the items the not-moving alarm reads (open items and the last 50
+ * finished, $3), each branch an index probe per item: whole-document rows through events_work_whole,
+ * the rest through events_work_history, whose routine-kind predicate each branch repeats so the
+ * planner may use it. The merged items' older rows are fenced (OFFSET 0) so their kind and time
+ * never select events_kind_created over all history. The window's rows of other items are never read.
+ */
+const routineFree = `NOT (kind = ANY ('{github.observed,heartbeat}'::text[]))`;
+export const notMovingLedgerSql = `SELECT ${columns} FROM events WHERE work_id = ANY($3::uuid[]) AND created_at > $1 AND payload ? 'work'
+  UNION ALL SELECT ${columns} FROM events WHERE work_id = ANY($3::uuid[]) AND ${routineFree} AND created_at > $1 AND kind = ANY($2::text[]) AND stage IS NULL
+  UNION ALL SELECT ${columns} FROM (SELECT work_id, kind, created_at, seq, stage, payload FROM events
+      WHERE work_id = ANY($3::uuid[]) AND ${routineFree} AND work_id IN (SELECT id FROM work_index WHERE merged_at > $1) OFFSET 0) events
+    WHERE created_at <= $1 AND kind IN ('complete.base-failure', 'merge.trial', 'merge.refused', 'merge.intent')
   ORDER BY seq`;
 
 /**
@@ -84,7 +98,7 @@ type Flowed = Pick<Work, 'id' | 'key' | 'title' | 'stage' | 'stageEnteredAt' | '
  * next refusal, of the same head — finds its failing tests fail on the base too. A head held for a
  * red base is refused without a trial of its own, so that refusal flags none.
  */
-export function flowItems(work: readonly Flowed[], ledger: readonly any[], attempts: Attempts = new Map(), deployed: ReadonlyMap<string, string | null> = new Map(), now = Date.now()): FlowItem[] {
+function ledgerEvents(ledger: readonly any[]): Map<string, FlowEvent[]> {
   const events = new Map<string, FlowEvent[]>(), unanswered = new Map<string, FlowEvent>();
   for (const row of ledger) {
     const list = events.get(row.work_id) ?? [];
@@ -110,6 +124,11 @@ export function flowItems(work: readonly Flowed[], ledger: readonly any[], attem
     }
     events.set(row.work_id, list);
   }
+  return events;
+}
+
+export function flowItems(work: readonly Flowed[], ledger: readonly any[], attempts: Attempts = new Map(), deployed: ReadonlyMap<string, string | null> = new Map(), now = Date.now()): FlowItem[] {
+  const events = ledgerEvents(ledger);
   // GY-5236: an item's chain is it and every item it depends on, transitively; the chain starts at the earliest filing.
   const byRef = new Map(work.flatMap(item => [[item.id, item], [item.key, item]] as const));
   const chainStarts = new Map<string, string | null>();
@@ -201,23 +220,32 @@ function numbers(items: readonly FlowItem[], now: number, releaseFlakes: readonl
 }
 
 /** The flow numbers for 6 hours, 24 hours and 7 days over `work`, and the attention line the 24 hours raise. */
-export async function readFlow(pool: Queryable, work: readonly Flowed[], now: number, live?: FlowLiveOptions): Promise<Flow & { items: FlowItem[]; notMoving: NotMovingItem[]; waitingOnPerson: NotMovingItem[]; held: HeldItem[] }> {
+export async function readFlow(pool: Queryable, work: readonly Flowed[], now: number, live?: FlowLiveOptions): Promise<Flow & { items: FlowItem[] }> {
   const [{ ledger, attempts }, deployed, onboarded] = await Promise.all([
     rows(pool, now),
     live?.deploys?.length && live.git ? resolveDeployedAt(work, live.deploys, live.git, now) : Promise.resolve(new Map<string, string | null>()),
     onboarding(pool, live?.repository, now),
   ]);
   const items = flowItems(work, ledger, attempts, deployed, now);
-  const eventsByWork = new Map(work.map((item, i) => [item.id, items[i]!.events]));
-  const stall = deriveNotMoving(work as readonly Work[], now, eventsByWork);
-  return { ...numbers(items, now, live?.releaseFlakes), onboarding: onboarded, items, ...stall };
+  return { ...numbers(items, now, live?.releaseFlakes), onboarding: onboarded, items };
 }
 
-type Stored = { at: number; work: readonly (Flowed & { reportedBy?: string })[]; flow: Flow & { items: FlowItem[]; notMoving: NotMovingItem[]; waitingOnPerson: NotMovingItem[]; held: HeldItem[] } };
-const jobs = new WeakMap<object, { last?: Stored; running?: Promise<Stored> }>();
+/** GY-5329: the not-moving alarm alone, reading the ledger rows of only the items it judges or takes stage medians from. */
+export async function readNotMoving(pool: Queryable, work: readonly Flowed[], now: number): Promise<StallReport> {
+  const ids = notMovingSubjects(work as readonly Work[]);
+  const ledger = ids.length ? (await pool.query(notMovingLedgerSql, [new Date(now - readSpanMs), flowKinds, ids])).rows : [];
+  return deriveNotMoving(work as readonly Work[], now, ledgerEvents(ledger));
+}
+
+type StallReport = { notMoving: NotMovingItem[]; waitingOnPerson: NotMovingItem[]; held: HeldItem[] };
+type Stored = { at: number; work: readonly (Flowed & { reportedBy?: string })[]; flow: Flow & { items: FlowItem[] } };
+type Job<T> = { last?: T; running?: Promise<T> };
+const jobs = new WeakMap<object, Job<Stored>>(), stallJobs = new WeakMap<object, Job<StoredStall>>();
+type StoredStall = { at: number; work: readonly { id: string; key: string }[]; stall: StallReport };
 /** Drops the stored flow so the next reader computes it again: a test that changes the ledger and reads again within the minute. */
-export const forgetFlow = (key: object) => { jobs.delete(key); };
-async function loadSharedFlow(key: object, now: number, compute: (now: number) => Promise<Stored>): Promise<Stored> {
+export const forgetFlow = (key: object) => { jobs.delete(key); stallJobs.delete(key); };
+const loadSharedFlow = (key: object, now: number, compute: (now: number) => Promise<Stored>) => loadShared(jobs, key, now, compute);
+async function loadShared<T extends { at: number }>(jobs: WeakMap<object, Job<T>>, key: object, now: number, compute: (now: number) => Promise<T>): Promise<T> {
   let job = jobs.get(key);
   if (!job) jobs.set(key, job = {});
   if (!job.running && (!job.last || now - job.last.at >= 60_000)) {
@@ -237,12 +265,12 @@ export async function sharedFlow(key: object, now: number, compute: (now: number
   const stored = await loadSharedFlow(key, now, compute);
   // A reporter sees only its own items: its numbers come from the stored histories, not a new read.
   const keys = new Set(visible([...stored.work]).map(item => item.key));
-  const { items: _items, notMoving: _nm, waitingOnPerson: _wp, held: _held, ...flow } = keys.size === stored.work.length ? stored.flow : { ...numbers(stored.flow.items.filter(item => keys.has(item.key)), stored.at), onboarding: stored.flow.onboarding, items: [], notMoving: [], waitingOnPerson: [], held: [] };
+  const { items: _items, ...flow } = keys.size === stored.work.length ? stored.flow : { ...numbers(stored.flow.items.filter(item => keys.has(item.key)), stored.at), onboarding: stored.flow.onboarding, items: [] };
   return { ...flow, asOf: new Date(stored.at).toISOString(), ageSeconds: Math.max(0, Math.round((now - stored.at) / 1000)) };
 }
-/** GY-4000: not-moving open items, human-waiting items, and held items from the same shared flow computation. */
-export async function sharedNotMoving(key: object, now: number, compute: (now: number) => Promise<Stored>,
+/** GY-4000: not-moving open items, human-waiting items, and held items; GY-5329: computed at most once a minute apart from the flow numbers. */
+export async function sharedNotMoving(key: object, now: number, compute: (now: number) => Promise<StoredStall>,
   visible: <T extends { id: string; key: string }>(items: T[]) => T[] = items => items): Promise<NotMovingReport> {
-  const stored = await loadSharedFlow(key, now, compute), keys = new Set(visible([...stored.work]).map(item => item.key));
-  return { notMoving: stored.flow.notMoving.filter(i => keys.has(i.key)), waitingOnPerson: stored.flow.waitingOnPerson.filter(i => keys.has(i.key)), held: stored.flow.held.filter(i => keys.has(i.key)), asOf: new Date(stored.at).toISOString(), ageSeconds: Math.max(0, Math.round((now - stored.at) / 1000)) };
+  const stored = await loadShared(stallJobs, key, now, compute), keys = new Set(visible([...stored.work]).map(item => item.key)), { stall } = stored;
+  return { notMoving: stall.notMoving.filter(i => keys.has(i.key)), waitingOnPerson: stall.waitingOnPerson.filter(i => keys.has(i.key)), held: stall.held.filter(i => keys.has(i.key)), asOf: new Date(stored.at).toISOString(), ageSeconds: Math.max(0, Math.round((now - stored.at) / 1000)) };
 }

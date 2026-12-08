@@ -64,6 +64,24 @@ export function warehouseRepository(): Record<string, string> {
   return files;
 }
 
+/** GY-5330: a Python repository of 36 packages in six districts, each importing six packages of other districts: dense enough that drawing every link tangles the base. */
+export function tangledRepository(): Record<string, string> {
+  const districts = ['orders', 'billing', 'catalogue', 'shipping', 'accounts', 'reports'];
+  const files: Record<string, string> = {};
+  districts.forEach((district, d) => {
+    for (let index = 0; index < 6; index++) {
+      const imports = Array.from({ length: 6 }, (_, step) => {
+        const other = districts[(d + 1 + step % 5) % districts.length]!, package_ = (index + step) % 6;
+        return `from ${other}.part_${package_} import VALUE as value_${step}\n`;
+      }).join('');
+      // Each package holds a few to a few hundred lines, so the districts' largest stand out.
+      const body = Array.from({ length: 4 + index * index * 12 }, (_, line) => `ROW_${line} = ${line}\n`).join('');
+      files[`${district}/part_${index}/__init__.py`] = `"""Part ${index} of ${district}."""\n${imports}\nVALUE = ${index}\n${body}`;
+    }
+  });
+  return files;
+}
+
 /** Names only this repository's knowledge base has; a Map of another repository never shows them. */
 export const mainworksOnlyNames = /merge-writer|model-boundary|deploy-watch|batch-gate|mainworks-master|control-plane server|web\/pages|src\/(model|master|daemon|install)/;
 

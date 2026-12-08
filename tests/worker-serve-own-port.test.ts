@@ -13,6 +13,7 @@ import { clearRuns } from '../src/runner/registry.js';
 import { freePort } from '../src/serve-app.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { until } from './helpers/until.js';
+import { legacyPrefix } from '../bin/legacy-names.mjs';
 
 // GY-3584: a worker session serving its head for its own browser tests held 127.0.0.1:4391, the
 // address mainworks.json declares, so a product review serving another item there failed with
@@ -51,6 +52,7 @@ test('integration:worker-serve-own-port — a worker session\'s e2e serve binds 
   try {
     const port = seen.MAINWORKS_E2E_SERVE_PORT;
     assert.match(port ?? '', /^\d+$/, 'the worker session carries MAINWORKS_E2E_SERVE_PORT');
+    assert.equal(seen[`${legacyPrefix}_E2E_SERVE_PORT`], port, 'the same port rides under the former prefix too, so a branch cut before GY-5025\'s rename serves on it');
     assert.notEqual(port, '4391', 'never the declared port');
     served = `http://127.0.0.1:${port}/healthz?ready`;
     await until(() => answers(served), `the worker's e2e serve answers on port ${port}`, serve.readySeconds * 1000, 500);

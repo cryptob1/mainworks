@@ -24,10 +24,12 @@ test('e2e:lead-conversation-above-fold', async ({ browser }, info) => {
     expect(snapshot.work).toHaveLength(30 + doneCount);
     // GY-5134: BROWSER_BURST_LATE_LOAD_MS holds sign-in's first snapshot past expect's 5 s, as a loaded trial host does.
     const late = Number(process.env.BROWSER_BURST_LATE_LOAD_MS ?? 0);
+    // GY-5290: LEAD_VIEWPORT_TEARDOWN_STALL_MS holds one status read in flight at each width's teardown, as a stalled route fetch on a loaded host does.
+    const stall = Number(process.env.LEAD_VIEWPORT_TEARDOWN_STALL_MS ?? 0);
     context = await browser.newContext();
     for (const width of [1280, 390]) {
       const page = await context.newPage();
-      let failRead = false, delayed = false;
+      let failRead = false, delayed = false, holdStatus: (() => void) | undefined;
       await page.setViewportSize({ width, height: 800 });
       await serveXterm(page);
       await page.routeWebSocket(/\/api\/terminal/, socket => socket.send(JSON.stringify({ type: 'hello', mode: 'control', session: { state: 'working', since: new Date().toISOString(), pane: '1' } })));
@@ -41,6 +43,7 @@ test('e2e:lead-conversation-above-fold', async ({ browser }, info) => {
         }
         if (path.endsWith('/work-snapshot') && failRead) return route.fulfill({ status: 503, json: { error: 'Read unavailable' } });
         if (path.endsWith('/status')) {
+          if (holdStatus) { const held = holdStatus; holdStatus = undefined; held(); await new Promise(resolve => setTimeout(resolve, stall)); }
           const response = await route.fetch();
           return route.fulfill({ response, json: { ...await response.json(), caretaker: { checkedAt: new Date().toISOString(), faults: [{ summary: 'Release check needs repair', view: 'lead' }] } } });
         }
@@ -96,11 +99,18 @@ test('e2e:lead-conversation-above-fold', async ({ browser }, info) => {
       failRead = false;
       await expect(page.locator('.caretaker-pill')).not.toContainText(/Reconnecting|Offline/, { timeout: 15_000 });
 
-      await page.unrouteAll({ behavior: 'wait' });
+      if (stall) {
+        const held = new Promise<void>(resolve => { holdStatus = resolve; });
+        await page.evaluate(() => { void fetch('/api/status').catch(() => {}); });
+        await held;
+        console.log(`lead-conversation-above-fold: stalled status read ${stall} ms (${width}px)`);
+      }
+      // GY-5290: a waiting unrouteAll has no timeout: one stalled route handler in flight held the old teardown until the 900 s test timeout.
+      await page.unrouteAll({ behavior: 'ignoreErrors' });
       await page.close();
     }
   } finally {
-    for (const page of context?.pages() ?? []) await page.unrouteAll({ behavior: 'wait' });
+    for (const page of context?.pages() ?? []) await page.unrouteAll({ behavior: 'ignoreErrors' });
     await context?.close().catch(() => {});
     if (child.exitCode === null) { const ended = once(child, 'exit'); child.send('stop'); await ended; }
     await rm(site, { recursive: true, force: true });
@@ -144,5 +154,5 @@ test('e2e:lead-conversation-above-fold — failed history read stays in the head
     await page.locator('[data-nav="lead"]').click();
     await expect(page.getByRole('alert')).toHaveText('History permission denied');
     await expect(page.locator('.caretaker-pill')).not.toContainText('Reconnecting');
-  } finally { await page.unrouteAll({ behavior: 'wait' }); await plane.close(); }
+  } finally { await page.unrouteAll({ behavior: 'ignoreErrors' }); await plane.close(); }
 });

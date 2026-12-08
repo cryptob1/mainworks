@@ -57,10 +57,13 @@ const faultItem = (input: { faultKey: string; title: string; description: string
 /** The bug item a failed control-plane upgrade files: one item per failed step (GY-3693). */
 export function controlPlaneUpgradeItem(record: ControlPlaneRecord) {
   const step = record.failedStep ?? 'an unknown step', verified = record.verified ?? 'an unknown commit';
+  // GY-5336: the stderr naming the cause comes after the long install command line, so keep the tail.
+  const reason = record.failedReason ?? 'no reason recorded';
+  const shownReason = reason.length > 1500 ? `…${reason.slice(-1500)}` : reason;
   return faultItem({
     faultKey: `control-plane-upgrade:${step}`,
     title: `Control-plane upgrade stuck at ${step}`,
-    description: `The daily control-plane upgrade to the verified Mainworks commit ${verified.slice(0, 12)} fails at ${step}: ${(record.failedReason ?? 'no reason recorded').slice(0, 500)}. The install keeps running ${record.commit?.slice(0, 12) ?? 'its previous version'} and retries about hourly; .mainworks/control-plane.json carries the record and master status shows it. Fix the upgrade's cause — the failed step and reason above — so the install runs the latest verified commit again.`,
+    description: `The daily control-plane upgrade to the verified Mainworks commit ${verified.slice(0, 12)} fails at ${step}: ${shownReason}. The install keeps running ${record.commit?.slice(0, 12) ?? 'its previous version'} and retries about hourly; .mainworks/control-plane.json carries the record and master status shows it. Fix the upgrade's cause — the failed step and reason above — so the install runs the latest verified commit again.`,
     proof: 'unit:control-plane-upgrade-pinned',
     repaired: { text: 'The install again runs the latest verified Mainworks commit within a day of its publishing', proof: 'manual:control-plane-current' },
     reason: 'Filed by the master loop from the control-plane update record (GY-3199)',

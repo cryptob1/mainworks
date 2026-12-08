@@ -56,11 +56,16 @@ const median = (values: number[]) => {
   return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
 };
 
+const lastFinished = (work: readonly Work[]) => work.filter(item => item.stage === 'done' && !isClosed(item))
+  .sort((a, b) => Date.parse(b.delivery?.mergedAt ?? b.observation?.mergedAt ?? b.stageEnteredAt) - Date.parse(a.delivery?.mergedAt ?? a.observation?.mergedAt ?? a.stageEnteredAt))
+  .slice(0, 50);
+/** GY-5329: the items whose events deriveNotMoving reads: every open item and the last 50 finished. */
+export const notMovingSubjects = (work: readonly Work[]): string[] =>
+  [...work.filter(item => item.stage !== 'done' && !isClosed(item)), ...lastFinished(work)].map(item => item.id);
+
 /** Median time spent in each stage over the last 50 finished items. */
 function stageMedians(work: readonly Work[], eventsByWork: ReadonlyMap<string, readonly FlowEvent[]>): Record<string, number> {
-  const finished = work.filter(item => item.stage === 'done' && !isClosed(item))
-    .sort((a, b) => Date.parse(b.delivery?.mergedAt ?? b.observation?.mergedAt ?? b.stageEnteredAt) - Date.parse(a.delivery?.mergedAt ?? a.observation?.mergedAt ?? a.stageEnteredAt))
-    .slice(0, 50);
+  const finished = lastFinished(work);
   const samples = new Map<string, number[]>();
   for (const item of finished) {
     const marks = (eventsByWork.get(item.id) ?? []).filter(e => e.stage && Number.isFinite(Date.parse(e.at))).map(e => ({ at: Date.parse(e.at), stage: e.stage! })).sort((a, b) => a.at - b.at);

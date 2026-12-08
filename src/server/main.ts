@@ -56,6 +56,7 @@ export async function main(options: MainOptions = {}) {
   let ready = false, validating = false, prepared = false, closing = false;
   let watching: ReturnType<typeof startProductionWatch> | null = null;
   let observing: ReturnType<typeof startObservationWorkers> | null = null;
+  let housekeeping: ReturnType<typeof startLedgerHousekeeping> | null = null;
   const services: typeof http.services & { readiness?: boolean } = http.services;
   services.readiness = false;
   const runStartup = async () => {
@@ -94,6 +95,8 @@ export async function main(options: MainOptions = {}) {
     // the concurrency the installation sets, whatever the rest of the tick is doing (GY-492). The
     // recorded merger picks each claim's backend: the checkout while the control plane merges, else GitHub (GY-1675).
     observing = startObservationWorkers(engine, capacity.concurrency);
+    // GY-5346: the events vacuum and ledger compaction run beside the tick too; as tick steps they held it for a minute after a deploy.
+    housekeeping = startLedgerHousekeeping(store.pool);
     console.log(`Observation workers: ${observing?.concurrency ?? 0} (database pool ${capacity.poolMax})`);
   };
   const [handle] = http.listeners('request') as ((req: IncomingMessage, res: ServerResponse) => void)[];
@@ -112,7 +115,7 @@ export async function main(options: MainOptions = {}) {
     }
     handle(req, res);
   });
-  let receiptsPrunedAt = 0, ledgerCompactedAt = 0, eventKindsMeasuredAt = 0, eventsVacuumed = false;
+  let receiptsPrunedAt = 0, eventKindsMeasuredAt = 0;
   const stopPlaneBeat = await engine.startPlaneBeat(); // the gap since the previous process ticked is on the record before the first heartbeat is answered (GY-1791)
   const reconciliation = startReconciliation(async step => {
     if (!ready) { await step('startup', () => runStartup()); if (!ready) return; }
@@ -123,11 +126,6 @@ export async function main(options: MainOptions = {}) {
     if (Date.now() - receiptsPrunedAt >= receiptPruneIntervalMs) { receiptsPrunedAt = Date.now(); await step('pruneReceipts', () => pruneReceipts(store.pool).catch(error => { console.error('receipt pruning failed', error instanceof Error ? error.message : 'unknown'); return 0; })); }
     // GY-4408: record the five largest event kinds by bytes, rows and oldest row age, at most hourly.
     if (Date.now() - eventKindsMeasuredAt >= largestEventKindsIntervalMs) { eventKindsMeasuredAt = Date.now(); await step('measureLargestEventKinds', () => measureLargestEventKinds(store.pool).catch(error => { console.error('event-kind measurement failed', error instanceof Error ? error.message : 'unknown'); return null; })); }
-    // GY-4491: once after each start, the bounded online vacuum returns what earlier rounds deleted below their vacuum thresholds.
-    if (!eventsVacuumed) { eventsVacuumed = true; await step('vacuumEvents', () => vacuumEvents(store.pool)); }
-    // Routine ledger rows past the retention window go in bounded, audited batches (store/compaction.ts); the run
-    // also expires the week-old registry kinds (GY-4005) and records what it removed for /healthz (GY-4080).
-    if (Date.now() - ledgerCompactedAt >= ledgerCompactionIntervalMs) { ledgerCompactedAt = Date.now(); await step('compactLedger', () => compactLedger(store.pool, { retentionMs: configuredLedgerRetentionMs() }).catch(error => { console.error('ledger compaction failed', error instanceof Error ? error.message : 'unknown'); return null; })); }
   }, 2000);
   http.listen(options.port ?? Number(process.env.PORT ?? 4310), options.host ?? process.env.HOST ?? '127.0.0.1', () => console.log(`Mainworks listening on port ${(http.address() as AddressInfo).port}`));
   await once(http, 'listening');
@@ -140,7 +138,7 @@ export async function main(options: MainOptions = {}) {
     closing = true;
     ready = false;
     services.readiness = false;
-    reconciliation.stop(); stopPlaneBeat(); watching?.stop(); watching = null; await observing?.stop(); observing = null;
+    reconciliation.stop(); stopPlaneBeat(); watching?.stop(); watching = null; housekeeping?.stop(); housekeeping = null; await observing?.stop(); observing = null;
     process.off('SIGTERM', shutdown); process.off('SIGINT', shutdown);
     served?.close();
     await new Promise<void>(resolve => http.close(() => resolve()));
@@ -239,6 +237,27 @@ export function startReconciliation(tick: (step: ReconciliationStep) => Promise<
     finally { running = false; tickStep = 'idle'; }
   }, intervalMs);
   return { stop: () => clearInterval(timer) };
+}
+
+/** A compaction batch holds its items' row locks until it commits and reconcile writes wait on them; 250 rows keep that well under a second. */
+export const housekeepingBatch = 250;
+
+/**
+ * Ledger housekeeping on its own timer, never as a reconciliation step (GY-5346): once after each start
+ * the bounded online vacuum returns what earlier rounds deleted below their thresholds (GY-4491), then
+ * every `intervalMs` after a round ends, routine ledger rows past retention go in bounded, audited batches
+ * (store/compaction.ts), which also expire the week-old registry kinds (GY-4005) and record the run for /healthz (GY-4080).
+ */
+export function startLedgerHousekeeping(pool: Store['pool'], intervalMs = ledgerCompactionIntervalMs) {
+  let stopped = false, timer: NodeJS.Timeout | undefined;
+  const round = async (first: boolean) => {
+    if (first) await vacuumEvents(pool);
+    if (stopped) return;
+    await compactLedger(pool, { retentionMs: configuredLedgerRetentionMs(), batch: housekeepingBatch }).catch(error => { if (!stopped) console.error('ledger compaction failed', error instanceof Error ? error.message : 'unknown'); });
+    if (!stopped) { timer = setTimeout(() => void round(false), intervalMs); timer.unref(); }
+  };
+  void round(true);
+  return { stop: () => { stopped = true; clearTimeout(timer); } };
 }
 
 /**

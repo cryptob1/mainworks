@@ -1,8 +1,8 @@
-import { legacyPrefix } from '../../bin/legacy-names.mjs';
+import { legacyName, legacyPrefix } from '../../bin/legacy-names.mjs';
 // Concern: dispatching a worker — dispatchability, the worker launch, its prompt and environment.
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { ChildProcessError, defaultChildRun } from '../child-runner.js';
 import { discover, assertRepository } from '../onboarding.js';
 import { concurrentOverlap, plannedTestFileConflicts, resourceConflicts } from '../coordination.js';
@@ -33,7 +33,8 @@ import { createLoginHomeClient, defaultLoginHomeUrl, extractRefusedLoginHome, is
 import { setting } from '../setting.js';
 import { readAttemptLaunch } from './session-resume.js';
 import { liveRun } from '../runner/registry.js';
-import { releaseOfPath, resolvedLauncher } from '../install/cli-release.js';
+import { activeCliRoot, releaseOfPath, resolvedLauncher } from '../install/cli-release.js';
+import { cliServerSkew } from '../daemon/environment-blockers.js';
 import { runTranscript } from '../model/sessions.js';
 import { detectHeadlessExhaustion } from './runtime-prompt.js';
 import { detectLoggedOut } from './logged-out.js';
@@ -58,7 +59,7 @@ import { loopAuthorEnvironment, sessionAuthorEnvironment, workerCommitterEnviron
 import { plannedComponentsDigest, type KnowledgeComponent } from '../architecture/knowledge.js';
 
 /** The launcher's own runner: the CLI as a child, and git. */
-type WorkerCommand = (command: string, args: string[], options?: { cwd?: string; env?: NodeJS.ProcessEnv; stdio?: ('ignore' | 'pipe' | 'inherit')[] }) => string | Buffer | Promise<string | Buffer>;
+export type WorkerCommand = (command: string, args: string[], options?: { cwd?: string; env?: NodeJS.ProcessEnv; stdio?: ('ignore' | 'pipe' | 'inherit')[] }) => string | Buffer | Promise<string | Buffer>;
 export type PreparedWorker = { epoch: number; path: string; base: string; branch?: string; dependencies?: SharedDependencies; reclaimed?: string[]; work?: Work };
 type WorkerPreparer = (root: string, key: string, profileName: string, run?: WorkerCommand, claimBy?: number, onClaimed?: ClaimedHook, cycle?: string) => Promise<PreparedWorker>;
 type ClaimedHook = (epoch: number) => (() => Promise<void>) | void;
@@ -560,6 +561,14 @@ export const workerCommand: WorkerCommand = async (command, args, options = {}) 
   catch (error) { if (options.stdio?.[2] === 'pipe' && error instanceof ChildProcessError && error.stderr) process.stderr.write(error.stderr); throw error; }
 };
 
+/** A launch step refused because the CLI and server releases differ: the host's fault, never the item's (GY-5353). */
+export class CliServerSkewError extends Error { readonly name = 'CliServerSkewError'; }
+/** The launcher the install's cli-current pointer serves now, for a CLI path pinned to one release; any other path reloads the pointer itself. */
+export function reloadedCli(cliPath: string) {
+  const checkout = new RegExp(`^(.*)/(?:\\.${legacyName}|\\.mainworks)/cli-releases/[0-9a-f]{6,40}/bin/[^/]+$`).exec(cliPath)?.[1];
+  return checkout ? join(activeCliRoot(checkout), 'bin', basename(cliPath)) : cliPath;
+}
+
 export function worktreeFailure(key: string, epoch: number, error: unknown, cliPath: string) {
   const stderr = typeof (error as { stderr?: unknown } | null)?.stderr === 'string' ? (error as { stderr: string }).stderr.trim() : '';
   const cli = resolvedLauncher(cliPath) ?? cliPath;
@@ -607,8 +616,11 @@ export async function prepareWorkerLaunch(root: string, key: string, profileName
   try {
     if (claim.lease?.owner !== profile.principal || claimedEpoch === null) throw new Error('Worker launcher acquired an unexpected assignment identity');
     stopKeeping = onClaimed?.(claimedEpoch);
-    const workspace = JSON.parse(String(await Promise.resolve(cli(run, ['worktree', key, String(claimedEpoch), base], ['ignore', 'pipe', 'pipe']))
-      .catch(error => { throw new Error(worktreeFailure(key, claimedEpoch, error, config.cliPath)); })));
+    // GY-5353: mid-deploy the pinned release may refuse for CLI/server skew; rerun once on the release cli-current names.
+    const worktree = (cliPath: string) => Promise.resolve(run(process.execPath, [cliPath, 'worktree', key, String(claimedEpoch), base], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] }))
+      .catch(error => { const failure = worktreeFailure(key, claimedEpoch, error, cliPath); throw cliServerSkew.test(failure) ? new CliServerSkewError(failure) : new Error(failure); });
+    const workspace = JSON.parse(String(await worktree(config.cliPath)
+      .catch(error => { if (error instanceof CliServerSkewError) return worktree(reloadedCli(config.cliPath)); throw error; })));
     if (!workspace.path || !isAbsolute(workspace.path)) throw new Error('Worker launcher did not receive an assigned workspace');
     const dependencies: SharedDependencies = await shareDependencies(root, workspace.path).catch(error => ({ shared: [], skipped: [{ name: dependencyDirectories[0], reason: failureText(error) }] }));
     const reclaimed = Array.isArray(workspace.reclaimed) ? (workspace.reclaimed as { path?: unknown; action?: unknown }[]).map(entry => `${String(entry.path)}: ${String(entry.action)}`) : [];

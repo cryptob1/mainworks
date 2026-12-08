@@ -120,7 +120,7 @@ async function seed(url: string) {
   const store = new Store(url);
   await store.init();
   // Leases outlive the screenshots: a seeded builder is still building whenever the seed is read.
-  const engine = new Engine(store, 365 * day / 1000, 'owner/project');
+  const engine = new Engine(store, 365 * day / 1000, 'shopfloor/storefront-platform');
   engine.gitRunner = null;
   // Every item carries an e2e proof, which create accepts only from a repository that declares how to serve a head:
   // the seed is the same whichever checkout builds it.
@@ -249,6 +249,9 @@ async function seed(url: string) {
         // Submitted and seen by the control plane with its checks passing, waiting for its review.
         item = await step(agent, 'submit', item.id, { epoch: item.epoch, pr: 900_000 + n });
         item = await engine.observe(item.id, item.revision, { ...observation, candidate: { ...observation.candidate, pr: 900_000 + n, branch: `mainworks/${item.key.toLowerCase()}-${item.epoch}` }, reviews: [], at: iso(now) } as Observation);
+      } else {
+        // Active builders carry a live implementation session, as the live install's activity strip counts.
+        await step(agent, 'session', item.id, { id: `${agent.id}:${item.epoch}`, kind: 'implementation', epoch: item.epoch, runtime: 'claude', host: `build-${1 + index % 3}`, transcript: `run:${randomUUID()}`, subject: item.key, state: 'running' });
       }
     }
   } finally {
@@ -343,10 +346,13 @@ const seedHosts: LoopHost[] = [{ host: hostname(), local: true, away: false, cor
 export async function serveSeeded(url: string, dist: string) {
   const store = new Store(url);
   await store.init();
-  const engine = new Engine(store, 365 * day / 1000, 'owner/project');
+  const engine = new Engine(store, 365 * day / 1000, 'shopfloor/storefront-platform');
   engine.gitRunner = null;
-  const token = randomUUID();
-  const http = server(engine, [{ id: 'seed-loop', role: 'coordinator', sessionKind: 'ai', token }]);
+  const token = randomUUID(), ownerToken = randomUUID();
+  const http = server(engine, [
+    { id: 'seed-loop', role: 'coordinator', sessionKind: 'ai', token },
+    { id: 'seed-owner', role: 'admin', sessionKind: 'human', token: ownerToken },
+  ]);
   // The server serves the dashboard from ./dist, as an install serves it.
   process.chdir(dirname(dist));
   await new Promise<void>(done => http.listen(0, '127.0.0.1', done));
@@ -355,7 +361,7 @@ export async function serveSeeded(url: string, dist: string) {
   const seedLastReview = { at: iso(Date.now() - 45 * 60_000), cause: `Goal "Ship checkout" has 2 open item(s) and none could move since ${iso(Date.now() - 90 * 60_000)}: each is held, blocked or waits on an unfinished item. Review the plan: unblock, split, reorder or drop items so the goal moves.` };
   await fetch(`${origin}/api/work-snapshot`, { headers: { Authorization: `Bearer ${token}`, [coordinationViewHeader]: 'coordination', [loopPresenceHeader]: '30', [loopHostsHeader]: encodeLoopHosts(seedHosts), [loopLastReviewHeader]: encodeLoopLastReview(seedLastReview) } }).then(response => response.arrayBuffer());
   return {
-    url: origin, token,
+    url: origin, token, ownerToken,
     close: async () => {
       await new Promise(done => { http.close(done); http.closeAllConnections(); });
       await store.close();
@@ -371,6 +377,6 @@ export async function serveSeed(dist: string) {
   const postgres = await startSeededPostgres();
   try {
     const plane = await serveSeeded(await postgres.restore(`seed_${randomUUID().replaceAll('-', '')}`), dist);
-    return { url: plane.url, close: async () => { try { await plane.close(); } finally { await postgres.stop(); } } };
+    return { url: plane.url, ownerToken: plane.ownerToken, close: async () => { try { await plane.close(); } finally { await postgres.stop(); } } };
   } catch (error) { await postgres.stop(); throw error; }
 }
