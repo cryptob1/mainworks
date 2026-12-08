@@ -25,6 +25,7 @@ import type { Dashboard } from '../web/pages/dashboard.js';
 import type { Principal, Work } from '../src/model.js';
 import { api, apiOk } from './helpers/api.js';
 import { registryApplyFixture } from './helpers/registry-fixture.js';
+import { mainworksRepository } from '../src/release.js';
 
 const exec = promisify(execFile);
 const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
@@ -181,16 +182,16 @@ const ownOperator: Principal = { id: 'own-operator', role: 'admin', sessionKind:
 const ownCoordinator: Principal = { id: 'own-loop', role: 'coordinator', sessionKind: 'ai' };
 const ownCredentials = [ownOperator, ownCoordinator].map(principal => ({ ...principal, token: `own-${principal.id}-${'y'.repeat(32)}` }));
 let ownUrl = '';
-useTestStore('caretaker-own-fault', { leaseSeconds: 7200, repository: 'cryptob1/mainworks', credentials: ownCredentials }, ctx => { ownUrl = ctx.url; });
+useTestStore('caretaker-own-fault', { leaseSeconds: 7200, repository: mainworksRepository, credentials: ownCredentials }, ctx => { ownUrl = ctx.url; });
 
 test('unit:caretaker-files-own-fault — a caretaker fault on Mainworks\' own install becomes one item, filed with the operator-agent identity', async () => {
   const url = ownUrl, [operatorToken, coordinatorToken] = ownCredentials.map(entry => entry.token);
   const agentToken = `own-agent-${'z'.repeat(32)}`;
-  await apiOk(url, operatorToken, 'operator-agents', { body: { id: 'own-master', displayName: 'Master', capabilities: [], scope: { repositories: ['cryptob1/mainworks'], workItems: ['*'] }, token: agentToken, reason: 'The Lead' } });
+  await apiOk(url, operatorToken, 'operator-agents', { body: { id: 'own-master', displayName: 'Master', capabilities: [], scope: { repositories: [mainworksRepository], workItems: ['*'] }, token: agentToken, reason: 'The Lead' } });
   const credentials = await temporaryDirectory('caretaker-own-credentials');
   const coordinatorFile = join(credentials, 'coordinator.token'), operatorFile = join(credentials, 'operator-agent.token');
   await writeFile(coordinatorFile, `${coordinatorToken}\n`, { mode: 0o600 }); await writeFile(operatorFile, `${agentToken}\n`, { mode: 0o600 });
-  const own = loopConfig({ url, credentialFile: coordinatorFile, cliPath: '/bin/mainworks', repository: 'cryptob1/mainworks', hostId: 'own-host', masterAgentName: 'mainworks-master-own', operatorAgent: { id: 'own-master', credentialFile: operatorFile } });
+  const own = loopConfig({ url, credentialFile: coordinatorFile, cliPath: '/bin/mainworks', repository: mainworksRepository, hostId: 'own-host', masterAgentName: 'mainworks-master-own', operatorAgent: { id: 'own-master', credentialFile: operatorFile } });
 
   // The caretaker reports the same fault twice through its own CLI command, in two passes.
   const directory = await temporaryDirectory('caretaker-own-run'), tokenFile = join(directory, 'caretaker.token');

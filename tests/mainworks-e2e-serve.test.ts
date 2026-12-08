@@ -23,6 +23,7 @@ import { trialEnvironment } from '../src/merge-writer/trial-environment.js';
 import { remoteableTestFile } from '../src/merge-writer/remote-shards.js';
 import { freePort } from './helpers/http-server.js';
 import { api, apiOk } from './helpers/api.js';
+import { mainworksRepository } from '../src/release.js';
 
 
 // GY-2969: Mainworks's own mainworks.json declares e2e.serve, so its user-facing items can carry
@@ -182,7 +183,7 @@ test('unit:mainworks-repo-serves-its-head-for-e2e — the declared serve command
 let store: Store, engine: Engine;
 const operator: Principal = { id: 'operator', role: 'admin' };
 
-useTestStore('mainworks-e2e-serve', { repository: 'cryptob1/mainworks' }, ctx => {
+useTestStore('mainworks-e2e-serve', { repository: mainworksRepository }, ctx => {
   ({ store, engine } = ctx);
   engine.operatorAuthorizer = async (_db, _now, actor) => actor;
 });

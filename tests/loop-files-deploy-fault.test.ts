@@ -14,6 +14,7 @@ import { repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/rep
 import type { Principal, Work } from '../src/model.js';
 import { loopFixture } from './helpers/loop-fixture.js';
 import { mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
+import { mainworksRepository } from '../src/release.js';
 
 // GY-3365: a fault the loop files for itself passes the same filing validation as any item. A
 // deploy that keeps failing at restart was refused (400: a bug item owes an end-to-end proof), so
@@ -28,7 +29,7 @@ const credentials = [{ ...operator, token: `fault-${'x'.repeat(40)}` }];
 const b = 'b'.repeat(40), c = 'c'.repeat(40);
 
 let url: string, credentialFile: string;
-useTestStore('loop-files-deploy-fault', { leaseSeconds: 7200, repository: 'cryptob1/mainworks', credentials: credentials }, async ctx => {
+useTestStore('loop-files-deploy-fault', { leaseSeconds: 7200, repository: mainworksRepository, credentials: credentials }, async ctx => {
   ({ url } = ctx);
   credentialFile = join(await temporaryDirectory('loop-files-deploy-fault-credential'), 'upstream.token');
   await writeFile(credentialFile, credentials[0]!.token, { mode: 0o600 });
@@ -75,8 +76,8 @@ test('e2e:loop-files-deploy-fault — every fault kind the loop files is built b
   const kinds = {
     'control-plane-upgrade': controlPlaneUpgradeItem(record as Parameters<typeof controlPlaneUpgradeItem>[0]),
     'loop-step-stall': stepStallItem('dispatch', 'owner/game'),
-    'flake': gateFiledItem({ key: 'flake:e2e:sign-in', title: 'Flaky check on main: e2e:sign-in', description: 'Flaky.' }, 'main', 'cryptob1/mainworks'),
-    'known-red': gateFiledItem({ key: 'known-red:test:tests/board.test.ts', title: 'Known red on main: test:tests/board.test.ts', description: 'Red.' }, 'main', 'cryptob1/mainworks'),
+    'flake': gateFiledItem({ key: 'flake:e2e:sign-in', title: 'Flaky check on main: e2e:sign-in', description: 'Flaky.' }, 'main', mainworksRepository),
+    'known-red': gateFiledItem({ key: 'known-red:test:tests/board.test.ts', title: 'Known red on main: test:tests/board.test.ts', description: 'Red.' }, 'main', mainworksRepository),
   };
   const file = upstreamFiler({ url, credentialFile });
   for (const [kind, item] of Object.entries(kinds)) {

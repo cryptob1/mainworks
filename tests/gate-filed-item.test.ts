@@ -13,6 +13,7 @@ import type { Work } from '../src/model.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git,gitRepo } from './helpers/git-repo.js';
 import { workFixture } from './helpers/work-fixture.js';
+import { mainworksRepository } from '../src/release.js';
 
 // GY-3160: an item the batch gate files binds a pinning test named from its check, so its bug trial reproduces the defect on base.
 
@@ -20,7 +21,7 @@ test('unit:gate-filed-item-pins-cause — a flake, known red or diagnostic filin
   assert.equal(pinningProof('known-red:test:tests/board-queue.test.ts'), 'unit:board-queue-pinned');
   assert.equal(pinningProof('flake:e2e:sign-in'), 'unit:e2e-sign-in-pinned');
   assert.equal(pinningProof('diagnostic:build'), 'unit:build-pinned');
-  const item = gateFiledItem({ key: 'flake:e2e:sign-in', title: 'Flaky check on main: e2e:sign-in', description: 'd' }, 'main', 'cryptob1/mainworks');
+  const item = gateFiledItem({ key: 'flake:e2e:sign-in', title: 'Flaky check on main: e2e:sign-in', description: 'd' }, 'main', mainworksRepository);
   assert.equal(item.type, 'bug');
   assert.deepEqual(item.criteria.map(criterion => criterion.proofs), [['unit:e2e-sign-in-pinned'], ['manual:batch-gate-repaired', 'e2e:create-work-item']]);
 });
@@ -71,6 +72,6 @@ async function merge(repo: Awaited<ReturnType<typeof repository>>, criteria: Wor
 
 test('e2e:pipeline-gate-filed-item-merges — a gate-filed item whose head adds its pinning test merges', { timeout: 300_000 }, async () => {
   const repo = await repository();
-  const filed = await merge(repo, gateFiledItem(filing, 'main', 'cryptob1/mainworks').criteria as Work['criteria']);
+  const filed = await merge(repo, gateFiledItem(filing, 'main', mainworksRepository).criteria as Work['criteria']);
   assert.equal(filed.outcome, 'merged', JSON.stringify(filed));
 });

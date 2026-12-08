@@ -27,6 +27,10 @@ import { apiOk } from './helpers/api.js';
 import { patchEnv } from './helpers/env.js';
 import { loopEffects, loopState } from './helpers/loop-fixture.js';
 import { mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
+import { mainworksRepository } from '../src/release.js';
+
+/** A peer is named after its repository: Mainworks's own is the repository this code ships from. */
+const mainworksPeer = mainworksRepository.split('/')[1]!;
 
 // GY-5088: installing a project on a host that runs Mainworks's own install records that install
 // as the project's upstream and peers the two Leads through `master peer issue`, so the project's
@@ -60,9 +64,9 @@ test('e2e:install-records-upstream-peer — installing a project beside Mainwork
 
   // Mainworks's own install on this host: its control plane, checkout, master.json and loop unit.
   const mainworksCoordinator: Principal = { id: 'cryptob1-mainworks-master', role: 'coordinator' };
-  const mainworks = await controlPlane('mainworks', 'cryptob1/mainworks', [{ ...mainworksCoordinator, token: token(mainworksCoordinator) }]);
+  const mainworks = await controlPlane('mainworks', mainworksRepository, [{ ...mainworksCoordinator, token: token(mainworksCoordinator) }]);
   const mainworksRoot = await temporaryDirectory('upstream-peer-mainworks', home);
-  (await gitRepo({ root: mainworksRoot, files: { 'README.md': 'Mainworks.\n' } })).git('remote', 'add', 'origin', 'https://github.com/cryptob1/mainworks.git');
+  (await gitRepo({ root: mainworksRoot, files: { 'README.md': 'Mainworks.\n' } })).git('remote', 'add', 'origin', `https://github.com/${mainworksRepository}.git`);
   await setupMaster(mainworksRoot, { url: mainworks.url, token: token(mainworksCoordinator), cliPath: launcher, hostId: 'fixture-host',
     credentialDirectory: join(configHome, 'cryptob1-mainworks'), run: { worktreeRoot: await temporaryDirectory('upstream-peer-mainworks-worktrees', home) } });
   const registerMainworksLoop = () => {
@@ -101,12 +105,12 @@ test('e2e:install-records-upstream-peer — installing a project beside Mainwork
   registerMainworksLoop();
   const { session, summary } = await install();
   const projectConfig = await loadMasterConfig(fixture.root);
-  const reporterToken = join(peerTokenDirectory(session.directory), 'mainworks.token');
+  const reporterToken = join(peerTokenDirectory(session.directory), `${mainworksPeer}.token`);
   assert.deepEqual(projectConfig.upstream, { url: mainworks.url, credentialFile: reporterToken }, summary.profiles.master.detail);
   assert.ok(existsSync(reporterToken), `the reporter token is under the project's config directory: ${reporterToken}`);
   assert.equal(statSync(reporterToken).mode & 0o777, 0o600, 'the reporter token has mode 0600');
   assert.match(readFileSync(reporterToken, 'utf8'), /^gyr_/);
-  assert.deepEqual(projectConfig.peers?.map(peer => [peer.name, peer.url]), [['mainworks', mainworks.url]], 'the project peers Mainworks');
+  assert.deepEqual(projectConfig.peers?.map(peer => [peer.name, peer.url]), [[mainworksPeer, mainworks.url]], 'the project peers Mainworks');
   const mainworksConfig = await loadMasterConfig(mainworksRoot);
   assert.deepEqual(mainworksConfig.peers?.map(peer => [peer.name, peer.url]), [['project', project!.url]], 'Mainworks peers the project');
   assert.ok(existsSync(join(peerTokenDirectory(join(configHome, 'cryptob1-mainworks')), 'project.token')), 'Mainworks holds the project\'s reporter token');

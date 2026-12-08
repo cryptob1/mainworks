@@ -1,5 +1,6 @@
 import { legacyName } from '../bin/legacy-names.mjs';
 import { test, after } from 'node:test';
+import { mainworksUpstreamUrl } from '../src/release.js';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, symlinkSync } from 'node:fs';
@@ -283,7 +284,7 @@ test('e2e:clean-host-npx-up — a fresh account runs npx @cryptob1/mainworks up 
   // A fresh account: an empty home, Git pointed at the local upstream, and a scratch repository. Prepare while publish runs.
   const clock = join(base, 'up-clock.cjs');
   const accountReady = (async () => {
-    await writeFile(join(home, '.gitconfig'), `[url "${upstream}"]\n\tinsteadOf = https://github.com/cryptob1/mainworks\n[user]\n\tname = Fresh\n\temail = fresh@example.com\n`);
+    await writeFile(join(home, '.gitconfig'), `[url "${upstream}"]\n\tinsteadOf = ${mainworksUpstreamUrl}\n[user]\n\tname = Fresh\n\temail = fresh@example.com\n`);
     git(base, 'init', '-q', '--bare', '-b', 'main', origin);
     await gitRepo({ root: repository, message: 'first', files: { 'package.json': JSON.stringify({ name: 'scratch', scripts: { test: 'node --eval 0' } }) } });
     git(repository, 'push', '-q', origin, 'main'); git(repository, 'remote', 'add', 'origin', 'git@github.com:owner/scratch.git');
@@ -326,7 +327,7 @@ test('e2e:clean-host-npx-up — a fresh account runs npx @cryptob1/mainworks up 
   assert.deepEqual(readdirSync(dirname(release)), [commit]);
   assert.equal(existsSync(join(dirname(dirname(release)), '..', `.${legacyName}`)), false, 'a fresh install is laid out under the Mainworks names, with nothing for its first up to migrate');
   assert.equal(git(release, 'rev-parse', 'HEAD'), commit);
-  assert.equal(git(release, 'config', '--get', 'remote.origin.url'), 'https://github.com/cryptob1/mainworks');
+  assert.equal(git(release, 'config', '--get', 'remote.origin.url'), mainworksUpstreamUrl);
   assert.equal(JSON.parse(readFileSync(join(repository, '.mainworks', 'master.json'), 'utf8')).cliPath, join(release, 'bin', 'mainworks.mjs'), 'the loop is recorded to run from the release tree, not from the npm cache');
 
   // Both images were pulled by that commit from the registry; nothing was built on this host.

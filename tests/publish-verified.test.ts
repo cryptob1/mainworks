@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { mainworksUpstreamUrl } from '../src/release.js';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -55,7 +56,7 @@ test('unit:tests/publish-verified.test.ts — a verified commit is pushed as bot
   assert.equal(published.length, 1);
   const { manifest, npmrc } = published[0]!;
   assert.deepEqual({ name: manifest.name, version: manifest.version, mainworksCommit: manifest.mainworksCommit, mainworksUpstream: manifest.mainworksUpstream, private: manifest.private, dependencies: manifest.dependencies, bin: manifest.bin },
-    { name: '@cryptob1/mainworks', version, mainworksCommit: commit, mainworksUpstream: 'https://github.com/cryptob1/mainworks', private: undefined, dependencies: undefined, bin: { mainworks: './bin/mainworks.mjs' } }, 'the package names the commit it fetches and installs nothing itself');
+    { name: '@cryptob1/mainworks', version, mainworksCommit: commit, mainworksUpstream: mainworksUpstreamUrl, private: undefined, dependencies: undefined, bin: { mainworks: './bin/mainworks.mjs' } }, 'the package names the commit it fetches and installs nothing itself');
   assert.match(npmrc, /^\/\/registry\.npmjs\.org\/:_authToken=\$\{NPM_TOKEN\}$/m);
   assert.ok(!calls.some(call => /npm-secret|ghcr-secret/.test(call)), 'no token is a command argument');
   assert.match(calls[0]!, /printf %s "\$GITHUB_TOKEN".*docker login .*--password-stdin/, 'docker reads the environment token on stdin');

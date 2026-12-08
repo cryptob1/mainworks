@@ -9,12 +9,13 @@ import { loopFixture } from './helpers/loop-fixture.js';
 import { mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { workFixture } from './helpers/work-fixture.js';
+import { mainworksRepository } from '../src/release.js';
 
 // Existing restart-failure diagnostic, extended with synthetic second-install identities.
 const reason = 'restart failed: hwd-team/hwd-backend GY-42: Fix customer invoices; account billing-codex on billing-host: EACCES /home/billing/code/hwd-backend/.mainworks/worktrees/GY-42-1; /srv/worktrees/GY-42-1: the server did not come back';
 
 test('unit:upstream-fault-redaction — upstream filing removes second-install identities and retries a refused write; own-install reports stay unchanged', async t => {
-  for (const repository of ['hwd-team/hwd-backend', 'cryptob1/mainworks']) {
+  for (const repository of ['hwd-team/hwd-backend', mainworksRepository]) {
     const root = await temporaryDirectory('upstream-fault-redaction');
     const record = { commit: 'b'.repeat(40), verified: 'c'.repeat(40), failedStep: 'restart', failedReason: reason, checkedAt: null, updatedAt: null, verifiedSeenAt: null, failedAt: null, at: new Date().toISOString() };
     await writeControlPlaneRecord(controlPlaneRecordPath(root), record);
@@ -45,7 +46,7 @@ test('unit:upstream-fault-redaction — upstream filing removes second-install i
     await controlPlaneStep({ ...cycle, clock: cycle.clock + 3_600_001 }, ['dispatch']);
     assert.equal(state.actions['loop-step-stall:dispatch']?.state, 'done');
     const upgrade = sent.find(item => item.faultKey === 'control-plane-upgrade:restart')!;
-    if (repository === 'cryptob1/mainworks') {
+    if (repository === mainworksRepository) {
       assert.deepEqual(upgrade, controlPlaneUpgradeItem(record));
     } else {
       const payload = JSON.stringify(sent);

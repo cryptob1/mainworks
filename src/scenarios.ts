@@ -28,7 +28,8 @@ export const capacityLimitRedispatchScenario = 'capacity-limit-redispatch';
  * this repository itself. An install managing another repository registers only the cases synced
  * from that repository's `e2e/cases/`, and its Tests page shows no cases until it has some.
  */
-export const mainworksRepository = 'cryptob1/mainworks';
+export { mainworksRepository } from './release.js';
+import { mainworksRepository } from './release.js';
 
 /** Query surface used to resolve a scenario revision (pool or a transaction client). */
 type ScenarioDb = { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[] }> };

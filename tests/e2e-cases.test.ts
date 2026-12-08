@@ -23,6 +23,7 @@ import { TestsView } from '../web/pages/tests.js';
 import { defaultRepositoryPolicy } from '../src/model/repository-policy.js';
 import { setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
 import { api } from './helpers/api.js';
+import { mainworksRepository } from '../src/release.js';
 // GY-2965: the fixtures create items carrying e2e: proofs, so this process declares the serve the trial would use.
 setRepositoryPolicy({ ...defaultRepositoryPolicy, e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
 
@@ -108,7 +109,7 @@ test('unit:e2e-case-proofs-resolve-on-fresh-registry — every e2e: proof a ship
   const cited = new Map<string, string[]>();
   for (const entry of shipped) for (const proof of new Set(proofs(entry.definition.steps))) cited.set(proof, [...(cited.get(proof) ?? []), entry.file]);
   assert.ok((cited.get('e2e:fixture-static-home')?.length ?? 0) >= 2, "GOAL-1's required cases cite e2e:fixture-static-home");
-  const fresh = new Engine(store, 120, 'cryptob1/mainworks');
+  const fresh = new Engine(store, 120, mainworksRepository);
   for (const [proof, files] of cited) {
     assert.ok(caseFiles.has(proof.slice(4)), `${proof} cited by ${files.join(', ')} has a case on the head`);
     const work = await fresh.execute(operator, 'create', null, { type: 'chore', title: `Fresh registry ${proof}`,

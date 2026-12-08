@@ -10,6 +10,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { extractArchitecture, type ArchitectureDocument, type Evidence } from '../src/architecture/extract.js';
 import { knowledgeAt, type KnowledgeCard } from '../src/architecture/knowledge.js';
 import type { Principal } from '../src/model.js';
+import { mainworksRepository } from '../src/release.js';
 
 // GY-5113: `mainworks map` reads the knowledge base the Map shows (GET /api/architecture/card). The
 // proofs run the real launcher as a Builder against a control plane that stores this repository's
@@ -24,7 +25,7 @@ const mainRevision = (() => {
   catch { return gitOut('rev-parse', 'HEAD').trim(); }
 })();
 
-const repository = 'cryptob1/mainworks';
+const repository = mainworksRepository;
 const admin: Principal = { id: 'admin', role: 'admin' };
 const loop: Principal = { id: 'loop', role: 'operator-agent', sessionKind: 'ai', scope: { repositories: [repository], workItems: ['*'] } } as Principal;
 const worker: Principal = { id: 'worker-1', role: 'worker' };

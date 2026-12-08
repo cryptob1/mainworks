@@ -24,6 +24,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { localPaths, serveControlPlane, startLocalRuntime } from '../src/install/local-runtime.ts';
+import { mainworksRepository } from '../src/release.ts';
 import { copyTemplateCluster, templateDatabase, warmPassword } from '../src/e2e/warm-postgres.ts';
 import { deliveryFixture } from './e2e-delivery-fixture.mjs';
 import { startPreviewLoop } from './e2e-preview-loop.mjs';
@@ -60,7 +61,7 @@ export async function startE2eServe({
     await writeFile(paths.portFile, String(databasePort));
     await writeFile(paths.environment, JSON.stringify({
       PORT: String(port), HOST: '127.0.0.1',
-      GITHUB_REPOSITORY: 'cryptob1/mainworks',
+      GITHUB_REPOSITORY: mainworksRepository,
       MAINWORKS_REPOSITORY_ROOT: repositoryRoot ?? delivery.root,
       MAINWORKS_PRINCIPALS: JSON.stringify([
         { id: 'e2e-operator', role: 'admin', sessionKind: 'human', token },

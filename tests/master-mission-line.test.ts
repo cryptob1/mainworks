@@ -18,6 +18,7 @@ import { loopConfig } from './helpers/loop-fixture.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { patchEnv } from './helpers/env.js';
+import { mainworksRepository } from '../src/release.js';
 
 // GY-3521: every master starts from one mission paragraph, the same for every project and runtime,
 // prepended once to the master prompt; the rest of the prompt is unchanged.
@@ -29,7 +30,7 @@ const base = loopConfig({ cliPath: '/bin/mainworks.mjs', credentialFile: '/crede
 const configs: [MasterConfig, number][] = [
   [base, 198],
   [{ ...base, supervision: 'supervised' } as MasterConfig, 239],
-  [{ ...base, repository: 'cryptob1/mainworks' }, 161],
+  [{ ...base, repository: mainworksRepository }, 161],
 ];
 
 test('integration:master-mission-line — the master prompt begins with the mission paragraph, identical for every project, in 45 words or fewer', () => {

@@ -31,6 +31,7 @@ services:
       args:
         MAINWORKS_VERSION: ${MAINWORKS_VERSION:-}
         MAINWORKS_BUILD_REVISION: ${MAINWORKS_BUILD_REVISION:-unknown}
+        MAINWORKS_UPSTREAM_REPOSITORY: ${MAINWORKS_UPSTREAM_REPOSITORY:-}
     profiles: ["full"]
     env_file: .env
     environment:

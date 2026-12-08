@@ -17,6 +17,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { listen } from './helpers/http-server.js';
 import { apiOk } from './helpers/api.js';
+import { mainworksRepository } from '../src/release.js';
 
 // GY-5230: `mainworks sre report-fault TITLE DESCRIPTION [--reason TEXT]` files one anonymised
 // fault upstream through the install's configured upstream peer using redactUpstreamFault and
@@ -48,7 +49,7 @@ test('unit:sre-report-fault — SRE identity files one redacted fault upstream v
   // Real upstream Mainworks control plane with a reporter identity for this project.
   const upstreamAdmin: Principal = { id: 'mainworks-admin', role: 'admin' };
   const upstreamReporter: Principal = { id: 'hwd-backend', role: 'reporter' };
-  const upstream = await startControlPlane('sre_report_fault_upstream', 'cryptob1/mainworks', [
+  const upstream = await startControlPlane('sre_report_fault_upstream', mainworksRepository, [
     { ...upstreamAdmin, token: token(upstreamAdmin.id) },
     { ...upstreamReporter, token: token(upstreamReporter.id) },
   ]);

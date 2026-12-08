@@ -22,6 +22,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { withEnv } from './helpers/env.js';
 import { git, shardHosts, shardRepository } from './helpers/shard-hosts.js';
 import { runTests } from './helpers/run-tests.js';
+import { mainworksRepository } from '../src/release.js';
 
 const proof = 'integration:stalled-image-send-is-bounded';
 const msi = 'gy-compute@vish-msi-compute', other = 'gy-compute@other-compute', warm = 'mainworks-warm:aaaaaaaaaaaa-bbbbbbbbbbbb-cccccccccccc';
@@ -181,7 +182,7 @@ test(`${proof} — a deploy restart completes while a warm image send is stalled
           restart: async (commit, options) => {
             // The real provision of a compose install: it takes the image lock around its image work.
             const ctx: AdapterContext = {
-              provider: 'compose', repository: 'cryptob1/mainworks', installId: 'test', service: 'svc', domain: null,
+              provider: 'compose', repository: mainworksRepository, installId: 'test', service: 'svc', domain: null,
               image: `mainworks-local:${commit.slice(0, 12)}`, workdir: sourceRoot, sourceRoot, databasePassword: 'pw', port: 4311, wait: async () => {}, fetch, vault: new Vault(),
               log: line => options?.onOutput?.(`${line}\n`),
               transport: { description: 'fake', async exec(program, args) {

@@ -5,7 +5,7 @@ import { besideWarmImageSend, imageLock, withHostLock } from '../host-lock.js';
 import { fingerprint, Vault } from './secrets.js';
 import { SERVER_CONTAINER_UID, shellQuote, type Transport } from './transport.js';
 import { SERVER_PORT, type EnvValue, type PlanAction, type PreflightItem, type Provider } from './types.js';
-import { checkoutRelease, publishedImages } from '../release.js';
+import { checkoutRelease, mainworksRepository, publishedImages } from '../release.js';
 import { localAdapter } from './local.js';
 import { provisionTrialAppArmor, provisionTrialImage, trialAppArmorPlan, trialImagePlan } from './trial-image.js';
 import { setting } from '../setting.js';
@@ -298,6 +298,10 @@ function sourceTreeDirty(root: string, run: (command: string, args: string[]) =>
  * A checkout with changes HEAD does not hold gets no stamp: its bytes are not HEAD's release.
  */
 function imageBuildArgs(sourceRoot: string, dirty = sourceTreeDirty) {
+  return ['--build-arg', `MAINWORKS_UPSTREAM_REPOSITORY=${mainworksRepository}`, ...releaseBuildArgs(sourceRoot, dirty)];
+}
+
+function releaseBuildArgs(sourceRoot: string, dirty: (root: string) => boolean) {
   // A deploy that names both stamp values vouches the commit it moved onto (GY-2167): they are the
   // build args verbatim, so the tree's untracked files or a failed git read under load cannot
   // leave the image unstamped and /healthz reporting `unreleased unknown` instead of the commit.

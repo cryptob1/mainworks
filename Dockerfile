@@ -79,16 +79,19 @@ FROM node:24-bookworm-slim
 ARG MAINWORKS_VERSION
 ARG MAINWORKS_BUILD_REVISION
 ARG MAINWORKS_BUILD_SHA=
+ARG MAINWORKS_UPSTREAM_REPOSITORY=
 WORKDIR /app
 ENV NODE_ENV=production
 ENV MAINWORKS_VERSION=${MAINWORKS_VERSION}
 ENV MAINWORKS_BUILD_REVISION=${MAINWORKS_BUILD_REVISION}
 ENV MAINWORKS_BUILD_SHA=${MAINWORKS_BUILD_SHA}
+# The repository this code ships from, read from the build checkout's origin (the image carries no .git).
+ENV MAINWORKS_UPSTREAM_REPOSITORY=${MAINWORKS_UPSTREAM_REPOSITORY}
 LABEL org.opencontainers.image.title="Mainworks" \
       org.opencontainers.image.description="Evidence-backed coordination for distributed software agents" \
       org.opencontainers.image.version="${MAINWORKS_VERSION}" \
       org.opencontainers.image.revision="${MAINWORKS_BUILD_REVISION}" \
-      org.opencontainers.image.source="https://github.com/cryptob1/mainworks" \
+      org.opencontainers.image.source="https://github.com/${MAINWORKS_UPSTREAM_REPOSITORY}" \
       org.opencontainers.image.licenses="Apache-2.0"
 # The land route fetches the base branch to judge a merge-writer landing (GY-1661), so the image carries git and openssh-client for SSH remotes.
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates openssh-client && rm -rf /var/lib/apt/lists/*

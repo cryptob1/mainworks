@@ -21,6 +21,7 @@ import { databaseUrl } from './helpers/postgres.js';
 import { ensureDashboardBuilt } from './helpers/run-tests.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { listen } from './helpers/http-server.js';
+import { mainworksRepository } from '../src/release.js';
 
 // GY-3967: the daily catalog failed e2e:blocker-escalates at step 8, filling "Access token". A remote
 // catalog shard runs scripts/e2e-shard.mjs over a bare checkout of the commit, which has no dist/, so the
@@ -114,7 +115,7 @@ test('unit:e2e-blocker-escalates-pinned — the shipped case passes against the 
   const file = 'e2e/cases/blocker-escalates.json', definition = parseCase(file, readFileSync(file, 'utf8'));
   let close: (() => Promise<void>) | undefined, seed = '';
   try {
-    const serving = await listen(server(new Engine(store, 120, 'cryptob1/mainworks'), [{ ...operator, token }], {})); close = serving.close;
+    const serving = await listen(server(new Engine(store, 120, mainworksRepository), [{ ...operator, token }], {})); close = serving.close;
     // The seed step reads the database the serve records under its own port (GY-3666), as that serve writes it.
     seed = join('.mainworks', `e2e-serve-${serving.port}.json`);
     await mkdir(dirname(seed), { recursive: true });
