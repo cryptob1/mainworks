@@ -305,6 +305,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
 
 // GY-5376 AC-1: a stalled day — 120 faults, the last health pass 1200 min ago and 120 checks, more than the phone's row holds —
 // still reads the whole fault status at 390 px; the activity figures alone trim, once the live poll has grown them too.
+// GY-5437 AC-2: with this three-digit count the pill still reads 'Caretaker:' (pillFits) on one line.
 test('e2e:pages-seeded-review — a busier day keeps the whole fault status at 390 px, the activity figures trimming first', async ({ page }) => {
   await page.clock.setFixedTime(new Date(NOW));
   await page.routeWebSocket(/\/api\/terminal/, () => {});

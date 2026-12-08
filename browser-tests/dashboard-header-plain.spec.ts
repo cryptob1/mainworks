@@ -8,12 +8,14 @@ import { gitRunnerFor } from '../src/merge-writer/local-observation';
 import { bootstrapGate, gateRecordPath, writeGateRecord } from '../src/batch-gate';
 import { openLivePlane } from './signed-in';
 import { openSetting } from './settings-row';
+import { pillFits } from './status-pill';
 
 // e2e:dashboard-header-plain — GY-3483: the header shows only what is happening now. Over a real
 // control plane managing a repository with no deploy and a batch gate running on main, the strip
 // reads agents working, checks running (the gate counts) and merged today; no release line, no
 // zero week line; the sidebar foot reads Live and the signed-in name and role, never an id or an
-// update time; and Delivery is a Settings tab — at 1280 and 390 px.
+// update time; and Delivery is a Settings tab — at 1280 and 390 px. GY-5437: at 390 px, with 12 and then 128
+// real dashboard faults reported, the pill reads 'Caretaker: N faults · 0 min ago' whole on one line.
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } }).trim();
 const principalId = 'owner-principal-7';
@@ -81,6 +83,24 @@ for (const width of [1280, 390]) {
           expect(text, `${label} at ${width}px shows ${absent}`).not.toContain(absent);
         await expect(page.locator('.top-bar .activity-strip')).toContainText('1 check');
         if (label !== 'Work') await expect(page.locator('.top-bar .activity-strip')).toContainText('0 merged');
+      }
+
+      // GY-5437: the dashboard reports real faults to the control plane — 12, then 128, one per page — and a phone's pill
+      // still reads 'Caretaker: N faults · 0 min ago' whole on one line.
+      if (width === 390) {
+        let reported = 0;
+        for (const total of [12, 128]) {
+          for (; reported < total; reported++) {
+            const fault = await fetch(`${url}/api/caretaker/faults`, { method: 'POST', headers: { Authorization: 'Bearer test-human-owner', 'Content-Type': 'application/json' },
+              body: JSON.stringify({ route: `page-${reported + 1}`, kind: 'error', detail: 'A script error escaped the page.', version: null }) });
+            expect(fault.status).toBe(200);
+          }
+          await page.reload();
+          await go(page, 'Work');
+          const count = page.locator('header.main-top-bar .caretaker-count');
+          await expect(count).toHaveText(`Caretaker: ${total} faults · 0 min ago`, { timeout: 15_000 });
+          await pillFits(page, `work with ${total} faults`, 390);
+        }
       }
 
       // Environments is a Settings tab, and says there is no deploy.
