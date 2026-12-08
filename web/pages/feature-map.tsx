@@ -7,14 +7,14 @@ import { EmptyState, PageHeader } from '../components/page-layout';
 
 const statusLabel: Record<FeatureStatus, string> = { live: 'Live', building: 'Building', planned: 'Planned' };
 type Filter = 'all' | FeatureStatus;
-/** A Story Map column shows its first five cards; the rest are one click away. */
-const columnRows = 5;
+/** A Story Map column or Directory list shows its first five cards; the rest are one click away. */
+const listRows = 5;
 const toggle = (set: Set<string>, name: string) => { const next = new Set(set); if (!next.delete(name)) next.add(name); return next; };
 
 /**
  * GY-5393: the Feature Map at #features — what the product does, read from GET /api/feature-map. The
  * Story Map lays each pillar out as a column of one-line feature cards, five until asked for more; the
- * Directory lists every feature as a row. Status chips and search narrow both, and a card opens the inspector on the right.
+ * Directory lists every feature as a row, likewise five until asked for more. Status chips and search narrow both, and a card opens the inspector on the right.
  */
 export default function FeatureMapPage({ api, work, status, setSelected, setCreating }: Dashboard) {
   const [map, setMap] = useState<FeatureMapDocument | null>(null);
@@ -26,6 +26,7 @@ export default function FeatureMapPage({ api, work, status, setSelected, setCrea
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [picked, setPicked] = useState<string | null>(null);
   const [long, setLong] = useState<Set<string>>(new Set());
+  const [directoryAll, setDirectoryAll] = useState(false);
   // Read again when the work changes, so a live update lands while the page is open; the last map stays meanwhile.
   const changes = useMemo(() => work.map(item => `${item.key}:${item.stage}:${item.updatedAt}`).join(), [work]);
   useEffect(() => {
@@ -75,13 +76,20 @@ export default function FeatureMapPage({ api, work, status, setSelected, setCrea
       const shown = pillar.features.filter(shows), whole = long.has(pillar.name);
       return shown.length > 0 && <section key={pillar.name} className="fm-pillar" aria-label={pillar.name}>
         <h2>{pillar.name} <span className="count">{shown.length}</span></h2>
-        <ul className="fm-list">{(whole ? shown : shown.slice(0, columnRows)).map(feature => card(pillar.name, feature))}</ul>
-        {shown.length > columnRows && <button type="button" className="text-button fm-more" onClick={() => setLong(toggle(long, pillar.name))}>
-          {whole ? 'Show fewer' : `Show ${shown.length - columnRows} more`}</button>}
+        <ul className="fm-list">{(whole ? shown : shown.slice(0, listRows)).map(feature => card(pillar.name, feature))}</ul>
+        {shown.length > listRows && <button type="button" className="text-button fm-more" onClick={() => setLong(toggle(long, pillar.name))}>
+          {whole ? 'Show fewer' : `Show ${shown.length - listRows} more`}</button>}
       </section>;
     })}
   </div>;
-  else body = <ul className="fm-list fm-directory">{features.filter(entry => shows(entry.feature)).map(entry => card(entry.pillar, entry.feature))}</ul>;
+  else {
+    const shown = features.filter(entry => shows(entry.feature));
+    body = <section className="fm-directory" aria-label="Feature directory">
+      <ul className="fm-list">{(directoryAll ? shown : shown.slice(0, listRows)).map(entry => card(entry.pillar, entry.feature))}</ul>
+      {shown.length > listRows && <button type="button" className="text-button fm-more" onClick={() => setDirectoryAll(all => !all)}>
+        {directoryAll ? 'Show fewer' : `Show ${shown.length - listRows} more`}</button>}
+    </section>;
+  }
 
   return <div className="feature-map">
     <PageHeader title="Features" fact={fact}/>

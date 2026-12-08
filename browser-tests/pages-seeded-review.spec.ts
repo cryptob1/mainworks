@@ -502,12 +502,15 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     await main.getByRole('button', { name: '← Back' }).click();
     await expect(main.getByRole('heading', { name: 'Features', level: 1 })).toBeVisible();
 
-    // The Directory lists the same features.
+    // The Directory lists the same features, starting at five rows with an expanding disclosure.
     await main.getByLabel('Search features').fill('');
     await main.getByRole('button', { name: 'Directory' }).click();
     await expect(main.getByRole('button', { name: 'Directory' })).toHaveAttribute('aria-pressed', 'true');
-    await expect(main.locator('[data-feature-card]')).toHaveCount(featureCount);
+    const directory = main.getByRole('region', { name: 'Feature directory' });
+    await checkBuilderList(directory, '[data-feature-card]', featureCount);
     await expectCardsFit(page, viewport.width, 'in the Directory');
+    await directory.getByRole('button', { name: `Show ${featureCount - 5} more`, exact: true }).click();
+    await expectCardsFit(page, viewport.width, 'with the full Directory open');
   });
 }
 
