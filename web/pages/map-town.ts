@@ -339,11 +339,14 @@ export function frameBounds(bounds: Town['bounds'], room: Box, size: { width: nu
   };
 }
 
-/** Whether this browser can draw with WebGL. Server-side rendering has no canvas, so it draws the 2D view. */
+/** Context attributes the 3D renderer requests; the availability check passes the same ones so both agree. */
+export const WEBGL_ATTRIBUTES: WebGLContextAttributes = { antialias: true, powerPreference: 'low-power' };
+
+/** Whether this browser can draw the 3D scene (Three.js requires WebGL 2). Server-side rendering has no canvas, so it draws the 2D view. */
 export function webglAvailable(): boolean {
   if (typeof document === 'undefined') return false;
   const canvas = document.createElement('canvas');
-  const context = canvas.getContext('webgl2') ?? canvas.getContext('webgl');
+  const context = canvas.getContext('webgl2', WEBGL_ATTRIBUTES);
   context?.getExtension('WEBGL_lose_context')?.loseContext();
   return Boolean(context);
 }

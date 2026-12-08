@@ -109,8 +109,8 @@ test('e2e:attempt-stops-after-20-idle-minutes — stops an active attempt with n
     { name: 'agent-worker-a-active', pane_id: 'pane-active', agent_status: 'working' },
   ];
 
-  // Dynamically import readWorktreeState from effects-production if exported, else use git status/rev-parse.
-  const prod = await import('../src/daemon/effects-production.js') as { readWorktreeState?: (path: string, runner: (cmd: string, args: string[], opts?: { timeoutMs?: number }) => Promise<string>) => Promise<{ head: string | null; dirty: string | null } | null> };
+  // Dynamically import readWorktreeState from effects-session-endings if exported, else use git status/rev-parse.
+  const prod = await import('../src/daemon/effects-session-endings.js') as { readWorktreeState?: (path: string, runner: (cmd: string, args: string[], opts?: { timeoutMs?: number }) => Promise<string>) => Promise<{ head: string | null; dirty: string | null } | null> };
   const worktreeState = async (space: { path: string }) => {
     if (prod.readWorktreeState) return prod.readWorktreeState(space.path, run);
     const head = (await run('git', ['-C', space.path, 'rev-parse', 'HEAD'])).trim() || null;

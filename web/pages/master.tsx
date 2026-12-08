@@ -105,6 +105,29 @@ export function unattachedStatus(lastAttached: string | null | undefined, now: n
   return { words: 'Lead is not attached here', age: minutes === null ? null : minutes < 1 ? 'last attached just now' : `last attached ${formatDuration(minutes)} ago`, state: 'unattached' };
 }
 
+/** GY-5320: one plain short line for the Lead's last plan review, keeping internal keys and prompt prose inside Details. */
+export function planReviewSummary(cause: string): string {
+  const lines = cause.split('\n').map(line => line.trim()).filter(Boolean);
+  if (!lines.length) return 'Plan reviewed';
+  const summarize = (line: string) => {
+    const done = /^Goal "([^"]+)" is done\b/.exec(line);
+    if (done) return `Goal "${done[1]}" finished`;
+    const stalled = /^Goal "([^"]+)" has (\d+) open item\(s\) and none could move\b/.exec(line);
+    if (stalled) return `Goal "${stalled[1]}" stalled (${stalled[2]} open)`;
+    const reactive = /^Reactive fixes are (\d+) of (\d+) merges in the last 24 hours \((\d+)%/.exec(line);
+    if (reactive) return `Reactive fixes ${reactive[3]}% (${reactive[1]} of ${reactive[2]})`;
+    const first = line.split(/\. Review the plan:|\.\s+/)[0]!.replace(/\.$/, '').trim();
+    return first.length > 80 ? `${first.slice(0, 77)}…` : first;
+  };
+  const head = summarize(lines[0]!);
+  return lines.length > 1 ? `${head} (+${lines.length - 1} more)` : head;
+}
+function planReviewAge(at: string, now: number): string {
+  const minutes = durationMinutes(at, now);
+  if (minutes === null) return '';
+  return minutes < 1 ? 'just now' : `${formatDuration(minutes)} ago`;
+}
+
 /**
  * The Lead page (GY-3211, GY-3602): a conversation with the Lead. Its replies are cards acted on
  * where they stand — approvals answered, decisions undone or questioned, incidents and filings
@@ -282,6 +305,11 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
   };
   const running = missing && pane.session?.state !== 'absent' ? runningStatus(status?.setup?.leadAttachedAt, now) : null;
   const line = missing && unattachedLong ? unattachedStatus(status?.setup?.leadAttachedAt, now) : running ?? leadStatus(pane, now);
+  const rawReview = status?.setup?.lastReview;
+  const lastReview = rawReview && typeof rawReview.at === 'string' && typeof rawReview.cause === 'string' && rawReview.cause.trim()
+    ? { at: rawReview.at as string, cause: rawReview.cause as string }
+    : null;
+  const reviewAge = lastReview ? planReviewAge(lastReview.at, now) : '';
   const conversation = entries.filter(entry => entry.kind !== 'approval');
   const approvals = entries.flatMap(entry => entry.kind === 'approval' ? [entry] : []);
   const recovery = conversation.filter(entry => entry.kind !== 'message').reverse();
@@ -388,6 +416,12 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
         {maySteer && !boxNote && (missing && unattachedLong
           ? <p className="lead-box-note muted">Messages you send are queued in this browser and go to the Lead when it attaches.</p>
           : pane.mode !== 'control' && <p className="lead-box-note muted">{pane.reason || 'Connecting to the Lead…'}</p>)}
+        {lastReview && <details className="lead-summary lead-plan-review" data-plan-review aria-label="Plan review">
+          <summary>Plan review{reviewAge && <> · {reviewAge}</>} · {planReviewSummary(lastReview.cause)}</summary>
+          <div className="lead-plan-review-cause">
+            {lastReview.cause.split('\n').filter(Boolean).map((text, index) => <p key={index}>{text}</p>)}
+          </div>
+        </details>}
         {summaryList('Not moving', 'data-not-moving', stalled, row => `${row.stage}, ${(row as NotMovingRow).owner === 'nobody' ? 'no owner' : (row as NotMovingRow).owner}`)}
         {summaryList('Held', 'data-held', held, () => 'held')}
         {/* GY-5170: the SRE's latest five actions as brief lines; History keeps the full lines with each reason. */}

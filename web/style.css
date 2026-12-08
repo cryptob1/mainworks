@@ -368,15 +368,17 @@ header.main-top-bar .open-app{min-height:30px;flex-shrink:0;white-space:nowrap}
 header.main-top-bar .caretaker-pill{flex:0 1 auto;min-width:0;height:30px;min-height:0;line-height:28px}
 header.main-top-bar .caretaker-dot{display:inline-block;margin-right:8px;vertical-align:1px}
 header.main-top-bar .pill-sep{margin:0 6px}
-.caretaker-pill .activity-strip{display:inline;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:inherit;color:inherit}
+.caretaker-pill .activity-strip{display:inline;flex-shrink:1000;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:inherit;color:inherit}
 .caretaker-pill .activity-strip .beacon{margin-right:6px}
-/* GY-5223: the Caretaker count is the pill's link. Under faults it opens the list of the faults it counts, each leading to its page, hanging under the pill. Where the bar is narrow the activity figures give way first; the count stays whole. */
-.caretaker-faults,.caretaker-pill>.caretaker-count{flex-shrink:0}
+/* GY-5223: the Caretaker count is the pill's link. Under faults it opens the list of the faults it counts, each leading to its page, hanging under the pill. Where the bar is narrow the activity figures give way first;
+   GY-5263: then the count trims to an ellipsis inside the pill, so its text never paints over Pause team or ⌘K. */
+.caretaker-faults{min-width:0}
+.caretaker-pill>.caretaker-count{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .caretaker-faults>summary{display:block;overflow:hidden;text-overflow:ellipsis;list-style:none;cursor:pointer}
 .caretaker-faults>summary::-webkit-details-marker{display:none}
 .caretaker-count{color:inherit;text-decoration:underline;text-decoration-color:color-mix(in srgb,currentColor 45%,transparent);text-underline-offset:3px}
 .caretaker-count:hover,.caretaker-count:focus-visible{text-decoration-color:currentColor}
-.caretaker-faults-panel{position:absolute;top:calc(100% + 6px);left:0;right:0;z-index:40;max-height:min(60vh,420px);overflow:auto;padding:8px;border:1px solid var(--border);border-radius:var(--radius);background:var(--raised);color:var(--text);font-weight:400;line-height:1.5;white-space:normal;text-align:left}
+.caretaker-faults-panel{position:absolute;top:calc(100% + 6px);left:0;right:0;min-width:min(320px,calc(100vw - 28px));z-index:40;max-height:min(60vh,420px);overflow:auto;padding:8px;border:1px solid var(--border);border-radius:var(--radius);background:var(--raised);color:var(--text);font-weight:400;line-height:1.5;white-space:normal;text-align:left}
 .caretaker-faults-panel ul{list-style:none;margin:0;padding:0;display:grid;gap:2px;font-size:var(--type-small)}
 .caretaker-faults-panel a{display:block;padding:6px 8px;border-radius:6px;color:var(--text);text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--text-3) 70%,transparent);text-underline-offset:3px;overflow-wrap:anywhere}
 .caretaker-faults-panel a:hover,.caretaker-faults-panel a:focus-visible{background:var(--bg)}

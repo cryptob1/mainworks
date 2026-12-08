@@ -55,3 +55,22 @@ test('unit:knip-clean — tests restore process.env through tests/helpers/env.ts
   const restore = /\bfinally\s*\{[^}]*(?:process\.env(?:\.[A-Za-z0-9_]+|\[[^\]]+\])\s*=|Object\.assign\(process\.env)/;
   assert.deepEqual(readdirSync(join(root, 'tests'), { encoding: 'utf8' }).filter(p => p.endsWith('.test.ts') && restore.test(readFileSync(join(root, 'tests', p), 'utf8'))), []);
 });
+
+// GY-5291: the session-ending effects and the merge writer's ports left effects-production.ts — its most-conflicted
+// members, which every pipeline feature grew — for effects-session-endings.ts and effects-merge-writer.ts. daemonEffects
+// spreads the former in and defines the latter's own descriptors in (a spread would read its accessor once, at
+// construction); nothing moved is declared in the old file again, so a new member of either joins its own module.
+test('unit:knip-clean — the session-ending effects and the merge-writer ports are declared in their own modules, which daemonEffects incorporates', () => {
+  const source = (path: string) => readFileSync(join(root, path), 'utf8');
+  const declared = (name: string) => new RegExp(`^\\s*(?:get\\s+)?${name}\\b\\s*(?::|\\(|,)`, 'm');
+  const wiring = source('src/daemon/effects-production.ts');
+  const endings = source('src/daemon/effects-session-endings.ts');
+  for (const name of ['holdSignedOutWorker', 'workerRunRecord', 'markAccountBroken', 'holdBrokenRuntime', 'sessionHasLog', 'endSilentLaunch', 'endExpiredLease', 'worktreeState', 'endAttemptBound', 'releaseRegistrySession', 'endRegistrySession', 'reclaimLease', 'removeWorktree']) {
+    assert.match(endings, declared(name), `effects-session-endings.ts declares ${name}`);
+    assert.doesNotMatch(wiring, declared(name), `effects-production.ts no longer declares ${name}`);
+  }
+  assert.match(source('src/daemon/effects-merge-writer.ts'), declared('mergeWriter'), 'effects-merge-writer.ts declares the mergeWriter accessor');
+  assert.doesNotMatch(wiring, declared('mergeWriter'), 'effects-production.ts no longer declares the mergeWriter accessor');
+  assert.match(wiring, /\.\.\.sessionEndingEffects\(/, 'daemonEffects spreads the session-ending effects in');
+  assert.match(wiring, /Object\.getOwnPropertyDescriptors\(mergeWriterPorts\(/, 'daemonEffects defines the merge-writer ports in by their own descriptors, so mergeWriter stays an accessor');
+});

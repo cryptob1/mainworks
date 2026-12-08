@@ -29,7 +29,7 @@ import { coordinationViewHeader } from '../server/work-view.js';
 import type { Services } from '../server/routes.js';
 import { sreFaultItem } from '../daemon/control-plane.js';
 import { repositoryPolicy, setRepositoryPolicy } from '../model-boundary/repository-policy.js';
-import { encodeLoopHosts, loopHostsHeader, loopPresenceHeader, type LoopHost } from '../model/loop-presence.js';
+import { encodeLoopHosts, encodeLoopLastReview, loopHostsHeader, loopLastReviewHeader, loopPresenceHeader, type LoopHost } from '../model/loop-presence.js';
 import type { Observation, Principal, Work } from '../model.js';
 import { reserveTestPorts } from '../cli/test-isolation.js';
 import { tempOwnerMarker, writeTempOwner } from '../tmp-reclaim.js';
@@ -351,8 +351,9 @@ export async function serveSeeded(url: string, dist: string) {
   process.chdir(dirname(dist));
   await new Promise<void>(done => http.listen(0, '127.0.0.1', done));
   const origin = `http://127.0.0.1:${(http.address() as AddressInfo).port}`;
-  // The loop's own poll reports its build machines, so the Workers page shows the fleet.
-  await fetch(`${origin}/api/work-snapshot`, { headers: { Authorization: `Bearer ${token}`, [coordinationViewHeader]: 'coordination', [loopPresenceHeader]: '30', [loopHostsHeader]: encodeLoopHosts(seedHosts) } }).then(response => response.arrayBuffer());
+  // The loop's own poll reports its build machines and last plan review, so Workers and Lead show them.
+  const seedLastReview = { at: iso(Date.now() - 45 * 60_000), cause: `Goal "Ship checkout" has 2 open item(s) and none could move since ${iso(Date.now() - 90 * 60_000)}: each is held, blocked or waits on an unfinished item. Review the plan: unblock, split, reorder or drop items so the goal moves.` };
+  await fetch(`${origin}/api/work-snapshot`, { headers: { Authorization: `Bearer ${token}`, [coordinationViewHeader]: 'coordination', [loopPresenceHeader]: '30', [loopHostsHeader]: encodeLoopHosts(seedHosts), [loopLastReviewHeader]: encodeLoopLastReview(seedLastReview) } }).then(response => response.arrayBuffer());
   return {
     url: origin, token,
     close: async () => {

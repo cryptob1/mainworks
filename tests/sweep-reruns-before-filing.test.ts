@@ -28,7 +28,7 @@ test('unit:sweep-reruns-before-filing — a sweep case that passes its rerun fil
   const filed: { key: string; title: string; description: string }[] = [], ran: string[][] = [];
   let machineReading: FlakeBurstMachine[] = [{ host: 'builder-7', local: true, away: false, cores: 24, busy: 88.4 }];
   const reads = mergeWriterReadsFixture({
-    now: () => Date.parse('2026-12-06T13:40:00Z'),
+    now: () => Date.parse('2026-12-06T13:40:00Z'), fetch: async () => verified, // main has not moved, so a pass on the rerun is a flake (GY-5325)
     machines: () => machineReading,
     git: async args => args[0] === 'ls-tree' ? cases.map(id => `${id}.json`).join('\n') : '',
     trial: async (_commit, _files, item) => {

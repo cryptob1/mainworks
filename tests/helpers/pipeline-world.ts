@@ -187,7 +187,7 @@ type Where = Pick<World, 'checkout' | 'trials' | 'url' | 'config'> & { snapshot(
 
 const post = (url: string, token: string, path: string, body: unknown, key: string) => apiOk(url, token, path, { method: 'POST', body, key });
 
-/** The production merge-writer reads (effects-production.ts) over this world: trials in the checkout, records and filings through the plane. */
+/** The production merge-writer reads (effects-merge-writer.ts) over this world: trials in the checkout, records and filings through the plane. */
 export function loopReads(where: Where, options: { gate: boolean; attribute?: boolean }): MergeWriterReads {
   const reads = mergeWriterReads(where.config, where.checkout, fixtureRun, {
     base: where.trials,

@@ -11,7 +11,7 @@ import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { checkBuilderList } from './builder-ui-preflight';
 import { openLivePlane, signInWithLink } from './signed-in';
 import { knowledgeOf, mainworksOnlyNames, pointRepositoryRoot, storeRepository, warehouseRepository } from './map-world';
-import { clickBuilding, expectedRoads, hoverBuilding, noSideScroll, sceneState, expectLabelsPlaced, wholeBase } from './map-scene';
+import { clickBuilding, expectedRoads, hoverBuilding, noSideScroll, sceneState, expectLabelsPlaced, webglRefusedAtFirstAsk, wholeBase } from './map-scene';
 
 // e2e:map-3d-generic-repos — GY-5117 AC-2. Repositories that are not this one, in another language and
 // layout (Python services started from their own directories and plain packages), through a real
@@ -44,6 +44,11 @@ async function servedPlane(context: Parameters<typeof openLivePlane>[0], label: 
 }
 
 async function open3D(page: Page, url: string, served: string) {
+  // Proof seam (GY-5293): under MAP_3D_WEBGL_REFUSED_AT_FIRST_ASK the browser refuses the Map's first ask for WebGL.
+  if (process.env.MAP_3D_WEBGL_REFUSED_AT_FIRST_ASK) {
+    await webglRefusedAtFirstAsk(page.context());
+    console.log("map-3d-generic-repos: the browser refused the Map's first WebGL ask");
+  }
   await signInWithLink(page, url, 'map');
   await expect(page.locator('[data-map-canvas][data-view="3d"]')).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
   await expect(page.locator('[data-map-rev-shown]')).toHaveText(short(served), { timeout: VERIFY_TIMEOUT_MS });

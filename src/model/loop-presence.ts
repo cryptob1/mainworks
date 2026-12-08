@@ -26,7 +26,9 @@ export const loopPresenceHeader = 'X-Mainworks-Loop-Interval';
  */
 export const loopSupervisionHeader = 'X-Mainworks-Loop-Supervision';
 export type LoopSupervision = 'supervised' | 'autonomous';
-export interface LoopPresence { principal: string; intervalSeconds: number; seenAt: string; supervision?: LoopSupervision; alerts?: number | false; checkoutTrust?: string; workerGrowth?: string; stepFailure?: string; fetchRefusal?: string; stallAlarm?: string; cycleFailure?: string; pinnedCli?: string; cpu?: LoopCpu; hosts?: LoopHost[]; sessions?: LoopSession[] }
+/** GY-5320: the Lead's last plan review (`{ at, cause }`) carried on the loop's coordination poll for /api/status. */
+export interface LoopPlanReview { at: string; cause: string }
+export interface LoopPresence { principal: string; intervalSeconds: number; seenAt: string; supervision?: LoopSupervision; alerts?: number | false; checkoutTrust?: string; workerGrowth?: string; stepFailure?: string; fetchRefusal?: string; stallAlarm?: string; cycleFailure?: string; pinnedCli?: string; lastReview?: LoopPlanReview; cpu?: LoopCpu; hosts?: LoopHost[]; sessions?: LoopSession[] }
 /** The host's CPU as the loop last read it (GY-3348): 'some avg60' from /proc/pressure/cpu, the steal percent from /proc/stat and the hottest sensor (GY-3373), with GY-3416's launches-waiting word. */
 export interface LoopCpu { avg60: number | null; steal: number | null; celsius?: number | null; testBudget?: number | null; trialCap?: { now: number; full: number } | null; waiting?: boolean | null }
 /** One live agent session as the loop last read its cgroup (GY-3438): its use, its fair share, and since when it has used far more than its share of a saturated machine. */
@@ -86,7 +88,7 @@ export class LoopRegistry {
         cores: null, celsius: null, steal: null, runs: null, busy: null };
     });
   }
-  observe(poll: { principal: string; intervalSeconds: number; supervision?: LoopSupervision | null; alerts?: number | false | null; checkoutTrust?: string | null; workerGrowth?: string | null; stepFailure?: string | null; fetchRefusal?: string | null; stallAlarm?: string | null; cycleFailure?: string | null; pinnedCli?: string | null; cpu?: LoopCpu | null; hosts?: LoopHost[] | null; sessions?: LoopSession[] | null }, now: Date) {
+  observe(poll: { principal: string; intervalSeconds: number; supervision?: LoopSupervision | null; alerts?: number | false | null; checkoutTrust?: string | null; workerGrowth?: string | null; stepFailure?: string | null; fetchRefusal?: string | null; stallAlarm?: string | null; cycleFailure?: string | null; pinnedCli?: string | null; lastReview?: LoopPlanReview | null; cpu?: LoopCpu | null; hosts?: LoopHost[] | null; sessions?: LoopSession[] | null }, now: Date) {
     if (poll.hosts) {
       const previous = new Map(this.reportedHosts.map(host => [machineName(host.host), host]));
       this.missingHosts = new Set(poll.hosts.filter(host => host.missingReport).map(host => host.host));
@@ -94,7 +96,7 @@ export class LoopRegistry {
         ? { ...(previous.get(machineName(host.host)) ?? host), host: host.host }
         : { ...host, at: host.at ?? now.toISOString() });
     }
-    this.latest = { principal: poll.principal, intervalSeconds: poll.intervalSeconds, seenAt: now.toISOString(), ...(poll.supervision ? { supervision: poll.supervision } : {}), ...(poll.alerts === null || poll.alerts === undefined ? {} : { alerts: poll.alerts }), ...(poll.checkoutTrust ? { checkoutTrust: poll.checkoutTrust } : {}), ...(poll.workerGrowth ? { workerGrowth: poll.workerGrowth } : {}), ...(poll.stepFailure ? { stepFailure: poll.stepFailure } : {}), ...(poll.fetchRefusal ? { fetchRefusal: poll.fetchRefusal } : {}), ...(poll.stallAlarm ? { stallAlarm: poll.stallAlarm } : {}), ...(poll.pinnedCli ? { pinnedCli: poll.pinnedCli } : {}), ...(poll.cycleFailure ? { cycleFailure: poll.cycleFailure } : {}), ...(poll.cpu ? { cpu: poll.cpu } : {}), ...(poll.hosts?.length ? { hosts: poll.hosts } : {}), ...(poll.sessions?.length ? { sessions: poll.sessions } : {}) };
+    this.latest = { principal: poll.principal, intervalSeconds: poll.intervalSeconds, seenAt: now.toISOString(), ...(poll.supervision ? { supervision: poll.supervision } : {}), ...(poll.alerts === null || poll.alerts === undefined ? {} : { alerts: poll.alerts }), ...(poll.checkoutTrust ? { checkoutTrust: poll.checkoutTrust } : {}), ...(poll.workerGrowth ? { workerGrowth: poll.workerGrowth } : {}), ...(poll.stepFailure ? { stepFailure: poll.stepFailure } : {}), ...(poll.fetchRefusal ? { fetchRefusal: poll.fetchRefusal } : {}), ...(poll.stallAlarm ? { stallAlarm: poll.stallAlarm } : {}), ...(poll.pinnedCli ? { pinnedCli: poll.pinnedCli } : {}), ...(poll.cycleFailure ? { cycleFailure: poll.cycleFailure } : {}), ...(poll.lastReview ? { lastReview: poll.lastReview } : {}), ...(poll.cpu ? { cpu: poll.cpu } : {}), ...(poll.hosts?.length ? { hosts: poll.hosts } : {}), ...(poll.sessions?.length ? { sessions: poll.sessions } : {}) };
   }
   /** Whether this process has ever seen the loop read: once it has, a lapse means the loop stopped. */
   get observed(): boolean { return this.latest !== null; }
@@ -180,6 +182,20 @@ export const loopFetchRefusalHeader = 'X-Mainworks-Loop-Fetch-Refusal';
 export const loopStallAlarmHeader = 'X-Mainworks-Loop-Stall-Alarm';
 /** GY-4489: consecutive failed cycles incident (after 3+ failures), URI-encoded, or `off`; /api/status serves it as `setup.cycleFailure` for Home and status. */
 export const loopCycleFailureHeader = 'X-Mainworks-Loop-Cycle-Failure';
+/** GY-5320: the Lead's last plan review (`{ at, cause }`), URI-encoded JSON, or `off`; /api/status serves it as `setup.lastReview` for the Lead page. */
+export const loopLastReviewHeader = 'X-Mainworks-Loop-Last-Review';
+export const encodeLoopLastReview = (review: LoopPlanReview) => encodeURIComponent(JSON.stringify(review));
+/** The Lead's last plan review a loop read names, or null when it names none, `off`, or one that does not parse. */
+export function loopLastReview(header: string | string[] | undefined): LoopPlanReview | null {
+  const value = Array.isArray(header) ? header[0] : header;
+  if (!value || value === 'off' || value.length > 8_000) return null;
+  try {
+    const parsed = JSON.parse(decodeURIComponent(value)) as { at?: unknown; cause?: unknown };
+    const at = typeof parsed?.at === 'string' && Number.isFinite(Date.parse(parsed.at)) ? parsed.at : null;
+    const cause = typeof parsed?.cause === 'string' && parsed.cause.trim() ? parsed.cause.trim().slice(0, 2_000) : null;
+    return at && cause ? { at, cause } : null;
+  } catch { return null; }
+}
 
 /**
  * The header on the loop's coordination reads naming the host's CPU (GY-3348): 'some avg60' from

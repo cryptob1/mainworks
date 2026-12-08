@@ -629,7 +629,7 @@ export function hostLoadFor(host: string | undefined, machines: readonly FlakeBu
 export type DiagnosePort = (commit: string, since?: string) => Promise<{ failed: string[]; passed?: string[]; catalogMs: number; shards?: CatalogShard[]; previewCases?: PreviewCaseRun[]; onboarding?: OnboardingRun; details?: Record<string, string>; outputs?: Record<string, string[]>; loads?: Record<string, HostLoad> }>;
 
 /** Runs the daily full run, else the post-verify sweep of a newly verified commit, and files failures without blocking the gate. */
-export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'faultDedup' | 'open'> & Partial<Pick<GatePorts, 'run' | 'machines' | 'seen'>> & { diagnose: DiagnosePort }, record: GateRecord, paused = false): Promise<string[] | null> {
+export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'faultDedup' | 'open'> & Partial<Pick<GatePorts, 'run' | 'machines' | 'seen' | 'fetch'>> & { diagnose: DiagnosePort }, record: GateRecord, paused = false): Promise<string[] | null> {
   const verified = record.verified;
   if (!verified) return null;
   // GY-5165: paused schedules hold the daily full run; a verified commit's sweep still runs.
@@ -639,13 +639,16 @@ export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'fa
   const started = ports.now();
   const { failed: firstFailed, passed = [], catalogMs, shards, previewCases = [], onboarding, details: found = {}, outputs = {}, loads: firstLoads = {} } = await ports.diagnose(verified, ...since ? [since] : []);
   const elapsed = ports.now() - started, at = iso(ports.now()), defaultFirstLoad = hostLoadFor(undefined, ports.machines?.());
-  // GY-5101: a failing test or case reruns once, as the batch gate's do; one that passes is a flake, and only a second failure is filed, with each case's host and load in both runs.
+  // GY-5101: a failing test or case reruns once, as the batch gate's do; only a second failure is filed, with each case's host and load in both runs.
+  // GY-5325: the rerun is on newest main, so a case a later merge fixed is not filed; one that passes on the same commit is a flake.
   const rerun = ports.run ? firstFailed.filter(check => /^(test|e2e):/.test(check)) : [];
+  const newest = rerun.length && ports.fetch ? (await ports.fetch().catch(() => verified)).toLowerCase() : verified;
   let rerunCompleted = true;
   if (ports.seen?.loads) for (const check of rerun) delete ports.seen.loads[check];
-  const again = rerun.length ? await ports.run!(verified, rerun, [], gateLimitMs, undefined, undefined, true).catch(() => { rerunCompleted = false; return rerun; }) : [];
+  const again = rerun.length ? await ports.run!(newest, rerun, [], gateLimitMs, undefined, undefined, true).catch(() => { rerunCompleted = false; return rerun; }) : [];
   const defaultRerunLoad = rerun.length && rerunCompleted ? hostLoadFor(undefined, ports.machines?.()) : null;
-  const flaked = rerun.filter(check => !again.includes(check)), checks = firstFailed.filter(check => !flaked.includes(check));
+  const cleared = rerun.filter(check => !again.includes(check)), checks = firstFailed.filter(check => !cleared.includes(check));
+  const flaked = newest === verified ? cleared : [];
   record.flakes = pushBounded(record.flakes, flaked.map(check => ({ file: check.startsWith('test:') ? check.slice(5) : check, tip: verified, at, assertion: found[check]?.slice(0, trialAssertionBound) ?? null })), 200);
   const fmtLoad = (reading: HostLoad, withCores = true) =>
     reading.load === null ? 'unknown' : `${reading.load.toFixed(1)}${withCores && reading.cores !== null ? ` on ${reading.cores} cores` : ''}`;
@@ -665,7 +668,7 @@ export async function runDiagnostics(ports: Pick<GatePorts, 'now' | 'file' | 'fa
   record.diagnosticFailures = { ...since ? record.diagnosticFailures : {}, ...Object.fromEntries(failed.map(check => [check, { commit: verified, detail: details[check]?.slice(0, trialAssertionBound) ?? null, at }])) };
   // GY-5289: a check this run, or the batch gate that verified this commit, passed on it is no longer failing.
   const gated = record.lastOutcome?.outcome === 'verified' && record.lastOutcome.tip === verified ? Object.entries(record.lastOutcome.cases ?? {}).filter(([, verdict]) => verdict === 'pass').map(([id]) => `e2e:${id}`) : [];
-  for (const check of [...passed, ...gated]) if (!failed.includes(check)) delete record.diagnosticFailures[check];
+  for (const check of [...passed, ...gated, ...cleared]) if (!failed.includes(check)) delete record.diagnosticFailures[check];
   record.swept = verified;
   // A failing E2E case is one of the main journeys: one that fails again on its rerun wakes the Lead.
   record.journeysRed = checks.filter(check => check.startsWith('e2e:') && again.includes(check)).map(check => ({ check, commit: verified }));

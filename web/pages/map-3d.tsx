@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { Figure } from '../../src/architecture/overlays';
 import {
-  DOUBLE_CLICK_MS, FACTORY_ID, hoverCard, isSelected as selected, labelWidth, navigationFor, placeLabels, shapeTop, freeRegion,
+  DOUBLE_CLICK_MS, FACTORY_ID, WEBGL_ATTRIBUTES, hoverCard, isSelected as selected, labelWidth, navigationFor, placeLabels, shapeTop, freeRegion,
   type Box, type MapSelection, type SceneProps, type TagLabel,
 } from './map-town';
 import { FactoryBoard, Hover } from './map-parts';
@@ -124,7 +124,7 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
     const surface = host.current!, container = gl.current!, layer = overlay.current!;
     sizes.current.clear();
     let renderer: THREE.WebGLRenderer;
-    try { renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'low-power' }); }
+    try { renderer = new THREE.WebGLRenderer(WEBGL_ATTRIBUTES); }
     catch { onUnavailable?.(); return; }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;

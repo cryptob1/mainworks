@@ -13,7 +13,7 @@ import { dashboardCounts } from '../src/model/dashboard-snapshot';
 import { serveXterm } from './xterm';
 import { checkBuilderList } from './builder-ui-preflight';
 import { saveMasterState } from './master-state';
-import { encodeLoopCheckoutTrust, encodeLoopPanes, loopFetchRefusalHeader, loopPanesHeader, loopPresenceHeader, loopStallAlarmHeader, loopStepFailureHeader, loopSupervisionHeader, loopWorkerGrowthHeader, loopCheckoutTrustHeader } from '../src/model/loop-presence';
+import { encodeLoopCheckoutTrust, encodeLoopLastReview, encodeLoopPanes, loopFetchRefusalHeader, loopLastReviewHeader, loopPanesHeader, loopPresenceHeader, loopStallAlarmHeader, loopStepFailureHeader, loopSupervisionHeader, loopWorkerGrowthHeader, loopCheckoutTrustHeader } from '../src/model/loop-presence';
 import { coordinationViewHeader } from '../src/server/work-view';
 import { lifecycle } from '../tests/helpers/work-lifecycle';
 import { itemObservation } from '../tests/helpers/observation-fixture';
@@ -496,12 +496,43 @@ const pillText = (pill: Locator) => pill.evaluate(node => {
   return { lines: lines.size, cut, height: outer.height, box: outer.toJSON() };
 });
 
+/** GY-5263: each top-bar control paints its text inside its own box (after the clipping it applies), and no two controls overlap. */
+const topBarApart = (bar: Locator) => bar.evaluate(header => {
+  const problems: string[] = [], name = (node: Element) => `${node.tagName.toLowerCase()}.${[...node.classList].join('.')}`;
+  const controls = [...header.children].filter(node => { const box = node.getBoundingClientRect(); return box.width > 0 && box.height > 0; });
+  for (const control of controls) {
+    const box = control.getBoundingClientRect(), walker = document.createTreeWalker(control, NodeFilter.SHOW_TEXT);
+    for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+      if (!text.textContent!.trim() || !text.parentElement!.checkVisibility({ contentVisibilityAuto: true, visibilityProperty: true })) continue;
+      const range = document.createRange(); range.selectNodeContents(text);
+      for (const rect of range.getClientRects()) {
+        let { left, right, top, bottom } = rect;
+        for (let element = text.parentElement; element && element !== header; element = element.parentElement) {
+          if (getComputedStyle(element).overflowX === 'visible') continue;
+          const clip = element.getBoundingClientRect();
+          left = Math.max(left, clip.left); right = Math.min(right, clip.right); top = Math.max(top, clip.top); bottom = Math.min(bottom, clip.bottom);
+        }
+        if (right - left < 0.5 || bottom - top < 0.5) continue;
+        if (left < box.left - 0.5 || right > box.right + 0.5 || top < box.top - 0.5 || bottom > box.bottom + 0.5) problems.push(`'${text.textContent!.trim()}' paints outside ${name(control)}`);
+      }
+    }
+  }
+  for (const [index, one] of controls.entries()) for (const other of controls.slice(index + 1)) {
+    const a = one.getBoundingClientRect(), b = other.getBoundingClientRect();
+    if (a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5) problems.push(`${name(one)} overlaps ${name(other)}`);
+  }
+  return problems;
+});
+
 test('e2e:ui-lead — GY-5223: at 390 px the status pill is one line and its Caretaker count opens the five faults it counts', async ({ page, context }) => {
   test.setTimeout(300_000);
   await page.setViewportSize({ width: 390, height: 844 });
   const policy = repositoryPolicy();
   setRepositoryPolicy({ ...policy, e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
-  const { url, engine, close } = await openLivePlane(context, 'ui_lead_pill', { principals: [
+  // GY-5263: the owner's bar is as crowded as theirs: a full-length repository name, and an app main declares, so Open app shows.
+  const { root } = await gitRepo({ label: 'ui-lead-pill-checkout', files: { 'mainworks.json': JSON.stringify({ app: { url: 'https://shop.example.com' }, e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } }) } });
+  const restoreRoot = pointRepositoryRoot(root);
+  const { url, engine, close } = await openLivePlane(context, 'ui_lead_pill', { repository: 'cryptob1/mainworks-install-proof', gitRunner: gitRunnerFor(root), principals: [
     { id: 'operator', role: 'admin', sessionKind: 'human', token: 'test-human-operator' },
     { id: 'loop', role: 'coordinator', sessionKind: 'ai', token: 'test-loop' },
   ] });
@@ -511,17 +542,17 @@ test('e2e:ui-lead — GY-5223: at 390 px the status pill is one line and its Car
   const input = (title: string) => ({ type: 'chore', title, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['e2e:fixture'] }] });
   const approved = (change: { id: string; revision: number }) => engine.observe(change.id, change.revision, itemObservation(change as never, pillHead, pillBase, { files: [], reviews: [{ reviewer: 'independent', sha: pillHead, state: 'APPROVED' }] }));
   try {
-    // Real-sized figures, each written through the plane's own commands: thirteen merges today, …
-    for (let n = 1; n <= 13; n++) {
+    // Real-sized figures, each written through the plane's own commands: 113 merges today, …
+    for (let n = 1; n <= 113; n++) {
       const merged = await approved(await lifecycle(engine, operator, input(`Merged change ${n}`), { claim: builder(n), workspace: { path: await temporaryDirectory(`merged-${n}`, scratch) }, submit: { pr: n } }));
       expect((await deliverThroughLedger(engine, merged.id, n.toString(16).padStart(2, '0').repeat(20))).stage).toBe('done');
     }
-    // … two changes whose trial passed and that wait on the merge writer (the checks running), …
-    for (let n = 14; n <= 15; n++) {
-      expect((await mergeIntent(engine, await approved(await lifecycle(engine, operator, input(`Waiting change ${n}`), { claim: builder(n), workspace: { path: await temporaryDirectory(`waiting-${n}`, scratch) }, submit: { pr: n } })))).stage).toBe('merge');
+    // … twelve changes whose trial passed and that wait on the merge writer (the checks running), …
+    for (const n of [14, 15, ...Array.from({ length: 10 }, (_, i) => 200 + i)]) {
+      expect((await mergeIntent(engine, await approved(await lifecycle(engine, operator, input(`Waiting change ${n}`), { claim: builder(n), workspace: { path: await temporaryDirectory(`waiting-${n}`, scratch) }, submit: { pr: 1000 + n } })))).stage).toBe('merge');
     }
-    // … and thirteen Builders, each with a live session.
-    for (let n = 1; n <= 13; n++) {
+    // … and 113 Builders, each with a live session: long figures, as the owner's bar carries (GY-5263).
+    for (const n of [...Array.from({ length: 13 }, (_, i) => i + 1), ...Array.from({ length: 100 }, (_, i) => 300 + i)]) {
       const claimed = await lifecycle(engine, operator, input(`Running change ${n}`), { claim: builder(n) });
       await engine.execute(builder(n), 'session', claimed.id, { id: `builder-${n}:${claimed.epoch}`, kind: 'implementation', epoch: claimed.epoch, runtime: 'claude', host: 'build-host', transcript: `run:${randomUUID()}`, subject: claimed.key, state: 'running' }, randomUUID());
     }
@@ -544,9 +575,10 @@ test('e2e:ui-lead — GY-5223: at 390 px the status pill is one line and its Car
     await signInWithLink(page, url, 'lead');
     const bar = page.locator('header.main-top-bar'), pill = bar.locator('.caretaker-pill');
     await expect(pill).toHaveAttribute('data-caretaker-faults', '5', settled);
-    await expect(pill.locator('.activity-strip')).toHaveAttribute('data-on-shift', '14', settled);
-    await expect(pill.locator('.activity-strip')).toHaveAttribute('data-in-trial', '2');
-    await expect(pill.locator('.activity-strip')).toHaveAttribute('data-shipped-tonight', '13');
+    await expect(bar.locator('[data-open-app]')).toHaveAttribute('href', 'https://shop.example.com');
+    await expect(pill.locator('.activity-strip')).toHaveAttribute('data-on-shift', '114', settled);
+    await expect(pill.locator('.activity-strip')).toHaveAttribute('data-in-trial', '12');
+    await expect(pill.locator('.activity-strip')).toHaveAttribute('data-shipped-tonight', '113');
     /** One line, whole, on screen, and over no other header control. */
     const oneLine = async (label: string) => {
       const { lines, cut, height, box } = await pillText(pill);
@@ -564,7 +596,7 @@ test('e2e:ui-lead — GY-5223: at 390 px the status pill is one line and its Car
       expect(await sideways(page), `${label}: the page does not scroll sideways`).toBeLessThanOrEqual(0);
     };
     await oneLine('at 390 px');
-    for (const figure of ['14', '2', '13', '5']) await expect(pill).toContainText(figure);
+    for (const figure of ['114', '12', '113', '5']) await expect(pill).toContainText(figure);
     mkdirSync(shots, { recursive: true });
     await page.screenshot({ path: `${shots}/status-pill-390.png` });
 
@@ -622,6 +654,25 @@ test('e2e:ui-lead — GY-5223: at 390 px the status pill is one line and its Car
     await expect(count).toHaveText('Caretaker: 5 faults · 0 min ago');
     await expect(count).toBeInViewport({ ratio: 1 });
     await page.screenshot({ path: `${shots}/status-pill-1024.png` });
+    // GY-5263: at every width, with five faults and long activity figures, no top-bar text paints outside its own control and no two controls overlap.
+    // The owner's 1140 px laptop screen at its 125% scale lays the page out 912 CSS px wide.
+    for (const [width, label] of [[390, '390 px'], [1024, '1024 px'], [1140, '1140 px'], [912, 'a 1140 px screen at 125% (912 CSS px)'], [1280, '1280 px']] as const) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 800 });
+      await expect(pill).toHaveAttribute('data-caretaker-faults', '5');
+      expect(await topBarApart(bar), `at ${label}`).toEqual([]);
+      expect(await sideways(page), `at ${label}: the page does not scroll sideways`).toBeLessThanOrEqual(0);
+      await page.screenshot({ path: `${shots}/top-bar-${width}.png` });
+      // The trimmed count still opens the whole list of five, on screen.
+      await count.click();
+      await expect(links).toHaveCount(5);
+      const opened = (await pill.locator('.caretaker-faults-panel').boundingBox())!;
+      expect(opened.x, `at ${label}: the list starts on screen`).toBeGreaterThanOrEqual(0);
+      expect(opened.x + opened.width, `at ${label}: the list ends on screen`).toBeLessThanOrEqual(width);
+      expect(opened.width, `at ${label}: the list is wide enough to read`).toBeGreaterThanOrEqual(Math.min(320, width - 40));
+      await page.screenshot({ path: `${shots}/top-bar-faults-${width}.png` });
+      await count.click();
+      await expect(list).toBeHidden();
+    }
 
     // Back on the phone, three Builders stand blocked for the Lead to clear: the count reads 8, still on one line, and its list starts with five rows.
     await page.setViewportSize({ width: 390, height: 844 });
@@ -655,6 +706,7 @@ test('e2e:ui-lead — GY-5223: at 390 px the status pill is one line and its Car
     setRepositoryPolicy(policy);
     await page.close();
     await close();
+    restoreRoot();
   }
 });
 
@@ -712,5 +764,113 @@ test('e2e:ui-lead — a release check waiting most of its run for test slots say
   } finally {
     restore();
     await plane.close();
+  }
+});
+
+// GY-5320 AC-1: when master.lastReview is recorded (completed goal, stalled goal, or reactive-fix spike),
+// the Lead page Conversation tab displays a compact Plan review summary with when it ran, a short summary,
+// and click-to-expand details for the full cause, fitting 1280px and 390px with no horizontal scroll or overlap.
+test('e2e:ui-lead — GY-5320: Lead Conversation shows compact Plan review summary with expandable cause at 1280 and 390 px', async ({ page, context }, testInfo) => {
+  test.setTimeout(180_000);
+  const { url, store, close } = await openLivePlane(context, 'ui_lead_plan_review', {
+    principals: [
+      { id: 'operator', role: 'admin', sessionKind: 'human', token: 'test-human-operator' },
+      { id: 'loop', role: 'coordinator', sessionKind: 'ai', token: 'test-loop' },
+    ],
+  });
+  const pollLoop = async (review: { at: string; cause: string } | null) => {
+    const response = await fetch(`${url}/api/work-snapshot`, {
+      headers: {
+        Authorization: 'Bearer test-loop',
+        [coordinationViewHeader]: 'coordination',
+        [loopPresenceHeader]: '900',
+        [loopSupervisionHeader]: 'autonomous',
+        [loopLastReviewHeader]: review ? encodeLoopLastReview(review) : 'off',
+      },
+    });
+    expect(response.status).toBe(200);
+  };
+  try {
+    await serveXterm(context);
+    await page.routeWebSocket(/\/api\/terminal/, () => {});
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signIn(page, '#lead', 'test-human-operator');
+    const conversation = page.getByRole('region', { name: 'Conversation with the Lead' });
+    await expect(conversation).toBeVisible(settled);
+
+    // Without a recorded plan review, no Plan review line renders.
+    await expect(conversation.locator('[data-plan-review]')).toHaveCount(0);
+
+    const serverNow = (await store.pool.query('SELECT clock_timestamp() AS now')).rows[0].now as Date;
+    const cases = [
+      {
+        label: 'completed goal',
+        at: new Date(serverNow.getTime() - 25 * minute).toISOString(),
+        age: /2[56]m ago/,
+        short: 'Goal "Readable map" finished',
+        cause: 'Goal "Readable map" is done: its last item GY-42 merged. Review the plan: check what shipped against the goal\'s outcome, close stale items, and file what the goal still needs or set the next goal.',
+        detailText: 'check what shipped against the goal\'s outcome',
+      },
+      {
+        label: 'stalled goal',
+        at: new Date(serverNow.getTime() - 2 * hour).toISOString(),
+        age: /2h( 1m)? ago/,
+        short: 'Goal "Quiet alerts" stalled (2 open)',
+        cause: `Goal "Quiet alerts" has 2 open item(s) and none could move since ${new Date(serverNow.getTime() - 3 * hour).toISOString()}: each is held, blocked or waits on an unfinished item. Review the plan: unblock, split, reorder or drop items so the goal moves.`,
+        detailText: 'unblock, split, reorder or drop items so the goal moves',
+      },
+      {
+        label: 'reactive-fix spike',
+        at: new Date(serverNow.getTime() - 10 * minute).toISOString(),
+        age: /1[01]m ago/,
+        short: 'Reactive fixes 60% (3 of 5)',
+        cause: 'Reactive fixes are 3 of 5 merges in the last 24 hours (60%, over 30%). Review the plan: find what keeps breaking and file its root fix ahead of new features.',
+        detailText: 'find what keeps breaking and file its root fix ahead of new features',
+      },
+    ];
+
+    for (const entry of cases) {
+      await pollLoop({ at: entry.at, cause: entry.cause });
+      await page.reload();
+      await expect(conversation).toBeVisible(settled);
+      for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+        await page.setViewportSize(viewport);
+        const review = conversation.locator('[data-plan-review]');
+        const summary = review.locator('summary');
+        const detail = review.locator('.lead-plan-review-cause');
+        await expect(summary, `${entry.label} summary visible at ${viewport.width} px`).toBeVisible(settled);
+        await expect(summary).toContainText('Plan review');
+        await expect(summary).toContainText(entry.age);
+        await expect(summary).toContainText(entry.short);
+        await expect(detail, `${entry.label} cause collapsed by default at ${viewport.width} px`).toBeHidden();
+
+        const box = (await summary.boundingBox())!;
+        expect(box.height, `${entry.label} summary is one compact line at ${viewport.width} px`).toBeLessThan(40);
+        expect(box.x, `${entry.label} starts on screen at ${viewport.width} px`).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width, `${entry.label} ends on screen at ${viewport.width} px`).toBeLessThanOrEqual(viewport.width);
+        const composer = (await page.locator('#lead-message').boundingBox())!;
+        expect(box.y, `${entry.label} does not overlap composer at ${viewport.width} px`).toBeGreaterThanOrEqual(composer.y + composer.height - 1);
+        expect(await sideways(page), `${entry.label} collapsed no sideways scroll at ${viewport.width} px`).toBeLessThanOrEqual(0);
+
+        await summary.click();
+        await expect(detail, `${entry.label} expands on click at ${viewport.width} px`).toBeVisible();
+        await expect(detail).toContainText(entry.detailText);
+        expect(await sideways(page), `${entry.label} expanded no sideways scroll at ${viewport.width} px`).toBeLessThanOrEqual(0);
+        if (entry.label === 'stalled goal') {
+          await page.screenshot({ path: testInfo.outputPath(`plan-review-${viewport.width}.png`), fullPage: true });
+        }
+        await summary.click();
+        await expect(detail).toBeHidden();
+      }
+    }
+
+    // Clearing lastReview via 'off' hides the Plan review line again.
+    await pollLoop(null);
+    await page.reload();
+    await expect(conversation).toBeVisible(settled);
+    await expect(conversation.locator('[data-plan-review]')).toHaveCount(0);
+  } finally {
+    await page.close();
+    await close();
   }
 });

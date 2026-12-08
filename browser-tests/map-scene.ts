@@ -124,6 +124,23 @@ export async function withoutWebGL(context: BrowserContext) {
   });
 }
 
+/**
+ * GY-5293: the browser refuses the Map's first ask for WebGL (every context it asks for at once) and answers the next:
+ * a browser whose 3D is not ready at that moment, as one whose GPU process is still starting is. The Map asks as it opens.
+ */
+export async function webglRefusedAtFirstAsk(context: BrowserContext) {
+  await context.addInitScript(() => {
+    const original = HTMLCanvasElement.prototype.getContext as (this: HTMLCanvasElement, type: string, ...rest: unknown[]) => RenderingContext | null;
+    let refusing = true;
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
+      // The asks made together are all refused; one made later is the browser's own answer.
+      if (!/^webgl/.test(type) || !refusing) return original.call(this, type, ...rest);
+      setTimeout(() => { refusing = false; }, 0);
+      return null;
+    } as typeof HTMLCanvasElement.prototype.getContext;
+  });
+}
+
 /** One building in the scene, in either view. */
 export const building = (page: Page, id: string): Locator => page.locator(`[data-map-canvas] [data-building="${id}"]`);
 

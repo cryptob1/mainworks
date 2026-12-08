@@ -88,7 +88,8 @@ test('e2e:client-beacon — a read that never answers and a script error each po
     // Six faults of the dashboard's own, four more filed through the route: at 1280 and 390 px the list keeps five rows and folds the sixth, fits the page, and a line opens its page.
     for (const [route, kind, detail] of [['work', 'error', 'TypeError: board is undefined'], ['goals', 'stuck_loading', 'Loading goals…'], ['map', 'failed_request', 'GET /api/flow answered 503'], ['item', 'stuck_loading', 'Loading…']])
       await json('caretaker/faults', { method: 'POST', body: JSON.stringify({ route, kind, detail, version }) });
-    await expect(pill).toHaveAttribute('data-caretaker-faults', '6');
+    // Filed through the route, the four reach the page on its next 5 s poll (web/main.tsx), so the wait outlasts one poll and its read.
+    await expect(pill).toHaveAttribute('data-caretaker-faults', '6', { timeout: 15_000 });
     const panel = pill.locator('.caretaker-faults-panel');
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 900 });

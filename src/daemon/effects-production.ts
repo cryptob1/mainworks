@@ -3,7 +3,7 @@ import { isSshKeyRefusal, readHostReadings, refreshHostHelper, syncClusterHosts,
 import { defaultLoginHomeTokenFile } from '../login-home.js';
 import { setting } from '../setting.js';
 // Concern: the production wiring of the cycle's effects — every read, launch and write the loop runs, bound to one coordinator process.
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { accessSync, constants, existsSync, type Dirent } from 'node:fs';
 import { cpus, homedir, hostname, loadavg } from 'node:os';
@@ -20,36 +20,33 @@ import { fleetRequest } from '../fleet.js';
 import { growWorkerPool } from '../master/worker-pool.js';
 import { runCaretaker } from '../master/caretaker.js';
 import { runPlanner } from '../master/planner.js';
-import { testRunIn } from '../master/local-jobs.js';
 import { goalReviewOnInstall, qaWalkOnInstall } from '../master/goal-review.js';
-import { endRegistrySlot, endRegistrySessionById, liveMasterSessions } from '../master/registry-slot.js';
+import { endRegistrySessionById, liveMasterSessions } from '../master/registry-slot.js';
 import { dispatchEffects } from '../dispatch/effects.js';
 import { dispatchReadTimeoutMs, readDispatchCursor, type DispatchCursor } from '../dispatch/cursor.js';
 import { runDispatchTick } from '../dispatch/tick.js';
 import { launchBoundMs } from '../master/launch-bound.js';
 import { masterProfile, masterSessionEffects } from '../master/master-session.js';
 import { standingLimit, type MasterConfig } from '../master/profiles.js';
-import { agentToken, intentInput } from '../master/autonomy.js';
+import { agentToken } from '../master/autonomy.js';
 import { listHerdrAgents, closeHerdrPane, observeHerdrAgents } from '../master/herdr.js';
-import { readSessionScreen, preservePartialWork } from '../master/launch.js';
+import { readSessionScreen } from '../master/launch.js';
 import { checkoutTrustRefusals } from '../harness.js';
 import { inspectWorkerCredentials } from '../master/config.js';
 import { dispatchWork } from '../master/dispatch.js';
-import { removeAttemptWorktree, worktreesDirectory } from '../master/worktrees.js';
+import { worktreesDirectory } from '../master/worktrees.js';
 import { stopOrphansOfRemovedWorktrees } from '../session-processes.js';
-import { recordBrokenAccount, recordLoggedOut, recordObservedExhaustion, recordRuntimeBroken } from '../master/environments.js';
+import { recordObservedExhaustion } from '../master/environments.js';
 import { type DaemonState, writeDaemonState } from './state.js';
 import { writeProjectMemory, recordedMasterMemory } from '../project-memory.js';
-import { mergeCandidateHoldCause } from '../merge-writer/executor.js';
-import { mergeRecordKey, mergeWriterReads, type GithubCallsOptions } from './cycle-merge-writer.js';
-import { runServedPreviewCases } from '../merge-writer/served-previews.js';
-import { runOnboardingTime } from '../onboarding-time.js';
+import { type GithubCallsOptions } from './cycle-merge-writer.js';
+import { sessionEndingEffects } from './effects-session-endings.js';
+import { mergeWriterPorts } from './effects-merge-writer.js';
 import { postAlert } from './delivery-alerts.js';
 import { postSlackText, slackAlertsOn } from '../master/slack.js';
 import { readServeRecord, serveRecordPath } from '../serve-app.js';
 import { commitServed } from './hold-release.js';
 import { gitRunnerFor } from '../merge-writer/local-observation.js';
-import type { RelandInput } from '../merge-writer/serve-revert.js';
 import { worktreeRoot } from '../install/worktree-root.js';
 import { ensureTrialImage } from '../install/trial-image.js';
 import { controlPlaneRecordPath, deployOnce, readControlPlaneRecord, updateNowPath } from '../deploy-watch.js';
@@ -59,8 +56,8 @@ import { readRelease } from '../protocol-version.js';
 import { loopRunAdoption } from './run-adoption.js';
 import { liveRuns } from '../runner/registry.js';
 import { sessionScopes } from '../session-share.js';
-import { cancelWorkerRun, cliCallMark, readWorkerRecord, runHasLog, runLogTail, workerRunsDirectory } from '../headless-session.js';
-import { transcriptRun, type SessionHandle } from '../model/sessions.js';
+import { runLogTail } from '../headless-session.js';
+import { transcriptRun } from '../model/sessions.js';
 import { refusedBodyDetail, type DaemonEffects } from './effects.js';
 import { composeServer } from './compose-recovery.js';
 import { leftoverDisk, pathsBytes } from './leftovers.js';
@@ -74,11 +71,9 @@ import { deployRecordPath, readDeployRecord } from '../deploy-watch.js';
 import { mainworksVolumes, measureDiskUseByKind, reclaimMainworksLeftovers, reclaimJobLeftovers, stopOrphanTrialContainers, trialContainerMaxAgeMs } from './disk-headroom.js';
 import { dataDirectory } from '../install/worktree-root.js';
 import { durableTemporaryRoot, trialCheckoutRoots } from '../merge-writer/trial-environment.js';
-import { catalogHosts, warmCommitOnHosts } from '../merge-writer/remote-shards.js';
 import { installDirectory, readInstallRecord } from '../install/secrets.js';
 import { installIdFor } from '../install/types.js';
 import { awaitSupervisorRestart, detectLoopSupervisorUnit, loopUnitDirectory, loopUnitOf, restartEndedBySupervisorStop } from '../install/loop-unit.js';
-import { deployProject } from '../deploy-commands.js';
 import { writeHostDiagnostics } from './host-diagnostics.js';
 
 /**
@@ -87,40 +82,6 @@ import { writeHostDiagnostics } from './host-diagnostics.js';
  * the loop owes once at its startup, not once per construction of these effects. A read that finds no commit is not held.
  */
 let runningRelease: ReturnType<typeof readRelease> | undefined;
-
-/**
- * GY-2961, GY-5231: reads an attempt worktree's HEAD commit and a fingerprint of every uncommitted
- * change (tracked or untracked). Hashing each dirty/untracked file's contents (or stat for large
- * files) ensures repeated edits to the same file without committing still advance the fingerprint.
- */
-export async function readWorktreeState(path: string, run: ChildRun): Promise<{ head: string | null; dirty: string | null; testing?: true } | null> {
-  const reading = await readGitState(path, run);
-  // GY-5259: a test script the attempt runs in its checkout counts as progress in the close step.
-  return reading && testRunIn(path) ? { ...reading, testing: true } : reading;
-}
-async function readGitState(path: string, run: ChildRun): Promise<{ head: string | null; dirty: string | null } | null> {
-  let head: string | null;
-  try { head = String(await run('git', ['-C', path, 'rev-parse', 'HEAD'], { timeoutMs: 30_000 })).trim() || null; } catch { return null; }
-  let raw = '';
-  try { raw = String(await run('git', ['-C', path, 'status', '--porcelain', '-uall', '-z'], { timeoutMs: 30_000 })); } catch { raw = ''; }
-  if (!raw) return { head, dirty: null };
-  const hash = createHash('sha256').update(raw);
-  const entries = raw.split('\0').filter(Boolean);
-  for (let i = 0; i < entries.length; i++) {
-    const entry = entries[i]!, code = entry.slice(0, 2), file = entry.slice(3);
-    if (code.includes('R') || code.includes('C')) i += 1;
-    if (!file) continue;
-    const full = join(path, file);
-    const info = await stat(full).catch(() => null);
-    hash.update('\0').update(file).update('\0');
-    if (!info) hash.update('missing');
-    else if (info.isFile() && info.size <= 1_048_576) {
-      const content = await readFile(full).catch(() => null);
-      hash.update(content ?? `${info.size}:${info.mtimeMs}:${info.ctimeMs}`);
-    } else hash.update(`${info.size}:${info.mtimeMs}:${info.ctimeMs}`);
-  }
-  return { head, dirty: hash.digest('hex').slice(0, 16) };
-}
 
 /** Effects bound to the real coordinator process; `config` may be a live source the loop reloads. */
 export function daemonEffects(root: string, source: MasterConfig | (() => MasterConfig), deps: {
@@ -198,12 +159,6 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     undefined, undefined, undefined, () => standingLimit(current().run.trialCap, Date.now()) ?? null);
   const askInvestigator = investigatorAskPump(root, () => current().hostId, mutate);
   let cursor: DispatchCursor | null = null, ticking: Promise<unknown> | null = null;
-  /** A headless run's durable record (GY-5069): the account it names and whether its session's Mainworks CLI calls left their mark in its worktree; null for a session this installation holds no run of. */
-  const runRecord = (session: Pick<SessionHandle, 'transcript'>) => { const id = transcriptRun(session.transcript); return id ? readWorkerRecord(join(workerRunsDirectory(root), id)) : null; };
-  const workerRunRecord: NonNullable<DaemonEffects['workerRunRecord']> = (session, worktree) => {
-    const record = runRecord(session);
-    return record ? { account: record.account, calledCli: existsSync(cliCallMark(worktree, root, record.epoch)) } : null;
-  };
   return Object.defineProperties({
     snapshot: async () => {
       const snapshot = await deps.snapshot();
@@ -224,76 +179,8 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     recordSession: (work, handle) => mutate(`work/${work.id}/session`, handle),
     // A headless worker's screen is the tail of its run log (GY-3259).
     sessionScreen: session => transcriptRun(session.transcript) ? runLogTail(root, transcriptRun(session.transcript)!) : session.pane || session.agentName ? readSessionScreen(session.pane ?? session.agentName!, run) : null,
-    holdSignedOutWorker: async (session, reason, endedAt) => {
-      const account = runRecord(session)?.account;
-      if (account) await recordLoggedOut(current(), account, reason, undefined, endedAt);
-    },
-    workerRunRecord,
-    markAccountBroken: (account, reason, at) => recordBrokenAccount(current(), account, reason, undefined, at),
-    holdBrokenRuntime: async (session, line, endedAt) => {
-      const account = runRecord(session)?.account;
-      if (account) await recordRuntimeBroken(current(), account, line, undefined, endedAt);
-    },
-    // GY-4719: whether a headless worker run on this host has written any run log line yet, and its silent-launch stop.
-    sessionHasLog: session => {
-      const id = transcriptRun(session.transcript);
-      return id ? runHasLog(root, id) : null;
-    },
-    endSilentLaunch: async (item, session, reason) => {
-      cancelWorkerRun(root, transcriptRun(session.transcript), session.agentName, reason);
-      const epoch = session.epoch ?? Number(/:(\d+)$/.exec(session.id)?.[1]);
-      await mutate(`work/${item.id}/capacity`, {
-        event: 'exhausted', role: 'worker', epoch, cause: 'interrupted',
-        profile: session.principal.slice(0, 80), account: null, runtime: session.runtime?.slice(0, 40) ?? null,
-        reason: reason.slice(0, 500), resetsAt: null,
-        partialWork: { state: 'not-applicable' as const, detail: 'the silent launch wrote no run log line' },
-      }, randomUUID());
-    },
-    // GY-2953: a lease a supervisor's time bound or a worker's silence ended without a submission
-    // still holds the attempt's work in its worktree. Before the cleanup removes that tree, the
-    // uncommitted rest is committed on the attempt's own branch and the capacity record that ends
-    // the lease names the commit, so the redispatch's handoff advertises it instead of sending the
-    // next worker back to the shared base to redo the attempt blind.
-    endExpiredLease: async (item, lease) => {
-      const space = item.workspaces?.find(entry => entry.epoch === lease.epoch);
-      if (!space || space.host !== current().hostId) return null;
-      const partialWork = await preservePartialWork(space.path, `${item.key} attempt ${lease.epoch} expired`, run);
-      await mutate(`work/${item.id}/capacity`, {
-        event: 'exhausted', role: 'worker', epoch: lease.epoch, cause: 'interrupted',
-        profile: lease.owner.slice(0, 80), account: null, runtime: null,
-        reason: 'was ended by its lapsed lease: nothing was submitted, and its uncommitted work was kept before the worktree cleanup',
-        resetsAt: null, partialWork,
-      }, randomUUID());
-      return partialWork;
-    },
-    // GY-2961, GY-5231: the attempt bound's reading of the attempt's worktree — HEAD and every uncommitted file change.
-    worktreeState: space => readWorktreeState(space.path, run),
-    // GY-2961, GY-5231: the attempt bound's stop — cancels any live headless run, keeps uncommitted work
-    // on the attempt's branch, and records the ending on the capacity event that releases the lease.
-    endAttemptBound: async (item, session, why) => {
-      const config = current();
-      const epoch = session.epoch ?? Number(/:(\d+)$/.exec(session.id)?.[1]);
-      cancelWorkerRun(root, transcriptRun(session.transcript), session.agentName, `stopped by the attempt bound: ${why}`);
-      const space = Number.isSafeInteger(epoch) ? item.workspaces?.find(entry => entry.epoch === epoch) : undefined;
-      const partialWork = space && space.host === config.hostId
-        ? await preservePartialWork(space.path, `${item.key} attempt ${epoch} stopped at its attempt bound`, run)
-        : { state: 'not-applicable' as const, detail: 'the bound stop found no registered worktree on this host to keep work from' };
-      const runAccount = runRecord(session)?.account ?? null;
-      await mutate(`work/${item.id}/capacity`, {
-        event: 'exhausted', role: 'worker', epoch, cause: 'interrupted',
-        profile: session.principal.slice(0, 80), account: runAccount, runtime: session.runtime?.slice(0, 40) ?? null,
-        reason: `stopped by the attempt bound: ${why}`.slice(0, 500),
-        ending: why.slice(0, 200),
-        resetsAt: null, partialWork,
-      }, randomUUID());
-      return partialWork;
-    },
-    // The agent-registry session a review or proof session ran under, ended when the close step
-    // judges it over (GY-2944): the ledgers name it, the fleet client ends it.
-    releaseRegistrySession: (session, reason) => endRegistrySlot(root, current(), session, reason),
-    endRegistrySession: (id, reason) => endRegistrySessionById(current(), id, reason),
-    reclaimLease: work => mutate(`work/${work.id}/resync`, {}, randomUUID()),
-    removeWorktree: (path, force) => removeAttemptWorktree(root, path, run, force),
+    // GY-5291: the session-ending effects — the holds an ended session leaves, its endings with the work they keep, the registry sessions and worktrees they release — live in effects-session-endings.ts.
+    ...sessionEndingEffects({ root, current, run, mutate }),
     // GY-3341: the attempt worktrees still standing, read from the disk their leftovers live on.
     attemptWorktrees: async () => {
       const directory = worktreesDirectory(root);
@@ -477,25 +364,6 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
       end: (session, reason) => endRegistrySessionById(current(), session, reason),
       live: () => liveMasterSessions(current()),
     },
-    // The executor merges in this checkout's object store, pushes with the install's deploy key alone and records each step as the coordinator under one key per (step, commits).
-    // GY-2990: it also reads the served commit's required-cases verdict beside the checkout, and
-    // files a reverted item's re-land as the master's operator-agent identity — only while the
-    // live configuration names that identity, like the rework beside it.
-    get mergeWriter() { const config = current();
-      const reads = mergeWriterReads(config, root, run, { base: worktreeRoot(root, config), hold: async work => { const snapshot = await deps.snapshot(); return mergeCandidateHoldCause(snapshot.work.find(item => item.id === work.id), work, snapshot.work); }, record: (work, event) => mutate(`work/${work.id}/merge-record`, event, mergeRecordKey(work, event)), github: deps.github });
-      const createWork = current().operatorAgent ? (input: RelandInput, idempotencyKey: string) => asOperatorAgent('work', input, idempotencyKey) : undefined;
-      const note = (item: Pick<Work, 'id' | 'key'>, text: string, key: string) => mutate(`work/${item.id}/request`, { type: 'note', reason: text }, key);
-      return { ...reads,
-        ensureTrialImage: () => ensureTrialImage(),
-        note,
-        // GY-4732: record completed batch-gate E2E case runs with step evidence and screenshots.
-        recordCaseRun: (id: string, body: unknown, key: string) => mutate(`scenarios/${encodeURIComponent(id)}/runs`, body, key),
-        serveRecord: async () => { const record = readServeRecord(serveRecordPath(root)); return record?.commit ? { commit: record.commit, check: record.check ?? null } : null; },
-        ...(createWork ? { createWork,
-          attest: (work: Work, proof: string, reason: string, idempotencyKey: string) => asOperatorAgent(`work/${work.id}/evidence`, intentInput('attest', work, { proof, reason }), idempotencyKey) } : {}),
-        gate: { root, repository: config.repository, previews: (commit: string) => runServedPreviewCases({ root, commit }), onboarding: (commit: string) => runOnboardingTime({ root, commit, builderRoot: root }), warmImage: (commit: string) => warmCommitOnHosts({ root, commit, run }), deploy: (commit: string) => deployProject(root, installDirectory(installIdFor(config.repository)), commit, (path, body) => mutate(path, body)), catalogHosts: (commit: string, deadline: number) => catalogHosts({ root, commit, run, deadline }) },
-      };
-    },
     adoptRuns: loopRunAdoption(root, current, deps.fetcher),
     // Rework and backlog release exist only while the live configuration names the master's operator-agent identity.
     get rework() { return current().operatorAgent ? rework : undefined; },
@@ -588,5 +456,6 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     alertWebhook: alert,
     slackConnected: () => slackAlertsOn(slackDirectory()),
     persist,
-  } satisfies DaemonEffects, {});
+    // GY-5291: the merge writer's ports live in effects-merge-writer.ts, as an accessor each use reads the live configuration from. They are defined in by their own descriptors, not spread: a spread would read the accessor once here, at construction.
+  } satisfies DaemonEffects, Object.getOwnPropertyDescriptors(mergeWriterPorts({ root, current, run, mutate, snapshot: deps.snapshot, github: deps.github, asOperatorAgent })));
 }
