@@ -157,22 +157,47 @@ test('unit:login-verify-states verifying shows progress and resolves as pending,
     await clock.advance(VERIFY_TIMEOUT_MS);
     assert.deepEqual(seen(), { kind: 'accepted', status: { actor: { role: 'admin' } } }, 'the outcome does not change afterwards');
   }
-  assert.ok(VERIFY_TIMEOUT_MS >= 30_000, 'the status reply gets at least 30 s: its tail ran 10-15 s on 2026-09-30');
-  // GY-5423: the dashboard's first read starts beside the status read, not after it; the status reaches onStatus
-  // the moment it answers, before the first read finishes; the verdict waits for both.
+  // Accepted waits for the dashboard's first read; the deadline covers only reaching the server, and the read's failures resolve too.
+  // GY-5423: the first read starts beside the status read, and the status reaches onStatus the moment its read answers.
   const ok = () => new Response(JSON.stringify({ actor: { role: 'admin' } }), { status: 200 });
-  const admin = { actor: { role: 'admin' } }, accepted = { kind: 'accepted', status: admin };
+  {
+    const clock = fakeClock(), network = fakeFetch(); let loaded: unknown = null; let finish: () => void = noop;
+    const seen = await outcomeOf(verifyToken('token-1', network.fetcher, clock, () => new Promise<void>(resolve => { finish = () => resolve(); }), status => { loaded = status; }).result);
+    network.reply(ok()); await settle(); await settle();
+    assert.equal(seen(), null, 'still verifying while the first read loads');
+    finish(); await settle();
+    assert.deepEqual(loaded, { actor: { role: 'admin' } }); assert.deepEqual(seen(), { kind: 'accepted', status: { actor: { role: 'admin' } } });
+  }
+  {
+    // A server that answered /api/status is reachable: a slow dashboard read keeps the page verifying
+    // past the deadline instead of reporting the control plane unreachable, and still lands accepted.
+    const clock = fakeClock(), network = fakeFetch(); let signal: AbortSignal | null = null; let finish: () => void = noop;
+    const seen = await outcomeOf(verifyToken('token-1', network.fetcher, clock, abort => { signal = abort; return new Promise<void>(resolve => { finish = resolve; }); }).result);
+    network.reply(ok()); await settle(); await settle();
+    assert.equal(clock.pending(), 0, 'the reachability deadline is cleared once the server answers');
+    await clock.advance(VERIFY_TIMEOUT_MS * 2);
+    assert.equal(seen(), null, 'a slow first read is still verifying, never unreachable'); assert.ok(!signal!.aborted, 'the first read is not aborted');
+    finish(); await settle();
+    assert.deepEqual(seen(), { kind: 'accepted', status: { actor: { role: 'admin' } } });
+  }
+  assert.ok(VERIFY_TIMEOUT_MS >= 30_000, 'the status reply gets at least 30 s: its tail ran 10-15 s on 2026-09-30');
+  for (const [failure, expected] of [[new Error('Unable to load dashboard (502).'), 'unreachable'], [Object.assign(new Error(REJECTED_NOTICE), { unauthorized: true }), 'rejected']] as const) {
+    const clock = fakeClock(), network = fakeFetch();
+    const seen = await outcomeOf(verifyToken('token-1', network.fetcher, clock, async () => { throw failure; }).result);
+    network.reply(ok()); await settle(); await settle();
+    assert.deepEqual(seen(), expected === 'unreachable' ? { kind: expected, problem: failure.message } : { kind: expected }); assert.equal(clock.pending(), 0);
+  }
+  // GY-5423: the first read starts beside the status read, not after it; the status reaches onStatus the moment it
+  // answers, before the first read finishes; the verdict is the first failure of either read, else accepted once both answered.
   {
     const clock = fakeClock(), network = fakeFetch(); const firsts: AbortSignal[] = [], landed: unknown[] = []; let finish: () => void = noop;
     const seen = await outcomeOf(verifyToken('token-1', network.fetcher, clock, signal => { firsts.push(signal); return new Promise<void>(resolve => { finish = resolve; }); }, status => { landed.push(status); }).result);
     assert.equal(firsts.length, 1, 'the first read started at once, before the status answered');
     network.reply(ok()); await settle(); await settle();
-    assert.deepEqual(landed, [admin], 'the status lands as soon as it answers'); assert.equal(seen(), null, 'the verdict still waits for the first read');
+    assert.deepEqual(landed, [{ actor: { role: 'admin' } }], 'the status lands as soon as it answers'); assert.equal(seen(), null, 'the verdict still waits for the first read');
     assert.equal(clock.pending(), 0, 'the reachability deadline is cleared once the server answers');
-    await clock.advance(VERIFY_TIMEOUT_MS * 2);
-    assert.equal(seen(), null, 'a slow first read is still verifying, never unreachable'); assert.ok(!firsts[0]!.aborted, 'the first read is not aborted');
     finish(); await settle();
-    assert.deepEqual(seen(), accepted);
+    assert.deepEqual(seen(), { kind: 'accepted', status: { actor: { role: 'admin' } } });
   }
   // The first read's refusal is the verdict at once, before the status answers, and the status is still handed on.
   for (const [failure, expected] of [[new Error('Unable to load dashboard (502).'), { kind: 'unreachable', problem: 'Unable to load dashboard (502).' }], [Object.assign(new Error(REJECTED_NOTICE), { unauthorized: true }), { kind: 'rejected' }]] as const) {
@@ -181,7 +206,7 @@ test('unit:login-verify-states verifying shows progress and resolves as pending,
     await settle();
     assert.deepEqual(seen(), expected, 'the first read refused before the status answered');
     network.reply(ok()); await settle(); await settle();
-    assert.deepEqual(landed, [admin], 'the status still lands'); assert.equal(clock.pending(), 0);
+    assert.deepEqual(landed, [{ actor: { role: 'admin' } }], 'the status still lands'); assert.equal(clock.pending(), 0);
   }
   // The status read's refusal is the verdict at once while the first read is still loading.
   {
@@ -198,7 +223,7 @@ test('unit:login-verify-states verifying shows progress and resolves as pending,
     verifyToken('token-1', network.fetcher, clock, signal => { first = signal; return new Promise<void>(resolve => { finish = resolve; }); }, status => { landed.push(status); }).cancel(); await settle();
     assert.ok(first!.aborted, 'the first read is abandoned'); assert.ok(!network.calls[0]!.init.signal!.aborted, 'the status read is not');
     network.reply(ok()); await settle(); await settle();
-    assert.deepEqual(landed, [admin], 'the status lands after the page stopped waiting'); finish();
+    assert.deepEqual(landed, [{ actor: { role: 'admin' } }], 'the status lands after the page stopped waiting'); finish();
   }
   {
     const clock = fakeClock(), network = fakeFetch();
