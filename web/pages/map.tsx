@@ -305,11 +305,11 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
     return () => removeEventListener('resize', update);
   }, []);
   // GY-5335: on a phone the scene ends above the fixed version label and bottom bar, however tall what stands above it is:
-  // map.css sizes it from where it starts on the page (--map-top), read after every render.
+  // map.css sizes it from where it starts on the page (--scene-top), read after every render.
   const sceneBox = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const node = sceneBox.current;
-    if (node) node.style.setProperty('--map-top', `${Math.round(node.getBoundingClientRect().top + scrollY)}px`);
+    if (node) node.style.setProperty('--scene-top', `${Math.round(node.getBoundingClientRect().top + scrollY)}px`);
   });
 
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
