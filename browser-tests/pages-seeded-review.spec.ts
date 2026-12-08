@@ -17,7 +17,7 @@ import { knowledgeAt } from '../src/architecture/knowledge';
 import { PRIMARY_ROADS } from '../web/pages/map-town';
 import { knowledgeOf, tangledRepository } from './map-world';
 import { testsLedger } from './tests-ledger';
-import { expectLabelsPlaced, expectedRoads, mainBuildings, noSideScroll, sceneState, shownRoads, rendererRefusedOnce, gpuProcessCrashes } from './map-scene';
+import { expectDistrictSignsPlaced, expectHolds, expectLabelsPlaced, expectedRoads, mainBuildings, noSideScroll, sceneState, shownRoads, rendererRefusedOnce, gpuProcessCrashes } from './map-scene';
 
 // GY-3714: the pages an owner reads, opened over the seed fixture (browser-tests/ui-board.ts: work in
 // every stage, a human-only request, agent sessions) plus a connected agent account, a week of usage
@@ -90,7 +90,7 @@ const releaseDelay = { releaseCheck, bottleneck: overviewBottleneck({ releaseChe
 // What each page shows from the seed; Setup and Help hold no list, so only their empty state is checked.
 const pages: [string, RegExp | null][] = [
   ['home', /Approve a spending cap/], ['work', /Cut the documentation to a short set/], ['item', /Cut the documentation to a short set/], ['lead', /Move sessions to Postgres/],
-  ['agents', /claude-a/], ['workers', /Export monthly reports as CSV/], ['costs', /\$\d/], ['setup', null], ['environments', /web · static site in dist/], ['guide', null],
+  ['agents', /claude-a/], ['workers', /Export monthly reports as CSV/], ['costs', /\$\d/], ['setup', null], ['access', /Require browser token/], ['environments', /web · static site in dist/], ['guide', null],
 ];
 
 async function open(page: Page, id: string) {
@@ -130,7 +130,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
     const map = await seededMap();
     const bar = ownerBar();
     await openSignedIn(page, { board: true, hash: '', status: () => ({ ...bar.status(), project: { delivery }, setup: { lastReview: seededPlanReview }, ...releaseDelay }),
-      onRoute: bar.onRoute, routes: { flow, 'agent-registry': fleetView(registry, NOW), costs, architecture: map.architecture, 'architecture/overlays': map.overlays } });
+      onRoute: bar.onRoute, routes: { flow, 'agent-registry': fleetView(registry, NOW), costs, 'browser-access': { requireBrowserToken: false, envLocked: false, invitedTailnetUsers: ['alex@example.com'] }, architecture: map.architecture, 'architecture/overlays': map.overlays } });
     await expect(page.getByRole('heading', { name: 'Work', level: 1 })).toBeVisible({ timeout: 15_000 });
     const found: string[] = [];
     const targetPages = viewport.width === 1024 ? pages.filter(([id]) => id === 'home') : pages;
@@ -163,6 +163,34 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
         await expect(page.locator('[data-velocity-planned]')).toContainText('3.0 planned/day');
         await expect(page.locator('[data-velocity-trend]')).toHaveText('↑ 0.6 above the 7-day average of 2.4');
         await expectStripFits(page, viewport.width);
+      }
+      if (id === 'access') {
+        const panel = page.locator('[data-browser-access]');
+        await expect(panel, `access shows tokenless Settings control at ${viewport.width} px`).toBeVisible({ timeout: 15_000 });
+        const toggle = panel.locator('.browser-access-toggle');
+        const checkbox = panel.getByLabel('Require browser token');
+        await expect(checkbox).not.toBeChecked();
+        await expect(panel).toContainText('alex@example.com');
+        const box = (await panel.boundingBox())!;
+        expect(box.x, `browser-access starts on screen at ${viewport.width} px`).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width, `browser-access ends on screen at ${viewport.width} px`).toBeLessThanOrEqual(viewport.width + 0.5);
+        const toggleBox = (await toggle.boundingBox())!;
+        const checkboxBox = (await checkbox.boundingBox())!;
+        expect(checkboxBox.width, `checkbox is intrinsic width at ${viewport.width} px`).toBeLessThanOrEqual(28);
+        const labelRect = await toggle.evaluate(el => {
+          const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+          const range = document.createRange();
+          let node: Node | null;
+          while ((node = walker.nextNode())) {
+            if (node.textContent?.trim()) { range.selectNodeContents(node); break; }
+          }
+          const rect = range.getBoundingClientRect();
+          return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+        });
+        expect(labelRect.x - (checkboxBox.x + checkboxBox.width), `label sits right beside checkbox at ${viewport.width} px`).toBeGreaterThanOrEqual(0);
+        expect(labelRect.x - (checkboxBox.x + checkboxBox.width), `label is not pushed away from checkbox at ${viewport.width} px`).toBeLessThanOrEqual(20);
+        expect(Math.abs((labelRect.y + labelRect.height / 2) - (checkboxBox.y + checkboxBox.height / 2)), `checkbox and label align vertically at ${viewport.width} px`).toBeLessThanOrEqual(8);
+        expect(toggleBox.height, `toggle label stays on one line at ${viewport.width} px`).toBeLessThanOrEqual(36);
       }
       if (id === 'lead') {
         // GY-5425: the goal-velocity line, under the status line: three goal merges a day, chains taking 3 h, beside the share of the day's nine merges that are repairs.
@@ -206,17 +234,25 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
     expect(found, `internal words outside Details at ${viewport.width} px`).toEqual([]);
 
     // GY-5330 AC-2: the seeded Map at 1440 names every district and its largest buildings, and draws a bounded set of roads, not every linked pair.
-    if (viewport.width !== 1440) return;
+    // GY-5332 AC-2: at 390 every district's sign shows, no two share a pixel of the page and each lies whole inside the viewport.
+    if (viewport.width !== 1440 && viewport.width !== 390) return;
     // Proof seam (GY-5405): under PAGES_SEEDED_REVIEW_GPU_CRASHES the browser's GPU process crashes three times before the Map opens.
-    if (process.env.PAGES_SEEDED_REVIEW_GPU_CRASHES) {
+    if (process.env.PAGES_SEEDED_REVIEW_GPU_CRASHES && viewport.width === 1440) {
       await gpuProcessCrashes(page);
       console.log("pages-seeded-review: the browser's GPU process crashed three times");
     }
     await page.evaluate(() => { location.hash = 'map'; });
     await expect(page.locator('[data-map-canvas][data-camera]')).toHaveAttribute('data-camera', /^-?[\d.]+,-?[\d.]+$/, { timeout: 15_000 });
     await expect.poll(async () => (await sceneState(page)).buildings.length, { timeout: 15_000 }).toBe(map.knowledge.components.length);
-    const tags = await expectLabelsPlaced(page, 'the seeded Map at 1440');
     const districts = new Set(map.knowledge.components.map(component => component.district));
+    if (viewport.width === 390) {
+      await expectHolds(async () => {
+        expect(new Set((await expectDistrictSignsPlaced(page, 'the seeded Map at 390')).map(tag => tag.id)), 'every district is named at 390').toEqual(districts);
+      }, 'the seeded Map at 390 names every district with its sign apart, inside the viewport');
+      await noSideScroll(page, 'the seeded Map at 390');
+      return;
+    }
+    const tags = await expectLabelsPlaced(page, 'the seeded Map at 1440');
     expect(new Set(tags.filter(tag => tag.kind === 'district').map(tag => tag.id)), 'every district is named').toEqual(districts);
     const main = await mainBuildings(page), named = tags.filter(tag => tag.kind === 'building').map(tag => tag.id);
     expect(named.length, 'the largest buildings are named on the whole base').toBeGreaterThanOrEqual(districts.size);
@@ -467,11 +503,10 @@ test('e2e:pages-seeded-review — command palette click-to-run, open item preser
   await expect(workSearch).toHaveValue('');
 });
 
-// GY-5331 AC-2: on the seeded Map at 1440 the status card over the top left covers none of the base's buildings, stations
-// or labels. Then main turns red, with a reason long enough to wrap the gate alarm over several lines: at 1440 and 1280
-// the alarm and the status card share the top left and neither covers the other or the base.
+// GY-5331 / GY-5389: on the seeded Map at 1440 no OverviewBrief floats over the scene. When main turns red with a
+// reason long enough to wrap the gate alarm over several lines, at 1440 and 1280 the alarm covers no part of the base.
 import { expectBaseClearOfBrief } from './map-scene';
-test('e2e:pages-seeded-review — GY-5331: the Map status card covers no building, station or label at 1440, with main green or red', async ({ page }) => {
+test('e2e:pages-seeded-review — GY-5331/GY-5389: the Map renders no OverviewBrief and the gate alarm covers no building, station or label at 1440/1280', async ({ page }) => {
   test.setTimeout(180_000);
   await page.clock.setFixedTime(new Date(NOW));
   await page.routeWebSocket(/\/api\/terminal/, () => {});
@@ -484,7 +519,7 @@ test('e2e:pages-seeded-review — GY-5331: the Map status card covers no buildin
     routes: { flow, 'agent-registry': fleetView(registry, NOW), costs, architecture: map.architecture, 'architecture/overlays': map.overlays } });
   await expect(page.locator('[data-map-canvas][data-camera]')).toHaveAttribute('data-camera', /^-?[\d.]+,-?[\d.]+$/, { timeout: 15_000 });
   await expect.poll(async () => (await sceneState(page)).buildings.length, { timeout: 15_000 }).toBe(map.knowledge.components.length);
-  await expect(page.locator('[data-map-brief]')).toBeVisible();
+  await expect(page.locator('[data-map-brief]')).toHaveCount(0);
   await expectBaseClearOfBrief(page, 'the seeded Map at 1440');
   await noSideScroll(page, 'the seeded Map at 1440');
   red = true;
@@ -493,7 +528,7 @@ test('e2e:pages-seeded-review — GY-5331: the Map status card covers no buildin
   await expect(alarm).toBeVisible({ timeout: 15_000 });
   for (const width of [1440, 1280]) {
     await page.setViewportSize({ width, height: width === 1440 ? 900 : 800 });
-    await expect(page.locator('[data-map-brief]')).toBeVisible();
+    await expect(page.locator('[data-map-brief]')).toHaveCount(0);
     expect((await alarm.boundingBox())!.height, 'the long gate alarm wraps over several lines').toBeGreaterThan(40);
     await expect.poll(async () => { try { await expectBaseClearOfBrief(page, `the seeded Map with main red at ${width}`); return 'clear'; } catch (error) { return String(error); } }, { timeout: 10_000 }).toBe('clear');
     await noSideScroll(page, `the seeded Map with main red at ${width}`);

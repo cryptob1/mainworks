@@ -181,6 +181,24 @@ export const needsSmoke = (account: FleetAccount, runtime: FleetRuntime, now = D
 /** GY-5186: a runtime whose shell tool keeps a sandbox of its own (Muse) is checked with a shell command under the session confinement, before any session is chosen on it and after its shell failed (GY-5055). */
 const shellChecked = (kind: string) => runtimeAdapter(kind)?.ownShellSandbox === true;
 
+/**
+ * GY-5435: the login-home handover a live account check must carry when this host's lease is active.
+ * Without it, smokeRegistryAccount reads the real home and sessionsOutsideLease blocks every remote lend.
+ */
+function liveCheckLoginHome(account: FleetAccount, runtime: FleetRuntime, home: string | null): LoginHomeHandover | undefined {
+  const path = account.credential.home ?? runtimeDefaultHome(runtime.launch.kind);
+  if (!path || !home) return undefined;
+  const url = setting('LOGIN_HOME_URL') ?? defaultLoginHomeUrl;
+  const tokenFile = setting('LOGIN_HOME_TOKEN_FILE') ?? defaultLoginHomeTokenFile();
+  // Same local-lease gate selectFleetSession uses: configured URL/token, or the token file the serve unit wrote.
+  if (!url || !(setting('LOGIN_HOME_URL') || setting('LOGIN_HOME_TOKEN_FILE') || existsSync(tokenFile))) return undefined;
+  return {
+    url, host: account.credential.host, account: account.name, home: path, tokenFile,
+    sessionId: `smoke-${process.pid}`, holder: account.credential.host,
+    homeVariable: runtime.launch.homeVariable ?? null,
+  };
+}
+
 /** Live requests alone set availability: pass, provider limit until reset, or broken (GY-3555). */
 export async function checkAccountLive(account: FleetAccount, runtime: FleetRuntime, probe: FleetProbe = {}, model: string | null = null, usage: QuotaObservation['usage'] = [], ownKey?: string): Promise<QuotaObservation> {
   const home = localLoginHome(account, runtime), key = home ?? `${account.credential.host}/${account.name}`;
@@ -188,7 +206,9 @@ export async function checkAccountLive(account: FleetAccount, runtime: FleetRunt
   if (pending) return pending;
   const running = (async () => {
     const now = probe.now?.() ?? Date.now();
+    const loginHome = liveCheckLoginHome(account, runtime, home);
     const target: FleetLaunchAccount = { name: account.name, kind: runtime.launch.kind, home, key: account.credential.key,
+      ...(loginHome ? { loginHome } : {}),
       fleet: { runtime: runtime.name, contract: runtime.launch, model: account.model, modelId: model, session: 'smoke', reason: 'live account check' } };
     let result: SmokeResult;
     // GY-5055: a runtime whose shell failed returns only once a check on this host runs a shell command.

@@ -15,6 +15,7 @@ import { expandLoginHome, runtimeDefaultHome } from './model/login-homes.js';
 import { runtimeAdapter } from './master/runtimes.js';
 import { setting } from './setting.js';
 import { isLoginUnavailableMessage } from './master/runtime-prompt.js';
+import { stableCliPath } from './install/cli-release.js';
 
 // Only resumable runtime state travels with a work item; login files stay under the account lease.
 export const conversationPaths = ['projects', 'sessions', 'archived_sessions', 'session_index.jsonl', 'opencode/storage', 'opencode/opencode.db', 'opencode/opencode.db-wal', 'opencode/opencode.db-shm'];
@@ -153,7 +154,7 @@ export function defaultLoginHomeDirs(home = homedir()): string[] {
 /** Systemd user unit for a persistent login-home service across reboots. */
 export function loginHomeUnitContent(options: { execPath: string; cliPath: string; host: string; tokenFile: string; homes: string[]; bind: string; port: number }): string {
   const quote = (word: string) => /[\s"'\\]/.test(word) ? JSON.stringify(word) : word;
-  const cmd = [options.execPath, options.cliPath, 'host', 'login-home', 'serve', '--host', options.host, '--token-file', options.tokenFile, ...options.homes.flatMap(dir => ['--home', dir]), '--bind', options.bind, '--port', String(options.port)].map(quote).join(' ');
+  const cmd = [options.execPath, stableCliPath(options.cliPath), 'host', 'login-home', 'serve', '--host', options.host, '--token-file', options.tokenFile, ...options.homes.flatMap(dir => ['--home', dir]), '--bind', options.bind, '--port', String(options.port)].map(quote).join(' ');
   return `[Unit]\nDescription=Mainworks login-home service (${options.host})\nAfter=network-online.target\n\n[Service]\nType=simple\nExecStart=${cmd}\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n`;
 }
 
