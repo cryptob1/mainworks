@@ -406,6 +406,8 @@ test(`unit:goal-review-on-live-install — a goal whose standing review stands f
   const ports = {
     run, headless, select, served: () => null,
     mutate: async (path: string, body: unknown, requestId?: string) => { if (refusals > 0) { refusals--; throw new Error(`Mainworks refused ${path} (503)`); } return apiOk(plane, tokenOf(coordinator), path, { body, key: requestId }); },
+    // The judge finds nothing short below, so no review run files an item.
+    createWork: async (_body: unknown, _requestId: string): Promise<{ key: string }> => { throw new Error('a review that finds nothing short files no item'); },
   };
   const config = loopConfig({ url: plane, credentialFile, cliPath: '/bin/graphyard' });
   const state = loopState(config);
