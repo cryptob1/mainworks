@@ -152,7 +152,7 @@ test(`${proof} — the Lead over its cores, both build machines with room, every
     assert.ok(calls.length > 0 && calls.every(call => call.endsWith(' probe')), `the build machines are only probed, never asked anything new: ${calls.join(' | ')}`);
 
     // AC-1: the Claude accounts' real refusal leads, the registry's skip and the Lead-only account follow, each once.
-    const refusals = `claude-a, claude-b: login in use on ${lead}, not lent to build machines; claude-c: ${exhausted}; agy-a (agy runs on Lead only)`;
+    const refusals = `claude-a, claude-b: login in use on ${lead}, not lent to build machines; claude-c: exhausted until 2030-01-01T05:00:00.000Z (You've hit your usage limit); agy-a (agy runs on Lead only)`;
     assert.equal(wait, `${refusals}; ${lead} load 24 on 24 cores`, 'the wait lists every account\'s refusal before the Lead\'s own load');
     assert.doesNotMatch(wait, /gy-compute@/, 'a Lead-only runtime names the account once, not each build machine it cannot run on');
 
@@ -192,14 +192,15 @@ test(`${proof} — many distinct refusals stay one entry of at most 300 characte
   try {
     const run = await yard.launch({ load: 24, cores: 24 });
     const wait = loadRefusal(run.error);
-    assert.ok(wait?.startsWith(`claude-a, claude-b: login in use on ${lead}, not lent to build machines; claude-c: ${exhausted}; claude-d: at its session limit (2 of 2 live); claude-e: not logged in`), String(run.error));
+    const uncapped = `claude-a, claude-b: login in use on ${lead}, not lent to build machines; claude-c: exhausted until 2030-01-01T05:00:00.000Z (You've hit your usage limit); claude-d: at its session limit (2 of 2 live); claude-e: not logged in: Not logged in · Please run /login; checked again within 30 minutes; claude-f: placed on build-9; this executor is vishrog; claude-g: failed its smoke test: the model answered 429; it is tested again after 30 minutes; agy-a (agy runs on Lead only); ${lead} load 24 on 24 cores`;
+    assert.ok(uncapped.length > 250, `the refusals alone run past the bound: ${uncapped.length}`);
     const { builders, line } = await throughLoop(run.error);
     assert.equal(builders.length, 1);
+    assert.equal(line.text, `No machine has load headroom for a new Builder: ${wait}`);
     assert.ok(line.text.length <= 300, `${line.text.length}: ${line.text}`);
-    assert.ok(line.text.endsWith('…'), `a line over the bound is cut with an ellipsis: ${line.text}`);
-    const cut = line.text.slice(0, -1);
-    assert.ok(wait!.startsWith(cut.slice('No machine has load headroom for a new Builder: '.length)), 'the cut keeps whole refusals in the dispatch\'s order');
-    assert.doesNotMatch(cut, /; $/, cut);
-    for (const account of ['claude-a', 'claude-b', 'claude-c', 'claude-d', 'claude-e', 'claude-f', 'claude-g', 'agy-a']) assert.ok(line.text.split(account).length - 1 <= 1, `${account} is named at most once: ${line.text}`);
+    assert.ok(wait!.endsWith('…') && uncapped.startsWith(`${wait!.slice(0, -1)}; `), `the line keeps whole refusals in the dispatch's order until the bound, then an ellipsis: ${wait}`);
+    assert.equal(wait, `claude-a, claude-b: login in use on ${lead}, not lent to build machines; claude-c: exhausted until 2030-01-01T05:00:00.000Z (You've hit your usage limit); claude-d: at its session limit (2 of 2 live)…`);
+    for (const account of ['claude-a', 'claude-b', 'claude-c', 'claude-d']) assert.equal(line.text.split(account).length - 1, 1, `${account} is named once: ${line.text}`);
+    for (const account of ['claude-e', 'claude-f', 'claude-g', 'agy-a']) assert.equal(line.text.includes(account), false, `${account} is cut whole, never named in half: ${line.text}`);
   } finally { await yard.close(); }
 });
