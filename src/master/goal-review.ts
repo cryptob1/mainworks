@@ -21,6 +21,8 @@ export async function goalReviewOnInstall(root: string, config: MasterConfig, in
   run: ChildRun; headless?: HeadlessExec; coordinatorRoot?: string;
   mutate: (path: string, body: unknown, requestId?: string) => Promise<unknown>;
   createWork: (body: unknown, requestId: string) => Promise<{ key: string }>;
+  /** The commit the running dashboard serves now. */
+  served: () => string | null;
   select?: typeof selectAccount;
 }) {
   // Beside the checkout, ignored by git: the judge reads the screenshots from here.
@@ -50,6 +52,7 @@ export async function goalReviewOnInstall(root: string, config: MasterConfig, in
         } finally { await selected.release?.('the goal review ended').catch(() => false); }
       },
       createWork: deps.createWork,
+      served: deps.served,
       record: (anchor, body, requestId) => deps.mutate(`work/${anchor.id}/goal-review`, body, requestId),
     });
   } finally { await rm(out, { recursive: true, force: true }); }
