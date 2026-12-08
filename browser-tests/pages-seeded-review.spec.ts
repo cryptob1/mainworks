@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import { applyRegistryMutation } from '../src/model-boundary/registry.js';
 import { emptyRegistry, fleetView, foldObservation, proposedRuntimes } from '../src/model/registry';
 import { costSummary } from '../src/model/token-costs';
@@ -130,6 +130,47 @@ async function open(page: Page, id: string) {
   await expect(page.getByRole('main'), `${id} leaves no loading line`).not.toHaveText(loadingLine, { timeout: 15_000 });
 }
 
+// GY-5422: where the plan review's summary lays out: its box and scroll size, the line boxes of its whole text, and those of its last
+// words from `tail` on. A summary kept to one line with an ellipsis lays its text out past its box, so its line boxes name the cut.
+const summaryLayout = (summary: Locator, tail: string) => summary.evaluate((node, tail) => {
+  const lines = (range: Range) => [...range.getClientRects()].map(({ left, right, top, bottom }) => ({ left, right, top, bottom }));
+  const whole = document.createRange();
+  whole.selectNodeContents(node);
+  let last: Range | undefined;
+  const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+  for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+    const value = text.textContent ?? '', at = value.indexOf(tail);
+    if (at < 0) continue;
+    last = document.createRange(); last.setStart(text, at); last.setEnd(text, value.length);
+  }
+  const box = node.getBoundingClientRect();
+  return { scroll: node.scrollWidth, client: node.clientWidth, box: { left: box.left, right: box.right }, text: lines(whole), tail: lines(last!) };
+}, tail);
+
+/**
+ * GY-5422: the plan review's summary reads whole at this viewport: every line of its text inside its box, its box on screen, and its
+ * last words (`tail`: the stalled count) in view. Returns the number of lines it takes.
+ */
+async function expectSummaryWhole(review: Locator, viewport: { width: number; height: number }, tail: string, when: string) {
+  const summary = review.locator('summary');
+  await expect(summary, `${when}: the summary ends with "${tail}"`).toContainText(tail);
+  const layout = await summaryLayout(summary, tail);
+  expect(layout.scroll, `${when}: the summary's text lays out within its box`).toBeLessThanOrEqual(layout.client);
+  for (const line of layout.text) {
+    expect(line.left, `${when}: the summary's text starts inside its box`).toBeGreaterThanOrEqual(layout.box.left - 0.5);
+    expect(line.right, `${when}: the summary's text ends inside its box, never cut off`).toBeLessThanOrEqual(layout.box.right + 0.5);
+  }
+  expect(layout.box.left, `${when}: the summary starts on screen`).toBeGreaterThanOrEqual(0);
+  expect(layout.box.right, `${when}: the summary ends on screen`).toBeLessThanOrEqual(viewport.width);
+  for (const line of layout.tail) {
+    expect(line.left, `${when}: "${tail}" starts on screen`).toBeGreaterThanOrEqual(0);
+    expect(line.right, `${when}: "${tail}" ends on screen`).toBeLessThanOrEqual(viewport.width);
+    expect(line.top, `${when}: "${tail}" is below the top of the screen`).toBeGreaterThanOrEqual(0);
+    expect(line.bottom, `${when}: "${tail}" is in view`).toBeLessThanOrEqual(viewport.height);
+  }
+  return new Set(layout.text.map(line => Math.round(line.top))).size;
+}
+
 // GY-5330: the seeded Map — a 36-package repository whose links would tangle the base if all were drawn.
 const seededMap = async () => {
   const { repo, document } = await knowledgeOf(tangledRepository(), 'pages-seeded-map');
@@ -249,10 +290,10 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
         await expect(summary).toContainText('Plan review');
         await expect(summary).toContainText('45m ago');
         await expect(summary).toContainText('Goal "Ship checkout" stalled (2 open)');
+        // GY-5422: the line wraps on a phone rather than ending in an ellipsis: over two lines at 390 px, its count whole; one line wider.
+        const lines = await expectSummaryWhole(review, viewport, 'stalled (2 open)', `lead's plan review at ${viewport.width} px`);
+        expect(lines, `plan review summary takes ${viewport.width === 390 ? 2 : 1} line(s) at ${viewport.width} px`).toBe(viewport.width === 390 ? 2 : 1);
         const box = (await summary.boundingBox())!;
-        expect(box.height, `plan review summary is one line at ${viewport.width} px`).toBeLessThan(40);
-        expect(box.x, `plan review starts on screen at ${viewport.width} px`).toBeGreaterThanOrEqual(0);
-        expect(box.x + box.width, `plan review ends on screen at ${viewport.width} px`).toBeLessThanOrEqual(viewport.width);
         const composer = (await page.locator('#lead-message').boundingBox())!;
         // GY-5421: the plan review is newer than the Lead's last decision, so it is the latest update, above the composer, whole.
         const latest = page.locator('[data-latest-update]');
@@ -286,6 +327,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
           expect(line.x + line.width, `latest decision ends on screen at ${viewport.width} px`).toBeLessThanOrEqual(viewport.width);
           expect(line.y + line.height, `latest decision sits above the composer at ${viewport.width} px`).toBeLessThanOrEqual(composer.y + 1);
           expect((await summary.boundingBox())!.y, `plan review moves below the composer at ${viewport.width} px`).toBeGreaterThanOrEqual(composer.y + composer.height - 1);
+          await expectSummaryWhole(review, viewport, 'stalled (2 open)', `lead's plan review below the composer at ${viewport.width} px`);
         }
       }
       const read = await page.evaluate(() => ({ sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth, text: document.body.innerText }));
@@ -776,6 +818,44 @@ test('e2e:pages-seeded-review — GY-5421: the Lead page at 390 px loads, names 
   expect(card.x, 'the filed card lines up with the Latest update heading').toBeLessThanOrEqual(heading.x + 1);
   expect(card.x + card.width, 'the filed card ends on screen').toBeLessThanOrEqual(390);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+});
+
+// GY-5422 AC-1: the plan review the live install showed a phone (goal-review-lead-390.png) — a stalled goal with six open items and
+// two more causes, a line too long for 390 px, cut at 'stalled (6 …' — as the loop joins its causes' prompts. It reads whole with its
+// count, and still does when a newer review reaches the status poll and when a Lead decision arrives mid-view and it steps below the composer.
+const stalledReview = (open: number, at: string) => ({ at, cause: [
+  `Goal "Shrink hot files" has ${open} open item(s) and none could move since ${iso(-50 * 60_000)}: each is held, blocked or waits on an unfinished item. Review the plan: unblock, split, reorder or drop items so the goal moves.`,
+  `Goal "Ship checkout" is done: its last item GY-13 merged. Review the plan: check what shipped against the goal's outcome, close stale items, and file what the goal still needs or set the next goal.`,
+  'Reactive fixes are 5 of 12 merges in the last 24 hours (42%, over 30%). Review the plan: find what keeps breaking and file its root fix ahead of new features.',
+].join('\n') });
+test('e2e:pages-seeded-review — GY-5422: the Lead page at 390 px reads a live-sized plan review whole, its stalled count included, before and after a live update', async ({ page }) => {
+  await page.clock.setFixedTime(new Date(NOW));
+  await page.routeWebSocket(/\/api\/terminal/, () => {});
+  const viewport = { width: 390, height: 844 };
+  await page.setViewportSize(viewport);
+  let review = stalledReview(6, iso(-45 * 60_000));
+  const ledger: unknown[] = [olderDecision];
+  const bar = ownerBar();
+  await openSignedIn(page, { board: true, hash: '#lead', status: () => ({ ...bar.status(), setup: { lastReview: review } }),
+    onRoute: (route, path, url, fallback) => path === 'events' && url.searchParams.has('kind') ? route.fulfill({ json: ledger }) : bar.onRoute(route, path, url, fallback) });
+  const planReview = page.locator('[data-plan-review]'), summary = planReview.locator('summary');
+  await expect(summary, 'the Lead page shows the plan review at 390 px').toHaveText('Plan review · 45m ago · Goal "Shrink hot files" stalled (6 open) (+2 more)', { timeout: 15_000 });
+  await expect(planReview, 'the plan review is the latest update, above the composer').toHaveAttribute('data-latest-update', '');
+  await expectSummaryWhole(planReview, viewport, 'stalled (6 open) (+2 more)', "the plan review on load at 390 px");
+  // A newer review reaches the status poll: the stalled chain grew to nine items, and the line follows, whole.
+  review = stalledReview(9, iso(-2 * 60_000));
+  await expect(summary, 'the plan review follows a newer review from the status poll').toHaveText('Plan review · 2m ago · Goal "Shrink hot files" stalled (9 open) (+2 more)', { timeout: 20_000 });
+  await expectSummaryWhole(planReview, viewport, 'stalled (9 open) (+2 more)', 'the plan review after a newer review at 390 px');
+  // A Lead decision newer than that review arrives mid-view: it is the latest update, and the plan review steps below the composer, whole.
+  ledger.push(newerDecision);
+  const latest = page.locator('[data-latest-update]');
+  await expect(latest, 'the latest update follows a live decision at 390 px').toContainText('Priority for “Cut the documentation to a short set” moved to P0', { timeout: 20_000 });
+  await expect(latest).toHaveCount(1);
+  await expect(latest).not.toHaveAttribute('data-plan-review');
+  const composer = (await page.locator('#lead-message').boundingBox())!;
+  expect((await planReview.boundingBox())!.y, 'the plan review steps below the composer').toBeGreaterThanOrEqual(composer.y + composer.height - 1);
+  await expectSummaryWhole(planReview, viewport, 'stalled (9 open) (+2 more)', 'the plan review below the composer at 390 px');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 'the Lead page never scrolls sideways at 390 px').toBeLessThanOrEqual(0);
 });
 
 // GY-5331 / GY-5389: on the seeded Map at 1440 no OverviewBrief floats over the scene. When main turns red with a
