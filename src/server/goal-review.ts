@@ -28,7 +28,7 @@ const goalReviewBodySchema = z.object({
  * (store.ts `coordinationSnapshot`: a cycle's open items and the last day's deliveries), so the items it posts name the
  * day's changes alone; a review recorded with those never covered the goal's older items, and the page — reading every
  * item — said the goal waited for the deploy while the review ran. An item still open, as one the review files, is not
- * one it walked.
+ * one it walked. Read when the review starts ('running'); its verdict carries that set forward.
  */
 const deliveredItems = async (db: pg.PoolClient, goal: string) =>
   (await db.query("SELECT closed->>'key' AS key, closed->>'goal' AS goal, closed->'closure' AS closure FROM work_index WHERE stage = 'done'")).rows
@@ -48,7 +48,9 @@ export async function recordGoalReview(services: Services, actor: Principal, id:
       await db.query('INSERT INTO product_review_screenshots(work_id,name,media_type,bytes) VALUES($1,$2,$3,$4) ON CONFLICT (work_id,name) DO UPDATE SET media_type=EXCLUDED.media_type, bytes=EXCLUDED.bytes', [work!.id, shot.name, shot.mediaType, bytes]);
     }
     const kept = data.screenshots.length ? data.screenshots.map(shot => shot.name) : work!.goalReview?.goal === data.goal ? work!.goalReview.screenshots : [];
-    const review: GoalReview = { goal: data.goal, state: data.state, at: now.toISOString(), items: [...new Set([...data.items, ...await deliveredItems(db, data.goal)])], screenshots: kept, shortfalls: data.shortfalls, ...(data.reason ? { reason: data.reason } : {}) };
+    // The items are read once, as the review starts: its verdict covers those, not one merged while the judge ran.
+    const prior = work!.goalReview?.goal === data.goal && data.state !== 'running' ? work!.goalReview.items : await deliveredItems(db, data.goal);
+    const review: GoalReview = { goal: data.goal, state: data.state, at: now.toISOString(), items: [...new Set([...data.items, ...prior])], screenshots: kept, shortfalls: data.shortfalls, ...(data.reason ? { reason: data.reason } : {}) };
     work!.goalReview = review;
     await save(db, work!, actor.id, 'goal-review.recorded', now, { goal: data.goal, state: data.state, shortfalls: data.shortfalls.length });
     return { recorded: true, key: work!.key, goal: data.goal, state: data.state, screenshots: kept };

@@ -405,9 +405,15 @@ test(`unit:goal-review-on-live-install — GY-5455: over the loop's own open-onl
 
   // While it runs: the record names every item of the goal, so a page reading every item says the review is running.
   assert.deepEqual([goalReviewLine(await all(), goal), (await stored(newer.id)).goalReview?.items?.sort()], ['Goal review running', ['GY-90', 'GY-91']], 'the review running on the served commit reads as running, and walked the item the loop\'s own read lacks');
+  // An item of the goal merged while the judge runs is one the review never walked: its verdict covers what it started with.
+  const late = workFixture({ id: randomUUID(), key: 'GY-92', title: 'Quiet retries', goal, stage: 'done', createdAt: new Date(now).toISOString(), delivery: merged(latest, now) });
+  await store.pool.query('INSERT INTO work_items(id, document) VALUES ($1,$2)', [late.id, JSON.stringify(late)]);
   release!(); hold = Promise.resolve();
   await Promise.all(launched);
-  assert.deepEqual([goalReviewLine(await all(), goal), goalDelivered(await all(), goal)], ['Delivered', true], 'and its verdict stands for the whole goal');
+  assert.deepEqual([(await stored(newer.id)).goalReview?.state, (await stored(newer.id)).goalReview?.items?.sort()], ['delivered', ['GY-90', 'GY-91']], 'the verdict names the items the review started with, not one merged while it ran');
+  assert.deepEqual([goalReviewLine(await all(), goal), goalDelivered(await all(), goal)], ['Goal review waits for the deploy', false], 'so the goal is not delivered on a review that never walked its latest item');
+  await store.pool.query('DELETE FROM work_items WHERE id=$1', [late.id]);
+  assert.deepEqual([goalReviewLine(await all(), goal), goalDelivered(await all(), goal)], ['Delivered', true], 'and its verdict stands for the items it walked');
   await goalReviewStep({ config, state, effects, snapshot: await loopRead(), clock: Date.parse(snapshot.now), log: () => {} } as unknown as Cycle);
   assert.deepEqual(state.goalReview.pending, [], 'settled once its review stands');
 });
