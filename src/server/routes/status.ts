@@ -279,7 +279,7 @@ export const statusRoutes = defineRoutes('status', [
           if (!live) return null;
           return { commit: live.commit, waiting: new Set(live.waiting), observedAt: serving.deployedAt ?? (watched?.observedAt && !watched.error ? watched.observedAt : null) };
         };
-        return dashboardSnapshot(services.engine.store.pool, { closed: view === 'closed', sessions: url.searchParams.get('sessions') === 'recent', after, cursor, pageSize, visible, ...(dayStart === null ? {} : { dayStart: Number(dayStart) }), release: { ...noRelease, environment: productionEnvironmentFromEnv() }, liveFor });
+        return dashboardSnapshot(services.engine.store.pool, { closed: view === 'closed', goal: url.searchParams.get('goal'), sessions: url.searchParams.get('sessions') === 'recent', after, cursor, pageSize, visible, ...(dayStart === null ? {} : { dayStart: Number(dayStart) }), release: { ...noRelease, environment: productionEnvironmentFromEnv() }, liveFor });
       }
       // Paging (GY-864): a reader that must still walk every document — an export, a migration —
       // asks for `cursor` (the number of the work item it last saw, the suffix of its key) and
@@ -307,7 +307,8 @@ export const statusRoutes = defineRoutes('status', [
       // leave it whole, and what the SQL cut is added to what the view says it left out. The live
       // loop's own poll (GY-3341, the read that names its presence) reads it open-only: a cycle
       // holds open items and what they reference, never every settled summary the ledger keeps.
-      const { trimmed, ...snapshot } = await services.engine.store.coordinationSnapshot({ openOnly: loopInterval !== null });
+      // GY-5348: an opened item's context (file overlap, proofs) is the open items; the item itself loads from /api/work/:id.
+      const { trimmed, ...snapshot } = await services.engine.store.coordinationSnapshot({ openOnly: loopInterval !== null || view === 'details' });
       const trimmedView = coordinationSnapshot(scope(snapshot));
       for (const work of trimmedView.work) {
         const cut = trimmed.get(work.id);

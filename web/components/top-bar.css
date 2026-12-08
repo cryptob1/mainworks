@@ -89,7 +89,21 @@ header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);c
 .account-menu-panel{position:absolute;right:0;top:calc(100% + 6px);z-index:40;display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:180px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--radius);background:var(--raised)}
 .account-menu-panel .signed-in{font-size:var(--type-small);color:var(--text-2)}
 
-@media(max-width:1180px){header.main-top-bar .brand-name{display:none}header.main-top-bar{gap:8px;padding:0 16px}}
+/* GY-5369: from 651 to 1439 px (phones keep their own wrapped bar below) the bar tightens so the status pill keeps its whole text — three-digit counts and the Caretaker line — on one row;
+   the repository name trims first (its pill's title holds it whole). */
+@media(min-width:651px) and (max-width:1439px){
+  header.main-top-bar{gap:8px;padding:0 16px}
+  header.main-top-bar .repo-pill{flex:0 1000 auto;min-width:120px;max-width:200px}
+  header.main-top-bar .caretaker-pill,header.main-top-bar .open-app,header.main-top-bar .pause-team-btn,header.main-top-bar .delegate-goal{padding:0 10px}
+  header.main-top-bar .palette-button{padding:2px 6px}
+}
+/* Flex shrinks every shrinkable item at once, so even a subpixel share clips the pill's figures to an ellipsis ('137 merg…'):
+   where the bar has room the pill holds its width and only the repository name gives way. */
+@media(min-width:1181px) and (max-width:1439px){
+  header.main-top-bar .repo-pill{min-width:0}
+  header.main-top-bar .caretaker-pill{flex-shrink:0}
+}
+@media(max-width:1180px){header.main-top-bar .brand-name{display:none}}
 @media(max-width:650px){
   header.main-top-bar{height:auto;min-height:48px;flex-wrap:wrap;padding:8px 14px;gap:8px}
   header.main-top-bar .caretaker-pill{margin-left:0;flex-shrink:1;min-width:0;height:auto;min-height:30px;line-height:1.4;padding:4px 8px}
