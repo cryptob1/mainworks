@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
 import { resolveRelativeImport } from '../cli/relative-imports.js';
 import type { ArchitectureDocument, Component, Git } from './extract.js';
-import { firstSentence, pythonPattern, resolvePythonImport, sourcePattern, utf8, type SourceFacts } from './source-facts.js';
+import { firstSentence, goPattern, pythonPattern, resolvePythonImport, sourcePattern, utf8, type SourceFacts } from './source-facts.js';
 
 /** Draft component built during extraction before ids, responsibilities and final stats are attached. */
 export interface DraftComponent {
@@ -46,12 +46,15 @@ export function createResponsibilityInferrer(input: {
   overrides: ResponsibilityOverride[];
   packageName: (specifier: string) => string;
   packageEntry: (pkg: WorkspacePackage, subpath: string) => string[];
+  /** The files of the repository's own Go package an import path names; none for the standard library and third-party modules. */
+  goImport?: (specifier: string) => string[];
 }): { importedCount: Map<string, number>; responsibility: (draft: DraftComponent) => Component['responsibility'] } {
-  const { owner, source, text, paths, packages, byManifest, rootManifest, readmes, overrides, packageName, packageEntry } = input;
+  const { owner, source, text, paths, packages, byManifest, rootManifest, readmes, overrides, packageName, packageEntry, goImport = () => [] } = input;
   const importedCount = new Map<string, number>();
   for (const [path] of owner) for (const imported of source(path).imports) {
     const resolvedFiles: string[] = [];
-    if (pythonPattern.test(path)) {
+    if (goPattern.test(path)) resolvedFiles.push(...goImport(imported.specifier));
+    else if (pythonPattern.test(path)) {
       const file = resolvePythonImport(path, imported.specifier, paths);
       if (file) resolvedFiles.push(file);
     } else if (/^\.{1,2}\//.test(imported.specifier)) {
@@ -86,6 +89,10 @@ export function createResponsibilityInferrer(input: {
     const index = dir ? ['ts', 'tsx', 'js', 'mjs'].flatMap(extension => [`${dir}/index.${extension}`, `${dir}/src/index.${extension}`]) : [];
     const barrel = [...index, ...(dir ? siblingEntries(dir) : [])].find(path => owner.has(path) && source(path).comment);
     if (barrel) return { text: source(barrel).comment!, rule: 'barrel-comment' };
+    // A Go package says what it is for in its doc comment (`// Package foo ...`, `// Command foo ...`), by convention in doc.go.
+    const docRank = (path: string) => (/^(Package|Command) /.test(source(path).comment!) ? 2 : 0) + (posix.basename(path) === 'doc.go' ? 1 : 0);
+    const packageDoc = draft.modules.filter(path => goPattern.test(path) && source(path).comment).sort((a, b) => docRank(b) - docRank(a) || a.localeCompare(b))[0];
+    if (packageDoc) return { text: source(packageDoc).comment!, rule: 'package-doc' };
     const commented = draft.modules.filter(path => source(path).comment && !isSiblingEntry(path)).sort((a, b) => (importedCount.get(b) ?? 0) - (importedCount.get(a) ?? 0) || a.localeCompare(b));
     if (commented.length) return { text: source(commented[0]!).comment!, rule: 'module-comment' };
     const names = draft.modules.map(path => posix.basename(path).replace(sourcePattern, ''));

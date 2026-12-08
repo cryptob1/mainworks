@@ -185,7 +185,8 @@ test('e2e:map-knowledge-mainworks — on this repository\'s served revision the 
         size: layout.placements.find(entry => entry.id === component.id)!.size_class,
         sizeSummary: layout.panels.find(entry => entry.id === component.id)!.size_summary,
         sources: component.modules.length ? component.modules : component.paths,
-        links: knowledge.edges.filter(link => link.from === component.id || link.to === component.id).map(link => ({
+        // What it uses, then what uses it.
+        links: [...knowledge.edges.filter(link => link.from === component.id), ...knowledge.edges.filter(link => link.to === component.id)].map(link => ({
           edge: `${link.from}->${link.to}`, confidence: link.confidence,
           evidence: link.evidence[0] ? `${link.evidence[0].path}:${link.evidence[0].line}` : undefined,
           link: `${link.from === component.id ? '→' : '←'} ${nameOf(link.from === component.id ? link.to : link.from)} · ${link.kind}${link.table ? ` (${link.table})` : ''}`,
@@ -202,7 +203,8 @@ test('e2e:map-knowledge-mainworks — on this repository\'s served revision the 
     await go(page, `map/building/${encodeURIComponent(mergeWriter.id)}`);
     await expect(panel).toHaveAttribute('data-building', mergeWriter.id, { timeout: VERIFY_TIMEOUT_MS });
     await checkBuilderList(panel.locator('section[aria-label="Source paths"]'), '[data-source-path]', mergeWriter.modules.length);
-    await checkBuilderList(panel.locator('section[aria-label="Links"]'), '[data-edge]', knowledge.edges.filter(link => link.from === mergeWriter.id || link.to === mergeWriter.id).length);
+    for (const [direction, total] of [['out', knowledge.edges.filter(link => link.from === mergeWriter.id).length], ['in', knowledge.edges.filter(link => link.to === mergeWriter.id).length]] as const)
+      if (total) await checkBuilderList(panel.locator(`section[aria-label="Links"] [data-links="${direction}"]`), '[data-edge]', total);
     await expect(page.locator('[data-map-canvas]')).toHaveAttribute('data-zoom', 'district');
     await expect(page.locator(`[data-map-canvas] g[data-building="${mergeWriter.id}"]`)).toBeVisible();
     await expect(page.locator(`[data-map-canvas] [data-tag="building"][data-tag-id="${mergeWriter.id}"]`)).toBeVisible();

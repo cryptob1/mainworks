@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { Figure } from '../../src/architecture/overlays';
 import {
-  DOUBLE_CLICK_MS, FACTORY_ID, WEBGL_ATTRIBUTES, hoverCard, isSelected as selected, labelWidth, navigationFor, placeLabels, roadShown, selectedKey, shapeTop, freeRegion, coversOf, statusCardOf,
+  DOUBLE_CLICK_MS, FACTORY_ID, FLOW_COLOURS, WEBGL_ATTRIBUTES, flowState, hoverCard, isSelected as selected, labelWidth, navigationFor, placeLabels, roadShown, selectedKey, shapeTop, freeRegion, coversOf, statusCardOf,
   type Box, type MapSelection, type SceneProps, type TagLabel,
 } from './map-town';
 import { FactoryBoard, Hover } from './map-parts';
@@ -19,7 +19,8 @@ THREE.ColorManagement.enabled = false;
  * GY-5117: the Map's 3D scene — the town the knowledge base gives, drawn with Three.js (a pinned
  * dependency the dashboard bundle carries, so nothing is asked of any other host). District lots on
  * the layout engine's spiral, one building per component sized by its lines and shaped by its role,
- * links as roads, the factory and its yard. It draws only when the camera or the page changes, or
+ * links as roads and as flow lines (arcs coloured by kind, an arrow at the end they reach, dots running
+ * along those of the hovered or selected building), the factory and its yard. It draws only when the camera or the page changes, or
  * (GY-5118) while the viewer lets the base move. The page keeps a record of every building — where it
  * stands on the screen — so a pointer, a test and a keyboard all reach the same building, and labels
  * are placed under the same rule as the 2D view. The base takes the room the side card, the minimap
@@ -34,6 +35,8 @@ THREE.ColorManagement.enabled = false;
 const PAD_TOP = 0.24;
 /** The most builder bots the scene draws at once. */
 const BOT_CAPACITY = 64;
+/** The most dots the scene runs along the lit flow lines at once. */
+const DOT_CAPACITY = 240;
 const ROAD_TOP = 0.46;
 const HALF_FOV = Math.tan(THREE.MathUtils.degToRad(16));
 /** The camera's home direction: from the south-west, high enough to read roofs and walls. */
@@ -132,7 +135,8 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     const canvas = renderer.domElement;
-    canvas.setAttribute('aria-label', 'The base in 3D: drag to turn it, scroll to zoom, double-click a building to fly to it');
+    canvas.setAttribute('aria-label', 'The base in 3D: drag or use the arrow keys to move it, right-drag or Shift-drag to turn it, scroll to zoom, double-click a building to fly to it');
+    canvas.tabIndex = 0;
     container.appendChild(canvas);
     const disposables: { dispose(): void }[] = [];
     const track = <T extends { dispose(): void }>(value: T): T => { disposables.push(value); return value; };
@@ -151,7 +155,23 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
     controls.maxPolarAngle = 1.12;
     controls.screenSpacePanning = false;
     controls.minDistance = 8;
+    // Map-style dragging: the left button (one finger) slides the base across the ground, the right
+    // button, Ctrl/Shift-drag or two fingers turn it; the wheel zooms. Arrow keys slide it too.
+    controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
+    controls.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE };
+    controls.panSpeed = 1.2;
+    controls.keyPanSpeed = 20;
+    controls.listenToKeyEvents(canvas);
     const bounds = town.bounds, span = Math.max(bounds.maxX - bounds.minX, bounds.maxZ - bounds.minZ);
+    // Keep the point the camera looks at over the base (with a margin), so dragging never loses it.
+    const margin = span * 0.6;
+    const keepOverBase = () => {
+      const target = controls.target, x = Math.min(bounds.maxX + margin, Math.max(bounds.minX - margin, target.x)), z = Math.min(bounds.maxZ + margin, Math.max(bounds.minZ - margin, target.z));
+      if (x === target.x && z === target.z) return;
+      camera.position.x += x - target.x; camera.position.z += z - target.z;
+      target.x = x; target.z = z;
+    };
+    controls.addEventListener('change', keepOverBase);
     const lotOf = new Map(town.districts.map(lot => [lot.id, lot]));
     const reachable = new Map(things.map(thing => [thing.id, thing]));
 
@@ -384,10 +404,52 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
       });
       roads.instanceMatrix.needsUpdate = true;
       if (roads.instanceColor) roads.instanceColor.needsUpdate = true;
+      // An instanced mesh is culled by the sphere it had when first drawn: refit it, or roads shown later vanish at the view's edge.
+      roads.computeBoundingSphere();
     };
     paintRoads([]);
     roads.count = town.roads.length;
     scene.add(roads);
+
+    // Flow lines: every link as an arc from roof to roof, an arrow where it arrives, coloured by its kind. All are drawn faintly;
+    // a hovered or selected building's own are drawn solid, and dots run along them from the building that uses to the one used.
+    const flowSkins = new Map(Object.entries(FLOW_COLOURS).map(([kind, tint]) => [kind, {
+      faint: track(new THREE.MeshBasicMaterial({ color: tint, transparent: true, opacity: 0.22, depthWrite: false })),
+      strong: track(new THREE.MeshBasicMaterial({ color: tint, fog: false })),
+    }]));
+    const white = new THREE.Color('#ffffff');
+    const arrowShape = geometry(new THREE.ConeGeometry(0.75, 2, 10));
+    const kinds = Object.keys(FLOW_COLOURS);
+    const flowLines = town.flows.map(flow => {
+      const start = reachable.get(flow.from), end = reachable.get(flow.to);
+      const a = new THREE.Vector3(flow.x.from, Math.min(start?.top ?? 4, 18) + 0.6, flow.z.from), b = new THREE.Vector3(flow.x.to, Math.min(end?.top ?? 4, 18) + 0.6, flow.z.to);
+      const across = new THREE.Vector3(b.z - a.z, 0, a.x - b.x).normalize();
+      const distance = a.distanceTo(b);
+      // Lines between the same two things part: each kind arcs higher, and each direction bows to its own right.
+      const control = a.clone().add(b).multiplyScalar(0.5).add(across.multiplyScalar(Math.min(6, 1.2 + distance * 0.05)));
+      control.y = Math.max(a.y, b.y) + 3 + distance * 0.18 + kinds.indexOf(flow.kind) * 1.4;
+      const curve = new THREE.QuadraticBezierCurve3(a, control, b);
+      const skin = flowSkins.get(flow.kind)!;
+      const tube = new THREE.Mesh(geometry(new THREE.TubeGeometry(curve, 32, 0.17, 5, false)), skin.faint);
+      const arrow = new THREE.Mesh(arrowShape, skin.faint);
+      arrow.position.copy(curve.getPoint(0.9));
+      arrow.quaternion.setFromUnitVectors(up, curve.getTangent(0.9));
+      scene.add(tube, arrow);
+      return { flow, curve, tube, arrow, skin };
+    });
+    const dots = new THREE.InstancedMesh(geometry(new THREE.SphereGeometry(0.45, 10, 8)), track(new THREE.MeshBasicMaterial({ color: '#ffffff', fog: false })), DOT_CAPACITY);
+    dots.count = 0;
+    scene.add(dots);
+    let lit: typeof flowLines = [];
+    const paintFlows = (ends: readonly (string | null)[]) => {
+      lit = [];
+      for (const line of flowLines) {
+        const state = flowState(line.flow, ends);
+        line.tube.material = line.arrow.material = state === 'faint' ? line.skin.faint : line.skin.strong;
+        line.tube.renderOrder = line.arrow.renderOrder = state === 'faint' ? 0 : 1;
+        if (state !== 'faint') lit.push(line);
+      }
+    };
 
     // Trees: cones and rounds, never on a lot, the factory or the yard; as thick as the theme grows them.
     const overlaps = (x: number, z: number, thing: { x: number; z: number; width: number; depth: number }, margin: number) => Math.abs(x - thing.x) < thing.width / 2 + margin && Math.abs(z - thing.z) < thing.depth / 2 + margin;
@@ -444,7 +506,7 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
       });
       pose();
       botBody.count = botHead.count = crowd.length;
-      for (const mesh of [botBody, botHead]) { mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true; }
+      for (const mesh of [botBody, botHead]) { mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true; mesh.computeBoundingSphere(); }
       requestRender();
       if (crateCount === Math.min(12, waitingCount)) return;
       crateCount = Math.min(12, waitingCount);
@@ -501,6 +563,21 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
         place(botBody, bot.x, bot.y + bob, bot.z, 1.25, index, bot.tint, tilt);
         place(botHead, bot.x + (bot.held ? -0.3 : 0), bot.y + 0.9 + bob, bot.z, 1.25, index, undefined, tilt);
       });
+      // Three dots a lit line, a third of its length apart, running from where it leaves to where it arrives; still while nothing may move.
+      const shown = lit.slice(0, Math.floor(DOT_CAPACITY / 3));
+      shown.forEach((line, index) => {
+        for (let dot = 0; dot < 3; dot++) {
+          position.copy(line.curve.getPoint((clockTime * 0.35 + dot / 3 + index * 0.13) % 1));
+          scale.setScalar(1); quaternion.identity();
+          matrix.compose(position, quaternion, scale);
+          dots.setMatrixAt(index * 3 + dot, matrix);
+          dots.setColorAt(index * 3 + dot, colour.set(FLOW_COLOURS[line.flow.kind]).lerp(white, 0.45));
+        }
+      });
+      dots.count = shown.length * 3;
+      dots.instanceMatrix.needsUpdate = true;
+      if (dots.instanceColor) dots.instanceColor.needsUpdate = true;
+      dots.computeBoundingSphere();
       if (selectedRing.visible) { const pulse = (selectedRing.userData.radius as number) * (1 + 0.06 * Math.sin(clockTime * 4)); selectedRing.scale.set(pulse, pulse, pulse); }
     };
     pose();
@@ -649,6 +726,8 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
       const key = selectedKey(current);
       mark(selectedRing, key ? reachable.get(key) : current?.kind === 'factory' ? reachable.get(FACTORY_ID) : current?.kind === 'yard' ? reachable.get('yard') : undefined);
       paintRoads([key, latest.current.hovered]);
+      paintFlows([key, latest.current.hovered]);
+      pose();
       requestRender();
     };
 
@@ -815,6 +894,11 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
         onFocus={() => setHovered(entry.id)} onBlur={() => setHovered(null)} onClick={() => pick(entry.id)}>
         <span className="map-sr">{entry.name}</span>
         {figures.filter(figure => figure.at === entry.id).map(figure => <span key={`${figure.key}-${figure.role}`} className="map-sr" data-figure={figure.key}>{`${figure.role} ${figure.name}`}</span>)}
+        {/* Who is changing it, by item, beside the bots that stand at its east wall. */}
+        {figures.some(figure => figure.at === entry.id && !stuck[figure.key]) && <span className="map-figure-pin" aria-hidden="true">
+          {figures.filter(figure => figure.at === entry.id && !stuck[figure.key]).slice(0, 3).map(figure => <span key={`${figure.key}-${figure.role}`} data-figure-pin={figure.key} title={`${figure.role} ${figure.name} · ${figure.title}`}>{figure.key} · {figure.role}</span>)}
+          {figures.filter(figure => figure.at === entry.id && !stuck[figure.key]).length > 3 && <span>+{figures.filter(figure => figure.at === entry.id && !stuck[figure.key]).length - 3} more</span>}
+        </span>}
         {figures.filter(figure => figure.at === entry.id && stuck[figure.key]).map(figure => <span key={`stuck-${figure.key}-${figure.role}`} className="map-stuck map-stuck-pin" data-stuck={figure.key}>{figure.key} · {stuck[figure.key]}</span>)}
         {figures.filter(figure => figure.at !== entry.id && figure.counts.some(count => count.building === entry.id)).map(figure => <span key={`${figure.key}-${figure.role}`} className="map-sr" data-marker={figure.key}>{`${figure.role} ${figure.name}`}</span>)}
       </button>)}
@@ -839,6 +923,7 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
         style={style(entry.district)} onClick={() => pick(`block:${entry.district}`)}>{`${entry.count} more`}</button>)}
       <FactoryBoard ref={tagRef(FACTORY_ID)} lineTotal={lineTotal} stations={stations} aria-pressed={isSelected(FACTORY_ID)} data-x={town.factory.x} data-z={town.factory.z} onClick={() => pick(FACTORY_ID)}/>
       {waiting > 0 && <button type="button" className="map-tag map-sign" ref={tagRef('yard')} data-tag="yard" data-tag-id="yard" tabIndex={-1} style={{ '--lot': town.line } as CSSProperties} onClick={() => pick('yard')}>{`Waiting · ${Math.min(waiting, 99)}`}</button>}
+      <span className="map-sr" aria-hidden="true">{town.flows.map(flow => <span key={`${flow.from}->${flow.to}:${flow.kind}`} data-flow={`${flow.from}->${flow.to}`} data-kind={flow.kind} data-links={flow.links} data-state={flowState(flow, [selectedKey(selection), hovered])}/>)}</span>
       <span className="map-sr" aria-hidden="true">{town.roads.map(road => <span key={`${road.from}->${road.to}`} data-road={`${road.from}->${road.to}`} data-links={road.links} data-confidence={road.confidence} data-shown={roadShown(road, [selectedKey(selection), hovered])}/>)}</span>
       {card && <div ref={tip} className="map-tip" data-map-tooltip data-map-hover-card={card.id} role="tooltip"><Hover card={card}/></div>}
     </div>

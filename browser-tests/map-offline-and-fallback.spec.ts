@@ -83,7 +83,8 @@ test('e2e:map-offline-and-fallback — the scene loads from its own server alone
     const panel = page.locator('[data-map-panel="building"]');
     // Its lists over five rows: five shown, a count that names every remaining row, expanding to all of them.
     await checkBuilderList(panel.locator('section[aria-label="Source paths"]'), '[data-source-path]', app.modules.length);
-    await checkBuilderList(panel.locator('section[aria-label="Links"]'), '[data-edge]', knowledge.edges.filter(link => link.from === app.id || link.to === app.id).length);
+    for (const [direction, total] of [['out', knowledge.edges.filter(link => link.from === app.id).length], ['in', knowledge.edges.filter(link => link.to === app.id).length]] as const)
+      if (total) await checkBuilderList(panel.locator(`section[aria-label="Links"] [data-links="${direction}"]`), '[data-edge]', total);
     const more = panel.getByRole('button', { name: /^Show \d+ more$/ });
     if (await more.count()) await more.first().click();
     const sideCard = (await panel.innerText()).trim();

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { knowledgeAt, type Knowledge } from '../src/architecture/knowledge.js';
 import { extractArchitecture, type Component, type Edge } from '../src/architecture/extract.js';
 import { spiralCoord } from '../src/architecture/layout.js';
-import { OWN_BUILDINGS, SLOT, buildTown, buildingSize, largestModuleLines, placeLabels, shapeOf, frameBounds, freeRegion, type Box, type Shape, type TagLabel } from '../web/pages/map-town.js';
+import { FLOW_COLOURS, OWN_BUILDINGS, SLOT, buildTown, buildingSize, flowState, largestModuleLines, linksOf, placeLabels, shapeOf, frameBounds, freeRegion, type Box, type Shape, type TagLabel } from '../web/pages/map-town.js';
 
 /** The shapes design/map/README.md gives the roles. */
 const shapes: readonly Shape[] = ['tower', 'warehouse', 'tanks', 'plant', 'depot', 'office', 'hut'];
@@ -151,6 +151,22 @@ test('unit:map-town — links are roads: one road per pair of buildings, carryin
   assert.deepEqual([...big.blocks[0]!.ids].sort(), bySize.slice(0, parts.length - OWN_BUILDINGS).map(entry => entry.id).sort(), 'the block holds the smallest of the district');
   // Every link to a grouped building ends at the block, on one road; two grouped buildings share the block, so no road runs inside it.
   assert.deepEqual(big.roads.map(entry => [entry.from, entry.to, entry.toBlock ?? entry.fromBlock, entry.links, entry.confidence]).sort(), [[a.id, largestPart.id, null, 1, 'observed'], ['block:packages', a.id, 'packages', 3, 'inferred']].sort());
+});
+
+test('unit:map-town — links are flow lines too: one per direction and kind between two buildings, from the user to the used, lit for a hovered or selected end', () => {
+  const api = component('api', 'src/api', 400), store = component('store', 'src/store', 400), jobs = component('jobs', 'src/jobs', 400);
+  const town = buildTown(knowledge([api, store, jobs], [link(api, store), link(api, store, 'observed', 'data'), link(store, api), link(jobs, store, 'inferred'), link(jobs, store, 'observed')]));
+  const flows = town.flows.map(flow => `${flow.from}->${flow.to}:${flow.kind}:${flow.links}:${flow.confidence}`).sort();
+  assert.deepEqual(flows, [`${api.id}->${store.id}:data:1:observed`, `${api.id}->${store.id}:import:1:observed`, `${jobs.id}->${store.id}:import:2:inferred`, `${store.id}->${api.id}:import:1:observed`].sort());
+  const at = new Map(town.buildings.map(building => [building.id, building]));
+  for (const flow of town.flows) assert.deepEqual([flow.x.from, flow.z.from, flow.x.to, flow.z.to], [at.get(flow.from)!.x, at.get(flow.from)!.z, at.get(flow.to)!.x, at.get(flow.to)!.z], 'a flow runs from its user to what it uses');
+  assert.equal(town.roads.length, 2, 'roads stay one per pair');
+  const one = town.flows.find(flow => flow.from === jobs.id)!;
+  assert.deepEqual([flowState(one, [jobs.id]), flowState(one, [null, store.id]), flowState(one, [api.id]), flowState(one, [null, null])], ['out', 'in', 'faint', 'faint']);
+  assert.ok(FLOW_COLOURS.import !== FLOW_COLOURS.data && FLOW_COLOURS.call !== FLOW_COLOURS.event, 'kinds are told apart by colour');
+  const edges = knowledge([api, store, jobs], [link(api, store), link(store, api), link(jobs, store)]).edges;
+  const split = linksOf(edges, store.id);
+  assert.deepEqual([split.uses.map(edge => edge.to), split.usedBy.map(edge => edge.from)], [[api.id], [api.id, jobs.id]]);
 });
 
 test('unit:map-town — the base takes the larger of the room beside the minimap and the room above it, and fits whole inside it', () => {

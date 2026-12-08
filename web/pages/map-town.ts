@@ -8,7 +8,7 @@ import { mapTheme, type MapThemeTokens } from './map-themes';
  * GY-5117: the town the Map draws, a pure function of the knowledge base at the shown revision and the
  * layout engine's districts. One building per component, in its district's lot, sized by its lines and
  * shaped by its role as design/map/README.md maps them; a district's overflow shares one labelled
- * block; every link is a road. The 3D scene (Three.js) and the 2D view (SVG) draw the same town.
+ * block; every link is a road, and a directed flow line coloured by its kind. The 3D scene (Three.js) and the 2D view (SVG) draw the same town.
  * GY-5118: its colours are the viewer's theme's — a roof colour per district, and the line's own.
  */
 
@@ -126,11 +126,44 @@ export interface TownRoad {
   z: { from: number; to: number };
 }
 
+/**
+ * A flow line: the links of one kind that run from one building (or block) to another, drawn as an arc
+ * with its arrow at `to`. Unlike a road it has a direction and a kind.
+ */
+export interface TownFlow {
+  from: string;
+  to: string;
+  kind: RuledEdge['kind'];
+  links: number;
+  confidence: RuledEdge['confidence'];
+  x: { from: number; to: number };
+  z: { from: number; to: number };
+}
+
+/** Each link kind's colour on a flow line, the same in every theme. */
+export const FLOW_COLOURS: Readonly<Record<RuledEdge['kind'], string>> = {
+  import: '#3b82f6', call: '#f59e0b', dependency: '#8b5cf6', data: '#14b8a6', event: '#e11d48', deploy: '#64748b',
+};
+
+/** How strongly a flow line is drawn: `out` and `in` for a line leaving or reaching a hovered or selected end, else `faint`. */
+export function flowState(flow: Pick<TownFlow, 'from' | 'to'>, ends: readonly (string | null | undefined)[]): 'out' | 'in' | 'faint' {
+  if (ends.some(end => end && flow.from === end)) return 'out';
+  if (ends.some(end => end && flow.to === end)) return 'in';
+  return 'faint';
+}
+
+/** A building's links split by direction, each list in the knowledge base's order: what it uses, and what uses it. */
+export function linksOf<T extends { from: string; to: string }>(edges: readonly T[], id: string): { uses: T[]; usedBy: T[] } {
+  return { uses: edges.filter(edge => edge.from === id && edge.to !== id), usedBy: edges.filter(edge => edge.to === id && edge.from !== id) };
+}
+
 export interface Town {
   buildings: TownBuilding[];
   blocks: TownBlock[];
   districts: TownDistrict[];
   roads: TownRoad[];
+  /** Every link as a directed flow line between the two things it joins, one per kind. */
+  flows: TownFlow[];
   factory: { x: number; z: number; width: number; depth: number; height: number };
   yard: { x: number; z: number; width: number; depth: number };
   /** The Mainworks line's colour: the factory's and the yard's, in the viewer's theme. */
@@ -211,9 +244,15 @@ export function buildTown(knowledge: Knowledge, layout: ArchitectureLayout = lay
 
   // 3. Roads: one per pair a link runs between, carrying every link the knowledge base states between them.
   const roads = new Map<string, TownRoad>();
+  const flows = new Map<string, TownFlow>();
   for (const edge of knowledge.edges as RuledEdge[]) {
     const from = anchors.get(edge.from), to = anchors.get(edge.to);
     if (!from || !to || from.key === to.key) continue;
+    const flowKey = `${from.key}->${to.key}:${edge.kind}`;
+    const flow = flows.get(flowKey) ?? { from: from.key, to: to.key, kind: edge.kind, links: 0, confidence: edge.confidence, x: { from: from.x, to: to.x }, z: { from: from.z, to: to.z } };
+    flow.links += 1;
+    if (edge.confidence === 'inferred') flow.confidence = 'inferred';
+    flows.set(flowKey, flow);
     const [a, b] = [from, to].sort((left, right) => left.key.localeCompare(right.key));
     const key = `${a.key}->${b.key}`;
     const road = roads.get(key) ?? { from: a.key, to: b.key, links: 0, confidence: edge.confidence, primary: false, fromBlock: a.block, toBlock: b.block, x: { from: a.x, to: b.x }, z: { from: a.z, to: b.z } };
@@ -241,10 +280,11 @@ export function buildTown(knowledge: Knowledge, layout: ArchitectureLayout = lay
   const left = Math.min(minX, factory.x - factory.width / 2), right = Math.max(maxX, yard.x + yard.width / 2);
   const shiftX = -(left + right) / 2, shiftZ = -(minZ + factory.z + factory.depth / 2) / 2;
   for (const item of [...districts, ...buildings, ...blocks, factory, yard]) { item.x += shiftX; item.z += shiftZ; }
+  for (const flow of flows.values()) { flow.x.from += shiftX; flow.x.to += shiftX; flow.z.from += shiftZ; flow.z.to += shiftZ; }
   for (const road of roads.values()) { road.x.from += shiftX; road.x.to += shiftX; road.z.from += shiftZ; road.z.to += shiftZ; }
 
   return {
-    buildings, blocks, districts, roads: [...roads.values()],
+    buildings, blocks, districts, roads: [...roads.values()], flows: [...flows.values()],
     factory, yard, line: theme.line,
     bounds: { minX: left - 4 + shiftX, maxX: right + 4 + shiftX, minZ: minZ - 4 + shiftZ, maxZ: factory.z + factory.depth / 2 + 4 },
   };
@@ -366,11 +406,11 @@ export function freeRegion(bounds: Town['bounds'], size: { width: number; height
 /** The top left corner the page floats over the scene on a wide screen: the gate alarm while main is red, over the status card (GY-5120, GY-5331); on a phone it stacks under the scene. */
 export const statusCardOf = (scene: Element) => scene.closest('[data-map-scene]')?.parentElement?.querySelector('[data-map-corner]') ?? null;
 
-/** What covers the scene on the page, in `scene`'s own pixels: the minimap and the status card, each where it shows over the scene. */
+/** What covers the scene on the page, in `scene`'s own pixels: the minimap, the status card and the railway along the bottom, each where it shows over the scene. */
 export function coversOf(scene: Element, minimap: Element | null | undefined): Box[] {
   const here = scene.getBoundingClientRect();
   if (!here.height) return [];
-  return [minimap, statusCardOf(scene)].flatMap(element => {
+  return [minimap, statusCardOf(scene), scene.closest('[data-map-scene]')?.querySelector('[data-map-rail]')].flatMap(element => {
     const rect = element?.getBoundingClientRect();
     if (!rect?.height || rect.right <= here.left || rect.left >= here.right || rect.bottom <= here.top || rect.top >= here.bottom) return [];
     return [{ left: rect.left - here.left, top: rect.top - here.top, width: rect.width, height: rect.height }];

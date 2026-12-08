@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import type { Figure } from '../../src/architecture/overlays';
 import {
-  FACTORY_ID, LABEL_HEIGHT, hoverCard, isSelected as selected, labelWidth, navigationFor, placeLabels, roadShown, selectedKey, frameBounds, freeRegion, coversOf, statusCardOf,
+  FACTORY_ID, FLOW_COLOURS, LABEL_HEIGHT, flowState, hoverCard, isSelected as selected, labelWidth, navigationFor, placeLabels, roadShown, selectedKey, frameBounds, freeRegion, coversOf, statusCardOf,
   type Box, type MapSelection, type MapZoom, type SceneProps, type TagKind, type TagLabel, type TownBuilding, type View,
 } from './map-town';
 import { FactoryBoard, Hover } from './map-parts';
@@ -255,6 +255,19 @@ export default function MapScene2D({ town, knowledge, figures, stuck, zoom, sele
       </g>
       {painted.map(building => <FlatBuilding key={building.id} building={building} colour={lots.get(building.district)!.colour} figures={figures} stuck={stuck} scale={scale}
         selected={isSelected(building.id)} hovered={hovered === building.id} sizeClass={sizeClasses[building.id]} {...handlers(building.id)}/>)}
+      {/* Flow lines: every link as an arc bowing to its right, an arrow where it arrives, coloured by kind; a hovered or selected building's own are solid and, with motion on, run. */}
+      <g className="map-flows" aria-hidden="true">
+        <defs>{Object.entries(FLOW_COLOURS).map(([kind, tint]) => <marker key={kind} id={`map-flow-arrow-${kind}`} viewBox="0 0 10 10" refX={8} refY={5} markerWidth={4} markerHeight={4} orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill={tint}/>
+        </marker>)}</defs>
+        {town.flows.map(flow => {
+          const state = flowState(flow, [selectedKey(selection), hovered]);
+          const dx = flow.x.to - flow.x.from, dz = flow.z.to - flow.z.from;
+          const cx = (flow.x.from + flow.x.to) / 2 - dz * 0.18, cz = (flow.z.from + flow.z.to) / 2 + dx * 0.18;
+          return <path key={`${flow.from}->${flow.to}:${flow.kind}`} className="map-flow" data-flow={`${flow.from}->${flow.to}`} data-kind={flow.kind} data-links={flow.links} data-state={state}
+            d={`M${flow.x.from},${flow.z.from} Q${cx},${cz} ${flow.x.to},${flow.z.to}`} stroke={FLOW_COLOURS[flow.kind]} markerEnd={`url(#map-flow-arrow-${flow.kind})`}/>;
+        })}
+      </g>
       <g className="map-labels">
         {town.districts.map(lot => sign(`district:${lot.id}`, lot.label, lot.colour, 'district', { 'data-district': lot.id, 'data-tag-id': lot.id }))}
         {town.blocks.map(block => sign(`block:${block.district}`, `${block.count} more`, lots.get(block.district)!.colour, 'block', { 'data-tag-id': block.district }))}

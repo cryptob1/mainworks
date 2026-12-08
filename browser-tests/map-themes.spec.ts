@@ -200,7 +200,8 @@ test('e2e:map-themes — the top bar switches Frontier, Highlands and Colony and
     const card = page.locator('[data-map-panel="building"]');
     await expect(card).toHaveAttribute('data-building', busiest.id);
     await checkBuilderList(card.locator('section[aria-label="Source paths"]'), '[data-source-path]', busiest.sources);
-    await checkBuilderList(card.locator('section[aria-label="Links"]'), '[data-edge]', busiest.links);
+    for (const [direction, total] of [['out', knowledge.edges.filter(link => link.from === busiest.id).length], ['in', knowledge.edges.filter(link => link.to === busiest.id).length]] as const)
+      if (total) await checkBuilderList(card.locator(`section[aria-label="Links"] [data-links="${direction}"]`), '[data-edge]', total);
     // A district's sign opens its lot with nothing selected: the card closes, and Whole base returns to the default view.
     await wholeBase(page);
     await page.locator('[data-map-canvas] [data-tag="district"]:visible').first().click({ force: true });

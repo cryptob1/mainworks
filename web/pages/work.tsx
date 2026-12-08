@@ -11,6 +11,8 @@ import { stepHeld } from '../../src/model/pr-steps';
 import { Agent, BuildLine, failedTrial } from '../fun';
 import Term from '../components/term';
 import { workState } from '../../src/model/work-state';
+import { reworkCapHeld } from '../../src/model/rework-ground';
+import { toneLabel, workTone, workTones, type WorkTone } from '../work-tone';
 import { goalName } from '../../src/model/project-memory';
 import { EmptyState } from '../components/page-layout';
 import type { Dashboard } from './dashboard';
@@ -28,11 +30,13 @@ const inFilter: Record<WorkFilter, (row: Row) => boolean> = {
   'up-next': row => row.group === 'up-next' && !row.blocked,
   'shipped-today': row => row.group === 'shipped' && row.today,
 };
+/** Each filter chip's count in the colour of the state it gathers. */
+const filterTone: Record<WorkFilter, WorkTone> = { 'in-flight': 'building', blocked: 'blocked', 'up-next': 'backlog', 'shipped-today': 'shipped' };
 /** Blocked first within a goal, then by how close to live. */
 const order: Record<Group, number> = { blocked: 0, 'needs-you': 1, moving: 2, 'up-next': 3, backlog: 4, shipped: 5 };
 const rowOrder = (row: Row) => row.blocked ? 0 : order[row.group === 'blocked' ? 'moving' : row.group];
 
-interface Row { item: Work; group: Group; entry?: BoardItem; today: boolean; state: string; blocked: boolean }
+interface Row { item: Work; group: Group; entry?: BoardItem; today: boolean; state: string; blocked: boolean; tone: WorkTone; clock: ReturnType<typeof stepHeld> | null }
 
 const minutes = (from: number, now: number) => formatDuration((now - from) / 60000);
 
@@ -164,7 +168,10 @@ export function WorkList({ work, counts: totals, board, status, query, setQuery,
   const makeRow = (item: Work, group: Group, today: boolean, entry?: BoardItem): Row => {
     const live = group === 'shipped' && (liveWaiting ? !liveWaiting.has(item.key) : releasedAt(item, release) !== null);
     const { blocked, label } = workState(item, group, now, { live, queued: Boolean(entry?.queue) });
-    return { item, group, entry, today, state: label, blocked };
+    // Moving and blocked rows carry their step's clock, overdue past the one threshold (GY-108); a head queued for its merge is never overdue for that wait, and a Lead's hold is a deliberate wait.
+    const clock = timedGroups.has(group) && !(item.hold && !blocked) ? { ...stepHeld(item, now, null, release), ...(entry?.queue || label === 'Queued for testing' ? { overdue: false } : {}) } : null;
+    const tone = workTone(label, { blocked, reworkCap: reworkCapHeld(item), overdue: Boolean(clock?.overdue), held: Boolean(item.hold) && !blocked });
+    return { item, group, entry, today, state: label, blocked, tone, clock };
   };
   const rows: Row[] = [
     ...(board ? Object.values(board.groups).flat() : []).flatMap(entry => byId.has(entry.id) ? [makeRow(byId.get(entry.id)!, entry.group as Group, false, entry)] : []),
@@ -203,19 +210,16 @@ export function WorkList({ work, counts: totals, board, status, query, setQuery,
   const table = (list: Row[]) => <><h2>Tasks</h2><table className={`sessions-table work-table${showPr ? '' : ' no-pr'}`}>
     <thead><tr><th scope="col">State</th><th scope="col">Task</th><th scope="col">Now</th><th scope="col">Builder</th>{showPr && <th scope="col"><Term term="pull request" focusable={false}>PR</Term></th>}</tr></thead>
     <tbody>{list.map(row => {
-      const { item, group, entry, state, blocked } = row;
+      const { item, group, entry, state, blocked, tone, clock: held } = row;
       const since = group === 'shipped' ? mergedAt(item)
         : item.hold && item.heldAt && Number.isFinite(Date.parse(item.heldAt)) ? Date.parse(item.heldAt)
         : Date.parse(entry?.since ?? item.stageEnteredAt);
-      // Moving and blocked rows carry their step's clock, marked overdue past the one threshold (GY-108) by colour and a CSS triangle, so Now stays the age alone; a head queued for its merge is never overdue for that wait.
-      // A Lead's hold is a deliberate wait: its age is plain, never an overdue alert.
-      const held = timedGroups.has(group) && !(item.hold && !blocked) ? { ...stepHeld(item, now, null, release), ...(entry?.queue || state === 'Queued for testing' ? { overdue: false } : {}) } : null;
       const age = held ? <span className={held.overdue ? 'status-age overdue' : 'status-age'} title={held.label}>{held.text}</span> : minutes(since, now);
       // Without a PR column the revision is the change's commit, beside the Builder (GY-4949).
       const commit = !showPr && (item.candidate ? <CandidatePr repository={status?.repository} candidate={item.candidate} workKey={item.key} observation={item.observation as never}/>
         : item.delivery?.mergeSha ? <CandidateSha repository={status?.repository} sha={item.delivery.mergeSha} workKey={item.key}/> : 'No commit');
-      return <tr key={item.id} onClick={() => setSelected(item.id)} data-row={item.key} data-stuck={blocked} className={`task-row group-${group}${failedTrial(item) ? ' glitch' : ''}${item.mergeLedger?.state === 'pushed' && item.candidate ? ' trial' : ''}`} data-stage={item.stage}>
-        <td data-col="state">{state}</td>
+      return <tr key={item.id} onClick={() => setSelected(item.id)} data-row={item.key} data-stuck={blocked} className={`task-row group-${group}${failedTrial(item) ? ' glitch' : ''}${item.mergeLedger?.state === 'pushed' && item.candidate ? ' trial' : ''}`} data-tone={tone} data-stage={item.stage}>
+        <td className={`status-pill tone-${tone}`} data-status-tone={tone} data-col="state">{state}</td>
         <td data-col="task"><small className="row-top"><TaskKey itemKey={item.key}/> · {item.goal ? <span className="goal-tag" data-goal-tag={goalName(item.goal)} title={goalName(item.goal)}>{goalName(item.goal)}</span> : 'No goal'}{item.horizon && item.horizon !== 'now' && <> · <span data-horizon={item.horizon} title="Not started until moved to now">{item.horizon === 'next' ? 'Next' : 'Later'}</span></>}</small>
           <a className="card-open" href={`#${item.key}`} title={item.title} aria-label={`${item.title} — open ${item.key}`} onClick={event => { event.preventDefault(); event.stopPropagation(); setSelected(item.id); }}>{item.title}</a></td>
         <td data-col="now">{age}</td>
@@ -229,9 +233,10 @@ export function WorkList({ work, counts: totals, board, status, query, setQuery,
   return <div className="work-console">
     <div className="page-heading"><div><h1>Work</h1><p className="page-fact" data-work-header>{board ? header : 'Reading the board…'}</p><BuildLine/></div>
       <div className="page-actions"><button type="button" className="compact-btn" disabled={!admin} title={admin ? undefined : 'Only the owner can create work'} onClick={() => setCreating(true)}>＋ New work item</button></div></div>
-    <div role="group" aria-label="Filter work" className="work-filters">{workFilters.map(name => <button type="button" key={name} className={filter === name ? 'chip active' : 'chip'} aria-pressed={filter === name} data-filter={name} onClick={() => setFilter(filter === name ? null : name)}>
+    <div role="group" aria-label="Filter work" className="work-filters">{workFilters.map(name => <button type="button" key={name} className={`${filter === name ? 'chip active' : 'chip'} tone-${filterTone[name]}`} aria-pressed={filter === name} data-filter={name} onClick={() => setFilter(filter === name ? null : name)}>
       {filterLabel[name]} <span className="count">{counts[name]}</span>
     </button>)}<button type="button" className={filter ? 'chip' : 'chip active'} aria-pressed={!filter} data-filter="all" onClick={() => setFilter(null)}>All</button></div>
+    <p className="status-legend" data-status-legend aria-label="Status colours">{workTones.map(tone => <span key={tone} className={`tone-${tone}`}>{toneLabel[tone]}</span>)}</p>
     <div className="search work-search"><input type="search" aria-label="Search work" placeholder="Search title, key or commit" value={query} onChange={event => setQuery(event.target.value)}/></div>
     {closedError && <p role="alert">{closedError}</p>}
     <GoalFiltered

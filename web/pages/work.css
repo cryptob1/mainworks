@@ -66,7 +66,7 @@
 .sessions-table.work-table thead{display:none}.sessions-table.work-table tbody{display:grid;gap:6px}
 .sessions-table.work-table tr{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;grid-template-areas:"task task task state" "builder pr . now";gap:1px var(--space-3);align-items:baseline;padding:8px 12px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);cursor:pointer;min-width:0}
 .sessions-table.work-table tr:hover{border-color:var(--text-3)}
-.sessions-table.work-table tr[data-stuck=true]{background:color-mix(in srgb,var(--blocked) 12%,var(--surface))}
+.sessions-table.work-table tr[data-stuck=true]{background:color-mix(in srgb,var(--tone-blocked) 8%,var(--surface))}
 .sessions-table.work-table td{display:block;padding:0;border:0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:none}
 .sessions-table.work-table td::before{content:none}
 .sessions-table.work-table [data-col=task]{grid-area:task;display:flex;flex-direction:column}
@@ -83,4 +83,16 @@
 .work-search{margin:0 0 8px}.work-search input{width:100%}
 .work-console .flow-details{margin:var(--space-3) 0 0}
 .work-link{display:flex;justify-content:space-between;align-items:center;gap:var(--space-2);width:100%;margin:var(--space-3) 0 0;padding:10px 12px;text-align:left;background:var(--surface);border:1px solid var(--border);color:var(--text);font-weight:400}.work-link span:last-child{color:var(--text-2)}
-.task-row{cursor:pointer}.task-row[data-stuck=true]{background:color-mix(in srgb,var(--blocked) 12%,transparent)}.task-row[data-stuck=true] [data-col=state]{color:var(--blocked)}
+.task-row{cursor:pointer}.task-row[data-stuck=true]{background:color-mix(in srgb,var(--tone-blocked) 8%,transparent)}
+/* Status colours (web/work-tone.ts): the state cell as a pill with a dot, a 3px edge on each row, the filter counts and a one-line legend. */
+.tone-building,[data-tone=building]{--tone:var(--tone-building)}.tone-review,[data-tone=review]{--tone:var(--tone-review)}.tone-queued,[data-tone=queued]{--tone:var(--tone-queued)}.tone-merging,[data-tone=merging]{--tone:var(--tone-merging)}.tone-shipped,[data-tone=shipped]{--tone:var(--tone-shipped)}
+.tone-blocked,[data-tone=blocked]{--tone:var(--tone-blocked)}.tone-stuck,[data-tone=stuck]{--tone:var(--tone-stuck)}.tone-held,[data-tone=held]{--tone:var(--tone-held)}.tone-backlog,[data-tone=backlog]{--tone:var(--tone-backlog)}
+.sessions-table.work-table td.status-pill{justify-self:end;display:inline-flex;align-items:center;gap:6px;padding:1px 9px;border-radius:999px;background:color-mix(in srgb,var(--tone) 16%,transparent);color:var(--tone);font-weight:600}
+.sessions-table.work-table td.status-pill::before,.status-legend>span::before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--tone);flex-shrink:0}
+.sessions-table.work-table tr.task-row{border-left:3px solid var(--tone)}
+.work-filters .chip[class*=tone-] .count{color:var(--tone);font-weight:600}
+.status-legend{display:flex;flex-wrap:wrap;gap:4px 12px;margin:0 0 10px;font-size:var(--type-tiny);color:var(--text-2)}
+.status-legend>span{display:inline-flex;align-items:center;gap:5px}
+.sessions-table.work-table td.status-pill.tone-stuck::before{animation:tone-pulse 1.6s ease-in-out infinite}
+@keyframes tone-pulse{50%{transform:scale(1.5);opacity:.6}}
+@media (prefers-reduced-motion:reduce){.sessions-table.work-table td.status-pill.tone-stuck::before{animation:none}}

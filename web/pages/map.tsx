@@ -1,5 +1,5 @@
 import './map.css';
-import { useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import type { Knowledge, KnowledgeComponent, RuledEdge } from '../../src/architecture/knowledge';
 import type { AskView } from '../../src/architecture/rulings';
 import { layoutArchitecture, type ArchitectureLayout } from '../../src/architecture/layout';
@@ -11,12 +11,14 @@ import { DEFAULT_MAP_PREFERENCE, MAP_THEMES, keepsMapLook, mapPreferenceSchema, 
 import type { Dashboard } from './dashboard';
 import { EmptyState, MoreDetails, PageHeader } from '../components/page-layout';
 import {
-  FACTORY_ID, LINE_STATIONS as lineStations, buildTown, knowledgeFingerprint, navigationFor, webglAvailable,
+  FACTORY_ID, LINE_STATIONS as lineStations, buildTown, knowledgeFingerprint, linksOf, navigationFor, webglAvailable,
   type LineStation, type MapSelection, type MapZoom, type SceneProps, type Town,
 } from './map-town';
 import { mapTheme, mapThemeStyle, type MapThemeTokens } from './map-themes';
 import MapScene2D from './map-2d';
 import { GateAlarm, LiveLayer } from './map-parts';
+import { COLLAPSE_KEYS, useCollapsed } from './map-collapse';
+import { DEFAULT_PANEL, HEIGHT_RANGE, PANEL_RANGE, useMapSize } from './map-size';
 import { gateAlarm, isNight, mergeArrival, stuckTags, traceItem, traceLine, traceSteps, type GateCheck, type MergeTrain, type TraceStep } from './map-live';
 
 export { lineStations };
@@ -350,6 +352,11 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
     if (source) sourceRef.current?.scrollIntoView?.({ block: 'nearest' });
   }, [source?.path, source?.revision]);
 
+  // The side card can be minimised to a Details pill, kept in this browser; choosing something new opens it again.
+  const [panelCollapsed, setPanelCollapsed] = useCollapsed(COLLAPSE_KEYS.panel);
+  const selectionKey = selection ? JSON.stringify(selection) : '';
+  const lastChosen = useRef(selectionKey);
+  useEffect(() => { if (selectionKey && selectionKey !== lastChosen.current && panelCollapsed) setPanelCollapsed(false); lastChosen.current = selectionKey; }, [selectionKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const go = onNavigate;
   const panel: ReactNode = (() => {
     if (!knowledge || !reply || !layout || !town) return null;
@@ -395,6 +402,7 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
     const component = componentOf(knowledge, selection.id);
     if (!panelData || !component) return missing;
     const edges = edgesOf(knowledge, selection.id);
+    const { uses, usedBy } = linksOf(edges, selection.id);
     const ruledOut = knowledge.ruled_out.filter(edge => edge.from === selection.id || edge.to === selection.id);
     const rev = reply.shown!;
     const names = new Map((overlays?.buildings ?? []).map(entry => [entry.id, entry.name]));
@@ -437,7 +445,10 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
       <section aria-label="Links"><h3>Links</h3>
         {investigateError && <p className="error" role="alert">{investigateError}</p>}
         {!edges.length && <p className="muted">No edges.</p>}
-        <FirstFive items={edges} className="map-edges" data="data-edges">{edge => {
+        {/* What it uses, then what uses it: the flow lines the scene lights for this building, each direction with its count. */}
+        {([['out', `Uses → · ${uses.length}`, uses], ['in', `← Used by · ${usedBy.length}`, usedBy]] as const).map(([direction, heading, list]) => list.length > 0 && <div key={direction} data-links={direction}>
+        <h4 className="map-links-dir" data-links-count={list.length}>{heading}</h4>
+        <FirstFive items={list} className="map-edges" data="data-edges">{edge => {
           const otherId = edge.from === selection.id ? edge.to : edge.from;
           const other = componentOf(knowledge, otherId);
           const evidence = edge.evidence[0];
@@ -455,6 +466,7 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
             {evidence && <small className="mono" data-evidence>{evidence.path}:{evidence.line}</small>}
           </li>;
         }}</FirstFive>
+        </div>)}
       </section>
       {ruledOut.length > 0 && <section aria-label="Ruled out" data-ruled-out><h3>Ruled out ({ruledOut.length})</h3>
         <FirstFive items={ruledOut} className="map-edges" data="data-ruled-out-edges">{edge => {
@@ -475,14 +487,46 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
     </aside>;
   })();
 
+  const panelShown = Boolean(panel) && !panelCollapsed;
+  // On a wide screen the side card stands beside the base, not over it, so the camera frames only what shows.
+  const inset = 0;
+  // The base's height and the side card's width, dragged by their handles (or arrow keys on them), kept in this browser; a double-click resets one.
+  const sized = useMapSize();
+  const stageRef = useRef<HTMLDivElement>(null);
+  const panelWidth = sized.size.panel ?? DEFAULT_PANEL;
+  const sceneHeight = () => stageRef.current?.querySelector('[data-map-scene]')?.getBoundingClientRect().height ?? 600;
+  const startDrag = (event: ReactPointerEvent, axes: { y: boolean; x: boolean }) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const from = { x: event.clientX, y: event.clientY, height: sceneHeight(), panel: panelWidth, kept: sized.size };
+    const move = (next: PointerEvent) => sized.drag({ height: axes.y ? from.height + next.clientY - from.y : from.kept.height, panel: axes.x ? from.panel - (next.clientX - from.x) : from.kept.panel });
+    const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); };
+    addEventListener('pointermove', move);
+    addEventListener('pointerup', up);
+  };
+  const heightKeys = (event: ReactKeyboardEvent) => {
+    const step = event.key === 'ArrowUp' ? -20 : event.key === 'ArrowDown' ? 20 : 0;
+    if (step) { event.preventDefault(); sized.set({ ...sized.size, height: sceneHeight() + step }); }
+  };
+  const panelKeys = (event: ReactKeyboardEvent) => {
+    const step = event.key === 'ArrowLeft' ? 20 : event.key === 'ArrowRight' ? -20 : 0;
+    if (step) { event.preventDefault(); sized.set({ ...sized.size, panel: panelWidth + step }); }
+  };
+  const [fullscreen, setFullscreen] = useState(false);
+  useEffect(() => {
+    const follow = () => setFullscreen(typeof document !== 'undefined' && document.fullscreenElement === stageRef.current && !!stageRef.current);
+    document.addEventListener('fullscreenchange', follow);
+    return () => document.removeEventListener('fullscreenchange', follow);
+  }, []);
+  const toggleFullscreen = () => { if (document.fullscreenElement) void document.exitFullscreen(); else void stageRef.current?.requestFullscreen?.(); };
   const scene = town && knowledge && layout && <div className="map-scene" data-map-scene data-night={night ? 'true' : 'false'} data-storm={alarm ? 'true' : 'false'}>
     {view === '3d' && Scene3D
       ? <Scene3D town={town} knowledge={knowledge} figures={figures} stuck={stuck} zoom={zoom} selection={selection} waiting={waitingItems.length} stations={stations} lineTotal={lineTotal}
-        sizeClasses={sizeClasses} focus={focus} cameraMark={cameraMark} minimap={minimap} seed={repository} insetRight={wide && panel ? CARD_WIDTH : 0} onNavigate={go}
+        sizeClasses={sizeClasses} focus={focus} cameraMark={cameraMark} minimap={minimap} seed={repository} insetRight={inset} onNavigate={go}
         theme={tokens} motion={motion} onUnavailable={() => { setWebgl('pending'); setNote('This browser cannot draw 3D, so the map is shown from above.'); }}/>
       : <MapScene2D town={town} knowledge={knowledge} figures={figures} stuck={stuck} zoom={zoom} selection={selection} waiting={waitingItems.length} stations={stations} lineTotal={lineTotal}
-        sizeClasses={sizeClasses} focus={focus} cameraMark={cameraMark} minimap={minimap} insetRight={wide && panel ? CARD_WIDTH : 0} onNavigate={go} motion={motion}/>}
-    <LiveLayer train={train} alarm={alarm} night={night} motion={motion} insetRight={wide && panel ? CARD_WIDTH : 0} alarmElsewhere={wide}/>
+        sizeClasses={sizeClasses} focus={focus} cameraMark={cameraMark} minimap={minimap} insetRight={inset} onNavigate={go} motion={motion}/>}
+    <LiveLayer train={train} alarm={alarm} night={night} motion={motion} insetRight={inset} alarmElsewhere={wide}/>
     <Minimap town={town} selection={selection} cameraMark={cameraMark} minimap={minimap} onPick={go}/>
   </div>;
 
@@ -500,6 +544,7 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
         <button type="button" data-map-trace-button disabled={!traced} title={traced ? undefined : 'Nothing has merged yet'} onClick={() => { void stepTrace(); }}>
           {!trace ? 'Trace an item' : trace.index === trace.steps.length - 1 ? 'Finish trace' : 'Next step'}</button>
         <button type="button" onClick={() => onNavigate({ kind: 'campus' }, selection)}>Whole base</button>
+        <button type="button" data-map-fullscreen aria-pressed={fullscreen} onClick={toggleFullscreen}>{fullscreen ? 'Exit full screen' : 'Full screen'}</button>
       </>}/>
     {/* GY-5166: who is working is its own read, the slow one on a busy control plane; until it answers this line says so, and a failed read says that. */}
     {knowledge && (overlaysError || !overlays) && <p className="map-note" data-map-who>{overlaysError || 'Reading who is working…'}</p>}
@@ -507,7 +552,8 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
     {trace && <p className="map-trace" data-map-trace={trace.item.key} data-trace-station={trace.steps[trace.index]!.station} data-trace-place={trace.steps[trace.index]!.place}
       data-trace-reached={trace.steps[trace.index]!.reached ? 'true' : 'false'}>{traceLine(trace.item, trace.steps, trace.index)}</p>}
     {view === '2d' && note && <p className="map-note" data-map-fallback>{note}</p>}
-    <div className={panel ? 'map-stage has-panel' : 'map-stage'} data-map-stage>
+    <div ref={stageRef} className={panelShown ? 'map-stage has-panel' : 'map-stage'} data-map-stage
+      style={{ ...(sized.size.height ? { '--map-height': `${sized.size.height}px` } : {}), '--panel-width': `${panelWidth}px` } as CSSProperties}>
       {reply && !knowledge && reply.progress && <EmptyState title="Reading repository">
         <p data-map-progress-text>The map appears here automatically once all files are read.</p>
         <progress className="map-progress" data-map-progress value={reply.progress.read} max={Math.max(1, reply.progress.blobs)}/>
@@ -528,7 +574,17 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
         })()}
       </div>}
       {scene}
-      {panel}
+      {scene && <div className="map-resize" role="separator" aria-orientation="horizontal" aria-label="Map height" tabIndex={0} data-map-resize="height"
+        aria-valuemin={HEIGHT_RANGE.min} aria-valuemax={HEIGHT_RANGE.max} aria-valuenow={sized.size.height ?? undefined} title="Drag to resize the map; double-click to reset"
+        onPointerDown={event => startDrag(event, { y: true, x: false })} onKeyDown={heightKeys} onDoubleClick={() => sized.set({ ...sized.size, height: null })}/>}
+      {scene && <div className="map-resize-corner" aria-hidden="true" data-map-resize="corner" onPointerDown={event => startDrag(event, { y: true, x: wide && panelShown })}
+        onDoubleClick={() => sized.set({ height: null, panel: null })}/>}
+      {scene && wide && panelShown && <div className="map-split" role="separator" aria-orientation="vertical" aria-label="Side card width" tabIndex={0} data-map-resize="panel"
+        aria-valuemin={PANEL_RANGE.min} aria-valuemax={PANEL_RANGE.max} aria-valuenow={panelWidth} title="Drag to resize the side card; double-click to reset"
+        onPointerDown={event => startDrag(event, { y: false, x: true })} onKeyDown={panelKeys} onDoubleClick={() => sized.set({ ...sized.size, panel: null })}/>}
+      {panel && (panelCollapsed
+        ? <button type="button" className="map-panel-pill" aria-expanded={false} data-map-panel-toggle onClick={() => setPanelCollapsed(false)}>Details ›</button>
+        : <>{panel}<button type="button" className="map-minimise map-panel-minimise" aria-expanded={true} aria-label="Minimise details" title="Minimise" data-map-panel-toggle onClick={() => setPanelCollapsed(true)}>–</button></>)}
       {/* GY-5331: the top left corner holds the gate alarm on a wide screen while main is red; the base is framed clear of it. */}
       {scene && wide && alarm && <div className="map-corner" data-map-corner><GateAlarm alarm={alarm}/></div>}
     </div>

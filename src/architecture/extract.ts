@@ -9,13 +9,13 @@ import { assignComponentIdentities, createResponsibilityInferrer, type DraftComp
 import { extractors as defaultExtractors } from './extractors/index.js';
 import { districtOf } from './layout.js';
 import { populateRecent } from './recent.js';
-import { lineOf, pythonPattern, readFacts, resolvePythonImport, sourcePattern, utf8, type SourceFacts } from './source-facts.js';
+import { goModulePath, goPattern, lineOf, pythonPattern, readFacts, resolveGoImport, resolvePythonImport, sourcePattern, utf8, type SourceFacts } from './source-facts.js';
 import { type Evidence, type Extractor, type Unit } from './units.js';
 
 export type { Evidence };
 
 /**
- * The architecture document of one revision of a TypeScript/Node repository (GY-4973): its components
+ * The architecture document of one revision of a TypeScript/Node, Python or Go repository (GY-4973): its components
  * (workspace packages, source directories, external packages), what each is for, how big it is, and
  * the links between them with file:line evidence. Everything is read from committed blobs, never the
  * worktree, and each blob's facts are cached by its object id.
@@ -96,9 +96,9 @@ export interface PartialExtraction { schema: 'mainworks.architecture/1'; revisio
 
 export type Git = (args: string[], input?: string) => Promise<string>;
 
-const testPattern = /\.(test|spec)\.[cm]?[jt]sx?$|(?:^|\/)(?:test_[^/]+|[^/]+_test)\.py$/;
+const testPattern = /\.(test|spec)\.[cm]?[jt]sx?$|(?:^|\/)(?:test_[^/]+|[^/]+_test)\.py$|_test\.go$/;
 /** Directories that hold no product source: dependencies, build output, vendored code, fixtures and tests. */
-const skippedSegment = /^(\..+|node_modules|dist|build|out|coverage|vendor|third_party|fixtures|__fixtures__|__mocks__|__tests__|tests?|specs?|[\w.-]+-tests|__pycache__|venv)$/;
+const skippedSegment = /^(\..+|node_modules|dist|build|out|coverage|vendor|third_party|fixtures|__fixtures__|__mocks__|__tests__|tests?|specs?|[\w.-]+-tests|__pycache__|venv|testdata)$/;
 const builtins = new Set(builtinModules);
 
 export const defaultGit = (repo: string): Git => (args, input) => new Promise((resolve, reject) => {
@@ -167,7 +167,7 @@ export interface ExtractOptions {
 /** Directories that never hold a module the document reads. */
 const kept = (path: string) => !path.split('/').slice(0, -1).some(segment => skippedSegment.test(segment));
 /** GY-4976: whether a change to this path can change the document; a merge touching none of them maps to the previous revision's. */
-export const affectsArchitecture = (path: string) => kept(path) && (posix.basename(path) === 'package.json' || /(^|\/)readme\.md$/i.test(path)
+export const affectsArchitecture = (path: string) => kept(path) && (posix.basename(path) === 'package.json' || posix.basename(path) === 'go.mod' || /(^|\/)readme\.md$/i.test(path)
   || (sourcePattern.test(path) && !testPattern.test(path)) || (configFiles as readonly string[]).includes(path) || path === 'pnpm-workspace.yaml'
   || defaultExtractors.some(extractor => extractor.files?.(path)));
 
@@ -185,10 +185,11 @@ export async function extractArchitecture(options: ExtractOptions): Promise<Arch
   const manifests = [...paths].filter(path => posix.basename(path) === 'package.json' && kept(path));
   const sources = [...paths].filter(path => sourcePattern.test(path) && !testPattern.test(path) && kept(path));
   const readmes = [...paths].filter(path => /(^|\/)readme\.md$/i.test(path) && kept(path));
+  const goMods = [...paths].filter(path => posix.basename(path) === 'go.mod' && kept(path));
   const extractors = options.extractors ?? defaultExtractors;
   const deployFiles = new Map(extractors.map(extractor => [extractor, [...paths].filter(path => extractor.files?.(path) && kept(path) && !sourcePattern.test(path))]));
   const declaration = configFiles.find(name => tree.has(name));
-  const wanted = new Map([...manifests, ...sources, ...readmes, ...[...deployFiles.values()].flat(), ...(declaration ? [declaration] : []), 'pnpm-workspace.yaml'].filter(path => tree.has(path)).map(path => [path, tree.get(path)!]));
+  const wanted = new Map([...manifests, ...sources, ...readmes, ...goMods, ...[...deployFiles.values()].flat(), ...(declaration ? [declaration] : []), 'pnpm-workspace.yaml'].filter(path => tree.has(path)).map(path => [path, tree.get(path)!]));
   const { facts, stats, remaining } = await readFacts(git, wanted, options.cacheDir, extractors, options.maxReads);
   if (remaining) return { schema: 'mainworks.architecture/1', revision, partial: true, stats: { ...stats, blobs_remaining: remaining } };
   const text = (path: string) => tree.has(path) ? (facts(path) as { text: string }).text : undefined;
@@ -203,6 +204,8 @@ export async function extractArchitecture(options: ExtractOptions): Promise<Arch
     .map(dir => ({ dir, manifest: json(`${dir}/package.json`) ?? {} })).sort((a, b) => b.dir.length - a.dir.length);
   const byManifest = new Map(packages.filter(entry => typeof entry.manifest.name === 'string').map(entry => [entry.manifest.name as string, entry]));
   const under = (path: string, dir: string) => path === dir || path.startsWith(`${dir}/`);
+  // Go: each go.mod's module path, so `<module>/internal/foo` names the package directory internal/foo.
+  const goModules = goMods.flatMap(path => { const module = goModulePath(text(path) ?? ''); return module ? [{ path: module, dir: posix.dirname(path) }] : []; });
 
   // Partition: an override's paths, else the workspace package holding the module, else its source directory.
   const drafts = new Map<string, Draft>();
@@ -215,6 +218,7 @@ export async function extractArchitecture(options: ExtractOptions): Promise<Arch
     const parts = path.split('/');
     const draft: Omit<Draft, 'modules' | 'paths'> & { path: string } = override?.paths
       ? { name: override.name, kind: override.kind ?? 'module', rule: 'override', path: override.paths.find(dir => under(path, dir))!, manifest: null, dir: null }
+      : goPattern.test(path) && parts.length > 1 ? { name: posix.dirname(path), kind: 'module', rule: 'go-package', path: posix.dirname(path), manifest: null, dir: posix.dirname(path) }
       : pkg ? { name: pkg.manifest.name ?? pkg.dir, kind: 'library', rule: 'workspace-package', path: pkg.dir, manifest: pkg.manifest.name ?? null, dir: pkg.dir }
       : parts.length === 1 ? { name: '(root modules)', kind: 'module', rule: 'root-modules', path: '.', manifest: null, dir: '.' }
       : parts.length === 2 && nested.has(parts[0]!) ? { name: `${parts[0]} (root modules)`, kind: 'module', rule: 'root-modules', path: parts[0]!, manifest: null, dir: parts[0]! }
@@ -226,6 +230,12 @@ export async function extractArchitecture(options: ExtractOptions): Promise<Arch
     entry.modules.push(path);
     owner.set(path, entry);
   }
+
+  /** A Go package directory's files and the component holding them. */
+  const goDirs = new Map<string, string[]>();
+  for (const path of owner.keys()) if (goPattern.test(path)) goDirs.set(posix.dirname(path), [...goDirs.get(posix.dirname(path)) ?? [], path]);
+  const goFiles = (dir: string) => goDirs.get(dir) ?? [];
+  const goPackage = (dir: string) => { const file = goFiles(dir)[0]; return file ? owner.get(file)! : undefined; };
 
   // Links: imports (relative through barrels, bare by manifest name, else an external package), HTTP calls to served routes, workspace: dependencies.
   const externals = new Map<string, Draft>();
@@ -251,9 +261,15 @@ export async function extractArchitecture(options: ExtractOptions): Promise<Arch
   };
   for (const [path, from] of owner) {
     const facts = source(path);
-    const isPython = pythonPattern.test(path);
+    const isPython = pythonPattern.test(path), isGo = goPattern.test(path);
     for (const imported of facts.imports) {
       const evidence = [{ path, line: imported.line, text: imported.text }];
+      if (isGo) {
+        // Only this repository's own packages link; the standard library and third-party modules resolve to nothing.
+        const dir = resolveGoImport(imported.specifier, goModules), to = dir && goPackage(dir);
+        if (to) link(from, to, 'import', 'observed', evidence);
+        continue;
+      }
       if (isPython) {
         const file = resolvePythonImport(path, imported.specifier, paths);
         if (file && owner.has(file)) link(from, owner.get(file)!, 'import', 'observed', evidence);
@@ -307,8 +323,9 @@ export async function extractArchitecture(options: ExtractOptions): Promise<Arch
       const path = queue.pop()!;
       if (seen.has(path) || !owner.has(path)) continue;
       seen.add(path);
-      const isPython = pythonPattern.test(path);
+      const isPython = pythonPattern.test(path), isGo = goPattern.test(path);
       for (const imported of source(path).imports) {
+        if (isGo) { const dir = resolveGoImport(imported.specifier, goModules); if (dir) queue.push(...goFiles(dir)); continue; }
         if (isPython) { const file = resolvePythonImport(path, imported.specifier, paths); if (file) queue.push(file); continue; }
         if (/^\.{1,2}\//.test(imported.specifier)) { const file = resolveRelativeImport(path, imported.specifier, paths); if (file) queue.push(file); continue; }
         const name = packageName(imported.specifier), pkg = byManifest.get(name);
@@ -396,7 +413,7 @@ export async function extractArchitecture(options: ExtractOptions): Promise<Arch
 
   const { importedCount, responsibility } = createResponsibilityInferrer({
     owner, source, text, paths, packages, byManifest, rootManifest, readmes,
-    overrides: overrides.components, packageName, packageEntry,
+    overrides: overrides.components, packageName, packageEntry, goImport: specifier => { const dir = resolveGoImport(specifier, goModules); return dir ? goFiles(dir) : []; },
   });
 
   const all = [...drafts.values(), ...externals.values()].sort((a, b) => a.name.localeCompare(b.name));

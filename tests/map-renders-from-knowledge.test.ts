@@ -215,13 +215,15 @@ test('unit:map-renders-from-knowledge — AC-1: a building\'s panel shows the kn
       assert.deepEqual(withData(sources, 'data-source-path').map(tag => tag.attrs['data-source-path']), paths.slice(0, 5), `${component.name}: the sources are the knowledge base's`);
       assert.equal(text(sources).includes(`Show ${paths.length - 5} more`), paths.length > 5);
 
-      // Links: every one on the component, in the knowledge base's order, each with its first evidence line.
+      // Links: what it uses, then what uses it, each in the knowledge base's order with its count, each link with its first evidence line.
       const links = section(panel, 'Links');
       const shown = withData(links, 'data-edge');
-      const expected = knowledge.edges.filter(link => link.from === component.id || link.to === component.id);
-      assert.deepEqual(shown.map(tag => tag.attrs['data-edge']), expected.slice(0, 5).map(link => `${link.from}->${link.to}`), `${component.name}: the links are the knowledge base's`);
-      assert.deepEqual(shown.map(tag => tag.attrs['data-confidence']), expected.slice(0, 5).map(link => link.confidence));
-      for (const [index, link] of expected.slice(0, 5).entries()) {
+      const uses = knowledge.edges.filter(link => link.from === component.id), usedBy = knowledge.edges.filter(link => link.to === component.id);
+      assert.deepEqual(withData(links, 'data-links-count').map(tag => Number(tag.attrs['data-links-count'])), [uses.length, usedBy.length].filter(Boolean), `${component.name}: each direction is counted`);
+      const expected = [...uses.slice(0, 5), ...usedBy.slice(0, 5)];
+      assert.deepEqual(shown.map(tag => tag.attrs['data-edge']), expected.map(link => `${link.from}->${link.to}`), `${component.name}: the links are the knowledge base's`);
+      assert.deepEqual(shown.map(tag => tag.attrs['data-confidence']), expected.map(link => link.confidence));
+      for (const [index, link] of expected.entries()) {
         const li = links.slice(shown[index]!.end, links.indexOf('</li>', shown[index]!.end));
         const other = link.from === component.id ? link.to : link.from;
         assert.equal(text(must(inside(li, 'data-trace-edge'), 'a link')), `${link.from === component.id ? '→' : '←'} ${knowledge.components.find(entry => entry.id === other)!.name} · ${link.kind}${link.table ? ` (${link.table})` : ''}`);
@@ -230,7 +232,7 @@ test('unit:map-renders-from-knowledge — AC-1: a building\'s panel shows the kn
         assert.deepEqual(withData(li, 'data-ask-link').map(tag => tag.attrs['data-ask-link']), link.ruling ? [link.ruling.ask.id] : [], 'a confirmed link links the ask that ruled it');
         assert.equal(withData(li, 'data-investigate').length, link.confidence === 'inferred' && !link.ask ? 1 : 0, 'Investigate is offered on an inferred link without an open ask');
       }
-      assert.equal(text(links).includes(`Show ${expected.length - 5} more`), expected.length > 5);
+      for (const list of [uses, usedBy]) assert.equal(text(links).includes(`Show ${list.length - 5} more`), list.length > 5);
 
       // Ruled out: the denied links on the component, each with its ruling's reason.
       const ruledOut = knowledge.ruled_out.filter(link => link.from === component.id || link.to === component.id);
