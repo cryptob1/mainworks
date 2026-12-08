@@ -397,6 +397,7 @@ header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);c
 @media(max-width:650px){
   header.main-top-bar{height:auto;min-height:48px;flex-wrap:wrap;padding:8px 14px;gap:8px}
   header.main-top-bar .caretaker-pill{margin-left:0;flex-shrink:1;min-width:0;height:auto;min-height:30px;line-height:1.4;padding:4px 8px}
+  header.main-top-bar .account-menu{margin-left:auto}
   .repo-pill{flex:1 1 calc(100% - 48px);max-width:none}
   header.main-top-bar .caretaker-pill{flex:1 1 auto}
   /* GY-5223: a phone keeps the pill to its figures on one line: 'Caretaker:' and ' ago' leave the line (readers still get them), and a wider day trims with an ellipsis rather than wrapping. */
@@ -411,8 +412,8 @@ header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);c
 .delegate-goal{min-height:32px;padding:0 12px;font-size:var(--type-small);flex-shrink:0;white-space:nowrap}
 @media(max-width:575px){
   .shell-body{display:block}
-  .shell-body>.main-nav{position:fixed;top:auto;bottom:0;left:0;right:0;z-index:30;height:auto;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:0;padding:0;border-right:0;border-top:1px solid var(--border);background:var(--bg)}
-  .shell-body .nav-link{min-height:52px;padding:0 2px;justify-content:center;border-radius:0;font-size:11px}
+  .shell-body>.main-nav{position:fixed;top:auto;bottom:0;left:0;right:0;z-index:30;height:auto;display:flex;flex-direction:row;flex-wrap:nowrap;justify-content:space-around;gap:0;padding:0;border-right:0;border-top:1px solid var(--border);background:var(--bg)}
+  .shell-body .nav-link{min-height:52px;padding:0 4px;justify-content:center;border-radius:0;font-size:11px}
   .shell-body .nav-badge{padding:0 4px;font-size:10px}
   /* GY-5168: on every page the content ends, and anything the browser scrolls to stops, above the fixed bar and the version label. */
   .main{padding-bottom:76px}

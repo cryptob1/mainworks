@@ -117,7 +117,7 @@ for (const width of [1280, 390]) {
       await expect(filters.getByRole('button', { name: `${filter} ${count}`, exact: true })).toBeVisible();
 
     // Bets/goals render as compact filter chips with shipped/total counts and inline tags on one dense table; blocked rows sit first and are tinted.
-    const goalFilters = page.getByRole('group', { name: 'Filter by goal' });
+    const goalFilters = page.getByRole('group', { name: 'Filter by milestone' });
     await expect(goalFilters.getByRole('button', { name: `${speed} 1/3`, exact: true })).toBeVisible();
     await expect(goalFilters.getByRole('button', { name: `${plain} 0/3`, exact: true })).toBeVisible();
     expect(await rowKeys(page)).toEqual(['GY-102', 'GY-105', 'GY-101', 'GY-106', 'GY-107', 'GY-104', 'GY-103']);

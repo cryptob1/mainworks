@@ -444,9 +444,9 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
         </MoreDetails>
       </section>}
       {activeTab === 'product' && <div className="lead-product">
-        <section className="panel" data-goal-order aria-label="Goal order">
-          <h2>Goal order</h2>
-          {goals.length ? <ol className="lead-rows">{goals.map(goal => <li key={goal.id}><button type="button" className="text-button" onClick={() => setSelected(goal.id)}><span data-title>{goal.title}</span></button></li>)}</ol> : <p className="muted">No open goals; file one on Work and it shows here.</p>}
+        <section className="panel" data-goal-order aria-label="Milestone order">
+          <h2>Milestone order</h2>
+          {goals.length ? <ol className="lead-rows">{goals.map(goal => <li key={goal.id}><button type="button" className="text-button" onClick={() => setSelected(goal.id)}><span data-title>{goal.title}</span></button></li>)}</ol> : <p className="muted">No open milestones; file one on Work and it shows here.</p>}
         </section>
         <ProductPage api={api}/>
       </div>}

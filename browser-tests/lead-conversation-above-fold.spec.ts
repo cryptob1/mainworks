@@ -84,7 +84,7 @@ test('e2e:lead-conversation-above-fold', async ({ browser }, info) => {
         await expect(section.locator('li').first()).toBeHidden();
       }
       await page.screenshot({ path: info.outputPath(`lead-conversation-${width}.png`) });
-      for (const place of ['overview', 'work', 'goals', 'delivery', 'lead', 'settings']) {
+      for (const place of ['overview', 'work', 'milestones', 'delivery', 'lead', 'settings']) {
         await page.locator(`[data-nav="${place}"]`).click();
         await expect(page.locator(`[data-nav="${place}"]`)).toHaveAttribute('aria-current', 'page');
         await expect(page.locator('.main-top-bar .caretaker-pill')).toHaveCount(1);

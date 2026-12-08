@@ -47,7 +47,7 @@ async function defaultLogin(page: Page) {
 async function defaultSidebarEntry(page: Page, entry: string) {
   const mainNav = page.getByRole('navigation', { name: 'Main' });
   const tabs = page.getByRole('navigation', { name: 'Pages in this section' });
-  if (['Overview', 'Work', 'Goals', 'Delivery', 'Lead', 'Settings'].includes(entry)) {
+  if (['Overview', 'Work', 'Milestones', 'Delivery', 'Lead', 'Settings'].includes(entry)) {
     await mainNav.getByRole('link', { name: new RegExp(`^${entry}(\\s+\\d+)?$`) }).click();
   } else if (entry === 'Tests') {
     await mainNav.getByRole('link', { name: 'Delivery', exact: true }).click();

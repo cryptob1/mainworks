@@ -222,7 +222,7 @@ function App() {
   // GY-5214: which read the history came from, so a page that counts it (Goals) waits for its own read.
   const historyRead = selected ? 'work-snapshot?view=details' : `work-snapshot?view=closed${view === 'workers' ? '&sessions=recent' : ''}`;
   const [historyFrom, setHistoryFrom] = useState<string | null>(null);
-  const needsHistory = Boolean(status && counts && (selected || palette || ['workers', 'releases', 'needs-you', 'lead', 'goals'].includes(view)));
+  const needsHistory = Boolean(status && counts && (selected || palette || ['workers', 'releases', 'needs-you', 'lead', 'milestones'].includes(view)));
   const historyInFlight = useRef<string | null>(null);
   const historyReread = useRef(false);
   const historyRun = useRef(0);

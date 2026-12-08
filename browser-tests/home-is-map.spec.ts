@@ -131,7 +131,7 @@ test('e2e:home-is-map — signing in lands on the Map with the bottleneck and th
       await expect(page.locator('[data-overview-alert]')).toContainText('Work blocked');
       await expect(page.getByRole('region', { name: 'Changes by state' })).toBeVisible();
       await expect(page.getByRole('region', { name: 'Human decisions' })).toContainText(decisions[0]!);
-      await expect(page.getByRole('region', { name: 'Active goals' })).toBeVisible();
+      await expect(page.getByRole('region', { name: 'Active milestones' })).toBeVisible();
       await noSideScroll(page, `the Overview at ${width}`);
       await page.screenshot({ path: `${shots}/overview-${width}.png`, fullPage: true });
     }

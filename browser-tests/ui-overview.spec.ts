@@ -68,7 +68,7 @@ test('e2e:ui-overview — full workload, operator and viewer controls, failure a
       for (const [width, height] of [[1280, 800], [390, 844]]) {
         await page.setViewportSize({ width, height });
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-        const bottom = await page.getByRole('region', { name: 'Active goals', exact: true }).evaluate(el => el.getBoundingClientRect().bottom);
+        const bottom = await page.getByRole('region', { name: 'Active milestones', exact: true }).evaluate(el => el.getBoundingClientRect().bottom);
         expect(bottom).toBeLessThan(height);
         await page.screenshot({ path: testInfo.outputPath(`overview-${token}-${width}.png`), fullPage: true });
       }
@@ -594,7 +594,7 @@ test('e2e:ui-overview — mid-desktop widths fit without clipping, omit Age unkn
     failFlow = false;
     await page.unroute('**/api/status');
     await expect(pill).not.toContainText('Reconnecting', { timeout: 20_000 });
-    await expect(page.locator('[data-velocity]')).toContainText('No goal merges in the last 24 hours', { timeout: 20_000 });
-    await expect(page.locator('[data-velocity]')).not.toContainText('Reading goal merges');
+    await expect(page.locator('[data-velocity]')).toContainText('No milestone merges in the last 24 hours', { timeout: 20_000 });
+    await expect(page.locator('[data-velocity]')).not.toContainText('Reading milestone merges');
   } finally { await plane.close(); }
 });

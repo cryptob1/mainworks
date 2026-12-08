@@ -33,7 +33,7 @@ function commandsOf(dashboard: Dashboard, theme: string): Command[] {
     { key: 'g w', title: 'Work', hint: 'Go', run: () => go('work') },
     { key: 'g m', title: 'Lead', hint: 'Go', run: () => go('lead') },
     ...(admin ? [{ key: 'g s', title: 'Setup', hint: 'Go', run: () => go('setup') }] : []),
-    ...(admin ? [{ key: '', title: 'File a goal', hint: 'New work item', run: () => dashboard.setCreating(true) }] : []),
+    ...(admin ? [{ key: '', title: 'File a milestone', hint: 'New work item', run: () => dashboard.setCreating(true) }] : []),
     { key: '', title: theme === 'night' ? 'Switch to Daylight' : 'Switch to Night Yard', hint: 'Theme', run: toggleTheme },
   ];
 }

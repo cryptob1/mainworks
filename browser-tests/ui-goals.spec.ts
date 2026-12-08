@@ -27,7 +27,7 @@ const principals = [
 
 const shots = 'test-results/screenshots/ui-goals';
 const header = (page: Page) => page.locator('header.main-top-bar');
-const goalsNav = (page: Page) => page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Goals/ });
+const goalsNav = (page: Page) => page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Milestones/ });
 
 async function noSideScroll(page: Page, label: string) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${label} scrolls sideways`).toBeLessThanOrEqual(0);
@@ -97,13 +97,23 @@ test('e2e:ui-goals — AC-1/2/3: delegate a goal with its plan, read its two fac
   const filed = async () => ((await (await call('test-human-operator', 'work')).json()) as { id: string; key: string; title: string; goal?: string; priority: number }[]).filter(item => item.title === outcome);
   try {
     // ── Operator ──
+    // #goals remains a working route alias for the Milestones destination.
     await signInWithLink(page, url, 'goals');
     await expect(header(page)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
-    await expect(page.locator('main.main')).toContainText('No open goals.');
+    await expect(goalsNav(page)).toHaveAttribute('aria-current', 'page');
+    await expect(page.locator('main.main h1')).toHaveText('Milestones');
+    await expect(page.locator('main.main')).toContainText('No open milestones.');
 
-    // The empty state's Delegate goal opens the Delegate goal form, not the old work form.
-    await page.locator('main.main').getByRole('button', { name: 'Delegate goal' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Delegate goal' });
+    // Overview shows 'Active milestones' and its nav link opens #milestones.
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview', exact: true }).click();
+    await expect(page.getByRole('region', { name: 'Active milestones' }).getByRole('heading', { name: 'Active milestones' })).toBeVisible();
+    await goalsNav(page).click();
+    await expect(page).toHaveURL(/#milestones$/);
+    await expect(page.locator('main.main h1')).toHaveText('Milestones');
+
+    // The empty state's Delegate milestone opens the Delegate milestone form, not the old work form.
+    await page.locator('main.main').getByRole('button', { name: 'Delegate milestone' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Delegate milestone' });
     await expect(dialog).toBeVisible();
     await dialog.getByLabel('Outcome').fill('A first wording');
     await dialog.getByLabel('Success criterion').fill(criterion);
@@ -152,12 +162,12 @@ test('e2e:ui-goals — AC-1/2/3: delegate a goal with its plan, read its two fac
     await expect(row).toContainText('0/1 verified live', { timeout: 15_000 });
     await row.click();
     await expect(page.locator('main.main h1')).toHaveText(outcome);
-    const facts = page.getByRole('region', { name: 'Goal', exact: true });
+    const facts = page.getByRole('region', { name: 'Milestone', exact: true });
     await expect(facts).toContainText(criterion);
     await expect(facts.locator('[data-fact="verified"]')).toHaveText('0 of 1 changes');
     // GY-5220: no item states the target yet, so the check reads the items' delivery: none live.
     await expect(facts.locator('[data-fact="outcome"]')).toHaveText('0 of 1 live');
-    const itemRow = page.getByRole('region', { name: 'Goal items' }).locator(`[data-item="${item!.key}"]`);
+    const itemRow = page.getByRole('region', { name: 'Milestone items' }).locator(`[data-item="${item!.key}"]`);
     await expect(itemRow).toContainText(/Not started · \d/);
 
     // Once an item states the success criterion as a checked criterion, the outcome check reads it: pending.
@@ -176,13 +186,13 @@ test('e2e:ui-goals — AC-1/2/3: delegate a goal with its plan, read its two fac
     await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Work/ })).toHaveAttribute('aria-current', 'page');
     await expect(page.locator('main.main')).toContainText(outcome);
 
-    // The header's Delegate goal opens the same form; the old work form stays in the palette and on Work.
-    await header(page).getByRole('button', { name: 'Delegate goal' }).click();
-    await expect(page.getByRole('dialog', { name: 'Delegate goal' })).toBeVisible();
-    await page.getByRole('dialog', { name: 'Delegate goal' }).getByRole('button', { name: 'Close form' }).click();
+    // The header's Delegate milestone opens the same form; the old work form stays in the palette and on Work.
+    await header(page).getByRole('button', { name: 'Delegate milestone' }).click();
+    await expect(page.getByRole('dialog', { name: 'Delegate milestone' })).toBeVisible();
+    await page.getByRole('dialog', { name: 'Delegate milestone' }).getByRole('button', { name: 'Close form' }).click();
     await page.keyboard.press('Control+k');
-    await page.getByRole('dialog', { name: 'Command palette' }).getByLabel('Search commands').fill('File a goal');
-    await expect(page.getByRole('option', { name: /File a goal/ })).toBeVisible();
+    await page.getByRole('dialog', { name: 'Command palette' }).getByLabel('Search commands').fill('File a milestone');
+    await expect(page.getByRole('option', { name: /File a milestone/ })).toBeVisible();
     await page.keyboard.press('Enter');
     await expect(page.getByRole('dialog', { name: 'New work item' })).toBeVisible();
     await page.getByRole('dialog', { name: 'New work item' }).getByRole('button', { name: 'Close form' }).click();
@@ -195,23 +205,23 @@ test('e2e:ui-goals — AC-1/2/3: delegate a goal with its plan, read its two fac
     // ── Viewer ──
     await signIn(page, '#goals', 'test-viewer');
     await expect(header(page)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
-    await expect(header(page).getByRole('button', { name: 'Delegate goal' })).toBeDisabled();
-    await expect(header(page).getByRole('button', { name: 'Delegate goal' })).toHaveAttribute('title', 'Only the owner can delegate a goal');
+    await expect(header(page).getByRole('button', { name: 'Delegate milestone' })).toBeDisabled();
+    await expect(header(page).getByRole('button', { name: 'Delegate milestone' })).toHaveAttribute('title', 'Only the owner can delegate a milestone');
     await page.locator(`.goal-row[data-goal="${outcome}"]`).click();
     await expect(facts).toContainText(criterion);
     await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Pending');
-    await page.getByRole('region', { name: 'Goal items' }).locator(`[data-item="${item!.key}"]`).click();
+    await page.getByRole('region', { name: 'Milestone items' }).locator(`[data-item="${item!.key}"]`).click();
     await expect(page.locator('main.main')).toContainText('← Back', { timeout: 15_000 });
     await goalsNav(page).click();
     await page.locator(`.goal-row[data-goal="${outcome}"]`).click();
     await page.getByRole('button', { name: 'Open in Work ›' }).click();
     await expect(page.locator('main.main')).toContainText(outcome);
-    // Work keeps New work item visible and disabled for a viewer (same role check as Delegate goal).
+    // Work keeps New work item visible and disabled for a viewer (same role check as Delegate milestone).
     await expect(page.locator('main.main').getByRole('button', { name: '＋ New work item' })).toBeDisabled();
     await expect(page.locator('main.main').getByRole('button', { name: '＋ New work item' })).toHaveAttribute('title', 'Only the owner can create work');
     await page.keyboard.press('Control+k');
-    await page.getByRole('dialog', { name: 'Command palette' }).getByLabel('Search commands').fill('goal');
-    await expect(page.getByRole('option', { name: /File a goal/ })).toHaveCount(0);
+    await page.getByRole('dialog', { name: 'Command palette' }).getByLabel('Search commands').fill('milestone');
+    await expect(page.getByRole('option', { name: /File a milestone/ })).toHaveCount(0);
     await page.keyboard.press('Escape');
     // The API refuses the viewer's create as before.
     expect((await call('test-viewer', 'work', { title: 'Viewer goal', goal: 'Viewer goal', why: 'x', simplest: 'y', criteria: [], dependencies: [], policy: { review: true, checks: ['test'] } })).status).toBe(403);
@@ -322,7 +332,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     await page.addInitScript(() => {
       const seen: string[] = ((window as any).goalFacts = []);
       new MutationObserver(() => {
-        const fact = document.querySelector('main.main .page-heading h1')?.textContent === 'Goals' ? document.querySelector('main.main .page-fact')?.textContent : null;
+        const fact = document.querySelector('main.main .page-heading h1')?.textContent === 'Milestones' ? document.querySelector('main.main .page-fact')?.textContent : null;
         if (fact && seen.at(-1) !== fact) seen.push(fact);
       }).observe(document, { subtree: true, childList: true, characterData: true });
     });
@@ -340,7 +350,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         await noSideScroll(page, `${label} at ${viewport.width}px`);
       };
       // The list: five short rows by default, then a count that expands; never a sentence.
-      const goalsList = page.getByRole('region', { name: 'Open goals' });
+      const goalsList = page.getByRole('region', { name: 'Open milestones' });
       const rows = goalsList.locator('.goal-row');
       await expect(rows).toHaveCount(5, { timeout: 15_000 });
       for (const text of await rows.allTextContents()) expect(text, 'a goal row is a name and a count').toMatch(/^[^.]+\d+\/\d+ verified live ›$/);
@@ -354,14 +364,14 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       // GY-5214: the header counts the list it shows, at every width, and never an earlier partial count:
       // ten open, and one delivered — the one goal whose review found nothing short and whose items are all live.
       await expect(main.locator('.page-fact').first()).toHaveText('10 open · 1 delivered');
-      expect((await page.evaluate(() => (window as any).goalFacts as string[])).filter(fact => fact !== 'Loading goals…')).toEqual(['10 open · 1 delivered']);
+      expect((await page.evaluate(() => (window as any).goalFacts as string[])).filter(fact => fact !== 'Loading milestones…')).toEqual(['10 open · 1 delivered']);
       await goalsList.getByRole('button', { name: 'Show 5 more', exact: true }).click();
       await expect(rows).toHaveCount(10);
       // A goal whose items are all live and which no review has looked at yet says it waits for one.
       await expect(rows.filter({ hasText: 'Speedy setup' })).toContainText('Goal review waits for the deploy ›');
       await check('Goals');
       // GY-5104: a goal is delivered only once its goal review found nothing short; it lists apart.
-      const deliveredList = page.getByRole('region', { name: 'Delivered goals' });
+      const deliveredList = page.getByRole('region', { name: 'Delivered milestones' });
       await checkBuilderList(deliveredList, '.goal-row', 1);
       await expect(deliveredList.locator('.goal-row[data-goal="Clear deploys"]')).toContainText('verified live ›');
       await expect(rows.filter({ hasText: 'Clear deploys' })).toHaveCount(0);
@@ -371,11 +381,11 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
 
       // A goal with 4,000 delivered: verified live and merged are separate numbers; items start at five.
       await page.locator('.goal-row[data-goal="Factory clarity"]').click();
-      const facts = page.getByRole('region', { name: 'Goal', exact: true });
+      const facts = page.getByRole('region', { name: 'Milestone', exact: true });
       await expect(facts.locator('[data-fact="verified"]')).toHaveText('1000 of 4014 changes');
       // GY-5220: no item states the target, so the check counts the items live instead of reading not measured.
       await expect(facts.locator('[data-fact="outcome"]')).toHaveText('1000 of 4014 live');
-      const goalItems = page.getByRole('region', { name: 'Goal items' });
+      const goalItems = page.getByRole('region', { name: 'Milestone items' });
       const items = goalItems.locator('.goal-row');
       await expect(items).toHaveCount(5);
       await expect(goalItems.getByRole('button', { name: /^Show \d+ more$/ })).toBeVisible();
@@ -392,48 +402,48 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await expect(items).toHaveCount(5 + remaining);
 
       // GY-5104: the goal review — its shortfall with the item it filed, and the screenshots from the live install.
-      await page.getByRole('button', { name: '← All goals' }).click();
-      await page.getByRole('region', { name: 'Open goals' }).getByRole('button', { name: 'Show 5 more', exact: true }).click();
+      await page.getByRole('button', { name: '← All milestones' }).click();
+      await page.getByRole('region', { name: 'Open milestones' }).getByRole('button', { name: 'Show 5 more', exact: true }).click();
       await page.locator('.goal-row[data-goal="Readable map"]').click();
-      const review = page.getByRole('region', { name: 'Goal review' });
+      const review = page.getByRole('region', { name: 'Milestone review' });
       await expect(review).toContainText('The Map is an unreadable 270 px column at 1280 px.');
-      await expect(review.locator('img[alt="Goal review screenshot goal-review-map-1280.png"]')).toBeVisible();
+      await expect(review.locator('img[alt="Milestone review screenshot goal-review-map-1280.png"]')).toBeVisible();
       await expect(review.locator('img')).toHaveCount(2);
       await check('Readable map');
       // GY-5168: the review panel above the items puts the first item card near the bottom of the screen, where the tab bar and version label sit.
-      await clearOfNavigation(page, page.getByRole('region', { name: 'Goal items' }).locator('.goal-row'), 'Readable map');
+      await clearOfNavigation(page, page.getByRole('region', { name: 'Milestone items' }).locator('.goal-row'), 'Readable map');
       await page.screenshot({ path: `${shots}/goal-review-${viewport.width}.png`, fullPage: true });
       await review.locator('[data-item="GY-502"]').click();
       await expect(main).toContainText('Goal review: The Map is an unreadable 270 px column at 1280 px.');
 
       // The failed state: the item checking the target failed, so the outcome check says so beside 0 verified live.
       await goalsNav(page).click();
-      if (await page.getByRole('button', { name: '← All goals' }).isVisible()) await page.getByRole('button', { name: '← All goals' }).click();
-      await page.getByRole('region', { name: 'Open goals' }).getByRole('button', { name: 'Show 5 more', exact: true }).click();
+      if (await page.getByRole('button', { name: '← All milestones' }).isVisible()) await page.getByRole('button', { name: '← All milestones' }).click();
+      await page.getByRole('region', { name: 'Open milestones' }).getByRole('button', { name: 'Show 5 more', exact: true }).click();
       await page.locator('.goal-row[data-goal="Faster trials"]').click();
       await expect(facts).toContainText(trialsTarget);
       await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Failing');
       await expect(facts.locator('[data-fact="verified"]')).toHaveText('0 of 14 changes');
       await check('Faster trials');
-      await clearOfNavigation(page, page.getByRole('region', { name: 'Goal items' }).locator('.goal-row'), 'Faster trials');
+      await clearOfNavigation(page, page.getByRole('region', { name: 'Milestone items' }).locator('.goal-row'), 'Faster trials');
       await page.screenshot({ path: `${shots}/goal-failing-${viewport.width}.png`, fullPage: true });
 
       // GY-5177: a goal whose target is attempts per merge reads its 6 h and 24 h values from the flow numbers against the target.
-      await page.getByRole('button', { name: '← All goals' }).click();
-      await page.getByRole('region', { name: 'Open goals' }).getByRole('button', { name: 'Show 5 more', exact: true }).click();
+      await page.getByRole('button', { name: '← All milestones' }).click();
+      await page.getByRole('region', { name: 'Open milestones' }).getByRole('button', { name: 'Show 5 more', exact: true }).click();
       await page.locator(`.goal-row[data-goal="${flowGoal}"]`).click();
       await expect(facts).toContainText(flowTarget);
       await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Failing · 2.4 over 6 h · 2.1 over 24 h');
       // GY-5252: a goal whose target is small fix to live reads the median over fixes alone, not the features beside them.
-      await page.getByRole('button', { name: '← All goals' }).click();
-      await page.getByRole('region', { name: 'Open goals' }).getByRole('button', { name: 'Show 5 more', exact: true }).click();
+      await page.getByRole('button', { name: '← All milestones' }).click();
+      await page.getByRole('region', { name: 'Open milestones' }).getByRole('button', { name: 'Show 5 more', exact: true }).click();
       await page.locator('.goal-row[data-goal="Extra goal 2"]').click();
       await expect(facts).toContainText(smallFixTarget);
       await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Met · 50 over 6 h · 50 over 24 h');
       // Under the target in both windows, it is met.
       await page.route('**/api/flow', route => route.fulfill({ json: { '6h': flowWindow(14, 10, 6), '24h': flowWindow(26, 20, 24), '7d': flowWindow(60, 50, 168), asOf: at(0), ageSeconds: 30 } }));
-      await page.getByRole('button', { name: '← All goals' }).click();
-      await page.getByRole('region', { name: 'Open goals' }).getByRole('button', { name: 'Show 5 more', exact: true }).click();
+      await page.getByRole('button', { name: '← All milestones' }).click();
+      await page.getByRole('region', { name: 'Open milestones' }).getByRole('button', { name: 'Show 5 more', exact: true }).click();
       await page.locator(`.goal-row[data-goal="${flowGoal}"]`).click();
       await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Met · 1.4 over 6 h · 1.3 over 24 h');
       await check(flowGoal);
@@ -499,7 +509,7 @@ test('e2e:ui-goals — GY-5243: at 1280 px the side menu starts at the top of a 
     await expect(header(page)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
     const main = page.locator('main.main');
     // As the goal review opens it: every list expanded, then the goal's row.
-    const list = page.getByRole('region', { name: 'Open goals' });
+    const list = page.getByRole('region', { name: 'Open milestones' });
     await expect(list.locator('.goal-row')).toHaveCount(5, { timeout: 15_000 });
     await list.getByRole('button', { name: 'Show 26 more', exact: true }).click();
     await expect(list.locator('.goal-row')).toHaveCount(31);
@@ -507,7 +517,7 @@ test('e2e:ui-goals — GY-5243: at 1280 px the side menu starts at the top of a 
     expect((await row.boundingBox())!.y, 'the goal sorts below the first screen').toBeGreaterThan(800);
     await row.click();
     await expect(main.locator('h1')).toHaveText(diskGoal);
-    await expect(page.getByRole('region', { name: 'Goal review' }).locator('img')).toHaveCount(2);
+    await expect(page.getByRole('region', { name: 'Milestone review' }).locator('img')).toHaveCount(2);
     // On the base tip the click leaves the window scrolled to the row, so the page opens halfway down and the menu with it.
     await expect.poll(() => standing(page), { message: 'the side menu starts at the top of the goal page' }).toMatchObject(atTop);
     expect(firstScreen(await standing(page)), 'every destination and the goal\'s title are on the first screen').toBe(true);
@@ -577,9 +587,9 @@ test('e2e:ui-goals — GY-5174: a merged item whose merge commit is an ancestor 
     await signInWithLink(page, url, 'goals');
     await expect(header(page)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
     await page.locator(`.goal-row[data-goal="${goal}"]`).click();
-    const facts = page.getByRole('region', { name: 'Goal', exact: true });
+    const facts = page.getByRole('region', { name: 'Milestone', exact: true });
     await expect(facts.locator('[data-fact="verified"]')).toHaveText('1 of 2 changes', { timeout: 15_000 });
-    const items = page.getByRole('region', { name: 'Goal items' });
+    const items = page.getByRole('region', { name: 'Milestone items' });
     await expect(items.locator(`[data-item="${item1.key}"]`)).toContainText(/Live · \d/);
     await expect(items.locator(`[data-item="${item2.key}"]`)).toContainText(/Merged, not live yet · \d/);
 
@@ -675,7 +685,7 @@ test('e2e:ui-goals — GY-5220: a goal whose target names no flow number reads M
   try {
     await signInWithLink(page, url, 'goals');
     await expect(header(page)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
-    const facts = page.getByRole('region', { name: 'Goal', exact: true });
+    const facts = page.getByRole('region', { name: 'Milestone', exact: true });
     const open = async (goal: string) => { await page.locator(`.goal-row[data-goal="${goal}"]`).click(); await expect(page.locator('main.main h1')).toHaveText(goal); };
     const reload = async () => { await page.reload(); await expect(header(page)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS }); await goalsNav(page).click(); };
     // Fully delivered: every item live and its post-deploy check passed.
@@ -684,7 +694,7 @@ test('e2e:ui-goals — GY-5220: a goal whose target names no flow number reads M
     await expect(facts.locator('[data-fact="verified"]')).toHaveText('2 of 2 changes', { timeout: 15_000 });
     await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Met');
     // Partly delivered: the count live, the failing check and the pending one, by name.
-    await page.getByRole('button', { name: '← All goals' }).click();
+    await page.getByRole('button', { name: '← All milestones' }).click();
     await open(clean);
     await expect(facts).toContainText(cleanTarget);
     await expect(facts.locator('[data-fact="verified"]')).toHaveText('1 of 2 changes');

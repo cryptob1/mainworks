@@ -107,7 +107,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 800
       if (seeded) await expect(page.getByRole('main'), `${id} shows its seeded items`).toContainText(seeded);
       await expect(page.locator('main .empty'), `${id} is not in its empty state`).toHaveCount(0);
       if (id === 'home') {
-        await expect(page.locator('[data-velocity]'), `home finishes reading goal merges at ${viewport.width} px`).not.toContainText('Reading goal merges…', { timeout: 15_000 });
+        await expect(page.locator('[data-velocity]'), `home finishes reading milestone merges at ${viewport.width} px`).not.toContainText('Reading milestone merges…', { timeout: 15_000 });
         for (const control of await page.locator('header.main-top-bar > *').all()) {
           if (!await control.isVisible()) continue;
           const box = (await control.boundingBox())!;
@@ -156,11 +156,24 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 800
       expect(read.sideways, `${id} never scrolls sideways at ${viewport.width} px`).toBeLessThanOrEqual(0);
       if (id === 'home') {
         expect(read.text, `home never shows Age unknown at ${viewport.width} px`).not.toContain('Age unknown');
-        expect(read.text, `home never shows stuck Reading goal merges at ${viewport.width} px`).not.toContain('Reading goal merges…');
+        expect(read.text, `home never shows stuck Reading milestone merges at ${viewport.width} px`).not.toContain('Reading milestone merges…');
       }
       for (const line of read.text.split('\n')) if (internal.test(line)) found.push(`${id}: ${line.trim()}`);
     }
     expect(found, `internal words outside Details at ${viewport.width} px`).toEqual([]);
+
+    // GY-5356 AC-2: the Milestones nav tab and page render cleanly at 1440px and 390px.
+    if (viewport.width !== 1024) {
+      const milestonesTab = page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Milestones', exact: true });
+      await expect(milestonesTab, `Milestones nav tab shows at ${viewport.width} px`).toBeVisible();
+      await milestonesTab.click();
+      await expect(page.getByRole('heading', { name: 'Milestones', level: 1 }), `Milestones heading shows at ${viewport.width} px`).toBeVisible({ timeout: 15_000 });
+      await expect(page.locator('main .page-fact').first()).not.toHaveText(/…$/, { timeout: 15_000 });
+      const milestonesRead = await page.evaluate(() => ({ sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth, text: document.body.innerText }));
+      expect(milestonesRead.sideways, `milestones never scrolls sideways at ${viewport.width} px`).toBeLessThanOrEqual(0);
+      for (const line of milestonesRead.text.split('\n')) if (internal.test(line)) found.push(`milestones: ${line.trim()}`);
+      expect(found, `milestones internal words outside Details at ${viewport.width} px`).toEqual([]);
+    }
 
     // GY-5330 AC-2: the seeded Map at 1440 names every district and its largest buildings, and draws a bounded set of roads, not every linked pair.
     if (viewport.width !== 1440) return;
@@ -193,7 +206,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     await openSignedIn(page, { board: true, hash: '#goals', routes: goal.routes });
     await expectGoalTitlesRead(page, viewport.width, 'on load');
     goal.moveOn();
-    await expect(page.getByRole('region', { name: 'Goal items' }).locator('.goal-row .muted').first()).toContainText('In review', { timeout: 15_000 });
+    await expect(page.getByRole('region', { name: 'Milestone items' }).locator('.goal-row .muted').first()).toContainText('In review', { timeout: 15_000 });
     await expectGoalTitlesRead(page, viewport.width, 'after a live update');
   });
 }
