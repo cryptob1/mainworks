@@ -11,9 +11,7 @@ import type { MasterConfig } from '../master/profiles.js';
 import type { Work } from '../model.js';
 import { isReworkCause, type MergeLedgerState, type MergeRefusalCause } from '../model/merge-ledger.js';
 import { mergeWriterTrialGround } from '../model/rework-ground.js';
-import { installDirectory } from '../install/secrets.js';
 import { installIdFor } from '../install/types.js';
-import { deployBranch } from '../deploy-commands.js';
 import { defaultMergeWriterParallel, mergeWriterSettings, trialTimeoutMinutes } from '../master/merge-writer-settings.js';
 import { mergeStallMs, mergeStepWaiting } from '../model/merge-ledger.js';
 import { mergeSubject, trialMerge } from '../merge-writer/trial.js';
@@ -150,11 +148,6 @@ export function mergeWriterReads(config: Pick<MasterConfig, 'baseBranch' | 'run'
   const githubToken = async () => settings.tokenFile
     ? readFile(settings.tokenFile, 'utf8').then(text => text.trim() || null, () => null)
     : Promise.resolve(run('gh', ['auth', 'token'], { timeoutMs: 15_000 })).then(text => text.trim() || null, () => null);
-  const installDir = installDirectory(installIdFor(config.repository));
-  const advanceBranch = async (branch: string, commit: string) => {
-    try { await deployBranch(root, installDir, branch, commit); }
-    catch { /* branch deploy failures are recorded and never reject a completed git push */ }
-  };
   return {
     baseBranch: landing, parallel: settings.parallel, now: options.now ?? Date.now, record: options.record, drain: () => readHeavyDrain(heavyJobsDirectory()), ...(options.hold ? { hold: options.hold } : {}),
     git: (args, env) => gitAs(args, env),
@@ -186,10 +179,8 @@ export function mergeWriterReads(config: Pick<MasterConfig, 'baseBranch' | 'run'
     // Only git's own stale-lease wording is a rejection the executor re-reads the tip for; a remote's refusal (a branch rule, a hook) or a transport failure is thrown as it came, with git's stderr in the message (GY-2940).
     push: async (mergeSha, baseTip) => {
       await counted('other', tokenRemote);
-      try { await run('git', ['-C', root, ...pushArgs(landing, baseTip, mergeSha, remote)], { env: pushEnvironment(settings, options.environment) }); }
+      try { await run('git', ['-C', root, ...pushArgs(landing, baseTip, mergeSha, remote)], { env: pushEnvironment(settings, options.environment) }); return 'pushed'; }
       catch (error) { if (staleLeaseRejection(output(error))) return 'rejected'; throw pushFailureWithStderr(error); }
-      await advanceBranch(landing, mergeSha);
-      return 'pushed';
     },
     // GY-3199: the batch gate's own publication, the verified commit at refs/graphyard/verified.
     pushVerified: commit => publish(`${commit}:${mainworksVerifiedRef}`),
@@ -201,7 +192,6 @@ export function mergeWriterReads(config: Pick<MasterConfig, 'baseBranch' | 'run'
         if (!ancestor) throw new Error(`Cannot fast-forward ${base} (${currentBase.slice(0, 12)}) to ${commit.slice(0, 12)}: ${base} is not an ancestor of ${commit.slice(0, 12)}`);
         await publish(`${commit}:refs/heads/${base}`);
         await fetchBranch(base).catch(() => null);
-        await advanceBranch(base, commit);
       },
     } : {}),
     pushReleaseTag: async commit => {

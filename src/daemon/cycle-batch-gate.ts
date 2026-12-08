@@ -109,6 +109,22 @@ async function settleFlight(job: () => Promise<void>, failed: (error: unknown) =
 }
 
 const stopped = new WeakSet<object>(), gateRuns = new WeakMap<object, AbortController>(), verifiedPushes = new WeakMap<object, Promise<void>>(), tagPushes = new WeakMap<object, Promise<void>>(), deploys = new WeakMap<object, Promise<void>>(), branchDeployFlights = new WeakMap<object, Set<string>>();
+
+/** GY-5368: deploy each branch in delivery.deploy.branches whose origin tip moved past its last recorded deploy, one run per branch at a time. */
+export function deployAdvancedBranches(state: object, root: string, git: (args: string[]) => Promise<string>, deployBranch: NonNullable<NonNullable<MergeWriterReads['gate']>['deployBranch']>, note: (key: string, state: 'done' | 'failed', detail: string) => void) {
+  let inFlight = branchDeployFlights.get(state);
+  if (!inFlight) branchDeployFlights.set(state, inFlight = new Set());
+  const running = inFlight, recorded = readBranchDeploys(root);
+  return Promise.all(Object.keys(readBranchDeployTargets(root)).filter(branch => !running.has(branch)).map(branch => {
+    running.add(branch);
+    return (async () => {
+      const tip = (await git(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}^{commit}`]).catch(() => '')).trim().toLowerCase();
+      if (!/^[0-9a-f]{40}$/.test(tip) || recorded[branch]?.commit === tip) return;
+      const result = await deployBranch(branch, tip).catch(error => ({ branch, commit: tip, url: null, startedAt: new Date().toISOString(), endedAt: new Date().toISOString(), exitCode: null, tail: [], problem: `The ${branch} deploy could not run: ${message(error)}` }));
+      if (result) note(`deploy:${branch}:${tip}`, result.exitCode === 0 && !result.problem ? 'done' : 'failed', branchDeployLine(result));
+    })().finally(() => running.delete(branch));
+  }));
+}
 /** GY-4802: how long batchGateStep waits on a verified-ref catch-up push before letting it finish beside the cycle. */
 export const verifiedPushWaitMs = 10_000;
 /** GY-3450: when the gate flight began and whether one of its checks has started (holds its host heavy-job slot). */
@@ -324,25 +340,8 @@ export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'sn
       if (attempt.runs.length || attempt.problem) note(`deploy:${commit}`, failed ? 'failed' : 'done', deployLines(attempt).join('; '));
     })().finally(() => deploys.delete(cycle.state)));
   }
-  // GY-5368: deploy any configured branch in delivery.deploy.branches whose origin tip moved past its last recorded deploy.
-  if (gate.deployBranch) {
-    const targets = Object.keys(readBranchDeployTargets(gate.root));
-    if (targets.length) {
-      let inFlight = branchDeployFlights.get(cycle.state);
-      if (!inFlight) branchDeployFlights.set(cycle.state, inFlight = new Set());
-      const recorded = readBranchDeploys(gate.root), runBranch = gate.deployBranch;
-      for (const branch of targets) {
-        if (inFlight.has(branch)) continue;
-        inFlight.add(branch);
-        void (async () => {
-          const tip = (await git(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}^{commit}`]).catch(() => '')).trim().toLowerCase();
-          if (!/^[0-9a-f]{40}$/.test(tip) || recorded[branch]?.commit === tip) return;
-          const result = await runBranch(branch, tip).catch(error => ({ branch, commit: tip, url: null, startedAt: new Date().toISOString(), endedAt: new Date().toISOString(), exitCode: null, tail: [], problem: `The ${branch} deploy could not run: ${message(error)}` }));
-          if (result) note(`deploy:${branch}:${tip}`, result.exitCode === 0 && !result.problem ? 'done' : 'failed', branchDeployLine(result));
-        })().finally(() => inFlight!.delete(branch));
-      }
-    }
-  }
+  // GY-5368: configured branches deploy beside the cycle, never inside the merge writer's serialized ref turns.
+  if (gate.deployBranch) void deployAdvancedBranches(cycle.state, gate.root, git, gate.deployBranch, note);
   // The gate starts ahead of queued merge trials on its reserved slot (GY-3444).
   if (!live.gate) {
     gateStarts.set(cycle.state, { since: cycle.now(), started: false });

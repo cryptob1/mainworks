@@ -5,11 +5,11 @@ import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { bootstrapGate, runGate } from '../src/batch-gate.js';
 import { defaultChildRun } from '../src/child-runner.js';
-import { batchGatePorts } from '../src/daemon/cycle-batch-gate.js';
+import { batchGatePorts, deployAdvancedBranches } from '../src/daemon/cycle-batch-gate.js';
 import type { Cycle } from '../src/daemon/cycle.js';
 import { mergeWriterIdle, mergeWriterReads, mergeWriterStep, type MergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
 import { emptyDaemonState } from '../src/daemon/state.js';
-import { deployEnvFile, deployProject, readBranchDeploys } from '../src/deploy-commands.js';
+import { deployBranch, deployEnvFile, deployProject, readBranchDeploys } from '../src/deploy-commands.js';
 import type { Engine } from '../src/engine.js';
 import { mergeRecordKey, type MergeRecordEvent, type MergeTrialRun } from '../src/merge-writer/executor.js';
 import { gitRunnerFor } from '../src/merge-writer/local-observation.js';
@@ -45,6 +45,7 @@ function baseFiles(integrationBranch?: string, deploy?: Record<string, unknown>)
       gate: { core: [] },
       ...(Object.keys(delivery).length ? { delivery } : {}),
     }),
+    '.gitignore': '.graphyard/\n',
     'e2e/cases/case-a.json': '{}',
     'e2e/cases/case-b.json': '{}',
     'src/shared.ts': 'export const value = 1;\n',
@@ -116,7 +117,11 @@ async function world(label: string, integrationBranch?: string, deploy?: Record<
     } as unknown as MergeTrialRun);
   };
 
-  return { directory, checkout, origin, baseTip, reads, approved, cycle, gateTrial };
+  // GY-5368: the batch-gate step's beside-the-cycle branch deploys, as the daemon runs them.
+  const notes: string[] = [];
+  const deployBranches = () => deployAdvancedBranches(state, checkout, reads.git!, (branch, commit) => deployBranch(checkout, join(directory, 'install'), branch, commit), (key, outcome, detail) => { notes.push(`${key} ${outcome} ${detail}`); });
+
+  return { directory, checkout, origin, baseTip, reads, approved, cycle, gateTrial, deployBranches, notes };
 }
 
 test('e2e:integration-branch-green-main — approved work merges to integration while main stays at last verified SHA, fast-forwards main on pass, and reverts culprits on integration without breaking main', { timeout: 120_000 }, async () => {
@@ -216,35 +221,42 @@ test('e2e:integration-branch-green-main — per-branch deploy targets run when i
     adapter: 'command',
     branches: {
       integration: {
-        command: 'echo "integration $MAINWORKS_CANDIDATE_SHA $GRAPHYARD_CANDIDATE_SHA $MAINWORKS_DEPLOY_BRANCH" >> branch-deploys.log',
+        command: 'echo "integration $MAINWORKS_CANDIDATE_SHA $GRAPHYARD_CANDIDATE_SHA $MAINWORKS_DEPLOY_BRANCH" >> ../branch-deploys.log',
         url: 'https://staging.example.com',
       },
       main: {
-        command: 'echo "main $MAINWORKS_CANDIDATE_SHA $GRAPHYARD_CANDIDATE_SHA $MAINWORKS_DEPLOY_BRANCH" >> branch-deploys.log',
+        command: 'echo "main $MAINWORKS_CANDIDATE_SHA $GRAPHYARD_CANDIDATE_SHA $MAINWORKS_DEPLOY_BRANCH" >> ../branch-deploys.log',
         url: 'https://app.example.com',
       },
     },
   });
-  const logFile = join(w.checkout, 'branch-deploys.log');
+  const logFile = join(w.directory, 'branch-deploys.log');
 
-  // 1. Merging an approved item to integration runs integration's deploy command and records its SHA and URL; main does not deploy yet.
+  // 0. The first cycle deploys each configured branch that exists at its current tip; integration does not exist yet.
+  await w.deployBranches();
+  const first = `main ${w.baseTip} ${w.baseTip} main\n`;
+  assert.equal(await readFile(logFile, 'utf8'), first);
+
+  // 1. Merging an approved item to integration runs integration's deploy command beside the merge and records its SHA and URL; main does not redeploy.
   const good = await w.approved('a', w.baseTip, { 'src/a.ts': 'ok\n' });
   const [a] = await w.cycle([good.id]);
   assert.equal(a!.stage, 'done');
   const integrationAfterA = git(w.origin, 'rev-parse', 'integration');
-  assert.equal(await readFile(logFile, 'utf8'), `integration ${integrationAfterA} ${integrationAfterA} integration\n`);
+  assert.equal(await readFile(logFile, 'utf8'), first, 'the merge push never waits on a branch deploy');
+  await w.deployBranches();
+  assert.equal(await readFile(logFile, 'utf8'), `${first}integration ${integrationAfterA} ${integrationAfterA} integration\n`);
 
   const afterIntegration = readBranchDeploys(w.checkout);
   assert.equal(afterIntegration.integration?.commit, integrationAfterA);
   assert.equal(afterIntegration.integration?.url, 'https://staging.example.com');
   assert.equal(afterIntegration.integration?.exitCode, 0);
   assert.equal(afterIntegration.integration?.problem, null);
-  assert.equal(afterIntegration.main, undefined, 'main deploy has not run before main advances');
+  assert.equal(afterIntegration.main?.commit, w.baseTip, 'main does not deploy again before main advances');
 
   const statusAfterIntegration = deliveryStatus({ main: w.baseTip, pending: 1 }, null, null, afterIntegration);
   assert.deepEqual(
     statusAfterIntegration.branches.map(entry => ({ branch: entry.branch, commit: entry.commit, url: entry.url, exitCode: entry.exitCode })),
-    [{ branch: 'integration', commit: integrationAfterA, url: 'https://staging.example.com', exitCode: 0 }],
+    [{ branch: 'integration', commit: integrationAfterA, url: 'https://staging.example.com', exitCode: 0 }, { branch: 'main', commit: w.baseTip, url: 'https://app.example.com', exitCode: 0 }],
   );
 
   // 2. Passing the batch gate fast-forwards main and runs main's deploy target.
@@ -253,9 +265,11 @@ test('e2e:integration-branch-green-main — per-branch deploy targets run when i
   const firstPass = await runGate(batchGatePorts(gateReads, [a!]), record);
   assert.equal(firstPass.outcome, 'verified');
   assert.equal(git(w.origin, 'rev-parse', 'main'), integrationAfterA);
+  await w.deployBranches();
+  await w.deployBranches();
   assert.equal(
     await readFile(logFile, 'utf8'),
-    `integration ${integrationAfterA} ${integrationAfterA} integration\nmain ${integrationAfterA} ${integrationAfterA} main\n`,
+    `${first}integration ${integrationAfterA} ${integrationAfterA} integration\nmain ${integrationAfterA} ${integrationAfterA} main\n`,
   );
   const afterMain = readBranchDeploys(w.checkout);
   assert.equal(afterMain.main?.commit, integrationAfterA);
@@ -272,6 +286,8 @@ test('e2e:integration-branch-green-main — per-branch deploy targets run when i
   const item = await failWorld.approved('a', failWorld.baseTip, { 'src/a.ts': 'ok\n' });
   const [landed] = await failWorld.cycle([item.id]);
   assert.equal(landed!.stage, 'done', 'a failing branch deploy never blocks a completed merge push');
+  await failWorld.deployBranches();
+  assert.match(failWorld.notes.join('\n'), /deploy:integration:[0-9a-f]{40} failed integration deploy of/);
   const failedRecord = readBranchDeploys(failWorld.checkout).integration;
   assert.equal(failedRecord?.commit, git(failWorld.origin, 'rev-parse', 'integration'));
   assert.equal(failedRecord?.url, 'https://staging.example.com');
