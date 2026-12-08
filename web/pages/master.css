@@ -30,6 +30,7 @@
 .lead-mark[data-lead-mark='Delivered']{color:var(--shipped)}
 /* GY-4958: Conversation — decisions, the latest update, the composer, then held and not-moving work one line each. */
 .lead-heading{margin:var(--space-2) 0 6px;font-size:var(--type-small);font-weight:600}
+.lead-latest{flex-shrink:0;margin:0 0 var(--space-2);display:flex;flex-direction:column;gap:4px;overflow-wrap:anywhere}
 .lead-conversation>.lead-summary{flex-shrink:0;max-height:28dvh;overflow-y:auto}
 .lead-decision-cards{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:8px}
 .lead-rows{list-style:none;margin:0;padding:0}
@@ -53,10 +54,10 @@
 .lead-card h3{margin:0;font-size:14px;line-height:1.5;overflow-wrap:anywhere}
 .repair-output{margin:6px 0 0;padding:8px;border-radius:6px;background:var(--bg);font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:160px;overflow-y:auto}
 .lead-what{margin:0;font-size:14px;overflow-wrap:anywhere}
+.lead-what .text-button{padding:0;text-align:left;font-size:inherit;color:var(--text)}
 .lead-why{margin:0;font-size:var(--type-small);color:var(--text-2);overflow-wrap:anywhere}
 .lead-actions{display:flex;flex-wrap:wrap;gap:8px}
 .lead-actions button{padding:8px 12px;font-size:12px}
-.lead-empty{justify-content:flex-start}
 .lead-box{display:flex;gap:8px;padding-top:var(--space-3);border-top:1px solid var(--border)}
 .lead-box input{flex:1;min-width:0}
 .lead-box button[type='submit']{white-space:nowrap}
