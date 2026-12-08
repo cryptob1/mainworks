@@ -29,12 +29,12 @@ import type { Principal, Work } from '../src/model.js';
 import type { Store } from '../src/store.js';
 
 // GY-5267: after deploys that changed web/, the loop runs the goal review's browser walk read-only over
-// the changed pages of the live dashboard, at most once an hour, and files each defect once under its
-// key (route, symptom) with a criterion to extend the shared page guard; a later walk adds its sha to
-// the same item. Over a real control plane and its served dashboard, with the real walk script in
-// Playwright's chromium; only the model is stood in for. A proxy in front of the dashboard seeds the
-// two things the walk must handle: a disclosure whose read never answers ("Loading work…" forever),
-// and a page script that POSTs on load.
+// the changed pages of the live dashboard, at most once an hour, and files a defect once under its key
+// (its symptom alone, GY-5483: one cause across pages) with a criterion to extend the shared page guard;
+// a later walk adds its sha to the same item. Over a real control plane and its served dashboard, with
+// the real walk script in Playwright's chromium; only the model is stood in for. A proxy in front of the
+// dashboard seeds the two things the walk must handle: a disclosure whose read never answers ("Loading
+// work…" forever), and a page script that POSTs on load.
 
 const admin: Principal = { id: 'human-operator', role: 'admin', sessionKind: 'human' };
 const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
@@ -125,7 +125,7 @@ test('e2e:qa-live-explore — two deploys inside an hour that changed the Overvi
       } as Partial<DaemonEffects>);
       return Promise.all(await qaWalkStep({ config, state, effects, snapshot, clock: Date.parse(snapshot.now) + skew, log: (line: string) => lines.push(line) } as unknown as Cycle));
     };
-    const homeItems = async () => (await all()).filter(item => item.faultKey === 'qa:home:stuck_loading');
+    const homeItems = async () => (await all()).filter(item => item.faultKey === 'qa:stuck_loading');
 
     // The loop's first read of what is served starts there: nothing is walked.
     await cycle(base);
@@ -146,13 +146,15 @@ test('e2e:qa-live-explore — two deploys inside an hour that changed the Overvi
     assert.deepEqual(dashboard.reached.filter(line => !/^(GET|HEAD) /.test(line)), [], 'no request but a read reached the dashboard');
     assert.equal((await apiOk(url, tokenOf(admin), 'master/messages')).messages?.length ?? 0, 0, 'no message was written');
 
-    // The seeded stuck disclosure is filed once, under (home, stuck_loading), with the guard-extension criterion.
+    // The seeded stuck disclosure is filed once, under stuck_loading alone, with the guard-extension criterion.
     let [filed, ...more] = await homeItems();
     assert.ok(filed, `the stuck disclosure is filed: ${lines.join('\n')}`);
     assert.equal(more.length, 0, 'once');
     assert.equal(filed!.type, 'bug');
+    assert.match(filed!.title, /^The home page stays on a loading line on the live dashboard$/);
     assert.match(filed!.description ?? '', /Loading work…/, 'naming what stayed on screen');
-    assert.match(filed!.description ?? '', new RegExp(`route home, symptom stuck_loading`));
+    assert.match(filed!.description ?? '', /screenshot goal-review-home-390\.png/, 'and the screenshot');
+    assert.match(filed!.description ?? '', /Key: symptom stuck_loading\.$/);
     assert.ok(filed!.criteria.some(ac => /Extend the shared page guard \(browser-tests\/pages-seeded-review\.spec\.ts\) or its realistic seed so a page that stays on a loading line fails before merge, or say in one line why it cannot be/.test(ac.text)), 'with the guard-extension criterion');
     assert.ok(results[0]!.filed.includes(filed!.key), "the walk filed it");
 
