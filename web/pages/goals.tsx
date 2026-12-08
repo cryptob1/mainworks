@@ -246,16 +246,21 @@ function GoalReviewPanel({ dashboard, carrier, line }: { dashboard: Dashboard; c
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   const review = carrier.goalReview;
   const found = review?.shortfalls.length ?? 0;
-  // GY-5427: a review of an earlier outcome does not count; the Outcome check already says so, and its findings and screenshots fold into Details.
-  if (line === 'Not yet reviewed') return <section className="panel goal-review" aria-label="Goal review">
-    <h2>Goal review</h2>
-    <p data-fact="goal-review">Its last review judged an earlier outcome</p>
-    {review && <MoreDetails summary="Review of the earlier outcome">
-      {review.outcome && <p className="muted">{review.outcome}</p>}
-      {review.shortfalls.length > 0 && <ul className="goal-shortfalls">{review.shortfalls.map((shortfall, index) => <li key={`${index}:${shortfall.text}`}>{shortfall.text}</li>)}</ul>}
-      {review.screenshots.length > 0 && <div className="product-screenshots">{review.screenshots.map(name => <ProductScreenshot key={`${review.at}:${name}`} item={carrier} name={name} token={token} label="Earlier goal review screenshot"/>)}</div>}
-    </MoreDetails>}
-  </section>;
+  // GY-5427: a review that does not count for the goal's outcome — one taken against an outcome edited since, or
+  // one stored before reviews recorded the outcome they judged. The Outcome check already says Not yet reviewed; the
+  // card says which it is, and that review's findings and screenshots fold into Details.
+  if (line === 'Not yet reviewed') {
+    const earlier = !!review?.outcome;
+    return <section className="panel goal-review" aria-label="Goal review">
+      <h2>Goal review</h2>
+      <p data-fact="goal-review">{earlier ? 'Its last review judged an earlier outcome' : 'Its last review did not record which outcome it judged · it reviews again'}</p>
+      {review && (review.shortfalls.length > 0 || review.screenshots.length > 0) && <MoreDetails summary={earlier ? 'Review of the earlier outcome' : 'Review before outcomes were recorded'}>
+        {review.outcome && <p className="muted">{review.outcome}</p>}
+        {review.shortfalls.length > 0 && <ul className="goal-shortfalls">{review.shortfalls.map((shortfall, index) => <li key={`${index}:${shortfall.text}`}>{shortfall.text}</li>)}</ul>}
+        {review.screenshots.length > 0 && <div className="product-screenshots">{review.screenshots.map(name => <ProductScreenshot key={`${review.at}:${name}`} item={carrier} name={name} token={token} label="Earlier goal review screenshot"/>)}</div>}
+      </MoreDetails>}
+    </section>;
+  }
   return <section className="panel goal-review" aria-label="Goal review">
     <h2>Goal review</h2>
     <p data-fact="goal-review">{line === 'Goal review could not run' ? 'Goal review could not run · it runs again within the hour' : line ?? (!found ? 'Reviewed again once every item is live' : `${found} shortfall${found === 1 ? '' : 's'} found; ${found === 1 ? 'its item is' : 'their items are'} open`)}</p>

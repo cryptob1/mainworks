@@ -821,9 +821,10 @@ test('e2e:ui-goals — GY-5427: goal page Target shows its own recorded outcome 
     const merged = { ...rows[0].document, stage: 'done', stageEnteredAt: mergedAt, updatedAt: mergedAt, delivery: { mergeSha, mergedAt, authorizationRevision: 1 } };
     await store.pool.query('UPDATE work_items SET document = $2 WHERE id = $1', [item.id, JSON.stringify(merged)]);
   };
-  const recordReview = async (anchor: { id: string }, items: string[], reviewOutcome: string) => {
+  // A verdict as the loop stored it before reviews recorded the outcome they judged names no outcome.
+  const recordReview = async (anchor: { id: string }, items: string[], reviewOutcome?: string) => {
     const response = await call('test-loop', `work/${anchor.id}/goal-review`, {
-      goal, state: 'delivered', items, outcome: reviewOutcome, shortfalls: [], screenshots: [],
+      goal, state: 'delivered', items, ...(reviewOutcome ? { outcome: reviewOutcome } : {}), shortfalls: [], screenshots: [],
     });
     expect(response.status, await response.clone().text()).toBe(200);
   };
@@ -862,6 +863,18 @@ test('e2e:ui-goals — GY-5427: goal page Target shows its own recorded outcome 
     await expect(facts).not.toContainText(olderWhy);
     await expect(facts.locator('[data-fact="verified"]')).toHaveText('2 of 2 changes', { timeout: 15_000 });
     await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Not yet reviewed');
+
+    // After a passing review that names no outcome, as every review stored before reviews recorded one: Target is still
+    // the goal's own outcome, Outcome check reads Not yet reviewed, and the card says why without claiming the outcome changed.
+    await recordReview(anchor, [older.key, anchor.key]);
+    await openGoal();
+    await expect(facts).toContainText(firstOutcome);
+    await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Not yet reviewed');
+    await expect(facts.locator('[data-fact="outcome"]')).not.toHaveText('Met');
+    await expect(page.locator('[data-fact="goal-review"]')).toHaveText('Its last review did not record which outcome it judged · it reviews again');
+    await expect(page.getByText('earlier outcome')).toHaveCount(0);
+    await expect(page.getByText('Not yet reviewed', { exact: true })).toHaveCount(1);
+    await listedUnder('Open goals');
 
     // After a passing goal review taken against that same outcome text: Outcome check reads Met.
     await recordReview(anchor, [older.key, anchor.key], firstOutcome);

@@ -99,6 +99,18 @@ export function goalsMadeLive(work: readonly Work[], newlyServed: ReadonlySet<st
 }
 
 /**
+ * GY-5427: the goals, every item merged, whose standing review stands for none of their outcome: one recorded
+ * before reviews named the outcome they judged, or one taken against an outcome edited since. No deploy makes
+ * such a goal live, so each owes one review again — and leaves here once its review stands.
+ */
+export function goalsWithoutStandingReview(work: readonly Work[]): string[] {
+  return [...new Set(work.flatMap(item => item.goalReview ? [item.goalReview.goal] : []))].filter(goal => {
+    const items = goalItems(work, goal), review = goalReviewOn(work, goal)?.goalReview;
+    return !!review && items.length > 0 && items.every(item => item.stage === 'done') && !standsFor(review, items);
+  });
+}
+
+/**
  * The goals a deploy made live (`pending`, kept on the loop's cursor) and what each owes: `due` when every
  * item is merged and no review that walked each of them is running or settled — or one could not run, or was
  * lost while running, an hour ago — and `settled` once such a review stands, or an item reopened the goal.

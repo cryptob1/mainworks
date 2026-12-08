@@ -525,9 +525,9 @@ test('e2e:pages-seeded-review — GY-5331/GY-5389: the Map renders no OverviewBr
   }
 });
 
-// GY-5427 AC-2: a goal whose review predates its current outcome never says 'Met' on its page.
+// GY-5427 AC-2: a goal whose review predates its current outcome, or names no outcome at all, never says 'Met' on its page.
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
-  test(`e2e:pages-seeded-review — GY-5427: a goal whose review predates its outcome does not say Met at ${viewport.width} px`, async ({ page }) => {
+  test(`e2e:pages-seeded-review — GY-5427: a goal whose review predates its outcome, or names none, does not say Met at ${viewport.width} px`, async ({ page }) => {
     test.setTimeout(120_000);
     await page.clock.setFixedTime(new Date(NOW));
     await page.routeWebSocket(/\/api\/terminal/, () => {});
@@ -555,7 +555,13 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
         shortfalls: [{ text: 'The Queued column hides each item\'s Test merge trial behind a fold', screenshot: 'goal-review-goals-1280.png' }],
       },
     };
-    const all = [...boardWork(), anchor];
+    // A sibling whose standing review names no outcome, as every review stored before reviews recorded the outcome it judged.
+    const unrecordedGoal = 'Quiet releases', unrecordedOutcome = 'A release that fails says so on the Releases page.';
+    const unrecorded = {
+      ...anchor, id: '00000000-0000-4000-9500-000000000002', key: 'GY-9502', title: unrecordedGoal, goal: unrecordedGoal, why: unrecordedOutcome,
+      goalReview: { goal: unrecordedGoal, state: 'delivered', at: iso(-2 * 60 * minute), items: ['GY-9502'], screenshots: [], shortfalls: [] },
+    };
+    const all = [...boardWork(), anchor, unrecorded];
     const counts = dashboardCounts(all, NOW, new Date(NOW).setHours(0, 0, 0, 0));
     await openSignedIn(page, {
       board: true,
@@ -569,6 +575,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
           return route.fulfill({ json: { work, counts, now: iso(0), cursor: iso(0), jobs: [], view: view ?? 'dashboard' } });
         }
         if (path === 'work/GY-9501') return route.fulfill({ json: anchor });
+        if (path === 'work/GY-9502') return route.fulfill({ json: unrecorded });
         if (path.includes('/product-review/screenshots/')) return route.fulfill({ contentType: 'image/png', body: readFileSync('docs/design/factory-ui/parity-goals.png') });
         return fallback();
       },
@@ -593,5 +600,18 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await expect(review.getByText('Test merge trial behind a fold')).toBeVisible();
     await expect(review.getByRole('img', { name: /Earlier goal review screenshot/ })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `stale-review goal page never scrolls sideways at ${viewport.width} px`).toBeLessThanOrEqual(0);
+
+    // Its sibling, whose review names no outcome: open as well, and its page says why without claiming the outcome changed.
+    await page.getByRole('button', { name: '← All goals' }).click();
+    await expect(page.getByRole('region', { name: 'Open goals', exact: true }).locator(`.goal-row[data-goal="${unrecordedGoal}"]`)).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Delivered goals', exact: true }).locator(`.goal-row[data-goal="${unrecordedGoal}"]`)).toHaveCount(0);
+    await page.locator(`.goal-row[data-goal="${unrecordedGoal}"]`).click();
+    await expect(page.locator('main.main h1')).toHaveText(unrecordedGoal, { timeout: 15_000 });
+    await expect(facts).toContainText(unrecordedOutcome);
+    await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Not yet reviewed');
+    await expect(facts.locator('[data-fact="outcome"]')).not.toHaveText('Met');
+    await expect(page.locator('[data-fact="goal-review"]')).toHaveText('Its last review did not record which outcome it judged · it reviews again');
+    await expect(page.getByText('earlier outcome')).toHaveCount(0);
+    await expect(page.getByText('Not yet reviewed', { exact: true })).toHaveCount(1);
   });
 }
