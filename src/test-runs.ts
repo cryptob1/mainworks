@@ -43,6 +43,8 @@ export async function withdrawnEvidence(db: Queryable): Promise<Set<string>> {
 }
 const toRun = (row: { seq: string; document: Omit<ScenarioRun, 'seq'> }, withdrawn: Set<string>): ScenarioRun =>
   ({ ...row.document, seq: Number(row.seq), ...(withdrawn.has(row.document.evidenceId) ? { withdrawn: true } : {}) });
+/** GY-5366: a run as the Tests summary lists it, its steps without their output, which `runHistory` serves for one run when it is opened. */
+const summaryRun = (run: ScenarioRun): ScenarioRun => run.steps ? { ...run, steps: run.steps.map(({ output: _output, ...head }) => head) } : run;
 
 export interface CaseSummary {
   id: string; title: string | null; purpose: string | null; testPath: string | null; environment: string | null;
@@ -110,10 +112,10 @@ export async function testSummary(db: Queryable): Promise<{ window: number; case
   const cases: CaseSummary[] = [];
   for (const id of ids) {
     const definition = definitions.find(d => d.id === id);
-    const history = recent.filter(row => row.scenario === id).map(row => toRun(row, withdrawn));
+    const history = recent.filter(row => row.scenario === id).map(row => summaryRun(toRun(row, withdrawn)));
     const total = totals.find(row => row.scenario === id);
     const failure = lastFailures.find(row => row.scenario === id);
-    const lastFailure = failure ? toRun(failure, withdrawn) : null;
+    const lastFailure = failure ? summaryRun(toRun(failure, withdrawn)) : null;
     const failures = Number(total?.failures ?? 0);
     const latest = history.find(run => !run.withdrawn) ?? null;
     cases.push({ id, title: definition?.title ?? null, purpose: definition?.purpose ?? null, testPath: definition?.testPath ?? null, environment: definition?.environment ?? null,

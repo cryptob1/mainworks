@@ -16,6 +16,7 @@ import { serveXterm } from './xterm';
 import { knowledgeAt } from '../src/architecture/knowledge';
 import { PRIMARY_ROADS } from '../web/pages/map-town';
 import { knowledgeOf, tangledRepository } from './map-world';
+import { testsLedger } from './tests-ledger';
 import { expectDistrictSignsPlaced, expectHolds, expectLabelsPlaced, expectedRoads, mainBuildings, noSideScroll, sceneState, shownRoads, rendererRefusedOnce, gpuProcessCrashes } from './map-scene';
 
 // GY-3714: the pages an owner reads, opened over the seed fixture (browser-tests/ui-board.ts: work in
@@ -24,6 +25,9 @@ import { expectDistrictSignsPlaced, expectHolds, expectLabelsPlaced, expectedRoa
 // empty state, never scrolls sideways, and its visible text names no internal word. innerText leaves
 // out the body of a closed Details fold, which is where internals belong.
 const internal = /\b(?:trial|epoch|lease)s?\b/i;
+// GY-5366: a line still verifying, reading, loading or reconnecting, as the live dashboard's QA walk
+// (scripts/goal-review-pages.mjs) finds one; a page still showing it after 15 s is stuck.
+const loadingLine = /(?:Verifying|Reading|Loading|Reconnecting)[^\n]*…/;
 const iso = (offset: number) => new Date(NOW + offset).toISOString();
 
 // GY-5355: the flow Overview's strip reads, from real item histories: five merges in the last 6 hours
@@ -96,6 +100,7 @@ async function open(page: Page, id: string) {
   const fact = id === 'home' ? page.getByRole('region', { name: 'Changes by state' }) : page.locator('main .page-fact').first();
   await expect(fact, `${id} shows its primary fact`).toBeVisible({ timeout: 15_000 });
   await expect(fact, `${id} finishes reading`).not.toHaveText(/…$/, { timeout: 15_000 });
+  await expect(page.getByRole('main'), `${id} leaves no loading line`).not.toHaveText(loadingLine, { timeout: 15_000 });
 }
 
 // GY-5330: the seeded Map — a 36-package repository whose links would tangle the base if all were drawn.
@@ -277,6 +282,42 @@ test('e2e:pages-seeded-review — GY-5348: Overview, Goals, Work, Lead and Map r
     if (read.page === 'home' || read.page === 'goals') expect(read.done, `${read.page} ${read.query || 'snapshot'} carried done items on its first load`).toBe(0);
   }
   expect(reads.filter(read => read.page === 'lead' && read.done > 0).length, 'Lead still reads its history').toBeGreaterThan(0);
+});
+
+// GY-5366: the Tests page over a live-sized ledger (browser-tests/tests-ledger-main.ts: 600 cases, 20 runs
+// each with their step output) served by a real control plane finishes reading within the QA walk's 15 s
+// at 1440 and 390 px in one read of at most 32 KB a case, and a run's step output still shows when its
+// evidence is opened.
+test.describe('e2e:pages-seeded-review — the Tests page over a live-sized ledger', () => {
+  test.describe.configure({ mode: 'serial' });
+  let ledger: Awaited<ReturnType<typeof testsLedger>>;
+  test.beforeAll(async () => { test.setTimeout(300_000); ledger = await testsLedger(); });
+  test.afterAll(async () => { await ledger?.close(); });
+  for (const width of [1440, 390]) {
+    test(`e2e:pages-seeded-review — the Tests page finishes reading a live-sized ledger at ${width} px`, async ({ page }) => {
+      test.setTimeout(120_000);
+      await page.setViewportSize({ width, height: 900 });
+      const reads: number[] = [];
+      page.on('requestfinished', request => { if (new URL(request.url()).pathname === '/api/tests') void request.sizes().then(sizes => reads.push(sizes.responseBodySize)); });
+      await openSignedIn(page, { board: true, hash: '#tests', onRoute: (route, path, url, fallback) => path.startsWith('tests') ? ledger.serve(route, path, url.search) : fallback() });
+      const runs = page.locator('summary').filter({ hasText: 'Latest test runs' });
+      await expect(runs, `the Tests page shows at ${width} px`).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByRole('main'), `the Tests page leaves no loading line at ${width} px`).not.toHaveText(loadingLine, { timeout: 15_000 });
+      await expect(runs).toContainText('600 proofs');
+      // What a run prints stays out of the page's one read: each case's summary keeps within 32 KB, however long its steps' output.
+      expect(reads.length, 'the Tests page read /api/tests').toBeGreaterThan(0);
+      for (const bytes of reads) expect(bytes, `/api/tests: ${bytes} bytes for 600 cases`).toBeLessThanOrEqual(600 * 32_000);
+      if (width !== 1440) { expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0); return; }
+      await runs.click();
+      await page.getByRole('button', { name: 'By item and criterion' }).click();
+      const row = page.locator('tr[data-case="ledger-case-000"]');
+      await row.locator('summary', { hasText: 'History' }).click();
+      const evidence = row.locator('ul.run-history > li').first().locator('details.run-evidence');
+      await expect(evidence.locator('summary')).toContainText('Evidence & Screenshots · 1 step');
+      await evidence.locator('summary').click();
+      await expect(evidence, 'opening a run shows its step output').toContainText('[chromium] › browser-tests/ledger-case-000.spec.ts:41:3');
+    });
+  }
 });
 
 // GY-5378 AC-2: the Overview banner names the states Settings › Agents shows for those accounts, with their age.
