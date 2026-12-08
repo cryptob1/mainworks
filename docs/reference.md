@@ -3,7 +3,7 @@
 The detail the [getting-started guide](setup.md) leaves out.
 
 - `mainworks guide setup` prints every prerequisite check and fix; `mainworks doctor` verifies a host.
-- The `mainworks` command and `MAINWORKS_*` settings still work, from before the rename to Mainworks.
+- An install made under the former name keeps working: its next start moves it to the `mainworks` command and `MAINWORKS_*` settings, and the former settings are still read.
 
 ## Prerequisites
 
