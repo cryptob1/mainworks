@@ -28,7 +28,7 @@ const copy = {
   heading: 'First time here?',
   intro: 'You set goals and answer what only you can. The Lead and its builders do the rest.',
   steps: [
-    'Read the line at the top of Home. Moving is good; Slowed or Stopped shows a card with one button to press.',
+    'Open the Map — that is home. Glance at the bottleneck and your decisions over it; Overview is one click away for pace and next action.',
     'Answer everything under Needs you. Press Review request; the recommended answer comes first.',
     'Open Work. The header shows merges per hour and the median time from review to live.',
     'Press the Blocked filter on Work. For any change blocked there, ask the Lead why on the Lead page.',
@@ -40,7 +40,7 @@ const copy = {
 };
 /** Every page the copy names, in order: the link's text, where it goes, and the title of the page it opens. */
 const pages: [string, string, string][] = [
-  ['Home', '#home', 'Overview'], ['Needs you', '#needs-you', 'Needs you'], ['Work', '#work', 'Work'], ['Work', '#work', 'Work'],
+  ['Map', '#map', 'Map'], ['Overview', '#home', 'Overview'], ['Needs you', '#needs-you', 'Needs you'], ['Work', '#work', 'Work'], ['Work', '#work', 'Work'],
   ['Lead', '#lead', 'Lead'], ['Lead', '#lead', 'Lead'], ['Product', '#product', 'Lead'],
 ];
 
