@@ -41,16 +41,27 @@ function RunScreenshot({ shot, token }: { shot: RunScreenshotMeta; token?: strin
   </figure>;
 }
 
-/** Expandable per-step output and screenshot thumbnails for a completed test run (GY-4732). */
-function RunEvidence({ run, token }: { run: CaseRun; token?: string }) {
+/**
+ * Expandable per-step output and screenshot thumbnails for a completed test run (GY-4732). The Tests
+ * summary lists steps without their output (GY-5366), so opening the fold reads this one run in full.
+ */
+function RunEvidence({ run, token, api }: { run: CaseRun; token?: string; api: (path: string) => Promise<any> }) {
   const [open, setOpen] = useState(false);
-  const steps = run.steps ?? [], screenshots = run.screenshots ?? [];
+  const [full, setFull] = useState<CaseRun | null>(null);
+  const [error, setError] = useState('');
+  const screenshots = run.screenshots ?? [], steps = full?.steps ?? run.steps ?? [];
+  const toggle = (opened: boolean) => {
+    setOpen(opened);
+    if (!opened || full || !steps.some(step => !step.output)) return;
+    setError('');
+    api(`tests/${encodeURIComponent(run.scenarioId)}/runs?before=${run.seq + 1}&limit=1`).then(page => setFull(page.runs[0] ?? null), e => setError((e as Error).message));
+  };
   if (!steps.length && !screenshots.length) return null;
   const parts = [
     steps.length ? `${steps.length} ${steps.length === 1 ? 'step' : 'steps'}` : '',
     screenshots.length ? `${screenshots.length} ${screenshots.length === 1 ? 'screenshot' : 'screenshots'}` : steps.length ? 'no screenshots' : '',
   ].filter(Boolean).join(' · ');
-  return <details className="run-evidence" onToggle={event => setOpen(event.currentTarget.open)}>
+  return <details className="run-evidence" onToggle={event => toggle(event.currentTarget.open)}>
     <summary>Evidence &amp; Screenshots{parts ? ` · ${parts}` : ''}</summary>
     {open && screenshots.length > 0 && <div className="run-screenshots">
       {screenshots.map(shot => <RunScreenshot key={shot.url} shot={shot} token={token}/>)}
@@ -63,21 +74,22 @@ function RunEvidence({ run, token }: { run: CaseRun; token?: string }) {
           {' '}<span className="muted mono">({step.kind})</span>
           {step.verdict ? <span className="muted"> · {step.verdict}</span> : null}
         </div>
-        {step.output.length > 0 && <pre className="run-step-output">{step.output.join('\n')}</pre>}
+        {step.output?.length ? <pre className="run-step-output">{step.output.join('\n')}</pre> : null}
       </li>)}
     </ol>}
+    {error && <p role="alert" className="amber">{error}</p>}
   </details>;
 }
 
 /** Where a run came from: its commit, pull request, item and its lane's own run identity. */
-const RunLine = ({ run, token }: { run: CaseRun; token?: string }) => <>
+const RunLine = ({ run, token, api }: { run: CaseRun; token?: string; api: (path: string) => Promise<any> }) => <>
   {run.e2e ? <E2eRunLine run={run} e2e={run.e2e}/> : <>
     <Result result={run.result}/> <Commit sha={run.sha}/><Pr pr={run.pr}/> · {run.workKey}
     {' · '}{run.run.url
       ? <a href={run.run.url} target="_blank" rel="noopener noreferrer">{run.run.kind} run {run.run.id.slice(0, 12)}{run.run.attempt ? ` attempt ${String(run.run.attempt).slice(0, 8)}` : ''} ↗</a>
       : <>{run.run.kind} run {run.run.id.slice(0, 12)}{run.run.attempt ? ` attempt ${String(run.run.attempt).slice(0, 8)}` : ''}</>}
     {run.scenarioRevision ? ` · v${run.scenarioRevision}` : ''} · {run.executed} executed / {run.skipped} skipped · {run.producer} · {day(run.at)}{run.withdrawn ? <strong className="amber"> · withdrawn</strong> : null}</>}
-  <RunEvidence run={run} token={token}/></>;
+  <RunEvidence run={run} token={token} api={api}/></>;
 /** A `mainworks e2e run` of a repository case: the target it ran against, how long it took, and the step that failed. */
 const E2eRunLine = ({ run, e2e }: { run: CaseRun; e2e: NonNullable<CaseRun['e2e']> }) => <>
   <Result result={run.result}/> {run.sha === 'unknown' ? 'unreported commit' : <Commit sha={run.sha}/>} on {run.environment}
@@ -149,7 +161,7 @@ function OlderRuns({ api, id, after, token }: { api: (path: string) => Promise<a
   const [error, setError] = useState('');
   if (after === null) return null;
   const more = async () => { setError(''); try { const page = await api(`tests/${encodeURIComponent(id)}/runs?before=${next}&limit=50`); setRuns(current => [...current, ...page.runs]); setNext(page.next); } catch (e) { setError((e as Error).message); } };
-  return <>{runs.map(run => <li key={run.seq}><RunLine run={run} token={token}/></li>)}
+  return <>{runs.map(run => <li key={run.seq}><RunLine run={run} token={token} api={api}/></li>)}
     {error && <li role="alert" className="amber">{error}</li>}
     {next !== null && <li><button type="button" className="text-button" onClick={() => void more()}>Show older runs</button></li>}</>;
 }
@@ -191,7 +203,7 @@ function CaseRow({ entry, api, token, openItem }: { entry: TrackedCase; api: (pa
       {entry.flaky && <strong className="flaky-flag" title={entry.flakyReason ?? ''}> · flaky: {entry.flakyReason}</strong>}
       {entry.runs > 0 && <details><summary><a href={`#case-${entry.id}`}>History</a> · {entry.runs} {entry.runs === 1 ? 'run' : 'runs'}</summary>
         {entry.purpose && <p className="muted">{entry.purpose}</p>}
-        <ul className="run-history">{entry.history.map(run => <li key={run.seq}><RunLine run={run} token={token}/></li>)}
+        <ul className="run-history">{entry.history.map(run => <li key={run.seq}><RunLine run={run} token={token} api={api}/></li>)}
           <OlderRuns api={api} id={entry.id} after={entry.runs > entry.history.length ? entry.history.at(-1)?.seq ?? null : null} token={token}/></ul></details>}</th>
     <td><LinkedWork links={entry.links} openItem={openItem}/></td>
     <td>{entry.latest ? <><Result result={entry.latest.result}/><br/><small><Commit sha={entry.latest.sha}/><Pr pr={entry.latest.pr}/>{entry.latest.environment ? <> on {entry.latest.environment}</> : null} · {day(entry.latest.at)}</small>{entry.staleRevision && <><br/><small className="amber">measured v{entry.latest.scenarioRevision}; the case is now v{entry.revision}</small></>}</> : <Result result={entry.onMain === false ? 'not-written' : 'never'}/>}</td>

@@ -26,7 +26,8 @@ export interface RunStepEvidence {
   name: string;
   kind: 'http' | 'browser' | 'command' | 'agent';
   outcome: 'pass' | 'fail';
-  output: string[];
+  /** Absent in the Tests summary (GY-5366); a run read on its own carries it. */
+  output?: string[];
   verdict?: string;
 }
 

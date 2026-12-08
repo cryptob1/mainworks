@@ -345,12 +345,12 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
   const go = (section: Section) => goTo(dashboard, section);
 
   const faultWord = `${faults.length} ${faults.length === 1 ? 'fault' : 'faults'}`;
-  // GY-5223: the words a phone leaves out (top-bar.css) stay in the count's name for readers.
+  // GY-5223: the word a phone leaves out (top-bar.css) stays in the count's name for readers; GY-5376: the age's 'ago' stays on the line.
   const caretakerText = <>
     {!dashboard.connected && <>Reconnecting…{faults.length > 0 && ' · '}</>}
     {faults.length > 0 && <span className="caretaker-label">Caretaker: </span>}
     {faults.length > 0 ? faultWord : dashboard.connected ? 'Caretaker ✓' : null}
-    {dashboard.connected && <>{faults.length > 0 ? ' · ' : ' '}{minutesAgo} min<span className="caretaker-ago"> ago</span></>}
+    {dashboard.connected && <>{faults.length > 0 ? ' · ' : ' '}{minutesAgo} min ago</>}
   </>;
 
   return <header className="main-top-bar top-bar">

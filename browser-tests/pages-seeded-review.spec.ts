@@ -5,7 +5,7 @@ import { costSummary } from '../src/model/token-costs';
 import { overviewBottleneck } from '../src/model/overview-bottleneck';
 import { flowAttention, flowNumbers, flowWindows, type FlowItem } from '../src/flow-numbers';
 import { NOW, boardWork, realDeliveredWork } from './ui-board';
-import { ownerBar, pillWhole } from './status-pill';
+import { ownerBar, pillFits, pillWhole } from './status-pill';
 import { dashboardWork } from '../src/store/dashboard-snapshot';
 import { dashboardCounts } from '../src/model/dashboard-snapshot';
 import { goalName } from '../src/model/project-memory';
@@ -16,7 +16,8 @@ import { serveXterm } from './xterm';
 import { knowledgeAt } from '../src/architecture/knowledge';
 import { PRIMARY_ROADS } from '../web/pages/map-town';
 import { knowledgeOf, tangledRepository } from './map-world';
-import { expectLabelsPlaced, expectedRoads, mainBuildings, noSideScroll, sceneState, shownRoads, rendererRefusedOnce, gpuProcessCrashes } from './map-scene';
+import { testsLedger } from './tests-ledger';
+import { expectDistrictSignsPlaced, expectHolds, expectLabelsPlaced, expectedRoads, mainBuildings, noSideScroll, sceneState, shownRoads, rendererRefusedOnce, gpuProcessCrashes } from './map-scene';
 
 // GY-3714: the pages an owner reads, opened over the seed fixture (browser-tests/ui-board.ts: work in
 // every stage, a human-only request, agent sessions) plus a connected agent account, a week of usage
@@ -24,6 +25,9 @@ import { expectLabelsPlaced, expectedRoads, mainBuildings, noSideScroll, sceneSt
 // empty state, never scrolls sideways, and its visible text names no internal word. innerText leaves
 // out the body of a closed Details fold, which is where internals belong.
 const internal = /\b(?:trial|epoch|lease)s?\b/i;
+// GY-5366: a line still verifying, reading, loading or reconnecting, as the live dashboard's QA walk
+// (scripts/goal-review-pages.mjs) finds one; a page still showing it after 15 s is stuck.
+const loadingLine = /(?:Verifying|Reading|Loading|Reconnecting)[^\n]*…/;
 const iso = (offset: number) => new Date(NOW + offset).toISOString();
 
 // GY-5355: the flow Overview's strip reads, from real item histories: five merges in the last 6 hours
@@ -92,7 +96,7 @@ const releaseDelay = { releaseCheck, bottleneck: overviewBottleneck({ releaseChe
 // What each page shows from the seed; Setup and Help hold no list, so only their empty state is checked.
 const pages: [string, RegExp | null][] = [
   ['home', /Approve a spending cap/], ['work', /Cut the documentation to a short set/], ['item', /Cut the documentation to a short set/], ['lead', /Move sessions to Postgres/],
-  ['agents', /claude-a/], ['workers', /Export monthly reports as CSV/], ['costs', /\$\d/], ['setup', null], ['environments', /web · static site in dist/], ['guide', null],
+  ['agents', /claude-a/], ['workers', /Export monthly reports as CSV/], ['costs', /\$\d/], ['setup', null], ['access', /Require browser token/], ['environments', /web · static site in dist/], ['guide', null],
 ];
 
 async function open(page: Page, id: string) {
@@ -103,6 +107,7 @@ async function open(page: Page, id: string) {
   const fact = id === 'home' ? page.getByRole('region', { name: 'Changes by state' }) : page.locator('main .page-fact').first();
   await expect(fact, `${id} shows its primary fact`).toBeVisible({ timeout: 15_000 });
   await expect(fact, `${id} finishes reading`).not.toHaveText(/…$/, { timeout: 15_000 });
+  await expect(page.getByRole('main'), `${id} leaves no loading line`).not.toHaveText(loadingLine, { timeout: 15_000 });
 }
 
 // GY-5330: the seeded Map — a 36-package repository whose links would tangle the base if all were drawn.
@@ -133,14 +138,15 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
     const ledger: unknown[] = [olderDecision];
     await openSignedIn(page, { board: true, hash: '', status: () => ({ ...bar.status(), project: { delivery }, setup: { lastReview: seededPlanReview }, ...releaseDelay }),
       onRoute: (route, path, url, fallback) => path === 'events' && url.searchParams.has('kind') ? route.fulfill({ json: ledger }) : bar.onRoute(route, path, url, fallback),
-      routes: { flow, 'agent-registry': fleetView(registry, NOW), costs, architecture: map.architecture, 'architecture/overlays': map.overlays, 'typed-input': leadTyped } });
+      routes: { flow, 'agent-registry': fleetView(registry, NOW), costs, 'browser-access': { requireBrowserToken: false, envLocked: false, invitedTailnetUsers: ['alex@example.com'] }, architecture: map.architecture, 'architecture/overlays': map.overlays, 'typed-input': leadTyped } });
     await expect(page.getByRole('heading', { name: 'Work', level: 1 })).toBeVisible({ timeout: 15_000 });
     const found: string[] = [];
     const targetPages = viewport.width === 1024 ? pages.filter(([id]) => id === 'home') : pages;
     for (const [id, seeded] of targetPages) {
       await open(page, id);
       if (seeded) await expect(page.getByRole('main'), `${id} shows its seeded items`).toContainText(seeded);
-      if (viewport.width === 1280) await pillWhole(page, id);
+      // GY-5369: at 1280 px and GY-5376: at 390 px the owner's real-sized figures reach the pill mid-view and it reads whole.
+      if (viewport.width === 1280 || viewport.width === 390) await pillWhole(page, id, viewport.width);
       await expect(page.locator('main .empty'), `${id} is not in its empty state`).toHaveCount(0);
       if (id === 'home') {
         await expect(page.locator('[data-velocity]'), `home finishes reading goal merges at ${viewport.width} px`).not.toContainText('Reading goal merges…', { timeout: 15_000 });
@@ -165,6 +171,34 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
         await expect(page.locator('[data-velocity-planned]')).toContainText('3.0 planned/day');
         await expect(page.locator('[data-velocity-trend]')).toHaveText('↑ 0.6 above the 7-day average of 2.4');
         await expectStripFits(page, viewport.width);
+      }
+      if (id === 'access') {
+        const panel = page.locator('[data-browser-access]');
+        await expect(panel, `access shows tokenless Settings control at ${viewport.width} px`).toBeVisible({ timeout: 15_000 });
+        const toggle = panel.locator('.browser-access-toggle');
+        const checkbox = panel.getByLabel('Require browser token');
+        await expect(checkbox).not.toBeChecked();
+        await expect(panel).toContainText('alex@example.com');
+        const box = (await panel.boundingBox())!;
+        expect(box.x, `browser-access starts on screen at ${viewport.width} px`).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width, `browser-access ends on screen at ${viewport.width} px`).toBeLessThanOrEqual(viewport.width + 0.5);
+        const toggleBox = (await toggle.boundingBox())!;
+        const checkboxBox = (await checkbox.boundingBox())!;
+        expect(checkboxBox.width, `checkbox is intrinsic width at ${viewport.width} px`).toBeLessThanOrEqual(28);
+        const labelRect = await toggle.evaluate(el => {
+          const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+          const range = document.createRange();
+          let node: Node | null;
+          while ((node = walker.nextNode())) {
+            if (node.textContent?.trim()) { range.selectNodeContents(node); break; }
+          }
+          const rect = range.getBoundingClientRect();
+          return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+        });
+        expect(labelRect.x - (checkboxBox.x + checkboxBox.width), `label sits right beside checkbox at ${viewport.width} px`).toBeGreaterThanOrEqual(0);
+        expect(labelRect.x - (checkboxBox.x + checkboxBox.width), `label is not pushed away from checkbox at ${viewport.width} px`).toBeLessThanOrEqual(20);
+        expect(Math.abs((labelRect.y + labelRect.height / 2) - (checkboxBox.y + checkboxBox.height / 2)), `checkbox and label align vertically at ${viewport.width} px`).toBeLessThanOrEqual(8);
+        expect(toggleBox.height, `toggle label stays on one line at ${viewport.width} px`).toBeLessThanOrEqual(36);
       }
       if (id === 'lead') {
         const review = page.locator('[data-plan-review]');
@@ -223,17 +257,25 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
     expect(found, `internal words outside Details at ${viewport.width} px`).toEqual([]);
 
     // GY-5330 AC-2: the seeded Map at 1440 names every district and its largest buildings, and draws a bounded set of roads, not every linked pair.
-    if (viewport.width !== 1440) return;
+    // GY-5332 AC-2: at 390 every district's sign shows, no two share a pixel of the page and each lies whole inside the viewport.
+    if (viewport.width !== 1440 && viewport.width !== 390) return;
     // Proof seam (GY-5405): under PAGES_SEEDED_REVIEW_GPU_CRASHES the browser's GPU process crashes three times before the Map opens.
-    if (process.env.PAGES_SEEDED_REVIEW_GPU_CRASHES) {
+    if (process.env.PAGES_SEEDED_REVIEW_GPU_CRASHES && viewport.width === 1440) {
       await gpuProcessCrashes(page);
       console.log("pages-seeded-review: the browser's GPU process crashed three times");
     }
     await page.evaluate(() => { location.hash = 'map'; });
     await expect(page.locator('[data-map-canvas][data-camera]')).toHaveAttribute('data-camera', /^-?[\d.]+,-?[\d.]+$/, { timeout: 15_000 });
     await expect.poll(async () => (await sceneState(page)).buildings.length, { timeout: 15_000 }).toBe(map.knowledge.components.length);
-    const tags = await expectLabelsPlaced(page, 'the seeded Map at 1440');
     const districts = new Set(map.knowledge.components.map(component => component.district));
+    if (viewport.width === 390) {
+      await expectHolds(async () => {
+        expect(new Set((await expectDistrictSignsPlaced(page, 'the seeded Map at 390')).map(tag => tag.id)), 'every district is named at 390').toEqual(districts);
+      }, 'the seeded Map at 390 names every district with its sign apart, inside the viewport');
+      await noSideScroll(page, 'the seeded Map at 390');
+      return;
+    }
+    const tags = await expectLabelsPlaced(page, 'the seeded Map at 1440');
     expect(new Set(tags.filter(tag => tag.kind === 'district').map(tag => tag.id)), 'every district is named').toEqual(districts);
     const main = await mainBuildings(page), named = tags.filter(tag => tag.kind === 'building').map(tag => tag.id);
     expect(named.length, 'the largest buildings are named on the whole base').toBeGreaterThanOrEqual(districts.size);
@@ -245,6 +287,25 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
     await noSideScroll(page, 'the seeded Map at 1440');
   });
 }
+
+// GY-5376 AC-1: a stalled day — 120 faults, the last health pass 1200 min ago and 120 checks, more than the phone's row holds —
+// still reads the whole fault status at 390 px; the activity figures alone trim, once the live poll has grown them too.
+test('e2e:pages-seeded-review — a busier day keeps the whole fault status at 390 px, the activity figures trimming first', async ({ page }) => {
+  await page.clock.setFixedTime(new Date(NOW));
+  await page.routeWebSocket(/\/api\/terminal/, () => {});
+  await page.setViewportSize({ width: 390, height: 844 });
+  const bar = ownerBar(), seeded = bar.status().caretaker.faults.slice(0, 3);
+  await openSignedIn(page, { board: true, hash: '#lead', onRoute: bar.onRoute, status: () => ({ ...bar.status(), checksRunning: 120,
+    caretaker: { checkedAt: iso(-1200 * minute), faults: [...seeded, ...Array.from({ length: 117 }, (_, n) => ({ view: 'lead', summary: `Job ${n + 1} starved for an hour.` }))] } }) });
+  await expect(page.locator('#lead-message')).toBeVisible({ timeout: 15_000 });
+  const pill = page.locator('header.main-top-bar .caretaker-pill');
+  await expect(pill.locator('.caretaker-count')).toContainText('120 faults · 1200 min ago');
+  await expect(pill.locator('.activity-strip'), 'the live figures reach the pill').toHaveAttribute('data-shipped-tonight', '137', { timeout: 15_000 });
+  await pillFits(page, 'lead', 390, false);
+  // The day is busier than the row holds, so the strip did give way; the count, which shrinks no share, did not.
+  const strip = await pill.locator('.activity-strip').evaluate(node => ({ scroll: node.scrollWidth, client: node.clientWidth }));
+  expect(strip.scroll, 'the activity figures trim on a busier day').toBeGreaterThan(strip.client);
+});
 
 // GY-5348: every work snapshot the owner's pages read stays within a per-item budget, and the first
 // load of Overview and Goals carries no done item. The seed's board plus 600 deliveries under a goal
@@ -302,6 +363,42 @@ test('e2e:pages-seeded-review — GY-5348: Overview, Goals, Work, Lead and Map r
     if (read.page === 'home' || read.page === 'goals') expect(read.done, `${read.page} ${read.query || 'snapshot'} carried done items on its first load`).toBe(0);
   }
   expect(reads.filter(read => read.page === 'lead' && read.done > 0).length, 'Lead still reads its history').toBeGreaterThan(0);
+});
+
+// GY-5366: the Tests page over a live-sized ledger (browser-tests/tests-ledger-main.ts: 600 cases, 20 runs
+// each with their step output) served by a real control plane finishes reading within the QA walk's 15 s
+// at 1440 and 390 px in one read of at most 32 KB a case, and a run's step output still shows when its
+// evidence is opened.
+test.describe('e2e:pages-seeded-review — the Tests page over a live-sized ledger', () => {
+  test.describe.configure({ mode: 'serial' });
+  let ledger: Awaited<ReturnType<typeof testsLedger>>;
+  test.beforeAll(async () => { test.setTimeout(300_000); ledger = await testsLedger(); });
+  test.afterAll(async () => { await ledger?.close(); });
+  for (const width of [1440, 390]) {
+    test(`e2e:pages-seeded-review — the Tests page finishes reading a live-sized ledger at ${width} px`, async ({ page }) => {
+      test.setTimeout(120_000);
+      await page.setViewportSize({ width, height: 900 });
+      const reads: number[] = [];
+      page.on('requestfinished', request => { if (new URL(request.url()).pathname === '/api/tests') void request.sizes().then(sizes => reads.push(sizes.responseBodySize)); });
+      await openSignedIn(page, { board: true, hash: '#tests', onRoute: (route, path, url, fallback) => path.startsWith('tests') ? ledger.serve(route, path, url.search) : fallback() });
+      const runs = page.locator('summary').filter({ hasText: 'Latest test runs' });
+      await expect(runs, `the Tests page shows at ${width} px`).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByRole('main'), `the Tests page leaves no loading line at ${width} px`).not.toHaveText(loadingLine, { timeout: 15_000 });
+      await expect(runs).toContainText('600 proofs');
+      // What a run prints stays out of the page's one read: each case's summary keeps within 32 KB, however long its steps' output.
+      expect(reads.length, 'the Tests page read /api/tests').toBeGreaterThan(0);
+      for (const bytes of reads) expect(bytes, `/api/tests: ${bytes} bytes for 600 cases`).toBeLessThanOrEqual(600 * 32_000);
+      if (width !== 1440) { expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0); return; }
+      await runs.click();
+      await page.getByRole('button', { name: 'By item and criterion' }).click();
+      const row = page.locator('tr[data-case="ledger-case-000"]');
+      await row.locator('summary', { hasText: 'History' }).click();
+      const evidence = row.locator('ul.run-history > li').first().locator('details.run-evidence');
+      await expect(evidence.locator('summary')).toContainText('Evidence & Screenshots · 1 step');
+      await evidence.locator('summary').click();
+      await expect(evidence, 'opening a run shows its step output').toContainText('[chromium] › browser-tests/ledger-case-000.spec.ts:41:3');
+    });
+  }
 });
 
 // GY-5378 AC-2: the Overview banner names the states Settings › Agents shows for those accounts, with their age.
@@ -469,11 +566,10 @@ test('e2e:pages-seeded-review — GY-5421: the Lead page at 390 px loads, names 
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 });
 
-// GY-5331 AC-2: on the seeded Map at 1440 the status card over the top left covers none of the base's buildings, stations
-// or labels. Then main turns red, with a reason long enough to wrap the gate alarm over several lines: at 1440 and 1280
-// the alarm and the status card share the top left and neither covers the other or the base.
+// GY-5331 / GY-5389: on the seeded Map at 1440 no OverviewBrief floats over the scene. When main turns red with a
+// reason long enough to wrap the gate alarm over several lines, at 1440 and 1280 the alarm covers no part of the base.
 import { expectBaseClearOfBrief } from './map-scene';
-test('e2e:pages-seeded-review — GY-5331: the Map status card covers no building, station or label at 1440, with main green or red', async ({ page }) => {
+test('e2e:pages-seeded-review — GY-5331/GY-5389: the Map renders no OverviewBrief and the gate alarm covers no building, station or label at 1440/1280', async ({ page }) => {
   test.setTimeout(180_000);
   await page.clock.setFixedTime(new Date(NOW));
   await page.routeWebSocket(/\/api\/terminal/, () => {});
@@ -486,7 +582,7 @@ test('e2e:pages-seeded-review — GY-5331: the Map status card covers no buildin
     routes: { flow, 'agent-registry': fleetView(registry, NOW), costs, architecture: map.architecture, 'architecture/overlays': map.overlays } });
   await expect(page.locator('[data-map-canvas][data-camera]')).toHaveAttribute('data-camera', /^-?[\d.]+,-?[\d.]+$/, { timeout: 15_000 });
   await expect.poll(async () => (await sceneState(page)).buildings.length, { timeout: 15_000 }).toBe(map.knowledge.components.length);
-  await expect(page.locator('[data-map-brief]')).toBeVisible();
+  await expect(page.locator('[data-map-brief]')).toHaveCount(0);
   await expectBaseClearOfBrief(page, 'the seeded Map at 1440');
   await noSideScroll(page, 'the seeded Map at 1440');
   red = true;
@@ -495,7 +591,7 @@ test('e2e:pages-seeded-review — GY-5331: the Map status card covers no buildin
   await expect(alarm).toBeVisible({ timeout: 15_000 });
   for (const width of [1440, 1280]) {
     await page.setViewportSize({ width, height: width === 1440 ? 900 : 800 });
-    await expect(page.locator('[data-map-brief]')).toBeVisible();
+    await expect(page.locator('[data-map-brief]')).toHaveCount(0);
     expect((await alarm.boundingBox())!.height, 'the long gate alarm wraps over several lines').toBeGreaterThan(40);
     await expect.poll(async () => { try { await expectBaseClearOfBrief(page, `the seeded Map with main red at ${width}`); return 'clear'; } catch (error) { return String(error); } }, { timeout: 10_000 }).toBe('clear');
     await noSideScroll(page, `the seeded Map with main red at ${width}`);

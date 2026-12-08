@@ -165,7 +165,7 @@ export function stableCliPath(cliPath: string): string {
     const launcher = installLauncherPath(resolve(root!, '../..'));
     return !existsSync(launcher) && existsSync(published) ? published : launcher;
   }
-  const deploy = /^(.*)\/deploy\/build\/(?:(?:\.graphyard|\.mainworks)\/cli-published\/)?bin\/(?:graphyard|mainworks)\.mjs$/.exec(cliPath);
+  const deploy = /^(.*)\/deploy\/build\/(?:(?:\.graphyard|\.mainworks)\/cli-published\/)?(?:bin\/(?:graphyard|mainworks)\.mjs|dist\/cli\.mjs|src\/cli\.ts)$/.exec(cliPath);
   const launcher = deploy && installLauncherPath(deploy[1]!);
   return launcher && existsSync(launcher) ? launcher : cliPath;
 }
