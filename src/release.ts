@@ -9,8 +9,8 @@ import { stateDirectory } from './install/layout.js';
 export const datedVersionPattern = /^(\d{4})\.([1-9]\d?)\.([1-9]\d?)(?:\.([1-9]\d*))?$/;
 /**
  * The tags git is asked for when a commit's dated tag is read: the dated-version shape's prefix, four digits and a dot
- * (a fnmatch glob, where `.` is literal). Git peels only the tags a listing pattern matches, so the rc/, rc-uat/ and v tags
- * beside the dated ones are never opened: 2.4 CPU-s for every tag, 0.04 for these (vishrog, 2026-12-08, 1987 tags). The JS filter stays.
+ * (an fnmatch glob, where a dot is a dot). Git peels only the tags a listing pattern matches, so the rc/, rc-uat/ and v
+ * tags beside the dated ones are never opened: listing every tag cost 2.4 CPU-s, these cost 0.04. The JS filter stays.
  */
 export const datedTagGlob = '[0-9][0-9][0-9][0-9].*';
 /** Mainworks's own base branch: every install follows its tip, whatever base branch the managed repository uses. Kept under graphyardBaseBranch for the archived predecessor deploy watcher (tests/fixtures/deploy-predecessor/upgrade.ts.txt). */
