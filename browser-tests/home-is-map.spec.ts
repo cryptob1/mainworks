@@ -14,7 +14,7 @@ import type { Work } from '../src/model';
 import { humanAsk } from '../src/model/human-ask';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { openLivePlane, signIn, signInWithLink } from './signed-in';
-import { noSideScroll } from './map-scene';
+import { expectBaseClearOfBrief, noSideScroll } from './map-scene';
 import { encodeLoopCheckoutTrust, loopPresenceHeader, loopStallAlarmHeader } from '../src/model/loop-presence';
 import { coordinationViewHeader } from '../src/server/work-view';
 
@@ -110,6 +110,11 @@ test('e2e:home-is-map — signing in lands on the Map with the bottleneck and th
         expect(panel!.x + panel!.width).toBeLessThanOrEqual(stage!.x + stage!.width);
         expect(panel!.y + panel!.height).toBeLessThanOrEqual(stage!.y + stage!.height);
         expect(await brief(page).evaluate(node => getComputedStyle(node).backdropFilter)).toContain('blur');
+        // GY-5331: the card stands over clear margin: no building, station or label of the base is under it, and the yard's
+        // 'Waiting · N' and the factory's board show whole, in front of the base.
+        await expect(page.locator('[data-map-canvas] [data-tag="yard"]')).toHaveText(/^Waiting · \d+$/, { timeout: VERIFY_TIMEOUT_MS });
+        await expect(page.locator('[data-map-canvas][data-camera]')).toHaveAttribute('data-camera', /^-?[\d.]+,-?[\d.]+$/, { timeout: VERIFY_TIMEOUT_MS });
+        await expect(async () => { await expectBaseClearOfBrief(page, `the Map at ${width}`); }).toPass({ timeout: 10_000 });
       } else {
         // On a phone the panel stacks under the view.
         expect(panel!.y).toBeGreaterThanOrEqual(stage!.y + stage!.height);

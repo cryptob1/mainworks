@@ -394,3 +394,36 @@ test('e2e:pages-seeded-review — command palette click-to-run, open item preser
   await expect(workSearch).toBeFocused();
   await expect(workSearch).toHaveValue('');
 });
+
+// GY-5331 AC-2: on the seeded Map at 1440 the status card over the top left covers none of the base's buildings, stations
+// or labels. Then main turns red, with a reason long enough to wrap the gate alarm over several lines: at 1440 and 1280
+// the alarm and the status card share the top left and neither covers the other or the base.
+import { expectBaseClearOfBrief } from './map-scene';
+test('e2e:pages-seeded-review — GY-5331: the Map status card covers no building, station or label at 1440, with main green or red', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.clock.setFixedTime(new Date(NOW));
+  await page.routeWebSocket(/\/api\/terminal/, () => {});
+  await serveXterm(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const map = await seededMap();
+  let red = false;
+  const check = { red: true, reason: 'the release check failed on main: e2e:home-is-map timed out waiting for the canvas, and two unit suites failed after the merge of the last batch' };
+  await openSignedIn(page, { board: true, hash: '#map', status: () => ({ project: { delivery }, ...(red ? { deliveryStatus: { check } } : {}) }),
+    routes: { flow, 'agent-registry': fleetView(registry, NOW), costs, architecture: map.architecture, 'architecture/overlays': map.overlays } });
+  await expect(page.locator('[data-map-canvas][data-camera]')).toHaveAttribute('data-camera', /^-?[\d.]+,-?[\d.]+$/, { timeout: 15_000 });
+  await expect.poll(async () => (await sceneState(page)).buildings.length, { timeout: 15_000 }).toBe(map.knowledge.components.length);
+  await expect(page.locator('[data-map-brief]')).toBeVisible();
+  await expectBaseClearOfBrief(page, 'the seeded Map at 1440');
+  await noSideScroll(page, 'the seeded Map at 1440');
+  red = true;
+  await page.reload();
+  const alarm = page.locator('[data-map-gate-alarm]');
+  await expect(alarm).toBeVisible({ timeout: 15_000 });
+  for (const width of [1440, 1280]) {
+    await page.setViewportSize({ width, height: width === 1440 ? 900 : 800 });
+    await expect(page.locator('[data-map-brief]')).toBeVisible();
+    expect((await alarm.boundingBox())!.height, 'the long gate alarm wraps over several lines').toBeGreaterThan(40);
+    await expect.poll(async () => { try { await expectBaseClearOfBrief(page, `the seeded Map with main red at ${width}`); return 'clear'; } catch (error) { return String(error); } }, { timeout: 10_000 }).toBe('clear');
+    await noSideScroll(page, `the seeded Map with main red at ${width}`);
+  }
+});
