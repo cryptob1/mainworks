@@ -16,10 +16,10 @@ import { knowledgeAt, type Knowledge } from '../src/architecture/knowledge';
 import { layoutArchitecture } from '../src/architecture/layout';
 import type { AskView, Ruling } from '../src/architecture/rulings';
 import type { ArchitectureReply } from '../web/pages/map';
-import { PRIMARY_ROADS, buildingSize, largestModuleLines, shapeOf, shapeTop, type Shape } from '../web/pages/map-town';
+import { DOUBLE_CLICK_MS, PRIMARY_ROADS, buildingSize, largestModuleLines, shapeOf, shapeTop, type Shape } from '../web/pages/map-town';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { openLivePlane, signInWithLink } from './signed-in';
-import { building, clickBuilding, paintedAround, settled, doubleClickBuilding, expectedRoads, hoverBuilding, noSideScroll, sceneState, expectLabelsPlaced, expectLotsWhole, expectStationsLegible, mainBuildings, shownRoads, visibleTags, wholeBase } from './map-scene';
+import { building, clickBuilding, clickTimerDelayed, paintedAround, settled, doubleClickBuilding, expectedRoads, hoverBuilding, noSideScroll, sceneState, expectLabelsPlaced, expectLotsWhole, expectStationsLegible, mainBuildings, shownRoads, visibleTags, wholeBase } from './map-scene';
 
 // e2e:map-3d-mainworks — GY-5117 AC-1 and AC-4. On this repository's served revision (the candidate
 // checkout's HEAD, in a clone without a working tree) the loop's architecture pass posts the knowledge
@@ -39,6 +39,11 @@ const short = (sha: string) => sha.slice(0, 12);
 
 /** Opens the Map signed in and waits until its scene is the 3D view of the served knowledge base. */
 async function open3D(page: Page, url: string, served: string) {
+  // Proof seam (GY-5379): under MAP_3D_CLICK_TIMER_DELAYED any DOUBLE_CLICK_MS click timer is delayed past 5s.
+  if (process.env.MAP_3D_CLICK_TIMER_DELAYED) {
+    await clickTimerDelayed(page.context(), DOUBLE_CLICK_MS);
+    console.log('map-3d-mainworks: click timers delayed via MAP_3D_CLICK_TIMER_DELAYED');
+  }
   await signInWithLink(page, url, 'map');
   await expect(page.locator('[data-map-canvas][data-view="3d"]')).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
   await expect(page.locator('[data-map-rev-shown]')).toHaveText(short(served), { timeout: VERIFY_TIMEOUT_MS });

@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { serveSeed } from '../src/e2e/realistic-seed';
 import { ensureDashboardBuilt } from '../tests/helpers/run-tests';
+import { signIn } from './signed-in';
 
 // GY-5268: One generic page guard for every dashboard route the navigation links to, on the GY-5264
 // realistic seed as the owner, in one theme. No per-page assertions: load each route once, resize in
@@ -469,8 +470,7 @@ test('e2e:page-guard — every dashboard route holds across widths, disclosures,
 
     // Sign in as the owner (admin human principal) and wait for shell + navigation to appear.
     await page.goto(`${seeded.url}/?sign-in#overview`, { waitUntil: 'domcontentloaded' });
-    await page.getByLabel('Access token').fill(seeded.ownerToken);
-    await page.getByRole('button', { name: 'Open control plane' }).click();
+    await signIn(page, null, seeded.ownerToken);
     await expect(page.locator('nav[aria-label="Main"] a[href^="#"]').first()).toBeVisible({ timeout: 15_000 });
     await waitForLoadingSettled(page, 15_000);
 

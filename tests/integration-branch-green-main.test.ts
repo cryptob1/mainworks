@@ -1,0 +1,205 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { bootstrapGate, runGate } from '../src/batch-gate.js';
+import { defaultChildRun } from '../src/child-runner.js';
+import { batchGatePorts } from '../src/daemon/cycle-batch-gate.js';
+import type { Cycle } from '../src/daemon/cycle.js';
+import { mergeWriterIdle, mergeWriterReads, mergeWriterStep, type MergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
+import { emptyDaemonState } from '../src/daemon/state.js';
+import type { Engine } from '../src/engine.js';
+import { mergeRecordKey, type MergeRecordEvent, type MergeTrialRun } from '../src/merge-writer/executor.js';
+import { gitRunnerFor } from '../src/merge-writer/local-observation.js';
+import type { Principal, Work } from '../src/model.js';
+import { recordMergeEvent } from '../src/server/merge-record.js';
+import type { Services } from '../src/server/routes.js';
+import type { Store } from '../src/store.js';
+import { git, gitRepo } from './helpers/git-repo.js';
+import { cycleConfig, mergeTrialRunFixture } from './helpers/merge-writer-cycle.js';
+import { itemObservation } from './helpers/observation-fixture.js';
+import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { useTestStore } from './helpers/test-store.js';
+import { lifecycle } from './helpers/work-lifecycle.js';
+
+const repository = 'owner/project';
+const operator: Principal = { id: 'operator', role: 'admin', sessionKind: 'human' };
+const worker: Principal = { id: 'worker-1', role: 'worker', runtime: 'claude' };
+const writer: Principal = { id: 'merge-writer', role: 'coordinator', sessionKind: 'ai' };
+
+let store: Store, engine: Engine;
+useTestStore('integration-branch-green-main', { repository, principals: [operator, worker, writer] }, ctx => { ({ store, engine } = ctx); });
+
+function baseFiles(integrationBranch?: string) {
+  return {
+    'mainworks.json': JSON.stringify({
+      featureMap: [],
+      gate: { core: [] },
+      ...(integrationBranch ? { delivery: { mode: 'local', integrationBranch } } : {}),
+    }),
+    'e2e/cases/case-a.json': '{}',
+    'e2e/cases/case-b.json': '{}',
+    'src/shared.ts': 'export const value = 1;\n',
+  };
+}
+
+async function world(label: string, integrationBranch?: string) {
+  const directory = await temporaryDirectory(label);
+  const { root: checkout, origin, head: baseTip } = await gitRepo({
+    root: join(directory, 'checkout'),
+    files: baseFiles(integrationBranch),
+    origin: true,
+  });
+  engine.gitRunner = gitRunnerFor(checkout);
+
+  const approved = async (name: string, fromSha: string, files: Record<string, string>) => {
+    const created = await lifecycle(
+      engine,
+      operator,
+      { type: 'bug', title: `Change ${name} (${label})`, criteria: [{ id: 'AC-1', text: `${name} works`, proofs: [`e2e:case-${name}`] }] },
+      { claim: worker, submit: {} },
+    );
+    git(checkout, 'checkout', '-qb', `mainworks/${created.key.toLowerCase()}-1`, fromSha);
+    for (const [path, text] of Object.entries(files)) {
+      await mkdir(dirname(join(checkout, path)), { recursive: true });
+      await writeFile(join(checkout, path), text);
+    }
+    git(checkout, 'add', '.');
+    git(checkout, 'commit', '-qm', `${created.key} change`);
+    const head = git(checkout, 'rev-parse', 'HEAD');
+    git(checkout, 'checkout', '-q', '--detach', fromSha);
+    await engine.observe(created.id, created.revision, itemObservation(created, head, fromSha, {
+      source: 'control-plane',
+      files: Object.keys(files),
+      scopeFiles: Object.keys(files).map(path => ({ path, status: 'added' as const, sha: null, additions: 1, deletions: 0, binary: false })),
+      reviews: [{ id: 1, reviewer: 'reviewer-1', state: 'APPROVED', sha: head, baseSha: fromSha, submittedAt: new Date().toISOString() }],
+    }));
+    return { id: created.id, key: created.key, head };
+  };
+
+  const config = cycleConfig({ run: { mergeWriter: { deployKeyFile: join(directory, 'unused-key') } } });
+  const record: MergeWriterReads['record'] = (item, event: MergeRecordEvent) =>
+    recordMergeEvent({ engine } as unknown as Services, writer, item.id, event, mergeRecordKey(item, event));
+  const reads = mergeWriterReads(config, checkout, defaultChildRun, {
+    base: join(directory, 'managed'),
+    record,
+    trial: async () => { throw new Error('a head lands without a trial'); },
+  });
+  reads.itemPreviews = undefined;
+  const state = emptyDaemonState(config);
+  const rework = (target: Work, reason: string, binding?: string) =>
+    engine.execute(operator, 'rework', target.id, { reason, previousWorkerStopped: true, ...(binding ? { binding } : {}) }, randomUUID());
+
+  const cycle = async (ids: string[]) => {
+    const work = await Promise.all(ids.map(async id => (await store.workItem(id))!));
+    await mergeWriterStep({ state, config, effects: { mergeWriter: reads, persist: async () => {}, rework }, now: Date.now, snapshot: { work }, performed: [] } as unknown as Cycle);
+    await mergeWriterIdle(state);
+    return Promise.all(ids.map(async id => (await store.workItem(id))!));
+  };
+
+  const gateTrial: MergeWriterReads['trial'] = async (commit, _files, item) => {
+    const proofs = item.criteria.flatMap(criterion => criterion.proofs);
+    const broke = (await reads.git!(['ls-tree', '-r', '--name-only', commit, 'src'])).split('\n').filter(Boolean)
+      .filter(file => /^src\/[a-z]\.ts$/.test(file))
+      .filter(file => git(checkout, 'show', `${commit}:${file}`) === 'broken')
+      .map(file => `e2e:case-${file.slice(4, 5)}`);
+    return mergeTrialRunFixture({
+      e2e: proofs.map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: broke.includes(proof) ? 1 : 0 })),
+    } as unknown as MergeTrialRun);
+  };
+
+  return { directory, checkout, origin, baseTip, reads, approved, cycle, gateTrial };
+}
+
+test('e2e:integration-branch-green-main — approved work merges to integration while main stays at last verified SHA, fast-forwards main on pass, and reverts culprits on integration without breaking main', { timeout: 120_000 }, async () => {
+  const w = await world('green-main', 'integration');
+
+  // 1. Approved good item merges to integration while main stays at baseTip.
+  const good = await w.approved('a', w.baseTip, { 'src/a.ts': 'ok\n' });
+  const [a] = await w.cycle([good.id]);
+  assert.equal(a!.stage, 'done', 'approved item reaches done after landing on integration');
+  assert.equal(a!.mergeLedger?.state, 'reconciled');
+
+  const integrationAfterA = git(w.origin, 'rev-parse', 'integration');
+  assert.notEqual(integrationAfterA, w.baseTip, 'integration advanced with the merged item');
+  assert.deepEqual(git(w.origin, 'ls-tree', '--name-only', integrationAfterA, 'src/').split('\n').sort(), ['src/a.ts', 'src/shared.ts']);
+  assert.equal(git(w.origin, 'rev-parse', 'main'), w.baseTip, 'main stays at the last verified SHA before the batch gate passes');
+
+  // 2. Batch gate passes on integration -> main fast-forwards to the verified SHA.
+  const filed: { title: string; description: string; key: string }[] = [];
+  const gateReads = {
+    ...w.reads,
+    git: w.reads.git!,
+    trial: w.gateTrial,
+    createWork: async (input: { title: string; description: string }, key: string) => {
+      filed.push({ title: input.title, description: input.description, key });
+      return { key: `GY-${900 + filed.length}` };
+    },
+  };
+  const record = bootstrapGate(repository, w.baseTip);
+  const firstPass = await runGate(batchGatePorts(gateReads, [a!]), record);
+  assert.equal(firstPass.outcome, 'verified', 'batch gate verifies the green integration tip');
+  assert.equal(record.verified, integrationAfterA);
+  assert.equal(git(w.origin, 'rev-parse', 'main'), integrationAfterA, 'main fast-forwards to the verified SHA');
+  assert.deepEqual(git(w.origin, 'ls-tree', '--name-only', 'main', 'src/').split('\n').sort(), ['src/a.ts', 'src/shared.ts']);
+
+  // 3. Approved broken item merges to integration -> main stays at integrationAfterA.
+  const broken = await w.approved('b', integrationAfterA, { 'src/b.ts': 'broken\n' });
+  const [b] = await w.cycle([broken.id]);
+  assert.equal(b!.stage, 'done');
+  const integrationAfterB = git(w.origin, 'rev-parse', 'integration');
+  assert.notEqual(integrationAfterB, integrationAfterA, 'integration advanced with the broken item');
+  assert.equal(git(w.origin, 'rev-parse', 'main'), integrationAfterA, 'main stays at the last verified SHA while broken commit is on integration');
+
+  // 4. Batch gate fails on integration and reverts the culprit on integration; main never receives the broken commit.
+  const failOutcome = await runGate(batchGatePorts(gateReads, [a!, b!]), record);
+  assert.equal(failOutcome.outcome, 'reverted', 'batch gate reverts the broken culprit on integration');
+  assert.equal(failOutcome.outcome === 'reverted' && failOutcome.culprit, broken.key);
+  const integrationAfterRevert = git(w.origin, 'rev-parse', 'integration');
+  assert.notEqual(integrationAfterRevert, integrationAfterB, 'integration received the revert commit');
+  assert.match(git(w.checkout, 'log', '-1', '--format=%s', integrationAfterRevert), new RegExp(`^Revert "(?:Merge )?${broken.key}`));
+  assert.deepEqual(git(w.origin, 'ls-tree', '--name-only', integrationAfterRevert, 'src/').split('\n').sort(), ['src/a.ts', 'src/shared.ts']);
+  assert.equal(git(w.origin, 'rev-parse', 'main'), integrationAfterA, 'main never receives the broken commit');
+
+  // 5. Next batch gate pass on the reverted integration tip fast-forwards main cleanly (still without broken code).
+  const secondPass = await runGate(batchGatePorts(gateReads, [a!, b!]), record);
+  assert.equal(secondPass.outcome, 'verified');
+  assert.equal(git(w.origin, 'rev-parse', 'main'), integrationAfterRevert, 'main fast-forwards to the green reverted tip');
+  assert.deepEqual(git(w.origin, 'ls-tree', '--name-only', 'main', 'src/').split('\n').sort(), ['src/a.ts', 'src/shared.ts'], 'main never carries the broken file');
+});
+
+test('integrationBranch unset keeps direct-to-main behavior', { timeout: 60_000 }, async () => {
+  const w = await world('direct-main');
+  const good = await w.approved('a', w.baseTip, { 'src/a.ts': 'ok\n' });
+  const [a] = await w.cycle([good.id]);
+  assert.equal(a!.stage, 'done');
+  assert.notEqual(git(w.origin, 'rev-parse', 'main'), w.baseTip, 'without integrationBranch, approved work merges directly to main');
+  assert.equal(w.reads.fastForwardBase, undefined, 'no fastForwardBase port when integrationBranch is unset');
+});
+
+test('fastForwardBase refuses non-fast-forward main divergence', { timeout: 60_000 }, async () => {
+  const w = await world('ff-refusal', 'integration');
+  const good = await w.approved('a', w.baseTip, { 'src/a.ts': 'ok\n' });
+  await w.cycle([good.id]);
+  const integrationTip = git(w.origin, 'rev-parse', 'integration');
+
+  // Push an unrelated commit directly to main so main diverges from integration.
+  const other = join(w.directory, 'other');
+  git(w.directory, 'clone', '-q', w.origin, other);
+  git(other, 'config', 'user.name', 't');
+  git(other, 'config', 'user.email', 't@t');
+  await writeFile(join(other, 'src/diverged.ts'), 'export const x = 1;\n');
+  git(other, 'add', '.');
+  git(other, 'commit', '-qm', 'out-of-band main commit');
+  git(other, 'push', '-q', 'origin', 'main');
+  const divergedMain = git(w.origin, 'rev-parse', 'main');
+
+  assert.ok(w.reads.fastForwardBase, 'fastForwardBase is wired when integrationBranch is set');
+  await assert.rejects(
+    () => w.reads.fastForwardBase!(integrationTip),
+    /Cannot fast-forward main/,
+    'refuses to force-push main when main diverged',
+  );
+  assert.equal(git(w.origin, 'rev-parse', 'main'), divergedMain, 'main is untouched on non-fast-forward refusal');
+});

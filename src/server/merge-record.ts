@@ -15,7 +15,7 @@ import { save, eventWorkSql } from '../store.js';
 import { evaluateLandability } from '../model-boundary/landability.js';
 import { exactApproval } from '../model/review.js';
 import { decisionWork } from '../store/decision-read.js';
-import { checkoutRoot, gitRunnerFor, type GitRunner } from '../merge-writer/local-observation.js';
+import { checkoutRoot, gitRunnerFor, resolveLandingBranch, type GitRunner } from '../merge-writer/local-observation.js';
 import { firstParentHolds, trialAuthor } from '../merge-writer/trial.js';
 import { trialScreenshotBytesMax, trialScreenshotCasesMax } from '../merge-writer/e2e-trial.js';
 import { mergeCandidateObsolete, mergeRecordKinds, orphanRefusal, unpushedIntentReason } from '../merge-writer/executor.js';
@@ -161,7 +161,9 @@ export async function recordMergeEvent(services: Services, actor: Principal, id:
   const data = mergeRecordBodySchema.parse(body);
   demand(key && key.length <= 200, 'An Idempotency-Key is required', 400);
   const receiptInput = mergeRecordInput(id, data);
-  const engine = services.engine, base = engine.baseBranch;
+  const engine = services.engine;
+  const needsGit = (data.kind === 'serve-revert' && data.outcome === 'reverted') || data.kind === 'pushed' || data.kind === 'reconciled';
+  const base = needsGit ? await resolveLandingBranch(gitRunner(engine), engine.baseBranch) : await resolveLandingBranch(engine.gitRunner, engine.baseBranch);
   // Whether the base branch holds the merge commit is read from the checkout before the transaction, as every provider read is.
   let held: boolean | null = null, recoveryHeld: boolean | null = null;
   if (data.kind === 'serve-revert' && data.outcome === 'reverted') {

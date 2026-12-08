@@ -8,6 +8,8 @@ import type { CliContext } from './context.js';
 import { defineCommands, workMutation } from './registry.js';
 import { setting } from '../setting.js';
 import { senderFrame } from '../trusted-sender.js';
+import { landingBranchFor } from '../model/project-applications.js';
+import { loadProjectDelivery } from '../model-boundary/project-applications.js';
 
 const quietBranch = () => spawnSync('git', ['symbolic-ref', '--short', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).stdout.trim();
 
@@ -22,10 +24,12 @@ export async function syncWork({ api, print }: CliContext, work: any) {
   // the base is this branch's change to submit — the merge writer's trial and the independent review
   // decide it, nothing is classified, refused or restored here.
   const status = await api('status');
-  const baseBranch = String(status.baseBranch ?? 'main');
+  const cwd = process.cwd();
+  const rawBase = String(status.baseBranch ?? 'main');
+  const integrationBranch = status.project?.delivery?.integrationBranch ?? loadProjectDelivery({}, cwd).integrationBranch;
+  const baseBranch = landingBranchFor(rawBase, integrationBranch);
   // GY-1523: the shared refs/remotes/origin/BASE the confinement re-exposes is the merge writer's own
   // tip, advanced by the writer: nothing is fetched and nothing is pushed.
-  const cwd = process.cwd();
   // Git's own diagnostics still reach the worker, and a failure carries them, so a refused write names its path.
   const git = (...gitArgs: string[]) => {
     const result = spawnSync('git', gitArgs, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });

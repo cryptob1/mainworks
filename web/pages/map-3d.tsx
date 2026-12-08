@@ -672,8 +672,9 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
       }
       return null;
     };
-    // A click selects what was pressed, after a moment in case a second click follows: a double-click flies there instead, once.
-    let pressed: { x: number; y: number; id: string | null } | null = null, lastPressed: string | null = null, clickTimer = 0;
+    // A click selects and flies at once; a second click at the same spot within DOUBLE_CLICK_MS (a double-click) is ignored so the camera's jump does not pick what moved under the pointer.
+    let pressed: { x: number; y: number; id: string | null } | null = null;
+    let lastPicked: { x: number; y: number; at: number } | null = null;
     const onMove = (event: PointerEvent) => {
       if (event.buttons) return;
       const id = under(event.clientX, event.clientY);
@@ -681,22 +682,20 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
       canvas.style.cursor = id ? 'pointer' : 'grab';
     };
     const onDown = (event: PointerEvent) => {
+      if (lastPicked && performance.now() - lastPicked.at < DOUBLE_CLICK_MS && Math.hypot(event.clientX - lastPicked.x, event.clientY - lastPicked.y) <= 5) {
+        pressed = null;
+        return;
+      }
       pressed = { x: event.clientX, y: event.clientY, id: under(event.clientX, event.clientY) };
-      lastPressed = pressed.id;
     };
     const onUp = (event: PointerEvent) => {
       const start = pressed;
       pressed = null;
       if (!start?.id || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 5) return;
-      clearTimeout(clickTimer);
-      clickTimer = window.setTimeout(() => latest.current.pick(start.id!), DOUBLE_CLICK_MS);
+      lastPicked = { x: start.x, y: start.y, at: performance.now() };
+      latest.current.pick(start.id);
     };
     const onLeave = () => { setHovered(null); pressed = null; };
-    // The double-click lands on what the second press found, before anything has moved.
-    const onDouble = () => {
-      clearTimeout(clickTimer);
-      if (lastPressed) latest.current.pick(lastPressed);
-    };
     const onLost = (event: Event) => { event.preventDefault(); onUnavailable?.(); };
     const removals: (() => void)[] = [];
     const listen = (type: string, listener: (event: never) => void) => {
@@ -707,7 +706,6 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
     listen('pointerdown', onDown);
     listen('pointerup', onUp);
     listen('pointerleave', onLeave);
-    listen('dblclick', onDouble);
     listen('contextmenu', (event: Event) => event.preventDefault());
     listen('webglcontextlost', onLost);
 
@@ -772,7 +770,6 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
     world.current = { fly, layout, highlight, drawPeople, reframe, setMotion };
     return () => {
       cancelAnimationFrame(frame);
-      clearTimeout(clickTimer);
       observer.disconnect();
       controls.removeEventListener('change', requestRender);
       controls.removeEventListener('start', leaveHome);

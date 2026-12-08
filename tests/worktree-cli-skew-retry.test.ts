@@ -6,12 +6,13 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { defaultChildRun } from '../src/child-runner.js';
 import { prepareWorkerLaunch, type WorkerCommand } from '../src/master/dispatch.js';
-import { saveWorkerProfile, setupMaster } from '../src/master/config.js';
+import { saveWorkerProfile } from '../src/master/config.js';
 import { emptyDaemonState } from '../src/daemon/state.js';
 import { runCycle } from '../src/daemon/cycle.js';
 import { versionSkewMessage } from '../src/cli/context.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
-import { git, gitRepo } from './helpers/git-repo.js';
+import { git } from './helpers/git-repo.js';
+import { installedMaster } from './helpers/installed-master.js';
 import { listen } from './helpers/http-server.js';
 import { workFixture } from './helpers/work-fixture.js';
 import { daemonEffectsFixture, dispatchLauncher, dispatchMasterConfig, dispatchTokens, dispatchWorkerProfile, dispatchWorkItem } from './helpers/dispatch-fixture.js';
@@ -52,16 +53,15 @@ async function controlPlane() {
 }
 
 test('unit:worktree-cli-skew-retry — a worktree step refused for CLI/server commit skew reruns once on the reloaded CLI release; a skew that outlasts it is a host fault with no strike on the item', async () => {
-  const { root } = await gitRepo({ label: 'gy-5353-repo', files: { 'a.txt': 'one\n' }, message: 'one' });
-  git(root, 'remote', 'add', 'origin', 'https://github.com/owner/project.git');
   const { pinned, point } = await install();
   const plane = await controlPlane();
   try {
-    const credentials = await temporaryDirectory('gy-5353-credentials');
+    const { root, credentials } = await installedMaster('gy-5353-repo', {
+      repository: { files: { 'a.txt': 'one\n' }, message: 'one' },
+      input: { url: plane.url, token: dispatchTokens.coordinator, cliPath: pinned },
+    });
     const credential = join(credentials, 'worker.token');
     await writeFile(credential, dispatchTokens.worker, { mode: 0o600 });
-    await setupMaster(root, { url: plane.url, token: dispatchTokens.coordinator, cliPath: pinned, credentialDirectory: credentials },
-      (async () => new Response(JSON.stringify({ actor: { id: 'master', role: 'coordinator' }, repository: 'owner/project', baseBranch: 'main', githubAppId: 1234 }))) as typeof fetch);
     await saveWorkerProfile(root, { name: 'launch', principal: 'worker-a', agentName: 'eng-a', mode: 'launch', kind: 'codex', credentialFile: credential }, async () => ({ actor: { id: 'worker-a', role: 'worker' } }));
     const launchers: string[] = [], released: string[] = [];
     const run: WorkerCommand = (command, args, options) => {

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import type { Figure } from '../../src/architecture/overlays';
 import {
-  DOUBLE_CLICK_MS, FACTORY_ID, LABEL_HEIGHT, hoverCard, isSelected as selected, labelWidth, navigationFor, placeLabels, roadShown, selectedKey, frameBounds, freeRegion,
+  FACTORY_ID, LABEL_HEIGHT, hoverCard, isSelected as selected, labelWidth, navigationFor, placeLabels, roadShown, selectedKey, frameBounds, freeRegion,
   type Box, type MapSelection, type MapZoom, type SceneProps, type TagKind, type TagLabel, type TownBuilding, type View,
 } from './map-town';
 import { FactoryBoard, Hover } from './map-parts';
@@ -23,7 +23,7 @@ const SIGN_HEIGHT = 22;
 const FIGURE_BOX = 13;
 
 /** What a thing on the base answers — a hover, a click, a double-click and the keyboard's focus — in the SVG and on the page's board alike. */
-type Handlers = Record<'onPointerEnter' | 'onPointerLeave' | 'onClick' | 'onDoubleClick' | 'onFocus' | 'onBlur', () => void>;
+type Handlers = Record<'onPointerEnter' | 'onPointerLeave' | 'onFocus' | 'onBlur', () => void> & { onClick: (event: ReactMouseEvent) => void };
 /** The district's colour, for the stylesheet: every part of what stands in the lot is tinted from it. */
 const style = (colour: string): CSSProperties => ({ '--lot': colour } as CSSProperties);
 
@@ -161,13 +161,10 @@ export default function MapScene2D({ town, knowledge, figures, stuck, zoom, sele
   }, [town, view, size, near, hovered, selectedId, scale, waiting, mini, boardSize, room]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const pick = (id: string) => { const next = navigationFor(town, id); onNavigate(next.zoom, next.selection); };
-  // A click selects after a moment in case a second click follows: a double-click flies there instead, once.
-  const clickTimer = useRef<{ timer: number; id: string } | null>(null);
-  useEffect(() => () => clearTimeout(clickTimer.current?.timer ?? 0), []);
+  // A click selects and flies at once; the second click of a double-click (detail > 1) is ignored so the view does not re-pick what moved under the pointer.
   const handlers = (id: string): Handlers => ({
     onPointerEnter: () => setHovered(id), onPointerLeave: () => setHovered(current => current === id ? null : current),
-    onClick: () => { clearTimeout(clickTimer.current?.timer); clickTimer.current = { id, timer: window.setTimeout(() => pick(id), DOUBLE_CLICK_MS) }; },
-    onDoubleClick: () => { clearTimeout(clickTimer.current?.timer); clickTimer.current = null; pick(id); },
+    onClick: event => { if (event.detail <= 1) pick(id); },
     onFocus: () => setHovered(id), onBlur: () => setHovered(current => current === id ? null : current),
   });
   const card = hovered ? hoverCard(town, knowledge, figures, waiting, lineTotal, hovered) : null;

@@ -4,19 +4,16 @@ import { readConfig } from '../model/repository-policy.js';
 // (src/host-shim.ts). A host that drops or turns away a shard has it re-queued elsewhere: capacity, never a fault.
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { availableParallelism, homedir, hostname, tmpdir } from 'node:os';
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { availableParallelism, hostname, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { imageLock, withHostLock } from '../host-lock.js';
 import type { ChildRun } from '../child-runner.js';
 import { shellQuote } from '../shell-quote.js';
-import { allowedCpus } from '../reserved-cpus.js';
 import { hostShimDigest, probeShimVerbs, supportsCheckImages, supportsHeatLimit, supportsNetworkedE2e, supportsRunShardNonce, supportsWarmImageV2, yieldedShareLine } from '../host-shim.js';
 import { benchHost, hostAddCommand, hostBench, hostLoginTarget, probeHost, readHosts, refreshHostHelper, type HostReading as HostProbe } from '../hosts.js';
 import { HostBusyError, HostDroppedError, readyHost, realFreeCores, underHeatLimit, type HostReading } from '../shard-placement.js';
 export * from '../shard-placement.js';
-import { generateTrialVerdictNonce, harnessModules, parseTrialVerdict, trialImage, trialVerdictMissingNonce } from './trial-container.js';
+import { generateTrialVerdictNonce, parseTrialVerdict, trialImage, trialVerdictMissingNonce } from './trial-container.js';
 import { missingImageFault, trialContainerFault, trialHotCelsius } from './trial-load.js';
 import { stateDirectory } from '../install/layout.js';
 import { declaredServe, declaredServeFromText, type TrialE2eCase } from './e2e-trial.js';
@@ -27,6 +24,8 @@ import { machineName, mergeFactories, stripHostAdd } from '../model/machine-load
 import { isMissingSignersUpdateError } from '../model/loop-presence.js';
 import { sendImagePipe, sendInTurn } from './image-send.js';
 import { shardSshSession, type ShardSshSession } from './shard-ssh.js';
+import { catalogImage, errorTail, imageId, localRunner, remainingMs, sendWarmCommitToHosts, shardHosts, sshPipe, warmBase, warmDirectory, warmInUseDirectory, type LocalRun, type ReadHosts } from './remote-shard-images.js';
+export * from './remote-shard-images.js';
 
 export interface RemoteCheckEnd { out: string; status: number; steps: { step: string; ms: number }[] }
 export interface RemoteShardEnd { ok: boolean; out: string; status: number | null; records: string; verdictError?: string }
@@ -34,7 +33,6 @@ export interface RemoteStepEnd { ok: boolean; out: string; status: number | null
 export interface RemoteShardRun { label?: string; at: string; wallMs: number; shards: number; remote: number; /** GY-4964: shards the Lead machine ran because no build machine was ready. */ lead?: number; e2e?: { cases: number; remote: number }; queuedWhileIdle: number; host: string; celsius: number | null; hosts: { name: string; away: boolean; reason?: string; celsius: number | null; limit?: number; freeCores: number }[] }
 export interface HeatFallbackRecord { kind: 'check' | 'shard'; count: number; at: string; hosts: string[] }
 
-export const shardHosts = async () => (await readHosts().catch(() => [])).map(host => host.target);
 export const isOverloadedHost = (reading: HostReading) => !reading.away && reading.cores > 0 && reading.busy > reading.cores;
 export const overloadedHostReason = (reading: HostReading) => `overloaded (load ${reading.busy} on ${reading.cores} cores)`;
 export const hostNotReadyReason = (reading: HostReading) => reading.away ? reading.reason ?? 'away'
@@ -44,7 +42,6 @@ const isHotHost = (reading: HostReading) => !reading.away && !underHeatLimit(rea
 // GY-5062: a catalog shard's `{budget}` ends this long before the coordinator's kill of its run, so its records come back.
 export const shardReportMs = 60_000;
 export const remoteCleanMs = 30_000, heatRereadDelayMs = 10_000, remoteShardSilenceMs = 3 * 60_000, remoteSelectionTimeoutMs = 5 * 60_000, remoteHostBusyThreshold = 0.25, staleHostReadingMs = 10 * 60_000;
-const errorDetail = (error: unknown) => `${String((error as { stderr?: unknown } | null)?.stderr ?? '')}\n${(error as { message?: string } | null)?.message ?? String(error)}`;
 const formatSilenceDuration = (ms: number) => ms >= 60_000 ? `${(ms / 60_000).toFixed(1)} min` : `${(ms / 1_000).toFixed(1)}s`;
 /** GY-5049: a timed-out remote shard's filed detail names the bound (and a stderr tail), not the printf request.
  *  GY-5132: it still says `timedOut` and carries the run's output, as the runner's error it replaces did: a trial reads both to
@@ -130,150 +127,15 @@ export async function readShardHosts(targets: readonly string[], run: ChildRun, 
 
 export { shardSshSession, type ShardSshSession } from './shard-ssh.js';
 
-type LocalRun = (command: string, args: string[]) => Promise<string>;
-const remainingMs = (deadline: number) => Math.max(1_000, deadline - Date.now());
-const localRunner = (run: ChildRun, deadline: number): LocalRun => async (command, args) => String(await run(command, args, { timeoutMs: remainingMs(deadline) })).trim();
-const imageId = (local: LocalRun, image: string) => local('docker', ['image', 'inspect', '--format', '{{.Id}}', image]);
-const hasImage = (local: LocalRun, image: string) => imageId(local, image).then(() => true, () => false);
-const listWarmImages = async (local: LocalRun) => (await local('docker', ['images', 'mainworks-warm', '--format', '{{.Repository}}:{{.Tag}}']).catch(() => '')).split('\n').map(line => line.trim()).filter(Boolean);
-const sshPipe = (source: string, words: readonly string[], verb: string, pipefail = true) => `${pipefail ? 'set -o pipefail 2>/dev/null; ' : ''}${source} | ${['ssh', ...words, verb].map(shellQuote).join(' ')}`;
-type ReadHosts = (targets: readonly string[], transport: ShardSshSession) => Promise<HostReading[]>;
+/** Build the commit's warm image here and send it to every ready host (remote-shard-images.ts), reading hosts as a trial does. */
+export const warmCommitOnHosts = (input: Omit<Parameters<typeof sendWarmCommitToHosts>[0], 'read'> & { read?: ReadHosts }) =>
+  sendWarmCommitToHosts({ ...input, read: input.read ?? ((targets, transport) => readShardHosts(targets, input.run, availableParallelism(), transport)) });
+
 const readRemoteHosts = async (targets: readonly string[], run: ChildRun, transport: ShardSshSession, read?: ReadHosts, hostsFile?: string) =>
   (await (read ? read(targets, transport) : readShardHosts(targets, run, availableParallelism(), transport, hostsFile))).slice(1);
 const lastLine = (out: string) => out.trim().split('\n').at(-1) ?? '';
-const errorTail = (error: unknown, limit = 300) => {
-  const detail = error as { stderr?: unknown; message?: string } | null;
-  return (String(detail?.stderr ?? '').trim() || String(detail?.message ?? error)).slice(-limit);
-};
 
 export const mirrorName = (root: string) => `${createHash('sha1').update(root).digest('hex').slice(0, 8)}-${basename(root).replace(/[^A-Za-z0-9._-]/g, '-')}`.slice(0, 100);
-const warmDepsDirectory = '/home/node/deps', warmDirectory = '/home/node/warm', warmCompileCacheDirectory = `${warmDirectory}/compile-cache`;
-const warmBuildDockerFlags = () => `--user 1000:1000 --cap-drop=ALL --security-opt=no-new-privileges${allowedCpus() ? ` --cpuset-cpus=${allowedCpus()}` : ''}`;
-const warmDatabaseChecks = [
-  { command: 'postgres --version', script: '"$bin/postgres" --version' },
-  { command: 'postgres start-and-stop', script: 'd=$(mktemp -d) && "$bin/initdb" -D "$d/data" -U check --auth=trust --no-sync >/dev/null && "$bin/pg_ctl" -D "$d/data" -o "-c listen_addresses= -k $d" -w -t 60 start >/dev/null && "$bin/pg_ctl" -D "$d/data" -w stop >/dev/null' },
-].map(check => ({ ...check, script: `bin=; for d in ${warmDepsDirectory}/node_modules/@embedded-postgres/*/native/bin /deps/node_modules/@embedded-postgres/*/native/bin; do if [ -x "$d/postgres" ]; then bin=$d; fi; done; [ -n "$bin" ] || exit 0; ${check.script}` }));
-
-const commitWarmContainer = (local: LocalRun, args: string[]) => withHostLock(imageLock, async () => {
-  try { await local('docker', ['commit', ...args]); }
-  catch (error) { if (!/\bNotFound\b.*\blease does not exist\b|\blease does not exist\b.*\bnot found\b/i.test(errorDetail(error))) throw error; await local('docker', ['commit', ...args]); }
-}, { holder: 'a warm test image commit' });
-
-async function runBuildContainer(local: LocalRun, prefix: string, baseImage: string, stdinCmd: string, script: string, commit: (name: string) => Promise<void>) {
-  const name = `${prefix}-${randomUUID().slice(0, 8)}`;
-  try {
-    await local('sh', ['-c', `set -o pipefail 2>/dev/null; ${stdinCmd} | docker run -i --name ${name} ${warmBuildDockerFlags()} --entrypoint /bin/sh ${shellQuote(baseImage)} -c ${shellQuote(script)}`]);
-    await commit(name);
-  } finally { await local('docker', ['rm', '-f', name]).catch(() => {}); }
-}
-
-async function commitCheckedWarmImage(local: LocalRun, name: string, tag: string, changes: string[] = []) {
-  const candidate = `mainworks-warm-check:${randomUUID().slice(0, 12)}`;
-  await commitWarmContainer(local, [...changes, name, candidate]);
-  try {
-    for (const check of warmDatabaseChecks) await local('docker', ['run', '--rm', '--name', `${name}-check`, ...warmBuildDockerFlags().split(' '), '--entrypoint', '/bin/sh', candidate, '-c', check.script])
-      .catch(error => { throw new Error(`the new warm image failed \`${check.command}\`, so it was not used: ${errorTail(error)}`); });
-    await local('docker', ['tag', candidate, tag]);
-  } finally { await local('docker', ['image', 'rm', candidate]).catch(() => {}); }
-}
-
-export const warmImageTag = (digest: string, lockHash: string, commit?: string) =>
-  `mainworks-warm:${digest.replace(/^sha256:/, '').slice(0, 12)}-${lockHash.slice(0, 12)}${commit ? `-${commit.slice(0, 12)}` : ''}`;
-const warmTagCommit = (tag: string) => /^mainworks-warm:[0-9a-f]{12}-(?:[0-9a-f]{12}|none)-([0-9a-f]{12})$/.exec(tag)?.[1] ?? null;
-
-export async function warmImagesInUse(directory = warmInUseDirectory()): Promise<Set<string>> {
-  const inUse = new Set<string>();
-  for (const name of await readdir(directory).catch(() => [] as string[])) {
-    const [tag, pid] = name.split('.'), alive = (() => { try { process.kill(Number(pid), 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; } })();
-    if (alive) inUse.add(`mainworks-warm:${tag}`); else await rm(join(directory, name), { force: true });
-  }
-  return inUse;
-}
-
-async function pruneWarmImageFamily(tag: string, local: LocalRun) {
-  const family = tag.slice(0, tag.lastIndexOf('-') + 1), inUse = await warmImagesInUse();
-  for (const image of (await listWarmImages(local)).filter(image => image.startsWith(family) && image !== tag).slice(1)) if (!inUse.has(image)) await local('docker', ['image', 'rm', image]).catch(() => {});
-}
-
-/** GY-3932: recreate embedded-postgres native symlinks skipped by `npm ci --ignore-scripts`. */
-export const linkNativeLibraries = `node -e 'const fs = require("fs"), path = require("path"), root = "node_modules/@embedded-postgres";
-for (const name of fs.existsSync(root) ? fs.readdirSync(root) : []) {
-  const dir = path.join(root, name), list = path.join(dir, "native", "pg-symlinks.json");
-  for (const link of fs.existsSync(list) ? JSON.parse(fs.readFileSync(list, "utf8")) : []) try { fs.symlinkSync(path.basename(link.source), path.join(dir, link.target)); } catch {}
-}'`;
-export const warmLockHash = (lock: string) => createHash('sha256').update(lock).update('\nnative-links').digest('hex');
-const lockfileHash = (local: LocalRun, root: string, commit: string) => local('git', ['-C', root, 'show', `${commit}:package-lock.json`]).catch(() => null).then(lock => ({ lock, hash: lock === null ? 'none' : warmLockHash(lock) }));
-
-const buildingWarmImages = new Map<string, Promise<{ tag: string; built: boolean }>>();
-export async function ensureWarmImage(input: { root: string; commit: string; image: string; run: ChildRun; deadline: number; v1?: boolean }): Promise<{ tag: string; built: boolean }> {
-  const local = localRunner(input.run, input.deadline), digest = await imageId(local, input.image);
-  const { lock, hash } = await lockfileHash(local, input.root, input.commit), tag = warmImageTag(digest, hash, input.v1 ? undefined : input.commit);
-  if (await hasImage(local, tag)) return { tag, built: false };
-  if (buildingWarmImages.has(tag)) return buildingWarmImages.get(tag)!;
-  const build = withHostLock(imageLock, async (): Promise<{ tag: string; built: boolean }> => {
-    if (await hasImage(local, tag)) return { tag, built: false };
-    const hasBuiltEntry = !input.v1 && await local('git', ['-C', input.root, 'cat-file', '-e', `${input.commit}:bin/built-entry.mjs`]).then(() => true, () => false);
-    const installDeps = `npm ci --ignore-scripts --no-audit --no-fund >/dev/null && ${linkNativeLibraries}`;
-    const linkDeps = `([ -w /deps ] && ln -sfn ${warmDepsDirectory}/node_modules /deps/node_modules || true)`;
-    const archive = `git -C ${shellQuote(input.root)} archive ${shellQuote(input.commit)}${input.v1 ? ' package.json package-lock.json' : ''}`;
-    const script = input.v1
-      ? `mkdir -p ${warmDepsDirectory} && cd ${warmDepsDirectory} && tar -xf - && HOME=/tmp ${installDeps} && ${linkDeps}`
-      : [
-        'set -e', 'export HOME=/tmp',
-        `mkdir -p ${warmDepsDirectory} ${warmDirectory}/build ${warmDirectory}/dist ${warmCompileCacheDirectory}`,
-        `cd ${warmDirectory}/build && tar -xf -`,
-        `if [ -f package-lock.json ]; then cp package.json package-lock.json ${warmDepsDirectory}/ && (cd ${warmDepsDirectory} && ${installDeps}) && ln -s ${warmDepsDirectory}/node_modules ${warmDirectory}/build/node_modules && ln -s ${warmDepsDirectory}/node_modules ${warmDirectory}/node_modules && ${linkDeps}; fi`,
-        `if [ -f bin/built-entry.mjs ] && [ -d node_modules ]; then node bin/built-entry.mjs && mv dist/cli.mjs ${warmDirectory}/dist/cli.mjs && mv dist/server.mjs ${warmDirectory}/dist/server.mjs && ln -s ${warmDirectory}/dist/cli.mjs dist/cli.mjs && ln -s ${warmDirectory}/dist/server.mjs dist/server.mjs && printf '%s\\n' ${shellQuote(input.commit)} > ${warmDirectory}/commit && chmod -R a+rX ${warmDirectory} && chmod 777 ${warmCompileCacheDirectory} && NODE_COMPILE_CACHE=${warmCompileCacheDirectory} node ${warmDirectory}/dist/cli.mjs --help >/dev/null; fi`,
-        `rm -rf ${warmDirectory}/build`,
-      ].join(' && ');
-    const changes = (input.v1 ? [`MAINWORKS_DEPS_DIR=${warmDepsDirectory}`] : [`MAINWORKS_WARM_DIR=${warmDirectory}`, `MAINWORKS_DEPS_DIR=${warmDepsDirectory}`, `NODE_COMPILE_CACHE=${warmCompileCacheDirectory}`]).flatMap(env => ['--change', `ENV ${env}`]);
-    if (lock === null && !hasBuiltEntry) await local('docker', ['tag', input.image, tag]);
-    else await runBuildContainer(local, 'mainworks-warm', input.image, archive, script, name => commitCheckedWarmImage(local, name, tag, changes));
-    if (!input.v1) await pruneWarmImageFamily(tag, local);
-    return { tag, built: true };
-  }, { holder: 'a warm test image build' });
-  buildingWarmImages.set(tag, build);
-  try { return await build; } finally { buildingWarmImages.delete(tag); }
-}
-
-type WarmInput = { root: string; sha: string; baseTip?: string; image: string; run: ChildRun; deadline: number };
-/** GY-4512: the one warm-image choice: v1 hosts get the lockfile image; v2 picks the base tip's (or an ancestor's) image unless `select` is off. */
-const warmBase = async (input: WarmInput, version: 'v1' | 'v2', select = true) => version === 'v2' && select ? selectWarmImage(input) : (await ensureWarmImage({ ...input, commit: input.sha, v1: version === 'v1' })).tag;
-
-async function selectWarmImage(input: WarmInput): Promise<string> {
-  const local = localRunner(input.run, input.deadline), digest = await imageId(local, input.image);
-  const { lock, hash } = await lockfileHash(local, input.root, input.sha), prefix = warmImageTag(digest, hash);
-  if (input.baseTip && await hasImage(local, warmImageTag(digest, hash, input.baseTip))) return warmImageTag(digest, hash, input.baseTip);
-  const existing = (await listWarmImages(local)).filter(tag => tag.startsWith(`${prefix}-`));
-  for (const tag of existing) {
-    const commit = warmTagCommit(tag);
-    if (commit && await local('git', ['-C', input.root, 'merge-base', '--is-ancestor', commit, input.baseTip ?? input.sha]).then(() => true, () => false)) return tag;
-  }
-  if (existing.length) return existing[0]!;
-  const commit = input.baseTip && (await lockfileHash(local, input.root, input.baseTip)).lock === lock ? input.baseTip : input.sha;
-  return (await ensureWarmImage({ root: input.root, commit, image: input.image, run: input.run, deadline: input.deadline })).tag;
-}
-
-export async function warmCommitOnHosts(input: { root: string; commit: string; image?: string; hosts?: readonly string[]; read?: ReadHosts; run: ChildRun; deadline?: number }): Promise<{ tag: string; built: boolean; pushed: string[]; failed: { host: string; reason: string }[] }> {
-  const deadline = input.deadline ?? Date.now() + 10 * 60_000, image = input.image ?? trialImage();
-  const built = await ensureWarmImage({ root: input.root, commit: input.commit, image, run: input.run, deadline });
-  const targets = input.hosts ? [...input.hosts] : await shardHosts();
-  if (!targets.length) return { ...built, pushed: [], failed: [] };
-  const transport = shardSshSession(input.run), pushed: string[] = [], failed: { host: string; reason: string }[] = [];
-  let v1Tag: Promise<string> | null = null;
-  try {
-    const readings = await readRemoteHosts(targets, input.run, transport, input.read);
-    await Promise.all(readings.filter(reading => !reading.away).map(async ({ name, verbs }) => {
-      try {
-        const tag = supportsWarmImageV2(verbs) ? built.tag : await (v1Tag ??= warmBase({ root: input.root, sha: input.commit, image, run: input.run, deadline }, 'v1'));
-        await transport.session(name, words => sendInTurn(name, () => sendImagePipe(input.run, s => sshPipe(s, words, `receive-image ${tag}`), `docker save ${shellQuote(tag)}`, remainingMs(deadline)))); pushed.push(name);
-      } catch (error) { failed.push({ host: name, reason: (error instanceof Error ? error.message : String(error)).slice(-300) }); }
-    }));
-  } finally { await transport.close(); }
-  return { ...built, pushed, failed };
-}
-
-export const warmInUseDirectory = (home = homedir()) => join(home, '.mainworks', 'warm-in-use');
 
 /** GY-4198: abort a remote shard that goes silent with no CPU activity for `silenceMs`, so it reruns elsewhere; GY-5238: bench its host only if its probe fails. */
 function watchShardSilence(target: string, id: number, silenceMs: number, pollMs: number, readHost: (target: string) => Promise<HostReading | null>, signal?: AbortSignal, hostsFile?: string, onLog?: (line: string) => void) {
@@ -528,19 +390,6 @@ export function zeroRemoteShareAttention(runs: readonly RemoteShardRun[], probes
   return [{ subject: 'remote shards', text: `The last two merge trials (${previous.shards} and ${latest.shards} shards) placed 0 shards on ready hosts: ${detail}`, next: 'Inspect the host helper and placement reason above; this clears on the next merge trial that runs a shard remotely' }];
 }
 
-async function catalogImage(input: { root: string; commit: string; baseTip?: string; image: string; run: ChildRun; deadline: number; version: 'v1' | 'v2' }): Promise<string> {
-  const local = localRunner(input.run, input.deadline), warm = await warmBase({ ...input, sha: input.commit }, input.version, Boolean(input.baseTip));
-  const source = fileURLToPath(new URL('../..', import.meta.url)), release = await local('git', ['-C', source, 'rev-parse', 'HEAD']).catch(() => randomUUID());
-  const key = createHash('sha256').update(`${await imageId(local, input.image)}\n${release}`).digest('hex'), { hash } = await lockfileHash(local, input.root, input.commit);
-  const tag = warmImageTag(key, hash, input.version === 'v1' ? undefined : warmTagCommit(warm) ?? input.commit);
-  return withHostLock(imageLock, async () => {
-    if (await hasImage(local, tag)) return tag;
-    const tar = `tar -cf - -C ${shellQuote(source)} src bin scripts/e2e-shard.mjs package.json -C ${shellQuote(dirname(harnessModules))} ${shellQuote(basename(harnessModules))}`;
-    await runBuildContainer(local, 'mainworks-catalog', warm, tar, `mkdir -p ${warmDirectory}/harness && tar -xf - -C ${warmDirectory}/harness && chmod -R a+rX ${warmDirectory}/harness`, name => commitWarmContainer(local, ['--change', `ENV MAINWORKS_WARM_DIR=${warmDirectory}`, name, tag]));
-    await pruneWarmImageFamily(tag, local);
-    return tag;
-  }, { holder: 'a warm catalog image build' });
-}
 
 const catalogHarness = `\${MAINWORKS_WARM_DIR:-${warmDirectory}}/harness`;
 export async function catalogHosts(input: { withHostStep?: HostStep; root: string; commit: string; baseTip?: string; run: ChildRun; deadline: number; screenshots?: boolean; keepGoing?: boolean; image?: string; hosts?: readonly string[]; read?: ReadHosts; heatRereadMs?: number; heatSleep?: (ms: number) => Promise<void>; signal?: AbortSignal; onLog?: (line: string) => void }) {

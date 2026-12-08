@@ -1,5 +1,7 @@
 // Concern: the merge writer's local observation (GY-1523) — a submitted head read from the coordinator's own object store, never from GitHub.
 import { configFiles } from '../model/repository-policy.js';
+import { landingBranchFor } from '../model/project-applications.js';
+import { parseProjectDelivery, projectDelivery } from '../model-boundary/project-applications.js';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { demand, type Observation } from '../model.js';
@@ -15,6 +17,29 @@ export interface GitResult { status: number | null; stdout: string; stderr: stri
 export type GitRunner = (args: readonly string[], options?: { timeoutMs?: number }) => Promise<GitResult>;
 /** The install's checkout: the directory the control plane reads submitted heads from, where nothing is pushed and a head is reached by its commit (GY-3599). */
 export const checkoutRoot = () => setting('REPOSITORY_ROOT') ?? process.cwd();
+
+/** Resolve the branch approved merges land on (delivery.integrationBranch when configured, else `baseBranch`). */
+export async function resolveLandingBranch(git: GitRunner | null | undefined, baseBranch: string, options: { existingOnly?: boolean } = {}): Promise<string> {
+  let landing: string | null = null;
+  if (git) {
+    for (const file of configFiles) {
+      const shown = await git(['show', `refs/remotes/origin/${baseBranch}:${file}`]);
+      if (shown.status === 0 && shown.stdout.trim()) {
+        try { landing = landingBranchFor(baseBranch, parseProjectDelivery(shown.stdout, file).integrationBranch); break; }
+        catch { /* fall through to process delivery */ }
+      }
+    }
+  }
+  landing ??= landingBranchFor(baseBranch, projectDelivery().delivery?.integrationBranch);
+  if (options.existingOnly && landing !== baseBranch && git) {
+    const remote = await git(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${landing}`]);
+    if (remote.status !== 0) {
+      const local = await git(['rev-parse', '--verify', '--quiet', `refs/heads/${landing}`]);
+      if (local.status !== 0) return baseBranch;
+    }
+  }
+  return landing;
+}
 
 /** The default runner: `git -C root`, the coordinator checkout the control plane serves from. */
 export function gitRunnerFor(root: string): GitRunner {

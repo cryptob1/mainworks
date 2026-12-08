@@ -141,6 +141,18 @@ export async function webglRefusedAtFirstAsk(context: BrowserContext) {
   });
 }
 
+/**
+ * GY-5379: delays any timer scheduled with `DOUBLE_CLICK_MS` past Playwright's default 5s expect window,
+ * reproducing a stalled/throttled click timer on a loaded host without loading the host or lengthening timeouts.
+ */
+export async function clickTimerDelayed(context: BrowserContext, doubleClickMs: number) {
+  await context.addInitScript((targetMs: number) => {
+    const original = window.setTimeout.bind(window);
+    window.setTimeout = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) =>
+      original(handler, timeout === targetMs ? 6000 : timeout, ...args)) as typeof window.setTimeout;
+  }, doubleClickMs);
+}
+
 /** One building in the scene, in either view. */
 export const building = (page: Page, id: string): Locator => page.locator(`[data-map-canvas] [data-building="${id}"]`);
 

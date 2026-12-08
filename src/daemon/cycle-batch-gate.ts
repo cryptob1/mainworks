@@ -278,11 +278,19 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
   const countNonBlankLines = (commit: string, directory: string) => git(['grep', '-I', '-c', '[^[:space:]]', commit, '--', directory]).then(
     out => lines(out).reduce((total, line) => total + (Number(line.slice(line.lastIndexOf(':') + 1)) || 0), 0),
     error => { if ((error as { status?: unknown })?.status === 1) return 0; throw error; });
+  // GY-3199: only the install gating Mainworks itself publishes refs/mainworks/verified; GY-5364: any repository with delivery.integrationBranch fast-forwards its base branch on every verified commit.
+  const pushVerified = reads.gate?.repository.toLowerCase() === mainworksRepository && reads.pushVerified ? reads.pushVerified : null;
+  const fastForwardBase = reads.fastForwardBase ?? null;
+  const publish = fastForwardBase || pushVerified
+    ? async (commit: string) => {
+        if (fastForwardBase) await fastForwardBase(commit);
+        if (pushVerified) await pushVerified(commit);
+      }
+    : undefined;
   return {
     now: reads.now,
     fetch: reads.fetch,
-    // GY-3199: only the install gating Mainworks itself publishes the verified ref; every other install's gate verifies another repository, whose verified commits no control plane follows.
-    ...(reads.gate?.repository.toLowerCase() === mainworksRepository && reads.pushVerified ? { publish: (commit: string) => reads.pushVerified!(commit) } : {}),
+    ...(publish ? { publish } : {}),
     codeSize: async commit => {
       const source = await countNonBlankLines(commit, 'src');
       const tests = await countNonBlankLines(commit, 'tests');

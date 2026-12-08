@@ -4,7 +4,7 @@ import { stableJson } from '../model/stable-json.js';
 import { save, eventWorkSql } from '../store.js';
 import { requireCurrent, currentCarry, refreshedCarriedApproval, demand } from '../model.js';
 import type { CarriedApproval, Principal, Work, Observation } from '../model.js';
-import { gitRunnerFor, observeHead as observeLocalHead } from '../merge-writer/local-observation.js';
+import { gitRunnerFor, observeHead as observeLocalHead, resolveLandingBranch } from '../merge-writer/local-observation.js';
 import { sameObservationInputs } from '../model/observation-save.js';
 import { clearContainedFailures } from '../model/contained-step.js';
 import { observeHead } from '../model/attempt-bound.js';
@@ -63,7 +63,8 @@ export async function observeSubmittedHead(engine: Engine, actor: Principal, id:
   if (!work.lease || work.lease.owner !== actor.id || work.lease.epoch !== data.epoch) return null;
   if (engine.gitRunner === undefined) engine.gitRunner = gitRunnerFor(setting('REPOSITORY_ROOT') ?? process.cwd());
   demand(engine.gitRunner, 'The control plane has no checkout to read a submitted head from; a head submission needs the merge writer checkout', 503);
-  return observeLocalHead(engine.gitRunner, { head: data.head, base: engine.baseBranch, branch: workspace.branch, author: actor.id });
+  const base = await resolveLandingBranch(engine.gitRunner, engine.baseBranch, { existingOnly: true });
+  return observeLocalHead(engine.gitRunner, { head: data.head, base, branch: workspace.branch, author: actor.id });
 }
 /**
  * Observe a candidate head from the local Git repository checkout in control-plane mode.
@@ -72,9 +73,10 @@ export async function observeControlPlaneCandidate(engine: Engine, work: Work): 
   if (!work.candidate) return null;
   if (engine.gitRunner === undefined) engine.gitRunner = gitRunnerFor(setting('REPOSITORY_ROOT') ?? process.cwd());
   if (!engine.gitRunner) return null;
+  const base = await resolveLandingBranch(engine.gitRunner, engine.baseBranch, { existingOnly: true });
   const observation = await observeLocalHead(engine.gitRunner, {
     head: work.candidate.sha,
-    base: engine.baseBranch,
+    base,
     branch: work.candidate.branch,
     author: work.candidate.author,
   });

@@ -21,6 +21,7 @@ import type { PreviewCaseRun } from '../merge-writer/served-previews.js';
 import type { RelandInput } from '../merge-writer/serve-revert.js';
 import { heavyJobsDirectory, readHeavyDrain, slotsDirectoryVariable, testMergeLabel, waitStep, withHeavyJob, withTrialHeavyJob, type HeavyDrain } from '../master/verification-slots.js';
 import { adoptTrialRun, launchTrialRun, stopTrialRun, trialRunsDirectory, type TrialRunHandle, type TrialRunRequest } from '../merge-writer/trial-run.js';
+import { landingBranchFor } from '../model/project-applications.js';
 import { loadProjectDelivery } from '../model-boundary/project-applications.js';
 import { gateFailedNamingNoTest, gateRecordPath, readGateRecord } from '../batch-gate.js';
 import { afterGateRevert, gatePushHold, notePushHeld } from './gate-revert-hold.js';
@@ -55,6 +56,8 @@ export interface MergeWriterReads extends MergePorts {
   recordCaseRun?(id: string, body: unknown, idempotencyKey: string): Promise<unknown>;
   gate?: { root: string; repository: string; environments?: ReturnType<typeof import('../app-environments.js').environmentLifecycle>; previews?(commit: string): Promise<PreviewCaseRun[]>; onboarding?(commit: string): Promise<import('../onboarding-time.js').OnboardingRun>; slots?: string; warmImage?(commit: string): Promise<unknown>; deploy?(commit: string): Promise<import('../deploy-commands.js').DeployAttempt>; catalogHosts?(commit: string, deadline: number): Promise<{ hosts: import('../merge-writer/remote-shards.js').HostReading[]; run(host: string, index: number, cases: readonly string[]): Promise<import('../merge-writer/e2e-trial.js').TrialE2eCase[]>; close(): Promise<void> }> };
   pushVerified?(commit: string): Promise<void>;
+  /** GY-5364: fast-forward the base branch (e.g. main) to a batch-gate-verified integration commit. */
+  fastForwardBase?(commit: string): Promise<void>;
   pushReleaseTag?(commit: string): Promise<string>;
   githubRateLimit?(): Promise<GithubRateLimit | null>;
   launchTrialRun?(request: TrialRunRequest): TrialRunHandle;
@@ -111,18 +114,30 @@ export function mergeWriterReads(config: Pick<MasterConfig, 'baseBranch' | 'run'
   const hidden = trialHiddenPaths(settings.tokenFile ?? settings.deployKeyFile, options.environment);
   // GY-3220, GY-3269: with a token or the gh login the merge writer alone fetches and pushes over the repository's https URL; origin stays SSH.
   const remote = mergeWriterRemote(config.repository, settings, options.environment);
-  const base = config.baseBranch, ref = `refs/remotes/origin/${base}`;
-  const tip = async () => {
-    const sha = (await git('rev-parse', '--verify', '--quiet', `${ref}^{commit}`)).trim().toLowerCase();
-    if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`The coordinator checkout holds no ${ref} to merge onto`);
+  const base = config.baseBranch;
+  const landing = landingBranchFor(base, loadProjectDelivery({}, root).integrationBranch);
+  const hasIntegration = landing !== base;
+  const ref = `refs/remotes/origin/${landing}`;
+  const tipFor = async (branchRef: string) => {
+    const sha = (await git('rev-parse', '--verify', '--quiet', `${branchRef}^{commit}`)).trim().toLowerCase();
+    if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`The coordinator checkout holds no ${branchRef} to merge onto`);
     return sha;
   };
+  const tip = () => tipFor(ref);
   // GY-4070: a git call spends the GitHub API limit when it carries the token: with a token or the gh login every remote call
   // does; with the deploy key alone a push never does, and a fetch only when origin is GitHub over https (the credential helper's token).
   const tokenRemote = !!(settings.tokenFile || settings.pushAuth);
   let githubHttpsOrigin: Promise<boolean> | undefined;
   const counted = async (source: GithubCallSource, carriesToken: boolean | Promise<boolean>) => {
     if (options.github && await carriesToken) await githubCall(options.github.state.github, source, { sharePercent: config.run.githubCallSharePercent, now: options.now, sleep: options.github.sleep });
+  };
+  const fetchBranch = async (branch: string) => {
+    const branchRef = `refs/remotes/origin/${branch}`;
+    // `git remote get-url` names the URL a fetch of origin uses (its insteadOf rewrites applied) and reaches no remote.
+    await counted('observation', tokenRemote || (githubHttpsOrigin ??= git('remote', 'get-url', 'origin').then(url => isGithubHttps(url.trim()), () => false)));
+    if (tokenRemote) await gitAs(['fetch', '--no-tags', remote, `+refs/heads/${branch}:${branchRef}`], pushEnvironment(settings, options.environment));
+    else await git('fetch', '--no-tags', 'origin', branch);
+    return tipFor(branchRef);
   };
   // A release publication (the verified ref, a release tag) pushed with the deploy key alone, like every other push.
   const publish = async (refspec: string) => {
@@ -134,14 +149,19 @@ export function mergeWriterReads(config: Pick<MasterConfig, 'baseBranch' | 'run'
     ? readFile(settings.tokenFile, 'utf8').then(text => text.trim() || null, () => null)
     : Promise.resolve(run('gh', ['auth', 'token'], { timeoutMs: 15_000 })).then(text => text.trim() || null, () => null);
   return {
-    baseBranch: base, parallel: settings.parallel, now: options.now ?? Date.now, record: options.record, drain: () => readHeavyDrain(heavyJobsDirectory()), ...(options.hold ? { hold: options.hold } : {}),
+    baseBranch: landing, parallel: settings.parallel, now: options.now ?? Date.now, record: options.record, drain: () => readHeavyDrain(heavyJobsDirectory()), ...(options.hold ? { hold: options.hold } : {}),
     git: (args, env) => gitAs(args, env),
     fetch: async () => {
-      // `git remote get-url` names the URL a fetch of origin uses (its insteadOf rewrites applied) and reaches no remote.
-      await counted('observation', tokenRemote || (githubHttpsOrigin ??= git('remote', 'get-url', 'origin').then(url => isGithubHttps(url.trim()), () => false)));
-      if (tokenRemote) await gitAs(['fetch', '--no-tags', remote, `+refs/heads/${base}:${ref}`], pushEnvironment(settings, options.environment));
-      else await git('fetch', '--no-tags', 'origin', base);
-      return tip();
+      if (!hasIntegration) return fetchBranch(base);
+      try { return await fetchBranch(landing); }
+      catch (error) {
+        if (!/couldn't find remote ref|remote ref .* does not exist/i.test(output(error))) throw error;
+        // Bootstrap the integration branch from baseBranch on first use when origin does not hold it yet.
+        const baseTip = await fetchBranch(base);
+        await counted('other', tokenRemote);
+        await run('git', ['-C', root, 'push', `--force-with-lease=refs/heads/${landing}:`, remote, `${baseTip}:refs/heads/${landing}`], { env: pushEnvironment(settings, options.environment) });
+        return fetchBranch(landing);
+      }
     },
     // The head itself when its first-parent chain holds the tip (main fast-forwards), else the merge commit `Merge GY-N: <title>`.
     merge: async (head, baseTip, item) => {
@@ -159,11 +179,21 @@ export function mergeWriterReads(config: Pick<MasterConfig, 'baseBranch' | 'run'
     // Only git's own stale-lease wording is a rejection the executor re-reads the tip for; a remote's refusal (a branch rule, a hook) or a transport failure is thrown as it came, with git's stderr in the message (GY-2940).
     push: async (mergeSha, baseTip) => {
       await counted('other', tokenRemote);
-      try { await run('git', ['-C', root, ...pushArgs(base, baseTip, mergeSha, remote)], { env: pushEnvironment(settings, options.environment) }); return 'pushed'; }
+      try { await run('git', ['-C', root, ...pushArgs(landing, baseTip, mergeSha, remote)], { env: pushEnvironment(settings, options.environment) }); return 'pushed'; }
       catch (error) { if (staleLeaseRejection(output(error))) return 'rejected'; throw pushFailureWithStderr(error); }
     },
     // GY-3199: the batch gate's own publication, the verified commit at refs/mainworks/verified.
     pushVerified: commit => publish(`${commit}:${mainworksVerifiedRef}`),
+    ...(hasIntegration ? {
+      fastForwardBase: async (commit: string) => {
+        const currentBase = await fetchBranch(base);
+        if (currentBase === commit.toLowerCase()) return;
+        const ancestor = await gitAs(['merge-base', '--is-ancestor', currentBase, commit]).then(() => true, () => false);
+        if (!ancestor) throw new Error(`Cannot fast-forward ${base} (${currentBase.slice(0, 12)}) to ${commit.slice(0, 12)}: ${base} is not an ancestor of ${commit.slice(0, 12)}`);
+        await publish(`${commit}:refs/heads/${base}`);
+        await fetchBranch(base).catch(() => null);
+      },
+    } : {}),
     pushReleaseTag: async commit => {
       const tag = `v${publishedVersion(commit, new Date(Number((await git('show', '-s', '--format=%ct', commit)).trim()) * 1000))}`;
       await publish(`${commit}:refs/tags/${tag}`);
@@ -233,7 +263,7 @@ export function sharedTurns(state: DaemonState, reads: MergeWriterReads, options
     if (gatePushHold(state)) await afterGateRevert(state, (await reads.git?.(['log', '-1', '--format=%s', sha]).catch(() => ''))?.trim() || sha.slice(0, 12));
     return push(sha, baseTip);
   };
-  return { ...reads, fetch: serial(reads.fetch), merge: serial(reads.merge), push: waiting, ...(reads.pushVerified ? { pushVerified: serial(reads.pushVerified) } : {}) };
+  return { ...reads, fetch: serial(reads.fetch), merge: serial(reads.merge), push: waiting, ...(reads.pushVerified ? { pushVerified: serial(reads.pushVerified) } : {}), ...(reads.fastForwardBase ? { fastForwardBase: serial(reads.fastForwardBase) } : {}) };
 }
 
 /** How long an in-flight position's step has run on the cycle's clock; null when it names no moment. */

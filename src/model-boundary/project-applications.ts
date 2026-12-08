@@ -31,6 +31,9 @@ export const applicationSchema = z.preprocess(
   value => value && typeof value === 'object' && !Array.isArray(value) && !('kind' in value) ? { ...value, kind: 'external' } : value,
   z.discriminatedUnion('kind', [staticApplicationSchema, composeApplicationSchema, nodeApplicationSchema, externalApplicationSchema]));
 
+const integrationBranchName = z.string().trim().min(1).max(200)
+  .refine(name => !name.startsWith('/') && !name.endsWith('/') && !name.startsWith('-') && !name.includes('..') && !name.includes('@{') && !/[\s~^:?*[\]\\\u0000-\u001f]/.test(name), 'An integration branch is a valid git branch name');
+
 /** The fields `delivery` gains for the rapid path; every one optional, so a policy committed before them still parses. */
 export const projectDeliveryShape = {
   /** `local`: a change whose bound cases need an application is previewed on this host; `off`: none is. */
@@ -38,11 +41,13 @@ export const projectDeliveryShape = {
   candidateMaxChanges: z.number().int().min(1).max(maxCandidateChanges).optional(),
   /** Whether a promotion counts only once the exact live release is verified. */
   productionVerification: z.boolean().optional(),
+  /** Optional integration branch (GY-5364): approved work lands here and baseBranch fast-forwards only after the batch gate passes. */
+  integrationBranch: integrationBranchName.nullable().optional(),
   applications: z.array(applicationSchema).max(20).optional(),
   /** E2E case id → the application id it runs against. */
   cases: z.record(z.string().trim().regex(boundCaseId, 'A bound case id is the id of an e2e/cases/ID.json case: 1-100 lowercase letters, digits, ., _ or -'), z.string()).optional(),
 };
-const declarationSchema = z.object({ mode: z.string().trim().min(1).max(40), ...projectDeliveryShape }).strict();
+const declarationSchema = z.object({ mode: z.string().trim().min(1).max(40).optional(), ...projectDeliveryShape }).strict();
 
 /** Checks a declaration and names every problem in one actionable error. */
 function checked(value: unknown, where: string) {

@@ -14,6 +14,7 @@ import { installUnderLease } from './install-under-lease.js';
 import { workMutation } from './registry.js';
 import { setting } from '../setting.js';
 import { stateDirectory } from '../install/layout.js';
+import { loadProjectDelivery } from '../model-boundary/project-applications.js';
 
 /** `restore-branch GY-N EPOCH`: replace the leased attempt's own branch with HEAD. */
 export async function restoreBranchWork(context: CliContext, work: any) {
@@ -61,7 +62,8 @@ export async function createWorktree(context: CliContext, work: any) {
   // A reused path that stands but no longer holds the branch cannot take it again: that rework starts at its own path.
   const reuse = reworkWorktreePath(work, branch, context.individualHostId());
   const path = reuse && (!existsSync(reuse) || spawnSync('git', ['-C', reuse, 'symbolic-ref', '--short', 'HEAD'], { encoding: 'utf8' }).stdout.trim() === branch) ? reuse : resolve(stateDirectory(root), 'worktrees', `${work.key}-${epoch}`);
-  let startPoint = args[1] ?? 'HEAD';
+  const integrationBranch = loadProjectDelivery({}, root).integrationBranch;
+  let startPoint = args[1] ?? (integrationBranch && spawnSync('git', ['-C', root, 'rev-parse', '-q', '--verify', `refs/remotes/origin/${integrationBranch}`]).status === 0 ? `refs/remotes/origin/${integrationBranch}` : 'HEAD');
   if (work.submission) {
     // GY-2017: a control-plane rework starts from the head Mainworks registered at the last
     // submission, read from the shared object store: no pull-request observation and no fetch or

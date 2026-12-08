@@ -1,0 +1,15 @@
+{
+  "id": "integration-branch-green-main",
+  "title": "Approved work merges to integration and main fast-forwards only after the batch gate passes",
+  "description": "On a real temporary git repo with delivery.integrationBranch configured, an approved item merges to integration while main stays at the last verified SHA; once the batch gate passes on integration, main fast-forwards to the verified SHA; if the batch gate fails and reverts a culprit on integration, main never receives the broken commit.",
+  "target": "any",
+  "required": false,
+  "steps": [
+    {
+      "kind": "command",
+      "name": "approved work merges to integration, batch gate fast-forwards main on pass and reverts culprits on integration without breaking main",
+      "run": "node --import tsx tests/helpers/run-tests.ts --test-name-pattern=e2e:integration-branch-green-main tests/integration-branch-green-main.test.ts",
+      "timeoutSeconds": 180
+    }
+  ]
+}

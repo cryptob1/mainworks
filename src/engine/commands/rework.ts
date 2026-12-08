@@ -3,15 +3,16 @@ import { admin, releaseLeadHold, demand } from '../../model.js';
 import { recordRework } from '../../pipeline-speed.js';
 import type { Ctx, Prepare } from './types.js';
 import { preserveAssignment } from '../leases.js';
-import { checkoutRoot, gitRunnerFor } from '../../merge-writer/local-observation.js';
+import { checkoutRoot, gitRunnerFor, resolveLandingBranch } from '../../merge-writer/local-observation.js';
 
 /** GY-4779: a rework naming `revertedBy` reads, before the transaction, that the base branch holds that commit and which merge it reverts. */
 export async function prepare({ engine, data }: Prepare) {
   if (!data.revertedBy) return;
   if (engine.gitRunner === undefined) engine.gitRunner = gitRunnerFor(checkoutRoot());
   demand(engine.gitRunner, 'The control plane has no checkout to read the base branch from', 503);
-  const base = `refs/remotes/origin/${engine.baseBranch}`;
-  demand((await engine.gitRunner(['merge-base', '--is-ancestor', data.revertedBy, base])).status === 0, `${engine.baseBranch} does not hold ${data.revertedBy.slice(0, 12)} yet`, 409);
+  const landing = await resolveLandingBranch(engine.gitRunner, engine.baseBranch);
+  const base = `refs/remotes/origin/${landing}`;
+  demand((await engine.gitRunner(['merge-base', '--is-ancestor', data.revertedBy, base])).status === 0, `${landing} does not hold ${data.revertedBy.slice(0, 12)} yet`, 409);
   data.revertsMerge = /This reverts commit ([0-9a-f]{40})\./.exec((await engine.gitRunner(['log', '-1', '--format=%B', data.revertedBy])).stdout)?.[1] ?? null;
 }
 

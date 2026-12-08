@@ -21,6 +21,8 @@ import { stateDirectory } from '../install/layout.js';
 import { foreignAuthor, type CheckInOwner } from '../check-in-author.js';
 import { parseCase, parseStepFile } from '../e2e/case.js';
 import { extractChangedAssertions, validateAssertionRulings } from '../model/changed-assertions.js';
+import { landingBranchFor } from '../model/project-applications.js';
+import { loadProjectDelivery } from '../model-boundary/project-applications.js';
 
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
 const retryBoundText = (ms: number) => ms % 60_000 === 0 ? `${Math.round(ms / 60_000)} minutes` : `${Math.round(ms / 1000)} seconds`;
@@ -599,7 +601,9 @@ export const completeCommand: CliCommand = {
     const root = context.repositoryRoot();
     const body = completionBody(context.args, () => worktreeHead(root)), requestId = setting('REQUEST_ID') ?? `complete:${work.id}:${body.epoch}:${body.head}`;
     const status = await Promise.resolve(context.api('status')).catch(() => undefined);
-    const baseBranch = typeof status?.baseBranch === 'string' && status.baseBranch.trim() ? status.baseBranch.trim() : undefined;
+    const rawBase = typeof status?.baseBranch === 'string' && status.baseBranch.trim() ? status.baseBranch.trim() : undefined;
+    const integrationBranch = status?.project?.delivery?.integrationBranch ?? loadProjectDelivery({}, root).integrationBranch;
+    const baseBranch = rawBase ? landingBranchFor(rawBase, integrationBranch) : (integrationBranch ?? undefined);
     const owner = status?.owner ? { name: String(status.owner.name), email: String(status.owner.email) } : undefined;
     const claimOwner = work.lastAssignment?.epoch === body.epoch ? work.lastAssignment.checkInOwner : null;
     await completePreflight(root, work, body.head, { baseBranch, owner, claimOwner });

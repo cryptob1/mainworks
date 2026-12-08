@@ -3,6 +3,8 @@ import { runWorkerVerification, runningVerificationChildren } from '../merge-wri
 import { runBuilderTrial, runWorkerCheck } from '../merge-writer/worker-check.js';
 import { heavyJobsDirectory, readHeavyDrain, releaseSettledVerificationSlots } from '../master/verification-slots.js';
 import { machineName } from '../model/machine-load.js';
+import { landingBranchFor } from '../model/project-applications.js';
+import { loadProjectDelivery } from '../model-boundary/project-applications.js';
 import type { WorkerVerificationJob } from '../server/worker-verification-queue.js';
 import type { Work } from '../model.js';
 
@@ -50,11 +52,12 @@ export function workerVerificationPump(root: string, host: () => string,
           await moveBranchToHead(root, job.branch, job.input.head);
           const progress = (line: string) => { void mutate('worker-verifications/progress', { id: job.id, line }).catch(() => {}); };
           const onHost = (runHost?: string) => { void mutate('worker-verifications/progress', { id: job.id, host: runHost ? machineName(runHost) : host() }).catch(() => {}); };
+          const baseBranch = landingBranchFor(job.baseBranch, loadProjectDelivery({}, root).integrationBranch);
           const result = job.input.mode === 'check'
-            ? await check({ root, base: base(), baseBranch: job.baseBranch, key: job.work.key, head: job.input.head, check: job.input.check!, onHost })
+            ? await check({ root, base: base(), baseBranch, key: job.work.key, head: job.input.head, check: job.input.check!, onHost })
             : job.input.mode === 'trial'
-              ? await trial({ root, base: base(), baseBranch: job.baseBranch, head: job.input.head, work: job.work, onWait: progress, onHost, trialCap })
-              : await verify(root, job.work, job.input, job.baseBranch, undefined, progress, { onHost });
+              ? await trial({ root, base: base(), baseBranch, head: job.input.head, work: job.work, onWait: progress, onHost, trialCap })
+              : await verify(root, job.work, job.input, baseBranch, undefined, progress, { onHost });
           reply = { id: job.id, result };
         } catch (error) { reply = { id: job.id, error: error instanceof Error ? error.message : String(error) }; }
         await mutate('worker-verifications/finish', reply);

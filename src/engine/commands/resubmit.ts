@@ -3,7 +3,7 @@ import { readReceipt } from '../../store/mutations.js';
 import { demand, type Work } from '../../model.js';
 import { clearContainedFailures } from '../../model/contained-step.js';
 import { allocateChangeNumber } from '../../merge-writer/change-numbers.js';
-import { gitRunnerFor, observeHead as observeLocalHead } from '../../merge-writer/local-observation.js';
+import { gitRunnerFor, observeHead as observeLocalHead, resolveLandingBranch } from '../../merge-writer/local-observation.js';
 import { observeHead } from '../../model/attempt-bound.js';
 import { observeBaseHold } from '../../model/behind-base.js';
 import { workIdByRef } from '../../store/locked-read.js';
@@ -68,5 +68,6 @@ export async function prepare({ engine, actor, id, key, data }: Prepare) {
   if (!record || !workspace || work.stage === 'done') return null;
   if (engine.gitRunner === undefined) engine.gitRunner = gitRunnerFor(setting('REPOSITORY_ROOT') ?? process.cwd());
   demand(engine.gitRunner, 'The control plane has no checkout to read a resubmitted head from; a head submission needs the merge writer checkout', 503);
-  return observeLocalHead(engine.gitRunner, { head: data.head, base: engine.baseBranch, branch: workspace.branch, author: record.owner });
+  const base = await resolveLandingBranch(engine.gitRunner, engine.baseBranch, { existingOnly: true });
+  return observeLocalHead(engine.gitRunner, { head: data.head, base, branch: workspace.branch, author: record.owner });
 }

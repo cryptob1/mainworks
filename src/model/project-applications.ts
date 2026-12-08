@@ -86,10 +86,17 @@ export interface ProjectDelivery {
   previews: PreviewMode;
   candidateMaxChanges: number | null;
   productionVerification: boolean;
+  integrationBranch?: string | null;
   applications: Application[];
   cases: Record<string, string>;
   /** Where the declaration came from: the deployment variable, the checkout's declaration file, or none (the defaults). */
   source: Source;
+}
+
+/** The branch approved merges land on and Builders branch from: `integrationBranch` when set and distinct from `baseBranch`, else `baseBranch`. */
+export function landingBranchFor(baseBranch: string, integrationBranch: string | null | undefined): string {
+  const trimmed = integrationBranch?.trim();
+  return trimmed && trimmed !== baseBranch ? trimmed : baseBranch;
 }
 
 /**
@@ -106,6 +113,7 @@ export function effectiveDelivery(declared: Record<string, any> | null | undefin
     previews: declared?.previews ?? (rapid ? 'local' : 'off'),
     candidateMaxChanges: declared?.candidateMaxChanges ?? (rapid ? maxCandidateChanges : mode === 'per-pr' ? 1 : null),
     productionVerification: declared?.productionVerification ?? mode !== 'per-pr',
+    integrationBranch: typeof declared?.integrationBranch === 'string' && declared.integrationBranch.trim() ? declared.integrationBranch.trim() : null,
     applications: declared?.applications ?? [],
     cases: declared?.cases ?? {},
     source: declared ? source : 'default',
@@ -114,4 +122,4 @@ export function effectiveDelivery(declared: Record<string, any> | null | undefin
 
 /** The deployment variable the control plane reads the project's delivery from: the image carries no mainworks.json. */
 export const projectDeliveryVariable = 'MAINWORKS_PROJECT_DELIVERY' as const;
-export const declarationKeys = ['mode', 'previews', 'candidateMaxChanges', 'productionVerification', 'applications', 'cases'] as const;
+export const declarationKeys = ['mode', 'previews', 'candidateMaxChanges', 'productionVerification', 'integrationBranch', 'applications', 'cases'] as const;

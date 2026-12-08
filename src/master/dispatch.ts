@@ -45,6 +45,8 @@ import { holdRepeatedLimitAccount, repeatedLimitAccount } from './launch-account
 import { classifyRemoteLaunchFault, clearAccountStartFailures, describeStartFailures, recordAccountStartFailure, RemoteLaunchFaultError, type AccountStartFailure } from './launch-faults.js';
 import { dispatchedFile, DispatchReservedError } from './dispatch-reservation.js';
 import { projectMemoryDigest, type ProjectMemory } from '../model/project-memory.js';
+import { landingBranchFor } from '../model/project-applications.js';
+import { loadProjectDelivery } from '../model-boundary/project-applications.js';
 import { seamWorkerSection } from '../model/goal-seam.js';
 import { readProjectMemory } from '../project-memory.js';
 import { readVerificationMaps, verificationMapDigest, type VerificationMap } from '../verification-maps.js';
@@ -608,7 +610,11 @@ export async function prepareWorkerLaunch(root: string, key: string, profileName
   const detected = await discover(root);
   if (!detected.repository) throw new Error('Worker launcher requires a recognized GitHub origin');
   assertRepository(detected.repository, config.repository);
-  const base = await cycleBaseTip(root, config.baseBranch, cycle, run, env);
+  const landingBranch = landingBranchFor(config.baseBranch, loadProjectDelivery({}, root).integrationBranch);
+  const base = await cycleBaseTip(root, landingBranch, cycle, run, env).catch(error =>
+    landingBranch !== config.baseBranch && /couldn't find remote ref|remote ref .* does not exist/i.test(failureText(error))
+      ? cycleBaseTip(root, config.baseBranch, cycle, run, env)
+      : Promise.reject(error));
   assertClaimDeadline(key, claimBy);
   const claim = JSON.parse(String(await cli(run, ['claim', key])));
   const claimedEpoch = Number.isSafeInteger(claim.epoch) && claim.epoch > 0 ? claim.epoch as number : null;
