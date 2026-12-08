@@ -7,6 +7,12 @@ import { stateDirectory } from './install/layout.js';
 
 /** A date version: YYYY.M.D for a day's first promotion, YYYY.M.D.N for the next ones. */
 export const datedVersionPattern = /^(\d{4})\.([1-9]\d?)\.([1-9]\d?)(?:\.([1-9]\d*))?$/;
+/**
+ * The tags git is asked for when a commit's dated tag is read: the dated-version shape's prefix, four digits and a dot
+ * (an fnmatch glob, where a dot is a dot). Git peels only the tags a listing pattern matches, so the rc/, rc-uat/ and v
+ * tags beside the dated ones are never opened: listing every tag cost 2.4 CPU-s, these cost 0.04. The JS filter stays.
+ */
+export const datedTagGlob = '[0-9][0-9][0-9][0-9].*';
 /** Mainworks's own base branch: every install follows its tip, whatever base branch the managed repository uses. Kept under graphyardBaseBranch for the archived predecessor deploy watcher (tests/fixtures/deploy-predecessor/upgrade.ts.txt). */
 export const graphyardBaseBranch = 'main';
 export const imageRepository = 'ghcr.io/cryptob1/graphyard';
@@ -47,7 +53,7 @@ export function checkoutRelease(cwd: string, fallbackRevision = 'unknown'): Rele
     return run.status === 0 ? run.stdout.trim() : null;
   };
   const revision = git('rev-parse', 'HEAD') ?? fallbackRevision;
-  const tags = (git('tag', '--points-at', 'HEAD') ?? '').split('\n').filter(tag => datedVersionPattern.test(tag)).sort(compareDateVersions);
+  const tags = (git('tag', '-l', datedTagGlob, '--points-at', 'HEAD') ?? '').split('\n').filter(tag => datedVersionPattern.test(tag)).sort(compareDateVersions);
   const version = tags.at(-1);
   return version ? { version, revision, released: true } : { version: `unreleased ${revision.slice(0, 12)}`, revision, released: false };
 }
