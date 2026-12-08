@@ -16,7 +16,6 @@ import {
 } from './map-town';
 import { mapTheme, mapThemeStyle, type MapThemeTokens } from './map-themes';
 import MapScene2D from './map-2d';
-import OverviewBrief from '../components/overview-brief';
 import { GateAlarm, LiveLayer } from './map-parts';
 import { gateAlarm, isNight, mergeArrival, stuckTags, traceItem, traceLine, traceSteps, type GateCheck, type MergeTrain, type TraceStep } from './map-live';
 
@@ -225,8 +224,6 @@ export interface MapViewProps {
   onSource(path: string, revision?: string): void;
   onInvestigate(edge: RuledEdge): void;
   onAsk(ask: AskView): void;
-  /** GY-5120: the Overview's bottleneck and the owner's decisions, over the scene. */
-  brief?: ReactNode;
   /** GY-5118: the viewer's theme, and the view they chose (drawn from above while the browser cannot draw 3D); the default look unless given. */
   theme?: MapTheme;
   view?: MapView;
@@ -251,7 +248,7 @@ export const CARD_WIDTH = 356;
  * GY-5118: the top bar switches the theme and the view and pauses the base; the page carries the
  * theme's colours as CSS variables for the HUD and the 2D view, and the town carries its roofs.
  */
-export function MapView({ reply, error, waiting = false, overlays, overlaysError = '', zoom, selection, work, live, observedAt, notMoving = [], mergesKnown = true, gate = null, gateMerges = [], readTraced, canInvestigate, source, openAsk, investigating, investigateError, onNavigate, onSource, onInvestigate, onAsk, brief, theme = DEFAULT_MAP_PREFERENCE.theme, view: chosen = '3d', motion = false, reduced = false, saveError = '', onPreference = () => {}, onPause = () => {} }: MapViewProps) {
+export function MapView({ reply, error, waiting = false, overlays, overlaysError = '', zoom, selection, work, live, observedAt, notMoving = [], mergesKnown = true, gate = null, gateMerges = [], readTraced, canInvestigate, source, openAsk, investigating, investigateError, onNavigate, onSource, onInvestigate, onAsk, theme = DEFAULT_MAP_PREFERENCE.theme, view: chosen = '3d', motion = false, reduced = false, saveError = '', onPreference = () => {}, onPause = () => {} }: MapViewProps) {
   const knowledge = reply?.knowledge ?? null;
   const repository = reply?.repository || 'map';
   const fingerprint = knowledge ? knowledgeFingerprint(knowledge) : '';
@@ -532,8 +529,8 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
       </div>}
       {scene}
       {panel}
-      {/* GY-5331: the top left corner stacks the gate alarm over the status card on a wide screen; the base is framed clear of both. */}
-      {(brief || (scene && wide && alarm)) && <div className="map-corner" data-map-corner>{scene && wide && alarm && <GateAlarm alarm={alarm}/>}{brief}</div>}
+      {/* GY-5331: the top left corner holds the gate alarm on a wide screen while main is red; the base is framed clear of it. */}
+      {scene && wide && alarm && <div className="map-corner" data-map-corner><GateAlarm alarm={alarm}/></div>}
     </div>
     {knowledge && (overlays?.lobby?.length ?? 0) > 0 && selection?.kind !== 'yard' && <section className="panel map-lobby" aria-label="Lobby"><h2>Lobby · {overlays!.lobby.length}</h2>
       <FirstFive items={overlays!.lobby} className="map-working">{entry => <li key={`${entry.key}-${entry.role}`} data-lobby={entry.key}><strong>{entry.key}</strong> {entry.role} {entry.name}: {entry.reason}</li>}</FirstFive>
@@ -741,6 +738,5 @@ export default function MapPage(dashboard: Dashboard) {
     onInvestigate={investigate}
     // Ask opens an investigation's summary on its link, and Ask again closes it.
     onAsk={ask => setOpenAsk(open => open?.id === ask.id ? null : ask)}
-    brief={<OverviewBrief {...dashboard}/>}
   />;
 }

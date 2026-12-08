@@ -15,11 +15,13 @@ import type { ArchitectureDocument } from '../src/architecture/extract';
 import { knowledgeAt, type Knowledge } from '../src/architecture/knowledge';
 import { layoutArchitecture } from '../src/architecture/layout';
 import type { AskView, Ruling } from '../src/architecture/rulings';
+import type { Work } from '../src/model';
+import { humanAsk } from '../src/model/human-ask';
 import type { ArchitectureReply } from '../web/pages/map';
 import { DOUBLE_CLICK_MS, PRIMARY_ROADS, buildingSize, largestModuleLines, shapeOf, shapeTop, type Shape } from '../web/pages/map-town';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { openLivePlane, signInWithLink } from './signed-in';
-import { building, clickBuilding, clickTimerDelayed, paintedAround, settled, doubleClickBuilding, expectedRoads, hoverBuilding, noSideScroll, sceneState, expectLabelsPlaced, expectLotsWhole, expectStationsLegible, mainBuildings, shownRoads, visibleTags, wholeBase } from './map-scene';
+import { building, clickTimerDelayed, paintedAround, settled, expectedRoads, noSideScroll, sceneState, expectLabelsPlaced, expectLotsWhole, expectStationsLegible, expectBaseKeepsPlan, expectDistrictSignsPlaced, expectHolds, mainBuildings, reachBuilding, shownRoads, visibleTags, wholeBase } from './map-scene';
 
 // e2e:map-3d-mainworks — GY-5117 AC-1 and AC-4. On this repository's served revision (the candidate
 // checkout's HEAD, in a clone without a working tree) the loop's architecture pass posts the knowledge
@@ -28,11 +30,13 @@ import { building, clickBuilding, clickTimerDelayed, paintedAround, settled, dou
 // link as a road. Labels never overlap: district signs always, building names when near, hovered or
 // selected; none is under the minimap, at either width, with a side card open; a selected tall building
 // keeps its name. GY-5330: the whole base draws a bounded set of roads and names each district's largest
-// buildings; hovering or selecting a building shows all its roads. Screenshots at 1280x800 and 390x844 for
-// review against design/map.
+// buildings; hovering or selecting a building shows all its roads. GY-5332: at 390x844 the base keeps its
+// plan's shape (not squashed) and no two districts' signs cross or leave the viewport. Screenshots at
+// 1280x800 and 390x844 for review against design/map.
 
 const repository = 'mainworks/map-3d';
 const coordinatorToken = `map-3d-coordinator-${'x'.repeat(32)}`;
+const workerToken = `map-3d-worker-${'x'.repeat(32)}`;
 const adminToken = 'test-human-operator';
 const shots = 'test-results/screenshots/map-3d-mainworks';
 const short = (sha: string) => sha.slice(0, 12);
@@ -55,6 +59,8 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
   await page.setViewportSize({ width: 1280, height: 800 });
   mkdirSync(shots, { recursive: true });
   const shot = (name: string) => page.screenshot({ path: `${shots}/${name}.png`, fullPage: true });
+  /** Clicks a building where the pointer reaches it (GY-5332: what stands in front of a building can cover the middle of its record). */
+  const click = async (id: string) => { const at = await reachBuilding(page, id); await page.mouse.click(at.x, at.y); };
 
   // This repository at its served revision: the candidate checkout's HEAD, in a clone that holds no working tree.
   const checkout = process.cwd();
@@ -63,10 +69,11 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
   expect(git(clone, 'rev-parse', 'HEAD')).toBe(served);
 
   // The loop's architecture pass extracts the revision and posts the knowledge base to a real control plane, as it does after every merge.
-  const restoreRoot = pointRepositoryRoot(clone);
+  let restoreRoot = pointRepositoryRoot(clone);
   const plane = await openLivePlane(context, `map_3d_mainworks_${Date.now()}`, { repository, gitRunner: 'default', principals: [
     { id: 'operator', role: 'admin', sessionKind: 'human', token: adminToken },
     { id: 'loop', role: 'coordinator', sessionKind: 'ai', token: coordinatorToken },
+    { id: 'builder-1', role: 'worker', token: workerToken },
   ] });
   const read = async <T>(path: string): Promise<T> => (await (await fetch(`${plane.url}/api/${path}`, { headers: { Authorization: `Bearer ${adminToken}` } })).json()) as T;
   const posts: GraphPost[] = [];
@@ -162,6 +169,7 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
       const box = (await building(page, tag.id).boundingBox())!;
       expect(Math.min(box.width, box.height), `${tag.text} stands larger than a dot`).toBeGreaterThanOrEqual(10);
     }
+    await expect(page.locator('[data-map-brief]')).toHaveCount(0);
     await shot('map-1280x800');
     await noSideScroll(page, 'the 3D map at 1280');
 
@@ -171,7 +179,7 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
     // The scene paints the hover ring with the camera standing still: nothing but the pointer moved.
     await settled(page, building(page, store.id));
     const unhovered = await paintedAround(page, store.id);
-    await hoverBuilding(page, store.id);
+    await reachBuilding(page, store.id);
     const hovered = await paintedAround(page, store.id);
     expect(hovered.equals(unhovered), 'the hover ring is painted on the canvas while the camera stands still').toBe(false);
     const tooltip = page.locator('[data-map-tooltip]');
@@ -193,7 +201,7 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
     expect(await shownRoads(page), 'moving away folds the hovered building\'s roads again').toEqual(homeRoads);
 
     // Click selects: the side card fills from the knowledge base, the building is marked, and its name shows.
-    await clickBuilding(page, store.id);
+    await click(store.id);
     const panel = page.locator('[data-map-panel="building"]');
     await expect(panel).toHaveAttribute('data-building', store.id);
     await expect(panel.locator('[data-building-name]')).toHaveText(store.name);
@@ -215,7 +223,8 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
 
     // Double-click flies to a far building: the camera comes to rest on it.
     await wholeBase(page);
-    await doubleClickBuilding(page, biggest.id);
+    const far = await reachBuilding(page, biggest.id);
+    await page.mouse.dblclick(far.x, far.y);
     await expect.poll(async () => {
       const state = await sceneState(page);
       const target = state.buildings.find(entry => entry.id === biggest.id)!;
@@ -229,7 +238,8 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
     const mergeWriter = knowledge.components.find(component => component.name === 'src/merge-writer');
     for (const [index, tall] of [tallest, ...(mergeWriter && mergeWriter.id !== tallest.id ? [mergeWriter] : [])].entries()) {
       await wholeBase(page);
-      await clickBuilding(page, tall.id);
+      if (index === 0) await click(tall.id);
+      else await page.locator(`[data-map-minimap] [data-minimap-building="${tall.id}"]`).click();
       await expect(panel).toHaveAttribute('data-building', tall.id);
       await expect.poll(async () => {
         const state = await sceneState(page), target = state.buildings.find(entry => entry.id === tall.id)!;
@@ -264,6 +274,7 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
     await page.setViewportSize({ width: 390, height: 844 });
     await page.mouse.move(2, 2);
     await page.waitForTimeout(400);
+    await expect(page.locator('[data-map-brief]')).toHaveCount(0);
     await shot('map-390x844');
     await expect.poll(async () => (await tagsAt('the default view at 390')).filter(tag => tag.kind === 'district').length, { timeout: VERIFY_TIMEOUT_MS }).toBe(districts.length);
     // Nothing is near or hovered: the building chosen on the minimap, still selected, keeps its name; any other named is one of its district's largest.
@@ -271,14 +282,19 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
     expect(named390).toContain(guide.id);
     for (const id of named390.filter(id => id !== guide.id)) expect(main).toContain(id);
     await tagsAt('the default view at 390 with a selection');
+    // GY-5332 AC-1: at 390x844 the base is not squashed — it keeps its plan's shape — and every district's sign shows, none crossing another or leaving the viewport.
+    await expectHolds(async () => {
+      await expectBaseKeepsPlan(page, 'the 3D map at 390');
+      expect((await expectDistrictSignsPlaced(page, 'the 3D map at 390')).map(tag => tag.id).sort(), 'every district is named at 390').toEqual(districts.map(entry => entry.id).sort());
+    }, 'the 3D map at 390 keeps its plan\'s shape with every district\'s sign apart inside the viewport');
     await noSideScroll(page, 'the 3D map at 390');
     await page.mouse.move(2, 2);
-    await hoverBuilding(page, biggest.id);
+    await reachBuilding(page, biggest.id);
     await expect(tooltip).toBeVisible();
     await tagsAt('a hovered building at 390');
     await shot('hover-390x844');
     // The tall building keeps its name at 390 too, with its card stacked under the view.
-    await clickBuilding(page, tallest.id);
+    await click(tallest.id);
     await expect(panel).toHaveAttribute('data-building', tallest.id);
     await expect.poll(async () => {
       const state = await sceneState(page), target = state.buildings.find(entry => entry.id === tallest.id)!;
@@ -312,10 +328,50 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
     await expectStationsLegible(page, 'the 2D view at 390');
     await expectLotsWhole(page, 'the 2D view at 390');
     expect((await tagsAt('the 2D view at 390')).filter(tag => tag.kind === 'district').map(tag => tag.id).sort()).toEqual(districts.map(entry => entry.id).sort());
+    // GY-5332 AC-1: the 2D view from above keeps the base's plan's shape at 390 too, its districts' signs apart inside the viewport.
+    await expectHolds(async () => {
+      await expectBaseKeepsPlan(page, 'the 2D map at 390');
+      expect((await expectDistrictSignsPlaced(page, 'the 2D map at 390')).map(tag => tag.id).sort(), 'every district is named in 2D at 390').toEqual(districts.map(entry => entry.id).sort());
+    }, 'the 2D map at 390 keeps its plan\'s shape with every district\'s sign apart inside the viewport');
     await shot('2d-390x844');
     await noSideScroll(page, 'the 2D map at 390');
     await page.locator('[data-map-view="3d"]').click();
     await expect(page.locator('[data-map-canvas][data-view="3d"]')).toBeVisible();
+
+    // GY-5389 AC-1: the Map never renders OverviewBrief / [data-map-brief] at 390px or 1280px even when
+    // bottlenecks and human decisions arrive mid-view; Overview (#home) continues to show them and updates live.
+    restoreRoot();
+    restoreRoot = () => {};
+    const call = <T>(token: string, path: string, body?: unknown) => apiOk(plane.url, token, path, { method: body === undefined ? 'GET' : 'POST', body }) as Promise<T>;
+    const claimed = async (title: string) => {
+      const filed = await call<Work>(adminToken, 'work', { type: 'chore', title, why: 'The export fails', simplest: 'Fix the export', criteria: [{ id: 'AC-1', text: 'Works', proofs: ['e2e:map-3d-mainworks'] }], policy: { checks: ['test'], review: true } });
+      const ready = await call<Work>(adminToken, `work/${filed.id}/ready`, { expectedRevision: filed.revision, reason: 'Ready to build' });
+      return call<Work>(workerToken, `work/${ready.id}/claim`, {});
+    };
+    const stuck = await claimed('Export the monthly report');
+    await call(workerToken, `work/${stuck.id}/blocked`, { epoch: stuck.epoch, reason: 'The export helper throws on empty months' });
+    const asking = await claimed('Live-install proofs');
+    const parked = await call<Work>(workerToken, `work/${asking.id}/park`, { epoch: asking.epoch, kind: 'money-or-accounts', needed: 'Provider account for the live-install proofs', reason: 'The proof needs a paid account', recommendation: 'Approve', why: 'Nothing else unblocks the item.' });
+    const decisionText = humanAsk(parked.humanRequest!);
+    const statusWithAlerts = await read<{ bottleneck: { title: string } | null }>('status');
+    expect(statusWithAlerts.bottleneck?.title).toBe('Work blocked');
+
+    // Live status events arrive mid-view on #map: no [data-map-brief] floats over the map at 390px or 1280px.
+    const statusEventOnMap = page.waitForResponse(response => response.url().includes('/api/status') && response.ok(), { timeout: VERIFY_TIMEOUT_MS });
+    await statusEventOnMap;
+    await expect(page.locator('[data-map-brief]')).toHaveCount(0);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect(page.locator('[data-map-brief]')).toHaveCount(0);
+
+    // Overview (#home) shows the bottleneck and human decision unchanged, and updates live when status changes mid-view.
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Overview', exact: true, level: 1 })).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
+    await expect(page.locator('[data-overview-alert]')).toContainText('Work blocked', { timeout: VERIFY_TIMEOUT_MS });
+    await expect(page.getByRole('region', { name: 'Human decisions', exact: true })).toContainText(decisionText, { timeout: VERIFY_TIMEOUT_MS });
+    const currentStuck = await call<Work>(adminToken, `work/${stuck.id}`);
+    await call(adminToken, `work/${stuck.id}/hold`, { reason: 'Waits for the export rewrite', expectedRevision: currentStuck.revision });
+    await expect(page.locator('[data-overview-alert]')).toHaveCount(0, { timeout: VERIFY_TIMEOUT_MS });
+    await expect(page.getByRole('region', { name: 'Human decisions', exact: true })).toContainText(decisionText);
   } finally {
     await plane.close();
     restoreRoot();

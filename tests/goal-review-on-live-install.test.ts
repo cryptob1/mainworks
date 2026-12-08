@@ -129,7 +129,7 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
     return refused.body;
   };
   const reads = () => mergeWriterReadsFixture({ serveRecord: async () => null, git: async args => { if (gitDown) throw new Error(`fatal: bad object ${args.at(-1)}`); return git(root, ...args); }, gate: { root, repository: config.repository } });
-  const ports = { run, headless, select, mutate, createWork };
+  const ports = { run, headless, select, mutate, createWork, served: () => null };
 
   const config = loopConfig({ url, credentialFile, cliPath: '/bin/graphyard' });
   const state = loopState(config);
@@ -395,7 +395,7 @@ test('unit:goal-review-on-live-install — the verdict is recorded with its scre
   const review = (createWork: GoalReviewPorts['createWork']) => runGoalReview({ goal, anchor, items: [anchor], open: [] }, {
     url: 'http://127.0.0.1:4000', capture: async () => [{ name: 'goal-review-goals-1280.png', path: shot }],
     judge: async () => JSON.stringify({ shortfalls: alike.map(finding => ({ finding, screenshot: 'goal-review-goals-1280.png' })) }),
-    createWork, record: async (_anchor, body) => { records.push(structuredClone(body) as never); },
+    createWork, served: () => null, record: async (_anchor, body) => { records.push(structuredClone(body) as never); },
   });
   const filed: string[] = []; let calls = 0;
   const outcome = await review(async (_body, requestId) => {

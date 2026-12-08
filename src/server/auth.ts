@@ -20,6 +20,7 @@ import { signinClaimFromEnv } from './routes/signin.js';
 import { infraProviders } from '../infra-access.js';
 import { setting } from '../setting.js';
 import { checkInOwner } from '../store/check-in-owner.js';
+import { readBrowserAccess, requireBrowserTokenFromEnv } from '../store/browser-access.js';
 
 /**
  * Resolve the bearer token to a principal: a configured credential first, then a human session a
@@ -159,15 +160,21 @@ const fromBrowser = (req: IncomingMessage) => req.headers['sec-fetch-site'] !== 
  */
 export async function browserActor(services: Services, req: IncomingMessage): Promise<Principal | null> {
   const browser = fromBrowser(req);
-  if (/^(?:1|true|on|yes)$/i.test(setting('REQUIRE_BROWSER_TOKEN') ?? '')) return !browser && localRead(req) ? localViewer : null;
   const login = viaTailscale.has(req) ? req.headers['tailscale-user-login'] : undefined;
-  if (typeof login === 'string' && login) {
+  const tailnet = typeof login === 'string' && !!login;
+  const local = localBrowser(req);
+  if (!tailnet && !(browser && local)) return localRead(req) ? localViewer : null;
+  if (requireBrowserTokenFromEnv()) return !browser && localRead(req) ? localViewer : null;
+  const access = await readBrowserAccess(services.engine.store.pool);
+  if (access.requireBrowserToken) return !browser && localRead(req) ? localViewer : null;
+  if (tailnet) {
     if (!sameOrigin(req)) return null;
     const owner = ownerActor(services), email = (await checkInOwner(services.engine.store.pool))?.email;
-    return [owner.id, email].some(name => name?.toLowerCase() === login.toLowerCase()) ? owner : { id: login, role: 'reader', displayName: login, sessionKind: 'human' };
+    if ([owner.id, email].some(name => name?.toLowerCase() === login.toLowerCase())) return owner;
+    if (access.invitedTailnetUsers.length > 0 && !access.invitedTailnetUsers.some(u => u.toLowerCase() === login.toLowerCase())) return null;
+    return { id: login, role: 'reader', displayName: login, sessionKind: 'human' };
   }
-  if (browser && localBrowser(req)) return ownerActor(services);
-  return localRead(req) ? localViewer : null;
+  return ownerActor(services);
 }
 
 const configuredCredential = (services: Services, hash: Buffer) => services.principals.find(p => timingSafeEqual(p.hash, hash));
