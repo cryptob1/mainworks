@@ -79,10 +79,9 @@ function findPageSelectorsInShared(css: string): string[] {
 
 test('unit:page-styles-split — web/style.css keeps only shared tokens and shell, each page imports its own stylesheet, and adding a page-specific selector back to the shared sheet fails', () => {
   const shared = read('web/style.css');
-  // Shared tokens and app shell remain in web/style.css.
+  // Shared tokens and app shell remain in web/style.css (the top bar's rules left it for web/components/top-bar.css, GY-5352).
   assert.match(shared, /:root\{/, 'design tokens stay in web/style.css');
   assert.match(shared, /html\[data-theme='daylight'\]\{/, 'daylight theme tokens stay in web/style.css');
-  assert.match(shared, /header\.main-top-bar\{/, 'app shell top bar stays in web/style.css');
   assert.match(shared, /\.shell-body\{/, 'app shell body stays in web/style.css');
 
   // Every page stylesheet exists, is non-empty, and is imported by its page.
@@ -104,4 +103,22 @@ test('unit:page-styles-split — web/style.css keeps only shared tokens and shel
   const mutated = `${shared}\n.overview-console .extra{color:var(--text)}\n`;
   const caught = findPageSelectorsInShared(mutated);
   assert.ok(caught.some(entry => entry.startsWith('.overview-')), 'adding a page-specific selector back to web/style.css fails the check');
+});
+
+// GY-5352: the top bar (web/components/top-bar.tsx), its status pill, the command palette and the shortcut sheet
+// (web/keyboard.tsx) and the version label — the rules parallel UI items changed most, so they left the shared sheet
+// for their own. web/main.tsx imports it right after the shared sheet: the cascade position these rules held inside it.
+const topBarRules: readonly (readonly [string, RegExp])[] = [
+  ['top bar', /header\.main-top-bar\{/], ['status pill', /\.caretaker-pill\{/], ['command palette', /\.palette\{/],
+  ['shortcut sheet', /\.shortcuts\{/], ['version label', /\.version-label\{/],
+];
+
+test('unit:top-bar-stylesheet — the top bar, status pill, command palette, shortcut sheet and version label rules live in web/components/top-bar.css, imported right after web/style.css, and the shared sheet holds none of them', () => {
+  const sheet = read('web/components/top-bar.css'), shared = read('web/style.css');
+  for (const [name, rule] of topBarRules) {
+    assert.match(sheet, rule, `${name} rules live in web/components/top-bar.css`);
+    assert.doesNotMatch(shared, rule, `${name} rules left web/style.css`);
+  }
+  const sheets = read('web/main.tsx').split('\n').filter(line => /^import '.+\.css';$/.test(line)).map(line => line.slice(8, -2));
+  assert.deepEqual(sheets.slice(0, 2), ['./style.css', './components/top-bar.css'], 'the shell imports the top bar sheet right after the shared sheet, the cascade position its rules held');
 });

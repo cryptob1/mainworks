@@ -28,7 +28,8 @@ process.exit(0);
   const run: ChildRun = (command, args, options) => {
     if (command !== 'node' || args[0] !== 'scripts/run-tests.mjs') return direct(command, args, options);
     started++;
-    return defaultChildRun(command, args, { ...options, wrapper: undefined, timeoutMs: stop === 'timeout' ? 500 : 15_000,
+    // The bound is on the tests step closing, not on the trial's cleanup after it (GY-5397).
+    return Promise.resolve(defaultChildRun(command, args, { ...options, wrapper: undefined, timeoutMs: stop === 'timeout' ? 500 : 15_000,
       onStdout: chunk => {
         const match = /grandchild=(\d+)/.exec(chunk);
         if (!match) return;
@@ -37,11 +38,11 @@ process.exit(0);
         // Clean up even on the unfixed base, then fail rather than hanging this test process.
         watchdog = setTimeout(() => { exceeded = true; try { process.kill(pid, 'SIGKILL'); } catch {} }, 3_000);
       },
-    });
+    })).finally(() => clearTimeout(watchdog));
   };
   try {
     const result = await runTrial({ ...fixture, mergeSha, changedFiles: files, timeoutMs: 20_000, run, retries: 0,
-      cores: 1, remote: { hosts: [] }, signal: controller.signal }).then(value => value, error => error);
+      cores: 1, cpu: () => null, remote: { hosts: [] }, signal: controller.signal }).then(value => value, error => error);
     assert.equal(started, 1, 'the real trial tests step launched its shard');
     assert.ok(pid > 0, 'the shard started a real grandchild');
     assert.equal(exceeded, false, 'tests step must close before the 3 second cleanup bound');

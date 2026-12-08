@@ -295,8 +295,8 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
   }, [webgl]);
   // GY-5293: the browser is asked for WebGL the moment the Map opens, while the page is at its busiest. A browser whose 3D
   // is not ready at that one ask (its GPU process still starting, on a loaded machine) can draw it a moment later, so a
-  // refused initial ask is asked again each second until one is answered, and the 2D view shown meanwhile gives way to 3D.
-  // Once the 3D scene itself reports it cannot draw (renderer error or lost context), stop retrying so 2D stays stable.
+  // refused ask is asked again each second until one is answered, and the 2D view shown meanwhile gives way to 3D.
+  // GY-5398: the 3D scene reporting it cannot draw (renderer refused or context lost, as under load) is such a refusal too.
   useEffect(() => {
     if (webgl !== 'pending') return;
     const asks = setInterval(() => { if (webglAvailable()) { setWebgl('available'); setNote(''); } }, 1000);
@@ -482,7 +482,7 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
     {view === '3d' && Scene3D
       ? <Scene3D town={town} knowledge={knowledge} figures={figures} stuck={stuck} zoom={zoom} selection={selection} waiting={waitingItems.length} stations={stations} lineTotal={lineTotal}
         sizeClasses={sizeClasses} focus={focus} cameraMark={cameraMark} minimap={minimap} seed={repository} insetRight={wide && panel ? CARD_WIDTH : 0} onNavigate={go}
-        theme={tokens} motion={motion} onUnavailable={() => { setWebgl('failed'); setNote('This browser cannot draw 3D, so the map is shown from above.'); }}/>
+        theme={tokens} motion={motion} onUnavailable={() => { setWebgl('pending'); setNote('This browser cannot draw 3D, so the map is shown from above.'); }}/>
       : <MapScene2D town={town} knowledge={knowledge} figures={figures} stuck={stuck} zoom={zoom} selection={selection} waiting={waitingItems.length} stations={stations} lineTotal={lineTotal}
         sizeClasses={sizeClasses} focus={focus} cameraMark={cameraMark} minimap={minimap} insetRight={wide && panel ? CARD_WIDTH : 0} onNavigate={go} motion={motion}/>}
     <LiveLayer train={train} alarm={alarm} night={night} motion={motion} insetRight={wide && panel ? CARD_WIDTH : 0}/>
