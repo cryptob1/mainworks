@@ -98,7 +98,7 @@ export interface VerifyClock { setTimeout(run: () => void, ms: number): unknown;
  * (GY-5423). The page opens when `open` answers — on a loaded host /api/status took 7-14 s, and the page
  * waited for it — and the status reaches `onStatus` the moment its read answers, before or after that.
  * It settles accepted once both answered, rejected when the server says the session ended (or, with no token, on 401,
- * or when `open` throws an error marked unauthorized), and unreachable on any other failure, a refusal
+ * or when `open` throws an error marked unauthorized, judged once the status accepted the token), and unreachable on any other failure, a refusal
  * naming the server's reason or when the status reply has not arrived within VERIFY_TIMEOUT_MS. The
  * deadline covers only reaching the server: once /api/status has answered, the server is reachable, so a slow
  * first read keeps the page verifying (with its "Use another token" escape) instead of calling it unreachable.
@@ -128,8 +128,9 @@ export function verifyToken(token: string, fetcher: typeof fetch, clock: VerifyC
   })();
   const refused = (error: unknown): VerifyOutcome => (error as { unauthorized?: boolean })?.unauthorized ? { kind: 'rejected' }
     : { kind: 'unreachable', problem: error instanceof Error && error.message ? error.message : 'the dashboard did not load' };
-  // The first read settles the verdict with its own refusal, else with whatever the status says.
-  const firstRead = open(AbortSignal.any([deadline.signal, abandoned.signal])).then(() => statusRead, refused);
+  // The first read's refusal is the verdict once the status accepted the token, so a refused token keeps its own verdict (GY-5443).
+  const firstRead = open(AbortSignal.any([deadline.signal, abandoned.signal])).then(() => statusRead,
+    error => statusRead.then(outcome => outcome.kind === 'accepted' ? refused(error) : outcome));
   // The verdict is the first failure of either read, or accepted once both answered.
   const pending = new Promise<VerifyOutcome>(() => {});
   const result = Promise.race([timedOut, statusRead.then(outcome => outcome.kind === 'accepted' ? pending : outcome), firstRead])

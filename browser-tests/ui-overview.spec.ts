@@ -553,10 +553,15 @@ test('e2e:ui-overview — mid-desktop widths fit without clipping, omit Age unkn
       await route.fulfill({ response });
     });
 
+    // GY-5445: the flow outage is the 7th fault only once the page has reported it (web/beacon.ts) and a status read sent
+    // after that report has answered; the dashboard reads status every 5 s, which a loaded host outlasts within the 5 s an
+    // expect allows. The test waits for both, so the expect covers only the render.
+    const reported = page.waitForResponse(response => new URL(response.url()).pathname === '/api/caretaker/faults' && !!response.request().postData()?.includes('/api/flow answered 503'));
     await signIn(page, '#overview', 'test-human-operator');
     await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
-    // The seventh fault is the page's own report of the flow outage (web/beacon.ts), which the next 5 s poll carries: the wait covers one poll.
+    await reported;
+    await (await page.waitForRequest(request => new URL(request.url()).pathname === '/api/status')).response().then(response => response?.finished());
     await expect(page.locator('header.main-top-bar .caretaker-pill')).toHaveAttribute('data-caretaker-faults', '7', { timeout: 15_000 });
 
     // Trigger Reconnecting… so the Caretaker pill reads 'Reconnecting… · Caretaker: 7 faults'.

@@ -30,7 +30,7 @@ import { clearContainedStepFailure, postContainedStepFailure } from '../containe
 import { attachContainedStep, containedStepOf, type ContainedStepInput } from '../model/contained-step.js';
 import { hostLoadLine, loadRefusal, loadWaitText, overCores, remoteRuntimes, remoteSessionHost, sourceCommit } from '../remote-session.js';
 import { coolSessionHost, remoteLaunchCooldownMs } from '../hosts.js';
-import { createLoginHomeClient, defaultLoginHomeUrl, extractRefusedLoginHome, isLoginHomeRefusalError, isLoginUnavailableError, isLoginUnavailableMessage, LoginHomeRefusedError, LoginUnavailableError } from '../login-home.js';
+import { checkLoginHomeRemote, createLoginHomeClient, defaultLoginHomeUrl, extractRefusedLoginHome, isLoginHomeRefusalError, isLoginUnavailableError, isLoginUnavailableMessage, LoginHomeRefusedError, LoginUnavailableError } from '../login-home.js';
 import { setting } from '../setting.js';
 import { readAttemptLaunch } from './session-resume.js';
 import { liveProfileRun } from '../runner/registry.js';
@@ -291,13 +291,20 @@ async function verifyLoginHomeAllowed(
 ) {
   const configured = Boolean(config.loginHome?.url || config.loginHome?.tokenFile || setting('LOGIN_HOME_URL') || setting('LOGIN_HOME_TOKEN_FILE') || loginHome.url !== defaultLoginHomeUrl);
   if (mockedHeadless && !configured) return;
+  if (remote) {
+    try { await checkLoginHomeRemote(loginHome); }
+    catch (error) {
+      if (isLoginHomeRefusalError(error) || !mockedHeadless) throw error;
+    }
+    return;
+  }
   if (!existsSync(loginHome.tokenFile)) {
     if (mockedHeadless) return;
     throw new LoginUnavailableError(`login home token file ${loginHome.tokenFile} is missing`);
   }
   const client = createLoginHomeClient({ url: loginHome.url, host: loginHome.host, token: readFileSync(loginHome.tokenFile, 'utf8').trim() });
   try {
-    await client.checkHome(loginHome.home, remote ? { remote: true, account: loginHome.account } : {});
+    await client.checkHome(loginHome.home);
   } catch (error) {
     if (isLoginHomeRefusalError(error) || !mockedHeadless) throw error;
   }

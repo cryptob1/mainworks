@@ -157,16 +157,37 @@ test('unit:login-verify-states verifying shows progress and resolves as pending,
     await clock.advance(VERIFY_TIMEOUT_MS);
     assert.deepEqual(seen(), { kind: 'accepted', status: { actor: { role: 'admin' } } }, 'the outcome does not change afterwards');
   }
-  // Accepted waits for the dashboard's first read; the deadline covers only reaching the server, and the read's failures resolve too.
-  // GY-5423: the first read starts beside the status read, and the status reaches onStatus the moment its read answers.
+  // Accepted waits for the dashboard's first read, which starts beside the status read (GY-5443); the deadline
+  // covers only reaching the server, and the read's failures resolve too.
+  // GY-5423: the status reaches onStatus the moment its read answers, and the page opens on the first read alone.
   const ok = () => new Response(JSON.stringify({ actor: { role: 'admin' } }), { status: 200 });
   {
-    const clock = fakeClock(), network = fakeFetch(); let loaded: unknown = null; let finish: () => void = noop;
-    const seen = await outcomeOf(verifyToken('token-1', network.fetcher, clock, () => new Promise<void>(resolve => { finish = () => resolve(); }), status => { loaded = status; }).result);
+    // The status answers first: the page stays verifying and nothing opens until the first read is done.
+    const clock = fakeClock(), network = fakeFetch(); let started = 0, opened = false, loaded: unknown = null; let finish: () => void = noop;
+    const seen = await outcomeOf(verifyToken('token-1', network.fetcher, clock, () => { started++; return new Promise<void>(resolve => { finish = () => { opened = true; resolve(); }; }); }, status => { loaded = status; }).result);
+    assert.equal(started, 1, 'the first read starts before the status answers');
     network.reply(ok()); await settle(); await settle();
-    assert.equal(seen(), null, 'still verifying while the first read loads');
+    assert.equal(seen(), null, 'still verifying while the first read loads'); assert.equal(opened, false, 'nothing opens before the read is done');
     finish(); await settle();
     assert.deepEqual(loaded, { actor: { role: 'admin' } }); assert.deepEqual(seen(), { kind: 'accepted', status: { actor: { role: 'admin' } } });
+  }
+  {
+    // The first read answers first: the page opens on it (GY-5423), and the status lands when its read answers.
+    const clock = fakeClock(), network = fakeFetch(); let loaded: unknown = null;
+    const seen = await outcomeOf(verifyToken('token-1', network.fetcher, clock, async () => {}, status => { loaded = status; }).result);
+    await settle(); await settle();
+    assert.equal(seen(), null, 'still verifying while the status read is in flight'); assert.equal(loaded, null, 'the status has not landed');
+    network.reply(ok()); await settle(); await settle();
+    assert.deepEqual(loaded, { actor: { role: 'admin' } }); assert.deepEqual(seen(), { kind: 'accepted', status: { actor: { role: 'admin' } } });
+  }
+  {
+    // A first read that fails before the status answers decides nothing by itself: a refused token is rejected.
+    const clock = fakeClock(), network = fakeFetch();
+    const seen = await outcomeOf(verifyToken('bad-token', network.fetcher, clock, async () => { throw new Error('Unable to load dashboard (401).'); }).result);
+    await settle(); await settle();
+    assert.equal(seen(), null, 'a failed first read alone does not resolve the page');
+    network.reply(new Response(JSON.stringify({ error: 'no', code: 'session_expired' }), { status: 401 })); await settle(); await settle();
+    assert.deepEqual(seen(), { kind: 'rejected' }, 'the status read keeps its own verdict'); assert.equal(clock.pending(), 0);
   }
   {
     // A server that answered /api/status is reachable: a slow dashboard read keeps the page verifying
@@ -199,13 +220,14 @@ test('unit:login-verify-states verifying shows progress and resolves as pending,
     finish(); await settle();
     assert.deepEqual(seen(), { kind: 'accepted', status: { actor: { role: 'admin' } } });
   }
-  // The first read's refusal is the verdict at once, before the status answers, and the status is still handed on.
+  // The first read's refusal is the verdict once the status has accepted the token (GY-5443), and the status is still handed on.
   for (const [failure, expected] of [[new Error('Unable to load dashboard (502).'), { kind: 'unreachable', problem: 'Unable to load dashboard (502).' }], [Object.assign(new Error(REJECTED_NOTICE), { unauthorized: true }), { kind: 'rejected' }]] as const) {
     const clock = fakeClock(), network = fakeFetch(); const landed: unknown[] = [];
     const seen = await outcomeOf(verifyToken('token-1', network.fetcher, clock, async () => { throw failure; }, status => { landed.push(status); }).result);
     await settle();
-    assert.deepEqual(seen(), expected, 'the first read refused before the status answered');
+    assert.equal(seen(), null, 'the first read refused before the status answered: the status decides first');
     network.reply(ok()); await settle(); await settle();
+    assert.deepEqual(seen(), expected, 'the first read\'s refusal, once the status accepted the token');
     assert.deepEqual(landed, [{ actor: { role: 'admin' } }], 'the status still lands'); assert.equal(clock.pending(), 0);
   }
   // The status read's refusal is the verdict at once while the first read is still loading.

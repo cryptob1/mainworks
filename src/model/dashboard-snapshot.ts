@@ -13,12 +13,15 @@ export interface DashboardCounts {
   goals: Record<string, { shipped: number; total: number; verifiedLive?: number; state?: 'open' | 'delivered' | null; review?: string | null }>;
 }
 
-/** A merged item counts verified live once an environment release verified it or the serving release contains its merge commit. */
+/**
+ * A merged item counts verified live once the serving release contains its merge commit; GY-5428: where a served commit
+ * is known, that alone decides, since a goal's Verified live and Delivery count from the same commit. Only where none is
+ * known does an environment release's verification of it stand.
+ */
 export const verifiedLive = (work: Work, environment: string, release?: ReleaseView) =>
-  work.stage === 'done' && !isClosed(work) && (
-    Boolean(work.releaseDeliveries?.some(entry => entry.environment === environment && Number.isFinite(Date.parse(entry.verifiedAt))))
-    || (release ? liveInRelease(work, release) : false)
-  );
+  work.stage === 'done' && !isClosed(work) && (release?.live
+    ? liveInRelease(work, release)
+    : Boolean(work.releaseDeliveries?.some(entry => entry.environment === environment && Number.isFinite(Date.parse(entry.verifiedAt)))));
 
 export function dashboardCounts(work: Work[], now: number, dayStart: number, release: ReleaseView = noRelease): DashboardCounts {
   const delivered = work.filter(w => w.stage === 'done' && !isClosed(w) && !!(w.delivery?.mergedAt ?? w.observation?.mergedAt));

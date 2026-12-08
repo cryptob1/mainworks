@@ -47,6 +47,7 @@ import { refusalCode, reviewRecordSchema, updateReviewLedger, type ReviewRecord 
 import { headlessReviewAnswer, launcherPath, productTrialEvidence, reviewDiff, reviewPrompt } from './reviewer-prompt.js';
 import { anchorSessionCheckout, sessionCoordinatorRoot, sessionWritable, verifySessionSandbox, type SessionSandboxProbe } from './session-sandbox.js';
 import { type HeadlessReviewContext, type ReviewBinding, ReviewSessionPending, UnknownReviewerProfileError, answeringRecord, assertReviewCandidate, clearReviewerProfileRefusal, cliUnreachableRefusal, closeReviewSession, configuredProfileFingerprint, earlierChangeRequest, errorMessage, failedStepTail, headServeDeclaration, postHeadlessReview, postWorkRoute, productLaunchRefusal, readReviewerProfileRefusal, recordCouldNotRunReview, recordKind, recordProductVerdict, recordReviewerProfileRefusal, requestSessionInHerdr, reviewHistory, reviewKindSpec, reviewLive, reviewerProfileRefusalLimit, reviewerProfileRetryMs, serveStarter, settleHeadlessReview, staleReviewReason } from './reviewer.js';
+import { checkLoginHomeRemote, isLoginUnavailableError, type LoginHomeCheck } from './login-home.js';
 
 async function reviewBuildArgv(worktree: string): Promise<string[] | null> {
   const manager = packageManager(worktree), declaredBuild = declaredBuildArgv(worktree, manager), build = declaredBuild ?? buildArgv(manager, null);
@@ -76,6 +77,8 @@ export async function launchReview(root: string, work: Work, profileName: string
   headlessStartupMs?: HeadlessSession<unknown>['startupMs'];
   replaceDead?: boolean;
   sessionHost?: (kind: string) => Promise<string | null>;
+  /** GY-5447: ask whether the account's login may be lent to a build machine; default talks to the login home as dispatch.ts does. */
+  loginHomeCheck?: LoginHomeCheck;
   /** GY-5200: runs the hand-off to the runtime — the dispatcher's launch bound — once the head is served and captured. */
   handoff?: <T>(start: () => Promise<T>) => Promise<T>;
 } = {}) {
@@ -257,7 +260,23 @@ export async function launchReview(root: string, work: Work, profileName: string
         await verifySessionSandbox('reviewer', { kind: prepared.kind, args: prepared.args, environment: prepared.launchEnvironment }, checkout.directory, writable, dependencies.sandbox, true, prepared.credentialMask, dependencies.coordinatorRoot);
         // GY-5103: a head that changes the pages is served on the install's own data, which is on this machine, so its
         // review runs here too: a session host could serve the head only on the e2e template's empty database.
-        const host = realData ? null : await (dependencies.sessionHost ?? (kind => remoteSessionHost(kind, () => liveSessionHosts(root), undefined, undefined, { account: activeAccount() ?? undefined })))(prepared.kind).catch(() => null);
+        // GY-5447: ask the login home whether the account may be lent before choosing a build machine; if refused, run on the Lead.
+        const askLoginHome = dependencies.loginHomeCheck ?? (async (loginHome, ask) => {
+          if (ask?.remote) await checkLoginHomeRemote({ ...loginHome, account: ask.account ?? loginHome.account });
+        });
+        let host: string | null = null;
+        if (!realData) {
+          const loginHome = prepared.loginHome;
+          let lendable = true;
+          if (loginHome) {
+            try { await askLoginHome(loginHome, { remote: true, account: loginHome.account }); }
+            catch (error) {
+              if (!isLoginUnavailableError(error)) throw error;
+              lendable = false;
+            }
+          }
+          if (lendable) host = await (dependencies.sessionHost ?? (kind => remoteSessionHost(kind, () => liveSessionHosts(root), undefined, undefined, { account: activeAccount() ?? undefined })))(prepared.kind).catch(() => null);
+        }
         if (host) await ensureWorktree();
         if (product) {
           let installError: string | null = null;
