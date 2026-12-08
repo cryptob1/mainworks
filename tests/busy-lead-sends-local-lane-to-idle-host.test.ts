@@ -1,7 +1,11 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { hostsFile } from '../src/hosts.js';
 import { localOnlyTrialCaseReason } from '../src/merge-writer/remote-shards.js';
+import { patchEnv } from './helpers/env.js';
+import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { recordingCase, trialE2eHosts } from './helpers/trial-e2e-hosts.js';
 
 // GY-5449: a trial's local e2e lane (GY-4880: no build machine named) stays on this machine only while
@@ -14,16 +18,21 @@ const proof = 'unit:busy-lead-sends-local-lane-to-idle-host';
 const repoRoot = join(import.meta.dirname, '..');
 const roaming = ['e2e:alpha', 'e2e:beta'], staying = ['e2e:compose-tag', 'e2e:fixture-tag', 'e2e:sandbox-tag', 'e2e:delta', 'e2e:epsilon'];
 const proofs = [...roaming, ...staying];
-let fixture: Awaited<ReturnType<typeof trialE2eHosts>>;
+let fixture: Awaited<ReturnType<typeof trialE2eHosts>>, restoreEnv: () => void;
 
 before(async () => {
+  // The lane names no build machine (hosts: []), so the trial finds them in the machine's recorded hosts, as the merge writer's local lane does.
+  const home = await temporaryDirectory('gy-5449-config');
+  await mkdir(dirname(hostsFile(home)), { recursive: true });
+  await writeFile(hostsFile(home), JSON.stringify([{ target: 'gy-compute@a' }, { target: 'gy-compute@b' }]));
+  restoreEnv = patchEnv({ GRAPHYARD_CONFIG_HOME: home });
   fixture = await trialE2eHosts('gy-5449-busy-lead', { a: null, b: null }, (_port, ranLog) => ({
     'e2e/cases/compose-tag.json': recordingCase('compose-tag', ranLog, { tags: ['api', 'compose'] }),
     'e2e/cases/fixture-tag.json': recordingCase('fixture-tag', ranLog, { tags: ['api', 'fixture'] }),
     'e2e/cases/sandbox-tag.json': recordingCase('sandbox-tag', ranLog, { tags: ['api', 'sandbox'] }),
   }));
 });
-after(() => fixture.restore());
+after(() => { fixture.restore(); restoreEnv(); });
 
 type Ran = Awaited<ReturnType<typeof fixture.trial>>;
 /** Where each of the trial's cases ran: a fake build machine's name, or here. delta and epsilon fail before their step, so they record nothing. */
@@ -51,7 +60,7 @@ test(`${proof} — over this machine's core count, a local lane's cases with no 
   assert.deepEqual(await e2eAsks(since), ['a: run-e2e', 'b: run-e2e'], 'each ready build machine ran one case');
 });
 
-test(`${proof} — under this machine's core count the lane is unchanged: no build machine is asked and every case runs here; over its core count with no build machine ready, every case runs here too`, { timeout: 240_000 }, async () => {
+test(`${proof} — under this machine's core count the lane is unchanged: every case runs here and no build machine runs one; over its core count with no build machine ready, every case runs here too`, { timeout: 240_000 }, async () => {
   for (const [options, adjust] of [
     [{ e2eOnly: true }, () => ({})],
     [{ e2eOnly: true, thisMachine: { busy: 0 } }, () => ({})],
