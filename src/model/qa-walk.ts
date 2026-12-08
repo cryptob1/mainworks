@@ -59,18 +59,18 @@ const listed = (routes: readonly string[]) => routes.length > 1 ? `${routes.slic
  * that catches its kind. `defects` share a key (defectGroups); the first stands for them.
  */
 export function qaDefectItem(defects: readonly QaDefect[], sha: string, url: string) {
-  const [lead] = defects as [QaDefect, ...QaDefect[]];
+  const [lead] = defects;
   const routes = defects.map(defect => defect.route), several = routes.length > 1, shared = !pageSymptoms.includes(lead.symptom);
-  const [page, pages] = symptomText[lead.symptom];
+  const [page, pages] = symptomText[lead.symptom], subject = several ? `The ${listed(routes)} pages` : `The ${lead.route} page`;
   return {
     faultKey: qaFaultKey(lead),
-    title: `The ${several ? listed(routes) : lead.route} ${several ? `pages ${pages}` : `page ${page}`} on the live dashboard`,
+    title: `${subject} ${several ? pages : page} on the live dashboard`,
     type: 'bug' as const, priority: 1, dependencies: [],
     description: `The QA walk after the deploy of ${sha} saw this on the live dashboard:\n\n${defects.map(defect => `- ${url}/#${defect.route}: ${defect.detail} (screenshot ${defect.screenshot})`).join('\n')}\n\nKey: ${shared ? '' : `route ${lead.route}, `}symptom ${lead.symptom}.`,
     why: 'A defect only real data shows reaches the owner unless a walk of the live dashboard catches it.',
-    simplest: shared ? 'Fix the one cause behind these pages, and extend the shared page guard so its kind is caught before merge.' : `Fix only what the walk saw on the ${lead.route} page, and extend the shared page guard so its kind is caught before merge.`,
+    simplest: shared ? `Fix the one cause behind ${several ? 'these pages' : 'this page'}, and extend the shared page guard so its kind is caught before merge.` : `Fix only what the walk saw on the ${lead.route} page, and extend the shared page guard so its kind is caught before merge.`,
     criteria: [
-      { id: 'AC-1', text: `The ${several ? listed(routes) : lead.route} ${several ? 'pages are' : 'page is'} fixed on the live dashboard: ${defects.map(defect => defect.detail).join('; ')}`.slice(0, 2000), proofs: [pageGuardProof] },
+      { id: 'AC-1', text: `${subject} ${several ? 'are' : 'is'} fixed on the live dashboard: ${defects.map(defect => defect.detail).join('; ')}`.slice(0, 2000), proofs: [pageGuardProof] },
       { id: 'AC-2', text: guardCriterion(lead.symptom), proofs: [pageGuardProof] },
     ],
     reason: `The QA walk after the deploy of ${sha.slice(0, 12)} saw this defect on the live dashboard`,

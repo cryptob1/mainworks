@@ -1,7 +1,7 @@
 {
   "id": "qa-live-explore",
   "title": "After deploys that changed a page, a read-only QA walk of the live dashboard files each defect once under its key",
-  "description": "On a real temporary Postgres, the control plane's served dashboard and a stub runtime: two deploys inside an hour that changed web/pages/home.tsx start one walk of the real browser script; a POST from the walk is refused before it reaches the plane; a seeded stuck 'Loading…' disclosure is filed once under (home, stuck_loading) with a criterion to extend the shared page guard; the next walk adds its sha to the same item; lead status shows owner-found escapes per week and walker precision.",
+  "description": "On a real temporary Postgres, the control plane's served dashboard and a stub runtime: two deploys inside an hour that changed web/pages/home.tsx start one walk of the real browser script; a POST from the walk is refused before it reaches the plane; a seeded stuck 'Loading…' disclosure is filed once under stuck_loading alone (one cause across pages, GY-5483) with a criterion to extend the shared page guard; the next walk adds its sha to the same item; lead status shows owner-found escapes per week and walker precision.",
   "tags": ["qa-walk", "goal-review", "browser", "dashboard"],
   "target": "any",
   "required": false,
