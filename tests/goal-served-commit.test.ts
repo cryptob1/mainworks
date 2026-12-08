@@ -19,6 +19,7 @@ import { until } from './helpers/until.js';
 // GY-5428: a goal's Verified live counts from the commit Delivery counts 'awaiting release' from. Where the repository
 // declares app.healthUrl that is the endpoint's observation, stale or not: a deploy record ahead of it, or an endpoint
 // that stops answering, never counts a merge users do not have as live, and the Outcome check is not Met while one waits.
+// A target naming a flow measure keeps reading that measure (GY-5177); this goal, as the review's, names none.
 const operator: Principal = { id: 'operator', role: 'admin', sessionKind: 'human' };
 const worker: Principal = { id: 'agent-a', role: 'worker', runtime: 'claude' };
 const goal = 'Statuses tell the truth';
