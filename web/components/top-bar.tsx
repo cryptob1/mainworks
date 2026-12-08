@@ -284,7 +284,8 @@ export function ThemeButton() {
  * the owner, and has no session to end, so nothing is offered.
  */
 export function SessionButton({ token, status, signOut }: Pick<Dashboard, 'token' | 'status' | 'signOut'>) {
-  const action = token ? 'Sign out' : status?.actor?.role === 'admin' ? null : 'Sign in';
+  // GY-5423: the page may open before the status names the viewer, and nothing is offered until it does.
+  const action = token ? 'Sign out' : !status || status.actor?.role === 'admin' ? null : 'Sign in';
   return action ? <button type="button" className="text-button" onClick={signOut}>{action}</button> : null;
 }
 

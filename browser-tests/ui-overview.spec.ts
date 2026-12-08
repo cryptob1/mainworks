@@ -556,7 +556,8 @@ test('e2e:ui-overview — mid-desktop widths fit without clipping, omit Age unkn
     await signIn(page, '#overview', 'test-human-operator');
     await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
-    await expect(page.locator('header.main-top-bar .caretaker-pill')).toHaveAttribute('data-caretaker-faults', '7');
+    // The seventh fault is the page's own report of the flow outage (web/beacon.ts), which the next 5 s poll carries: the wait covers one poll.
+    await expect(page.locator('header.main-top-bar .caretaker-pill')).toHaveAttribute('data-caretaker-faults', '7', { timeout: 15_000 });
 
     // Trigger Reconnecting… so the Caretaker pill reads 'Reconnecting… · Caretaker: 7 faults'.
     await page.route('**/api/status', route => route.fulfill({ status: 503, json: { error: 'Offline' } }));
