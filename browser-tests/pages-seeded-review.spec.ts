@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 import { applyRegistryMutation } from '../src/model-boundary/registry.js';
 import { emptyRegistry, fleetView, foldObservation, proposedRuntimes } from '../src/model/registry';
 import { costSummary } from '../src/model/token-costs';
@@ -550,8 +551,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
         at: iso(-2 * 60 * minute),
         items: ['GY-9501'],
         outcome: 'Queued → Test merge shows per-item trial status',
-        screenshots: [],
-        shortfalls: [],
+        screenshots: ['goal-review-goals-1280.png'],
+        shortfalls: [{ text: 'The Queued column hides each item\'s Test merge trial behind a fold', screenshot: 'goal-review-goals-1280.png' }],
       },
     };
     const all = [...boardWork(), anchor];
@@ -568,6 +569,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
           return route.fulfill({ json: { work, counts, now: iso(0), cursor: iso(0), jobs: [], view: view ?? 'dashboard' } });
         }
         if (path === 'work/GY-9501') return route.fulfill({ json: anchor });
+        if (path.includes('/product-review/screenshots/')) return route.fulfill({ contentType: 'image/png', body: readFileSync('docs/design/factory-ui/parity-goals.png') });
         return fallback();
       },
     });
@@ -583,6 +585,13 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Not yet reviewed');
     await expect(facts.locator('[data-fact="outcome"]')).not.toHaveText('Met');
     await expect(page.getByText('Not yet reviewed', { exact: true })).toHaveCount(1);
+    // The earlier review's finding and screenshot sit in Details, labelled as a review of the earlier outcome.
+    const review = page.getByRole('region', { name: 'Goal review', exact: true });
+    await expect(review.locator('[data-fact="goal-review"]')).toHaveText('Its last review judged an earlier outcome');
+    await expect(review.getByText('Test merge trial behind a fold')).toBeHidden();
+    await review.getByText('Review of the earlier outcome').click();
+    await expect(review.getByText('Test merge trial behind a fold')).toBeVisible();
+    await expect(review.getByRole('img', { name: /Earlier goal review screenshot/ })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `stale-review goal page never scrolls sideways at ${viewport.width} px`).toBeLessThanOrEqual(0);
   });
 }
