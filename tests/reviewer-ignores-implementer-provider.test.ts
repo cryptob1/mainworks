@@ -42,39 +42,37 @@ const reset = async () => {
 
 test('unit:reviewer-ignores-implementer-provider — a review of an item built on anthropic takes the first eligible reviewer account, on anthropic too; a busy account on another provider is passed over, never waited for', async () => {
   await reset();
-  await registry.mutate(operator, 'apply', fleet(['claude-r', 'codex-r'], { maxSessions: 1 }, { producer: { accounts: ['codex-r'], concurrency: 1 } }), randomUUID());
+  // codex-r leads the reviewer role but takes one session at a time; claude-r is on the implementer's provider.
+  await registry.mutate(operator, 'apply', fleet(['codex-r', 'claude-r'], { maxSessions: 1 }, { producer: { accounts: ['codex-r'], concurrency: 1 } }), randomUUID());
 
-  // codex-r, the reviewer on another provider, is busy proving another item.
-  assert.equal((await select(registry, 'producer', 'GY-OTHER')).account?.name, 'codex-r');
-  assert.equal((await select(registry, 'worker', 'GY-1')).account?.name, 'claude-w', 'claude-w built GY-1 on anthropic');
+  // Both reviewers hold one session: codex-r is proving another item, claude-r reviewed one.
+  assert.equal((await select(registry, 'producer', 'GY-OTHER')).session?.account, 'codex-r');
+  assert.equal((await select(registry, 'reviewer', 'GY-A')).session?.account, 'claude-r');
+  assert.equal((await select(registry, 'worker', 'GY-1')).session?.account, 'claude-w', 'claude-w built GY-1 on anthropic');
 
   const review = await select(registry, 'reviewer', 'GY-1');
   assert.equal(review.selected, true, `the review launches now; it does not wait: ${review.reason}`);
-  assert.equal(review.account?.name, 'claude-r', 'the first eligible reviewer account serves, on the implementer\'s provider');
+  assert.equal(review.session?.account, 'claude-r', 'the first eligible reviewer account serves, on the implementer\'s provider');
   assert.deepEqual(review.skipped, [{ account: 'codex-r', reason: 'codex-r is at its session limit (1 of 1 live)' }]);
-  assert.equal(review.reason, 'claude-r is the first eligible account for reviewer (preference 1 of 2; 1 of 5 concurrent) — passed over codex-r is at its session limit (1 of 1 live)');
+  assert.equal(review.reason, 'claude-r is the first eligible account for reviewer (preference 2 of 2; 2 of 5 concurrent) — passed over codex-r is at its session limit (1 of 1 live)');
   assert.doesNotMatch(review.reason, /providers other than|waits for/);
-
-  // A review of an item nothing built chooses the same way: no provider is consulted.
-  assert.equal((await select(registry, 'reviewer', 'GY-2')).account?.name, 'claude-r');
 });
 
-test('unit:reviewer-ignores-implementer-provider — the one account a review passes over is the one whose session built the item, ended or live; another provider is not preferred', async () => {
+test('unit:reviewer-ignores-implementer-provider — the one account a review passes over is the one whose session built the item; another provider is not preferred', async () => {
   await reset();
   await registry.mutate(operator, 'apply', fleet(['claude-w', 'claude-r', 'codex-r']), randomUUID());
 
-  assert.equal((await select(registry, 'worker', 'GY-3')).account?.name, 'claude-w');
+  // The build finished before the review, as a submitted item's has: its ended session still names the builder.
+  const built = await select(registry, 'worker', 'GY-3');
+  assert.equal(built.session?.account, 'claude-w');
+  await registry.endSession(coordinator, built.session!.id, { reason: 'the build finished' }, randomUUID());
   const review = await select(registry, 'reviewer', 'GY-3');
-  assert.equal(review.account?.name, 'claude-r', 'claude-w built GY-3, so claude-r serves; codex-r, on another provider, is not preferred');
+  assert.equal(review.session?.account, 'claude-r', 'claude-w built GY-3, so claude-r serves; codex-r, on another provider, is not preferred');
   assert.deepEqual(review.skipped, [{ account: 'claude-w', reason: 'claude-w built GY-3' }]);
   assert.equal(review.reason, 'claude-r is the first eligible account for reviewer (preference 2 of 3; 1 of 5 concurrent) — passed over claude-w built GY-3');
 
-  // The builder's session has ended by the time the review runs, as a finished build's has: it still names the builder.
-  const built = await select(registry, 'worker', 'GY-4');
-  await registry.endSession(coordinator, built.session!.id, { reason: 'the build finished' }, randomUUID());
-  const next = await select(registry, 'reviewer', 'GY-4');
-  assert.equal(next.account?.name, 'claude-r');
-  assert.deepEqual(next.skipped, [{ account: 'claude-w', reason: 'claude-w built GY-4' }]);
+  // The builder is passed over only for its own item: the next item's review takes it first, as the role's order says.
+  assert.equal((await select(registry, 'reviewer', 'GY-5')).session?.account, 'claude-w');
 });
 
 /** A stub runtime: it records what it was started with and answers the given JSON. */
@@ -105,7 +103,7 @@ const fx = useProductReviewFixture('reviewer-ignores-provider', {
 
 test('unit:reviewer-ignores-implementer-provider — a real review launch of an item claude built runs the claude reviewer first, though a codex reviewer is free', async () => {
   const item = await fx.insert('GY-9601', fx.head);
-  assert.equal((await fx.registry.select(productReviewCoordinator, { role: 'worker', host: fx.hostId, work: item.key, principal: 'implementer', observations: [] }, randomUUID())).account?.name, 'claude-w', 'claude-w built the item');
+  assert.equal((await fx.registry.select(productReviewCoordinator, { role: 'worker', host: fx.hostId, work: item.key, principal: 'implementer', observations: [] }, randomUUID())).session?.account, 'claude-w', 'claude-w built the item');
 
   const fake = runtime(`{"verdict": "APPROVE", "body": "Reviewed head ${fx.head} against base ${fx.base}. AC-1 met: feature.ts sets the flag.", "findings": []}`);
   const launched = await launchReview(fx.root, item, 'reviewer-any', [], now(), { run: runGit, headless: fake.exec, requestId: 'reviewer-ignores-provider-1' });

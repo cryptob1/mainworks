@@ -7,7 +7,7 @@ import { compactLedger, ledgerCompactedKind } from '../src/store/compaction.js';
 
 /**
  * GY-4471: observation records nobody reads filled the database. Compaction expires
- * agent-registry.selected past 14 days (reviewDiversity reads a fortnight) and github.observed past
+ * agent-registry.selected past 14 days (the builder lookup reads a fortnight) and github.observed past
  * 7 days, keeping each item's latest github.observed, and never touches history kinds.
  */
 test('integration:observation-events-expire — compaction removes only old agent-registry.selected and github.observed rows, keeping each item\'s latest github.observed and every history row', async t => {
@@ -72,7 +72,7 @@ test('integration:observation-events-expire — compaction removes only old agen
   assert.equal(after[`github.observed:${b.id}:past7`], 1, 'an item keeps its latest observation, however old');
   assert.equal((await store.pool.query(`SELECT seq FROM events WHERE work_id=$1 AND kind='github.observed'`, [b.id])).rows[0].seq, latestB);
   assert.equal(after['agent-registry.selected:-:past14'], undefined, 'selections past the fortnight are gone');
-  assert.equal(after['agent-registry.selected:-:past7'], 1_000, 'selections inside the fortnight stay for reviewDiversity');
+  assert.equal(after['agent-registry.selected:-:past7'], 1_000, 'selections inside the fortnight stay for the builder lookup');
   for (const [key, n] of Object.entries(before)) {
     if (key.startsWith('github.observed:') || key.startsWith('agent-registry.selected:')) continue;
     assert.equal(after[key], n, `${key} is untouched`);
