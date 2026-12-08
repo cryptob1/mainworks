@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { openSignedIn } from './signed-in';
 
 // e2e:home-incidents — GY-3601: Home says in ten seconds whether work is moving and what broke.
-// The status snapshot is seeded with a release check wedged 28 hours and half the Builder accounts held.
+// The status snapshot is seeded with a release check wedged 28 hours and half the Builder accounts failing.
 
 const minute = 60_000, hour = 60 * minute;
 const NOW = Date.parse('2026-11-28T12:00:00Z'), NOW_ISO = new Date(NOW).toISOString();
@@ -37,7 +37,7 @@ async function homeAt(page: Page, width: number) {
   await expect(release).toContainText('Team');
   await expect(release.getByRole('button')).toHaveText('Ask the Lead');
   const accounts = page.locator('[data-incident="accounts"]');
-  await expect(accounts).toContainText('2 of 4 Builder accounts are held');
+  await expect(accounts).toContainText('2 of 4 Builder accounts are failing');
   await expect(accounts.getByRole('button')).toHaveText('Open accounts');
   await expect(page.locator('[data-incident]')).toHaveCount(2);
   // The top bar omits its duplicate activity strip on Home so working/merged counts appear once.

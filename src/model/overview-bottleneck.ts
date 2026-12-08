@@ -82,7 +82,7 @@ export function overviewBottleneck(status: Status, work: readonly Work[], now: n
   if (!incident) return null;
   const item = list.find(entry => entry.id === incident.action?.item), worker = live(item);
   const host = status.hosts?.find(host => host.away && !host.update && incident.broke.startsWith(`Test machine ${host.host} `));
-  return { title: incidentNames[incident.kind], at: item?.stageEnteredAt ?? (['machine-away', 'machine-benched'].includes(incident.kind) ? host?.since ?? host?.at ?? null : null),
+  return { title: incident.title ?? incidentNames[incident.kind], at: item?.stageEnteredAt ?? incident.at ?? (['machine-away', 'machine-benched'].includes(incident.kind) ? host?.since ?? host?.at ?? null : null),
     owner: worker ? 'Builder' : ['accounts', 'login'].includes(incident.kind) ? 'Caretaker' : 'Lead', worker, count: open.length, list: 'Work', item: subject(item), next: incident.broke };
 }
 

@@ -23,6 +23,9 @@ interface StatusAccount {
   held?: { role: string }[];
   resetsAt?: string | null;
   resetUnknown?: boolean;
+  /** When the probe last read the account, and when its own live request last answered. */
+  observedAt?: string | null;
+  checkedLive?: string | null;
   roles: { role: string }[];
 }
 
@@ -51,6 +54,9 @@ export interface Incident {
   impact: string;
   doing: string;
   action: { label: string; open: 'lead' | 'agents' | 'workers' | 'item'; item?: string } | null;
+  /** GY-5378: the banner's name when it differs by state, and since when it has stood. */
+  title?: string;
+  at?: string | null;
 }
 
 const minute = 60_000, hour = 60 * minute;
@@ -170,13 +176,14 @@ const merged = (w: Work) => w.stage === 'done' && !w.closure && !!(w.delivery?.m
 const mergedAt = (w: Work) => Date.parse(w.delivery?.mergedAt ?? w.observation?.mergedAt ?? w.stageEnteredAt);
 /** Tasks in flight: open items a Builder holds now. */
 const inFlight = (work: Work[], now: number) => work.filter(w => w.stage !== 'done' && w.lease && Date.parse(w.lease.expiresAt) > now);
-/** Whether an enabled worker account is held or broken — not merely busy at its session limit or disabled. */
-const accountHeld = (account: StatusAccount) =>
-  account.quota === 'exhausted'
-  || account.quota === 'broken'
-  || account.loggedIn === false
-  || account.smoke?.result === 'fail'
-  || !!account.held?.some(entry => entry.role === 'worker');
+/** GY-5378: why an enabled worker account cannot take work, in Settings › Agents' words; null when merely busy or disabled. */
+const accountState = (account: StatusAccount) =>
+  account.loggedIn === false ? 'signed out'
+  : account.quota === 'exhausted' ? 'quota exhausted'
+  : account.quota === 'broken' || account.smoke?.result === 'fail' ? 'failing'
+  : account.held?.some(entry => entry.role === 'worker') ? 'held'
+  : null;
+const accountHeld = (account: StatusAccount) => accountState(account) !== null;
 /** The enabled worker accounts and those held or broken. */
 const workerAccounts = (status: StatusSnapshot) => {
   const all = (status.fleet?.accounts ?? []).filter(account => account.enabled !== false && account.roles.some(role => role.role === 'worker'));
@@ -241,7 +248,12 @@ export function incidentsFromStatus(status: StatusSnapshot, work: Work[], now: n
       && !account.resetUnknown
       && !!account.resetsAt
       && Date.parse(account.resetsAt) > now);
-    incidents.push({ kind: 'accounts', broke: `${accounts.held.length} of ${plural(accounts.all.length, 'Builder account')} are held, so the team runs slower.`,
+    const states = new Map<string, number>();
+    for (const account of accounts.held) states.set(accountState(account)!, (states.get(accountState(account)!) ?? 0) + 1);
+    const one = states.size === 1 ? [...states.keys()][0]! : null;
+    const since = accounts.held.map(account => account.checkedLive ?? account.observedAt).filter((at): at is string => !!at).sort()[0] ?? null;
+    incidents.push({ kind: 'accounts', title: `Builder accounts ${one ?? 'unavailable'}`, at: since,
+      broke: `${accounts.held.length} of ${plural(accounts.all.length, 'Builder account')} are ${one ?? `unavailable (${[...states].map(([state, n]) => `${n} ${state}`).join(', ')})`}, so the team runs slower.`,
       impact: `${plural(inFlight(work, now).length, 'task')} in flight on the rest.`,
       doing: heals ? 'They come back on their own when their limits reset. Nothing needed.' : 'The caretaker re-tests held accounts each pass.',
       action: heals ? null : { label: 'Open accounts', open: 'agents' } });
