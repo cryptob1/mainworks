@@ -5,6 +5,7 @@ import { Engine } from '../src/engine.js';
 import { observedServing } from '../src/deploy-watch.js';
 import { gitRunnerFor } from '../src/merge-writer/local-observation.js';
 import { releaseView } from '../src/model/release.js';
+import type { GoalReview } from '../src/model/goal-review.js';
 import { save } from '../src/store.js';
 import type { Principal, Work } from '../src/model.js';
 import { deliveryCheck } from '../web/pages/goals.js';
@@ -48,10 +49,12 @@ test('e2e:ui-goals — GY-5428: a goal\'s Verified live and Outcome check read t
         items[1] = second;
       });
       const sorted = (keys: string[]) => [...keys].sort();
+      // GY-5427: the Outcome check reads Met only from a goal review that walked each item; this goal records no outcome text.
+      const review: GoalReview = { goal, state: 'delivered', at: new Date().toISOString(), items: items.map(item => item.key), screenshots: [], shortfalls: [] };
       const read = async () => {
         const status = await apiOk(plane.url, token, 'status');
         const { counts } = await apiOk(plane.url, token, 'work-snapshot?view=dashboard');
-        return { status, verifiedLive: counts.goals[goal].verifiedLive as number, outcome: deliveryCheck(items, releaseView(status)) };
+        return { status, verifiedLive: counts.goals[goal].verifiedLive as number, outcome: deliveryCheck(items, releaseView(status), null, review) };
       };
       const agrees = ({ status, verifiedLive, outcome }: Awaited<ReturnType<typeof read>>) => {
         assert.equal(verifiedLive, 1, 'Verified live counts the one merge the served commit holds');

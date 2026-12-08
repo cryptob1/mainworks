@@ -101,7 +101,8 @@ export function deliveryCheck(items: Work[], release: ReleaseView, target: strin
     if (owed.get(proof) !== 'Failing') owed.set(proof, newest ? 'Failing' : 'Pending');
   }
   if (live === items.length && !owed.size) {
-    if (!review || !reviewCoversItems(review, items) || !reviewMatchesOutcome(review, target)) return 'Not yet reviewed';
+    // As the Goals list reads it (src/model/goal-review.ts, standsFor): a review that walked each item and, where the goal records an outcome, judged that same text.
+    if (!review || !reviewCoversItems(review, items) || (!!target?.trim() && !reviewMatchesOutcome(review, target))) return 'Not yet reviewed';
     if (review.state === 'delivered') return 'Met';
     if (review.state === 'shortfalls') return 'Failing';
     return 'Not yet reviewed';
