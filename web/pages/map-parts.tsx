@@ -35,18 +35,22 @@ export function Hover({ card }: { card: HoverCard }) {
   </>;
 }
 
+/** GY-5119: why main is red, over the base. */
+export const GateAlarm = ({ alarm }: { alarm: string }) => <p className="map-alarm" data-map-gate-alarm role="alert">{alarm}</p>;
+
 /**
  * GY-5119: what the line does to the base, over either view. A merge plays the train along the railway
  * to the Production depot at the end of the line, with a banner naming the item; while main is red a
  * storm hangs over the base and the gate alarm says why; at night the base darkens. Under reduced
  * motion, or while the viewer paused the base (GY-5118: `motion` off), the train is already at the depot and the storm and alarm stand still.
+ * GY-5331: on a wide screen the page stacks the alarm over the status card in the top left corner (`alarmElsewhere`), so neither hides the other.
  */
-export function LiveLayer({ train, alarm, night, motion, insetRight }: { train: MergeTrain | null; alarm: string | null; night: boolean; motion: boolean; insetRight: number }) {
+export function LiveLayer({ train, alarm, night, motion, insetRight, alarmElsewhere = false }: { train: MergeTrain | null; alarm: string | null; night: boolean; motion: boolean; insetRight: number; alarmElsewhere?: boolean }) {
   const [arrived, setArrived] = useState<string | null>(null);
   return <div className="map-live" data-motion={motion ? 'on' : 'off'} style={{ '--map-inset': `${insetRight}px` } as CSSProperties}>
     {night && <div className="map-night" data-map-night aria-hidden="true"/>}
     {alarm && <div className="map-storm" data-map-storm aria-hidden="true"/>}
-    {alarm && <p className="map-alarm" data-map-gate-alarm role="alert">{alarm}</p>}
+    {alarm && !alarmElsewhere && <GateAlarm alarm={alarm}/>}
     {train && <p className="map-banner" data-map-banner={train.key} role="status">{train.key} merged · {train.title}</p>}
     <div className="map-rail" data-map-rail>
       {train && <span key={train.key} className="map-train" data-map-train={train.key} data-arrived={!motion || arrived === train.key ? 'true' : 'false'}

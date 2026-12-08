@@ -17,7 +17,7 @@ import {
 import { mapTheme, mapThemeStyle, type MapThemeTokens } from './map-themes';
 import MapScene2D from './map-2d';
 import OverviewBrief from '../components/overview-brief';
-import { LiveLayer } from './map-parts';
+import { GateAlarm, LiveLayer } from './map-parts';
 import { gateAlarm, isNight, mergeArrival, stuckTags, traceItem, traceLine, traceSteps, type GateCheck, type MergeTrain, type TraceStep } from './map-live';
 
 export { lineStations };
@@ -485,7 +485,7 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
         theme={tokens} motion={motion} onUnavailable={() => { setWebgl('pending'); setNote('This browser cannot draw 3D, so the map is shown from above.'); }}/>
       : <MapScene2D town={town} knowledge={knowledge} figures={figures} stuck={stuck} zoom={zoom} selection={selection} waiting={waitingItems.length} stations={stations} lineTotal={lineTotal}
         sizeClasses={sizeClasses} focus={focus} cameraMark={cameraMark} minimap={minimap} insetRight={wide && panel ? CARD_WIDTH : 0} onNavigate={go} motion={motion}/>}
-    <LiveLayer train={train} alarm={alarm} night={night} motion={motion} insetRight={wide && panel ? CARD_WIDTH : 0}/>
+    <LiveLayer train={train} alarm={alarm} night={night} motion={motion} insetRight={wide && panel ? CARD_WIDTH : 0} alarmElsewhere={wide}/>
     <Minimap town={town} selection={selection} cameraMark={cameraMark} minimap={minimap} onPick={go}/>
   </div>;
 
@@ -532,7 +532,8 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
       </div>}
       {scene}
       {panel}
-      {brief}
+      {/* GY-5331: the top left corner stacks the gate alarm over the status card on a wide screen; the base is framed clear of both. */}
+      {(brief || (scene && wide && alarm)) && <div className="map-corner" data-map-corner>{scene && wide && alarm && <GateAlarm alarm={alarm}/>}{brief}</div>}
     </div>
     {knowledge && (overlays?.lobby?.length ?? 0) > 0 && selection?.kind !== 'yard' && <section className="panel map-lobby" aria-label="Lobby"><h2>Lobby · {overlays!.lobby.length}</h2>
       <FirstFive items={overlays!.lobby} className="map-working">{entry => <li key={`${entry.key}-${entry.role}`} data-lobby={entry.key}><strong>{entry.key}</strong> {entry.role} {entry.name}: {entry.reason}</li>}</FirstFive>

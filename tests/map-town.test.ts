@@ -157,15 +157,21 @@ test('unit:map-town — the base takes the larger of the room beside the minimap
   const bounds = { minX: -132, maxX: 132, minZ: -104, maxZ: 104 };
   const box = (room: Box) => [room.left, room.top, room.width, room.height];
   // Wide, with the side card: the room beside the minimap is the larger.
-  const wide = freeRegion(bounds, { width: 1280, height: 570 }, 356, { left: 12, top: 373, width: 230, height: 185 });
+  const wide = freeRegion(bounds, { width: 1280, height: 570 }, 356, [{ left: 12, top: 373, width: 230, height: 185 }]);
   assert.deepEqual(box(wide), [254, 0, 670, 570]);
   // Narrow: the room above the minimap.
-  const narrow = freeRegion(bounds, { width: 358, height: 472 }, 0, { left: 12, top: 322, width: 170, height: 138 });
+  const narrow = freeRegion(bounds, { width: 358, height: 472 }, 0, [{ left: 12, top: 322, width: 170, height: 138 }]);
   assert.deepEqual(box(narrow), [0, 0, 358, 310]);
+  // GY-5331: with the status card top left too, the base stands beside both, never under the card.
+  const carded = freeRegion(bounds, { width: 1048, height: 570 }, 0, [{ left: 12, top: 373, width: 230, height: 185 }, { left: 12, top: 12, width: 360, height: 355 }]);
+  assert.deepEqual(box(carded), [384, 0, 664, 570]);
+  // A short card on a narrow view leaves the band under it and above the minimap, which holds the base larger.
+  const short = freeRegion(bounds, { width: 600, height: 570 }, 0, [{ left: 12, top: 373, width: 230, height: 185 }, { left: 12, top: 12, width: 360, height: 60 }]);
+  assert.deepEqual(box(short), [0, 84, 600, 277]);
   // Before the minimap is on the page, the room is the view, clear of the side card.
-  assert.deepEqual(box(freeRegion(bounds, { width: 1280, height: 570 }, 356, null)), [0, 0, 924, 570]);
+  assert.deepEqual(box(freeRegion(bounds, { width: 1280, height: 570 }, 356, [])), [0, 0, 924, 570]);
   // The view holds the bounds with a margin inside the room, centred in it.
-  for (const [size, room] of [[{ width: 1280, height: 570 }, wide], [{ width: 358, height: 472 }, narrow]] as const) {
+  for (const [size, room] of [[{ width: 1280, height: 570 }, wide], [{ width: 358, height: 472 }, narrow], [{ width: 1048, height: 570 }, carded], [{ width: 600, height: 570 }, short]] as const) {
     const view = frameBounds(bounds, room, size), scale = size.width / view.w;
     const left = (bounds.minX - view.x) * scale, right = (bounds.maxX - view.x) * scale, top = (bounds.minZ - view.y) * scale, bottom = (bounds.maxZ - view.y) * scale;
     assert.ok(left >= room.left && right <= room.left + room.width && top >= room.top && bottom <= room.top + room.height, `the base lies inside the room ${box(room)}`);
