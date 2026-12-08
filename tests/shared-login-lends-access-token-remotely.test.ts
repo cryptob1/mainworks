@@ -11,7 +11,7 @@ import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { createLoginHomeClient, ensureLoginHomeTokenFile, sessionsOutsideLease, type LoginHomeClient } from '../src/login-home.js';
 import { startLoginHomeServer } from '../src/login-home-service.js';
-import { runRemoteSession, type RemoteSession } from '../src/remote-session.js';
+import { runRemoteSession } from '../src/remote-session.js';
 import { patchEnv, withEnv } from './helpers/env.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
@@ -19,7 +19,9 @@ import { until } from './helpers/until.js';
 
 const proof = 'unit:shared-login-lends-access-token-remotely';
 const MACHINE = 'lead-a', ACCOUNT = 'claude-a', target = 'gy-compute@buildhost';
-let dir: string, bin: string, cli: string, accountHome: string, credentials: string, worktree: string, restore: () => void;
+/** The account's login as the registry names it (`~/`, the runtime's default home), which the login home and the build machine each read under their own user, as a container's tmpfs copy is its own. */
+const lentHome = '~/.claude';
+let dir: string, bin: string, cli: string, ownerHome: string, credentials: string, worktree: string, restore: () => void;
 const executable = async (path: string, text: string) => { await writeFile(path, text); await chmod(path, 0o755); };
 
 /** OAuth stand-in with single-use refresh tokens: a reused refresh token signs the whole account out. Each refresh names who made it. */
@@ -128,9 +130,9 @@ before(async () => {
   await executable(join(bin, 'claude'), claudeRuntime);
   await executable(join(bin, 'ssh'), sshStandIn);
   await executable(join(bin, 'docker'), dockerStandIn);
-  accountHome = join(dir, 'login-user', 'claude-a');
-  await mkdir(accountHome, { recursive: true, mode: 0o700 });
-  credentials = join(accountHome, '.credentials.json');
+  ownerHome = join(dir, 'login-user', '.claude');
+  await mkdir(ownerHome, { recursive: true, mode: 0o700 });
+  credentials = join(ownerHome, '.credentials.json');
   cli = join(dir, 'cli', 'graphyard.mjs');
   await mkdir(dirname(cli));
   await writeFile(cli, '');
@@ -138,33 +140,34 @@ before(async () => {
   worktree = join(dir, 'GY-5485-1');
   repository.git('worktree', 'add', '-q', '-b', 'graphyard/gy-5485-1', worktree);
   repository.git('update-ref', 'refs/remotes/origin/main', repository.head);
-  restore = patchEnv({ PATH: `${bin}:${dirname(process.execPath)}:${process.env.PATH}`, MAINWORKS_SESSION_SYNC_SECONDS: '0.2' });
+  // The build machine's user: the container stand-in reads the lent copy under its own home, never the owner's.
+  restore = patchEnv({ HOME: join(dir, 'build-user'), PATH: `${bin}:${dirname(process.execPath)}:${process.env.PATH}`, MAINWORKS_SESSION_SYNC_SECONDS: '0.2' });
 });
 after(() => restore?.());
 
 type Login = { accessToken: string; refreshToken?: string };
 const writeLogin = async (login: Login) => writeFile(credentials, JSON.stringify({ claudeAiOauth: login }), { mode: 0o600 });
 const storedLogin = async () => (JSON.parse(await readFile(credentials, 'utf8')).claudeAiOauth as Login);
-const lentLogin = (answer: Awaited<ReturnType<LoginHomeClient['lend']>>) => JSON.parse(Buffer.from(answer.files[join(accountHome, '.credentials.json')]!, 'base64').toString('utf8')).claudeAiOauth as Login;
+const lentLogin = (answer: Awaited<ReturnType<LoginHomeClient['lend']>>) => JSON.parse(Buffer.from(answer.files[join(lentHome, '.credentials.json')]!, 'base64').toString('utf8')).claudeAiOauth as Login;
 const ended = (child: ChildProcess) => child.exitCode !== null || child.signalCode !== null ? Promise.resolve() : once(child, 'exit').then(() => {});
 /** The owner's own Claude Code, reading the account's login home directly, outside the lease. */
 async function ownerSession(tag: 'owner' | 'hold', tokenServer = '') {
-  const child = spawn(join(bin, 'claude'), [], { env: { ...process.env, TAG: tag, CLAUDE_CONFIG_DIR: accountHome, TOKEN_SERVER_URL: tokenServer }, stdio: ['ignore', 'pipe', 'ignore'] });
-  await until(() => sessionsOutsideLease(accountHome).length, "the owner's session to read the home");
+  const child = spawn(join(bin, 'claude'), [], { env: { ...process.env, TAG: tag, CLAUDE_CONFIG_DIR: ownerHome, TOKEN_SERVER_URL: tokenServer }, stdio: ['ignore', 'pipe', 'ignore'] });
+  await until(() => sessionsOutsideLease(ownerHome).length, "the owner's session to read the home");
   return async () => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM'); await ended(child); };
 }
 /** A session on the build machine through the real remote-session handover and login-home lend. */
 async function remoteSession(client: LoginHomeClient, env: Record<string, string>) {
   const output: string[] = [];
   const sink = { write: (text: string) => { output.push(String(text)); return true; } } as unknown as NodeJS.WritableStream;
-  const code = await runRemoteSession({ target, worktree, homes: [], cli, syncSeconds: 0.2, loginHome: { client, account: ACCOUNT, home: accountHome, sessionId: 'remote-session', holder: MACHINE, homeVariable: 'CLAUDE_CONFIG_DIR' },
-    argv: [join(bin, 'claude')], env: { PATH: process.env.PATH!, CLAUDE_CONFIG_DIR: accountHome, ...env }, output: sink, errors: sink })
+  const code = await runRemoteSession({ target, worktree, homes: [], cli, syncSeconds: 0.2, loginHome: { client, account: ACCOUNT, home: lentHome, sessionId: 'remote-session', holder: MACHINE, homeVariable: 'CLAUDE_CONFIG_DIR' },
+    argv: [join(bin, 'claude')], env: { PATH: process.env.PATH!, CLAUDE_CONFIG_DIR: lentHome, TOKEN_SERVER_URL: process.env.TOKEN_SERVER_URL ?? '', ...env }, output: sink, errors: sink })
     .catch((error: Error) => { output.push(`mainworks: ${error.message}\n`); return -1; });
   return { code, output: output.join('') };
 }
 const loginHome = async () => {
   const { token } = ensureLoginHomeTokenFile(join(dir, 'login-home.token'));
-  const server = await startLoginHomeServer({ host: MACHINE, token, allowedHomes: [accountHome], home: dir, leaseTtlMs: 60_000 });
+  const server = await startLoginHomeServer({ host: MACHINE, token, allowedHomes: [ownerHome], home: join(dir, 'login-user'), leaseTtlMs: 60_000 });
   return { server, client: createLoginHomeClient({ url: server.url, host: MACHINE, token }) };
 };
 
@@ -176,16 +179,18 @@ test(`${proof} — AC-1: with the owner's own Claude Code reading the login home
   try {
     await withEnv({ TOKEN_SERVER_URL: tokens.url }, async () => {
       // The ask dispatch makes before it claims an attempt for a build machine: the login is lent.
-      await client.checkHome(accountHome, { remote: true, account: ACCOUNT });
-      assert.equal(server.activeLease(ACCOUNT), null, 'no session holds the refresh lease');
-      const remote = await remoteSession(client, { TAG: 'remote' });
+      await client.checkHome(lentHome, { remote: true, account: ACCOUNT });
+      const running = remoteSession(client, { TAG: 'remote' });
+      await until(() => tokens.signals['remote-started'], "the build machine's session to borrow the login");
+      assert.equal(server.activeLease(ACCOUNT), null, "the build machine's session holds no refresh lease while the owner's session reads the home");
+      const remote = await running;
       assert.equal(remote.code, 0, `the build machine's session started and kept working: ${remote.output.slice(-1500)}`);
       assert.deepEqual(JSON.parse(tokens.signals['remote-started']!), { accessToken: 'access-1', refreshToken: null }, 'the copy lent to the build machine holds the access token and no refresh token');
       assert.equal(tokens.signals['remote-done'], 'access-2', "the build machine's session read the access token the owner's session refreshed");
       assert.equal(tokens.signals['owner-done'], 'access-2', "the owner's session stayed signed in after it refreshed the login");
       assert.deepEqual(tokens.stats(), { revoked: false, refreshers: ['owner'] }, "only the owner's session refreshed: no refresh token was ever reused");
       assert.deepEqual(await storedLogin(), { accessToken: 'access-2', refreshToken: 'refresh-2' }, "the login home holds the newest login, written by the owner's session");
-      assert.equal(server.activeLease(ACCOUNT), null, 'no session held the refresh lease while the owner\'s session read the home');
+      assert.equal(server.activeLease(ACCOUNT), null, 'the ended session left no lease');
     });
   } finally { await stopOwner(); await server.close(); await tokens.close(); }
 });
@@ -194,16 +199,16 @@ test(`${proof} — AC-2: no borrow answered while the owner's session reads the 
   await writeLogin({ accessToken: 'access-1', refreshToken: 'refresh-1' });
   const { server, client } = await loginHome();
   // A session on another host borrowed the account before the owner's own started, and holds its refresh lease.
-  const holder = await client.lend({ account: ACCOUNT, home: accountHome, sessionId: 'holder', holder: 'factory-a', remote: true });
+  const holder = await client.lend({ account: ACCOUNT, home: lentHome, sessionId: 'holder', holder: 'factory-a', remote: true });
   assert.equal(holder.canRefresh, true, 'the session on another host holds the refresh lease');
   const stopOwner = await ownerSession('hold');
   try {
     type Borrow = Parameters<LoginHomeClient['lend']>[0];
     const borrows: [string, Borrow][] = [
-      ['from another host', { account: ACCOUNT, home: accountHome, sessionId: 'remote', holder: 'factory-b', remote: true }],
-      ['from this machine', { account: ACCOUNT, home: accountHome, sessionId: 'local', holder: MACHINE }],
-      ['again, as tokens alone', { account: ACCOUNT, home: accountHome, sessionId: 'remote', holder: 'factory-b', remote: true, tokens: true }],
-      ["the lease holder's again", { account: ACCOUNT, home: accountHome, sessionId: 'holder', holder: 'factory-a', remote: true, tokens: true }],
+      ['from another host', { account: ACCOUNT, home: lentHome, sessionId: 'remote', holder: 'factory-b', remote: true }],
+      ['from this machine', { account: ACCOUNT, home: lentHome, sessionId: 'local', holder: MACHINE }],
+      ['again, as tokens alone', { account: ACCOUNT, home: lentHome, sessionId: 'remote', holder: 'factory-b', remote: true, tokens: true }],
+      ["the lease holder's again", { account: ACCOUNT, home: lentHome, sessionId: 'holder', holder: 'factory-a', remote: true, tokens: true }],
     ];
     for (const [borrow, request] of borrows) {
       const answer = await client.lend(request), login = lentLogin(answer);
@@ -211,13 +216,13 @@ test(`${proof} — AC-2: no borrow answered while the owner's session reads the 
       assert.equal(answer.leaseId, null, `a borrow ${borrow} names no lease`);
       assert.equal(login.accessToken, 'access-1', `a borrow ${borrow} carries the access token`);
       assert.equal(login.refreshToken, undefined, `a borrow ${borrow} carries no refresh token`);
-      if (request.tokens) assert.deepEqual(Object.keys(answer.files).map(path => path.slice(accountHome.length + 1)), ['.credentials.json'], `a borrow ${borrow} carries the token files alone: ${JSON.stringify(Object.keys(answer.files))}`);
+      if (request.tokens) assert.deepEqual(Object.keys(answer.files), [join(lentHome, '.credentials.json')], `a borrow ${borrow} carries the token files alone: ${JSON.stringify(Object.keys(answer.files))}`);
     }
     assert.equal(server.activeLease(ACCOUNT)?.sessionId, 'holder', 'the lease stays with its holder');
     assert.deepEqual(await storedLogin(), { accessToken: 'access-1', refreshToken: 'refresh-1' }, 'the login home is as it was');
     // The owner's session ends: the holder's borrow carries the refresh token under its lease again.
     await stopOwner();
-    const again = await client.lend({ account: ACCOUNT, home: accountHome, sessionId: 'holder', holder: 'factory-a', remote: true, tokens: true });
+    const again = await client.lend({ account: ACCOUNT, home: lentHome, sessionId: 'holder', holder: 'factory-a', remote: true, tokens: true });
     assert.equal(again.canRefresh, true, 'the lease is the holder\'s again');
     assert.equal(lentLogin(again).refreshToken, 'refresh-1', 'its borrow carries the refresh token again');
   } finally { await stopOwner(); await server.close(); }
