@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 /** Whether `path` is a directory; mirrors the launcher's own check for re-exposed paths. */
@@ -13,6 +14,7 @@ import { headlessConfinementWrapper, launcherCoordinatorRoot, launcherRootUndete
 import { keyringEndpointWarning, type KeyringEndpointVerdict, secretsBusEndpointProblem, secretsBusMigration, secretsBusUnjudged } from '../src/master/launch-keyring.js';
 import { expandTypedCommand, startedAtOnce } from './helpers/launch-shell.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { legacyName } from '../bin/legacy-names.mjs';
 import { gitRepo } from './helpers/git-repo.js';
 import { patchEnv } from './helpers/env.js';
 
@@ -251,6 +253,12 @@ test('unit:sandbox-keyring-proxy — the session bus is replaced by the keyring-
     assert.equal(secretsBusPath(1000, { MAINWORKS_SECRETS_BUS: proxy }), proxy, 'the environment names the proxy socket');
     assert.equal(secretsBusPath(1000, { XDG_RUNTIME_DIR: '/run/user/1000' }), '/run/user/1000/mainworks-secrets-bus', 'the default lives in the runtime directory');
     assert.equal(secretsBusPath(4242, {}), '/run/user/4242/mainworks-secrets-bus', 'without XDG_RUNTIME_DIR the default is the uid runtime directory');
+    // GY-5025: a host that set the unit up under the former name still listens there; the endpoint bound follows it.
+    const runtime = await temporaryDirectory('secrets-bus-runtime'), former = join(runtime, `${legacyName}-secrets-bus`);
+    writeFileSync(former, '');
+    assert.equal(secretsBusPath(1000, { XDG_RUNTIME_DIR: runtime }), former, 'the former endpoint is bound while it is the one that exists');
+    writeFileSync(join(runtime, 'mainworks-secrets-bus'), '');
+    assert.equal(secretsBusPath(1000, { XDG_RUNTIME_DIR: runtime }), join(runtime, 'mainworks-secrets-bus'), 'with both, the current endpoint');
   } finally {
     await new Promise<void>(done => server.close(() => done()));
   }
@@ -346,7 +354,8 @@ test('unit:keyring-proxy-units — the shipped units keep the proxy read-only an
   const forwarder = unit('mainworks-secrets-bus.service');
   assert.match(forwarder, /systemd-socket-proxyd %t\/mainworks-secrets-bus-filter$/m);
   assert.doesNotMatch(forwarder + filter, /rm -f %t\/mainworks-secrets-bus\s/, 'no unit unlinks the endpoint');
-  assert.equal(secretsBusPath(1000, { XDG_RUNTIME_DIR: '/run/user/1000' }), '/run/user/1000/mainworks-secrets-bus', 'the launcher binds the socket unit\'s endpoint');
+  const runtime = mkdtempSync(join(tmpdir(), 'launcher-secrets-bus-'));
+  assert.equal(secretsBusPath(1000, { XDG_RUNTIME_DIR: runtime }), join(runtime, 'mainworks-secrets-bus'), 'the launcher binds the socket unit\'s endpoint');
 });
 
 test('unit:keyring-endpoint-unheld-reported — a launch that binds an endpoint mainworks-secrets-bus.socket does not hold names it with its migration, and nothing is guessed (GY-1039)', async () => {

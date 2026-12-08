@@ -277,8 +277,16 @@ const siblingMaskEntries = (root: string, declared: readonly string[], mounted: 
 
 const keptCredentialPaths = (mask: CredentialMask | undefined): string[] => existingCanonical(mask?.own);
 
-export const secretsBusPath = (uid: number | undefined = process.getuid?.(), env: NodeJS.ProcessEnv = process.env): string | null =>
-  setting('SECRETS_BUS', env) || (env.XDG_RUNTIME_DIR ? join(env.XDG_RUNTIME_DIR, 'mainworks-secrets-bus') : uid === undefined ? null : `/run/user/${uid}/mainworks-secrets-bus`);
+/**
+ * The keyring endpoint: MAINWORKS_SECRETS_BUS, else the socket unit's. GY-5025: a host that set the unit up under the former
+ * name still listens there, so that endpoint is the one bound while it is the only one that exists.
+ */
+export const secretsBusPath = (uid: number | undefined = process.getuid?.(), env: NodeJS.ProcessEnv = process.env): string | null => {
+  const directory = env.XDG_RUNTIME_DIR || (uid === undefined ? null : `/run/user/${uid}`);
+  if (!directory) return null;
+  const current = join(directory, 'mainworks-secrets-bus'), former = join(directory, `${legacyName}-secrets-bus`);
+  return setting('SECRETS_BUS', env) || (!existsSync(current) && existsSync(former) ? former : current);
+};
 
 /** Host process-launch channels (systemd, dbus, docker, herdr, ssh-agent) to mask in the namespace. */
 export const hostProcessLaunchTargets = (uid: number | undefined = process.getuid?.(), env: NodeJS.ProcessEnv = process.env): { directories: string[]; busSockets: string[]; secretsBus: string | null } => {
