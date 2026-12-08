@@ -1,0 +1,6 @@
+{
+  "kind": "command",
+  "name": "the Caretaker count opens two seeded Caretaker faults, one filed and one refused, both rows readable at 1280 and 390 px (GY-5436)",
+  "run": "npm run test:browser -- browser-tests/pages-seeded-review.spec.ts --grep GY-5436",
+  "timeoutSeconds": 300
+}

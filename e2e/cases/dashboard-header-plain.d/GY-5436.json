@@ -1,0 +1,6 @@
+{
+  "kind": "command",
+  "name": "the Caretaker count opens the faults the Caretaker filed in the last 24 h, filed to a second real control plane or refused, without a reload (GY-5436)",
+  "run": "npm run test:browser -- browser-tests/dashboard-header-plain.spec.ts --grep GY-5436",
+  "timeoutSeconds": 300
+}
