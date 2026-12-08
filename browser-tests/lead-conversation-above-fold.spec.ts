@@ -64,7 +64,7 @@ test('e2e:lead-conversation-above-fold', async ({ browser }, info) => {
         expect(box!.y + box!.height).toBeLessThanOrEqual(800);
       };
       await aboveFold(page.locator('#lead-message'));
-      const reply = page.getByText('Messaged the builder of “Viewport task 1”', { exact: true });
+      const reply = page.locator('.lead-feed').getByText('Messaged the builder of “Viewport task 1”', { exact: true });
       await aboveFold(reply);
       const feedBox = (await page.locator('.lead-feed').boundingBox())!;
       const replyBox = (await reply.boundingBox())!;

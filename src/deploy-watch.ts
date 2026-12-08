@@ -638,6 +638,15 @@ export async function observedServing(root: string | null | undefined, now = Dat
   return observed ? { ...observed, stale: !health?.commit || now - Date.parse(observed.at) > 120_000 } : null;
 }
 
+/**
+ * GY-5428: the commit every count reads a merge live from — the one Delivery counts 'awaiting release' from. Where
+ * the repository declares app.healthUrl it is that endpoint's last observation, stale or not: a deploy record never
+ * stands in for an endpoint that did not answer, or a merge the record holds but users lack would count as live.
+ */
+export async function countedServing(root: string | null | undefined, served: string | null, now = Date.now()): Promise<string | null> {
+  return (await observedServing(root, now))?.commit ?? served;
+}
+
 export interface LiveRelease { commit: string; waiting: string[] }
 
 export async function liveRelease(root: string | null | undefined, served: string | null, main: string | null, work: readonly Pick<Work, 'key' | 'stage' | 'delivery'>[], git: GitRead | null | undefined, options: { now?: number; fetcher?: typeof fetch } = {}): Promise<LiveRelease | null> {

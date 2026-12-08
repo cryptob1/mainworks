@@ -336,16 +336,17 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
     flaky: check => openFlakyItem(work, check)?.key ?? null,
     machines,
     // The full suite (a package.json change selects every test) — or, for a post-verify sweep, the tests the change since `since` affects — and the whole catalog, each its own trial so the catalog's time is its own; then, daily, the preview cases in a repository that holds them.
-    diagnose: async (commit, since) => {
+    diagnose: async (commit, since, stop) => {
       // GY-3779: a trial that crashes or times out is that check's failure, not the run's end: the
-      // catalog and onboarding still run and the day's run is recorded.
+      // catalog and onboarding still run and the day's run is recorded. GY-5448: a stopped sweep's trial found nothing.
       const survive = (check: string, run: Promise<CatalogRun>): Promise<CatalogRun> =>
-        run.catch((error: unknown) => ({ failed: [check], details: { [check]: message(error) } as Record<string, string>, outputs: {} as Record<string, string[]> }));
-      const suite = await survive(since ? 'affected-tests' : 'full-suite', trialFailures(reads, commit, ['build', 'affected'], since ? lines(await git(['diff', '--name-only', since, commit])) : ['package.json'], gateLimitMs, trusted, false, undefined, undefined, false, false, machines));
+        run.catch((error: unknown) => stop?.aborted ? { failed: [], details: {}, outputs: {} } : { failed: [check], details: { [check]: message(error) } as Record<string, string>, outputs: {} as Record<string, string[]> });
+      const suite = await survive(since ? 'affected-tests' : 'full-suite', trialFailures(reads, commit, ['build', 'affected'], since ? lines(await git(['diff', '--name-only', since, commit])) : ['package.json'], gateLimitMs, trusted, false, stop, undefined, false, false, machines));
+      if (stop?.aborted) return { ...suite, catalogMs: 0 };
       const held = await catalog(commit), cases = held.map(id => `e2e:${id}`), started = reads.now();
       // GY-3874: the whole catalog, sharded across the ready test machines and this one, within the 45-minute limit.
       const { failed, passed = [], details, outputs, loads, shards } = cases.length ? await shardedCatalog(reads, commit, cases, started + gateLimitMs,
-        group => survive('e2e-catalog', trialFailures(reads, commit, group, [], gateLimitMs, trusted, true, undefined, undefined, true, false, machines)), machines) : { failed: [], passed: [], details: {}, outputs: {}, loads: {}, shards: [] }, catalogMs = reads.now() - started;
+        group => survive('e2e-catalog', trialFailures(reads, commit, group, [], gateLimitMs, trusted, true, stop, undefined, true, false, machines)), machines) : { failed: [], passed: [], details: {}, outputs: {}, loads: {}, shards: [] }, catalogMs = reads.now() - started;
       const previews = reads.gate?.previews;
       const previewCases = since || !servedPreviewCases.some(id => held.includes(id)) ? []
         : previews ? await previews(commit) : notCovered(commit, new Date(reads.now()).toISOString(), 'this loop runs no served preview cases');

@@ -52,3 +52,27 @@ test('unit:e2e-ui-overview-pinned — the operator answer waits, from before its
   assert.doesNotMatch(decision, /expect\.poll\(/, 'the human-decision test has no expect.poll: each is bounded by the 5 s an expect allows, which a loaded host outlasts');
   assert.match(decision, /\?\.humanRequest \?\? null\)\.toBeNull\(\);\s*expect\(\(await plane\.store\.workItem\(item\.id\)\)\?\.humanRequests\?\.at\(-1\)\?\.answer\?\.outcome\)\.toBe\('provided'\);/, 'once the write has answered, the request is cleared and the answer is recorded as provided');
 });
+
+// GY-5445: the batch gate failed e2e:ui-overview's mid-desktop test at the Caretaker count: 6, not 7. The 7th fault
+// is the page's own report of its failed /api/flow read (web/beacon.ts), which the pill shows only after a status
+// read sent after that report has answered. The dashboard reads status every 5 s (web/main.tsx), and on the loaded
+// host the next read did not answer within the 5 s an expect allows. The test now waits, from before sign-in, for the
+// report's response and then for the next status read, so the expect covers only the render.
+const midStart = spec.indexOf("test('e2e:ui-overview — mid-desktop widths fit without clipping");
+const mid = midStart < 0 ? '' : spec.slice(midStart);
+
+test('unit:e2e-ui-overview-pinned — the mid-desktop test reads the Caretaker count only after the flow fault report and a status read sent after it have answered', () => {
+  assert.ok(mid, 'the mid-desktop test is in browser-tests/ui-overview.spec.ts');
+  assert.match(read('web/main.tsx'), /poll\(load, 5000\)/, 'the dashboard reads status every 5 s, as long as an expect allows');
+  assert.match(read('web/beacon.ts'), /const endpoint = '\/api\/caretaker\/faults';/, 'the page reports its failed reads to /api/caretaker/faults');
+  const count = mid.indexOf("toHaveAttribute('data-caretaker-faults', '7')");
+  const signIn = mid.indexOf("await signIn(page, '#overview', 'test-human-operator');");
+  const report = /const reported = page\.waitForResponse\(response => new URL\(response\.url\(\)\)\.pathname === '\/api\/caretaker\/faults' && [^\n]*'\/api\/flow answered 503'/.exec(mid);
+  assert.ok(count > 0 && signIn > 0, 'the test signs in and checks the Caretaker count');
+  assert.ok(report && report.index < signIn, 'the flow fault report is awaited from before sign-in');
+  const between = mid.slice(signIn, count);
+  const awaited = between.indexOf('await reported;');
+  const status = between.indexOf("await (await page.waitForRequest(request => new URL(request.url()).pathname === '/api/status')).response()");
+  assert.ok(awaited > 0, 'the report has answered before the count is read');
+  assert.ok(status > awaited, 'a status read sent after the report has answered before the count is read');
+});

@@ -850,7 +850,8 @@ test('e2e:ui-lead — GY-5320: Lead Conversation shows compact Plan review summa
         expect(box.x, `${entry.label} starts on screen at ${viewport.width} px`).toBeGreaterThanOrEqual(0);
         expect(box.x + box.width, `${entry.label} ends on screen at ${viewport.width} px`).toBeLessThanOrEqual(viewport.width);
         const composer = (await page.locator('#lead-message').boundingBox())!;
-        expect(box.y, `${entry.label} does not overlap composer at ${viewport.width} px`).toBeGreaterThanOrEqual(composer.y + composer.height - 1);
+        // GY-5421: with no newer Lead decision the plan review is the latest update, above the composer; either way it never overlaps it.
+        expect(box.y + box.height <= composer.y + 1 || box.y >= composer.y + composer.height - 1, `${entry.label} does not overlap composer at ${viewport.width} px`).toBe(true);
         expect(await sideways(page), `${entry.label} collapsed no sideways scroll at ${viewport.width} px`).toBeLessThanOrEqual(0);
 
         await summary.click();
