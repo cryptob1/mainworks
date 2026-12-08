@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { bootstrapGate, runGate } from '../src/batch-gate.js';
 import { defaultChildRun } from '../src/child-runner.js';
@@ -9,10 +9,13 @@ import { batchGatePorts } from '../src/daemon/cycle-batch-gate.js';
 import type { Cycle } from '../src/daemon/cycle.js';
 import { mergeWriterIdle, mergeWriterReads, mergeWriterStep, type MergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
 import { emptyDaemonState } from '../src/daemon/state.js';
+import { deployEnvFile, deployProject, readBranchDeploys } from '../src/deploy-commands.js';
 import type { Engine } from '../src/engine.js';
 import { mergeRecordKey, type MergeRecordEvent, type MergeTrialRun } from '../src/merge-writer/executor.js';
 import { gitRunnerFor } from '../src/merge-writer/local-observation.js';
 import type { Principal, Work } from '../src/model.js';
+import { deliveryPolicySchema } from '../src/model-boundary/delivery-policy.js';
+import { deliveryStatus } from '../src/model/delivery-status.js';
 import { recordMergeEvent } from '../src/server/merge-record.js';
 import type { Services } from '../src/server/routes.js';
 import type { Store } from '../src/store.js';
@@ -31,12 +34,16 @@ const writer: Principal = { id: 'merge-writer', role: 'coordinator', sessionKind
 let store: Store, engine: Engine;
 useTestStore('integration-branch-green-main', { repository, principals: [operator, worker, writer] }, ctx => { ({ store, engine } = ctx); });
 
-function baseFiles(integrationBranch?: string) {
+function baseFiles(integrationBranch?: string, deploy?: Record<string, unknown>) {
+  const delivery = {
+    ...(integrationBranch ? { mode: 'local', integrationBranch } : {}),
+    ...(deploy ? { mode: 'local', deploy } : {}),
+  };
   return {
     'graphyard.json': JSON.stringify({
       featureMap: [],
       gate: { core: [] },
-      ...(integrationBranch ? { delivery: { mode: 'local', integrationBranch } } : {}),
+      ...(Object.keys(delivery).length ? { delivery } : {}),
     }),
     'e2e/cases/case-a.json': '{}',
     'e2e/cases/case-b.json': '{}',
@@ -44,11 +51,11 @@ function baseFiles(integrationBranch?: string) {
   };
 }
 
-async function world(label: string, integrationBranch?: string) {
+async function world(label: string, integrationBranch?: string, deploy?: Record<string, unknown>) {
   const directory = await temporaryDirectory(label);
   const { root: checkout, origin, head: baseTip } = await gitRepo({
     root: join(directory, 'checkout'),
-    files: baseFiles(integrationBranch),
+    files: baseFiles(integrationBranch, deploy),
     origin: true,
   });
   engine.gitRunner = gitRunnerFor(checkout);
@@ -202,4 +209,117 @@ test('fastForwardBase refuses non-fast-forward main divergence', { timeout: 60_0
     'refuses to force-push main when main diverged',
   );
   assert.equal(git(w.origin, 'rev-parse', 'main'), divergedMain, 'main is untouched on non-fast-forward refusal');
+});
+
+test('e2e:integration-branch-green-main — per-branch deploy targets run when integration and main advance, record SHA and URL, and preserve delivery.deploy.uat compatibility', { timeout: 120_000 }, async () => {
+  const w = await world('branch-deploys', 'integration', {
+    adapter: 'command',
+    branches: {
+      integration: {
+        command: 'echo "integration $MAINWORKS_CANDIDATE_SHA $GRAPHYARD_CANDIDATE_SHA $MAINWORKS_DEPLOY_BRANCH" >> branch-deploys.log',
+        url: 'https://staging.example.com',
+      },
+      main: {
+        command: 'echo "main $MAINWORKS_CANDIDATE_SHA $GRAPHYARD_CANDIDATE_SHA $MAINWORKS_DEPLOY_BRANCH" >> branch-deploys.log',
+        url: 'https://app.example.com',
+      },
+    },
+  });
+  const logFile = join(w.checkout, 'branch-deploys.log');
+
+  // 1. Merging an approved item to integration runs integration's deploy command and records its SHA and URL; main does not deploy yet.
+  const good = await w.approved('a', w.baseTip, { 'src/a.ts': 'ok\n' });
+  const [a] = await w.cycle([good.id]);
+  assert.equal(a!.stage, 'done');
+  const integrationAfterA = git(w.origin, 'rev-parse', 'integration');
+  assert.equal(await readFile(logFile, 'utf8'), `integration ${integrationAfterA} ${integrationAfterA} integration\n`);
+
+  const afterIntegration = readBranchDeploys(w.checkout);
+  assert.equal(afterIntegration.integration?.commit, integrationAfterA);
+  assert.equal(afterIntegration.integration?.url, 'https://staging.example.com');
+  assert.equal(afterIntegration.integration?.exitCode, 0);
+  assert.equal(afterIntegration.integration?.problem, null);
+  assert.equal(afterIntegration.main, undefined, 'main deploy has not run before main advances');
+
+  const statusAfterIntegration = deliveryStatus({ main: w.baseTip, pending: 1 }, null, null, afterIntegration);
+  assert.deepEqual(
+    statusAfterIntegration.branches.map(entry => ({ branch: entry.branch, commit: entry.commit, url: entry.url, exitCode: entry.exitCode })),
+    [{ branch: 'integration', commit: integrationAfterA, url: 'https://staging.example.com', exitCode: 0 }],
+  );
+
+  // 2. Passing the batch gate fast-forwards main and runs main's deploy target.
+  const gateReads = { ...w.reads, git: w.reads.git!, trial: w.gateTrial };
+  const record = bootstrapGate(repository, w.baseTip);
+  const firstPass = await runGate(batchGatePorts(gateReads, [a!]), record);
+  assert.equal(firstPass.outcome, 'verified');
+  assert.equal(git(w.origin, 'rev-parse', 'main'), integrationAfterA);
+  assert.equal(
+    await readFile(logFile, 'utf8'),
+    `integration ${integrationAfterA} ${integrationAfterA} integration\nmain ${integrationAfterA} ${integrationAfterA} main\n`,
+  );
+  const afterMain = readBranchDeploys(w.checkout);
+  assert.equal(afterMain.main?.commit, integrationAfterA);
+  assert.equal(afterMain.main?.url, 'https://app.example.com');
+  assert.equal(afterMain.main?.exitCode, 0);
+
+  // 3. A failing branch deploy command records the failure without blocking the git push.
+  const failWorld = await world('branch-deploy-fail', 'integration', {
+    adapter: 'command',
+    branches: {
+      integration: { command: 'echo "staging broke" >&2; exit 4', url: 'https://staging.example.com' },
+    },
+  });
+  const item = await failWorld.approved('a', failWorld.baseTip, { 'src/a.ts': 'ok\n' });
+  const [landed] = await failWorld.cycle([item.id]);
+  assert.equal(landed!.stage, 'done', 'a failing branch deploy never blocks a completed merge push');
+  const failedRecord = readBranchDeploys(failWorld.checkout).integration;
+  assert.equal(failedRecord?.commit, git(failWorld.origin, 'rev-parse', 'integration'));
+  assert.equal(failedRecord?.url, 'https://staging.example.com');
+  assert.equal(failedRecord?.exitCode, 4);
+  assert.match(failedRecord?.problem ?? '', /exit 4/);
+
+  // 4. Existing delivery.deploy.uat / production compatibility is preserved alongside delivery.deploy.branches.
+  const compatRoot = await temporaryDirectory('deploy-compat-root');
+  const compatInstall = await temporaryDirectory('deploy-compat-install');
+  const sha = 'b'.repeat(40);
+  await writeFile(join(compatRoot, 'graphyard.json'), JSON.stringify({
+    delivery: {
+      deploy: {
+        adapter: 'command',
+        uat: 'echo "uat $GRAPHYARD_CANDIDATE_SHA $MAINWORKS_CANDIDATE_SHA" >> legacy.log',
+        production: 'echo "prod $GRAPHYARD_CANDIDATE_SHA" >> legacy.log',
+        branches: { integration: { command: 'echo "integration"', url: 'https://staging.example.com' } },
+      },
+    },
+  }));
+  await writeFile(deployEnvFile(compatInstall), 'DEPLOY_TOKEN=secret-value\n');
+  await chmod(deployEnvFile(compatInstall), 0o600);
+  const legacyAttempt = await deployProject(compatRoot, compatInstall, sha);
+  assert.equal(legacyAttempt.problem, null);
+  assert.deepEqual(legacyAttempt.runs.map(run => [run.stage, run.exitCode]), [['uat', 0], ['production', 0]]);
+  assert.equal(await readFile(join(compatRoot, 'legacy.log'), 'utf8'), `uat ${sha} ${sha}\nprod ${sha}\n`);
+
+  // 5. deliveryPolicySchema accepts delivery.deploy.branches and rejects non-http(s) URLs.
+  const parsed = deliveryPolicySchema.parse({
+    mode: 'local',
+    mergeGate: { preMerge: [], perCandidate: [] },
+    candidateSchedule: null,
+    integrationBranch: 'integration',
+    deploy: {
+      adapter: 'command',
+      uat: null,
+      production: null,
+      branches: { integration: { command: './deploy-staging.sh', url: 'https://staging.example.com' } },
+    },
+  });
+  assert.equal(parsed.deploy.branches?.integration?.url, 'https://staging.example.com');
+  assert.throws(() => deliveryPolicySchema.parse({
+    mode: 'local',
+    mergeGate: { preMerge: [], perCandidate: [] },
+    candidateSchedule: null,
+    deploy: {
+      adapter: 'command',
+      branches: { integration: { command: './deploy.sh', url: 'ftp://bad.example.com' } },
+    },
+  }), /http or https/);
 });

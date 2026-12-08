@@ -324,3 +324,56 @@ test('e2e:pages-seeded-review — command palette click-to-run, open item preser
   await expect(workSearch).toBeFocused();
   await expect(workSearch).toHaveValue('');
 });
+
+// GY-5368 AC-2: per-branch deploy rows on the Delivery page show each configured branch's latest SHA and clickable URL cleanly at 1440 px and 390 px without overflow or overlap.
+for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+  test(`e2e:pages-seeded-review — per-branch deploy rows on Delivery render cleanly at ${viewport.width} px`, async ({ page }) => {
+    await page.clock.setFixedTime(new Date(NOW));
+    await page.setViewportSize(viewport);
+    const branchDeploys = [
+      { branch: 'integration', commit: '1111111111111111111111111111111111111111', url: 'https://staging-preview.example.com/app/integration', startedAt: iso(-12 * minute), endedAt: iso(-10 * minute), exitCode: 0, tail: [], problem: null },
+      { branch: 'main', commit: '2222222222222222222222222222222222222222', url: 'https://production.example.com', startedAt: iso(-35 * minute), endedAt: iso(-30 * minute), exitCode: 0, tail: [], problem: null },
+    ];
+    await openSignedIn(page, {
+      now: iso(0),
+      hash: '#releases',
+      status: {
+        deliveryStatus: {
+          main: '2222222222222222222222222222222222222222',
+          pending: 0,
+          observed: { commit: '2222222222222222222222222222222222222222', at: iso(-30 * minute), stale: false },
+          verified: { commit: '2222222222222222222222222222222222222222', at: iso(-30 * minute) },
+          branches: branchDeploys,
+          check: { state: 'Passed', commit: '2222222222222222222222222222222222222222', at: iso(-30 * minute), reason: null, cases: {}, red: false },
+        },
+      },
+    });
+    const section = page.locator('[data-branch-deploys]');
+    await expect(section, `Delivery shows branch deploys at ${viewport.width} px`).toBeVisible({ timeout: 15_000 });
+    const rows = section.locator('[data-branch-deploy]');
+    await expect(rows).toHaveCount(2);
+
+    const boxes: { x: number; y: number; width: number; height: number }[] = [];
+    for (const entry of branchDeploys) {
+      const row = section.locator(`[data-branch-deploy="${entry.branch}"]`);
+      await expect(row).toBeVisible();
+      await expect(row).toContainText(entry.branch);
+      await expect(row).toContainText(entry.commit.slice(0, 8));
+      const link = row.getByRole('link');
+      await expect(link).toHaveAttribute('href', entry.url);
+      const rowBox = (await row.boundingBox())!;
+      const metaBox = (await row.locator('.delivery-branch-meta').boundingBox())!;
+      const linkBox = (await link.boundingBox())!;
+      expect(rowBox.x, `${entry.branch} row starts on screen at ${viewport.width} px`).toBeGreaterThanOrEqual(0);
+      expect(rowBox.x + rowBox.width, `${entry.branch} row stays within viewport at ${viewport.width} px`).toBeLessThanOrEqual(viewport.width + 0.5);
+      expect(linkBox.x + linkBox.width, `${entry.branch} link stays within viewport at ${viewport.width} px`).toBeLessThanOrEqual(viewport.width + 0.5);
+      const disjoint = metaBox.x + metaBox.width <= linkBox.x + 1 || linkBox.x + linkBox.width <= metaBox.x + 1
+        || metaBox.y + metaBox.height <= linkBox.y + 1 || linkBox.y + linkBox.height <= metaBox.y + 1;
+      expect(disjoint, `${entry.branch} meta and link do not overlap at ${viewport.width} px`).toBe(true);
+      boxes.push(rowBox);
+    }
+    expect(boxes[0]!.y + boxes[0]!.height, `branch rows do not overlap at ${viewport.width} px`).toBeLessThanOrEqual(boxes[1]!.y + 1);
+    const sideways = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(sideways, `Delivery never scrolls sideways at ${viewport.width} px`).toBeLessThanOrEqual(0);
+  });
+}

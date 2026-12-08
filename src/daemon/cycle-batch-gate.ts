@@ -10,7 +10,7 @@ import type { FlakeBurstMachine } from '../model/flake-burst.js';
 import { mainworksRepository } from '../scenarios.js';
 import { releaseNotesPath, releaseNote, appendReleaseNote } from '../release-notes.js';
 import { deployRecordPath, readDeployRecord } from '../deploy-watch.js';
-import { deployLines } from '../deploy-commands.js';
+import { branchDeployLine, deployLines, readBranchDeploys, readBranchDeployTargets } from '../deploy-commands.js';
 import { notCovered, servedPreviewCases } from '../merge-writer/served-previews.js';
 import { onboardingCase } from '../onboarding-time.js';
 import { baseStillFails, relandItemFor, revertMergeCommit, serveLandings, serveRangeCommits, tipRevertsMerge, trialAndPushRevert, type ServeRevertPorts } from '../merge-writer/serve-revert.js';
@@ -453,7 +453,7 @@ async function settleFlight(job: () => Promise<void>, failed: (error: unknown) =
   finally { settled(); }
 }
 
-const stopped = new WeakSet<object>(), gateRuns = new WeakMap<object, AbortController>(), verifiedPushes = new WeakMap<object, Promise<void>>(), tagPushes = new WeakMap<object, Promise<void>>(), deploys = new WeakMap<object, Promise<void>>();
+const stopped = new WeakSet<object>(), gateRuns = new WeakMap<object, AbortController>(), verifiedPushes = new WeakMap<object, Promise<void>>(), tagPushes = new WeakMap<object, Promise<void>>(), deploys = new WeakMap<object, Promise<void>>(), branchDeployFlights = new WeakMap<object, Set<string>>();
 /** GY-4802: how long batchGateStep waits on a verified-ref catch-up push before letting it finish beside the cycle. */
 export const verifiedPushWaitMs = 10_000;
 /** GY-3450: when the gate flight began and whether one of its checks has started (holds its host heavy-job slot). */
@@ -668,6 +668,25 @@ export async function batchGateStep(cycle: Pick<Cycle, 'state' | 'effects' | 'sn
       const failed = attempt.runs.some(run => run.exitCode !== 0) || (!!attempt.problem && !!attempt.runs.length);
       if (attempt.runs.length || attempt.problem) note(`deploy:${commit}`, failed ? 'failed' : 'done', deployLines(attempt).join('; '));
     })().finally(() => deploys.delete(cycle.state)));
+  }
+  // GY-5368: deploy any configured branch in delivery.deploy.branches whose origin tip moved past its last recorded deploy.
+  if (gate.deployBranch) {
+    const targets = Object.keys(readBranchDeployTargets(gate.root));
+    if (targets.length) {
+      let inFlight = branchDeployFlights.get(cycle.state);
+      if (!inFlight) branchDeployFlights.set(cycle.state, inFlight = new Set());
+      const recorded = readBranchDeploys(gate.root), runBranch = gate.deployBranch;
+      for (const branch of targets) {
+        if (inFlight.has(branch)) continue;
+        inFlight.add(branch);
+        void (async () => {
+          const tip = (await git(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}^{commit}`]).catch(() => '')).trim().toLowerCase();
+          if (!/^[0-9a-f]{40}$/.test(tip) || recorded[branch]?.commit === tip) return;
+          const result = await runBranch(branch, tip).catch(error => ({ branch, commit: tip, url: null, startedAt: new Date().toISOString(), endedAt: new Date().toISOString(), exitCode: null, tail: [], problem: `The ${branch} deploy could not run: ${message(error)}` }));
+          if (result) note(`deploy:${branch}:${tip}`, result.exitCode === 0 && !result.problem ? 'done' : 'failed', branchDeployLine(result));
+        })().finally(() => inFlight!.delete(branch));
+      }
+    }
   }
   // The gate starts ahead of queued merge trials on its reserved slot (GY-3444).
   if (!live.gate) {

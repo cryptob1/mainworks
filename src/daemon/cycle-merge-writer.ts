@@ -11,7 +11,9 @@ import type { MasterConfig } from '../master/profiles.js';
 import type { Work } from '../model.js';
 import { isReworkCause, type MergeLedgerState, type MergeRefusalCause } from '../model/merge-ledger.js';
 import { mergeWriterTrialGround } from '../model/rework-ground.js';
+import { installDirectory } from '../install/secrets.js';
 import { installIdFor } from '../install/types.js';
+import { deployBranch } from '../deploy-commands.js';
 import { defaultMergeWriterParallel, mergeWriterSettings, trialTimeoutMinutes } from '../master/merge-writer-settings.js';
 import { mergeStallMs, mergeStepWaiting } from '../model/merge-ledger.js';
 import { mergeSubject, trialMerge } from '../merge-writer/trial.js';
@@ -54,7 +56,7 @@ export interface MergeWriterReads extends MergePorts {
   attest?(work: Work, proof: string, reason: string, idempotencyKey: string): Promise<unknown>;
   /** GY-4732: record a completed batch-gate E2E case run with step evidence and screenshots. */
   recordCaseRun?(id: string, body: unknown, idempotencyKey: string): Promise<unknown>;
-  gate?: { root: string; repository: string; environments?: ReturnType<typeof import('../app-environments.js').environmentLifecycle>; previews?(commit: string): Promise<PreviewCaseRun[]>; onboarding?(commit: string): Promise<import('../onboarding-time.js').OnboardingRun>; slots?: string; warmImage?(commit: string): Promise<unknown>; deploy?(commit: string): Promise<import('../deploy-commands.js').DeployAttempt>; catalogHosts?(commit: string, deadline: number): Promise<{ hosts: import('../merge-writer/remote-shards.js').HostReading[]; run(host: string, index: number, cases: readonly string[]): Promise<import('../merge-writer/e2e-trial.js').TrialE2eCase[]>; close(): Promise<void> }> };
+  gate?: { root: string; repository: string; environments?: ReturnType<typeof import('../app-environments.js').environmentLifecycle>; previews?(commit: string): Promise<PreviewCaseRun[]>; onboarding?(commit: string): Promise<import('../onboarding-time.js').OnboardingRun>; slots?: string; warmImage?(commit: string): Promise<unknown>; deploy?(commit: string): Promise<import('../deploy-commands.js').DeployAttempt>; deployBranch?(branch: string, commit: string): Promise<import('../deploy-commands.js').BranchDeployRecord | null>; catalogHosts?(commit: string, deadline: number): Promise<{ hosts: import('../merge-writer/remote-shards.js').HostReading[]; run(host: string, index: number, cases: readonly string[]): Promise<import('../merge-writer/e2e-trial.js').TrialE2eCase[]>; close(): Promise<void> }> };
   pushVerified?(commit: string): Promise<void>;
   /** GY-5364: fast-forward the base branch (e.g. main) to a batch-gate-verified integration commit. */
   fastForwardBase?(commit: string): Promise<void>;
@@ -148,6 +150,11 @@ export function mergeWriterReads(config: Pick<MasterConfig, 'baseBranch' | 'run'
   const githubToken = async () => settings.tokenFile
     ? readFile(settings.tokenFile, 'utf8').then(text => text.trim() || null, () => null)
     : Promise.resolve(run('gh', ['auth', 'token'], { timeoutMs: 15_000 })).then(text => text.trim() || null, () => null);
+  const installDir = installDirectory(installIdFor(config.repository));
+  const advanceBranch = async (branch: string, commit: string) => {
+    try { await deployBranch(root, installDir, branch, commit); }
+    catch { /* branch deploy failures are recorded and never reject a completed git push */ }
+  };
   return {
     baseBranch: landing, parallel: settings.parallel, now: options.now ?? Date.now, record: options.record, drain: () => readHeavyDrain(heavyJobsDirectory()), ...(options.hold ? { hold: options.hold } : {}),
     git: (args, env) => gitAs(args, env),
@@ -179,8 +186,10 @@ export function mergeWriterReads(config: Pick<MasterConfig, 'baseBranch' | 'run'
     // Only git's own stale-lease wording is a rejection the executor re-reads the tip for; a remote's refusal (a branch rule, a hook) or a transport failure is thrown as it came, with git's stderr in the message (GY-2940).
     push: async (mergeSha, baseTip) => {
       await counted('other', tokenRemote);
-      try { await run('git', ['-C', root, ...pushArgs(landing, baseTip, mergeSha, remote)], { env: pushEnvironment(settings, options.environment) }); return 'pushed'; }
+      try { await run('git', ['-C', root, ...pushArgs(landing, baseTip, mergeSha, remote)], { env: pushEnvironment(settings, options.environment) }); }
       catch (error) { if (staleLeaseRejection(output(error))) return 'rejected'; throw pushFailureWithStderr(error); }
+      await advanceBranch(landing, mergeSha);
+      return 'pushed';
     },
     // GY-3199: the batch gate's own publication, the verified commit at refs/graphyard/verified.
     pushVerified: commit => publish(`${commit}:${mainworksVerifiedRef}`),
@@ -192,6 +201,7 @@ export function mergeWriterReads(config: Pick<MasterConfig, 'baseBranch' | 'run'
         if (!ancestor) throw new Error(`Cannot fast-forward ${base} (${currentBase.slice(0, 12)}) to ${commit.slice(0, 12)}: ${base} is not an ancestor of ${commit.slice(0, 12)}`);
         await publish(`${commit}:refs/heads/${base}`);
         await fetchBranch(base).catch(() => null);
+        await advanceBranch(base, commit);
       },
     } : {}),
     pushReleaseTag: async commit => {
