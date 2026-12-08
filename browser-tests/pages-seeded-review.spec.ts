@@ -312,7 +312,8 @@ test('e2e:pages-seeded-review — GY-5348: Overview, Goals, Work, Lead and Map r
     goals: () => page.locator('.goal-row[data-goal="Ship checkout"]'),
     work: () => page.getByRole('heading', { name: 'Work', level: 1 }),
     lead: () => page.locator('#lead-message'),
-    map: () => page.locator('main .page-fact').first(),
+    // The Map page's own root: its fact line is visible only while the map reads, and this fixture's map ends empty.
+    map: () => page.locator('main [data-map-page]'),
   };
   // Each page's first load: the dashboard opened at its address, signed in afresh.
   for (const [id, landmark] of Object.entries(landmarks)) {
