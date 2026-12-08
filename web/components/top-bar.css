@@ -106,12 +106,18 @@ header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);c
 @media(max-width:1180px){header.main-top-bar .brand-name{display:none}}
 @media(max-width:650px){
   header.main-top-bar{height:auto;min-height:48px;flex-wrap:wrap;padding:8px 14px;gap:8px}
-  header.main-top-bar .caretaker-pill{margin-left:0;flex-shrink:1;min-width:0;height:auto;min-height:30px;line-height:1.4;padding:4px 8px}
+  /* GY-5376: the pill hugs its one line of text — no min-height around it — and tightens its spacing and the activity figures' size,
+     so the whole status (figures, fault count and the age's 'ago') fits the phone's row without trimming. */
+  header.main-top-bar .caretaker-pill{margin-left:0;flex-shrink:1;min-width:0;height:auto;min-height:0;line-height:18px;padding:3px 6px}
+  header.main-top-bar .pill-sep{margin:0 3px}
+  header.main-top-bar .caretaker-pill .activity-strip{font-size:11px}
+  /* A busier day than the row holds: the activity figures alone trim (they shrink 1000 parts), never a subpixel share of the fault status. */
+  header.main-top-bar .caretaker-faults,header.main-top-bar .caretaker-pill>.caretaker-count{flex-shrink:0}
   .repo-pill{flex:1 1 calc(100% - 48px);max-width:none}
   header.main-top-bar .caretaker-pill{flex:1 1 auto}
-  /* GY-5223: a phone keeps the pill to its figures on one line: 'Caretaker:' and ' ago' leave the line (readers still get them), and a wider day trims with an ellipsis rather than wrapping. */
-  header.main-top-bar .caretaker-label,header.main-top-bar .caretaker-ago{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
-  header.main-top-bar .caretaker-dot{margin-right:6px}
+  /* GY-5223: a phone keeps the pill to its figures on one line: 'Caretaker:' leaves the line (readers still get it), and a wider day trims with an ellipsis rather than wrapping. */
+  header.main-top-bar .caretaker-label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  header.main-top-bar .caretaker-dot{margin-right:4px}
 }
 
 @media(max-width:575px){

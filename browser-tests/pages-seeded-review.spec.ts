@@ -5,7 +5,7 @@ import { costSummary } from '../src/model/token-costs';
 import { overviewBottleneck } from '../src/model/overview-bottleneck';
 import { flowAttention, flowNumbers, flowWindows, type FlowItem } from '../src/flow-numbers';
 import { NOW, boardWork, realDeliveredWork } from './ui-board';
-import { ownerBar, pillWhole } from './status-pill';
+import { ownerBar, pillFits, pillWhole } from './status-pill';
 import { dashboardWork } from '../src/store/dashboard-snapshot';
 import { dashboardCounts } from '../src/model/dashboard-snapshot';
 import { goalName } from '../src/model/project-memory';
@@ -136,7 +136,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
     for (const [id, seeded] of targetPages) {
       await open(page, id);
       if (seeded) await expect(page.getByRole('main'), `${id} shows its seeded items`).toContainText(seeded);
-      if (viewport.width === 1280) await pillWhole(page, id);
+      // GY-5369: at 1280 px and GY-5376: at 390 px the owner's real-sized figures reach the pill mid-view and it reads whole.
+      if (viewport.width === 1280 || viewport.width === 390) await pillWhole(page, id, viewport.width);
       await expect(page.locator('main .empty'), `${id} is not in its empty state`).toHaveCount(0);
       if (id === 'home') {
         await expect(page.locator('[data-velocity]'), `home finishes reading goal merges at ${viewport.width} px`).not.toContainText('Reading goal merges…', { timeout: 15_000 });
@@ -225,6 +226,25 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
     await noSideScroll(page, 'the seeded Map at 1440');
   });
 }
+
+// GY-5376 AC-1: a stalled day — 120 faults, the last health pass 1200 min ago and 120 checks, more than the phone's row holds —
+// still reads the whole fault status at 390 px; the activity figures alone trim, once the live poll has grown them too.
+test('e2e:pages-seeded-review — a busier day keeps the whole fault status at 390 px, the activity figures trimming first', async ({ page }) => {
+  await page.clock.setFixedTime(new Date(NOW));
+  await page.routeWebSocket(/\/api\/terminal/, () => {});
+  await page.setViewportSize({ width: 390, height: 844 });
+  const bar = ownerBar(), seeded = bar.status().caretaker.faults.slice(0, 3);
+  await openSignedIn(page, { board: true, hash: '#lead', onRoute: bar.onRoute, status: () => ({ ...bar.status(), checksRunning: 120,
+    caretaker: { checkedAt: iso(-1200 * minute), faults: [...seeded, ...Array.from({ length: 117 }, (_, n) => ({ view: 'lead', summary: `Job ${n + 1} starved for an hour.` }))] } }) });
+  await expect(page.locator('#lead-message')).toBeVisible({ timeout: 15_000 });
+  const pill = page.locator('header.main-top-bar .caretaker-pill');
+  await expect(pill.locator('.caretaker-count')).toContainText('120 faults · 1200 min ago');
+  await expect(pill.locator('.activity-strip'), 'the live figures reach the pill').toHaveAttribute('data-shipped-tonight', '137', { timeout: 15_000 });
+  await pillFits(page, 'lead', 390, false);
+  // The day is busier than the row holds, so the strip did give way; the count, which shrinks no share, did not.
+  const strip = await pill.locator('.activity-strip').evaluate(node => ({ scroll: node.scrollWidth, client: node.clientWidth }));
+  expect(strip.scroll, 'the activity figures trim on a busier day').toBeGreaterThan(strip.client);
+});
 
 // GY-5348: every work snapshot the owner's pages read stays within a per-item budget, and the first
 // load of Overview and Goals carries no done item. The seed's board plus 600 deliveries under a goal
