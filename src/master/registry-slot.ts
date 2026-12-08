@@ -7,7 +7,7 @@ import { handleEpoch } from '../model/session-launch-window.js';
 import { httpFleetClient, type FleetClient } from '../fleet.js';
 import { launchGraceMs, liveSessions } from '../model/registry-sessions.js';
 import { readProducerLedger } from '../producer.js';
-import { readReviewLedger } from '../reviewer.js';
+import { readReviewLedger } from '../reviewer-ledger.js';
 import type { AgentRegistry } from '../model/registry.js';
 import type { MasterConfig } from './profiles.js';
 
