@@ -55,6 +55,13 @@ export function goalDelivered(work: readonly Work[], goal: string): boolean {
   return !!review && review.state === 'delivered' && items.length > 0 && items.every(item => item.stage === 'done') && covers(review, items);
 }
 
+/** GY-5104: open while an item is, and after the last merge until the goal review delivers it — unless it merged before the week the loop reviews. */
+export function goalOpen(work: readonly Work[], goal: string, now: number): boolean {
+  const items = goalItems(work, goal);
+  if (items.some(w => w.stage !== 'done')) return true;
+  return !!goalReviewOn(work, goal) || items.some(w => now - Date.parse(w.delivery?.mergedAt ?? w.stageEnteredAt ?? w.updatedAt) < goalReviewLookbackMs);
+}
+
 /**
  * What the Goals page says of a goal whose items are all merged, or null while any is open. Short enough
  * for a row; why a review could not run is the review's own reason (`GoalReview.reason`).

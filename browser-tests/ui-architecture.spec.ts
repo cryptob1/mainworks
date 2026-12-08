@@ -44,8 +44,6 @@ async function noSideScroll(page: Page, label: string) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${label} scrolls sideways`).toBeLessThanOrEqual(0);
 }
 
-test.describe.configure({ mode: 'serial' });
-
 for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }] as const) {
   test(`e2e:ui-architecture — Map destination, zoom, building panel, trace, factory line, pending and rollback at ${viewport.width}x${viewport.height}`, async ({ page, context }) => {
     test.setTimeout(300_000);
@@ -160,7 +158,8 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       // The packing building's panel: responsibility, size basis, sources opening at the revision, edges with evidence.
       const packing = documents[districts]!.components.find(entry => entry.name === 'src/packing')!;
       const quality = documents[districts]!.components.find(entry => entry.name === 'src/quality')!;
-      await page.locator(`[data-map-canvas] [data-building="${packing.id}"]`).click();
+      // Click the building's roof directly: at 390 px, <g data-building>'s midpoint shifts onto its pointer-events:none figure box.
+      await page.locator(`[data-map-canvas] [data-building="${packing.id}"] .map-roof`).click();
       const panel = page.locator('[data-map-panel="building"]');
       await expect(panel.locator('[data-building-name]')).toHaveText('src/packing');
       await expect(panel.locator('[data-responsibility]')).toHaveText(packing.responsibility.text);

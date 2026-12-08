@@ -24,7 +24,7 @@ test('unit:work-goal-chips — planner prefixes fold into the owner goal, and fi
   ];
   const counts = dashboardCounts(work, NOW, NOW - 3_600_000);
   assert.deepEqual(Object.keys(counts.goals).sort(), ['Architecture world', 'Cut rework at the source']);
-  assert.deepEqual(counts.goals['Cut rework at the source'], { shipped: 2, total: 2, verifiedLive: 0 });
+  assert.deepEqual(counts.goals['Cut rework at the source'], { shipped: 2, total: 2, verifiedLive: 0, state: 'open', review: 'Goal review waits for the deploy' });
 
   const page = renderToStaticMarkup(createElement(WorkPage, dashboard({ work, counts, query: 'task' })));
   const chips = [...page.matchAll(/data-goal-filter="([^"]+)"/g)].map(match => match[1]);

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { writeFile, mkdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -44,19 +45,34 @@ export async function architectureWorld(context: BrowserContext, label: string, 
   const post = (revision: string, graph: ArchitectureDocument) => fetch(`${world.url}/api/architecture/graphs`, { method: 'POST', headers: { Authorization: `Bearer ${adminToken}`, 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID() },
     body: JSON.stringify({ repository: world.config.repository, revision, document: { ...graph, revision } }) });
   if (history) {
-    git(world.checkout, 'checkout', '-q', 'main');
-    const merges: string[] = [];
-    for (let merged = 0; merged < history; merged++) {
-      git(world.checkout, 'commit', '-q', '--allow-empty', '-m', `Merge ${merged}`);
-      merges.push(git(world.checkout, 'rev-parse', 'HEAD'));
-    }
-    git(world.checkout, 'commit', '-q', '--allow-empty', '-m', 'Main');
-    git(world.checkout, 'push', '-q', 'origin', 'main');
-    git(world.checkout, 'checkout', '-q', '--detach');
-    for (let at = 0; at < merges.length; at += 8) {
-      for (const answer of await Promise.all(merges.slice(at, at + 8).map(revision => post(revision, document!)))) {
-        if (!answer.ok) throw new Error(`posting a past graph answered ${answer.status}: ${await answer.text()}`);
+    // GY-5396: create the history commits in one git fast-import stream (preserving main's tree) and
+    // bulk-insert their full documents into architecture_graphs instead of 2000 git spawns + 1000 HTTP POSTs;
+    // main's own graph is still posted via HTTP below, and every historical row keeps its full document for GY-5166.
+    try {
+      git(world.checkout, 'checkout', '-q', '--detach');
+      const base = git(world.checkout, 'rev-parse', 'main');
+      const chunks: string[] = [];
+      for (let merged = 0; merged < history; merged++) {
+        const message = `Merge ${merged}`;
+        chunks.push(`commit refs/heads/main\ncommitter Fixture <fixture@mainworks.invalid> ${1_700_000_000 + merged} +0000\ndata ${Buffer.byteLength(message)}\n${message}\n${merged === 0 ? `from ${base}\n` : ''}`);
       }
+      chunks.push(`commit refs/heads/main\ncommitter Fixture <fixture@mainworks.invalid> ${1_700_000_000 + history} +0000\ndata 4\nMain\n`);
+      execFileSync('git', ['-C', world.checkout, 'fast-import', '--quiet'], { input: chunks.join('') });
+      const merges = git(world.checkout, 'rev-list', '--reverse', `--max-count=${history}`, 'main~1').split('\n').filter(Boolean);
+      git(world.checkout, 'push', '-q', 'origin', 'main');
+      git(world.checkout, 'checkout', '-q', '--detach', 'main');
+      const serialized = JSON.stringify(document!);
+      await world.engine.store.pool.query(
+        `INSERT INTO architecture_graphs(repository, revision, document, same_as)
+         SELECT $1, rev, $3::jsonb, NULL
+         FROM unnest($2::text[]) AS rev
+         ON CONFLICT (repository, revision) DO NOTHING`,
+        [world.config.repository, merges, serialized],
+      );
+    } catch (error) {
+      restore();
+      await world.close();
+      throw error;
     }
   }
   // The loop posts main's graph, as it does after a release; the Map draws it and the overlays stand on it.

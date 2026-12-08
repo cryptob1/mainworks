@@ -1,8 +1,7 @@
 import './goals.css';
 import { useEffect, useState, type ReactNode } from 'react';
-import { goalName } from '../../src/model/project-memory';
 import { referenceStateWords, type GoalReference, type ReferenceDecision } from '../../src/model/goal-reference';
-import { isClosed, type Work } from '../../src/model';
+import type { Work } from '../../src/model';
 import { formatAge, formatDuration } from '../../src/model/duration';
 import { plainStage, serveView } from '../../src/model/plain-stage';
 import { flowTarget } from '../../src/flow-numbers';
@@ -11,7 +10,7 @@ import { verifiedLive } from '../../src/model/dashboard-snapshot';
 import { evidenceProves } from '../../src/model/mechanical-proofs';
 import { postDeployProof, postDeployProofPrefix } from '../../src/model/post-merge-proofs';
 import { releaseView, type ReleaseView } from '../../src/model/release';
-import { goalAnchor, goalDelivered, goalItems, goalReviewLine, goalReviewLookbackMs, goalReviewOn } from '../../src/model/goal-review';
+import { goalAnchor, goalItems, goalReviewLine, goalReviewOn } from '../../src/model/goal-review';
 import { seamLines } from '../../src/model/goal-seam';
 import { EmptyState, MoreDetails, PageHeader } from '../components/page-layout';
 import { Agent } from '../fun';
@@ -40,28 +39,20 @@ function ShortList({ items, label, render }: { items: string[]; label: string; r
  * status.
  */
 export default function GoalsPage(dashboard: Dashboard) {
-  const { work, counts, status, setDelegating, historyLoaded } = dashboard;
+  const { counts, status, setDelegating } = dashboard;
   const [open, setOpen] = useState<string | null>(null);
   // GY-5243: a goal opens from its top, however far down the list its row was; so does the list it returns to.
   useEffect(() => { window.scrollTo?.(0, 0); }, [open]);
-  const release = releaseView(status);
-  const tally = (goal: string) => {
-    const all = work.filter(w => w.goal && goalName(w.goal) === goal && !isClosed(w));
-    return counts?.goals[goal] ?? { shipped: all.filter(w => w.stage === 'done').length, total: all.length, verifiedLive: all.filter(w => verifiedLive(w, release.environment, release)).length };
-  };
-  // GY-5104: a goal stays open until its goal review on the live install finds no shortfall; one merged
-  // within the week the loop reviews (goalReviewLookbackMs), or one a review has looked at, waits for its
-  // review, while older unreviewed goals rest as they did before.
-  const now = Number.isNaN(dashboard.observedAt) ? Date.now() : dashboard.observedAt;
-  const all = [...new Set(work.flatMap(w => w.goal && !isClosed(w) ? [goalName(w.goal)] : []))].sort((a, b) => a.localeCompare(b));
-  // GY-5214: one list for every width, counted only once the done items have arrived; delivered needs
-  // the review's verdict and every item verified live, and every other goal the week keeps is open.
-  const delivered = all.filter(goal => goalDelivered(work, goal) && goalItems(work, goal).every(w => verifiedLive(w, release.environment, release)));
-  const goals = all.filter(goal => !delivered.includes(goal) && goalOpen(work, goal, now));
-  if (!historyLoaded) return <PageHeader title="Goals" fact="Loading goals…"/>;
-  if (open && (goals.includes(open) || delivered.includes(open))) return <GoalPanel key={open} dashboard={dashboard} goal={open} tally={tally(open)} onBack={() => setOpen(null)}/>;
+  // GY-5348: the list is the snapshot's per-goal summary, which the server counts over every item, so the page
+  // never downloads the done ones. GY-5214: delivered needs the review's verdict and every item verified live;
+  // every other goal the week keeps is open (src/model/goal-review.ts).
+  if (!counts) return <PageHeader title="Goals" fact="Loading goals…"/>;
+  const listed = Object.entries(counts.goals).sort(([a], [b]) => a.localeCompare(b));
+  const goals = listed.filter(([, goal]) => goal.state === 'open').map(([name]) => name);
+  const delivered = listed.filter(([, goal]) => goal.state === 'delivered').map(([name]) => name);
+  if (open && counts.goals[open]?.state) return <GoalPanel key={open} dashboard={dashboard} goal={open} tally={counts.goals[open]} onBack={() => setOpen(null)}/>;
   const admin = status?.actor?.role === 'admin';
-  const row = (goal: string) => { const { verifiedLive: verified = 0, total } = tally(goal), review = goalReviewLine(work, goal);
+  const row = (goal: string) => { const { verifiedLive: verified = 0, total, review } = counts.goals[goal]!;
     return <li key={goal}><button type="button" className="goal-row" data-goal={goal} onClick={() => setOpen(goal)}>
       <span className="goal-name">{goal}<span className="track" aria-hidden="true"><b style={{ width: `${total ? verified / total * 100 : 0}%` }}/></span></span>
       <span className="muted">{review && review !== 'Delivered' ? review : `${verified}/${total} verified live`} ›</span>
@@ -72,13 +63,6 @@ export default function GoalsPage(dashboard: Dashboard) {
       : <EmptyState title="No open goals." action={admin && <button type="button" onClick={() => setDelegating(true)}>Delegate goal</button>}/>}
     {delivered.length > 0 && <><h2 className="goal-heading">Delivered</h2><ShortList items={delivered} label="Delivered goals" render={row}/></>}
   </>;
-}
-
-/** GY-5104: open while an item is, and after the last merge until the goal review delivers it — unless it merged before the week the loop reviews. */
-function goalOpen(work: Work[], goal: string, now: number): boolean {
-  const items = goalItems(work, goal);
-  if (items.some(w => w.stage !== 'done')) return true;
-  return !!goalReviewOn(work, goal) || items.some(w => now - Date.parse(w.delivery?.mergedAt ?? w.stageEnteredAt ?? w.updatedAt) < goalReviewLookbackMs);
 }
 
 /** GY-5220: the most checks each state of a goal's outcome line names before it counts the rest. */
@@ -137,8 +121,16 @@ export function flowOutcome(target: string | null, flow: FlowReport | null): str
 }
 
 function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; goal: string; tally: { shipped: number; total: number; verifiedLive?: number }; onBack(): void }) {
-  const { work, status, observedAt, api, setSelected, setQuery, setView } = dashboard;
+  const { status, observedAt, api, setSelected, setQuery, setView } = dashboard;
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
+  // GY-5348: the goal's own done items, read again when a delivery lands; the open ones are the snapshot's.
+  const [done, setDone] = useState<Work[] | null>(null);
+  useEffect(() => {
+    let active = true;
+    void api(`work-snapshot?view=closed&goal=${encodeURIComponent(goal)}`).then(result => { if (active) setDone(result.work); }, error => { if (active) dashboard.setError(error.message); });
+    return () => { active = false; };
+  }, [goal, api, dashboard.counts?.delivered, dashboard.counts?.closed]);
+  const work = [...dashboard.work, ...(done ?? []).filter(w => !dashboard.work.some(o => o.id === w.id))];
   const release = releaseView(status), serve = serveView(status);
   // The goal's items and its first — the item Delegate goal filed, titled as the goal — are the loop's own (src/model/goal-review.ts).
   const items = goalItems(work, goal), first = goalAnchor(items);
@@ -174,6 +166,7 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
   const ordered = [...open, ...items.filter(w => w.stage === 'done').sort((a, b) => merged(b).localeCompare(merged(a)))].slice(0, panelCap);
   const listed = expanded ? ordered : ordered.slice(0, preview);
   const openInWork = () => { setQuery(goal); setView('work'); };
+  if (!done) return <PageHeader title={goal} fact="Loading goal…" actions={<button type="button" className="text-button" onClick={onBack}>← All goals</button>}/>;
   return <>
     <PageHeader title={goal} fact={`${open.length} open · ${tally.shipped} merged`} actions={<button type="button" className="text-button" onClick={onBack}>← All goals</button>}/>
     <section className="panel goal-panel" aria-label="Goal">
@@ -185,7 +178,7 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
     </section>
     {seam && <GoalSeam seam={seam}/>}
     {reference && <ReferencePanel goal={goal} reference={reference} admin={status?.actor?.role === 'admin'} now={now} api={api} onDecided={setReference}/>}
-    {(reviewed ?? first) && (reviewed?.goalReview || line) && <GoalReviewPanel dashboard={dashboard} carrier={(reviewed ?? first)!} line={line}/>}
+    {(reviewed ?? first) && (reviewed?.goalReview || line) && <GoalReviewPanel dashboard={{ ...dashboard, work }} carrier={(reviewed ?? first)!} line={line}/>}
     <section className="panel goal-rows" aria-label="Goal items"><ul>{listed.map(w => {
       const since = Date.parse(w.stageEnteredAt ?? w.updatedAt);
       return <li key={w.id}><button type="button" className="goal-row" data-item={w.key} onClick={() => setSelected(w.id)}>

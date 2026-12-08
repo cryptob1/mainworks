@@ -1,5 +1,6 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { dirname } from 'node:path';
 import { deflateSync } from 'node:zlib';
 import { checkBuilderList } from './builder-ui-preflight';
@@ -12,6 +13,7 @@ import { boardFromStatus } from '../src/model/board';
 import type { Work } from '../src/model';
 import { dashboardCounts } from '../src/model/dashboard-snapshot';
 import { gitRepo } from '../tests/helpers/git-repo';
+import { delivered as ledgerDelivered, insertInto, open as ledgerOpen } from '../tests/helpers/locked-read-bench';
 import { pointRepositoryRoot } from '../tests/helpers/repository-root';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 
@@ -291,7 +293,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     test.setTimeout(180_000);
     const { open, delivered } = crowdedProject();
     const counts = dashboardCounts([...open, ...delivered] as never[], NOW, new Date(NOW).setHours(0, 0, 0, 0));
-    expect(counts.goals['Factory clarity']).toEqual({ total: 4014, shipped: 4000, verifiedLive: 1000 });
+    expect(counts.goals['Factory clarity']).toEqual({ total: 4014, shipped: 4000, verifiedLive: 1000, state: 'open', review: null });
     await page.setViewportSize(viewport);
     const { url, close } = await openLivePlane(context, `ui_goals_crowd_${viewport.width}_${Date.now()}`, { principals: principals as never });
     await serveXterm(context);
@@ -714,5 +716,58 @@ test('e2e:ui-goals — GY-5220: a goal whose target names no flow number reads M
     await page.close();
     await close();
     restore();
+  }
+});
+
+// ── GY-5348: Goals on a populated ledger reads no done item until a goal opens, and then only that goal's ──
+test('e2e:ui-goals — GY-5348: on a ledger of 540 delivered and 30 open items with full histories, Goals lists from the slim open snapshot and an opened goal reads only its own done items', async ({ page, context }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const { url, engine, close } = await openLivePlane(context, `ui_goals_ledger_${Date.now()}`, { principals: principals as never });
+  await serveXterm(context);
+  await page.routeWebSocket(/\/api\/terminal/, () => {});
+  try {
+    // The template is a real filed item; the ledger's documents carry the live ledger's histories (tests/helpers/locked-read-bench.ts).
+    const template = await engine.execute({ id: 'operator', role: 'admin', sessionKind: 'human' } as never, 'create', null, { type: 'chore', title: 'Ledger template', criteria: [{ id: 'AC-1', text: 'Works', proofs: ['e2e:fixture'] }] }, randomUUID());
+    const recent = new Date().toISOString();
+    const done = Array.from({ length: 540 }, (_, n) => ({ ...ledgerDelivered(template, n), goal: n < 500 ? 'Archive goal' : 'Fast dashboard' }) as Work);
+    for (const w of done.slice(500)) { w.delivery = { ...w.delivery!, mergedAt: recent }; w.stageEnteredAt = recent; }
+    const live = Array.from({ length: 30 }, (_, n) => ({ ...ledgerOpen(template, 1000 + n), goal: 'Fast dashboard' }) as Work);
+    await insertInto(engine.store, [...done, ...live]);
+    // Every snapshot the page reads, with its size and how many done items it carried.
+    const reads: { query: string; bytes: number; items: number; done: number; actionHistory: number }[] = [];
+    page.on('response', async response => {
+      const at = new URL(response.url());
+      if (at.pathname !== '/api/work-snapshot') return;
+      const text = await response.text().catch(() => ''), body = JSON.parse(text || '{}') as { work?: Work[] };
+      reads.push({ query: at.search, bytes: Buffer.byteLength(text), items: body.work?.length ?? 0, done: body.work?.filter(w => w.stage === 'done').length ?? 0,
+        actionHistory: body.work?.reduce((sum, w) => sum + (w.actionQueue?.history?.length ?? 0), 0) ?? 0 });
+    });
+    await signInWithLink(page, url, 'goals');
+    const main = page.locator('main.main');
+    await expect(main.locator('.page-fact').first()).toHaveText('1 open · 0 delivered', { timeout: VERIFY_TIMEOUT_MS });
+    await expect(page.locator('.goal-row[data-goal="Fast dashboard"]')).toContainText('0/70 verified live');
+    await expect(page.locator('.goal-row[data-goal="Archive goal"]')).toHaveCount(0);
+    await page.waitForTimeout(1_000);
+    expect(reads.length, 'Goals read the open snapshot').toBeGreaterThan(0);
+    for (const read of reads) {
+      expect(read.done, `Goals list read ${read.query || 'the snapshot'} carried no done item`).toBe(0);
+      expect(read.actionHistory, `${read.query || 'the snapshot'} carried no action history`).toBe(0);
+      expect(read.bytes, `${read.query || 'the snapshot'} is slim`).toBeLessThan(500_000);
+    }
+    // Opening the goal reads its own 40 done items, never the 540.
+    reads.length = 0;
+    await page.locator('.goal-row[data-goal="Fast dashboard"]').click();
+    const facts = page.getByRole('region', { name: 'Goal', exact: true });
+    await expect(facts.locator('[data-fact="verified"]')).toHaveText('0 of 70 changes');
+    await expect(page.getByRole('region', { name: 'Goal items' }).getByRole('button', { name: 'Show 15 more' })).toBeVisible();
+    const goalRead = reads.find(read => new URLSearchParams(read.query).get('view') === 'closed');
+    expect(goalRead?.query).toContain('goal=Fast');
+    expect(goalRead?.done).toBe(40);
+    expect(reads.every(read => read.done <= 40), 'no read carried the archive').toBe(true);
+    await noSideScroll(page, 'Fast dashboard');
+  } finally {
+    await page.close();
+    await close();
   }
 });
