@@ -34,10 +34,6 @@ export function codeSizeSummary(record: Pick<GateRecord, 'codeSize'> | null): Co
   };
 }
 
-/** GY-4934: the one Home line recorded when a bisect ends after two newest-main confirmations without a culprit. */
-export const bisectCapLine = (check: string, item: string | null): string =>
-  `${bisectCapPrefix}${check} after it failed on newest main twice without a culprit; recorded as ${item ? `flaky (${item})` : 'a base failure'} and freed trial slots.`;
-
 /** GY-4934: the standing Home line for a bisect-ended base or flaky failure, cleared once a later run verifies main. */
 export function releaseCheckNotice(record: Pick<GateRecord, 'held' | 'lastOutcome'> | null): string | null {
   const reason = record?.held?.reason ?? (record?.lastOutcome?.outcome === 'held' ? record.lastOutcome.reason : null);
