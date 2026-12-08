@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { demand, type Work } from '../../model.js';
 import { defineRoutes, parseJson } from '../routes.js';
-import { liveRelease } from '../../deploy-watch.js';
+import { countedServing, liveRelease } from '../../deploy-watch.js';
 import { architectureOverlays } from '../../architecture/overlays.js';
 import { shownArchitecture } from './architecture.js';
 
@@ -53,7 +53,8 @@ export const architectureOverlayRoutes = defineRoutes('architecture-overlays', [
       });
       const { servingRoot, read, serving, graph } = await shownArchitecture(services, services.repository);
       const reading = new Map(items.map(({ id, ...item }) => [id, item]));
-      const live = graph && servingRoot && read ? await liveRelease(servingRoot, serving?.commit ?? null, serving?.main ?? null, work, read) : null;
+      // GY-5428: counted from the commit Delivery counts 'awaiting release' from, as /api/status counts it.
+      const live = graph && servingRoot && read ? await liveRelease(servingRoot, await countedServing(servingRoot, serving?.commit ?? null), serving?.main ?? null, work, read) : null;
       const merged = (await Promise.all((live?.waiting ?? []).map(key => services.engine.store.workDocument(key)))).filter((item): item is Work => !!item);
       const map = graph ? architectureOverlays({
         document: graph, work, merged, now: new Date(now),

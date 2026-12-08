@@ -8,6 +8,10 @@ import { NOW, boardWork, realDeliveredWork } from './ui-board';
 import { ownerBar, pillFits, pillWhole } from './status-pill';
 import { dashboardWork } from '../src/store/dashboard-snapshot';
 import { dashboardCounts } from '../src/model/dashboard-snapshot';
+import { releaseView } from '../src/model/release';
+import { deliveryStatus } from '../src/model/delivery-status';
+import { liveRelease, readMainAndPending } from '../src/deploy-watch';
+import { servedReleaseWorld } from '../tests/helpers/served-release';
 import { goalName } from '../src/model/project-memory';
 import { expectGoalTitlesRead, longGoalBoard } from './goal-titles';
 import { FIXTURE_TOKEN, installApiFixture, openSignedIn, signIn } from './signed-in';
@@ -34,15 +38,16 @@ const iso = (offset: number) => new Date(NOW + offset).toISOString();
 // GY-5355: the flow Overview's strip reads, from real item histories: five merges in the last 6 hours
 // (0.8 an hour), nine in the last day, three of them for the goal "Ship checkout" (3.0 planned/day),
 // against 17 goal merges over 7 days (2.4 a day), with goal chains taking 2, 3 and 4 hours.
+// GY-5425: two of the day's merges are repairs (reactive), the share the Lead page shows beside goal velocity.
 const minute = 60_000;
-const merged = (n: number, minutesAgo: number, goal: string | null = null, filedMinutesAgo = minutesAgo + 90): FlowItem =>
+const merged = (n: number, minutesAgo: number, goal: string | null = null, filedMinutesAgo = minutesAgo + 90, reactive = false): FlowItem =>
   ({ key: `GY-${n}`, title: `Merged change ${n}`, stage: 'done', stageEnteredAt: iso(-minutesAgo * minute), mergedAt: iso(-minutesAgo * minute), createdAt: iso(-filedMinutesAgo * minute),
-    goal, chainStartedAt: iso(-filedMinutesAgo * minute), attempts: [], events: [] });
+    goal, chainStartedAt: iso(-filedMinutesAgo * minute), ...(reactive ? { reactive: true } : {}), attempts: [], events: [] });
 const mergedItems: FlowItem[] = [
-  // The last 6 hours: five merges, two for the goal.
-  merged(1, 30, 'Ship checkout', 30 + 180), merged(2, 100), merged(3, 150, 'Ship checkout', 150 + 120), merged(4, 200), merged(5, 300),
-  // The rest of the last day: four more, one for the goal.
-  merged(6, 8 * 60, 'Ship checkout', 8 * 60 + 240), merged(7, 10 * 60), merged(8, 15 * 60), merged(9, 20 * 60),
+  // The last 6 hours: five merges, two for the goal, one a repair.
+  merged(1, 30, 'Ship checkout', 30 + 180), merged(2, 100), merged(3, 150, 'Ship checkout', 150 + 120), merged(4, 200, null, 290, true), merged(5, 300),
+  // The rest of the last day: four more, one for the goal, one a repair.
+  merged(6, 8 * 60, 'Ship checkout', 8 * 60 + 240), merged(7, 10 * 60), merged(8, 15 * 60), merged(9, 20 * 60, null, 1290, true),
   // Earlier in the week: fourteen more goal merges.
   ...Array.from({ length: 14 }, (_, i) => merged(10 + i, (30 + i * 8) * 60, 'Ship checkout')),
 ];
@@ -193,6 +198,15 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
         expect(toggleBox.height, `toggle label stays on one line at ${viewport.width} px`).toBeLessThanOrEqual(36);
       }
       if (id === 'lead') {
+        // GY-5425: the goal-velocity line, under the status line: three goal merges a day, chains taking 3 h, beside the share of the day's nine merges that are repairs.
+        const velocity = page.locator('[data-goal-velocity]');
+        await expect(velocity, `lead shows goal velocity at ${viewport.width} px`).toBeVisible({ timeout: 15_000 });
+        await expect(velocity, `lead's goal velocity reads the seed at ${viewport.width} px`).toHaveText('Goal work: 3 merges/day · 3 h chain lead time · 22% reactive fixes');
+        const velocityBox = (await velocity.boundingBox())!;
+        expect(velocityBox.x, `goal velocity starts on screen at ${viewport.width} px`).toBeGreaterThanOrEqual(0);
+        expect(velocityBox.x + velocityBox.width, `goal velocity ends on screen at ${viewport.width} px`).toBeLessThanOrEqual(viewport.width);
+        expect(velocityBox.y, `goal velocity sits above the composer at ${viewport.width} px`).toBeLessThan((await page.locator('#lead-message').boundingBox())!.y);
+        await expect(page.locator('.lead-status'), `the Lead's session line keeps its own line at ${viewport.width} px`).not.toContainText('Goal work');
         const review = page.locator('[data-plan-review]');
         const summary = review.locator('summary');
         await expect(summary, `lead shows plan review at ${viewport.width} px`).toBeVisible({ timeout: 15_000 });
@@ -313,7 +327,8 @@ test('e2e:pages-seeded-review — GY-5348: Overview, Goals, Work, Lead and Map r
     goals: () => page.locator('.goal-row[data-goal="Ship checkout"]'),
     work: () => page.getByRole('heading', { name: 'Work', level: 1 }),
     lead: () => page.locator('#lead-message'),
-    map: () => page.locator('main .page-fact').first(),
+    // This fixture serves no map, so the Map's fact line is empty once its reply lands: the heading is what stays.
+    map: () => page.getByRole('heading', { name: 'Map', level: 1 }),
   };
   // Each page's first load: the dashboard opened at its address, signed in afresh.
   for (const [id, landmark] of Object.entries(landmarks)) {
@@ -331,6 +346,53 @@ test('e2e:pages-seeded-review — GY-5348: Overview, Goals, Work, Lead and Map r
     if (read.page === 'home' || read.page === 'goals') expect(read.done, `${read.page} ${read.query || 'snapshot'} carried done items on its first load`).toBe(0);
   }
   expect(reads.filter(read => read.page === 'lead' && read.done > 0).length, 'Lead still reads its history').toBeGreaterThan(0);
+});
+
+// GY-5428: a goal's Verified live and Delivery's 'awaiting release' count from one commit. Over a real history with
+// two merges past the served commit, each page's number is the server's own derivation from it (liveRelease,
+// readMainAndPending, deliveryStatus and dashboardCounts over the same status), and the two agree.
+test('e2e:pages-seeded-review — GY-5428: with two of a goal\'s three merges past the served commit, the Goal page and Delivery agree on how many changes wait for release', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.clock.setFixedTime(new Date(NOW));
+  await page.routeWebSocket(/\/api\/terminal/, () => {});
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const world = await servedReleaseWorld('pages-seeded-release');
+  try {
+    const goal = 'Statuses tell the truth';
+    const template = realDeliveredWork()[0];
+    const merged = (n: number, title: string, mergeSha: string, hoursAgo: number) => ({ ...template, id: `00000000-0000-4000-9000-${String(n).padStart(12, '0')}`, key: `GY-${n}`, title, goal,
+      stageEnteredAt: iso(-hoursAgo * 60 * minute), updatedAt: iso(-hoursAgo * 60 * minute), delivery: { ...template.delivery, mergeSha, mergedAt: iso(-hoursAgo * 60 * minute) } });
+    const done = [merged(300, 'Change one, live', world.first, 5), merged(301, 'Change two, merged after the release', world.second, 2), merged(302, 'Change three, merged after the release', world.third, 1)];
+    // What /api/status derives from that history: the merges the served commit does not hold, and the commits past it.
+    const read = async (args: readonly string[]) => world.repo.git(...args);
+    const live = await liveRelease(world.repo.root, world.served, world.third, done, read);
+    const { pending } = await readMainAndPending(world.repo.root, 'main', world.served, read);
+    const status = { live: { ...live!, weeklyWaiting: pending }, deliveryStatus: deliveryStatus({ main: world.third, pending }, { commit: world.served, at: iso(-20 * minute), stale: false }, null) };
+    const all = [...boardWork(), ...done];
+    const counts = dashboardCounts(all, NOW, new Date(NOW).setHours(0, 0, 0, 0), releaseView(status));
+    await openSignedIn(page, { board: true, hash: '#goals', status, onRoute: (route, path, url, fallback) => {
+      if (path !== 'work-snapshot') return fallback();
+      // As the server answers them: the open items with counts over every item, and a goal's own done items for view=closed.
+      const goalRead = url.searchParams.get('goal');
+      const work = url.searchParams.has('view') ? all.filter(item => item.stage === 'done' && (!goalRead || (!!item.goal && goalName(item.goal) === goalRead))) : all.filter(item => item.stage !== 'done').map(dashboardWork);
+      return route.fulfill({ json: { work, counts, jobs: [], now: iso(0) } });
+    } });
+    await page.locator(`.goal-row[data-goal="${goal}"]`).click();
+    const facts = page.getByRole('region', { name: 'Goal', exact: true });
+    await expect(facts.locator('[data-fact="verified"]'), 'the Goal page counts the one merge the served commit holds').toHaveText('1 of 3 changes', { timeout: 15_000 });
+    await expect(facts.locator('[data-fact="outcome"]'), 'the Outcome check is not Met while two merges wait').toHaveText('1 of 3 live');
+    await expect(page.getByRole('region', { name: 'Goal items' }).locator(`[data-item="GY-300"]`)).toContainText(/Live · \d/);
+    await expect(page.getByRole('region', { name: 'Goal items' }).locator(`[data-item="GY-302"]`)).toContainText(/Merged, not live yet · \d/);
+    const counted = /(\d+) of (\d+) changes/.exec((await facts.locator('[data-fact="verified"]').textContent()) ?? '')!;
+    await page.evaluate(() => { location.hash = 'releases'; });
+    const onMain = page.getByLabel('Merged on main', { exact: true });
+    await expect(onMain, 'Delivery counts the commits past the served commit').toContainText(`${world.third.slice(0, 8)} ${pending} awaiting release`, { timeout: 15_000 });
+    await expect(page.getByLabel('Observed serving', { exact: true })).toContainText(world.served.slice(0, 8));
+    // The two pages agree: what the goal has beyond its verified live count is what Delivery says awaits release.
+    const [verified, changes] = [Number(counted[1]), Number(counted[2])];
+    expect([verified, changes, pending], 'verified live, changes, awaiting release').toEqual([1, 3, 2]);
+    expect(changes - verified, `${changes} changes, ${verified} verified live: the rest wait for release`).toBe(pending);
+  } finally { await world.close(); }
 });
 
 // GY-5366: the Tests page over a live-sized ledger (browser-tests/tests-ledger-main.ts: 600 cases, 20 runs

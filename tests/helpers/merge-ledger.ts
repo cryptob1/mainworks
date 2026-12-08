@@ -1,4 +1,6 @@
 import { proveFixtureCase } from './ledger-delivery.js';
+import { itemObservation } from './observation-fixture.js';
+import { lifecycle } from './work-lifecycle.js';
 import { randomUUID } from 'node:crypto';
 import type { Engine } from '../../src/engine.js';
 import type { Principal, Work } from '../../src/model.js';
@@ -25,6 +27,16 @@ export async function mergeIntent(engine: Engine, work: Work, mergeSha = fixture
     outcome: 'verdict', build: 'pass', tests: { passed: 1, failed: [], files: 1 }, files: [], durationMs: 1, attempts: [],
     proofs: Object.fromEntries(work.criteria.filter(c => !c.bootstrap).flatMap(c => c.proofs).filter(p => /^(unit|integration|e2e):/.test(p)).map(p => [p, { executed: 1, failed: 0 }])) });
   return (await engine.store.workItem(work.id))!;
+}
+
+/**
+ * An item `operator` files with `input`, claimed by `worker`, submitted, and delivered by `mergeSha` through the
+ * writer's ledger: a merged item as production holds one, for a test that reads a goal's merged items.
+ */
+export async function filedAndDelivered(engine: Engine, operator: Principal, worker: Principal, input: Record<string, unknown>, mergeSha: string): Promise<Work> {
+  const created = await lifecycle(engine, operator, input, { claim: worker, submit: {} });
+  const scope = { source: 'control-plane' as const, files: ['src/a.ts'], scopeFiles: [{ path: 'src/a.ts', status: 'modified' as const, sha: null, additions: 1, deletions: 0, binary: false }] };
+  return mergeDelivered(engine, await engine.observe(created.id, created.revision, itemObservation(created, 'a'.repeat(40), 'b'.repeat(40), scope)), mergeSha);
 }
 
 /** The writer's whole delivery of the item's head: intent, push and a reconciliation main holds (the checkout read answers held). */
