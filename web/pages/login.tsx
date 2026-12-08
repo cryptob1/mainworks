@@ -97,8 +97,8 @@ export interface VerifyClock { setTimeout(run: () => void, ms: number): unknown;
  * Reads /api/status with the token once, beside `open` (the dashboard's first read); both start together
  * (GY-5423). The page opens when `open` answers — on a loaded host /api/status took 7-14 s, and the page
  * waited for it — and the status reaches `onStatus` the moment its read answers, before or after that.
- * It settles accepted once both answered, rejected when the server says the session ended (or, with no token, on 401
- * or 403, or when `open` throws an error marked unauthorized), and unreachable on any other failure, a refusal
+ * It settles accepted once both answered, rejected when the server says the session ended (or, with no token, on 401,
+ * or when `open` throws an error marked unauthorized), and unreachable on any other failure, a refusal
  * naming the server's reason or when the status reply has not arrived within VERIFY_TIMEOUT_MS. The
  * deadline covers only reaching the server: once /api/status has answered, the server is reachable, so a slow
  * first read keeps the page verifying (with its "Use another token" escape) instead of calling it unreachable.
