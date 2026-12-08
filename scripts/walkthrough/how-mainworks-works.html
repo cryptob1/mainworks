@@ -105,7 +105,7 @@ section { display: grid; gap: 14px; }
   <section aria-labelledby="watch">
     <div class="player">
       <div class="screen">
-        <svg id="stage" viewBox="0 0 960 540" role="img" aria-label="Animated walkthrough of Mainworks taking a goal to production across Home, Work, Task and Lead"></svg>
+        <svg id="stage" viewBox="0 0 960 540" role="img" aria-label="Animated walkthrough of Mainworks taking a goal to production across Map, Work, Task and Lead"></svg>
         <button class="poster" id="poster" type="button" aria-label="Play the walkthrough">
           <div class="big" aria-hidden="true"></div>
           <strong>How Mainworks works</strong>
@@ -162,7 +162,7 @@ section { display: grid; gap: 14px; }
   el('rect', { x: 31, y: 40, width: 8, height: 6, rx: 1.5, fill: '#c5e69b', opacity: '.45' }, mark);
   el('rect', { x: 43, y: 40, width: 5, height: 6, rx: 1.5, fill: '#c5e69b', opacity: '.45' }, mark);
   text(bar, 54, 31, 't-brand', 'Mainworks', 'start');
-  const navNames = ['Home', 'Work', 'Lead', 'Settings'];
+  const navNames = ['Map', 'Work', 'Lead', 'Settings'];
   const navEls = navNames.map((n, i) => text(bar, 175 + i * 74, 31, 't-nav', n, 'start'));
   const sceneLabel = text(bar, 932, 31, 't-scene', '', 'end');
 
@@ -199,13 +199,13 @@ section { display: grid; gap: 14px; }
   });
   const ok = (s, x, y, at, out) => { const g = el('g', {}); text(g, 0, 0, 't-title ok-text', '✓ ' + s, 'start'); A(g).at(at, x, y).out(out); };
 
-  // 1 · Roles & Home (0–9): Home status line + roles overview
-  const homeBar = el('g', { class: 'v-card ok' });
-  el('rect', { x: -430, y: -24, width: 860, height: 48, rx: 10 }, homeBar);
-  text(homeBar, -408, 5, 't-title ok-text', 'OK', 'start');
-  text(homeBar, -356, 5, 't-sub', '2 of 3 Builders working  ·  2 of 2 test machines ready  ·  Last live 8m ago  ·  4.5 merges/hr', 'start');
-  A(homeBar).at(-0.5, 480, 102).out(8.5);
-  A(card(270, 76, 'Human (Home)', 'goals · money · credentials', 'hl')).at(-0.5, 190, 200).out(8.5);
+  // 1 · Roles & Map (0–9): Map as home + roles overview
+  const mapHome = el('g', { class: 'v-card ok' });
+  el('rect', { x: -430, y: -36, width: 860, height: 72, rx: 10 }, mapHome);
+  text(mapHome, -408, -8, 't-title ok-text', 'MAP · HOME', 'start');
+  text(mapHome, -408, 16, 't-sub', 'Bottleneck: Export monthly report  ·  4 Needs you  ·  Overview one click away', 'start');
+  A(mapHome).at(-0.5, 480, 102).out(8.5);
+  A(card(270, 76, 'Human (owner)', 'goals · money · credentials', 'hl')).at(-0.5, 190, 200).out(8.5);
   A(card(270, 76, 'Lead (Master AI)', 'decides · plans · unblocks', 'steel')).at(-0.5, 480, 200).out(8.5);
   A(card(270, 76, 'Caretaker', 'checks health every 30m', '')).at(-0.5, 770, 200).out(8.5);
   A(card(270, 76, 'Loop (plain code)', 'dispatches · reviews · proves', 'hl')).at(-0.5, 290, 315).out(8.5);
@@ -333,7 +333,7 @@ section { display: grid; gap: 14px; }
   A(where).at(90.2, 480, 295, 0.96).out(94.6);
 
   const captions = [
-    [0, 9, 'Home shows the live status line. The human sets goals. The master (AI) decides. The loop (plain code) acts. Workers build. The merge writer is the only writer of main.'],
+    [0, 9, 'The Map is home. The human sets goals. The master (AI) decides. The loop (plain code) acts. Workers build. The merge writer is the only writer of main.'],
     [9, 13, 'In Lead, the human keeps three decisions: goals and priorities, money and accounts, and credentials for people.'],
     [13, 18, 'The Lead conversation turns goals into cards you can act on and files work items with checkable criteria and proofs.'],
     [18, 27, 'Every cycle the loop dispatches workers and requests independent review and proof, then drives the merge writer while the caretaker checks health.'],

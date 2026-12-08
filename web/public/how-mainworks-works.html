@@ -64,7 +64,7 @@ body{padding-bottom:56px}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head>
 <body>
-<div class="ver" id="page-version" title="Each published change to this page raises the version">Version 9 · updated 7 Dec 2026</div>
+<div class="ver" id="page-version" title="Each published change to this page raises the version">Version 10 · updated 8 Dec 2026</div>
 
 <section class="band"><div class="wrap">
   <h1>Mainworks is a team of AI helpers that builds your software, and checks its own work before your users see it.</h1>
@@ -132,7 +132,6 @@ body{padding-bottom:56px}
       <li><b>The Lead steps back to review the plan</b> when a goal finishes, when a goal gets stuck, or when too much time goes to fixing things.</li>
       <li><b>Stuck builders are stopped sooner:</b> after 20 minutes without changing anything, instead of 2.5 hours, and the work passes to another builder.</li>
       <li><b>Progress is measured by goals,</b> not just by how many changes go in.</li>
-      <li><b>Every page is checked the way you use it.</b> Before a change goes in, one automatic check opens every page at many screen widths, with as much data as the real system has, and fails if anything overlaps, spills, keeps loading or shows an error. After each release a QA agent uses the live app in a real browser, and the app itself reports any error or endless loading. Every bug found, by the QA agent or by you, also gets a new automatic check, so that kind of bug cannot come back.</li>
     </ul>
     <p class="small">Agreed on 7 Dec 2026 after a second AI reviewed the approach. These are being built now.</p>
   </div>
@@ -149,6 +148,7 @@ body{padding-bottom:56px}
       <li><b>Everything is written down.</b> Each decision records who made it, when and why. You can read it on the work's page.</li>
       <li><b>Mistakes are undone automatically.</b> If a change breaks main, Mainworks finds it, takes it back out and returns the work to a builder.</li>
       <li><b>Agents are fenced in.</b> Each one sees only its own copy of the code and its own login. Passwords and keys are never stored with the code.</li>
+      <li><b>Every page is checked the way you use it.</b> Before a dashboard change goes in, one automatic check opens every page at many screen widths (from phone to wide desktop), with as much data as the real system has, and fails if anything overlaps, spills, keeps loading or shows an error. Batches that touch the dashboard run that check. After each release a QA agent uses the live app in a real browser (read-only), and the app itself reports any error or endless loading. Every bug found, by the QA agent or by you, also gets a new automatic check, so that kind of bug cannot come back.</li>
     </ul>
   </div>
   <div>
@@ -174,7 +174,7 @@ body{padding-bottom:56px}
       <li><b>Set goals.</b> On the Goals page, describe the result you want, how you will know it worked, and how important it is.</li>
       <li><b>Answer what only you can.</b> Questions about money, accounts or people's access come to you as short requests.</li>
       <li><b>Talk to the Lead</b> in plain words, on the Lead page. It handles every other decision itself.</li>
-      <li><b>Look whenever you like.</b> Overview shows what is moving and what is stuck. Work lists every piece of work. Delivery shows what has been added to main, what has passed its tests and what is live. Settings holds the AI accounts and what they cost.</li>
+      <li><b>Open the dashboard on the Map.</b> That is the home page: a picture of the code with the bottleneck and your decisions over it. Overview (one click away) shows what is moving, what is stuck and the next action. Work lists every piece of work. Delivery shows what has been added to main, what has passed its tests and what is live. Settings holds the AI accounts and what they cost.</li>
     </ul>
   </div>
   <div>
@@ -183,7 +183,7 @@ body{padding-bottom:56px}
       <li><b>On a computer you control.</b> Mainworks runs on one main computer, and you can add more computers to share the work. One computer can run several projects.</li>
       <li><b>Your code stays where it is</b>, with your code-hosting service such as GitHub. Mainworks adds finished changes there itself.</li>
       <li><b>Your app stays where it is</b>, too. Mainworks checks that it is showing the latest tested version.</li>
-      <li><b>The dashboard is private.</b> You open it in your web browser on that computer or your own private network, not on the public internet.</li>
+      <li><b>The dashboard opens without a token.</b> On that computer you are the owner. On your private Tailscale network your Tailscale login names you (the owner's login is the owner; anyone else reads, or only invited logins if you set that in Settings). It is never on the public internet. Settings can still require a sign-in token if you want one.</li>
     </ul>
   </div>
 </div></section>
@@ -206,7 +206,7 @@ const S=[
  {n:"Combine",who:"The conveyor",what:"Adds each approved change to main on its own, one at a time, as soon as it is approved, in the order changes were approved. It does not wait for other changes, and it does not run the full tests first: that is the next step. No person needs to press a button.",stop:"If two changes edit the same lines, the later one goes back to Build.",see:"Delivery"},
  {n:"Test",who:"The conveyor",what:"Tests in batches, not one change at a time. Whenever main has new changes, it tests main's newest version, which covers every change combined since the last version that passed: usually a few at once. That version must build, pass a quick health check and pass the tests of every change in the batch. Changes combined while a test is running join the next batch.",stop:"If the batch fails twice, Mainworks narrows down which change in it caused the failure, takes only that change out and reopens its work. The other changes in the batch stay.",see:"Delivery"},
  {n:"Live",who:"The conveyor",what:"Puts the newest version that passed Test live for your users, so users get changes in batches too. It waits a few minutes for work in progress to finish first, then checks the app is really showing that version.",stop:"If going live fails, your users keep the last good version and you are told.",see:"Delivery"}];
-const W=[["Item","One piece of work, with its rules and tests. Each has a short code like GY-123."],["Goal","A result you asked for. Items are grouped under the goal they serve."],["Claim","A builder's hold on an item. It runs out if the builder stops."],["Rework","An item sent back to a builder, with the reason."],["Merge","Adding an approved change to main. On this page it is the Combine step."],["Deploy","Putting a version live for users."],["Revert","Taking a change back out of main because it broke something. Its item reopens."],["Host","A computer Mainworks runs on."],["Host fault","A problem with a computer or tool, not with the code."],["Install","One project's copy of Mainworks, with its own dashboard."]];
+const W=[["Item","One piece of work, with its rules and tests. Each has a short code like GY-123."],["Goal","A result you asked for. Items are grouped under the goal they serve."],["Map","The home page after you open the dashboard: a picture of the code with the bottleneck and your decisions over it."],["Claim","A builder's hold on an item. It runs out if the builder stops."],["Rework","An item sent back to a builder, with the reason."],["Merge","Adding an approved change to main. On this page it is the Combine step."],["Deploy","Putting a version live for users."],["Revert","Taking a change back out of main because it broke something. Its item reopens."],["Host","A computer Mainworks runs on."],["Host fault","A problem with a computer or tool, not with the code."],["Install","One project's copy of Mainworks, with its own dashboard."]];
 document.getElementById('words').innerHTML=W.map(w=>`<tr><td><b>${w[0]}</b></td><td>${w[1]}</td></tr>`).join('');
 const svg=document.getElementById('line'),out=document.getElementById('readout');let cur=0;
 const show=i=>{cur=(i+S.length)%S.length;const s=S[cur];
