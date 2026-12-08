@@ -14,6 +14,7 @@ import { atomicPrivateWrite } from '../private-file.js';
 import type { SmokeResult } from '../runner/pi.js';
 import { caretakerPrompt, caretakerRequestsFile, type CaretakerRequest } from './caretaker-prompt.js';
 import { dispatchWork } from './dispatch.js';
+import { agentToken } from './autonomy.js';
 import { credentialMaskFor } from './confinement.js';
 import { accountLaunch, onSelectedSession, selectAccount } from './environments.js';
 import { runtimeLoginHomes, type MasterConfig } from './profiles.js';
@@ -196,7 +197,7 @@ export async function serveCaretakerRequests(root: string, config: MasterConfig,
         continue;
       }
       if (request.command === 'fault') {
-        outcomes.push(await fileCaretakerFault(config, request));
+        outcomes.push(await fileCaretakerFault(root, config, request));
         continue;
       }
       const result = await executeCaretakerDispatch(root, config, request, dispatch);
@@ -211,7 +212,7 @@ export async function serveCaretakerRequests(root: string, config: MasterConfig,
  * upstream install once (idempotent on its fault key), redacted; into this install only when it
  * manages Mainworks itself; never as an item in a managed project.
  */
-async function fileCaretakerFault(config: MasterConfig, request: { title: string; description: string }) {
+async function fileCaretakerFault(root: string, config: MasterConfig, request: { title: string; description: string }) {
   const faultKey = `caretaker-fault:${createHash('sha256').update(`${request.title}\0${request.description}`).digest('hex').slice(0, 16)}`;
   const item = sreFaultItem({ ...request, faultKey, reason: 'Filed by the caretaker' });
   if (config.upstream) {
@@ -222,6 +223,9 @@ async function fileCaretakerFault(config: MasterConfig, request: { title: string
   }
   if (config.repository.toLowerCase() !== mainworksRepository)
     return `Mainworks fault not filed: no upstream install is configured (upstream in master.json); report it to Mainworks, never as work in ${config.repository}`;
-  const filed = await fleetRequest(config, 'work', { body: item, idempotencyKey: faultKey });
-  return `Filed ${filed.key ?? 'an item'}`;
+  // GY-5404: creating work needs the operator-agent identity, as the loop's own fault filing uses.
+  const response = await fetch(`${config.url}/api/work`, { method: 'POST', headers: { Authorization: `Bearer ${await agentToken(root, config)}`, 'Content-Type': 'application/json', 'Idempotency-Key': faultKey }, body: JSON.stringify(item), signal: AbortSignal.timeout(30_000) });
+  const text = await response.text();
+  if (!response.ok) throw new Error(`Mainworks refused it (${response.status}): ${text.slice(0, 200)}`);
+  return `Filed ${(JSON.parse(text) as { key?: string }).key ?? 'an item'}`;
 }
