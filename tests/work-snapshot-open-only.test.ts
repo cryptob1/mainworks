@@ -122,7 +122,9 @@ test('integration:work-snapshot-open-only — first load stays below 2 MB with 4
   const rendered = renderToStaticMarkup(createElement(WorkPage, dashboard({ work: [...next.body.work, ...closed.body.work], observedAt: Date.parse(next.body.now), counts: next.body.counts, query: delivered.title })));
   assert.ok(rendered.includes(delivered.title), 'the real closed-items response renders shipped rows');
   const context = await read('?view=details');
-  assert.equal(context.body.work.length, 4020);
+  // GY-5348: an opened item's context is the open items and the deliveries inside the recent-changes window; the item closed as obsolete is neither.
+  assert.equal(context.body.work.length, 4019);
+  assert.ok(!context.body.work.some((w: Work) => w.id === target.id));
   assert.ok(context.body.work.every((w: Work) => !w.reviewLaunch && !w.mergeLedger?.trial?.files && !w.observation?.reviews));
   assert.ok(context.body.work.find((w: Work) => w.id === delivered.id).evidence.length, 'details retain cross-item proof context without full trial and review records');
   assert.equal((await read('?since=expired-cursor')).body.work.length, 19);

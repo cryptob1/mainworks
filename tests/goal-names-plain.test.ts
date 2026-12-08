@@ -115,9 +115,9 @@ test(`${proof} — the startup migration and the planner each turn Bet N and Bet
     // The Work page's groups: one per goal, merged across the spellings, and never the heading's word.
     const board = await apiOk(world.url, coordinatorToken, 'work-snapshot?view=dashboard');
     assert.deepEqual(board.counts.goals, {
-      'Shrink the code base': { shipped: 0, total: 5, verifiedLive: 0 },
-      'Make each trial cheaper': { shipped: 0, total: 2, verifiedLive: 0 },
-      'Onboarding': { shipped: 0, total: 2, verifiedLive: 0 },
+      'Shrink the code base': { shipped: 0, total: 5, verifiedLive: 0, state: 'open', review: null },
+      'Make each trial cheaper': { shipped: 0, total: 2, verifiedLive: 0, state: 'open', review: null },
+      'Onboarding': { shipped: 0, total: 2, verifiedLive: 0, state: 'open', review: null },
     });
     assert.doesNotMatch(JSON.stringify([board.counts.goals, ...board.work.map((item: Work) => item.goal)]), /\bbet\b/i, 'the word Bet appears nowhere on the board');
   } finally { await world.close(); }
