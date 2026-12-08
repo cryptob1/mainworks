@@ -1,10 +1,11 @@
 import { test, expect, type Page } from '@playwright/test';
 import { applyRegistryMutation } from '../src/model-boundary/registry.js';
 import { emptyRegistry, fleetView, foldObservation, proposedRuntimes } from '../src/model/registry';
+import { boardFromStatus } from '../src/model/board';
 import { costSummary } from '../src/model/token-costs';
 import { overviewBottleneck } from '../src/model/overview-bottleneck';
 import { flowAttention, flowNumbers, flowWindows, type FlowItem } from '../src/flow-numbers';
-import { NOW, boardWork, realDeliveredWork } from './ui-board';
+import { NOW, boardStatus, boardWork, longGoalWork, realDeliveredWork, LONG_GOAL } from './ui-board';
 import { ownerBar, pillFits, pillWhole } from './status-pill';
 import { dashboardWork } from '../src/store/dashboard-snapshot';
 import { dashboardCounts } from '../src/model/dashboard-snapshot';
@@ -14,6 +15,7 @@ import { liveRelease, readMainAndPending } from '../src/deploy-watch';
 import { servedReleaseWorld } from '../tests/helpers/served-release';
 import { goalName } from '../src/model/project-memory';
 import { expectGoalTitlesRead, longGoalBoard } from './goal-titles';
+import { expectRowsHoldTheirText } from './rows';
 import { installApiFixture, openSignedIn, signIn } from './signed-in';
 import { expectStripFits } from './overview-strip';
 import { serveXterm } from './xterm';
@@ -92,15 +94,20 @@ const releaseCheck = { since: iso(-47 * 60_000), startedAt: iso(-47 * 60_000), w
 const releaseDelay = { releaseCheck, bottleneck: overviewBottleneck({ releaseCheck }, [], NOW) };
 
 // What each page shows from the seed; Setup and Help hold no list, so only their empty state is checked.
+// GY-5438: the goal page, whose items carry the seed's longest titles.
 const pages: [string, RegExp | null][] = [
   ['home', /Approve a spending cap/], ['work', /Cut the documentation to a short set/], ['item', /Cut the documentation to a short set/], ['lead', /Move sessions to Postgres/],
   ['agents', /claude-a/], ['workers', /Export monthly reports as CSV/], ['costs', /\$\d/], ['setup', null], ['access', /Require browser token/], ['environments', /web · static site in dist/], ['guide', null],
+  ['goal', /Report every crash the control plane catches/],
 ];
 
 async function open(page: Page, id: string) {
   if (id === 'item') {
     await page.evaluate(() => { location.hash = 'work'; });
     await page.getByRole('link', { name: /Cut the documentation to a short set/ }).first().click();
+  } else if (id === 'goal') {
+    await page.evaluate(() => { location.hash = 'goals'; });
+    await page.locator(`.goal-row[data-goal="${LONG_GOAL}"]`).click({ timeout: 15_000 });
   } else await page.evaluate(hash => { location.hash = hash; }, id);
   const fact = id === 'home' ? page.getByRole('region', { name: 'Changes by state' }) : page.locator('main .page-fact').first();
   await expect(fact, `${id} shows its primary fact`).toBeVisible({ timeout: 15_000 });
@@ -132,15 +139,19 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
       console.log("pages-seeded-review: the browser refused the 3D Map's first renderer context");
     }
     const map = await seededMap();
-    const bar = ownerBar();
+    // GY-5438: the seed with its longest titles, the goal review's own items, on every page that lists work.
+    const bar = ownerBar(() => ({ work: longGoalWork(), jobs: [], now: new Date(NOW).toISOString() }));
     await openSignedIn(page, { board: true, hash: '', status: () => ({ ...bar.status(), project: { delivery }, setup: { lastReview: seededPlanReview }, ...releaseDelay }),
-      onRoute: bar.onRoute, routes: { flow, 'agent-registry': fleetView(registry, NOW), costs, 'browser-access': { requireBrowserToken: false, envLocked: false, invitedTailnetUsers: ['alex@example.com'] }, architecture: map.architecture, 'architecture/overlays': map.overlays } });
+      onRoute: bar.onRoute, routes: { flow, 'agent-registry': fleetView(registry, NOW), costs, 'browser-access': { requireBrowserToken: false, envLocked: false, invitedTailnetUsers: ['alex@example.com'] }, architecture: map.architecture, 'architecture/overlays': map.overlays,
+        board: () => boardFromStatus(longGoalWork() as never[], NOW, boardStatus()) } });
     await expect(page.getByRole('heading', { name: 'Work', level: 1 })).toBeVisible({ timeout: 15_000 });
     const found: string[] = [];
     const targetPages = viewport.width === 1024 ? pages.filter(([id]) => id === 'home') : pages;
     for (const [id, seeded] of targetPages) {
       await open(page, id);
       if (seeded) await expect(page.getByRole('main'), `${id} shows its seeded items`).toContainText(seeded);
+      // GY-5438 AC-2: no list row's text sits on its row's border, on every page the walk opens, longest titles included.
+      await expectRowsHoldTheirText(page, `${id} at ${viewport.width} px`);
       // GY-5369: at 1280 px and GY-5376: at 390 px the owner's real-sized figures reach the pill mid-view and it reads whole.
       if (viewport.width === 1280 || viewport.width === 390) await pillWhole(page, id, viewport.width);
       await expect(page.locator('main .empty'), `${id} is not in its empty state`).toHaveCount(0);
