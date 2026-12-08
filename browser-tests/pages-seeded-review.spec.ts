@@ -613,5 +613,6 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await expect(page.locator('[data-fact="goal-review"]')).toHaveText('Its last review did not record which outcome it judged · it reviews again');
     await expect(page.getByText('earlier outcome')).toHaveCount(0);
     await expect(page.getByText('Not yet reviewed', { exact: true })).toHaveCount(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `unrecorded-review goal page never scrolls sideways at ${viewport.width} px`).toBeLessThanOrEqual(0);
   });
 }
