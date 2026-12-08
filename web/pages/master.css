@@ -23,6 +23,8 @@
 .lead-status[data-lead-state='working'] .lead-dot,.lead-status[data-lead-state='running'] .lead-dot{background:var(--shipped)}
 .lead-status[data-lead-state='idle'] .lead-dot,.lead-status[data-lead-state='absent'] .lead-dot{background:var(--needs-you)}
 .lead-status[data-lead-state='refused'] .lead-dot,.lead-status[data-lead-state='unattached'] .lead-dot{background:var(--blocked)}
+/* GY-5425: the goal-velocity line under the status line — one line that wraps on a phone, never sideways. */
+.lead-velocity{flex-shrink:0;margin:0;font-size:var(--type-small);color:var(--text);overflow-wrap:anywhere}
 /* GY-4822: a message's mark — Queued while no Lead session is attached, Delivered once it is typed into the pane. */
 .lead-mark{margin-left:6px;color:var(--needs-you)}
 .lead-mark[data-lead-mark='Delivered']{color:var(--shipped)}
