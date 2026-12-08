@@ -11,6 +11,7 @@ import { dirname, join, resolve } from 'node:path';
 import { defaultChildRun, type ChildRun } from './child-runner.js';
 import { type PromptDelivery, type StartBounds, type RequestDelivery } from './master/launch.js';
 import { accountLaunch, NoHealthyAccountError, profileAccount, recordObservedExhaustion, onSelectedSession, registrySessionOf, selectAccount } from './master/environments.js';
+import { piKeyEnvironment } from './runner/roles.js';
 import { mergeSubject, trialMerge } from './merge-writer/trial.js';
 import { allocateManagedCheckout, lockfiles, shareDependencies } from './master/worktrees.js';
 import { containedInstall, npmCiEnvironment } from './cli/test-isolation.js';
@@ -198,13 +199,17 @@ export async function launchReview(root: string, work: Work, profileName: string
       const writable = await sessionWritable(root, config, checkout.directory);
       const prepareAccountLaunch = async (account: Parameters<typeof accountLaunch>[1]) => {
         const launch = accountLaunch(profile, account, { writable, headless: true });
+        // GY-5464: resolve a Pi auth.json `!` key command on the host into ZAI_API_KEY, as workerSessionLaunch
+        // and smokeRegistryAccount already do, so a confined reviewer does not start keyless while the live probe passes.
+        const modelId = account && 'fleet' in account ? account.fleet.modelId : null;
+        const environment = { ...launch.environment, ...(launch.kind === 'pi' ? await piKeyEnvironment(launch.home, modelId) : {}) };
         const harness = await prepareSessionHarness(root, config, { role: 'reviewer', kind: launch.kind, profile: profile.name, pr: binding.pr, checkout: checkout.worktree });
         return {
           kind: launch.kind!, account: account?.name ?? null, args: [...launch.args, ...harness.args],
-          environment: withVerificationPath(harness.environment, launch.environment), launchEnvironment: launch.environment,
+          environment: withVerificationPath(harness.environment, environment), launchEnvironment: environment,
           contract: launch.contract, role: harness.role, plan: launch.plan,
           ...(launch.loginHome ? { loginHome: { ...launch.loginHome, cliPath: config.cliPath } } : {}),
-          credentialMask: credentialMaskFor(config, { credentialFile: null, runtimeHomes: runtimeLoginHomes(launch.environment, launch.contract?.homeVariable, launch.kind) }),
+          credentialMask: credentialMaskFor(config, { credentialFile: null, runtimeHomes: runtimeLoginHomes(environment, launch.contract?.homeVariable, launch.kind) }),
         };
       };
       const patchRecord = (patch: (record: ReviewRecord) => void) => updateReviewLedger(root, ledger => { const record = ledger.reviews.find(entry => entry.id === id); if (record) patch(record); });
