@@ -66,9 +66,9 @@ function stateScenario(): Work[] {
     gates: refusing({ build: ['Worker has not submitted implementation for this attempt'] }),
   });
 
-  // 3. Blocked: refused head awaiting rework with no Builder working on it
+  // 3. Blocked: refused head awaiting the Lead's rework (none requested) with no Builder working on it
   const refusedIdle = make(503, 'Refused head awaiting rework', {
-    stage: 'build', stageEnteredAt: at(-10 * minute), reworkRequested: true,
+    stage: 'build', stageEnteredAt: at(-10 * minute), reworkRequested: false,
     candidate: candidate(503, '3'), submission: { epoch: 1, pr: 503 },
     mergeLedger: {
       key: 'GY-503', state: 'refused', head: sha('3'), baseTip: sha('b'), mergeSha: null, risk: 'normal',
@@ -129,7 +129,20 @@ function stateScenario(): Work[] {
     gates: allPassed().map(gate => gate.name === 'review' ? { ...gate, passed: false, reasons: [] } : gate),
   });
 
-  return [withBlocker, withHold, refusedIdle, refusedActive, waitingReview, queuedTesting, queuedTrial, withViolation, stallCard];
+  // 10. GY-5434: Not blocked: a refused head already returned for rework (GY-5356 on 12-08 read 'Work blocked' for 2h 35m)
+  //    waits only for a Builder, with no lease and no session, like any unleased build item
+  const returned = make(512, 'Sent back for rework, waiting for a Builder', {
+    stage: 'build', stageEnteredAt: at(-2 * 60 * minute - 35 * minute), reworkRequested: true,
+    candidate: candidate(512, 'c'), submission: { epoch: 1, pr: 512 },
+    mergeLedger: {
+      key: 'GY-512', state: 'refused', head: sha('c'), baseTip: sha('b'), mergeSha: null, risk: 'normal',
+      intentAt: at(-3 * 60 * minute), pushedAt: null, observedTip: null,
+      refusal: { kind: 'merge', cause: 'trial-failed', reason: 'unit test failed' }, events: 2,
+    },
+    gates: refusing({ build: ['Worker has not submitted implementation for this attempt'] }),
+  });
+
+  return [withBlocker, withHold, refusedIdle, refusedActive, waitingReview, queuedTesting, queuedTrial, withViolation, stallCard, returned];
 }
 
 test('unit:work-state-labels — Work table, filter and task page distinguish Blocked, Waiting for review and Queued for testing with no Stuck label', () => {
@@ -150,12 +163,13 @@ test('unit:work-state-labels — Work table, filter and task page distinguish Bl
   assert.equal(stateOf(page, 'GY-505'), 'Waiting for review', 'waiting for reviewer -> Waiting for review');
   assert.equal(stateOf(page, 'GY-506'), 'Queued for testing', 'waiting for test slot -> Queued for testing');
   assert.equal(stateOf(page, 'GY-507'), 'Queued for testing', 'queued for merge trial -> Queued for testing');
-  assert.equal(stateOf(page, 'GY-508'), 'Waiting', 'violation without blocker/hold/refused head or Builder -> Waiting, not Blocked or Building');
+  assert.equal(stateOf(page, 'GY-508'), 'Waiting for a Builder', 'violation without blocker/hold/refused head or Builder -> Waiting for a Builder, not Blocked or Building');
   assert.equal(stateOf(page, 'GY-509'), 'In review', 'stall card without blocker/hold/refused head -> In review, not Blocked');
+  assert.equal(stateOf(page, 'GY-512'), 'Waiting for a Builder', 'GY-5434: a refused head already returned for rework waits for a Builder, not Blocked');
 
   // AC-1: Now column and data-stuck reflect only real blocked items, never non-blocked board.groups.blocked items
   for (const key of ['GY-501', 'GY-503']) assert.equal(stuckOf(page, key), 'true', `${key} is tinted as blocked`);
-  for (const key of ['GY-502', 'GY-504', 'GY-505', 'GY-506', 'GY-507', 'GY-508', 'GY-509']) {
+  for (const key of ['GY-502', 'GY-504', 'GY-505', 'GY-506', 'GY-507', 'GY-508', 'GY-509', 'GY-512']) {
     assert.equal(stuckOf(page, key), 'false', `${key} is not tinted as blocked`);
     assert.doesNotMatch(nowOf(page, key) ?? '', /^Blocked\b/, `${key} Now column never says Blocked`);
     assert.doesNotMatch(nowOf(page, key) ?? '', /Clear what blocks it/, `${key} Now column never shows agent-only blocked instruction`);
@@ -192,7 +206,7 @@ test('unit:work-state-labels — Work table, filter and task page distinguish Bl
   for (const overview of [homeWithBoard, homeFallback]) {
     assert.match(overview, /1 Building/);
     assert.match(overview, /2 In review/);
-    assert.match(overview, /3 Queued/);
+    assert.match(overview, /4 Queued/);
   }
 
   // AC-1: the word 'Stuck' no longer appears on Work or any Task page
@@ -211,10 +225,24 @@ test('unit:work-state-labels — Work table, filter and task page distinguish Bl
   assert.deepEqual(rowsIn(blockedOnly), ['GY-501', 'GY-503']);
 
   const inFlight = renderWork('in-flight');
-  assert.deepEqual(rowsIn(inFlight), ['GY-501', 'GY-503', 'GY-504', 'GY-505', 'GY-506', 'GY-507', 'GY-508', 'GY-509']);
+  assert.deepEqual(rowsIn(inFlight), ['GY-501', 'GY-503', 'GY-504', 'GY-505', 'GY-506', 'GY-507', 'GY-508', 'GY-509', 'GY-512']);
   assert.equal(stateOf(inFlight, 'GY-505'), 'Waiting for review');
   assert.equal(stateOf(inFlight, 'GY-506'), 'Queued for testing');
   assert.equal(stateOf(inFlight, 'GY-507'), 'Queued for testing');
+  assert.equal(stateOf(inFlight, 'GY-512'), 'Waiting for a Builder');
+});
+
+// GY-5434 AC-3: the Overview never shows 'Work blocked' for an item with no blocker and no hold. An unleased item whose
+// head was refused and returned for rework waits only for a Builder: it raises no banner, lists under Queued and reads
+// 'Waiting for a Builder'. The item the Lead still owes a rework decision stays Blocked with its banner.
+test('unit:work-state-labels — GY-5434: an item returned for rework reads Waiting for a Builder on the Overview and raises no Work blocked banner', () => {
+  const returned = stateScenario().find(item => item.key === 'GY-512')!, awaiting = stateScenario().find(item => item.key === 'GY-503')!;
+  const overview = (list: Work[]) => renderToStaticMarkup(createElement(HomePage, dashboard({ work: list, board: buildBoard(list, NOW), status: { bottleneck: overviewBottleneck({}, list, NOW) } })));
+  const page = overview([returned]);
+  assert.equal(overviewBottleneck({}, [returned], NOW), null, 'no banner for an item with no blocker and no hold');
+  assert.doesNotMatch(visibleText(page), /Work blocked/, 'the Overview never says Work blocked for it');
+  assert.match(visibleText(page), /Waiting for a Builder · 2h 35m ›/, 'its row reads Waiting for a Builder with its age');
+  assert.equal(overviewBottleneck({}, [awaiting], NOW)?.title, 'Work blocked', 'a refused head the Lead has not returned for rework still raises the banner');
 });
 
 test('unit:work-state-labels — guide and checklist text use Blocked and the waiting labels instead of Stuck', () => {
