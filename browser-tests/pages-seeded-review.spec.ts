@@ -388,7 +388,7 @@ test('e2e:pages-seeded-review — command palette click-to-run, open item preser
 
 // GY-5368 AC-2: per-branch deploy rows on the Delivery page show each configured branch's latest SHA and clickable URL cleanly at 1440 px and 390 px without overflow or overlap.
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
-  test(`e2e:pages-seeded-review — per-branch deploy rows on Delivery render cleanly at ${viewport.width} px`, async ({ page }) => {
+  test(`e2e:pages-seeded-review — per-branch deploy rows on Delivery render cleanly at ${viewport.width}px`, async ({ page }) => {
     await page.clock.setFixedTime(new Date(NOW));
     await page.setViewportSize(viewport);
     const branchDeploys = [
