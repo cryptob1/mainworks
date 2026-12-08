@@ -15,6 +15,8 @@ export interface GoalReview {
   goal: string; state: GoalReviewState; at: string;
   /** The goal's items the review walked, so a later deploy of an item filed for a shortfall reviews the goal again. */
   items: string[];
+  /** GY-5427: the goal's recorded outcome text this review judged; when the outcome changes, the review no longer stands for it. */
+  outcome?: string | null;
   /** The screenshot names kept on the goal's first item (`GET /api/work/:id/product-review/screenshots/:name`). */
   screenshots: string[];
   shortfalls: GoalShortfall[];
@@ -43,16 +45,27 @@ export const goalItems = (work: readonly Work[], goal: string) =>
 /** The board's open items (any goal): what a goal review's finding may repeat instead of filing a draft (GY-5209). */
 export const openItems = (work: readonly Work[]) => work.filter(item => !isClosed(item) && item.stage !== 'done').map(({ key, title }) => ({ key, title }));
 /** The goal's first item: the one Delegate goal filed, titled as the goal, else the oldest. It carries the outcome (its why) and the review. */
-export const goalAnchor = (items: readonly Work[]): Work | undefined => items.find(item => item.goal && item.title === goalName(item.goal)) ?? items[0];
+export const goalAnchor = (items: readonly Work[]): Work | undefined => items.find(item => item.goal && item.title.trim().toLowerCase() === goalName(item.goal).toLowerCase()) ?? items[0];
 /** Whether a review stands for a goal's items: it walked every one of them. An item closed since it ran takes nothing from it; an item added since is not one it judged. */
-const covers = (review: GoalReview, items: readonly Work[]) => items.every(item => review.items.includes(item.key));
+export const reviewCoversItems = (review: GoalReview, items: readonly Work[]) => items.every(item => review.items.includes(item.key));
+/** GY-5427: whether a review was taken against this same outcome text (trimmed). */
+export const reviewMatchesOutcome = (review: GoalReview | null | undefined, outcome: string | null | undefined): boolean => {
+  const current = outcome?.trim(), judged = review?.outcome?.trim();
+  return Boolean(current && judged && current === judged);
+};
+/** Whether a review stands for a goal's current items and, when known, its recorded outcome text. */
+const standsFor = (review: GoalReview, items: readonly Work[], outcome?: string | null): boolean => {
+  if (!reviewCoversItems(review, items)) return false;
+  const current = outcome?.trim() ?? goalAnchor(items)?.why?.trim();
+  return !current || reviewMatchesOutcome(review, current);
+};
 /** The item keeping the goal's latest review: the goal's first item when the review ran, whichever of them was closed since. */
 export const goalReviewOn = (work: readonly Work[], goal: string) => work.filter(item => item.goalReview?.goal === goal).sort((a, b) => b.goalReview!.at.localeCompare(a.goalReview!.at))[0];
 
 /** Delivered: every item merged and a goal review that walked each of them found no shortfall. */
-export function goalDelivered(work: readonly Work[], goal: string): boolean {
+export function goalDelivered(work: readonly Work[], goal: string, outcome?: string | null): boolean {
   const items = goalItems(work, goal), review = goalReviewOn(work, goal)?.goalReview;
-  return !!review && review.state === 'delivered' && items.length > 0 && items.every(item => item.stage === 'done') && covers(review, items);
+  return !!review && review.state === 'delivered' && items.length > 0 && items.every(item => item.stage === 'done') && standsFor(review, items, outcome);
 }
 
 /** GY-5104: open while an item is, and after the last merge until the goal review delivers it — unless it merged before the week the loop reviews. */
@@ -66,11 +79,13 @@ export function goalOpen(work: readonly Work[], goal: string, now: number): bool
  * What the Goals page says of a goal whose items are all merged, or null while any is open. Short enough
  * for a row; why a review could not run is the review's own reason (`GoalReview.reason`).
  */
-export function goalReviewLine(work: readonly Work[], goal: string): string | null {
+export function goalReviewLine(work: readonly Work[], goal: string, outcome?: string | null): string | null {
   const items = goalItems(work, goal);
   if (!items.length || items.some(item => item.stage !== 'done')) return null;
   const review = goalReviewOn(work, goal)?.goalReview;
-  if (!review || !covers(review, items)) return 'Goal review waits for the deploy';
+  if (!review || !reviewCoversItems(review, items)) return 'Goal review waits for the deploy';
+  const current = outcome?.trim() ?? goalAnchor(items)?.why?.trim();
+  if (current && !reviewMatchesOutcome(review, current)) return 'Not yet reviewed';
   if (review.state === 'running') return 'Goal review running';
   if (review.state === 'could-not-run') return 'Goal review could not run';
   if (review.state === 'shortfalls') return `${review.shortfalls.length} shortfall${review.shortfalls.length === 1 ? '' : 's'} found`;
@@ -94,7 +109,7 @@ export function goalReviewsOwed(work: readonly Work[], pending: readonly string[
     const items = goalItems(work, goal), anchor = goalAnchor(items);
     if (!anchor || items.some(item => item.stage !== 'done')) { settled.push(goal); continue; }
     const standing = goalReviewOn(work, goal)?.goalReview;
-    const review = standing && covers(standing, items) ? standing : null;
+    const review = standing && standsFor(standing, items) ? standing : null;
     if (review?.state === 'delivered' || review?.state === 'shortfalls') settled.push(goal);
     else if (!review || now - Date.parse(review.at) >= goalReviewRetryMs) due.push({ goal, anchor, items });
   }

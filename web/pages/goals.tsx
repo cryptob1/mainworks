@@ -10,7 +10,7 @@ import { verifiedLive } from '../../src/model/dashboard-snapshot';
 import { evidenceProves } from '../../src/model/mechanical-proofs';
 import { postDeployProof, postDeployProofPrefix } from '../../src/model/post-merge-proofs';
 import { releaseView, type ReleaseView } from '../../src/model/release';
-import { goalAnchor, goalItems, goalReviewLine, goalReviewOn } from '../../src/model/goal-review';
+import { goalAnchor, goalItems, goalReviewLine, goalReviewOn, reviewCoversItems, reviewMatchesOutcome, type GoalReview } from '../../src/model/goal-review';
 import { seamLines } from '../../src/model/goal-seam';
 import { EmptyState, MoreDetails, PageHeader } from '../components/page-layout';
 import { Agent } from '../fun';
@@ -72,10 +72,9 @@ const namedChecks = 3;
  * The outcome check of a goal whose target names no flow number. While an item stating the target as
  * one of its criteria is still open, that criterion decides: failing when a trusted check of it failed
  * on the current head, else pending. Every other goal is read by its items' delivery (`deliveryCheck`),
- * so Met means the same for each: every item is live and each post-deploy check passed. Verified live is
- * the separate delivery fact.
+ * and reads Met only from a passing goal review taken against that same outcome text (GY-5427).
  */
-export function outcomeCheck(items: Work[], target: string | null, release: ReleaseView): string {
+export function outcomeCheck(items: Work[], target: string | null, release: ReleaseView, review?: GoalReview | null): string {
   const wanted = target?.trim().toLowerCase();
   const carrying = wanted ? items.filter(w => w.criteria.some(ac => ac.text.trim().toLowerCase() === wanted)) : [];
   if (carrying.some(w => w.stage !== 'done')) {
@@ -83,16 +82,16 @@ export function outcomeCheck(items: Work[], target: string | null, release: Rele
       w.evidence?.findLast(e => e.proof === proof && e.trusted && e.sha === w.candidate?.sha)?.result === 'fail')));
     return failing ? 'Failing' : 'Pending';
   }
-  return deliveryCheck(items, release);
+  return deliveryCheck(items, release, target, review);
 }
 
 /**
- * GY-5220: a goal is read by its items' delivery: Met once every item is live and each post-deploy check
- * passed, else how many items are live and which checks are failing or pending. The newest trusted record
- * of a check on its item decides; a declared check with none stands pending. Not measured only while the
- * goal has no item.
+ * GY-5220, GY-5427: a goal is read by its items' delivery and its goal review: once every item is live
+ * and each post-deploy check passed, it reads Met only from a passing goal review taken against that
+ * same outcome text (else Not yet reviewed, or Failing when that review found shortfalls). Otherwise it
+ * shows how many items are live and which checks are failing or pending.
  */
-export function deliveryCheck(items: Work[], release: ReleaseView): string {
+export function deliveryCheck(items: Work[], release: ReleaseView, target: string | null = null, review?: GoalReview | null): string {
   if (!items.length) return 'Not measured';
   const live = items.filter(w => verifiedLive(w, release.environment, release)).length;
   const owed = new Map<string, 'Failing' | 'Pending'>();
@@ -101,7 +100,12 @@ export function deliveryCheck(items: Work[], release: ReleaseView): string {
     if (newest && evidenceProves(proof, newest)) continue;
     if (owed.get(proof) !== 'Failing') owed.set(proof, newest ? 'Failing' : 'Pending');
   }
-  if (live === items.length && !owed.size) return 'Met';
+  if (live === items.length && !owed.size) {
+    if (!review || !reviewCoversItems(review, items) || !reviewMatchesOutcome(review, target)) return 'Not yet reviewed';
+    if (review.state === 'delivered') return 'Met';
+    if (review.state === 'shortfalls') return 'Failing';
+    return 'Not yet reviewed';
+  }
   const named = (state: 'Failing' | 'Pending') => {
     const checks = [...owed].filter(([, how]) => how === state).map(([proof]) => proof.slice(postDeployProofPrefix.length));
     return checks.length ? `${state}: ${checks.slice(0, namedChecks).join(', ')}${checks.length > namedChecks ? ` + ${checks.length - namedChecks} more` : ''}` : null;
@@ -144,14 +148,17 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
   const [target, setTarget] = useState<string | null>(null);
   const [seam, setSeam] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const ready = done !== null;
   useEffect(() => {
-    if (!first) return;
+    if (!ready || !first) return;
     let active = true;
+    setTarget(first.why?.trim() || null);
+    setSeam(first.goalSeam?.trim() || null);
     void api(`work/${encodeURIComponent(first.key)}`).then((item: Work) => {
       if (active) { setTarget(item.why?.trim() || null); setSeam(item.goalSeam?.trim() || null); }
     }, () => {});
     return () => { active = false; };
-  }, [first?.key, api]);
+  }, [ready, first?.key, first?.revision, first?.updatedAt, api]);
   // GY-5177: the flow numbers, for a target that names one of them.
   const [flow, setFlow] = useState<FlowReport | null>(null);
   useEffect(() => {
@@ -159,8 +166,9 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
     void api('flow').then((value: FlowReport) => { if (active) setFlow(value); }, () => {});
     return () => { active = false; };
   }, [api]);
-  const outcome = flowOutcome(target, flow) ?? outcomeCheck(items, target, release);
-  const line = goalReviewLine(work, goal), reviewed = goalReviewOn(work, goal);
+  const reviewed = goalReviewOn(work, goal);
+  const outcome = flowOutcome(target, flow) ?? outcomeCheck(items, target, release, reviewed?.goalReview);
+  const line = goalReviewLine(work, goal, target);
   const open = items.filter(w => w.stage !== 'done');
   const merged = (w: Work) => w.delivery?.mergedAt ?? w.stageEnteredAt ?? '';
   const ordered = [...open, ...items.filter(w => w.stage === 'done').sort((a, b) => merged(b).localeCompare(merged(a)))].slice(0, panelCap);

@@ -27,11 +27,11 @@ const firstLine = (error: unknown) => (error instanceof Error ? error.message : 
 
 export async function runGoalReview(input: GoalReviewInput, ports: GoalReviewPorts, now = () => new Date()): Promise<Pick<GoalReview, 'state' | 'shortfalls' | 'screenshots' | 'reason'>> {
   const { goal, anchor, items, open } = input, run = now().toISOString(), keys = items.map(item => item.key);
-  const record = (body: Record<string, unknown>, step: string) => ports.record(anchor, { goal, items: keys, ...body }, `goal-review:${anchor.key}:${run}:${step}`);
+  const outcome = anchor.why?.trim() || anchor.description?.trim() || null;
+  const record = (body: Record<string, unknown>, step: string) => ports.record(anchor, { goal, items: keys, ...(outcome ? { outcome } : {}), ...body }, `goal-review:${anchor.key}:${run}:${step}`);
   await record({ state: 'running' }, 'running');
   let verdict: Pick<GoalReview, 'state' | 'shortfalls' | 'screenshots'>;
   try {
-    const outcome = anchor.why?.trim() || anchor.description?.trim() || null;
     const pages = goalPages(goal, outcome, items), servedAt = await ports.served();
     let shots = await ports.capture({ goal, pages });
     if (!shots.length) throw new Error('no page of the running dashboard was captured');
