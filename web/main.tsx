@@ -105,7 +105,8 @@ function App() {
       fetch('/api/work-snapshot', { headers, signal }),
       fetch('/api/board', { headers, signal }).then(r => r.ok ? r.json() : null, () => null),
     ]);
-    if (await endedSession(response)) throw Object.assign(new Error(SESSION_ENDED), { unauthorized: true });
+    // GY-5423: the same verdict as the sign-in page's status read (web/pages/login.tsx), whichever answers first.
+    if (await endedSession(response) || (!token && response.status === 401)) throw Object.assign(new Error(SESSION_ENDED), { unauthorized: true });
     if (!response.ok) throw new Error((await response.json().catch(() => null))?.error ?? `Unable to load dashboard (${response.status}).`);
     const items = await response.json(); if (signal.aborted || epoch !== sessionEpoch.current) throw new Error('Superseded');
     keepSnapshot(items); keepBoard(served); setJobs(items.jobs ?? []); setObservedAt(Date.parse(items.now)); setOpened(true); setConnected(true); setLastUpdated(new Date().toLocaleTimeString()); setError('');
