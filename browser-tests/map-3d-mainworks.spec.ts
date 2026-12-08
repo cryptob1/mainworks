@@ -70,11 +70,15 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
 
   // The loop's architecture pass extracts the revision and posts the knowledge base to a real control plane, as it does after every merge.
   let restoreRoot = pointRepositoryRoot(clone);
+  // GY-5335: the control plane runs the served revision, as a deployed one does, so the dashboard shows its version label.
+  const build = process.env.MAINWORKS_BUILD_SHA;
+  process.env.MAINWORKS_BUILD_SHA = served;
   const plane = await openLivePlane(context, `map_3d_mainworks_${Date.now()}`, { repository, gitRunner: 'default', principals: [
     { id: 'operator', role: 'admin', sessionKind: 'human', token: adminToken },
     { id: 'loop', role: 'coordinator', sessionKind: 'ai', token: coordinatorToken },
     { id: 'builder-1', role: 'worker', token: workerToken },
   ] });
+  if (build === undefined) delete process.env.MAINWORKS_BUILD_SHA; else process.env.MAINWORKS_BUILD_SHA = build;
   const read = async <T>(path: string): Promise<T> => (await (await fetch(`${plane.url}/api/${path}`, { headers: { Authorization: `Bearer ${adminToken}` } })).json()) as T;
   const posts: GraphPost[] = [];
   const effects: ArchitectureEffects = {
