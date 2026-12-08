@@ -49,6 +49,9 @@ export const registryWaitMs = 10_000;
 export const checkoutTrustKey = 'checkout-trust';
 /** The standing worker-pool growth failure (GY-3299): master status and Needs you show it until growth succeeds. */
 export const workerGrowthKey = 'workers:grow';
+/** GY-5434: the newest dispatch action waiting for machine load headroom — the one lead status's Builders line and the Overview's wait name. */
+export const latestLoadWait = (actions: Partial<Record<string, DaemonAction>> | undefined) =>
+  Object.values(actions ?? {}).filter((action): action is DaemonAction => action?.kind === 'dispatch' && action.state === 'waiting' && action.detail.includes(loadWaitPhrase)).sort((a, b) => b.at.localeCompare(a.at))[0];
 
 /** Dispatch: fill the pipeline from backlog (GY-2991), apply reworks, launch workers, ask human proofs, run dispatch tick, and wake the master. */
 const refusalsLogged = new WeakMap<DaemonState, Set<string>>();

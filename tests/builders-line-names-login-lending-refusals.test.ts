@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { hostShimDigest, hostShimVerbs } from '../src/host-shim.js';
 import { dispatchWork } from '../src/master/dispatch.js';
 import { loadRefusal } from '../src/remote-session.js';
@@ -85,7 +85,7 @@ exit 1
     { name: 'claude', launch: { kind: 'claude', command: join(bin, 'claude'), args: ['-p', '{prompt}'], headlessArgs: ['-p', '{request}'], homeVariable: 'CLAUDE_CONFIG_DIR', environment: { PATH: path } } },
     { name: 'agy', launch: { kind: 'agy', command: join(bin, 'agy'), args: ['--dangerously-skip-permissions'], headlessArgs: ['--print', '{request}'], environment: { PATH: path } } },
   ];
-  const accounts = [...claude, ...registrySkipped.map(entry => entry.account)].map(name => ({ name, runtime: 'claude', model: 'opus', enabled: true, credential: { host: lead, home: homes[name]! }, quota, smoke }));
+  const accounts: { name: string; runtime: string; model: string; enabled: boolean; credential: { host: string; home: string | null }; quota: typeof quota; smoke: typeof smoke }[] = [...claude, ...registrySkipped.map(entry => entry.account)].map(name => ({ name, runtime: 'claude', model: 'opus', enabled: true, credential: { host: lead, home: homes[name]! }, quota, smoke }));
   accounts.push({ name: 'agy-a', runtime: 'agy', model: 'opus', enabled: true, credential: { host: lead, home: null }, quota, smoke });
   const asked: string[] = [];
   const probe = { cacheMs: 0, registry: {
