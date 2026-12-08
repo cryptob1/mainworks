@@ -11,6 +11,7 @@ import { goalName } from '../src/model/project-memory';
 import { expectGoalTitlesRead, longGoalBoard } from './goal-titles';
 import { installApiFixture, openSignedIn, signIn } from './signed-in';
 import { expectStripFits } from './overview-strip';
+import { checkBuilderList } from './builder-ui-preflight';
 import { serveXterm } from './xterm';
 import { knowledgeAt } from '../src/architecture/knowledge';
 import { PRIMARY_ROADS } from '../web/pages/map-town';
@@ -388,11 +389,12 @@ test('e2e:pages-seeded-review — command palette click-to-run, open item preser
 
 // GY-5393 AC-2: the Feature Map at #features over the realistic seed (browser-tests/ui-board.ts featureMapSeed: the board
 // and delivered items under named goals, a long-titled goal, 75 more long-named goals and two declared application features).
-// At 1280 and 390 px it opens on the Story Map with every served feature as a one-line card and no more, never scrolls
-// sideways, clips or overlaps a card; the status chip and search filter it, a card opens the inspector, the Directory lists
+// At 1280 and 390 px it opens on the Story Map, each pillar a column of one-line cards that starts at five and opens to
+// every served feature and no more, never scrolling sideways, clipping or overlapping a card; the status chip and search filter it, a card opens the inspector, the Directory lists
 // the same features, a live update lands in the open inspector, and only an admin sees '+ File work here'.
 const featureSeed = featureMapSeed();
 const featureCount = featureSeed.pillars.reduce((sum, pillar) => sum + pillar.features.length, 0);
+const firstCards = featureSeed.pillars.reduce((sum, pillar) => sum + Math.min(5, pillar.features.length), 0);
 const liveItem = { ...realDeliveredWork()[0], id: '00000000-0000-4000-8000-000000009999', key: 'GY-9999', title: 'Feature Map 2/3: Show live changes in the inspector', goal: 'Ship checkout', slice: 'product',
   updatedAt: new Date(NOW).toISOString(), delivery: { ...realDeliveredWork()[0].delivery, mergedAt: new Date(NOW).toISOString() } };
 
@@ -435,9 +437,14 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     expect(featureSeed.omittedFeatures, 'the seed is larger than the feature budget').toBeGreaterThan(0);
     await expect(main.getByRole('button', { name: 'Story Map' })).toHaveAttribute('aria-pressed', 'true');
     for (const pillar of featureSeed.pillars) await expect(main.getByRole('region', { name: pillar.name })).toBeVisible();
+    // Each column starts at five cards; Show N more reveals the rest of the column and Show fewer folds it back.
+    await expect(main.locator('[data-feature-card]')).toHaveCount(firstCards);
+    expect(await expectCardsFit(page, viewport.width, 'on load')).toBe(firstCards);
+    for (const pillar of featureSeed.pillars) await checkBuilderList(main.getByRole('region', { name: pillar.name }), '[data-feature-card]', pillar.features.length);
+    for (const pillar of featureSeed.pillars) if (pillar.features.length > 5) await main.getByRole('region', { name: pillar.name }).getByRole('button', { name: `Show ${pillar.features.length - 5} more` }).click();
     await expect(main.locator('[data-feature-card]')).toHaveCount(featureCount);
     expect(featureCount, 'the map renders no more than its budget').toBeLessThanOrEqual(60);
-    expect(await expectCardsFit(page, viewport.width, 'on load')).toBe(featureCount);
+    expect(await expectCardsFit(page, viewport.width, 'with every column open')).toBe(featureCount);
     if (viewport.width >= 1280) {
       const columns = await main.locator('.fm-pillar').evaluateAll(list => list.map(column => column.getBoundingClientRect().top));
       expect(new Set(columns.map(Math.round)).size, 'pillar columns sit side by side at 1280 px').toBe(1);
@@ -514,5 +521,5 @@ test('e2e:pages-seeded-review — the Feature Map hides filing from a reader and
   }
   reply = 'seed';
   await main.getByRole('button', { name: 'Try again' }).click();
-  await expect(main.locator('[data-feature-card]')).toHaveCount(featureCount);
+  await expect(main.locator('[data-feature-card]')).toHaveCount(firstCards);
 });

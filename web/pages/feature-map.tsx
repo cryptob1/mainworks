@@ -7,11 +7,14 @@ import { EmptyState, PageHeader } from '../components/page-layout';
 
 const statusLabel: Record<FeatureStatus, string> = { live: 'Live', building: 'Building', planned: 'Planned' };
 type Filter = 'all' | FeatureStatus;
+/** A Story Map column shows its first five cards; the rest are one click away. */
+const columnRows = 5;
+const toggle = (set: Set<string>, name: string) => { const next = new Set(set); if (!next.delete(name)) next.add(name); return next; };
 
 /**
  * GY-5393: the Feature Map at #features — what the product does, read from GET /api/feature-map. The
- * Story Map lays each pillar out as a column of one-line feature cards; the Directory lists the same
- * features as rows. Status chips and search narrow both, and a card opens the inspector on the right.
+ * Story Map lays each pillar out as a column of one-line feature cards, five until asked for more; the
+ * Directory lists every feature as a row. Status chips and search narrow both, and a card opens the inspector on the right.
  */
 export default function FeatureMapPage({ api, work, status, setSelected, setCreating }: Dashboard) {
   const [map, setMap] = useState<FeatureMapDocument | null>(null);
@@ -22,6 +25,7 @@ export default function FeatureMapPage({ api, work, status, setSelected, setCrea
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [picked, setPicked] = useState<string | null>(null);
+  const [long, setLong] = useState<Set<string>>(new Set());
   // Read again when the work changes, so a live update lands while the page is open; the last map stays meanwhile.
   const changes = useMemo(() => work.map(item => `${item.key}:${item.stage}:${item.updatedAt}`).join(), [work]);
   useEffect(() => {
@@ -53,7 +57,7 @@ export default function FeatureMapPage({ api, work, status, setSelected, setCrea
           {view === 'directory' && <span className="fm-card-status">{statusLabel[feature.status]}</span>}
         </button>
         {view === 'story' && feature.capabilities.length > 0 && <button type="button" className="fm-card-more" aria-expanded={expanded} aria-label={`${expanded ? 'Hide' : 'Show'} capabilities of ${feature.name}`}
-          onClick={() => setOpen(current => { const next = new Set(current); if (!next.delete(feature.name)) next.add(feature.name); return next; })}>{expanded ? '▾' : '▸'} {feature.capabilities.length}</button>}
+          onClick={() => setOpen(toggle(open, feature.name))}>{expanded ? '▾' : '▸'} {feature.capabilities.length}</button>}
       </div>
       {view === 'story' && expanded && <ul className="fm-capabilities" data-capabilities={feature.name}>
         {feature.capabilities.map(capability => <li key={capability.key ?? capability.label}>{capability.label}</li>)}
@@ -68,10 +72,12 @@ export default function FeatureMapPage({ api, work, status, setSelected, setCrea
   else if (!features.some(entry => shows(entry.feature))) body = <EmptyState title="No features match" action={<button type="button" onClick={() => { setFilter('all'); setQuery(''); }}>Clear filters</button>}/>;
   else if (view === 'story') body = <div className="fm-board">
     {map.pillars.map(pillar => {
-      const shown = pillar.features.filter(shows);
+      const shown = pillar.features.filter(shows), whole = long.has(pillar.name);
       return shown.length > 0 && <section key={pillar.name} className="fm-pillar" aria-label={pillar.name}>
         <h2>{pillar.name} <span className="count">{shown.length}</span></h2>
-        <ul className="fm-list">{shown.map(feature => card(pillar.name, feature))}</ul>
+        <ul className="fm-list">{(whole ? shown : shown.slice(0, columnRows)).map(feature => card(pillar.name, feature))}</ul>
+        {shown.length > columnRows && <button type="button" className="text-button fm-more" onClick={() => setLong(toggle(long, pillar.name))}>
+          {whole ? 'Show fewer' : `Show ${shown.length - columnRows} more`}</button>}
       </section>;
     })}
   </div>;

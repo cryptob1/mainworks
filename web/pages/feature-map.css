@@ -30,3 +30,4 @@
 .fm-rows li{display:grid;gap:2px;overflow-wrap:anywhere}
 .fm-rows .text-button{text-align:left;font-size:var(--type-small);color:var(--text)}
 @media (max-width:650px){.fm-inspector{padding-bottom:96px}.fm-board{grid-auto-flow:row;grid-template-columns:minmax(0,1fr);overflow-x:visible}.fm-card-pillar{display:none}.fm-toolbar input{width:100%}}
+.fm-more{margin-top:var(--space-2);font-size:var(--type-small)}
