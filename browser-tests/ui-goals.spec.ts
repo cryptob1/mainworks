@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { dirname } from 'node:path';
 import { deflateSync } from 'node:zlib';
 import { checkBuilderList } from './builder-ui-preflight';
-import { openLivePlane, signIn, signInWithLink } from './signed-in';
+import { holdStatus, openLivePlane, signIn, signInWithLink } from './signed-in';
 import { serveXterm } from './xterm';
 import { deployRecordPath } from '../src/deploy-watch';
 import { flowNumbers, type FlowItem } from '../src/flow-numbers';
@@ -440,6 +440,70 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Met · 1.4 over 6 h · 1.3 over 24 h');
       await check(flowGoal);
       await page.screenshot({ path: `${shots}/goal-flow-${viewport.width}.png`, fullPage: true });
+    } finally {
+      await page.close();
+      await close();
+    }
+  });
+}
+
+// ── GY-5423: the dashboard opens on its snapshot while /api/status is still answering ──
+// On a loaded host /api/status answered in 7-14 s while the snapshot answered at once, and the sign-in page
+// stayed on "Verifying connection…" until both had. The seam holds every status read back: Goals must open on
+// the snapshot alone, and a status that answers or fails once the page stands may only fill the header in.
+for (const late of ['answers', 'fails'] as const) {
+  test(`e2e:ui-goals — GY-5423: opening Goals clears Verifying connection… and lists its goals while /api/status is held; a status that ${late} late leaves the page standing`, async ({ page, context }) => {
+    test.setTimeout(180_000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const { open, delivered } = crowdedProject();
+    const counts = dashboardCounts([...open, ...delivered] as never[], NOW, new Date(NOW).setHours(0, 0, 0, 0));
+    const { url, close } = await openLivePlane(context, `ui_goals_status_held_${late}_${Date.now()}`, { principals: principals as never });
+    await serveXterm(context);
+    await page.routeWebSocket(/\/api\/terminal/, () => {});
+    await page.route('**/api/**', async route => {
+      const path = new URL(route.request().url()).pathname.replace(/^\/api\//, '');
+      // The done items answer after the open ones, as on a large install.
+      if (path === 'work-snapshot') return route.fulfill({ json: { work: new URL(route.request().url()).searchParams.get('view') === 'closed' ? delivered : open, counts, now: at(0), jobs: [] } });
+      if (path === 'board') return route.fulfill({ json: boardFromStatus(open as never[], NOW, null) });
+      return route.fallback();
+    });
+    const faults: string[] = [];
+    page.on('pageerror', error => faults.push(error.message));
+    const status = await holdStatus(page);
+    try {
+      await signInWithLink(page, url, 'goals');
+      const rows = page.getByRole('region', { name: 'Open goals' }).locator('.goal-row');
+      const standing = async () => {
+        await expect(page.locator('main.main h1')).toHaveText('Goals');
+        await expect(rows).toHaveCount(5);
+        await expect(page.locator('.login')).toHaveCount(0);
+        expect(faults, 'the page raised no fault').toEqual([]);
+      };
+      // The status has not answered, and the sign-in page is gone: Goals lists its goals on the snapshot alone,
+      // under a top bar that does not yet know the repository.
+      await expect(rows).toHaveCount(5, { timeout: 15_000 });
+      await expect(page.locator('main.main .page-fact').first()).toHaveText('10 open · 1 delivered');
+      await expect(page.getByText('Verifying connection…')).toHaveCount(0);
+      await expect(header(page)).toBeVisible();
+      await expect(page.locator('.repo-pill')).toHaveCount(0);
+      expect(status.held, 'the status read is still held').toBeGreaterThan(0);
+      if (late === 'fails') {
+        // The sign-in page's read and the live poll's are both at the gate; each fails once released.
+        await expect.poll(() => status.held).toBeGreaterThanOrEqual(2);
+        status.reply = route => route.fulfill({ status: 503, json: { error: 'The control plane is restarting' } });
+        status.release();
+        await expect(page.locator('.caretaker-pill')).toContainText('Reconnecting…', { timeout: 15_000 });
+        await expect(page.locator('.repo-pill')).toHaveCount(0);
+        await standing();
+        // The next good read fills the header in, and the pill stops reconnecting.
+        status.reply = route => route.fallback();
+        await expect(page.locator('.repo-pill')).toContainText('fixture/shop', { timeout: 15_000 });
+        await expect(page.locator('.caretaker-pill')).not.toContainText('Reconnecting…');
+      } else {
+        status.release();
+        await expect(page.locator('.repo-pill')).toContainText('fixture/shop', { timeout: 15_000 });
+      }
+      await standing();
     } finally {
       await page.close();
       await close();

@@ -4,13 +4,13 @@ import { emptyRegistry, fleetView, foldObservation, proposedRuntimes } from '../
 import { costSummary } from '../src/model/token-costs';
 import { overviewBottleneck } from '../src/model/overview-bottleneck';
 import { flowAttention, flowNumbers, flowWindows, type FlowItem } from '../src/flow-numbers';
-import { NOW, boardWork, realDeliveredWork } from './ui-board';
+import { LONG_GOAL, NOW, boardWork, realDeliveredWork } from './ui-board';
 import { ownerBar, pillWhole } from './status-pill';
 import { dashboardWork } from '../src/store/dashboard-snapshot';
 import { dashboardCounts } from '../src/model/dashboard-snapshot';
 import { goalName } from '../src/model/project-memory';
 import { expectGoalTitlesRead, longGoalBoard } from './goal-titles';
-import { installApiFixture, openSignedIn, signIn } from './signed-in';
+import { holdStatus, installApiFixture, openSignedIn, signIn } from './signed-in';
 import { expectStripFits } from './overview-strip';
 import { serveXterm } from './xterm';
 import { knowledgeAt } from '../src/architecture/knowledge';
@@ -288,6 +288,31 @@ for (const width of [1440, 390]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   });
 }
+
+// GY-5423: a slow /api/status does not hold the first load on 'Verifying connection…'. Over the seed and its
+// long-titled goal, with every status read held back, the dashboard opens on its snapshot — Goals lists the goal
+// under a top bar that does not yet know the repository — and the header fills in when the status answers.
+test('e2e:pages-seeded-review — GY-5423: a slow /api/status does not keep the first load on Verifying connection…', async ({ page }) => {
+  await page.clock.setFixedTime(new Date(NOW));
+  await page.routeWebSocket(/\/api\/terminal/, () => {});
+  await serveXterm(page);
+  const goal = longGoalBoard();
+  await installApiFixture(page, { board: true, routes: goal.routes });
+  const status = await holdStatus(page);
+  await signIn(page, '#goals');
+  const row = page.locator(`.goal-row[data-goal="${LONG_GOAL}"]`);
+  await expect(row).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('main .page-fact').first()).toHaveText('1 open · 0 delivered');
+  await expect(page.getByText('Verifying connection…')).toHaveCount(0);
+  await expect(page.locator('.login')).toHaveCount(0);
+  await expect(page.locator('.repo-pill')).toHaveCount(0);
+  expect(status.held, 'the status read is still held').toBeGreaterThan(0);
+  status.release();
+  await expect(page.locator('.repo-pill')).toContainText('fixture/shop', { timeout: 15_000 });
+  await expect(row).toBeVisible();
+  await expect(page.locator('main .page-fact').first()).toHaveText('1 open · 0 delivered');
+  await expect(page.locator('.login')).toHaveCount(0);
+});
 
 // GY-5375: on the Goal page every item title wraps between words and shows its whole text at 1280 and 390 px,
 // before and after a live poll moves the goal's items on.
