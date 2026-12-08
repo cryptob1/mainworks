@@ -205,7 +205,7 @@ function revisionSchema(cliRoot: string, revision: string): number | null {
 
 function releaseAtSchema(cliRoot: string, fromRevision: string, generation: number): Release | null {
   let commits: string[];
-  try { commits = git(cliRoot, 'log', '--format=%H', fromRevision, '--', 'src/store/schema-lineage.ts', 'src/release.ts').split('\n').filter(Boolean); }
+  try { commits = git(cliRoot, 'log', '--first-parent', '--format=%H', fromRevision, '--', 'src/store/schema-lineage.ts', 'src/release.ts').split('\n').filter(Boolean); }
   catch { return null; }
   for (const commit of commits) {
     let parent: string;

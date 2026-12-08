@@ -181,23 +181,23 @@ const ownOperator: Principal = { id: 'own-operator', role: 'admin', sessionKind:
 const ownCoordinator: Principal = { id: 'own-loop', role: 'coordinator', sessionKind: 'ai' };
 const ownCredentials = [ownOperator, ownCoordinator].map(principal => ({ ...principal, token: `own-${principal.id}-${'y'.repeat(32)}` }));
 let ownUrl = '';
-useTestStore('caretaker-own-fault', { leaseSeconds: 7200, repository: 'cryptob1/graphyard', credentials: ownCredentials }, ctx => { ownUrl = ctx.url; });
+useTestStore('caretaker-own-fault', { leaseSeconds: 7200, repository: 'cryptob1/mainworks', credentials: ownCredentials }, ctx => { ownUrl = ctx.url; });
 
 test('unit:caretaker-files-own-fault — a caretaker fault on Mainworks\' own install becomes one item, filed with the operator-agent identity', async () => {
   const url = ownUrl, [operatorToken, coordinatorToken] = ownCredentials.map(entry => entry.token);
   const agentToken = `own-agent-${'z'.repeat(32)}`;
-  await apiOk(url, operatorToken, 'operator-agents', { body: { id: 'own-master', displayName: 'Master', capabilities: [], scope: { repositories: ['cryptob1/graphyard'], workItems: ['*'] }, token: agentToken, reason: 'The Lead' } });
+  await apiOk(url, operatorToken, 'operator-agents', { body: { id: 'own-master', displayName: 'Master', capabilities: [], scope: { repositories: ['cryptob1/mainworks'], workItems: ['*'] }, token: agentToken, reason: 'The Lead' } });
   const credentials = await temporaryDirectory('caretaker-own-credentials');
   const coordinatorFile = join(credentials, 'coordinator.token'), operatorFile = join(credentials, 'operator-agent.token');
   await writeFile(coordinatorFile, `${coordinatorToken}\n`, { mode: 0o600 }); await writeFile(operatorFile, `${agentToken}\n`, { mode: 0o600 });
-  const own = loopConfig({ url, credentialFile: coordinatorFile, cliPath: '/bin/graphyard', repository: 'cryptob1/graphyard', hostId: 'own-host', masterAgentName: 'graphyard-master-own', operatorAgent: { id: 'own-master', credentialFile: operatorFile } });
+  const own = loopConfig({ url, credentialFile: coordinatorFile, cliPath: '/bin/mainworks', repository: 'cryptob1/mainworks', hostId: 'own-host', masterAgentName: 'mainworks-master-own', operatorAgent: { id: 'own-master', credentialFile: operatorFile } });
 
   // The caretaker reports the same fault twice through its own CLI command, in two passes.
   const directory = await temporaryDirectory('caretaker-own-run'), tokenFile = join(directory, 'caretaker.token');
   await exec('git', ['init', '-q', directory]);
   await writeFile(tokenFile, `${(await apiOk(url, coordinatorToken, 'caretaker-identity', { body: {} }) as { token: string }).token}\n`, { mode: 0o600 });
   const fault = ['Loop stops dispatching after a restart', 'Every dispatch after the 10:00Z restart is refused with no reason.'];
-  const report = () => exec(process.execPath, [launcher, 'caretaker', 'fault', ...fault], { cwd: directory, env: { ...process.env, GRAPHYARD_URL: url, GRAPHYARD_TOKEN_FILE: tokenFile, GRAPHYARD_TOKEN: undefined, GRAPHYARD_REQUEST_ID: undefined } });
+  const report = () => exec(process.execPath, [launcher, 'caretaker', 'fault', ...fault], { cwd: directory, env: { ...process.env, MAINWORKS_URL: url, MAINWORKS_TOKEN_FILE: tokenFile, MAINWORKS_TOKEN: undefined, MAINWORKS_REQUEST_ID: undefined } });
   await report();
   const first = await serveCaretakerRequests(directory, own, caretakerRequestsFile(tokenFile));
   assert.match(first, /^Filed GY-\d+\. $/, first);
