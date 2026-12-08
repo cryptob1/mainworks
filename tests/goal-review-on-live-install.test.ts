@@ -179,7 +179,7 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
 
   // The last item merges and the deploy serving it makes the goal live: one review.
   await deliver(lastItem, last);
-  assert.equal(goalReviewLine((await coordination()).work, goal), 'Goal review waits for the deploy');
+  assert.equal(goalReviewLine((await coordination()).work, goal), 'Milestone review waits for the deploy');
   await cycle(last);
   assert.deepEqual(launched, ['Quiet alerts', 'Clear deploys', goal], 'one goal review launch');
   assert.deepEqual(captures.at(-1), { url, pages: ['goals', 'map'], viewports: ['1280x800', '390x844'] }, 'the goal on the Goals page and the page its outcome names, on the install\'s running dashboard, at both viewports');
@@ -231,7 +231,7 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
   await cycle(fix);
   assert.deepEqual(launched.slice(3), [goal], 'one review for the deploy that made the fix live');
   const notRun = [goalReviewLine(await all(), goal), (await stored(anchor.id)).goalReview?.reason] as string[];
-  assert.deepEqual(notRun, ['Goal review could not run', 'node scripts/goal-review-pages.mjs exited with code 1: Target page, context or browser has been closed'], 'a review that could not open the dashboard says so, and why');
+  assert.deepEqual(notRun, ['Milestone review could not run', 'node scripts/goal-review-pages.mjs exited with code 1: Target page, context or browser has been closed'], 'a review that could not open the dashboard says so, and why');
   assert.equal(goalDelivered(await all(), goal), false);
   assert.ok((state.goalReview.pending as string[]).includes(goal), 'the goal stays owed on the cursor');
   await cycle(fix);
@@ -381,7 +381,7 @@ test('unit:goal-review-on-live-install — a review stands while it walked every
   assert.deepEqual(read([found, second, { ...third, closure: closed }]), [false, '1 shortfall found', { due: [], settled: ['Readable map'] }], 'a shortfall still standing keeps the goal from delivery');
   // An item added since the review is not one it walked: the goal owes a review again once that item is live.
   const before = under('GY-1', { goalReview: review('delivered', ['GY-1']) });
-  assert.deepEqual(read([before, second]), [false, 'Goal review waits for the deploy', { due: [{ goal: 'Readable map', anchor: before, items: [before, second] }], settled: [] }], 'a goal with an item the review never walked is owed again');
+  assert.deepEqual(read([before, second]), [false, 'Milestone review waits for the deploy', { due: [{ goal: 'Readable map', anchor: before, items: [before, second] }], settled: [] }], 'a goal with an item the review never walked is owed again');
 });
 
 test('unit:goal-review-on-live-install — the verdict is recorded with its screenshots before anything is filed; two findings worded alike file one item between them, and a filing the plane refuses leaves the verdict standing', async () => {

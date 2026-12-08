@@ -370,7 +370,8 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await goalsList.getByRole('button', { name: 'Show 5 more', exact: true }).click();
       await expect(rows).toHaveCount(10);
       // A goal whose items are all live and which no review has looked at yet says it waits for one.
-      await expect(rows.filter({ hasText: 'Speedy setup' })).toContainText('Goal review waits for the deploy ›');
+      await expect(rows.filter({ hasText: 'Speedy setup' })).toContainText('Milestone review waits for the deploy ›');
+      await expect(main, 'the Milestones page never says Goal').not.toContainText(/\bGoals?\b/);
       await check('Goals');
       // GY-5104: a goal is delivered only once its goal review found nothing short; it lists apart.
       const deliveredList = page.getByRole('region', { name: 'Delivered milestones' });
@@ -411,6 +412,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await expect(review).toContainText('The Map is an unreadable 270 px column at 1280 px.');
       await expect(review.locator('img[alt="Milestone review screenshot goal-review-map-1280.png"]')).toBeVisible();
       await expect(review.locator('img')).toHaveCount(2);
+      await expect(review, 'the Milestone review never says Goal').not.toContainText(/\bGoals?\b/);
       await check('Readable map');
       // GY-5168: the review panel above the items puts the first item card near the bottom of the screen, where the tab bar and version label sit.
       await clearOfNavigation(page, page.getByRole('region', { name: 'Milestone items' }).locator('.goal-row'), 'Readable map');

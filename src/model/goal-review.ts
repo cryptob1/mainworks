@@ -70,9 +70,9 @@ export function goalReviewLine(work: readonly Work[], goal: string): string | nu
   const items = goalItems(work, goal);
   if (!items.length || items.some(item => item.stage !== 'done')) return null;
   const review = goalReviewOn(work, goal)?.goalReview;
-  if (!review || !covers(review, items)) return 'Goal review waits for the deploy';
-  if (review.state === 'running') return 'Goal review running';
-  if (review.state === 'could-not-run') return 'Goal review could not run';
+  if (!review || !covers(review, items)) return 'Milestone review waits for the deploy';
+  if (review.state === 'running') return 'Milestone review running';
+  if (review.state === 'could-not-run') return 'Milestone review could not run';
   if (review.state === 'shortfalls') return `${review.shortfalls.length} shortfall${review.shortfalls.length === 1 ? '' : 's'} found`;
   return 'Delivered';
 }
