@@ -63,7 +63,7 @@ test('unit:e2e-project-name-header-pinned — the case finds the created item vi
 // mark, so the 390px step failed waiting for locator('.brand') to be visible. Narrow screens
 // check the brand mark; wide screens still check the name.
 test('unit:e2e-project-name-header-pinned — the 390px step checks the brand mark the compact bar keeps, not the hidden name', () => {
-  const css = readFileSync('web/style.css', 'utf8');
+  const css = readFileSync('web/components/top-bar.css', 'utf8');
   const hides = css.match(/@media\(max-width:(\d+)px\)\{header\.main-top-bar \.brand-name\{display:none\}/);
   assert.ok(hides, 'the compact top bar hides .brand-name below a breakpoint');
   const breakpoint = Number(hides[1]);

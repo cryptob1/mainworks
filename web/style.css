@@ -4,7 +4,9 @@
    GY-3272: the default tokens are Night Yard, the neo-noir look — near-black blue, neon status
    colours, rain and grain — and Daylight, the light theme the theme menu and the palette offer,
    overrides the same token names on <html data-theme='daylight'>, so every rule below reads one
-   set of names in either look. Both sets hold WCAG AA for text (e2e:night-yard-theme audits it). */
+   set of names in either look. Both sets hold WCAG AA for text (e2e:night-yard-theme audits it).
+   GY-5352: the top bar, its status pill, the command palette, the shortcut sheet and the version label are styled in
+   web/components/top-bar.css, which web/main.tsx imports right after this sheet, so the cascade order is unchanged. */
 :root{
   --bg:#070b14;--surface:#0a101c;--raised:#0d1524;--border:#1d2a47;--text:#e8edf6;--text-2:#b3c0d9;
   --needs-you:#ff85d0;--blocked:#ffb056;--moving:#6fd3ff;--up-next:#c5e69b;--backlog:var(--text-2);--shipped:#5ede8c;
@@ -288,39 +290,13 @@ html:not([data-theme='daylight']) .task-row.glitch{animation:gy-glitch 2.2s infi
 /* A ship pulses neon while its toast is up. */
 @keyframes gy-neon{0%,100%{box-shadow:0 0 10px color-mix(in srgb,var(--shipped) 35%,transparent)}50%{box-shadow:0 0 26px color-mix(in srgb,var(--shipped) 80%,transparent)}}
 .toast.pulse{animation:gy-neon 1.6s ease-in-out infinite}
-/* The beacons: every live agent session, and the activity strip's own pulse in the top bar, breathe. */
+/* The beacons: every live agent session breathes (the top bar's own beacon is in web/components/top-bar.css). */
 .health.live .health-dot{--group:var(--shipped);animation:gy-halo 2s ease-out infinite}
-.activity-strip .beacon{--group:var(--moving);display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--group);animation:gy-halo 1.8s ease-out infinite}
-/* The top bar's live strip and the palette affordance share the repository's own row (GY-3272),
-   so the strip adds its news without adding the page a new line of height. */
-.trust-strip,.activity-strip,.shipped-strip{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0;font-size:var(--type-small);color:var(--text-2);white-space:nowrap}
-.trust-strip .mono,.activity-strip .mono{color:var(--text)}
-.palette-button{display:inline-flex;align-items:center;gap:4px;min-height:30px;padding:2px 10px;font-size:var(--type-small);font-weight:500;background:var(--raised);border:1px solid var(--border);border-radius:var(--radius);color:var(--text-2)}
-.open-app{display:inline-flex;align-items:center;min-height:30px;padding:2px 12px;font-size:var(--type-small);font-weight:600;background:var(--accent);color:var(--on-accent);border-radius:var(--radius);text-decoration:none}
+
 .where-it-runs .facts{margin:0}.where-it-runs .facts dd{overflow-wrap:anywhere}
-.palette-button:hover{color:var(--text);border-color:var(--accent)}
-kbd{font-family:var(--font-mono);font-size:11px;color:var(--text);background:var(--raised);border:1px solid var(--border);border-bottom-width:2px;border-radius:4px;padding:1px 5px}
-/* The command palette and the shortcut sheet (GY-3272): the modal's shape, sized for their content. */
-.palette{width:560px;max-width:94vw;padding:0}
-.palette input{border:0;border-bottom:1px solid var(--border);border-radius:var(--radius-lg) var(--radius-lg) 0 0;background:transparent;padding:16px 18px;font-size:16px}
-.palette ul{list-style:none;margin:0;padding:var(--space-2);max-height:50vh;overflow:auto;display:grid;gap:2px}
-.palette-choice{display:flex;align-items:baseline;gap:10px;padding:10px 12px;border-radius:var(--radius);cursor:pointer;color:var(--text);font-size:var(--type-body)}
-.palette-choice.on{background:var(--raised);box-shadow:inset 2px 0 0 var(--accent)}
-.palette-choice .palette-key{min-width:52px;color:var(--accent)}
-.palette-choice small{margin-left:auto;color:var(--text-2)}
-.palette-hint{margin:0;padding:var(--space-2) var(--space-4);font-size:var(--type-small);color:var(--text-2)}
-.palette .muted{padding:var(--space-4)}
-.shortcuts{width:430px;max-width:94vw}
-.shortcuts ul{list-style:none;margin:var(--space-3) 0 0;padding:0}
-.shortcuts li{display:flex;align-items:center;justify-content:space-between;gap:var(--space-4);padding:8px 0;border-bottom:1px solid var(--border);font-size:var(--type-body);color:var(--text)}
-.shortcuts li:last-child{border-bottom:0}
-.shortcuts kbd{white-space:nowrap}
 /* The row the keyboard cursor is on (GY-3272). */
 [data-row].kb-cursor{outline:2px solid var(--accent);outline-offset:-2px;background:var(--raised);box-shadow:0 0 18px color-mix(in srgb,var(--accent) 20%,transparent)}
 
-/* GY-3310: the served build, part of the sidebar foot (GY-3479), pinned to the bottom-left corner; the sidebar keeps its strip clear, and the page's own bottom padding (never the shell's, which would make the document scroll) clears it in main.
-   On a phone the folded foot shows only the label; the open menu shows it in the foot's own flow. */
-/* GY-5202: readable — 12 px in the secondary text colour, wrapping inside the 168 px sidebar on a laptop; a deploy this page saw lights it up. */.version-label{position:fixed;left:0;bottom:0;z-index:5;display:flex;flex-wrap:wrap;column-gap:4px;max-width:168px;padding:3px 8px;font-size:12px;line-height:16px;color:var(--text-2);background:var(--bg);cursor:default}.version-label.fresh{color:var(--on-accent);background:var(--accent);font-weight:600}@media(min-width:651px){.sidebar-inner{padding-bottom:calc(var(--space-5) + 18px)}}
 @media(max-width:650px){.sidebar:not(.open) .sidebar-bottom{display:contents}.sidebar:not(.open) .sidebar-bottom>*{display:none}}
 /* Figure tables (GY-3315, GY-3322): the shared table for numbers, right-aligned under their headers in tabular figures;
    it stays a table on a phone, where the detail columns fold away. Inside a card the table drops its own border. */
@@ -330,79 +306,16 @@ kbd{font-family:var(--font-mono);font-size:11px;color:var(--text);background:var
 @media(max-width:650px){.sessions-table.figures .detail{display:none}.sessions-table.figures th,.sessions-table.figures td{padding-left:var(--space-2);padding-right:var(--space-2)}}
 .task-key{display:inline-flex;align-items:center;flex-shrink:0;white-space:nowrap;min-height:0;padding:1px 6px;border:1px solid var(--border);border-radius:4px;background:var(--raised);color:var(--text-2);font-size:var(--type-tiny);line-height:1.4;cursor:pointer;vertical-align:baseline}
 .task-key:hover{border-color:var(--accent);color:var(--text)}.task-key.copied{border-color:var(--shipped);color:var(--shipped)}
-/* GY-3598: Redesign 1 — Mainworks top bar, places, Caretaker pill, Pause team, and 390 px bottom tab bar. */
+/* GY-3598: Redesign 1 — the shell's column under the top bar, the places' links, main's padding and the page header's tabs. The top bar's own rules (the bar, the Caretaker pill, Pause team, the account menu) live in web/components/top-bar.css (GY-5352). */
 .shell{display:flex;flex-direction:column;min-height:100vh;background:var(--bg)}
-header.main-top-bar{height:auto;min-height:60px;display:flex;flex-wrap:wrap;align-items:center;gap:10px 20px;padding:12px 32px;border-bottom:1px solid var(--border);background:var(--bg);color:var(--text);font-size:var(--type-body)}
-.brand-link{display:inline-flex;align-items:center;gap:10px;color:var(--text);text-decoration:none;flex-shrink:0}
-.brand-mark{display:block;width:30px;height:30px;flex-shrink:0}
-.brand-name{font-size:20px;font-weight:600;letter-spacing:-.4px;color:var(--text)}
 .main-nav{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
 .nav-link{display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:10px;color:var(--text-2);font-weight:500;text-decoration:none;white-space:nowrap}
 .nav-link:hover{color:var(--text);background:var(--raised)}
 .nav-link.active{background:var(--raised);color:var(--text);font-weight:600}
 .nav-badge{padding:1px 7px;border-radius:999px;background:var(--blocked);color:var(--on-accent);font-size:12px;font-weight:600}
-.caretaker-pill{position:relative;margin-left:auto;min-height:36px;display:inline-flex;align-items:center;padding:0 12px;border-radius:999px;border:1px solid var(--border);font-size:var(--type-small);text-decoration:none;white-space:nowrap;max-width:100%}
-.caretaker-pill.ok{color:var(--text-2);background:transparent}
-.caretaker-pill.faults{color:var(--blocked);border-color:color-mix(in srgb,var(--blocked) 55%,var(--border));background:color-mix(in srgb,var(--blocked) 12%,var(--bg));font-weight:600}
-.caretaker-dot{width:8px;height:8px;border-radius:50%;background:var(--blocked);flex-shrink:0}
-.pause-team-btn{min-height:40px;padding:0 16px;border-radius:10px;border:1px solid color-mix(in srgb,var(--blocked) 55%,var(--border));background:transparent;color:var(--blocked);font-weight:600;font-size:var(--type-body);white-space:nowrap}
-.pause-team-btn.paused{border-color:var(--accent);background:var(--accent);color:var(--on-accent)}
 .main{width:100%;margin:0 auto;padding:var(--space-5) 32px var(--space-6);display:flex;flex-direction:column;gap:var(--space-5);min-width:0}
-@media(max-width:650px){
-  header.main-top-bar{padding:10px 14px;gap:8px 10px}
-  .brand-name{font-size:18px}
-  .caretaker-pill{margin-left:0;font-size:12px;padding:0 10px;min-height:32px}
-  .pause-team-btn{margin-left:auto;min-height:36px;padding:0 12px;font-size:13px}
-  .main{padding:var(--space-4) 14px 80px}
-}
-/* GY-4762: one compact 48px top bar — brand, repository pill with the live commit, one status pill, Pause team, ⌘K and a menu. */
-header.main-top-bar{height:48px;min-height:0;flex-wrap:nowrap;gap:12px;padding:0 24px}
-header.main-top-bar .brand-mark{width:26px;height:26px}
-header.main-top-bar .brand-name{font-size:18px}
-.repo-pill{display:inline-flex;align-items:center;gap:8px;min-width:0;flex:0 1 auto;max-width:240px;height:30px;padding:0 10px;border:1px solid var(--border);border-radius:999px;background:var(--raised);font-size:var(--type-small)}
-.repo-pill .project-name{font-size:var(--type-small);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;overflow-wrap:normal;min-width:0}
-.repo-pill .project-emblem{width:16px;height:16px;margin-right:6px;vertical-align:-3px}
-.repo-sha{color:var(--text-2);flex-shrink:0}
-header.main-top-bar .open-app{min-height:30px;flex-shrink:0;white-space:nowrap}
-/* The status pill is the one item that gives way: it trims to an ellipsis so the bar keeps one row. */
-header.main-top-bar .caretaker-pill{flex:0 1 auto;min-width:0;height:30px;min-height:0;line-height:28px}
-header.main-top-bar .caretaker-dot{display:inline-block;margin-right:8px;vertical-align:1px}
-header.main-top-bar .pill-sep{margin:0 6px}
-.caretaker-pill .activity-strip{display:inline;flex-shrink:1000;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:inherit;color:inherit}
-.caretaker-pill .activity-strip .beacon{margin-right:6px}
-/* GY-5223: the Caretaker count is the pill's link. Under faults it opens the list of the faults it counts, each leading to its page, hanging under the pill. Where the bar is narrow the activity figures give way first;
-   GY-5263: then the count trims to an ellipsis inside the pill, so its text never paints over Pause team or ⌘K. */
-.caretaker-faults{min-width:0}
-.caretaker-pill>.caretaker-count{min-width:0;overflow:hidden;text-overflow:ellipsis}
-.caretaker-faults>summary{display:block;overflow:hidden;text-overflow:ellipsis;list-style:none;cursor:pointer}
-.caretaker-faults>summary::-webkit-details-marker{display:none}
-.caretaker-count{color:inherit;text-decoration:underline;text-decoration-color:color-mix(in srgb,currentColor 45%,transparent);text-underline-offset:3px}
-.caretaker-count:hover,.caretaker-count:focus-visible{text-decoration-color:currentColor}
-.caretaker-faults-panel{position:absolute;top:calc(100% + 6px);left:0;right:0;min-width:min(320px,calc(100vw - 28px));z-index:40;max-height:min(60vh,420px);overflow:auto;padding:8px;border:1px solid var(--border);border-radius:var(--radius);background:var(--raised);color:var(--text);font-weight:400;line-height:1.5;white-space:normal;text-align:left}
-.caretaker-faults-panel ul{list-style:none;margin:0;padding:0;display:grid;gap:2px;font-size:var(--type-small)}
-.caretaker-faults-panel a{display:block;padding:6px 8px;border-radius:6px;color:var(--text);text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--text-3) 70%,transparent);text-underline-offset:3px;overflow-wrap:anywhere}
-.caretaker-faults-panel a:hover,.caretaker-faults-panel a:focus-visible{background:var(--bg)}
-.caretaker-faults-panel .fault-place{display:inline-block;white-space:nowrap;color:var(--text-3)}
-.caretaker-faults-panel .text-button{padding:6px 8px}
-header.main-top-bar .pause-team-btn{min-height:32px;padding:0 12px;font-size:var(--type-small);flex-shrink:0}
-header.main-top-bar .palette-button{flex-shrink:0}
-header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);color:var(--needs-you);flex-shrink:0}
-.account-menu{position:relative;flex-shrink:0}
-.account-menu>summary{list-style:none;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border:1px solid var(--border);border-radius:var(--radius);color:var(--text-2)}
-.account-menu>summary::-webkit-details-marker{display:none}
-.account-menu-panel{position:absolute;right:0;top:calc(100% + 6px);z-index:40;display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:180px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--radius);background:var(--raised)}
-.account-menu-panel .signed-in{font-size:var(--type-small);color:var(--text-2)}
+@media(max-width:650px){.main{padding:var(--space-4) 14px 80px}}
 .page-header .tabs{margin:0}
-@media(max-width:1180px){header.main-top-bar .brand-name{display:none}header.main-top-bar{gap:8px;padding:0 16px}}
-@media(max-width:650px){
-  header.main-top-bar{height:auto;min-height:48px;flex-wrap:wrap;padding:8px 14px;gap:8px}
-  header.main-top-bar .caretaker-pill{margin-left:0;flex-shrink:1;min-width:0;height:auto;min-height:30px;line-height:1.4;padding:4px 8px}
-  .repo-pill{flex:1 1 calc(100% - 48px);max-width:none}
-  header.main-top-bar .caretaker-pill{flex:1 1 auto}
-  /* GY-5223: a phone keeps the pill to its figures on one line: 'Caretaker:' and ' ago' leave the line (readers still get them), and a wider day trims with an ellipsis rather than wrapping. */
-  header.main-top-bar .caretaker-label,header.main-top-bar .caretaker-ago{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
-  header.main-top-bar .caretaker-dot{margin-right:6px}
-}
 
 /* GY-4953 + GY-4978: seven destinations — a left sidebar on desktop, a fixed bottom bar under 575 px. */
 .shell-body{flex:1 1 auto;min-height:0;display:grid;grid-template-columns:168px minmax(0,1fr)}
@@ -417,6 +330,4 @@ header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);c
   /* GY-5168: on every page the content ends, and anything the browser scrolls to stops, above the fixed bar and the version label. */
   .main{padding-bottom:76px}
   html{scroll-padding-bottom:76px}
-  /* GY-5202: one line just above the bottom bar. */
-  .version-label{z-index:25;bottom:53px;max-width:none}
 }

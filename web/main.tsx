@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { type Work } from '../src/model';
 import { isBoard, type Board } from './groups';
 import './style.css';
+import './components/top-bar.css';
 import type { IntegrationJob } from '../src/coordination';
 import type { Dashboard } from './pages/dashboard';
 import { MainPage, allRouteIds, oldRouteRedirects, redirects, resolveViewId, route } from './pages';
