@@ -131,8 +131,8 @@ export const provisionTrialImage = async (ctx: Pick<AdapterContext, 'transport' 
       await ctx.transport.exec('docker', ['image', 'rm', '-f', trialContainerImage], { allowFailure: true });
     }
   }
-  // GY-5025: a host from before the rename holds this image under its former name; it is moved to the new name with the new trial paths, not built again.
-  if (await migrateTrialImage(ctx.transport, []) && await trialImageUsable(ctx.transport, trialContainerImage)) return;
+  // GY-5025: a host from before the rename holds this image under its former name; where the new one is absent, it is moved to the new name with the new trial paths, not built again. An image built from other inputs is built again, as before.
+  if (!await trialImageUsable(ctx.transport, trialContainerImage) && await migrateTrialImage(ctx.transport, []) && await trialImageUsable(ctx.transport, trialContainerImage)) return;
   if ((await ctx.transport.exec('docker', ['buildx', 'inspect', trialBuilder], { allowFailure: true })).code !== 0) await ctx.transport.exec('docker', trialBuilderCreateArgs);
   // GY-4117: --load streams an OCI export straight into Docker's containerd importer.
   // An importer/ingest failure closes that pipe and hides its diagnostic behind BuildKit's

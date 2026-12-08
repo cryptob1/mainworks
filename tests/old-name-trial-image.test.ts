@@ -15,13 +15,17 @@ const former = `${legacyName}-trial:local`;
 const oldPaths = [`/etc/${legacyName}-trial`, `/opt/${legacyName}-browsers`, `/opt/${legacyName}-hard-math-oracle`];
 const newPaths = ['/etc/mainworks-trial', '/opt/mainworks-browsers', '/opt/mainworks-hard-math-oracle'];
 
-/** Docker as a stand-in: each image holds a list of paths; a probe container answers from them; a build from an image adds the new paths. */
+/** Docker as a stand-in: each image holds a list of paths; a probe container answers from them; a build from an image adds the new paths; a buildx build makes a new image. */
 function dockerStandIn() {
   const images = new Map<string, string[]>([[former, [...oldPaths]]]);
   const log: string[] = [];
   const run = async (args: string[], input?: string): Promise<CommandResult> => {
     const words = args.join(' ');
     log.push(words);
+    if (args[0] === 'buildx') {
+      images.set(args[args.indexOf('--tag') + 1]!, [...newPaths]);
+      return { code: 0, stdout: '', stderr: '' };
+    }
     if (args[0] === 'build') {
       // The one build the move makes: FROM the former image, as root, a link for each old path under its new name; the user restored.
       const dockerfile = input!;
@@ -69,6 +73,23 @@ test('unit:old-name-install-migrates — the install\'s own image provisioning m
   assert.ok(docker.log.every(words => !words.startsWith('buildx')), 'the trial image is not built again');
   assert.equal(docker.log.filter(words => words.startsWith('build ')).length, 1, 'only the links are built');
   assert.deepEqual([...docker.images.get(trialContainerImage)!].filter(path => path.startsWith('/etc/') || path.startsWith('/opt/')).sort(), [...newPaths, ...oldPaths].sort());
+});
+
+test('unit:old-name-install-migrates — an image built from other inputs is built again, the former image beside it or not: adoption is for a host that lacks the new one', async () => {
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  const digest = trialImageInputsDigest(root);
+  const label = `{{index .Config.Labels "mainworks.trial.inputs"}}`;
+  for (const withFormer of [true, false]) {
+    const docker = dockerStandIn();
+    if (!withFormer) docker.images.delete(former);
+    // The image is there under its new name, built from inputs that are not these.
+    docker.images.set(trialContainerImage, [...newPaths]);
+    const answers = docker.run;
+    const transport = { ...docker.transport, exec: async (program: string, args: string[], options?: { input?: string }) => args.includes(label) ? { code: 0, stdout: `${digest}outdated\n`, stderr: '' } : answers(args, options?.input) };
+    await provisionTrialImage({ sourceRoot: root, transport }, null);
+    assert.ok(docker.log.some(words => words.startsWith('buildx build')), `built again (former image present: ${withFormer})`);
+    assert.ok(!docker.log.some(words => words.startsWith('build ') || words.startsWith('tag ')), 'not adopted: the links are not built and nothing is tagged');
+  }
 });
 
 test('unit:old-name-install-migrates — a host whose Docker does not answer, or that holds no former trial image, reports nothing moved and builds nothing', async () => {
