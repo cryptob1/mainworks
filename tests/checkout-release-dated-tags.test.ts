@@ -34,7 +34,7 @@ test('unit:checkout-release-reads-dated-tags-only — checkoutRelease asks git f
   let release: ReturnType<typeof checkoutRelease> | undefined;
   const commands = await gitCommands(() => { release = checkoutRelease(root); });
   assert.deepEqual(release, { version: '2026.10.18', revision: head, released: true }, 'the newest dated tag on HEAD, whatever else points there');
-  assert.deepEqual(commands, ['rev-parse HEAD', datedTagListing(head)], 'git is asked for the dated shape only, once');
+  assert.deepEqual(commands, ['rev-parse HEAD', datedTagListing('HEAD')], 'git is asked for the dated shape only, once');
 
   // A commit after the release carries no tag: unreleased, by its own short sha, read the same way.
   await writeFile(join(root, 'a'), '2'); git(root, 'commit', '--quiet', '-am', 'two');
@@ -42,14 +42,15 @@ test('unit:checkout-release-reads-dated-tags-only — checkoutRelease asks git f
   let after: ReturnType<typeof checkoutRelease> | undefined;
   const again = await gitCommands(() => { after = checkoutRelease(root); });
   assert.deepEqual(after, { version: `unreleased ${next.slice(0, 12)}`, revision: next, released: false }, 'an untagged HEAD is unreleased');
-  assert.deepEqual(again, ['rev-parse HEAD', datedTagListing(next)]);
+  assert.deepEqual(again, ['rev-parse HEAD', datedTagListing('HEAD')]);
 
-  // Through the real entrypoint: a CLI start in that checkout names the same release and lists no other tags.
+  // Through the real entrypoint: a CLI start names the checkout it runs from the same way and lists no other tags.
   const trace = join(await temporaryDirectory('git-trace'), 'trace.log');
   const env = { ...process.env, GIT_TRACE: trace } as Record<string, string | undefined>;
   for (const name of ['MAINWORKS_URL', 'GRAPHYARD_URL', 'MAINWORKS_TOKEN', 'GRAPHYARD_TOKEN']) delete env[name];
   const { stdout } = await promisify(execFile)(process.execPath, [launcher, 'version', '--json'], { cwd: root, env });
-  assert.deepEqual(JSON.parse(stdout), { cli: { version: `unreleased ${next.slice(0, 12)}`, commit: next }, server: null });
+  const own = checkoutRelease(resolve('.'));
+  assert.deepEqual(JSON.parse(stdout), { cli: { version: own.version, commit: own.revision }, server: null }, 'the version this checkout of Mainworks is');
   const listed = (await readFile(trace, 'utf8')).split('\n').flatMap(line => /^.*trace: built-in: git (.*)$/.exec(line)?.slice(1) ?? []).filter(command => command.startsWith('tag '));
   assert.deepEqual(listed, [datedTagListing('HEAD')], 'a CLI start lists the dated shape only');
 });
