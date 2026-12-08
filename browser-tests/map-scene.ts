@@ -363,3 +363,25 @@ export async function expectBaseClearOfBrief(page: Page, what: string): Promise<
   }), `${what}: the yard's 'Waiting' sign has an opaque badge`).toBe(true);
   return tags;
 }
+
+/**
+ * GY-5335: on a phone the Map — its scene, the Production depot at the end of the railway and the lowest of the
+ * factory's station badges shown on it — sits wholly above the fixed version label and bottom bar, not a pixel under either.
+ */
+export async function expectMapClearOfBottomBars(page: Page, what: string): Promise<void> {
+  const boxes = await page.evaluate(() => {
+    const box = (node: Element) => { const r = node.getBoundingClientRect(); return { x: r.left, y: r.top, right: r.right, bottom: r.bottom }; };
+    const scene = document.querySelector('[data-map-scene]');
+    const depot = document.querySelector('[data-map-depot]');
+    const bars = ['.version-label', '.main-nav'].map(selector => ({ selector, box: box(document.querySelector(selector)!) }));
+    const sceneBox = scene && box(scene);
+    const stations = sceneBox ? [...document.querySelectorAll('[data-map-canvas] .map-stations span')].map(box)
+      .filter(b => b.right > b.x && b.y >= sceneBox.y && b.bottom <= sceneBox.bottom && b.x >= sceneBox.x && b.right <= sceneBox.right) : [];
+    const lowest = stations.sort((a, b) => b.bottom - a.bottom)[0];
+    return { bars, parts: [['the Map', sceneBox], ['the Production badge', depot && box(depot)], ...(lowest ? [['the lowest station badge', lowest]] : [])] as [string, { x: number; y: number; right: number; bottom: number } | null][] };
+  });
+  for (const [name, part] of boxes.parts) {
+    expect(part, `${what}: ${name} is shown`).not.toBeNull();
+    for (const bar of boxes.bars) expect(boxesOverlap(part!, bar.box), `${what}: ${name} (bottom ${Math.round(part!.bottom)}) is clear of ${bar.selector} (top ${Math.round(bar.box.y)})`).toBe(false);
+  }
+}

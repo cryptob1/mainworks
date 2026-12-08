@@ -21,7 +21,7 @@ import type { ArchitectureReply } from '../web/pages/map';
 import { DOUBLE_CLICK_MS, PRIMARY_ROADS, buildingSize, largestModuleLines, shapeOf, shapeTop, type Shape } from '../web/pages/map-town';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { openLivePlane, signInWithLink } from './signed-in';
-import { building, clickTimerDelayed, paintedAround, settled, expectedRoads, noSideScroll, sceneState, expectLabelsPlaced, expectLotsWhole, expectStationsLegible, expectBaseKeepsPlan, expectDistrictSignsPlaced, expectHolds, mainBuildings, reachBuilding, shownRoads, visibleTags, wholeBase } from './map-scene';
+import { building, clickTimerDelayed, paintedAround, settled, expectedRoads, noSideScroll, sceneState, expectLabelsPlaced, expectLotsWhole, expectStationsLegible, expectBaseKeepsPlan, expectDistrictSignsPlaced, expectMapClearOfBottomBars, expectHolds, mainBuildings, reachBuilding, shownRoads, visibleTags, wholeBase } from './map-scene';
 
 // e2e:map-3d-mainworks — GY-5117 AC-1 and AC-4. On this repository's served revision (the candidate
 // checkout's HEAD, in a clone without a working tree) the loop's architecture pass posts the knowledge
@@ -287,6 +287,8 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
       await expectBaseKeepsPlan(page, 'the 3D map at 390');
       expect((await expectDistrictSignsPlaced(page, 'the 3D map at 390')).map(tag => tag.id).sort(), 'every district is named at 390').toEqual(districts.map(entry => entry.id).sort());
     }, 'the 3D map at 390 keeps its plan\'s shape with every district\'s sign apart inside the viewport');
+    // GY-5335 AC-1: the Map's bottom edge, its Production badge and lowest station badge sit above the version label and the bottom bar.
+    await expectMapClearOfBottomBars(page, 'the 3D map at 390');
     await noSideScroll(page, 'the 3D map at 390');
     await page.mouse.move(2, 2);
     await reachBuilding(page, biggest.id);

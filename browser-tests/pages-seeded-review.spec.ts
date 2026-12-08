@@ -17,7 +17,7 @@ import { knowledgeAt } from '../src/architecture/knowledge';
 import { PRIMARY_ROADS } from '../web/pages/map-town';
 import { knowledgeOf, tangledRepository } from './map-world';
 import { testsLedger } from './tests-ledger';
-import { expectDistrictSignsPlaced, expectHolds, expectLabelsPlaced, expectedRoads, mainBuildings, noSideScroll, sceneState, shownRoads, rendererRefusedOnce, gpuProcessCrashes } from './map-scene';
+import { expectDistrictSignsPlaced, expectHolds, expectLabelsPlaced, expectMapClearOfBottomBars, expectedRoads, mainBuildings, noSideScroll, sceneState, shownRoads, rendererRefusedOnce, gpuProcessCrashes } from './map-scene';
 
 // GY-3714: the pages an owner reads, opened over the seed fixture (browser-tests/ui-board.ts: work in
 // every stage, a human-only request, agent sessions) plus a connected agent account, a week of usage
@@ -85,6 +85,8 @@ const seededPlanReview = {
 // GY-5388: a release check bisecting e2e:smoke for 47 minutes, as /api/status serves it; the Overview banner names that, not bare 'Release delayed'.
 const releaseCheck = { since: iso(-47 * 60_000), startedAt: iso(-47 * 60_000), waitedMs: 0, step: "bisecting e2e:smoke over the batch's prefixes", failing: ['e2e:smoke'] };
 const releaseDelay = { releaseCheck, bottleneck: overviewBottleneck({ releaseCheck }, [], NOW) };
+// GY-5335: the serving commit, deployed four minutes ago, so the version label sits over the bottom bar as it does for the owner.
+const serving = { build: { commit: '355416b0c0ffee355416b0c0ffee355416b0c0' }, serving: { commit: '355416b0c0ffee355416b0c0ffee355416b0c0', deployedAt: new Date(NOW - 4 * 60_000).toISOString() } };
 
 // What each page shows from the seed; Setup and Help hold no list, so only their empty state is checked.
 const pages: [string, RegExp | null][] = [
@@ -128,7 +130,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
     }
     const map = await seededMap();
     const bar = ownerBar();
-    await openSignedIn(page, { board: true, hash: '', status: () => ({ ...bar.status(), project: { delivery }, setup: { lastReview: seededPlanReview }, ...releaseDelay }),
+    await openSignedIn(page, { board: true, hash: '', status: () => ({ ...bar.status(), project: { delivery }, setup: { lastReview: seededPlanReview }, ...releaseDelay, ...serving }),
       onRoute: bar.onRoute, routes: { flow, 'agent-registry': fleetView(registry, NOW), costs, 'browser-access': { requireBrowserToken: false, envLocked: false, invitedTailnetUsers: ['alex@example.com'] }, architecture: map.architecture, 'architecture/overlays': map.overlays } });
     await expect(page.getByRole('heading', { name: 'Work', level: 1 })).toBeVisible({ timeout: 15_000 });
     const found: string[] = [];
@@ -239,6 +241,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
       await expectHolds(async () => {
         expect(new Set((await expectDistrictSignsPlaced(page, 'the seeded Map at 390')).map(tag => tag.id)), 'every district is named at 390').toEqual(districts);
       }, 'the seeded Map at 390 names every district with its sign apart, inside the viewport');
+      // GY-5335 AC-2: the Map's bottom edge, its Production badge and lowest station badge sit above the version label and the bottom bar.
+      await expectMapClearOfBottomBars(page, 'the seeded Map at 390');
       await noSideScroll(page, 'the seeded Map at 390');
       return;
     }
