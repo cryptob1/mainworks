@@ -562,7 +562,7 @@ test('e2e:ui-overview — mid-desktop widths fit without clipping, omit Age unkn
     await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
     await reported;
     await (await page.waitForRequest(request => new URL(request.url()).pathname === '/api/status')).response().then(response => response?.finished());
-    await expect(page.locator('header.main-top-bar .caretaker-pill')).toHaveAttribute('data-caretaker-faults', '7', { timeout: 15_000 });
+    await expect(page.locator('header.main-top-bar .caretaker-pill')).toHaveAttribute('data-caretaker-faults', '7');
 
     // Trigger Reconnecting… so the Caretaker pill reads 'Reconnecting… · Caretaker: 7 faults'.
     await page.route('**/api/status', route => route.fulfill({ status: 503, json: { error: 'Offline' } }));
