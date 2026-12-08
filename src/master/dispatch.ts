@@ -282,6 +282,19 @@ export async function dispatchWork(root: string, work: Work, profile: WorkerProf
 
 export const herdrAttach = (pane: string, workspace?: string | null) => `herdr pane attach ${pane}${workspace ? ` --workspace ${workspace}` : ''}`;
 
+/** GY-5462: accounts the login home last refused to lend to another host because a session outside the lease reads them (the owner's own sign-in). */
+const sharedSignIns = new Map<string, number>();
+const sharedSignInMs = 15 * 60_000;
+const outsideLease = /live session outside the lease/i;
+const sharedSignIn = (account: string, host: string) =>
+  new LoginUnavailableError(`${account} is shared with the owner's sign-in: Builders for it run only on ${host} while ${account} has a live session outside the lease on ${host}`);
+/** Remember a 409 outside-lease refusal, so later dispatches pass the account over for other hosts instead of starting a session that fails the same way. */
+function refusedRemote(error: unknown, loginHome: { host: string; account?: string }) {
+  if (!loginHome.account || !outsideLease.test(typeof error === 'string' ? error : failureText(error))) return null;
+  sharedSignIns.set(loginHome.account, Date.now());
+  return sharedSignIn(loginHome.account, loginHome.host);
+}
+
 /** GY-5115: preflight the login-home service before claiming an attempt so a 403 refusal never burns an epoch. GY-5114: `remote` asks too whether the login may be lent to another host. */
 async function verifyLoginHomeAllowed(
   loginHome: { url: string; host: string; home: string; tokenFile: string; account?: string },
@@ -292,9 +305,12 @@ async function verifyLoginHomeAllowed(
   const configured = Boolean(config.loginHome?.url || config.loginHome?.tokenFile || setting('LOGIN_HOME_URL') || setting('LOGIN_HOME_TOKEN_FILE') || loginHome.url !== defaultLoginHomeUrl);
   if (mockedHeadless && !configured) return;
   if (remote) {
+    const refusedAt = loginHome.account ? sharedSignIns.get(loginHome.account) : undefined;
+    if (refusedAt !== undefined && Date.now() - refusedAt < sharedSignInMs) throw sharedSignIn(loginHome.account!, loginHome.host);
     try { await checkLoginHomeRemote(loginHome); }
     catch (error) {
-      if (isLoginHomeRefusalError(error) || !mockedHeadless) throw error;
+      if (!mockedHeadless) throw refusedRemote(error, loginHome) ?? error;
+      if (isLoginHomeRefusalError(error)) throw error;
     }
     return;
   }
@@ -443,6 +459,8 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
       if (loginUnavailable) {
         // GY-5114: the line that says why names it best, whatever the session printed before.
         const detail = (output.split('\n').findLast(line => isLoginUnavailableMessage(line)) ?? output.trim()).trim().slice(-300) || 'no usable login available';
+        const shared = early.host && launch.loginHome ? refusedRemote(detail, launch.loginHome) : null;
+        if (shared) throw shared;
         const refusedHome = extractRefusedLoginHome(output);
         throw refusedHome ? new LoginHomeRefusedError(refusedHome, detail) : new LoginUnavailableError(detail);
       }
