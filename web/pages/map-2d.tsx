@@ -27,7 +27,7 @@ type Handlers = Record<'onPointerEnter' | 'onPointerLeave' | 'onClick' | 'onDoub
 /** The district's colour, for the stylesheet: every part of what stands in the lot is tinted from it. */
 const style = (colour: string): CSSProperties => ({ '--lot': colour } as CSSProperties);
 
-export default function MapScene2D({ town, knowledge, figures, stuck, zoom, selection, waiting, stations, lineTotal, sizeClasses, focus, cameraMark, minimap, onNavigate, insetRight = 0 }: SceneProps & { insetRight?: number }) {
+export default function MapScene2D({ town, knowledge, figures, stuck, zoom, selection, waiting, stations, lineTotal, sizeClasses, focus, cameraMark, minimap, motion, onNavigate, insetRight = 0 }: SceneProps & { insetRight?: number }) {
   const host = useRef<HTMLDivElement>(null);
   const svg = useRef<SVGSVGElement>(null);
   const board = useRef<HTMLButtonElement>(null);
@@ -41,7 +41,6 @@ export default function MapScene2D({ town, knowledge, figures, stuck, zoom, sele
   const drag = useRef<{ x: number; y: number; view: View } | null>(null);
   const swallowClick = useRef(false);
   const flight = useRef(0);
-  const reduced = useMemo(() => typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches, []);
 
   useEffect(() => {
     const element = host.current!;
@@ -86,11 +85,11 @@ export default function MapScene2D({ town, knowledge, figures, stuck, zoom, sele
   const [view, setView] = useState<View>(() => targetFor(zoom, selection));
   // The view is resized, or the base is redrawn from a new knowledge base: the view snaps to where it was going.
   useEffect(() => { cancelAnimationFrame(flight.current); setView(targetFor(zoom, selection)); }, [home]); // eslint-disable-line react-hooks/exhaustive-deps
-  // A click, a link or the Whole base button: the view flies there.
+  // A click, a link or the Whole base button: the view flies there — or, with motion off, jumps.
   useEffect(() => {
     const target = targetFor(zoom, selection), from = view;
     cancelAnimationFrame(flight.current);
-    if (reduced) { setView(target); return; }
+    if (!motion) { setView(target); return; }
     const started = performance.now(), duration = 650;
     const step = (now: number) => {
       const t = Math.min(1, (now - started) / duration), eased = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
@@ -218,8 +217,8 @@ export default function MapScene2D({ town, knowledge, figures, stuck, zoom, sele
 
   // Painted from the north-west back, so a building covers what stands behind its roof.
   const painted = [...town.buildings].sort((a, b) => a.z + a.x - (b.z + b.x));
-  if (!(Number.isFinite(scale) && scale > 0)) return <div ref={host} className="map-canvas" data-map-canvas data-view="2d" data-zoom={zoom.kind} data-near="false"/>;
-  return <div ref={host} className="map-canvas" data-map-canvas data-view="2d" data-zoom={zoom.kind} data-near={near ? 'true' : 'false'}>
+  if (!(Number.isFinite(scale) && scale > 0)) return <div ref={host} className="map-canvas" data-map-canvas data-view="2d" data-zoom={zoom.kind} data-near="false" data-motion={motion ? 'on' : 'off'}/>;
+  return <div ref={host} className="map-canvas" data-map-canvas data-view="2d" data-zoom={zoom.kind} data-near={near ? 'true' : 'false'} data-motion={motion ? 'on' : 'off'}>
     <svg ref={svg} className="map-flat" viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`} role="img" aria-label="The base from above"
       onPointerDown={pointerDown} onClickCapture={swallow} onDoubleClickCapture={swallow}>
       <rect x={view.x} y={view.y} width={view.w} height={view.h} className="map-ground"/>
@@ -240,13 +239,13 @@ export default function MapScene2D({ town, knowledge, figures, stuck, zoom, sele
         <rect className="map-roof" x={-block.size.width / 2 - RISE * block.size.height} y={-block.size.depth / 2 - RISE * block.size.height} width={block.size.width} height={block.size.depth} rx={0.5}/>
       </g>)}
       <g data-factory-body="true" data-x={town.factory.x} data-z={town.factory.z}
-        className={isSelected(FACTORY_ID) ? 'map-factory selected' : 'map-factory'} style={style('#d4874a')} transform={`translate(${town.factory.x},${town.factory.z})`}
+        className={isSelected(FACTORY_ID) ? 'map-factory selected' : 'map-factory'} style={style(town.line)} transform={`translate(${town.factory.x},${town.factory.z})`}
         {...handlers(FACTORY_ID)} role="button" tabIndex={0} aria-label="The Mainworks line">
         <rect className="map-footprint" x={-town.factory.width / 2} y={-town.factory.depth / 2} width={town.factory.width} height={town.factory.depth} rx={0.8}/>
         <polygon className="map-wall" points={`${-town.factory.width / 2},${town.factory.depth / 2} ${town.factory.width / 2},${town.factory.depth / 2} ${town.factory.width / 2 - RISE * town.factory.height},${town.factory.depth / 2 - RISE * town.factory.height} ${-town.factory.width / 2 - RISE * town.factory.height},${town.factory.depth / 2 - RISE * town.factory.height}`}/>
         <rect className="map-roof" x={-town.factory.width / 2 - RISE * town.factory.height} y={-town.factory.depth / 2 - RISE * town.factory.height} width={town.factory.width} height={town.factory.depth} rx={0.8}/>
       </g>
-      <g data-yard="true" data-count={waiting} className={isSelected('yard') ? 'map-yard selected' : 'map-yard'} style={style('#d4874a')} transform={`translate(${town.yard.x},${town.yard.z})`}
+      <g data-yard="true" data-count={waiting} className={isSelected('yard') ? 'map-yard selected' : 'map-yard'} style={style(town.line)} transform={`translate(${town.yard.x},${town.yard.z})`}
         {...handlers('yard')} role="button" tabIndex={0} aria-label="The waiting yard">
         <rect className="map-yard-body" x={-town.yard.width / 2} y={-town.yard.depth / 2} width={town.yard.width} height={town.yard.depth} rx={0.8}/>
         {Array.from({ length: Math.min(12, waiting) }, (_, index) => <rect key={index} className="map-crate" x={-town.yard.width / 2 + 0.8 + (index % 6) * 1.7} y={-town.yard.depth / 2 + 0.8 + Math.floor(index / 6) * 1.9} width={1.3} height={1.3} rx={0.2}/>)}
@@ -256,7 +255,7 @@ export default function MapScene2D({ town, knowledge, figures, stuck, zoom, sele
       <g className="map-labels">
         {town.districts.map(lot => sign(`district:${lot.id}`, lot.label, lot.colour, 'district', { 'data-district': lot.id, 'data-tag-id': lot.id }))}
         {town.blocks.map(block => sign(`block:${block.district}`, `${block.count} more`, lots.get(block.district)!.colour, 'block', { 'data-tag-id': block.district }))}
-        {waiting > 0 && sign('yard', `Waiting · ${Math.min(waiting, 99)}`, '#d4874a', 'yard', { 'data-tag-id': 'yard' })}
+        {waiting > 0 && sign('yard', `Waiting · ${Math.min(waiting, 99)}`, town.line, 'yard', { 'data-tag-id': 'yard' })}
         {town.buildings.map(building => {
           // A name that has found no place yet (far, neither hovered nor selected) stays in the page, out of sight.
           const box = placed(building.id, building.label);

@@ -49,9 +49,11 @@ const named = (caseText: string) => (caseText.match(/tests\/[\w./-]+\.[cm]?[jt]s
   const source = read(file);
   return [source, ...[...source.matchAll(/from '\.\/(helpers\/[\w.-]+)\.js'/g)].map(match => read(`tests/${match[1]}.ts`))];
 });
+const fullCaseText = (id: string) => [`e2e/cases/${id}.json`, ...catalogExtraFiles.filter(file => file.startsWith(`e2e/cases/${id}.d/`))].map(text).join('\n');
 const pinned = new Set(catalog.filter(id => {
-  const caseText = text(`e2e/cases/${id}.json`);
-  return compose.has(delivery.cases?.[id]) || localOnlyTestPattern.test([caseText, ...named(caseText)].join('\n')) || JSON.parse(caseText).tags?.includes('sandbox');
+  const base = text(`e2e/cases/${id}.json`);
+  const caseText = fullCaseText(id);
+  return compose.has(delivery.cases?.[id]) || /"environment"/.test(base) || localOnlyTestPattern.test([caseText, ...named(caseText)].join('\n')) || JSON.parse(base).tags?.includes('sandbox');
 }).map(id => `e2e:${id}`));
 const seconds = (cases: readonly string[]) => cases.reduce((sum, proof) => sum + 5 + (pinned.has(proof) ? 14.7 : 3.6), 0);
 
@@ -124,8 +126,7 @@ test('integration:e2e-catalog-fits-bound — this machine\'s lanes are dealt by 
   const { files: baseline } = JSON.parse(text('tests/helpers/timing-baseline.json')) as { files: Record<string, number> };
   const recorded = Object.values(baseline).sort((a, b) => a - b), median = recorded[recorded.length >> 1]!;
   // A case weighs its start and the baseline's time for the tests it and its `<case>.d/` steps name, as the dealer reads them; a test the baseline lacks counts as the median.
-  const caseText = (proof: string) => [`e2e/cases/${proof.slice(4)}.json`, ...catalogExtraFiles.filter(file => file.startsWith(`e2e/cases/${proof.slice(4)}.d/`))].map(text).join('\n');
-  const weighs = (proof: string) => 5_000 + [...new Set(caseText(proof).match(/tests\/[\w./-]+\.[cm]?[jt]s/g) ?? [])].reduce((sum, file) => sum + (baseline[file] ?? median), 0);
+  const weighs = (proof: string) => 5_000 + [...new Set(fullCaseText(proof.slice(4)).match(/tests\/[\w./-]+\.[cm]?[jt]s/g) ?? [])].reduce((sum, file) => sum + (baseline[file] ?? median), 0);
   const { ran } = await placed([reading('gy-compute@vish-msi-compute', 24, 13.3)]);
   const lanes = ran.filter(shard => shard.host === 'local').map(shard => ({ cases: shard.cases, ms: shard.cases.reduce((sum, proof) => sum + weighs(proof), 0) })).sort((a, b) => b.ms - a.ms);
   assert.ok(lanes.length > 1, 'this machine runs its own cases in more than one lane');

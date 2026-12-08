@@ -46,7 +46,7 @@ test('e2e:client-beacon — a read that never answers and a script error each po
 
     // The detail's loading line stays because its read never answers; a line under 10 s is no fault yet.
     const opened = Date.now();
-    await page.locator('[data-goal="Beacon goal"]').click();
+    await page.getByRole('button', { name: '0 Awaiting release', exact: true }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Loading work…' })).toBeVisible();
     await page.waitForTimeout(6_000);
     expect(held).toBeGreaterThanOrEqual(1);

@@ -98,7 +98,7 @@ const replyOf = (knowledge: Knowledge, extra: Record<string, unknown> = {}): Arc
   ({ repository, served: knowledge.revision, shown: knowledge.revision, pending: null, rolledBackFrom: null, main: knowledge.revision, knowledge, ...extra }) as ArchitectureReply;
 const render = (props: Partial<MapViewProps> & Pick<MapViewProps, 'reply'>) => renderToStaticMarkup(createElement(MapView, {
   error: '', overlays: null, zoom: { kind: 'campus' }, selection: null, work: [], live: null, observedAt: Date.parse('2026-01-01T00:00:00Z'), canInvestigate: true,
-  source: null, openAsk: null, investigating: null, investigateError: '', onNavigate: noop, onSource: noop, onInvestigate: noop, onAsk: noop, ...props,
+  source: null, openAsk: null, investigating: null, investigateError: '', onNavigate: noop, onSource: noop, onInvestigate: noop, onAsk: noop, onPreference: noop, onPause: noop, ...props,
 }));
 
 // What the rendered page states, read back out of its markup.

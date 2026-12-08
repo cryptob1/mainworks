@@ -71,6 +71,12 @@ Items default to \`systemDriven: true\`: \`lead run\` dispatches and launches re
 
 Every item needs an \`e2e:NAME\` criterion bound to a new or existing \`e2e/cases/NAME.json\`, chores included. Product review is not waived for a static page. Deploy criteria prove the served SHA from the health or version route, not a merged config. A feature's or bug's proofs must include one that fails on the base tip, or verify reports it unexercised because the proof already passes before the change; chores are exempt. Loop repairs name \`e2e:create-work-item\`. A feature's head must add or change one of its bound cases; reusing a delivered case unchanged is only for bugs, chores and loop repairs. Flaky-test criteria inject the late condition through a test seam, not host load or longer timeouts. Every defect item, and every bug filed from an owner report, carries one extra criterion: extend the shared page guard (\`browser-tests/pages-seeded-review.spec.ts\`) or its realistic seed so this kind is caught before merge, or say in one line why it cannot be.
 
+For an item that changes \`web/\` or user-read CLI output, write criteria covering the four feature risks the page guard cannot know, and do not restate rules the page guard already enforces:
+1. Any new list or query is bounded or paged, proved against the realistic seed.
+2. Behaviour when a merge or live event arrives mid-view.
+3. The failure and empty state of any new action or external call.
+4. What a viewer or maintainer sees if permissions are touched.
+
 ### Session liveness is reconciled, not trusted
 
 Missing panes free role capacity after two consecutive misses. Completed reviews release their slot once the pane is gone; COMMENTED is not approval. \`blocked\` frees a worker slot; its reason stays until lead clears it, or the loop once its host cause is gone. The loop closes exited Mainworks panes in removed worktrees; lead panes, foreign panes and running agents stay open.

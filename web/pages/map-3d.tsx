@@ -7,25 +7,29 @@ import {
   type Box, type MapSelection, type SceneProps, type TagLabel,
 } from './map-town';
 import { FactoryBoard, Hover } from './map-parts';
+import { sceneColours, type MapThemeTokens } from './map-themes';
+
+// GY-5118: the theme's tokens are read as design/map's own renderer reads them (three r128, which has no
+// colour management): a material's or a light's colour is used as written, and only a texture marked sRGB is
+// decoded, as both mark theirs. Left on, three decodes every colour as well, a warm light on a warm ground
+// compounds, and each theme renders a third darker and more saturated than its PNG.
+THREE.ColorManagement.enabled = false;
 
 /**
  * GY-5117: the Map's 3D scene — the town the knowledge base gives, drawn with Three.js (a pinned
  * dependency the dashboard bundle carries, so nothing is asked of any other host). District lots on
  * the layout engine's spiral, one building per component sized by its lines and shaped by its role,
- * links as roads, the factory and its yard. It draws only when the camera or the page changes. The
- * page keeps a record of every building — where it stands on the screen — so a pointer, a test and a
- * keyboard all reach the same building, and labels are placed under the same rule as the 2D view.
- * The base takes the room the side card and the minimap leave; no label is placed over the minimap.
+ * links as roads, the factory and its yard. It draws only when the camera or the page changes, or
+ * (GY-5118) while the viewer lets the base move. The page keeps a record of every building — where it
+ * stands on the screen — so a pointer, a test and a keyboard all reach the same building, and labels
+ * are placed under the same rule as the 2D view. The base takes the room the side card and the
+ * minimap leave; no label is placed over the minimap.
+ * GY-5118: every colour is the viewer's theme's (`theme`, from map-themes.ts); with `motion` on, smoke
+ * rises from the chimneys, the beacons and the selection ring pulse, the factory's belt runs and the
+ * bots bob, and a flight glides; with it off — Pause, or prefers-reduced-motion — the clock stands
+ * still, nothing is drawn but on change, and a flight jumps to its end.
  */
 
-/** The base's look: design/map's warm toy-town palette. */
-const THEME = {
-  sky: '#d2ad7c', ground: '#b8925c', groundSpecks: ['rgba(120,86,50,.18)', 'rgba(214,180,124,.2)', 'rgba(96,70,44,.16)'], pad: '#7c7466',
-  walls: ['#8d9294', '#7f8689'], windowFrame: '#5c6266', windowGlass: '#1d2a31', windowTop: '#4f7486',
-  road: '#2c2e31', roadInferred: '#7d8186', roadLit: '#ffc35c', metal: '#d9e0e3', dark: '#36414a', tank: '#f2f4f5', chimney: '#f2ede4',
-  crate: ['#c79a5d', '#9d7a4c', '#b58a52'], trunk: '#7a5a3c', pine: ['#4d5a34', '#5b6338', '#43502f'], bush: ['#8a8170', '#77705f', '#6f6a55', '#7b8048', '#9a8c6c'],
-  line: '#d4874a', accent: '#ffc35c', glass: '#8fd3ea', bots: ['#ff8a4c', '#2fd6b4', '#a98bff', '#f2f4f6', '#4ea8ff', '#ffd166'],
-} as const;
 /** The top of a district's pad, and of a road that runs over pads and ground alike. */
 const PAD_TOP = 0.24;
 /** The most builder bots the scene draws at once. */
@@ -79,9 +83,11 @@ interface World {
   drawPeople(people: readonly Figure[], waiting: number, stuck: Readonly<Record<string, string>>): void;
   /** The side card opened, closed or the window changed shape: keep the base clear of the card. */
   reframe(): void;
+  /** The viewer paused or resumed the base, or their device's reduced-motion setting applies: whether anything may move from now on. */
+  setMotion(on: boolean): void;
 }
 
-export default function MapScene3D({ town, knowledge, figures, stuck, zoom, selection, waiting, stations, lineTotal, sizeClasses, focus, cameraMark, minimap, onNavigate, seed = '', insetRight = 0, onUnavailable }: SceneProps & { seed?: string; insetRight?: number; onUnavailable?(): void }) {
+export default function MapScene3D({ town, knowledge, figures, stuck, zoom, selection, waiting, stations, lineTotal, sizeClasses, focus, cameraMark, minimap, motion, onNavigate, seed = '', insetRight = 0, theme, onUnavailable }: SceneProps & { seed?: string; insetRight?: number; theme: MapThemeTokens; onUnavailable?(): void }) {
   const host = useRef<HTMLDivElement>(null);
   const gl = useRef<HTMLDivElement>(null);
   const overlay = useRef<HTMLDivElement>(null);
@@ -104,9 +110,8 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
   ], [town]);
   const thingOf = (id: string) => things.find(entry => entry.id === id);
   /** What the scene's own handlers need from the latest render. */
-  const latest = useRef({ selection, hovered, insetRight, waiting, pick, cameraMark, minimap });
-  latest.current = { selection, hovered, insetRight, waiting, pick, cameraMark, minimap };
-
+  const latest = useRef({ selection, hovered, insetRight, waiting, pick, cameraMark, minimap, motion });
+  latest.current = { selection, hovered, insetRight, waiting, pick, cameraMark, minimap, motion };
   const ref = (map: Map<string, HTMLElement>, id: string) => (element: HTMLElement | null) => { if (element) map.set(id, element); else map.delete(id); };
   const pinRef = (id: string) => ref(pins.current, id);
   const tagRef = (id: string) => ref(tags.current, id);
@@ -129,7 +134,6 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
     const canvas = renderer.domElement;
     canvas.setAttribute('aria-label', 'The base in 3D: drag to turn it, scroll to zoom, double-click a building to fly to it');
     container.appendChild(canvas);
-    const reduced = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
     const disposables: { dispose(): void }[] = [];
     const track = <T extends { dispose(): void }>(value: T): T => { disposables.push(value); return value; };
     const material = (parameters: THREE.MeshStandardMaterialParameters) => track(new THREE.MeshStandardMaterial(Object.assign({ roughness: 0.8, metalness: 0.03 }, parameters)));
@@ -138,12 +142,11 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
     const still = (mesh: THREE.Mesh) => { mesh.castShadow = mesh.receiveShadow = true; mesh.updateMatrix(); mesh.matrixAutoUpdate = false; statics.add(mesh); return mesh; };
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(THEME.sky);
-    const fog = new THREE.Fog(THEME.sky, 400, 1000);
+    scene.background = new THREE.Color(theme.sky);
+    const fog = new THREE.Fog(theme.sky, 400, 1000);
     scene.fog = fog;
     const camera = new THREE.PerspectiveCamera(32, 1, 0.5, 4000);
     const controls = new OrbitControls(camera, canvas);
-    controls.enableDamping = !reduced;
     controls.dampingFactor = 0.08;
     controls.maxPolarAngle = 1.12;
     controls.screenSpacePanning = false;
@@ -152,10 +155,11 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
     const lotOf = new Map(town.districts.map(lot => [lot.id, lot]));
     const reachable = new Map(things.map(thing => [thing.id, thing]));
 
-    // Light, ground and trees.
-    scene.add(new THREE.HemisphereLight('#ffe6c2', '#6b4a2a', 0.62));
-    const sun = new THREE.DirectionalLight('#ffc98f', 1.6);
-    sun.position.set(-85, 88, 58).multiplyScalar(span / 150);
+    // Light, ground and trees. three's lights are physical since r155: the design's intensities were written for the legacy units, π times brighter, so they are scaled to light the base as design/map renders it.
+    const LIGHT_UNITS = Math.PI;
+    scene.add(new THREE.HemisphereLight(theme.light.hemisphere.sky, theme.light.hemisphere.ground, theme.light.hemisphere.intensity * LIGHT_UNITS));
+    const sun = new THREE.DirectionalLight(theme.light.sun.colour, theme.light.sun.intensity * LIGHT_UNITS);
+    sun.position.set(...theme.light.sun.position).multiplyScalar(span / 150);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     const reach = span * 0.75 + 40;
@@ -165,13 +169,16 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
     sun.shadow.normalBias = 0.03;
     scene.add(sun);
     const random = seeded(seed);
-    const ground = canvasTexture(512, 320, (context) => {
-      context.fillStyle = THEME.ground; context.fillRect(0, 0, 512, 320);
-      for (let index = 0; index < 26; index++) { context.fillStyle = THEME.groundSpecks[index % 3]; context.beginPath(); context.ellipse(random() * 512, random() * 320, random() * 70 + 50, random() * 40 + 24, random() * 3, 0, 7); context.fill(); }
-      for (let index = 0; index < 900; index++) { context.fillStyle = THEME.groundSpecks[index % 3]; context.beginPath(); context.ellipse(random() * 512, random() * 320, random() * 6 + 2, random() * 3 + 1, random() * 3, 0, 7); context.fill(); }
+    // The design's ground texture, its own detail: broad blotches, fine specks and the dots over them, about three texels to a unit.
+    const ground = canvasTexture(1024, 600, (context) => {
+      context.fillStyle = theme.ground; context.fillRect(0, 0, 1024, 600);
+      for (let index = 0; index < 60; index++) { context.fillStyle = theme.groundBlotches[index % theme.groundBlotches.length]; context.beginPath(); context.ellipse(random() * 1024, random() * 600, random() * 90 + 30, random() * 40 + 14, random() * 3, 0, 7); context.fill(); }
+      for (let index = 0; index < 6000; index++) { context.fillStyle = theme.groundSpecks[index % theme.groundSpecks.length]; context.beginPath(); context.ellipse(random() * 1024, random() * 600, random() * 10 + 1, random() * 3 + 1, random() * 3, 0, 7); context.fill(); }
+      for (let index = 0; index < 500; index++) { context.fillStyle = theme.groundDots[index % theme.groundDots.length]; context.beginPath(); context.arc(random() * 1024, random() * 600, random() * 2 + 0.6, 0, 7); context.fill(); }
     });
     ground.wrapS = ground.wrapT = THREE.RepeatWrapping;
-    ground.repeat.set(5, 5);
+    const tiles = span * 9 / 300;
+    ground.repeat.set(tiles, tiles);
     track(ground);
     const plain = new THREE.Mesh(geometry(new THREE.PlaneGeometry(span * 9, span * 9)), material({ map: ground, roughness: 1 }));
     plain.rotation.x = -Math.PI / 2;
@@ -185,21 +192,35 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
       context.fillStyle = '#ffffff'; context.fillRect(0, 0, 96, 96);
       for (let row = 0; row < 2; row++) for (let column = 0; column < 3; column++) {
         const x = 10 + column * 29, y = 12 + row * 44;
-        context.fillStyle = THEME.windowFrame; context.fillRect(x - 2, y - 2, 22, 30);
-        context.fillStyle = THEME.windowGlass; context.fillRect(x, y, 18, 26);
-        context.fillStyle = THEME.windowTop; context.fillRect(x, y, 18, 5);
+        context.fillStyle = theme.windowFrame; context.fillRect(x - 2, y - 2, 22, 30);
+        context.fillStyle = theme.windowGlass; context.fillRect(x, y, 18, 26);
+        context.fillStyle = theme.windowTop; context.fillRect(x, y, 18, 5);
       }
     });
     facade.wrapS = facade.wrapT = THREE.RepeatWrapping;
     track(facade);
-    const walls = THEME.walls.map(colour => material({ color: colour, map: facade, roughness: 0.7 }));
-    const dark = material({ color: THEME.dark }), metal = material({ color: THEME.metal, metalness: 0.5, roughness: 0.3 });
-    const tank = material({ color: THEME.tank, metalness: 0.35, roughness: 0.3 }), chimney = material({ color: THEME.chimney });
-    const glass = material({ color: THEME.glass, metalness: 0.35, roughness: 0.12, emissive: '#2a7c99', emissiveIntensity: 0.35 });
-    const lamp = material({ color: '#ff5a4a', emissive: '#ff3a2a', emissiveIntensity: 1.2 });
-    const crate = THEME.crate.map(colour => material({ color: colour }));
-    const pad = material({ color: THEME.pad, roughness: 0.95 }), trunk = material({ color: THEME.trunk });
+    const walls = theme.walls.map(colour => material({ color: colour, map: facade, roughness: 0.7 }));
+    const dark = material({ color: sceneColours.dark }), metal = material({ color: sceneColours.metal, metalness: 0.5, roughness: 0.3 });
+    const tank = material({ color: sceneColours.tank, metalness: 0.35, roughness: 0.3 }), chimney = material({ color: sceneColours.chimney });
+    const glass = material({ color: sceneColours.glass, metalness: 0.35, roughness: 0.12, emissive: sceneColours.glassGlow, emissiveIntensity: 0.35 });
+    const beacon = material({ color: '#ff5a4a', emissive: sceneColours.beacon, emissiveIntensity: 1.2 });
+    const crate = sceneColours.crate.map(colour => material({ color: colour }));
+    const pad = material({ color: theme.pad, roughness: 0.95 }), trunk = material({ color: sceneColours.trunk });
     const pine = material({ color: '#ffffff', roughness: 0.9, flatShading: true }), blob = material({ color: '#ffffff', roughness: 0.9, flatShading: true });
+    // What moves when the viewer lets it (GY-5118): smoke from every chimney and the factory's belt. Both are posed by one clock below.
+    const puff = track(canvasTexture(64, 64, (context) => {
+      const glow = context.createRadialGradient(32, 32, 2, 32, 32, 30);
+      glow.addColorStop(0, 'rgba(255,255,255,.95)'); glow.addColorStop(1, 'rgba(255,255,255,0)');
+      context.fillStyle = glow; context.fillRect(0, 0, 64, 64);
+    }));
+    const smokes: { sprite: THREE.Sprite; x: number; y: number; z: number; phase: number }[] = [];
+    const smoke = (x: number, y: number, z: number) => {
+      for (let index = 0; index < 5; index++) {
+        const sprite = new THREE.Sprite(track(new THREE.SpriteMaterial({ map: puff, transparent: true, depthWrite: false, color: '#f2f4f5', opacity: 0 })));
+        scene.add(sprite);
+        smokes.push({ sprite, x, y, z, phase: index / 5 });
+      }
+    };
 
     /** A box of walls tiled with windows under a roof in `colour`, standing on `y`. */
     const house = (width: number, height: number, depth: number, colour: string, x: number, y: number, z: number, tone = 0) => {
@@ -254,9 +275,9 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
         dish.rotation.x = Math.PI * 0.8;
         still(dish);
         cylinder(0.09, 0.12, 3.6, metal, x + w * 0.14, y + h * 1.27 + 0.5, z, 8);
-        const beacon = new THREE.Mesh(geometry(new THREE.SphereGeometry(0.34, 12, 8)), lamp);
-        beacon.position.set(x + w * 0.14, y + h * 1.27 + 4.3, z);
-        still(beacon);
+        const blip = new THREE.Mesh(geometry(new THREE.SphereGeometry(0.34, 12, 8)), beacon);
+        blip.position.set(x + w * 0.14, y + h * 1.27 + 4.3, z);
+        still(blip);
       } else if (entry.shape === 'office') {
         house(w, h, d, colour, x, y, z, tone);
         block(w * 0.3, 0.8, d * 0.3, metal, x - w * 0.15, y + h, z - d * 0.1);
@@ -277,6 +298,7 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
           const cx = x - w * 0.22 + index * w * 0.42;
           cylinder(0.55, 0.75, h * 1.25, chimney, cx, y + h * 0.5, z - d * 0.15, 16);
           for (let band = 0; band < 2; band++) cylinder(0.6, 0.6, 0.45, roof(colour), cx, y + h * 0.5 + h * 1.25 - 1 - band * 1.1, z - d * 0.15, 16);
+          smoke(cx, y + h * 1.75 + 0.2, z - d * 0.15);
         }
       } else if (entry.shape === 'depot') {
         for (let index = 0; index < 3; index++) {
@@ -300,7 +322,7 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
       house(entry.size.width * 0.4, entry.size.height * 1.5, entry.size.depth * 0.5, colour, entry.x + entry.size.width * 0.2, PAD_TOP, entry.z - entry.size.depth * 0.1, 1);
     }
     // The factory: the Mainworks line under sawtooth roofs, a chimney and a belt; the yard beside it.
-    const factory = town.factory, yard = town.yard, line = THEME.line;
+    const factory = town.factory, yard = town.yard, line = theme.line;
     house(factory.width, factory.height, factory.depth, line, factory.x, PAD_TOP, factory.z);
     for (let index = 0; index < 5; index++) {
       const tooth = cylinder(2.2, 2.2, 4, roof(line), factory.x - 8 + index * 4, factory.height + PAD_TOP, factory.z, 3);
@@ -309,11 +331,21 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
       block(0.3, 1.6, factory.depth - 0.4, glass, factory.x - 7 + index * 4, factory.height + PAD_TOP - 0.3, factory.z).castShadow = false;
     }
     cylinder(0.8, 1.1, 10, chimney, factory.x + 8, PAD_TOP, factory.z - 3.4, 16);
-    cylinder(0.85, 0.85, 0.9, roof('#e5675a'), factory.x + 8, 8.4 + PAD_TOP, factory.z - 3.4, 16);
-    block(factory.width + 1, 0.5, 1.6, dark, factory.x, 0, factory.z + factory.depth / 2 + 1.2).castShadow = false;
-    for (let index = 0; index < 8; index++) block(0.9, 0.8, 0.9, crate[index % 3]!, factory.x - 9 + index * 2.6, 0.5, factory.z + factory.depth / 2 + 1.2);
+    cylinder(0.85, 0.85, 0.9, roof(sceneColours.chimneyBand), factory.x + 8, 8.4 + PAD_TOP, factory.z - 3.4, 16);
+    smoke(factory.x + 8, 10.6 + PAD_TOP, factory.z - 3.4);
+    // The belt: crates ride it from one end of the factory to the other.
+    const beltZ = factory.z + factory.depth / 2 + 1.2, beltFrom = factory.x - factory.width / 2 + 1, beltLength = factory.width - 2;
+    block(factory.width + 1, 0.5, 1.6, dark, factory.x, 0, beltZ).castShadow = false;
+    const belt: THREE.Mesh[] = [];
+    for (let index = 0; index < 8; index++) {
+      const riding = new THREE.Mesh(geometry(new THREE.BoxGeometry(0.9, 0.8, 0.9)), crate[index % 3]!);
+      riding.position.set(beltFrom + index / 8 * beltLength, 0.9, beltZ);
+      riding.castShadow = riding.receiveShadow = true;
+      scene.add(riding);
+      belt.push(riding);
+    }
     block(yard.width + 1, PAD_TOP, yard.depth + 1, pad, yard.x, 0, yard.z).castShadow = false;
-    block((yard.x - yard.width / 2) - (factory.x + factory.width / 2) + 2, 0.06, 1.6, material({ color: '#7a6248', roughness: 0.9 }), (yard.x - yard.width / 2 + factory.x + factory.width / 2) / 2, ROAD_TOP, yard.z + 2).castShadow = false;
+    block((yard.x - yard.width / 2) - (factory.x + factory.width / 2) + 2, 0.06, 1.6, material({ color: theme.spur, roughness: 0.9 }), (yard.x - yard.width / 2 + factory.x + factory.width / 2) / 2, ROAD_TOP, yard.z + 2).castShadow = false;
     scene.add(statics);
     // What a pointer can hit: unseen boxes the size of what each thing builds, so a tall building is reached by its wall, not only by its foot, and the air over a tower's or a plant's slender top is not taken from the lower building behind it.
     const unseen = material({ visible: false });
@@ -346,17 +378,18 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
       scale.set(0.6 + 0.16 * Math.min(4, road.links), 1, length);
       matrix.compose(position, quaternion, scale);
       roads.setMatrixAt(index, matrix);
-      roads.setColorAt(index, colour.set(road.confidence === 'inferred' ? THEME.roadInferred : THEME.road));
+      roads.setColorAt(index, colour.set(road.confidence === 'inferred' ? theme.roadInferred : theme.road));
     });
     roads.count = town.roads.length;
     roads.instanceMatrix.needsUpdate = true;
     if (roads.instanceColor) roads.instanceColor.needsUpdate = true;
     scene.add(roads);
 
-    // Trees: cones and rounds, never on a lot, the factory or the yard.
+    // Trees: cones and rounds, never on a lot, the factory or the yard; as thick as the theme grows them.
     const overlaps = (x: number, z: number, thing: { x: number; z: number; width: number; depth: number }, margin: number) => Math.abs(x - thing.x) < thing.width / 2 + margin && Math.abs(z - thing.z) < thing.depth / 2 + margin;
     const spots: [number, number, number, boolean][] = [];
-    for (let tries = 0; tries < 6000 && spots.length < Math.min(420, 90 + span * span / 260); tries++) {
+    const wanted = Math.min(900, Math.round(Math.min(420, 90 + span * span / 260) * theme.trees.density));
+    for (let tries = 0; tries < 20000 && spots.length < wanted; tries++) {
       const x = (random() - 0.5) * span * 2.4, z = (random() - 0.5) * span * 2.4;
       if ([...lotOf.values()].some(lot => overlaps(x, z, { x: lot.x, z: lot.z, width: lot.half * 2, depth: lot.halfDepth * 2 }, 6)) || overlaps(x, z, { x: factory.x, z: factory.z, width: factory.width, depth: factory.depth }, 14) || overlaps(x, z, { x: yard.x, z: yard.z, width: yard.width, depth: yard.depth }, 10)) continue;
       spots.push([x, z, 0.75 + random() * 0.9, random() < 0.45]);
@@ -377,8 +410,8 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
       scene.add(mesh);
       return mesh;
     };
-    forest(spots.filter(spot => !spot[3]), geometry(new THREE.ConeGeometry(1.25, 3.2, 7)), pine, 2.6, THEME.pine);
-    forest(spots.filter(spot => spot[3]), geometry(new THREE.IcosahedronGeometry(1.35, 0)), blob, 2.3, THEME.bush);
+    forest(spots.filter(spot => !spot[3]), geometry(new THREE.ConeGeometry(1.25, 3.2, 7)), pine, 2.6, theme.trees.pine);
+    forest(spots.filter(spot => spot[3]), geometry(new THREE.IcosahedronGeometry(1.35, theme.trees.round ? 1 : 0)), blob, 2.3, theme.trees.bush);
     forest(spots, geometry(new THREE.CylinderGeometry(0.18, 0.24, 1.3, 6)), trunk, 0.65, []);
 
     // Builder bots at the buildings they change, in their account's colour; crates in the yard for what waits.
@@ -391,21 +424,22 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
     const crates = new THREE.Group();
     scene.add(crates);
     let crateCount = -1;
-    // A frame is drawn only when something changed: the camera, the people, a ring or a highlight.
+    /** Where each bot shown stands, so the clock can make it bob without knowing who it is. */
+    let crowd: { x: number; y: number; z: number; tint: string; held: boolean }[] = [];
+    // A frame is drawn only when something changed: the camera, the people, a ring or a highlight — or, with motion on, the clock.
     let dirty = true;
     const requestRender = () => { dirty = true; };
     // A stuck bot tilts and dims, as design/map draws it.
     const drawPeople = (people: readonly Figure[], waitingCount: number, stuckKeys: Readonly<Record<string, string>>) => {
       const shown = people.flatMap(figure => { const building = town.buildings.find(entry => entry.id === figure.at); return building ? [{ figure, building }] : []; }).slice(0, BOT_CAPACITY);
-      shown.forEach(({ figure, building }, index) => {
+      crowd = shown.map(({ figure, building }, index) => {
         const at = reachable.get(building.id)!;
         const held = !!stuckKeys[figure.key];
-        const tint = held ? '#6b6f72' : THEME.bots[[...figure.name].reduce((sum, char) => sum + char.charCodeAt(0), 0) % THEME.bots.length];
-        const x = building.x + building.size.width / 2 + 1.6, y = PAD_TOP + Math.min(at.top * 0.7 + 2, 16) + (index % 2) * 1.9, z = building.z + ((index % 3) - 1) * 2.2;
-        place(botBody, x, y, z, 1.25, index, tint, held ? 0.35 : 0);
-        place(botHead, x + (held ? -0.3 : 0), y + 0.9, z, 1.25, index, undefined, held ? 0.35 : 0);
+        const tint = held ? '#6b6f72' : sceneColours.bots[[...figure.name].reduce((sum, char) => sum + char.charCodeAt(0), 0) % sceneColours.bots.length]!;
+        return { x: building.x + building.size.width / 2 + 1.6, y: PAD_TOP + Math.min(at.top * 0.7 + 2, 16) + (index % 2) * 1.9, z: building.z + ((index % 3) - 1) * 2.2, tint, held };
       });
-      botBody.count = botHead.count = shown.length;
+      pose();
+      botBody.count = botHead.count = crowd.length;
       for (const mesh of [botBody, botHead]) { mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true; }
       requestRender();
       if (crateCount === Math.min(12, waitingCount)) return;
@@ -430,17 +464,42 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
       scene.add(mesh);
       return mesh;
     };
-    const selectedRing = ring(THEME.accent), hoveredRing = ring('#ffffff');
+    const selectedRing = ring(theme.hud.accent), hoveredRing = ring('#ffffff');
     const mark = (mesh: THREE.Mesh, thing: Thing | undefined) => {
       const radius = thing ? Math.max(thing.width, thing.depth) * 0.72 + 1 : 0;
-      if (mesh.visible === Boolean(thing) && (!thing || (mesh.position.x === thing.x && mesh.position.z === thing.z && mesh.scale.x === radius))) return;
+      if (mesh.visible === Boolean(thing) && (!thing || (mesh.position.x === thing.x && mesh.position.z === thing.z && mesh.userData.radius === radius))) return;
       requestRender();
       mesh.visible = Boolean(thing);
+      mesh.userData.radius = radius;
       if (!thing) return;
       mesh.position.set(thing.x, ROAD_TOP + 0.08, thing.z);
       mesh.scale.set(radius, radius, radius);
       mesh.updateMatrix();
     };
+
+    // The clock (GY-5118): one time poses everything that moves — the smoke rising and thinning, the beacons' pulse, the belt's crates, the bots' bob and the selected ring's pulse.
+    // Whatever else comes to move on the base (the train and the storm of the base reacting to the line) is posed here too, so it is stilled the same way.
+    // With motion off it stands still wherever it is, so nothing more is drawn; under prefers-reduced-motion it never starts.
+    let clockTime = 0, last = performance.now();
+    const pose = () => {
+      for (const { sprite, x, y, z, phase } of smokes) {
+        const k = (clockTime * 0.22 + phase) % 1;
+        sprite.position.set(x + k * 2.2, y + k * 6, z - k * 0.8);
+        const size = 0.9 + k * 3.2;
+        sprite.scale.set(size, size, 1);
+        sprite.material.opacity = 0.7 * (1 - k);
+      }
+      beacon.emissiveIntensity = Math.sin(clockTime * 4) > 0 ? 2.4 : 0.2;
+      belt.forEach((riding, index) => { riding.position.x = beltFrom + ((clockTime * 0.12 + index / 8) % 1) * beltLength; });
+      // A stuck bot tilts and dims, as design/map draws it, and does not bob.
+      crowd.forEach((bot, index) => {
+        const bob = bot.held ? 0 : Math.sin(clockTime * 2 + index * 0.7) * 0.3, tilt = bot.held ? 0.35 : 0;
+        place(botBody, bot.x, bot.y + bob, bot.z, 1.25, index, bot.tint, tilt);
+        place(botHead, bot.x + (bot.held ? -0.3 : 0), bot.y + 0.9 + bob, bot.z, 1.25, index, undefined, tilt);
+      });
+      if (selectedRing.visible) { const pulse = (selectedRing.userData.radius as number) * (1 + 0.06 * Math.sin(clockTime * 4)); selectedRing.scale.set(pulse, pulse, pulse); }
+    };
+    pose();
 
     // The camera: home shows the whole base in the room the side card and the minimap leave; a fly brings one thing close.
     const direction = HOME_DIRECTION.clone();
@@ -452,8 +511,11 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
     };
     /** Once the camera is at a distance, nothing near it changes until it is told to. */
     let flight: { from: THREE.Vector3; fromTarget: THREE.Vector3; to: THREE.Vector3; toTarget: THREE.Vector3; started: number } | null = null;
+    /** Whether anything may move now; `setMotion` is the one way it changes. */
+    let moving = false;
     const goTo = (to: THREE.Vector3, toTarget: THREE.Vector3, animate: boolean) => {
-      if (!animate || reduced) { flight = null; camera.position.copy(to); controls.target.copy(toTarget); controls.update(); return; }
+      // Without motion a flight is a jump: the camera is at its end at once.
+      if (!animate || !moving) { flight = null; camera.position.copy(to); controls.target.copy(toTarget); controls.update(); return; }
       flight = { from: camera.position.clone(), fromTarget: controls.target.clone(), to, toTarget, started: performance.now() };
     };
     // Whether the camera shows the whole base: a resize refits it then, and leaves a flown-to or orbited view alone.
@@ -582,7 +644,7 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
     const highlight = (current: MapSelection) => {
       const key = current?.kind === 'building' ? current.id : current?.kind === 'block' ? `block:${current.id}` : null;
       mark(selectedRing, key ? reachable.get(key) : current?.kind === 'factory' ? reachable.get(FACTORY_ID) : current?.kind === 'yard' ? reachable.get('yard') : undefined);
-      town.roads.forEach((road, index) => roads.setColorAt(index, colour.set(key && (road.from === key || road.to === key) ? THEME.roadLit : road.confidence === 'inferred' ? THEME.roadInferred : THEME.road)));
+      town.roads.forEach((road, index) => roads.setColorAt(index, colour.set(key && (road.from === key || road.to === key) ? theme.hud.accent : road.confidence === 'inferred' ? theme.roadInferred : theme.road)));
       if (roads.instanceColor) roads.instanceColor.needsUpdate = true;
       requestRender();
     };
@@ -671,20 +733,39 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
     resize();
     const tick = () => {
       frame = requestAnimationFrame(tick);
+      const now = performance.now();
       if (flight) {
-        const t = Math.min(1, (performance.now() - flight.started) / 900), eased = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
+        const t = Math.min(1, (now - flight.started) / 900), eased = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
         camera.position.lerpVectors(flight.from, flight.to, eased);
         controls.target.lerpVectors(flight.fromTarget, flight.toTarget, eased);
         if (t >= 1) flight = null;
       }
+      if (moving) {
+        // The clock runs on real time, a frame at most a twentieth of a second so a stalled tab does not leap.
+        clockTime += Math.min((now - last) / 1000, 0.05);
+        last = now;
+        pose();
+        surface.dataset.motionClock = clockTime.toFixed(2);
+        dirty = true;
+      }
       const moved = controls.update();
       if (dirty || moved) { dirty = false; renderer.render(scene, camera); layout(); }
     };
+    /** Whether anything may move from now on: the base's clock and its pulses stop where they are, a drag no longer glides on, and a flight jumps. */
+    const setMotion = (on: boolean) => {
+      moving = on;
+      last = performance.now();
+      controls.enableDamping = on;
+      surface.dataset.motion = on ? 'on' : 'off';
+      if (flight && !on) { camera.position.copy(flight.to); controls.target.copy(flight.toTarget); flight = null; controls.update(); }
+      requestRender();
+    };
+    setMotion(latest.current.motion);
     drawPeople(figures, waiting, stuck);
     highlight(latest.current.selection);
     tick();
 
-    world.current = { fly, layout, highlight, drawPeople, reframe };
+    world.current = { fly, layout, highlight, drawPeople, reframe, setMotion };
     return () => {
       cancelAnimationFrame(frame);
       clearTimeout(clickTimer);
@@ -699,7 +780,9 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
       renderer.forceContextLoss();
       canvas.remove();
     };
-  }, [town, seed]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [town, seed, theme]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Pause and Resume, and the device's reduced-motion setting, reach the scene as `motion`: nothing rebuilds.
+  useEffect(() => { world.current?.setMotion(motion); }, [motion, town]);
 
   // Bots and crates follow who is working and what waits, without rebuilding the town.
   useEffect(() => { world.current?.drawPeople(figures, waiting, stuck); }, [figures, waiting, stuck, town]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -716,10 +799,10 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
     if (thing) return scene.fly({ x: thing.x, z: thing.z, top: thing.top, size: Math.max(thing.width, thing.depth) });
     const lot = town.districts.find(entry => entry.id === zoom.id);
     scene.fly(lot ? { x: lot.x, z: lot.z, top: PAD_TOP, size: Math.max(lot.half, lot.halfDepth) * 2 * 0.75 } : null);
-  }, [focus]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [focus, theme]); // eslint-disable-line react-hooks/exhaustive-deps
   useLayoutEffect(() => { world.current?.layout(); }, [hovered, selection, town, waiting, stations, lineTotal]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  return <div ref={host} className="map-canvas" data-map-canvas data-view="3d" data-zoom={zoom.kind} data-near="false" data-camera="">
+  return <div ref={host} className="map-canvas" data-map-canvas data-view="3d" data-zoom={zoom.kind} data-near="false" data-camera="" data-motion={motion ? 'on' : 'off'}>
     <div ref={gl} className="map-gl"/>
     <div ref={overlay} className="map-overlay">
       {town.buildings.map(entry => <button key={entry.id} type="button" className="map-pin" ref={pinRef(entry.id)} data-building={entry.id} data-name={entry.name} data-district={entry.district}

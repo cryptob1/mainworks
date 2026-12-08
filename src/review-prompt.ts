@@ -33,8 +33,9 @@ export const uxPageRules = 'Page rules: each page\'s primary content (for exampl
   + 'Refuse a changed page that is not legible at default zoom, leaves most of the content area empty, or would not tell a first-time user what it shows, even when every criterion is met: REQUEST_CHANGES naming the page and screenshot. ';
 export const itemLeadBrief = 'Write why and simplest first in each item. ';
 export const itemLeadRule = 'Before anything else in an item you file, write why (one sentence: how it helps users) and simplest (one sentence: why it is the simplest thing that works); keep the description short, and cut scope until the second sentence can be written. ';
-/** The blocking standard (GY-2000): the only findings a review may hold a head with, stated beside the simplicity paragraph in both review prompts; anything else is at most a Nit. */
-export const blockingStandardSection = 'A BLOCKING finding must name a real defect a user or operator would hit with this change, a criterion that is not met, a leaked secret, or lost or corrupted data; anything else is at most a Nit. ';
+/** The blocking standard (GY-2000, GY-5270): the only findings a review may hold a head with, stated beside the simplicity paragraph in both review prompts; anything else is at most a Nit. */
+export const blockingStandardSection = 'A BLOCKING finding names a real user/operator defect, an unmet criterion, a leaked secret, or lost/corrupted data; anything else is at most a Nit. '
+  + 'Removing a page-guard route, shrinking the seed, raising a guard limit, or adding data-layout-guard-ignore without criteria asking for it weakens requirements and blocks. ';
 /**
  * How the reviewer judges declared post-deploy verifications (GY-1660): on the head's pre-merge
  * evidence, never holding the merge for the live observation, which is read on the serving

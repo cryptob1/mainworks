@@ -6,6 +6,7 @@ import { headlessReviewAnswer, reviewPrompt, reviewRetryPrompt, reviewRoundSecti
 const sha = (value: string) => createHash('sha256').update(value, 'utf8').digest('hex');
 
 // GY-5103 re-recorded the five product digests: the page-refusal rule replaced the product questions' closing sentence, and the product-only walkthrough, head, evidence and screenshot lines were tightened to stay within the word budget.
+// GY-5270 re-recorded the four control-plane code-review digests: blockingStandardSection added the page-guard/seed/data-layout-guard-ignore blocking line and tightened the opening sentence to stay within the 700-word budget.
 test('unit:reviewer-size — src/reviewer.ts keeps prompt text byte-identical (GY-4581)', () => {
   const binding = { key: 'GY-4581', pr: 12, sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), policyRevision: 3 };
   const cfg = { repository: 'acme/app', cliPath: '/opt/mainworks/bin/mainworks.mjs' };
@@ -34,15 +35,15 @@ test('unit:reviewer-size — src/reviewer.ts keeps prompt text byte-identical (G
   const expectedDigests = [
     // Digests of the prompts after the Mainworks rename, which changed only the name in them.
     '777e8170a888fb9c4a87ee4b91b7097c69de7f19e49f0f4be19cee885bd7faa5',
-    '18a973b83fc77ab8e4d1267050369b9a4171f899b782054ada3267fa7b8c4f0f',
-    'fb6fb7b9bddbbd04c854ca18c71e767becca9179672d5dd6ffe2de184abfa291',
-    'adc599ea85b2e3cc8a08c12805736d0d66400b4596e864869e6f2ca89faf485f',
+    '441e18c8e277b00b73e245d3eee346844e786968bf1eed74c8eeba6c4075ed81',
+    '2584e6768d72416caf5ad4b2d2c1f6534ae2dfe3eef2153145a367cf19b661ef',
+    '08ad1e98a625ba6c381425de242737872214ef27fa40358da9e775791e5bce90',
     '993062c1a97bfab7b44354ec692212e14cd5def65d99919b5dada8cf6ef19429',
     '5b2fc7272a1ce2d108655f166975566c936a3a2a762d0413deb286a2371aa927',
     '6bc9406cc422a7b82c846f1c7d6212b8677102018a3b04d8a9a867337b4873ba',
     '2a78403820df8667688f3bdc6a12daba4e6368d011c49ebf7d9aeddc3e1593c2',
     '062db6439f09b0ed912ab690b8f3dc30e2d64344961d5d9f3bb1595a486b1671',
-    '78c133e2b485174cde0f457fa2e62a530bbacc0dea722415a98ae9f797860dc7',
+    '1e7336cd25fa8f5d7b890b707eeb2aac6350fd5a03e3753fb6943138ae5172b0',
     '15fa6ed3e130551dd2c3aa18e5a101f3c8e6de0c1881e8343d09eeb89fbd779b',
     '334a3f41516c3a4436ecd18113c8d757498b5d416ca1611cd208f71e3d563838',
   ];

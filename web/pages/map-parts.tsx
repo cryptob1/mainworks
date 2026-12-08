@@ -39,18 +39,17 @@ export function Hover({ card }: { card: HoverCard }) {
  * GY-5119: what the line does to the base, over either view. A merge plays the train along the railway
  * to the Production depot at the end of the line, with a banner naming the item; while main is red a
  * storm hangs over the base and the gate alarm says why; at night the base darkens. Under reduced
- * motion the train is already at the depot.
+ * motion, or while the viewer paused the base (GY-5118: `motion` off), the train is already at the depot and the storm and alarm stand still.
  */
-export function LiveLayer({ train, alarm, night, insetRight }: { train: MergeTrain | null; alarm: string | null; night: boolean; insetRight: number }) {
+export function LiveLayer({ train, alarm, night, motion, insetRight }: { train: MergeTrain | null; alarm: string | null; night: boolean; motion: boolean; insetRight: number }) {
   const [arrived, setArrived] = useState<string | null>(null);
-  const reduced = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-  return <div className="map-live" style={{ '--map-inset': `${insetRight}px` } as CSSProperties}>
+  return <div className="map-live" data-motion={motion ? 'on' : 'off'} style={{ '--map-inset': `${insetRight}px` } as CSSProperties}>
     {night && <div className="map-night" data-map-night aria-hidden="true"/>}
     {alarm && <div className="map-storm" data-map-storm aria-hidden="true"/>}
     {alarm && <p className="map-alarm" data-map-gate-alarm role="alert">{alarm}</p>}
     {train && <p className="map-banner" data-map-banner={train.key} role="status">{train.key} merged · {train.title}</p>}
     <div className="map-rail" data-map-rail>
-      {train && <span key={train.key} className="map-train" data-map-train={train.key} data-arrived={reduced || arrived === train.key ? 'true' : 'false'}
+      {train && <span key={train.key} className="map-train" data-map-train={train.key} data-arrived={!motion || arrived === train.key ? 'true' : 'false'}
         onAnimationEnd={() => setArrived(train.key)} aria-hidden="true"/>}
       <span className="map-depot" data-map-depot>Production</span>
     </div>

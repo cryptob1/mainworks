@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, realpathSync, utimesSync, writeFileSync } from 'node:fs';
 import { cp, mkdir, symlink, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cliReleasePath, installLauncherPath, publishCliRelease, sweepCliReleases } from '../src/install/cli-release.js';
 import { masterHarness, masterPrompt } from '../src/master/harness.js';
@@ -59,7 +59,7 @@ test('integration:lead-prompt-cli-survives-deploy — Lead launch, handover and 
 
   const releaseDir = async (commit: string, readyAt: number) => {
     const target = cliReleasePath(installDir, commit);
-    mkdirSync(join(build, '.mainworks', 'cli-releases'), { recursive: true });
+    mkdirSync(dirname(target), { recursive: true });
     git(source, 'worktree', 'add', '--detach', '--quiet', target, commit);
     await populateCliTree(target, commit);
     mkdirSync(join(target, '.mainworks'), { recursive: true });

@@ -26,7 +26,7 @@ const builder: Principal = { id: 'builder-ada', role: 'worker', displayName: 'Ad
 let engine: Engine;
 useTestStore('map-live-events', { repository: 'owner/project' }, ctx => { engine = ctx.engine; });
 
-const layer = (train: MergeTrain | null, alarm: string | null) => renderToStaticMarkup(createElement(LiveLayer, { train, alarm, night: false, insetRight: 0 }));
+const layer = (train: MergeTrain | null, alarm: string | null) => renderToStaticMarkup(createElement(LiveLayer, { train, alarm, night: false, motion: true, insetRight: 0 }));
 const merge = async (title: string, sha: string) => {
   const item = await lifecycle(engine, operator, { type: 'chore', title, criteria: [{ id: 'AC-1', text: title, proofs: ['e2e:fixture'] }] }, { claim: builder, submit: {} });
   const head = sha.replace(/^./, 'a'), base = 'b'.repeat(40);

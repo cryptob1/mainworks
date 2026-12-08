@@ -304,6 +304,8 @@ test('unit:knowledge-stale-brief — AC-4: a component whose fingerprint moved a
       onSource: noop,
       onInvestigate: noop,
       onAsk: noop,
+      onPreference: noop,
+      onPause: noop,
     }));
     assert.ok(html.includes(`data-brief-stale="true">describes ${rev1.slice(0, 7)}, 2 merges ago<`), 'Map panel displays stale brief label');
     assert.ok(html.includes('Show 1 more'), 'Responsibilities list over 5 rows shows 5 and a count that expands');

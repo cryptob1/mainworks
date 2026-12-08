@@ -1,12 +1,15 @@
 import type { Knowledge, KnowledgeComponent, RuledEdge } from '../../src/architecture/knowledge';
 import type { Figure } from '../../src/architecture/overlays';
+import { DEFAULT_MAP_PREFERENCE } from '../../src/model/map-preferences';
 import { layoutArchitecture, spiralCoord, type ArchitectureLayout } from '../../src/architecture/layout';
+import { mapTheme, type MapThemeTokens } from './map-themes';
 
 /**
  * GY-5117: the town the Map draws, a pure function of the knowledge base at the shown revision and the
  * layout engine's districts. One building per component, in its district's lot, sized by its lines and
  * shaped by its role as design/map/README.md maps them; a district's overflow shares one labelled
  * block; every link is a road. The 3D scene (Three.js) and the 2D view (SVG) draw the same town.
+ * GY-5118: its colours are the viewer's theme's — a roof colour per district, and the line's own.
  */
 
 export type Shape = 'tower' | 'warehouse' | 'tanks' | 'plant' | 'depot' | 'office' | 'hut';
@@ -19,9 +22,6 @@ const LOT_MARGIN = 2.5;
 const LOT_GAP = 10;
 const MIN_LOT_HALF = 8;
 const FACTORY_GAP = 14;
-
-/** One roof colour per district, in the layout engine's order. */
-export const DISTRICT_COLOURS = ['#3f63d8', '#d6402f', '#e8a020', '#8a8f2c', '#c9572b', '#2f9c8a', '#d4874a', '#7a4fb0', '#2f6fb0', '#a03a6e', '#5a8a2a', '#8a6a3a'] as const;
 
 const clamp = (low: number, high: number, value: number) => Math.min(high, Math.max(low, value));
 
@@ -124,6 +124,8 @@ export interface Town {
   roads: TownRoad[];
   factory: { x: number; z: number; width: number; depth: number; height: number };
   yard: { x: number; z: number; width: number; depth: number };
+  /** The Mainworks line's colour: the factory's and the yard's, in the viewer's theme. */
+  line: string;
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
 }
 
@@ -136,12 +138,14 @@ interface Anchor { key: string; block: string | null; district: string; x: numbe
  * The town of a knowledge base on the layout engine's districts: each district's largest
  * {@link OWN_BUILDINGS} components stand on the engine's slot spiral in the engine's slot order, the
  * rest share one block; district lots sit on the engine's district spiral, packed row and column so
- * no two overlap; the factory and its yard stand south of the lots; links are roads.
+ * no two overlap; the factory and its yard stand south of the lots; links are roads. `theme` gives a
+ * roof colour per district and the line's own colour.
  */
-export function buildTown(knowledge: Knowledge, layout: ArchitectureLayout = layoutArchitecture(knowledge, null, { seed: knowledge.revision })): Town {
+export function buildTown(knowledge: Knowledge, layout: ArchitectureLayout = layoutArchitecture(knowledge, null, { seed: knowledge.revision }), theme: Pick<MapThemeTokens, 'districts' | 'line'> = mapTheme(DEFAULT_MAP_PREFERENCE.theme)): Town {
   const largest = largestModuleLines(knowledge);
   const components = new Map(knowledge.components.map(component => [component.id, component]));
   const anchors = new Map<string, Anchor>();
+  const colourOf = (district: { index: number }) => theme.districts[district.index % theme.districts.length]!;
 
   // 1. Buildings and blocks in their districts, on the layout engine's slot spiral, in the district's own coordinates.
   const buildings: TownBuilding[] = [];
@@ -172,7 +176,7 @@ export function buildTown(knowledge: Knowledge, layout: ArchitectureLayout = lay
       half = Math.max(half, Math.abs(x) + BLOCK_SIZE.width / 2 + LOT_MARGIN);
       halfDepth = Math.max(halfDepth, Math.abs(z) + BLOCK_SIZE.depth / 2 + LOT_MARGIN);
     }
-    districts.push({ id: district.id, label: district.label, index: district.index, colour: DISTRICT_COLOURS[district.index % DISTRICT_COLOURS.length]!, x: 0, z: 0, half, halfDepth, buildings: own.map(entry => entry.id), block: rest.length > 0 });
+    districts.push({ id: district.id, label: district.label, index: district.index, colour: colourOf(district), x: 0, z: 0, half, halfDepth, buildings: own.map(entry => entry.id), block: rest.length > 0 });
   }
 
   // 2. District lots on the layout engine's district spiral: each column as wide and each row as deep as its widest lot, so no two lots overlap.
@@ -222,7 +226,7 @@ export function buildTown(knowledge: Knowledge, layout: ArchitectureLayout = lay
 
   return {
     buildings, blocks, districts, roads: [...roads.values()],
-    factory, yard,
+    factory, yard, line: theme.line,
     bounds: { minX: left - 4 + shiftX, maxX: right + 4 + shiftX, minZ: minZ - 4 + shiftZ, maxZ: factory.z + factory.depth / 2 + 4 },
   };
 }
@@ -402,8 +406,8 @@ export function hoverCard(town: Town, knowledge: Pick<Knowledge, 'components' | 
   }
   const block = town.blocks.find(entry => `block:${entry.district}` === id);
   if (block) return { id, name: `${block.count} more in ${lotOf(block.district).label}`, colour: lotOf(block.district).colour, purpose: `The smaller buildings of ${lotOf(block.district).label} share one block. Click to list them.`, detail: `${block.count} buildings`, ...plain };
-  if (id === FACTORY_ID) return { id, name: 'Mainworks line', colour: '#d4874a', purpose: 'Every item on the line, from the same snapshot as the Work page.', detail: `${lineTotal} item${lineTotal === 1 ? '' : 's'}`, ...plain };
-  if (id === 'yard') return { id, name: 'Waiting yard', colour: '#d4874a', purpose: waiting ? `${waiting} released item${waiting === 1 ? '' : 's'} with no files yet. A crate leaves when dispatch picks an account for it.` : 'Released items with no files yet wait here.', detail: `${waiting} waiting`, ...plain };
+  if (id === FACTORY_ID) return { id, name: 'Mainworks line', colour: town.line, purpose: 'Every item on the line, from the same snapshot as the Work page.', detail: `${lineTotal} item${lineTotal === 1 ? '' : 's'}`, ...plain };
+  if (id === 'yard') return { id, name: 'Waiting yard', colour: town.line, purpose: waiting ? `${waiting} released item${waiting === 1 ? '' : 's'} with no files yet. A crate leaves when dispatch picks an account for it.` : 'Released items with no files yet wait here.', detail: `${waiting} waiting`, ...plain };
   // A building the shown revision no longer has: nothing to say.
   return null;
 }
@@ -431,6 +435,8 @@ export interface SceneProps {
   cameraMark?: { current: SVGGElement | null };
   /** The minimap itself, in the corner bottom left: the base takes the room it leaves, and no label is placed over it. */
   minimap?: { current: SVGSVGElement | null };
+  /** GY-5118: whether anything may move — a flight glides and the base is alive; never under prefers-reduced-motion or while paused, when a flight jumps and nothing is drawn but on change. */
+  motion: boolean;
   onNavigate(zoom: MapZoom, selection: MapSelection): void;
 }
 

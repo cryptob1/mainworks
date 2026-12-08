@@ -75,12 +75,16 @@ export default function HomePage(dashboard: Dashboard) {
   const owner = bottleneck ? bottleneckOwner(bottleneck) : '';
 
   useEffect(() => {
-    if (detail !== 'Awaiting release' && !detail?.startsWith('goal:')) return;
+    if (detail !== 'Awaiting release') { setLoading(false); return; }
     let active = true;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 13_000);
     setLoading(true); setFailed(false);
-    void api('work-snapshot?view=closed').then(result => { if (active) setClosed(result.work); }, () => { if (active) setFailed(true); }).finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [detail, api, dashboard.counts?.delivered]);
+    void api('work-snapshot?view=closed', undefined, controller.signal)
+      .then(result => { if (active) setClosed(result.work); }, () => { if (active) setFailed(true); })
+      .finally(() => { clearTimeout(timer); if (active) setLoading(false); });
+    return () => { active = false; clearTimeout(timer); controller.abort(); };
+  }, [detail, api]);
   useEffect(() => {
     let active = true;
     void api('flow').then(value => { if (active) setFlow(value ?? null); }, () => { if (active) setFlow(current => current === 'loading' ? 'failed' : current); });
@@ -90,8 +94,8 @@ export default function HomePage(dashboard: Dashboard) {
   const read = flow === 'loading' || flow === 'failed' ? null : flow, day = read?.['24h'], week = read?.['7d'];
   // Judged on the rounded change, so no arrow reads "0.0".
   const change = day && week ? Math.round((day.goalMergesPerDay - week.goalMergesPerDay) * 10) / 10 : 0;
-  const needsClosed = detail === 'Awaiting release' || !!detail?.startsWith('goal:');
-  const rows = detail?.startsWith('goal:') ? all.filter(item => item.goal && goalName(item.goal) === detail.slice(5) && !isClosed(item)) : lists[detail as State];
+  const needsClosed = detail === 'Awaiting release';
+  const rows = detail?.startsWith('goal:') ? open.filter(item => item.goal && goalName(item.goal) === detail.slice(5)) : lists[detail as State];
   const itemRows = (items: Work[]) => <OverviewItems key={detail} items={items} renderItem={item => <li key={item.id}><button type="button" className="overview-row" onClick={() => setSelected(item.id)}><span>{item.title}</span><span>{label(item).label} · {age(item.stageEnteredAt)} ›</span></button></li>}/>;
   return <div className="overview-console">
     <button type="button" className="overview-velocity" data-velocity onClick={() => setView('goals')}>

@@ -324,6 +324,7 @@ test('e2e:clean-host-npx-up — a fresh account runs npx @cryptob1/mainworks up 
   // The code it runs is a Git clone of the upstream at the published commit, under the install — so the loop, upgrade and the deploy watch move it with Git.
   const release = join(home, '.config', 'mainworks', 'owner-scratch', 'deploy', 'build', '.mainworks', 'cli-releases', commit);
   assert.deepEqual(readdirSync(dirname(release)), [commit]);
+  assert.equal(existsSync(join(dirname(dirname(release)), '..', `.${legacyName}`)), false, 'a fresh install is laid out under the Mainworks names, with nothing for its first up to migrate');
   assert.equal(git(release, 'rev-parse', 'HEAD'), commit);
   assert.equal(git(release, 'config', '--get', 'remote.origin.url'), 'https://github.com/cryptob1/mainworks');
   assert.equal(JSON.parse(readFileSync(join(repository, '.mainworks', 'master.json'), 'utf8')).cliPath, join(release, 'bin', 'mainworks.mjs'), 'the loop is recorded to run from the release tree, not from the npm cache');

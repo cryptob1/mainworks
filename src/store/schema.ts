@@ -20,6 +20,7 @@ import { planeLivenessTables } from './tables/plane-liveness.js';
 import { registryRefusalTables } from './tables/registry-refusals.js';
 import { sessionUsage } from './tables/session-usage.js';
 import { architectureTables } from './tables/architecture.js';
+import { viewerPreferences } from './tables/viewer-preferences.js';
 
 /**
  * Every table, in an order a restore can insert without violating references: a table
@@ -29,7 +30,7 @@ export const tables: readonly TableDefinition[] = [
   ...workTables, ...mergesTables, ...workIndexTables, ...delegationTables, ...operatorAgentTables,
   ...validationTables, ...scenarioTables, ...deliveryTables,
   ...schemaGenerationTables, ...planeLivenessTables, ...registryRefusalTables, sessionUsage, humanSignInSessions, workerIdentities, reporterIdentities, caretakerIdentities, loopState, productBrief, homeVisits, releaseStage, releaseStageLog, sreActionLog,
-  ...architectureTables,
+  ...architectureTables, viewerPreferences,
 ];
 
 /** Tables retired from the schema and logical backups. */

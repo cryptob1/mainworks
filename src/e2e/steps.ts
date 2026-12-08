@@ -228,13 +228,15 @@ function commandRecord(step: Extract<E2eStep, { kind: 'command' }>, result: Proc
   const clean = sanitized.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\r\n?/g, '\n');
   const lines = clean.split('\n');
   const failed = result.code !== 0 || result.timedOut;
-  const failing = lines.find(line => /^\s*(?:✖ (?!failing tests:)|not ok \d+ - )/.test(line));
+  // GY-5288: Playwright prefixes its web server's lines with [WebServer]; a proxy error there is never the failing test's line.
+  const own = lines.filter(line => !line.startsWith('[WebServer]'));
+  const failing = own.find(line => /^\s*(?:✖ (?!failing tests:)|not ok \d+ - |\d+\) \[[^\]]+\] › )/.test(line))?.replace(/\s*─+\s*$/, '');
   // GY-4803: the suite runner (tests/helpers/bounded-tests.mjs) reports a file that failed with no failing test — one that does not exist, a killed process — as `not ok - FILE`, with no number, its cause two lines below. Name it, else the reason is another file's last line.
   const at = failed && !failing ? lines.findIndex(line => /^\s*not ok - /.test(line)) : -1;
   const cause = at < 0 ? undefined : lines.slice(at + 1, at + 4).find(line => /^\s*test file (?:failed|timed out)/.test(line));
   const named = at < 0 ? [] : [lines[at]!, ...(cause ? [cause] : [])];
   const test = failing ?? (at < 0 ? undefined : named.map(line => line.trim()).join(': '));
-  const error = lines.find(line => /\b\w*error(?: \[[^\]]+\])?:/i.test(line));
+  const error = own.find(line => /\b\w*error(?: \[[^\]]+\])?:/i.test(line));
   const diagnostics = failed ? [test, error].filter((line): line is string => !!line) : [];
   // Bound each selected line only after full-value redaction; reserve room for both test and cause.
   const diagnostic = diagnostics.map(line => line.trim().slice(0, diagnostics.length > 1 ? 240 : 500)).join(': ') || lastLines(sanitized, 1)[0]?.trim().slice(0, 500);

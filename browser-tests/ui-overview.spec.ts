@@ -90,8 +90,8 @@ test('e2e:ui-overview — full workload, operator and viewer controls, failure a
       }
       await page.locator('[data-goal="Reliable delivery"]').click();
       await expect(page.getByRole('region', { name: 'Details', exact: true }).locator('.overview-items > li')).toHaveCount(5);
-      await page.getByRole('button', { name: 'Show 4026 more', exact: true }).click();
-      await expect(page.getByRole('region', { name: 'Details', exact: true }).locator('.overview-items > li')).toHaveCount(4031);
+      await page.getByRole('button', { name: 'Show 26 more', exact: true }).click();
+      await expect(page.getByRole('region', { name: 'Details', exact: true }).locator('.overview-items > li')).toHaveCount(31);
       await expect(page.getByRole('button', { name: 'Onboarding', exact: true })).toHaveCount(0);
       await page.getByRole('button', { name: 'Incidents and health' }).click();
       await expect(page.getByRole('region', { name: 'Factory health' })).toBeVisible();

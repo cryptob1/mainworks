@@ -1,4 +1,4 @@
-import { installedComposeNames } from "../../bin/legacy-names.mjs";
+import { installedComposeNames, legacyName } from "../../bin/legacy-names.mjs";
 // `mainworks install move --to HOST` (GY-3318): moves an install to another host over SSH (rsync)
 // or into a stand-in directory (--into, in process), checking prerequisites and readability first,
 // carrying install/credential/machine/worktree files, provisioning the trial image, re-pointing
@@ -390,7 +390,7 @@ export async function moveInstall(root: string, options: { to: string; into?: st
   const summary = (next: string) => [next, ...warnings].join('\n');
 
   const serverImage = local ? null : (composeServerImage(composeFile) ?? existingRecord?.deployment?.image ?? `mainworks-local:${installId}`);
-  const serverImageSource = [join(directory, 'deploy', 'build', '.mainworks', 'cli-published'), join(directory, 'deploy', 'build'), root, dirname(dirname(config.cliPath))].find(c => existsSync(join(c, 'Dockerfile')));
+  const serverImageSource = [join(directory, 'deploy', 'build', '.mainworks', 'cli-published'), join(directory, 'deploy', 'build', `.${legacyName}`, 'cli-published'), join(directory, 'deploy', 'build'), root, dirname(dirname(config.cliPath))].find(c => existsSync(join(c, 'Dockerfile')));
   const mappedServerImageSource = serverImageSource ? mapPath(serverImageSource) : root;
   const database = local ? { kind: 'directory' as const, path: postgres } : { kind: 'volume' as const, volume, archive: volumeArchive };
   const published = publishedSourceImages(root)?.trial ?? null, trialImage = trialImagePlan({ sourceRoot: root }, published);

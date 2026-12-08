@@ -129,8 +129,10 @@ export const schemaGenerations: readonly (string | null)[] = [
   'sha256:7888bd5cf2a8319b09943f3fd559b561eb9ca1bc609cae9afe9dc77bbba91b86',
   // GY-5287: the work index carries each attempt's bound ending from its capacity record.
   'sha256:ab019ce3764219f709c791f45e5035f6c6e59e4db45e6f928a14bcde02942943',
+  // GY-5118: each signed-in viewer's own Map theme and view (viewer_preferences).
+  'sha256:3e0db9de94e83d04699b99dc053ed8bd96f47f296fe7d04f185e896144d82620',
   // GY-5025: the schema history table and its version column take the Mainworks names; an older release reads them through a view.
-  'sha256:92e322b3e5a20beeb357a388c26b9d8079d024faa5618af5ebe274fef4f72259',
+  'sha256:13cb937da6d26236ad779f44af49d4d514a0e9db3c52a3622bfb814a6e4f9411',
 ];
 /** The schema generation the code in this process expects: its table definitions' place in the lineage. */
 export const schemaVersion = schemaGenerations.length - 1;

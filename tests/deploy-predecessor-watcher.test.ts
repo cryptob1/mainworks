@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import { patchEnv } from './helpers/env.js';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { cp, mkdir, readdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -18,9 +18,8 @@ import { perInstallUnits, deployUnitOf } from '../src/install/units.js';
 import { loopConfig } from './helpers/loop-fixture.js';
 import { restartCause } from '../src/daemon/run.js';
 import { listen } from './helpers/http-server.js';
+import { activeCliRoot, cliReleasePath } from '../src/install/cli-release.js';
 
-const cliReleasePath = (directory: string, commit: string) => join(directory, 'deploy', 'build', '.mainworks', 'cli-releases', commit);
-const activeCliRoot = (root: string) => realpath(join(root, '.mainworks', 'cli-current'));
 const source = fileURLToPath(new URL('../', import.meta.url));
 const modules = resolve(createRequire(import.meta.url).resolve('tsx'), '../../..');
 

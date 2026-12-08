@@ -1,16 +1,21 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import type { IncomingMessage } from 'node:http';
 import { join } from 'node:path';
+import { legacyName } from '../bin/legacy-names.mjs';
 import { defaultChildRun } from '../src/child-runner.js';
 import { publishVerified } from '../src/publish-verified.js';
 import { publishedVersion } from '../src/release.js';
 import { upSteps } from '../src/up.js';
 import { dependencyMap, repositoryRoot, selectAffected } from '../scripts/ci-tests.mjs';
-import { gitRepo } from './helpers/git-repo.js';
+import { currentCliPath, prepareCliRelease } from '../bin/cli-release.mjs';
+import { migrateOldNames } from '../src/install/old-name-migration.js';
+import type { Transport } from '../src/install/transport.js';
+import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { git, gitRepo } from './helpers/git-repo.js';
 import { listen } from './helpers/http-server.js';
 
 // GY-4142: GY-4123 added 'dependencies' to upSteps before 'accounts', breaking
@@ -70,4 +75,43 @@ test('unit:clean-host-npx-up-pinned — publishVerified emits canonical SemVer w
   assert.equal(publishedVersion(`000000000000${'a'.repeat(28)}`, day), '2026.12.2-0');
   assert.equal(publishedVersion(`07160999923a${'0'.repeat(28)}`, day), '2026.12.2-07160999923a', 'alphanumeric prerelease keeps leading zero');
   assert.equal(publishedVersion(`123456789012${'a'.repeat(28)}`, day), '2026.12.2-123456789012', 'numeric prerelease without leading zero is unchanged');
+});
+
+// GY-5314: `npx @cryptob1/<former name> up` on a fresh host cloned its release under the name
+// before that (deploy/build/.<former name>), so its own first `up` migrated the brand-new install
+// and left a link under it behind. A fresh install takes the Mainworks names from the start
+// (GY-3711); an install that already holds the former state directory keeps it.
+const noHost: Transport = { description: 'no host', exec: async () => ({ code: 1, stdout: '', stderr: '' }), putFile: async () => {} };
+
+/** The bootstrap's release step, with real Git and npm ci standing in as a no-op. */
+async function release(directory: string, source: string, commit: string) {
+  return prepareCliRelease(directory, source, commit, (command: string, words: string[]) => command === 'git' ? execFileSync('git', words, { encoding: 'utf8' }) : '');
+}
+
+test('unit:clean-host-npx-up-pinned — a fresh npx install keeps its release under .mainworks, so its first up has nothing to migrate', async () => {
+  const { root: source } = await gitRepo({ files: { 'README.md': 'mainworks\n' } });
+  const commit = git(source, 'rev-parse', 'HEAD');
+  const home = await temporaryDirectory('home');
+  const directory = join(home, '.config', 'mainworks', 'owner-scratch');
+
+  const tree = await release(directory, source, commit);
+  assert.equal(tree, join(directory, 'deploy', 'build', '.mainworks', 'cli-releases', commit));
+  assert.equal(currentCliPath(directory), join(directory, 'deploy', 'build', '.mainworks', 'cli-published'));
+  assert.equal(git(tree, 'rev-parse', 'HEAD'), commit);
+
+  const changes = await migrateOldNames({ home, transport: noHost, appArmorDirectory: join(home, 'apparmor') });
+  assert.deepEqual(changes.filter(line => line.includes('deploy')), [], 'a fresh install has no old-named layout to move');
+  assert.equal(existsSync(join(directory, 'deploy', 'build', `.${legacyName}`)), false);
+});
+
+test('unit:clean-host-npx-up-pinned — an install that already holds the former state directory keeps publishing there', async () => {
+  const { root: source } = await gitRepo({ files: { 'README.md': 'mainworks\n' } });
+  const commit = git(source, 'rev-parse', 'HEAD');
+  const directory = join(await temporaryDirectory('home'), '.config', legacyName, 'owner-scratch');
+  await mkdir(join(directory, 'deploy', 'build', `.${legacyName}`), { recursive: true });
+
+  const tree = await release(directory, source, commit);
+  assert.equal(tree, join(directory, 'deploy', 'build', `.${legacyName}`, 'cli-releases', commit));
+  assert.ok(lstatSync(join(directory, 'deploy', 'build', `.${legacyName}`)).isDirectory());
+  assert.equal(existsSync(join(directory, 'deploy', 'build', '.mainworks')), false);
 });
