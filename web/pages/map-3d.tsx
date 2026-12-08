@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { Figure } from '../../src/architecture/overlays';
 import {
-  DOUBLE_CLICK_MS, FACTORY_ID, WEBGL_ATTRIBUTES, hoverCard, isSelected as selected, labelWidth, navigationFor, placeLabels, roadShown, selectedKey, shapeTop, freeRegion, coversOf, statusCardOf,
+  DOUBLE_CLICK_MS, FACTORY_ID, PHONE_WIDTH, WEBGL_ATTRIBUTES, hoverCard, isSelected as selected, labelWidth, navigationFor, placeLabels, roadShown, selectedKey, shapeTop, freeRegion, coversOf, statusCardOf,
   type Box, type MapSelection, type SceneProps, type TagLabel,
 } from './map-town';
 import { FactoryBoard, Hover } from './map-parts';
@@ -24,6 +24,8 @@ THREE.ColorManagement.enabled = false;
  * stands on the screen — so a pointer, a test and a keyboard all reach the same building, and labels
  * are placed under the same rule as the 2D view. The base takes the room the side card, the minimap
  * and the status card (GY-5331) leave; no label is placed over the minimap or the status card.
+ * GY-5332: on a phone (a scene up to PHONE_WIDTH wide) the camera looks from higher up, so the base keeps its plan's
+ * shape instead of a squashed strip, and the whole base names its districts only.
  * GY-5118: every colour is the viewer's theme's (`theme`, from map-themes.ts); with `motion` on, smoke
  * rises from the chimneys, the beacons and the selection ring pulse, the factory's belt runs and the
  * bots bob, and a flight glides; with it off — Pause, or prefers-reduced-motion — the clock stands
@@ -38,6 +40,8 @@ const ROAD_TOP = 0.46;
 const HALF_FOV = Math.tan(THREE.MathUtils.degToRad(16));
 /** The camera's home direction: from the south-west, high enough to read roofs and walls. */
 const HOME_DIRECTION = new THREE.Vector3(-0.06, 0.66, 0.75).normalize();
+/** GY-5332: on a phone (a scene up to {@link PHONE_WIDTH} wide) the camera looks from higher up, so the base keeps its plan's shape instead of a flat strip. */
+const PHONE_DIRECTION = new THREE.Vector3(-0.06, 0.9, 0.42).normalize();
 
 /** Something a pointer can reach, in the town's units: `kind` is a building's shape, a block, the factory or the yard. */
 interface Thing { id: string; kind: string; x: number; z: number; width: number; depth: number; height: number; top: number }
@@ -619,8 +623,8 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
         else if (label.id === currentHover) label.kind = 'hovered';
         else if (label.id === 'yard') { if (!latest.current.waiting) continue; label.kind = 'block'; }
         else if (!isBuilding) label.kind = 'block';
-        // GY-5330: the largest buildings of each district are named on the whole base too.
-        else if (near || town.buildings.some(entry => entry.id === label.id && entry.main)) label.kind = 'building';
+        // GY-5330: the largest buildings of each district are named on the whole base too; GY-5332: not on a phone, where the base has no room for them.
+        else if (near || (width > PHONE_WIDTH && town.buildings.some(entry => entry.id === label.id && entry.main))) label.kind = 'building';
         else continue;
         Object.assign(label, size(label.id, isBuilding ? town.buildings.find(entry => entry.id === label.id)!.label : 'more'));
         label.order = Math.round((label.x - room.left - room.width / 2) ** 2 + (label.y - room.top - room.height / 2) ** 2);
@@ -726,6 +730,8 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
     const resize = () => {
       renderer.setSize(Math.max(1, surface.clientWidth), Math.max(1, surface.clientHeight), false);
       camera.aspect = surface.clientWidth / Math.max(1, surface.clientHeight);
+      // GY-5332: a phone's scene is looked at from higher up; the base keeps its plan's shape there.
+      direction.copy(surface.clientWidth <= PHONE_WIDTH ? PHONE_DIRECTION : HOME_DIRECTION);
       reframe();
       if (!placed) { placed = true; home(false); }
       requestRender();

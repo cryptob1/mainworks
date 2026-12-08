@@ -107,7 +107,7 @@ export function verifyToken(token: string, fetcher: typeof fetch, clock: VerifyC
   const timedOut = new Promise<VerifyOutcome>(resolve => { timer = clock.setTimeout(() => { controller.abort(); resolve({ kind: 'unreachable' }); }, VERIFY_TIMEOUT_MS); });
   const replied = (async (): Promise<VerifyOutcome> => {
     try {
-      const response = await fetcher('/api/status', { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal });
+      const response = await fetcher('/api/status', { headers: token ? { Authorization: `Bearer ${token}` } : undefined, signal: controller.signal });
       if (await endedSession(response) || (!token && response.status === 401)) return { kind: 'rejected' };
       if (response.status === 401 || response.status === 403) return { kind: 'unreachable', problem: (await response.json().catch(() => null))?.error ?? `it answered ${response.status}` };
       if (!response.ok) {
@@ -212,6 +212,8 @@ export default function LoginPage({ install, token, error, signOut, forget, setE
     });
     return () => { active = false; check.cancel(); clearTimeout(retryTimer); };
   }, [token, attempt, signingIn]);
+  // GY-5350: when opening without a stored token, wait for /api/status without flashing the login splash; only show the form on 401.
+  if (!token && !signingIn && !unreachable) return null;
   const state: LoginState = !token && signingIn ? { kind: 'form' } : unreachable ? { kind: 'unreachable', host, problem: unreachable.problem } : { kind: 'verifying' };
   const submit = () => { const value = draftToken.trim(); if (!value) { setError('Enter an access token.'); return; } sessionEpoch.current++; setError(''); sessionStorage.setItem('graphyard-token', value); setToken(value); };
   return <LoginView state={state} error={error} draftToken={draftToken} setDraftToken={setDraftToken} submit={submit} retry={() => setAttempt(n => n + 1)} useAnotherToken={signOut} linked={linked} install={install}/>;
