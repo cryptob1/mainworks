@@ -183,18 +183,19 @@ test('unit:map-town — the base takes the larger of the room beside the minimap
 test('unit:map-town — labels never overlap: every district sign is placed, and a building name that would overlap one is left out', () => {
   let seed = 5;
   const next = (bound: number) => { seed = (Math.imul(seed, 48271) + 11) >>> 1; return seed % bound; };
-  for (let round = 0; round < 40; round++) {
-    const labels: TagLabel[] = Array.from({ length: 1 + next(12) }, (_, index) => ({ id: `d${index}`, kind: 'district', x: next(390), y: next(200), width: 40 + next(80), height: 20, order: index }));
-    labels.push(...Array.from({ length: 30 }, (_, index): TagLabel => ({ id: `b${index}`, kind: 'building', x: next(390), y: next(200), width: 30 + next(70), height: 16, order: 100 + index })));
-    labels.push({ id: 'sel', kind: 'selected', x: next(390), y: next(200), width: 60, height: 16, order: -1 });
+  // GY-5332: at a phone's width, where signs slide, and at a wide one, where they step.
+  for (const view of [{ width: 390, height: 300 }, { width: 1280, height: 720 }]) for (let round = 0; round < 40; round++) {
+    const labels: TagLabel[] = Array.from({ length: 1 + next(12) }, (_, index) => ({ id: `d${index}`, kind: 'district', x: next(view.width), y: next(200), width: 40 + next(80), height: 20, order: index }));
+    labels.push(...Array.from({ length: 30 }, (_, index): TagLabel => ({ id: `b${index}`, kind: 'building', x: next(view.width), y: next(200), width: 30 + next(70), height: 16, order: 100 + index })));
+    labels.push({ id: 'sel', kind: 'selected', x: next(view.width), y: next(200), width: 60, height: 16, order: -1 });
     // The minimap stands in the corner bottom left: no label is placed over it.
-    const placed = placeLabels(labels, { width: 390, height: 300 }, [{ left: 12, top: 222, width: 170, height: 66 }]);
+    const placed = placeLabels(labels, view, [{ left: 12, top: view.height - 78, width: 170, height: 66 }]);
     for (const label of labels.filter(entry => entry.kind === 'district' || entry.kind === 'selected')) assert.ok(placed.has(label.id), `${label.kind} ${label.id} is always placed`);
     const boxes = [...placed].map(([id, box]) => ({ id, ...box }));
     for (let i = 0; i < boxes.length; i++) {
       const a = boxes[i]!;
-      assert.ok(a.left >= 0 && a.left + labels.find(entry => entry.id === a.id)!.width <= 390, `${a.id} lies inside the view`);
-      assert.ok(!(a.left < 182 && a.left + labels.find(entry => entry.id === a.id)!.width > 12 && a.top < 288 && a.top + labels.find(entry => entry.id === a.id)!.height > 222), `${a.id} is clear of the minimap`);
+      assert.ok(a.left >= 0 && a.left + labels.find(entry => entry.id === a.id)!.width <= view.width, `${a.id} lies inside the view`);
+      assert.ok(!(a.left < 182 && a.left + labels.find(entry => entry.id === a.id)!.width > 12 && a.top < view.height - 12 && a.top + labels.find(entry => entry.id === a.id)!.height > view.height - 78), `${a.id} is clear of the minimap`);
       for (let j = i + 1; j < boxes.length; j++) {
         const b = boxes[j]!;
         const apart = a.left + labels.find(entry => entry.id === a.id)!.width <= b.left || b.left + labels.find(entry => entry.id === b.id)!.width <= a.left || a.top + labels.find(entry => entry.id === a.id)!.height <= b.top || b.top + labels.find(entry => entry.id === b.id)!.height <= a.top;
@@ -202,6 +203,18 @@ test('unit:map-town — labels never overlap: every district sign is placed, and
       }
     }
   }
+});
+
+test('unit:map-town — GY-5332: in a phone\'s view district signs that meet slide into the row of their lots inside the view; a sign that cannot slide steps, as every sign does in a wide view', () => {
+  // Three lots 50 px apart in a row, each with its sign 60 px wide hung under it: the signs meet at their places.
+  const signs = ['west', 'middle', 'east'].map((id, index): TagLabel => ({ id, kind: 'district', x: 75 + index * 50, y: 100, width: 60, height: 20, order: index }));
+  const spots = (labels: TagLabel[], view: { width: number; height: number }) => [...placeLabels(labels, view, [{ left: 12, top: 222, width: 170, height: 66 }])].map(([id, box]) => [id, box.left, box.top]);
+  // A phone: every sign keeps its row, each slid right by the least that clears the one before it, clear of the minimap and inside the view.
+  assert.deepEqual(spots(signs, { width: 390, height: 300 }), [['west', 45, 80], ['middle', 108, 80], ['east', 171, 80]]);
+  // A view too narrow to slide a sign clear: the signs step up and down instead, never left out.
+  assert.deepEqual(spots(signs, { width: 100, height: 300 }), [['west', 38, 80], ['middle', 38, 57], ['east', 38, 103]]);
+  // A wide view keeps its rule: a sign that meets another steps up or down and stays over its own lot.
+  assert.deepEqual(spots(signs, { width: 1280, height: 720 }), [['west', 45, 80], ['middle', 95, 57], ['east', 145, 80]]);
 });
 
 test('integration:map-town — this repository\'s own knowledge base: every component once, storage as tanks, lots apart, and the largest component the widest building', async () => {

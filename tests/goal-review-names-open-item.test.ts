@@ -73,7 +73,7 @@ test('unit:goal-review-names-open-item — a finding that repeats an open item n
   const select: typeof selectAccount = async () => ({ account: { name: 'goal-review', kind: 'claude', environment: {} } as never, health: null, skipped: [], release: async () => true });
   const created: string[] = [];
   const ports = {
-    run, headless, select,
+    run, headless, select, served: () => served,
     mutate: (path: string, body: unknown, requestId?: string) => apiOk(url, tokenOf(coordinator), path, { body, key: requestId }),
     createWork: async (body: unknown, requestId: string): Promise<{ key: string }> => {
       const answer = await api(url, operatorToken, 'work', { body, key: requestId });

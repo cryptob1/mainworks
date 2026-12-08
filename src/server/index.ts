@@ -98,7 +98,8 @@ export function server(engine: Engine, credentials: Credential[], options: Serve
       const lane = url.pathname.startsWith('/api/') ? configuredActor(services, req.headers.authorization) : null;
       if (!(lane && confinedLaneProducer(lane)) && await dispatch(publicRoutes)) return;
       if (url.pathname.startsWith('/api/')) {
-        context.actor = await authenticate(services, req.headers.authorization, services.repository, req.method, url.pathname, await browserActor(services, req));
+        const hasToken = Boolean(String(req.headers.authorization ?? '').replace(/^Bearer\s*/, ''));
+        context.actor = await authenticate(services, req.headers.authorization, services.repository, req.method, url.pathname, hasToken ? null : await browserActor(services, req));
         if (await dispatch([laneProducerScope, reporterScope, caretakerScope, ...apiRoutes])) return;
         return send(404, { error: 'Route not found' });
       }

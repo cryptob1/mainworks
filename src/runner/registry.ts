@@ -30,6 +30,9 @@ export interface RegisteredRun {
   subject: string;
   /** The runtime the inventory names for it; `pi` unless the run says otherwise (a headless review's own runtime). */
   agent?: string;
+  /** GY-5432: the launch profile's configured agentName and registry account, when a worker's session name is derived from the chosen runtime/account. */
+  profileAgentName?: string;
+  account?: string | null;
   run: Run<unknown>;
   /** The managed directory the run works in, when it was given one (GY-391). */
   checkout?: string;
@@ -63,6 +66,9 @@ export const registeredRun = (name: string) => { prune(); return runs.get(name) 
 export const liveRun = (name: string) => { const entry = registeredRun(name); return entry && entry.endedAt === null ? entry : null; };
 /** Every registered run this process is watching that has not ended. */
 export const liveRuns = () => { prune(); return [...runs.values()].filter(entry => entry.endedAt === null); };
+/** A live worker run occupying `profile`, whether registered under `profile.agentName` or a runtime-derived session name (GY-5432). */
+export const liveProfileRun = (profile: { agentName: string }) =>
+  liveRun(profile.agentName) ?? liveRuns().find(entry => entry.role === 'worker' && entry.profileAgentName === profile.agentName) ?? null;
 /**
  * GY-3401: the test parallelism a session launched now gets — the host's cores shared among the
  * sessions already running, never below two. Exported to the session as VITEST_MAX_WORKERS, which

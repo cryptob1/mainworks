@@ -36,6 +36,11 @@ export function buildingSize(lines: number): { width: number; depth: number; hei
 export const MAIN_PER_DISTRICT = 2;
 /** GY-5330: the most roads the whole base draws until a building is hovered or selected: the busiest link between each pair of districts. */
 export const PRIMARY_ROADS = 24;
+/**
+ * GY-5332: a phone's scene, this many CSS pixels wide or less. The 3D camera looks from higher up, so the base keeps its
+ * plan's shape, and the whole base names its districts only: the largest buildings' names show once near, hovered or selected.
+ */
+export const PHONE_WIDTH = 650;
 
 /** The lines of the repository's largest module or library: the scale a module is large or small against. */
 export function largestModuleLines(knowledge: Pick<Knowledge, 'components'>): number {
@@ -279,11 +284,23 @@ const KIND_ORDER: Record<TagKind, number> = { district: 0, block: 1, selected: 2
  * the selected building's name, the hovered one's, then the names of the buildings around; a label
  * tries its place and a few steps up and down, and a building's name that finds none is left out.
  * `occupied` is what already stands on the view (the minimap, bottom left): no label is placed over it.
+ * GY-5332: in a phone's view, up to {@link PHONE_WIDTH} wide, a label that meets another at its place is first slid
+ * sideways by the least that clears it, inside the view, so the districts' signs stay in the rows of their lots instead
+ * of stepping up or down over the base.
  */
 export function placeLabels(labels: readonly TagLabel[], view: { width: number; height: number }, occupied: readonly { left: number; top: number; width: number; height: number }[] = []): Map<string, { left: number; top: number }> {
   const placed: { left: number; top: number; right: number; bottom: number }[] = occupied.map(box => ({ left: box.left, top: box.top, right: box.left + box.width, bottom: box.top + box.height }));
   const result = new Map<string, { left: number; top: number }>();
+  const phone = view.width <= PHONE_WIDTH;
   const ordered = [...labels].sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || a.order - b.order || a.id.localeCompare(b.id));
+  /** What is already placed that a label of this size at `left`, `top` would overlap. */
+  const meets = (left: number, top: number, label: TagLabel) => placed.filter(other => left < other.right && left + label.width > other.left && top < other.bottom && top + label.height > other.top);
+  /** GY-5332: the least slide sideways, right or left, that clears `hits` and stays inside the view; none when there is none. */
+  const slide = (left: number, top: number, label: TagLabel, hits: { right: number; left: number }[]): number | undefined => {
+    const moves = [Math.max(...hits.map(other => other.right + 3 - left)), Math.min(...hits.map(other => other.left - 3 - label.width - left))]
+      .filter(move => left + move >= 2 && left + move + label.width <= view.width - 2).sort((a, b) => Math.abs(a) - Math.abs(b));
+    return moves.find(move => !meets(left + move, top, label).length);
+  };
   for (const label of ordered) {
     const left = clamp(2, Math.max(2, view.width - label.width - 2), label.x - label.width / 2);
     const base = label.y - label.height;
@@ -294,9 +311,12 @@ export function placeLabels(labels: readonly TagLabel[], view: { width: number; 
     for (const offset of offsets) {
       const top = base + offset;
       if (top < 0 || top + label.height > view.height) continue;
-      if (placed.some(other => left < other.right && left + label.width > other.left && top < other.bottom && top + label.height > other.top)) continue;
-      placed.push({ left, top, right: left + label.width, bottom: top + label.height });
-      result.set(label.id, { left, top });
+      // The label stands at its place, or slid beside what it meets (in a phone's view); else it tries its next step.
+      const hits = meets(left, top, label);
+      const at = !hits.length ? 0 : phone ? slide(left, top, label, hits) : undefined;
+      if (at === undefined) continue;
+      placed.push({ left: left + at, top, right: left + at + label.width, bottom: top + label.height });
+      result.set(label.id, { left: left + at, top });
       break;
     }
   }
