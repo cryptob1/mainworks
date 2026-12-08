@@ -257,3 +257,48 @@ export function expectedRoads(edges: readonly { from: string; to: string; confid
   }
   return [...roads.values()].sort((a, b) => a.road.localeCompare(b.road));
 }
+
+/**
+ * GY-5331: the status card over the scene's top left (the Overview's brief) covers no part of the base. Its box shares no pixel
+ * with any building's, block's, the factory's or the yard's box on the page, nor with any label the scene shows; the factory's
+ * board and the yard's 'Waiting · N' (when anything waits) show whole inside the scene, under neither the card nor the minimap. Returns the labels.
+ */
+export async function expectBaseClearOfBrief(page: Page, what: string): Promise<TagBox[]> {
+  const boxOf = (node: Element) => { const rect = node.getBoundingClientRect(); return { x: rect.x, y: rect.y, right: rect.right, bottom: rect.bottom }; };
+  const [brief, canvas, minimap, tags, things] = await Promise.all([
+    page.locator('[data-map-brief]').evaluate(boxOf),
+    page.locator('[data-map-canvas]').evaluate(boxOf),
+    minimapBox(page),
+    visibleTags(page),
+    page.locator('[data-map-canvas] .map-pin, [data-map-canvas] [data-building], [data-map-canvas] [data-block], [data-map-canvas] .map-yard').evaluateAll(nodes => nodes.flatMap(node => {
+      const rect = node.getBoundingClientRect();
+      if (!rect.width || !rect.height || getComputedStyle(node).display === 'none') return [];
+      const name = node.getAttribute('data-building') ?? node.getAttribute('data-block') ?? node.getAttribute('aria-label') ?? 'the yard';
+      return [{ name, x: rect.x, y: rect.y, right: rect.right, bottom: rect.bottom }];
+    })),
+  ]);
+  expect(things.length, `${what}: the base's buildings are on the page`).toBeGreaterThan(0);
+  for (const thing of things) expect(boxesOverlap(thing, brief), `${what}: the status card covers "${thing.name}"`).toBe(false);
+  for (const tag of tags) expect(boxesOverlap(tag, brief), `${what}: the status card covers the ${tag.kind} label "${tag.text}"`).toBe(false);
+  expect(tags.some(tag => tag.kind === 'factory'), `${what}: the factory's board shows`).toBe(true);
+  // While main is red the gate alarm shares the top left: the status card hides none of it, and it hides no part of the base.
+  const alarm = page.locator('[data-map-gate-alarm]:visible');
+  if (await alarm.count()) {
+    const box = await alarm.evaluate(boxOf);
+    expect(boxesOverlap(box, brief), `${what}: the status card covers the gate alarm`).toBe(false);
+    for (const thing of things) expect(boxesOverlap(thing, box), `${what}: the gate alarm covers "${thing.name}"`).toBe(false);
+    for (const tag of tags) expect(boxesOverlap(tag, box), `${what}: the gate alarm covers the ${tag.kind} label "${tag.text}"`).toBe(false);
+  }
+  for (const tag of tags.filter(entry => entry.kind === 'factory' || entry.kind === 'yard')) {
+    expect(tag.x >= canvas.x && tag.right <= canvas.right && tag.y >= canvas.y && tag.bottom <= canvas.bottom, `${what}: "${tag.text}" shows whole inside the scene`).toBe(true);
+    expect(boxesOverlap(tag, minimap), `${what}: "${tag.text}" is under the minimap`).toBe(false);
+  }
+  // The yard's sign wears an opaque badge of its own, so the yard's building behind it never washes it out.
+  const yard = page.locator('[data-map-canvas] [data-tag="yard"]');
+  if (await yard.count()) expect(await yard.evaluate(node => {
+    const paint = node instanceof SVGElement ? getComputedStyle(node.querySelector('rect')!).fill : getComputedStyle(node).backgroundColor;
+    const alpha = /rgba\(.*,\s*([\d.]+)\)$/.exec(paint)?.[1];
+    return paint.startsWith('rgb') && (alpha === undefined || Number(alpha) === 1);
+  }), `${what}: the yard's 'Waiting' sign has an opaque badge`).toBe(true);
+  return tags;
+}

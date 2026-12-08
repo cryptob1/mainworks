@@ -339,18 +339,42 @@ export type View = { x: number; y: number; w: number; h: number };
 export interface Box { left: number; top: number; width: number; height: number }
 
 /**
- * The room the base has in a view of `size`: the side card (`insetRight` wide, on the right) and the
- * minimap (`minimap`, in the corner bottom left) leave the larger of the room beside the minimap and
- * the room above it, so nothing of the base stands under either.
+ * The room the base has in a view of `size`: the side card (`insetRight` wide, on the right) and what covers the
+ * scene's left side — the minimap in the corner bottom left, the status card top left (GY-5331) — leave it. The base
+ * stands beside each cover or clear of it (below one at the top, above one at the bottom), whichever way holds it
+ * largest, so nothing of the base stands under any of them.
  */
-export function freeRegion(bounds: Town['bounds'], size: { width: number; height: number }, insetRight: number, minimap: Box | null, gap = 12): Box {
+export function freeRegion(bounds: Town['bounds'], size: { width: number; height: number }, insetRight: number, covers: readonly Box[], gap = 12): Box {
   const right = Math.max(1, size.width - insetRight);
-  if (!minimap) return { left: 0, top: 0, width: right, height: size.height };
-  const beside: Box = { left: minimap.left + minimap.width + gap, top: 0, width: right - minimap.left - minimap.width - gap, height: size.height };
-  const above: Box = { left: 0, top: 0, width: right, height: minimap.top - gap };
   const width = Math.max(1, bounds.maxX - bounds.minX), depth = Math.max(1, bounds.maxZ - bounds.minZ);
-  const scaleOf = (room: Box) => Math.min(room.width / width, room.height / depth);
-  return scaleOf(beside) >= scaleOf(above) ? beside : above;
+  let best: Box = { left: 0, top: 0, width: right, height: size.height }, bestScale = -Infinity;
+  // Every way of clearing each cover, beside ones first so a tie keeps the base beside them.
+  for (let way = 0; way < 2 ** covers.length; way++) {
+    let left = 0, top = 0, bottom = size.height;
+    covers.forEach((cover, index) => {
+      if (!(way >> index & 1)) left = Math.max(left, cover.left + cover.width + gap);
+      else if (cover.top + cover.height / 2 < size.height / 2) top = Math.max(top, cover.top + cover.height + gap);
+      else bottom = Math.min(bottom, cover.top - gap);
+    });
+    const room: Box = { left, top, width: right - left, height: bottom - top };
+    const scale = Math.min(room.width / width, room.height / depth);
+    if (scale > bestScale) { best = room; bestScale = scale; }
+  }
+  return best;
+}
+
+/** The top left corner the page floats over the scene on a wide screen: the gate alarm while main is red, over the status card (GY-5120, GY-5331); on a phone it stacks under the scene. */
+export const statusCardOf = (scene: Element) => scene.closest('[data-map-scene]')?.parentElement?.querySelector('[data-map-corner]') ?? null;
+
+/** What covers the scene on the page, in `scene`'s own pixels: the minimap and the status card, each where it shows over the scene. */
+export function coversOf(scene: Element, minimap: Element | null | undefined): Box[] {
+  const here = scene.getBoundingClientRect();
+  if (!here.height) return [];
+  return [minimap, statusCardOf(scene)].flatMap(element => {
+    const rect = element?.getBoundingClientRect();
+    if (!rect?.height || rect.right <= here.left || rect.left >= here.right || rect.bottom <= here.top || rect.top >= here.bottom) return [];
+    return [{ left: rect.left - here.left, top: rect.top - here.top, width: rect.width, height: rect.height }];
+  });
 }
 
 /** The view, of `size`'s shape, that holds `bounds` with a margin inside `room`, centred there. */
@@ -461,7 +485,7 @@ export interface SceneProps {
   focus: number;
   /** The minimap's mark for where the camera looks, which the scene keeps at its target. */
   cameraMark?: { current: SVGGElement | null };
-  /** The minimap itself, in the corner bottom left: the base takes the room it leaves, and no label is placed over it. */
+  /** The minimap itself, in the corner bottom left: the base takes the room it and the status card leave, and no label is placed over either. */
   minimap?: { current: SVGSVGElement | null };
   /** GY-5118: whether anything may move — a flight glides and the base is alive; never under prefers-reduced-motion or while paused, when a flight jumps and nothing is drawn but on change. */
   motion: boolean;
