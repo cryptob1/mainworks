@@ -125,12 +125,13 @@ test('unit:verification-maps-in-prompts — worker and reviewer requests inline 
   assert.equal(reviewPrompt(repository, binding, undefined, undefined, undefined, undefined, undefined, null, null, { maps: parsed, paths: ['web/main.tsx'] }), plain);
 });
 
-test('unit:verification-maps-pinned — verification/master.md keeps the build-machine, lost-session and host-cause test entries within the 250-word map limit', async () => {
+test('unit:verification-maps-pinned — verification/master.md keeps the build-machine, lost-session, lease-expiry and host-cause test entries within the 250-word map limit', async () => {
   const { parseVerificationMap } = await maps();
   const text = readFileSync(join(root, 'verification/master.md'), 'utf8');
   assert.ok(parseVerificationMap('verification/master.md', text), 'verification/master.md parses with all four sections');
   assert.ok(text.includes('tests/reviews-run-on-a-build-machine.test.ts'), 'verification/master.md keeps the build-machine review test entry');
   assert.ok(text.includes('tests/lost-review-session-relaunched.test.ts'), 'verification/master.md keeps the lost-review-session relaunch test entry');
+  assert.ok(text.includes('tests/review-lease-expiry-relaunches.test.ts'), 'verification/master.md keeps the review-lease-expiry relaunch test entry');
   assert.ok(text.includes('tests/host-cause-files-upstream.test.ts'), 'verification/master.md keeps the host-cause-files-upstream entry on its batch gate line');
   assert.ok(docsWords(text) <= verificationMapWordLimit, `verification/master.md has ${docsWords(text)} words; the limit is ${verificationMapWordLimit}`);
 });
