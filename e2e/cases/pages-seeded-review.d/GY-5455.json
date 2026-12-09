@@ -1,0 +1,6 @@
+{
+  "kind": "command",
+  "name": "the seeded goal whose every change is served never says it waits for the deploy, in its row or on its page (GY-5455)",
+  "run": "npm run test:browser -- browser-tests/pages-seeded-review.spec.ts --grep \"seeded pages show their items\"",
+  "timeoutSeconds": 420
+}

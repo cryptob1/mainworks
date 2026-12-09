@@ -4,7 +4,7 @@ import { emptyRegistry, fleetView, foldObservation, proposedRuntimes } from '../
 import { costSummary } from '../src/model/token-costs';
 import { overviewBottleneck } from '../src/model/overview-bottleneck';
 import { flowAttention, flowNumbers, flowWindows, type FlowItem } from '../src/flow-numbers';
-import { NOW, boardWork, realDeliveredWork } from './ui-board';
+import { NOW, boardApi, boardWork, realDeliveredWork } from './ui-board';
 import { ownerBar, pillFits, pillWhole } from './status-pill';
 import { dashboardWork } from '../src/store/dashboard-snapshot';
 import { dashboardCounts } from '../src/model/dashboard-snapshot';
@@ -98,9 +98,22 @@ const seededPlanReview = {
 const releaseCheck = { since: iso(-47 * 60_000), startedAt: iso(-47 * 60_000), waitedMs: 0, step: "bisecting e2e:smoke over the batch's prefixes", failing: ['e2e:smoke'] };
 const releaseDelay = { releaseCheck, bottleneck: overviewBottleneck({ releaseCheck }, [], NOW) };
 
+// GY-5455: a goal whose every change is served — each verified in production by an environment release, which stands
+// where no served commit is known — and which no review has looked at yet. Its row and its page never say it waits for
+// the deploy: a review of it starts within the hour.
+const servedGoal = 'Orders arrive calm';
+const servedChanges = [310, 311].map(n => {
+  const template = realDeliveredWork()[0];
+  return { ...template, id: `00000000-0000-4000-9000-${String(n).padStart(12, '0')}`, key: `GY-${n}`, title: `Served change ${n - 309}`, goal: servedGoal,
+    releaseDeliveries: [{ environment: 'production', policyRevision: 1, releaseId: 'r1', releaseRevision: 1, generation: 1, verifiedAt: iso(-30 * minute), interval: { from: iso(-120 * minute), to: iso(0) } }] };
+});
+/** The seeded board with the goal's served changes, as `GET /api/work-snapshot` answers it. */
+const seededSnapshot = () => ({ ...boardApi('work-snapshot'), work: [...boardWork(), ...servedChanges] });
+
 // What each page shows from the seed; Setup and Help hold no list, so only their empty state is checked.
 const pages: [string, RegExp | null][] = [
   ['home', /Approve a spending cap/], ['work', /Cut the documentation to a short set/], ['item', /Cut the documentation to a short set/], ['lead', /Move sessions to Postgres/],
+  ['goals', /Orders arrive calm/],
   ['agents', /claude-a/], ['workers', /Export monthly reports as CSV/], ['costs', /\$\d/], ['setup', null], ['access', /Require browser token/], ['environments', /web · static site in dist/], ['guide', null],
 ];
 
@@ -139,10 +152,12 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
       console.log("pages-seeded-review: the browser refused the 3D Map's first renderer context");
     }
     const map = await seededMap();
-    const bar = ownerBar();
+    const bar = ownerBar(seededSnapshot);
     const ledger: unknown[] = [olderDecision];
     await openSignedIn(page, { board: true, hash: '', status: () => ({ ...bar.status(), project: { delivery }, setup: { lastReview: seededPlanReview }, ...releaseDelay }),
-      onRoute: (route, path, url, fallback) => path === 'events' && url.searchParams.has('kind') ? route.fulfill({ json: ledger }) : bar.onRoute(route, path, url, fallback),
+      // GY-5455: an opened goal's own read (view=closed) answers the seeded goal's changes too.
+      onRoute: (route, path, url, fallback) => path === 'events' && url.searchParams.has('kind') ? route.fulfill({ json: ledger })
+        : path === 'work-snapshot' && url.searchParams.has('view') ? route.fulfill({ json: seededSnapshot() }) : bar.onRoute(route, path, url, fallback),
       routes: { flow, 'agent-registry': fleetView(registry, NOW), costs, 'browser-access': { requireBrowserToken: false, envLocked: false, invitedTailnetUsers: ['alex@example.com'] }, architecture: map.architecture, 'architecture/overlays': map.overlays, 'typed-input': leadTyped } });
     await expect(page.getByRole('heading', { name: 'Work', level: 1 })).toBeVisible({ timeout: 15_000 });
     const found: string[] = [];
@@ -150,6 +165,16 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
     for (const [id, seeded] of targetPages) {
       await open(page, id);
       if (seeded) await expect(page.getByRole('main'), `${id} shows its seeded items`).toContainText(seeded);
+      if (id === 'goals') {
+        // GY-5455: the goal whose every change is served never says it waits for the deploy, in its row or on its page: a review starts within the hour.
+        const servedRow = page.locator(`.goal-row[data-goal="${servedGoal}"]`);
+        await expect(servedRow, `${id}: the served goal's row names the review it is owed`).toContainText('Goal review starts within the hour ›');
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${id}: the Goals list never scrolls sideways`).toBeLessThanOrEqual(0);
+        await servedRow.click();
+        const review = page.getByRole('region', { name: 'Goal review' });
+        await expect(review.locator('[data-fact="goal-review"]'), `${id}: the served goal's page says a review starts within the hour`).toHaveText('Goal review starts within the hour');
+        await expect(page.locator('main'), `${id}: a served goal never waits for the deploy`).not.toContainText('waits for the deploy');
+      }
       // GY-5369: at 1280 px and GY-5376: at 390 px the owner's real-sized figures reach the pill mid-view and it reads whole.
       if (viewport.width === 1280 || viewport.width === 390) await pillWhole(page, id, viewport.width);
       await expect(page.locator('main .empty'), `${id} is not in its empty state`).toHaveCount(0);
