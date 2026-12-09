@@ -22,6 +22,9 @@ const numbers = (list: FlowItem[], now: number) => {
   return { ...windows, attention: flowAttention(windows['24h']) };
 };
 
+/** The report in a read's answer: a read that says the flow is not measured fails the test that expected numbers. */
+const measured = (answer: FlowAnswer) => { assert.ok('asOf' in answer, 'the flow is not measured yet'); return answer; };
+
 test('unit:flow-readers-share-one-result — concurrent readers start one computation and none waits for it; once it lands every reader gets the stored numbers with their age, and Home shows it', async () => {
   const key = {};
   let computations = 0, release!: () => void;
@@ -30,7 +33,6 @@ test('unit:flow-readers-share-one-result — concurrent readers start one comput
     if (computations === 2) await new Promise<void>(resolve => { release = resolve; });
     return { at: now, work, flow: { ...numbers(items, now), items } };
   };
-  const measured = (answer: FlowAnswer) => { assert.ok('asOf' in answer, 'the flow is measured'); return answer; };
 
   // Five readers at once start one computation, and none of them waits for it: each is answered at once.
   const first = await Promise.all(Array.from({ length: 5 }, () => sharedFlow(key, t0, compute)));
@@ -69,4 +71,28 @@ test('unit:flow-readers-share-one-result — concurrent readers start one comput
   assert.match(html, /data-flow-attempts="true">[^<]*attempts an hour/);
   assert.match(html, /data-flow-yield="true">50% first pass/);
   assert.match(html, /data-flow-age="true">as of 30 s ago</);
+});
+
+// GY-5456: a computation that fails stores no report. No read waits on it or sees its error: reads say the flow is not measured, the
+// failure is named in the server's log, and the next read starts a new computation.
+test('unit:flow-readers-share-one-result — a computation that fails leaves no report: reads say the flow is not measured, the log names the failure, and the next read starts a new computation', async () => {
+  const key = {};
+  let computations = 0;
+  const compute = async (now: number) => {
+    computations++;
+    if (computations === 1) throw new Error('canceling statement due to statement timeout');
+    return { at: now, work, flow: { ...numbers(items, now), items } };
+  };
+  const errors: string[] = [], error = console.error;
+  console.error = (line: string) => { errors.push(line); };
+  try {
+    assert.deepEqual(await sharedFlow(key, t0, compute), flowUnmeasured);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(await sharedFlow(key, t0 + 1, compute), flowUnmeasured, 'nothing is stored after a failed computation');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(computations, 2, 'the next read started a new computation');
+    assert.deepEqual(errors, ['flow report failed: canceling statement due to statement timeout']);
+  } finally { console.error = error; }
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(measured(await sharedFlow(key, t0 + 2, compute)).ageSeconds, 0, 'the new computation\'s report is served');
 });
