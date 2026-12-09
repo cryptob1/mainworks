@@ -295,7 +295,8 @@ export function gateOutcomeReason(outcome: GateOutcome): string | null {
   return 'reason' in outcome ? outcome.reason : null;
 }
 
-function gatedCases(flight: GateRecord['inFlight']): Record<string, 'pass' | 'fail'> | null {
+/** The cases of a flight in progress as its outcome will record them: the first run's verdict, each re-run's where it answered; null before the first run settled. */
+export function gatedCases(flight: GateRecord['inFlight']): Record<string, 'pass' | 'fail'> | null {
   const first = flight?.checks && flight.results?.[stepKey(flight.tip, flight.checks)];
   if (!first) return null;
   const failed = first.length ? flight!.results![rerunKey(flight!.tip, first, flight!.checks!)] ?? first : [];
