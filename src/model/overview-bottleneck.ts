@@ -21,7 +21,7 @@ export interface Bottleneck {
   list: 'Awaiting release' | 'Held' | 'Queued' | 'Work';
   item: { id: string; key: string; title: string } | null;
   next: string;
-  /** GY-5503: a release that only waits or runs wakes the Lead once per this key (the tip under check), whatever the banner's wording. */
+  /** GY-5503: a release that only waits or runs wakes the Lead once per this key (the tip under check), whatever the banner's wording; GY-5601: a benched test machine once per host and bench end, whatever its probe time. */
   wakeKey?: string;
 }
 
@@ -85,8 +85,10 @@ export function overviewBottleneck(status: Status, work: readonly Work[], now: n
   if (!incident) return null;
   const item = list.find(entry => entry.id === incident.action?.item), worker = live(item);
   const host = status.hosts?.find(host => host.away && !host.update && incident.broke.startsWith(`Test machine ${host.host} `));
+  // GY-5601: a bench is keyed by its end, never by `at` (the machine's away time or last probe), so one bench wakes once while it stands.
+  const benchKey = incident.kind === 'machine-benched' && host?.bench ? { wakeKey: `${incidentNames['machine-benched']}:${host.host}:${host.bench.until}` } : {};
   return { title: incident.title ?? incidentNames[incident.kind], at: item?.stageEnteredAt ?? incident.at ?? (['machine-away', 'machine-benched'].includes(incident.kind) ? host?.since ?? host?.at ?? null : null),
-    owner: worker ? 'Builder' : ['accounts', 'login'].includes(incident.kind) ? 'Caretaker' : 'Lead', worker, count: open.length, list: 'Work', item: subject(item), next: incident.broke };
+    owner: worker ? 'Builder' : ['accounts', 'login'].includes(incident.kind) ? 'Caretaker' : 'Lead', worker, count: open.length, list: 'Work', item: subject(item), next: incident.broke, ...benchKey };
 }
 
 /** The banner's line: what stands and for how long (omitting the age when no timestamp is known). */
