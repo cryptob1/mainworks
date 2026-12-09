@@ -35,12 +35,12 @@ test('integration:deploy-serving-readers — a real deploy pass leaves the recor
   });
   try {
     const repository = 'owner/app';
-    const declaration = (healthUrl?: string) => JSON.stringify({
+    const appConfig = (healthUrl?: string) => JSON.stringify({
       ...(healthUrl ? { app: { healthUrl } } : {}),
       e2e: { serve: { command: 'node server.mjs', url: 'http://127.0.0.1:43911/' } },
       featureMap: [{ name: 'Ledger', url: '/ledger', traps: [] }],
     });
-    const { root } = await gitRepo({ label: 'deploy-serving-readers', files: { 'README.md': 'base\n', 'mainworks.json': declaration() } });
+    const { root } = await gitRepo({ label: 'deploy-serving-readers', files: { 'README.md': 'base\n', 'mainworks.json': appConfig() } });
     const base = git(root, 'rev-parse', 'HEAD');
     writeFileSync(join(root, 'README.md'), 'one more\n');
     git(root, 'commit', '-qam', 'one more');
@@ -73,7 +73,7 @@ test('integration:deploy-serving-readers — a real deploy pass leaves the recor
 
     // The app declares app.healthUrl and it answers main: it names the live commit over the deploy record.
     answer = main;
-    writeFileSync(join(root, 'mainworks.json'), declaration(`${url}/version`));
+    writeFileSync(join(root, 'mainworks.json'), appConfig(`${url}/version`));
     assert.equal(serving.healthUrlIn(root), `${url}/version`);
     const observed = await serving.observedServing(root);
     assert.deepEqual([observed?.commit, observed?.stale], [main, false]);
@@ -81,14 +81,14 @@ test('integration:deploy-serving-readers — a real deploy pass leaves the recor
     assert.deepEqual(await serving.liveRelease(root, base, main, [done(main)], read), { commit: main, waiting: [] });
 
     // The endpoint fails: no observation stands in for it, and the served commit is what remains.
-    writeFileSync(join(root, 'mainworks.json'), declaration(`${url}/down`));
+    writeFileSync(join(root, 'mainworks.json'), appConfig(`${url}/down`));
     assert.equal(await serving.observedServing(root), null);
     assert.equal(await serving.countedServing(root, base), base);
     // A git that fails reads as no main and no live commit, never as a guess.
     assert.deepEqual(await serving.readMainAndPending(root, 'main', base, failing), { main: null, pending: null });
     assert.equal(await serving.liveRelease(root, base, main, [done(main)], failing), null);
     assert.deepEqual(await serving.managedDeploy(repository, 'main', root, failing), { repository, configured: true, tip: base, at, main: null, pending: null });
-    assert.equal(await serving.configJsonAt(failing, main), declaration(), "a commit's declaration is read once, so a later git failure cannot change it");
+    assert.equal(await serving.configJsonAt(failing, main), appConfig(), "a commit's declaration is read once, so a later git failure cannot change it");
     await assert.rejects(serving.configJsonAt(failing, 'c'.repeat(40)), /git died/);
   } finally { await close(); }
 });
