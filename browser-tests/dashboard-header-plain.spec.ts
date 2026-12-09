@@ -162,7 +162,7 @@ async function serve(root: string, config: MasterConfig, ...requests: CaretakerR
 }
 
 for (const width of [1280, 390]) {
-  test(`e2e:dashboard-header-plain — GY-5436: the Caretaker count opens the faults the Caretaker filed in the last 24 h under their heading, filed or refused, without a reload; says none was filed with none; and says the faults were not read before the first status, at ${width}px`, async ({ page, context }) => {
+  test(`e2e:dashboard-header-plain — GY-5436: the Caretaker count opens the faults the Caretaker filed to Mainworks in the last 24 h under their heading, filed or refused, without a reload, and says none was filed with none at ${width}px`, async ({ page, context }) => {
     test.setTimeout(120_000);
     await page.setViewportSize({ width, height: 900 });
     // The checkout's declaration says how a head is served for an e2e proof, as a real one does: a fault filed carries one.
@@ -178,30 +178,12 @@ for (const width of [1280, 390]) {
     type Filed = { key: string; reportedBy?: string; title: string };
     const items = (plane: string, token: string) => fetch(`${plane}/api/work`, { headers: { Authorization: `Bearer ${token}` } }).then(response => response.json() as Promise<Filed[]>);
     try {
-      // GY-5436 AC-2: before the first status is read — here offline, every status read failing — nothing is known about the faults.
-      // The pill reads no count and no all-clear, and the list it opens says the faults were not read yet: no heading, no empty-state line.
-      let statusUnread = true;
-      await page.route('**/api/status', route => statusUnread ? route.abort('connectionrefused') : route.fallback());
       await openWork(page, url);
       const pill = page.locator('header.main-top-bar .caretaker-pill'), count = pill.locator('summary.caretaker-count');
       const panel = pill.locator('.caretaker-faults-panel');
       const filedPart = 'Filed to Mainworks · 24 h';
       const list = page.getByRole('list', { name: filedPart, exact: true }), rows = list.getByRole('listitem');
-      await expect(count, 'offline before the first status, the pill reads no count and no all-clear').toHaveText('Reconnecting…', { timeout: 15_000 });
-      await count.click();
-      await expect(panel).toHaveText('Faults not read yet');
-      await expect(panel.getByRole('heading')).toHaveCount(0);
-      await expect(panel.getByRole('list')).toHaveCount(0);
-      await rowReadsWhole(panel.locator('.caretaker-panel-line'), width);
-      // The status answers on a later poll, the list still open: it fills in where it stands, under its heading, with no click and no reload.
-      await page.evaluate(() => { (window as unknown as { kept: boolean }).kept = true; });
-      statusUnread = false;
-      await expect(count, 'once the first status is read the pill reports it').toHaveText(/Caretaker ✓ \d+ min ago/, { timeout: 15_000 });
-      await expect(panel).toHaveText(new RegExp(`^${filedPart}\\s*None filed to Mainworks in 24 h$`));
-      await expect(panel.getByRole('heading')).toHaveText([filedPart]);
-      expect(await page.evaluate(() => (window as unknown as { kept?: boolean }).kept), 'the page was not reloaded').toBe(true);
-      await count.click();
-      await expect(panel).toBeHidden();
+      await expect(count, 'with no fault the count is the quiet pill, and still opens its list').toHaveText(/Caretaker ✓ \d+ min ago/);
 
       // No fault was filed in 24 h and none is open here: the list opens, and the filed part says so under its heading.
       await count.click();
@@ -305,5 +287,49 @@ for (const width of [1280, 390]) {
       await count.click();
       await expect(panel).toBeHidden();
     } finally { await page.close(); await close(); await mainworks.close(); }
+  });
+}
+
+// GY-5436 AC-2: before the first status is read — offline, every status read failing — nothing is known about the faults. The pill
+// reads 'Reconnecting…' with no count and no all-clear, and the list it opens says the faults were not read yet: no heading, no
+// empty-state line. Once the status answers, the list still open, it fills in where it stands, with no click and no reload. The
+// page reports its own failed read (GY-5269), so what it then lists under 'Open here' is that one fault, the count the header
+// shows, under a filed part that says none was filed.
+for (const width of [1280, 390]) {
+  test(`e2e:dashboard-header-plain — GY-5436: offline before the first status is read, the Caretaker count opens a list that says the faults were not read yet, and it fills in once the status answers at ${width}px`, async ({ page, context }) => {
+    test.setTimeout(90_000);
+    await page.setViewportSize({ width, height: 900 });
+    const root = await repository();
+    const { url, close } = await plane(context, root);
+    try {
+      let offline = true;
+      await page.route('**/api/status', route => offline ? route.abort('connectionrefused') : route.fallback());
+      await openWork(page, url);
+      const pill = page.locator('header.main-top-bar .caretaker-pill'), count = pill.locator('summary.caretaker-count');
+      const panel = pill.locator('.caretaker-faults-panel');
+      await expect(count, 'offline before the first status, the pill reads no count and no all-clear').toHaveText('Reconnecting…', { timeout: 15_000 });
+      await count.click();
+      await expect(panel).toHaveText('Faults not read yet');
+      await expect(panel.getByRole('heading')).toHaveCount(0);
+      await expect(panel.getByRole('list')).toHaveCount(0);
+      await rowReadsWhole(panel.locator('.caretaker-panel-line'), width);
+      const box = (await panel.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `no sideways scroll at ${width} px`).toBe(true);
+
+      // The status answers on a later poll, the list still open: it fills in where it stands.
+      await page.evaluate(() => { (window as unknown as { kept: boolean }).kept = true; });
+      offline = false;
+      await expect(count, 'once the first status is read the pill counts the fault the page reported').toHaveText('Caretaker: 1 fault · 0 min ago', { timeout: 15_000 });
+      await expect(panel.getByRole('heading')).toHaveText(['Filed to Mainworks · 24 h', 'Open here']);
+      await expect(panel.locator('.caretaker-panel-line')).toHaveText('None filed to Mainworks in 24 h');
+      const here = page.getByRole('list', { name: 'Caretaker faults', exact: true }).getByRole('listitem');
+      await expect(here).toHaveCount(1);
+      await expect(here).toContainText('Dashboard read failed: GET /api/status did not answer');
+      await rowReadsWhole(here, width);
+      await expect(panel).not.toContainText(/No faults|Faults not read/);
+      expect(await page.evaluate(() => (window as unknown as { kept?: boolean }).kept), 'the page was not reloaded').toBe(true);
+    } finally { await page.close(); await close(); }
   });
 }

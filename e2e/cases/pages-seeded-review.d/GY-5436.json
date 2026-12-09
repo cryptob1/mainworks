@@ -1,6 +1,6 @@
 {
   "kind": "command",
-  "name": "the Caretaker count opens two seeded Caretaker faults, one filed and one refused, both rows readable at 1280 and 390 px (GY-5436)",
+  "name": "the Caretaker count opens two labelled parts over one fault filed to Mainworks, one refused and one open only here, every heading and row readable at 1280 and 390 px; with open faults and none filed it says none was filed to Mainworks and never that there are no faults (GY-5436)",
   "run": "npm run test:browser -- browser-tests/seeded/GY-5436.spec.ts",
   "timeoutSeconds": 300
 }
