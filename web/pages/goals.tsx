@@ -125,7 +125,7 @@ export interface FlowOutcome {
   figures: string[];
   /** Such as 'target 70%' or 'target under 1.5'. */
   target: string;
-  /** Per window, each cause that sent work back with its count, largest first, such as 'Product review 9'; empty where nothing did. */
+  /** Per window, each cause that sent work back with its count, largest first (equal counts keep the flow's order), such as 'Product review 9'; empty where nothing did. */
   sentBack: string[][];
 }
 
