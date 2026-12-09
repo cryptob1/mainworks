@@ -24,7 +24,7 @@ test('e2e:pages-seeded-review — command palette click-to-run, open item preser
   // All 7 destinations rank ahead of matching task titles (seeded board has GY-22 "Show the delivery date…" and GY-15 "Add dark mode to settings").
   await page.keyboard.press('Control+k');
   await expect(palette).toBeVisible();
-  for (const destination of ['Overview', 'Work', 'Goals', 'Delivery', 'Map', 'Lead', 'Settings']) {
+  for (const destination of ['Overview', 'Work', 'Milestones', 'Delivery', 'Map', 'Lead', 'Settings']) {
     await search.fill(destination);
     await expect(options.first(), `${destination} ranks first in Command Palette`).toContainText(destination);
     await expect(options.first(), `${destination} is a navigation command`).toContainText('Go');
@@ -62,7 +62,7 @@ test('e2e:pages-seeded-review — command palette click-to-run, open item preser
   await expect(page.getByRole('region', { name: 'Changes by state' })).toBeVisible({ timeout: 15_000 });
   await page.keyboard.press('g');
   await page.keyboard.press('g');
-  await expect(page.getByRole('heading', { name: 'Goals', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('heading', { name: 'Milestones', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
   await page.keyboard.press('g');
   await page.keyboard.press('d');
   await expect(page.getByRole('heading', { name: 'Delivery', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });

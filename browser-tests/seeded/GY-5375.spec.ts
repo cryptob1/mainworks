@@ -15,7 +15,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     await openSignedIn(page, { board: true, hash: '#goals', routes: goal.routes });
     await expectGoalTitlesRead(page, viewport.width, 'on load');
     goal.moveOn();
-    await expect(page.getByRole('region', { name: 'Goal items' }).locator('.goal-row .muted').first()).toContainText('In review', { timeout: 15_000 });
+    await expect(page.getByRole('region', { name: 'Milestone items' }).locator('.goal-row .muted').first()).toContainText('In review', { timeout: 15_000 });
     await expectGoalTitlesRead(page, viewport.width, 'after a live update');
   });
 }

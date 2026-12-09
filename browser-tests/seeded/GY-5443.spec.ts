@@ -9,7 +9,7 @@ import { open } from './seed';
 // reads answered about 8 s late, and the dashboard read its snapshot only after the status read, so the owner waited
 // for both. Here each first read answers 8 s late, at every width the walk opens.
 for (const { width, height } of qaViewports) {
-  test(`e2e:pages-seeded-review — a signed-in owner opening Goals at ${width} px on a live-paced install is past the sign-in screen within the walk's 15 s`, async ({ page }) => {
+  test(`e2e:pages-seeded-review — a signed-in owner opening Milestones at ${width} px on a live-paced install is past the sign-in screen within the walk's 15 s`, async ({ page }) => {
     test.setTimeout(60_000);
     await page.setViewportSize({ width, height });
     await installApiFixture(page, { board: true, routes: longGoalBoard().routes, onRoute: async (route, path, url, fallback) => {
@@ -18,7 +18,7 @@ for (const { width, height } of qaViewports) {
     } });
     await page.addInitScript(token => localStorage.setItem('graphyard-token', token), FIXTURE_TOKEN);
     await page.goto('/#goals');
-    await expect(page.getByRole('heading', { name: 'Goals', exact: true, level: 1 }), `Goals is past the sign-in screen within the walk's 15 s at ${width} px`).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('heading', { name: 'Milestones', exact: true, level: 1 }), `Milestones is past the sign-in screen within the walk's 15 s at ${width} px`).toBeVisible({ timeout: 15_000 });
     await open(page, 'goals');
   });
 }

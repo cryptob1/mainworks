@@ -40,11 +40,11 @@ test('e2e:pages-seeded-review — GY-5428: with two of a goal\'s three merges pa
       return route.fulfill({ json: { work, counts, jobs: [], now: iso(0) } });
     } });
     await page.locator(`.goal-row[data-goal="${goal}"]`).click();
-    const facts = page.getByRole('region', { name: 'Goal', exact: true });
-    await expect(facts.locator('[data-fact="verified"]'), 'the Goal page counts the one merge the served commit holds').toHaveText('1 of 3 changes', { timeout: 15_000 });
+    const facts = page.getByRole('region', { name: 'Milestone', exact: true });
+    await expect(facts.locator('[data-fact="verified"]'), 'the Milestone page counts the one merge the served commit holds').toHaveText('1 of 3 changes', { timeout: 15_000 });
     await expect(facts.locator('[data-fact="outcome"]'), 'the Outcome check is not Met while two merges wait').toHaveText('1 of 3 live');
-    await expect(page.getByRole('region', { name: 'Goal items' }).locator(`[data-item="GY-300"]`)).toContainText(/Live · \d/);
-    await expect(page.getByRole('region', { name: 'Goal items' }).locator(`[data-item="GY-302"]`)).toContainText(/Merged, not live yet · \d/);
+    await expect(page.getByRole('region', { name: 'Milestone items' }).locator(`[data-item="GY-300"]`)).toContainText(/Live · \d/);
+    await expect(page.getByRole('region', { name: 'Milestone items' }).locator(`[data-item="GY-302"]`)).toContainText(/Merged, not live yet · \d/);
     const counted = /(\d+) of (\d+) changes/.exec((await facts.locator('[data-fact="verified"]').textContent()) ?? '')!;
     await page.evaluate(() => { location.hash = 'releases'; });
     const onMain = page.getByLabel('Merged on main', { exact: true });
