@@ -64,7 +64,8 @@ async function baseFailureScope(git: Git, tip: string, tests: readonly string[])
 }
 
 const scopes = new Map<string, Set<string>>();
-async function scopeOf(git: Git, tip: string, files: readonly string[]) {
+/** The failing tests `files` at `tip` and every file the dependency map links to them, cached per tip and files. */
+export async function scopeOf(git: Git, tip: string, files: readonly string[]) {
   const key = `${tip}:${files.join(',')}`;
   if (!scopes.has(key)) { if (scopes.size >= 8) scopes.clear(); scopes.set(key, await baseFailureScope(git, tip, files)); }
   return scopes.get(key)!;
