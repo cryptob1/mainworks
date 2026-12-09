@@ -808,17 +808,17 @@ test('e2e:ui-lead — GY-5320: Lead Conversation shows compact Plan review summa
         label: 'completed goal',
         at: new Date(serverNow.getTime() - 25 * minute).toISOString(),
         age: /2[56]m ago/,
-        short: 'Goal "Readable map" finished',
-        cause: 'Goal "Readable map" is done: its last item GY-42 merged. Review the plan: check what shipped against the goal\'s outcome, close stale items, and file what the goal still needs or set the next goal.',
-        detailText: 'check what shipped against the goal\'s outcome',
+        short: 'Milestone "Readable map" finished',
+        cause: 'Milestone "Readable map" is done: its last item GY-42 merged. Review the plan: check what shipped against the milestone\'s outcome, close stale items, and file what the milestone still needs or set the next milestone.',
+        detailText: 'check what shipped against the milestone\'s outcome',
       },
       {
         label: 'stalled goal',
         at: new Date(serverNow.getTime() - 2 * hour).toISOString(),
         age: /2h( 1m)? ago/,
-        short: 'Goal "Quiet alerts" stalled (2 open)',
-        cause: `Goal "Quiet alerts" has 2 open item(s) and none could move since ${new Date(serverNow.getTime() - 3 * hour).toISOString()}: each is held, blocked or waits on an unfinished item. Review the plan: unblock, split, reorder or drop items so the goal moves.`,
-        detailText: 'unblock, split, reorder or drop items so the goal moves',
+        short: 'Milestone "Quiet alerts" stalled (2 open)',
+        cause: `Milestone "Quiet alerts" has 2 open item(s) and none could move since ${new Date(serverNow.getTime() - 3 * hour).toISOString()}: each is held, blocked or waits on an unfinished item. Review the plan: unblock, split, reorder or drop items so the milestone moves.`,
+        detailText: 'unblock, split, reorder or drop items so the milestone moves',
       },
       {
         label: 'reactive-fix spike',
@@ -924,7 +924,7 @@ test('e2e:ui-lead — GY-5425: the Lead page shows goal velocity beside the reac
     const line = page.locator('[data-goal-velocity]');
     await expect(conversation).toBeVisible(settled);
     // A project with no merges: the line says so, not a blank or a zero.
-    await expect(line).toHaveText('No goal merges yet', { timeout: 20_000 });
+    await expect(line).toHaveText('No milestone merges yet', { timeout: 20_000 });
 
     const goal = 'Faster trials', now = (await serverNow()).getTime();
     // Firefighting: a fault repair with a goal. Then a merge with no goal. Neither is goal work; the repair is the day's reactive fix.
@@ -935,7 +935,7 @@ test('e2e:ui-lead — GY-5425: the Lead page shows goal velocity beside the reac
     await merge(now, { goal, dependencies: [first.key] }, hour);
     await merge(now, { goal }, 0);
     forgetFlow(engine.store); // the server reads flow at most once a minute; the page's own poll reads again
-    await expect(line, 'the line reads the day\'s merges').toHaveText('Goal work: 3 merges/day · 3 h chain lead time · 20% reactive fixes', { timeout: 30_000 });
+    await expect(line, 'the line reads the day\'s merges').toHaveText('Milestone work: 3 merges/day · 3 h chain lead time · 20% reactive fixes', { timeout: 30_000 });
     // Whole, on screen, above the composer, at both widths, with no sideways scroll.
     for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
       await page.setViewportSize(viewport);
@@ -954,36 +954,36 @@ test('e2e:ui-lead — GY-5425: the Lead page shows goal velocity beside the reac
     // page's next read (the median of 0, 30, 180 and 240 minutes is 30), with no reload.
     await merge((await serverNow()).getTime(), { goal }, 0, 30 * minute);
     forgetFlow(engine.store);
-    await expect(line, 'the line follows a merge without a reload').toHaveText('Goal work: 4 merges/day · 30 min chain lead time · 17% reactive fixes', { timeout: 30_000 });
+    await expect(line, 'the line follows a merge without a reload').toHaveText('Milestone work: 4 merges/day · 30 min chain lead time · 17% reactive fixes', { timeout: 30_000 });
 
     // A failed read keeps the last value and says how old it is, as an ordinary line, not an error block.
     flowRead = 'aged'; await flowAnswered();
     expect(await line.innerText(), 'a good read, however old, shows its value alone').not.toMatch(/ago$/);
     flowRead = 'fail';
-    await expect(line, 'a failed read keeps the last value with its age').toHaveText(/^Goal work: 4 merges\/day · 30 min chain lead time · 17% reactive fixes · [34]m ago$/, { timeout: 30_000 });
+    await expect(line, 'a failed read keeps the last value with its age').toHaveText(/^Milestone work: 4 merges\/day · 30 min chain lead time · 17% reactive fixes · [34]m ago$/, { timeout: 30_000 });
     await expect(conversation.locator('[role="alert"]'), 'a failed flow read raises no error block').toHaveCount(0);
     expect(await line.getAttribute('role'), 'the line is not an alert').not.toBe('alert');
     // The next good read drops the age.
     flowRead = 'pass';
-    await expect(line, 'a good read drops the age').toHaveText('Goal work: 4 merges/day · 30 min chain lead time · 17% reactive fixes', { timeout: 30_000 });
+    await expect(line, 'a good read drops the age').toHaveText('Milestone work: 4 merges/day · 30 min chain lead time · 17% reactive fixes', { timeout: 30_000 });
 
     // A first read that fails has no value to keep: one line says it is retrying, and the next read fills it in.
     // Sign-in clears the hash and the Map is home, so the reload keeps the Lead in the address.
     flowRead = 'fail';
     await page.evaluate(() => { location.hash = 'lead'; });
     await page.reload();
-    await expect(line, 'a failed first read').toHaveText('Goal merges could not be read; retrying.', { timeout: 20_000 });
+    await expect(line, 'a failed first read').toHaveText('Milestone merges could not be read; retrying.', { timeout: 20_000 });
     expect(await page.locator('[role="alert"]:visible').count(), 'a failed first read raises no error block').toBe(0);
     flowRead = 'pass';
-    await expect(line, 'the retry fills the line in').toHaveText('Goal work: 4 merges/day · 30 min chain lead time · 17% reactive fixes', { timeout: 30_000 });
+    await expect(line, 'the retry fills the line in').toHaveText('Milestone work: 4 merges/day · 30 min chain lead time · 17% reactive fixes', { timeout: 30_000 });
 
     // GY-5456: a server that has not measured the flow yet answered the read: the line says so, never that the read failed, and the next read fills it in.
     flowRead = 'unmeasured';
     await page.reload();
-    await expect(line, 'a first read before the server has measured the flow').toHaveText('Goal merges not measured yet', { timeout: 20_000 });
+    await expect(line, 'a first read before the server has measured the flow').toHaveText('Milestone merges not measured yet', { timeout: 20_000 });
     await expect(line).not.toContainText('could not be read');
     flowRead = 'pass';
-    await expect(line, 'the next read fills the line in').toHaveText('Goal work: 4 merges/day · 30 min chain lead time · 17% reactive fixes', { timeout: 30_000 });
+    await expect(line, 'the next read fills the line in').toHaveText('Milestone work: 4 merges/day · 30 min chain lead time · 17% reactive fixes', { timeout: 30_000 });
   } finally {
     setRepositoryPolicy(policy);
     await page.close();
