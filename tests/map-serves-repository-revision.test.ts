@@ -15,7 +15,7 @@ import { runCycle } from '../src/daemon/cycle.js';
 import type { ArchitectureEffects, GraphPost } from '../src/daemon/architecture-step.js';
 import { loopConfig, loopEffects, loopState } from './helpers/loop-fixture.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
-import { mapEmptyMessage, mapHeaderLabel, mapReadErrorDetail } from '../web/pages/map.js';
+import { mapEmptyMessage, mapHeaderLabel, mapReadErrorDetail } from '../web/pages/map-labels.js';
 import type { Principal } from '../src/model.js';
 
 // GY-5057:

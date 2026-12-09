@@ -42,7 +42,7 @@ import TaskKey from '../components/task-key';
 import { RequestCard } from './human-requests';
 import type { Dashboard } from './dashboard';
 import type { ItemPreview, ItemPreviewState } from '../../src/project-previews';
-import { buildingForItem } from './map';
+import { buildingForItem } from './map-labels';
 import type { Knowledge } from '../../src/architecture/knowledge';
 
 const marker: Record<string, { symbol: string; word: string; tone: string }> = {
