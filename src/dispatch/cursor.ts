@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { readEnvironmentLog, type EnvironmentLog } from '../master/environments.js';
 import { type MasterConfig } from '../master/profiles.js';
 import { requestAttemptLimit } from '../producer.js';
+import { leadLoadReadingsKept } from '../flow-numbers.js';
 /** Keep status summaries readable; persisted strings have no length cap. */
 export const launchWaitLimit = 50;
 export const cursorTextLimit = 500, capacityReasonLimit = 1000, dispatchFailureReasonLimit = 300, closureFailureReasonLimit = 300;
@@ -107,6 +108,8 @@ export const dispatchCursorSchema = z.object({
    * the second consecutive miss survives a restart of the loop, as the handle misses do.
    */
   registryMisses: z.record(z.string(), z.string()).default({}),
+  /** GY-5574: the Lead machine's 1-minute load and core count, read once a minute for 24 hours; the flow numbers summarise them. */
+  leadLoad: z.array(z.object({ at: z.string(), load: z.number().min(0), cores: z.number().int().min(1) }).strict()).max(leadLoadReadingsKept).default([]),
   /**
    * What launches last observed about each agent account and the launches that skipped an account,
    * with the reason. Read from the environment log beside the cursor, which every launcher writes;

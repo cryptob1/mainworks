@@ -12,6 +12,8 @@ import { MoreDetails, PageHeader } from '../components/page-layout';
 import ProductPage from './product';
 import { SreActionList } from '../components/sre-actions';
 import type { SreActionsView } from '../../src/server/routes/sre-actions';
+import { leadLoadText, type LeadLoad } from '../../src/flow-numbers';
+import { flowReport } from '../flow';
 import { deliveredEntries, queuedLines, readQueue, shownHistory, writeQueue, type QueuedMessage } from '../lead-queue';
 import { goalOrder, leadFeed, ledgerKinds, typedWords, type FeedDecision, type FeedRepair, type LeadEntry, type HeldRow, type LedgerRow, type NotMovingRow, type RegistryRow, type TypedLine } from '../lead-feed';
 
@@ -146,6 +148,7 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
   const [notMoving, setNotMoving] = useState<NotMovingRow[]>([]);
   const [heldFromApi, setHeldFromApi] = useState<HeldRow[]>([]);
   const [sre, setSre] = useState<SreActionsView | null>(null);
+  const [load, setLoad] = useState<{ '6h'?: LeadLoad | null; '24h'?: LeadLoad | null } | null>(null);
   const [tab, setTab] = useState<MasterTab>(() => masterTabFromHash(typeof location === 'undefined' ? '' : location.hash));
   const [draft, setDraft] = useState('');
   const [boxNote, setBoxNote] = useState('');
@@ -163,8 +166,10 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
     return () => removeEventListener('hashchange', onHash);
   }, []);
   const refreshTyped = () => { void api('typed-input').then(body => setTyped(body.typed ?? []), () => {}); };
-  const load = () => {
+  const read = () => {
     refreshTyped();
+    // GY-5574: the Lead machine's load against its cores over 6 and 24 hours, from the flow numbers.
+    void flowReport(api).then(flow => setLoad({ '6h': flow['6h'].leadLoad, '24h': flow['24h'].leadLoad }), () => {});
     // `view=rows` answers with the bare event array (src/events-history.ts), not an envelope.
     void api(`events?kind=${ledgerKinds.join(',')}&payload=details&order=desc&limit=60&view=rows`).then(body => { setLedger(Array.isArray(body) ? body : []); setLedgerLoaded(true); }, () => {});
     void api('sre-actions').then(body => setSre(Array.isArray(body?.actions) ? body : null), () => {});
@@ -176,7 +181,7 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
     return api('master/messages').then(body => { setMessages(body.messages ?? []); setMessagesLoaded(true); }, () => { setMessagesLoaded(true); });
   };
   useEffect(() => {
-    const poll = () => { void load(); };
+    const poll = () => { void read(); };
     poll(); const timer = setInterval(poll, 15_000);
     return () => { clearInterval(timer); };
   }, [token]);
@@ -307,7 +312,7 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
     if (!entry.undo || busy) return;
     if (entry.undo.target === 'work') await action(entry.undo.workId, entry.undo.command, entry.undo.data);
     else await api('agent-registry/roles', entry.undo.body).then(() => setBoxNote(''), (error: unknown) => setBoxNote(`Not undone: ${error instanceof Error ? error.message : error}`));
-    void load();
+    void read();
   };
   const running = missing && pane.session?.state !== 'absent' ? runningStatus(status?.setup?.leadAttachedAt, now) : null;
   const line = missing && unattachedLong ? unattachedStatus(status?.setup?.leadAttachedAt, now) : running ?? leadStatus(pane, now);
@@ -439,6 +444,9 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
         {!reviewIsLatest && planReview}
         {summaryList('Not moving', 'data-not-moving', stalled, row => `${row.stage}, ${(row as NotMovingRow).owner === 'nobody' ? 'no owner' : (row as NotMovingRow).owner}`)}
         {summaryList('Held', 'data-held', held, () => 'held')}
+        {(load?.['6h'] || load?.['24h']) && <p className="lead-summary lead-load muted" data-lead-load>
+          {`Lead machine load: ${(['6h', '24h'] as const).flatMap(window => leadLoadText(load[window]) ? [`${leadLoadText(load[window])} over ${window === '6h' ? 6 : 24} hours`] : []).join('; ')}.`}
+        </p>}
         {/* GY-5170: the SRE's latest five actions as brief lines; History keeps the full lines with each reason. */}
         <SreActionList view={sre} now={now} brief/>
         {typeof status?.setup?.stallAlarm === 'string' && <MoreDetails className="lead-summary" summary="Status details"><p>{status.setup.stallAlarm}</p></MoreDetails>}
