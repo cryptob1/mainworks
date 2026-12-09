@@ -20,6 +20,7 @@ import { tallyLeftovers } from './leftovers.js';
 import { earlyExitKey, silentLaunchMs, workerLaunchHealth } from './worker-launch-health.js';
 import { closePane, iso, recordAction, tryNote } from './cycle-actions.js';
 import { reclaimHostLeftovers, reclaimWorktrees } from './cycle-reclaim.js';
+import { sharedRegistryRead } from './cycle-dispatch.js';
 import type { Cycle } from './cycle.js';
 
 const sessionEpoch = (session: { id: string; epoch?: number | null }) => session.epoch ?? Number(/:(\d+)$/.exec(session.id)?.[1]);
@@ -64,7 +65,8 @@ export async function closeStep(cycle: Cycle) {
   } } };
   const { config, state, effects, snapshot, clock } = cycle;
   for (const item of snapshot.work) if (item.stage === 'done') delete state.actions[earlyExitKey(item)];
-  const registry = effects.registry ? await trackPlane(() => effects.registry!()).catch(() => null) : null;
+  const registryRead = sharedRegistryRead(cycle);
+  const registry = registryRead ? trackPlane(() => registryRead).catch(() => null) : Promise.resolve(null);
   // Close ended, failed-launch, or attempt-bound sessions and record worktree progress on live ones (GY-2961).
   await Promise.all(snapshot.work.flatMap(item => (item.sessions ?? []).map(async session => {
     const here = session.host === config.hostId, key = `close:${item.id}:${session.id}`;
@@ -129,8 +131,9 @@ export async function closeStep(cycle: Cycle) {
       session.updatedAt = iso(clock);
     } catch { /* the reading stands for the next cycle */ }
     // GY-5494: a session whose account turned unusable ends now, so its lease and Builder slot go to a launch that can work.
-    const account = space && registry ? (await Promise.resolve(effects.workerRunRecord?.(session, space.path)).catch(() => null))?.account : null;
-    const unusable = account ? unusableAccount(registry!.accounts.find(entry => entry.name === account), session.runtimeStartedAt ?? session.startedAt, clock) : null;
+    const fleet = space ? await registry : null;
+    const account = fleet ? (await Promise.resolve(effects.workerRunRecord?.(session, space!.path)).catch(() => null))?.account : null;
+    const unusable = account ? unusableAccount(fleet!.accounts.find(entry => entry.name === account), session.runtimeStartedAt ?? session.startedAt, clock) : null;
     const age = clock - Date.parse(claimedAt), ceiling = attemptCeilingMs(config.run);
     if (!unusable && (age < attemptProgressWindowMs || (age < ceiling && (changed || attemptProgressFresh(item, epoch, session.principal, claimedAt, clock))))) return;
     const why = unusable ?? (age >= ceiling
@@ -149,7 +152,8 @@ export async function closeStep(cycle: Cycle) {
   })));
   // GY-3346: end live registry sessions recorded on another host so their role slots return before dispatch.
   if (!planeUnreachable && effects.registry && effects.endRegistrySession) {
-    for (const session of liveSessions({ sessions: registry?.sessions ?? [] })) {
+    const fleet = await registry;
+    for (const session of liveSessions({ sessions: fleet?.sessions ?? [] })) {
       if (planeUnreachable) break;
       if (session.host === config.hostId) continue;
       await tryNote(cycle, `close:registry:${session.id}`, 'close', session.work, async () => {
