@@ -1,6 +1,6 @@
 {
   "kind": "command",
   "name": "with two of a goal's three merges past the served commit, the Goal page and Delivery agree on how many changes wait for release (GY-5428)",
-  "run": "npm run test:browser -- browser-tests/pages-seeded-review.spec.ts --grep GY-5428",
+  "run": "npm run test:browser -- browser-tests/seeded/GY-5428.spec.ts --grep GY-5428",
   "timeoutSeconds": 300
 }
