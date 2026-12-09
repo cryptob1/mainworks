@@ -885,7 +885,7 @@ test('unit:loop-step-bounded — a slow control plane costs the close step close
     endAttemptBound: async () => ({ state: 'not-applicable', detail: 'no worktree' }),
     recordSession: async (_item, handle) => { records.push(`${handle.id}:${handle.state}`); lock = lock.then(() => new Promise<void>(resolve => holdMs ? setTimeout(resolve, holdMs) : resolve())); await lock; return {}; },
     // A registry session recorded on another host, which the close step ends once it reads the registry.
-    registry: () => Promise.resolve({ runtimes: [], accounts: [], roles: [{ name: 'worker', concurrency: 4 }], sessions: [{ id: 'foreign-1', role: 'worker', host: 'machine-b', work: 'GY-1', principal: 'w9', account: 'a', runtime: 'claude', selectedAt: claimedAt }] }),
+    registry: () => Promise.resolve({ runtimes: [], accounts: [], roles: [{ name: 'worker', accounts: [], concurrency: 4 }], sessions: [{ id: 'foreign-1', role: 'worker', account: 'a', runtime: 'claude', model: 'm', host: 'machine-b', work: 'GY-1', principal: 'w9', selectedAt: claimedAt, selectedBy: 'lead', reason: 'dispatch', skipped: [], endedAt: null, endReason: null }] }),
     endRegistrySession: async id => { endedRegistry.push(id); },
   });
   const state = loopState(config), launcher = new Launcher(), lines: string[] = [];
