@@ -60,3 +60,22 @@ test('unit:e2e-pages-seeded-review-pinned — each page\'s snapshot read is file
   assert.equal(suite.code, 0, output);
   assert.match(suite.stdout, /\b1 passed\b/, output);
 });
+
+// GY-5508: it failed the same way again on 6ee48111dc48, after GY-5398 and GY-5405, at every 3D Map the run opened. The Map
+// stays in 2D for good in one case left: the 3D scene's code (a chunk of the bundle, loaded as the Map opens) failing to load.
+// The Map marked 3D failed and asked the owner to reload, so the seeded Map never came in 3D. A failed load is now one more
+// refusal: the Map asks again each second, loads the scene afresh, and returns to 3D once it loads. The injected condition,
+// through a seam in the spec: the scene's code fails to load once; every later fetch is the server's own answer. Neither the
+// host nor any wait bound changes.
+test('unit:e2e-pages-seeded-review-pinned — the 3D Map comes once its scene\'s code failed to load', async () => {
+  const suite = await runTests({
+    browser: true,
+    args: ['browser-tests/seeded/GY-3714.spec.ts', '--grep', 'plainly at 1440 px', '--reporter=line'],
+    environment: { ...process.env, PAGES_SEEDED_REVIEW_SCENE_CHUNK_FAILS: '1' },
+    stdio: 'pipe',
+  });
+  const output = `${suite.stdout}\n${suite.stderr}`;
+  assert.match(output, /the 3D Map's code failed to load once/, `seam must be active:\n${output}`);
+  assert.equal(suite.code, 0, output);
+  assert.match(suite.stdout, /\b1 passed\b/, output);
+});

@@ -1,16 +1,17 @@
 import { useState, type ButtonHTMLAttributes, type CSSProperties, type Ref } from 'react';
-import { FACTORY_ID, LINE_STATIONS, type HoverCard, type LineStation } from './map-town';
+import { FACTORY_ID, LINE_STATIONS, type HoverCard, type StationCounts } from './map-town';
 import type { MergeTrain } from './map-live';
 
 /**
  * What the 3D scene and the 2D view both draw on the page: the factory's board and the hover card.
  */
 
-/** The factory's board: the line's name and total, and the count at each of its stations. The page lays the six out, so they never pile up whatever the zoom; both views place it under the Map's one rule for labels (AC-4). */
-export function FactoryBoard({ lineTotal, stations, ref, ...rest }: { lineTotal: number; stations: Record<LineStation, number>; ref?: Ref<HTMLButtonElement> } & ButtonHTMLAttributes<HTMLButtonElement>) {
+/** The factory's board: the line's name and total, and the count at each of its stations (GY-5459: and Held, only while a reverted dependency holds something back). The page lays the six out, so they never pile up whatever the zoom; both views place it under the Map's one rule for labels (AC-4). */
+export function FactoryBoard({ lineTotal, stations, ref, ...rest }: { lineTotal: number; stations: StationCounts; ref?: Ref<HTMLButtonElement> } & ButtonHTMLAttributes<HTMLButtonElement>) {
   return <button type="button" {...rest} ref={ref} className="map-tag map-board" data-tag="factory" data-tag-id={FACTORY_ID} data-factory="true" data-building={FACTORY_ID} aria-label="The Mainworks line">
     <strong>Mainworks line · {lineTotal}</strong>
-    <span className="map-stations">{LINE_STATIONS.map(station => <span key={station} data-station-count={station}>{station} {stations[station]}</span>)}</span>
+    <span className="map-stations">{LINE_STATIONS.map(station => <span key={station} data-station-count={station}>{station} {stations[station]}</span>)}
+      {stations.Held > 0 && <span data-station-count="Held">Held {stations.Held}</span>}</span>
   </button>;
 }
 

@@ -1,12 +1,14 @@
 import './work.css';
 import { useEffect, useState, type ReactNode } from 'react';
 import { isClosed, type Work } from '../../src/model';
+import { relandHolds } from '../../src/model/board';
 import { mergedAt, releasedAt, timedGroups, type BoardItem, type Group } from '../groups';
 import { releaseView } from '../../src/model/release';
 import { assignment } from '../../src/model/assignment';
 import { formatDuration } from '../../src/model/duration';
 import { CandidatePr, CandidateSha } from '../candidate';
 import TaskKey from '../components/task-key';
+import HoldReason from '../components/hold-reason';
 import { stepHeld } from '../../src/model/pr-steps';
 import { Agent, BuildLine, failedTrial } from '../fun';
 import Term from '../components/term';
@@ -33,7 +35,7 @@ const inFilter: Record<WorkFilter, (row: Row) => boolean> = {
 const order: Record<Group, number> = { blocked: 0, 'needs-you': 1, moving: 2, 'up-next': 3, backlog: 4, shipped: 5 };
 const rowOrder = (row: Row) => row.blocked ? 0 : order[row.group === 'blocked' ? 'moving' : row.group];
 
-interface Row { item: Work; group: Group; entry?: BoardItem; today: boolean; state: string; blocked: boolean }
+interface Row { item: Work; group: Group; entry?: BoardItem; today: boolean; state: string; blocked: boolean; held?: string }
 
 const minutes = (from: number, now: number) => formatDuration((now - from) / 60000);
 
@@ -162,10 +164,12 @@ export function WorkList({ work, counts: totals, board, status, query, setQuery,
   const delivered = work.filter(item => item.stage === 'done' && !isClosed(item) && !!(item.delivery?.mergedAt ?? item.observation?.mergedAt));
   // GY-3452: shipped means live: the live commit contains it (status `live`), else the release was observed serving it.
   const liveWaiting = typeof status?.live?.commit === 'string' && Array.isArray(status.live.waiting) ? new Set<string>(status.live.waiting) : null;
+  // GY-5459: the board names each head a reverted dependency keeps out of the merge queue.
+  const holds = relandHolds(board);
   const makeRow = (item: Work, group: Group, today: boolean, entry?: BoardItem): Row => {
     const live = group === 'shipped' && (liveWaiting ? !liveWaiting.has(item.key) : releasedAt(item, release) !== null);
-    const { blocked, label } = workState(item, group, now, { live, queued: Boolean(entry?.queue) });
-    return { item, group, entry, today, state: label, blocked };
+    const { blocked, label, held } = workState(item, group, now, { live, queued: Boolean(entry?.queue), held: holds.get(item.id) });
+    return { item, group, entry, today, state: label, blocked, held };
   };
   const rows: Row[] = [
     ...(board ? Object.values(board.groups).flat() : []).flatMap(entry => byId.has(entry.id) ? [makeRow(byId.get(entry.id)!, entry.group as Group, false, entry)] : []),
@@ -204,19 +208,19 @@ export function WorkList({ work, counts: totals, board, status, query, setQuery,
   const table = (list: Row[]) => <><h2>Tasks</h2><table className={`sessions-table work-table${showPr ? '' : ' no-pr'}`}>
     <thead><tr><th scope="col">State</th><th scope="col">Task</th><th scope="col">Now</th><th scope="col">Builder</th>{showPr && <th scope="col"><Term term="pull request" focusable={false}>PR</Term></th>}</tr></thead>
     <tbody>{list.map(row => {
-      const { item, group, entry, state, blocked } = row;
+      const { item, group, entry, state, blocked, held: holdKey } = row;
       const since = group === 'shipped' ? mergedAt(item)
         : item.hold && item.heldAt && Number.isFinite(Date.parse(item.heldAt)) ? Date.parse(item.heldAt)
         : Date.parse(entry?.since ?? item.stageEnteredAt);
       // Moving and blocked rows carry their step's clock, marked overdue past the one threshold (GY-108) by colour and a CSS triangle, so Now stays the age alone; a head queued for its merge is never overdue for that wait.
-      // A Lead's hold is a deliberate wait: its age is plain, never an overdue alert.
-      const held = timedGroups.has(group) && !(item.hold && !blocked) ? { ...stepHeld(item, now, null, release), ...(entry?.queue || state === 'Queued for testing' ? { overdue: false } : {}) } : null;
+      // A Lead's hold is a deliberate wait: its age is plain, never an overdue alert. GY-5459: so is a hold behind a reverted dependency.
+      const held = timedGroups.has(group) && !holdKey && !(item.hold && !blocked) ? { ...stepHeld(item, now, null, release), ...(entry?.queue || state === 'Queued for testing' ? { overdue: false } : {}) } : null;
       const age = held ? <span className={held.overdue ? 'status-age overdue' : 'status-age'} title={held.label}>{held.text}</span> : minutes(since, now);
       // Without a PR column the revision is the change's commit, beside the Builder (GY-4949).
       const commit = !showPr && (item.candidate ? <CandidatePr repository={status?.repository} candidate={item.candidate} workKey={item.key} observation={item.observation as never}/>
         : item.delivery?.mergeSha ? <CandidateSha repository={status?.repository} sha={item.delivery.mergeSha} workKey={item.key}/> : 'No commit');
-      return <tr key={item.id} onClick={() => setSelected(item.id)} data-row={item.key} data-stuck={blocked} className={`task-row group-${group}${failedTrial(item) ? ' glitch' : ''}${item.mergeLedger?.state === 'pushed' && item.candidate ? ' trial' : ''}`} data-stage={item.stage}>
-        <td data-col="state">{state}</td>
+      return <tr key={item.id} onClick={() => setSelected(item.id)} data-row={item.key} data-stuck={blocked} data-held={holdKey} className={`task-row group-${group}${failedTrial(item) ? ' glitch' : ''}${item.mergeLedger?.state === 'pushed' && item.candidate ? ' trial' : ''}`} data-stage={item.stage}>
+        <td data-col="state">{holdKey ? <HoldReason itemKey={holdKey}/> : state}</td>
         <td data-col="task"><small className="row-top"><TaskKey itemKey={item.key}/> · {item.goal ? <span className="goal-tag" data-goal-tag={goalName(item.goal)} title={goalName(item.goal)}>{goalName(item.goal)}</span> : 'No milestone'}{item.horizon && item.horizon !== 'now' && <> · <span data-horizon={item.horizon} title="Not started until moved to now">{item.horizon === 'next' ? 'Next' : 'Later'}</span></>}</small>
           <a className="card-open" href={`#${item.key}`} title={item.title} aria-label={`${item.title} — open ${item.key}`} onClick={event => { event.preventDefault(); event.stopPropagation(); setSelected(item.id); }}>{item.title}</a></td>
         <td data-col="now">{age}</td>
