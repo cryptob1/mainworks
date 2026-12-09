@@ -26,7 +26,7 @@ import { startLoginHomeServer } from '../src/login-home-service.js';
 import { loopStateContext, type LoopStateKind } from '../src/loop-state.js';
 import { proposedRuntimes, type FleetAccount, type FleetRuntime } from '../src/model/registry.js';
 import { launchReview, saveReviewerProfile } from '../src/reviewer.js';
-import { endRun } from '../src/runner/registry.js';
+import { endRun, liveRun } from '../src/runner/registry.js';
 import { smokeRegistryAccount } from '../src/runner/roles.js';
 import { patchEnv, withEnv } from './helpers/env.js';
 import { gitRepo } from './helpers/git-repo.js';
@@ -340,4 +340,51 @@ test(`${proof} — an agy live check that answers 429 RESOURCE_EXHAUSTED reads e
       assert.notEqual(quota.loggedIn, false, `${shape}: a spent account is still signed in`);
     }
   });
+});
+
+// GY-5509: GY-5434's product review request sat 38 minutes with no reviewer while reviewer capacity was
+// free. Its handle (keyed by the request id) still named the run of an earlier attempt,
+// review-codex-8e53408c, while the request's live run was review-claude-1-8e53408c-2. The session report
+// matched a headless product review by that stored name alone, so it read the live run as gone, closed
+// the handle lost 9 s after launch and ended the item's product reviewer slot: no reviewer showed on the
+// item while the live run's pending review blocked a relaunch. A headless product review is now matched
+// by any run named for its request.
+test(`${proof} — a headless product review is not lost while a run named for its request lives under a later attempt's name`, { timeout: 60_000 }, async () => {
+  const requestId = '8e53408c110696aa0a8306154e5f6312', staleName = 'review-codex-8e53408c', liveName = 'review-claude-1-8e53408c-2';
+  const host = await fleet({ name: 'claude-reviewer', agentName: 'review-claude-1', kind: 'claude', concurrency: 2 }, 'claude-reviewer');
+  const config = await loadMasterConfig(host.root);
+  const base = requested(1);
+  const product = { ...base.autoDispatch!.review!, id: requestId, kind: 'product' as const, reason: 'product review is required before this user-facing change merges' };
+  const startedAt = new Date(Date.now() - 10 * 60_000).toISOString();
+  const handle = { id: requestId, kind: 'review', principal: 'graphyard-master', epoch: null, runtime: 'claude', host: config.hostId!, workspace: 'wC', tab: null, pane: null,
+    agentName: staleName, role: 'review:product', head: product.sha, attach: null, transcript: null, subject: `${base.key}: product review ${product.sha.slice(0, 12)}`,
+    startedAt, updatedAt: startedAt, endedAt: null, state: 'running', outcome: null, observed: 'working', observedAt: startedAt, missedReports: 1 } as SessionHandle;
+  const item = { ...base, autoDispatch: { ...base.autoDispatch!, review: null, product }, sessions: [handle] } as Work;
+
+  // The request's real headless run, still working under the later attempt's name.
+  const scratch = await temporaryDirectory('gy-5509-live-review', join(process.cwd(), '.graphyard'));
+  const bin = join(scratch, 'bin'), directory = join(scratch, 'checkout');
+  for (const path of [bin, directory]) await mkdir(path, { recursive: true });
+  await writeFile(join(bin, 'claude'), '#!/bin/sh\nsleep 30\n', { mode: 0o755 });
+  const session = await startHeadlessSession({ name: liveName, work: base.key, subject: requestId, kind: 'claude', account: 'claude-a', args: [], environment: { PATH: `${bin}:/usr/bin:/bin` },
+    directory, root: host.root, route: 'review', context: {}, prompt: `Review ${base.key}.`, exec: spawnHeadless, startupMs: 0,
+    answer: async output => output, settle: async () => {} });
+  const effects = { ...host.effects(() => [item], () => config),
+    snapshot: async () => ({ work: [item], now: new Date().toISOString() }),
+    inventory: async () => headlessInventory(),
+    reconcileReviews: async () => ({ reviews: [], released: [], notLive: [] }),
+    recordSession: async (work: Work, input: SessionHandleInput) => applyHandle(work, input),
+    endSession: async (closure: SessionClosure) => applyHandle(item, closureHandle(closure)),
+    launchProductReview: async () => ({ agentName: 'review-claude-1-8e53408c-3' }) };
+  try {
+    assert.ok(headlessInventory().sessions.some(entry => entry.name === liveName && entry.state === 'working'), 'the request\'s run is live');
+    // The previous report already missed the stored name once.
+    const cursor = { ...emptyDispatchCursor(config), sessionMisses: { [`${item.id}/${requestId}`]: new Date(Date.now() - 5_000).toISOString() } };
+    const tick = await runDispatchTick(config, cursor, effects, Date.now);
+    assert.equal(tick.closed.find(closure => closure.id === requestId), undefined, `the live run ${liveName} answers for the request's product review handle; got ${JSON.stringify(tick.closed.map(closure => closure.outcome))}`);
+    assert.equal(item.sessions!.find(entry => entry.id === requestId)!.state, 'running', 'the item still shows its product reviewer');
+  } finally {
+    liveRun(liveName)?.run.cancel('test done');
+    await session.settled.catch(() => {});
+  }
 });

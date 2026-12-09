@@ -226,7 +226,8 @@ export function observeSessions(all: Work[], runtime: RuntimeSession[] | null, n
     const where = handle.pane ? `pane ${handle.pane}` : handle.agentName ? `session ${handle.agentName}` : `session ${handle.id} (registered with no pane or name to match)`;
     const base = { workId: work.id, key: work.key, id: handle.id, kind: handle.kind, role: sessionRole(handle), runtime: handle.runtime, host: handle.host, subject: handle.subject };
     const headless = headlessProductReview(handle);
-    const entry = handle.pane || handle.agentName ? runtimeSessionOf(handle, runtime) : headless ? runtime.find(listed => namesRequest(listed.name, handle.id)) : undefined;
+    // GY-5509: a headless product review is also the run named for its request under another attempt's name, so a stale stored name never loses a live run.
+    const entry = (handle.pane || handle.agentName ? runtimeSessionOf(handle, runtime) : undefined) ?? (headless ? runtime.find(listed => namesRequest(listed.name, handle.id)) : undefined);
     // A launch registers its handle before it claims (GY-1571), so inside the launch grace the item's
     // facts still describe the attempt before it: no lease is not the attempt's end.
     const over = young && unclaimedLaunch(work, handle) ? null : settledPurpose(work, handle, clock);
