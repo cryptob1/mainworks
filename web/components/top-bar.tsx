@@ -1,6 +1,6 @@
 import type { DashboardCounts } from '../../src/model/dashboard-snapshot';
 import { COMMAND_NAME, PRODUCT_NAME } from '../../src/model/product';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { glossary, type GlossaryTerm } from '../glossary';
 import Term from './term';
 import { firstViewOfSection, resolveViewId, sections, viewFor, visibleViews, type Section, type View } from '../pages';
@@ -391,6 +391,13 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
   const checking = unread && dashboard.connected;
 
   const go = (section: Section) => goTo(dashboard, section);
+  // GY-5468: a tap anywhere outside the open fault list closes it, so it never stays over the page.
+  const faultList = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const close = (event: PointerEvent) => { if (faultList.current?.open && !faultList.current.contains(event.target as Node)) faultList.current.open = false; };
+    document.addEventListener('pointerdown', close);
+    return () => document.removeEventListener('pointerdown', close);
+  }, []);
 
   const faultWord = `${faults.length} ${faults.length === 1 ? 'fault' : 'faults'}`;
   // GY-5437: every width reads 'Caretaker: N faults · M min ago' on the pill's one line.
@@ -414,7 +421,7 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
     {/* GY-5436: the same list opens with no fault too. It leads with the faults the Caretaker filed to Mainworks in the last 24 h and where each went, under its heading. */}
     <div key={view} className={checking ? 'caretaker-pill ok' : faults.length > 0 || !dashboard.connected ? 'caretaker-pill faults' : 'caretaker-pill ok'} data-caretaker-faults={unread ? undefined : faults.length} title={unread ? 'Waiting for the first health report' : [!dashboard.connected && 'Offline · retrying', faults[0]?.summary ?? 'Last health pass found no faults'].filter(Boolean).join(' · ')}>
       {(view !== 'home' || selected) && <><ActivityStrip counts={dashboard.counts} work={work} observedAt={observedAt} status={status} onWork={view === 'work' && !selected}/><span className="pill-sep" aria-hidden="true">·</span></>}
-      <details className="caretaker-faults">
+      <details className="caretaker-faults" ref={faultList}>
         <summary className="caretaker-count">{faults.length > 0 && <span className="caretaker-dot" aria-hidden="true"/>}{caretakerText}</summary>
         <div className="caretaker-faults-panel">
           {/* Before the first status is read the list says so, and nothing about the faults: no heading, no empty-state line. */}
