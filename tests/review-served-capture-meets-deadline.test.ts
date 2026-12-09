@@ -51,3 +51,17 @@ test('unit:sre-fault-pinned — a served capture of every page slower than the r
     }
   } finally { server.close(); }
 });
+
+// The seven reviews' stored findings end in Node's crash report for the browser call cut short:
+// "browserContext.close: Target page, context or browser has been closed", then "at …", "log: []",
+// "}" and "Node.js v26". The failure must keep that message, not only Node's closing lines.
+const crash = `const error = new Error('browserContext.close: Target page, context or browser has been closed');\nerror.log = [];\nawait Promise.reject(error);\n`;
+
+test('unit:sre-fault-pinned — a capture script that dies on an uncaught browser error is reported by that error, not by Node\'s closing lines', { timeout: 60_000 }, async () => {
+  const run: ChildRun = (command, args, options) => defaultChildRun(command, ['--input-type=module', '-e', crash, '--', ...args.slice(1)], options);
+  const out = join(await temporaryDirectory('gy-5516-served-crash'), 'pages');
+  const failure = await servedPageShotsFor({ run, cwd: process.cwd(), pages: ['home'], out, url: 'http://127.0.0.1:9', head: 'f'.repeat(40), snapshotAt: new Date().toISOString() }).then(() => null, (error: Error) => error);
+  assert.ok(failure, 'the capture failed');
+  assert.match(failure.message, /^the capture script exited with code 1: .*browserContext\.close: Target page, context or browser has been closed/, failure.message);
+  assert.ok(!/Node\.js v\d|log: \[\]|triggerUncaughtException/.test(failure.message), `no crash-report boilerplate: ${failure.message}`);
+});

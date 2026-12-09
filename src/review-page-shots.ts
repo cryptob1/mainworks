@@ -47,11 +47,14 @@ export const pageShotsTool = fileURLToPath(new URL('../scripts/product-review-pa
 /** How long the tool may run before it is killed. GY-5505: it is told to stop starting shots at three quarters of it, so a busy machine still gets the shots it took. */
 export const pageShotsLimitMs = 10 * 60_000;
 
-/** GY-5500: a capture that fails is named by how the script ended and the last lines of its stderr, on one line; never by its command line. */
+/** Lines of Node's report of an uncaught error that say nothing about the error: where Node threw it, the caret, the stack, the error's empty `log`, the closing brace and Node's version. */
+const crashReportLine = /^(node:internal\/|triggerUncaughtException\(|\^+$|at |log: \[\]$|\}$|Node\.js v\d)/;
+
+/** GY-5500: a capture that fails is named by how the script ended and the last lines of its stderr, on one line; never by its command line. GY-5516: never by Node's crash-report lines either. */
 function captureFailure(error: unknown) {
   if (!(error instanceof ChildProcessError)) return error;
   const how = error.timedOut ? 'ran out of time and was killed' : error.signal ? `was killed by ${error.signal}` : error.status !== null ? `exited with code ${error.status}` : `could not be started (${(error.cause as Error | undefined)?.message ?? 'no reason given'})`;
-  const tail = error.stderr.split('\n').map(line => line.trim()).filter(Boolean).slice(-3).join(' / ');
+  const tail = error.stderr.split('\n').map(line => line.trim()).filter(line => line && !crashReportLine.test(line)).slice(-3).join(' / ');
   return new Error(`the capture script ${how}: ${tail || 'it wrote nothing to stderr'}`, { cause: error });
 }
 
