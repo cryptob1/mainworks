@@ -1,0 +1,6 @@
+{
+  "kind": "command",
+  "name": "at 390 px the Lead page's plan-review line reads a live-sized stalled summary whole, its item count included, before and after a live update (GY-5422)",
+  "run": "npm run test:browser -- browser-tests/pages-seeded-review.spec.ts --grep GY-5422",
+  "timeoutSeconds": 300
+}
