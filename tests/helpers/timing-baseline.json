@@ -431,6 +431,7 @@
     "tests/overlap-scheduler.test.ts": 606,
     "tests/overlapping-items-run-in-sequence.test.ts": 956,
     "tests/package-manager.test.ts": 538,
+    "tests/pages-seeded-guard-directory.test.ts": 10032,
     "tests/park-requirements-bare-noun.test.ts": 202,
     "tests/park-requirements-question-refused.test.ts": 835,
     "tests/park-requirements-question-structural.test.ts": 238,

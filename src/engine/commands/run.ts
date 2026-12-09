@@ -123,5 +123,8 @@ export async function runCommand(engine: Engine, actor: Principal, command: Comm
     });
   // Lease commands take the lease pool (GY-274, GY-558): however busy every other pool is, a live
   // worker is never stopped because its renewal, claim, completion or blocker could not reach the database.
-  }, { lane: leaseCommands.has(command) ? 'lease' : 'request', itemLock: id ?? undefined });
+  // GY-5499: a session record writes one item's handles and moves no other item's lease or resources, so,
+  // like a renewal, it takes that item's lock alone: every loop cycle records sessions, and under the
+  // coordination lock its reads made claims, completes and dashboard writes wait up to 17 s.
+  }, { lane: leaseCommands.has(command) ? 'lease' : 'request', itemLock: id ?? undefined, fleetLock: command !== 'session' });
 }
