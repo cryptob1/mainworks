@@ -24,12 +24,10 @@ import { useReadOnMerge } from './read-on-merge';
 import { PRODUCT_NAME } from '../src/model/product';
 import { ShippedToast, finishedGoal } from './fun';
 import { applyTheme } from './theme';
-import { boot } from './boot';
 import { faultPage, faultVersion } from './beacon';
 import KeyboardNav from './keyboard';
 
 applyTheme();
-boot();
 
 /**
  * The dashboard shell: session state, polling, the header and six-destination navigation generated from the view
