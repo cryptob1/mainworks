@@ -23,7 +23,7 @@
     "autonomous coding agents",
     "devops"
   ],
-  "homepage": "https://github.com/cryptob1/graphyard#readme",
+  "homepage": "https://github.com/cryptob1/mainworks#readme",
   "license": "Apache-2.0",
   "bin": {
     "mainworks": "./bin/mainworks.mjs"

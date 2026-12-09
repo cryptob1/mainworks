@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { childRunner } from '../src/child-runner.js';
-import { loopUnitText } from '../src/install/loop-unit.js';
+import { loopUnitText } from '../src/install/loop-unit-files.js';
 import { herdrEnvironmentCause, herdrJson } from '../src/master/herdr.js';
 import { hostCause } from '../src/dispatch/host-cause.js';
 import { sessionInventory } from '../src/session-inventory.js';
