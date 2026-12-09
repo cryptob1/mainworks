@@ -11,7 +11,7 @@ import { leadingProof } from '../model/flake-ledger.js';
 import { smokeProof } from '../model/proof.js';
 import { defaultChildRun, type ChildRun } from '../child-runner.js';
 import { runTrial, type RunTrialInput, type TrialRun } from './trial.js';
-import { TrialCleanupError, ansiEscape, type TrialNoVerdict, type TrialNoVerdictOutcome, type TrialPhase, type TrialPhaseDurations, type TrialStepReport } from './trial-log.js';
+import { TrialCleanupError, ansiEscape, playwrightFailures, type TrialNoVerdict, type TrialNoVerdictOutcome, type TrialPhase, type TrialPhaseDurations, type TrialStepReport } from './trial-log.js';
 import { trialScreenshotCasesMax, type TrialE2eCase } from './e2e-trial.js';
 import type { ItemPreview, PreviewSiteFile } from '../project-previews.js';
 
@@ -245,6 +245,11 @@ export function assertionsByFile(tap: string, files: readonly string[]): Record<
     const text = file && failingAssertionMessage(entry);
     if (text) found[file] ??= text;
   }
+  // GY-5550: a browser run's failing spec keeps its own first test and error, not only the run's first failure.
+  for (const failure of playwrightFailures(tap)) {
+    const file = files.find(path => failure.file === path || failure.file.endsWith(`/${path}`));
+    if (file) found[file] ??= `${failure.file}:${failure.line} › ${failure.title}${failure.error ? `: ${failure.error}` : ''}`.slice(0, trialAssertionBound);
+  }
   return found;
 }
 /** The reason's segment introducing the base run's own report (GY-2954), which `parseBaseFailureReason` cuts the tests at. */
@@ -446,7 +451,8 @@ export async function runMergeTrial(input: MergeTrialInput): Promise<MergeTrialR
   // GY-3577: every test shard, on this machine or a compute host, reports TAP on stdout, which `runTrial` still reads its failing files from.
   const reporter = { args: ['--test-reporter=tap', '--test-reporter-destination=stdout'], output: (out: string) => { tap += `${out}\n`; } };
   // GY-2960: a repository check's npm test/typecheck output is the TAP the base-failure attribution reads for cases.
-  const run: ChildRun = async (command, args, options) => command === 'npm' && (args[0] === 'test' || (args[0] === 'run' && (args[1] === 'test' || args[1] === 'typecheck')))
+  // GY-5550: a test:* script's too (the browser suite's), so each failing spec keeps its own error.
+  const run: ChildRun = async (command, args, options) => command === 'npm' && (args[0] === 'test' || (args[0] === 'run' && (args[1] === 'test' || args[1]?.startsWith('test:') || args[1] === 'typecheck')))
     ? capture(() => inner(command, args, options)) : inner(command, args, options);
   const selectFiles = async (selected: string[], timeoutMs: number) => (files = [...new Set([...selected, ...await proofFiles({ timeoutMs })])]);
   const counted = (): ProofCounts => Object.fromEntries(input.proofs.map(proof => {
