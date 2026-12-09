@@ -215,6 +215,23 @@ export async function sceneChunkFailsOnce(context: BrowserContext) {
 }
 
 /**
+ * GY-5585: the browser fails the 3D scene's first draw, as one whose WebGL context drops under load does; every later draw
+ * is the browser's own. The scene places its records before any frame is drawn, so the page stands without that frame.
+ */
+export async function firstDrawFails(context: BrowserContext) {
+  await context.addInitScript(() => {
+    let failed = false;
+    for (const name of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced'] as const) {
+      const original = WebGL2RenderingContext.prototype[name] as (...args: unknown[]) => void;
+      WebGL2RenderingContext.prototype[name] = function (this: WebGL2RenderingContext, ...args: unknown[]) {
+        if (!failed) { failed = true; throw new TypeError("the 3D scene's first draw failed"); }
+        return original.apply(this, args);
+      } as typeof original;
+    }
+  });
+}
+
+/**
  * GY-5405: the browser's GPU process crashes three times, as a starved one on a loaded host is killed by its watchdog;
  * after each crash the page asks for WebGL so the browser starts a new GPU process. Chromium's defaults then refuse
  * WebGL to the page for the rest of the browser's life; every later ask is the browser's own answer.

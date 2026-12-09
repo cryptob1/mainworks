@@ -98,3 +98,23 @@ test('unit:e2e-pages-seeded-review-pinned — each page fills in once its first 
   assert.equal(suite.code, 0, output);
   assert.match(suite.stdout, /\b1 passed\b/, output);
 });
+
+// GY-5585: the batch gate's e2e:pages-seeded-review failed on every run on the Lead host from 3ee17a81fc9c to 98723e57f5a3 at
+// every seeded Map (GY-5390, GY-5335, GY-5331 and GY-3714 at 1440 and 390 px: `[data-map-canvas][data-camera]` not found
+// for 15 s) and passed alone or on a build machine. The scene set its camera in layout(), which ran only after its first frame
+// was drawn, and drawing that frame holds the page for seconds where WebGL runs in software beside seven other browsers. The
+// scene's records are now placed as soon as it stands, before any frame is drawn. The injected condition, through a seam in the
+// spec: the browser fails the 3D scene's first draw, so no frame precedes the spec's first read of the scene. Neither the host
+// nor any wait bound changes.
+test('unit:e2e-pages-seeded-review-pinned — the seeded Map states its camera before its first frame is drawn', async () => {
+  const suite = await runTests({
+    browser: true,
+    args: ['browser-tests/seeded/GY-5390.spec.ts', '--reporter=line'],
+    environment: { ...process.env, PAGES_SEEDED_REVIEW_FIRST_FRAME_REFUSED: '1' },
+    stdio: 'pipe',
+  });
+  const output = `${suite.stdout}\n${suite.stderr}`;
+  assert.match(output, /the browser failed the 3D Map's first draw/, `seam must be active:\n${output}`);
+  assert.equal(suite.code, 0, output);
+  assert.match(suite.stdout, /\b1 passed\b/, output);
+});
