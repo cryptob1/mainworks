@@ -34,7 +34,11 @@ import { observationFixture } from './helpers/observation-fixture.js';
 import { piHome, piRegistryApply, writePiStub } from './helpers/pi-fixture.js';
 import { memoryRegistry } from './helpers/registry-fixture.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { until } from './helpers/until.js';
 import { workFixture } from './helpers/work-fixture.js';
+import { runGate, type GateRecord } from '../src/batch-gate.js';
+import { deliveryStatus } from '../src/model/delivery-status.js';
+import { gatePortsFixture, gateRecord } from './helpers/gate-world.js';
 
 const proof = 'unit:sre-fault-pinned';
 
@@ -415,4 +419,62 @@ test(`${proof} — a headless product review is not lost while a run named for i
     liveRun(liveName)?.run.cancel('test done');
     await session.settled.catch(() => {});
   }
+});
+
+// GY-5543: at 10:19Z on 12-09 the caretaker read `status.releaseCheck` (Running on 65a4cc1f, step
+// "re-running e2e:pages-seeded-review", failing [pages-seeded-review]) beside `deliveryStatus.check.cases`
+// (pages-seeded-review: pass) and filed "the release check stalls re-running a passing case". The gate was
+// working — its trial runs under .mainworks/trial-runs show the batch run failing that case at 10:17Z and
+// the rerun passing at 10:24Z, the batch verifying at 10:25Z — but the pass it saw was the previous settled
+// run's verdict (on another commit), shown under the running check's commit and start.
+const sha = (seed: string) => `${seed}${'0'.repeat(40 - seed.length)}`;
+
+/** Runs one gate over `gate` whose batch run on `tip` waits on `first` and then fails the seeded page case, whose rerun waits on `rerun` and then passes; answers with the flight once it is under way. */
+async function reRunningGate(first: Promise<void>, rerun: Promise<void>, gate: GateRecord, served: string, tip: string) {
+  const flight = runGate(gatePortsFixture({
+    fetch: async () => tip,
+    landings: async () => [{ sha: tip, before: served, subject: 'Merge GY-5335: seeded page', item: workFixture({ key: 'GY-5335', criteria: [{ id: 'AC-2', text: 'Seeded page', proofs: ['e2e:pages-seeded-review'] }] }) }],
+    catalog: async () => ['pages-seeded-review'], core: async () => ['smoke'],
+    run: async (_commit, checks) => { if (checks.length > 1) { await first; return ['e2e:pages-seeded-review']; } await rerun; return []; },
+  }), gate);
+  await until(() => !!gate.inFlight, 'the gate in flight');
+  return { flight };
+}
+
+const settledAt = { tip: sha('00b23de41bc7'), outcome: 'verified' as const, reason: null, finishedAt: '2026-12-09T08:02:39.805Z', cases: { 'pages-seeded-review': 'pass' as const, smoke: 'pass' as const } };
+
+test(`${proof} — while the release check re-runs a case its first run failed, Delivery shows that case failing under the running commit, never the previous run's pass`, { timeout: 30_000 }, async () => {
+  const served = sha('00b23de41bc7'), tip = sha('65a4cc1f52ee');
+  const gate = gateRecord(served, { lastOutcome: settledAt });
+  let release!: () => void;
+  const { flight } = await reRunningGate(Promise.resolve(), new Promise<void>(resolve => { release = resolve; }), gate, served, tip);
+  await until(() => gate.inFlight?.step?.startsWith('re-running ') ?? false, 'the gate re-running the failed case');
+  const serving = { main: tip, pending: 18 }, observed = { commit: served, at: '2026-12-09T08:37:00.000Z', stale: false };
+  try {
+    const running = deliveryStatus(serving, observed, gate).check;
+    assert.equal(running.state, 'Running');
+    assert.equal(running.commit, tip, 'the running check is named by its own commit');
+    assert.equal(gate.inFlight!.step, 're-running e2e:pages-seeded-review');
+    assert.equal(running.cases['pages-seeded-review'], 'fail', `the case the running check failed and is re-running reads as failing, not as the previous run's pass: ${JSON.stringify(running.cases)}`);
+    assert.equal(running.cases.smoke, 'pass');
+    assert.equal(running.red, false, 'a run in flight keeps the last verdict (GY-5119)');
+  } finally { release(); }
+  assert.equal((await flight).outcome, 'verified', 'the rerun passed, so the batch verifies');
+  const passed = deliveryStatus(serving, { ...observed, commit: tip }, gate).check;
+  assert.equal(passed.state, 'Passed');
+  assert.equal(passed.cases['pages-seeded-review'], 'pass', 'once settled, the outcome carries the rerun\'s verdict');
+});
+
+test(`${proof} — a release check still in its first run shows no case results for its commit, not the previous run's`, { timeout: 30_000 }, async () => {
+  const served = sha('00b23de41bc7'), tip = sha('65a4cc1f52ee');
+  const gate = gateRecord(served, { lastOutcome: settledAt });
+  let first!: () => void, release!: () => void;
+  const { flight } = await reRunningGate(new Promise<void>(resolve => { first = resolve; }), new Promise<void>(resolve => { release = resolve; }), gate, served, tip);
+  try {
+    await until(() => gate.inFlight?.step?.startsWith('running ') ?? false, 'the gate\'s first run');
+    const running = deliveryStatus({ main: tip, pending: 18 }, { commit: served, at: '2026-12-09T08:37:00.000Z', stale: false }, gate).check;
+    assert.equal(running.state, 'Running');
+    assert.equal(running.commit, tip);
+    assert.deepEqual(running.cases, {}, `a first run has no verdict yet, so none is shown under its commit: ${JSON.stringify(running.cases)}`);
+  } finally { first(); release(); await flight; }
 });

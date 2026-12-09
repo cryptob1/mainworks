@@ -3,7 +3,7 @@
 // The goals a deploy made live stay on the cursor until a review of them settles, so a review whose
 // launch failed is tried again rather than lost with the deploy that owed it.
 import type { Cycle } from './cycle.js';
-import { goalReviewLookbackMs, goalReviewsOwed, goalsMadeLive, openItems } from '../model/goal-review.js';
+import { goalReviewLookbackMs, goalReviewsOwed, goalsMadeLive, goalsUnread, openItems } from '../model/goal-review.js';
 
 const running = new Set<string>();
 
@@ -27,6 +27,8 @@ export async function goalReviewStep(cycle: Pick<Cycle, 'config' | 'state' | 'ef
       cursor.served = served;
     }
   }
+  // GY-5430: a goal that passed with no reading standing (before readings were kept, or read before an item went live) is owed one again.
+  cursor.pending = [...new Set([...cursor.pending, ...goalsUnread(snapshot.work)])].slice(-100);
   const { due, settled } = goalReviewsOwed(snapshot.work, cursor.pending, clock);
   cursor.pending = cursor.pending.filter(goal => !settled.includes(goal));
   if (JSON.stringify(cursor) !== before) await effects.persist(state);

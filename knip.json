@@ -18,12 +18,13 @@
   // uses. Without this it would also list several hundred exports production calls in their own
   // file that tests import as well, and those cannot be deleted.
   "ignoreExportsUsedInFile": true,
-  // The 15 exports kept for tests alone, each with its reason. knip's ignore is per file: these
+  // The exports kept for tests alone, each with its reason. knip's ignore is per file: these
   // files carry exactly these unused exports today, so nothing else is hidden.
   "ignoreIssues": {
     "src/cli/master-status.ts": ["exports", "types"], // GY-5226: the attention helpers re-exported from master-status-attention.ts, where the status tests import them.
     "src/reviewer.ts": ["exports", "types"], // GY-5227: the ledger and prompt helpers re-exported from reviewer-ledger.ts and reviewer-prompt.ts, where the reviewer tests import them through reviewer.ts.
     "src/up.ts": ["exports"], // GY-5403: the dependency/Herdr and sign-in helpers re-exported from up-deps.ts (and readTailnet), where the up/onboarding tests import them through up.ts.
+    "src/install/index.ts": ["exports"], // GY-5407: the preflight and plan helpers re-exported from plan.ts, where the install tests import them through index.ts.
     "src/daemon/cycle-merge-writer.ts": ["exports"], // mergeWriterIdle: the idle writer state about 48 test files start from.
     "src/install/transport.ts": ["exports"], // fakeTransport: the install tests' stand-in for SSH to a host.
     "src/master/runtimes.ts": ["exports"], // opencodeAuthList, opencodeModels: the real opencode probes tests inject in place of the runner's null probe.

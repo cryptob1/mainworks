@@ -21,7 +21,7 @@ import type { GoalReviewInput, GoalReviewPorts } from '../src/goal-review.js';
 import { runGoalReview } from '../src/goal-review.js';
 import type { selectAccount } from '../src/master/environments.js';
 import { goalReviewOnInstall } from '../src/master/goal-review.js';
-import { goalAnchor, goalDelivered, goalItems, goalPages, goalReviewLine, goalReviewViewports, goalReviewsOwed, goalShotName, goalShortfallItem, itemAlreadyFiled, parseGoalReviewAnswer, type GoalReview } from '../src/model/goal-review.js';
+import { goalAnchor, goalDelivered, goalItems, goalPages, goalReviewLine, goalReviewViewports, goalReviewsOwed, goalsUnread, goalShotName, goalShortfallItem, itemAlreadyFiled, parseGoalReviewAnswer, type GoalReview } from '../src/model/goal-review.js';
 import { noRelease } from '../src/model/release.js';
 import type { Principal, Work } from '../src/model.js';
 import type { Store } from '../src/store.js';
@@ -91,7 +91,7 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
   const captures: { url: string; pages: string[]; viewports: string[] }[] = [], prompts: string[] = [], lines: string[] = [];
   const held = new Set(['Quiet alerts']);
   let hold: Promise<void> | null = null, release: (() => void) | undefined, captured = () => {}, dashboardDown = false, judgeDown = false, gitDown = false, refusals = 0, refuseVerdict = false, skew = 0;
-  let answer = (prompt: string) => /"(?:Quiet alerts|Clear deploys)"/.test(prompt) ? JSON.stringify({ shortfalls: [] })
+  let answer = (prompt: string) => /"(?:Quiet alerts|Clear deploys)"/.test(prompt) ? JSON.stringify({ reading: 'Every page shows the goal live', shortfalls: [] })
     : `Reviewed.\n${JSON.stringify({ shortfalls: [{ finding, screenshot: goalShotName('map', 1280) }] })}`;
   const run: ChildRun = async (command, args) => {
     assert.equal(command, process.execPath, 'the capture is the loop\'s own child process');
@@ -240,7 +240,7 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
 
   // An hour later it is tried again without a new deploy, and with nothing short the goal is delivered.
   dashboardDown = false;
-  answer = () => JSON.stringify({ shortfalls: [] });
+  answer = () => JSON.stringify({ reading: 'Every page shows the goal live', shortfalls: [] });
   skew = 3_600_000;
   await cycle(fix);
   assert.deepEqual(launched.slice(3), [goal, goal]);
@@ -272,7 +272,7 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
   const again = other('GY-30', 'Quiet releases', commit('GY-30'));
   await insert(again);
   skew = 0;
-  answer = (prompt: string) => /"Quiet releases"/.test(prompt) ? `Reviewed.\n${JSON.stringify({ shortfalls: [{ finding: againFinding, screenshot: goalShotName('releases', 390) }] })}` : JSON.stringify({ shortfalls: [] });
+  answer = (prompt: string) => /"Quiet releases"/.test(prompt) ? `Reviewed.\n${JSON.stringify({ shortfalls: [{ finding: againFinding, screenshot: goalShotName('releases', 390) }] })}` : JSON.stringify({ reading: 'Every page shows the goal live', shortfalls: [] });
   const titled = async () => (await all()).filter(work => work.title === `Goal review: ${againFinding}`);
   refuseVerdict = true;
   await cycle(again.delivery!.mergeSha);
@@ -301,7 +301,7 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
   const late = other('GY-40', 'Late pages', commit('GY-40'));
   await insert(late);
   const lateSha = late.delivery!.mergeSha;
-  answer = () => JSON.stringify({ shortfalls: [] });
+  answer = () => JSON.stringify({ reading: 'Every page shows the goal live', shortfalls: [] });
   const loopLines: string[] = [], persisted: { served: string | null; pending: string[] }[] = [];
   let inFlight: Promise<unknown> | undefined, serving = lateSha;
   const loop = () => loopEffects({
@@ -389,7 +389,7 @@ test(`unit:goal-review-on-live-install — GY-5455: over the loop's own open-onl
     await hold;
     return JSON.stringify({ shots });
   };
-  const headless: HeadlessExec = async () => JSON.stringify({ shortfalls: [] });
+  const headless: HeadlessExec = async () => JSON.stringify({ reading: 'Every page shows the goal live', shortfalls: [] });
   const select: typeof selectAccount = async () => ({ account: { name: 'goal-review', kind: 'claude', environment: {} } as never, health: null, skipped: [], release: async () => true });
   const config = loopConfig({ url, credentialFile, cliPath: '/bin/mainworks' }), state = loopState(config);
   const snapshot = await loopRead();
@@ -433,11 +433,20 @@ test('unit:goal-review-on-live-install — a review stands while it walked every
   const merged = { mergedAt: at(0), mergeSha: 'a'.repeat(40), authorizationRevision: 1 };
   const under = (key: string, extra: Partial<Work> = {}) => workFixture({ key, title: key, goal: 'Readable map', stage: 'done', delivery: merged, createdAt: at(Number(key.slice(3)) * 2), ...extra });
   const closed = { kind: 'obsolete' as const, reason: 'The owner set it aside', ref: null, by: 'human-operator', at: at(30), from: 'backlog' as const };
-  const review = (state: 'delivered' | 'shortfalls', items: string[], shortfalls: GoalReview['shortfalls'] = []): GoalReview => ({ goal: 'Readable map', state, at: at(20), items, screenshots: [], shortfalls });
+  const review = (state: 'delivered' | 'shortfalls', items: string[], shortfalls: GoalReview['shortfalls'] = []): GoalReview => ({ goal: 'Readable map', state, at: at(20), items, screenshots: [], shortfalls, evidence: { reading: 'The Map reads whole at 1280 px', at: at(20) } });
   /** What the Goals page and the loop read of a board: the goal's items, closed ones left out. */
   const read = (work: Work[], pending = ['Readable map']) => [goalDelivered(work, 'Readable map'), goalReviewLine(work, 'Readable map'), goalReviewsOwed(work, pending, Date.parse(at(60)))] as const;
   const first = under('GY-1', { goalReview: review('delivered', ['GY-1', 'GY-2']) }), second = under('GY-2'), third = under('GY-3');
   assert.deepEqual(read([first, second]), [true, 'Delivered', { due: [], settled: ['Readable map'] }], 'a review that walked every item delivers the goal');
+  // GY-5430: a passing review with no reading, or one read before an item went live, is owed again once the hour a review is retried after has passed.
+  const bare = under('GY-1', { goalReview: { ...review('delivered', ['GY-1', 'GY-2']), evidence: undefined } });
+  const early = under('GY-1', { goalReview: { ...review('delivered', ['GY-1', 'GY-2']), evidence: { reading: 'Read too early', at: at(0) } } }), later = under('GY-2', { delivery: { ...merged, mergedAt: at(10) } });
+  for (const [board, why] of [[[bare, second], 'with no reading'], [[early, later], 'read before an item went live']] as const) {
+    assert.deepEqual(read([...board]).slice(0, 2), [false, 'Not yet reviewed'], `a passing review ${why} does not deliver the goal`);
+    assert.deepEqual(goalReviewsOwed(board, ['Readable map'], Date.parse(at(81))), { due: [{ goal: 'Readable map', anchor: board[0], items: [...board] }], settled: [] }, `a passing review ${why} is owed again`);
+    assert.deepEqual(goalsUnread(board), ['Readable map'], `the loop finds a goal passed ${why} on the board, not only on the deploy that made it live`);
+  }
+  assert.deepEqual(goalsUnread([first, second]), [], 'a goal passed on a standing reading owes nothing');
   // The owner closes the second item afterwards: the delivered goal stays delivered.
   assert.deepEqual(read([first, { ...second, closure: closed }]), [true, 'Delivered', { due: [], settled: ['Readable map'] }], 'a closed item takes nothing from a delivered goal');
   // The item that keeps the review, closed since it ran: the goal stays delivered all the same.
