@@ -317,15 +317,19 @@ const namedNumbers: Record<string, (flow: FlowNumbers) => number | null | undefi
 /** The reader of the number an SRE action's metric names, such as "Merges an hour" or "Approval to live (minutes)"; undefined when it names none. */
 export const namedFlowNumber = (metric: string) => namedNumbers[metric.toLowerCase().replace(/\(.*?\)|%/g, '').trim()];
 
+/** GY-5538: the unit a measure's figure carries as the owner reads it: a share is a percentage (0–100 above) and a spread is in minutes; the other measures name their own. */
+const metricUnits: Record<string, string> = { 'first-pass yield': '%', 'flaky rate': '%', 'approval to live': ' min', 'small fix to live': ' min' };
+
 /**
  * GY-5177: the flow measure a goal's target names and its bound, such as "Attempts per merge under 1.5"
  * or "First-pass yield 70% or more"; null when the target names no measure with a number after it.
+ * GY-5538: with the measure's name and unit, so a page names what it reads.
  */
-export function flowTarget(target: string): { read: (flow: FlowNumbers) => number | null | undefined; below: boolean; value: number } | null {
+export function flowTarget(target: string): { name: string; unit: string; read: (flow: FlowNumbers) => number | null | undefined; below: boolean; value: number } | null {
   const text = target.toLowerCase();
   const name = Object.keys(namedNumbers).find(measure => text.includes(measure));
   const bound = name && /(under|below|less than|at most|over|above|more than|at least)?\s*(\d+(?:\.\d+)?)\s*(%)?(\s+or (?:more|less|fewer))?/.exec(text.slice(text.indexOf(name) + name.length));
   if (!name || !bound) return null;
   const below = /under|below|less|most|fewer/.test(`${bound[1] ?? ''}${bound[4] ?? ''}`);
-  return { read: namedNumbers[name], below, value: Number(bound[2]) };
+  return { name, unit: metricUnits[name] ?? '', read: namedNumbers[name], below, value: Number(bound[2]) };
 }

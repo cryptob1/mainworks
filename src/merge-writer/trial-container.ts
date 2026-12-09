@@ -1,6 +1,6 @@
 // The outer trial has a private filesystem, rather than a host Landlock domain:
 // its tests can establish their own mount namespaces before applying Landlock.
-import { chmodSync, existsSync, lstatSync, mkdtempSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkoutGitDirectory, checkoutGitProblem } from '../master/checkout-git.js';
@@ -181,6 +181,13 @@ export function trialContainerWords(writable: readonly (string | null)[], depend
   add(join(sourceRoot, 'bin'), true, join(trialHarness, 'bin'));
   add(harnessModules, true, join(trialHarness, 'node_modules'));
   add(join(sourceRoot, 'package.json'), true, join(trialHarness, 'package.json'));
+  // GY-5536: Docker makes a missing mount point inside another bind mount as root, on the host, where the
+  // trial's user cannot remove it (a scratch install under /var/tmp nests in the private /var/tmp); make each first.
+  for (const [, target] of mounts) {
+    const parent = mounts.filter(([, at, readonly]) => !readonly && target.startsWith(`${at}/`)).sort((a, b) => b[1].length - a[1].length)[0];
+    const point = parent && join(parent[0], target.slice(parent[1].length));
+    if (point && !existsSync(point)) mkdirSync(point, { recursive: true });
+  }
   if (existsSync('/etc/mainworks-trial')) {
     // Nested trial tests have no Docker socket. Reconstruct a private root from
     // the container's toolchain and explicit allocations. No host-root bind or
