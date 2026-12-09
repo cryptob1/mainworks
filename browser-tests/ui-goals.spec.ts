@@ -730,6 +730,84 @@ test('e2e:ui-goals — GY-5428: with app.healthUrl declared and the deploy recor
   }
 });
 
+// ── GY-5455: the goal review line reads what the served commit holds and the review's own state ──
+// As on 12-08 at 2c994fb4: every change of the goal is served, the review is running on the served commit, and the page
+// said it waited for the deploy. The loop records its review naming the items its own read holds — the day's deliveries —
+// over the real route as the coordinator; the page reads every item from the real control plane.
+test('e2e:ui-goals — GY-5455: a goal whose every change the served commit holds says "Goal review running" from the moment its review starts and its verdict after, "waits for the deploy" only while a change is not served, and "starts within the hour" until one starts', async ({ page, context }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const world = await servedReleaseWorld('ui-goals-review-line');
+  const restore = pointRepositoryRoot(world.repo.root);
+  const { url, engine, close } = await openLivePlane(context, `ui_goals_review_line_${Date.now()}`, { repository: 'owner/project', gitRunner: gitRunnerFor(world.repo.root), principals: principals as never });
+  await serveXterm(context);
+  const operator: Principal = { id: 'operator', role: 'admin', sessionKind: 'human' }, worker: Principal = { id: 'agent-a', role: 'worker', runtime: 'claude' };
+  const call = (token: string, path: string, body?: unknown) => fetch(`${url}/api/${path}`, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'Idempotency-Key': `ui-goals-review-line-${path}-${Math.random()}` },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const goal = 'Stable releases';
+  // A change of the goal, delivered by its merge the way the merge writer delivers one.
+  const change = (title: string, mergeSha: string) => filedAndDelivered(engine, operator, worker, { type: 'chore', title, goal, criteria: [{ id: 'AC-1', text: 'Behaves', proofs: ['unit:works', 'e2e:fixture'] }] }, mergeSha);
+  // Two changes, both in the release users have; the loop's review names only the item its own read holds, as the live loop's does.
+  const [first, second] = [await change('Keep a release serving', world.first), await change('Keep its checks green', world.first)];
+  const review = (state: string, items: string[]) => call('test-loop', `work/${first.id}/goal-review`, { goal, state, items });
+  const goals = async () => { await goalsNav(page).click(); await expect(header(page)).toBeVisible(); };
+  const open = async () => { await page.locator(`.goal-row[data-goal="${goal}"]`).click(); await expect(page.locator('main.main h1')).toHaveText(goal); };
+  const row = () => page.locator(`.goal-row[data-goal="${goal}"]`), line = () => page.getByRole('region', { name: 'Goal review' }).locator('[data-fact="goal-review"]');
+  try {
+    await signInWithLink(page, url, 'goals');
+    await expect(header(page)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
+    // Every change is served and no review has started: one starts within the hour, in the row and on the goal's page.
+    await expect(row()).toContainText('Goal review starts within the hour ›', { timeout: 15_000 });
+    await open();
+    await expect(line()).toHaveText('Goal review starts within the hour');
+    await expect(page.getByRole('region', { name: 'Goal', exact: true }).locator('[data-fact="verified"]')).toHaveText('2 of 2 changes');
+    // The review starts on the served commit: the page already open says so from that moment, without being reopened.
+    expect((await review('running', [second.key])).status).toBe(200);
+    await expect(line()).toHaveText('Goal review running', { timeout: 15_000 });
+    // Seeded so — the review running, every change served — the page opened afresh says the review is running.
+    await page.reload();
+    await expect(header(page)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
+    await goals(); await open();
+    await expect(line()).toHaveText('Goal review running');
+    await noSideScroll(page, 'a goal under review');
+    mkdirSync(shots, { recursive: true });
+    await page.screenshot({ path: `${shots}/goal-review-line-1280.png`, fullPage: true });
+    // Then its verdict.
+    expect((await review('delivered', [second.key])).status).toBe(200);
+    await expect(line()).toHaveText('Delivered', { timeout: 15_000 });
+    // A change merged past the served commit: the goal waits for the deploy, whatever the review said before.
+    const late = await change('Keep the release notes short', world.second);
+    await page.getByRole('button', { name: '← All goals' }).click();
+    await expect(row()).toContainText('Goal review waits for the deploy ›', { timeout: 15_000 });
+    // The release serves it: nothing waits for the deploy any more; a review of the goal as it stands now starts within the hour.
+    world.answer(world.third);
+    await observedServing(world.repo.root, Date.now() + 61_000);
+    await expect(row()).toContainText('Goal review starts within the hour ›', { timeout: 15_000 });
+    expect((await review('running', [late.key])).status).toBe(200);
+    await expect(row()).toContainText('Goal review running ›', { timeout: 15_000 });
+    await open();
+    await expect(line()).toHaveText('Goal review running');
+    await expect(page.getByRole('region', { name: 'Goal', exact: true }).locator('[data-fact="verified"]')).toHaveText('3 of 3 changes');
+    // On a phone the line reads whole, on the page and in the row, with nothing scrolling sideways.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await noSideScroll(page, 'a goal under review at 390 px');
+    mkdirSync(shots, { recursive: true });
+    await page.screenshot({ path: `${shots}/goal-review-line-390.png`, fullPage: true });
+    await page.getByRole('button', { name: '← All goals' }).click();
+    await expect(row()).toContainText('Goal review running ›');
+    await noSideScroll(page, 'the Goals list at 390 px');
+    await page.screenshot({ path: `${shots}/goals-review-line-390.png`, fullPage: true });
+  } finally {
+    await page.close();
+    await close();
+    restore();
+    await world.close();
+  }
+});
+
 // ── GY-5220: a goal whose target names no flow number is read by its items' delivery ──
 const upstream = 'Faults reach upstream', clean = 'Backlog stays clean';
 const upstreamTarget = 'Host faults of a managed project reach upstream Mainworks';
