@@ -184,7 +184,7 @@ test('e2e:free-usage-exhaustion — the shared classifier reads 429 FreeUsageLim
   for (const runtime of ['opencode', 'pi', 'claude', 'codex', null]) {
     const notice = detectRuntimeExhaustion(`working on GY-1\n${freeNotice}\n`, runtime, at);
     assert.ok(notice, `${runtime ?? 'an unnamed runtime'} reads the free-usage notice`);
-    assert.equal(notice.resetsAt, null, 'a notice naming no reset is not given a fabricated one');
+    assert.equal(notice.resetsAt, new Date(at + 6 * 3_600_000).toISOString(), 'a notice naming no reset holds its account the free-usage wording\'s 6 hours (GY-5571)');
     assert.ok(detectRuntimeExhaustion('AI_APICallError: 429 FreeUsageLimitError\n', runtime, at), 'the bare error name is the provider speaking');
   }
   assert.ok(detectExhaustion(`${freeNotice}\n`, at), 'a pane session reads it too');
@@ -204,13 +204,13 @@ test('e2e:free-usage-exhaustion — a worker account that prints 429 FreeUsageLi
   const held = await account('free-tier');
   assert.equal(held.eligible, false, 'the free-tier account is held');
   assert.equal(held.quota, 'exhausted');
-  assert.equal(held.resetUnknown, true, 'its reset reads unknown: the notice named none');
-  assert.match(held.evidence ?? '', /FreeUsageLimitError.*reset unknown, held until /);
-  assert.match(renderToStaticMarkup(createElement((await import('../web/pages/fleet.js')).AccountCard, { account: held })), /Resets: unknown \(held until /);
+  assert.equal(held.resetUnknown, false, 'the free-usage wording holds 6 hours (GY-5571)');
+  assert.match(held.evidence ?? '', /FreeUsageLimitError.*; resets /);
+  assert.doesNotMatch(renderToStaticMarkup(createElement((await import('../web/pages/fleet.js')).AccountCard, { account: held })), /Resets: unknown/);
   const exhaustion = (await stored(items[0]!.id)).capacity?.exhaustions?.find(entry => entry.epoch === 1);
   assert.equal(exhaustion?.account, 'free-tier');
   assert.match(exhaustion?.reason ?? '', /FreeUsageLimitError/);
-  assert.equal(exhaustion?.resetsAt, null);
+  assert.equal(exhaustion?.resetsAt, held.resetsAt, 'the attempt records the 6-hour hold');
   assert.equal(exhaustion?.partialWork?.state, 'committed', 'the first run\'s work is retained on its branch');
   await submitted(items[0]!.id, 2);
   await Promise.all(items.slice(1).map(async (item, index) => {
@@ -279,7 +279,7 @@ test('e2e:free-usage-exhaustion — a reviewer stopped on a free-usage notice ho
   assert.equal(await session.settled, 'approve');
   assert.equal(holds.length, 1);
   assert.match(holds[0]!.reason, /FreeUsageLimitError/);
-  assert.equal(holds[0]!.resetsAt, null);
+  assert.ok(Math.abs(Date.parse(holds[0]!.resetsAt!) - Date.now() - 6 * 3_600_000) < 60_000, 'held the free-usage wording\'s 6 hours (GY-5571)');
   assert.equal(moves.length, 1);
   assert.match(moves[0]!, /^limit: /);
 });

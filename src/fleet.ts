@@ -15,6 +15,7 @@ import { environmentKinds, type AgentEnvironment, type EnvironmentKind, type Mas
 import { readCredentialFile } from './private-file.js';
 import { masterConfinementVariable } from './master/confinement.js';
 import { planModelUnused, smokeRegistryAccount, accountZaiKey } from './runner/roles.js';
+import { limitSignalReset, opencodeFreeUsageNotice } from './model/capacity.js';
 import { checkEnvironmentFault, exhaustionEvidence, parseProbeFailure, shellBroken, shellFailurePrefix, wrongModel } from './model/account-quota.js';
 import { keyFingerprint } from './master/environment-quota.js';
 import { fleetOrder, roleUnsupported } from './model/worker-preference.js';
@@ -165,9 +166,9 @@ const liveLimitNotices = () => [...providerUsageErrors, ...runtimeAdapters().fla
 const checksInFlight = new Map<string, Promise<QuotaObservation>>();
 /** A held, broken or available account is checked live again within this interval, and a hold at its stated reset if sooner. */
 export const accountCheckIntervalMs = 30 * 60_000;
-/** When a live result is due to be checked again: within the interval, or at the hold's stated reset if sooner. */
-export const nextLiveCheck = (quota: Pick<QuotaObservation, 'since' | 'resetsAt'>) =>
-  Math.min(Date.parse(quota.since!) + accountCheckIntervalMs, quota.resetsAt ? Date.parse(quota.resetsAt) : Infinity);
+/** When a live result is due to be checked again: within the interval, or at the hold's stated reset if sooner; a broken account held to a time (GY-5571), at that time. */
+export const nextLiveCheck = (quota: Pick<QuotaObservation, 'state' | 'since' | 'resetsAt'>) => quota.state === 'broken' && quota.resetsAt ? Date.parse(quota.resetsAt)
+  : Math.min(Date.parse(quota.since!) + accountCheckIntervalMs, quota.resetsAt ? Date.parse(quota.resetsAt) : Infinity);
 export const needsSmoke = (account: FleetAccount, runtime: FleetRuntime, now = Date.now()) => account.enabled &&
   (account.quota.source === 'operator' || account.quota.state === 'exhausted' || account.quota.state === 'broken' || !!account.quota.session && !account.quota.since || account.quota.loggedIn === false || smokeTestedKinds.includes(runtime.launch.kind) && (!account.smoke || smokeFailureDue(account, now)));
 /** GY-5186: a runtime whose shell tool keeps a sandbox of its own (Muse) is checked with a shell command under the session confinement, before any session is chosen on it and after its shell failed (GY-5055). */
@@ -191,6 +192,8 @@ function liveCheckLoginHome(account: FleetAccount, runtime: FleetRuntime, home: 
   };
 }
 
+/** GY-3592: why an OpenCode account whose plan model never ran is broken. */
+export const planModelUnusedReason = (account: string, model: string | null) => `${account}'s plan model ${model} was not used: OpenCode answered on another model`;
 /** Live requests alone set availability: pass, provider limit until reset, or broken (GY-3555). */
 export async function checkAccountLive(account: FleetAccount, runtime: FleetRuntime, probe: FleetProbe = {}, model: string | null = null, usage: QuotaObservation['usage'] = [], ownKey?: string): Promise<QuotaObservation> {
   const home = localLoginHome(account, runtime), key = home ?? `${account.credential.host}/${account.name}`;
@@ -231,8 +234,9 @@ export async function checkAccountLive(account: FleetAccount, runtime: FleetRunt
     const limited = !heldShell && !!parsed && !unused && (parsed.apiError === 'usage_limit_reached' || liveLimitNotices().some(notice => notice.test(parsed.reason)));
     // GY-5186: a check whose shell command did not start under the session confinement holds the runtime with that shell error, whole.
     const shellFailure = !result.ok && !limited && (heldShell || result.shellFailed === true);
-    const reason = parsed ? result.shellFailed ? (result.error ?? parsed.reason).slice(0, 300) : unused ? `${account.name}'s plan model ${model} was not used: OpenCode answered on another model` : parsed.reason : null;
-    const reset = limited ? parsed!.resetsAt : null;
+    const reason = parsed ? result.shellFailed ? (result.error ?? parsed.reason).slice(0, 300) : unused ? planModelUnusedReason(account.name, model) : parsed.reason : null;
+    // GY-5571: OpenCode's free-usage refusal holds the account broken until the notice's reset, or 6 hours.
+    const reset = limited ? parsed!.resetsAt : unused && opencodeFreeUsageNotice.test(parsed!.reason) ? limitSignalReset(parsed!.reason, parsed!.resetsAt, now) : null;
     const since = new Date(now).toISOString();
     // GY-3788: a failure from the check's own environment leaves the account's quota mark unchanged and records the fault.
     // GY-5055: a shell check tests the runtime's own sandbox, so failures keep the shell-broken mark with a fresh since.
@@ -245,7 +249,7 @@ export async function checkAccountLive(account: FleetAccount, runtime: FleetRunt
     }
     // A refusal that names no reset is held for one check interval, shown as reset unknown.
     const quota: QuotaObservation = { loggedIn: result.ok || !detectLoggedOut(reason ?? ''), state: result.ok ? 'available' : limited ? 'exhausted' : 'broken', usage, since,
-      resetsAt: limited ? reset ?? new Date(now + accountCheckIntervalMs).toISOString() : null, reason: shellFailure ? `${shellFailurePrefix}${reason}` : reason, ...(limited ? { session: reset ? 'named' as const : 'guessed' as const } : {}), ...ownKey ? { key: ownKey } : {} };
+      resetsAt: limited ? reset ?? new Date(now + accountCheckIntervalMs).toISOString() : reset, reason: shellFailure ? `${shellFailurePrefix}${reason}` : reason, ...(limited ? { session: reset ? 'named' as const : 'guessed' as const } : {}), ...ownKey ? { key: ownKey } : {} };
     if (home) recordHostAccountCheck(home, { key: account.credential.key ?? null, at: since, nextCheck: new Date(nextLiveCheck(quota)).toISOString(), quota });
     return quota;
   })().finally(() => checksInFlight.delete(key));
