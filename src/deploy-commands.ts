@@ -1,6 +1,7 @@
 // Concern: a project's declared deploy commands (GY-4116): after the release check verifies a main
 // commit, the loop on the host runs deploy.uat, then the UAT e2e cases, then deploy.production.
 import { spawn } from 'node:child_process';
+import { legacyPrefix } from '../bin/legacy-names.mjs';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { mkdir, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -80,7 +81,7 @@ export async function runDeployCommands(input: { deploy: { uat?: string | null; 
   const problem = deployProblem(input.deploy, input.envFile, configName({ existsSync }, { join }, input.root));
   if (problem) return { commit: input.commit, runs: [], problem };
   const fileEnv = readDeployEnv(input.envFile), values = Object.values(fileEnv), now = input.now ?? (() => new Date()), run = input.shell ?? shell;
-  const env = { ...process.env, ...fileEnv, MAINWORKS_CANDIDATE_SHA: input.commit, MAINWORKS_CANDIDATE_SHA: input.commit };
+  const env = { ...process.env, ...fileEnv, MAINWORKS_CANDIDATE_SHA: input.commit, [`${legacyPrefix}_CANDIDATE_SHA`]: input.commit };
   const runs: DeployRun[] = [];
   for (const stage of input.stages ?? ['uat', 'production'] as const) {
     const startedAt = now().toISOString();
@@ -223,9 +224,9 @@ export async function runBranchDeploy(input: {
     ...process.env,
     ...fileEnv,
     MAINWORKS_CANDIDATE_SHA: input.commit,
-    MAINWORKS_CANDIDATE_SHA: input.commit,
+    [`${legacyPrefix}_CANDIDATE_SHA`]: input.commit,
     MAINWORKS_DEPLOY_BRANCH: input.branch,
-    MAINWORKS_DEPLOY_BRANCH: input.branch,
+    [`${legacyPrefix}_DEPLOY_BRANCH`]: input.branch,
   };
   const result = await run(input.target.command, input.root, env);
   const tail = mask(result.output, values).trimEnd().split('\n').filter((line, i, arr) => arr.length > 1 || line !== '').slice(-20);

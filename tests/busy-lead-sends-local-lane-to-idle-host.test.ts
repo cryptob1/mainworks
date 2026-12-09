@@ -26,7 +26,7 @@ before(async () => {
   const home = await temporaryDirectory('gy-5449-config');
   await mkdir(dirname(hostsFile(home)), { recursive: true });
   await writeFile(hostsFile(home), JSON.stringify([{ target: 'gy-compute@a' }, { target: 'gy-compute@b' }]));
-  restoreEnv = patchEnv({ MAINWORKS_CONFIG_HOME: home, MAINWORKS_CONFIG_HOME: home });
+  restoreEnv = patchEnv({ MAINWORKS_CONFIG_HOME: home });
   fixture = await trialE2eHosts('gy-5449-busy-lead', { a: null, b: null }, (_port, ranLog) => ({
     'e2e/cases/compose-tag.json': recordingCase('compose-tag', ranLog, { tags: ['api', 'compose'] }),
     'e2e/cases/fixture-tag.json': recordingCase('fixture-tag', ranLog, { tags: ['api', 'fixture'] }),

@@ -59,7 +59,7 @@ exit 0
 before(async () => {
   dir = await temporaryDirectory('cursor-remote-lent-home');
   // The stand-ins run from the suite's data home: a host's tmpdir may be mounted noexec.
-  const dataHome = process.env.MAINWORKS_DATA_HOME ?? process.env.MAINWORKS_DATA_HOME!;
+  const dataHome = process.env.MAINWORKS_DATA_HOME!;
   await mkdir(dataHome, { recursive: true });
   bin = await temporaryDirectory('cursor-remote-lent-home-bin', dataHome);
   await executable(join(bin, 'cursor-agent'), cursorAgent);
