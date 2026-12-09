@@ -8,6 +8,9 @@ export const flowStations = ['ready', 'build', 'review', 'test queue', 'merge tr
 type FlowStation = typeof flowStations[number];
 export const reworkCauses = ['review', 'product review', 'merge trial', 'acceptance', 'base moved', 'red base', 'lead'] as const;
 type ReworkCause = typeof reworkCauses[number];
+/** GY-5596: where a reactive merge came from, read from the prefix its filer puts on its title or fault key (src/server/flow.ts). */
+export const reactiveSources = ['goal review', 'diagnostic failure', 'main red or hotfix', 'flaky check', 'fault', 'other'] as const;
+export type ReactiveSource = typeof reactiveSources[number];
 
 /**
  * One ledger row as the flow reads it: a row carrying the item's whole document names its `stage`;
@@ -29,6 +32,8 @@ export interface FlowItem {
   /** GY-5236: the goal the item serves; `reactive` marks a repair (fault, hotfix, base or gate repair, priority 0); `chainStartedAt` is when the first item of its dependency chain was filed. */
   goal?: string | null;
   reactive?: boolean;
+  /** GY-5596: a reactive item's source; absent reads as 'other'. */
+  source?: ReactiveSource;
   chainStartedAt?: string | null;
   /** GY-5019: `cause` is the reason the watch supervisor recorded when it ended the attempt; GY-5287: `ending` the attempt bound's, which the supervisor's signal precedes. */
   attempts: { claimedAt: string; endedAt: string | null; end: string | null; cause?: string; ending?: string }[];
@@ -52,6 +57,8 @@ export interface FlowNumbers {
   hours: number; attempts: number; attemptsPerHour: number; merges: number; mergesPerHour: number;
   /** GY-5425: the merges in the window that are repairs or faults — the share of `merges` the Lead page shows beside goal velocity. */
   reactiveMerges?: number;
+  /** GY-5596: `reactiveMerges` by source, each source with at least one merge, in `reactiveSources` order; absent when there are none. */
+  reactiveBySource?: Partial<Record<ReactiveSource, number>>;
   /** Attempts merged with no rework request ÷ attempts ended; null when none ended. */
   firstPassYield: number | null;
   /** Merged-in-window cohorts; counts every attempt through each merge, including attempts before the window. */
@@ -222,6 +229,10 @@ export function flowNumbers(items: readonly FlowItem[], hours: number, now: numb
   const ended = items.flatMap(attemptOutcomes).filter(outcome => inWindow(outcome.at));
   const merged = items.filter(item => inWindow(ms(item.mergedAt))), merges = merged.length;
   const goalMerged = merged.filter(item => item.goal && !item.reactive), reactiveMerged = merged.filter(item => item.reactive);
+  const bySource = reactiveSources.flatMap(source => {
+    const count = reactiveMerged.filter(item => (item.source ?? 'other') === source).length;
+    return count ? [[source, count] as const] : [];
+  });
   const goalChainLeadMinutes = spread(goalMerged.flatMap(item => Number.isFinite(ms(item.chainStartedAt)) ? [Math.max(0, ms(item.mergedAt) - ms(item.chainStartedAt))] : []))?.median ?? null;
   const cohort = (affected: boolean): MergeCohort => {
     const members = merged.filter(item => item.events.some(event => event.unchangedBaseFailure && ms(event.at) <= ms(item.mergedAt)) === affected);
@@ -303,6 +314,7 @@ export function flowNumbers(items: readonly FlowItem[], hours: number, now: numb
   return {
     goalMergesPerDay: goalMerged.length / (hours / 24), goalChainLeadMinutes,
     hours, unchangedBaseFailures, attempts: ended.length, attemptsPerHour: ended.length / hours, merges, mergesPerHour: merges / hours, reactiveMerges: reactiveMerged.length,
+    ...(bySource.length ? { reactiveBySource: Object.fromEntries(bySource) } : {}),
     firstPassYield: ratio(ended.filter(outcome => outcome.merged).length, ended.length), rework, reviewReasons, leadReasons, endings, flakyChecks, trialFailures, stations,
     filingToLive, mergeToLive, smallFixToLive, notYetLive,
     trials: trials.length, flaky, flakyRate: ratio(flaky, trials.length), reverts, revertRate: ratio(reverts, merges),
@@ -328,6 +340,10 @@ export const percent = (fraction: number | null) => fraction === null ? '—' : 
 
 /** GY-5574: "median 5.2, peak 14 on 16 cores", or null when no reading falls in the window. */
 export const leadLoadText = (load: LeadLoad | null | undefined) => load ? `median ${load.median}, peak ${load.peak} on ${load.cores} cores` : null;
+
+/** GY-5596: "3 in 6 hours (fault 2, other 1)", or null when no reactive merge falls in the window. */
+export const reactiveSplitText = (flow: Pick<FlowNumbers, 'hours' | 'reactiveMerges' | 'reactiveBySource'> | null | undefined) => flow?.reactiveMerges && flow.reactiveBySource
+  ? `${flow.reactiveMerges} in ${windowWords(flow.hours)} (${Object.entries(flow.reactiveBySource).map(([source, count]) => `${source} ${count}`).join(', ')})` : null;
 
 /** GY-5078: the flow numbers an SRE action may name, by the name the owner reads; percentages as 0–100. */
 const namedNumbers: Record<string, (flow: FlowNumbers) => number | null | undefined> = {
