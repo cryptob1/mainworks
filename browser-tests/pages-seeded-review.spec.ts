@@ -410,13 +410,21 @@ test('e2e:pages-seeded-review — GY-5348: Overview, Goals, Work, Lead and Map r
   const counts = dashboardCounts(all, NOW, new Date(NOW).setHours(0, 0, 0, 0));
   let current = 'work';
   const reads: { page: string; query: string; bytes: number; items: number; done: number }[] = [];
-  page.on('response', async response => {
+  // GY-5480: a read is filed under the page open when its response arrived, and each recording is held to its end before the next
+  // page opens: reading the body back (response.text, a round trip to the browser) can land after the page went idle, the condition
+  // the loop waits on, which filed the read under the next page or after the last page's check.
+  const recordings = new Set<Promise<void>>();
+  page.on('response', response => {
     const url = new URL(response.url());
     if (url.pathname !== '/api/work-snapshot') return;
-    // Proof seam (GY-5480): under PAGES_SEEDED_REVIEW_BODY_AFTER_IDLE the body is read back only once the page went idle.
-    if (process.env.PAGES_SEEDED_REVIEW_BODY_AFTER_IDLE) { await page.waitForLoadState('networkidle'); console.log("pages-seeded-review: a snapshot's body was read back after its page went idle"); }
-    const text = await response.text().catch(() => ''), body = JSON.parse(text || '{}') as { work?: { stage: string }[] };
-    reads.push({ page: current, query: url.search, bytes: Buffer.byteLength(text), items: body.work?.length ?? 0, done: body.work?.filter(w => w.stage === 'done').length ?? 0 });
+    const at = current;
+    const recorded = (async () => {
+      // Proof seam (GY-5480): under PAGES_SEEDED_REVIEW_BODY_AFTER_IDLE the body is read back only once the page went idle.
+      if (process.env.PAGES_SEEDED_REVIEW_BODY_AFTER_IDLE) { await page.waitForLoadState('networkidle'); console.log("pages-seeded-review: a snapshot's body was read back after its page went idle"); }
+      const text = await response.text().catch(() => ''), body = JSON.parse(text || '{}') as { work?: { stage: string }[] };
+      reads.push({ page: at, query: url.search, bytes: Buffer.byteLength(text), items: body.work?.length ?? 0, done: body.work?.filter(w => w.stage === 'done').length ?? 0 });
+    })();
+    recordings.add(recorded);
   });
   await installApiFixture(page, { board: true, status: { project: { delivery } }, routes: { 'agent-registry': fleetView(registry, NOW), costs }, onRoute: (route, path, url, fallback) => {
     if (path !== 'work-snapshot') return fallback();
@@ -436,12 +444,13 @@ test('e2e:pages-seeded-review — GY-5348: Overview, Goals, Work, Lead and Map r
   };
   // Each page's first load: the dashboard opened at its address, signed in afresh.
   for (const [id, landmark] of Object.entries(landmarks)) {
-    current = id;
     if (page.url().startsWith('http')) { await page.evaluate(() => { sessionStorage.clear(); localStorage.clear(); }); await page.goto('about:blank'); }
+    current = id;
     await signIn(page, `#${id}`);
     await expect(landmark(), `${id} shows`).toBeVisible({ timeout: 15_000 });
-    // The page's own reads, answered, before the next page opens.
+    // The page's own reads, answered and each recorded, before the next page opens.
     await page.waitForLoadState('networkidle');
+    await Promise.all([...recordings]);
   }
   expect(new Set(reads.map(read => read.page)), 'every page read the snapshot on its first load').toEqual(new Set(Object.keys(landmarks)));
   for (const read of reads) {
