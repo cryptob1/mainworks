@@ -344,7 +344,8 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
   if (adopted?.seenAt) patchFlight({ seenAt: at(), waitedMs: (adopted.waitedMs ?? 0) + Math.max(0, ports.now() - Date.parse(adopted.seenAt)) });
   await ports.checkpoint?.();
   const step = async (label: string) => { patchFlight({ step: label.slice(0, 200) }); await ports.checkpoint?.(); };
-  const bound = gateBoundMs(record), deadline = () => Date.parse(record.inFlight!.startedAt) + bound + (record.inFlight!.waitedMs ?? 0);
+  // GY-5546: the batch run's deadline counts from the flight's start (a restart keeps it); every re-run, probe and bisect step gets the same bound from its own launch.
+  const bound = gateBoundMs(record), waited = () => record.inFlight!.waitedMs ?? 0;
   const mainKey = stepKey(tip, checks);
   const noteFlake = (file: string) => { if (!record.flakes?.some(flake => flake.file === file && flake.tip === tip))
     record.flakes = pushBounded(record.flakes, [{ file, tip, at: at(), assertion: ports.seen?.assertions[file] ?? null }], 200); };
@@ -355,7 +356,8 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
   const run = async (commit: string, runChecks: readonly string[], perFile = false, batchRun = false) => {
     const key = batchRun || commit !== tip ? stepKey(commit, runChecks) : rerunKey(commit, runChecks, checks);
     if (key in finished && (batchRun || !stepless(commit, finished[key]!))) return finished[key]!;
-    const left = deadline() - ports.now();
+    const from = batchRun ? Date.parse(record.inFlight!.startedAt) : ports.now(), waitedBefore = batchRun ? 0 : waited();
+    const deadline = () => from + bound + waited() - waitedBefore, left = deadline() - ports.now();
     if (left <= 0) throw new GateTimeout();
     let last = ports.now(), saved = last, timer: NodeJS.Timeout | undefined, testsAt: number | null = null;
     let setupMs = 0, reachedRunner = false, waitingSlot = false;
