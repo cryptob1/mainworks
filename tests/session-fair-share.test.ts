@@ -9,7 +9,7 @@ import { runsDirectory } from '../src/runner/registry.js';
 import { mainworksTools } from '../src/runner/payloads.js';
 import { systemdContainment } from '../src/session-watch.js';
 import { controlPlaneWeight, sessionScopeProperties, sessionShare } from '../src/session-share.js';
-import { loopUnitText } from '../src/install/loop-unit.js';
+import { loopUnitText } from '../src/install/loop-unit-files.js';
 import { herdrServerUnitText } from '../src/herdr-host.js';
 import { composeBundle, type AdapterContext } from '../src/install/adapters.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';

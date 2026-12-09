@@ -6,7 +6,8 @@ import { existsSync, mkdirSync, realpathSync, utimesSync, writeFileSync } from '
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { ensureDeployCheckout, publishCliRelease, resolvedLauncher, sweepCliReleases, unitLauncherFault } from '../src/install/cli-release.js';
-import { alignLoopUnit, installLoopSupervisor, loopUnitText } from '../src/install/loop-unit.js';
+import { alignLoopUnit, installLoopSupervisor } from '../src/install/loop-unit.js';
+import { loopUnitText } from '../src/install/loop-unit-files.js';
 import { deployUnitOf, perInstallUnits, systemdCommandLineWords } from '../src/install/units.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';

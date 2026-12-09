@@ -113,10 +113,10 @@ export function planReviewSummary(cause: string): string {
   const lines = cause.split('\n').map(line => line.trim()).filter(Boolean);
   if (!lines.length) return 'Plan reviewed';
   const summarize = (line: string) => {
-    const done = /^Goal "([^"]+)" is done\b/.exec(line);
-    if (done) return `Goal "${done[1]}" finished`;
-    const stalled = /^Goal "([^"]+)" has (\d+) open item\(s\) and none could move\b/.exec(line);
-    if (stalled) return `Goal "${stalled[1]}" stalled (${stalled[2]} open)`;
+    const done = /^(?:Milestone|Goal) "([^"]+)" is done\b/.exec(line);
+    if (done) return `Milestone "${done[1]}" finished`;
+    const stalled = /^(?:Milestone|Goal) "([^"]+)" has (\d+) open item\(s\) and none could move\b/.exec(line);
+    if (stalled) return `Milestone "${stalled[1]}" stalled (${stalled[2]} open)`;
     const reactive = /^Reactive fixes are (\d+) of (\d+) merges in the last 24 hours \((\d+)%/.exec(line);
     if (reactive) return `Reactive fixes ${reactive[3]}% (${reactive[1]} of ${reactive[2]})`;
     const first = line.split(/\. Review the plan:|\.\s+/)[0]!.replace(/\.$/, '').trim();
@@ -143,9 +143,9 @@ export function goalVelocityWords(day: Partial<DayWindow> | null | undefined, ag
   const share = merges > 0 && reactive !== undefined ? ` · ${Math.round(100 * reactive / merges)}% reactive fixes` : '';
   const age = ageMinutes === null ? '' : ` · ${ageMinutes < 1 ? 'just now' : `${formatDuration(ageMinutes)} ago`}`;
   const perDay = Math.round(day?.goalMergesPerDay ?? 0);
-  if (!perDay) return `No goal merges yet${share}${age}`;
+  if (!perDay) return `No milestone merges yet${share}${age}`;
   const lead = day?.goalChainLeadMinutes;
-  return `Goal work: ${perDay} ${perDay === 1 ? 'merge' : 'merges'}/day${lead == null ? '' : ` · ${plainDuration(lead)} chain lead time`}${share}${age}`;
+  return `Milestone work: ${perDay} ${perDay === 1 ? 'merge' : 'merges'}/day${lead == null ? '' : ` · ${plainDuration(lead)} chain lead time`}${share}${age}`;
 }
 
 /**
@@ -447,7 +447,7 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
           <p className="lead-status" role="status" data-lead-state={line.state}><span className="lead-dot" aria-hidden="true"/>{line.words}{line.age && <> · {line.age}</>}</p>
           {/* GY-5425: goal velocity from the flow's last 24 hours beside the reactive-fix share; a failed read keeps the last value with its age. */}
           <p className="lead-velocity" data-goal-velocity>
-            {velocity === 'loading' ? 'Reading goal merges…' : velocity === 'unmeasured' ? 'Goal merges not measured yet' : velocity === 'failed' ? 'Goal merges could not be read; retrying.' : goalVelocityWords(velocity.day, velocity.failed ? durationMinutes(velocity.at, now) : null)}
+            {velocity === 'loading' ? 'Reading milestone merges…' : velocity === 'unmeasured' ? 'Milestone merges not measured yet' : velocity === 'failed' ? 'Milestone merges could not be read; retrying.' : goalVelocityWords(velocity.day, velocity.failed ? durationMinutes(velocity.at, now) : null)}
           </p>
         </div>
         {approvals.length > 0 && <details className="lead-summary" data-decisions aria-label="Decisions">
