@@ -9,7 +9,7 @@ import { batchGatePorts, deployAdvancedBranches } from '../src/daemon/cycle-batc
 import type { Cycle } from '../src/daemon/cycle.js';
 import { mergeWriterIdle, mergeWriterReads, mergeWriterStep, type MergeWriterReads } from '../src/daemon/cycle-merge-writer.js';
 import { emptyDaemonState } from '../src/daemon/state.js';
-import { deployBranch, deployEnvFile, deployProject, readBranchDeploys } from '../src/deploy-commands.js';
+import { deployBranch, deployEnvFile, deployProject, readBranchDeploys, type BranchDeployRecord } from '../src/deploy-commands.js';
 import type { Engine } from '../src/engine.js';
 import { mergeRecordKey, type MergeRecordEvent, type MergeTrialRun } from '../src/merge-writer/executor.js';
 import { gitRunnerFor } from '../src/merge-writer/local-observation.js';
@@ -19,11 +19,14 @@ import { deliveryStatus } from '../src/model/delivery-status.js';
 import { recordMergeEvent } from '../src/server/merge-record.js';
 import type { Services } from '../src/server/routes.js';
 import type { Store } from '../src/store.js';
+import { apiOk } from './helpers/api.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 import { cycleConfig, mergeTrialRunFixture } from './helpers/merge-writer-cycle.js';
 import { itemObservation } from './helpers/observation-fixture.js';
+import { pointRepositoryRoot } from './helpers/repository-root.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { useTestStore } from './helpers/test-store.js';
+import { listen } from './helpers/http-server.js';
 import { lifecycle } from './helpers/work-lifecycle.js';
 
 const repository = 'owner/project';
@@ -122,6 +125,17 @@ async function world(label: string, integrationBranch?: string, deploy?: Record<
   const deployBranches = () => deployAdvancedBranches(state, checkout, reads.git!, (branch, commit) => deployBranch(checkout, join(directory, 'install'), branch, commit), (key, outcome, detail) => { notes.push(`${key} ${outcome} ${detail}`); });
 
   return { directory, checkout, origin, baseTip, reads, approved, cycle, gateTrial, deployBranches, notes };
+}
+
+/** GY-5368: what the real control plane's /api/status lists as branch deploys for the checkout it serves. */
+async function servedBranchRows(checkout: string) {
+  const restore = pointRepositoryRoot(checkout), token = `branch-deploys-${randomUUID()}`;
+  const { server } = await import('../src/server.js');
+  const plane = await listen(server(engine, [{ ...operator, token }]));
+  try {
+    const { deliveryStatus } = await apiOk(plane.url, token, 'status');
+    return (deliveryStatus.branches as BranchDeployRecord[]).map(({ branch, commit, url, exitCode, problem }) => ({ branch, commit, url, exitCode, problem }));
+  } finally { await plane.close(); restore(); }
 }
 
 test('e2e:integration-branch-green-main — approved work merges to integration while main stays at last verified SHA, fast-forwards main on pass, and reverts culprits on integration without breaking main', { timeout: 120_000 }, async () => {
@@ -275,6 +289,11 @@ test('e2e:integration-branch-green-main — per-branch deploy targets run when i
   assert.equal(afterMain.main?.commit, integrationAfterA);
   assert.equal(afterMain.main?.url, 'https://app.example.com');
   assert.equal(afterMain.main?.exitCode, 0);
+  // The real /api/status reads those records from the checkout it serves: each branch with its SHA and URL, sorted by name.
+  assert.deepEqual(await servedBranchRows(w.checkout), [
+    { branch: 'integration', commit: integrationAfterA, url: 'https://staging.example.com', exitCode: 0, problem: null },
+    { branch: 'main', commit: integrationAfterA, url: 'https://app.example.com', exitCode: 0, problem: null },
+  ], 'Delivery lists each branch deploy with its SHA and URL');
 
   // 3. A failing branch deploy command records the failure without blocking the git push.
   const failWorld = await world('branch-deploy-fail', 'integration', {
@@ -283,6 +302,7 @@ test('e2e:integration-branch-green-main — per-branch deploy targets run when i
       integration: { command: 'echo "staging broke" >&2; exit 4', url: 'https://staging.example.com' },
     },
   });
+  assert.deepEqual(await servedBranchRows(failWorld.checkout), [], 'a checkout that has deployed no configured branch lists none');
   const item = await failWorld.approved('a', failWorld.baseTip, { 'src/a.ts': 'ok\n' });
   const [landed] = await failWorld.cycle([item.id]);
   assert.equal(landed!.stage, 'done', 'a failing branch deploy never blocks a completed merge push');
@@ -292,7 +312,11 @@ test('e2e:integration-branch-green-main — per-branch deploy targets run when i
   assert.equal(failedRecord?.commit, git(failWorld.origin, 'rev-parse', 'integration'));
   assert.equal(failedRecord?.url, 'https://staging.example.com');
   assert.equal(failedRecord?.exitCode, 4);
-  assert.match(failedRecord?.problem ?? '', /exit 4/);
+  assert.equal(failedRecord?.problem, null, 'a command that ran needs no second line: its exit code says its outcome');
+  assert.match(failWorld.notes.join('\n'), /deploy:integration:[0-9a-f]{40} failed integration deploy of [0-9a-f]{12}: failed \(exit 4\) \(https:\/\/staging\.example\.com\)/, 'the standing line names the branch, commit, exit code and URL');
+  assert.deepEqual(await servedBranchRows(failWorld.checkout), [
+    { branch: 'integration', commit: failedRecord!.commit, url: 'https://staging.example.com', exitCode: 4, problem: null },
+  ], 'Delivery lists a failed branch deploy with its exit code');
 
   // 4. Existing delivery.deploy.uat / production compatibility is preserved alongside delivery.deploy.branches.
   const compatRoot = await temporaryDirectory('deploy-compat-root');
@@ -314,6 +338,15 @@ test('e2e:integration-branch-green-main — per-branch deploy targets run when i
   assert.equal(legacyAttempt.problem, null);
   assert.deepEqual(legacyAttempt.runs.map(run => [run.stage, run.exitCode]), [['uat', 0], ['production', 0]]);
   assert.equal(await readFile(join(compatRoot, 'legacy.log'), 'utf8'), `uat ${sha} ${sha}\nprod ${sha}\n`);
+  // A deploy env file others can read stops a branch deploy before its command runs, and the record says what to do.
+  const looseInstall = await temporaryDirectory('deploy-loose-install');
+  await writeFile(deployEnvFile(looseInstall), 'DEPLOY_TOKEN=secret-value\n');
+  await chmod(deployEnvFile(looseInstall), 0o644);
+  const stopped = await deployBranch(compatRoot, looseInstall, 'integration', sha);
+  assert.equal(stopped?.exitCode, null);
+  assert.deepEqual(stopped?.tail, [], 'the branch command never ran');
+  assert.equal(stopped?.problem, `Run chmod 600 ${deployEnvFile(looseInstall)}: the deploy env file holds secrets.`);
+  assert.equal(readBranchDeploys(compatRoot).integration?.problem, stopped?.problem, 'the record on disk keeps what to do');
 
   // 5. deliveryPolicySchema accepts delivery.deploy.branches and rejects non-http(s) URLs.
   const parsed = deliveryPolicySchema.parse({

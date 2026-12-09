@@ -27,6 +27,7 @@ export interface BranchDeployRecord {
   endedAt: string;
   exitCode: number | null;
   tail: string[];
+  /** What stopped the command running, or what to add first; null once it ran, when its exit code alone says the outcome. */
   problem: string | null;
 }
 
@@ -228,8 +229,8 @@ export async function runBranchDeploy(input: {
   };
   const result = await run(input.target.command, input.root, env);
   const tail = mask(result.output, values).trimEnd().split('\n').filter((line, i, arr) => arr.length > 1 || line !== '').slice(-20);
-  const problem = result.exitCode === 0 ? null : `${input.branch} deploy failed (exit ${result.exitCode ?? 'none'})`;
-  return { branch: input.branch, commit: input.commit, url, startedAt, endedAt: now().toISOString(), exitCode: result.exitCode, tail, problem };
+  // A command that ran is described by its exit code alone: `problem` says only what stopped it running or what to add first.
+  return { branch: input.branch, commit: input.commit, url, startedAt, endedAt: now().toISOString(), exitCode: result.exitCode, tail, problem: null };
 }
 
 /** Runs and persists the deploy target for `branch` at `commit`, or returns null when `branch` has no configured target. */
