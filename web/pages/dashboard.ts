@@ -21,7 +21,10 @@ export interface Dashboard {
   /** The Work list's filter (GY-3600), kept in the address as `?filter=`; null shows every open task and today's shipped ones. */
   filter: WorkFilter | null; setFilter(filter: WorkFilter | null): void;
   selected: string | null; setSelected(id: string | null): void;
-  creating: boolean; setCreating(creating: boolean): void;
+  /** Opens the New work item dialog; `goal` is the goal the new item is filed under (GY-5393: '+ File work here' on a feature). */
+  creating: boolean; setCreating(creating: boolean, goal?: string): void;
+  /** The goal the open New work item dialog files its item under; '' files it under none. */
+  creatingGoal: string;
   /** The Delegate goal dialog (GY-4956): outcome, success criterion and priority, previewed before it is filed. */
   delegating: boolean; setDelegating(delegating: boolean): void;
   busy: boolean; setBusy(busy: boolean): void;
