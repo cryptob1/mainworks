@@ -92,10 +92,14 @@ export async function openSignedIn(page: Page, options: ApiFixtureOptions = {}) 
   await signIn(page, options.hash ?? '#work', options.token ?? FIXTURE_TOKEN);
 }
 
-/** Starts a real temporary control plane and proxies context /api/* requests to it, and the reference designs it serves at /reference/. */
-export async function openLivePlane(context: BrowserContext, label: string, options: {
-  repository?: string; gitRunner?: Engine['gitRunner'] | 'default'; principals?: Parameters<typeof server>[1]; configure?: (engine: Engine) => void;
-} = {}) {
+/** A real plane's start options: its repository, how it reads git, its principals and a last touch of its engine. */
+export type PlaneOptions = { repository?: string; gitRunner?: Engine['gitRunner'] | 'default'; principals?: Parameters<typeof server>[1]; configure?: (engine: Engine) => void };
+
+/**
+ * Starts a real temporary control plane on its own database: what `openLivePlane` opens, without proxying a browser to it —
+ * for a plane only this test's own process talks to (another install's, GY-5436).
+ */
+export async function startPlane(label: string, options: PlaneOptions = {}) {
   const [{ Engine }, { server }, { withDatabase }] = await Promise.all([
     import('../src/engine'),
     import('../src/server'),
@@ -112,13 +116,21 @@ export async function openLivePlane(context: BrowserContext, label: string, opti
   ]);
   await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve));
   const url = `http://127.0.0.1:${(http.address() as { port: number }).port}`;
+  const close = async () => { http.closeAllConnections(); await new Promise<void>(resolve => http.close(() => resolve())); await store.close(); };
+  return { store, engine, url, close };
+}
+
+/** Starts a real temporary control plane and proxies context /api/* requests to it, and the reference designs it serves at /reference/. */
+export async function openLivePlane(context: BrowserContext, label: string, options: PlaneOptions = {}) {
+  const plane = await startPlane(label, options);
+  const { url } = plane;
   await context.route('**/*', async route => {
     const { pathname, search } = new URL(route.request().url());
     await route.fetch(pathname.startsWith('/api/') || pathname.startsWith('/reference/') ? { url: url + pathname + search } : {})
       .then(response => route.fulfill({ response }), () => route.abort('connectionrefused')).catch(() => {});
   });
-  const close = async () => { await context.unrouteAll(); http.closeAllConnections(); await new Promise<void>(resolve => http.close(() => resolve())); await store.close(); };
-  return { store, engine, url, close };
+  const close = async () => { await context.unrouteAll(); await plane.close(); };
+  return { ...plane, close };
 }
 
 /** Creates a one-time sign-in link on a live plane and opens the dashboard with it. */

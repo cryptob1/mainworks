@@ -219,7 +219,8 @@ for (const width of [1280, 390]) {
       sessions: [{ ...item.sessions[0]!, state: 'ended', observed: 'ended', endedAt: at(12), updatedAt: at(12) }] };
     await open(page, width, sentBack as unknown as typeof item);
     const task = page.locator('article.item-page');
-    await expect(task.locator('[data-task-state]')).toHaveText(/^Blocked\s*Waiting · 12m$/);
+    // GY-5434: sent back with no blocker and no hold, it waits for a Builder (Up next), never Blocked.
+    await expect(task.locator('[data-task-state]')).toHaveText(/^Up next\s*Waiting · 12m$/);
     await expect(task.locator('[data-stuck-why]')).toHaveText('Why: Its merge trial failed: 1 of 40 test files failed.');
     await expect(task.locator('[data-stuck-next]')).toHaveText(/^Next: Mainworks \(assigns a builder\) — Hands it to the next free builder agent$/);
     await expect(task.getByText(/It goes back to a Builder/)).toHaveCount(0);

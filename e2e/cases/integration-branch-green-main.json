@@ -1,7 +1,7 @@
 {
   "id": "integration-branch-green-main",
-  "title": "Approved work merges to integration and main fast-forwards only after the batch gate passes",
-  "description": "On a real temporary git repo with delivery.integrationBranch configured, an approved item merges to integration while main stays at the last verified SHA; once the batch gate passes on integration, main fast-forwards to the verified SHA; if the batch gate fails and reverts a culprit on integration, main never receives the broken commit.",
+  "title": "Approved work merges to integration, deploys per-branch targets, and fast-forwards main after the batch gate passes",
+  "description": "On a real temporary git repo with delivery.integrationBranch and delivery.deploy.branches configured, an approved item merges to integration, runs the integration deploy command and records its SHA and URL while main stays at the last verified SHA; once the batch gate passes on integration, main fast-forwards and runs its deploy target; if the batch gate fails and reverts a culprit on integration, main never receives the broken commit; existing delivery.deploy.uat compatibility is preserved.",
   "target": "any",
   "required": false,
   "steps": [

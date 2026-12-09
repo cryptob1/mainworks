@@ -7,6 +7,7 @@ import { itemHumanOnlyRows, parkedOnHuman, humanOnlyRefusal, openHumanOnly, reco
 import { formatAge, durationMinutes, formatDuration } from '../../src/model/duration';
 import type { FlowNumbers } from '../../src/flow-numbers';
 import { plainDuration } from '../../src/pipeline-speed';
+import type { FlowAnswer } from '../../src/server/flow';
 import { humanAsk } from '../../src/model/human-ask';
 import { idempotencyKey } from '../idempotency-key';
 import LiveTerminal, { type TerminalHandle } from '../components/live-terminal';
@@ -170,7 +171,8 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
   const [boxNote, setBoxNote] = useState('');
   const [pane, setPane] = useState<Pane>({ session: null, mode: 'connecting', reason: '' });
   // GY-5425: the flow's last 24 hours for the goal-velocity line. The last good reading stands through a failed one, with its age.
-  const [velocity, setVelocity] = useState<{ day: DayWindow | null; at: number; failed: boolean } | 'loading' | 'failed'>('loading');
+  // GY-5456: a server that has not measured the flow yet answers so; that is not a failed read.
+  const [velocity, setVelocity] = useState<{ day: DayWindow | null; at: number; failed: boolean } | 'loading' | 'unmeasured' | 'failed'>('loading');
   // GY-4822: what was sent while no Lead session was attached, kept in this browser across reloads.
   const [queue, setQueue] = useState<QueuedMessage[]>(() => readQueue());
   const tabRefs = useRef<Partial<Record<MasterTab, HTMLButtonElement | null>>>({});
@@ -184,10 +186,11 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
     return () => removeEventListener('hashchange', onHash);
   }, []);
   const refreshTyped = () => { void api('typed-input').then(body => setTyped(body.typed ?? []), () => {}); };
-  const refreshVelocity = () => void api('flow').then(body => {
-    const day = body?.['24h'], asOf = Date.parse(body?.asOf);
+  const refreshVelocity = () => void api('flow').then((body: FlowAnswer) => {
+    if (!body || 'measured' in body) return setVelocity(current => typeof current === 'string' ? 'unmeasured' : current);
+    const day = body['24h'], asOf = Date.parse(body.asOf);
     setVelocity({ day: day && typeof day === 'object' ? day : null, at: Number.isFinite(asOf) ? asOf : Date.now(), failed: false });
-  }, () => setVelocity(current => current === 'loading' || current === 'failed' ? 'failed' : { ...current, failed: true }));
+  }, () => setVelocity(current => typeof current === 'string' ? 'failed' : { ...current, failed: true }));
   const load = () => {
     refreshTyped();
     refreshVelocity();
@@ -440,7 +443,7 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
         <p className="lead-status" role="status" data-lead-state={line.state}><span className="lead-dot" aria-hidden="true"/>{line.words}{line.age && <> · {line.age}</>}</p>
         {/* GY-5425: goal velocity from the flow's last 24 hours beside the reactive-fix share; a failed read keeps the last value with its age. */}
         <p className="lead-velocity" data-goal-velocity>
-          {velocity === 'loading' ? 'Reading milestone merges…' : velocity === 'failed' ? 'Milestone merges could not be read; retrying.' : goalVelocityWords(velocity.day, velocity.failed ? durationMinutes(velocity.at, now) : null)}
+          {velocity === 'loading' ? 'Reading milestone merges…' : velocity === 'unmeasured' ? 'Milestone merges not measured yet' : velocity === 'failed' ? 'Milestone merges could not be read; retrying.' : goalVelocityWords(velocity.day, velocity.failed ? durationMinutes(velocity.at, now) : null)}
         </p>
         {approvals.length > 0 && <details className="lead-summary" data-decisions aria-label="Decisions">
           <summary>Decisions ({approvals.length})</summary>

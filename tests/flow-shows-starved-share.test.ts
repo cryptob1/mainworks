@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { useTestStore } from './helpers/test-store.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { loopConfigWithToken, loopEffects, loopState } from './helpers/loop-fixture.js';
-import { apiOk } from './helpers/api.js';
+import { apiOk, measuredFlow } from './helpers/api.js';
 import { workFixture } from './helpers/work-fixture.js';
 import { herdrSubcommand, isHerdrCommand } from '../src/master/herdr.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
@@ -21,7 +21,8 @@ let url: string;
 
 useTestStore('flow-shows-starved-share', { repository: 'owner/game', credentials: [{ ...admin, token: adminToken }, { id: 'master', role: 'coordinator', token: coordinatorToken }] }, ctx => { ({ url } = ctx); });
 
-const masterApi = (path: string) => apiOk(url, coordinatorToken, path, { signal: AbortSignal.timeout(30_000) });
+// GY-5456: the first flow read starts the computation and does not wait for it; this one has its report.
+const masterApi = (path: string) => path === 'flow' ? measuredFlow(url, coordinatorToken) : apiOk(url, coordinatorToken, path, { signal: AbortSignal.timeout(30_000) });
 
 function readyItem(index: number, nowIso: string): Work {
   return workFixture({ id: `work-${index}`, key: `GY-${index}`, title: `Ready item ${index}`, createdAt: nowIso, updatedAt: nowIso, stageEnteredAt: nowIso, gates: [] });

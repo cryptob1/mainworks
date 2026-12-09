@@ -3,8 +3,8 @@
 // gy-compute with rootless Docker and answers fixed verbs with validated arguments:
 //   probe | receive-pack REPO SHA | receive-image (IMAGE | BASE [ID [check]] | RUN FILE IMAGE ID [check])
 //   prepare-run REPO SHA IMAGE | run-shard RUN INDEX | run-e2e RUN INDEX | fetch-records RUN INDEX
-//   run-check RUN | clean RUN | run-session RUN | update-shim DIGEST | share | unshare | share-key
-// GY-3879: a shared key (--home) is refused update-shim, share, unshare and share-key, and never re-tags another install's image.
+//   run-check RUN | clean RUN | run-session RUN | update-shim DIGEST | share | unshare | share-key | share-sessions TOTAL
+// GY-3879: a shared key (--home) is refused update-shim, share, unshare, share-key and share-sessions, and never re-tags another install's image.
 // Containers get no Docker socket, seccomp/system paths unconfined (mainworks-trial AppArmor where enabled; GY-3549);
 // shards have --network=none, e2e cases use bridge (GY-4140), and Compose checks stay within their run directory.
 import { createHash } from 'node:crypto';
@@ -235,12 +235,12 @@ CHECK_IMAGE = r'[A-Za-z0-9][A-Za-z0-9._/:@-]{0,255}'
 IMAGE_ID = r'sha256:[0-9a-f]{64}'
 INDEX = r'[1-9][0-9]{0,3}'
 SHAPES = {'receive-pack': [NAME, SHA], 'receive-image': [IMAGE], 'prepare-run': [NAME, SHA, r'(?:' + IMAGE + r'|' + BASE_IMAGE + r')'],
-          'run-shard': [RUN, INDEX], 'run-e2e': [RUN, INDEX], 'run-check': [RUN], 'fetch-records': [RUN, INDEX], 'clean': [RUN], 'run-session': [RUN], 'update-shim': [r'[0-9a-f]{64}'], 'share': [], 'unshare': [], 'share-key': []}
+          'run-shard': [RUN, INDEX], 'run-e2e': [RUN, INDEX], 'run-check': [RUN], 'fetch-records': [RUN, INDEX], 'clean': [RUN], 'run-session': [RUN], 'update-shim': [r'[0-9a-f]{64}'], 'share': [], 'unshare': [], 'share-key': [], 'share-sessions': [r'[0-9]{1,2}']}
 def matches_shape(shape, values):
     return len(values) == len(shape) and all(re.fullmatch(pattern, value) for pattern, value in zip(shape, values))
 check_image_receive = verb == 'receive-image' and (matches_shape([RUN, CHECK_FILE, CHECK_IMAGE, IMAGE_ID], args) or matches_shape([RUN, CHECK_FILE, CHECK_IMAGE, IMAGE_ID, r'check'], args))
 base_image_receive = verb == 'receive-image' and (matches_shape([BASE_IMAGE], args) or matches_shape([BASE_IMAGE, IMAGE_ID], args) or matches_shape([BASE_IMAGE, IMAGE_ID, r'check'], args))
-if shared and verb in ('update-shim', 'share', 'unshare', 'share-key') or not check_image_receive and not base_image_receive and (verb not in SHAPES or not matches_shape(SHAPES[verb], args)):
+if shared and verb in ('update-shim', 'share', 'unshare', 'share-key', 'share-sessions') or not check_image_receive and not base_image_receive and (verb not in SHAPES or not matches_shape(SHAPES[verb], args)):
     refuse()
 mirrors, runs, check_images = os.path.join(home, '.graphyard', 'mirrors'), os.path.join(home, '.graphyard', 'runs'), os.path.join(home, '.graphyard', 'check-images')
 def quiet(*command, **options): return subprocess.call(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **options) == 0
@@ -472,6 +472,13 @@ elif verb == 'share-key':
     except UnicodeDecodeError: sys.exit('graphyard-host-shim refuses: not one ssh-ed25519 public key line')
     update_authorized_keys(key_text, 'share-key')
 elif verb in ('share', 'unshare'): update_authorized_keys(sys.stdin.read(4096), verb)
+elif verb == 'share-sessions':
+    # GY-5502: mainworks host sessions sets this machine's shared Builder session total.
+    import socket
+    with shares_lock():
+        data = json.load(open(SHARES_FILE)) if os.path.isfile(SHARES_FILE) else SHIPPED_SHARES.get(socket.gethostname().split('.')[0]) or {}
+        data.setdefault('totals', {})['sessions'] = int(args[0])
+        atomic_write(SHARES_FILE, json.dumps(data, indent=2) + '\\n')
 elif verb == 'run-session':
     # Only the first line is the shim's: read unbuffered, so the login after it reaches the container's stdin and never a file here.
     line = b''
@@ -682,7 +689,7 @@ ${hostProbeScript.split('\n').map(line => `    ${line}`).join('\n')}
     case "$(id -un)@$(uname -n | cut -d. -f1)" in gy-compute@${Object.keys(shippedShares).join('|gy-compute@')}) run_verbs "$@" ;; esac
     [ ! -f "$HOME/.graphyard/shares.json" ] || run_verbs "$@"
     ;;
-  receive-pack\\ *|receive-image\\ *|prepare-run\\ *|run-shard\\ *|run-e2e\\ *|run-check\\ *|fetch-records\\ *|clean\\ *|run-session\\ *|update-shim\\ *|share|unshare|share-key)
+  receive-pack\\ *|receive-image\\ *|prepare-run\\ *|run-shard\\ *|run-e2e\\ *|run-check\\ *|fetch-records\\ *|clean\\ *|run-session\\ *|update-shim\\ *|share-sessions\\ *|share|unshare|share-key)
     run_verbs "$@" ;;
   *) refuse ;;
 esac
