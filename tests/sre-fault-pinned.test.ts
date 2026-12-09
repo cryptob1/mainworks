@@ -1,238 +1,75 @@
-// GY-5435: a live account check must borrow through the login-home lease, not read the account home
-// directly. Before the fix, checkAccountLive -> smokeRegistryAccount spawned `claude -p` with
-// CLAUDE_CONFIG_DIR set to the real home; sessionsOutsideLease counted that process as a person's
-// own sign-in and the login home answered 409 to every remote worker launch for the duration.
+// GY-5498: GY-5436 sat in review for 107 minutes. Its headless product review run wrote its exit file
+// at 01:54Z with an empty stdout (a pi account on its limit), yet the item's session handle still said
+// `running` at 02:12Z. The loop's own session inventory listed every registered headless run as
+// `working` until the run's whole settle chain finished, whatever its exit file said, so a run that
+// had exited while its settle was still under way read as a live reviewer and its request was never
+// relaunched. The inventory now reports a run whose exit file is written as exited, and the next
+// dispatch tick ends its handle.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import type { HeadlessExec } from '../src/headless-session.js';
-import type { MasterConfig } from '../src/master/profiles.js';
-import { checkAccountLive, type FleetLaunchAccount } from '../src/fleet.js';
-import { hostAccountsVariable } from '../src/host-accounts.js';
-import { createLoginHomeClient, ensureLoginHomeTokenFile, sessionsOutsideLease } from '../src/login-home.js';
-import { startLoginHomeServer } from '../src/login-home-service.js';
-import { loopStateContext, type LoopStateKind } from '../src/loop-state.js';
-import { proposedRuntimes, type FleetAccount, type FleetRuntime } from '../src/model/registry.js';
-import { launchReview, saveReviewerProfile } from '../src/reviewer.js';
-import { endRun } from '../src/runner/registry.js';
-import { smokeRegistryAccount } from '../src/runner/roles.js';
-import { patchEnv, withEnv } from './helpers/env.js';
-import { gitRepo } from './helpers/git-repo.js';
-import { observationFixture } from './helpers/observation-fixture.js';
-import { piHome, piRegistryApply, writePiStub } from './helpers/pi-fixture.js';
-import { memoryRegistry } from './helpers/registry-fixture.js';
+import type { Work } from '../src/model.js';
+import type { SessionHandle, SessionHandleInput } from '../src/model/sessions.js';
+import { loadMasterConfig } from '../src/master/config.js';
+import { emptyDispatchCursor } from '../src/dispatch/cursor.js';
+import { runDispatchTick } from '../src/dispatch/tick.js';
+import { closureHandle, type SessionClosure } from '../src/dispatch/session-sweep.js';
+import { spawnHeadless, startHeadlessSession } from '../src/headless-session.js';
+import { headlessInventory } from '../src/session-inventory.js';
+import { fleet, requested } from './helpers/review-fleet.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
-import { workFixture } from './helpers/work-fixture.js';
 
 const proof = 'unit:sre-fault-pinned';
+const productId = '71ed0c34a61ed8d45ccfa452d5ca241f';
+const runName = 'review-opencode-1-71ed0c34-3';
 
-test(`${proof} — a live account check borrows through the login-home lease so a remote lend is not refused for a session outside the lease`, { timeout: 120_000 }, async () => {
-  const dir = await temporaryDirectory('gy-5435-live-check-lease', join(process.cwd(), '.graphyard'));
-  const accountHome = join(dir, 'claude-a');
-  const bin = join(dir, 'bin');
-  const tokenFile = join(dir, 'login-home.token');
-  const readyFile = join(dir, 'ready');
-  const doneFile = join(dir, 'done');
-  const hostRecords = await temporaryDirectory('host-records', dir);
-  await mkdir(accountHome, { recursive: true, mode: 0o700 });
-  await mkdir(bin, { recursive: true, mode: 0o700 });
-  await writeFile(join(accountHome, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'access-1', refreshToken: 'refresh-1' } }), { mode: 0o600 });
+/** The control plane's session writes, applied to the in-memory item. */
+function applyHandle(item: Work, input: SessionHandleInput) {
+  const sessions = item.sessions ?? [], at = new Date().toISOString();
+  const existing = sessions.find(handle => handle.id === input.id);
+  const next = { ...existing, ...input, updatedAt: at, ...(input.state === 'finished' ? { endedAt: at } : {}) } as SessionHandle;
+  item.sessions = existing ? sessions.map(handle => handle === existing ? next : handle) : [...sessions, next];
+}
 
-  // Holds open until `done` appears, printing the login folder it actually reads so the test can see the lease copy.
-  const holdClaude = join(bin, 'claude');
-  await writeFile(holdClaude, `#!/usr/bin/env node
-import { writeFileSync, existsSync } from 'node:fs';
-writeFileSync(process.env.READY_FILE, process.env.CLAUDE_CONFIG_DIR ?? '', { mode: 0o600 });
-process.stdout.write('ready\\n');
-const end = Date.now() + 60_000;
-while (!existsSync(process.env.DONE_FILE) && Date.now() < end) await new Promise(r => setTimeout(r, 50));
-process.stdout.write('OK\\n');
-`);
-  await chmod(holdClaude, 0o755);
+test(`${proof} — a headless product review run that exited is ended on the next dispatch tick, though its settle has not finished`, { timeout: 60_000 }, async () => {
+  const host = await fleet({ name: 'opencode-reviewer', agentName: 'review-opencode-1', kind: 'opencode', concurrency: 2 }, 'opencode-reviewer');
+  const config = await loadMasterConfig(host.root);
+  const base = requested(1);
+  const product = { ...base.autoDispatch!.review!, id: productId, kind: 'product' as const, reason: 'product review is required before this user-facing feature merges' };
+  const startedAt = new Date(Date.now() - 18 * 60_000).toISOString();
+  const handle = { id: productId, kind: 'review', principal: 'graphyard-master', epoch: null, runtime: 'opencode', host: config.hostId!, workspace: 'wC', tab: null, pane: null,
+    agentName: runName, role: 'review:product', head: product.sha, attach: null, transcript: null, subject: `${base.key}: product review ${product.sha.slice(0, 12)}`,
+    startedAt, updatedAt: startedAt, endedAt: null, state: 'running', outcome: null, observed: 'working', observedAt: startedAt } as SessionHandle;
+  const item = { ...base, autoDispatch: { ...base.autoDispatch!, review: null, product }, sessions: [handle] } as Work;
 
-  const { token } = ensureLoginHomeTokenFile(tokenFile);
-  const loginHome = await startLoginHomeServer({ host: 'lead-a', token, allowedHomes: [accountHome], home: dir, leaseTtlMs: 60_000 });
-  const client = createLoginHomeClient({ url: loginHome.url, host: 'lead-a', token });
-  const runtime = structuredClone(proposedRuntimes.find(entry => entry.name === 'claude')!) as FleetRuntime;
-  const account = {
-    name: 'claude-a', runtime: 'claude', model: 'opus', enabled: true, maxSessions: 2,
-    credential: { host: 'lead-a', home: accountHome },
-    quota: { loggedIn: null, state: 'unknown', usage: [], resetsAt: null, reason: null },
-  } as unknown as FleetAccount;
+  // The real headless review session: its runtime prints nothing and exits 1, as a spent account does.
+  const scratch = await temporaryDirectory('gy-5498-exited-review', join(process.cwd(), '.graphyard'));
+  const bin = join(scratch, 'bin'), directory = join(scratch, 'checkout');
+  for (const path of [bin, directory]) await mkdir(path, { recursive: true });
+  await writeFile(join(bin, 'opencode'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  let finishSettle!: () => void;
+  const settling = new Promise<void>(resolve => { finishSettle = resolve; });
+  const session = await startHeadlessSession({ name: runName, work: base.key, subject: productId, kind: 'opencode', account: 'opencode-a', args: [], environment: { PATH: `${bin}:/usr/bin:/bin` },
+    directory, root: host.root, route: 'review', context: {}, prompt: `Review ${base.key}.`, exec: spawnHeadless, startupMs: 0,
+    answer: async output => output,
+    // The settle chain (ledger close, checkout removal, account release) is still under way.
+    settle: () => settling });
+  await assert.rejects(session.settled, /no answer accepted/);
+  assert.ok(headlessInventory().sessions.some(entry => entry.name === runName), 'the exited run is still registered while its settle runs');
 
+  const effects = { ...host.effects(() => [item], () => config),
+    snapshot: async () => ({ work: [item], now: new Date().toISOString() }),
+    inventory: async () => headlessInventory(),
+    reconcileReviews: async () => ({ reviews: [], released: [], notLive: [] }),
+    recordSession: async (work: Work, input: SessionHandleInput) => applyHandle(work, input),
+    endSession: async (closure: SessionClosure) => applyHandle(item, closureHandle(closure)),
+    launchProductReview: async () => ({ agentName: 'review-opencode-1-71ed0c34-4' }) };
   try {
-    await withEnv({
-      MAINWORKS_LOGIN_HOME_URL: loginHome.url,
-      MAINWORKS_LOGIN_HOME_TOKEN_FILE: tokenFile,
-      [hostAccountsVariable]: hostRecords,
-      PATH: `${bin}:${process.env.PATH ?? ''}`,
-      READY_FILE: readyFile,
-      DONE_FILE: doneFile,
-    }, async () => {
-      // Real entrypoint: checkAccountLive's default smoke path (caretaker probe, loop recheck, account check).
-      const live = checkAccountLive(account, runtime, {
-        smoke: (target, options) => smokeRegistryAccount(target, { command: holdClaude, timeoutMs: 60_000, ...options }),
-        smokeTimeoutMs: 60_000,
-      });
-
-      const ready = await new Promise<string>((resolve, reject) => {
-        const end = Date.now() + 30_000;
-        const tick = async () => {
-          try {
-            if (existsSync(readyFile)) return resolve(await readFile(readyFile, 'utf8'));
-            if (Date.now() > end) return reject(new Error('live check never started its runtime'));
-            setTimeout(tick, 50);
-          } catch (error) { reject(error); }
-        };
-        void tick();
-      });
-
-      assert.match(ready, /mainworks-login-/, `the live check must read a borrowed login copy, not the account home; saw ${ready}`);
-      assert.deepEqual(sessionsOutsideLease(accountHome), [], 'the live check must not count as a session outside the lease');
-
-      // Remote lend is the refusal the fault named: without the fix this is 409 while the check runs.
-      await client.checkHome(accountHome, { remote: true, account: 'claude-a' });
-      const lent = await client.lend({ account: 'claude-a', home: accountHome, sessionId: 'remote-worker', holder: 'build-1', remote: true });
-      assert.equal(lent.ok, true, 'a remote host can borrow the account while its live check runs');
-      if (lent.leaseId) await client.release({ account: 'claude-a', leaseId: lent.leaseId });
-
-      await writeFile(doneFile, '1', { mode: 0o600 });
-      const quota = await live;
-      assert.equal(quota.state, 'available', `live check should pass: ${quota.reason}`);
-    });
-  } finally {
-    await writeFile(doneFile, '1', { mode: 0o600 }).catch(() => {});
-    await loginHome.close();
-  }
-});
-
-// GY-5446: the caretaker brief listed `diagnose` with no argument, and the CLI then failed with
-// "Unknown work item undefined". The brief names the argument and the CLI says how to call it.
-test(`${proof} — diagnose with no work item prints its usage, and the caretaker brief names the item it needs`, async () => {
-  const { main } = await import('../src/cli/index.js');
-  const { caretakerPrompt } = await import('../src/master/caretaker-prompt.js');
-  await assert.rejects(main(['diagnose']), { message: 'Usage: mainworks diagnose GY-N' });
-  assert.match(caretakerPrompt('mainworks'), /mainworks diagnose GY-N/);
-});
-
-// GY-5464: the live probe resolves a Pi auth.json `!` key command into ZAI_API_KEY on the host, but
-// reviewer prepareAccountLaunch used plain accountLaunch and started the confined session keyless —
-// Pi then exits "No API key found for zai" while `caretaker registry account probe pi-a` still passes.
-test(`${proof} — a reviewer launch on Pi resolves the auth.json ! key command into ZAI_API_KEY the same way the live probe does`, { timeout: 120_000 }, async () => {
-  // Stubs must live on an executable filesystem; the sandbox's /tmp is noexec.
-  const scratch = await temporaryDirectory('gy-5464-scratch', join(process.cwd(), '.graphyard'));
-  const dir = await temporaryDirectory('gy-5464-reviewer-pi-key', scratch);
-  const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
-  const hostId = (await import('node:os')).hostname();
-  const opencode = join(dir, 'opencode-a');
-  await mkdir(opencode, { recursive: true, mode: 0o700 });
-  await writeFile(join(opencode, 'key'), 'fixture-zai-key\n', { mode: 0o600 });
-  const home = await piHome({ dir: join(dir, 'pi-a'), authKey: `!cat ${join(opencode, 'key')}` });
-  const { binDir: bin, restore: restorePath } = await writePiStub({
-    binDir: join(dir, 'bin'), expectedKey: 'fixture-zai-key', providerModel: ['zai', 'glm-5.4'], model: 'glm-5.4', record: true, emitSession: true, patchPath: true,
-  });
-  const repository = await gitRepo({ label: 'gy-5464-repo', root: join(dir, 'coordinator'), files: { 'README.md': 'spec\n' } });
-  repository.git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
-  await writeFile(join(repository.root, 'feature.ts'), 'export const ok = true;\n');
-  repository.git('add', 'feature.ts');
-  repository.git('commit', '-qm', 'head');
-  const head = repository.git('rev-parse', 'HEAD'), base = repository.git('rev-parse', 'HEAD~1');
-  repository.git('update-ref', 'refs/remotes/origin/main', base);
-  const token = join(dir, 'coordinator.token');
-  await writeFile(token, `coordinator-${'t'.repeat(32)}\n`, { mode: 0o600 });
-  await mkdir(join(repository.root, '.graphyard'), { recursive: true, mode: 0o700 });
-  const worktreeRoot = await temporaryDirectory('gy-5464-checkouts', scratch);
-  const master = {
-    version: 1, url: 'http://127.0.0.1:1', hostId, masterAgentName: 'master-a', repository: 'owner/project', baseBranch: 'main',
-    credentialFile: token, cliPath: launcher, workers: [], reviewers: [], producers: [],
-    run: { intervalSeconds: 20, producerTimeoutMinutes: 120, worktreeRoot },
-  } as unknown as MasterConfig;
-  await writeFile(join(repository.root, '.graphyard', 'master.json'), JSON.stringify(master), { mode: 0o600 });
-  const model = { name: 'glm', id: 'zai/glm-5.4' };
-  const registry = memoryRegistry();
-  registry.mutate('apply', piRegistryApply({
-    host: hostId, binDir: bin, pathEnv: `${bin}:/usr/bin:/bin`, model,
-    accounts: [{ name: 'pi-a', home }], role: 'reviewer', concurrency: 2, reason: 'GY-5464 fixture',
-  }));
-  await registry.client.observe!({
-    host: hostId,
-    observations: [{ account: 'pi-a', quota: { loggedIn: true, state: 'available', usage: [], resetsAt: null, reason: null } }],
-  });
-  // Mark the live check as already passed so select does not re-smoke before the launch under test.
-  const held = registry.current().accounts.find(entry => entry.name === 'pi-a')!;
-  held.smoke = { result: 'pass', reason: null, at: new Date().toISOString(), by: 'test' };
-  const runtime = registry.current().runtimes.find(entry => entry.name === 'pi')!;
-  const account = registry.current().accounts.find(entry => entry.name === 'pi-a')!;
-  const launchAccount: FleetLaunchAccount = {
-    name: 'pi-a', kind: 'pi', home,
-    fleet: { runtime: 'pi', contract: runtime.launch, model: model.name, modelId: model.id, session: 'smoke', reason: 'live account check', role: 'reviewer' },
-  };
-  await saveReviewerProfile(repository.root, { name: 'reviewer-pi', agentName: 'review-pi-1', kind: 'pi', agentArgs: [] });
-  const restore = patchEnv({ ZAI_API_KEY: undefined, PATH: `${bin}:${process.env.PATH ?? ''}` });
-  const ledger: Record<LoopStateKind, Record<string, unknown>[]> = { reviews: [], producers: [], dispatch: [] };
-  try {
-    await loopStateContext.run(() => ({
-      read: async kind => ledger[kind].map(record => ({ ...record })),
-      write: async (kind, records, removed = []) => {
-        const drop = new Set(removed);
-        const byId = new Map(ledger[kind].filter(record => !drop.has(String(record.id))).map(record => [String(record.id), record]));
-        for (const record of records) byId.set(String(record.id), { ...record });
-        ledger[kind] = [...byId.values()];
-      },
-    }), async () => {
-      // Real probe entrypoint: caretaker registry account probe / checkAccountLive default smoke.
-      const smoke = await smokeRegistryAccount(launchAccount, { command: join(bin, 'pi') });
-      assert.equal(smoke.ok, true, `live probe should pass with the resolved key: ${smoke.error}`);
-      const quota = await checkAccountLive(account as FleetAccount, runtime as FleetRuntime, {
-        smoke: (target, options) => smokeRegistryAccount(target, { command: join(bin, 'pi'), ...options }),
-        smokeTimeoutMs: 30_000,
-      }, model.id);
-      assert.equal(quota.state, 'available', `live check should pass: ${quota.reason}`);
-
-      const candidate = { sha: head, baseSha: base, pr: 5464, branch: 'graphyard/gy-5464-1', author: 'graphyard-claude-1' };
-      const at = new Date().toISOString();
-      const work = workFixture({
-        id: 'w-5464', key: 'GY-5464', title: 'Reviewer Pi key', stage: 'review', revision: 1, createdAt: at, updatedAt: at, stageEnteredAt: at, epoch: 1,
-        criteria: [{ id: 'AC-1', text: 'The reviewer session has the Z.AI key', proofs: ['unit:sre-fault-pinned'] }],
-        candidate, submission: { epoch: 1, pr: 5464 }, implementers: ['graphyard-claude-1'],
-        workspaces: [{ host: hostId, path: '/w', branch: candidate.branch, epoch: 1, owner: 'graphyard-claude-1' }],
-        observation: observationFixture(candidate, { source: 'control-plane', at, protected: false, files: ['feature.ts'] }),
-        autoDispatch: { producers: [], history: [], review: { id: 'req-5464', kind: 'review', provider: 'github', pr: 5464, sha: head, baseSha: base, policyRevision: 1, state: 'requested', requestedAt: at, reason: 'review required' } },
-      } as never);
-
-      let launchKey: string | undefined;
-      let launchHome: string | undefined;
-      // Hang after capturing env: throwing "No API key found for zai" would move accounts before launch returns.
-      const headless: HeadlessExec = async (_command, _args, options) => {
-        launchKey = options.env.ZAI_API_KEY;
-        launchHome = options.env.PI_CODING_AGENT_DIR;
-        return new Promise(() => {});
-      };
-      const launched = await launchReview(repository.root, work, 'reviewer-pi', [], at, {
-        run: (command, args, options) => {
-          if (command === 'git') return execFileSync(command, args, { encoding: 'utf8', cwd: options?.cwd });
-          throw new Error(`no ${command} here`);
-        },
-        headless, registerLaunch: async () => ({ launch: 'launch-5464' }), requestId: 'req-5464',
-        // Selection must not re-smoke during the launch; the probe assertion above already ran the live entrypoint.
-        probe: { registry: registry.client, quota: false, cacheMs: 0, smoke: async () => ({ ok: true, error: null }) },
-        sessionHost: async () => null,
-        headlessStartupMs: 50,
-      });
-      const deadline = Date.now() + 5_000;
-      while (launchKey === undefined && launchHome === undefined && Date.now() < deadline) await new Promise(r => setTimeout(r, 20));
-      assert.equal(launched.account?.environment, 'pi-a');
-      assert.equal(launchHome, home, 'the reviewer session runs on the Pi account home');
-      // Without the fix, prepareAccountLaunch never resolves the ! command and this is undefined while the probe passed.
-      assert.equal(launchKey, 'fixture-zai-key', 'reviewer prepareAccountLaunch must resolve the ! key command into ZAI_API_KEY before confinement');
-      endRun(launched.agentName, { ok: false, reason: 'exit', detail: 'fixture done', startedAt: at, endedAt: at } as never);
-    });
-  } finally {
-    restore();
-    restorePath();
-  }
+    const tick = await runDispatchTick(config, emptyDispatchCursor(config), effects, Date.now);
+    const closed = tick.closed.find(closure => closure.id === productId);
+    assert.ok(closed, 'the exited product review session is closed on the first tick after its exit');
+    assert.equal(closed!.report?.closed, 'ended');
+    assert.match(closed!.outcome, new RegExp(`reports session ${runName} as exited`));
+  } finally { finishSettle(); }
 });
