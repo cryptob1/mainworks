@@ -139,8 +139,10 @@ async function dispatchScope(cycle: Cycle) {
       return reason;
     }, `Could not switch ${runtime.name} to ${canary.version} after its canary passed`);
   }
-  // GY-3149: freed worker slots go to highest-priority waiting items first.
-  const waiting = claimable.filter(item => state.actions[dispatchKey(item)]?.state === 'waiting').map(item => item.priority);
+  // GY-3149: freed worker slots go to highest-priority waiting items first. GY-5495: only a wait for a slot holds the
+  // items behind it; a wait for a usable login, a refused login home or load headroom is its own item's, and they launch.
+  const slotWaiting = (key: string) => { const action = state.actions[key]; return action?.state === 'waiting' && isSlotWait(action.detail); };
+  const waiting = claimable.filter(item => slotWaiting(dispatchKey(item))).map(item => item.priority);
   const slotHeldAbove = waiting.length ? Math.min(...waiting) : Infinity;
   const ahead: { key: string; priority: number; done: Promise<void> }[] = [];
   // GY-3225: roles whose launches this checkout's folder-trust check refuses, held with one standing attention line.
@@ -190,7 +192,7 @@ async function dispatchScope(cycle: Cycle) {
     launcher.submit(key, [profile.name], async sink => {
       try {
         await Promise.all(before.map(entry => entry.done));
-        if (before.some(entry => state.actions[entry.key]?.state === 'waiting')) return;
+        if (before.some(entry => slotWaiting(entry.key))) return;
         let runtime: string | null = null;
         const settle = async (canary: { runtime: string; failed: string | null } | null | undefined, epoch?: number, startedAt?: string | null) => {
           for (const offer of canaries) {

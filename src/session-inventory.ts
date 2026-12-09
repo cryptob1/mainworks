@@ -1,7 +1,9 @@
+import { existsSync } from 'node:fs';
 import type { RuntimeSession } from './model/sessions.js';
 import type { ChildRun } from './child-runner.js';
 import { listHerdrAgents } from './master/herdr.js';
 import { liveRuns } from './runner/registry.js';
+import { runFiles } from './runner/pi.js';
 
 /** Runtime observations, never capacity or ownership. A failed source is an observation gap. */
 export interface SessionInventory {
@@ -17,8 +19,10 @@ async function herdrInventory(run?: ChildRun): Promise<SessionInventory> {
       cwd: agent.cwd, foregroundCwd: agent.foreground_cwd, tokens: agent.tokens })) };
   } catch (error) { return { available: false, sessions: [], error: error instanceof Error ? error.message : String(error) }; }
 }
+/** GY-5498: a run whose exit file is written has exited, though its settle (ledger close, checkout removal, account release) may still be running. */
 export function headlessInventory(): SessionInventory {
-  return { available: true, sessions: liveRuns().map(entry => ({ name: entry.name, runtime: entry.agent ?? 'pi', state: 'working', pane: null, workspace: null })) };
+  return { available: true, sessions: liveRuns().map(entry => ({ name: entry.name, runtime: entry.agent ?? 'pi',
+    state: entry.run.directory && existsSync(runFiles(entry.run.directory).exit) ? 'exited' : 'working', pane: null, workspace: null })) };
 }
 export async function sessionInventory(run?: ChildRun): Promise<SessionInventory> {
   const herdr = await herdrInventory(run), headless = headlessInventory();

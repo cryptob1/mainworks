@@ -291,6 +291,8 @@ export function coordinationProjection(document: Work): Work {
   // which the loop reads to preserve an attempt its lapsed lease ended (GY-2956).
   if (isObject(pipeline) && Array.isArray(pipeline.attempts)) {
     out.attemptCount = pipeline.attempts.length;
+    // GY-5504: each attempt's recorded ending, so the looping-P0 stall skips account and quota faults.
+    out.attemptCauses = pipeline.attempts.map((attempt: any) => isObject(attempt) ? attempt.cause ?? null : null);
     const last = pipeline.attempts.at(-1);
     if (last) out.attemptEnd = { epoch: last.epoch ?? null, end: last.end ?? null, ...(last.endedAt ? { endedAt: last.endedAt } : {}), ...(last.cause ? { cause: last.cause } : {}) };
   }
