@@ -328,7 +328,7 @@ test('integration:registry-driven-selection — an executor\'s action runs on th
   const recorded: Registry = await ok('agent-registry/document', coordinator);
   const session = recorded.sessions.at(-1)!;
   assert.deepEqual([session.role, session.account, session.runtime, session.model, session.host, session.work, session.principal, session.selectedBy, session.endedAt], ['worker', 'claude-fresh', 'claude', 'opus', HOST, dispatched.work, 'implementer', 'master', null]);
-  assert.match(session.reason, /claude-fresh is the first eligible account for worker \(preference 5 of 5; 1 of 10 concurrent\) — passed over claude-off is disabled; claude-spent quota is exhausted/);
+  assert.match(session.reason, /claude-fresh is the first eligible account for worker \(preference 5 of 5; 1 of 9 concurrent\) — passed over claude-off is disabled; claude-spent quota is exhausted/);
   assert.deepEqual(session.skipped.map(entry => entry.account), ['claude-off', 'claude-spent', 'claude-out', 'claude-remote']);
   const observed = Object.fromEntries(recorded.accounts.map(account => [account.name, account.quota]));
   assert.deepEqual([observed['claude-spent'].state, observed['claude-spent'].source, observed['claude-spent'].observedBy, observed['claude-out'].loggedIn, observed['claude-fresh'].state], ['exhausted', 'probe', 'master', false, 'available']);
@@ -340,8 +340,8 @@ test('integration:registry-driven-selection — an executor\'s action runs on th
   // Under its limits: the account's session limit is the role's own wait — a Builder never leaves its role for a fleet account (GY-5124) —
   // so the launch is refused until the limit is raised; the role's concurrency limit is then refused, with its reason and recorded.
   await assert.rejects(dispatch(root, config, 'worker-b', probe), /No healthy agent account for worker profile worker-b: no eligible account for worker: claude-off is disabled; claude-spent quota is exhausted.*claude-fresh is at its session limit \(1 of 1 live\)/);
-  await ok('agent-registry/accounts', operator, { account: { name: 'claude-fresh', runtime: 'claude', model: 'opus', credential: { host: HOST, home: fresh }, maxSessions: 5 }, reason: 'Raise the limit' });
-  // GY-3285: the worker role runs its accounts times its concurrency, so one account at concurrency 2 is full with the two live sessions.
+  await ok('agent-registry/accounts', operator, { account: { name: 'claude-fresh', runtime: 'claude', model: 'opus', credential: { host: HOST, home: fresh }, maxSessions: 2 }, reason: 'Raise the limit' });
+  // GY-3285, GY-5511: the worker role runs each account's own maxSessions (else its concurrency), so claude-fresh at 2 is full with the two live sessions.
   await ok('agent-registry/roles', operator, { role: { name: 'worker', accounts: ['claude-fresh'], concurrency: 2 }, reason: 'two workers at once' });
   const second = await dispatch(root, config, 'worker-b', probe);
   assert.equal(second.account!.environment, 'claude-fresh', 'the second launch runs on the role\'s own account once it has room');
@@ -355,7 +355,7 @@ test('integration:registry-driven-selection — an executor\'s action runs on th
   assert.equal((await ok('agent-registry/history?limit=500', auditor)).length, before, 'a loop that keeps asking records the same refusal once');
 
   // A launch that fails gives its session back at once, so its account and the role's slot are free again.
-  await ok('agent-registry/roles', operator, { role: { name: 'worker', accounts: ['claude-fresh'], concurrency: 3 }, reason: 'room for one more' });
+  await ok('agent-registry/accounts', operator, { account: { name: 'claude-fresh', runtime: 'claude', model: 'opus', credential: { host: HOST, home: fresh }, maxSessions: 5 }, reason: 'room for one more' });
   await assert.rejects(dispatch(root, config, 'worker-a', probe, 'the runtime could not be started'), /worker exited at once/);
   const released = (await ok('agent-registry/document', coordinator) as Registry).sessions.at(-1)!;
   assert.ok(released.endedAt); assert.match(released.endReason!, /worker launch for GY-\d+ failed: the claude worker exited at once/);
@@ -575,7 +575,7 @@ test('unit:registry-visibility — the fleet view and the dashboard show each ac
     + view.accounts.map(account => renderToStaticMarkup(createElement(AccountCard, { account }))).join('')
     + renderToStaticMarkup(createElement(FleetReference, { fleet: view }));
   for (const shown of ['claude · opus (claude-opus-5) · ineligible', `Ineligible: claude-b quota is exhausted until ${resetsAt} (weekly window spent)`, 'worker (2 of 3), reviewer (2 of 2), producer (1 of 1)', 'Quota: exhausted — 7d 100%', 'worker on GY-5 since', '(limit 1)', 'Ineligible: codex-out is not logged in', 'Login: logged out', 'Ineligible: codex-a is placed on build-host-2', '$15 in / $75 out per MTok', 'Capability: frontier',
-    'worker · 1 of 12 running · next: none', 'claude-a → claude-b → codex-a', 'role producer is paused (concurrency 0)', 'Credential by reference: /agents/claude-a on build-host-1', 'CLAUDE_CONFIG_DIR'])
+    'worker · 1 of 9 running · next: none', 'claude-a → claude-b → codex-a', 'role producer is paused (concurrency 0)', 'Credential by reference: /agents/claude-a on build-host-1', 'CLAUDE_CONFIG_DIR'])
     assert.ok(page.includes(shown.replaceAll('\'', '&#x27;')), shown);
   assert.ok(page.includes(new Date(resetsAt).toLocaleString()), 'the reset time');
 });
@@ -727,7 +727,7 @@ for (const proof of ['integration:normal-capacity-wait', 'e2e:normal-capacity-wa
   const homes = await temporaryDirectory('normal-capacity', scratch);
   const home = await login(homes, 'capacity-worker', 'claude');
   await ok('agent-registry/apply', operator, registryApplyFixture({ models: [{ name: 'opus', id: 'claude-opus-5' }], host: HOST,
-    accounts: [{ name: 'capacity-worker', runtime: 'claude', home, maxSessions: 5 }], roles: { worker: 2 } }));
+    accounts: [{ name: 'capacity-worker', runtime: 'claude', home }], roles: { worker: 2 } }));
   const { root, config } = await master([{ name: 'queued-worker', principal: 'implementer', kind: 'claude' }]);
   const probe = network({ 'capacity-worker-oauth-token': { five: 5, seven: 10 } });
   const occupied = [];
