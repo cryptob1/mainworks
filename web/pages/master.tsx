@@ -7,6 +7,7 @@ import { itemHumanOnlyRows, parkedOnHuman, humanOnlyRefusal, openHumanOnly, reco
 import { formatAge, durationMinutes, formatDuration } from '../../src/model/duration';
 import type { FlowNumbers } from '../../src/flow-numbers';
 import { plainDuration } from '../../src/pipeline-speed';
+import { flowReport } from '../flow';
 import { humanAsk } from '../../src/model/human-ask';
 import { idempotencyKey } from '../idempotency-key';
 import LiveTerminal, { type TerminalHandle } from '../components/live-terminal';
@@ -184,7 +185,7 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
     return () => removeEventListener('hashchange', onHash);
   }, []);
   const refreshTyped = () => { void api('typed-input').then(body => setTyped(body.typed ?? []), () => {}); };
-  const refreshVelocity = () => void api('flow').then(body => {
+  const refreshVelocity = () => void flowReport(api).then(body => {
     const day = body?.['24h'], asOf = Date.parse(body?.asOf);
     setVelocity({ day: day && typeof day === 'object' ? day : null, at: Number.isFinite(asOf) ? asOf : Date.now(), failed: false });
   }, () => setVelocity(current => current === 'loading' || current === 'failed' ? 'failed' : { ...current, failed: true }));
