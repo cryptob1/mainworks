@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { flowNumbers, flowWindows, type FlowItem } from '../src/flow-numbers.js';
+import { flowNumbers, type FlowItem } from '../src/flow-numbers.js';
 import type { FlowReport } from '../src/server/flow.js';
 import { FlowOutcomeCheck, flowOutcome } from '../web/pages/goals.js';
 
@@ -18,7 +18,10 @@ const sentBack = (key: string, at: number, reason: string, binding: string | nul
 /** Its builder's lease lapsed `at` minutes ago: ended with neither a merge nor a rework. */
 const lapsed = (key: string, at: number): FlowItem => ({ key, title: key, stage: 'ready', stageEnteredAt: ago(at), mergedAt: null, attempts: [attempt(at + 60, at, 'expired')], events: [] });
 /** The report GET /api/flow answers for these histories: each window's numbers as the server computes them. */
-const report = (items: FlowItem[]): FlowReport => ({ ...Object.fromEntries(Object.entries(flowWindows).map(([name, hours]) => [name, flowNumbers(items, hours, now)])), attention: null, onboarding: [], asOf: ago(0), ageSeconds: 0 } as FlowReport);
+const report = (items: FlowItem[]): FlowReport => {
+  const window = (hours: number) => flowNumbers(items, hours, now);
+  return { '6h': window(6), '24h': window(24), '7d': window(168), attention: null, onboarding: [], asOf: ago(0), ageSeconds: 0 };
+};
 const review = 'GY-7: reviewer requested changes on 0123abcd', product = 'GY-3: product review requested changes on 0123abcd', conflict = 'GY-5: The base moved: merge conflicts in web/pages/goals.tsx';
 /** The page's line for an outcome: its name, figures and target; its verdict's badge, as group and word; and its lines under Sent back. */
 const shown = (outcome: NonNullable<ReturnType<typeof flowOutcome>>) => {
