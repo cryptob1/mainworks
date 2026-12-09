@@ -6,6 +6,6 @@
   "target": "any",
   "required": false,
   "steps": [
-    { "kind": "command", "name": "delegate, goal facts, roles and crowded layout at 1280 and 390 px", "run": "npm run test:browser -- browser-tests/ui-goals.spec.ts", "timeoutSeconds": 600 }
+    { "kind": "command", "name": "delegate, goal facts, roles, crowded layout at 1280 and 390 px, and Goals opening on its snapshot while /api/status is held", "run": "npm run test:browser -- browser-tests/ui-goals.spec.ts", "timeoutSeconds": 600 }
   ]
 }

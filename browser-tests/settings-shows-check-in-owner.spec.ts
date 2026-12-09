@@ -8,7 +8,7 @@ import { openSetting } from './settings-row';
 
 async function open(page: Page, owner: { name: string; email: string } | null) {
   await page.clock.setFixedTime(new Date(NOW));
-  await openSignedIn(page, { board: true, hash: '', status: { owner } });
+  await openSignedIn(page, { board: true, status: { owner } });
   await expect(page.getByRole('heading', { name: 'Work', level: 1 })).toBeVisible();
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Settings(\s+\d+)?$/ }).click();
   await openSetting(page, 'access');
