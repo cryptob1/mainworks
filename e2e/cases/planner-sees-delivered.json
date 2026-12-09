@@ -1,7 +1,7 @@
 {
   "id": "planner-sees-delivered",
   "title": "On a running test install, the planner prompt contains a recently delivered item's title",
-  "description": "Starts a real temporary Postgres control plane, delivers one item through the merge writer, and runs a planner cycle on the empty board; asserts the planner prompt contains the recently delivered item's key and title under their own heading.",
+  "description": "Starts a real temporary Postgres control plane, delivers one item through the merge writer, and runs a planner cycle on the empty board; asserts the planner prompt contains the recently delivered item's key and title under their own heading, and that its 6-hour flow line, read from the install's measured flow, says the merge is not yet live and states the Lead load in place of a trials count.",
   "tags": ["master", "api"],
   "target": "any",
   "required": false,
