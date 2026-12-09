@@ -28,7 +28,7 @@ export const loopSupervisionHeader = 'X-Graphyard-Loop-Supervision';
 export type LoopSupervision = 'supervised' | 'autonomous';
 /** GY-5320: the Lead's last plan review (`{ at, cause }`) carried on the loop's coordination poll for /api/status. */
 export interface LoopPlanReview { at: string; cause: string }
-export interface LoopPresence { principal: string; intervalSeconds: number; seenAt: string; supervision?: LoopSupervision; alerts?: number | false; checkoutTrust?: string; workerGrowth?: string; stepFailure?: string; fetchRefusal?: string; stallAlarm?: string; builderWaits?: string[]; cycleFailure?: string; pinnedCli?: string; lastReview?: LoopPlanReview; cpu?: LoopCpu; hosts?: LoopHost[]; sessions?: LoopSession[] }
+export interface LoopPresence { principal: string; intervalSeconds: number; seenAt: string; supervision?: LoopSupervision; alerts?: number | false; checkoutTrust?: string; workerGrowth?: string; stepFailure?: string; fetchRefusal?: string; stallAlarm?: string; cycleFailure?: string; pinnedCli?: string; lastReview?: LoopPlanReview; cpu?: LoopCpu; hosts?: LoopHost[]; sessions?: LoopSession[]; /** GY-5434: the newest Builder launch waiting for machine load headroom, naming each account's refusal and each machine; absent once none waits. */ buildersWait?: string | null }
 /** The host's CPU as the loop last read it (GY-3348): 'some avg60' from /proc/pressure/cpu, the steal percent from /proc/stat and the hottest sensor (GY-3373), with GY-3416's launches-waiting word. */
 export interface LoopCpu { avg60: number | null; steal: number | null; celsius?: number | null; testBudget?: number | null; trialCap?: { now: number; full: number } | null; waiting?: boolean | null }
 /** One live agent session as the loop last read its cgroup (GY-3438): its use, its fair share, and since when it has used far more than its share of a saturated machine. */
@@ -88,7 +88,7 @@ export class LoopRegistry {
         cores: null, celsius: null, steal: null, runs: null, busy: null };
     });
   }
-  observe(poll: { principal: string; intervalSeconds: number; supervision?: LoopSupervision | null; alerts?: number | false | null; checkoutTrust?: string | null; workerGrowth?: string | null; stepFailure?: string | null; fetchRefusal?: string | null; stallAlarm?: string | null; builderWaits?: string[] | null; cycleFailure?: string | null; pinnedCli?: string | null; lastReview?: LoopPlanReview | null; cpu?: LoopCpu | null; hosts?: LoopHost[] | null; sessions?: LoopSession[] | null }, now: Date) {
+  observe(poll: { principal: string; intervalSeconds: number; supervision?: LoopSupervision | null; alerts?: number | false | null; checkoutTrust?: string | null; workerGrowth?: string | null; stepFailure?: string | null; fetchRefusal?: string | null; stallAlarm?: string | null; cycleFailure?: string | null; pinnedCli?: string | null; lastReview?: LoopPlanReview | null; cpu?: LoopCpu | null; hosts?: LoopHost[] | null; sessions?: LoopSession[] | null; buildersWait?: string | null }, now: Date) {
     if (poll.hosts) {
       const previous = new Map(this.reportedHosts.map(host => [machineName(host.host), host]));
       this.missingHosts = new Set(poll.hosts.filter(host => host.missingReport).map(host => host.host));
@@ -96,7 +96,7 @@ export class LoopRegistry {
         ? { ...(previous.get(machineName(host.host)) ?? host), host: host.host }
         : { ...host, at: host.at ?? now.toISOString() });
     }
-    this.latest = { principal: poll.principal, intervalSeconds: poll.intervalSeconds, seenAt: now.toISOString(), ...(poll.supervision ? { supervision: poll.supervision } : {}), ...(poll.alerts === null || poll.alerts === undefined ? {} : { alerts: poll.alerts }), ...(poll.checkoutTrust ? { checkoutTrust: poll.checkoutTrust } : {}), ...(poll.workerGrowth ? { workerGrowth: poll.workerGrowth } : {}), ...(poll.stepFailure ? { stepFailure: poll.stepFailure } : {}), ...(poll.fetchRefusal ? { fetchRefusal: poll.fetchRefusal } : {}), ...(poll.stallAlarm ? { stallAlarm: poll.stallAlarm } : {}), ...(poll.builderWaits?.length ? { builderWaits: poll.builderWaits } : {}), ...(poll.pinnedCli ? { pinnedCli: poll.pinnedCli } : {}), ...(poll.cycleFailure ? { cycleFailure: poll.cycleFailure } : {}), ...(poll.lastReview ? { lastReview: poll.lastReview } : {}), ...(poll.cpu ? { cpu: poll.cpu } : {}), ...(poll.hosts?.length ? { hosts: poll.hosts } : {}), ...(poll.sessions?.length ? { sessions: poll.sessions } : {}) };
+    this.latest = { principal: poll.principal, intervalSeconds: poll.intervalSeconds, seenAt: now.toISOString(), ...(poll.supervision ? { supervision: poll.supervision } : {}), ...(poll.alerts === null || poll.alerts === undefined ? {} : { alerts: poll.alerts }), ...(poll.checkoutTrust ? { checkoutTrust: poll.checkoutTrust } : {}), ...(poll.workerGrowth ? { workerGrowth: poll.workerGrowth } : {}), ...(poll.stepFailure ? { stepFailure: poll.stepFailure } : {}), ...(poll.fetchRefusal ? { fetchRefusal: poll.fetchRefusal } : {}), ...(poll.stallAlarm ? { stallAlarm: poll.stallAlarm } : {}), ...(poll.pinnedCli ? { pinnedCli: poll.pinnedCli } : {}), ...(poll.cycleFailure ? { cycleFailure: poll.cycleFailure } : {}), ...(poll.lastReview ? { lastReview: poll.lastReview } : {}), ...(poll.cpu ? { cpu: poll.cpu } : {}), ...(poll.hosts?.length ? { hosts: poll.hosts } : {}), ...(poll.sessions?.length ? { sessions: poll.sessions } : {}), ...(poll.buildersWait ? { buildersWait: poll.buildersWait } : {}) };
   }
   /** Whether this process has ever seen the loop read: once it has, a lapse means the loop stopped. */
   get observed(): boolean { return this.latest !== null; }
@@ -180,16 +180,10 @@ export const loopStepFailureHeader = 'X-Graphyard-Loop-Step-Failure';
 export const loopFetchRefusalHeader = 'X-Graphyard-Loop-Fetch-Refusal';
 /** GY-3432: the stall alarm the loop raised, URI-encoded, or `off`; /api/status serves it as `setup.stallAlarm` for the Master page. */
 export const loopStallAlarmHeader = 'X-Graphyard-Loop-Stall-Alarm';
-/** GY-5474: the keys of items whose Builder dispatch waits only for capacity, comma-separated, or `off`; /api/status serves them as `setup.builderWaits`. */
-export const loopBuilderWaitsHeader = 'X-Graphyard-Loop-Builder-Waits';
-export const encodeLoopBuilderWaits = (keys: readonly string[]) => keys.length ? keys.join(',') : 'off';
-export function loopBuilderWaits(header: string | string[] | undefined): string[] {
-  const value = Array.isArray(header) ? header[0] : header;
-  if (!value || value === 'off' || value.length > 8_000) return [];
-  return value.split(',').filter(Boolean);
-}
 /** GY-4489: consecutive failed cycles incident (after 3+ failures), URI-encoded, or `off`; /api/status serves it as `setup.cycleFailure` for Home and status. */
 export const loopCycleFailureHeader = 'X-Graphyard-Loop-Cycle-Failure';
+/** GY-5434: the newest Builder launch waiting for machine load headroom — each account's refusal and each machine — URI-encoded, or `off` while none waits; /api/status serves it as `buildersWait` for the Overview. */
+export const loopBuildersWaitHeader = 'X-Graphyard-Loop-Builders-Wait';
 /** GY-5320: the Lead's last plan review (`{ at, cause }`), URI-encoded JSON, or `off`; /api/status serves it as `setup.lastReview` for the Lead page. */
 export const loopLastReviewHeader = 'X-Graphyard-Loop-Last-Review';
 export const encodeLoopLastReview = (review: LoopPlanReview) => encodeURIComponent(JSON.stringify(review));

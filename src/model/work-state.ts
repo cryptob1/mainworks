@@ -49,7 +49,7 @@ function holdLabel(until: HoldUntil | undefined, now: number): string {
 }
 
 export interface WorkState {
-  /** True only for the intervention state: a recorded blocker, the rework cap, or a refused head with no Builder working on it nor waiting for capacity. */
+  /** True only for the intervention state: a recorded blocker, the rework cap, or a refused head with no Builder working on it. */
   blocked: boolean;
   /** The one plain label for the Work table and Task page badge. */
   label: string;
@@ -64,19 +64,17 @@ export function workState(
   item: Work,
   group: Group | null,
   now: number,
-  options: { live?: boolean; queued?: boolean; builderWait?: boolean } = {},
+  options: { live?: boolean; queued?: boolean } = {},
 ): WorkState {
   if (isClosed(item)) return { blocked: false, label: 'Closed' };
   if (group === 'shipped' || item.stage === 'done') return { blocked: false, label: options.live ? 'Shipped' : 'Merged' };
   if (group === 'needs-you' || parkedOnHuman(item)) return { blocked: false, label: 'Needs you' };
 
   // GY-4949: an item held at the rework cap waits on the Lead, so it is Blocked too.
-  const refusedIdle = hasRefusedHead(item) && !builderWorking(item, now);
-  if (item.blocker || reworkCapHeld(item) || (refusedIdle && !options.builderWait)) {
+  // GY-5434: a refused head blocks only while the Lead still owes the rework decision; once returned for rework it waits for a Builder like any unleased build item.
+  if (item.blocker || reworkCapHeld(item) || (hasRefusedHead(item) && !item.reworkRequested && !builderWorking(item, now))) {
     return { blocked: true, label: 'Blocked' };
   }
-  // GY-5474: a refused head whose Builder dispatch waits only for worker capacity is a normal wait.
-  if (refusedIdle && !item.hold) return { blocked: false, label: 'Waiting for a Builder' };
   // A Lead's hold is deliberate, not a fault: it names what it waits for and reads as a normal wait.
   if (item.hold) return { blocked: false, label: holdLabel(item.holdUntil, now) };
 

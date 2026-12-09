@@ -8,11 +8,7 @@ import type { Work } from '../src/model.js';
 import { emptyDaemonState } from '../src/daemon/state.js';
 import { Launcher, runCycle } from '../src/daemon/cycle.js';
 import { dispatchKey } from '../src/daemon/reconcile.js';
-import { builderWaitKeys, masterCauses } from '../src/daemon/master-stalled-delivery.js';
-import { encodeLoopBuilderWaits, loopBuilderWaits, loopBuilderWaitsHeader, loopPresenceHeader } from '../src/model/loop-presence.js';
-import { coordinationViewHeader } from '../src/server/work-view.js';
-import { apiOk } from './helpers/api.js';
-import { useTestStore } from './helpers/test-store.js';
+import { masterCauses } from '../src/daemon/master-stalled-delivery.js';
 import { bottleneckWake, overviewBottleneck } from '../src/model/overview-bottleneck.js';
 import { workState } from '../src/model/work-state.js';
 import HomePage from '../web/pages/home.js';
@@ -21,12 +17,8 @@ import { loopConfigWithToken, loopConfig, loopEffects } from './helpers/loop-fix
 import { workFixture } from './helpers/work-fixture.js';
 
 // GY-5474: on 12-08 GY-5356 showed 'Work blocked · 5h' and woke the Lead four times: its merge trial was refused,
-// rework was requested, and every dispatch of a Builder for it waited for worker capacity. The loop now reports the
-// items its dispatches hold in a capacity wait, and such an item reads 'Waiting for a Builder', raising no bottleneck.
-
-const loopToken = 'capacity-wait-loop-token-xxxxxxxxxxxxxxxxx';
-let url = '';
-useTestStore('capacity_wait_is_not_blocked', { credentials: [{ id: 'loop', role: 'coordinator', sessionKind: 'ai', token: loopToken }] }, ctx => { url = ctx.url; });
+// rework was requested, and every dispatch of a Builder for it waited for worker capacity. Such an item waits for a
+// Builder (GY-5434 landed the rule in workState): it lists under Queued, raises no bottleneck and wakes nobody.
 
 const minute = 60_000;
 const clock = Date.parse('2030-01-01T12:00:00Z');
@@ -47,7 +39,7 @@ const refusedRework = (key: string, extra: Partial<Work> = {}) => workFixture({
   ...extra,
 } as Partial<Work>);
 
-test('unit:capacity-wait-is-not-blocked — a rework item whose dispatches wait only for worker capacity reads Waiting for a Builder and wakes nobody; a real blocker still reads Work blocked', async () => {
+test('unit:capacity-wait-is-not-blocked — a rework item whose dispatches wait only for worker capacity waits for a Builder and wakes nobody; a real blocker still reads Work blocked', async () => {
   const item = refusedRework('GY-5356');
   const { directory, credentialFile } = await loopConfigWithToken('capacity-wait-is-not-blocked');
   const workerToken = join(directory, 'worker.token'); await writeFile(workerToken, 'worker-token-'.padEnd(40, 'x'), { mode: 0o600 });
@@ -70,18 +62,16 @@ test('unit:capacity-wait-is-not-blocked — a rework item whose dispatches wait 
   await cycle();
   assert.ok(dispatches >= 1, 'the loop tried to dispatch the rework');
   assert.equal(state.actions[dispatchKey(item)]?.state, 'waiting', JSON.stringify(state.actions));
-  assert.deepEqual(loopBuilderWaits(encodeLoopBuilderWaits(builderWaitKeys(state.actions))), ['GY-5356'], 'the loop reports the slot wait');
+  assert.match(state.actions[dispatchKey(item)]!.detail, /waits for a worker slot/);
   now += 2 * minute;
   await cycle();
   assert.ok(dispatches >= 2);
   assert.match(state.actions[dispatchKey(item)]!.detail, /load headroom/);
-  const builderWaits = loopBuilderWaits(encodeLoopBuilderWaits(builderWaitKeys(state.actions)));
-  assert.deepEqual(builderWaits, ['GY-5356'], 'the loop reports the load wait');
 
   // Five hours on: the Overview names the wait, raises no bottleneck, and the Lead is not woken for it.
   now = clock + 5 * 60 * minute;
-  const status = { setup: { builderWaits } };
-  assert.deepEqual(workState(item, null, now, { builderWait: true }), { blocked: false, label: 'Waiting for a Builder' });
+  const status = { setup: {} };
+  assert.equal(workState(item, null, now).blocked, false);
   const bottleneck = overviewBottleneck(status, work, now);
   assert.equal(bottleneck, null, JSON.stringify(bottleneck));
   const html = renderToStaticMarkup(createElement(HomePage, dashboard({ work, status: { ...status, bottleneck }, observedAt: now, board: null })));
@@ -90,8 +80,8 @@ test('unit:capacity-wait-is-not-blocked — a rework item whose dispatches wait 
   assert.doesNotMatch(visibleText(html), /Work blocked|Blocked/);
   assert.equal(masterCauses(work, state.actions, {}, now, [], {}, [], bottleneck).filter(cause => cause.key === 'bottleneck').length, 0);
 
-  // Without a capacity wait the same refused head with no Builder is still blocked.
-  assert.equal(overviewBottleneck({ setup: { builderWaits: [] } }, work, now)?.title, 'Work blocked');
+  // The same refused head before the Lead returned it for rework still waits on the Lead: Work blocked.
+  assert.equal(overviewBottleneck(status, [{ ...item, reworkRequested: false }], now)?.title, 'Work blocked');
 
   // An item with a real blocker beside it still shows Work blocked and wakes the Lead after 30 minutes.
   const blocked = workFixture({ key: 'GY-5400', title: 'Export the monthly report', stage: 'build', stageEnteredAt: iso(4 * 60 * minute), blocker: 'The export helper throws on empty months', blockedAt: iso(4 * 60 * minute), epoch: 1 } as Partial<Work>);
@@ -109,10 +99,3 @@ test('unit:capacity-wait-is-not-blocked — a rework item whose dispatches wait 
   assert.equal(masterCauses(work, state.actions, {}, now, [], {}, [], real).filter(cause => cause.key === 'bottleneck').length, 1);
 });
 
-test('the loop\'s capacity waits reach /api/status as setup.builderWaits, and clear when none stands', async () => {
-  const report = (waits: string[]) => apiOk(url, loopToken, 'work-snapshot', { headers: { [coordinationViewHeader]: 'coordination', [loopPresenceHeader]: '15', [loopBuilderWaitsHeader]: encodeLoopBuilderWaits(waits) } });
-  await report(['GY-5356', 'GY-5357']);
-  assert.deepEqual((await apiOk(url, loopToken, 'status')).setup.builderWaits, ['GY-5356', 'GY-5357']);
-  await report([]);
-  assert.deepEqual((await apiOk(url, loopToken, 'status')).setup.builderWaits, []);
-});

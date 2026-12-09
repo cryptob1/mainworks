@@ -163,7 +163,7 @@ export function WorkList({ work, counts: totals, board, status, query, setQuery,
   const liveWaiting = typeof status?.live?.commit === 'string' && Array.isArray(status.live.waiting) ? new Set<string>(status.live.waiting) : null;
   const makeRow = (item: Work, group: Group, today: boolean, entry?: BoardItem): Row => {
     const live = group === 'shipped' && (liveWaiting ? !liveWaiting.has(item.key) : releasedAt(item, release) !== null);
-    const { blocked, label } = workState(item, group, now, { live, queued: Boolean(entry?.queue), builderWait: status?.setup?.builderWaits?.includes(item.key) });
+    const { blocked, label } = workState(item, group, now, { live, queued: Boolean(entry?.queue) });
     return { item, group, entry, today, state: label, blocked };
   };
   const rows: Row[] = [

@@ -244,7 +244,7 @@ export default function WorkDetails({ item, work, status, token, observedAt, job
   const group = groupWithin(item, work, now, status?.humanOnly, release);
   const liveWaiting = typeof status?.live?.commit === 'string' && Array.isArray(status.live.waiting) ? new Set<string>(status.live.waiting) : null;
   const live = group === 'shipped' && (liveWaiting ? !liveWaiting.has(item.key) : releasedAt(item, release) !== null);
-  const state = workState(item, group, now, { live, queued: mergeQueuePositions(work, now).has(item.id), builderWait: status?.setup?.builderWaits?.includes(item.key) });
+  const state = workState(item, group, now, { live, queued: mergeQueuePositions(work, now).has(item.id) });
   const badgeGroup: Group | null = state.blocked ? 'blocked' : group === 'blocked' ? 'moving' : group;
   const steps = prSteps(item, now, release, serve);
   const waitingInBlockedGroup = group === 'blocked' && !state.blocked && plain.tone !== 'stuck' && (state.label === 'Waiting for review' || state.label === 'Queued for testing');

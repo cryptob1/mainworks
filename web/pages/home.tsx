@@ -52,7 +52,11 @@ export default function HomePage(dashboard: Dashboard) {
   const groups = classify(work, now).byGroup;
   const grouped = new Map(Object.entries(groups).flatMap(([group, items]) => items.map(item => [item.id, group] as const)));
   const queues = new Set(Object.values(dashboard.board?.groups ?? {}).flat().filter(item => item.queue).map(item => item.id));
-  const label = (item: Work) => workState(item, grouped.get(item.id) as Parameters<typeof workState>[1] ?? null, now, { queued: queues.has(item.id), builderWait: status?.setup?.builderWaits?.includes(item.key) });
+  // GY-5434: an item at build that no Builder holds reads here what it waits for (the Work list keeps its fixed short statuses).
+  const label = (item: Work) => {
+    const state = workState(item, grouped.get(item.id) as Parameters<typeof workState>[1] ?? null, now, { queued: queues.has(item.id) });
+    return state.label === 'Waiting' || (state.label === 'Up next' && item.stage === 'build') ? { ...state, label: 'Waiting for a Builder' } : state;
+  };
   const open = work.filter(item => item.stage !== 'done' && !isClosed(item));
   const waiting = Array.isArray(status?.live?.waiting) ? new Set<string>(status.live.waiting) : null;
   const release = releaseView(status);
@@ -134,6 +138,8 @@ export default function HomePage(dashboard: Dashboard) {
     <section className="overview-details" aria-label="Details" hidden={!detail}>{detail && <h2>{detail.startsWith('goal:') ? detail.slice(5) : detail}</h2>}
       {detail === 'Recovery' && bottleneck && <><dl className="facts"><dt>Recovery owner</dt><dd>{owner}</dd><dt>Affected work</dt><dd>{bottleneck.count}</dd>{bottleneck.item && <><dt>Change</dt><dd>{bottleneck.item.title}</dd></>}<dt>Next action</dt><dd data-bottleneck-next>{bottleneck.next}</dd></dl><div className="overview-actions"><button type="button" onClick={() => setView('lead')}>Open Lead</button><button type="button" onClick={() => setDetail(bottleneck.list)}>Open affected work</button></div></>}
       {rows && <>{needsClosed && loading ? <p role="status">Loading work…</p> : needsClosed && failed ? <p role="status">Could not load work. Close Details and reopen to retry.</p> : rows.length ? itemRows(rows) : <p className="muted">No changes.</p>}</>}
+      {/* GY-5434: why no Builder starts, the same account refusals lead status's Builders line names, once above the items waiting for one. */}
+      {detail === 'Queued' && status?.buildersWait && lists.Queued.some(item => label(item).label === 'Waiting for a Builder') && <p className="muted" data-builders-wait>No new Builder can start: {status.buildersWait}</p>}
       {detail === 'Diagnostics' && <HomeStatus counts={dashboard.counts} work={work} status={status} now={now} flow={read} setView={setView} setSelected={setSelected}/>}
       {detail === 'Work' && <><div className="overview-actions"><button type="button" onClick={() => { setFilter('in-flight'); setView('work'); }}>View active work</button><button type="button" onClick={() => { setFilter('blocked'); setView('work'); }}>Open blocked work</button></div>{itemRows(open)}</>}
       {detail === 'Onboarding' && unfinished && <FirstRunPage {...dashboard}/>}
