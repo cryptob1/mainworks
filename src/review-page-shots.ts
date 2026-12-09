@@ -2,7 +2,7 @@
 // which pages a head's diff touches, the files the capture writes, and the capture itself.
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import type { ChildRun } from './child-runner.js';
+import { ChildProcessError, type ChildRun } from './child-runner.js';
 
 /**
  * Every dashboard page, by the `#id` it opens at: the `views` registry of web/pages/index.tsx, in
@@ -47,10 +47,18 @@ export const pageShotsTool = fileURLToPath(new URL('../scripts/product-review-pa
 /** How long the tool may run before it is killed. GY-5505: it is told to stop starting shots at three quarters of it, so a busy machine still gets the shots it took. */
 export const pageShotsLimitMs = 10 * 60_000;
 
+/** GY-5500: a capture that fails is named by how the script ended and the last lines of its stderr, on one line; never by its command line. */
+function captureFailure(error: unknown) {
+  if (!(error instanceof ChildProcessError)) return error;
+  const how = error.timedOut ? 'ran out of time and was killed' : error.signal ? `was killed by ${error.signal}` : error.status !== null ? `exited with code ${error.status}` : `could not be started (${(error.cause as Error | undefined)?.message ?? 'no reason given'})`;
+  const tail = error.stderr.split('\n').map(line => line.trim()).filter(Boolean).slice(-3).join(' / ');
+  return new Error(`the capture script ${how}: ${tail || 'it wrote nothing to stderr'}`, { cause: error });
+}
+
 /** One run of the tool: each shot it names is there or listed as not captured, or the capture failed — the reviewer's environment's fault, never the head's. */
 async function capture(input: { run: ChildRun; cwd: string; pages: readonly string[]; out: string; widths?: readonly number[]; baseTip?: string; head: string; served?: PageShots['served']; limitMs?: number }, args: string[]) {
   const widths = [...(input.widths ?? pageShotWidths)], limitMs = input.limitMs ?? pageShotsLimitMs;
-  const stdout = String(await input.run(process.execPath, [pageShotsTool, ...args, '--pages', input.pages.join(','), '--out', input.out, '--widths', widths.join(','), '--deadline-ms', String(Math.round(limitMs * 0.75))], { cwd: input.cwd, timeoutMs: limitMs }));
+  const stdout = String(await Promise.resolve().then(() => input.run(process.execPath, [pageShotsTool, ...args, '--pages', input.pages.join(','), '--out', input.out, '--widths', widths.join(','), '--deadline-ms', String(Math.round(limitMs * 0.75))], { cwd: input.cwd, timeoutMs: limitMs })).catch(error => { throw captureFailure(error); }));
   const last = stdout.trim().split('\n').at(-1) ?? '';
   const report = z.object({ shots: z.array(z.string()), sideways: z.array(z.string()).default([]), notLoaded: z.array(z.string()).default([]) }).safeParse(last ? JSON.parse(last) : {});
   const expected = input.served ? servedPageShotNames(input.pages, widths) : pageShotNames(input.pages, widths);

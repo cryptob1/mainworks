@@ -53,17 +53,8 @@ export const accountCapacityWait = (reason: string) =>
   || /^\S+ quota is exhausted until \d{4}-\d{2}-\d{2}T/.test(reason)
   || /^\S+ quota is exhausted: .+ back \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC$/.test(reason)
   || /^\S+ is broken: /.test(reason);
-const excludedByDispatch = (reason: string) => /^\S+ already failed to start a session under this dispatch$/.test(reason);
-/** GY-5194: a signed-out, spent or broken account has its own attention line or owner ask, so it is left out when judging a wait. */
-const attendedElsewhere = (reason: string) => /^\S+ (?:is not logged in|quota is exhausted|is broken: )/.test(reason);
-/** GY-5082, GY-5069, GY-5194: every account is waiting for capacity or excluded by this dispatch, or every usable account (leaving out signed-out, spent or broken ones) is at its session limit (with at least one at its session limit). */
-export const capacityWaitOnly = (skipped: readonly { reason: string }[]) => {
-  if (!skipped.length) return false;
-  if (skipped.every(entry => accountCapacityWait(entry.reason) || excludedByDispatch(entry.reason))) return true;
-  const usable = skipped.filter(entry => !attendedElsewhere(entry.reason));
-  return usable.some(entry => atSessionLimit(entry.reason))
-    && usable.every(entry => atSessionLimit(entry.reason) || excludedByDispatch(entry.reason));
-};
+/** GY-5497: a worker refusal for want of any eligible account (busy, spent, signed out or broken) is a wait no agent can act on. */
+const noEligibleWorker = (reason: string) => /^no eligible account for worker\b/.test(reason);
 /** GY-5125: a review waits only on what clears by itself — a session limit or a known reset; a broken account still refuses, so master status names it. */
 const reviewWaitOnly = (skipped: readonly { reason: string }[]) => skipped.length > 0 && skipped.every(entry => accountCapacityWait(entry.reason) && !/^\S+ is broken: /.test(entry.reason));
 /** GY-5082: the earliest free slot or reset a capacity wait's reason names, for the loop's record and lead status. */
@@ -74,6 +65,7 @@ export function capacityWaitHint(reason: string): string {
     .../session limit|concurrency limit|already reserved for/.test(reason) ? ['free when a live session ends'] : [],
     ...resets.length ? [`earliest reset ${new Date(Math.min(...resets)).toISOString()}`] : [],
     .../ is broken: /.test(reason) ? ['broken accounts are checked again within 30 minutes'] : [],
+    .../ is not logged in/.test(reason) ? ['signed-out accounts need a sign-in'] : [],
   ].join('; ') || 'when a slot frees';
 }
 
@@ -374,12 +366,11 @@ export async function selectFleetSession(config: FleetConfig, role: FleetRoleNam
   const at = new Date(now).toISOString();
   const skipped: AccountSkip[] = chosen.skipped.map(entry => ({ at, role: role as AccountSkip['role'], profile: profile.name, environment: entry.account, reason: entry.reason, work: probe.work ?? null, cause: skipCause(entry.reason) }));
   if (!chosen.selected || !chosen.account || !chosen.runtime || !chosen.model || !chosen.session)
-    // GY-5082: a worker dispatch whose every account is at its session limit, spent until a known reset or already
-    // broken waits for a slot like a role at its concurrency limit — the loop retries itself and the master is not
-    // woken. GY-5125: a review waits the same way when every account is at its session limit or spent until a known
+    // GY-5082, GY-5497: a worker dispatch refused for want of any eligible account (busy, spent, signed out or broken)
+    // waits for a slot like a role at its concurrency limit — the loop retries itself and the master is not woken. GY-5125: a review waits the same way when every account is at its session limit or spent until a known
     // reset, its wait naming each account and why. Any other reviewer refusal, and a producer's, still refuses, so
     // master status names it and the Lead relaunches it.
-    throw Object.assign(new NoHealthyAccountError(`No healthy agent account for ${role} profile ${profile.name}: ${chosen.reason}`, skipped), roleAtCapacity(chosen.reason) || (role === 'worker' && capacityWaitOnly(chosen.skipped)) || (role === 'reviewer' && reviewWaitOnly(chosen.skipped)) ? { roleAtCapacity: chosen.reason } : {});
+    throw Object.assign(new NoHealthyAccountError(`No healthy agent account for ${role} profile ${profile.name}: ${chosen.reason}`, skipped), roleAtCapacity(chosen.reason) || (role === 'worker' && noEligibleWorker(chosen.reason)) || (role === 'reviewer' && reviewWaitOnly(chosen.skipped)) ? { roleAtCapacity: chosen.reason } : {});
   // GY-4086, GY-5056: every session (local Lead and build-machine alike) borrows and renews through the login home's one refresh lease per account.
   const isRemoteLoginHome = !!registry.loginHome && chosen.account.credential.host === registry.loginHome.host && chosen.account.credential.host !== host;
   let loginHomeInfo: LoginHomeHandover | undefined;
