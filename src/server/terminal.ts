@@ -99,7 +99,9 @@ const hostUpgrade = async (services: Services, req: IncomingMessage, socket: Dup
     if (typeof message.line === 'string') handlers?.line(message.line);
     if (typeof message.exit === 'string') { mine.streams.delete(String(message.id)); handlers?.exit(message.exit); }
   });
-  socket.on('close', gone).on('error', gone);
+  // GY-5533: a peer that only hangs up is gone too. An upgraded socket is half-open (the http.Server's
+  // allowHalfOpen), so a FIN alone never closed it: the socket and its streams stayed for good.
+  socket.on('close', gone).on('error', gone).on('end', () => { gone(); socket.end(); });
 };
 
 /** How long the item page waits on the host for one log chunk. */
@@ -231,5 +233,8 @@ export async function terminalUpgrade(services: Services, req: IncomingMessage, 
     if (opcode === 9) socket.write(frame(10, payload));
     if (opcode === 1) message(payload.toString('utf8'));
   });
-  socket.on('close', close).on('error', close);
+  // GY-5533: a peer that only hangs up (a proxy that cannot tunnel an upgrade, as the sign-in test's
+  // pacing proxy) releases the stream too. An upgraded socket is half-open (the http.Server's
+  // allowHalfOpen), so on a FIN alone the socket and the stream's refresh timer stayed for good.
+  socket.on('close', close).on('error', close).on('end', close);
 }
