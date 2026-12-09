@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 // GY-5079: trial.ts is split into environment/kept-base-build, runner log/errors, and orchestration.
-// Callers import from the module that owns each export — no re-export layer.
+// Callers import from the module that owns each export — no re-export layer, save for the trial merge
+// and the shard planning GY-5414 moved out of trial.ts, which it re-exports so their callers are unchanged.
 
 const proof = 'unit:merge-writer-trial-split';
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -18,6 +19,12 @@ const modules = {
   log: join(mergeWriter, 'trial-log.ts'),
   orchestration: join(mergeWriter, 'trial.ts'),
 } as const;
+// GY-5414: what left trial.ts — each module's public types and values, which trial.ts re-exports.
+const moved = [
+  { file: 'trial-merge.ts', types: ['TrialGit', 'TrialMergeResult'], values: ['trialAuthor', 'trialRef', 'firstParentHolds', 'trialMerge'] },
+  { file: 'trial-shard-planning.ts', types: [], values: ['trialTestGroupSize', 'groupTestFiles', 'trialShardBreadth', 'trialAffordableFiles', 'declareTrialFiles', 'shardTestFiles'] },
+] as const;
+const moduleOf = (file: string) => file.replace(/\.ts$/, '.js');
 
 const lineCount = (path: string) => {
   // Prefer wc so this proof never matches the brittle split('\\n').length line-count gate pattern.
@@ -37,6 +44,10 @@ const exportNames = (path: string): Set<string> => {
   }
   return names;
 };
+
+/** Whether `source` declares `name` itself, exported or not, as against re-exporting it. */
+const declares = (source: string, name: string) =>
+  new RegExp(`^(?:export\\s+)?(?:async\\s+)?(?:function|class|const|type|interface|enum)\\s+${name}\\b`, 'm').test(source);
 
 const importSites = (fromModule: string): { file: string; names: string[] }[] => {
   const needle = fromModule.replace(/\.ts$/, '.js');
@@ -77,14 +88,19 @@ test(`${proof} — trial.ts is three modules under 800 lines each: environment/k
   assert.equal(Object.keys(modules).length, 3);
 });
 
-test(`${proof} — callers import owned exports from trial-environment / trial-log / trial with no re-export layer`, () => {
+test(`${proof} — callers import owned exports from trial-environment / trial-log / trial, and trial.ts re-exports only the trial merge and the shard planning GY-5414 moved out of it`, () => {
   const envExports = exportNames(modules.environment);
   const logExports = exportNames(modules.log);
   const orchExports = exportNames(modules.orchestration);
   const orchestrationSource = readFileSync(modules.orchestration, 'utf8');
 
-  // No re-export layer: trial.ts names only what it declares (GY-5079 dropped the trial-checkouts and trialShardLanes re-exports too).
-  assert.deepEqual(orchestrationSource.match(/^export\s*(?:\*|\{)[^;]*;/gm) ?? [], [], 'trial.ts must not re-export any module');
+  // No re-export layer of its own (GY-5079 dropped the trial-checkouts and trialShardLanes re-exports too): trial.ts
+  // re-exports exactly what GY-5414 moved out of it, the trial merge and the shard planning, and nothing else.
+  const passedOn = [...orchestrationSource.matchAll(/^export\s*(?:\*|\{)[^;]*;/gm)].map(([statement]) => ({
+    from: /from\s+'([^']+)'/.exec(statement)?.[1],
+    names: (/\{([^}]+)\}/.exec(statement)?.[1] ?? '').split(',').map(part => part.trim().replace(/^type\s+/, '')).filter(Boolean).sort(),
+  }));
+  assert.deepEqual(passedOn, moved.map(module => ({ from: `./${moduleOf(module.file)}`, names: [...module.types, ...module.values].sort() })), 'trial.ts re-exports only the trial merge and the shard planning');
 
   for (const name of ['trialEnvironment', 'trialConfinement', 'keptBaseBuild', 'useKeptBaseBuild', 'trialTemporaryRoot', 'durableTemporaryRoot']) {
     assert.ok(envExports.has(name), `trial-environment owns ${name}`);
@@ -94,7 +110,7 @@ test(`${proof} — callers import owned exports from trial-environment / trial-l
     assert.ok(logExports.has(name), `trial-log owns ${name}`);
     assert.ok(!orchExports.has(name), `trial.ts must not also export ${name}`);
   }
-  for (const name of ['runTrial', 'runTrialAttempt', 'trialMerge', 'mergeSubject']) {
+  for (const name of ['runTrial', 'runTrialAttempt', 'mergeSubject']) {
     assert.ok(orchExports.has(name), `trial.ts owns ${name}`);
   }
 
@@ -108,6 +124,27 @@ test(`${proof} — callers import owned exports from trial-environment / trial-l
     }
   }
   assert.deepEqual(offenders, [], `callers still import env/log exports from trial.js:\n${offenders.join('\n')}`);
+});
+
+test(`${proof} — the trial merge and the shard planning are declared in their own modules and no longer in trial.ts (GY-5414)`, () => {
+  const orchestrationSource = readFileSync(modules.orchestration, 'utf8');
+  for (const module of moved) {
+    const source = readFileSync(join(mergeWriter, module.file), 'utf8');
+    for (const name of [...module.types, ...module.values]) {
+      assert.ok(declares(source, name), `${module.file} declares ${name}`);
+      assert.ok(!declares(orchestrationSource, name), `trial.ts no longer declares ${name}`);
+    }
+  }
+  // The trial merge's private helpers left with it: no copy of its body stays behind.
+  assert.doesNotMatch(orchestrationSource, /\b(?:fullSha|exitOf)\b/, 'trial.ts no longer names the trial merge\'s private helpers');
+});
+
+test(`${proof} — trial.ts hands back the very trial merge and shard planning their modules declare, so every caller imports the same functions (GY-5414)`, async () => {
+  const trial = await import('../src/merge-writer/trial.js');
+  const merge = await import('../src/merge-writer/trial-merge.js'), planning = await import('../src/merge-writer/trial-shard-planning.js');
+  const [mergeModule, planningModule] = moved;
+  for (const name of mergeModule.values) assert.equal(trial[name], merge[name], `trial.js answers ${name} from ${mergeModule.file}`);
+  for (const name of planningModule.values) assert.equal(trial[name], planning[name], `trial.js answers ${name} from ${planningModule.file}`);
 });
 
 test(`${proof} — real environment write, inverse cleanup, log failure parse, and trialMerge orchestration`, async () => {
