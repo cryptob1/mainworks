@@ -61,7 +61,8 @@
 .work-filters{display:flex;align-items:center;flex-wrap:nowrap;gap:4px;margin:0;flex:0 0 auto}
 .work-filters .chip{padding:3px 8px;font-size:12px;white-space:nowrap}
 .work-filters .chip .count{margin-left:4px;padding:1px 5px;font-size:10px}
-.work-search{margin:0;flex:0 0 220px}
+/* 240 px inside its border: room for the whole placeholder (GY-4955). */
+.work-search{margin:0;flex:0 0 242px}
 .work-search input{width:100%;height:28px;padding:3px 10px;font-size:12px}
 .goal-filters{display:flex;align-items:center;flex-wrap:nowrap;gap:4px;margin:0;flex:1 1 auto;min-width:0;overflow:hidden}
 .goal-filters .goal-more{order:1}
