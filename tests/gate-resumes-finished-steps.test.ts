@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { gateOutcomeReason, gateRecordPath, readGateRecord, runGate, writeGateRecord, type GatePorts, type GateRecord } from '../src/batch-gate.js';
+import { gateOutcomeReason, gateRecordPath, readGateRecord, runGate, writeGateRecord, type GateRecord } from '../src/batch-gate.js';
 import type { ServeLanding } from '../src/merge-writer/serve-revert.js';
 import { gatePortsFixture, gateRecord } from './helpers/gate-world.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
@@ -18,20 +18,22 @@ const [verified, prefix, tip, later] = ['a', 'b', 'c', 'd'].map(letter => letter
 const checks = ['build', 'e2e:journey'];
 const landing = (sha: string, before: string, key: string): ServeLanding => ({ sha, before, subject: `Merge ${key}`, item: workFixture({ id: key, key, title: key }) });
 const batchKey = `${tip} ${[...checks].sort().join(' ')}`, rerunKey = `${tip} e2e:journey`;
-const keptSteps = { tip, verified, results: { [batchKey]: ['e2e:journey'], [rerunKey]: ['e2e:journey'] } };
+const keptSteps = { tip, verified, startedAt: new Date(start).toISOString(), results: { [batchKey]: ['e2e:journey'], [rerunKey]: ['e2e:journey'] } };
 
 /**
  * The gate over main past `verified` holding GY-1 and GY-2, its case `e2e:journey` red on the tip
  * and on the verified commit. Each check fetches the next of `tips` (the same tip by default). The
  * first `slowProbes` probes on the verified commit run past the bound; each later one fails there.
  */
-async function world(label: string, tips: readonly string[] = [], slowProbes = 1) {
+async function world(label: string, tips: string[] = [], slowProbes = 1) {
   const file = gateRecordPath(await temporaryDirectory(label));
   let clock = start, probes = 0;
+  /** Set to make the next check's read of the landings fail, before its batch starts. */
+  let failing = false;
   const calls: { commit: string; run: readonly string[] }[] = [], filed: string[] = [];
   const ports = gatePortsFixture({
     now: () => clock, fetch: async () => tips.shift() ?? tip, files: async () => ['src/a.ts'], catalog: async () => ['journey'], core: async () => ['journey'],
-    landings: async () => [landing(prefix, verified, 'GY-1'), landing(tip, prefix, 'GY-2')],
+    landings: async () => { if (failing) { failing = false; throw new Error('git log failed'); } return [landing(prefix, verified, 'GY-1'), landing(tip, prefix, 'GY-2')]; },
     run: async (commit, run) => {
       calls.push({ commit, run: [...run] });
       if (commit === tip) return ['e2e:journey'];
@@ -41,9 +43,9 @@ async function world(label: string, tips: readonly string[] = [], slowProbes = 1
     file: async input => { filed.push(input.key); return { item: null }; },
   });
   /** One release check over the record as it stands on disk, then the loop's checkpoint of it. */
-  const gate = async (standing: GateRecord = readGateRecord(file)!) => { const outcome = await runGate(ports, standing); await writeGateRecord(file, standing); return outcome; };
+  const gate = async (standing: GateRecord = readGateRecord(file)!) => { try { return await runGate(ports, standing); } finally { await writeGateRecord(file, standing); } };
   await writeGateRecord(file, gateRecord(verified));
-  return { file, calls, filed, gate, record: () => readGateRecord(file)! };
+  return { file, calls, filed, gate, failNext: () => { failing = true; }, record: () => readGateRecord(file)! };
 }
 
 test('unit:gate-resumes-finished-steps — a check that times out after its batch run and re-run finished keeps both on the record: the next check on the same tip starts at the probe, verifies, and names what it reused', async () => {
@@ -88,4 +90,20 @@ test('unit:gate-resumes-finished-steps — a check on a newer tip runs its own b
   assert.deepEqual(calls.map(call => [call.commit, call.run]), [[later, checks], [later, ['e2e:journey']], [verified, ['e2e:journey']]], 'the newer tip ran its batch run, its re-run and the probe');
   assert.equal(second.resumed, undefined, 'nothing was reused on another tip');
   assert.equal(record().verified, later);
+});
+
+test('unit:gate-resumes-finished-steps — a check that fails before its batch starts leaves the kept steps to the one after it', async () => {
+  const { calls, gate, failNext, record } = await world('gate-resumes-after-error');
+  assert.equal((await gate()).outcome, 'timeout');
+  assert.deepEqual(Object.keys(record().kept!.results), [batchKey, rerunKey]);
+
+  calls.length = 0;
+  failNext();
+  await assert.rejects(gate(), /git log failed/, 'the next check failed before it started anything');
+  assert.deepEqual([calls.length, record().lastOutcome?.outcome, Object.keys(record().kept?.results ?? {})], [0, 'error', [batchKey, rerunKey]], 'no step ran, and the finished steps are still on the record');
+
+  calls.length = 0;
+  const third = await gate();
+  assert.deepEqual([third.outcome, third.resumed, calls.map(call => call.commit)], ['verified', 'the batch run and the re-run', [verified]], 'the check after that resumed at the probe and verified');
+  assert.equal(record().kept, undefined);
 });

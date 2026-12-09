@@ -110,8 +110,8 @@ export interface GateRecord {
   reverts?: { item: string; at: string }[];
   /** GY-5284: the culprit whose revert was running when the run timed out, by its merge sha and the check it failed; the next run on a tip that still holds that merge and still gates that check starts with the revert, and a reverted, held or verified outcome ends it. */
   culprit?: { sha: string; check: string };
-  /** GY-5592: the steps a run that settled no verdict finished on `tip` past `verified`, keyed as `inFlight.results` keys them. The next check on that same tip reads each before running it and starts at the first unfinished step; a reverted, held or verified outcome ends it. */
-  kept?: { tip: string; verified: string; results: Record<string, string[]> };
+  /** GY-5592: when a run that settled no verdict started, and the steps it finished on `tip` past `verified`, keyed as `inFlight.results` keys them. The next check on that same tip reads each before running it and starts at the first unfinished step; a reverted, held or verified outcome ends it. */
+  kept?: { tip: string; verified: string; startedAt: string; results: Record<string, string[]> };
   catalogMs: number | null;
   verifiedRuns?: { ms: number; at: string }[];
   diagnosticsAt: string | null;
@@ -312,8 +312,8 @@ export function gatedCases(flight: GateRecord['inFlight']): Record<string, 'pass
 }
 
 /** GY-5592: the steps a run that settled no verdict finished on its tip past `verified`, for the next check on that same tip; null when it finished none. */
-const keptSteps = (flight: GateRecord['inFlight'], verified: string | null): GateRecord['kept'] =>
-  flight?.results && verified && Object.keys(flight.results).length ? { tip: flight.tip, verified, results: flight.results } : null;
+const keptSteps = (flight: GateRecord['inFlight'], verified: string | null): NonNullable<GateRecord['kept']> | null =>
+  flight?.results && verified && Object.keys(flight.results).length ? { tip: flight.tip, verified, startedAt: flight.startedAt, results: flight.results } : null;
 
 /** Runs one gate from the last verified commit to main's tip (or adopts an in-flight batch), updating `record` in place. */
 export async function runGate(ports: GatePorts, record: GateRecord): Promise<GateOutcome> {
@@ -335,7 +335,9 @@ export async function runGate(ports: GatePorts, record: GateRecord): Promise<Gat
   finally {
     if (!keepInFlight) {
       // GY-5592: a run that settled no verdict keeps the steps it finished on its tip for the next check on that tip, as a kept culprit is kept; a reverted, held or verified outcome ends them.
-      if (!idle) { const steps = settled ? null : keptSteps(record.inFlight, record.verified); if (steps) record.kept = steps; else delete record.kept; }
+      // A run that failed before it started leaves what the last one kept.
+      if (settled) delete record.kept;
+      else if (!idle && record.inFlight) { const steps = keptSteps(record.inFlight, record.verified); if (steps) record.kept = steps; else delete record.kept; }
       record.inFlight = null;
     }
   }
@@ -362,10 +364,10 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
   const timedOut = record.culprit;
   const named = timedOut && checks.includes(timedOut.check) && landings.some(landing => landing.sha === timedOut.sha && !!landing.item && !revertedShas(record).has(landing.sha)) ? timedOut : null;
   // GY-5592: a run that settled no verdict on this same tip past the same verified commit keeps its finished steps; each is read before it runs.
-  const kept = !adopted && record.kept?.tip === tip && record.kept.verified === verified ? record.kept.results : null;
-  const finished: Record<string, string[]> = { ...(adopted?.results ?? kept ?? {}) };
+  const kept = !adopted && record.kept?.tip === tip && record.kept.verified === verified ? record.kept : null;
+  const finished: Record<string, string[]> = { ...(adopted?.results ?? kept?.results ?? {}) };
   const patchFlight = (patch: Partial<NonNullable<GateRecord['inFlight']>>) => { record.inFlight = { ...record.inFlight!, ...patch }; };
-  record.inFlight = { ...(adopted ?? { tip, startedAt: at() }), files, checks, results: finished, ...(smokeOff ? { smokeOff: true } : {}), step: undefined, progress: undefined };
+  record.inFlight = { ...(adopted ?? { tip, startedAt: kept?.startedAt ?? at() }), files, checks, results: finished, ...(smokeOff ? { smokeOff: true } : {}), step: undefined, progress: undefined };
   if (adopted?.seenAt) patchFlight({ seenAt: at(), waitedMs: (adopted.waitedMs ?? 0) + Math.max(0, ports.now() - Date.parse(adopted.seenAt)) });
   await ports.checkpoint?.();
   const step = async (label: string) => { patchFlight({ step: label.slice(0, 200) }); await ports.checkpoint?.(); };
@@ -382,7 +384,7 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
     const key = batchRun || commit !== tip ? stepKey(commit, runChecks) : rerunKey(commit, runChecks, checks);
     if (key in finished && (batchRun || !stepless(commit, finished[key]!))) {
       // GY-5592: a step the previous run finished on this tip is named in the outcome.
-      if (kept && key in kept) { const name = batchRun ? 'the batch run' : commit === tip ? 'the re-run' : commit === verified ? 'the verified-commit probe' : 'bisect steps'; if (!reused.includes(name)) reused.push(name); }
+      if (kept && key in kept.results) { const name = batchRun ? 'the batch run' : commit === tip ? 'the re-run' : commit === verified ? 'the verified-commit probe' : 'bisect steps'; if (!reused.includes(name)) reused.push(name); }
       return finished[key]!;
     }
     const from = batchRun ? Date.parse(record.inFlight!.startedAt) : ports.now(), waitedBefore = batchRun ? 0 : waited();
