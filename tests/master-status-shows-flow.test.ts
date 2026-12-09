@@ -64,7 +64,7 @@ test('integration:master-status-shows-flow — the master reads /api/flow for it
   store.fleet = () => Promise.reject(new Error('canceling statement due to statement timeout'));
   forgetFlow(store);
   try {
-    const unmeasured = await report();
+    const unmeasured = await report(path => call(coordinatorToken, path));
     assert.equal(unmeasured.flow, null);
     assert.match(unmeasured.flowError ?? '', /^The flow numbers are not measured yet: /);
     assert.ok(Array.isArray(unmeasured.items) && unmeasured.controlPlane, 'the rest of master status still answers');
