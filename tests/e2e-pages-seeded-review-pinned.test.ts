@@ -79,3 +79,22 @@ test('unit:e2e-pages-seeded-review-pinned — the 3D Map comes once its scene\'s
   assert.equal(suite.code, 0, output);
   assert.match(suite.stdout, /\b1 passed\b/, output);
 });
+
+// GY-5544: it failed on 65a4cc1f52ee at GY-5444's check that each page fills in once startup completes: Milestones read
+// "Loading milestones…" for 15 s. The spec answered the snapshot without the per-goal counts the control plane always sends
+// (src/store/dashboard-snapshot.ts), so Milestones could never fill in; the check passed only when it ran before the page's
+// first snapshot after startup answered, while the page still read "not answering yet". The spec's snapshot now carries the
+// counts. The injected condition, through a seam in the spec: each page's first snapshot after startup answers before its
+// check. Neither the host nor any wait bound changes.
+test('unit:e2e-pages-seeded-review-pinned — each page fills in once its first snapshot after startup answered before its check', async () => {
+  const suite = await runTests({
+    browser: true,
+    args: ['browser-tests/seeded/GY-5444.spec.ts', '--grep', 'at 1280 px', '--reporter=line'],
+    environment: { ...process.env, PAGES_SEEDED_REVIEW_SNAPSHOT_FIRST: '1' },
+    stdio: 'pipe',
+  });
+  const output = `${suite.stdout}\n${suite.stderr}`;
+  assert.match(output, /each page's first snapshot after startup answered before its check/, `seam must be active:\n${output}`);
+  assert.equal(suite.code, 0, output);
+  assert.match(suite.stdout, /\b1 passed\b/, output);
+});
