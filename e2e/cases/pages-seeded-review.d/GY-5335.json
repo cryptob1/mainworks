@@ -1,0 +1,6 @@
+{
+  "kind": "command",
+  "name": "the seeded Map at 390 px ends above the version label and the bottom bar, its Production and lowest station badges in view (GY-5335)",
+  "run": "npm run test:browser -- browser-tests/seeded/GY-5335.spec.ts",
+  "timeoutSeconds": 300
+}

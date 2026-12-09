@@ -54,7 +54,7 @@ function pageShotsSection(shots: PageShots) {
   const sizes = shots.widths.map((width, at) => at === 0 ? `${width}x800` : `${width} px`).join(', ').replace(/, ([^,]*)$/, ' and $1');
   const pages = shots.pages.join(', '), names = shots.names.join(', '), texts = '(each has its page\'s visible text beside it, under the same name ending .txt) ';
   const sideways = shots.sideways.length ? `These pages scroll sideways: ${shots.sideways.join('; ')}. ` : '';
-  const notLoaded = shots.notLoaded.length ? `These did not load in time and are captured as they stood: ${shots.notLoaded.join('; ')}. ` : '';
+  const notLoaded = shots.notLoaded.length ? `These did not load in time, so they show the page as it stood or were not captured: ${shots.notLoaded.join('; ')}. ` : '';
   if (shots.served) return `Whole-page screenshots of every dashboard page this change touches (${pages}), full page at ${sizes}, of the head ${shots.head} served as this install's own control plane — its own repository checkout and a snapshot of its database taken at ${shots.served.snapshotAt} — as a person on that machine first sees it. `
     + `Open and read every one in ${shots.directory} before judging: ${names} ${texts}${sideways}${notLoaded}`;
   return `Whole-page screenshots of every dashboard page this change touches (${pages}), rendered on the realistic seed — 5,000 closed items, 40 open, 5 Caretaker faults, 200-character titles — full page at ${sizes}: before is the base tip ${shots.baseTip} and after is the head ${shots.head}. `

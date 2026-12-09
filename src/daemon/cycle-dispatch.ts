@@ -49,6 +49,9 @@ export const registryWaitMs = 10_000;
 export const checkoutTrustKey = 'checkout-trust';
 /** The standing worker-pool growth failure (GY-3299): master status and Needs you show it until growth succeeds. */
 export const workerGrowthKey = 'workers:grow';
+/** GY-5434: the newest dispatch action waiting for machine load headroom — the one lead status's Builders line and the Overview's wait name. */
+export const latestLoadWait = (actions: Partial<Record<string, DaemonAction>> | undefined) =>
+  Object.values(actions ?? {}).filter((action): action is DaemonAction => action?.kind === 'dispatch' && action.state === 'waiting' && action.detail.includes(loadWaitPhrase)).sort((a, b) => b.at.localeCompare(a.at))[0];
 
 /** Dispatch: fill the pipeline from backlog (GY-2991), apply reworks, launch workers, ask human proofs, run dispatch tick, and wake the master. */
 const refusalsLogged = new WeakMap<DaemonState, Set<string>>();
@@ -139,8 +142,10 @@ async function dispatchScope(cycle: Cycle) {
       return reason;
     }, `Could not switch ${runtime.name} to ${canary.version} after its canary passed`);
   }
-  // GY-3149: freed worker slots go to highest-priority waiting items first.
-  const waiting = claimable.filter(item => state.actions[dispatchKey(item)]?.state === 'waiting').map(item => item.priority);
+  // GY-3149: freed worker slots go to highest-priority waiting items first. GY-5495: only a wait for a slot holds the
+  // items behind it; a wait for a usable login, a refused login home or load headroom is its own item's, and they launch.
+  const slotWaiting = (key: string) => { const action = state.actions[key]; return action?.state === 'waiting' && isSlotWait(action.detail); };
+  const waiting = claimable.filter(item => slotWaiting(dispatchKey(item))).map(item => item.priority);
   const slotHeldAbove = waiting.length ? Math.min(...waiting) : Infinity;
   const ahead: { key: string; priority: number; done: Promise<void> }[] = [];
   // GY-3225: roles whose launches this checkout's folder-trust check refuses, held with one standing attention line.
@@ -190,7 +195,7 @@ async function dispatchScope(cycle: Cycle) {
     launcher.submit(key, [profile.name], async sink => {
       try {
         await Promise.all(before.map(entry => entry.done));
-        if (before.some(entry => state.actions[entry.key]?.state === 'waiting')) return;
+        if (before.some(entry => slotWaiting(entry.key))) return;
         let runtime: string | null = null;
         const settle = async (canary: { runtime: string; failed: string | null } | null | undefined, epoch?: number, startedAt?: string | null) => {
           for (const offer of canaries) {

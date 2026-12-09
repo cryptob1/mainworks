@@ -47,7 +47,8 @@ export function parseResetTime(text: string, now: number): string | null {
   }
   const unix = /(?:\||reset[s_ ]*(?:at)?[=: ]+)\s*(\d{10})\b/i.exec(text);
   if (unix) return new Date(Number(unix[1]) * 1000).toISOString();
-  const wait = /\b(?:in|after)\s+((?:\d+\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b[\s,]*(?:and\s+)?)+)/i.exec(text);
+  // A compact wait (agy's `Resets in 101h10m44s`, GY-5450) has no word boundary between its units: a unit ends at its letter.
+  const wait = /\b(?:in|after)\s+((?:\d+\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?![a-z])[\s,]*(?:and\s+)?)+)/i.exec(text);
   if (wait) {
     let total = 0;
     for (const [, amount, unit] of wait[1].matchAll(/(\d+)\s*([dhms])/gi)) total += Number(amount) * unitMs[unit.toLowerCase()];

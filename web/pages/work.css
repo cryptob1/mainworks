@@ -122,3 +122,6 @@
 .work-console .flow-details{margin:var(--space-3) 0 0}
 .work-link{display:flex;justify-content:space-between;align-items:center;gap:var(--space-2);width:100%;margin:var(--space-3) 0 0;padding:10px 12px;text-align:left;background:var(--surface);border:1px solid var(--border);color:var(--text);font-weight:400}.work-link span:last-child{color:var(--text-2)}
 .task-row{cursor:pointer}.task-row[data-stuck=true]{background:color-mix(in srgb,var(--blocked) 12%,transparent)}.task-row[data-stuck=true] [data-col=state]{color:var(--blocked)}
+/* GY-5459: a row held behind a reverted dependency states why in State as one sentence: it takes its own line under the title and wraps, so the title and the age keep their places. */
+.sessions-table.work-table tr[data-held]{grid-template-areas:"task task task now" "state state state state" "builder pr . ."}
+.sessions-table.work-table tr[data-held] [data-col=state]{white-space:normal;overflow:visible;text-overflow:clip;text-align:left;color:var(--text)}

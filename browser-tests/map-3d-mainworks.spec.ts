@@ -21,7 +21,7 @@ import type { ArchitectureReply } from '../web/pages/map';
 import { DOUBLE_CLICK_MS, PRIMARY_ROADS, buildingSize, largestModuleLines, shapeOf, shapeTop, type Shape } from '../web/pages/map-town';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { openLivePlane, signInWithLink } from './signed-in';
-import { building, clickTimerDelayed, paintedAround, settled, expectedRoads, noSideScroll, sceneState, expectLabelsPlaced, expectLotsWhole, expectStationsLegible, expectBaseKeepsPlan, expectDistrictSignsPlaced, expectHolds, mainBuildings, reachBuilding, shownRoads, visibleTags, wholeBase } from './map-scene';
+import { building, clickTimerDelayed, paintedAround, settled, expectedRoads, noSideScroll, sceneState, expectLabelsPlaced, expectLotsWhole, expectStationsLegible, expectBaseKeepsPlan, expectDistrictSignsPlaced, expectMapClearOfBottomBars, expectHolds, mainBuildings, reachBuilding, shownRoads, visibleTags, wholeBase } from './map-scene';
 
 // e2e:map-3d-mainworks — GY-5117 AC-1 and AC-4. On this repository's served revision (the candidate
 // checkout's HEAD, in a clone without a working tree) the loop's architecture pass posts the knowledge
@@ -70,11 +70,15 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
 
   // The loop's architecture pass extracts the revision and posts the knowledge base to a real control plane, as it does after every merge.
   let restoreRoot = pointRepositoryRoot(clone);
+  // GY-5335: the control plane runs the served revision, as a deployed one does, so the dashboard shows its version label.
+  const build = process.env.MAINWORKS_BUILD_SHA;
+  process.env.MAINWORKS_BUILD_SHA = served;
   const plane = await openLivePlane(context, `map_3d_mainworks_${Date.now()}`, { repository, gitRunner: 'default', principals: [
     { id: 'operator', role: 'admin', sessionKind: 'human', token: adminToken },
     { id: 'loop', role: 'coordinator', sessionKind: 'ai', token: coordinatorToken },
     { id: 'builder-1', role: 'worker', token: workerToken },
   ] });
+  if (build === undefined) delete process.env.MAINWORKS_BUILD_SHA; else process.env.MAINWORKS_BUILD_SHA = build;
   const read = async <T>(path: string): Promise<T> => (await (await fetch(`${plane.url}/api/${path}`, { headers: { Authorization: `Bearer ${adminToken}` } })).json()) as T;
   const posts: GraphPost[] = [];
   const effects: ArchitectureEffects = {
@@ -287,6 +291,8 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
       await expectBaseKeepsPlan(page, 'the 3D map at 390');
       expect((await expectDistrictSignsPlaced(page, 'the 3D map at 390')).map(tag => tag.id).sort(), 'every district is named at 390').toEqual(districts.map(entry => entry.id).sort());
     }, 'the 3D map at 390 keeps its plan\'s shape with every district\'s sign apart inside the viewport');
+    // GY-5335 AC-1: the Map's bottom edge, its Production badge and lowest station badge sit above the version label and the bottom bar.
+    await expectMapClearOfBottomBars(page, 'the 3D map at 390');
     await noSideScroll(page, 'the 3D map at 390');
     await page.mouse.move(2, 2);
     await reachBuilding(page, biggest.id);
@@ -334,6 +340,7 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
       expect((await expectDistrictSignsPlaced(page, 'the 2D map at 390')).map(tag => tag.id).sort(), 'every district is named in 2D at 390').toEqual(districts.map(entry => entry.id).sort());
     }, 'the 2D map at 390 keeps its plan\'s shape with every district\'s sign apart inside the viewport');
     await shot('2d-390x844');
+    await expectMapClearOfBottomBars(page, 'the 2D map at 390', { stations: false });
     await noSideScroll(page, 'the 2D map at 390');
     await page.locator('[data-map-view="3d"]').click();
     await expect(page.locator('[data-map-canvas][data-view="3d"]')).toBeVisible();

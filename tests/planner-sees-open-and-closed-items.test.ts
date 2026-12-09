@@ -11,7 +11,7 @@ import { recentlyClosedItems, type PlannerInput } from '../src/daemon/planner.js
 import { runPlanner } from '../src/master/planner.js';
 import { workerProfiles } from './helpers/planner-fixture.js';
 import { adminToken, coordinatorToken, pipelineWorld } from './helpers/pipeline-world.js';
-import { apiOk } from './helpers/api.js';
+import { apiOk, measuredFlow } from './helpers/api.js';
 
 // GY-4760: real API writes feed the open-only loop and full-snapshot planner fallback.
 test('integration:planner-sees-open-and-closed-items — planner sees all open titles and recent closures from real writes', { timeout: 120_000 }, async () => {
@@ -115,7 +115,7 @@ test('integration:planner-sees-open-and-closed-items — planner sees all open t
           },
           planner: (input: PlannerInput) =>
             runPlanner(world.root, config, input, {
-              flow: async () => masterApi('flow'),
+              flow: async () => measuredFlow(world.url, coordinatorToken),
               ...(fullSnapshot ? { workSnapshot: async () => { throw new Error('Snapshot unavailable'); } } : {}),
               select: async () => ({
                 account: { name: 'planner-acct', kind: 'claude', environment: {} } as any,

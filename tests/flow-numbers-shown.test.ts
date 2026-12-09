@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { gitRepo } from './helpers/git-repo.js';
 import { useTestStore } from './helpers/test-store.js';
 import { loopConfigWithToken } from './helpers/loop-fixture.js';
-import { apiOk } from './helpers/api.js';
+import { apiOk, measuredFlow } from './helpers/api.js';
 import { Store } from '../src/store.js';
 import { herdrSubcommand, isHerdrCommand } from '../src/master/herdr.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
@@ -43,7 +43,7 @@ test('e2e:flow-numbers-shown — /api/flow and master status read 75% first pass
   // One waiting two hours in review.
   await set(items[4].id, { stage: 'review', stageEnteredAt: ago(120), ...timeline([attempt(180, 120, 'submitted')]) });
 
-  const flow = await api('flow');
+  const flow = await measuredFlow(url, token);
   assert.equal('flow' in await api('status'), false);
   const day = flow['24h'];
   assert.deepEqual({ attempts: day.attempts, merges: day.merges, firstPassYield: day.firstPassYield }, { attempts: 4, merges: 3, firstPassYield: 0.75 });

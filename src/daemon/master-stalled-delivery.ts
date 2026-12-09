@@ -94,7 +94,8 @@ export function masterCauses(work: readonly Work[], actions: DaemonState['action
   const causes: MasterCause[] = stalledDelivery(open, answered);
   // GY-5123: the Overview's bottleneck wakes the Lead once it has stood 30 minutes, and again hourly while it stands; GY-5238: an away test machine once per episode.
   const wake = bottleneckWake(bottleneck, now);
-  if (wake) causes.push({ ...cause('bottleneck', wake), digest: cause('bottleneck', `${bottleneck!.title}:${bottleneck!.item?.key ?? ''}:${bottleneck!.at}`).digest, ...(onceBottleneck(bottleneck!) ? {} : { repeatMs: notMovingWakeRepeatMs }) });
+  // GY-5503: a release that only waits or runs wakes once per tip under check, not on each switch of the banner's wording.
+  if (wake) causes.push({ ...cause('bottleneck', wake), digest: cause('bottleneck', bottleneck!.wakeKey ?? `${bottleneck!.title}:${bottleneck!.item?.key ?? ''}:${bottleneck!.at}`).digest, ...(onceBottleneck(bottleneck!) || bottleneck!.wakeKey ? {} : { repeatMs: notMovingWakeRepeatMs }) });
   const heldKeys = new Set(open.filter(isHeldWithReason).map(item => item.key));
   const activeNotMoving = notMoving.filter(item => {
     if (heldKeys.has(item.key)) return false;

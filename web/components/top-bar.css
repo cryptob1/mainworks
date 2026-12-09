@@ -66,10 +66,9 @@ header.main-top-bar .caretaker-dot{display:inline-block;margin-right:8px;vertica
 header.main-top-bar .pill-sep{margin:0 6px}
 .caretaker-pill .activity-strip{display:inline;flex-shrink:1000;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:inherit;color:inherit}
 .caretaker-pill .activity-strip .beacon{margin-right:6px}
-/* GY-5223: the Caretaker count is the pill's link. Under faults it opens the list of the faults it counts, each leading to its page, hanging under the pill. Where the bar is narrow the activity figures give way first;
+/* GY-5223: the Caretaker count is the pill's link. It opens the list of the faults it counts, each leading to its page, hanging under the pill. Where the bar is narrow the activity figures give way first;
    GY-5263: then the count trims to an ellipsis inside the pill, so its text never paints over Pause team or ⌘K. */
 .caretaker-faults{min-width:0}
-.caretaker-pill>.caretaker-count{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .caretaker-faults>summary{display:block;overflow:hidden;text-overflow:ellipsis;list-style:none;cursor:pointer}
 .caretaker-faults>summary::-webkit-details-marker{display:none}
 .caretaker-count{color:inherit;text-decoration:underline;text-decoration-color:color-mix(in srgb,currentColor 45%,transparent);text-underline-offset:3px}
@@ -80,6 +79,16 @@ header.main-top-bar .pill-sep{margin:0 6px}
 .caretaker-faults-panel a:hover,.caretaker-faults-panel a:focus-visible{background:var(--bg)}
 .caretaker-faults-panel .fault-place{display:inline-block;white-space:nowrap;color:var(--text-3)}
 .caretaker-faults-panel .text-button{padding:6px 8px}
+/* GY-5436: above the faults still open, the faults the Caretaker filed to Mainworks in the last 24 h — each row the fault and where it went, a link
+   where this install can open the item — its words wrap inside the panel. */
+.caretaker-faults-panel .caretaker-filings{margin:0 0 6px}
+.caretaker-filings>li>span{display:block;padding:6px 8px;border-radius:6px;overflow-wrap:anywhere}
+.caretaker-filings .filing-place{color:var(--text-3);overflow-wrap:anywhere}
+/* GY-5436: each part of the open list — the faults filed to Mainworks in 24 h, the faults open here — under its own plain heading; and the list's
+   one quiet line: none filed in 24 h, or the faults not read yet. */
+.caretaker-panel-heading{margin:6px 8px 2px;font-size:var(--type-small);line-height:20px;font-weight:600;color:var(--text-2)}
+.caretaker-panel-heading:first-child{margin-top:0}
+.caretaker-panel-line{margin:0;padding:6px 8px;font-size:var(--type-small);color:var(--text-3)}
 header.main-top-bar .pause-team-btn{min-height:32px;padding:0 12px;font-size:var(--type-small);flex-shrink:0}
 header.main-top-bar .palette-button{flex-shrink:0}
 header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);color:var(--needs-you);flex-shrink:0}
@@ -113,8 +122,13 @@ header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);c
   header.main-top-bar .pill-sep{margin:0 3px}
   header.main-top-bar .caretaker-pill .activity-strip{font-size:11px}
   /* A busier day than the row holds: the activity figures alone trim (they shrink 1000 parts), never a subpixel share of the fault status. */
-  header.main-top-bar .caretaker-faults,header.main-top-bar .caretaker-pill>.caretaker-count{flex-shrink:0}
+  header.main-top-bar .caretaker-faults{flex-shrink:0}
   .repo-pill{flex:1 1 calc(100% - 48px);max-width:none}
+  /* GY-5335: the account menu stands at the end of the brand's row, so the actions row ('＋ Delegate milestone' included) never wraps
+     onto a fifth row that pushes every page, the Map's line board included, 40 px down. */
+  header.main-top-bar>*{order:1}
+  header.main-top-bar .brand-link,header.main-top-bar .repo-pill,header.main-top-bar .account-menu{order:0}
+  header.main-top-bar .repo-pill{flex-basis:calc(100% - 88px)}
   header.main-top-bar .caretaker-pill{flex:1 1 auto}
   /* GY-5437: a phone keeps the whole fault status, 'Caretaker:' included, on one line; a wider day trims the activity figures with an ellipsis rather than wrapping. */
   header.main-top-bar .caretaker-dot{margin-right:4px}

@@ -10,6 +10,7 @@ import DeliveryPage from './delivery';
 import GoalsPage from './goals';
 import SettingsPage, { settingRows } from './settings';
 import MapPage from './map';
+import FeatureMapPage from './feature-map';
 import { requestedView } from '../../src/model/setup-checklist';
 import { PageHeader } from '../components/page-layout';
 
@@ -67,6 +68,8 @@ export const views: readonly View[] = [
   { id: 'scenarios', icon: '✓', label: 'Test cases', section: 'delivery', visible: dashboard => role(dashboard) === 'admin' || configured(dashboard.features.scenarios), render: dashboard => <DeliveryPage {...dashboard}/> },
   // GY-4978: Map — seventh destination, same role reach as Delivery (always in the shell nav).
   { id: 'map', icon: '▣', label: 'Map', section: 'map', render: dashboard => <MapPage {...dashboard}/> },
+  // GY-5393: the Feature Map — what the product does, by pillar — is the Map destination's second tab.
+  { id: 'features', icon: '▤', label: 'Features', section: 'map', render: dashboard => <FeatureMapPage {...dashboard}/> },
   { id: 'lead', icon: '▶', label: 'Lead', section: 'lead', render: dashboard => <MasterPage {...dashboard}/> },
   // GY-4958: the old Product page is the Lead's Product tab; #product opens it there.
   { id: 'product', icon: '◎', label: 'Product', section: 'lead', inlineOnly: true, render: dashboard => <MasterPage {...dashboard}/> },

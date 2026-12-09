@@ -903,10 +903,12 @@ test('e2e:ui-lead — GY-5425: the Lead page shows goal velocity beside the reac
     item = await engine.observe(item.id, item.revision, itemObservation(item, head, base, { files: [], reviews: [{ reviewer: 'independent', sha: head, state: 'APPROVED' }] }));
     return deliverThroughLedger(engine, item.id, String(n).repeat(40).slice(0, 40), new Date(now - mergedAgo).toISOString());
   };
-  // The page's flow reads come from the live plane; 'aged' answers the real report as of three minutes earlier, 'fail' answers 500.
-  let flowRead: 'pass' | 'aged' | 'fail' = 'pass';
+  // The page's flow reads come from the live plane; 'aged' answers the real report as of three minutes earlier, 'fail' answers 500,
+  // 'unmeasured' answers as a server that has not measured the flow yet does (GY-5456).
+  let flowRead: 'pass' | 'aged' | 'fail' | 'unmeasured' = 'pass';
   await page.route('**/flow', async (route: Route) => {
     if (flowRead === 'fail') return route.fulfill({ status: 500, json: { error: 'down' } });
+    if (flowRead === 'unmeasured') return route.fulfill({ json: { measured: false, error: null } });
     const response = await route.fetch({ url: `${url}/api/flow` });
     if (flowRead !== 'aged') return route.fulfill({ response });
     const report = await response.json();
@@ -974,6 +976,14 @@ test('e2e:ui-lead — GY-5425: the Lead page shows goal velocity beside the reac
     expect(await page.locator('[role="alert"]:visible').count(), 'a failed first read raises no error block').toBe(0);
     flowRead = 'pass';
     await expect(line, 'the retry fills the line in').toHaveText('Goal work: 4 merges/day · 30 min chain lead time · 17% reactive fixes', { timeout: 30_000 });
+
+    // GY-5456: a server that has not measured the flow yet answered the read: the line says so, never that the read failed, and the next read fills it in.
+    flowRead = 'unmeasured';
+    await page.reload();
+    await expect(line, 'a first read before the server has measured the flow').toHaveText('Goal merges not measured yet', { timeout: 20_000 });
+    await expect(line).not.toContainText('could not be read');
+    flowRead = 'pass';
+    await expect(line, 'the next read fills the line in').toHaveText('Goal work: 4 merges/day · 30 min chain lead time · 17% reactive fixes', { timeout: 30_000 });
   } finally {
     setRepositoryPolicy(policy);
     await page.close();
