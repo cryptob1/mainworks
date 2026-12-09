@@ -118,12 +118,34 @@ const pages: [string, RegExp | null][] = [
   ['agents', /claude-a/], ['workers', /Export monthly reports as CSV/], ['costs', /\$\d/], ['setup', null], ['access', /Require browser token/], ['environments', /web · static site in dist/], ['guide', null],
 ];
 
+// GY-5468: the QA walk opens each disclosure in turn, the top bar's Caretaker fault list first, then taps the page.
+// A tap outside the list closes it, so nothing hangs over the page: each of `parts` is the topmost element at its centre.
+async function expectUncovered(page: Page, id: string, width: number, parts: ReturnType<Page['locator']>[]) {
+  const faults = page.locator('header.main-top-bar details.caretaker-faults');
+  if (await faults.count()) {
+    await faults.locator('summary').click();
+    await expect(faults.locator('.caretaker-faults-panel'), `${id}: the fault list opens at ${width} px`).toBeVisible();
+    await page.getByRole('main').getByRole('heading', { level: 1 }).first().dispatchEvent('pointerdown');
+    await expect(faults, `${id}: a tap on the page closes the fault list at ${width} px`).not.toHaveAttribute('open', '');
+  }
+  for (const part of parts) {
+    await part.scrollIntoViewIfNeeded();
+    const cover = await part.evaluate(node => {
+      const box = node.getBoundingClientRect(), hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      return !hit || node.contains(hit) || hit.contains(node) ? null : `${hit.tagName.toLowerCase()}.${hit.className} "${(hit.textContent ?? '').trim().slice(0, 60)}"`;
+    });
+    expect(cover, `${id}: nothing overlaps ${await part.evaluate(node => (node.textContent ?? '').trim().slice(0, 40))} at ${width} px`).toBeNull();
+  }
+}
+
+const primaryFact = (page: Page, id: string) => id === 'home' ? page.getByRole('region', { name: 'Changes by state' }) : page.locator('main .page-fact').first();
+
 async function open(page: Page, id: string) {
   if (id === 'item') {
     await page.evaluate(() => { location.hash = 'work'; });
     await page.getByRole('link', { name: /Cut the documentation to a short set/ }).first().click();
   } else await page.evaluate(hash => { location.hash = hash; }, id);
-  const fact = id === 'home' ? page.getByRole('region', { name: 'Changes by state' }) : page.locator('main .page-fact').first();
+  const fact = primaryFact(page, id);
   await expect(fact, `${id} shows its primary fact`).toBeVisible({ timeout: 15_000 });
   await expect(fact, `${id} finishes reading`).not.toHaveText(/…$/, { timeout: 15_000 });
   await expect(page.getByRole('main'), `${id} leaves no loading line`).not.toHaveText(loadingLine, { timeout: 15_000 });
@@ -166,6 +188,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
     for (const [id, seeded] of targetPages) {
       await open(page, id);
       if (seeded) await expect(page.getByRole('main'), `${id} shows its seeded items`).toContainText(seeded);
+      await expectUncovered(page, id, viewport.width, [page.getByRole('main').getByRole('heading', { level: 1 }).first(), primaryFact(page, id)]);
       if (id === 'goals') {
         // GY-5455: the goal whose every change is served never says it waits for the deploy, in its row or on its page: a review starts within the hour.
         const servedRow = page.locator(`.goal-row[data-goal="${servedGoal}"]`);
@@ -241,6 +264,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
         expect(velocityBox.x + velocityBox.width, `goal velocity ends on screen at ${viewport.width} px`).toBeLessThanOrEqual(viewport.width);
         expect(velocityBox.y, `goal velocity sits above the composer at ${viewport.width} px`).toBeLessThan((await page.locator('#lead-message').boundingBox())!.y);
         await expect(page.locator('.lead-status'), `the Lead's session line keeps its own line at ${viewport.width} px`).not.toContainText('Goal work');
+        // GY-5468: at 390 px the opened fault list hung over the Lead page where this line reads.
+        await expectUncovered(page, id, viewport.width, [velocity]);
         const review = page.locator('[data-plan-review]');
         const summary = review.locator('summary');
         await expect(summary, `lead shows plan review at ${viewport.width} px`).toBeVisible({ timeout: 15_000 });
