@@ -263,7 +263,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
         await expect(latest).toHaveAttribute('data-plan-review');
         await expect(latest).not.toContainText('configurations');
         expect(box.y + box.height, `plan review does not overlap composer at ${viewport.width} px`).toBeLessThanOrEqual(composer.y + 1);
-        // The operator's newest line opens at its first words, never at a mid-word tail like 'ations'.
+        // The operator's newest line shows its words from its first line, never a mid-word tail like 'ations'.
         const feedBox = (await page.locator('.lead-feed').boundingBox())!;
         const newest = page.locator('.lead-feed > .lead-entry').last();
         await expect(newest).toContainText(operatorLine);
