@@ -1,4 +1,4 @@
-// Concern: the merge writer's trial merge — the exact merge commit of a head onto main, made in the object store, and the first-parent walk that tells a fast-forward from a merge.
+// Concern: the merge writer's trial merge — the exact merge commit of a head onto main, made in the object store, and the first-parent walk that tells a fast-forward from a merge (moved from trial.ts, GY-5414).
 import { loopAuthorEnvironment } from '../check-in-author.js';
 
 /** One git call in the coordinator's object store: the arguments after `git -C <root>`, the child's stdout. */

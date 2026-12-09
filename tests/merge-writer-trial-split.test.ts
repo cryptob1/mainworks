@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+// GY-5414: the trial merge's two public types stay importable from trial.js — this file is typechecked by npm run build.
+import type { TrialGit, TrialMergeResult } from '../src/merge-writer/trial.js';
 
 // GY-5079: trial.ts is split into environment/kept-base-build, runner log/errors, and orchestration.
 // Callers import from the module that owns each export — no re-export layer, save for the trial merge
@@ -25,6 +27,8 @@ const moved = [
   { file: 'trial-shard-planning.ts', types: [], values: ['trialTestGroupSize', 'groupTestFiles', 'trialShardBreadth', 'trialAffordableFiles', 'declareTrialFiles', 'shardTestFiles'] },
 ] as const;
 const moduleOf = (file: string) => file.replace(/\.ts$/, '.js');
+/** Every TypeScript module under src/merge-writer — the scope the helpers moved within. */
+const mergeWriterModules = readdirSync(mergeWriter, { recursive: true, encoding: 'utf8' }).filter(name => name.endsWith('.ts')).map(name => join(mergeWriter, name));
 
 const lineCount = (path: string) => {
   // Prefer wc so this proof never matches the brittle split('\\n').length line-count gate pattern.
@@ -95,8 +99,8 @@ test(`${proof} — callers import owned exports from trial-environment / trial-l
   const orchestrationSource = readFileSync(modules.orchestration, 'utf8');
 
   // No re-export layer of its own (GY-5079 dropped the trial-checkouts and trialShardLanes re-exports too): trial.ts
-  // re-exports exactly what GY-5414 moved out of it, the trial merge and the shard planning, and nothing else.
-  const passedOn = [...orchestrationSource.matchAll(/^export\s*(?:\*|\{)[^;]*;/gm)].map(([statement]) => ({
+  // re-exports exactly what GY-5414 moved out of it, the trial merge and the shard planning, and nothing else — as values or as types.
+  const passedOn = [...orchestrationSource.matchAll(/^[ \t]*export\s+(?:type\s+)?(?:\*|\{)[^;]*;/gm)].map(([statement]) => ({
     from: /from\s+'([^']+)'/.exec(statement)?.[1],
     names: (/\{([^}]+)\}/.exec(statement)?.[1] ?? '').split(',').map(part => part.trim().replace(/^type\s+/, '')).filter(Boolean).sort(),
   }));
@@ -113,6 +117,7 @@ test(`${proof} — callers import owned exports from trial-environment / trial-l
   for (const name of ['runTrial', 'runTrialAttempt', 'mergeSubject']) {
     assert.ok(orchExports.has(name), `trial.ts owns ${name}`);
   }
+  assert.ok(orchExports.has('trialMerge'), 'trial.ts still exports trialMerge, so no caller changes');
 
   // Every import site of an env/log export comes from the owning module, never from trial.js.
   const trialImports = importSites('trial.ts');
@@ -126,17 +131,13 @@ test(`${proof} — callers import owned exports from trial-environment / trial-l
   assert.deepEqual(offenders, [], `callers still import env/log exports from trial.js:\n${offenders.join('\n')}`);
 });
 
-test(`${proof} — the trial merge and the shard planning are declared in their own modules and no longer in trial.ts (GY-5414)`, () => {
-  const orchestrationSource = readFileSync(modules.orchestration, 'utf8');
+test(`${proof} — the trial merge and the shard planning are each declared once under src/merge-writer, in their own module and no longer in trial.ts (GY-5414)`, () => {
+  // Scanned over every module in the directory, not trial.ts alone: no second copy of a moved declaration is left anywhere under it.
+  // (A private helper left behind in trial.ts unused is a typecheck error: tsconfig sets noUnusedLocals.)
+  const declaredIn = (name: string) => mergeWriterModules.filter(path => declares(readFileSync(path, 'utf8'), name));
   for (const module of moved) {
-    const source = readFileSync(join(mergeWriter, module.file), 'utf8');
-    for (const name of [...module.types, ...module.values]) {
-      assert.ok(declares(source, name), `${module.file} declares ${name}`);
-      assert.ok(!declares(orchestrationSource, name), `trial.ts no longer declares ${name}`);
-    }
+    for (const name of [...module.types, ...module.values]) assert.deepEqual(declaredIn(name), [join(mergeWriter, module.file)], `${name} is declared in ${module.file} alone`);
   }
-  // The trial merge's private helpers left with it: no copy of its body stays behind.
-  assert.doesNotMatch(orchestrationSource, /\b(?:fullSha|exitOf)\b/, 'trial.ts no longer names the trial merge\'s private helpers');
 });
 
 test(`${proof} — trial.ts hands back the very trial merge and shard planning their modules declare, so every caller imports the same functions (GY-5414)`, async () => {
@@ -230,8 +231,8 @@ test(`${proof} — real environment write, inverse cleanup, log failure parse, a
   git(['add', 'main.txt']);
   git(['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'main']);
   const baseTip = git(['rev-parse', 'HEAD']).trim();
-  const trialGit = async (args: string[], env?: Record<string, string>) => git(args, env);
-  const merged = await trialMerge(trialGit, { head, baseTip, subject: mergeSubject({ key: 'GY-5079', title: 'split trial' }) });
+  const trialGit: TrialGit = async (args: string[], env?: Record<string, string>) => git(args, env);
+  const merged: TrialMergeResult = await trialMerge(trialGit, { head, baseTip, subject: mergeSubject({ key: 'GY-5079', title: 'split trial' }) });
   assert.ok('mergeSha' in merged, JSON.stringify(merged));
   assert.notEqual(merged.mergeSha, head);
   assert.equal(trialAuthor, 'mainworks-merge-writer');

@@ -1,4 +1,4 @@
-// Concern: a merge trial's shard planning — the files a machine's memory affords, the lanes and per-lane breadth they run in, the slot budget they are declared in, and the groups or duration-balanced shards they are dealt into.
+// Concern: a merge trial's shard planning — the files a machine's memory affords, the lanes and per-lane breadth they run in, the slot budget they are declared in, and the groups or duration-balanced shards they are dealt into (moved from trial.ts, GY-5414).
 import { existsSync } from 'node:fs';
 import type { HostMemoryReading } from '../master/host-memory.js';
 import { trialShardLanes } from './trial-load.js';

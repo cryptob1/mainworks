@@ -364,7 +364,7 @@ export function pushFailureWithStderr(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error));
 }
 
-/** Whether the base branch's first-parent history holds `sha`, exactly and unbounded (AC-5): trial.ts's walk, which the trial merge shares. */
+/** Whether the base branch's first-parent history holds `sha`, exactly and unbounded (AC-5): trial-merge.ts's walk, which the trial merge shares and trial.ts re-exports. */
 export { firstParentHolds } from './trial.js';
 
 // ---- The trial on the merged tree ------------------------------------------------------------------
@@ -619,7 +619,7 @@ export interface MergePorts {
   now(): number;
   /** Fetches the base branch into the checkout (the head is already in its object store, GY-1523); answers the base tip. */
   fetch(): Promise<string>;
-  /** The merge of `head` onto `baseTip` in the object store (trial.ts `trialMerge`): a commit, or the conflict; `item` names the merge commit's subject. */
+  /** The merge of `head` onto `baseTip` in the object store (trial-merge.ts `trialMerge`): a commit, or the conflict; `item` names the merge commit's subject. */
   merge(head: string, baseTip: string, item?: { key: string; title?: string | null }): Promise<MergeOutcomeOfTrial>;
   /** The build and tests on `mergeSha` (`runMergeTrial`), `files` being what the merge changes against `baseTip`: the batch gate's and the reverts' trials, never a head's own before it lands. `share` is how
    * many trials run at once: each takes that share of the host's cores. Aborting `signal` stops the trial's children (GY-3099). `timeoutMs` bounds the whole trial; absent, `trialTimeoutMinutes`. */
