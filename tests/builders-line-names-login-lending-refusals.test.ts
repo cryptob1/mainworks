@@ -2,12 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { hostShimDigest, hostShimVerbs } from '../src/host-shim.js';
 import { dispatchWork } from '../src/master/dispatch.js';
 import { loadRefusal, loadWaitDetailOf, loadWaitPhrase } from '../src/remote-session.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { listen } from './helpers/http-server.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { withEnv } from './helpers/env.js';
 import { workFixture } from './helpers/work-fixture.js';
@@ -55,7 +55,7 @@ exit 1
   await writeFile(join(bin, 'agy'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   // The login home, as the real service answers a build machine's ask for an account a session reads outside the lease.
   const refused = new Set(claude.filter(name => !hosts.lent?.includes(name)));
-  const loginHome = createServer((request, response) => {
+  const loginHome = await listen((request, response) => {
     let body = '';
     request.on('data', chunk => { body += chunk; });
     request.on('end', () => {
@@ -64,8 +64,7 @@ exit 1
       response.end(JSON.stringify(refused.has(account) ? { error: inUse(account) } : { ok: true }));
     });
   });
-  await new Promise<void>(resolve => loginHome.listen(0, '127.0.0.1', resolve));
-  const port = (loginHome.address() as { port: number }).port;
+  const port = loginHome.port;
   const tokenFile = join(root, 'login-home.token');
   await writeFile(tokenFile, `${'k'.repeat(64)}\n`, { mode: 0o600 });
   const homes: Record<string, string> = {};
@@ -123,7 +122,7 @@ exit 1
     return { error, claims, launched: launched !== null, host: at > 0 && args[at - 1] === 'host' ? args[at + 1] : launched ? lead : null };
   }
   const sshCalls = async () => (await readFile(log, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean);
-  return { launch, asked, sshCalls, lendAgain: () => refused.clear(), close: () => new Promise<void>(resolve => loginHome.close(() => resolve())) };
+  return { launch, asked, sshCalls, lendAgain: () => refused.clear(), close: loginHome.close };
 }
 
 /** The loop's own record of the dispatch, then lead status over it: the Builders line, the item's waiting line and every attention entry. */
