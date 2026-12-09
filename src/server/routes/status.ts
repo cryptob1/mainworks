@@ -1,4 +1,5 @@
 import { deliveryStatus } from '../../model/delivery-status.js';
+import { readBranchDeploys } from '../../deploy-commands.js';
 import { shippedCounts } from '../../model/board.js';
 import { noRelease } from '../../model/release.js';
 import { dashboardSnapshot, dashboardWork } from '../../store/dashboard-snapshot.js';
@@ -143,7 +144,7 @@ export const statusRoutes = defineRoutes('status', [
       const released = new Map<string, number>((await engine.store.pool.query("SELECT work_id, min(created_at) AS at FROM events WHERE kind='ready' AND work_id = ANY($1::uuid[]) GROUP BY work_id", [timed.map(item => item.id)])).rows.map(row => [row.work_id, (row.at as Date).getTime()]));
       const status = { workerVerifications: pendingWorkerVerifications(services, actor, visibleWork), actor, humanOnly, app, delegation: delegationSnapshot(principals.map(p => p.actor), visibleWork, observedAt.getTime(), limits), repository: repository || null,
         baseBranch: engine.baseBranch, starvedJobs, jobs, deploy, serving,
-        deliveryStatus: actor.role === 'operator-agent' ? null : deliveryStatus(deliveryMain, observed, gate?.repository?.toLowerCase() === repository?.toLowerCase() ? gate : null), live: live && { ...live, weeklyWaiting: shippedCounts(visibleWork, live, observedAt.getTime()).waiting.length }, pipelineTime: pipelineTime(timed, released, observedAt.getTime()),
+        deliveryStatus: actor.role === 'operator-agent' ? null : deliveryStatus(deliveryMain, observed, gate?.repository?.toLowerCase() === repository?.toLowerCase() ? gate : null, servingRoot ? readBranchDeploys(servingRoot) : null), live: live && { ...live, weeklyWaiting: shippedCounts(visibleWork, live, observedAt.getTime()).waiting.length }, pipelineTime: pipelineTime(timed, released, observedAt.getTime()),
         // GY-3399: the week's batch-gate reverts beside the week's gates removed, each naming its items, for the header.
         thisWeek: servingRoot && actor.role !== 'operator-agent' ? await thisWeekReport(servingRoot, observedAt.getTime()) : null,
         // GY-3833: non-blank lines in src/ and tests/ at the latest verified commit, with the seven-day change, for Home's status line.
@@ -155,7 +156,7 @@ export const statusRoutes = defineRoutes('status', [
         // GY-3601, GY-4934, GY-5250, GY-5388: since when the release check on main has tried without passing, any bisect-ended notice,
         // the in-flight check's slot-wait timing, live step and failing checks, and a hold's reason, for Home to name the cause.
         releaseCheck: ((since, note, flight) => since || note ? { ...(since ? { since } : {}), ...(note ? { note } : {}),
-          ...(flight ? { startedAt: flight.startedAt, waitedMs: flight.waitedMs ?? 0, step: gateInFlightSummary(flight)?.step ?? null, failing: [...new Set(Object.values(flight.results ?? {}).flat())].sort() } : {}),
+          ...(flight ? { tip: flight.tip, startedAt: flight.startedAt, waitedMs: flight.waitedMs ?? 0, step: gateInFlightSummary(flight)?.step ?? null, failing: [...new Set(Object.values(flight.results ?? {}).flat())].sort() } : {}),
           ...(gate?.held ? { held: gate.held.reason } : {}) } : null)(
           releaseCheckSince(gate, visibleWork),
           releaseCheckNotice(gate),
