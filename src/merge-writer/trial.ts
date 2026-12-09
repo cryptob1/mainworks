@@ -1,7 +1,6 @@
 import { configFiles } from '../model/repository-policy.js';
 import { trialCpuLines, trialCpuMonitor, trialOverloadFault, type TrialCpuReading } from './trial-cpu.js';
-// Concern: the merge writer's trial merge — the exact merge commit of a head onto main, and its build and affected tests in a credential-free checkout.
-import { existsSync } from 'node:fs';
+// Concern: the merge writer's trial — a head's build and affected tests in a credential-free checkout, on the exact merge commit of the head onto main.
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
@@ -23,91 +22,21 @@ import { startCheckServices } from '../compose-preview.js';
 import { gateTrialKey, trialFileTimeoutMs, trialShardLanes } from './trial-load.js';
 import { maskSecrets } from '../redaction.js';
 import { setting } from '../setting.js';
-import { loopAuthorEnvironment } from '../check-in-author.js';
 import { cancelledStep } from '../e2e/runner.js';
 import { type TrialPhaseDurations, type TrialNoVerdict, type TrialStepReport, TrialCleanupError, trialNoVerdict, TrialReadOnlyError, TrialHostFaultError, TrialNetworkPoolError, TrialSandboxFaultError, setTrialAttempts, tailLength, type TrialPhase, TrialTimeoutError, repositoryCheckFailure, TrialRunnerError, failureTail, errorMessage, networkPoolFault, checkoutDurations, runnerRecords, failingFilesInLog, slowestFile, runningFiles, durationRecords, refreshDurations, attemptContext, TrialEnvironmentError, type Ended } from './trial-log.js';
 import { type TrialAttempt, trialAttemptLog } from './trial-attempt-log.js';
 import { trialAttemptEnvironment } from './trial-attempt-environment.js';
 import { trialTemporaryRoots, keptBaseBuild, trialCheckoutRoot, trialCheckoutRoots, lookupPoisoned, type RepositoryTrialCheck, noTestCheckConfigured, checkCommandArgv, type TrialCheckDeclaration, declaredPreMerge, repositoryTrialChecks } from './trial-environment.js';
+import { declareTrialFiles, groupTestFiles, shardTestFiles, trialAffordableFiles, trialShardBreadth } from './trial-shard-planning.js';
+// GY-5414: the trial merge and the shard planning left this file for trial-merge.ts and trial-shard-planning.ts; they are re-exported here so their callers are unchanged.
+export { trialAuthor, trialRef, firstParentHolds, trialMerge, type TrialGit, type TrialMergeResult } from './trial-merge.js';
+export { trialTestGroupSize, groupTestFiles, trialShardBreadth, trialAffordableFiles, declareTrialFiles, shardTestFiles } from './trial-shard-planning.js';
 
-/** One git call in the coordinator's object store: the arguments after `git -C <root>`, the child's stdout. */
-export type TrialGit = (args: string[], env?: Record<string, string>) => Promise<string>;
-export type TrialMergeResult = { mergeSha: string; tree: string } | { conflict: string[] };
-
-/** GY-3872: the merge writer commits as Mainworks; history and branches made before keep 'mainworks-merge-writer', which no gate reads. */
-export const trialAuthor = 'mainworks-merge-writer';
-export const trialRef = (head: string) => `refs/mainworks/trial/${head}`;
 /** A trial's test outcome as the merge record accepts it (src/server/merge-record.ts): at most 100 failed files of at most 300 characters, so a mass failure is still recorded instead of refused. */
 export const recordedTests = (tests: { passed: number; failed: string[]; files: number }) => ({ ...tests, failed: tests.failed.slice(0, 100).map(file => file.slice(0, 300)) });
-const fullSha = /^[0-9a-f]{40}$/;
-const exitOf = (error: unknown) => error as { status?: number | null; stdout?: unknown };
-
-/**
- * Whether `ref`'s first-parent history holds `sha`, exactly and unbounded: the first-parent walk
- * from `ref` down to the first ancestor of `sha` (`git rev-list --first-parent REF ^SHA`) ends
- * right above `sha` when, and only when, `sha` is on that chain — then the oldest commit listed
- * has `sha` as its first parent, or nothing is listed because the tip is `sha` itself. A commit
- * merged in as a second parent, or unknown to the checkout, is not held. The executor reconciles
- * open intents with it (AC-5), and `trialMerge` reads a head's own chain with it.
- */
-export async function firstParentHolds(git: (args: string[]) => Promise<string>, ref: string, sha: string): Promise<boolean> {
-  const wanted = sha.toLowerCase();
-  let listed: string[];
-  try { listed = (await git(['rev-list', '--first-parent', ref, `^${wanted}`])).split('\n').map(line => line.trim().toLowerCase()).filter(Boolean); }
-  catch { return false; }
-  if (!listed.length) return (await git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])).trim().toLowerCase() === wanted;
-  try { return (await git(['rev-parse', '--verify', '--quiet', `${listed[listed.length - 1]}^1`])).trim().toLowerCase() === wanted; }
-  catch { return false; }
-}
 
 /** The subject of a head's merge commit: `Merge GY-N: <title>`, or `Merge GY-N` for an item whose title is not at hand. */
 export const mergeSubject = (item: { key: string; title?: string | null }) => `Merge ${item.key}${item.title ? `: ${item.title}` : ''}`;
-
-/**
- * The exact commit the trial tests and the push lands for `head` on `baseTip`, made without a
- * worktree. A head whose own first-parent chain already holds the base tip (the worker merged
- * nothing in, or merged origin/BASE in by fast-forward) is that commit itself: main fast-forwards
- * to it, so every commit the base's first-parent history held stays on it, and no merge commit
- * wraps a tree with no new change. Any other head gets the merge commit of head onto baseTip:
- * `git merge-tree --write-tree` computes the merged tree, `git commit-tree` (committed by
- * mainworks-merge-writer and authored by the owner (GY-3850), subject `input.subject`, dated by its parents so a repeat is identical) makes the commit with parents baseTip and head.
- * Either way the only ref written is `refs/mainworks/trial/<head>`. Nothing under `refs/heads/*`,
- * no remote and no checkout is touched. A conflicting merge gives the conflicted paths and writes
- * no commit. Retention: one ref per tried head, overwritten by that head's next trial and never
- * pruned here, so a recorded verdict's mergeSha keeps resolving, and nothing deletes them.
- * `ref: null` writes no ref: product review (GY-5068) builds the same commit without touching the trial's.
- */
-export async function trialMerge(git: TrialGit, input: { head: string; baseTip: string; subject?: string; ref?: null }): Promise<TrialMergeResult> {
-  const head = input.head.toLowerCase(), baseTip = input.baseTip.toLowerCase();
-  const record = (sha: string) => input.ref === null ? Promise.resolve('') : git(['update-ref', trialRef(head), sha]);
-  if (!fullSha.test(head) || !fullSha.test(baseTip)) throw new Error('A trial merge names the head and the base tip by their full 40-hex shas');
-  if (await firstParentHolds(args => git(args), head, baseTip)) {
-    const tree = (await git(['rev-parse', `${head}^{tree}`])).trim().toLowerCase();
-    await record(head);
-    return { mergeSha: head, tree };
-  }
-  let out: string;
-  try { out = String(await git(['merge-tree', '--write-tree', '--name-only', '-z', baseTip, head])); }
-  catch (error) {
-    // Exit 1 is a conflicted merge: the tree id, then the conflicted paths, then the informational messages.
-    if (exitOf(error).status !== 1 || typeof exitOf(error).stdout !== 'string') throw error;
-    const [, ...rest] = String(exitOf(error).stdout).split('\0');
-    const end = rest.indexOf('');
-    return { conflict: [...new Set(rest.slice(0, end < 0 ? rest.length : end))].filter(Boolean) };
-  }
-  const tree = out.split('\0')[0]!.trim();
-  if (!fullSha.test(tree)) throw new Error(`git merge-tree answered no tree for ${head} onto ${baseTip}`);
-  const email = `${trialAuthor}@users.noreply.invalid`;
-  // GY-3159: the dates are the later committer date of its two parents, not the clock, so merging
-  // the same head onto the same tip again (the loop adopting a trial after a restart) makes the same commit.
-  const date = `${Math.max(...(await git(['show', '-s', '--format=%ct', baseTip, head])).split(/\s+/).filter(Boolean).map(Number))} +0000`;
-  // The environment names the author, so a caller's own GIT_AUTHOR_* never decides it. GY-3850: the
-  // author is the owner's 'NAME (Mainworks)'; the committer stays the merge writer, which gates read.
-  const mergeSha = (await git(['commit-tree', tree, '-p', baseTip, '-p', head, '-m', input.subject ?? `Merge ${head.slice(0, 12)}`],
-    { ...loopAuthorEnvironment(), GIT_COMMITTER_NAME: trialAuthor, GIT_COMMITTER_EMAIL: email, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date })).trim().toLowerCase();
-  await record(mergeSha);
-  return { mergeSha, tree };
-}
 
 export interface TrialRun {
   build: 'pass' | 'fail'; tests: { passed: number; failed: string[]; files: number }; durationMs: number; logTail: string; runnerExit?: number | null; groups?: TrialGroup[];
@@ -122,50 +51,6 @@ export interface TrialRun {
 }
 const trialRetries = 1;
 export interface TrialGroup { files: string[]; status: number | null; signal: string | null; failed: string[] }
-export const trialTestGroupSize = 40;
-export function groupTestFiles(files: readonly string[], size = trialTestGroupSize): string[][] {
-  const bound = Math.max(1, Math.floor(size)), groups: string[][] = [];
-  for (let at = 0; at < files.length; at += bound) groups.push(files.slice(at, at + bound));
-  return groups;
-}
-export function trialShardBreadth(cores: number, shards: number, affordableFiles: number | null = null): { lanes: number; breadth: number } {
-  let lanes = Math.max(1, Math.min(trialShardLanes(cores), shards));
-  let breadth = Math.max(1, Math.floor(cores / lanes));
-  if (affordableFiles !== null && Number.isFinite(affordableFiles)) {
-    const files = Math.max(1, Math.floor(affordableFiles));
-    lanes = Math.min(lanes, files);
-    breadth = Math.max(1, Math.min(breadth, Math.floor(files / lanes)));
-  }
-  return { lanes, breadth };
-}
-export async function trialAffordableFiles(read?: () => Promise<HostMemoryReading | null>): Promise<number | null> {
-  const resources = await import('../master/host-memory.js'), { bytesPerSuiteFile } = await import('../master/verification-slots.js');
-  const reading = await (read ?? resources.readHostMemory)();
-  if (!reading) return null;
-  return Math.floor((reading.availableBytes - resources.hostMemoryFloor(reading.totalBytes) - resources.memoryRecoveryMarginBytes) / bytesPerSuiteFile);
-}
-export async function declareTrialFiles(directory: string | undefined, key: string, files: number): Promise<() => Promise<void>> {
-  if (!(files >= 1) || !directory || !existsSync(directory)) return async () => {};
-  try {
-    const { acquireVerificationSlot, declarationSlot } = await import('../master/verification-slots.js');
-    const held = await acquireVerificationSlot({ directory, slots: 1000, firstSlot: declarationSlot, label: `merge trial ${key}`, files: Math.floor(files) });
-    return async () => held.release();
-  } catch { /* budget sharing only */ }
-  return async () => {};
-}
-export function shardTestFiles(files: readonly string[], lanes: number, durations: Readonly<Record<string, number>> = {}, size = trialTestGroupSize): string[][] {
-  const unique = [...new Set(files)], bound = Math.max(1, Math.floor(size));
-  if (!unique.length) return [];
-  const count = Math.min(unique.length, Math.max(Math.max(1, Math.floor(lanes)), Math.ceil(unique.length / bound)));
-  const known = Object.values(durations).filter(value => Number.isFinite(value)).sort((a, b) => a - b);
-  const fallback = known.length ? known[Math.floor(known.length / 2)]! : 1000, weight = (file: string) => Number.isFinite(durations[file]) ? durations[file]! : fallback;
-  const shards = Array.from({ length: count }, () => ({ files: [] as string[], durationMs: 0 }));
-  for (const file of unique.sort((a, b) => weight(b) - weight(a) || a.localeCompare(b))) {
-    const lightest = shards.filter(shard => shard.files.length < bound).reduce((best, shard) => shard.durationMs < best.durationMs ? shard : best);
-    lightest.files.push(file); lightest.durationMs += weight(file);
-  }
-  return shards.map(shard => shard.files).filter(shard => shard.length);
-}
 const touchesPaths = (files: readonly string[], paths: readonly string[]) =>
   files.some(file => paths.some(path => file === path || (path.endsWith('/') && file.startsWith(path))));
 export interface TrialRunMetrics {
