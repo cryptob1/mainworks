@@ -6,7 +6,7 @@
   "engines": {
     "node": ">=24"
   },
-  "description": "Give AI coding agents a goal. Get tested, reviewed, deployed code — on your own server.",
+  "description": "An open-source AI software factory: give AI coding agents a goal, get tested, reviewed, deployed code.",
   "keywords": [
     "ai coding agents",
     "open source",
@@ -16,8 +16,14 @@
     "self-hosted",
     "code review",
     "merge queue",
-    "autonomous"
+    "autonomous",
+    "software factory",
+    "ai software factory",
+    "multi-agent",
+    "autonomous coding agents",
+    "devops"
   ],
+  "homepage": "https://github.com/cryptob1/graphyard#readme",
   "license": "Apache-2.0",
   "bin": {
     "mainworks": "./bin/mainworks.mjs"

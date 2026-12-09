@@ -1,16 +1,16 @@
 # Mainworks
 
-**Give AI coding agents a goal. Get tested, reviewed, deployed code — on your own server.**
+**An open-source AI software factory: give AI coding agents a goal, get tested, reviewed, deployed code.**
 
-An open-source software assembly line. Claude Code, Codex and Gemini build your goals, another agent reviews them, every merge is tested on latest main and reverted if it breaks, and bad releases roll back. You keep only the decisions that are yours.
+Self-hosted autonomous coding agents (Claude Code, Codex and Gemini) build your goals, another agent reviews them, every merge is tested on latest main and reverted if it breaks, and bad releases roll back.
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE) [![Node 24+](https://img.shields.io/badge/node-%3E%3D24-green)](package.json)
 
-[![A goal built, reviewed, merged and shipped live](docs/media/hero.gif)](docs/media/hero.mp4)
+[![AI coding agents build, review and ship a goal live](docs/media/hero.gif)](docs/media/hero.mp4)
 
 *One goal, start to live, hands-off.*
 
-## Why this exists
+## Why a software factory
 
 Coding agents write fast but shouldn't merge unchecked, break main, or leave you reviewing midnight pull requests.
 
@@ -35,9 +35,9 @@ Mainworks surrounds the agent:
 
 **Lead** summarizes progress and what needs you.
 
-![Map of the Mainworks codebase in 3D](docs/media/map-3d.png)
+![Code map of the Mainworks codebase in 3D](docs/media/map-3d.png)
 
-![Map of the Mainworks codebase in 2D](docs/media/map-2d.png)
+![Code map of the Mainworks codebase in 2D](docs/media/map-2d.png)
 
 ![Feature Map listing what the product does](docs/media/feature-map.png)
 
@@ -127,7 +127,7 @@ To keep coordinators from reaching anything but the build machines, tag them in 
 { "src": ["tag:mainworks-server"], "dst": ["build-1", "build-2"], "ip": ["tcp:2222"] }
 ```
 
-## Is it safe to let agents do this?
+## Is it safe to let AI coding agents do this?
 
 - Sandboxed agents cannot push to main; only reviewed, tested changes merge.
 - Writers never approve or prove their own changes.
