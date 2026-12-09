@@ -11,7 +11,9 @@
 .map-page [data-map-pause][aria-pressed=true]{border-color:var(--map-accent);background:var(--map-accent);color:var(--map-on-accent)}
 .map-note{margin:0;font-size:var(--type-small)}
 .map-stage{position:relative;min-width:0;border-radius:var(--radius-lg);overflow:hidden;background:var(--map-sky)}
-.map-scene{position:relative;height:clamp(440px,calc(100vh - 230px),820px);min-width:0}
+/* GY-5568: on a wide screen the scene ends above the fold, however tall what stands above it is (the section's tabs, since GY-5393 made Features the Map's second tab):
+   it takes the first screen left below where it starts (--scene-top, set by the page), less 12 px so its bottom edge stays in view, as the 3D view's does. */
+.map-scene{position:relative;height:clamp(440px,calc(100vh - var(--scene-top, 230px) - 12px),820px);min-width:0}
 /* The HUD's glass panels: the theme's glass and edge, with its accent as a line along the top (design/map's .glass). */
 .map-board::before,.map-tip::before,.map-minimap::before,.map-panel::before{content:'';position:absolute;left:10px;right:10px;top:0;height:2px;border-radius:2px;background:linear-gradient(90deg,transparent,var(--map-accent),transparent);opacity:.7;pointer-events:none}
 .map-canvas{position:absolute;inset:0;min-width:0;overflow:hidden}
@@ -114,11 +116,12 @@
 /* GY-5335: on a phone the scene ends above the fixed version label and bottom bar (76 px, as .main's padding, and a 4 px gap):
    it takes the screen left below where it starts (--scene-top, set by the page), so its bottom edge and the Production depot stay in view;
    a smaller minimap leaves the base and the line's board their room. GY-5554: the board wraps its stations into rows
-   no wider than the room beside the minimap, so it always finds a place over the base. */
+   no wider than the room beside the minimap, so it always finds a place over the 3D base. GY-5568: not in the 2D view, whose
+   label placer finds the board its place at its full width; wrapped there it stood over a district's buildings and took their taps. */
 @media(max-width:575px){
   .map-scene{height:calc(100svh - var(--scene-top, 470px) - 80px);min-height:340px}
   .map-minimap{width:130px}
-  .map-board{max-width:190px}
+  .map-overlay:not(.map-overlay-flat) .map-board{max-width:190px}
 }
 /* GY-5112: the hover card also says what a building depends on and who is changing it and what changed lately; it shares the scene's dark card. */
 .map-tip-links{margin:4px 0 0;font-size:12px;color:#e3ecf0}
