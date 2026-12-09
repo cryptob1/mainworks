@@ -6,7 +6,7 @@
 // waiting merge trial, trialCap and the slot counts.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
 import { runMergeTrial, type MergeTrialInput } from '../src/merge-writer/executor.js';
@@ -128,6 +128,37 @@ test('unit:p0-builder-check-ahead-of-gate — AC-1: while the release check hold
   running.release();
   (await gateWaiting).release();
   assert.deepEqual(heldSlots(queued), []);
+});
+
+test('unit:p0-builder-check-ahead-of-gate — AC-1: a priority-0 item\'s part on this machine takes the free slot ahead of a queued release check too, where a priority 1-3 item\'s part still waits for its ticket', { timeout: 30_000 }, async () => {
+  const root = await temporaryDirectory('p0-ahead-queued-here', process.cwd());
+  const hot = await temporaryDirectory('hot', root);
+  writeMachines(hot, machines);
+  setStrictCap(hot, { value: 1, until: new Date(Date.now() + 3_600_000).toISOString() }, 'test');
+  // Under the strict cap the release check starts nothing while the CPU reads hot: it waits with its ticket in the queue and this machine's one slot free.
+  const sensor = join(root, 'hwmon');
+  for (const [name, text] of [['name', 'coretemp'], ['temp1_input', '90000'], ['temp1_label', 'Package id 0']] as const) {
+    mkdirSync(join(sensor, 'hwmon0'), { recursive: true });
+    writeFileSync(join(sensor, 'hwmon0', name), text);
+  }
+  const stopGate = new AbortController();
+  const queuedGate = acquireVerificationSlot({ directory: hot, label: testMergeLabel('batch-gate'), step: 'batch gate', reserved: true, pollMs: 20, hwmon: sensor, signal: stopGate.signal }).catch(() => null);
+  await until(() => readdirSync(queueDirectory(hot)).some(name => name.startsWith('0-')), 'the release check queues', 5_000, 20);
+  const abort = new AbortController(), lines: string[] = [];
+  const ordinary = takeIdleSlot(hot, 'builder trial check GY-H2', undefined, abort.signal, 20, { onWait: line => lines.push(line) }).catch(() => null);
+  await until(() => lines.length > 0, 'the priority 2 part on this machine says why it waits', 5_000, 20);
+  assert.deepEqual(lines, [gateLine], 'a priority 1-3 item\'s part on this machine still waits for the queued release check');
+  abort.abort(new Error('stopped'));
+  assert.equal(await ordinary, null);
+  const giveUp = new AbortController();
+  const bound = setTimeout(() => giveUp.abort(new Error('the priority-0 part on this machine did not start')), 5_000);
+  const local = await takeIdleSlot(hot, 'builder trial check GY-H0', undefined, giveUp.signal, 20, { ahead: true });
+  clearTimeout(bound);
+  assert.equal(local.slot, 0, 'the priority-0 part took this machine\'s free slot');
+  local.release();
+  stopGate.abort(new Error('stopped'));
+  assert.equal(await queuedGate, null);
+  assert.deepEqual(heldSlots(hot), []);
 });
 
 test('unit:p0-builder-check-ahead-of-gate — AC-1: with its build machine gone, a priority-0 item\'s check runs on this machine ahead of an in-flight release check, where a priority 1-3 item\'s check still waits for it', { timeout: 120_000 }, async t => {
