@@ -86,8 +86,11 @@ const costs = costSummary([{ id: 'w', work: 'GY-18', role: 'worker', account: 'c
 const delivery = { mode: 'rapid', previews: 'local', candidateMaxChanges: 5, productionVerification: true, applications: [{ id: 'web', kind: 'static', directory: 'dist' }], cases: { 'checkout-pays': 'web' } };
 // GY-5421: the Lead's own history — an older decision under the plan review — and the operator's newest
 // line, long enough to wrap past a phone's feed, so the latest update is never a slice of the chat.
+// GY-5478: stored as the live store holds it — the pane's bracketed paste, its markers' text kept by rows recorded
+// before GY-3602 — so the page is read over the shape real data has.
 const operatorLine = 'Before the checkout goal moves again, check the payment provider webhook signing keys, re-run the release check, and tell me which stalled items need code changes and which need configurations';
-const leadTyped = { typed: [{ who: 'operator', at: iso(-2 * 60_000), text: operatorLine }] };
+const storedLine = `[200~${operatorLine}[201~`;
+const leadTyped = { typed: [{ who: 'operator', at: iso(-2 * 60_000), text: storedLine }] };
 const itemId = (title: string) => (boardWork() as { id: string; title: string }[]).find(item => item.title === title)!.id;
 const olderDecision = { seq: '41', work_id: itemId('Move sessions to Postgres'), actor: 'lead', kind: 'hold', created_at: iso(-90 * 60_000), details: { reason: 'needs a second Postgres instance' } };
 const newerDecision = { seq: '42', work_id: itemId('Cut the documentation to a short set'), actor: 'lead', kind: 'priority', created_at: iso(-60_000), details: { priority: 0, oldPriority: 2, reason: 'the goal waits on it' } };
@@ -265,6 +268,12 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
         const newest = page.locator('.lead-feed > .lead-entry').last();
         await expect(newest).toContainText(operatorLine);
         expect((await newest.boundingBox())!.y, `the newest message starts inside the feed at ${viewport.width} px`).toBeGreaterThanOrEqual(feedBox.y - 1);
+        // GY-5478: the feed opens on the Lead's latest decision, under a newer plan review too, never on the chat: the live
+        // walk's judge read 'Latest update' as a list of operator lines with raw paste markers, ending in a sliced word.
+        const decision = (await page.locator('.lead-feed > .lead-entry[data-kind="decision"]').last().boundingBox())!;
+        expect(decision.y, `the feed opens on the Lead's latest decision at ${viewport.width} px`).toBeGreaterThanOrEqual(feedBox.y - 1);
+        expect(decision.y, `no chat line stands between the feed's top and the Lead's latest decision at ${viewport.width} px`).toBeLessThanOrEqual(feedBox.y + 1);
+        await expect(page.locator('body'), `no raw paste marker shows at ${viewport.width} px`).not.toContainText(/\[(?:200|201)~/);
         const cause = review.locator('.lead-plan-review-cause');
         await expect(cause, `plan review details start collapsed at ${viewport.width} px`).toBeHidden();
         await summary.click();
@@ -777,6 +786,56 @@ test('e2e:pages-seeded-review — GY-5421: the Lead page at 390 px loads, names 
   expect(card.x + card.width, 'the filed card ends on screen').toBeLessThanOrEqual(390);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 });
+
+// GY-5478: the QA walk (scripts/goal-review-pages.mjs --explore) opens every disclosure on the live dashboard's Lead page and its
+// judge reads what is left. At 390 px it saw 'Latest update' list operator lines with raw paste markers, ending in a sliced word,
+// rather than the Lead's latest decision or plan review: the lines were stored as rows recorded before GY-3602 hold them, and the plan
+// review was newer than the Lead's last decision, so the feed opened on the chat. Now the feed's first entry is the Lead's latest
+// decision at open and under each of the walk's clicks, and no marker shows on either tab.
+for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 }]) {
+  test(`e2e:pages-seeded-review — GY-5478: at ${viewport.width} px and under the QA walk's own clicks the Lead page shows its latest decision first, whole, and no paste marker`, async ({ page }) => {
+    await page.clock.setFixedTime(new Date(NOW));
+    await page.routeWebSocket(/\/api\/terminal/, () => {});
+    await serveXterm(page);
+    await page.setViewportSize(viewport);
+    // `/api/typed-input` answers newest first; each line is stored as rows recorded before GY-3602 hold it.
+    const words = ['Ship the checkout goal first, then the reports', 'Why is the release check still red?', operatorLine];
+    const stored = words.map((line, n) => ({ who: 'operator', at: iso((n - 2) * 10 * 60 * minute - 2 * minute), text: `[200~${line}[201~` })).reverse();
+    const board = boardWork() as { key: string; title: string; stage: string }[];
+    const bar = ownerBar();
+    await openSignedIn(page, { board: true, hash: '#lead', status: () => ({ ...bar.status(), setup: { lastReview: seededPlanReview } }),
+      onRoute: (route, path, url, fallback) => path === 'events' && url.searchParams.has('kind') ? route.fulfill({ json: [olderDecision] }) : fallback(),
+      routes: { 'typed-input': { typed: stored },
+        'not-moving': { notMoving: board.slice(0, 12).map((item, n) => ({ key: item.key, title: item.title, stage: item.stage, ageMs: (n + 1) * 7 * minute, owner: 'nobody' })),
+          held: board.slice(12, 16).map((item, n) => ({ key: item.key, title: item.title, stage: item.stage, ageMs: (n + 1) * 20 * minute, reason: 'waits for the owner' })) } } });
+    await expect(page.getByRole('heading', { name: 'Lead', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('.lead-feed > .lead-entry[data-kind="message"]'), 'the operator\'s stored lines reach the feed').toHaveCount(3, { timeout: 15_000 });
+    // What the judge reads: the page's text, and the feed entries the screenshot shows, first to last.
+    const judge = () => page.evaluate(() => {
+      const feed = document.querySelector('.lead-feed')!.getBoundingClientRect();
+      const shown = [...document.querySelectorAll('.lead-feed > .lead-entry')].filter(entry => { const box = entry.getBoundingClientRect(); return box.bottom > feed.top + 1 && box.top < feed.bottom - 1; });
+      return { markers: /\[(?:200|201)~/.test(document.body.innerText), first: shown[0]?.getAttribute('data-kind') ?? '', whole: (shown[0]?.getBoundingClientRect().bottom ?? Infinity) <= feed.bottom + 1 };
+    });
+    const at = `${viewport.width} px`;
+    // The feed's first entry is the Lead's latest decision, whole; the chat may follow it, and no paste marker shows.
+    await expect.poll(judge, { message: `at ${at} Latest update shows the Lead's latest decision first, and no paste marker` }).toEqual({ markers: false, first: 'decision', whole: true });
+    // The walk's exploration: every closed disclosure and toggle, in page order, the first twelve, each click given its 5 s.
+    for (const toggle of (await page.locator('details:not([open]) > summary, [aria-expanded="false"], [aria-pressed="false"]').elementHandles()).slice(0, 12)) {
+      if (!await toggle.isVisible().catch(() => false)) continue;
+      await toggle.click({ timeout: 5_000 }).catch(() => {});
+      if (!page.url().endsWith('#lead')) { await page.goto('/#lead'); break; }
+      await page.waitForTimeout(500);
+      const opened = (await toggle.innerText().catch(() => '')).trim().replace(/\s+/g, ' ').slice(0, 40);
+      await expect.poll(async () => { const { markers, first } = await judge(); return { markers, first }; }, { message: `at ${at} after the walk opened "${opened}"`, timeout: 5_000 }).toEqual({ markers: false, first: 'decision' });
+    }
+    // History's own list of what was typed reads the same words, newest first.
+    await page.reload();
+    await page.getByRole('tab', { name: 'History' }).click();
+    await page.getByText(/^Typed into the Lead \(\d+\)$/).click();
+    await expect(page.locator('.typed-input code')).toHaveText([...words].reverse(), { timeout: 15_000 });
+    await expect(page.locator('body'), `History shows no raw paste marker at ${at}`).not.toContainText(/\[(?:200|201)~/);
+  });
+}
 
 // GY-5331 / GY-5389: on the seeded Map at 1440 no OverviewBrief floats over the scene. When main turns red with a
 // reason long enough to wrap the gate alarm over several lines, at 1440 and 1280 the alarm covers no part of the base.
