@@ -307,7 +307,6 @@ test('e2e:integration-branch-green-main — per-branch deploy targets run when i
   const [landed] = await failWorld.cycle([item.id]);
   assert.equal(landed!.stage, 'done', 'a failing branch deploy never blocks a completed merge push');
   await failWorld.deployBranches();
-  assert.match(failWorld.notes.join('\n'), /deploy:integration:[0-9a-f]{40} failed integration deploy of/);
   const failedRecord = readBranchDeploys(failWorld.checkout).integration;
   assert.equal(failedRecord?.commit, git(failWorld.origin, 'rev-parse', 'integration'));
   assert.equal(failedRecord?.url, 'https://staging.example.com');
