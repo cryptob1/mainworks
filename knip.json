@@ -30,7 +30,7 @@
     "src/install/transport.ts": ["exports"], // fakeTransport: the install tests' stand-in for SSH to a host.
     "src/master/runtimes.ts": ["exports"], // opencodeAuthList, opencodeModels: the real opencode probes tests inject in place of the runner's null probe.
     "src/merge-writer/executor.ts": ["exports"], // clearBaseTipCheckCache: resets the module cache between tests reusing one base tip.
-    "src/merge-writer/trial.ts": ["exports"], // recordedTests: the merge record's bound on failed files, tested directly.
+    "src/merge-writer/trial.ts": ["exports", "types"], // recordedTests: the merge record's bound on failed files, tested directly; GY-5414: trialRef, trialTestGroupSize and the shard-planning helpers re-exported from trial-merge.ts and trial-shard-planning.ts, which only tests import through trial.ts, and the trial merge's two types (TrialGit, TrialMergeResult), which nothing names.
     "src/merge-writer/trial-environment.ts": ["exports"], // trialConfinement: the trial sandbox wrapper, tested directly and used by the hard-math benchmark.
     "src/merge-writer/trial-log.ts": ["exports"], // trialHostFaultHost: reads the fetch host back out of a trial-host fault in the trial image tests.
     "src/model-boundary/project-applications.ts": ["exports"], // setProjectDelivery: pins the delivery config, as setRepositoryPolicy does.

@@ -29,7 +29,7 @@ import { trialAttemptEnvironment } from './trial-attempt-environment.js';
 import { trialTemporaryRoots, keptBaseBuild, trialCheckoutRoot, trialCheckoutRoots, lookupPoisoned, type RepositoryTrialCheck, noTestCheckConfigured, checkCommandArgv, type TrialCheckDeclaration, declaredPreMerge, repositoryTrialChecks } from './trial-environment.js';
 import { declareTrialFiles, groupTestFiles, shardTestFiles, trialAffordableFiles, trialShardBreadth } from './trial-shard-planning.js';
 // GY-5414: the trial merge and the shard planning left this file for trial-merge.ts and trial-shard-planning.ts; they are re-exported here so their callers are unchanged.
-export { trialAuthor, trialRef, firstParentHolds, trialMerge } from './trial-merge.js';
+export { trialAuthor, trialRef, firstParentHolds, trialMerge, type TrialGit, type TrialMergeResult } from './trial-merge.js';
 export { trialTestGroupSize, groupTestFiles, trialShardBreadth, trialAffordableFiles, declareTrialFiles, shardTestFiles } from './trial-shard-planning.js';
 
 /** A trial's test outcome as the merge record accepts it (src/server/merge-record.ts): at most 100 failed files of at most 300 characters, so a mass failure is still recorded instead of refused. */
