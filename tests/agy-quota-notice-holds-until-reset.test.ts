@@ -1,0 +1,115 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { chmodSync, writeFileSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { checkAccountLive, accountCheckIntervalMs, fleetRoleHealth, nextLiveCheck, selectFleetSession, type FleetProbe } from '../src/fleet.js';
+import { parseProbeFailure } from '../src/model/account-quota.js';
+import { proposedRuntimes } from '../src/model/registry.js';
+import { registryDocFixture, memoryRegistry } from './helpers/registry-fixture.js';
+import { loopConfig } from './helpers/loop-fixture.js';
+import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { hostAccountsVariable } from '../src/host-accounts.js';
+import { smokeRegistryAccount } from '../src/runner/roles.js';
+
+// GY-5450: on 2026-12-08 agy's quota ran out for 101 hours. Its print-mode check answered with agy
+// 1.5.12's error envelope, whose sentence sits in `short_error`; the live check read no sentence out
+// of it, recorded the label `AGY_ERROR` and marked the account broken — probed again every 30
+// minutes, and lead status said "broken", never "out of quota until 12-12".
+
+/** The live check's output on 2026-12-08, as agy 1.5.12's print mode writes it to stderr before exiting 3. */
+const agyQuotaEnvelope = 'AGY_ERROR: {"short_error":"RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 101h10m44s.","status":"RESOURCE_EXHAUSTED","error_code":429,"retryable":false}';
+const agyNotice = 'RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 101h10m44s.';
+/** The fixed clock the check runs on (GY-1694): 2026-12-08T03:00:00Z as a millisecond epoch. The notice's wait ends at 2026-12-12T08:10:44Z. */
+const checkedAt = Date.parse('2026-12-08T03:00:00Z');
+const resetsAt = new Date(checkedAt + (101 * 3_600 + 10 * 60 + 44) * 1_000).toISOString();
+const host = 'agy-host';
+
+const agyRuntime = () => structuredClone(proposedRuntimes.find(entry => entry.name === 'agy') ?? {
+  name: 'agy', description: 'Antigravity CLI',
+  launch: { kind: 'agy', args: [], environment: {}, homeVariable: 'AGY_CONFIG_DIR', modelFlag: '--model', login: null, loginFile: null },
+});
+/** An agy account's login home on this host. */
+async function agyHome() {
+  const home = await temporaryDirectory('agy-quota-home');
+  await writeFile(join(home, 'antigravity-oauth-token'), 'oauth-token-fixture', { mode: 0o600 });
+  return home;
+}
+/**
+ * A stand-in agy. Its print mode answers a spent account with `envelope` on stderr, between the
+ * file-watcher log lines the real one writes, and exits 3; otherwise it answers `OK` and exits 0.
+ */
+function writeStubAgy(bin: string, name: string, envelope: string | null) {
+  const file = join(bin, `${name}.cjs`);
+  writeFileSync(file, `#!/usr/bin/env node
+const log = () => console.error('E1125 03:48:00.000001 111 file_watcher.go:194] skipping empty or temporary file /tmp/scratch/file-watcher');
+log();
+if (${JSON.stringify(envelope)} === null) { console.log('OK'); process.exit(0); }
+console.error(${JSON.stringify(envelope)});
+log();
+process.exit(3);
+`);
+  chmodSync(file, 0o755);
+  return file;
+}
+/** An in-memory control-plane registry holding one agy account on `home` in the worker role; it folds what it observes as the control plane does. */
+function agyRegistry(home: string, clock: () => number) {
+  const mem = memoryRegistry(undefined, { now: clock, actor: host });
+  mem.mutate('apply', {
+    runtimes: [agyRuntime()], models: [{ name: 'agy-default', id: 'gemini-3-pro' }],
+    accounts: [{ name: 'agy', runtime: 'agy', model: 'agy-default', credential: { host, home } }],
+    roles: [{ name: 'worker', accounts: ['agy'], concurrency: 1 }], reason: 'GY-5450 fixture',
+  });
+  return mem;
+}
+
+test('unit:agy-quota-notice-holds-until-reset — agy\'s RESOURCE_EXHAUSTED envelope is a limit notice: the live check records the account quota exhausted until the check time plus 101h10m44s, quoting the notice, and asks it again only at that reset', async () => {
+  process.env[hostAccountsVariable] = await temporaryDirectory('agy-quota-host-accounts');
+  let clock = checkedAt;
+  const home = await agyHome(), bin = await temporaryDirectory('agy-quota-bin');
+  const { client, current } = agyRegistry(home, () => clock);
+  const config = loopConfig({ hostId: host, repository: 'owner/gy-5450' });
+  const quota = () => current().accounts.find(account => account.name === 'agy')!.quota;
+  // The probe's failure, read on its own: the envelope's sentence, and the wait it names from the check's clock.
+  assert.deepEqual(parseProbeFailure(agyQuotaEnvelope, checkedAt), { reason: agyNotice, resetsAt, apiError: null });
+  // The scheduled check's own path: agy's print-mode answer, read by its smoke test, through the probe seam.
+  const spent = writeStubAgy(bin, 'agy-spent', agyQuotaEnvelope);
+  let probes = 0;
+  const smoke = (command: string): FleetProbe['smoke'] => target => { probes++; return smokeRegistryAccount(target, { command, timeoutMs: 10_000 }); };
+  const probe: FleetProbe = { registry: client, now: () => clock, quota: false, cacheMs: 0, logins: async () => [], smoke: smoke(spent) };
+  const health = await fleetRoleHealth(config, 'worker', probe);
+  assert.equal(probes, 1, 'the check asked agy once');
+  assert.equal(quota().state, 'exhausted', `the registry holds the account, rather than marking it broken: ${JSON.stringify(quota())}`);
+  assert.equal(quota().resetsAt, resetsAt, 'held until the check time plus the notice\'s 101h10m44s');
+  assert.equal(quota().reason, agyNotice, 'the reason is the notice agy wrote');
+  assert.equal(quota().loggedIn, true, 'a spent account is still signed in');
+  assert.deepEqual(health.accounts, [{ environment: 'agy', healthy: false, reason: `agy quota is exhausted until ${resetsAt} (${agyNotice})`, quota: 'exhausted', resetsAt }], 'the role names the account spent until its reset');
+  assert.equal(health.available, false);
+  // Half an hour later, when a broken account is asked again, the hold stands and agy is left alone: the next selection refuses the account until its reset.
+  clock = checkedAt + accountCheckIntervalMs + 1;
+  await fleetRoleHealth(config, 'worker', probe);
+  await assert.rejects(selectFleetSession(config, 'worker', { name: 'builder' }, probe), new RegExp(`No healthy agent account for worker profile builder: .*agy quota is exhausted until ${resetsAt}`));
+  assert.equal(probes, 1, 'a held account is not probed again within the 30-minute interval');
+  // At the reset the account is asked again, and a passing answer frees it.
+  clock = Date.parse(resetsAt) + 60_000;
+  probe.smoke = smoke(writeStubAgy(bin, 'agy-rested', null));
+  const freed = await fleetRoleHealth(config, 'worker', probe);
+  assert.equal(probes, 2, 'the account is probed again once its reset has passed');
+  assert.equal(quota().state, 'available', `a passing check after the reset frees the account: ${JSON.stringify(quota())}`);
+  assert.equal(freed.accounts[0]!.healthy, true);
+});
+
+test('unit:agy-quota-notice-holds-until-reset — an AGY_ERROR that is not a limit notice still marks the account broken, asked again within 30 minutes', async () => {
+  process.env[hostAccountsVariable] = await temporaryDirectory('agy-failing-host-accounts');
+  const home = await agyHome(), bin = await temporaryDirectory('agy-failing-bin');
+  const registry = registryDocFixture({ runtimes: [agyRuntime()], models: [{ name: 'agy-default', id: 'gemini-3-pro' }],
+    accounts: [{ name: 'agy', runtime: 'agy', model: 'agy-default', credential: { host, home } }],
+    roles: [{ name: 'worker', accounts: ['agy'], concurrency: 1 }], reason: 'GY-5450 fixture', at: new Date(checkedAt - 60_000).toISOString() });
+  const sentence = 'UNAVAILABLE (code 503): The model is overloaded. Try again later.';
+  const failing = writeStubAgy(bin, 'agy-unavailable', `AGY_ERROR: {"short_error":"${sentence}","status":"UNAVAILABLE","error_code":503,"retryable":true}`);
+  const quota = await checkAccountLive(registry.accounts[0]!, registry.runtimes[0]!, { now: () => checkedAt, smoke: target => smokeRegistryAccount(target, { command: failing, timeoutMs: 10_000 }) }, 'gemini-3-pro');
+  assert.equal(quota.state, 'broken', `any other status is still a broken account: ${JSON.stringify(quota)}`);
+  assert.equal(quota.resetsAt, null, 'a broken account is held to no reset');
+  assert.equal(quota.reason, sentence, 'the reason is what agy said');
+  assert.equal(nextLiveCheck(quota), checkedAt + accountCheckIntervalMs, 'a broken account is asked again within the 30-minute interval');
+});
