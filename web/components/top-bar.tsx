@@ -1,6 +1,6 @@
 import type { DashboardCounts } from '../../src/model/dashboard-snapshot';
 import { COMMAND_NAME, PRODUCT_NAME } from '../../src/model/product';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { glossary, type GlossaryTerm } from '../glossary';
 import Term from './term';
 import { firstViewOfSection, resolveViewId, sections, viewFor, visibleViews, type Section, type View } from '../pages';
@@ -382,6 +382,15 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
   const checking = !status && dashboard.connected;
 
   const go = (section: Section) => goTo(dashboard, section);
+  // GY-5468: a tap anywhere outside an open fold of the pill — the fault list, or goal velocity's (GY-5426) — closes it, so it never stays over the page.
+  const faultList = useRef<HTMLDetailsElement>(null), goalPace = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const close = (event: PointerEvent) => {
+      for (const fold of [faultList.current, goalPace.current]) if (fold?.open && !fold.contains(event.target as Node)) fold.open = false;
+    };
+    document.addEventListener('pointerdown', close);
+    return () => document.removeEventListener('pointerdown', close);
+  }, []);
 
   const faultWord = `${faults.length} ${faults.length === 1 ? 'fault' : 'faults'}`;
   // GY-5437: every width reads 'Caretaker: N faults · M min ago' on the pill's one line.
@@ -405,14 +414,14 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
     <div key={view} className={checking ? 'caretaker-pill ok' : faults.length > 0 || !dashboard.connected ? 'caretaker-pill faults' : 'caretaker-pill ok'} data-caretaker-faults={checking ? undefined : faults.length} title={checking ? 'Waiting for the first health report' : [!dashboard.connected && 'Offline · retrying', faults[0]?.summary ?? 'Last health pass found no faults'].filter(Boolean).join(' · ')}>
       {/* GY-5426: the pill leads with goal velocity and the reactive share; agents, checks and today's merges open beneath it. Home's own strip carries those. */}
       {view !== 'home' || selected
-        ? <details className="goal-pace" data-goal-pace>
+        ? <details className="goal-pace" data-goal-pace ref={goalPace}>
           <summary className="goal-pace-line">{paceWords}</summary>
           <div className="goal-pace-panel"><ActivityStrip counts={dashboard.counts} work={work} observedAt={observedAt} status={status} onWork={view === 'work' && !selected}/></div>
         </details>
         : <span className="goal-pace goal-pace-line" data-goal-pace>{paceWords}</span>}
       <span className="pill-sep" aria-hidden="true">·</span>
       {faults.length > 0 && !checking
-        ? <details className="caretaker-faults">
+        ? <details className="caretaker-faults" ref={faultList}>
           <summary className="caretaker-count"><span className="caretaker-dot" aria-hidden="true"/>{caretakerText}</summary>
           <div className="caretaker-faults-panel"><CaretakerFaultList faults={faults} open={target => openView(dashboard, target)}/></div>
         </details>
