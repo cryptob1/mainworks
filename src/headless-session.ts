@@ -313,11 +313,14 @@ export async function startHeadlessSession<T>(input: HeadlessSession<T>): Promis
 }
 
 /** GY-3405, GY-4131: `mainworks host session` words that run a session on an added host with optional local fallback. */
+/** GY-4086, GY-5056: a build-machine session borrows its login in memory through these flags; GY-5496: its runtime kind rides along so the session points cursor's config directory at the lent home. */
+export function remoteLoginFlags(loginHome: LoginHomeHandover, kind: string | null | undefined, conversation?: string): string[] {
+  return ['--login-home-url', loginHome.url, '--login-home-host', loginHome.host, '--login-home-account', loginHome.account, '--login-home-dir', loginHome.home, '--login-home-token-file', loginHome.tokenFile, '--session-id', loginHome.sessionId, '--holder', loginHome.holder,
+    ...(conversation ? ['--conversation', conversation] : []), ...(loginHome.factory ? ['--factory', loginHome.factory] : []), ...(loginHome.homeVariable ? ['--login-home-var', loginHome.homeVariable] : []), ...(kind ? ['--login-home-kind', kind] : [])];
+}
 export function remoteSessionWords(host: string, cli: string, launch: Pick<HeadlessAccountLaunch, 'kind' | 'environment' | 'contract' | 'loginHome'> & { wrapper: readonly string[] }, localArgv: string[] | null, record: string): string[] {
   const forwarded = Object.keys(launch.environment).filter(name => !['GRAPHYARD_TOKEN_FILE', 'GRAPHYARD_TOKEN', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'PATH'].includes(name));
-  const loginFlags = launch.loginHome
-    ? ['--login-home-url', launch.loginHome.url, '--login-home-host', launch.loginHome.host, '--login-home-account', launch.loginHome.account, '--login-home-dir', launch.loginHome.home, '--login-home-token-file', launch.loginHome.tokenFile, '--session-id', launch.loginHome.sessionId, '--holder', launch.loginHome.holder, ...(launch.loginHome.factory ? ['--factory', launch.loginHome.factory] : []), ...(launch.loginHome.homeVariable ? ['--login-home-var', launch.loginHome.homeVariable] : [])]
-    : [];
+  const loginFlags = launch.loginHome ? remoteLoginFlags(launch.loginHome, launch.kind) : [];
   return [process.execPath, cli, 'host', 'session', host, ...loginFlags,
     ...forwarded.flatMap(name => ['--env', name]), '--cli', cli, ...(launch.wrapper.length ? ['--confine', JSON.stringify(launch.wrapper)] : []), ...(localArgv ? ['--local', JSON.stringify(localArgv)] : ['--no-local']), '--record', record, '--'];
 }
