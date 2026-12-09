@@ -371,7 +371,8 @@ test(`${proof} — a headless product review is not lost while a run named for i
     answer: async output => output, settle: async () => {} });
   const effects = { ...host.effects(() => [item], () => config),
     snapshot: async () => ({ work: [item], now: new Date().toISOString() }),
-    inventory: async () => headlessInventory(),
+    // An earlier attempt's run that exited is still listed ahead of it while its settle runs (GY-5498).
+    inventory: async () => ({ available: true, sessions: [{ name: 'review-opencode-1-8e53408c-1', runtime: 'opencode', state: 'exited', pane: null, workspace: null }, ...headlessInventory().sessions] }),
     reconcileReviews: async () => ({ reviews: [], released: [], notLive: [] }),
     recordSession: async (work: Work, input: SessionHandleInput) => applyHandle(work, input),
     endSession: async (closure: SessionClosure) => applyHandle(item, closureHandle(closure)),
