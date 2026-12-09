@@ -54,33 +54,71 @@
 .replay-panel{margin:24px 0;border:1px solid var(--border);border-radius:12px}.replay-panel>summary{padding:16px 20px;cursor:pointer;font-weight:550}.replay-panel .work-replay{margin:0;border:0}.replay-tools button[aria-pressed=false]{background:transparent;color:var(--text-2);border-color:var(--border)}
 .flow-attention{color:var(--blocked);font-weight:500}.flow-line{margin:var(--space-2) 0 0;font-size:var(--type-small);color:var(--text-2);overflow-wrap:anywhere}.flow-details summary{cursor:pointer;color:var(--accent)}.flow-fold{margin:var(--space-2) 0 0}.flow-table{margin:var(--space-2) 0 0;max-width:100%}.flow-table td,.flow-table th{overflow-wrap:anywhere}
 .caretaker-lines{list-style:none;padding:0;margin:0 0 var(--space-3);display:grid;gap:var(--space-2);font-size:var(--type-small)}
-/* GY-3600, GY-4763: Work is one dense filterable table with compact Bet filter chips and inline tags. */
-.work-console .page-heading{margin:10px 0 8px}
-.work-filters{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px}
-.goal-filters{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
-.goal-chip{font-size:11px;padding:4px 9px}
+/* GY-3600, GY-4763, GY-5361: Work is one compact toolbar row over a high-density single-line desktop table (2-line cards on <=650px). */
+.work-console .page-heading{margin:8px 0 8px}
+.work-console .page-heading h1{font-size:22px;margin:0 0 2px;line-height:1.2}
+/* One row from 1140 px up; narrower windows wrap rather than scroll sideways. */
+.work-toolbar{display:flex;align-items:center;gap:8px;margin:0 0 8px;flex-wrap:wrap;min-width:0}
+.work-filters{display:flex;align-items:center;flex-wrap:nowrap;gap:4px;margin:0;flex:0 0 auto}
+.work-filters .chip{padding:3px 8px;font-size:12px;white-space:nowrap}
+.work-filters .chip .count{margin-left:4px;padding:1px 5px;font-size:10px}
+/* 240 px inside its border: room for the whole placeholder (GY-4955). */
+.work-search{margin:0;flex:0 0 242px}
+.work-search input{width:100%;height:28px;padding:3px 10px;font-size:12px}
+.goal-filters{display:flex;align-items:center;flex-wrap:nowrap;gap:4px;margin:0;flex:1 1 0;min-width:160px;overflow:hidden}
+.goal-filters .goal-more{order:1}
+.goal-filters .overflow{order:2;visibility:hidden}
+.goal-filters.open{flex:1 1 100%;flex-wrap:wrap;overflow:visible}
+.goal-chip{font-size:11px;padding:3px 8px;white-space:nowrap;flex:0 0 auto}
+.goal-chip .count{margin-left:4px;padding:1px 5px;font-size:10px}
 .goal-tag{flex:0 0 auto;font-size:10px;padding:1px 6px;border-radius:4px;background:var(--raised);border:1px solid var(--border);color:var(--text-2);white-space:nowrap;max-width:140px;overflow:hidden;text-overflow:ellipsis}
-.work-table-panel{padding:8px 10px 4px;gap:2px}
-.work-table-panel h2{padding:0 8px}
-.sessions-table.work-table{display:block;width:100%;border:0;font-size:var(--type-small);color:var(--text)}
-.sessions-table.work-table thead{display:none}.sessions-table.work-table tbody{display:grid;gap:6px}
-.sessions-table.work-table tr{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;grid-template-areas:"task task task state" "builder pr . now";gap:1px var(--space-3);align-items:baseline;padding:8px 12px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);cursor:pointer;min-width:0}
-.sessions-table.work-table tr:hover{border-color:var(--text-3)}
-.sessions-table.work-table tr[data-stuck=true]{background:color-mix(in srgb,var(--blocked) 12%,var(--surface))}
+.work-table-panel{padding:0;gap:0}
+.sessions-table.work-table{display:block;width:100%;border:0;font-size:var(--type-small);font-variant-numeric:tabular-nums;color:var(--text)}
+.sessions-table.work-table thead{display:block;position:sticky;top:0;z-index:2;background:var(--surface);border-bottom:1px solid var(--border)}
+.sessions-table.work-table thead tr,.sessions-table.work-table tbody tr{display:grid;grid-template-columns:128px minmax(0,1fr) 150px 84px 72px;align-items:center;gap:0 12px;min-width:0}
+.sessions-table.work-table.no-pr thead tr,.sessions-table.work-table.no-pr tbody tr{grid-template-columns:128px minmax(0,1fr) 190px 72px}
+.sessions-table.work-table thead tr{padding:6px 12px;cursor:default;border:0;border-radius:0;background:transparent}
+.sessions-table.work-table thead th{display:block;padding:0;border:0;font-size:var(--type-tiny);font-weight:500;color:var(--text-3);text-transform:uppercase;letter-spacing:.04em;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sessions-table.work-table thead th.col-age{text-align:right}
+.sessions-table.work-table tbody{display:block}
+.sessions-table.work-table tbody tr{height:36px;padding:0 12px;border:0;border-bottom:1px solid var(--border);border-radius:0;background:transparent;cursor:pointer}
+.sessions-table.work-table tbody tr:last-child{border-bottom:0}
+.sessions-table.work-table tbody tr:hover{background:var(--raised)}
+.sessions-table.work-table tbody tr[data-stuck=true]{background:color-mix(in srgb,var(--blocked) 12%,transparent)}
 .sessions-table.work-table td{display:block;padding:0;border:0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:none}
 .sessions-table.work-table td::before{content:none}
-.sessions-table.work-table [data-col=task]{grid-area:task;display:flex;flex-direction:column}
-.sessions-table.work-table [data-col=state]{grid-area:state;text-align:right;color:var(--text-2)}
-.sessions-table.work-table [data-col=now]{grid-area:now;text-align:right;color:var(--text-2);font-size:var(--type-tiny)}
-.sessions-table.work-table [data-col=builder]{grid-area:builder;color:var(--text-2);font-size:var(--type-tiny)}
-.sessions-table.work-table [data-col=pr]{grid-area:pr;color:var(--text-2);font-size:var(--type-tiny)}
-.sessions-table.work-table .row-top{color:var(--text-2);font-size:var(--type-tiny);overflow:hidden;text-overflow:ellipsis}
+.sessions-table.work-table [data-col=task]{display:flex;align-items:center;gap:8px;min-width:0}
+.sessions-table.work-table [data-col=state]{text-align:left;color:var(--text-2);font-size:var(--type-tiny)}
+.sessions-table.work-table [data-col=now]{text-align:right;color:var(--text-2);font-size:var(--type-tiny);font-variant-numeric:tabular-nums}
+.sessions-table.work-table [data-col=builder]{color:var(--text-2);font-size:var(--type-tiny)}
+.sessions-table.work-table [data-col=pr]{color:var(--text-2);font-size:var(--type-tiny)}
+.sessions-table.work-table .row-top{flex:0 1 auto;max-width:240px;color:var(--text-2);font-size:var(--type-tiny);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
 .sessions-table.work-table .row-top .task-key{font-size:inherit}
 .sessions-table.work-table .goal-tag{all:unset}
-.sessions-table.work-table .card-open{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text);font-size:var(--type-body)}
+.sessions-table.work-table .card-open{flex:1 1 0;min-width:120px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text);font-size:var(--type-small)}
 .sessions-table.work-table .status-age.overdue::before{content:'▲ ';font-size:9px;vertical-align:1px}
 .sessions-table.work-table code{display:inline;margin:0;padding:1px 5px}
-.work-search{margin:0 0 8px}.work-search input{width:100%}
+@media(max-width:650px){
+  .work-filters{flex:1 1 100%;min-width:0;flex-wrap:wrap}
+  .work-search{flex:1 1 100%;min-width:0}
+  .goal-filters{flex:1 1 100%;min-width:0;flex-wrap:wrap;overflow:visible}
+  .work-table-panel{padding:8px 10px 4px;gap:2px}
+  .sessions-table.work-table thead{display:none}
+  .sessions-table.work-table tbody{display:grid;gap:6px}
+  .sessions-table.work-table tbody tr,.sessions-table.work-table.no-pr tbody tr{display:grid;height:auto;grid-template-columns:auto auto minmax(0,1fr) auto;grid-template-areas:"task task task state" "builder pr . now";gap:1px var(--space-3);align-items:baseline;padding:8px 12px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface)}
+  .sessions-table.work-table tbody tr:last-child{border-bottom:1px solid var(--border)}
+  .sessions-table.work-table tbody tr:hover{border-color:var(--text-3);background:var(--surface)}
+  .sessions-table.work-table tbody tr[data-stuck=true]{background:color-mix(in srgb,var(--blocked) 12%,var(--surface))}
+  .sessions-table.work-table td{display:block;width:auto;padding:0;border:0}
+  .sessions-table.work-table td::before{content:none}
+  .sessions-table.work-table [data-col=task]{grid-area:task;display:flex;flex-direction:column;align-items:stretch;gap:0}
+  .sessions-table.work-table [data-col=state]{grid-area:state;text-align:right;font-size:var(--type-small)}
+  .sessions-table.work-table [data-col=now]{grid-area:now;text-align:right}
+  .sessions-table.work-table [data-col=builder]{grid-area:builder}
+  .sessions-table.work-table [data-col=pr]{grid-area:pr}
+  .sessions-table.work-table .row-top{flex:none;max-width:none}
+  .sessions-table.work-table .card-open{flex:none;min-width:0;font-size:var(--type-body)}
+}
 .work-console .flow-details{margin:var(--space-3) 0 0}
 .work-link{display:flex;justify-content:space-between;align-items:center;gap:var(--space-2);width:100%;margin:var(--space-3) 0 0;padding:10px 12px;text-align:left;background:var(--surface);border:1px solid var(--border);color:var(--text);font-weight:400}.work-link span:last-child{color:var(--text-2)}
 .task-row{cursor:pointer}.task-row[data-stuck=true]{background:color-mix(in srgb,var(--blocked) 12%,transparent)}.task-row[data-stuck=true] [data-col=state]{color:var(--blocked)}

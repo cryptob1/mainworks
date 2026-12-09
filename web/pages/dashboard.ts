@@ -18,8 +18,10 @@ export interface Dashboard {
    */
   board?: Board | null; error: string; connected: boolean; lastUpdated: string | null;
   view: string; setView(view: string): void;
-  /** The Work list's filter (GY-3600), kept in the address as `?filter=`; null shows every open task and today's shipped ones. */
+  /** The Work list's filter (GY-3600, GY-5361), kept in the URL hash and `?filter=`; null shows every open task and today's shipped ones. */
   filter: WorkFilter | null; setFilter(filter: WorkFilter | null): void;
+  /** The Work list's milestone/goal filter (GY-5361), persisted in the URL hash so Back navigation restores it. */
+  goalFilter?: string | null; setGoalFilter?(goal: string | null): void;
   selected: string | null; setSelected(id: string | null): void;
   /** Opens the New work item dialog; `goal` is the goal the new item is filed under (GY-5393: '+ File work here' on a feature). */
   creating: boolean; setCreating(creating: boolean, goal?: string): void;
