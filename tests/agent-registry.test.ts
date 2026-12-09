@@ -262,7 +262,8 @@ test('integration:agent-registry-model — the control plane stores runtimes wit
   await registryCommand({ hostId: HOST }, ['account', 'quota', 'aider-a', 'exhausted', '--resets-at', resetsAt, '--reason', 'Plan exhausted'], cli);
   const view: FleetView = await ok(`agent-registry?host=${HOST}`, auditor);
   assert.equal(view.configured, true);
-  assert.deepEqual(view.roles.find(role => role.role === 'worker'), { role: 'worker', accounts: ['claude-a', 'codex-a', 'aider-a'], concurrency: 3, limit: 9, live: 0, next: 'claude-a', blocked: null, policy: { args: [], tools: [], model: null } });
+  // GY-5511: claude-a's own maxSessions 2 replaces the role's 3, so the role runs 2 + 3 + 3.
+  assert.deepEqual(view.roles.find(role => role.role === 'worker'), { role: 'worker', accounts: ['claude-a', 'codex-a', 'aider-a'], concurrency: 3, limit: 8, live: 0, next: 'claude-a', blocked: null, policy: { args: [], tools: [], model: null } });
   assert.deepEqual(fleetRoles.filter(name => view.roles.some(role => role.role === name)), [...fleetRoles]);
   const claude = view.accounts.find(account => account.name === 'claude-a')!;
   assert.deepEqual([claude.runtime, claude.model, claude.modelId, claude.cost, claude.capability?.tier, claude.host, claude.home, claude.maxSessions], ['claude', 'opus', 'claude-opus-5', { inputPerMTok: 15, outputPerMTok: 75 }, 'frontier', HOST, claudeHome, 2]);
