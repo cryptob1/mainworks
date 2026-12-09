@@ -60,7 +60,7 @@ function FeatureGraph({ root, picked, onPick, onFold, onMore }: { root: GraphNod
   };
   // Opening the graph fits it; later folds and live updates keep the place the reader chose.
   useLayoutEffect(fit, []);
-  // A node opened or folded stays where it was on screen while its children arrive or leave.
+  // A node opened or folded (or a '+N more' pressed) stays where it was on screen while its children arrive or leave.
   useLayoutEffect(() => {
     const before = anchor.current, after = before && tree.nodes.find(node => node.id === before.id);
     anchor.current = null;
@@ -79,8 +79,8 @@ function FeatureGraph({ root, picked, onPick, onFold, onMore }: { root: GraphNod
       <svg width={tree.width} height={tree.height} aria-hidden="true">{tree.edges.map(d => <path key={d} d={d}/>)}</svg>
       {tree.nodes.map(node => <div key={node.id} data-graph-node={node.kind} className={`fm-node ${node.kind}${node.feature && picked === node.feature.name ? ' picked' : ''}`}
         style={{ left: node.x, top: node.y, width: nodeWidth, height: nodeHeight }}>
-        {node.kind === 'more' ? <button type="button" className="fm-node-open fm-node-more" aria-label={`${node.label === 'Show fewer' ? 'Show fewer' : `Show ${node.label.slice(1)}`} in ${tree.nodes.find(other => other.id === node.parent)!.label}`}
-          onClick={() => { anchor.current = { ...tree.nodes.find(other => other.id === node.parent)! }; onMore(node.parent!); }}>{node.label}</button>
+        {node.kind === 'more' ? <button type="button" className="fm-node-open fm-node-more" aria-label={node.label === 'Show fewer' ? node.label : `Show ${node.label.slice(1)}`}
+          onClick={() => { anchor.current = { ...node }; onMore(node.parent!); }}>{node.label}</button>
         : node.feature ? <button type="button" className="fm-node-open" onClick={() => onPick(node.feature!.name)} aria-label={`${node.label}, ${statusLabel[node.feature.status]}`} title={node.feature.name}>
           <span className={`fm-dot ${node.feature.status}`} aria-hidden="true"/><span className="fm-node-name">{node.label}</span>
         </button> : <span className="fm-node-name" title={node.label}>{node.label}</span>}
