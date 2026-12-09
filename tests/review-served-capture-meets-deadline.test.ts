@@ -1,12 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { AddressInfo } from 'node:net';
 import type { ChildRun } from '../src/child-runner.js';
 import { defaultChildRun } from '../src/child-runner.js';
 import { dashboardPages, servedPageShotNames, servedPageShotsFor } from '../src/review-page-shots.js';
+import { listen } from './helpers/http-server.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 // GY-5516: seven product reviews (GY-5335, GY-5361, GY-5426, GY-5430, GY-5456, GY-5478, GY-5493)
@@ -26,12 +25,10 @@ setTimeout(() => fetch('/api/work-snapshot').then(response => response.json()).t
 </script></body></html>`;
 
 test('unit:sre-fault-pinned — a served capture of every page slower than the runner\'s limit returns before it with the shots it took and lists the rest, not "could not be captured"', { timeout: 300_000 }, async () => {
-  const server = createServer((request, response) => {
+  const { url, close } = await listen((request, response) => {
     if (request.url === '/api/work-snapshot') { response.setHeader('content-type', 'application/json'); response.end('{}'); return; }
     response.setHeader('content-type', 'text/html'); response.end(dashboard);
   });
-  await new Promise<void>(done => server.listen(0, '127.0.0.1', done));
-  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const out = join(await temporaryDirectory('gy-5516-served-capture'), 'pages');
   // The runner kills the capture at its limit, whatever time the caller asks for.
   const run: ChildRun = (command, args, options) => defaultChildRun(command, args, { ...options, timeoutMs: Math.min(options?.timeoutMs ?? limitMs, limitMs) });
@@ -49,7 +46,7 @@ test('unit:sre-fault-pinned — a served capture of every page slower than the r
       const [, page, width] = /^after-(.+)-(\d+)\.png$/.exec(name)!;
       assert.ok(shots.notLoaded.includes(`after-${page} at ${width} px was not captured: the capture ran out of time`), `${name} is listed as not captured: ${shots.notLoaded.join(' | ')}`);
     }
-  } finally { server.close(); }
+  } finally { await close(); }
 });
 
 // The seven reviews' stored findings end in Node's crash report for the browser call cut short:
