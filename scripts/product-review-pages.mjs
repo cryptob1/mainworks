@@ -54,8 +54,11 @@ if (!Object.keys(sides).length || !pages.length) { console.error('usage: --befor
 if (!guard) await mkdir(out, { recursive: true });
 
 // A loading line as a reader sees it: `innerText` leaves out what a page hides at a width (the Overview's folded details).
+// A page is read where its content is: its main, else its body (GY-5531). A page may have no main — the
+// dashboard's sign-in mounts none until it has something to show — and read as empty for want of one,
+// such a page waited out every capture and was listed as still loading.
 const loadingLine = page => page.evaluate(() => {
-  const text = document.querySelector('main')?.innerText ?? '';
+  const text = (document.querySelector('main') ?? document.body)?.innerText ?? '';
   return /(?:Verifying|Reading|Loading|Reconnecting)[^\n]*…/.exec(text)?.[0] ?? (text.trim() ? null : 'empty page');
 });
 /** A page is read once two checks 250 ms apart show no loading line, or once `waitMs` has passed whatever it shows: the line still there, or null. */
