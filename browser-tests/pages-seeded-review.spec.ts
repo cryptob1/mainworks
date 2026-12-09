@@ -413,6 +413,8 @@ test('e2e:pages-seeded-review — GY-5348: Overview, Goals, Work, Lead and Map r
   page.on('response', async response => {
     const url = new URL(response.url());
     if (url.pathname !== '/api/work-snapshot') return;
+    // Proof seam (GY-5480): under PAGES_SEEDED_REVIEW_BODY_AFTER_IDLE the body is read back only once the page went idle.
+    if (process.env.PAGES_SEEDED_REVIEW_BODY_AFTER_IDLE) { await page.waitForLoadState('networkidle'); console.log("pages-seeded-review: a snapshot's body was read back after its page went idle"); }
     const text = await response.text().catch(() => ''), body = JSON.parse(text || '{}') as { work?: { stage: string }[] };
     reads.push({ page: current, query: url.search, bytes: Buffer.byteLength(text), items: body.work?.length ?? 0, done: body.work?.filter(w => w.stage === 'done').length ?? 0 });
   });
