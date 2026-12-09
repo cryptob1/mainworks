@@ -37,13 +37,13 @@ test(`${proof} — host sessions 8 lets placement admit a fifth Builder under th
   assert.deepEqual(before, [`${target} slots (4/4 used)`]);
 
   await setHostSessions(target, 8, { file, run: withLoad('3.00') });
-  const shares = JSON.parse(await readFile(join(hosts.home('shared-box'), '.graphyard', 'shares.json'), 'utf8'));
-  assert.equal(shares.totals.sessions, 8, 'the helper wrote the new total into shares.json');
-  assert.equal(shares.totals.shards, 22, 'the other totals stay');
-
   const considered: string[] = [];
   assert.equal(await remoteSessionHost('codex', fourRunning, withLoad('3.00'), file, { considered }), target, `a fifth Builder is placed: ${considered.join('; ')}`);
   const loaded: string[] = [];
   assert.equal(await remoteSessionHost('codex', fourRunning, withLoad('30.00'), file, { considered: loaded }), null, 'a host over its cores still refuses');
   assert.match(loaded.join('; '), /load/);
+
+  const shares = JSON.parse(await readFile(join(hosts.home('shared-box'), '.graphyard', 'shares.json'), 'utf8'));
+  assert.equal(shares.totals.sessions, 8, 'the helper wrote the new total into shares.json');
+  assert.equal(shares.totals.shards, 22, 'the other totals stay');
 });
