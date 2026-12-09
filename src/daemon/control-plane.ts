@@ -142,13 +142,24 @@ export async function fileLoopFault<Item extends { faultKey: string } = FaultIte
   return { action: 'filed', item: created?.key ?? null };
 }
 
+/** A refused upstream filing: `status`, the install's parsed answer `body` (when it gave JSON) and its whole text, beside the message, for whoever says why in one line (GY-5436). */
+export class UpstreamRefusal extends Error {
+  constructor(readonly status: number, readonly body: unknown, readonly text: string) {
+    super(`the upstream install refused it (${status}): ${text.slice(0, 200)}`);
+  }
+}
+
 /** Production upstream filer: POSTs the item to the upstream install as its credential's principal, idempotent on the fault's key. */
 export function upstreamFiler(upstream: NonNullable<MasterConfig['upstream']>, fetcher: typeof fetch = fetch) {
   return async (input: FaultItem, key: string): Promise<{ key?: string }> => {
     const token = await readCredentialFile(upstream.credentialFile);
     const response = await fetcher(`${serverOrigin(upstream.url)}/api/work`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'Idempotency-Key': key }, body: JSON.stringify(input), signal: AbortSignal.timeout(30_000) });
     const text = await response.text();
-    if (!response.ok) throw new Error(`the upstream install refused it (${response.status}): ${text.slice(0, 200)}`);
+    if (!response.ok) {
+      let body: unknown = null;
+      try { body = JSON.parse(text); } catch { /* a page, not the control plane */ }
+      throw new UpstreamRefusal(response.status, body, text);
+    }
     return JSON.parse(text) as { key?: string };
   };
 }

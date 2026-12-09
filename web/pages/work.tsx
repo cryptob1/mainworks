@@ -17,6 +17,7 @@ import type { Dashboard } from './dashboard';
 import { plainDuration } from '../../src/pipeline-speed';
 import { flowStations, percent, reworkCauses } from '../../src/flow-numbers';
 import type { FlowReport } from '../../src/server/flow';
+import { flowReport } from '../flow';
 
 /** GY-3600 / GY-4652: the Work list's filters, each a query parameter (`?filter=blocked`). */
 export const workFilters = ['in-flight', 'blocked', 'up-next', 'shipped-today'] as const;
@@ -67,7 +68,7 @@ function Flow({ api }: { api: Dashboard['api'] }) {
   const [flow, setFlow] = useState<FlowReport | null>(null);
   useEffect(() => {
     let active = true;
-    const read = () => api('flow').then(value => { if (active) setFlow(value); }, () => {});
+    const read = () => flowReport(api).then(value => { if (active) setFlow(value); }, () => {});
     read(); const timer = setInterval(read, 60_000);
     return () => { active = false; clearInterval(timer); };
   }, []);

@@ -366,6 +366,8 @@ export const hostLoadLine = (host: string, load: number, cores: number) => `${ho
 export const loadWaitText = 'no machine has load headroom for a new Builder';
 /** GY-5074: the loop's own phrase for a load wait, never a worker slot wait (src/daemon/master-stalled-delivery.ts isSlotWait). */
 export const loadWaitPhrase = 'waits for machine load headroom, retried next cycle';
+/** GY-5434: what a load wait's record names beyond its phrase — the machines and each account's refusal — as lead status's Builders line and the Overview's wait read it. */
+export const loadWaitDetailOf = (detail: string) => detail.slice(detail.indexOf(loadWaitPhrase) + loadWaitPhrase.length + 2);
 export const loadRefusal = (error: unknown): string | null => { const tag = error instanceof Error ? (error as Error & { loadWait?: unknown }).loadWait : null; return typeof tag === 'string' ? tag : null; };
 
 /** A ready, cool added host open to sessions (or any ready compute host serving this factory with free slots when the Lead is saturated) with room for one more of `kind` and shard room left; null keeps the session on this machine. */

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTestStore } from './helpers/test-store.js';
-import { apiOk } from './helpers/api.js';
+import { apiOk, measuredFlow } from './helpers/api.js';
 import { noFileChangeEnding } from '../src/model/attempt-bound.js';
 import type { Principal, Work } from '../src/model.js';
 
@@ -41,7 +41,7 @@ test('integration:attempt-ending-bound-cause — an attempt the bound stops ends
   const deploy = await stopped('Stopped by a deploy restart', 'SIGTERM');
   const lead = await stopped('Stopped by the Lead', 'SIGINT');
 
-  const flow = await ok(operator, 'flow') as { '6h': { endings: { reason: string; count: number; keys: string[] }[] } };
+  const flow = await measuredFlow(url, token(operator)) as { '6h': { endings: { reason: string; count: number; keys: string[] }[] } };
   assert.deepEqual(flow['6h'].endings.map(({ reason, keys }) => ({ reason, keys })).sort((a, b) => a.reason.localeCompare(b.reason)), [
     { reason: ceiling, keys: [long.key] },
     { reason: noFileChangeEnding, keys: [idle.key] },
