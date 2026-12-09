@@ -20,7 +20,7 @@ export const ledgerCompactionIntervalMs = 10 * 60_000;
 export const ledgerCompactedKind = 'ledger.compacted';
 export const expiringKinds = ['agent-registry.observed', 'agent-registry.session-ended', 'agent-registry.sessions-settled'] as const;
 export const expiringRetentionMs = 7 * 24 * 60 * 60 * 1000;
-/** Registry selections expire after the fortnight reviewDiversity reads back (GY-4471). */
+/** Registry selections expire after the fortnight the builder lookup reads back (GY-4471). */
 export const selectedKind = 'agent-registry.selected';
 export const selectedRetentionMs = 14 * 24 * 60 * 60 * 1000;
 export const boundedKinds = ['github.observed', 'github.queue', 'heartbeat', 'merge-writer.trial-step'] as const;
