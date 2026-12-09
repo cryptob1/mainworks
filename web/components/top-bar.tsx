@@ -9,7 +9,9 @@ import { mergedAt, shippedCounts } from '../groups';
 import { workersView } from '../workers-view';
 import type { Work } from '../../src/model';
 import { OpenApp } from './where-it-runs';
-import { formatAge } from '../../src/model/duration';
+import { formatAge, formatDuration } from '../../src/model/duration';
+import type { FlowNumbers } from '../../src/flow-numbers';
+import type { FlowAnswer } from '../../src/server/flow';
 import { masterOwes } from '../pages/master';
 import { setTheme, useTheme } from '../theme';
 
@@ -36,6 +38,52 @@ function ActivityStrip({ work, counts, observedAt, status, onWork }: { counts?: 
     {/* GY-3987: on Work the Shipped today chip carries today's merges, so the strip leaves them out there. */}
     {!onWork && <><span aria-hidden="true"> · </span><span className="mono">{merged}</span> merged</>}
   </span>;
+}
+
+type GoalPace = { day: Partial<Pick<FlowNumbers, 'goalMergesPerDay' | 'merges' | 'reactiveMerges'>> | null; at: number; failed: boolean } | 'loading' | 'failed';
+
+/**
+ * GY-5426: the pill's headline is goal velocity — milestone merges a day over the flow's last 24 hours — and the share of the
+ * day's merges that were fixes, never the raw merge count. It is the one place the app shows these two figures, worded short ('Milestones 3/day · 22% fixes')
+ * so both fit the phone's row beside the whole fault status. A failed read keeps the last value with its age, which trims first. While the
+ * first read is on its way there are no words: the pill shows the snapshot's figures in their place (MainTopBar).
+ */
+export function goalPaceWords(pace: Exclude<GoalPace, 'loading'>, now: number): string {
+  if (pace === 'failed') return 'Milestone merges unavailable';
+  const merges = pace.day?.merges ?? 0, reactive = pace.day?.reactiveMerges ?? 0, perDay = Math.round(pace.day?.goalMergesPerDay ?? 0);
+  const share = merges > 0 ? ` · ${Math.round(100 * reactive / merges)}% fixes` : '';
+  const minutes = Math.max(0, Math.floor((now - pace.at) / 60_000));
+  const age = pace.failed ? ` · ${minutes < 1 ? 'just now' : `${formatDuration(minutes)} ago`}` : '';
+  return `${perDay ? `Milestones ${perDay}/day` : 'No milestone merges yet'}${share}${age}`;
+}
+
+const pacePollMs = 60_000, paceRetryMs = 5_000;
+/**
+ * GY-5426: reads /api/flow on mount, on every merge the snapshot counts, and again each minute; a failed read keeps the last value.
+ * GY-5456: the server answers its stored report and computes none in the read. Until it has one it says so, which is neither a
+ * value nor a failed read: the pill stands as it is — the snapshot's figures until the first report — and reads again well inside
+ * a minute, as it does after a failure or a report a minute old.
+ */
+function useGoalPace(api: Dashboard['api'], counts?: DashboardCounts): GoalPace {
+  const [pace, setPace] = useState<GoalPace>('loading');
+  const merges = `${counts?.delivered}:${counts?.mergedToday}`;
+  useEffect(() => {
+    let active = true, again: ReturnType<typeof setTimeout> | undefined;
+    const read = () => void api('flow').then((body: FlowAnswer) => {
+      if (!active) return;
+      if (!body || 'measured' in body) { again = setTimeout(read, paceRetryMs); return; }
+      const day = body['24h'], asOf = Date.parse(body.asOf);
+      setPace({ day: day && typeof day === 'object' ? day : null, at: Number.isFinite(asOf) ? asOf : Date.now(), failed: false });
+      again = setTimeout(read, body.ageSeconds >= 60 ? paceRetryMs : pacePollMs);
+    }, () => {
+      if (!active) return;
+      setPace(current => typeof current === 'string' ? 'failed' : { ...current, failed: true });
+      again = setTimeout(read, paceRetryMs);
+    });
+    read();
+    return () => { active = false; clearTimeout(again); };
+  }, [api, merges]);
+  return pace;
 }
 
 /**
@@ -389,12 +437,16 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
   const unread = !status;
   const { faults, minutesAgo } = unread ? { faults: [] as CaretakerFault[], minutesAgo: 0 } : caretakerSummary(status, work, now);
   const checking = unread && dashboard.connected;
+  // GY-5426: until /api/flow has a report — its first computation over a real ledger is slow — the pill keeps the snapshot's figures in the headline's place, never a Reading line.
+  const pace = useGoalPace(dashboard.api, dashboard.counts), paceWords = pace === 'loading' ? null : goalPaceWords(pace, now);
 
   const go = (section: Section) => goTo(dashboard, section);
-  // GY-5468: a tap anywhere outside the open fault list closes it, so it never stays over the page.
-  const faultList = useRef<HTMLDetailsElement>(null);
+  // GY-5468: a tap anywhere outside an open fold of the pill — the fault list, or goal velocity's (GY-5426) — closes it, so it never stays over the page.
+  const faultList = useRef<HTMLDetailsElement>(null), goalPace = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
-    const close = (event: PointerEvent) => { if (faultList.current?.open && !faultList.current.contains(event.target as Node)) faultList.current.open = false; };
+    const close = (event: PointerEvent) => {
+      for (const fold of [faultList.current, goalPace.current]) if (fold?.open && !fold.contains(event.target as Node)) fold.open = false;
+    };
     document.addEventListener('pointerdown', close);
     return () => document.removeEventListener('pointerdown', close);
   }, []);
@@ -420,7 +472,19 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
     {/* GY-5223: the Caretaker count is the pill's link: under faults it opens the list of the faults it counts, each a link to the page that shows it. */}
     {/* GY-5436: the same list opens with no fault too. It leads with the faults the Caretaker filed to Mainworks in the last 24 h and where each went, under its heading. */}
     <div key={view} className={checking ? 'caretaker-pill ok' : faults.length > 0 || !dashboard.connected ? 'caretaker-pill faults' : 'caretaker-pill ok'} data-caretaker-faults={unread ? undefined : faults.length} title={unread ? 'Waiting for the first health report' : [!dashboard.connected && 'Offline · retrying', faults[0]?.summary ?? 'Last health pass found no faults'].filter(Boolean).join(' · ')}>
-      {(view !== 'home' || selected) && <><ActivityStrip counts={dashboard.counts} work={work} observedAt={observedAt} status={status} onWork={view === 'work' && !selected}/><span className="pill-sep" aria-hidden="true">·</span></>}
+      {/* GY-5426: the pill leads with goal velocity and the reactive share; agents, checks and today's merges open beneath it. Home's own strip carries those.
+          Until /api/flow has a report — its first computation over a real ledger is slow — the snapshot's figures stand in the headline's place, never a Reading line. */}
+      {paceWords === null
+        ? (view !== 'home' || selected) && <><ActivityStrip counts={dashboard.counts} work={work} observedAt={observedAt} status={status} onWork={view === 'work' && !selected}/><span className="pill-sep" aria-hidden="true">·</span></>
+        : <>
+          {view !== 'home' || selected
+            ? <details className="goal-pace" data-goal-pace ref={goalPace}>
+              <summary className="goal-pace-line" title="Merges a day toward milestones · share of today's merges that were fixes">{paceWords}</summary>
+              <div className="goal-pace-panel"><ActivityStrip counts={dashboard.counts} work={work} observedAt={observedAt} status={status} onWork={view === 'work' && !selected}/></div>
+            </details>
+            : <span className="goal-pace goal-pace-line" data-goal-pace>{paceWords}</span>}
+          <span className="pill-sep" aria-hidden="true">·</span>
+        </>}
       <details className="caretaker-faults" ref={faultList}>
         <summary className="caretaker-count">{faults.length > 0 && <span className="caretaker-dot" aria-hidden="true"/>}{caretakerText}</summary>
         <div className="caretaker-faults-panel">

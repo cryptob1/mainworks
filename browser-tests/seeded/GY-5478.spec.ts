@@ -46,9 +46,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
     await expect(page.locator('.lead-feed > .lead-entry[data-kind="message"]'), 'the operator\'s stored lines reach the feed').toHaveCount(words.length, { timeout: 15_000 });
     const at = `${viewport.width} px`;
     // The feed's first entry is the Lead's latest decision, its words inside the feed; the chat may follow it, and no paste marker shows.
-    // Wider than a phone the whole card fits the feed; at 390 px a three-button decision card can stand a few pixels past the
-    // feed's edge under a two-line plan review, and its buttons scroll into view.
-    await expect.poll(() => judge(page), { message: `at ${at} Latest update shows the Lead's latest decision first, and no paste marker` }).toEqual({ markers: false, first: 'decision', reads: true, whole: viewport.width >= 1000 });
+    // The whole card fits the feed at every width, a phone's included, now the Lead's own velocity line is gone (GY-5426).
+    await expect.poll(() => judge(page), { message: `at ${at} Latest update shows the Lead's latest decision first, and no paste marker` }).toEqual({ markers: false, first: 'decision', reads: true, whole: true });
     // The plan review, newer than that decision, stays the one latest update under the heading; the operator's newest line follows the decision with its words.
     const latest = page.locator('[data-latest-update]');
     await expect(latest, `lead shows one latest update at ${at}`).toHaveCount(1);

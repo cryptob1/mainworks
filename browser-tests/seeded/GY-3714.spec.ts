@@ -98,10 +98,9 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
           expect(box.x, `stat card starts on screen at ${viewport.width} px`).toBeGreaterThanOrEqual(0);
           expect(box.x + box.width, `stat card not right-clipped at ${viewport.width} px`).toBeLessThanOrEqual(viewport.width + 0.5);
         }
-        // GY-5355: the strip shows live speed beside planned progress with its change on the week; neither overlaps, leaves the strip or the screen.
+        // GY-5355: the strip shows live speed beside planned progress's change on the week; neither overlaps, leaves the strip or the screen.
         await expect(page.locator('[data-velocity-speed]')).toContainText('0.8 merges/hr');
-        await expect(page.locator('[data-velocity-planned]')).toContainText('3.0 planned/day');
-        await expect(page.locator('[data-velocity-trend]')).toHaveText('↑ 0.6 above the 7-day average of 2.4');
+        await expect(page.locator('[data-velocity-trend]')).toHaveText('Milestone merges ↑ 0.6 a day above the 7-day average of 2.4');
         await expectStripFits(page, viewport.width);
       }
       if (id === 'access') {
@@ -133,15 +132,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
         expect(toggleBox.height, `toggle label stays on one line at ${viewport.width} px`).toBeLessThanOrEqual(36);
       }
       if (id === 'lead') {
-        // GY-5425: the goal-velocity line, under the status line: three goal merges a day, chains taking 3 h, beside the share of the day's nine merges that are repairs.
-        const velocity = page.locator('[data-goal-velocity]');
-        await expect(velocity, `lead shows goal velocity at ${viewport.width} px`).toBeVisible({ timeout: 15_000 });
-        await expect(velocity, `lead's goal velocity reads the seed at ${viewport.width} px`).toHaveText('Milestone work: 3 merges/day · 3 h chain lead time · 22% reactive fixes');
-        const velocityBox = (await velocity.boundingBox())!;
-        expect(velocityBox.x, `goal velocity starts on screen at ${viewport.width} px`).toBeGreaterThanOrEqual(0);
-        expect(velocityBox.x + velocityBox.width, `goal velocity ends on screen at ${viewport.width} px`).toBeLessThanOrEqual(viewport.width);
-        expect(velocityBox.y, `goal velocity sits above the composer at ${viewport.width} px`).toBeLessThan((await page.locator('#lead-message').boundingBox())!.y);
-        await expect(page.locator('.lead-status'), `the Lead's session line keeps its own line at ${viewport.width} px`).not.toContainText('Milestone work');
+        // GY-5426: the day's milestone merges show in the header pill alone, never as a line of the Lead's own.
+        await expect(page.locator('[data-goal-velocity]'), `lead carries no goal-velocity line of its own at ${viewport.width} px`).toHaveCount(0);
         const review = page.locator('[data-plan-review]');
         const summary = review.locator('summary');
         await expect(summary, `lead shows plan review at ${viewport.width} px`).toBeVisible({ timeout: 15_000 });
@@ -152,10 +144,10 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
         const lines = await expectSummaryWhole(review, viewport, 'stalled (2 open)', `lead's plan review at ${viewport.width} px`);
         expect(lines, `plan review summary stays compact at ${viewport.width} px`).toBeLessThanOrEqual(viewport.width === 390 ? 2 : 1);
         // GY-5501: Goals are Milestones on the dashboard; the Lead page's visible text says Goal nowhere but the owner's decision kind 'goals and priorities'
-        // and the velocity line, which GY-5426 removes. Every collapsed section is opened first, so a leftover in the plan review's body or the decisions
+        // (the velocity line is gone, GY-5426). Every collapsed section is opened first, so a leftover in the plan review's body or the decisions
         // is read too; then closed again for the checks below.
         await page.getByRole('main').locator('details').evaluateAll(all => all.forEach(d => { (d as HTMLDetailsElement).open = true; }));
-        const leadText = (await page.getByRole('main').innerText()).replace(await velocity.innerText(), '').replace(/goals and priorities/gi, '');
+        const leadText = (await page.getByRole('main').innerText()).replace(/goals and priorities/gi, '');
         expect(leadText.match(/.{0,40}\bgoals?\b.{0,40}/gi) ?? [], `the Lead page says Milestone, not Goal, at ${viewport.width} px`).toEqual([]);
         await expect(review.locator('p').first(), `the opened plan review body says Milestone at ${viewport.width} px`).toContainText('Milestone "Ship checkout" has 2 open item(s)');
         await page.getByRole('main').locator('details').evaluateAll(all => all.forEach(d => { (d as HTMLDetailsElement).open = false; }));

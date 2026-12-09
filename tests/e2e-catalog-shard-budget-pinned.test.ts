@@ -66,7 +66,8 @@ test('unit:e2e-catalog-pinned — catalogHosts gives a remote shard a budget, re
     const payload = command === 'sh' ? /printf '%s' '([^']+)'/.exec(args[1] ?? '') : null;
     if (payload) {
       const body = JSON.parse(payload[1]!) as { argv: string[]; nonce?: string };
-      sent.push({ budgetMs: Number(body.argv[6]), killMs: options?.timeoutMs ?? Infinity });
+      // GY-5559: the request's argv starts with the repository the trial hands the container, so the budget is read where the shard reads it: after its records file.
+      sent.push({ budgetMs: Number(body.argv[body.argv.indexOf('{records}') + 1]), killMs: options?.timeoutMs ?? Infinity });
       const record = JSON.stringify({ proof: 'e2e:alpha', case: 'alpha', executed: 1, failed: 0 });
       return body.nonce ? `mainworks-verdict:${body.nonce} ${JSON.stringify({ status: 0, records: `${record}\n` })}\n` : '';
     }

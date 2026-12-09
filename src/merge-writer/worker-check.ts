@@ -45,7 +45,7 @@ const sleep = (ms: number) => new Promise(done => setTimeout(done, ms));
 
 export async function runBuilderTrial(input: { root: string; base: string; baseBranch: string; head: string; work: Pick<Work, 'key' | 'criteria'>;
   trial?: typeof runMergeTrial; slots?: string; pollMs?: number; onWait?: (line: string) => void; onHost?: (host?: string) => void;
-  trialCap?: number | null | (() => number | null) }): Promise<BuilderTrialResult> {
+  trialCap?: number | null | (() => number | null); /** GY-5555: aborted when the item closes or its lease ends: the check stops and frees its slots. */ signal?: AbortSignal }): Promise<BuilderTrialResult> {
   const { root, head, work } = input, directory = input.slots ?? heavyJobsDirectory(), label = `builder trial check ${work.key}`;
   if (!readMachines(directory)?.some(machine => !machine.local)) throw new Error('check trial runs only on a build machine, and this install has none');
   const deadline = Date.now() + workerVerificationTimeoutMs;
@@ -64,6 +64,7 @@ export async function runBuilderTrial(input: { root: string; base: string; baseB
   const take = async (host?: string) => {
     let taken = await tryTakeIdleHostTrialSlot(directory, label, setting(projectVariable), { trialCap: readCap(), onReason: notify, host });
     while (!taken) {
+      input.signal?.throwIfAborted();
       if (Date.now() >= deadline) throw new Error('No build machine was free for 55 minutes: run check trial again later');
       await sleep(input.pollMs ?? 15_000);
       taken = await tryTakeIdleHostTrialSlot(directory, label, setting(projectVariable), { trialCap: readCap(), onReason: notify, host });
@@ -73,6 +74,7 @@ export async function runBuilderTrial(input: { root: string; base: string; baseB
     if (resumed) input.onWait?.(`running on ${taken.host}`);
     return taken;
   };
+  input.signal?.throwIfAborted();
   let held: Awaited<ReturnType<typeof take>> | null = await take();
   const host = held.host;
   input.onHost?.(host);
@@ -84,7 +86,7 @@ export async function runBuilderTrial(input: { root: string; base: string; baseB
     const { baseTip, changedFiles } = await headChanges(root, input.baseBranch, head), proofs = criterionProofs(work), timeoutMs = Math.max(60_000, deadline - Date.now());
     // The deadline also ends any wait for this machine's slot, so the run never outlives its request holding the build machine.
     const run = await (input.trial ?? runMergeTrial)({
-      root, base: input.base, mergeSha: head, baseTip, changedFiles, timeoutMs, signal: AbortSignal.timeout(timeoutMs), key: work.key, retries: 0, secretScan: false,
+      root, base: input.base, mergeSha: head, baseTip, changedFiles, timeoutMs, signal: AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(input.signal ? [input.signal] : [])]), key: work.key, retries: 0, secretScan: false,
       hidden: trialHiddenPaths(undefined), localSlot: label, trialHost: host, slotsDirectory: directory, keepGoing: true, yieldHost, attribute: false,
       proofs, e2eProofs: e2eProofsOf(work), checkProofs: checkProofsOf(work), proofFiles: [],
       discoverProofFiles: options => proofTestFiles(defaultChildRun, root, head, proofs, options),
@@ -96,5 +98,5 @@ export async function runBuilderTrial(input: { root: string; base: string; baseB
         .map(entry => `e2e case ${entry.case}: ${entry.missing ? `the head has no e2e/cases/${entry.case}.json` : entry.failingStep ?? 'it did not run'}`),
     ];
     return { head, host, passed: failures.length === 0, failures, output: run.logTail };
-  } finally { held?.release(); }
+  } catch (error) { throw input.signal?.aborted ? input.signal.reason : error; } finally { held?.release(); }
 }

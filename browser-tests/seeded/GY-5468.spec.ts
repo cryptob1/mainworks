@@ -26,7 +26,7 @@ async function expectUncovered(page: Page, id: string, width: number, parts: Loc
 }
 
 for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
-  test(`e2e:pages-seeded-review — the opened fault list closes on a tap and covers no page's heading, fact or Lead's velocity line at ${viewport.width} px`, async ({ page }) => {
+  test(`e2e:pages-seeded-review — the opened fault list closes on a tap and covers no page's heading or fact at ${viewport.width} px`, async ({ page }) => {
     test.setTimeout(180_000);
     await page.clock.setFixedTime(new Date(NOW));
     await page.routeWebSocket(/\/api\/terminal/, () => {});
@@ -40,10 +40,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await open(page, id);
       const fact = id === 'home' ? page.getByRole('region', { name: 'Changes by state' }) : page.locator('main .page-fact').first();
       const parts = [page.getByRole('main').getByRole('heading', { level: 1 }).first(), fact];
-      if (id === 'lead') {
-        await expect(page.locator('[data-goal-velocity]'), `lead shows goal velocity at ${viewport.width} px`).toBeVisible({ timeout: 15_000 });
-        parts.push(page.locator('[data-goal-velocity]'));
-      }
       await expectUncovered(page, id, viewport.width, parts);
     }
   });

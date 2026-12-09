@@ -277,6 +277,16 @@ export function activeLease(work: Work, actor: Principal, epoch: number, now: Da
 }
 
 /**
+ * GY-5555: why a Builder trial check for `key` at lease `epoch` must not start or keep running, in one line naming the item
+ * and its state; null while that lease lives. `work` absent means the item left the open work, as a closed item does.
+ */
+export function trialCheckStop(key: string, work: Pick<Work, 'stage' | 'lease' | 'closure'> | undefined, epoch: number): string | null {
+  if (!work || work.stage === 'done') return `${key} is ${work?.closure ? `closed as ${work.closure.kind}` : 'closed'}: its trial check does not run`;
+  if (work.lease?.epoch !== epoch) return `${key}'s lease epoch ${epoch} has ended: its trial check does not run`;
+  return null;
+}
+
+/**
  * GY-3280: when the standing blocker was recorded, in ms — its own `blockedAt` stamp, else the end
  * of the attempt that recorded it (a worker's `blocked` report ends its attempt in the same
  * transaction, so the two instants are one). Null with no blocker or nothing recorded: a blocker
