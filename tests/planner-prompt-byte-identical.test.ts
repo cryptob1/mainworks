@@ -7,7 +7,7 @@ import { parsePlannerDrafts, plannerPrompt, recentlyClosedDrafts, recentlyDelive
 import type { FlowNumbers } from '../src/flow-numbers.js';
 import type { Work } from '../src/model/work.js';
 
-// GY-4322: planner.ts shrank with no behaviour change; the rendered prompt for the same inputs stays byte-identical.
+// GY-4322: planner.ts shrank with no behaviour change; the rendered prompt for the same inputs stays byte-identical (GY-5603 changed the flow line).
 const now = Date.parse('2026-11-29T18:00:00Z');
 const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
 const brief = ['## Problem', 'Idle line.', '', '## Current bets', '- Bet A', '- Bet B', '', '## Open questions', '- Q1'].join('\n');
@@ -19,7 +19,7 @@ const flow = (hours: number): FlowNumbers => ({
     { check: 'tests/red.test.ts', count: 3, lastFailedAt: ago(90), assertion: 'boom', newest: { key: 'GY-1', head: 'h1', base: 'b1' } } as unknown as FlowNumbers['trialFailures'][number],
     { check: 'tests/only.test.ts', count: 1, lastFailedAt: ago(5) } as unknown as FlowNumbers['trialFailures'][number],
   ],
-  trials: 8, flaky: 2, flakyRate: 0.25, reverts: 1, revertRate: 0.125,
+  flaky: 2, flakyRate: 0.25, reverts: 1, revertRate: 0.125,
 });
 const main = bootstrapGate('owner/repo', 'a'.repeat(40));
 main.diagnosticsAt = ago(180);

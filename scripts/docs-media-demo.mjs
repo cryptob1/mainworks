@@ -408,7 +408,6 @@ export function buildDemoState(heroPhase = 'static') {
       goalChainLeadMinutes: 190,
       attemptsPerHour: 3.4,
       firstPassYield: 0.74,
-      trials: 19,
       flakyRate: 0.05,
       revertRate: 0.0,
       stations: {

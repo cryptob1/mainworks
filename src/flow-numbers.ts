@@ -74,7 +74,7 @@ export interface FlowNumbers {
   flakyChecks: CheckCount[];
   /** GY-3867: the five test files that most often failed a trial without passing on rerun or failing on the base, likewise. */
   trialFailures: CheckCount[];
-  trials: number; flaky: number; flakyRate: number | null;
+  flaky: number; flakyRate: number | null;
   reverts: number; revertRate: number | null;
   /** GY-4334: share (0..1) of readings in the window with fewer than 4 ready items and free builder slots; null when no reading falls in the window. */
   starvedShare?: number | null;
@@ -305,7 +305,7 @@ export function flowNumbers(items: readonly FlowItem[], hours: number, now: numb
     hours, unchangedBaseFailures, attempts: ended.length, attemptsPerHour: ended.length / hours, merges, mergesPerHour: merges / hours, reactiveMerges: reactiveMerged.length,
     firstPassYield: ratio(ended.filter(outcome => outcome.merged).length, ended.length), rework, reviewReasons, leadReasons, endings, flakyChecks, trialFailures, stations,
     filingToLive, mergeToLive, smallFixToLive, notYetLive,
-    trials: trials.length, flaky, flakyRate: ratio(flaky, trials.length), reverts, revertRate: ratio(reverts, merges),
+    flaky, flakyRate: ratio(flaky, trials.length), reverts, revertRate: ratio(reverts, merges),
     leadLoad: leadLoad(leadLoadReadings, hours, now),
   };
 }

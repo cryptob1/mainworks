@@ -43,7 +43,7 @@ test('unit:flow-numbers — a first-time merge, a twice-reworked merge, an aband
   assert.equal(flow.mergesPerHour, 0.5);
   assert.equal(flow.firstPassYield, 0.5);
   assert.deepEqual(flow.rework, { review: 1, 'product review': 0, 'merge trial': 1, acceptance: 0, 'base moved': 0, 'red base': 0, lead: 0 });
-  assert.deepEqual({ trials: flow.trials, flaky: flow.flaky, flakyRate: flow.flakyRate }, { trials: 4, flaky: 1, flakyRate: 0.25 });
+  assert.deepEqual({ flaky: flow.flaky, flakyRate: flow.flakyRate }, { flaky: 1, flakyRate: 0.25 });
   assert.deepEqual({ reverts: flow.reverts, revertRate: flow.revertRate }, { reverts: 1, revertRate: 1 / 3 });
   // Review: GY-1 20 min, GY-2 10 min, GY-5 120 min and still there, so it is the oldest.
   assert.deepEqual(flow.stations.review, { median: 20, p90: 120, samples: 3, oldest: { key: 'GY-5', title: 'Waiting', minutes: 120, waiting: true } });
@@ -71,7 +71,7 @@ test('unit:flow-numbers — a trial is flaky when the rerun passed or its own re
     // c: its trial of h3 passed; reworked to h4, which was held for the red base without a trial of its own.
     row('c', 'merge.trial', 50, { head: 'h3', duration_ms: 600_000 }), row('c', 'merge.intent', 50), row('c', 'merge.refused', 30, { head: 'h4', reason: red })]);
   const flow = flowNumbers(items, 6, now);
-  assert.deepEqual({ trials: flow.trials, flaky: flow.flaky }, { trials: 3, flaky: 2 });
+  assert.deepEqual({ flaky: flow.flaky, flakyRate: flow.flakyRate }, { flaky: 2, flakyRate: 2 / 3 });
   assert.deepEqual(items.map(item => item.events.filter(event => event.flaky).length), [1, 1, 0]);
   assert.equal(flow.stations['merge trial']?.median, 10);
 });
