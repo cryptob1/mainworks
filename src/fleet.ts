@@ -201,6 +201,11 @@ export async function checkAccountLive(account: FleetAccount, runtime: FleetRunt
   if (pending) return pending;
   const running = (async () => {
     const now = probe.now?.() ?? Date.now();
+    // GY-5571: a broken account held to a time (OpenCode's free-usage notice) gets no live request before then, whoever asks — the loop or the caretaker's probe.
+    if (account.quota.state === 'broken' && account.quota.resetsAt && Date.parse(account.quota.resetsAt) > now) {
+      const { source: _source, observedAt: _at, observedBy: _by, ...held } = account.quota;
+      return held;
+    }
     const loginHome = liveCheckLoginHome(account, runtime, home);
     const target: FleetLaunchAccount = { name: account.name, kind: runtime.launch.kind, home, key: account.credential.key,
       ...(loginHome ? { loginHome } : {}),

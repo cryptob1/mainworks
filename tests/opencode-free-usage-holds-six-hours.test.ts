@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { nextLiveCheck, observeAccount } from '../src/fleet.js';
+import { nextLiveCheck, observeAccount, probeRegistryAccount } from '../src/fleet.js';
 import { recordObservedExhaustion } from '../src/master/environments.js';
 import type { MasterConfig } from '../src/master/profiles.js';
 import { detectRuntimeExhaustion } from '../src/master/runtime-prompt.js';
@@ -50,11 +50,18 @@ test('unit:opencode-free-usage-holds-six-hours — a Builder ending on the free-
     clock = at;
     const read = await observeAccount(held, runtime, { now: () => at, smoke: noSmoke }, mem.current().accounts, modelId);
     assert.equal(read.quota.state, 'broken', `still held at ${iso(at)}, with no live check`);
+    // The caretaker's `caretaker registry account probe NAME` (src/master/caretaker.ts) asks through probeRegistryAccount: it too waits out the hold.
+    const probed = await probeRegistryAccount(mem.current(), held, runtime, { now: () => at, smoke: noSmoke });
+    assert.equal(probed.state, 'broken', `the caretaker's probe makes no live request at ${iso(at)}`);
+    assert.equal(probed.resetsAt, iso(now + sixHours));
     for (const role of ['worker', 'reviewer', 'producer'] as const) {
       const choice = chooseSession(mem.current(), { role, host: 'host', work: `GY-${role}` }, at);
       assert.equal(choice.account?.name, 'opencode-c', `${role} launches on the next account at ${iso(at)}`);
     }
   }
+  // At the hold's end the next live check runs, and a pass frees the account.
+  const freed = await probeRegistryAccount(mem.current(), held, runtime, { now: () => now + sixHours, smoke: async () => ({ ok: true, output: 'OK' }) });
+  assert.equal(freed.state, 'available', 'the check after the hold runs and a pass frees the account');
   const fleet = fleetView(mem.current(), now), shown = fleet.accounts.find(account => account.name === 'opencode-b')!;
   assert.equal(shown.quota, 'broken');
   assert.notEqual(accountStatus(shown, fleet, now).chip, 'spent');
