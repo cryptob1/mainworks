@@ -8,6 +8,7 @@ import { execFile } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { legacyPrefix } from '../bin/legacy-names.mjs';
 import { checkoutRelease } from '../src/release.js';
 import { resolveTarget } from '../src/cli/upgrade.js';
 import { withEnv } from './helpers/env.js';
@@ -47,7 +48,7 @@ test('unit:checkout-release-reads-dated-tags-only — checkoutRelease asks git f
   // Through the real entrypoint: a CLI start names the checkout it runs from the same way and lists no other tags.
   const trace = join(await temporaryDirectory('git-trace'), 'trace.log');
   const env = { ...process.env, GIT_TRACE: trace } as Record<string, string | undefined>;
-  for (const name of ['MAINWORKS_URL', 'MAINWORKS_TOKEN']) delete env[name];
+  for (const name of ['MAINWORKS_URL', `${legacyPrefix}_URL`, 'MAINWORKS_TOKEN', `${legacyPrefix}_TOKEN`]) delete env[name];
   const { stdout } = await promisify(execFile)(process.execPath, [launcher, 'version', '--json'], { cwd: root, env });
   const own = checkoutRelease(resolve('.'));
   assert.deepEqual(JSON.parse(stdout), { cli: { version: own.version, commit: own.revision }, server: null }, 'the version this checkout of Mainworks is');
