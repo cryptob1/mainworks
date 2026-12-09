@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { rm, symlink } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { temporaryDirectory } from '../tests/helpers/temp-dirs';
-import { firstDashboardLoad, signIn, openLivePlane, signInWithLink } from './signed-in';
+import { firstDashboardLoad, signIn, openLivePlane, openPlace, signInWithLink } from './signed-in';
 import { serveXterm } from './xterm';
 import { openSetting } from './settings-row';
 
@@ -85,7 +85,7 @@ test('e2e:lead-conversation-above-fold', async ({ browser }, info) => {
       }
       await page.screenshot({ path: info.outputPath(`lead-conversation-${width}.png`) });
       for (const place of ['overview', 'work', 'milestones', 'delivery', 'lead', 'settings']) {
-        await page.locator(`[data-nav="${place}"]`).click();
+        await openPlace(page, place[0]!.toUpperCase() + place.slice(1));
         await expect(page.locator(`[data-nav="${place}"]`)).toHaveAttribute('aria-current', 'page');
         await expect(page.locator('.main-top-bar .caretaker-pill')).toHaveCount(1);
         await aboveFold(page.locator('.main-top-bar .caretaker-pill'));

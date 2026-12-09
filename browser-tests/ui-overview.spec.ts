@@ -19,7 +19,7 @@ test('e2e:ui-overview — real Overview opens state details and unfinished onboa
       await page.getByRole('button', { name: new RegExp(`^0 ${label}$`) }).click();
       await expect(page.getByRole('region', { name: 'Details', exact: true })).toContainText(label);
     }
-    await page.locator('.overview-more summary').click();
+    await page.getByRole('region', { name: 'Details', exact: true }).getByRole('button', { name: 'Close', exact: true }).click(); // GY-5362: Close shuts the open list.
     await expect(page.getByRole('region', { name: 'Details', exact: true })).toHaveCount(0);
     await page.route('**/api/work-snapshot?view=closed&unreleased=1', route => route.fulfill({ status: 503, json: { error: 'History unavailable' } }));
     await page.getByRole('button', { name: '0 Awaiting release', exact: true }).click();
@@ -132,8 +132,6 @@ test('e2e:ui-overview — full workload, operator and viewer controls, failure a
         await expect(page.getByRole('heading', { name: heading, exact: true, level: 1 })).toBeVisible();
         if (href === '#product') await expect(page.getByRole('tabpanel', { name: 'Product', exact: true })).toBeVisible();
         await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview', exact: true }).click();
-        const disclosure = page.locator('.overview-more');
-        if ((await disclosure.getAttribute('open')) === null) await disclosure.locator('summary').click();
         await page.getByRole('button', { name: 'Manager guide', exact: true }).click();
       }
       await page.getByRole('button', { name: 'Got it', exact: true }).click();
@@ -141,7 +139,6 @@ test('e2e:ui-overview — full workload, operator and viewer controls, failure a
       await page.getByRole('region', { name: 'Human decisions', exact: true }).getByRole('button').click();
       await expect(page.getByRole('heading', { name: 'Needs you', exact: true, level: 1 })).toBeVisible();
       await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview', exact: true }).click();
-      await page.locator('.overview-more summary').click();
       await page.getByRole('button', { name: 'Work lists', exact: true }).click();
       await expect(page.getByRole('region', { name: 'Details', exact: true }).locator('.overview-items > li')).toHaveCount(5);
       await page.getByRole('button', { name: 'Show 26 more', exact: true }).click();
@@ -150,7 +147,6 @@ test('e2e:ui-overview — full workload, operator and viewer controls, failure a
       await page.getByRole('button', { name: 'View active work', exact: true }).click();
       await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible();
       await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview', exact: true }).click();
-      await page.locator('.overview-more summary').click();
       await page.getByRole('button', { name: 'Work lists', exact: true }).click();
       await page.getByRole('button', { name: 'Open blocked work', exact: true }).click();
       await expect(page).toHaveURL(/filter=blocked#work/);
@@ -186,7 +182,7 @@ test('e2e:ui-overview — full workload, operator and viewer controls, failure a
       await page.screenshot({ path: testInfo.outputPath(`overview-failed-read-${width}.png`), fullPage: true });
     }
     await page.unroute('**/api/work-snapshot?view=closed&unreleased=1');
-    await page.locator('.overview-more summary').click();
+    await page.getByRole('region', { name: 'Details', exact: true }).getByRole('button', { name: 'Close', exact: true }).click(); // GY-5362: Close shuts the open list.
     await page.getByRole('button', { name: /^3999 Awaiting release$/ }).click();
     await expect(page.getByRole('region', { name: 'Details', exact: true })).toContainText('Delivered change');
   } finally { await plane.close(); }
@@ -253,7 +249,6 @@ for (const role of ['admin', 'reader'] as const) test(`e2e:ui-overview — onboa
   const token = role === 'admin' ? 'test-human-operator' : 'test-viewer';
   const onboarding = async () => {
     await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview', exact: true }).click();
-    await page.locator('.overview-more summary').click();
     await page.getByRole('button', { name: 'Onboarding', exact: true }).click();
   };
   // GY-5135: a recheck reads the snapshot, status and board together, and the page changes only once all
@@ -269,7 +264,6 @@ for (const role of ['admin', 'reader'] as const) test(`e2e:ui-overview — onboa
     await signIn(page, '#overview', token);
     await page.clock.install();
     await page.clock.pauseAt(new Date(Date.now() + 1000));
-    await page.locator('.overview-more summary').click();
     await page.getByRole('button', { name: 'Onboarding', exact: true }).click();
     await expect(page.locator('[data-first-run-step]')).toHaveAttribute('data-first-run-step', '1');
     await page.locator('[data-terminal-equivalent] summary').click();
@@ -392,7 +386,6 @@ test('e2e:ui-overview — diagnostic change, Lead and recovery links open for bo
       }
       await signIn(page, '#overview', token);
       await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview', exact: true }).click();
-      await page.locator('.overview-more summary').click();
       await page.getByRole('button', { name: 'Incidents and health' }).click();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     };

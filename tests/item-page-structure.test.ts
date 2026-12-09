@@ -97,17 +97,17 @@ test('unit:item-page-sections — the plate leads with the why sentence, the evi
   assert.match(left, /<section class="left-step" aria-label="Testing, review, merge state"><h3>Testing, review, merge <small>\u00b7 cleared by Reviewer agent<\/small><\/h3>/);
   assert.equal(left.match(/<li>/g)?.length, 5, 'one line per unmet requirement');
 
-  // Requirements: one line per criterion with a met or pending mark; the full text on expand.
+  // Requirements: one line per criterion with a met or pending mark and its whole text, no fold to open (GY-5362).
   const requirements = html.slice(html.indexOf('aria-label="Requirements"'), html.indexOf('aria-label="Activity"'));
-  assert.equal(requirements.match(/<details class="criterion-full"><summary><span class="criterion-mark" title="Pending">○<\/span> <span class="criterion-line"><span class="mono">AC-\d<\/span> ·/g)?.length, 2, 'each criterion once, marked pending');
-  for (const ac of item.criteria) assert.ok(requirements.includes(`<p>${escape(ac.text)}</p></details>`), `${ac.id}: full text behind its line`);
-  // GY-4955: the criteria read in the Details tab itself, two clicks from the Work row, the description folded above them; each criterion's full text folds again.
+  assert.equal(requirements.match(/<p class="criterion-full"><span class="criterion-mark" title="Pending">○<\/span> <span class="criterion-line"><span class="mono">AC-\d<\/span> ·/g)?.length, 2, 'each criterion once, marked pending');
+  for (const ac of item.criteria) assert.ok(requirements.includes(`<span class="criterion-text">${escape(ac.text)}</span>`), `${ac.id}: its whole text on its line`);
+  assert.doesNotMatch(requirements, /<details/, 'no criterion folds');
+  // GY-4955: the criteria read in the Details tab itself, two clicks from the Work row, the description folded above them.
   assert.match(requirements, /^aria-label="Requirements"><h2>Requirements <small>/);
   assert.match(html, /<section class="panel item-details-fold" aria-label="Description and criteria"><details class="item-description-fold"><summary>Description<\/summary>[\s\S]*<section class="requirements" aria-label="Requirements">/);
-  // What a reader sees once the Details tab is chosen: each criterion's line, its full text still folded.
+  // What a reader sees once the Details tab is chosen: each criterion whole, with no fold to open (GY-5362).
   const shown = visibleWords(html.replaceAll(' hidden=""', '')).join(' ');
-  assert.match(shown, /AC-1 The item page below its plate folds its sections in a fixed order\. unit:item-page-sections pending/, 'one line: the id, the first sentence, capped');
-  assert.doesNotMatch(shown, /A test renders a real-shaped item mid-review/, 'the rest waits for the expand');
+  assert.match(shown, /AC-1 The item page below its plate folds its sections in a fixed order\. A test renders a real-shaped item mid-review and asserts the section order\. unit:item-page-sections pending/, 'the id and the whole criterion');
   // A criterion whose every proof passed is marked met (GY-16 in the fixture: two of its three proofs passed).
   const proven = all.find(entry => entry.key === 'GY-16')!;
   const marks = [...page(proven, all).matchAll(/<span class="criterion-mark" title="(Met|Pending)">[✓○]<\/span> <span class="criterion-line"><span class="mono">(AC-\d)<\/span>/g)].map(match => `${match[2]} ${match[1]}`);

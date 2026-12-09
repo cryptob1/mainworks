@@ -46,29 +46,33 @@ async function checkReadable(page: Page, sha: string, at: Date) {
   expect(title).toContain(exact);
 }
 
-/** The label's box: in the viewport's bottom-left corner — on a phone just above the bottom navigation — clear of every visible control and of the Lead's terminal. */
-async function checkCorner(page: Page) {
+/** GY-5362: the label sits in the account menu, never pinned over the page: closed, it shows nowhere; opened, it flows inside the menu, fits the window and covers no control. */
+async function checkInMenu(page: Page, sha: string, at: Date) {
   const label = page.locator('.version-label');
-  await expect(label).toBeVisible();
+  await expect(label).toBeHidden();
+  const menu = page.locator('details.account-menu');
+  await menu.locator('summary').click();
+  await expect(menu.locator('.account-menu-panel .version-label')).toBeVisible();
   const placement = await label.evaluate(node => {
     const box = node.getBoundingClientRect();
-    const hits = (other: DOMRect) => other.width > 0 && other.height > 0 && other.left < box.right && other.right > box.left && other.top < box.bottom && other.bottom > box.top;
-    const controls = [...document.querySelectorAll('button, a[href], input, textarea, select, [role=button], [tabindex]:not([tabindex="-1"]), .live-terminal, .terminal-host')]
-      .filter(other => other !== node && hits(other.getBoundingClientRect()))
+    const controls = [...document.querySelectorAll('.account-menu-panel button, .account-menu-panel a[href], .account-menu-panel input, .account-menu-panel [tabindex]:not([tabindex="-1"])')]
+      .filter(other => !other.contains(node) && (() => { const r = other.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.left < box.right && r.right > box.left && r.top < box.bottom && r.bottom > box.top; })())
       .map(other => other.outerHTML.slice(0, 120));
-    const nav = document.querySelector('.shell-body>.main-nav')!.getBoundingClientRect();
-    return { left: box.left, right: box.right, width: box.width, bottom: window.innerHeight - box.bottom, aboveNav: nav.top - box.bottom, controls };
+    return { position: getComputedStyle(node).position, left: box.left, right: box.right, top: box.top, bottom: box.bottom, controls };
   });
-  expect(placement.left).toBeLessThanOrEqual(1);
+  expect(placement.position).not.toBe('fixed');
+  expect(placement.left).toBeGreaterThanOrEqual(0);
   expect(placement.right).toBeLessThanOrEqual(page.viewportSize()!.width);
+  expect(placement.top).toBeGreaterThanOrEqual(0);
+  expect(placement.bottom).toBeLessThanOrEqual(page.viewportSize()!.height);
   expect(placement.controls).toEqual([]);
-  // On a laptop it wraps inside the sidebar's width; on a phone it is one line across the gutter above the bar.
-  if (page.viewportSize()!.width > 575) { expect(Math.abs(placement.bottom)).toBeLessThanOrEqual(1); expect(placement.width).toBeLessThan(page.viewportSize()!.width / 2); }
-  else { expect(placement.aboveNav).toBeGreaterThanOrEqual(0); expect(placement.aboveNav).toBeLessThanOrEqual(8); }
+  await checkReadable(page, sha, at);
+  await menu.locator('summary').click();
+  await expect(label).toBeHidden();
 }
 
 for (const viewport of [{ width: 1280, height: 800 }, { width: 380, height: 844 }]) {
-  test(`e2e:dashboard-version-label — the label names the served commit and when it was updated, readable bottom-left at ${viewport.width} px, and lights up on a new deploy`, async ({ browser }) => {
+  test(`e2e:dashboard-version-label — the label names the served commit and when it was updated, readable in the account menu at ${viewport.width} px, and lights up on a new deploy`, async ({ browser }) => {
     test.setTimeout(120_000);
     const database = await signInDatabase();
     const site = await temporaryDirectory('version-label');
@@ -86,8 +90,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 380, height: 844 
       await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible(settled);
       const label = page.locator('.version-label');
       await expect(label).toHaveText(new RegExp(`^${PRODUCT_NAME} ${first.slice(0, 7)} · Updated [56]m ago$`), settled);
-      await checkReadable(page, first, deployedAt);
-      await checkCorner(page);
+      await checkInMenu(page, first, deployedAt);
       const calm = await label.evaluate(node => getComputedStyle(node).color);
 
       // The Lead page's live session.
@@ -95,7 +98,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 380, height: 844 
       await page.getByRole('tab', { name: 'Live session' }).click();
       await expect(page.locator('.xterm-rows')).toContainText('screen of w1:master', settled);
       await expect(label).toHaveText(new RegExp(`${first.slice(0, 7)} · Updated [56]m ago$`));
-      await checkCorner(page);
+      await checkInMenu(page, first, deployedAt);
 
       // A deploy: the plane restarts at a new commit on the same port; the label follows on the page's own poll, with no reload, and stands out.
       await http.close();
@@ -105,8 +108,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 380, height: 844 
       await expect(label).toHaveText(`${PRODUCT_NAME} ${second.slice(0, 7)} · Updated just now`, follows);
       await expect(label).toHaveClass(/\bfresh\b/);
       expect(await label.evaluate(node => getComputedStyle(node).color)).not.toBe(calm);
-      await checkReadable(page, second, redeployedAt);
-      await checkCorner(page);
+      await checkInMenu(page, second, redeployedAt);
       expect(await page.evaluate(() => performance.getEntriesByType('navigation').length)).toBe(1);
     } finally { await page.close(); await http.close(); await database.close(); }
   });

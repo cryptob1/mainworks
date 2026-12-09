@@ -140,3 +140,13 @@ export async function signInWithLink(page: Page, url: string, hash = 'work', tok
   const { code } = await res.json() as { code: string };
   await page.goto(`/#sign-in=${code}${hash ? `&${hash}` : ''}`);
 }
+
+/** GY-5362: open a destination as a person does: its link in the main navigation, or on a phone, where the bottom bar holds five, from the account menu. */
+export async function openPlace(page: Page, label: string) {
+  const nav = page.getByRole('navigation', { name: 'Main' }), link = nav.getByRole('link', { name: new RegExp(`^${label}(\\s+\\d+)?$`) });
+  // The bar first, so a page still loading is not read as a phone's.
+  await expect(nav.getByRole('link').first()).toBeVisible({ timeout: 15_000 });
+  if (await link.isVisible()) return link.click();
+  await page.locator('details.account-menu > summary').click();
+  await page.getByRole('navigation', { name: 'More places' }).getByRole('link', { name: label, exact: true }).click();
+}

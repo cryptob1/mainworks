@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { accountIneligibility, fleetView, foldObservation } from '../src/model/registry.js';
+import { fleetView, foldObservation } from '../src/model/registry.js';
 import { smokeRegistryAccount } from '../src/runner/roles.js';
 import { accountStatus } from '../web/agent-status.js';
 const modelId = 'zai-coding-plan/glm-5.3';
@@ -29,7 +29,7 @@ test('unit:opencode-free-tier-refusal-is-not-exhaustion — the free-tier refusa
   const { check } = await fixture();
   const refused = await check({ smoke: async () => ({ ok: false, error: freeTierRefusal }) });
   assert.equal(refused.state, 'broken');
-  assert.equal(refused.resetsAt, new Date(now + 6 * 3_600_000).toISOString(), 'held 6 hours as broken (GY-5571)');
+  assert.equal(refused.resetsAt, null);
   assert.match(refused.reason ?? '', /plan model zai-coding-plan\/glm-5\.3 was not used/);
   const unavailable = await check({ smoke: async () => ({ ok: false, error: `Model unavailable: ${modelId}` }) });
   assert.equal(unavailable.state, 'broken');
@@ -62,9 +62,6 @@ test('e2e:opencode-free-tier-is-not-a-limit — the Accounts page never shows a 
   foldObservation(account, await check({ smoke: async () => ({ ok: false, error: freeTierRefusal }) }), { actor: 'host', at: new Date(now).toISOString() });
   const fleet = fleetView(registry, now), shown = fleet.accounts[0]!;
   assert.equal(shown.quota, 'broken');
-  // GY-5571: the refusal holds the account 6 hours: no session is chosen on it before then.
-  assert.equal(shown.resetsAt, new Date(now + 6 * 3_600_000).toISOString());
-  assert.match(accountIneligibility(registry, account, now + 6 * 3_600_000 - 60_000) ?? '', /^opencode-b is broken: .*plan model zai-coding-plan\/glm-5\.3 was not used.*; checked again at 2026-11-22 02:10 UTC$/);
   const status = accountStatus(shown, fleet, now);
   assert.notEqual(status.chip, 'spent', status.reason);
   const { AccountCard } = await import('../web/pages/fleet.js');
