@@ -130,13 +130,13 @@ test('unit:agy-quota-notice-holds-until-reset — an AGY_ERROR that is not a lim
   assert.equal(nextLiveCheck(quota), checkedAt + accountCheckIntervalMs, 'a broken account is asked again within the 30-minute interval');
 });
 
-test('unit:agy-quota-notice-holds-until-reset — a limit notice that names no reset is held for the check interval, and an envelope with no sentence is read as before', async () => {
+test('unit:agy-quota-notice-holds-until-reset — a limit notice that names no reset is held for the check interval, an envelope with no sentence is read as before, and a login refusal inside it reads as its bare sentence', async () => {
   process.env[hostAccountsVariable] = await temporaryDirectory('agy-unnamed-host-accounts');
-  const homes = [await agyHome(), await agyHome()];
+  const homes = [await agyHome(), await agyHome(), await agyHome()];
   const registry = registryDocFixture({ runtimes: [agyRuntime()], models: [{ name: 'agy-default', id: 'gemini-3-pro' }],
     accounts: homes.map((home, index) => ({ name: `agy-${index}`, runtime: 'agy', model: 'agy-default', credential: { host, home } })),
-    roles: [{ name: 'worker', accounts: ['agy-0', 'agy-1'], concurrency: 1 }], reason: 'GY-5450 fixture', at: new Date(checkedAt - 60_000).toISOString() });
-  const live = (index: number, envelope: string) => checkAccountLive(registry.accounts[index]!, registry.runtimes[0]!, { now: () => checkedAt, smoke: async () => ({ ok: false, error: envelope }) }, 'gemini-3-pro');
+    roles: [{ name: 'worker', accounts: ['agy-0', 'agy-1', 'agy-2'], concurrency: 1 }], reason: 'GY-5450 fixture', at: new Date(checkedAt - 60_000).toISOString() });
+  const live = (index: number, output: string) => checkAccountLive(registry.accounts[index]!, registry.runtimes[0]!, { now: () => checkedAt, smoke: async () => ({ ok: false, error: output }) }, 'gemini-3-pro');
   // A spent account whose notice states no wait is a limit still: held for the check interval, its reset unknown.
   const unnamed = await live(0, 'AGY_ERROR: {"short_error":"RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits.","status":"RESOURCE_EXHAUSTED","error_code":429,"retryable":false}');
   assert.equal(unnamed.state, 'exhausted', `a limit with no stated reset is never a broken account: ${JSON.stringify(unnamed)}`);
@@ -147,4 +147,10 @@ test('unit:agy-quota-notice-holds-until-reset — a limit notice that names no r
   const silent = await live(1, 'AGY_ERROR: {"status":"INTERNAL","error_code":500,"retryable":true}');
   assert.equal(silent.state, 'broken', `an envelope with no sentence is a broken account: ${JSON.stringify(silent)}`);
   assert.equal(silent.reason, 'AGY_ERROR');
+  // agy 1.5.12 wrapped every print-mode failure in the envelope: a login refusal inside it reads as its bare sentence always has.
+  const sentence = 'UNAUTHENTICATED (code 401): Authentication required. Please log in first.';
+  const wrapped = await live(2, `AGY_ERROR: {"short_error":"${sentence}","status":"UNAUTHENTICATED","error_code":401,"retryable":false}`);
+  const bare = await live(2, 'Authentication required. Please log in first.');
+  assert.deepEqual([wrapped.loggedIn, wrapped.state, wrapped.reason], [false, 'broken', sentence], `the wrapped refusal: ${JSON.stringify(wrapped)}`);
+  assert.deepEqual([bare.loggedIn, bare.state], [wrapped.loggedIn, wrapped.state], 'signed out and broken, as the bare sentence reads');
 });
