@@ -14,7 +14,7 @@ import { emptyDaemonState } from '../src/daemon/state.js';
 import { loopConfig, loopEffects } from './helpers/loop-fixture.js';
 import { atomicPrivateWrite } from '../src/master/config.js';
 import { stateDirectory } from '../src/install/layout.js';
-import { loopUnitText } from '../src/install/loop-unit.js';
+import { loopUnitText } from '../src/install/loop-unit-files.js';
 import { userUnitDirectory } from '../src/install/units.js';
 import { bootstrapGate, gateRecordPath, writeGateRecord } from '../src/batch-gate.js';
 import { trialBuilder } from '../src/install/trial-image.js';

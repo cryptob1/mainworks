@@ -52,7 +52,7 @@ test('unit:deploy-health-expects-deployed-commit — a checkout whose HEAD anoth
 });
 
 test('unit:deploy-unit-has-own-checkout — the deploy unit names a checkout under its install\'s own directory, never the operator\'s source checkout, and two installs on one host get two', async () => {
-  const { deployUnitText } = await import('../src/install/loop-unit.js');
+  const { deployUnitText } = await import('../src/install/loop-unit-files.js');
   const home = await temporaryDirectory('deploy-unit-home'), source = await temporaryDirectory('deploy-unit-source');
   withEnv({ MAINWORKS_CONFIG_HOME: home }, () => {
     const checkouts = ['owner/one', 'owner/two'].map(repository => {

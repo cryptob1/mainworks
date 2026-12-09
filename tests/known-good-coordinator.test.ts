@@ -8,7 +8,7 @@ import { useTestStore } from './helpers/test-store.js';
 import { Store } from '../src/store.js';
 import type { ChildRun } from '../src/child-runner.js';
 import { knownGoodCli, knownGoodDirectory, knownGoodState, launcher, pinKnownGood } from '../src/master/known-good.js';
-import { loopUnitText } from '../src/install/loop-unit.js';
+import { loopUnitText } from '../src/install/loop-unit-files.js';
 import { operationsCommand } from '../src/cli/master/operations.js';
 import type { MasterSession } from '../src/cli/master/session.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
