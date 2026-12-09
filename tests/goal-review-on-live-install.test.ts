@@ -91,7 +91,7 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
   const captures: { url: string; pages: string[]; viewports: string[] }[] = [], prompts: string[] = [], lines: string[] = [];
   const held = new Set(['Quiet alerts']);
   let hold: Promise<void> | null = null, release: (() => void) | undefined, captured = () => {}, dashboardDown = false, judgeDown = false, gitDown = false, refusals = 0, refuseVerdict = false, skew = 0;
-  let answer = (prompt: string) => /"(?:Quiet alerts|Clear deploys)"/.test(prompt) ? JSON.stringify({ shortfalls: [] })
+  let answer = (prompt: string) => /"(?:Quiet alerts|Clear deploys)"/.test(prompt) ? JSON.stringify({ reading: 'Every page shows the goal live', shortfalls: [] })
     : `Reviewed.\n${JSON.stringify({ shortfalls: [{ finding, screenshot: goalShotName('map', 1280) }] })}`;
   const run: ChildRun = async (command, args) => {
     assert.equal(command, process.execPath, 'the capture is the loop\'s own child process');
@@ -240,7 +240,7 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
 
   // An hour later it is tried again without a new deploy, and with nothing short the goal is delivered.
   dashboardDown = false;
-  answer = () => JSON.stringify({ shortfalls: [] });
+  answer = () => JSON.stringify({ reading: 'Every page shows the goal live', shortfalls: [] });
   skew = 3_600_000;
   await cycle(fix);
   assert.deepEqual(launched.slice(3), [goal, goal]);
@@ -272,7 +272,7 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
   const again = other('GY-30', 'Quiet releases', commit('GY-30'));
   await insert(again);
   skew = 0;
-  answer = (prompt: string) => /"Quiet releases"/.test(prompt) ? `Reviewed.\n${JSON.stringify({ shortfalls: [{ finding: againFinding, screenshot: goalShotName('releases', 390) }] })}` : JSON.stringify({ shortfalls: [] });
+  answer = (prompt: string) => /"Quiet releases"/.test(prompt) ? `Reviewed.\n${JSON.stringify({ shortfalls: [{ finding: againFinding, screenshot: goalShotName('releases', 390) }] })}` : JSON.stringify({ reading: 'Every page shows the goal live', shortfalls: [] });
   const titled = async () => (await all()).filter(work => work.title === `Goal review: ${againFinding}`);
   refuseVerdict = true;
   await cycle(again.delivery!.mergeSha);
@@ -301,7 +301,7 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
   const late = other('GY-40', 'Late pages', commit('GY-40'));
   await insert(late);
   const lateSha = late.delivery!.mergeSha;
-  answer = () => JSON.stringify({ shortfalls: [] });
+  answer = () => JSON.stringify({ reading: 'Every page shows the goal live', shortfalls: [] });
   const loopLines: string[] = [], persisted: { served: string | null; pending: string[] }[] = [];
   let inFlight: Promise<unknown> | undefined, serving = lateSha;
   const loop = () => loopEffects({
@@ -389,7 +389,7 @@ test(`unit:goal-review-on-live-install — GY-5455: over the loop's own open-onl
     await hold;
     return JSON.stringify({ shots });
   };
-  const headless: HeadlessExec = async () => JSON.stringify({ shortfalls: [] });
+  const headless: HeadlessExec = async () => JSON.stringify({ reading: 'Every page shows the goal live', shortfalls: [] });
   const select: typeof selectAccount = async () => ({ account: { name: 'goal-review', kind: 'claude', environment: {} } as never, health: null, skipped: [], release: async () => true });
   const config = loopConfig({ url, credentialFile, cliPath: '/bin/graphyard' }), state = loopState(config);
   const snapshot = await loopRead();

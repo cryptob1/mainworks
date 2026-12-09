@@ -73,7 +73,7 @@ async function review(label: string, advance: boolean, persists: string[]) {
   const headless: HeadlessExec = async () => {
     judged++;
     const findings = judged === 1 ? [stale, lasting] : persists;
-    return JSON.stringify({ shortfalls: findings.map(finding => ({ finding: named(finding), screenshot: goalShotName(finding === stale ? 'map' : 'releases', finding === stale ? 390 : 1280) })) });
+    return JSON.stringify({ reading: 'Releases lists every deploy', shortfalls: findings.map(finding => ({ finding: named(finding), screenshot: goalShotName(finding === stale ? 'map' : 'releases', finding === stale ? 390 : 1280) })) });
   };
   const select: typeof selectAccount = async () => ({ account: { name: 'goal-review', kind: 'claude', environment: {} } as never, health: null, skipped: [], release: async () => true });
   const created: string[] = [];

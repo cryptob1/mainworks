@@ -181,7 +181,7 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
         <dt>Target</dt><dd>{target ?? 'Not set'}</dd>
         <dt>Verified live</dt><dd data-fact="verified">{tally.verifiedLive ?? 0} of {tally.total} changes</dd>
         <dt>Outcome check</dt><dd data-fact="outcome">{outcome}</dd>
-        {evidence && <dd className="goal-evidence muted" data-fact="outcome-evidence" title={evidence.reading}>{evidence.reading} · read {formatAge(evidence.at, now)} ago</dd>}
+        {evidence && <dd className="goal-evidence muted" data-fact="outcome-evidence" title={evidence.reading}>Read {formatAge(evidence.at, now)} ago: {evidence.reading}</dd>}
       </dl>
     </section>
     {seam && <GoalSeam seam={seam}/>}
