@@ -307,7 +307,7 @@ export async function launchReview(root: string, work: Work, profileName: string
               const slots = setting(slotsDirectoryVariable);
               if (slots) {
                 serveSlot = await tryTakeHeavySlot(slots, `product review ${binding.key}`, { project: setting(projectVariable), step: 'product review', host: remoteAllowed });
-                if (!serveSlot) throw new ServeTurnTakenError(`every heavy-job slot is taken, so the product review of ${binding.key} waits to serve its head`);
+                if (!serveSlot) throw new ServeTurnTakenError('every heavy-job slot is taken; it serves its head when one frees');
                 if (serveSlot.host) { host = serveSlot.host; await ensureWorktree(); }
               }
               const prepareLocalServe = async () => {

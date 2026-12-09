@@ -62,7 +62,7 @@ test(`${proof} — a product review holds one heavy-job slot from its serve's st
     const second = gatedReviewer();
     const two = await fx.insert('GY-9712', fx.commits.head);
     await assert.rejects(launchReview(fx.root, two, 'product-claude', [], now(), { run: runGitOrNode, headless: second.exec, product: true }),
-      (error: unknown) => error instanceof ServeTurnTakenError && /every heavy-job slot is taken/.test(error.message), 'with every slot taken the new review waits');
+      (error: unknown) => error instanceof ServeTurnTakenError && /every heavy-job slot is taken; it serves its head when one frees/.test(error.message), 'with every slot taken the new review waits');
     assert.equal(second.calls.length, 0, 'the waiting review started no reviewer');
     assert.equal(serves().length, 1, 'the waiting review started no serve');
 
