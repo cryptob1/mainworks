@@ -1,6 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { deflateSync } from 'node:zlib';
@@ -19,6 +18,7 @@ import { filedAndDelivered } from '../tests/helpers/merge-ledger';
 import { delivered as ledgerDelivered, insertInto, open as ledgerOpen } from '../tests/helpers/locked-read-bench';
 import { pointRepositoryRoot } from '../tests/helpers/repository-root';
 import { servedReleaseWorld } from '../tests/helpers/served-release';
+import { temporaryDirectory } from '../tests/helpers/temp-dirs';
 import { observedServing } from '../src/deploy-watch';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { runGoalReview } from '../src/goal-review';
@@ -1143,7 +1143,7 @@ test('e2e:ui-goals — GY-5430: a goal review names the reading it judged on or 
   const held = 'Signed-out accounts are held', silent = 'Quiet hosts', unread = 'Calm alerts', stale = 'Short queues';
   const reading = '0 Not logged in exits since 13:40Z; held: claude-d, opencode-a and pi-a, each kept off the line until its owner signs it in again, and no item handed to one while it was out';
   // The loop's review run itself, over the real route: pages captured as real PNGs, a judge answering as the model would.
-  const out = mkdtempSync(join(tmpdir(), 'ui-goals-evidence-'));
+  const out = await temporaryDirectory('ui-goals-evidence');
   const review = (anchor: Work, answer: string) => runGoalReview({ goal: anchor.goal!, anchor, items: [anchor], open: [] }, {
     url,
     capture: async ({ pages }) => pages.flatMap(name => goalReviewViewports.map(({ width, height }) => {
