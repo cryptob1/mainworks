@@ -50,8 +50,8 @@ test('hard math cleanup stops only run-owned master, item and headless sessions 
 
 test('hard math controlled review cleanup uses its runtime inventory and closes only owned panes',async()=>{
   const root=await temporaryDirectory('hard-math-fixture-cleanup');
-  await mkdir(join(root,'.graphyard'));
-  await writeFile(join(root,'.graphyard/reviews.json'),JSON.stringify({reviews:[{pane:'fixture-review-1'},{pane:'fixture-review-2'}]}));
+  await mkdir(join(root,'.mainworks'));
+  await writeFile(join(root,'.mainworks/reviews.json'),JSON.stringify({reviews:[{pane:'fixture-review-1'},{pane:'fixture-review-2'}]}));
   const live=new Set(['fixture-review-1','fixture-review-2','unrelated-pane']),closed:string[]=[];
   const c={root,coordinator:'fixture',fixtureRuntime:(_command:string,args:string[])=>{
     if(args[0]==='pane' && args[1]==='close') {closed.push(args[2]);live.delete(args[2]);}
@@ -116,7 +116,7 @@ test('hard math preparation cannot count as three workers; recorded runtime over
 });
 
 const syntheticReceipt=(mode:'team'|'single')=>receiptSchema.parse({
-    version:1,id:`synthetic-${mode}`,kind:'real-agent',mode,configDigest:'a'.repeat(64),graphyardCommit:'a'.repeat(40),graphyardVersion:'unit',
+    version:1,id:`synthetic-${mode}`,kind:'real-agent',mode,configDigest:'a'.repeat(64),mainworksCommit:'a'.repeat(40),mainworksVersion:'unit',
     profileVersion:'v1',profileDigest:'a'.repeat(64),generatorDigest:'a'.repeat(64),contractDigest:'a'.repeat(64),seed:1,startingCommit:'b'.repeat(40),oracleDigest:'a'.repeat(64),
     startedAt:'2026-01-01T00:00:00Z',endedAt:'2026-01-01T00:00:01Z',outcome:'FAIL',reason:'Synthetic validation input; no agents ran',
     budget:{authorization:'Synthetic validation only',maxAgentSeconds:60,maxTokens:null,maxCost:null,currency:'USD',priceSource:{url:null,date:null,reason:'Unavailable subscription allocation'}},
@@ -272,8 +272,8 @@ test('hard math real cycle cannot merge a final candidate arriving after the cer
   const {mergeWriterIdle}=await import('../src/daemon/cycle-merge-writer.js');
   const {nextToMerge}=await import('../src/merge-writer/executor.js');
   const now=()=>Date.parse('2026-01-01T00:00:00Z'),at=new Date(now()).toISOString(),head='c'.repeat(40),base='b'.repeat(40);
-  const config=loopConfig({url:'http://unused',credentialFile:'/fixture/coordinator.token',cliPath:'/bin/graphyard',repository:'scratch/hard-math',githubAppId:0,hostId:'fixture',masterAgentName:'fixture-master'});
-  const submitted=workFixture({id:'final',type:'chore',title:'Final workbench',stage:'build',epoch:1,sessions:[],criteria:[{id:'AC-1',text:'Works',proofs:['unit:workbench-contract']}],candidate:{sha:head,baseSha:base,pr:1,branch:'graphyard/gy-1-1',author:'worker'},submission:{epoch:1,pr:1},
+  const config=loopConfig({url:'http://unused',credentialFile:'/fixture/coordinator.token',cliPath:'/bin/mainworks',repository:'scratch/hard-math',githubAppId:0,hostId:'fixture',masterAgentName:'fixture-master'});
+  const submitted=workFixture({id:'final',type:'chore',title:'Final workbench',stage:'build',epoch:1,sessions:[],criteria:[{id:'AC-1',text:'Works',proofs:['unit:workbench-contract']}],candidate:{sha:head,baseSha:base,pr:1,branch:'mainworks/gy-1-1',author:'worker'},submission:{epoch:1,pr:1},
     gates:['ready','build','review'].map(name=>({name,passed:true,reasons:[]})),observation:{source:'control-plane',candidate:{sha:head,baseSha:base},files:['src/solver.mjs'],checks:[],reviews:[],merged:false,mergeSha:null,mergeable:true,baseTip:base,baseTipContained:true,at} as never}) as any;
   assert.equal(nextToMerge([submitted],{},now())?.id,'final','normal candidate is otherwise eligible before its benchmark certificate');
   const events:string[]=[];let freshReads=0;

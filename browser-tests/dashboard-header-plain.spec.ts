@@ -169,10 +169,10 @@ for (const width of [1280, 390]) {
     test.setTimeout(120_000);
     await page.setViewportSize({ width, height: 900 });
     // The checkout's declaration says how a head is served for an e2e proof, as a real one does: a fault filed carries one.
-    const root = await repository({ 'graphyard.json': JSON.stringify({ e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } }) });
+    const root = await repository({ 'mainworks.json': JSON.stringify({ e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } }) });
     // Mainworks's own install: this project's reporter identity there (what `master peer issue` mints), and a viewer whose
     // token Mainworks refuses when a filing comes with it.
-    const mainworks = await startPlane('header_plain_mainworks', { repository: 'cryptob1/graphyard', principals: [
+    const mainworks = await startPlane('header_plain_mainworks', { repository: 'cryptob1/mainworks', principals: [
       { id: 'mainworks-loop', role: 'coordinator', sessionKind: 'ai', token: bearer('mainworks-loop') },
       { id: 'fixture-shop', role: 'reporter', token: bearer('reporter') },
       { id: 'viewer', role: 'reader', sessionKind: 'human', token: bearer('viewer') },

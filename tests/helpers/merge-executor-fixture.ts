@@ -28,7 +28,7 @@ export const sha = (seed: string) => createHash('sha1').update(seed).digest('hex
 export const config = loopConfig({ run: { mergeWriter: { deployKeyFile: '/keys/deploy' } } });
 
 export const admin: Principal = { id: 'human-operator', role: 'admin', sessionKind: 'human' };
-export const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
+export const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
 export const worker: Principal = { id: 'implementer', role: 'worker' };
 export const credentials = [admin, coordinator, worker].map(principal => ({ ...principal, token: `${principal.id}-token-${'x'.repeat(32)}` }));
 export const token = (principal: Principal) => credentials.find(credential => credential.id === principal.id)!.token;
@@ -85,10 +85,10 @@ async function seedFixtureRepo(root: string, branches: readonly (readonly [numbe
     { ref: 'refs/heads/main', mark: 1, message: 'base', files: { 'README.md': '# Fixture\n' } },
     { ref: 'refs/heads/main', mark: 2, from: ':1', message: 'app', files: { 'src/app.ts': 'export const app = 1;\n' } },
     { ref: 'refs/heads/main', mark: 3, from: ':2', message: 'test', files: { 'tests/app.test.ts': "import { test } from 'node:test';\ntest('unit:app-works — the app answers', () => {});\n" } },
-    ...branches.map(([n, file]) => ({ ref: `refs/heads/graphyard/gy-${n}-1`, from: ':3', message: `change ${n}`, files: { [file]: `export const value = ${n};\n` } })),
+    ...branches.map(([n, file]) => ({ ref: `refs/heads/mainworks/gy-${n}-1`, from: ':3', message: `change ${n}`, files: { [file]: `export const value = ${n};\n` } })),
   ]);
   await gitAsync(checkoutDir, 'push', '-q', '-u', 'origin', 'main');
-  const refs = ['refs/remotes/origin/main', ...branches.map(([n]) => `refs/heads/graphyard/gy-${n}-1`)];
+  const refs = ['refs/remotes/origin/main', ...branches.map(([n]) => `refs/heads/mainworks/gy-${n}-1`)];
   const shas = (await gitAsync(checkoutDir, 'rev-parse', ...refs)).split('\n');
   const branchHeads: Record<number, string> = {};
   branches.forEach(([n], i) => { branchHeads[n] = shas[i + 1]!; });
@@ -202,7 +202,7 @@ export async function isolatedFixture(label: string, direct = false) {
     w = await ep.engine.execute(admin, 'ready', w.id, {}, randomUUID());
     const pulled = await ep.engine.pullAssignment(actor, { work: w.id }, randomUUID());
     assert.equal(pulled.assigned?.id, w.id, JSON.stringify(pulled.refused)); w = pulled.assigned!;
-    await ep.engine.execute(actor, 'workspace', w.id, { epoch: 1, host: 'test', path: `/tmp/exec-${label}-${workspace}`, branch: `graphyard/gy-${workspace}-1` }, randomUUID());
+    await ep.engine.execute(actor, 'workspace', w.id, { epoch: 1, host: 'test', path: `/tmp/exec-${label}-${workspace}`, branch: `mainworks/gy-${workspace}-1` }, randomUUID());
     const body = completionBody(['1', '--head', head], () => head);
     assert.deepEqual(body, { epoch: 1, head });
     return ep.engine.execute(actor, 'submit', w.id, body, randomUUID());

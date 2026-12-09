@@ -26,8 +26,8 @@ const start = Date.parse('2030-04-01T00:00:00Z');
 const minute = 60_000, iso = (at: number) => new Date(at).toISOString();
 const alertMinutes = 20, alertMs = alertMinutes * 60_000;
 
-const config = (run: Record<string, unknown> = {}) => loopConfig({ cliPath: '/bin/graphyard', githubAppId: undefined, run: { alertUrl: 'https://ntfy.example/yard', ...run } });
-const offConfig = loopConfig({ cliPath: '/bin/graphyard', githubAppId: undefined });
+const config = (run: Record<string, unknown> = {}) => loopConfig({ cliPath: '/bin/mainworks', githubAppId: undefined, run: { alertUrl: 'https://ntfy.example/yard', ...run } });
+const offConfig = loopConfig({ cliPath: '/bin/mainworks', githubAppId: undefined });
 
 const item = (fields: Record<string, unknown>) => workFixture({ priority: 1, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:yard'] }],
   createdAt: iso(start), updatedAt: iso(start), stageEnteredAt: iso(start), gates: undefined, sessions: [], ...fields });
@@ -38,9 +38,9 @@ const session = (fields: Partial<SessionHandle> = {}) => ({ id: 'worker-a:1', ki
 
 /** A dispatch action row with a failed launch in its history: what `waitingReason` reads. */
 const failedDispatch = (at: number, reason: string) => ({ id: 'row-1', kind: 'dispatch', work: 'w1', key: 'GY-1', inputs: { kind: 'dispatch', epoch: 0, target: 'implementation', priority: 1 },
-  gate: 'build', refusal: null, reason: 'GY-1 is ready and unassigned', binding: 'dispatch:0', requestedBy: 'graphyard', requestedAt: iso(at), state: 'pending', claim: null, attempts: 3,
-  history: [{ at: iso(at), event: 'requested', requester: 'graphyard', executor: null, result: null, reason: 'GY-1 is ready and unassigned' },
-    { at: iso(at + minute), event: 'failed', requester: 'graphyard', executor: 'loop', result: 'failed', reason }] });
+  gate: 'build', refusal: null, reason: 'GY-1 is ready and unassigned', binding: 'dispatch:0', requestedBy: 'mainworks', requestedAt: iso(at), state: 'pending', claim: null, attempts: 3,
+  history: [{ at: iso(at), event: 'requested', requester: 'mainworks', executor: null, result: null, reason: 'GY-1 is ready and unassigned' },
+    { at: iso(at + minute), event: 'failed', requester: 'mainworks', executor: 'loop', result: 'failed', reason }] });
 
 function cycle(config: MasterConfig, state: DaemonState, work: Work[], clock: number, posts: string[], webhook: (text: string) => Promise<void> = async text => { posts.push(text); }): Cycle {
   const effects = loopEffects({ alertWebhook: webhook });
@@ -213,7 +213,7 @@ test('unit:stalled-yard-alerts-operator — with no run.alertUrl the step is ine
   registry.observe({ principal: 'loop', intervalSeconds: 20, alerts: loopAlerts('off') }, new Date(start));
   assert.equal(registry.live(new Date(start))?.alerts, false, 'the control plane keeps the loop\'s alerts naming beside its presence');
   const offLine = renderToStaticMarkup(createElement(AlertsLine, { status: { setup: { alerts: false } } }));
-  assert.ok(offLine.includes('Stall alerts: off') && offLine.includes('<details') && offLine.includes('run.alertUrl') && offLine.includes('.graphyard/master.json') && offLine.includes('ntfy'), 'the dashboard says alerts are off and names the webhook URL setting');
+  assert.ok(offLine.includes('Stall alerts: off') && offLine.includes('<details') && offLine.includes('run.alertUrl') && offLine.includes('.mainworks/master.json') && offLine.includes('ntfy'), 'the dashboard says alerts are off and names the webhook URL setting');
   const onLine = renderToStaticMarkup(createElement(AlertsLine, { status: { setup: { alerts: 20 } } }));
   assert.ok(onLine.includes('Stall alerts: on (after 20 min)') && onLine.includes('hourly'), 'the dashboard says alerts are on with the stall window and hourly repeat');
   assert.ok(renderToStaticMarkup(createElement(AlertsLine, { status: {} })).includes('running master loop'), 'unknown names the running loop it needs');

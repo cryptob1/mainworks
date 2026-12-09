@@ -28,7 +28,7 @@ import { useTestStore } from './helpers/test-store.js';
 
 const proof = 'e2e:login-home-personal-shared';
 const MACHINE = 'lead-a', ACCOUNT = 'claude-a';
-const realCli = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const realCli = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const minute = 60_000, hour = 60 * minute, day = 24 * hour, start = Date.parse('2026-12-07T00:00:00Z');
 const adminToken = `owner-${'t'.repeat(40)}`, loopToken = `loop-${'t'.repeat(40)}`;
 let url = '', dir: string, bin: string, personHome: string, accountHome: string;

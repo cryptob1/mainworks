@@ -32,7 +32,7 @@ async function open(page: Page, width: number) {
           brief: {
             markdown: '## Problem\n\nStorefront checkout needs to stay fast.\n',
             updatedAt: '2026-11-13T12:00:00Z',
-            by: 'graphyard-master',
+            by: 'mainworks-master',
             history: [],
           },
         },
@@ -41,8 +41,8 @@ async function open(page: Page, width: number) {
     return route.fulfill({ json: demoAnswer(state, path, url.searchParams) });
   });
   await page.addInitScript(() => {
-    localStorage.setItem('graphyard.theme', 'daylight');
-    localStorage.setItem('graphyard-token', 'demo-token');
+    localStorage.setItem('mainworks.theme', 'daylight');
+    localStorage.setItem('mainworks-token', 'demo-token');
   });
   await page.goto('/#home');
   await expect(page.getByRole('region', { name: 'Changes by state' })).toBeVisible({ timeout: 15_000 });
@@ -87,7 +87,7 @@ for (const width of [390, 1280]) {
       document.querySelectorAll<HTMLDetailsElement>('article.guide details').forEach(fold => { fold.open = true; });
     });
     await expect(page.locator('article.guide')).toContainText('Setup prerequisites and options');
-    await expect(page.locator('article.guide')).toContainText('graphyard-master-OWNER-NAME.service');
+    await expect(page.locator('article.guide')).toContainText('mainworks-master-OWNER-NAME.service');
     const docsText = await page.locator('article.guide').innerText();
     expect(docsText).toContain('The Lead: keeps the brief, plans work and unsticks it.');
     const badMasterLines = docsText.split('\n').map(l => l.trim()).filter(l => oldPlannerName.test(l));

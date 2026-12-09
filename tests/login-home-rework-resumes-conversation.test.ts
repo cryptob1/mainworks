@@ -23,7 +23,7 @@ test('integration:login-home-rework-resumes-conversation — a custom one-shot c
     timeoutMs: 30_000, startupMs: 30_000,
     loginHome: { url: 'http://host-a:1234', host: 'host-a', tokenFile: join(dir, 'token'),
       account: 'claude-a', home: '/host-a-only/login', sessionId: 'one-shot', holder: 'host-b',
-      cliPath: resolve('bin/graphyard.mjs') },
+      cliPath: resolve('bin/mainworks.mjs') },
     exec: async (_command, args) => { words = args; return ''; },
   });
   assert.equal(started.ended?.ok, true);
@@ -79,7 +79,7 @@ if (process.argv.includes('--resume') || process.argv.includes('resume') || proc
         supervisor: [], timeoutMs: 30_000, startupMs: 30_000,
         loginHome: { url: loginHome.url, host: 'host-a', tokenFile, account: 'claude-a', home,
           homeVariable: variable!, sessionId: session ? 'rework' : 'initial', holder: session ? 'host-c' : 'host-b',
-          factory: 'owner/project', cliPath: resolve('bin/graphyard.mjs') },
+          factory: 'owner/project', cliPath: resolve('bin/mainworks.mjs') },
         exec: async (command, args, options) => {
           try {
             assert.ok(args.includes('login-home'), 'resume carries the borrowing wrapper');

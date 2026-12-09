@@ -16,7 +16,7 @@ useTestStore('host_away_not_vanished', { credentials: [{ id: 'loop', role: 'coor
 
 test('integration:host-away-not-vanished — real probes remain visible when reports stop, become stale, and recover', async t => {
   const fixture = await fakeHosts('host-away-not-vanished', [{ name: 'box' }, { name: 'other' }, { name: 'new' }]);
-  patchEnv({ PATH: `${fixture.bin}:${process.env.PATH}`, GRAPHYARD_CONFIG_HOME: `${fixture.root}/config`, GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' }, t);
+  patchEnv({ PATH: `${fixture.bin}:${process.env.PATH}`, MAINWORKS_CONFIG_HOME: `${fixture.root}/config`, MAINWORKS_PROBE_SAMPLE_SECONDS: '0' }, t);
   await main(['host', 'add', 'gy-compute@box']);
   await main(['host', 'add', 'gy-compute@other']);
   const report = async (hosts?: Awaited<ReturnType<typeof readHostReadings>>) => apiOk(url, token, 'work-snapshot', { headers: {

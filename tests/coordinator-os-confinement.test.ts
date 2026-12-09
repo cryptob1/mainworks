@@ -13,6 +13,7 @@ import { headlessConfinementWrapper, launcherCoordinatorRoot, launcherRootUndete
 import { keyringEndpointWarning, type KeyringEndpointVerdict, secretsBusEndpointProblem, secretsBusMigration, secretsBusUnjudged } from '../src/master/launch-keyring.js';
 import { expandTypedCommand, startedAtOnce } from './helpers/launch-shell.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { legacyName } from '../bin/legacy-names.mjs';
 import { gitRepo } from './helpers/git-repo.js';
 import { patchEnv } from './helpers/env.js';
 
@@ -28,9 +29,9 @@ import { patchEnv } from './helpers/env.js';
 /** A coordinator checkout with a linked assignment worktree under it, exactly as the launcher prepares them. */
 async function coordinatorFixture(base: string) {
   const { root, git: run } = await gitRepo({ root: join(base, 'coordinator'), files: { 'src/loop.ts': 'export const loop = 1;\n' } });
-  const worktree = join(root, '.graphyard', 'worktrees', 'session');
+  const worktree = join(root, '.mainworks', 'worktrees', 'session');
   mkdirSync(dirname(worktree), { recursive: true });
-  run('worktree', 'add', '-b', 'graphyard/gy-888-1', worktree, 'main');
+  run('worktree', 'add', '-b', 'mainworks/gy-888-1', worktree, 'main');
   prepareConfinedGitPaths(root);
   return { root, worktree };
 }
@@ -39,10 +40,10 @@ async function coordinatorFixture(base: string) {
 async function linkedWorktreeCoordinatorFixture(base: string) {
   const { root: main } = await gitRepo({ root: join(base, 'main'), files: { 'src/loop.ts': 'export const loop = 1;\n' } });
   const root = join(base, 'coordinator');
-  execFileSync('git', ['-C', main, 'worktree', 'add', '-b', 'graphyard/host', root, 'main'], { stdio: 'ignore' });
-  const worktree = join(root, '.graphyard', 'worktrees', 'session');
+  execFileSync('git', ['-C', main, 'worktree', 'add', '-b', 'mainworks/host', root, 'main'], { stdio: 'ignore' });
+  const worktree = join(root, '.mainworks', 'worktrees', 'session');
   mkdirSync(dirname(worktree), { recursive: true });
-  execFileSync('git', ['-C', root, 'worktree', 'add', '-b', 'graphyard/gy-957-1', worktree, 'main'], { stdio: 'ignore' });
+  execFileSync('git', ['-C', root, 'worktree', 'add', '-b', 'mainworks/gy-957-1', worktree, 'main'], { stdio: 'ignore' });
   prepareConfinedGitPaths(root);
   return { main, root, worktree };
 }
@@ -99,7 +100,7 @@ test('unit:coordinator-write-blocked-for-shell — every runtime kind launches c
   assert.ok(await coordinatorConfinementRefusal({ kind: 'codex', args: ['--sandbox', 'workspace-write'], coordinatorRoot: root, sessionDirectory: root, platform: 'win32', bwrap: 'bwrap' }), 'a codex workspace holding the checkout is refused where no mount namespace can be built');
   // A session directory that is not itself a linked worktree (a headless producer's checkout)
   // keeps the whole worktrees area writable, because it creates worktrees of its own.
-  const producerDirectory = join(root, '.graphyard', 'producer-checkout');
+  const producerDirectory = join(root, '.mainworks', 'producer-checkout');
   mkdirSync(producerDirectory, { recursive: true });
   const producer = await build('pi', [], producerDirectory);
   assert.ok(producer, 'the producer checkout launches confined');
@@ -190,8 +191,8 @@ test('unit:linked-worktree-coordinator-confined — a coordinator that is itself
   assert.equal(checkoutWorktreeAdminDirectory(root), join(gitDir, 'worktrees', 'coordinator'), 'the coordinator worktree admin resolves under the common Git directory');
   assert.equal(sessionGitAdminDirectory(worktree, root), join(gitDir, 'worktrees', 'session'), 'the session still pins its own worktree admin under the common worktrees area');
   // prepareConfinedGitPaths prepared the real common Git directory, not a path under the pointer file.
-  assert.ok(existsSync(join(gitDir, 'refs', 'heads', 'graphyard')), 'the mainworks branch namespace is prepared under the common Git directory');
-  assert.ok(existsSync(join(gitDir, 'logs', 'refs', 'heads', 'graphyard')), 'the mainworks reflog namespace is prepared under the common Git directory');
+  assert.ok(existsSync(join(gitDir, 'refs', 'heads', 'mainworks')), 'the mainworks branch namespace is prepared under the common Git directory');
+  assert.ok(existsSync(join(gitDir, 'logs', 'refs', 'heads', 'mainworks')), 'the mainworks reflog namespace is prepared under the common Git directory');
   assert.ok(existsSync(join(gitDir, 'worktrees', 'coordinator', 'FETCH_HEAD')), 'FETCH_HEAD is prepared in the coordinator worktree admin');
   const build = (kind: string, args: string[], sessionDirectory: string = worktree) =>
     coordinatorConfinement({ kind, args, coordinatorRoot: root, sessionDirectory, platform: 'linux', mountNamespaceWorks: true, bwrap: 'bwrap' });
@@ -205,7 +206,7 @@ test('unit:linked-worktree-coordinator-confined — a coordinator that is itself
   const headsIdx = wrapper.indexOf(join(gitDir, 'refs', 'heads'));
   assert.ok(headsIdx > gitIdx && wrapper[headsIdx - 1] === '--ro-bind', 'the refs outside the mainworks namespace are re-bound read-only inside it');
   assert.ok(wrapper.includes(join(gitDir, 'objects')), 'the shared object store is re-exposed writable');
-  assert.ok(wrapper.includes(join(gitDir, 'refs', 'heads', 'graphyard')), 'the shared mainworks branch namespace is re-exposed writable');
+  assert.ok(wrapper.includes(join(gitDir, 'refs', 'heads', 'mainworks')), 'the shared mainworks branch namespace is re-exposed writable');
   assert.ok(wrapper.includes(join(gitDir, 'worktrees', 'session')), 'the session pins its own worktree admin directory');
   const worktreesIdx = wrapper.indexOf(join(gitDir, 'worktrees'));
   assert.ok(worktreesIdx > gitIdx && wrapper[worktreesIdx - 1] === '--ro-bind', 'the shared worktrees area stays read-only inside the writable git directory');
@@ -240,7 +241,7 @@ test('unit:sandbox-keyring-proxy — the session bus is replaced by the keyring-
   const base = await temporaryDirectory('confinement-secrets-bus');
   const server = createServer();
   try {
-    const bus = join(base, 'bus'), proxy = join(base, 'graphyard-secrets-bus'), stale = join(base, 'stale-file');
+    const bus = join(base, 'bus'), proxy = join(base, 'mainworks-secrets-bus'), stale = join(base, 'stale-file');
     writeFileSync(bus, ''); writeFileSync(stale, '');
     await new Promise<void>(done => server.listen(proxy, done));
     const canonicalBus = realpathSync(bus);
@@ -248,9 +249,16 @@ test('unit:sandbox-keyring-proxy — the session bus is replaced by the keyring-
     assert.deepEqual(processLaunchMaskWords({ busSockets: [bus], secretsBus: join(base, 'missing') }, []), ['--ro-bind', '/dev/null', canonicalBus], 'no proxy socket keeps the bus unconnectable');
     assert.deepEqual(processLaunchMaskWords({ busSockets: [bus], secretsBus: stale }, []), ['--ro-bind', '/dev/null', canonicalBus], 'a regular file is never taken for the proxy');
     assert.deepEqual(processLaunchMaskWords({ busSockets: [bus], secretsBus: 'relative/socket' }, []), ['--ro-bind', '/dev/null', canonicalBus], 'a relative proxy path is ignored');
-    assert.equal(secretsBusPath(1000, { GRAPHYARD_SECRETS_BUS: proxy }), proxy, 'the environment names the proxy socket');
-    assert.equal(secretsBusPath(1000, { XDG_RUNTIME_DIR: '/run/user/1000' }), '/run/user/1000/graphyard-secrets-bus', 'the default lives in the runtime directory');
-    assert.equal(secretsBusPath(4242, {}), '/run/user/4242/graphyard-secrets-bus', 'without XDG_RUNTIME_DIR the default is the uid runtime directory');
+    assert.equal(secretsBusPath(1000, { MAINWORKS_SECRETS_BUS: proxy }), proxy, 'the environment names the proxy socket');
+    assert.equal(secretsBusPath(undefined, { MAINWORKS_SECRETS_BUS: proxy }), proxy, 'the environment names the proxy socket with no uid to derive a runtime directory from');
+    assert.equal(secretsBusPath(1000, { XDG_RUNTIME_DIR: '/run/user/1000' }), '/run/user/1000/mainworks-secrets-bus', 'the default lives in the runtime directory');
+    assert.equal(secretsBusPath(4242, {}), '/run/user/4242/mainworks-secrets-bus', 'without XDG_RUNTIME_DIR the default is the uid runtime directory');
+    // GY-5025: a host that set the unit up under the former name still listens there; the endpoint bound follows it.
+    const runtime = await temporaryDirectory('secrets-bus-runtime'), former = join(runtime, `${legacyName}-secrets-bus`);
+    writeFileSync(former, '');
+    assert.equal(secretsBusPath(1000, { XDG_RUNTIME_DIR: runtime }), former, 'the former endpoint is bound while it is the one that exists');
+    writeFileSync(join(runtime, 'mainworks-secrets-bus'), '');
+    assert.equal(secretsBusPath(1000, { XDG_RUNTIME_DIR: runtime }), join(runtime, 'mainworks-secrets-bus'), 'with both, the current endpoint');
   } finally {
     await new Promise<void>(done => server.close(() => done()));
   }
@@ -262,13 +270,13 @@ test('unit:own-credential-no-keyring — a session that carries its own GitHub c
   try {
     // A worker pushes with the credential minted for its attempt (GY-999) and a reviewer posts with
     // its own; the keyring behind the proxy holds the operator's login, which neither may read.
-    const runtime = join(base, 'run'), root = join(base, 'checkout'), session = join(root, '.graphyard', 'worktrees', 'GY-1-1');
+    const runtime = join(base, 'run'), root = join(base, 'checkout'), session = join(root, '.mainworks', 'worktrees', 'GY-1-1');
     mkdirSync(runtime, { recursive: true }); mkdirSync(session, { recursive: true });
     execFileSync('git', ['init', root], { stdio: 'ignore' });
-    const bus = join(runtime, 'bus'), proxy = join(runtime, 'graphyard-secrets-bus');
+    const bus = join(runtime, 'bus'), proxy = join(runtime, 'mainworks-secrets-bus');
     writeFileSync(bus, '');
     await new Promise<void>(done => server.listen(proxy, done));
-    patchEnv({ XDG_RUNTIME_DIR: runtime, GRAPHYARD_SECRETS_BUS: undefined }, t);
+    patchEnv({ XDG_RUNTIME_DIR: runtime, MAINWORKS_SECRETS_BUS: undefined }, t);
     const replacement = (wrapper: readonly string[]) => wrapper[wrapper.indexOf(realpathSync(bus)) - 1];
     assert.equal(replacement(readOnlyMountWrapper({ coordinatorRoot: root, sessionDirectory: session })), realpathSync(proxy), 'a session without a credential of its own reaches the keyring through the proxy');
     assert.equal(replacement(readOnlyMountWrapper({ coordinatorRoot: root, sessionDirectory: session, ownGitHubCredential: true })), '/dev/null', 'a session with its own credential keeps the bus unconnectable');
@@ -334,39 +342,40 @@ test('unit:linked-worktree-coordinator-reviewer-confined — a reviewer or produ
   }
 });
 
-test('unit:keyring-proxy-units — the shipped units keep the proxy read-only and its endpoint stable across restarts (GY-1039)', () => {
+test('unit:keyring-proxy-units — the shipped units keep the proxy read-only and its endpoint stable across restarts (GY-1039)', async () => {
   const unit = (name: string) => readFileSync(fileURLToPath(new URL(`../deploy/systemd/${name}`, import.meta.url)), 'utf8');
-  const filter = unit('graphyard-secrets-bus-filter.service');
+  const filter = unit('mainworks-secrets-bus-filter.service');
   assert.doesNotMatch(filter, /--talk=|--own=/, 'no bus name is opened wholesale');
   const calls = [...filter.matchAll(/--call=org\.freedesktop\.secrets=([\w.]+)@/g)].map(match => match[1]);
   assert.ok(calls.includes('org.freedesktop.Secret.Item.GetSecret') && calls.includes('org.freedesktop.Secret.Collection.SearchItems'), 'the reads `gh auth git-credential` makes stay allowed');
   for (const call of calls) assert.doesNotMatch(call, /\.(Delete|CreateItem|CreateCollection|SetSecret|SetAlias|Lock|ChangeLock|GetSecrets|Set)$/, `${call} reads, never writes or bulk-reads`);
   // systemd holds the endpoint sessions bind-mount, so a restarted proxy never replaces its inode.
-  assert.match(unit('graphyard-secrets-bus.socket'), /^ListenStream=%t\/graphyard-secrets-bus$/m);
-  const forwarder = unit('graphyard-secrets-bus.service');
-  assert.match(forwarder, /systemd-socket-proxyd %t\/graphyard-secrets-bus-filter$/m);
-  assert.doesNotMatch(forwarder + filter, /rm -f %t\/graphyard-secrets-bus\s/, 'no unit unlinks the endpoint');
-  assert.equal(secretsBusPath(1000, { XDG_RUNTIME_DIR: '/run/user/1000' }), '/run/user/1000/graphyard-secrets-bus', 'the launcher binds the socket unit\'s endpoint');
+  assert.match(unit('mainworks-secrets-bus.socket'), /^ListenStream=%t\/mainworks-secrets-bus$/m);
+  const forwarder = unit('mainworks-secrets-bus.service');
+  assert.match(forwarder, /systemd-socket-proxyd %t\/mainworks-secrets-bus-filter$/m);
+  assert.doesNotMatch(forwarder + filter, /rm -f %t\/mainworks-secrets-bus\s/, 'no unit unlinks the endpoint');
+  const runtime = await temporaryDirectory('launcher-secrets-bus');
+  assert.equal(secretsBusPath(1000, { XDG_RUNTIME_DIR: runtime }), join(runtime, 'mainworks-secrets-bus'), 'the launcher binds the socket unit\'s endpoint');
 });
 
-test('unit:keyring-endpoint-unheld-reported — a launch that binds an endpoint graphyard-secrets-bus.socket does not hold names it with its migration, and nothing is guessed (GY-1039)', async () => {
+test('unit:keyring-endpoint-unheld-reported — a launch that binds an endpoint mainworks-secrets-bus.socket does not hold names it with its migration, and nothing is guessed (GY-1039)', async () => {
   const base = await temporaryDirectory('confinement-endpoint-held');
   const server = createServer();
   try {
-    const endpoint = join(base, 'graphyard-secrets-bus'), plain = join(base, 'plain-file');
+    const endpoint = join(base, 'mainworks-secrets-bus'), plain = join(base, 'plain-file');
     writeFileSync(plain, '');
     await new Promise<void>(done => server.listen(endpoint, done));
     const asked: string[][] = [];
     const show = (output: string) => (command: string, args: string[]) => { asked.push([command, ...args]); return output; };
     assert.equal(await secretsBusEndpointProblem(show(`ActiveState=active\nListen=${endpoint} (Stream)\n`), endpoint), null, 'the socket unit listening at the endpoint holds it');
-    assert.deepEqual(asked[0], ['systemctl', '--user', 'show', '--property=ActiveState', '--property=Listen', 'graphyard-secrets-bus.socket']);
+    assert.deepEqual(asked[0], ['systemctl', '--user', 'show', '--property=ActiveState', '--property=Listen', 'mainworks-secrets-bus.socket']);
     // An earlier install enabled the service itself: xdg-dbus-proxy listens at the path and the socket unit is not loaded.
     const unheld = await secretsBusEndpointProblem(show('ActiveState=inactive\n'), endpoint);
     assert.ok(unheld && unheld !== secretsBusUnjudged && unheld.text.includes(endpoint) && unheld.text.includes('is inactive'), 'an endpoint the socket unit does not hold is named');
     assert.equal(unheld.next, secretsBusMigration);
-    assert.match(secretsBusMigration, /disable --now graphyard-secrets-bus\.service && systemctl --user enable --now graphyard-secrets-bus\.socket/);
-    const elsewhere = await secretsBusEndpointProblem(show('ActiveState=active\nListen=/run/user/1/graphyard-secrets-bus (Stream)\n'), endpoint);
-    assert.ok(elsewhere && elsewhere !== secretsBusUnjudged && elsewhere.text.includes('listens at /run/user/1/graphyard-secrets-bus instead'), 'a socket unit listening elsewhere does not hold this endpoint');
+    assert.match(secretsBusMigration, /disable --now mainworks-secrets-bus\.service && systemctl --user enable --now mainworks-secrets-bus\.socket/);
+    const elsewhere = await secretsBusEndpointProblem(show('ActiveState=active\nListen=/run/user/1/mainworks-secrets-bus (Stream)\n'), endpoint);
+    assert.ok(elsewhere && elsewhere !== secretsBusUnjudged && elsewhere.text.includes('listens at /run/user/1/mainworks-secrets-bus instead'), 'a socket unit listening elsewhere does not hold this endpoint');
     assert.equal(await secretsBusEndpointProblem(() => { throw new Error('Failed to connect to bus'); }, endpoint), secretsBusUnjudged, 'no answering user manager judges nothing');
     assert.equal(await secretsBusEndpointProblem(show(''), endpoint), secretsBusUnjudged, 'unreadable output judges nothing');
     assert.equal(await secretsBusEndpointProblem(show('ActiveState=inactive\n'), plain), null, 'a path that is no socket is not an endpoint');
@@ -419,7 +428,7 @@ test('unit:keyring-endpoint-judged-once — an unmigrated endpoint socket is pro
   const base = await temporaryDirectory('confinement-endpoint-once');
   let server = createServer();
   try {
-    const endpoint = join(base, 'graphyard-secrets-bus');
+    const endpoint = join(base, 'mainworks-secrets-bus');
     await new Promise<void>(done => server.listen(endpoint, done));
     let probes = 0;
     const unheld = () => { probes++; return 'ActiveState=inactive\n'; };
@@ -528,7 +537,7 @@ test('unit:keyring-probe-off-launch-path — a launch never waits on the keyring
   assert.equal(launched.started.state, 'started', 'the runtime start is observed while the probe is still asking');
   assert.deepEqual(probing, ['gy-approver'], 'the probe was started for the launch');
   assert.ok(!logged.some(line => line.includes('keyring endpoint')), 'nothing about the endpoint is logged before the probe answers');
-  answer('mainworks: gy-approver: The keyring endpoint /run/user/1/graphyard-secrets-bus is a socket graphyard-secrets-bus.socket does not hold');
+  answer('mainworks: gy-approver: The keyring endpoint /run/user/1/mainworks-secrets-bus is a socket mainworks-secrets-bus.socket does not hold');
   await new Promise(done => setImmediate(done));
   assert.ok(logged.some(line => line.startsWith('mainworks: gy-approver: The keyring endpoint')), 'the probe\'s line is logged once it answers');
   // A launch whose runtime never starts tells the probe so, and nothing is logged under the failed
@@ -551,7 +560,7 @@ test('unit:allocated-checkout-re-exposed — a reviewer or producer launched fro
   // launch allocates a checkout of its own beside it. The sandbox-claim check keeps the
   // runtime's working directory as its workspace root, and the read-only mount re-exposes the
   // allocated checkout separately (GY-888, review finding).
-  const allocated = join(root, '.graphyard', 'review-checkout');
+  const allocated = join(root, '.mainworks', 'review-checkout');
   mkdirSync(allocated, { recursive: true });
   const options = { directory: allocated, cwd: root };
   const bwrap = bwrapOnPath();
@@ -647,18 +656,18 @@ test('unit:unconfined-launch-refused — a launch that cannot apply the confinem
 });
 
 test('unit:launcher-knows-its-checkout — the launcher derives its coordinator checkout from either of its entries, and refuses a launch it cannot confine', () => {
-  // Both CLI entries count: bin/graphyard.mjs, which operators invoke, and the src/cli.ts child it
+  // Both CLI entries count: bin/mainworks.mjs, which operators invoke, and the src/cli.ts child it
   // spawns, which is what process.argv[1] holds inside the loop. The old basename check matched
   // only the first, so every launcher-started session ran unconfined in production (review finding).
-  assert.equal(launcherCoordinatorRoot('/srv/graphyard/bin/graphyard.mjs', false), '/srv/graphyard');
-  assert.equal(launcherCoordinatorRoot('/srv/graphyard/src/cli.ts', false), '/srv/graphyard');
-  assert.equal(launcherCoordinatorRoot('/srv/graphyard/src/cli.ts', true), null, 'nothing is confined under the test runner');
+  assert.equal(launcherCoordinatorRoot('/srv/mainworks/bin/mainworks.mjs', false), '/srv/mainworks');
+  assert.equal(launcherCoordinatorRoot('/srv/mainworks/src/cli.ts', false), '/srv/mainworks');
+  assert.equal(launcherCoordinatorRoot('/srv/mainworks/src/cli.ts', true), null, 'nothing is confined under the test runner');
   assert.equal(launcherCoordinatorRoot('/usr/bin/node', false), null, 'a foreign entry is not a launcher');
   assert.equal(launcherCoordinatorRoot(undefined, false), null);
   assert.equal(launcherCoordinatorRoot('/cli.ts', false), null, 'a checkout of / is no checkout');
   // A launcher that cannot name its checkout refuses the launch instead of starting it unconfined.
   assert.match(launcherRootUndetermined('/cli.ts', false)!, /coordinator checkout could not be derived/);
-  assert.equal(launcherRootUndetermined('/srv/graphyard/src/cli.ts', false), null);
+  assert.equal(launcherRootUndetermined('/srv/mainworks/src/cli.ts', false), null);
   assert.equal(launcherRootUndetermined('/usr/bin/node', false), null, 'a non-CLI process has no refusal to carry');
 });
 
@@ -695,6 +704,6 @@ test('integration:launch-carries-confinement — a session launch types the conf
   // A headless run that cannot be confined fails at its spawn instead of starting unconfined.
   assert.throws(() => headlessConfinementWrapper(root, worktree, null), /bubblewrap \(bwrap\) is not installed/, 'a host without bubblewrap refuses the headless run');
   assert.throws(() => headlessConfinementWrapper(root, undefined, 'bwrap'), /no working directory/, 'a run without a working directory is refused');
-  await sessionMountNamespaceWorks('/nonexistent/graphyard-bwrap-probe');
-  assert.throws(() => headlessConfinementWrapper(root, worktree, '/nonexistent/graphyard-bwrap-probe'), /refuses the unprivileged namespaces/, 'a host whose namespaces are known-refused refuses the headless run');
+  await sessionMountNamespaceWorks('/nonexistent/mainworks-bwrap-probe');
+  assert.throws(() => headlessConfinementWrapper(root, worktree, '/nonexistent/mainworks-bwrap-probe'), /refuses the unprivileged namespaces/, 'a host whose namespaces are known-refused refuses the headless run');
 });

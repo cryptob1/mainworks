@@ -18,7 +18,7 @@ const noSideScroll = (page: Page) => page.evaluate(() => document.scrollingEleme
 test('unit:sre-action-log — the Lead page lists SRE actions newest first in one line each with an empty state, and the owner\'s off switch in Settings shows there as off', async ({ browser }) => {
   test.setTimeout(120_000);
   const site = await temporaryDirectory('sre-action-site');
-  await symlink(process.env.GRAPHYARD_BROWSER_DIST!, join(site, 'dist'));
+  await symlink(process.env.MAINWORKS_BROWSER_DIST!, join(site, 'dist'));
   const database = await withDatabase('sre_action_browser'); await database.init();
   const child = fork(resolve('tests/helpers/sre-action-plane.ts'), [(database.pool.options as { connectionString: string }).connectionString, site], {
     execArgv: ['--import', 'tsx'], stdio: ['ignore', 'inherit', 'inherit', 'ipc'], env: { ...process.env, HOME: site },

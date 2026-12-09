@@ -20,7 +20,7 @@ const checkHelp = [
   '  check NAME [GY-N]             Run the declared pre-merge check NAME on committed HEAD on the',
   '                                host, with its Compose services, as the merge trial runs it;',
   '                                prints its output and exits 1 when it fails. GY-N defaults to',
-  '                                the item of the assigned graphyard/<key>-<epoch> branch',
+  '                                the item of the assigned mainworks/<key>-<epoch> branch',
   '  check trial [GY-N]            Run committed HEAD as its merge trial would on a free build',
   '                                machine and list every failing test and e2e step; no proof',
 ];
@@ -78,7 +78,7 @@ export type TestedBinding = { source: string; sha: string; baseSha?: string; pol
 
 /**
  * What the evidence was produced against. A producer session carries its request's exact
- * key@sha@baseSha@policyRevision in GRAPHYARD_PRODUCER_BINDING (src/producer.ts); any other caller
+ * key@sha@baseSha@policyRevision in MAINWORKS_PRODUCER_BINDING (src/producer.ts); any other caller
  * tested the commit its checkout holds.
  */
 function testedBinding(key: string, env: NodeJS.ProcessEnv = process.env, cwd = process.cwd()): TestedBinding | null {

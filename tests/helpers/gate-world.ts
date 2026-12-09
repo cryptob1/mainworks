@@ -32,7 +32,7 @@ export interface GateWorldOptions {
   repository?: string;
   /** The gate's clock starts here (default now). */
   start?: number;
-  /** Files of main's verified base besides graphyard.json. */
+  /** Files of main's verified base besides mainworks.json. */
   files?: Record<string, string>;
   /** What lands on main past the verified base before the coordinator clones (default one commit of f1.ts). */
   change?: (land: Land) => Promise<unknown>;
@@ -58,7 +58,7 @@ export async function gateWorld(label: string, options: GateWorldOptions = {}) {
     patchEnv({ [slotsDirectoryVariable]: slots }, options.slots.t);
   }
   const coordinator = join(base, 'coordinator');
-  const { root: pusher, origin, head: verified } = await gitRepo({ root: join(base, 'pusher'), origin: true, files: { 'graphyard.json': '{}', ...options.files } });
+  const { root: pusher, origin, head: verified } = await gitRepo({ root: join(base, 'pusher'), origin: true, files: { 'mainworks.json': '{}', ...options.files } });
   const put = async (file: string, content: string) => { await mkdir(dirname(join(pusher, file)), { recursive: true }); await writeFile(join(pusher, file), content); git(pusher, 'add', '.'); };
   const land: Land = {
     commit: async (file, content, message) => {

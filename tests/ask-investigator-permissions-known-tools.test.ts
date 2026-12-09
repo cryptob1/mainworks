@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -9,7 +10,7 @@ import { priorityServer } from './helpers/priority-server.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
 
-const cli = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const cli = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 
 // Stand-in Claude Code runtime: rejects any --allowedTools or --disallowedTools rule naming a tool
 // Claude Code does not know (such as removed MultiEdit or legacy Task), exiting 1 as the real CLI does.
@@ -57,16 +58,16 @@ test('integration:ask-investigator-permissions-known-tools — ask passes only k
       PATH: [bin, '/usr/bin', '/bin'].join(':'),
       NODE_COMPILE_CACHE: join(bin, 'compile-cache'),
       FAKE_RECORD: record,
-      GRAPHYARD_URL: f.url,
-      GRAPHYARD_TOKEN: f.tokens.worker,
+      MAINWORKS_URL: f.url,
+      MAINWORKS_TOKEN: f.tokens.worker,
     };
     for (const key of [
-      'GRAPHYARD_TOKEN_FILE',
-      'GRAPHYARD_ASK_RUNTIME',
-      'MAINWORKS_URL',
-      'MAINWORKS_TOKEN',
       'MAINWORKS_TOKEN_FILE',
       'MAINWORKS_ASK_RUNTIME',
+      (legacyPrefix + "_URL"),
+      (legacyPrefix + "_TOKEN"),
+      (legacyPrefix + "_TOKEN_FILE"),
+      (legacyPrefix + "_ASK_RUNTIME"),
       'CLAUDE_CONFIG_DIR',
       'CODEX_HOME',
       'CURSOR_CONFIG_DIR',

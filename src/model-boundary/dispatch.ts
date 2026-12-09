@@ -38,7 +38,7 @@ function noteUnopenedProducerGroups(
     const id = requestId(['producer-unopened', work.key, decision.group, candidate.sha, candidate.baseSha, work.policyRevision]);
     if ((work.agentRequests ?? []).some(entry => entry.id === id)) continue;
     const note: AgentRequest = {
-      id, type: 'note', epoch: null, requestedBy: 'graphyard', at,
+      id, type: 'note', epoch: null, requestedBy: 'mainworks', at,
       reason: `${work.key}: no ${decision.group} producer request opened for ${short(candidate.sha)} on ${short(candidate.baseSha)} (${decision.unproven.join(', ')}): ${why}`,
       decider: deciderFor(work.key, { type: 'note' }),
       releasedLease: false, state: 'open',

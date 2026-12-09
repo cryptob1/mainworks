@@ -1,3 +1,5 @@
+import { legacyPrefix } from '../bin/legacy-names.mjs';
+import { deployUnitOf, legacyInstallUnits, legacyLoopUnit } from '../src/install/units.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -20,19 +22,19 @@ import { installIdFor } from '../src/install/types.js';
 
 const execFileAsync = promisify(execFile);
 const proof = 'unit:login-home-unit-stable-launcher';
-const repoCli = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const repoCli = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const repoDistCli = fileURLToPath(new URL('../dist/cli.mjs', import.meta.url));
 
 async function seedRelease(installDir: string, sha: string) {
   const dir = cliReleasePath(installDir, sha);
   await mkdir(join(dir, 'bin'), { recursive: true });
   await mkdir(join(dir, 'dist'), { recursive: true });
-  await writeFile(join(dir, 'bin', 'graphyard.mjs'), '#!/usr/bin/env node\n', { mode: 0o755 });
+  await writeFile(join(dir, 'bin', 'mainworks.mjs'), '#!/usr/bin/env node\n', { mode: 0o755 });
   await writeFile(join(dir, 'bin', 'mainworks.mjs'), '#!/usr/bin/env node\n', { mode: 0o755 });
   await writeFile(join(dir, 'dist', 'cli.mjs'), '// built cli\n', { mode: 0o644 });
   return {
     dir,
-    bin: join(dir, 'bin', 'graphyard.mjs'),
+    bin: join(dir, 'bin', 'mainworks.mjs'),
     distCli: join(dir, 'dist', 'cli.mjs'),
   };
 }
@@ -42,7 +44,7 @@ test(`${proof} — loginHomeUnitContent never writes a pinned cli-releases/<sha>
   const installDir = join(dir, 'install');
   const source = join(dir, 'source');
   await mkdir(join(source, 'bin'), { recursive: true });
-  await writeFile(join(source, 'bin', 'graphyard.mjs'), '#!/usr/bin/env node\n', { mode: 0o755 });
+  await writeFile(join(source, 'bin', 'mainworks.mjs'), '#!/usr/bin/env node\n', { mode: 0o755 });
 
   const sha = '02b06ae011111111111111111111111111111111';
   const rel = await seedRelease(installDir, sha);
@@ -72,7 +74,7 @@ test(`${proof} — deployWatch checkout rewrites stale cli-releases/<sha> ExecSt
   await mkdir(unitDir, { recursive: true, mode: 0o700 });
 
   const repository = 'owner/gy-5424-fixture';
-  await withEnv({ MAINWORKS_CONFIG_HOME: join(fakeHome, '.config', 'mainworks'), GRAPHYARD_CONFIG_HOME: undefined }, async () => {
+  await withEnv({ MAINWORKS_CONFIG_HOME: join(fakeHome, '.config', 'mainworks'), [`${legacyPrefix}_CONFIG_HOME`]: undefined }, async () => {
     const installDir = installDirectory(installIdFor(repository));
     await mkdir(installDir, { recursive: true });
     await writeFile(join(installDir, 'install.json'), JSON.stringify({
@@ -88,7 +90,7 @@ test(`${proof} — deployWatch checkout rewrites stale cli-releases/<sha> ExecSt
 
     const source = join(dir, 'source');
     await mkdir(join(source, 'bin'), { recursive: true });
-    await writeFile(join(source, 'bin', 'graphyard.mjs'), '#!/usr/bin/env node\n', { mode: 0o755 });
+    await writeFile(join(source, 'bin', 'mainworks.mjs'), '#!/usr/bin/env node\n', { mode: 0o755 });
 
     const shaA = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
     const shaB = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
@@ -155,7 +157,7 @@ test(`${proof} — restartMasterLoop (mainworks upgrade) and alignLoopUnit rewri
   const installDir = join(dir, 'install');
   const source = join(dir, 'source');
   await mkdir(join(source, 'bin'), { recursive: true });
-  await writeFile(join(source, 'bin', 'graphyard.mjs'), '#!/usr/bin/env node\n', { mode: 0o755 });
+  await writeFile(join(source, 'bin', 'mainworks.mjs'), '#!/usr/bin/env node\n', { mode: 0o755 });
 
   const shaA = '1111111111111111111111111111111111111111';
   const shaB = '2222222222222222222222222222222222222222';
@@ -165,18 +167,18 @@ test(`${proof} — restartMasterLoop (mainworks upgrade) and alignLoopUnit rewri
   const stable = installLauncherPath(installDir);
 
   const repo = await gitRepo({ label: 'gy-5424-repo', files: { 'README.md': 'ok\n' } });
-  await mkdir(join(repo.root, '.graphyard'), { recursive: true, mode: 0o700 });
+  await mkdir(join(repo.root, '.mainworks'), { recursive: true, mode: 0o700 });
   const repository = 'owner/gy-5424-upgrade';
-  await writeFile(join(repo.root, '.graphyard', 'master.json'), JSON.stringify({
+  await writeFile(join(repo.root, '.mainworks', 'master.json'), JSON.stringify({
     version: 1, url: 'http://127.0.0.1:1', hostId: 'this-host', masterAgentName: 'master-a',
     repository, baseBranch: 'main', credentialFile: join(dir, 'master.token'),
     cliPath: stable, workers: [], reviewers: [], producers: [], run: { intervalSeconds: 20, producerTimeoutMinutes: 120 },
   }), { mode: 0o600 });
 
   const loopInput = { root: repo.root, cliPath: stable, repository, installDir, intervalSeconds: 20 };
-  const loopUnitPath = join(unitDir, 'graphyard-master.service');
+  const loopUnitPath = join(unitDir, legacyLoopUnit);
   await writeFile(loopUnitPath, loopUnitText(loopInput), { mode: 0o644 });
-  await writeFile(join(unitDir, 'graphyard-deploy.service'), deployUnitText(loopInput), { mode: 0o644 });
+  await writeFile(join(unitDir, deployUnitOf(legacyInstallUnits)), deployUnitText(loopInput), { mode: 0o644 });
 
   const lhPath = join(unitDir, loginHomeUnitName);
   const writePinnedLh = () => writeFile(
@@ -248,7 +250,7 @@ test(`${proof} — host login-home serve --install CLI entrypoint writes stable 
   const relDir = cliReleasePath(installDir, sha);
   await mkdir(join(relDir, 'bin'), { recursive: true });
   await mkdir(join(relDir, 'dist'), { recursive: true });
-  await writeFile(join(relDir, 'bin', 'graphyard.mjs'), '#!/usr/bin/env node\n', { mode: 0o755 });
+  await writeFile(join(relDir, 'bin', 'mainworks.mjs'), '#!/usr/bin/env node\n', { mode: 0o755 });
   // Real entry that imports the built CLI from this checkout while process.argv[1] is inside cli-releases/<sha>/dist/cli.mjs.
   const entry = join(relDir, 'dist', 'cli.mjs');
   await writeFile(entry, `import ${JSON.stringify(repoDistCli)};\n`, { mode: 0o644 });

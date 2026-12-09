@@ -17,12 +17,12 @@ const start = Date.parse('2030-05-01T00:00:00Z');
 const head = sha('head');
 
 const scoped = (path: string) => ({ path, status: 'modified' as const, sha: sha(path), baseSha: sha(`base:${path}`), additions: 1, deletions: 1, binary: false });
-const observation = (source: 'control-plane' | null, paths: string[]) => observationFixture({ sha: head, baseSha: base, pr: 7, branch: 'graphyard/gy-1-1', author: 'worker' },
+const observation = (source: 'control-plane' | null, paths: string[]) => observationFixture({ sha: head, baseSha: base, pr: 7, branch: 'mainworks/gy-1-1', author: 'worker' },
   { ...(source ? { source } : {}), files: paths, at: iso(start), scopeFiles: paths.map(scoped) });
 const item = (source: 'control-plane' | null, paths: string[], fields: Record<string, unknown> = {}): Work => workFixture({
   id: 'w1', title: 'switch fixture', priority: 1, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:item-works', 'integration:item-holds', 'manual:item-looks', 'e2e:item-ships'] }],
-  stage: 'build', epoch: 1, workspaces: [{ host: 'h', path: '/w', branch: 'graphyard/gy-1-1', epoch: 1, owner: 'worker' }], submission: { epoch: 1, pr: 7 },
-  candidate: { sha: head, baseSha: base, pr: 7, branch: 'graphyard/gy-1-1', author: 'worker' },
+  stage: 'build', epoch: 1, workspaces: [{ host: 'h', path: '/w', branch: 'mainworks/gy-1-1', epoch: 1, owner: 'worker' }], submission: { epoch: 1, pr: 7 },
+  candidate: { sha: head, baseSha: base, pr: 7, branch: 'mainworks/gy-1-1', author: 'worker' },
   observation: observation(source, paths), gates: [], createdAt: iso(start), updatedAt: iso(start), stageEnteredAt: iso(start), ...fields,
 });
 const trialLedger = (proofs: Record<string, { executed: number; failed: number }>, tried = head) => ledgerOf('GY-1', [

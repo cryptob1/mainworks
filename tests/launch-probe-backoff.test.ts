@@ -19,7 +19,7 @@ const sha40 = (label: string) => label.replace(/[^a-f0-9]/g, '0').padEnd(40, 'f'
 const B = sha40('b1'), start = Date.now(), at = new Date(start).toISOString();
 
 function requested(key: string): Work {
-  const candidate = { sha: sha40('a1'), baseSha: B, pr: 64, branch: `graphyard/${key.toLowerCase()}-1`, author: 'implementer' };
+  const candidate = { sha: sha40('a1'), baseSha: B, pr: 64, branch: `mainworks/${key.toLowerCase()}-1`, author: 'implementer' };
   const observation = { candidate, checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: true, files: ['src/a.ts'], scopeFiles: [{ path: 'src/a.ts', status: 'modified' as const, sha: sha40('s'), additions: 1, deletions: 1, binary: false }],
     at, prState: 'open', draft: false, baseTip: B, baseTree: sha40('7b'), baseTipContained: true } as Observation;
   const item = workFixture({ id: `work-${key}`, key, type: 'bug', priority: 0, criteria: [{ id: 'AC-1', text: 'Review', proofs: ['unit:x'] }],

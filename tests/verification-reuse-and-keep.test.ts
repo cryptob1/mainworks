@@ -27,9 +27,9 @@ setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocki
 
 async function fixture(t: TestContext) {
   const root = await temporaryDirectory('verification-reuse', process.cwd());
-  const { git } = await gitRepo({ root, files: { '.gitignore': '.graphyard/\nnode_modules/\n', 'package.json': '{"type":"module"}', 'app.js': 'export const answer = 0;\n' } });
+  const { git } = await gitRepo({ root, files: { '.gitignore': '.mainworks/\nnode_modules/\n', 'package.json': '{"type":"module"}', 'app.js': 'export const answer = 0;\n' } });
   git('update-ref', 'refs/remotes/origin/main', 'HEAD');
-  git('checkout', '-qb', 'graphyard/reuse');
+  git('checkout', '-qb', 'mainworks/reuse');
   await writeFile(join(root, 'app.js'), 'export const answer = 42;\n');
   await mkdir(join(root, 'tests'));
   await writeFile(join(root, 'tests/required.test.ts'), `import { test } from 'node:test';
@@ -45,7 +45,7 @@ test('integration:reuse-required', () => assert.equal(answer, 42));
   const worker = { id: 'worker', role: 'worker' as const, token: 'worker-test-token' };
   const host = { id: 'host', role: 'coordinator' as const, token: 'host-test-token' };
   engine.principals = [operator, worker, host];
-  let work = await lifecycle(engine, operator, { type: 'chore', title: 'Reuse and keep verification', criteria: [{ id: 'AC-1', text: 'Required validation', proofs: ['integration:reuse-required', 'e2e:fixture'] }] }, { claim: worker, workspace: { host: 'test', path: root, branch: 'graphyard/reuse' } });
+  let work = await lifecycle(engine, operator, { type: 'chore', title: 'Reuse and keep verification', criteria: [{ id: 'AC-1', text: 'Required validation', proofs: ['integration:reuse-required', 'e2e:fixture'] }] }, { claim: worker, workspace: { host: 'test', path: root, branch: 'mainworks/reuse' } });
   const { url: serverUrl, close } = await listen(server(engine, [worker, host]));
   t.after(close);
   const url = serverUrl;

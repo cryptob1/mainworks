@@ -1,7 +1,7 @@
 {
   "id": "trial-image-first-introduction",
-  "title": "A head that first adds graphyard.trial.Dockerfile runs its trial in the image it builds",
-  "description": "A fixture repository without graphyard.trial.Dockerfile gets a head that adds one (an ENV and a stub gofake over the trial image). With a stub docker first on PATH that reads --file the way docker does, the real merge trial builds the head's Dockerfile from its path inside the context worktree and runs the preMerge check 'gofake verify' in that image.",
+  "title": "A head that first adds mainworks.trial.Dockerfile runs its trial in the image it builds",
+  "description": "A fixture repository without mainworks.trial.Dockerfile gets a head that adds one (an ENV and a stub gofake over the trial image). With a stub docker first on PATH that reads --file the way docker does, the real merge trial builds the head's Dockerfile from its path inside the context worktree and runs the preMerge check 'gofake verify' in that image.",
   "tags": ["trial", "regression"],
   "target": "any",
   "required": false,

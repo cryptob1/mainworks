@@ -8,6 +8,7 @@
 // token alone and borrows again for each new one, so only that session refreshes; GY-5485 — a session
 // on another host borrows the same way, so the owner's open session keeps no build machine idle.
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { legacyName } from '../bin/legacy-names.mjs';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
@@ -103,7 +104,7 @@ export function writeConversationFiles(dir: string, files: Record<string, unknow
 
 /** Default 0600 bearer token file shared between the login home and linked Lead machines. */
 export const defaultLoginHomeTokenFile = (home = homedir()) => {
-  const preferred = join(home, '.config', 'mainworks', 'login-home.token'), legacy = join(home, '.config', 'graphyard', 'login-home.token');
+  const preferred = join(home, '.config', 'mainworks', 'login-home.token'), legacy = join(home, '.config', legacyName, 'login-home.token');
   return !existsSync(preferred) && existsSync(legacy) ? legacy : preferred;
 };
 

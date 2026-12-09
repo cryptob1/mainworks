@@ -38,7 +38,7 @@ const runWithHosts: ChildRun = (command, args, options) =>
 const hostShim = (command: string, input = '') => spawnSync(hosts.shim, ['--home', hosts.home('box')], {
   encoding: 'utf8',
   input,
-  env: { PATH: `${join(hosts.root, 'hosts', 'box', 'bin')}:/usr/bin:/bin`, HOME: hosts.home('box'), SSH_ORIGINAL_COMMAND: command, GRAPHYARD_HOST_FLOOR_GB: '0' },
+  env: { PATH: `${join(hosts.root, 'hosts', 'box', 'bin')}:/usr/bin:/bin`, HOME: hosts.home('box'), SSH_ORIGINAL_COMMAND: command, MAINWORKS_HOST_FLOOR_GB: '0' },
 });
 
 test(`${proof} — sends a local check image once by image id, skips when host has that id, and resends on a new id`, { timeout: 120_000 }, async () => {
@@ -89,9 +89,9 @@ test(`${proof} — sends a local check image once by image id, skips when host h
 
 test(`${proof} — helper accepts an image only when the run's committed Compose file names it and refuses other names and build`, async () => {
   const run = 'trial-imgcheck1';
-  const repo = join(hosts.home('box'), '.graphyard', 'runs', run, 'repo');
+  const repo = join(hosts.home('box'), '.mainworks', 'runs', run, 'repo');
   mkdirSync(repo, { recursive: true });
-  writeFileSync(join(repo, '..', 'image'), 'graphyard-warm:000000000000-none');
+  writeFileSync(join(repo, '..', 'image'), 'mainworks-warm:000000000000-none');
   await gitRepo({ root: repo, message: 'fixture', files: {
     'compose.json': JSON.stringify({ services: { oracle: { image: privateImage, expose: [8080] } } }),
     'build.json': JSON.stringify({ services: { oracle: { image: privateImage, build: { context: '.' }, expose: [8080] } } }),
@@ -107,19 +107,19 @@ test(`${proof} — helper accepts an image only when the run's committed Compose
   for (const command of refused) {
     const result = hostShim(command);
     assert.equal(result.status, 1, `${command}: ${result.stdout}${result.stderr}`);
-    assert.match(result.stderr, /graphyard-host-shim refuses/, command);
+    assert.match(result.stderr, /mainworks-host-shim refuses/, command);
   }
 });
 
 test(`${proof} — clean removes received check images unused for 7 days and keeps recently used ones`, () => {
-  const checkImagesDir = join(hosts.home('box'), '.graphyard', 'check-images');
+  const checkImagesDir = join(hosts.home('box'), '.mainworks', 'check-images');
   assert.ok(existsSync(checkImagesDir), 'check-images tracking directory exists on host');
   const markers = readdirSync(checkImagesDir);
   assert.ok(markers.length >= 1, 'at least one check-image marker exists');
 
   // Make a dummy run directory to clean.
   const runRecent = 'trial-clean01';
-  mkdirSync(join(hosts.home('box'), '.graphyard', 'runs', runRecent), { recursive: true });
+  mkdirSync(join(hosts.home('box'), '.mainworks', 'runs', runRecent), { recursive: true });
   const recentClean = hostShim(`clean ${runRecent}`);
   assert.equal(recentClean.status, 0, recentClean.stderr);
   const afterRecent = JSON.parse(readFileSync(join(hosts.state('box'), 'state.json'), 'utf8')) as { images: Record<string, string> };
@@ -131,7 +131,7 @@ test(`${proof} — clean removes received check images unused for 7 days and kee
     utimesSync(join(checkImagesDir, file), eightDaysAgo, eightDaysAgo);
   }
   const runExpired = 'trial-clean02';
-  mkdirSync(join(hosts.home('box'), '.graphyard', 'runs', runExpired), { recursive: true });
+  mkdirSync(join(hosts.home('box'), '.mainworks', 'runs', runExpired), { recursive: true });
   const expiredClean = hostShim(`clean ${runExpired}`);
   assert.equal(expiredClean.status, 0, expiredClean.stderr);
   const afterExpired = JSON.parse(readFileSync(join(hosts.state('box'), 'state.json'), 'utf8')) as { images: Record<string, string> };

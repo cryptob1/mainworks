@@ -83,7 +83,7 @@ test('unit:pi-account-key-by-reference — a registry write that carries a key-l
   refuses({ ...account({ key: zaiKey }), reason: 'https://example.invalid/keys/Zq8vK2mN4pR7tX1wB5yC9dF3gH6jL0sA#v2' }, /input\.reason looks like a credential/);
   // A random key split by key-alphabet punctuation still mixes letters and digits in long parts.
   refuses({ ...account({ key: zaiKey }), reason: 'rotated to Zq8vK2mN4pR7-tX1wB5yC9dF3gH6jL0sA_k9' }, /input\.reason looks like a credential/);
-  for (const plain of ['1d8fe666b4dade5e263cddb19c70e7e95b772a68', '7f9551b6-3f4f-48d2-a30d-74aa1e423752', 'claude-haiku-4-5-20251001', '/home/vish/.graphyard/agents/pi-a', 'coordinator-token-'.padEnd(40, 'x'), 'ClaudeQuaternaryReviewerAccountNumber2', 'ZAI_API_KEY', 'https://github.com/cryptob1/graphyard/pull/385#discussion_r4113452046',
+  for (const plain of ['1d8fe666b4dade5e263cddb19c70e7e95b772a68', '7f9551b6-3f4f-48d2-a30d-74aa1e423752', 'claude-haiku-4-5-20251001', '/home/vish/.mainworks/agents/pi-a', 'coordinator-token-'.padEnd(40, 'x'), 'ClaudeQuaternaryReviewerAccountNumber2', 'ZAI_API_KEY', 'https://github.com/cryptob1/mainworks/pull/385#discussion_r4113452046',
     // Provider model ids are words, numbers and short version parts, never keys (GY-463).
     'anthropic.claude-3-5-sonnet-20241022-v2:0', 'us.anthropic.claude-3-7-sonnet-20250219-v1:0', 'meta-llama/Llama-3.3-70B-Instruct-Turbo-Free', 'Qwen/Qwen2.5-Coder-32B-Instruct-AWQ', 'mistralai/Mixtral-8x22B-Instruct-v0.1'])
     assert.equal(looksLikeSecret(plain), false, plain);
@@ -92,7 +92,7 @@ test('unit:pi-account-key-by-reference — a registry write that carries a key-l
   // A reference outside the login home, or on a variable the launcher owns, is not a reference.
   refuses(account({ key: { file: '/etc/zai.key', variable: 'ZAI_API_KEY' } }), /inside the account home/);
   refuses(account({ key: { file: '../zai.key', variable: 'ZAI_API_KEY' } }), /inside the account home/);
-  refuses(account({ key: { file: 'zai.key', variable: 'GRAPHYARD_TOKEN' } }), /owned by the launcher/);
+  refuses(account({ key: { file: 'zai.key', variable: 'MAINWORKS_TOKEN' } }), /owned by the launcher/);
   registry = applyRegistryMutation(registry, 'account.set', account({ key: zaiKey }), { actor: 'operator', at: new Date().toISOString() }).registry;
   assert.deepEqual(registry.accounts[0].credential, { host: 'h', home: '/home/pi-a', key: zaiKey });
 });

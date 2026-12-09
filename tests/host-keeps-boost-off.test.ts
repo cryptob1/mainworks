@@ -25,12 +25,12 @@ const unit = (name: string) => join(hosts.host(name), 'etc', 'systemd', 'system'
 before(async () => {
   hosts = await fakeHosts('host-keeps-boost-off', [{ name: 'intel' }, { name: 'amd' }, { name: 'plain' }]);
   config = join(hosts.root, 'config');
-  restoreEnv = patchEnv({ PATH: `${hosts.bin}:${process.env.PATH}`, GRAPHYARD_CONFIG_HOME: config });
+  restoreEnv = patchEnv({ PATH: `${hosts.bin}:${process.env.PATH}`, MAINWORKS_CONFIG_HOME: config });
 });
 after(() => restoreEnv?.());
 
 /** Run the prepare script on a host whose CPU sysfs is the fixture's, answering the question with `input`. */
-const prepare = (name: string, input: string) => withEnv({ GRAPHYARD_CPU_SYSFS: cpu(name) }, () => hosts.prepare(name, { input }));
+const prepare = (name: string, input: string) => withEnv({ MAINWORKS_CPU_SYSFS: cpu(name) }, () => hosts.prepare(name, { input }));
 /** What the boot unit runs at boot, run once as boot would. */
 const boot = async (name: string) => {
   const command = /^ExecStart=\/bin\/sh -c '(.*)'$/m.exec(await readFile(unit(name), 'utf8'))?.[1];
@@ -70,7 +70,7 @@ test(`${proof} — declining changes nothing; accepting installs a boot unit tha
 
   // host list and the Workers page show it, read through each host's helper.
   for (const name of ['intel', 'amd', 'plain']) await main(['host', 'add', `gy-compute@${name}`]);
-  const intel = await withEnv({ GRAPHYARD_CPU_SYSFS: cpu('intel') }, async () => {
+  const intel = await withEnv({ MAINWORKS_CPU_SYSFS: cpu('intel') }, async () => {
     const lines: string[] = [], log = console.log;
     console.log = (...parts: unknown[]) => { lines.push(parts.join(' ')); };
     try { await main(['host', 'list']); } finally { console.log = log; }

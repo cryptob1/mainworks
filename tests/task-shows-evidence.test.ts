@@ -27,12 +27,12 @@ const minute = 60_000, slow = 'tests/remote-shards.test.ts';
 let engine: Engine, url = '';
 useTestStore('task-shows-evidence', { credentials: [
   { id: 'operator', role: 'admin', sessionKind: 'human', token: 'operator' }, { id: 'claude-builder-7', role: 'worker', token: 'builder' },
-  { id: 'graphyard-merge-writer', role: 'coordinator', token: 'coordinator' }] as never }, ctx => { ({ engine, url } = ctx); });
+  { id: 'mainworks-merge-writer', role: 'coordinator', token: 'coordinator' }] as never }, ctx => { ({ engine, url } = ctx); });
 
 test('e2e:task-shows-evidence — the control plane serves a task\'s trial timings, changed files, file diff and reported model', async () => {
   const { root: repo, head: baseTip, git } = await gitRepo({ label: 'task-evidence-repo', files: { 'shards.ts': 'export const usable = 1;\nexport const kept = 2;\n' } });
   mkdirSync(join(repo, 'tests'));
-  git('checkout', '-q', '-b', 'graphyard/gy-1-1');
+  git('checkout', '-q', '-b', 'mainworks/gy-1-1');
   writeFileSync(join(repo, 'shards.ts'), 'export const usable = 3;\nexport const kept = 2;\n');
   writeFileSync(join(repo, slow), 'test one\ntest two\n');
   // A name git would quote, and that read as a pattern would match no file.
@@ -42,7 +42,7 @@ test('e2e:task-shows-evidence — the control plane serves a task\'s trial timin
 
   engine.gitRunner = gitRunnerFor(repo); engine.baseBranch = 'main';
   // The install's checkout: the root the control plane reads heads from.
-  const restoreRoot = patchEnv({ GRAPHYARD_REPOSITORY_ROOT: repo });
+  const restoreRoot = patchEnv({ MAINWORKS_REPOSITORY_ROOT: repo });
   let calls = 0;
   const call = (token: string, path: string, body?: unknown) => apiOk(url, token, path, { body, key: `evidence-${++calls}` });
   try {
@@ -53,7 +53,7 @@ test('e2e:task-shows-evidence — the control plane serves a task\'s trial timin
     assert.deepEqual(await call('operator', `${item}/diff`), { files: [] });
     await call('operator', `${item}/ready`, {});
     const claimed = await call('builder', `${item}/claim`, {});
-    await call('builder', `${item}/workspace`, { epoch: claimed.epoch, host: 'machine-a', path: repo, branch: 'graphyard/gy-1-1' });
+    await call('builder', `${item}/workspace`, { epoch: claimed.epoch, host: 'machine-a', path: repo, branch: 'mainworks/gy-1-1' });
     await call('builder', `${item}/submit`, { epoch: claimed.epoch, head });
 
     // The changed files with their counts, and one file's diff, from the control plane's checkout.
@@ -127,7 +127,7 @@ test('e2e:task-shows-evidence — each test shard\'s end reports the trial\'s co
   mkdirSync(join(repo, 'tests'));
   const { head: mergeSha } = await gitRepo({ root: repo, message: 'fixture', files: {
     'package.json': JSON.stringify({ name: 'fixture', scripts: { build: 'node -e ""' } }), 'scripts/ci-tests.mjs': '// fixture selection\n',
-    'graphyard.json': mergeGateConfigFixture([{ check: 'test', command: 'node tests/helpers/run-tests.ts', selection: { command: 'node scripts/ci-tests.mjs affected' } }]) } });
+    'mainworks.json': mergeGateConfigFixture([{ check: 'test', command: 'node tests/helpers/run-tests.ts', selection: { command: 'node scripts/ci-tests.mjs affected' } }]) } });
   // The selector names two files, each its own shard. Each shard's runner writes its records: one file fails, the other is slow.
   const quick = 'tests/b.test.ts';
   const run = (async (command: string, args: string[], options: never) => {

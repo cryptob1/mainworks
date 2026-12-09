@@ -36,7 +36,7 @@ test('unit:control-plane-upgrade-pinned — the deploy watch\'s restart plan of 
   } finally { await initial.cleanup(); }
 });
 
-// GY-5155: redeploying an existing install sized GRAPHYARD_DATABASE_MAX_BYTES from only the
+// GY-5155: redeploying an existing install sized MAINWORKS_DATABASE_MAX_BYTES from only the
 // volume's remaining free space (half of 18 GB = 9 GB), ignoring the 10.5 GB the database already
 // occupied on that volume. The restarted server immediately answered /healthz unhealthy and stuck
 // every control-plane upgrade (and rollback) at restart.
@@ -52,7 +52,7 @@ test('unit:control-plane-upgrade-pinned — redeploying an existing install size
     assert.ok(record, 'the first install wrote its record');
 
     // Simulate the live server before and after redeploy: /healthz evaluates planeVerdict against
-    // whatever GRAPHYARD_DATABASE_MAX_BYTES is written to server.env (starting at the broken 9 GB).
+    // whatever MAINWORKS_DATABASE_MAX_BYTES is written to server.env (starting at the broken 9 GB).
     let activeBound = 9_000_000_000;
     const restart = await harness({
       provider: 'compose', serverUrl: 'http://127.0.0.1:4310',
@@ -67,7 +67,7 @@ test('unit:control-plane-upgrade-pinned — redeploying an existing install size
       const url = typeof input === 'string' ? input : input.url;
       if (url.endsWith('/healthz')) {
         const envText = restart.transport.files.get(`${installDirectory('owner-project', initial.configHome)}/compose/server.env`)?.content;
-        const match = envText?.match(/^GRAPHYARD_DATABASE_MAX_BYTES=(\d+)$/m);
+        const match = envText?.match(/^MAINWORKS_DATABASE_MAX_BYTES=(\d+)$/m);
         if (match) activeBound = Number(match[1]);
         const reading = { used: usedBytes, bound: activeBound, advisory: false };
         const verdict = planeVerdict(null, { database: reading });
@@ -81,8 +81,8 @@ test('unit:control-plane-upgrade-pinned — redeploying an existing install size
     const args = redeployArguments(record, 'mainworks-local:abcdef123456');
     const applySession = await prepareInstall(restart.root, installRequestFromArgs(args).request, { ...restart.deps, fetch: liveFetch }, 'apply');
     const written = Object.fromEntries(coreEnv(applySession).map(entry => [entry.name, entry.value]));
-    assert.equal(written.GRAPHYARD_DATABASE_MAX_BYTES, '19000000000', 'the bound keeps the database\'s 10.5 GB plus half of the 18 GB still free on /var/lib/docker');
-    assert.match(written.GRAPHYARD_DATABASE_MAX_BYTES_REASON ?? '', /10 GB used plus half of the 18 GB free on \/var\/lib\/docker at install/);
+    assert.equal(written.MAINWORKS_DATABASE_MAX_BYTES, '19000000000', 'the bound keeps the database\'s 10.5 GB plus half of the 18 GB still free on /var/lib/docker');
+    assert.match(written.MAINWORKS_DATABASE_MAX_BYTES_REASON ?? '', /10 GB used plus half of the 18 GB free on \/var\/lib\/docker at install/);
 
     const summary = await applyInstall(applySession, await buildPlan(applySession));
     assert.equal(summary.health, true, 'the restarted control plane becomes healthy with the re-sized bound');

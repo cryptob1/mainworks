@@ -55,10 +55,10 @@ useTestStore('events-hot-query', { credentials: [{ id: 'operator', role: 'admin'
   await store.pool.query('INSERT INTO work_items(id, document) VALUES($1,$2)', [itemId, JSON.stringify(work)]);
   const db = await store.pool.connect();
   try {
-    await save(db, work, 'graphyard', 'create', new Date());
+    await save(db, work, 'mainworks', 'create', new Date());
     for (let n = 0; n < 3; n++) {
       work.lease = { epoch: 1, owner: 'implementer', expiresAt: new Date(Date.now() + (n + 1) * 60_000).toISOString() } as Work['lease'];
-      await save(db, work, 'graphyard', 'heartbeat', new Date());
+      await save(db, work, 'mainworks', 'heartbeat', new Date());
     }
   } finally { db.release(); }
   // The install-wide records, through their real routes: a registry and a connect request.

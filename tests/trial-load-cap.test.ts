@@ -108,8 +108,8 @@ test(`${proof} — the cap is one per trial lane, and every start reads the inst
   assert.equal(trialContainerCap(24), 12);
   assert.equal(trialContainerCap(4), 6, 'small hosts keep room for every trial\'s serve and session pair');
   const root = await temporaryDirectory('load-config', process.cwd());
-  await mkdir(join(root, '.graphyard'));
-  await writeFile(join(root, '.graphyard', 'master.json'), JSON.stringify({ run: { diskFloorGb: 50 } }));
+  await mkdir(join(root, '.mainworks'));
+  await writeFile(join(root, '.mainworks', 'master.json'), JSON.stringify({ run: { diskFloorGb: 50 } }));
   const merge = await trialLoad(root, 'merge'), other = await trialLoad(join(root, 'elsewhere'), 'verification');
   assert.equal(merge.floorBytes, 50e9);
   assert.equal(other.floorBytes, 30e9);
@@ -132,7 +132,7 @@ test(`${proof} — a serve command's time to answer starts when its container do
 });
 
 test(`${proof} — a trial's compose-network container counts under the same load as its others`, async () => {
-  if (existsSync('/etc/graphyard-trial')) return; // Nested trials start no Docker container.
+  if (existsSync('/etc/mainworks-trial')) return; // Nested trials start no Docker container.
   const allocation = await temporaryDirectory('load-network', process.cwd());
   const load = await trialLoad(allocation, 'merge');
   const boundary = trialContainerBoundary([allocation], [], Date.now() + 60_000, load);

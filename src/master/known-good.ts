@@ -42,7 +42,7 @@ export function knownGoodState(installDir: string): KnownGoodState | null {
   } catch { return null; }
 }
 
-/** The launcher `dist/cli.js` when the build emitted none: the TypeScript sources run through tsx, as bin/graphyard.mjs does. */
+/** The launcher `dist/cli.js` when the build emitted none: the TypeScript sources run through tsx, as bin/mainworks.mjs does. */
 export const launcher = ["import { tsImport } from 'tsx/esm/api';", "await tsImport('../src/cli.ts', import.meta.url);", ''].join('\n');
 
 /**

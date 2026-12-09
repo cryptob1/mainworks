@@ -81,7 +81,7 @@ Rules: *plain* (one plain sentence per idea, owner first), *next* (state, number
 | Delivery | "Reading the delivery settings…" stays above the settings it already shows | next | 2 | Fixed |
 | Delivery | "Run mainworks config owner \"NAME\" EMAIL to name the owner." as the only way to change it | internal | 2 | Fixed |
 | Help | Calls the planner "the Master" while the menu calls it Lead | plain | 2 | Fixed |
-| Help | Service names "graphyard-master-OWNER-NAME.service" in the first screen | internal | 3 | Open |
+| Help | Service names "mainworks-master-OWNER-NAME.service" in the first screen | internal | 3 | Open |
 | Needs you | A five-sentence paragraph above the one request | plain | 2 | Fixed |
 | Needs you | "Recommended:" twice on one card, and "Signed in as owner · human operator" | twice | 3 | Open |
 | Tests (empty) | "Add a case as e2e/cases/ID.json … mainworks e2e sync" as the only next step | internal | 2 | Fixed |

@@ -56,10 +56,10 @@ const request = (): UpRequest => ({ repository: 'acme/shop', provider: 'compose'
 /** A root whose up state records every step but the master loop done, so a run reaches that step alone. */
 async function resumedRoot(label: string) {
   const root = await temporaryDirectory(label);
-  await mkdir(join(root, '.graphyard'), { recursive: true });
+  await mkdir(join(root, '.mainworks'), { recursive: true });
   // GY-4123: master init's real result, which the host-supervisor step reads.
-  await writeFile(join(root, '.graphyard', 'master.json'), JSON.stringify({ url: SERVER }));
-  await writeFile(join(root, '.graphyard', 'up.json'), JSON.stringify({
+  await writeFile(join(root, '.mainworks', 'master.json'), JSON.stringify({ url: SERVER }));
+  await writeFile(join(root, '.mainworks', 'up.json'), JSON.stringify({
     version: 1, repository: 'acme/shop', provider: 'compose', merger: 'control-plane', noHerdr: false, goal: null,
     completed: ['preflight', 'control-plane', 'host-supervisor', 'deploy-key', 'merger-setting', 'master-autonomy', 'onboarding', 'accounts', 'harness'],
   }));
@@ -76,8 +76,8 @@ test('unit:unit-launcher-quoted-path — a loop unit whose ExecStart quotes a CL
   // refuses one), a unit directory beside it, and two CLI checkouts whose paths hold a space.
   const base = await temporaryDirectory('unit-launcher-quoted-path');
   const home = join(base, 'home'), unitDirectory = join(base, 'units'), installDir = join(base, 'install'), root = join(base, 'repo');
-  const cliCheckout = join(base, 'My Apps', 'graphyard'), cliPath = join(cliCheckout, 'bin', 'graphyard.mjs');
-  const oldCheckout = join(base, 'My Apps', 'mainworks-old'), oldCliPath = join(oldCheckout, 'bin', 'graphyard.mjs');
+  const cliCheckout = join(base, 'My Apps', 'mainworks'), cliPath = join(cliCheckout, 'bin', 'mainworks.mjs');
+  const oldCheckout = join(base, 'My Apps', 'mainworks-old'), oldCliPath = join(oldCheckout, 'bin', 'mainworks.mjs');
   for (const directory of [home, unitDirectory, installDir, join(cliCheckout, 'bin'), join(oldCheckout, 'bin'), root]) await mkdir(directory, { recursive: true });
   const unitFile = join(unitDirectory, units.master);
 
@@ -146,20 +146,20 @@ test('unit:unit-launcher-quoted-path — a loop unit whose ExecStart quotes a CL
   // `foreignUnitText` words a quoted executor line the same way: a unit whose quoted script starts
   // the CLI checkout's executor reads back as exactly that checkout, never as the working
   // directory's own.
-  const scriptPath = join(cliCheckout, 'scripts', 'graphyard-executor.mjs');
+  const scriptPath = join(cliCheckout, 'scripts', 'mainworks-executor.mjs');
   const executor = (execStart: string) => `[Unit]\nDescription=Mainworks executor\n\n[Service]\nWorkingDirectory=${root}\nExecStart=${execStart}\n`;
   assert.equal(foreignUnitText(executor(`/usr/bin/node "${scriptPath}" --slot %i`), root), cliCheckout, 'a double-quoted executor script reads back as exactly its checkout');
   assert.equal(foreignUnitText(executor(`/usr/bin/node '${scriptPath}' --slot %i`), root), cliCheckout, 'and so does a single-quoted one');
 
   // Unquoted paths still parse as before, byte for byte the old whitespace split.
-  assert.equal(unitLauncherCheckout(`[Service]\nExecStart=/usr/bin/node /opt/graphyard/bin/graphyard.mjs master run\n`, home), '/opt/graphyard');
+  assert.equal(unitLauncherCheckout(`[Service]\nExecStart=/usr/bin/node /opt/mainworks/bin/mainworks.mjs master run\n`, home), '/opt/mainworks');
   assert.equal(unitLauncherCheckout(`[Service]\nExecStart=/usr/bin/node /opt/pin/dist/cli.js master run\n`, home), '/opt/pin');
-  assert.equal(foreignUnitText(executor(`/usr/bin/node /opt/pilot/scripts/graphyard-executor.mjs --slot %i`), root), '/opt/pilot');
+  assert.equal(foreignUnitText(executor(`/usr/bin/node /opt/pilot/scripts/mainworks-executor.mjs --slot %i`), root), '/opt/pilot');
 
   // The wording itself, where the quoting rules bite: quoted whitespace groups one word, quoted and
   // bare text concatenate, a double-quoted backslash escapes, stray whitespace separates nothing,
   // and an unterminated quote still yields the word it opened.
-  assert.deepEqual(systemdCommandLineWords('/usr/bin/node "/opt/My Tools/cli/bin/graphyard.mjs" master run'), ['/usr/bin/node', '/opt/My Tools/cli/bin/graphyard.mjs', 'master', 'run']);
+  assert.deepEqual(systemdCommandLineWords('/usr/bin/node "/opt/My Tools/cli/bin/mainworks.mjs" master run'), ['/usr/bin/node', '/opt/My Tools/cli/bin/mainworks.mjs', 'master', 'run']);
   assert.deepEqual(systemdCommandLineWords("node 'a b'c d"), ['node', 'a bc', 'd']);
   assert.deepEqual(systemdCommandLineWords('x "a\\"b c"'), ['x', 'a"b c']);
   assert.deepEqual(systemdCommandLineWords('  spaced\tout '), ['spaced', 'out']);

@@ -14,7 +14,7 @@ export async function servedReleaseWorld(label: string) {
   const health = await listen((_request, response) => { response.writeHead(healthy ? 200 : 503, { 'Content-Type': 'application/json' }); response.end(JSON.stringify({ commit: serving })); });
   const repo = await gitRepo({ label, files: {
     'README.md': 'base\n',
-    'graphyard.json': JSON.stringify({ app: { healthUrl: health.url }, e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } }),
+    'mainworks.json': JSON.stringify({ app: { healthUrl: health.url }, e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } }),
   } });
   const commit = (message: string) => { repo.git('commit', '-q', '--allow-empty', '-m', message); return repo.git('rev-parse', 'HEAD'); };
   const first = commit('Merge GY-1: the first change of the goal');

@@ -26,15 +26,15 @@ const sha40 = (label: string) => label.replace(/[^a-f0-9]/g, '0').padEnd(40, 'f'
 const H = sha40('a1'), H2 = sha40('a2'), B = sha40('b1');
 const clock = Date.parse('2026-09-21T01:22:07.000Z');
 const iso = (offsetMs: number) => new Date(clock + offsetMs).toISOString();
-const reviewer = 'graphyard-reviewer[bot]';
+const reviewer = 'mainworks-reviewer[bot]';
 
 /** One submitted, observed candidate whose only proof is manual: the review request stands alone. */
 function work(overrides: Partial<Work> = {}, at = iso(0)): Work {
-  const candidate = { sha: H, baseSha: B, pr: 84, branch: 'graphyard/gy-84-1', author: 'implementer' };
+  const candidate = { sha: H, baseSha: B, pr: 84, branch: 'mainworks/gy-84-1', author: 'implementer' };
   return workFixture({ id: 'work-84', key: 'GY-84', title: 'Dismissed approval', type: 'bug', priority: 0,
     criteria: [{ id: 'AC-1', text: 'Relaunch', proofs: ['manual:dismissed-review'] }],
     stage: 'review', revision: 7, policyRevision: 3, createdAt: at, updatedAt: at, stageEnteredAt: at, epoch: 1,
-    workspaces: [{ host: 'h', path: '/w/gy-84', branch: 'graphyard/gy-84-1', epoch: 1, owner: 'implementer' }], candidate, submission: { epoch: 1, pr: 84 },
+    workspaces: [{ host: 'h', path: '/w/gy-84', branch: 'mainworks/gy-84-1', epoch: 1, owner: 'implementer' }], candidate, submission: { epoch: 1, pr: 84 },
     observation: observationFixture(candidate, { at }), gates: [{ name: 'ready', passed: true, reasons: [] }, { name: 'build', passed: true, reasons: [] }, { name: 'review', passed: false, reasons: ['Independent approval of the current commit is required'] }], ...overrides });
 }
 
@@ -79,7 +79,7 @@ test('integration:dismissed-review-relaunches — a dismissed approval is record
   const launched = await launchReview(root, item, 'claude-reviewer', [], new Date().toISOString(), { run, registerLaunch, requestId: first.id, probe: reviewerProbe(config.hostId) });
   assert.equal(launched.requestId, first.id);
   // The reviewer approves that head; the worker pushes a new one, and GitHub dismisses the approval with it.
-  const moved = work({ candidate: { sha: H2, baseSha: B, pr: 84, branch: 'graphyard/gy-84-1', author: 'implementer' }, observation: observationFixture({ sha: H2, baseSha: B, pr: 84, branch: 'graphyard/gy-84-1' }), autoDispatch: item.autoDispatch }, new Date().toISOString());
+  const moved = work({ candidate: { sha: H2, baseSha: B, pr: 84, branch: 'mainworks/gy-84-1', author: 'implementer' }, observation: observationFixture({ sha: H2, baseSha: B, pr: 84, branch: 'mainworks/gy-84-1' }), autoDispatch: item.autoDispatch }, new Date().toISOString());
   const dismissal = { state: 'DISMISSED', reviewer, reviewId: 11, submittedAt: iso(0) };
   const settled = (await reconcileReviews(root, config, { run, observe: () => dismissal, work: [moved] })).reviews[0];
   // Unanswered, not completed: a dismissed approval is not an approval, so the session answered nothing.

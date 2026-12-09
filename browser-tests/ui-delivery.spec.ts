@@ -80,7 +80,7 @@ const operatorToken = 'test-human-operator';
 const caseDefinition = {
   id: 'delivery-check', title: 'Delivery check', purpose: 'Observe delivery', setup: [],
   steps: [JSON.stringify({ kind: 'http', method: 'GET', path: '/api/status' })], expected: ['Serving and verification are separate'],
-  environment: 'local', runner: 'graphyard-e2e', testPath: 'e2e/cases/delivery-check.json', expectedRevision: 0,
+  environment: 'local', runner: 'mainworks-e2e', testPath: 'e2e/cases/delivery-check.json', expectedRevision: 0,
 };
 const openFold = async (page: import('@playwright/test').Page, text: string) => {
   const summary = page.locator('summary').filter({ hasText: text }).first();
@@ -108,7 +108,7 @@ test('e2e:ui-delivery — health observation, passed release check, failed candi
   let serving = '', healthy = true;
   const app = await listen(createServer((_req, res) => { res.writeHead(healthy ? 200 : 503, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ commit: serving })); }));
   const repo = await gitRepo({ label: 'ui-delivery-health', origin: true, files: {
-    'graphyard.json': JSON.stringify({ app: { healthUrl: app.url, url: app.url } }),
+    'mainworks.json': JSON.stringify({ app: { healthUrl: app.url, url: app.url } }),
     'check.mjs': 'process.exit(0);\n',
   } });
   serving = repo.head;
@@ -238,7 +238,7 @@ for (const role of ['admin', 'reader'] as const) {
   test(`e2e:ui-delivery — retained controls and API authorization as ${role}`, async ({ page, context }, info) => {
     test.setTimeout(120_000); page.setDefaultTimeout(10_000);
     const repo = await gitRepo({ label: `ui-delivery-controls-${role}`, origin: true, files: {
-      'graphyard.json': JSON.stringify({ featureMap: [{ name: 'Delivery', url: '/api/tests', traps: [] }], e2e: { serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 }, environments: { preview: { up: 'echo preview', down: 'echo down', list: 'echo []' } } } }),
+      'mainworks.json': JSON.stringify({ featureMap: [{ name: 'Delivery', url: '/api/tests', traps: [] }], e2e: { serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 }, environments: { preview: { up: 'echo preview', down: 'echo down', list: 'echo []' } } } }),
       'e2e/cases/delivery-check.json': JSON.stringify({ id: 'delivery-check', title: 'Delivery check', target: 'any', required: false, tags: ['delivery'], steps: [{ kind: 'http', method: 'GET', path: '/api/tests', status: 200 }] }),
       'e2e/contract.json': JSON.stringify({ outcomes: [{ id: 'delivery', title: 'Delivery evidence', criteria: ['Visible'], cases: ['delivery-check'] }] }),
     } });
@@ -392,7 +392,7 @@ test('e2e:ui-delivery — 25 not-moving, 5 held and 4000 delivered at desktop an
   const app = await listen(createServer((_req, res) => { res.writeHead(healthy ? 200 : 503, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ commit: serving })); }));
   const repo = await gitRepo({ label: 'ui-delivery-workload', origin: true, files: {
     'check.mjs': 'process.exit(0);\n',
-    'graphyard.json': JSON.stringify({ app: { healthUrl: app.url, url: app.url }, e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } }),
+    'mainworks.json': JSON.stringify({ app: { healthUrl: app.url, url: app.url }, e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } }),
   } });
   serving = repo.head;
   const restore = pointRepositoryRoot(repo.root);

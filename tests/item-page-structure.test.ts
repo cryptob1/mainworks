@@ -51,9 +51,9 @@ function midReview(base: Work): Work {
       ] },
       { name: 'merge', passed: false, reasons: ['The merge writer has not observed the current candidate', 'Pull request is not mergeable against the current base'] },
     ],
-    sessions: [{ id: 'graphyard-cursor-1:1', tab: null, head: null, host: 'vishrog', kind: 'implementation', pane: 'w1V:p32M', role: null, epoch: null, state: 'running', attach: 'herdr pane attach w1V:p32M --workspace w1V',
-      endedAt: null, outcome: null, runtime: 'claude', subject: 'GY-171: item page hierarchy', agentName: null, principal: 'graphyard-cursor-1', startedAt: at(-20 * minute), updatedAt: at(-20 * minute), workspace: 'w1V', transcript: null }],
-    agentRequests: [{ id: 'decision-1', type: 'decision', epoch: 1, requestedBy: 'graphyard-cursor-1', at: at(-10 * minute), reason: 'The browser suite pins the old section name', action: 'requirements',
+    sessions: [{ id: 'mainworks-cursor-1:1', tab: null, head: null, host: 'vishrog', kind: 'implementation', pane: 'w1V:p32M', role: null, epoch: null, state: 'running', attach: 'herdr pane attach w1V:p32M --workspace w1V',
+      endedAt: null, outcome: null, runtime: 'claude', subject: 'GY-171: item page hierarchy', agentName: null, principal: 'mainworks-cursor-1', startedAt: at(-20 * minute), updatedAt: at(-20 * minute), workspace: 'w1V', transcript: null }],
+    agentRequests: [{ id: 'decision-1', type: 'decision', epoch: 1, requestedBy: 'mainworks-cursor-1', at: at(-10 * minute), reason: 'The browser suite pins the old section name', action: 'requirements',
       decider: { who: 'Master agent', command: 'mainworks master decisions GY-171' }, releasedLease: false, state: 'open' }],
     nextAction: { kind: 'request-review', gate: 'review', refusal: 'Independent approval of the current commit is required', reason: 'the candidate passed the build gate', llmRole: 'judgment' },
   } as unknown as Work;
@@ -153,7 +153,7 @@ test('unit:item-page-technical-collapsed — gate internals, sessions with attac
   // GY-4955: gate decisions moved to the Details tab's Review and gates section, two clicks from the Work row.
   assert.ok(above.includes('aria-label="Review and gates"'), 'gate decisions read in the Details tab');
   const technicalParts = ['<h3>Sessions (1)</h3>', 'herdr pane attach w1V:p32M --workspace w1V', '<h3>Code review</h3>', 'Independent reviewer session',
-    '<h3>Next action</h3>', '<code>request-review</code>', '<h3>Agent requests (1)</h3>', 'mainworks master decisions GY-171', 'graphyard-cursor-1'];
+    '<h3>Next action</h3>', '<code>request-review</code>', '<h3>Agent requests (1)</h3>', 'mainworks master decisions GY-171', 'mainworks-cursor-1'];
   for (const part of technicalParts) {
     assert.ok(inside.includes(part), `inside Technical details: ${part}`);
     assert.ok(!above.includes(part), `not above Technical details: ${part}`);
@@ -238,7 +238,7 @@ test('What is left names who clears each state from the refusal itself: exhauste
   // A blocker recorded before the hand-in fails the ready gate: the item is Blocked, and only the
   // master agent clears it — the What is left group and Who acts next both say so.
   const blocker = 'Needs the staging database credentials';
-  const blocked = { ...base, submission: null, candidate: null, observation: null, reworkRequested: false, blocker, lease: { owner: 'graphyard-codex-1', epoch: 1, expiresAt: at(30 * minute) },
+  const blocked = { ...base, submission: null, candidate: null, observation: null, reworkRequested: false, blocker, lease: { owner: 'mainworks-codex-1', epoch: 1, expiresAt: at(30 * minute) },
     gates: [gate('ready', [blocker]), gate('build', ['Worker has not submitted implementation for this attempt', 'Pull request has not been independently observed']),
       gate('review', ['Independent approval of the current commit is required']), gate('test', []), gate('acceptance', []), gate('merge', ['The merge writer has not observed the current candidate'])] } as unknown as Work;
   const blockedAll = [...all, blocked];
@@ -250,7 +250,7 @@ test('What is left names who clears each state from the refusal itself: exhauste
   assert.match(page(blocked, blockedAll), /<h3>Not started <small>· cleared by Master agent<\/small><\/h3>/);
   // A parked human-only decision is also a ready-gate blocker, but it is yours: the panel agrees
   // with "Who acts next" and the request card.
-  const request = { id: 'hr-1', kind: 'money-or-accounts' as const, needed: 'A Railway workspace for the staging proof', reason: 'The proof needs a paid workspace', requestedBy: 'graphyard-codex-1', at: at(-minute), epoch: 1, answer: null };
+  const request = { id: 'hr-1', kind: 'money-or-accounts' as const, needed: 'A Railway workspace for the staging proof', reason: 'The proof needs a paid workspace', requestedBy: 'mainworks-codex-1', at: at(-minute), epoch: 1, answer: null };
   const parkedBlocker = describeHumanRequest(request);
   const parked = { ...blocked, blocker: parkedBlocker, humanRequest: request, lease: null,
     gates: [gate('ready', [parkedBlocker]), ...blocked.gates.filter(entry => entry.name !== 'ready')] } as unknown as Work;

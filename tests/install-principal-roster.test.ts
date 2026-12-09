@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -18,12 +19,12 @@ import { api } from './helpers/api.js';
 
 // GY-1879: an installation keeps its principal roster in install.json as a durable record and every
 // apply reconciles with it instead of rewriting it. `mainworks principal add|remove` edits one entry,
-// writes GRAPHYARD_PRINCIPALS alone and reads the served roster back; a producer is created only with
+// writes MAINWORKS_PRINCIPALS alone and reads the served roster back; a producer is created only with
 // an explicit lane grant or proof seed, and the external-results lane's grant, external-runs:import,
 // authorizes nothing else. GY-1998: `--token-file` restores a former credential.
 
 const GRANT = externalRunsImportGrant;
-const SERVICE = 'graphyard-owner-project';
+const SERVICE = 'mainworks-owner-project';
 /** Every bundle rewrite the fake Compose transport ran, newest last: a roster edit rewrites server.env and restarts the stack once. */
 const variableWrites = (fixture: Harness) => fixture.transport.commands.filter(command => command.program === 'docker' && command.args.includes('up') && command.args.includes('--remove-orphans'));
 const redeploys = (fixture: Harness) => variableWrites(fixture).length;
@@ -47,22 +48,22 @@ const principal = (fixture: Harness, args: string[]) => principalCommand(args, {
 describe('install-principal-roster', { concurrency: true }, () => {
 // Stamp the harness's fixed source release so roster tests do not run 20 synchronous git status / git tag scans
 // of the Mainworks checkout, and isolate fake-transport imageLock from sibling shard files (GY-4401).
-const previousVersion = process.env.GRAPHYARD_VERSION, previousRevision = process.env.GRAPHYARD_BUILD_REVISION, previousLockRoot = process.env.MAINWORKS_LOCK_ROOT;
+const previousVersion = process.env.MAINWORKS_VERSION, previousRevision = process.env.MAINWORKS_BUILD_REVISION, previousLockRoot = process.env[legacyPrefix + "_LOCK_ROOT"];
 before(async () => {
-  process.env.GRAPHYARD_VERSION = `unreleased ${'c'.repeat(12)}`;
-  process.env.GRAPHYARD_BUILD_REVISION = 'c'.repeat(40);
+  process.env.MAINWORKS_VERSION = `unreleased ${'c'.repeat(12)}`;
+  process.env.MAINWORKS_BUILD_REVISION = 'c'.repeat(40);
   process.env.MAINWORKS_LOCK_ROOT = await temporaryDirectory('principal-roster-locks');
 });
 after(() => {
-  if (previousVersion === undefined) delete process.env.GRAPHYARD_VERSION; else process.env.GRAPHYARD_VERSION = previousVersion;
-  if (previousRevision === undefined) delete process.env.GRAPHYARD_BUILD_REVISION; else process.env.GRAPHYARD_BUILD_REVISION = previousRevision;
+  if (previousVersion === undefined) delete process.env.MAINWORKS_VERSION; else process.env.MAINWORKS_VERSION = previousVersion;
+  if (previousRevision === undefined) delete process.env.MAINWORKS_BUILD_REVISION; else process.env.MAINWORKS_BUILD_REVISION = previousRevision;
   if (previousLockRoot === undefined) delete process.env.MAINWORKS_LOCK_ROOT; else process.env.MAINWORKS_LOCK_ROOT = previousLockRoot;
 });
 
 // Keep the compose-install tests sequential against each other so they never contend on imageLock's
 // exponential backoff, while overlapping them with the Postgres and CLI tests (GY-4401).
 describe('compose-roster', { concurrency: false }, () => {
-test('unit:principal-upsert-remove-single-entry-readback — principal add writes exactly one roster entry to GRAPHYARD_PRINCIPALS and install.json, changes no other variable, entry or token, reads the principal back from the control plane with its role and grant, and is a no-op when repeated; principal remove removes only that entry, with readback, and is a no-op when repeated', async () => {
+test('unit:principal-upsert-remove-single-entry-readback — principal add writes exactly one roster entry to MAINWORKS_PRINCIPALS and install.json, changes no other variable, entry or token, reads the principal back from the control plane with its role and grant, and is a no-op when repeated; principal remove removes only that entry, with readback, and is a no-op when repeated', async () => {
   const fixture = await composeHarness();
   try {
     const session = await prepareInstall(fixture.root, { repository: REPOSITORY, provider: 'compose' }, fixture.deps);
@@ -76,7 +77,7 @@ test('unit:principal-upsert-remove-single-entry-readback — principal add write
     const added = await principal(fixture, ['add', 'huck-engineer', '--role', 'producer', '--grant', GRANT]);
     assert.equal(added.changed, true);
     assert.deepEqual(added.principal, huck);
-    assert.deepEqual(added.deployment, { provider: 'compose', service: SERVICE, variables: ['GRAPHYARD_PRINCIPALS'], rewritten: true });
+    assert.deepEqual(added.deployment, { provider: 'compose', service: SERVICE, variables: ['MAINWORKS_PRINCIPALS'], rewritten: true });
     assert.deepEqual(added.readback.principal, huck, 'the control plane lists the principal with its role and grant');
     assert.equal(added.readback.principals, before.length + 1);
     const writes = variableWrites(fixture).slice(writesBefore);
@@ -150,24 +151,24 @@ test('unit:principal-upsert-remove-single-entry-readback — principal add --tok
     const former = join(fixture.root, 'former-worker.token');
     const formerToken = `${'a'.repeat(43)}`;
     await writeFile(former, `${formerToken}\n`, { mode: 0o600 });
-    const added = await principal(fixture, ['add', 'graphyard-claude-1', '--role', 'worker', '--token-file', former]);
+    const added = await principal(fixture, ['add', 'mainworks-claude-1', '--role', 'worker', '--token-file', former]);
     assert.equal(added.changed, true);
-    assert.deepEqual(added.principal, { id: 'graphyard-claude-1', role: 'worker', sessionKind: 'ai', grants: [] });
-    const deployed = deployedRoster(fixture.transport).find(entry => entry.id === 'graphyard-claude-1')!;
+    assert.deepEqual(added.principal, { id: 'mainworks-claude-1', role: 'worker', sessionKind: 'ai', grants: [] });
+    const deployed = deployedRoster(fixture.transport).find(entry => entry.id === 'mainworks-claude-1')!;
     assert.equal(deployed.token, formerToken, 'the deployment serves the imported credential');
-    assert.equal((await readFile(tokenFile(directory, 'graphyard-claude-1'), 'utf8')).trim(), formerToken);
-    assert.deepEqual(await importPrincipalToken(directory, 'graphyard-claude-1', former), { path: tokenFile(directory, 'graphyard-claude-1'), created: false }, 're-import of the same credential is a no-op');
+    assert.equal((await readFile(tokenFile(directory, 'mainworks-claude-1'), 'utf8')).trim(), formerToken);
+    assert.deepEqual(await importPrincipalToken(directory, 'mainworks-claude-1', former), { path: tokenFile(directory, 'mainworks-claude-1'), created: false }, 're-import of the same credential is a no-op');
     const other = join(fixture.root, 'other.token');
     await writeFile(other, `${'b'.repeat(43)}\n`, { mode: 0o600 });
-    await assert.rejects(importPrincipalToken(directory, 'graphyard-claude-1', other), /already holds a different credential/);
-    assert.equal((await principal(fixture, ['add', 'graphyard-claude-1', '--role', 'worker', '--token-file', former])).changed, false, 'repeating the import changes nothing');
+    await assert.rejects(importPrincipalToken(directory, 'mainworks-claude-1', other), /already holds a different credential/);
+    assert.equal((await principal(fixture, ['add', 'mainworks-claude-1', '--role', 'worker', '--token-file', former])).changed, false, 'repeating the import changes nothing');
 
     // A lost token file of an unchanged entry is restored only with the credential install.json fingerprints, which the deployment serves.
-    await rm(tokenFile(directory, 'graphyard-claude-1'));
-    await assert.rejects(principal(fixture, ['add', 'graphyard-claude-1', '--role', 'worker', '--token-file', other]), /not the credential install\.json records/);
-    await assert.rejects(stat(tokenFile(directory, 'graphyard-claude-1')), { code: 'ENOENT' }, 'a mismatched credential is never written');
-    assert.equal((await principal(fixture, ['add', 'graphyard-claude-1', '--role', 'worker', '--token-file', former])).changed, false);
-    assert.equal((await readFile(tokenFile(directory, 'graphyard-claude-1'), 'utf8')).trim(), formerToken, 'the matching credential restores the lost file');
+    await rm(tokenFile(directory, 'mainworks-claude-1'));
+    await assert.rejects(principal(fixture, ['add', 'mainworks-claude-1', '--role', 'worker', '--token-file', other]), /not the credential install\.json records/);
+    await assert.rejects(stat(tokenFile(directory, 'mainworks-claude-1')), { code: 'ENOENT' }, 'a mismatched credential is never written');
+    assert.equal((await principal(fixture, ['add', 'mainworks-claude-1', '--role', 'worker', '--token-file', former])).changed, false);
+    assert.equal((await readFile(tokenFile(directory, 'mainworks-claude-1'), 'utf8')).trim(), formerToken, 'the matching credential restores the lost file');
 
     // A refused edit imports nothing: the credential is placed only once the edit itself is accepted.
     await assert.rejects(principal(fixture, ['add', 'owner-project-worker-1', '--role', 'worker', '--token-file', other]), /installer's own principals/);
@@ -286,7 +287,7 @@ useTestStore('install-principal-roster', { repository: REPOSITORY, credentials: 
 const call = (path: string, actor: Principal, data?: unknown) => api(url, tokens.get(actor.id)!, path, { body: data });
 
 test('unit:external-import-requires-grant — a producer without external-runs:import is refused 403 naming the grant; the grant authorizes nothing else, so a principal holding only it has no proof authority and submits no trusted evidence; and a producer with no grant at all is refused at principal add as secrets.ts refuses it', async () => {
-  const run = { format: 'graphyard-external-run-v1', producer: 'huck', sha, runId: 'huck-run-1', cases: [{ id: 'login', verdict: 'passed', required: true }] };
+  const run = { format: 'mainworks-external-run-v1', producer: 'huck', sha, runId: 'huck-run-1', cases: [{ id: 'login', verdict: 'passed', required: true }] };
   const refused = await call('validation/import', ungranted, run);
   assert.equal(refused.status, 403);
   assert.match(refused.body.error, /requires the external-runs:import grant; producer unit-collector holds no grant/, 'the refusal names the grant');
@@ -316,7 +317,7 @@ test('unit:external-import-requires-grant — a producer without external-runs:i
 });
 
 describe('compose-roster-readback', { concurrency: false }, () => {
-test('unit:principal-upsert-remove-single-entry-readback — on a bundle provider (Compose) principal add rewrites the bundle with every deployed value as it stands, an unrelated setting kept and a pull-request-era App\'s variables dropped (GY-2010), and changes only GRAPHYARD_PRINCIPALS', async () => {
+test('unit:principal-upsert-remove-single-entry-readback — on a bundle provider (Compose) principal add rewrites the bundle with every deployed value as it stands, an unrelated setting kept and a pull-request-era App\'s variables dropped (GY-2010), and changes only MAINWORKS_PRINCIPALS', async () => {
   let fixture: Harness | undefined;
   // `cat` reads back what the installer wrote, as a real machine would.
   const cat = { match: 'cat /', result: (line: string) => fixture!.transport.files.get(line.slice(4))?.content ?? { stdout: '', stderr: 'No such file', code: 1 } };
@@ -327,17 +328,17 @@ test('unit:principal-upsert-remove-single-entry-readback — on a bundle provide
     const { workdir } = session.context;
     // The deployment still carries a GitHub App from before GY-2010, and an operator added a setting outside the core variables.
     const env = `${workdir}/server.env`;
-    const legacy = ['GITHUB_APP_ID=200001', 'GITHUB_INSTALLATION_ID=500', 'GITHUB_PRIVATE_KEY_FILE=/run/graphyard/github-private-key.pem', 'GITHUB_WEBHOOK_SECRET=legacy-secret', 'GRAPHYARD_REVERT_APPROVER_APP_ID=7'];
+    const legacy = ['GITHUB_APP_ID=200001', 'GITHUB_INSTALLATION_ID=500', 'GITHUB_PRIVATE_KEY_FILE=/run/mainworks/github-private-key.pem', 'GITHUB_WEBHOOK_SECRET=legacy-secret', 'MAINWORKS_REVERT_APPROVER_APP_ID=7'];
     const lines = (text: string) => text.trimEnd().split('\n');
     const before = lines(fixture.transport.files.get(env)!.content);
     fixture.transport.files.set(env, { ...fixture.transport.files.get(env)!, content: `${[...before, ...legacy, 'OPERATOR_SETTING=keep-me'].join('\n')}\n` });
 
     const added = await principal(fixture, ['add', 'huck-engineer', '--role', 'producer', '--grant', GRANT]);
     assert.equal(added.changed, true);
-    assert.deepEqual(added.deployment, { provider: 'compose', service: session.context.service, variables: ['GRAPHYARD_PRINCIPALS'], rewritten: true });
+    assert.deepEqual(added.deployment, { provider: 'compose', service: session.context.service, variables: ['MAINWORKS_PRINCIPALS'], rewritten: true });
     assert.deepEqual(added.readback.principal, huck);
     const after = lines(fixture.transport.files.get(env)!.content);
-    const principalsLine = (all: string[]) => all.find(line => line.startsWith('GRAPHYARD_PRINCIPALS='));
+    const principalsLine = (all: string[]) => all.find(line => line.startsWith('MAINWORKS_PRINCIPALS='));
     assert.deepEqual(after.filter(line => line !== principalsLine(after)).sort(), [...before.filter(line => line !== principalsLine(before)), 'OPERATOR_SETTING=keep-me'].sort(), 'every other variable stands as deployed');
     for (const line of legacy) assert.ok(!after.includes(line), `${line} is dropped`);
     assert.doesNotMatch(fixture.transport.files.get(`${workdir}/compose.yaml`)!.content, /github-private-key/, 'no App key is mounted');
@@ -426,19 +427,19 @@ test('unit:principal-upsert-remove-single-entry-readback — principal add reach
 test('unit:install-principal-roster — init --scan --apply without an install writes no second roster or credentials', async () => {
   const fixture = await harness({ provider: 'compose' });
   try {
-    const env: NodeJS.ProcessEnv = { ...process.env, GRAPHYARD_CONFIG_HOME: fixture.configHome };
-    for (const key of Object.keys(env)) if (key.startsWith('GRAPHYARD_') && key !== 'GRAPHYARD_CONFIG_HOME') delete env[key];
-    const cli = join(import.meta.dirname, '../bin/graphyard.mjs');
+    const env: NodeJS.ProcessEnv = { ...process.env, MAINWORKS_CONFIG_HOME: fixture.configHome };
+    for (const key of Object.keys(env)) if (key.startsWith('MAINWORKS_') && key !== 'MAINWORKS_CONFIG_HOME') delete env[key];
+    const cli = join(import.meta.dirname, '../bin/mainworks.mjs');
     const run = (args: string[]) => promisify(execFile)(process.execPath, [cli, ...args], { cwd: fixture.root, env });
-    await run(['init', '--scan', '--url', 'https://graphyard.example']);
-    const { stdout } = await run(['init', '--scan', '--apply', '--url', 'https://graphyard.example']);
+    await run(['init', '--scan', '--url', 'https://mainworks.example']);
+    const { stdout } = await run(['init', '--scan', '--apply', '--url', 'https://mainworks.example']);
     const result = JSON.parse(stdout);
     assert.equal(result.principalsFile, null);
     assert.match(result.next, /mainworks install --apply/);
-    await assert.rejects(stat(join(fixture.root, '.graphyard/principals.json')), { code: 'ENOENT' });
-    const state = JSON.parse(await readFile(join(fixture.root, '.graphyard/repository-setup.json'), 'utf8'));
+    await assert.rejects(stat(join(fixture.root, '.mainworks/principals.json')), { code: 'ENOENT' });
+    const state = JSON.parse(await readFile(join(fixture.root, '.mainworks/repository-setup.json'), 'utf8'));
     assert.equal(state.artifacts.principals, null);
-    const proposal = JSON.parse(await readFile(join(fixture.root, '.graphyard/setup-proposal.json'), 'utf8'));
+    const proposal = JSON.parse(await readFile(join(fixture.root, '.mainworks/setup-proposal.json'), 'utf8'));
     for (const profile of proposal.profiles.workers) await assert.rejects(stat(profile.credentialFile), { code: 'ENOENT' });
   } finally { await fixture.cleanup(); }
 });

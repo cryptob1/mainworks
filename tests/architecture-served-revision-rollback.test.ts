@@ -23,7 +23,7 @@ const token = (principal: Principal) => `${principal.id}-${'t'.repeat(32)}`;
 let url = '', root = '', restoreEnv: (() => void) | undefined;
 useTestStore('architecture-rollback', { repository, credentials: [loop, owner].map(principal => ({ ...principal, token: token(principal) })) }, async ctx => {
   ({ root } = await gitRepo({ label: 'architecture-rollback', files: { 'package.json': '{"name":"fixture"}\n', 'src/model/work.ts': 'export type Work = { id: string };\n' } }));
-  restoreEnv = patchEnv({ GRAPHYARD_REPOSITORY_ROOT: root });
+  restoreEnv = patchEnv({ MAINWORKS_REPOSITORY_ROOT: root });
   ({ url } = ctx);
 });
 after(() => restoreEnv?.());

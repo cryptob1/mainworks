@@ -1,7 +1,7 @@
 {
   "id": "master-json-mode-repair",
   "title": "The loop repairs the file mode of master.json instead of refusing",
-  "description": "A .graphyard/master.json at mode 0644 owned by the current user is read by the loop's config load and by 'master status': its mode is 0600 afterwards and one log line says so. A symlink at that path is still refused.",
+  "description": "A .mainworks/master.json at mode 0644 owned by the current user is read by the loop's config load and by 'master status': its mode is 0600 afterwards and one log line says so. A symlink at that path is still refused.",
   "tags": ["config"],
   "target": "any",
   "required": true,

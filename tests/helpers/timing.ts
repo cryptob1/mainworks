@@ -8,7 +8,7 @@ import { appendFileSync } from 'node:fs';
 // failure with its measurement against its budget, never as an unqualified red check.
 
 /** Where a run appends one JSON line per timing assertion; unset, nothing is written. */
-const timingRecordVariable = 'GRAPHYARD_TIMING_RECORD';
+const timingRecordVariable = 'MAINWORKS_TIMING_RECORD';
 
 /** The 1-based nearest-rank position of the `fraction` percentile among `count` sorted samples. */
 function percentileRank(count: number, fraction: number) {
@@ -124,11 +124,11 @@ export function assertTiming(input: Parameters<typeof measureTiming>[0], file?: 
 
 /**
  * How far a shared CI runner may run past a timing budget before the assertion fails:
- * `GRAPHYARD_TIMING_SLACK` (a multiplier, at least 1; default 1, so local runs keep the exact
+ * `MAINWORKS_TIMING_SLACK` (a multiplier, at least 1; default 1, so local runs keep the exact
  * budget). On 2026-10-01 a 100-item cycle measured 20 072 ms against a 20 000 ms budget on a
  * loaded runner and failed main's CI, and such misses ejected good candidates from the merge queue.
  */
-const timingSlackVariable = 'GRAPHYARD_TIMING_SLACK';
+const timingSlackVariable = 'MAINWORKS_TIMING_SLACK';
 function timingSlack(env: Record<string, string | undefined> = process.env) {
   const value = Number(env[timingSlackVariable]);
   return Number.isFinite(value) && value >= 1 ? value : 1;

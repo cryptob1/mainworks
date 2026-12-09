@@ -66,7 +66,7 @@ async function gateInstall(t: Test, label: string, repository: string, upstream?
   const caseFile = (id: string) => JSON.stringify({ id, title: id, target: 'any', required: false, steps: [{ kind: 'command', name: id, run: `docker run --rm ${label}-${id}` }] });
   // Nothing lands past the verified base, so the first step's gate is idle and only the day's scheduled run sees the cases.
   const world = await gateWorld(label, { repository, change: async () => {}, files: {
-    'graphyard.json': JSON.stringify({ gate: { core: ['smoke'] } }),
+    'mainworks.json': JSON.stringify({ gate: { core: ['smoke'] } }),
     ...Object.fromEntries(cases.map(id => [`e2e/cases/${id}.json`, caseFile(id)])),
   } });
   world.advance(day);

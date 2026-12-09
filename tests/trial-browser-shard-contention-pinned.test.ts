@@ -121,7 +121,7 @@ test(`${proof} — a trial never overlaps load-marked browser tests with each ot
     'scripts/select.mjs': `console.log(process.argv.slice(2).join('\\n'));\n`,
     'scripts/tests.mjs': `import { readFileSync, appendFileSync } from 'node:fs';
 const at = name => process.argv[process.argv.indexOf(name) + 1];
-const machine = process.cwd().includes('/.graphyard/runs/') ? 'gy-compute@box-a' : 'local';
+const machine = process.cwd().includes('/.mainworks/runs/') ? 'gy-compute@box-a' : 'local';
 const list = readFileSync(at('--files-from'), 'utf8').split('\\n').filter(Boolean);
 const startedAt = Date.now();
 await new Promise(resolve => setTimeout(resolve, 200));
@@ -140,7 +140,7 @@ for (const file of list) appendFileSync(at('--durations'), JSON.stringify({ file
     return defaultChildRun(command, args, { ...options, env: { ...process.env, ...options?.env, PATH: `${hosts.bin}:${process.env.PATH}` } });
   };
 
-  await withEnv({ GRAPHYARD_TRIAL_IMAGE: image }, async () => {
+  await withEnv({ MAINWORKS_TRIAL_IMAGE: image }, async () => {
     const result = await runTrial({
       root,
       base: await temporaryDirectory('browser-shard-cap-base'),

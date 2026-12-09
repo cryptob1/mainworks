@@ -66,9 +66,9 @@ const reviewOnly = { criteria: [{ id: 'AC-1', text: 'Read it', proofs: ['manual:
 const submitted = (overrides: Record<string, unknown> = {}) => lifecycle(engine, operator, { type: 'chore',  title: `Session liveness ${++sequence}`, criteria: [{ id: 'AC-1', text: 'Proven', proofs: [PROOF, 'e2e:fixture'] }], ...overrides }, { claim: worker, submit: {} });
 
 const fleetConfig = loopConfig({
-  credentialFile: '/outside/master.token', cliPath: '/outside/graphyard.mjs', githubAppId: 15368, hostId: 'host-1', masterAgentName: 'm', herdrWorkspace: 'wF',
+  credentialFile: '/outside/master.token', cliPath: '/outside/mainworks.mjs', githubAppId: 15368, hostId: 'host-1', masterAgentName: 'm', herdrWorkspace: 'wF',
   workers: [{ name: 'claude-worker', principal: worker.id, agentName: 'work-claude', mode: 'launch', kind: 'claude', credentialFile: '/outside/worker.token', approvals: 'auto' }],
-  reviewer: { appId: 4242, installationId: 99, slug: 'graphyard-reviewer', credentialFile: '/outside/reviewer.json', boundAt: '2026-09-01T00:00:00.000Z' },
+  reviewer: { appId: 4242, installationId: 99, slug: 'mainworks-reviewer', credentialFile: '/outside/reviewer.json', boundAt: '2026-09-01T00:00:00.000Z' },
   // Concurrency 1 declared: the automatic profile's unset concurrency reads as automaticReviewerConcurrency (GY-1072), and these tests are about one slot.
   reviewers: [{ name: 'claude-reviewer', agentName: 'review-claude', kind: 'claude', approvals: 'auto', concurrency: 1 }],
   producers: [{ name: 'claude-producer', principal: producer.id, agentName: 'proof-claude', kind: 'claude', credentialFile: '/outside/producer.token', approvals: 'auto' }],

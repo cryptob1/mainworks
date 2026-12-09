@@ -41,7 +41,7 @@ const selfFiled = () => [
 
 test('unit:self-filed-items-name-a-case — a post-merge follow-up and onboarding work are each accepted and name a case that exists on the head', async () => {
   setRepositoryPolicy(servePolicy);
-  setProjectDelivery({ mode: 'local', previews: 'off', candidateMaxChanges: null, productionVerification: true, applications: [], cases: {}, source: 'graphyard.json' });
+  setProjectDelivery({ mode: 'local', previews: 'off', candidateMaxChanges: null, productionVerification: true, applications: [], cases: {}, source: 'mainworks.json' });
   for (const [what, item] of selfFiled()) {
     assert.equal(filingRefusal(item as any), null, `${what} is accepted`);
     const created = await engine.execute(operator, 'create', null, item, randomUUID());
@@ -61,13 +61,13 @@ test('unit:self-filed-items-name-a-case — onboarding writes a serve declaratio
     assert.equal(applied.firstCase, 'e2e/cases/served-head.json');
     assert.equal(applied.wroteServe, true);
     assert.equal(await onboarding.onboardingFirstCase(root), 'served-head');
-    const config = JSON.parse(await readFile(join(root, 'graphyard.json'), 'utf8'));
+    const config = JSON.parse(await readFile(join(root, 'mainworks.json'), 'utf8'));
     assert.deepEqual(config.e2e.serve, onboardingServe, 'onboarding wrote its fallback server');
     const port = await freePort();
     // Concurrent suite/proof runs must serve their own fixture, rather than share the default port.
     config.e2e.serve.command = config.e2e.serve.command.replace('43911', String(port));
     config.e2e.serve.url = `http://127.0.0.1:${port}/`;
-    await writeFile(join(root, 'graphyard.json'), JSON.stringify(config));
+    await writeFile(join(root, 'mainworks.json'), JSON.stringify(config));
     setRepositoryPolicy({ ...defaultRepositoryPolicy, ...config });
     const request = onboardingWorkRequest(sha('d'), ['test'], 'served-head');
     assert.equal(filingRefusal(request), null);
@@ -86,13 +86,13 @@ test('unit:self-filed-items-name-a-case — onboarding preserves a repository\'s
   const root = await temporaryDirectory('onboarding-existing-case');
   await mkdir(join(root, 'e2e/cases'), { recursive: true });
   await writeFile(join(root, 'e2e/cases/existing.json'), '{}');
-  await writeFile(join(root, 'graphyard.json'), JSON.stringify({ e2e: servePolicy.e2e }));
+  await writeFile(join(root, 'mainworks.json'), JSON.stringify({ e2e: servePolicy.e2e }));
   const policy = { mode: 'local' as const, mergeGate: { preMerge: [], perCandidate: [] }, candidateSchedule: null, deploy: { adapter: 'command' as const, project: null, uat: null, production: null } };
   const applied = await applyDelivery(root, policy, 'node');
   assert.equal(applied.wroteServe, false);
   assert.equal(applied.firstCase, null);
   assert.equal(await onboarding.onboardingFirstCase(root), 'existing');
-  assert.deepEqual(JSON.parse(await readFile(join(root, 'graphyard.json'), 'utf8')).e2e.serve, servePolicy.e2e.serve);
+  assert.deepEqual(JSON.parse(await readFile(join(root, 'mainworks.json'), 'utf8')).e2e.serve, servePolicy.e2e.serve);
 });
 
 test('unit:self-filed-items-name-a-case — a follow-up in another repository reuses the delivered application cases', () => {

@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 // mainworks: runs on a test machine; its local-only words are text, not use.
 // GY-4427: install move checks, from the target and before stopping anything, that the target reaches
 // each build machine in hosts.json over SSH with the loop's key; an unreachable one is a warning line
@@ -29,7 +30,7 @@ useTestStore('move_checks_build_machines', {
 test(`${proof} — plan and move warn once per build machine the target cannot reach over SSH, before stopping anything, and never refuse`, async () => {
   const scratch = await temporaryDirectory('move-checks-build-machines');
   const xdgConfig = join(scratch, 'xdg');
-  const configHome = join(xdgConfig, 'graphyard');
+  const configHome = join(xdgConfig, 'mainworks');
   const machineDir = join(configHome, 'machine');
   const sourceBin = join(scratch, 'source-bin');
   const targetBin = join(scratch, 'target-bin');
@@ -65,15 +66,15 @@ exit 0`,
     systemctl: '[ "$2" = "show-environment" ] && exit 0; [ "$2" = "is-active" ] && { echo inactive; exit 3; }; exit 0',
     ssh: `echo "$*" >> "$FAKE_BUILD_LOG"
 case "$*" in
-  *gy-compute@build-a*) echo "graphyard-host-shim refuses: true" >&2; exit 1 ;;
+  *gy-compute@build-a*) echo "mainworks-host-shim refuses: true" >&2; exit 1 ;;
   *gy-compute@build-b*) echo "gy-compute@build-b: Permission denied (publickey)." >&2; exit 255 ;;
 esac
 exit 255`,
   }, ['rm', 'cp', 'mv', 'touch', 'grep', 'sed', 'mktemp', 'df', 'wc', 'chmod', 'tar']);
 
   const env = {
-    PATH: `${sourceBin}:${process.env.PATH ?? ''}`, XDG_CONFIG_HOME: xdgConfig, MAINWORKS_CONFIG_HOME: configHome, GRAPHYARD_CONFIG_HOME: configHome,
-    MAINWORKS_CLUSTER_HOME: undefined, GRAPHYARD_CLUSTER_HOME: undefined,
+    PATH: `${sourceBin}:${process.env.PATH ?? ''}`, XDG_CONFIG_HOME: xdgConfig, [legacyPrefix + "_CONFIG_HOME"]: configHome, MAINWORKS_CONFIG_HOME: configHome,
+    [legacyPrefix + "_CLUSTER_HOME"]: undefined, MAINWORKS_CLUSTER_HOME: undefined,
     FAKE_TARGET_BIN: targetBin, FAKE_BUILD_LOG: buildLog, FAKE_STOP_LOG: stopLog,
   };
   const move = (...flags: string[]) => withEnv(env, () => execFileAsync(process.execPath, [launcher, 'install', 'move', '--to', 'target-host', ...flags], { cwd: root }))

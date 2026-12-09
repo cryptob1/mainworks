@@ -60,7 +60,7 @@ test('integration:install-move-refuses-occupied-target — refuses before stoppi
   const configHome = join(scratch, 'config');
   const sshBin = join(scratch, 'ssh-bin');
   const installId = installIdFor('owner/project');
-  const volume = `graphyard-${installId}_graphyard-data`;
+  const volume = `mainworks-${installId}_mainworks-data`;
   const movedPort = await reserveEphemeralPort();
   const { root, directory, units, accountHost } = await moveFixture(scratch, { url, admin, token, configHome });
   await mkdir(join(directory, 'compose'), { recursive: true });

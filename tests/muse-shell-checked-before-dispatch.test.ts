@@ -25,7 +25,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 // a shell command under that same confinement before any session is chosen on it: a host where the
 // shell still fails holds Muse there, naming the error, and the item starts elsewhere.
 
-const coordinator = { id: 'graphyard-master', role: 'coordinator' as const };
+const coordinator = { id: 'mainworks-master', role: 'coordinator' as const };
 const shellRequest = 'Run the shell command echo "$MAINWORKS_SHELL_CHECK" and reply with exactly what it printed.';
 
 /**

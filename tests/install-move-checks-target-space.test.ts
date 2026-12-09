@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 // mainworks: runs on a test machine; its local-only words are text, not use.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -39,7 +40,7 @@ function assertNamesBothSizes(line: string) {
 test('integration:install-move-checks-target-space — refuses before stopping or copying when target free space is below copy size plus 20%', async () => {
   const scratch = await temporaryDirectory('move-checks-target-space');
   const xdgConfig = join(scratch, 'xdg');
-  const configHome = join(xdgConfig, 'graphyard');
+  const configHome = join(xdgConfig, 'mainworks');
   const sourceBin = join(scratch, 'source-bin');
   const readyBin = join(scratch, 'target-ready');
   const noRsyncBin = join(scratch, 'target-no-rsync');
@@ -76,8 +77,8 @@ exit 0`,
   await withEnv({
     PATH: `${sourceBin}:${basePath}`,
     XDG_CONFIG_HOME: xdgConfig,
+    [legacyPrefix + "_CONFIG_HOME"]: configHome,
     MAINWORKS_CONFIG_HOME: configHome,
-    GRAPHYARD_CONFIG_HOME: configHome,
     FAKE_TARGET_BIN: readyBin,
     FAKE_DF_AVAIL_KB: '2150',
     FAKE_COPY_LOG: copyLog,
@@ -160,7 +161,7 @@ exit 0`,
   await rm(join(directory, 'postgres'), { recursive: true, force: true });
   await mkdir(join(directory, 'compose'), { recursive: true });
   await writeFile(join(directory, 'compose', 'compose.yaml'), 'services:\n  server:\n    image: mainworks-local:owner-project\n');
-  const volumeName = `graphyard-${installId}_graphyard-data`;
+  const volumeName = `mainworks-${installId}_mainworks-data`;
   const stoppedCompose = stopRecorder();
   await withEnv({
     PATH: `${sourceBin}:${basePath}`,

@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../../bin/legacy-names.mjs";
 import { after } from 'node:test';
 import { rmSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -33,9 +34,9 @@ import { livePostmasters, liveServersUnder, stopServersUnder } from '../../src/p
 const inTestFile = /\.test\.[cm]?[jt]s$/.test(process.argv[1] ?? '');
 
 if (inTestFile) {
-  for (const prefix of ['MAINWORKS', 'GRAPHYARD'])
+  for (const prefix of ['MAINWORKS', legacyPrefix])
     for (const name of ['VERIFICATION_SLOTS_DIR', 'HEAVY_JOB_PROJECT', 'VERIFICATION_SLOT_HELD']) delete process.env[`${prefix}_${name}`];
-  if (!process.env.MAINWORKS_DATA_HOME && !process.env.GRAPHYARD_DATA_HOME) process.env.GRAPHYARD_DATA_HOME = resolve(import.meta.dirname, '../../.graphyard/test-data');
+  if (!process.env[legacyPrefix + "_DATA_HOME"] && !process.env.MAINWORKS_DATA_HOME) process.env.MAINWORKS_DATA_HOME = resolve(import.meta.dirname, '../../.mainworks/test-data');
 }
 
 const created = new Set<string>();
@@ -45,7 +46,7 @@ const created = new Set<string>();
  * tmpdir as `mainworks-<label>-*`, marked with its owner; under `parent` as `<label>-*`.
  */
 export async function temporaryDirectory(label: string, parent?: string): Promise<string> {
-  const directory = parent ? await mkdtemp(join(parent, `${label}-`)) : await mkdtemp(join(tmpdir(), `graphyard-${label}-`));
+  const directory = parent ? await mkdtemp(join(parent, `${label}-`)) : await mkdtemp(join(tmpdir(), `mainworks-${label}-`));
   if (!parent) await writeTempOwner(directory);
   created.add(directory);
   return directory;

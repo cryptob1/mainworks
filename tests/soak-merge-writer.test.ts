@@ -27,7 +27,7 @@ import { workFixture } from './helpers/work-fixture.js';
  * owed rework exactly once, and keep its state bounded.
  */
 // GY-3617: the day's trials are in-process stubs, so they take none of the host's heavy-job slots. A run
-// under GRAPHYARD_VERIFICATION_SLOTS_DIR (a worker's check, the batch gate) otherwise queued every stub
+// under MAINWORKS_VERIFICATION_SLOTS_DIR (a worker's check, the batch gate) otherwise queued every stub
 // trial behind the host's real suites: one at a time, and stalled past the test's timeout.
 process.env[heldVariable] = '1';
 const minute = 60_000;
@@ -42,7 +42,7 @@ const sha = (seed: string) => {
 const baseSha = sha('base');
 const gatesReviewed = ['ready', 'build', 'review', 'test', 'merge'].map(name => ({ name, passed: name === 'review' || name === 'build' || name === 'ready', reasons: [] }));
 const gatesUnreviewed = ['ready', 'build', 'review', 'test', 'merge'].map(name => ({ name, passed: name === 'build' || name === 'ready', reasons: [] }));
-const config = loopConfig({ cliPath: '/bin/graphyard', run: { mergeWriter: { deployKeyFile: '/keys/deploy' } } });
+const config = loopConfig({ cliPath: '/bin/mainworks', run: { mergeWriter: { deployKeyFile: '/keys/deploy' } } });
 const githubDouble = new Proxy({}, { get: (_, name) => { throw new Error(`the merge writer step called GitHub (${String(name)})`); } });
 
 /** The day's script, by item ordinal. */
@@ -88,8 +88,8 @@ class World {
       const reviewed = !sensitive(n) || now >= entry.submittedAt + 20 * minute;
       const item = workFixture({
         id: `w${n}`, key: `GY-${n}`, priority: 1, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:item-works'] }], createdAt: iso(start), updatedAt: iso(start), stageEnteredAt: iso(entry.submittedAt),
-        epoch: 1, submission: { epoch: 1, pr: n }, candidate: { sha: entry.head, baseSha, pr: n, branch: `graphyard/gy-${n}-1`, author: 'worker' }, mergeLedger: ledger,
-        reworkRequested: !!reworked && entry.head === sha(`head${n}-1`), observation: { source: 'control-plane', candidate: { sha: entry.head, baseSha, pr: n, branch: `graphyard/gy-${n}-1`, author: 'worker' }, files, checks: [], reviews: [], merged: delivered, mergeSha: delivered ? ledger!.mergeSha : null, mergeable: true, protected: false, baseTip: tip, baseTipContained: true, at: nowIso },
+        epoch: 1, submission: { epoch: 1, pr: n }, candidate: { sha: entry.head, baseSha, pr: n, branch: `mainworks/gy-${n}-1`, author: 'worker' }, mergeLedger: ledger,
+        reworkRequested: !!reworked && entry.head === sha(`head${n}-1`), observation: { source: 'control-plane', candidate: { sha: entry.head, baseSha, pr: n, branch: `mainworks/gy-${n}-1`, author: 'worker' }, files, checks: [], reviews: [], merged: delivered, mergeSha: delivered ? ledger!.mergeSha : null, mergeable: true, protected: false, baseTip: tip, baseTipContained: true, at: nowIso },
         gates: reviewed ? gatesReviewed : gatesUnreviewed,
         ...(delivered ? { stage: 'done', delivery: { mergedAt: ledger!.pushedAt ?? nowIso, mergeSha: ledger!.mergeSha!, authorizationRevision: 1 } } : { stage: 'build' }),
       } as never);

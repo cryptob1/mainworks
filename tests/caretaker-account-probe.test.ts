@@ -19,7 +19,7 @@ import type { Principal } from '../src/model.js';
 import { apiOk } from './helpers/api.js';
 
 const exec = promisify(execFile);
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 // With NODE_COMPILE_CACHE set the launcher loads the built CLI in its own process instead of starting a second node.
 const compileCache = { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE ?? join(tmpdir(), 'node-compile-cache') };
 // The held account's last host check: selection reads it instead of launching the real runtime binary.
@@ -41,7 +41,7 @@ async function startFixtureControlPlane(label: string) {
   const url = urls[label]!;
   const ok = (bearer: string, path: string, body?: unknown) => apiOk(url, bearer, path, { body });
   const { config: cfg } = await loopConfigWithToken(`${label}-creds`, {
-    url, repository: 'owner/caretaker', hostId: 'care-host', masterAgentName: 'graphyard-master-care',
+    url, repository: 'owner/caretaker', hostId: 'care-host', masterAgentName: 'mainworks-master-care',
   }, `${token(coordinator)}\n`);
   return { url, cfg, operator, coordinator, token, ok };
 }
@@ -112,8 +112,8 @@ test('integration:caretaker-account-probe — caretaker probes a held account ou
     },
     headless: async (_command, _args, options) => {
       seenEnv = options.env;
-      const probeUrl = options.env.GRAPHYARD_CARETAKER_PROBE_URL;
-      assert.ok(probeUrl, 'caretaker session receives GRAPHYARD_CARETAKER_PROBE_URL');
+      const probeUrl = options.env.MAINWORKS_CARETAKER_PROBE_URL;
+      assert.ok(probeUrl, 'caretaker session receives MAINWORKS_CARETAKER_PROBE_URL');
       const unauth = await fetch(`${probeUrl}/probe`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -122,7 +122,7 @@ test('integration:caretaker-account-probe — caretaker probes a held account ou
       unauthStatus = unauth.status;
       const { stdout } = await exec(process.execPath, [launcher, 'caretaker', 'registry', 'account', 'probe', 'codex-held'], {
         cwd: workDir,
-        env: { ...process.env, ...compileCache, ...options.env, GRAPHYARD_TOKEN: undefined, GRAPHYARD_REQUEST_ID: undefined },
+        env: { ...process.env, ...compileCache, ...options.env, MAINWORKS_TOKEN: undefined, MAINWORKS_REQUEST_ID: undefined },
       });
       probeResult = JSON.parse(stdout);
       return 'done';
@@ -182,7 +182,7 @@ test('e2e:caretaker-account-probe — caretaker probes a held fixture account, r
     headless: async (_command, _args, options) => {
       const cli = async (...args: string[]) => JSON.parse((await exec(process.execPath, [launcher, ...args], {
         cwd: workDir,
-        env: { ...process.env, ...compileCache, ...options.env, GRAPHYARD_TOKEN: undefined, GRAPHYARD_REQUEST_ID: undefined },
+        env: { ...process.env, ...compileCache, ...options.env, MAINWORKS_TOKEN: undefined, MAINWORKS_REQUEST_ID: undefined },
       })).stdout);
       probed = await cli('caretaker', 'registry', 'account', 'probe', 'claude-held');
       await cli('caretaker', 'registry', 'account', 'quota', 'claude-held', probed.state, '--reason', probed.reason);

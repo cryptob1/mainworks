@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 // mainworks: runs on a test machine; its local-only words are text, not use.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -92,8 +93,8 @@ exit 0`,
   //    names it in the summary, and leaves mappings for other ports untouched.
   const { stdout } = await withEnv({
     PATH: envPath,
-    GRAPHYARD_CONFIG_HOME: configHome,
     MAINWORKS_CONFIG_HOME: configHome,
+    [legacyPrefix + "_CONFIG_HOME"]: configHome,
     XDG_CONFIG_HOME: configHome,
     FAKE_TARGET_BIN: targetBin,
     FAKE_TARGET_LOG: join(scratch, 'ok-target-log.txt'),

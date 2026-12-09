@@ -22,7 +22,7 @@ import { evidencePayloadSchema, mainworksTools, piRuntimeSchema, type EvidencePa
 import { runRecord, type RunOptions, type RunRecord, type RunResult, type Runner } from './types.js';
 import { parseProbeFailure } from '../model/account-quota.js';
 
-const defaultCliPath = fileURLToPath(new URL('../../bin/graphyard.mjs', import.meta.url));
+const defaultCliPath = fileURLToPath(new URL('../../bin/mainworks.mjs', import.meta.url));
 
 /**
  * The coordinator confinement of every headless run (GY-888), as the runner's `confine` option:
@@ -457,7 +457,7 @@ export async function submitEvidence(url: string, token: string, work: { id: str
 
 /** The producer's run options: each submission must be one of its proofs on its exact binding. */
 export const producerRunOptions = (cwd: string, binding: { sha: string; baseSha: string; policyRevision: number; proofs: string[] }, env: Record<string, string>, timeoutMs: number): RunOptions<EvidencePayload> => ({
-  cwd, env: { ...env, GRAPHYARD_PI_ROLE: 'producer' }, tool: mainworksTools.evidence, timeoutMs,
+  cwd, env: { ...env, MAINWORKS_PI_ROLE: 'producer' }, tool: mainworksTools.evidence, timeoutMs,
   validate: payload => {
     const parsed = evidencePayloadSchema.parse(payload);
     if (!binding.proofs.includes(parsed.proof)) throw new Error(`${parsed.proof} is not a proof of this request (${binding.proofs.join(', ')})`);
@@ -492,7 +492,7 @@ export const liveInstallSshKeyEnv = 'HETZNER_SSH_KEY';
  */
 export function liveInstallGuidance(proofs: readonly string[], directory: string, key: string, sha: string) {
   if (!proofs.some(liveInstallProof)) return '';
-  const name = `graphyard-${key.toLowerCase()}-${sha.slice(0, 8)}`, file = `${directory}/hetzner-ssh-key`;
+  const name = `mainworks-${key.toLowerCase()}-${sha.slice(0, 8)}`, file = `${directory}/hetzner-ssh-key`;
   return `For the live install proofs (${proofs.filter(liveInstallProof).join(', ')}), ${liveInstallRequiredEnv.join(' and ')} are available in your environment; stay under the cap. `
     + `If ${liveInstallSshKeyEnv} is set in your environment, pass --ssh-key "$${liveInstallSshKeyEnv}"; otherwise ssh-keygen -t ed25519 -N '' -C ${name} -f ${file}, hcloud ssh-key create --name ${name} --public-key-from-file ${file}.pub, and pass --ssh-key ${name}. `
     + `Pass or fail, delete every server, volume and key you created (hcloud ssh-key delete ${name}). `;

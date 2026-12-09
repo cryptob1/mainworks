@@ -18,5 +18,5 @@ export function run(c: Ctx) {
   const withdrawn = work.evidence.filter(item => directIds.has(item.id) || item.trusted && !item.revocation && !!item.reuse && directIds.has(item.reuse.evidenceId));
   for (const item of withdrawn) item.revocation = { at: now.toISOString(), actor: actor.id, reason: data.reason };
   // No execution is recalled: the revocation withdraws the authorization, and the next
-  // observation fails the 'Graphyard / merge' check and dequeues the pull request (GY-258).
+  // observation fails the 'Mainworks / merge' check and dequeues the pull request (GY-258).
 }

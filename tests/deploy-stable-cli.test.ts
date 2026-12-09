@@ -33,7 +33,7 @@ async function dependencies(root: string) {
 }
 
 async function maskedSession(root: string, checkout: string, config: string, credential: string, legacy = false) {
-  const mask = credentialMaskFor({ cliPath: join(root, 'bin/graphyard.mjs') }, {}, config);
+  const mask = credentialMaskFor({ cliPath: join(root, 'bin/mainworks.mjs') }, {}, config);
   // Reproduce a session launched by the predecessor: it exposes only its original checkout.
   if (legacy) mask.cli = [root];
   const wrapper = readOnlyMountWrapper({ coordinatorRoot: checkout, sessionDirectory: checkout, credentialMask: mask, secretsBus: null });
@@ -43,7 +43,7 @@ async function maskedSession(root: string, checkout: string, config: string, cre
     try { fs.writeFileSync(process.argv[2] + '/write-probe', 'bad'); console.log('CLI-WRITABLE'); } catch { console.log('CLI-READ-ONLY'); }
     require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
       const { id, url } = JSON.parse(line);
-      execFile(process.execPath, [process.argv[2] + '/bin/graphyard.mjs', 'status'], { env: { ...process.env, GRAPHYARD_URL: url, GRAPHYARD_TOKEN: 'fixture-token' } },
+      execFile(process.execPath, [process.argv[2] + '/bin/mainworks.mjs', 'status'], { env: { ...process.env, MAINWORKS_URL: url, MAINWORKS_TOKEN: 'fixture-token' } },
         (error, out, err) => console.log(JSON.stringify({ id, code: error ? error.code : 0, out, err })));
     });`;
   const child = spawn(wrapper[0]!, [...wrapper.slice(1), process.execPath, '-e', driver, credential, root], { cwd: root, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -76,8 +76,8 @@ async function maskedSession(root: string, checkout: string, config: string, cre
 }
 
 function invoke(root: string, url: string) {
-  const child = spawn(process.execPath, [join(root, 'bin/graphyard.mjs'), 'status'], {
-    cwd: root, env: { ...process.env, GRAPHYARD_URL: url, GRAPHYARD_TOKEN: 'fixture-token' }, stdio: ['ignore', 'pipe', 'pipe'],
+  const child = spawn(process.execPath, [join(root, 'bin/mainworks.mjs'), 'status'], {
+    cwd: root, env: { ...process.env, MAINWORKS_URL: url, MAINWORKS_TOKEN: 'fixture-token' }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   let out = '', err = '';
   child.stdout.on('data', data => { out += data; }); child.stderr.on('data', data => { err += data; });
@@ -105,7 +105,7 @@ test('integration:deploy-stable-cli — real CLI loading survives delayed instal
     await copyFile(join(source, file), join(checkout, file));
   }
   for (const name of ['package.json', 'package-lock.json']) await cp(join(source, name), join(checkout, name));
-  const { head: a } = await gitRepo({ root: checkout, message: 'A', files: { '.gitignore': 'node_modules/\n.graphyard/\ndist/\n' } });
+  const { head: a } = await gitRepo({ root: checkout, message: 'A', files: { '.gitignore': 'node_modules/\n.mainworks/\ndist/\n' } });
   const origin = join(base, 'origin.git'); git(base, 'clone', '-q', '--bare', checkout, origin); git(checkout, 'remote', 'add', 'origin', origin);
   await dependencies(checkout);
   await installBuiltCli(checkout);
@@ -128,8 +128,8 @@ test('integration:deploy-stable-cli — real CLI loading survives delayed instal
   await writeFile(join(directory, 'install.json'), JSON.stringify({ version: 1, installId: 'owner-project', repository: 'owner/project', provider: 'compose', baseBranch: 'main', createdAt: 'now', updatedAt: 'now' }));
   // GY-4003: the handover window is a minute; three seconds keeps the true-mismatch case short.
   const restoreEnv = patchEnv({
-    GRAPHYARD_CONFIG_HOME: configHome,
-    GRAPHYARD_RELEASE_HANDOVER_MS: '3000',
+    MAINWORKS_CONFIG_HOME: configHome,
+    MAINWORKS_RELEASE_HANDOVER_MS: '3000',
     NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE ?? join(tmpdir(), 'node-compile-cache'),
   });
   let releaseInstall!: () => void, started!: () => void, releaseBuild!: () => void, buildStarted!: () => void;
@@ -195,7 +195,7 @@ test('integration:deploy-stable-cli — real CLI loading survives delayed instal
     assert.deepEqual(await readFile(join(legacy, 'src/cli/context.ts')), oldSource);
     releaseBuild(); assert.equal(await pending, 'deployed');
     assert.equal(await activeCliRoot(legacy), cliReleasePath(directory, b)); await Promise.all([check(), check(checkout)]);
-    assert.match(restartCause({ credentialFile: join(base, 'token'), cliPath: join(legacy, 'bin/graphyard.mjs') }, checkout, a) ?? '', /deploy unit serves/);
+    assert.match(restartCause({ credentialFile: join(base, 'token'), cliPath: join(legacy, 'bin/mainworks.mjs') }, checkout, a) ?? '', /deploy unit serves/);
     assert.equal(await ports.head(), b); assert.deepEqual(previews, [b]);
 
     const release = cliReleasePath(directory, b);

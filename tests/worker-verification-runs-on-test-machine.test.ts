@@ -26,7 +26,7 @@ import type { Work } from '../src/model.js';
 // trial slot and runs whole there, as a merge trial placed on one does; below its cores, or when no
 // test machine has a free core, it runs here as before.
 
-const cli = new URL('../bin/graphyard.mjs', import.meta.url).pathname;
+const cli = new URL('../bin/mainworks.mjs', import.meta.url).pathname;
 const worker = { id: 'worker', role: 'worker' as const }, operator = { id: 'operator', role: 'admin' as const, sessionKind: 'human' as const };
 const credentials = [{ ...worker, token: 'worker-test-token' }, { id: 'host', role: 'coordinator' as const, token: 'host-test-token' }];
 let engine: Engine, url = '';
@@ -119,12 +119,12 @@ test('e2e:verification-uses-remote-hosts — through the host loop a worker\'s c
   await writeFile(join(docker, 'state.json'), JSON.stringify({ images, containers: {} }));
   await writeFile(join(docker, 'images.tsv'), Object.entries(images).map(([k, v]) => `${k}\t${v}\n`).join(''));
   await writeFile(join(docker, 'image_ids.txt'), [...new Set(Object.values(images))].map(v => `${v}\n`).join(''));
-  const restoreEnv = patchEnv({ [slotsDirectoryVariable]: slots, GRAPHYARD_TRIAL_IMAGE: image, GRAPHYARD_VERIFICATION_POLL_MS: '15' });
+  const restoreEnv = patchEnv({ [slotsDirectoryVariable]: slots, MAINWORKS_TRIAL_IMAGE: image, MAINWORKS_VERIFICATION_POLL_MS: '15' });
   t.after(() => restoreEnv());
 
   let work = await lifecycle(engine, operator, { type: 'feature', title: 'Verification machine', criteria: [{ id: 'AC-1', text: 'Tests pass', proofs: ['e2e:fixture'] }] }, { claim: worker });
-  // The coordinator checkout, and the worker's assigned worktree on graphyard/<key>-<epoch>.
-  const coordinator = await temporaryDirectory('coordinator', root), branch = `graphyard/${work.key.toLowerCase()}-1`, repository = join(root, 'worker');
+  // The coordinator checkout, and the worker's assigned worktree on mainworks/<key>-<epoch>.
+  const coordinator = await temporaryDirectory('coordinator', root), branch = `mainworks/${work.key.toLowerCase()}-1`, repository = join(root, 'worker');
   await gitRepo({ root: coordinator, files: {} });
   git(coordinator, 'worktree', 'add', '-qb', branch, repository);
   /** Each file records where it ran and every heavy-job slot held then (`label@host`). */
@@ -144,7 +144,7 @@ for (const file of readFileSync(at('--files-from'), 'utf8').split('\\n').filter(
   for (const [entry, text] of Object.entries({
     'package.json': JSON.stringify({ name: 'fixture', scripts: {} }),
     'package-lock.json': lockText,
-    'graphyard.json': JSON.stringify({ delivery: { mergeGate: { perCandidate: [], preMerge: [{ check: 'test', command: 'node scripts/tests.mjs', source: 'script', reason: 'fixture', selection: { command: 'node scripts/select.mjs', pattern: '^tests/[\\w./-]+\\.test\\.ts$' } }] } } }),
+    'mainworks.json': JSON.stringify({ delivery: { mergeGate: { perCandidate: [], preMerge: [{ check: 'test', command: 'node scripts/tests.mjs', source: 'script', reason: 'fixture', selection: { command: 'node scripts/select.mjs', pattern: '^tests/[\\w./-]+\\.test\\.ts$' } }] } } }),
     'scripts/select.mjs': `console.log(${JSON.stringify(files.join('\n'))});\n`,
     'scripts/tests.mjs': runner,
     ...Object.fromEntries(plain.map(file => [file, 'fixture\n'])),
@@ -175,7 +175,7 @@ for (const file of readFileSync(at('--files-from'), 'utf8').split('\\n').filter(
   const verification = async (busy: number, hostBusy: number) => {
     machines(slots, busy, hostBusy);
     await rm(answers, { force: true });
-    const env = { PATH: process.env.PATH!, HOME: process.env.HOME!, GRAPHYARD_URL: url, GRAPHYARD_TOKEN: 'worker-test-token', ...session };
+    const env = { PATH: process.env.PATH!, HOME: process.env.HOME!, MAINWORKS_URL: url, MAINWORKS_TOKEN: 'worker-test-token', ...session };
     const out = await defaultChildRun(process.execPath, [cli, 'check', 'test'], { cwd: repository, env, timeoutMs: 240_000 }).catch((error: any) => { throw new Error(`${error.stdout ?? ''}${error.stderr ?? ''}`); });
     return { out, ran: await lines(), record: remoteShardSummary(readRemoteShardRuns(coordinator))?.latest };
   };

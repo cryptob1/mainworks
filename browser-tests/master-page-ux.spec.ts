@@ -51,7 +51,7 @@ const test = base.extend<{}, { server: SharedServer }>({
       };
     } else {
       site = await temporaryDirectory('master-ux');
-      await symlink(process.env.GRAPHYARD_BROWSER_DIST!, join(site, 'dist'));
+      await symlink(process.env.MAINWORKS_BROWSER_DIST!, join(site, 'dist'));
       const stateFile = join(site, 'master.daemon.json');
       await saveMasterState(stateFile, initialMaster());
       forked = fork(resolve('tests/helpers/terminal-server.ts'), ['new', site], {
@@ -62,9 +62,9 @@ const test = base.extend<{}, { server: SharedServer }>({
           HOME: site,
           HERDR_STUB_LOG: join(site, 'herdr-0.log'),
           HERDR_STUB_STATE: stateFile,
-          GRAPHYARD_TEST_BRIDGE_STATE: stateFile,
-          GRAPHYARD_HERDR_CONFIG_HOME: '',
-          GRAPHYARD_HERDR_SESSION: '',
+          MAINWORKS_TEST_BRIDGE_STATE: stateFile,
+          MAINWORKS_HERDR_CONFIG_HOME: '',
+          MAINWORKS_HERDR_SESSION: '',
         },
       });
       ([{ url }] = await once(forked, 'message') as [{ url: string }]);
@@ -94,7 +94,7 @@ const test = base.extend<{}, { server: SharedServer }>({
     const { code } = await (await fetch(`${url}/api/sign-in-links`, { method: 'POST', headers: { Authorization: 'Bearer test-human-operator' } })).json() as { code: string };
     await gotoDashboardReady(page, `${url}/#sign-in=${code}&master`);
     await expect(page.getByRole('heading', { name: 'Lead', exact: true })).toBeVisible({ timeout: 15_000 });
-    const sessionToken = await page.evaluate(() => localStorage.getItem('graphyard-token'));
+    const sessionToken = await page.evaluate(() => localStorage.getItem('mainworks-token'));
     try {
       await use({ site, url, context, page, reset, child });
     } finally {

@@ -13,7 +13,7 @@ const statementTimeoutMs = 250;
  * 'canceling statement due to statement timeout' on `moveBasesForward`'s `dependents` SELECT
  * while compacting `session` rows whose work documents are ~280 KB. GY-4407's test only had
  * tiny ~1 KB documents with 1-op deltas and either >500 dependents (skipped) or 30 dependents,
- * so it never hit the unchunked `moveBasesForward` dependents query calling `graphyard_event_work`
+ * so it never hit the unchunked `moveBasesForward` dependents query calling `mainworks_event_work`
  * across many large documents or hundreds of dependents on a single whole save.
  *
  * This test seeds that exact live shape under a 250 ms statement cap and requires the round to
@@ -28,7 +28,7 @@ test('integration:compaction-names-and-bounds-failing-step — bounds moveBasesF
   t.after(async () => { await store.close(); await cluster.stop(); });
   await store.init();
 
-  // ~180 KB work document (matching live ~200-280 KB session rows) so graphyard_event_work's
+  // ~180 KB work document (matching live ~200-280 KB session rows) so mainworks_event_work's
   // per-dependent base detoast + PL/pgSQL jsonb_set loop reproduces the live timeout shape.
   const padding = 'x'.repeat(2_000);
   const bigCriteria = Array.from({ length: 80 }, (_, idx) => ({

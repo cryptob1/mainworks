@@ -33,7 +33,7 @@ const B4 = 'e'.repeat(40);
 const shaOf = (seed: string) => createHash('sha1').update(seed).digest('hex');
 
 function featureOn(key: string, head: string, base: string, at: string, options: { mergeBase?: string | null; conflicting?: boolean } = {}): Work {
-  const candidate = { sha: head, baseSha: base, pr: 1, branch: `graphyard/${key.toLowerCase()}-1`, author: 'worker-1' };
+  const candidate = { sha: head, baseSha: base, pr: 1, branch: `mainworks/${key.toLowerCase()}-1`, author: 'worker-1' };
   return workFixture({ id: randomUUID(), key, title: `Feature ${key}`, priority: 1, criteria: [{ id: 'AC-1', text: 'Works end to end', proofs: ['e2e:smoke'] }],
     stage: 'review', revision: 3, createdAt: at, updatedAt: at, stageEnteredAt: at, epoch: 1,
     workspaces: [{ host: 'h', path: `/w/${key}`, branch: candidate.branch, epoch: 1, owner: 'worker-1' }], candidate, submission: { epoch: 1, pr: 1 },
@@ -144,7 +144,7 @@ test('unit:product-review-stands-for-its-head — review in flight when main mov
   const item = featureOn('GY-7002', H1, B0, t0.toISOString(), { mergeBase: null });
   await store.pool.query('INSERT INTO work_items(id, document) VALUES ($1, $2)', [item.id, JSON.stringify(item)]);
 
-  const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
+  const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
   const reviewer: Principal = { id: 'product-reviewer', role: 'reader' };
   const token = 'f'.repeat(64);
   const services = { engine } as never;

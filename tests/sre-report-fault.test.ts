@@ -17,6 +17,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { listen } from './helpers/http-server.js';
 import { apiOk } from './helpers/api.js';
+import { mainworksRepository } from '../src/release.js';
 
 // GY-5230: `mainworks sre report-fault TITLE DESCRIPTION [--reason TEXT]` files one anonymised
 // fault upstream through the install's configured upstream peer using redactUpstreamFault and
@@ -24,7 +25,7 @@ import { apiOk } from './helpers/api.js';
 
 const exec = promisify(execFile);
 const checkout = fileURLToPath(new URL('..', import.meta.url));
-const launcher = join(checkout, 'bin', 'graphyard.mjs');
+const launcher = join(checkout, 'bin', 'mainworks.mjs');
 const token = (id: string) => `${id}-token-${'x'.repeat(32)}`;
 const closers: (() => Promise<void>)[] = [];
 after(async () => { for (const close of closers.reverse()) await close(); });
@@ -40,7 +41,7 @@ async function startControlPlane(label: string, repository: string, principals: 
 
 function cliEnv(url: string, bearer: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, MAINWORKS_URL: url, MAINWORKS_TOKEN: bearer };
-  for (const key of ['MAINWORKS_TOKEN_FILE', 'GRAPHYARD_URL', 'GRAPHYARD_TOKEN', 'GRAPHYARD_TOKEN_FILE']) delete env[key];
+  for (const key of ['MAINWORKS_TOKEN_FILE', 'MAINWORKS_URL', 'MAINWORKS_TOKEN']) delete env[key];
   return env;
 }
 
@@ -48,7 +49,7 @@ test('unit:sre-report-fault — SRE identity files one redacted fault upstream v
   // Real upstream Mainworks control plane with a reporter identity for this project.
   const upstreamAdmin: Principal = { id: 'mainworks-admin', role: 'admin' };
   const upstreamReporter: Principal = { id: 'hwd-backend', role: 'reporter' };
-  const upstream = await startControlPlane('sre_report_fault_upstream', 'cryptob1/graphyard', [
+  const upstream = await startControlPlane('sre_report_fault_upstream', mainworksRepository, [
     { ...upstreamAdmin, token: token(upstreamAdmin.id) },
     { ...upstreamReporter, token: token(upstreamReporter.id) },
   ]);
@@ -127,7 +128,7 @@ test('unit:sre-report-fault — SRE identity files one redacted fault upstream v
     credentialDirectory: secretsDir,
     run: { worktreeRoot: await temporaryDirectory('sre-report-fault-worktrees') },
   });
-  const upstreamTokenFile = join(secretsDir, 'upstream-graphyard.token');
+  const upstreamTokenFile = join(secretsDir, 'upstream-mainworks.token');
   writeFileSync(upstreamTokenFile, `${token(upstreamReporter.id)}\n`, { mode: 0o600 });
 
   // Without upstream configured, sre report-fault refuses with one clear line and sends nothing.
@@ -141,7 +142,7 @@ test('unit:sre-report-fault — SRE identity files one redacted fault upstream v
   assert.equal(recorded.length, 0, 'no upstream request is sent when upstream is unconfigured');
 
   // Wire upstream and install identities into master.json.
-  const masterFile = join(root, '.graphyard', 'master.json');
+  const masterFile = join(root, '.mainworks', 'master.json');
   const config = await loadMasterConfig(root);
   await writeFile(masterFile, JSON.stringify({
     ...config,
@@ -165,7 +166,7 @@ test('unit:sre-report-fault — SRE identity files one redacted fault upstream v
 
   // AC-1: SRE identity files one redacted fault upstream through the upstream peer.
   const rawTitle = `Loop stall on hwd-team/hwd-backend during ${seeded.key} on billing-host`;
-  const rawDescription = `Worker billing-codex failed on ${seeded.key}: Fix customer invoices at /home/billing/code/hwd-backend/.graphyard/worktrees/${seeded.key}-1 and /srv/worktrees/${seeded.key}-1 for operator-alice.`;
+  const rawDescription = `Worker billing-codex failed on ${seeded.key}: Fix customer invoices at /home/billing/code/hwd-backend/.mainworks/worktrees/${seeded.key}-1 and /srv/worktrees/${seeded.key}-1 for operator-alice.`;
   const rawReason = `Diagnosed by billing-lead on billing-host for hwd-team/hwd-backend (${seeded.key})`;
 
   const { stdout } = await exec(

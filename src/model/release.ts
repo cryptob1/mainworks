@@ -26,7 +26,7 @@ function productionHold(report: any): ProductionHold {
 
 /**
  * What the control plane knows about production, as every page reads it (GY-161): the
- * installation's configured production environment (`GRAPHYARD_PRODUCTION_ENVIRONMENT`, on
+ * installation's configured production environment (`MAINWORKS_PRODUCTION_ENVIRONMENT`, on
  * status as `productionEnvironment`), and — only where the production watch has observed what
  * production serves (status `production`) — the merged items it does not serve yet and those
  * whose deployment failed, and when it last looked. With no production observation both sets are

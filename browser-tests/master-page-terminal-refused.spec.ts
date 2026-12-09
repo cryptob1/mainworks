@@ -20,11 +20,11 @@ test('e2e:master-page-terminal-refused — when the terminal cannot start, the L
   // load cannot eat; the refusal it asserts is unchanged.
   test.setTimeout(60_000);
   const site = await temporaryDirectory('refused-terminal');
-  await symlink(process.env.GRAPHYARD_BROWSER_DIST!, join(site, 'dist'));
+  await symlink(process.env.MAINWORKS_BROWSER_DIST!, join(site, 'dist'));
   const database = await signInDatabase();
   // No herdr on the server's PATH or in its home, and no host supervisor connected.
   const child = fork(resolve('tests/helpers/terminal-server.ts'), [database.url, site], { execArgv: ['--import', 'tsx'], stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-    env: { ...process.env, PATH: join(site, 'empty'), HOME: site, GRAPHYARD_HERDR_CONFIG_HOME: '', GRAPHYARD_HERDR_SESSION: '' } });
+    env: { ...process.env, PATH: join(site, 'empty'), HOME: site, MAINWORKS_HERDR_CONFIG_HOME: '', MAINWORKS_HERDR_SESSION: '' } });
   const [{ url }] = await once(child, 'message') as [{ url: string }];
   try {
     const { code } = await (await fetch(`${url}/api/sign-in-links`, { method: 'POST', headers: { Authorization: 'Bearer test-human-operator' } })).json() as { code: string };
@@ -47,7 +47,7 @@ test('e2e:master-page-terminal-refused — when the terminal cannot start, the L
       const NativeWebSocket = window.WebSocket;
       window.WebSocket = class extends NativeWebSocket {
         constructor(url: string | URL, protocols?: string | string[]) {
-          super(url, String(url).includes('/api/terminal?') ? ['graphyard', 'expired-token'] : protocols);
+          super(url, String(url).includes('/api/terminal?') ? ['mainworks', 'expired-token'] : protocols);
         }
       };
     });

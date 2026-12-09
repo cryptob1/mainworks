@@ -9,7 +9,7 @@ import { z } from 'zod';
  */
 const sha = z.string().regex(/^[0-9a-f]{40}$/i);
 
-/** `graphyard_submit_evidence`: one proof's result on the exact head, with its exercise run (GY-135). */
+/** `mainworks_submit_evidence`: one proof's result on the exact head, with its exercise run (GY-135). */
 export const evidencePayloadSchema = z.object({
   proof: z.string().trim().min(1).max(200),
   sha, baseSha: sha,
@@ -28,10 +28,10 @@ export const evidencePayloadSchema = z.object({
 }).strict();
 export type EvidencePayload = z.infer<typeof evidencePayloadSchema>;
 
-export const mainworksTools = { evidence: 'graphyard_submit_evidence' } as const;
+export const mainworksTools = { evidence: 'mainworks_submit_evidence' } as const;
 
 /**
- * The runtime of each narrow role, set in .graphyard/master.json under `run.runtimes`: `herdr`
+ * The runtime of each narrow role, set in .mainworks/master.json under `run.runtimes`: `herdr`
  * (today's terminal session, and what an absent setting means) or `pi` (the headless runner).
  * `run.pi` names the environment wrapper and model the Pi runs use.
  */

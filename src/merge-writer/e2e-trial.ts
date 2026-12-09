@@ -19,6 +19,7 @@ import { loadProjectDelivery, parseProjectDelivery } from '../model-boundary/pro
 import { previewable, type PreviewableApplication } from '../project-applications.js';
 import { isPlaceholderServe, onboardingCaseId, placeholderServeRefusalFor } from '../model/onboarding-work.js';
 import { commandApplication, serveHead, ServeCommandError, type CommandApplication, type ServedApplication } from './serve-head.js';
+import { legacyPrefix } from '../../bin/legacy-names.mjs';
 
 /** GY-5301: the failing step of a case the run never started: another required case failed first, or the run's budget ran out (`cancelled`). */
 export const neverRanStep = (stoppedBy?: string | null) => stoppedBy ? `the run stopped at required case ${stoppedBy}` : 'the case never ran';
@@ -77,7 +78,7 @@ export const serveOutputName = (id: string, sha: string) => `serve-${id}-${sha.s
 /** What serves the head while the cases run, and how it is stopped. */
 interface Served { origin: string; close(): Promise<void>; ended?(): string | null }
 
-/** The checkout's own declarations parsed from its graphyard.json text (null when absent). */
+/** The checkout's own declarations parsed from its mainworks.json text (null when absent). */
 export function declaredServeFromText(text: string | null): { serve: CommandApplication | null; applications: PreviewableApplication[]; bindings: Record<string, string>; environments: Record<string, AppEnvironment> } {
   const environments = declaredEnvironments(text);
   let serve: CommandApplication | null = null;
@@ -91,7 +92,7 @@ export function declaredServeFromText(text: string | null): { serve: CommandAppl
   return { serve, applications: [], bindings: {}, environments };
 }
 
-/** The checkout's own declarations, read from its graphyard.json and never from the process's: its `e2e.serve` read as a command application (its migration source). */
+/** The checkout's own declarations, read from its mainworks.json and never from the process's: its `e2e.serve` read as a command application (its migration source). */
 export function declaredServe(worktree: string): { serve: CommandApplication | null; applications: PreviewableApplication[]; bindings: Record<string, string>; environments: Record<string, AppEnvironment> } {
   let serve: CommandApplication | null = null, text: string | null = null;
   try { text = readFileSync(configPath({ existsSync }, { join }, worktree), 'utf8'); } catch { /* no declaration */ }
@@ -222,13 +223,13 @@ export async function runTrialE2eGroup(target: ServedApplication, proofs: readon
   const left = () => Math.max(1_000, endsAt - Date.now());
   const loadBefore = loadavg()[0] ?? 0;
   let served: Served | null = null;
-  // The cases' bearer token, handed to a serve command as GRAPHYARD_E2E_TOKEN and beside it as MAINWORKS_E2E_TOKEN (GY-5333), so the head it serves accepts it under either name.
+  // The cases' bearer token, handed to a serve command as MAINWORKS_E2E_TOKEN and beside it under the former prefix (GY-5333), so the head it serves accepts it under either name.
   const token = `trial-${randomUUID()}`;
   try {
     if (origin) served = { origin, close: async () => {} };
     else {
       // The cases' token reaches the head's processes, so a serve command's application can accept it.
-      const serving = serveHead(input.worktree, target, { sha: input.mergeSha, env: { ...input.env, GRAPHYARD_E2E_TOKEN: token, MAINWORKS_E2E_TOKEN: token }, budgetMs: left(), wrapper: input.wrapper, log: input.log,
+      const serving = serveHead(input.worktree, target, { sha: input.mergeSha, env: { ...input.env, MAINWORKS_E2E_TOKEN: token, [`${legacyPrefix}_E2E_TOKEN`]: token }, budgetMs: left(), wrapper: input.wrapper, log: input.log,
         outputFile: join(input.scratch, serveOutputName(target.id, input.mergeSha)), scratch: join(input.scratch, `compose-${target.id}`), project: composeProjectName(`trial-e2e-${target.id}`, input.mergeSha) });
       // Whatever started is closed whatever happened while it came up: `served` holds it first.
       served = { origin: '', close: serving.close, ended: serving.ended };

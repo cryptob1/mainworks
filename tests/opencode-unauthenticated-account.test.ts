@@ -15,7 +15,7 @@ import { spawnHeadless, startHeadlessSession } from '../src/headless-session.js'
 import { clearRuns } from '../src/runner/registry.js';
 import type { FilesystemProbe } from '../src/install/worktree-root.js';
 import { gitRepo } from './helpers/git-repo.js';
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const coordinatorToken = 'coordinator-token-'.padEnd(40, 'x');
 const coordinatorStatus = (async () => new Response(JSON.stringify({ actor: { id: 'master', role: 'coordinator' }, repository: 'owner/project', baseBranch: 'main', githubAppId: 1234 }))) as typeof fetch;
 const durable: FilesystemProbe = async path => ({ probed: path, volatile: null, freeBytes: 200e9 });
@@ -36,7 +36,7 @@ async function installation() {
   await mkdir(credentials, { mode: 0o700 });
   const { git } = await gitRepo({ root, files: { 'README.md': 'opencode login\n' }, message: 'initial' });
   git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
-  await setupMaster(root, { url: 'https://graphyard.example', token: coordinatorToken, cliPath: launcher, credentialDirectory: credentials, herdrWorkspace: 'workspace', run: { worktreeRoot: join(scratch, 'worktrees') } }, coordinatorStatus, { probe: durable });
+  await setupMaster(root, { url: 'https://mainworks.example', token: coordinatorToken, cliPath: launcher, credentialDirectory: credentials, herdrWorkspace: 'workspace', run: { worktreeRoot: join(scratch, 'worktrees') } }, coordinatorStatus, { probe: durable });
   return { root, config: await loadMasterConfig(root) };
 }
 test('e2e:opencode-unauthenticated-account — an auth file OpenCode lists no provider for is not logged in, not chosen to review, and a failing run names OpenCode\'s error', async () => {

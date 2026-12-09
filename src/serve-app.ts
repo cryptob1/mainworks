@@ -1,9 +1,9 @@
-// Concern: the node application a managed repository declares first in graphyard.json's
+// Concern: the node application a managed repository declares first in mainworks.json's
 // delivery.applications (GY-2976, GY-3201). The install's deploy unit
 // checks the merged main out into its own serve checkout, runs the npm install at its root and the
 // application's build in its directory, and restarts its start command there with PORT set — only
 // when the build passed, so the previous build keeps serving through a failing one. The port is a
-// free loopback port chosen on the first serve and kept in .graphyard/served.json, so the URL stays
+// free loopback port chosen on the first serve and kept in .mainworks/served.json, so the URL stays
 // the same across deploys. The record holds the served commit, the URL and the last build failure,
 // which master status, the dashboard and doctor read. A commit counts as served only when the answer on
 // the port is the restarted serve's own: a port another process already holds is one the
@@ -26,7 +26,7 @@ import type { Application } from './project-applications.js';
 import { stateDirectory } from './install/layout.js';
 import { configFile } from './model/repository-policy.js';
 
-/** The application the serve pass serves: the first node application main's graphyard.json declares. */
+/** The application the serve pass serves: the first node application main's mainworks.json declares. */
 export type ServeDeclaration = Extract<Application, { kind: 'node' }>;
 
 /** The first node application a declaration declares, or null when it declares none; a malformed one names why. */
@@ -244,7 +244,7 @@ export async function watchServe(file: string, ports: ServePorts, options: { int
   }
 }
 
-/** The install's own serve checkout: a detached worktree of the managed root under its local .graphyard — never the coordinator's or a worker's checkout. Its ports live beside the deploy watch's own (src/cli/upgrade.ts), the one file allowed to reach the remote. */
+/** The install's own serve checkout: a detached worktree of the managed root under its local .mainworks — never the coordinator's or a worker's checkout. Its ports live beside the deploy watch's own (src/cli/upgrade.ts), the one file allowed to reach the remote. */
 export const serveCheckoutPath = (root: string) => join(stateDirectory(root), 'serve-checkout');
 /** The baseline checkout (GY-2985): a second detached worktree holding the previously served build, which keeps serving on the port beside the served one. */
 export const serveBaselineCheckoutPath = (root: string) => join(stateDirectory(root), 'serve-checkout-baseline');

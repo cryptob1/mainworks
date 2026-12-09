@@ -42,11 +42,11 @@ export async function isolatedRepository(directory:string,signal?:AbortSignal) {
   const startingCommit=await git(root,'rev-parse','HEAD');await writer.push(startingCommit,'0'.repeat(40));await writer.fetch();
   return {root,origin,startingCommit};
 }
-export async function startPlane(directory:string,root:string,credentials:Credential[],graphyardCommit:string,signal?:AbortSignal) {
+export async function startPlane(directory:string,root:string,credentials:Credential[],mainworksCommit:string,signal?:AbortSignal) {
   // Under the test runner's shared warm Postgres cluster (GY-3818), create a fresh database on that
   // cluster and serve the real control plane in-process instead of running initdb + tsx per test.
-  if(process.env.GRAPHYARD_TEST_DATABASE_URL) {
-    const dbUrl=new URL(process.env.GRAPHYARD_TEST_DATABASE_URL);
+  if(process.env.MAINWORKS_TEST_DATABASE_URL) {
+    const dbUrl=new URL(process.env.MAINWORKS_TEST_DATABASE_URL);
     const name=`hard_math_${randomUUID().replaceAll('-','')}`;
     const admin=new pg.Client({connectionString:dbUrl.href});
     await admin.connect();
@@ -92,7 +92,7 @@ export async function startPlane(directory:string,root:string,credentials:Creden
   await writeFile(join(directory,'postgres/password'),randomBytes(32).toString('hex'),{mode:0o600});
   await writeFile(join(directory,'postgres/port'),String(await freePort()));
   const port=await freePort(),url=`http://127.0.0.1:${port}`;
-  await writeFile(join(directory,'local-server.json'),JSON.stringify({PORT:String(port),HOST:'127.0.0.1',GITHUB_REPOSITORY:'scratch/hard-math',GITHUB_BASE_BRANCH:'main',GRAPHYARD_REPOSITORY_ROOT:root,GRAPHYARD_BUILD_SHA:graphyardCommit,GRAPHYARD_PRINCIPALS:JSON.stringify(credentials)}),{mode:0o600});
+  await writeFile(join(directory,'local-server.json'),JSON.stringify({PORT:String(port),HOST:'127.0.0.1',GITHUB_REPOSITORY:'scratch/hard-math',GITHUB_BASE_BRANCH:'main',MAINWORKS_REPOSITORY_ROOT:root,MAINWORKS_BUILD_SHA:mainworksCommit,MAINWORKS_PRINCIPALS:JSON.stringify(credentials)}),{mode:0o600});
   const env=trialEnvironment(process.env);
   const child=spawn(process.execPath,['--import',import.meta.resolve('tsx'),join(codeRoot,'src/install/local-runtime.ts'),directory],{cwd:root,env,detached:true,stdio:['ignore','pipe','pipe'],signal});
   let log='';child.stdout.on('data',part=>{log+=part;});child.stderr.on('data',part=>{log+=part;});

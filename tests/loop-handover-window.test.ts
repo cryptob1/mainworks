@@ -18,13 +18,13 @@ const minute = 60_000;
 /** A loop checkout whose HEAD is what the deploy unit serves; `serve` commits `file` and records the new tip as served. */
 async function checkout() {
   const { root, git } = await gitRepo({ label: 'loop-handover' });
-  await mkdir(join(root, '.graphyard'), { recursive: true });
+  await mkdir(join(root, '.mainworks'), { recursive: true });
   const serve = async (file: string) => {
     await mkdir(join(root, file, '..'), { recursive: true });
     await writeFile(join(root, file), `${file} ${Math.random()}\n`);
     git('add', '.'); git('commit', '-qm', file);
     const tip = git('rev-parse', 'HEAD');
-    await writeFile(join(root, '.graphyard', 'deploy.json'), JSON.stringify({ tip, failed: null, reason: null, at: new Date().toISOString() }));
+    await writeFile(join(root, '.mainworks', 'deploy.json'), JSON.stringify({ tip, failed: null, reason: null, at: new Date().toISOString() }));
     return tip;
   };
   const loaded = await serve('src/app.ts');
@@ -34,7 +34,7 @@ async function checkout() {
 /** Runs the loop on a fake clock that advances a minute per sleep; `tick(minutes)` runs before each check. Returns the restart times and log. */
 async function run(root: string, loaded: string, run: Record<string, unknown>, tick: (minutes: number) => Promise<void> = async () => {}, stopAfter = 40) {
   const { config, state, effects } = loopFixture({
-    config: { credentialFile: join(root, 'coordinator.token'), cliPath: join(root, 'bin/graphyard.mjs'), run },
+    config: { credentialFile: join(root, 'coordinator.token'), cliPath: join(root, 'bin/mainworks.mjs'), run },
     effects: { snapshot: async () => ({ work: [], now: new Date(start).toISOString() }), decisions: async () => ({ decisions: [] }), loadedRelease: { commit: loaded, dirty: false } } as never,
   });
   let clock = start;

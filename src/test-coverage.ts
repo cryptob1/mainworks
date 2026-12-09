@@ -182,7 +182,7 @@ function mainRun(entry: TrackedCase | undefined): { result: 'pass' | 'fail'; at:
 }
 
 /**
- * GY-4771: Compute product E2E coverage across graphyard.json featureMap, e2e/contract.json
+ * GY-4771: Compute product E2E coverage across mainworks.json featureMap, e2e/contract.json
  * customer outcomes, e2e/cases/*.json definitions, and run timestamps.
  */
 export async function computeTestCoverage(root: string, cases: readonly TrackedCase[], now = Date.now()): Promise<CoverageSummary> {

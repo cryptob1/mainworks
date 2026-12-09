@@ -32,7 +32,7 @@ export function previewCaseRuns(cases: readonly TrialE2eCase[], commit: string, 
 /** The preview cases on `commit`, checked out from `root` and served by its own e2e.serve; never throws. */
 export async function runServedPreviewCases(input: { root: string; commit: string; budgetMs?: number; hostEnvironment?: NodeJS.ProcessEnv; runGroup?: typeof runTrialE2eGroup }): Promise<PreviewCaseRun[]> {
   const at = () => new Date().toISOString(), proofs = servedPreviewCases.map(id => `e2e:${id}`);
-  const directory = await mkdtemp(join(tmpdir(), 'graphyard-preview-cases-')), worktree = join(directory, 'checkout');
+  const directory = await mkdtemp(join(tmpdir(), 'mainworks-preview-cases-')), worktree = join(directory, 'checkout');
   const git = (...args: string[]) => defaultChildRun('git', ['-C', input.root, ...args]);
   try {
     await git('worktree', 'add', '--detach', worktree, input.commit);

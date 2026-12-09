@@ -21,10 +21,10 @@ const second = 'f0e1d2c3b4a5968778695a4b3c2d1e0f9a8b7c6d';
  * dashboard at build commit SHA, with the stub herdr for the Lead terminal.
  */
 async function deploy(database: string, site: string, sha: string, at: Date, port: number) {
-  await mkdir(join(site, '.graphyard'), { recursive: true });
+  await mkdir(join(site, '.mainworks'), { recursive: true });
   await writeFile(deployRecordPath(site), JSON.stringify({ tip: sha, failed: null, reason: null, at: at.toISOString(), repository: 'owner/project' }));
   const child = fork(resolve('tests/helpers/terminal-server.ts'), [database, site, String(port)], { execArgv: ['--import', 'tsx'], stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-    env: { ...process.env, GRAPHYARD_BUILD_SHA: sha, GRAPHYARD_REPOSITORY_ROOT: site, PATH: `${stub}${delimiter}${process.env.PATH}`, HERDR_STUB_LOG: join(site, 'herdr.log'), GRAPHYARD_HERDR_CONFIG_HOME: '', GRAPHYARD_HERDR_SESSION: '' } });
+    env: { ...process.env, MAINWORKS_BUILD_SHA: sha, MAINWORKS_REPOSITORY_ROOT: site, PATH: `${stub}${delimiter}${process.env.PATH}`, HERDR_STUB_LOG: join(site, 'herdr.log'), MAINWORKS_HERDR_CONFIG_HOME: '', MAINWORKS_HERDR_SESSION: '' } });
   const [{ url }] = await once(child, 'message') as [{ url: string }];
   return { url, close: async () => { const ended = once(child, 'exit'); child.send('stop'); await ended; } };
 }
@@ -72,7 +72,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 380, height: 844 
     test.setTimeout(120_000);
     const database = await signInDatabase();
     const site = await temporaryDirectory('version-label');
-    await symlink(process.env.GRAPHYARD_BROWSER_DIST!, join(site, 'dist'));
+    await symlink(process.env.MAINWORKS_BROWSER_DIST!, join(site, 'dist'));
     // Both planes listen on one port, as one URL does across a deploy; the page talks to whichever is serving it.
     const port = await freePort();
     const deployedAt = new Date(Date.now() - 5 * 60_000);

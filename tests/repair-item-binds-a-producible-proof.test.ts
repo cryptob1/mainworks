@@ -28,12 +28,12 @@ test('unit:repair-item-binds-a-producible-proof — a project with only declared
   const coordinator = join(base, 'coordinator');
   const { root: pusher, origin } = await gitRepo({ root: join(base, 'pusher'), origin: true, files: {
     'go.mod': 'module example.com/hwd-backend\n',
-    'graphyard.json': mergeGateConfigFixture([{ check: 'verify', command: 'make verify', reason: 'Go verification suite' }], {
-      top: { e2e: { serve: { command: 'true', url: 'http://127.0.0.1:8080/healthz', readySeconds: 10 } }, gate: { core: ['graphyard-feature-map'] } },
+    'mainworks.json': mergeGateConfigFixture([{ check: 'verify', command: 'make verify', reason: 'Go verification suite' }], {
+      top: { e2e: { serve: { command: 'true', url: 'http://127.0.0.1:8080/healthz', readySeconds: 10 } }, gate: { core: ['mainworks-feature-map'] } },
       delivery: { mode: 'local', candidateSchedule: null, deploy: { adapter: 'command', uat: null, production: null } },
     }),
     'e2e/cases/x05h.json': JSON.stringify({ id: 'x05h', title: 'x05h', target: 'any', required: false, steps: [] }),
-    'e2e/cases/graphyard-feature-map.json': JSON.stringify({ id: 'graphyard-feature-map', title: 'Feature map', target: 'any', required: false, steps: [] }),
+    'e2e/cases/mainworks-feature-map.json': JSON.stringify({ id: 'mainworks-feature-map', title: 'Feature map', target: 'any', required: false, steps: [] }),
   } });
   const verified = git(pusher, 'rev-parse', 'HEAD');
   git(pusher, 'checkout', '-q', '-b', 'item-1');
@@ -61,7 +61,7 @@ test('unit:repair-item-binds-a-producible-proof — a project with only declared
   } as unknown as MergeWriterReads & { git: NonNullable<MergeWriterReads['git']> });
 
   // A batch cut with the whole catalog and its affected tests before they left the verdict, adopted after a restart.
-  const inFlight = { tip: git(pusher, 'rev-parse', 'HEAD'), startedAt: new Date(Date.parse('2030-04-01T00:00:00Z')).toISOString(), checks: ['build', 'e2e:graphyard-feature-map', 'e2e:x05h', 'affected'] };
+  const inFlight = { tip: git(pusher, 'rev-parse', 'HEAD'), startedAt: new Date(Date.parse('2030-04-01T00:00:00Z')).toISOString(), checks: ['build', 'e2e:mainworks-feature-map', 'e2e:x05h', 'affected'] };
   const outcome = await runGate(batchGatePorts(reads, []), { ...bootstrapGate(repository, verified), inFlight });
   assert.equal(outcome.outcome, 'verified', JSON.stringify(outcome));
 
@@ -75,7 +75,7 @@ test('unit:repair-item-binds-a-producible-proof — a project with only declared
   assert.ok(redPreMerge, 'failing preMerge check verify was filed');
   assert.ok(!allProofs(redPreMerge).some(proof => /^(unit|integration):/.test(proof)), `preMerge repair item must not bind unit:/integration: proof, got ${JSON.stringify(allProofs(redPreMerge))}`);
   assert.ok(allProofs(redPreMerge).includes('check:verify'), `preMerge repair item binds check:verify, got ${JSON.stringify(allProofs(redPreMerge))}`);
-  assert.ok(allProofs(redPreMerge).includes('e2e:graphyard-feature-map'), 'preMerge repair item uses existing core E2E case');
+  assert.ok(allProofs(redPreMerge).includes('e2e:mainworks-feature-map'), 'preMerge repair item uses existing core E2E case');
   assert.equal((redPreMerge as { plannedFiles?: string[] }).plannedFiles, undefined, 'preMerge check name is not a file path');
   commands.create.parse({ ...redPreMerge, reason: 'Filed by the batch gate on main' });
 });
@@ -105,7 +105,7 @@ test('unit:repair-item-binds-a-producible-proof — existing open repair items a
     { key: 'flake:e2e:x05h', title: 'Flaky check on main: e2e:x05h', description: 'Flaked again.' },
     'main',
     'inspecthoa/hwd-backend',
-    { unitRunner: false, preMergeChecks: ['verify'], coreCase: 'graphyard-feature-map' },
+    { unitRunner: false, preMergeChecks: ['verify'], coreCase: 'mainworks-feature-map' },
   );
   const result = await fileLoopFault(
     {
@@ -125,7 +125,7 @@ test('unit:repair-item-binds-a-producible-proof — existing open repair items a
 
 test('unit:repair-item-binds-a-producible-proof — check:NAME proof is produced by the merge trial and accepted by landability', async () => {
   const trials = await temporaryDirectory('repair-check-trials');
-  const { root: repo, head: base } = await gitRepo({ label: 'repair-check-trial', files: { 'graphyard.json': mergeGateConfigFixture([{ check: 'verify', command: 'node --eval 0', reason: 'verify check' }],
+  const { root: repo, head: base } = await gitRepo({ label: 'repair-check-trial', files: { 'mainworks.json': mergeGateConfigFixture([{ check: 'verify', command: 'node --eval 0', reason: 'verify check' }],
     { delivery: { mode: 'local', candidateSchedule: null, deploy: { adapter: 'command', uat: null, production: null } } }) } });
   await writeFile(join(repo, 'change.txt'), 'fixed\n');
   git(repo, 'add', '.');
@@ -157,7 +157,7 @@ test('unit:repair-item-binds-a-producible-proof — check:NAME proof is produced
   assert.equal(requiredProofFailure({ criteria }, trial), null);
   const work = workFixture({
     id: 'w-check', key: 'GY-200', stage: 'test', criteria, policy: { checks: ['verify'], review: true },
-    candidate: { sha: head, baseSha: base, pr: 1, branch: 'graphyard/gy-200-1', author: 'worker' }, submission: { epoch: 1, head },
+    candidate: { sha: head, baseSha: base, pr: 1, branch: 'mainworks/gy-200-1', author: 'worker' }, submission: { epoch: 1, head },
     observation: { source: 'control-plane', candidate: { sha: head, baseSha: base }, files: ['change.txt'], checks: [], reviews: [] },
     mergeLedger: { state: 'intent', head, mergeSha: head, baseTip: base, events: 2, trial: { head, mergeSha: head, passedBaseTip: base, proofs: trial.proofs } },
     workspaces: [{ host: 'h', path: '/w', epoch: 1, owner: 'worker', branch: 'main' }],
@@ -179,7 +179,7 @@ test('unit:repair-item-binds-a-producible-proof — projectProofCapabilities det
   });
   assert.equal(goCaps.unitRunner, false);
   assert.deepEqual(goCaps.preMergeChecks, ['verify']);
-  assert.equal(goCaps.coreCase, 'graphyard-feature-map');
+  assert.equal(goCaps.coreCase, 'mainworks-feature-map');
 
   // Go project that also has a frontend package.json without vitest, and preMerge only runs make verify: still no unit runner.
   const goWithPkg = projectProofCapabilities({

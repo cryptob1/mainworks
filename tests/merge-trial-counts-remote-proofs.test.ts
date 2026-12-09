@@ -41,7 +41,7 @@ for (const file of readFileSync(at('--files-from'), 'utf8').split('\\n').filter(
     'scripts/tests.mjs': runner,
     ...Object.fromEntries(files.map((file, index) => [file, `test('${proofs[index]} — passes', () => {})\n`])),
   });
-  restoreEnv = patchEnv({ GRAPHYARD_TRIAL_IMAGE: image });
+  restoreEnv = patchEnv({ MAINWORKS_TRIAL_IMAGE: image });
 });
 after(() => { kill(); restoreEnv?.(); });
 

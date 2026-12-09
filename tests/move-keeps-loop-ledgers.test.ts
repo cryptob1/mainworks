@@ -23,12 +23,12 @@ test('integration:move-keeps-loop-ledgers — a move and credential rename retai
   const scratch = await temporaryDirectory('move-loop-ledgers');
   const root = join(scratch, 'checkout'), configHome = join(scratch, 'config'), target = join(scratch, 'target');
   await gitRepo({ root, files: { 'README.md': 'fixture' } });
-  await mkdir(join(root, '.graphyard'), { recursive: true });
+  await mkdir(join(root, '.mainworks'), { recursive: true });
   await mkdir(join(installDirectory(installIdFor('owner/project'), configHome), 'postgres'), { recursive: true });
   const credentialFile = join(configHome, 'coordinator.token');
   await atomicPrivateText(credentialFile, token);
   const config = loopConfig({ url, credentialFile, hostId: 'old-host', masterAgentName: 'master' });
-  const masterFile = join(root, '.graphyard/master.json');
+  const masterFile = join(root, '.mainworks/master.json');
   await atomicPrivateWrite(masterFile, config);
   // Write using the pre-upgrade config, before any loader has persisted a stable scope.
   const client = await loopStateClient(config), at = new Date().toISOString();
@@ -45,7 +45,7 @@ test('integration:move-keeps-loop-ledgers — a move and credential rename retai
   // Move an old install without first loading it through the upgraded config loader.
   const moved = await moveInstall(root, { to: 'new-host', into: target }, { configHome, unitDirectory: join(scratch, 'units'), stop: async () => {}, transport: fakeTransport() });
   assert.equal(moved.applied, true);
-  const movedRoot = join(target, root), movedFile = join(movedRoot, '.graphyard/master.json');
+  const movedRoot = join(target, root), movedFile = join(movedRoot, '.mainworks/master.json');
   const movedConfig = await loadMasterConfig(movedRoot);
   assert.equal(movedConfig.hostId, 'new-host');
   const movedClient = await loopStateClient(movedConfig);

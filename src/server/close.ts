@@ -63,7 +63,7 @@ export async function closeWork(services: Services, caller: Principal, id: strin
     Object.assign(work!, { mergeAuthorization: null });
     // The engine's own ledger entries for this evaluation (see waits.ts); internal to its transactions.
     await recordDispatch(db, work!, now);
-    for (const request of settled.cancelled) await record(db, work!, 'graphyard', 'dispatch.cancelled', { details: { ...request, at: now.toISOString() } });
+    for (const request of settled.cancelled) await record(db, work!, 'mainworks', 'dispatch.cancelled', { details: { ...request, at: now.toISOString() } });
     await save(db, work!, actor.id, 'work.closed', now, { closure, actor: actor.id, reason: data.reason, cancelled: settled.cancelled.map(request => request.id), withdrawn: settled.withdrawn?.id ?? null, agentRequests: settled.agentRequests });
     return work!;
     });

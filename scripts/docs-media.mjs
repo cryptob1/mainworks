@@ -6,8 +6,8 @@
 //   - docs/media/setup-connect.png and docs/media/setup-first-goal.png (1600x900, the getting-started steps 3 and 4)
 //   - docs/media/map-3d.png, map-2d.png, feature-coverage.png, overview.png (1440x900, GY-5431): the Map in 3D and in
 //     2D on the Highlands theme, drawn from this repository's own architecture at HEAD (`mainworks architecture --repo .`);
-//     the Tests page's Feature coverage tiles over graphyard.json's featureMap and e2e/cases; the Overview's delivery numbers.
-//   - docs/media/feature-map.png (1440x900, GY-5514): the Feature Map page (#features) over the demo work and graphyard.json's featureMap.
+//     the Tests page's Feature coverage tiles over mainworks.json's featureMap and e2e/cases; the Overview's delivery numbers.
+//   - docs/media/feature-map.png (1440x900, GY-5514): the Feature Map page (#features) over the demo work and mainworks.json's featureMap.
 //
 // Usage: npm run docs:media
 // Serves the built dist/ dashboard on a local loopback port with seeded demo data only.
@@ -228,7 +228,7 @@ let mapPreference = { theme: 'frontier', view: '3d' };
 
 /**
  * GY-5431: the Map and Tests reads from this repository itself: its architecture at HEAD as the knowledge
- * base the Map draws, and graphyard.json's featureMap over e2e/cases, each case's last run on main a pass.
+ * base the Map draws, and mainworks.json's featureMap over e2e/cases, each case's last run on main a pass.
  */
 async function repositoryReads() {
   const { register } = await import('tsx/esm/api');

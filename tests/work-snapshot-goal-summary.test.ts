@@ -15,7 +15,7 @@ let engine: Engine, url: string;
 useTestStore('work-snapshot-goal-summary', { credentials: [{ ...operator, token }] }, ctx => { ({ engine, url } = ctx); });
 
 const read = async (suffix = '') => {
-  const response = await fetch(`${url}/api/work-snapshot${suffix}`, { headers: { Authorization: `Bearer ${token}`, 'X-Graphyard-View': 'dashboard' } });
+  const response = await fetch(`${url}/api/work-snapshot${suffix}`, { headers: { Authorization: `Bearer ${token}`, 'X-Mainworks-View': 'dashboard' } });
   const text = await response.text(); assert.equal(response.status, 200, text.slice(0, 300));
   return { bytes: Buffer.byteLength(text), body: JSON.parse(text) as { work: Work[]; counts: { goals: Record<string, { total: number; shipped: number; state?: string | null; review?: string | null }> } } };
 };

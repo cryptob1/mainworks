@@ -23,8 +23,8 @@ import { listen } from './helpers/http-server.js';
 // a link when a URL is present. The case itself is e2e/cases/served-app-link.json, run here the
 // way the merge trial runs it: against a control plane whose serving root is a checkout, with the
 // serve record a served main writes.
-// GY-3669: the serving root is this test's own checkout, never the shared one. tests/graphyard-e2e-serve
-// runs scripts/e2e-serve.mjs in the shared checkout, whose .graphyard/e2e-serve.json sends
+// GY-3669: the serving root is this test's own checkout, never the shared one. tests/mainworks-e2e-serve
+// runs scripts/e2e-serve.mjs in the shared checkout, whose .mainworks/e2e-serve.json sends
 // scripts/e2e-serve-record.mjs to another root while it runs, so the record missed this control plane.
 
 
@@ -34,7 +34,7 @@ async function runLinkCase(source: string) {
   const { root } = await gitRepo({ label: 'served-app-link-root', message: 'the fixture app', files: { 'served.txt': 'the fixture app the record claims is served\n' } });
   await mkdir(join(root, 'scripts')); await copyFile(join(source, 'scripts', 'e2e-serve-record.mjs'), join(root, 'scripts', 'e2e-serve-record.mjs'));
   let close: (() => Promise<void>) | undefined, store: Store | null = null;
-  const restoreEnv = patchEnv({ GRAPHYARD_REPOSITORY_ROOT: root });
+  const restoreEnv = patchEnv({ MAINWORKS_REPOSITORY_ROOT: root });
   try {
     store = await withDatabase('served-app-link-case'); await store.init();
     const engine = new Engine(store, 120, '');
@@ -54,12 +54,12 @@ test('unit:served-app-link-case — the served head reports the declared serve o
 });
 
 test('unit:served-app-link-case-pinned — a concurrent e2e serve\'s seed file in the shared checkout does not move the serve record', { timeout: 300_000 }, async () => {
-  // The shared checkout as tests/graphyard-e2e-serve leaves it while it runs: its seed file names another delivery root.
+  // The shared checkout as tests/mainworks-e2e-serve leaves it while it runs: its seed file names another delivery root.
   const shared = await temporaryDirectory('served-app-link-shared');
   await symlink(join(process.cwd(), 'scripts'), join(shared, 'scripts'));
   await symlink(join(process.cwd(), 'e2e'), join(shared, 'e2e'));
-  await mkdir(join(shared, '.graphyard'));
-  await writeFile(join(shared, '.graphyard', 'e2e-serve.json'), JSON.stringify({ delivery: { root: await temporaryDirectory('served-app-link-elsewhere') } }));
+  await mkdir(join(shared, '.mainworks'));
+  await writeFile(join(shared, '.mainworks', 'e2e-serve.json'), JSON.stringify({ delivery: { root: await temporaryDirectory('served-app-link-elsewhere') } }));
   await runLinkCase(shared);
 });
 

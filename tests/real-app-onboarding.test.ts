@@ -16,13 +16,13 @@ import { listen } from './helpers/http-server.js';
 import { useTestStore } from './helpers/test-store.js';
 
 let mainworksUrl = '';
-useTestStore('real_app_mainworks', { repository: 'cryptob1/graphyard', credentials: [{ id: 'fixture-operator', role: 'admin', sessionKind: 'human', token: 'fixture-operator-token' }] }, ctx => { mainworksUrl = ctx.url; });
+useTestStore('real_app_mainworks', { repository: 'cryptob1/mainworks', credentials: [{ id: 'fixture-operator', role: 'admin', sessionKind: 'human', token: 'fixture-operator-token' }] }, ctx => { mainworksUrl = ctx.url; });
 
 test('integration:real-app-onboarding — main declares a real app and feature map; batch and deploy reach its features', async () => {
   const { root } = await gitRepo({ label: 'real-app-onboarding' });
   const master = { url: 'http://127.0.0.1:5', repository: 'owner/Lumina', credentialFile: join(root, 'coordinator.token'), hostId: 'test', baseBranch: 'main', workers: [], run: { intervalSeconds: 30 } } as unknown as MasterConfig;
   const status = () => masterStatusReport(root, master, async () => ({ work: [], now: new Date().toISOString() }), async (cmd, args) => cmd === 'git' ? git(root, ...args.slice(2)) : '');
-  const save = async (config: object) => { await writeFile(join(root, 'graphyard.json'), JSON.stringify(config)); git(root, 'add', 'graphyard.json'); git(root, 'commit', '-qm', 'declaration'); };
+  const save = async (config: object) => { await writeFile(join(root, 'mainworks.json'), JSON.stringify(config)); git(root, 'add', 'mainworks.json'); git(root, 'commit', '-qm', 'declaration'); };
   const batch = () => runTrialE2eCases({ worktree: root, mergeSha: git(root, 'rev-parse', 'HEAD'), proofs: [`e2e:${featureMapCaseId}`], env: { PATH: process.env.PATH! }, scratch: root, budgetMs: 30_000, holds: async () => false, log: () => {} });
   const features = [{ name: 'Application feature', url: '/feature', traps: ['The root is only a readiness page.'] }];
   const port = await freePort();
@@ -40,9 +40,9 @@ test('integration:real-app-onboarding — main declares a real app and feature m
   const ports = batchGatePorts({ git: async (args: string[]) => git(root, ...args), now: Date.now } as never, []);
   assert.ok((await gateChecks(ports, { merges: [] }, main, [])).includes(`e2e:${featureMapCaseId}`), 'every batch includes the real app map, even with no case catalog');
   // A dirty checkout cannot hide or introduce a main onboarding fault.
-  await writeFile(join(root, 'graphyard.json'), JSON.stringify({ e2e: { serve: onboardingServe } }));
+  await writeFile(join(root, 'mainworks.json'), JSON.stringify({ e2e: { serve: onboardingServe } }));
   assert.equal((await status()).serving.onboarding.onboarded, true);
-  await writeFile(join(root, 'graphyard.json'), git(root, 'show', `${main}:graphyard.json`));
+  await writeFile(join(root, 'mainworks.json'), git(root, 'show', `${main}:mainworks.json`));
   const result = await batch();
   assert.deepEqual(result.map(({ executed, failed }) => ({ executed, failed })), [{ executed: 1, failed: 0 }], JSON.stringify(result));
   const { readFile } = await import('node:fs/promises');
@@ -61,7 +61,7 @@ test('integration:real-app-onboarding — Mainworks maps its real dashboard and 
   const { runCases } = await import('../src/e2e/runner.js');
   const { parseRepositoryConfig } = await import('../src/model-boundary/documentation.js');
   const { readFile } = await import('node:fs/promises');
-  assert.ok(parseRepositoryConfig(await readFile('graphyard.json', 'utf8')).featureMap?.length, 'the installer accepts the feature map');
+  assert.ok(parseRepositoryConfig(await readFile('mainworks.json', 'utf8')).featureMap?.length, 'the installer accepts the feature map');
   // The server serves the dashboard from ./dist; a trial that has not built it gets a stand-in page.
   const repo = process.cwd(), served = await temporaryDirectory('real-app-dist');
   const { mkdir } = await import('node:fs/promises');

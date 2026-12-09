@@ -73,9 +73,9 @@ test(`${proof} — lead status reports loop host readings without probing from t
   // Calling session has NO SSH key and NO SSH_AUTH_SOCK.
   patchEnv({
     HOME: emptyHome,
-    GRAPHYARD_CONFIG_HOME: configDir,
+    MAINWORKS_CONFIG_HOME: configDir,
     SSH_AUTH_SOCK: undefined,
-    GRAPHYARD_CONFINEMENT: 'master',
+    MAINWORKS_CONFINEMENT: 'master',
   }, t);
 
   let sshCalls = 0;

@@ -37,7 +37,7 @@ let checkout = '';
 /** One attempt that claims, commits on its own branch, registers its workspace and submits that head, as `complete --head` does. */
 async function submits(item: Work) {
   let claimed = await run(worker, 'claim', item.id);
-  const branch = `graphyard/${claimed.key.toLowerCase()}`;
+  const branch = `mainworks/${claimed.key.toLowerCase()}`;
   git(checkout, 'checkout', '-qB', branch, 'main');
   git(checkout, 'commit', '-q', '--allow-empty', '-m', `${claimed.key} attempt ${claimed.epoch}\n\nAC-1 — met: fixture head`);
   const head = git(checkout, 'rev-parse', 'HEAD');

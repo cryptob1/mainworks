@@ -1,3 +1,4 @@
+import { installedComposeNames, legacyName } from "../../bin/legacy-names.mjs";
 // `mainworks install move --to HOST` (GY-3318): moves an install to another host over SSH (rsync)
 // or into a stand-in directory (--into, in process), checking prerequisites and readability first,
 // carrying install/credential/machine/worktree files, provisioning the trial image, re-pointing
@@ -297,7 +298,7 @@ export async function moveInstall(root: string, options: { to: string; into?: st
     if (sshProbe.code !== 0) { sshOk = false; targetRefusals.push(`SSH to ${to} failed${detailOf(sshProbe)}; verify SSH access with \`ssh ${to} true\` and rerun`); }
   }
 
-  // GY-4135: write under whichever config home (~/.config/mainworks or ~/.config/graphyard) the target uses.
+  // GY-4135: write under whichever config home (~/.config/mainworks or ~/.config/mainworks) the target uses.
   const pair = standardConfigPair(dirname(directory));
   const targetConfigHome = !pair ? dirname(directory) : await target.hasDir(pair.mainworks) ? pair.mainworks : (!options.into ? sshOk : await target.hasDir(pair.legacy)) ? pair.legacy : dirname(directory);
   const postgres = join(directory, 'postgres'), local = existsSync(postgres);
@@ -305,7 +306,8 @@ export async function moveInstall(root: string, options: { to: string; into?: st
   const existingRecord = await readInstallRecord(directory).catch(() => null);
   const urlPort = (() => { try { return Number(new URL(config.url).port) || null; } catch { return null; } })();
   const serverPort = (local ? null : composeServerPort(composeFile)) ?? existingRecord?.deployment?.port ?? urlPort;
-  const volume = `graphyard-${installId}_graphyard-data`, volumeArchive = join(directory, 'graphyard-data.tar'), targetArchive = join(targetDirectory, basename(volumeArchive));
+  const composeNames = installedComposeNames(await readFile(composeFile, 'utf8').catch(() => ''), installId);
+  const volume = `${composeNames.project}_${composeNames.volume}`, volumeArchive = join(directory, 'mainworks-data.tar'), targetArchive = join(targetDirectory, basename(volumeArchive));
   const units = (() => { try { const r = readInstallUnits(root, dependencies.unitDirectory); return { master: r.master, deploy: deployUnitOf(r) }; } catch { return null; } })();
   const unitDirectory = dependencies.unitDirectory ?? userUnitDirectory();
   const unitNames = [...(units ? [units.master, units.deploy] : []), ...(local ? [localUnit(installId, dirname(directory))] : [])];
@@ -388,7 +390,7 @@ export async function moveInstall(root: string, options: { to: string; into?: st
   const summary = (next: string) => [next, ...warnings].join('\n');
 
   const serverImage = local ? null : (composeServerImage(composeFile) ?? existingRecord?.deployment?.image ?? `mainworks-local:${installId}`);
-  const serverImageSource = [join(directory, 'deploy', 'build', '.mainworks', 'cli-published'), join(directory, 'deploy', 'build', '.graphyard', 'cli-published'), join(directory, 'deploy', 'build'), root, dirname(dirname(config.cliPath))].find(c => existsSync(join(c, 'Dockerfile')));
+  const serverImageSource = [join(directory, 'deploy', 'build', '.mainworks', 'cli-published'), join(directory, 'deploy', 'build', `.${legacyName}`, 'cli-published'), join(directory, 'deploy', 'build'), root, dirname(dirname(config.cliPath))].find(c => existsSync(join(c, 'Dockerfile')));
   const mappedServerImageSource = serverImageSource ? mapPath(serverImageSource) : root;
   const database = local ? { kind: 'directory' as const, path: postgres } : { kind: 'volume' as const, volume, archive: volumeArchive };
   const published = publishedSourceImages(root)?.trial ?? null, trialImage = trialImagePlan({ sourceRoot: root }, published);
@@ -418,7 +420,7 @@ export async function moveInstall(root: string, options: { to: string; into?: st
     ...(options.into ? [trialImageStartCommand(root)] : []),
     ...(local ? [] : [
       `docker volume create ${volume}`,
-      `docker run --rm -v ${volume}:/data -v ${shellQuote(targetDirectory)}:/in postgres:17-alpine tar -C /data -xf /in/graphyard-data.tar`,
+      `docker run --rm -v ${volume}:/data -v ${shellQuote(targetDirectory)}:/in postgres:17-alpine tar -C /data -xf /in/mainworks-data.tar`,
       `docker image inspect ${shellQuote(serverImage!)} >/dev/null 2>&1 || docker build --tag ${shellQuote(serverImage!)} ${shellQuote(mappedServerImageSource)}`,
       `docker compose --project-directory ${shellQuote(join(targetDirectory, 'compose'))} up -d`,
     ]),
@@ -499,7 +501,7 @@ export async function moveInstall(root: string, options: { to: string; into?: st
     if (local) await target.copy(postgres, { dest: join(targetDirectory, 'postgres'), contents: true });
     else {
       teardown.unshift(undoArchive('source'));
-      await exec('docker', ['run', '--rm', '-v', `${volume}:/data`, '-v', `${directory}:/out`, 'postgres:17-alpine', 'tar', '-C', '/data', '-cf', '/out/graphyard-data.tar', '.']);
+      await exec('docker', ['run', '--rm', '-v', `${volume}:/data`, '-v', `${directory}:/out`, 'postgres:17-alpine', 'tar', '-C', '/data', '-cf', '/out/mainworks-data.tar', '.']);
       teardown.push(undoArchive('target'));
       await target.copy(volumeArchive, { dest: targetArchive });
     }
@@ -508,7 +510,7 @@ export async function moveInstall(root: string, options: { to: string; into?: st
       if (!local) {
         await runTargetStep('create database volume on target', 'docker', ['volume', 'create', volume], { timeout: 60_000 });
         teardown.push(stopRemote('docker', ['volume', 'rm', volume], `removed Docker volume ${volume} on ${to}`));
-        await runTargetStep('restore database volume on target', 'docker', ['run', '--rm', '-v', `${volume}:/data`, '-v', `${targetDirectory}:/in`, 'postgres:17-alpine', 'tar', '-C', '/data', '-xf', '/in/graphyard-data.tar'], { timeout: 300_000 });
+        await runTargetStep('restore database volume on target', 'docker', ['run', '--rm', '-v', `${volume}:/data`, '-v', `${targetDirectory}:/in`, 'postgres:17-alpine', 'tar', '-C', '/data', '-xf', '/in/mainworks-data.tar'], { timeout: 300_000 });
         await runTargetStep('prepare server image on target', 'sh', ['-c', `docker image inspect ${shellQuote(serverImage!)} >/dev/null 2>&1 || docker build --tag ${shellQuote(serverImage!)} ${shellQuote(mappedServerImageSource)}`], { timeout: 300_000 });
         const targetCompose = ['compose', '--project-directory', join(targetDirectory, 'compose')];
         teardown.push(stopRemote('docker', [...targetCompose, 'down'], `removed the control plane containers on ${to}`), stopRemote('docker', [...targetCompose, 'stop'], `stopped the control plane on ${to}`));
@@ -537,7 +539,7 @@ export async function moveInstall(root: string, options: { to: string; into?: st
     if (!local && existsSync(composeFile)) {
       const current = await readFile(composeFile, 'utf8'), updated = current.replace(/^([ \t]*restart:[ \t]*).+$/gm, '$1no');
       if (updated !== current) await writeFile(composeFile, updated, 'utf8');
-      disabled.push(`graphyard-${installId} (compose)`);
+      disabled.push(`${composeNames.project} (compose)`);
     }
     const sourceServe = await clearSourceTailnetServe(serverPort, from);
     disabled.push(...sourceServe.disabled);

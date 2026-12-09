@@ -22,7 +22,7 @@ import { observationFixture } from './helpers/observation-fixture.js';
 // attempt, the request was spent, and nothing escalated, requested a rework or relaunched it. One
 // case per proof: unit:killed-runs-not-counted.
 
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const sha40 = (label: string) => label.replace(/[^a-f0-9]/g, '0').padEnd(40, 'f').slice(0, 40);
 const H = sha40('a1'), B = sha40('b1');
 const at = '2026-09-25T23:05:00.000Z';
@@ -30,7 +30,7 @@ const clock = Date.parse(at);
 const iso = (offsetMs: number) => new Date(clock + offsetMs).toISOString();
 
 function work(overrides: Partial<Work> = {}): Work {
-  const candidate = { sha: H, baseSha: B, pr: 421, branch: 'graphyard/gy-421-1', author: 'implementer' };
+  const candidate = { sha: H, baseSha: B, pr: 421, branch: 'mainworks/gy-421-1', author: 'implementer' };
   return workFixture({ id: 'work-421', key: 'GY-421', title: 'Exhaustion notice', type: 'bug', priority: 0,
     criteria: [{ id: 'AC-1', text: 'Notice', proofs: ['unit:exhaustion-only-provider-notice', 'unit:tmp-reclaim'] }],
     policy: { checks: ['test'], review: true, reviewProvider: 'github' }, stage: 'review', revision: 7, createdAt: at, updatedAt: at, stageEnteredAt: at, epoch: 1,
@@ -77,7 +77,7 @@ test('unit:killed-runs-not-counted — two producer runs ended with exit 143 set
   assert.ok(unit, 'the unit group is requested');
 
   // Two runs killed with exit 143 (a supervisor restart stopping them), settled by reconciliation.
-  await mkdir(join(root, '.graphyard'), { recursive: true });
+  await mkdir(join(root, '.mainworks'), { recursive: true });
   await saveProducerLedger(root, { ...await readProducerLedger(root), producers: [headlessRecord(unit.id, 1, { run: killed(143) }), headlessRecord(unit.id, 2, { run: killed(143) })] });
   await reconcileProducers(root, config, [item], [], { now: () => new Date(clock) });
   const settled = await reconcileProducers(root, config, [item], [], { now: () => new Date(clock + producerIdleGraceMs) });

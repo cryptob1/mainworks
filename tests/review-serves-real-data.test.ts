@@ -25,7 +25,7 @@ import { withEnv } from './helpers/env.js';
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
 const quote = (word: string) => `'${word.replaceAll("'", "'\\''")}'`;
-/** The real serve, as graphyard.json declares it here, with this tree's tsx and script: the checkout has no install of its own. */
+/** The real serve, as mainworks.json declares it here, with this tree's tsx and script: the checkout has no install of its own. */
 const serveCommand = `node --import ${quote(join(repo, 'node_modules/tsx/dist/loader.mjs'))} ${quote(join(repo, 'scripts/e2e-serve.mjs'))}`;
 const vite = join(repo, 'node_modules/vite/bin/vite.js');
 /** The fixture repository's build: the real dashboard's bundle, built into the checkout's own dist/. */
@@ -43,7 +43,7 @@ import { fileURLToPath } from 'node:url';
 execFileSync(process.execPath, [${JSON.stringify(vite)}, 'build', '--configLoader', 'runner', '--config', fileURLToPath(new URL('./vite.config.mjs', import.meta.url))], { stdio: 'inherit' });
 `,
     'feature-a.ts': 'export const a = 1;\n',
-    'graphyard.json': JSON.stringify({ e2e: { serve: { command: serveCommand, url: 'http://127.0.0.1:{port}/healthz?ready', readySeconds: 120 } } }, null, 2),
+    'mainworks.json': JSON.stringify({ e2e: { serve: { command: serveCommand, url: 'http://127.0.0.1:{port}/healthz?ready', readySeconds: 120 } } }, null, 2),
   },
   runtimes: ['claude'],
   file: 'web/pages/work.tsx',
@@ -109,13 +109,13 @@ function reviewer(key: string, marker: Work, seen: Seen) {
     seen.marker = snapshot.work.some(item => item.key === marker.key);
     // The serve's own records, while it runs: the database it serves and the repository its control plane reads.
     const checkout = join(child.cwd, 'checkout');
-    const seed = JSON.parse(await readFile(join(checkout, '.graphyard', `e2e-serve-${new URL(served).port}.json`), 'utf8')) as { databaseUrl: string };
+    const seed = JSON.parse(await readFile(join(checkout, '.mainworks', `e2e-serve-${new URL(served).port}.json`), 'utf8')) as { databaseUrl: string };
     seen.database = seed.databaseUrl;
     const pool = new pg.Pool({ connectionString: seed.databaseUrl, max: 1 });
     try { seen.rows = await pool.query('SELECT document->>\'key\' AS key FROM work_items WHERE document->>\'key\' = $1', [marker.key]); } finally { await pool.end(); }
-    const [serveDirectory] = (await readdir(join(child.cwd, 'tmp'))).filter(name => name.startsWith('graphyard-e2e-serve-'));
-    seen.repository = (JSON.parse(await readFile(join(child.cwd, 'tmp', serveDirectory!, 'local-server.json'), 'utf8')) as Record<string, string>).GRAPHYARD_REPOSITORY_ROOT;
-    seen.snapshot = JSON.parse(await readFile(join(fx.root, '.graphyard', 'database-snapshot', 'snapshot.json'), 'utf8'));
+    const [serveDirectory] = (await readdir(join(child.cwd, 'tmp'))).filter(name => name.startsWith('mainworks-e2e-serve-'));
+    seen.repository = (JSON.parse(await readFile(join(child.cwd, 'tmp', serveDirectory!, 'local-server.json'), 'utf8')) as Record<string, string>).MAINWORKS_REPOSITORY_ROOT;
+    seen.snapshot = JSON.parse(await readFile(join(fx.root, '.mainworks', 'database-snapshot', 'snapshot.json'), 'utf8'));
     return verdict;
   });
   return { stub, prompt: () => prompt };
@@ -172,7 +172,7 @@ test('unit:review-serves-real-data — a head that changes web/ is served on the
 
   // AC-2: the instructions refuse a changed page that is not legible, wastes the screen or explains nothing, even when every criterion is met.
   const head = fx.commits.head, base = fx.base;
-  const product = (plane: object) => reviewPrompt({ repository: 'owner/project', cliPath: '/opt/graphyard.mjs' }, { key: 'GY-9601', pr: 7, sha: head, baseSha: base, policyRevision: 1 }, undefined, undefined, [{ id: 'AC-1', text: 'The Work page lists items' }], undefined, undefined, undefined, undefined, undefined, { product: true, head, baseTip: base, ...plane });
+  const product = (plane: object) => reviewPrompt({ repository: 'owner/project', cliPath: '/opt/mainworks.mjs' }, { key: 'GY-9601', pr: 7, sha: head, baseSha: base, policyRevision: 1 }, undefined, undefined, [{ id: 'AC-1', text: 'The Work page lists items' }], undefined, undefined, undefined, undefined, undefined, { product: true, head, baseTip: base, ...plane });
   for (const plane of [{ noApp: true }, { servedUrl: 'http://127.0.0.1:4391', snapshotAt: now() }]) {
     const instructions = product(plane);
     assert.match(instructions, /Refuse a changed page that is not legible at default zoom, leaves most of the content area empty, or would not tell a first-time user what it shows, even when every criterion is met: REQUEST_CHANGES naming the page and screenshot\./, JSON.stringify(plane));

@@ -54,12 +54,12 @@ sys.exit(0)
 `);
   await chmod(join(bin, 'docker'), 0o755);
 
-  const shimPath = join(dir, 'graphyard-host-shim');
+  const shimPath = join(dir, 'mainworks-host-shim');
   await writeFile(shimPath, fixtureShim(hostShimScript, dir));
   await chmod(shimPath, 0o755);
 
   // Prepare a real trial run directory in the shim's home.
-  const runDir = join(home, '.graphyard', 'runs', 'trial-gy492901');
+  const runDir = join(home, '.mainworks', 'runs', 'trial-gy492901');
   await mkdir(join(runDir, 'repo'), { recursive: true });
   await writeFile(join(runDir, 'image'), 'mainworks-trial:local');
 
@@ -68,7 +68,7 @@ sys.exit(0)
     HOME: home,
     PATH: `${bin}:/usr/bin:/bin`,
     MAINWORKS_SHIM: shimPath,
-    GRAPHYARD_HOST_FLOOR_GB: '0',
+    MAINWORKS_HOST_FLOOR_GB: '0',
     XDG_RUNTIME_DIR: dir,
   };
 
@@ -156,7 +156,7 @@ test(`${proof} — a trial's e2e container weighs e2eCpuShares, ends before its 
   const tests = ['tests/unit.test.ts'];
   const { root, sha } = await shardRepository('gy-4929-e2e-result', tests, {
     'package.json': JSON.stringify({ name: 'fixture', type: 'module', scripts: { build: 'true' } }),
-    'graphyard.json': JSON.stringify({
+    'mainworks.json': JSON.stringify({
       delivery: {
         mode: 'local',
         applications: [{ id: 'app', kind: 'static', directory: 'public', build: null }],

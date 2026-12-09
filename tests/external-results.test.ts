@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type { CaseOutcome, CaseVerdict, FlakyAcceptance } from '../src/e2e/runner.js';
 
 // GY-1842: an external test system hands a whole run in through one documented format
-// (`graphyard-external-run-v1`). The import keeps every verdict as the
+// (`mainworks-external-run-v1`). The import keeps every verdict as the
 // producer gave it — `blocked` (a precondition or environment was missing) is its own verdict
 // with its reason, never dropped and never read as failed — and the run blocks exactly as the
 // runner's own result would: a required failed, blocked or unrun case blocks, flaky follows the
@@ -25,7 +25,7 @@ const load = async () => {
 const sha = 'a'.repeat(40), digest = `sha256:${'b'.repeat(64)}`;
 const reason = 'the payment sandbox was unreachable, so the case precondition never held';
 const handIn = {
-  format: 'graphyard-external-run-v1',
+  format: 'mainworks-external-run-v1',
   producer: 'huck-engineer',
   sha,
   cases: [
@@ -65,7 +65,7 @@ test('unit:external-results-imported — an imported run keeps every verdict as 
 test('unit:external-results-imported — the import refuses what it does not understand: unknown verdict, blocked without its reason, neither head nor digest, unknown fields, bad links', async () => {
   const { importExternalRun } = await load();
   // The format literal is refused, not sniffed; unknown fields are refused.
-  assert.throws(() => importExternalRun({ ...handIn, format: 'graphyard-playwright-v1' }));
+  assert.throws(() => importExternalRun({ ...handIn, format: 'mainworks-playwright-v1' }));
   assert.throws(() => importExternalRun({ ...handIn, extra: true }));
   // A run naming neither a head nor a digest is refused.
   assert.throws(() => importExternalRun({ ...handIn, sha: undefined }));

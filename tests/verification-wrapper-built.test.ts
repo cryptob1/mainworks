@@ -32,11 +32,11 @@ test('unit:verification-wrapper-built — the real wrapper keeps writes and fail
     assert.equal(!!builtEntry(root, 'verify'), state === 'fresh');
     const output = join(root, state);
     await writeFile(trace, '');
-    await run(process.execPath, ['--import', hook, join(root, 'bin/graphyard-verify.mjs'), 'node', '-e', `require('node:fs').writeFileSync(${JSON.stringify(output)}, 'written')`], { cwd: root });
+    await run(process.execPath, ['--import', hook, join(root, 'bin/mainworks-verify.mjs'), 'node', '-e', `require('node:fs').writeFileSync(${JSON.stringify(output)}, 'written')`], { cwd: root });
     assert.equal(await readFile(output, 'utf8'), 'written');
     assert.equal(await readFile(trace, 'utf8'), state === 'fresh' ? '' : 'tsx\n', 'only stale and missing builds load TypeScript');
-    await run(process.execPath, [join(root, 'bin/graphyard-verify.mjs'), 'node', '-e', `require('node:fs').unlinkSync(${JSON.stringify(output)}); process.exit(17)`], { cwd: root }).then(() => assert.fail('failure must propagate'), error => assert.equal(error.code, 17));
+    await run(process.execPath, [join(root, 'bin/mainworks-verify.mjs'), 'node', '-e', `require('node:fs').unlinkSync(${JSON.stringify(output)}); process.exit(17)`], { cwd: root }).then(() => assert.fail('failure must propagate'), error => assert.equal(error.code, 17));
     await assert.rejects(readFile(output), { code: 'ENOENT' });
-    await run(process.execPath, [join(root, 'bin/graphyard-verify.mjs'), 'mainworks-no-such-command'], { cwd: root }).then(() => assert.fail('missing command must fail'), error => { assert.equal(error.code, 127); assert.match(error.stderr, /is not on PATH/); });
+    await run(process.execPath, [join(root, 'bin/mainworks-verify.mjs'), 'mainworks-no-such-command'], { cwd: root }).then(() => assert.fail('missing command must fail'), error => { assert.equal(error.code, 127); assert.match(error.stderr, /is not on PATH/); });
   }
 });

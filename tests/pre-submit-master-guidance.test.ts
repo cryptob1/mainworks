@@ -27,12 +27,12 @@ async function fixture() {
   await mkdir(credentials, { mode: 0o700 });
   (await gitRepo({ root })).git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
   const coordinatorStatus = (async () => new Response(JSON.stringify({ actor: { id: 'master', role: 'coordinator' }, repository: 'owner/project', baseBranch: 'main', githubAppId: 1234 }))) as typeof fetch;
-  await setupMaster(root, { url: 'https://graphyard.example', token: 'coordinator-token-'.padEnd(40, 'x'), cliPath: fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url)), credentialDirectory: credentials, herdrWorkspace: 'w1V' }, coordinatorStatus);
+  await setupMaster(root, { url: 'https://mainworks.example', token: 'coordinator-token-'.padEnd(40, 'x'), cliPath: fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url)), credentialDirectory: credentials, herdrWorkspace: 'w1V' }, coordinatorStatus);
   const master = await loadMasterConfig(root), hostId = master.hostId ?? 'unknown-host';
   const credentialFile = join(holder, 'worker.token');
   await writeFile(credentialFile, 'worker-token-'.padEnd(40, 'x'), { mode: 0o600 });
   await mkdir(dirname(master.credentialFile), { recursive: true });
-  const profile: WorkerProfile = { name: 'claude-worker', principal: 'graphyard-worker-1', agentName: 'eng-claude', mode: 'launch', kind: 'claude', credentialFile, agentArgs: [], approvals: 'auto', environment: {} };
+  const profile: WorkerProfile = { name: 'claude-worker', principal: 'mainworks-worker-1', agentName: 'eng-claude', mode: 'launch', kind: 'claude', credentialFile, agentArgs: [], approvals: 'auto', environment: {} };
   const mem = memoryRegistry();
   mem.mutate('apply', { runtimes: proposedRuntimes.filter(runtime => runtime.name === 'claude'), models: [{ name: 'opus', id: 'claude-opus-5' }],
     accounts: [{ name: 'claude-a', runtime: 'claude', model: 'opus', credential: { host: hostId, home: null } }, { name: 'claude-b', runtime: 'claude', model: 'opus', credential: { host: hostId, home: null } }],
@@ -67,8 +67,8 @@ for (const proof of ['integration:pre-submit-master-guidance', 'e2e:pre-submit-m
     const policy = repositoryPolicy();
     setRepositoryPolicy({ ...policy, e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
     try {
-      const master: Principal = { id: 'graphyard-master-project-operator', role: 'operator-agent', scope: { repositories: ['owner/project'], workItems: ['*'] } };
-      const worker: Principal = { id: 'graphyard-worker-1', role: 'worker' };
+      const master: Principal = { id: 'mainworks-master-project-operator', role: 'operator-agent', scope: { repositories: ['owner/project'], workItems: ['*'] } };
+      const worker: Principal = { id: 'mainworks-worker-1', role: 'worker' };
       let work = await engine.execute(master, 'create', null, { reason: 'Exercise retry guidance', title: 'Verify preserved work', type: 'chore', criteria: [{ id: 'AC-1', text: 'Guidance reaches retries', proofs: ['integration:pre-submit-master-guidance', 'e2e:pre-submit-master-guidance'] }] }, randomUUID());
       work = await engine.execute(master, 'ready', work.id, { reason: 'Ready for retry guidance regression', expectedRevision: work.revision }, randomUUID());
       const { dispatch, limited } = await fixture();

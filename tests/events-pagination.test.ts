@@ -51,18 +51,18 @@ async function lifecycle() {
   work = await engine.execute(operator, 'ready', work.id, {}, randomUUID());
   await noise(work);
   work = await engine.execute(worker, 'claim', work.id, {}, randomUUID());
-  work = await engine.execute(worker, 'workspace', work.id, { epoch: work.epoch, host: 'machine-a', path: `/tmp/${work.id}-1`, branch: 'graphyard/gy-history-1' }, randomUUID());
+  work = await engine.execute(worker, 'workspace', work.id, { epoch: work.epoch, host: 'machine-a', path: `/tmp/${work.id}-1`, branch: 'mainworks/gy-history-1' }, randomUUID());
   await noise(work);
   work = await engine.execute(worker, 'blocked', work.id, { epoch: work.epoch, reason: 'Waiting on an external decision' }, randomUUID());
   work = await engine.execute(operator, 'unblock', work.id, { reason: 'The decision landed' }, randomUUID());
   // The blocker ended attempt 1 (GY-1008): attempt 2 carries on and submits.
   work = await engine.execute(worker, 'claim', work.id, {}, randomUUID());
-  work = await engine.execute(worker, 'workspace', work.id, { epoch: work.epoch, host: 'machine-a', path: `/tmp/${work.id}-2`, branch: 'graphyard/gy-history-2' }, randomUUID());
+  work = await engine.execute(worker, 'workspace', work.id, { epoch: work.epoch, host: 'machine-a', path: `/tmp/${work.id}-2`, branch: 'mainworks/gy-history-2' }, randomUUID());
   work = await engine.execute(worker, 'submit', work.id, { epoch: work.epoch, pr: 4242 }, randomUUID());
   await noise(work);
   work = await engine.execute(operator, 'rework', work.id, { reason: 'Review found a gap', previousWorkerStopped: true }, randomUUID());
   work = await engine.execute(worker, 'claim', work.id, {}, randomUUID());
-  work = await engine.execute(worker, 'workspace', work.id, { epoch: work.epoch, host: 'machine-a', path: `/tmp/${work.id}-3`, branch: 'graphyard/gy-history-2' }, randomUUID());
+  work = await engine.execute(worker, 'workspace', work.id, { epoch: work.epoch, host: 'machine-a', path: `/tmp/${work.id}-3`, branch: 'mainworks/gy-history-2' }, randomUUID());
   work = await engine.execute(worker, 'submit', work.id, { epoch: work.epoch, pr: 4242 }, randomUUID());
   await noise(work, NOISE);
   return work;
@@ -84,13 +84,13 @@ async function walk(search: string) {
 const rows = async (sql: string, values: unknown[] = []) => (await store.pool.query(sql, values)).rows;
 
 const exec = promisify(execFile);
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 /** The command a human runs, against this server and with no ambient Mainworks credential. */
 async function cli(...args: string[]) {
-  const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GRAPHYARD_')));
+  const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('MAINWORKS_')));
   const { stdout } = await exec(process.execPath, [launcher, 'events', ...args], {
     cwd: await temporaryDirectory('events-cli'),
-    env: { ...environment, GRAPHYARD_URL: url, GRAPHYARD_TOKEN: tokens.operator }, maxBuffer: 64 * 1024 * 1024,
+    env: { ...environment, MAINWORKS_URL: url, MAINWORKS_TOKEN: tokens.operator }, maxBuffer: 64 * 1024 * 1024,
   });
   return JSON.parse(stdout);
 }

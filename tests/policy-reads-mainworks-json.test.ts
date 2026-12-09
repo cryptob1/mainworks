@@ -1,3 +1,4 @@
+import { oldRepositoryConfigName } from '../bin/legacy-names.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
@@ -52,9 +53,9 @@ function reads(root: string) {
   } finally { restore(); }
 }
 
-test('unit:policy-reads-mainworks-json — trial serve resolution and the merge writer policy read take mainworks.json, else graphyard.json, identically', async () => {
+test('unit:policy-reads-mainworks-json — trial serve resolution and the merge writer policy read take mainworks.json, else the earlier declaration name, identically', async () => {
   const onlyMainworks = reads(await fixture({ 'mainworks.json': declaration(4101, 'lint') }));
-  const onlyLegacyName = reads(await fixture({ 'graphyard.json': declaration(4101, 'lint') }));
+  const onlyLegacyName = reads(await fixture({ [oldRepositoryConfigName]: declaration(4101, 'lint') }));
   assert.equal(onlyMainworks.serve, 'http://127.0.0.1:4101/');
   assert.deepEqual(onlyMainworks.checkout, ['rule-4101']);
   assert.equal(onlyMainworks.inForce, 'http://127.0.0.1:4101/');
@@ -65,7 +66,7 @@ test('unit:policy-reads-mainworks-json — trial serve resolution and the merge 
   assert.deepEqual(onlyMainworks.environments, ['env-4101']);
   assert.deepEqual(onlyMainworks, onlyLegacyName, 'identical content reads identically from either file');
 
-  const both = reads(await fixture({ 'mainworks.json': declaration(4102, 'lint'), 'graphyard.json': declaration(4103, 'typecheck') }));
+  const both = reads(await fixture({ 'mainworks.json': declaration(4102, 'lint'), [oldRepositoryConfigName]: declaration(4103, 'typecheck') }));
   assert.equal(both.serve, 'http://127.0.0.1:4102/');
   assert.deepEqual(both.checkout, ['rule-4102']);
   assert.equal(both.inForce, 'http://127.0.0.1:4102/');
@@ -76,19 +77,19 @@ test('unit:policy-reads-mainworks-json — trial serve resolution and the merge 
   assert.deepEqual(both.environments, ['env-4102']);
 });
 
-test('unit:policy-reads-mainworks-json — the merge writer compares the declaration in force at each end, so mainworks.json is judged against the graphyard.json it overrides', async () => {
+test('unit:policy-reads-mainworks-json — the merge writer compares the declaration in force at each end, so mainworks.json is judged against the earlier-named declaration it overrides', async () => {
   const legacy = declaration(4104, 'lint');
   const judged = async (change: (repo: Awaited<ReturnType<typeof gitRepo>>) => void) => {
-    const repo = await gitRepo({ label: 'policy-mainworks-observe', files: { 'graphyard.json': legacy }, origin: true });
-    repo.git('checkout', '-q', '-b', 'graphyard/gy-5075-1');
+    const repo = await gitRepo({ label: 'policy-mainworks-observe', files: { [oldRepositoryConfigName]: legacy }, origin: true });
+    repo.git('checkout', '-q', '-b', 'mainworks/gy-5075-1');
     change(repo);
     repo.git('add', '-A'); repo.git('commit', '-q', '-m', 'head');
-    const observation = await observeHead(gitRunnerFor(repo.root), { head: repo.git('rev-parse', 'HEAD'), base: 'main', branch: 'graphyard/gy-5075-1', author: 'worker-1' });
+    const observation = await observeHead(gitRunnerFor(repo.root), { head: repo.git('rev-parse', 'HEAD'), base: 'main', branch: 'mainworks/gy-5075-1', author: 'worker-1' });
     return checkIntegrityReasons(observation.scopeFiles!);
   };
   const add = (text: string) => (repo: { root: string }) => writeFileSync(join(repo.root, 'mainworks.json'), text);
   assert.deepEqual(await judged(add(JSON.stringify({ featureMap: [] }))), ['mainworks.json: trial checks'],
-    'a mainworks.json without the checks sections drops graphyard.json\'s preMerge checks and sensitive rules');
+    'a mainworks.json without the checks sections drops the earlier-named declaration\'s preMerge checks and sensitive rules');
   assert.deepEqual(await judged(add(legacy)), [], 'the same declaration under the new name changes no checks');
-  assert.deepEqual(await judged(repo => repo.git('mv', 'graphyard.json', 'mainworks.json')), [], 'the rename changes no checks');
+  assert.deepEqual(await judged(repo => repo.git('mv', oldRepositoryConfigName, 'mainworks.json')), [], 'the rename changes no checks');
 });

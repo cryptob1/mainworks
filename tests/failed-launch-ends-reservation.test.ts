@@ -41,8 +41,8 @@ const call = async (bearer: string, path: string, body?: unknown) => {
 
 async function setup() {
   const { credentialFile, config } = await loopConfigWithToken('reservation-secrets', {
-    url, cliPath: '/bin/graphyard', herdrWorkspace: 'wA',
-    reviewer: { appId: 4242, installationId: 99, slug: 'graphyard-reviewer', credentialFile: '/outside/reviewer.json', boundAt: '2026-09-01T00:00:00.000Z' },
+    url, cliPath: '/bin/mainworks', herdrWorkspace: 'wA',
+    reviewer: { appId: 4242, installationId: 99, slug: 'mainworks-reviewer', credentialFile: '/outside/reviewer.json', boundAt: '2026-09-01T00:00:00.000Z' },
     reviewers: [{ name: 'claude-reviewer', agentName: 'review-claude', kind: 'claude', approvals: 'auto' }], run: { reviewerProfile: 'claude-reviewer' },
   }, token(coordinator.id));
   await call(token(operator.id), 'agent-registry/apply', registryApplyFixture({ host: 'machine-a', accounts: ['claude-fixture'], roles: { reviewer: 4 }, reason: 'one reviewer account' }));
@@ -52,7 +52,7 @@ async function setup() {
   const review = { id: randomUUID(), kind: 'review', provider: 'github', sha, baseSha: 'b'.repeat(40), policyRevision: 1, pr: 7, state: 'requested', requestedAt: new Date().toISOString(), reason: 'the head needs a review' };
   const snapshot = async () => {
     const work = (await store.list()).find(entry => entry.id === item.id)!;
-    return { work: [{ ...work, stage: 'review', candidate: { sha, baseSha: 'b'.repeat(40), pr: 7, branch: 'graphyard/x-1', author: 'a' }, autoDispatch: { review, producers: [], history: [] } } as unknown as Work], now: new Date().toISOString() };
+    return { work: [{ ...work, stage: 'review', candidate: { sha, baseSha: 'b'.repeat(40), pr: 7, branch: 'mainworks/x-1', author: 'a' }, autoDispatch: { review, producers: [], history: [] } } as unknown as Work], now: new Date().toISOString() };
   };
   const fleet = httpFleetClient({ url, credentialFile });
   /** The registry as this executor reaches it; `endFails` is a network that drops the end request. */

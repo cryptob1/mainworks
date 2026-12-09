@@ -17,13 +17,13 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 // one, and never twice across cycles); that item's delivery removes the lesson it turned into
 // code, and the week's gates-removed count is computed from those removals beside the week's reverts.
 
-const config = loopConfig({ cliPath: '/bin/graphyard', repository: 'owner/game', masterAgentName: 'graphyard-master-game' });
+const config = loopConfig({ cliPath: '/bin/mainworks', repository: 'owner/game', masterAgentName: 'mainworks-master-game' });
 const day = 24 * 3_600_000;
 
 test('integration:lessons-become-code — the master pass files an item per enforceable lesson or rework reason, delivery removes the lesson, and the week counts the removals', async () => {
   const root = await temporaryDirectory('lessons-become-code');
   const clock = { at: Date.parse('2026-11-15T08:00:00Z') };
-  const deps = { status: async () => ({ actor: { id: 'graphyard-master', role: 'coordinator' } }), now: () => clock.at };
+  const deps = { status: async () => ({ actor: { id: 'mainworks-master', role: 'coordinator' } }), now: () => clock.at };
 
   // A review refusal repeated twice: the master's wake names the command that makes it code.
   const reason = 'Every new route must be listed in the route registry test';
@@ -33,11 +33,11 @@ test('integration:lessons-become-code — the master pass files an item per enfo
   // The master records a plain lesson, an enforceable lesson and the enforceable rework reason.
   const plain = 'The trial host answers slowly on Mondays';
   const enforceable = 'Never import from src/server inside src/model';
-  await lessonCommand(root, 'graphyard-master', ['add', plain], deps);
+  await lessonCommand(root, 'mainworks-master', ['add', plain], deps);
   clock.at += 1_000;
-  const lesson = (await lessonCommand(root, 'graphyard-master', ['add', enforceable, '--enforceable'], deps) as { recorded: { id: string } }).recorded;
+  const lesson = (await lessonCommand(root, 'mainworks-master', ['add', enforceable, '--enforceable'], deps) as { recorded: { id: string } }).recorded;
   clock.at += 1_000;
-  const check = (await lessonCommand(root, 'graphyard-master', ['add', reason, '--enforceable'], deps) as { recorded: { id: string } }).recorded;
+  const check = (await lessonCommand(root, 'mainworks-master', ['add', reason, '--enforceable'], deps) as { recorded: { id: string } }).recorded;
 
   const filed: { key: string; title: string; proofs: string[] }[] = [];
   let writes = Promise.resolve(), work: Work[] = [], written = '';

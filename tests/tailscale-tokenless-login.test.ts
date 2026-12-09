@@ -1,3 +1,4 @@
+import { legacyPrefix } from '../bin/legacy-names.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
@@ -35,7 +36,7 @@ import { createInProcessHerdrStream } from './helpers/master-ux-harness.js';
 const ownerLogin = 'owner@example.com', guestLogin = 'friend@example.com';
 const adminToken = `owner-${'x'.repeat(32)}`, loopToken = `loop-${'x'.repeat(32)}`;
 const owner: Principal = { id: 'owner-admin', role: 'admin', sessionKind: 'human', displayName: 'Owner' };
-const unset = { GRAPHYARD_LOCAL_VIEW_PORT: undefined, MAINWORKS_LOCAL_VIEW_PORT: undefined, GRAPHYARD_REQUIRE_BROWSER_TOKEN: undefined, MAINWORKS_REQUIRE_BROWSER_TOKEN: undefined };
+const unset = { [`${legacyPrefix}_LOCAL_VIEW_PORT`]: undefined, MAINWORKS_LOCAL_VIEW_PORT: undefined, [`${legacyPrefix}_REQUIRE_BROWSER_TOKEN`]: undefined, MAINWORKS_REQUIRE_BROWSER_TOKEN: undefined };
 
 function socketRequest(socketPath: string, path: string, headers: Record<string, string> = {}, method = 'GET', body?: unknown) {
   return new Promise<{ status: number; body: any }>((resolve, reject) => {
@@ -51,7 +52,7 @@ function socketRequest(socketPath: string, path: string, headers: Record<string,
 
 /** The status a terminal upgrade gets, which a browser conceals: 101 when the server accepts it. */
 const upgradeStatus = (target: { socketPath: string } | { port: number }, headers: Record<string, string>) => new Promise<number>((resolve, reject) => {
-  const req = request({ ...target, path: '/api/terminal?cols=80&rows=24', headers: { Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': randomBytes(16).toString('base64'), 'Sec-WebSocket-Protocol': 'graphyard', ...headers } });
+  const req = request({ ...target, path: '/api/terminal?cols=80&rows=24', headers: { Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': randomBytes(16).toString('base64'), 'Sec-WebSocket-Protocol': 'mainworks', ...headers } });
   req.on('upgrade', (_res, socket) => { socket.destroy(); resolve(101); });
   req.on('response', res => { res.resume(); resolve(res.statusCode ?? 0); });
   req.on('error', reject);

@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
@@ -30,7 +31,7 @@ function dockerHost(locks: string) {
       if (program === 'docker' && args[0] === 'build') {
         const tag = args[tagged + 1]!;
         if (building.has(tag)) throw new Error(`docker build ${tag}: failed to export image: content digest not found`);
-        building.add(tag); builds.push(tag); lockedBuilds.push(existsSync(join(locks, 'graphyard-local-images.lock')));
+        building.add(tag); builds.push(tag); lockedBuilds.push(existsSync(join(locks, 'mainworks-local-images.lock')));
         if (hold && tag === holdTag) { const gate = hold; holdTag = null; hold = null; await gate; }
         building.delete(tag); images.add(tag);
       }
@@ -47,29 +48,29 @@ async function install(host: ReturnType<typeof dockerHost>, log: string[], name:
   const directory = await temporaryDirectory(`one-image-build-${name}`), state = { serving: from };
   const ports = deployPorts(to, from, {
     restart: async commit => {
-      const image = `graphyard-local:${commit.slice(0, 12)}`;
+      const image = `mainworks-local:${commit.slice(0, 12)}`;
       await composeAdapter.provision({ sourceRoot: directory, image, transport: host.transport } as unknown as AdapterContext, {} as never);
       if (!host.images.has(image)) throw new Error(`${image} is missing`);
       state.serving = commit;
     },
     health: async commit => { if (state.serving !== commit) throw new Error(`/healthz answers ${state.serving.slice(0, 7)}`); },
   });
-  return { file: join(directory, '.graphyard', 'deploy.json'), ports, state, log: (line: string) => log.push(`${name}: ${line}`) };
+  return { file: join(directory, '.mainworks', 'deploy.json'), ports, state, log: (line: string) => log.push(`${name}: ${line}`) };
 }
 
 test('integration:one-image-build-per-commit — two installs on one host deploying the same commit at once run one image build: the second waits and reuses it, both serve the commit; a commit without an image is built as today', async t => {
   const from = randomBytes(20).toString('hex'), to = randomBytes(20).toString('hex'), other = randomBytes(20).toString('hex');
   // GY-4040: the test's own lock directory, so it never waits on or holds the host's image lock that real deploys take.
   const locks = await temporaryDirectory('one-image-build-locks');
-  patchEnv({ GRAPHYARD_VERSION: '2026.11.23', GRAPHYARD_BUILD_REVISION: to, MAINWORKS_LOCK_ROOT: locks, MAINWORKS_HELD_LOCKS: undefined, GRAPHYARD_VERIFICATION_SLOTS_DIR: undefined, MAINWORKS_VERIFICATION_SLOTS_DIR: undefined }, t);
+  patchEnv({ MAINWORKS_VERSION: '2026.11.23', MAINWORKS_BUILD_REVISION: to, MAINWORKS_LOCK_ROOT: locks, MAINWORKS_HELD_LOCKS: undefined, [legacyPrefix + "_VERIFICATION_SLOTS_DIR"]: undefined, MAINWORKS_VERIFICATION_SLOTS_DIR: undefined }, t);
   const host = dockerHost(locks), log: string[] = [];
-    const releaseBuild = host.pauseBuild(`graphyard-local:${to.slice(0, 12)}`);
+    const releaseBuild = host.pauseBuild(`mainworks-local:${to.slice(0, 12)}`);
     const mainworks = await install(host, log, 'mainworks', from, to), huck = await install(host, log, 'huck', from, to);
     const outcomes = await Promise.all([mainworks, huck].map(one => deployOnce(one.file, one.ports, line => {
       one.log(line);
       if (line.includes('waits for')) releaseBuild();
     }).finally(() => releaseBuild())));
-    assert.deepEqual(host.builds, [`graphyard-local:${to.slice(0, 12)}`], 'one image build for the commit');
+    assert.deepEqual(host.builds, [`mainworks-local:${to.slice(0, 12)}`], 'one image build for the commit');
     assert.deepEqual(outcomes, ['deployed', 'deployed'], log.join('\n'));
     assert.equal(mainworks.state.serving, to);
     assert.equal(huck.state.serving, to);
@@ -77,9 +78,9 @@ test('integration:one-image-build-per-commit — two installs on one host deploy
     assert.equal(readDeployRecord(huck.file)?.tip, to);
 
     // A commit whose image does not exist is built as today.
-    process.env.GRAPHYARD_BUILD_REVISION = other;
+    process.env.MAINWORKS_BUILD_REVISION = other;
     const third = await install(host, log, 'third', to, other);
     assert.equal(await deployOnce(third.file, third.ports, third.log), 'deployed');
-    assert.deepEqual(host.builds, [`graphyard-local:${to.slice(0, 12)}`, `graphyard-local:${other.slice(0, 12)}`]);
+    assert.deepEqual(host.builds, [`mainworks-local:${to.slice(0, 12)}`, `mainworks-local:${other.slice(0, 12)}`]);
     assert.deepEqual(host.lockedBuilds, [true, true], 'each build holds the image lock in the test\'s own lock directory');
 });

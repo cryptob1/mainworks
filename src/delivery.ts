@@ -470,11 +470,11 @@ export class Delivery {
     }
     await collectFailure(reasons, () => this.assertNoSerializedOperation(db, environment.id), 'Automatic rollback refused: ');
     if (reasons.length) {
-      if (!same(state.automaticRollbackRefusal?.reasons, reasons) || state.automaticRollbackRefusal?.generation !== state.generation) await this.event(db, 'graphyard', 'rollback-refused', { environment: environment.id, generation: state.generation, reasons });
+      if (!same(state.automaticRollbackRefusal?.reasons, reasons) || state.automaticRollbackRefusal?.generation !== state.generation) await this.event(db, 'mainworks', 'rollback-refused', { environment: environment.id, generation: state.generation, reasons });
       state.automaticRollbackRefusal = { at: now.toISOString(), generation: state.generation, reasons };
       state.verification.reasons.push(...reasons); return;
     }
-    await this.openRollback(db, state, environment, target!, approval, previous!.verifiedAt!, 'graphyard', `Automatic rollback: generation ${state.generation - 1} degraded after verification`, true, null, now);
+    await this.openRollback(db, state, environment, target!, approval, previous!.verifiedAt!, 'mainworks', `Automatic rollback: generation ${state.generation - 1} degraded after verification`, true, null, now);
   }
   async observe(actor: Principal, input: unknown, key: string) {
     demand(actor.role === 'producer', 'A deployment observer credential is required', 403);
@@ -596,7 +596,7 @@ export class Delivery {
         for (const row of rows.slice(0, bound)) { if (manifest) fold(state, row.document as DeploymentObservation, manifest); state.cursor = Number(row.seq); applied++; }
         await this.evaluate(db, state, manifest, now);
         if (state.verification.verifiedAt && state.verification.generation === state.generation && ['verified', 'stale'].includes(state.verification.status)) {
-          await this.transitionRollbacks(db, state.environmentId, state.generation, ['applied'], 'verified', 'graphyard',
+          await this.transitionRollbacks(db, state.environmentId, state.generation, ['applied'], 'verified', 'mainworks',
             r => `Target ${r.target.releaseId} r${r.target.releaseRevision} observed running and verified over ${state.verification.interval?.from} → ${state.verification.interval?.to}`,
             now, r => Object.assign(r, { verifiedAt: state.verification.verifiedAt, interval: state.verification.interval }));
         }
@@ -629,7 +629,7 @@ export class Delivery {
       const observationIds = [...new Set(Object.values(state.coverage).filter(c => c.latest && c.latest.state !== 'matched').map(c => c.latest!.observationId))];
       for (const observationId of observationIds) if (!state.incidents.some(i => i.observationId === observationId)) {
         state.incidents.push({ id: randomUUID(), generation: state.generation, releaseId: state.expected.releaseId, releaseRevision: state.expected.releaseRevision, at, observationId, reasons: [...reasons] });
-        await this.event(db, 'graphyard', 'incident', { environment: state.environmentId, generation: state.generation, observationId, reasons });
+        await this.event(db, 'mainworks', 'incident', { environment: state.environmentId, generation: state.generation, observationId, reasons });
       }
       if (state.incidents.length > incidentLimit) state.incidents.splice(0, state.incidents.length - incidentLimit);
     }
@@ -638,7 +638,7 @@ export class Delivery {
       verification.verifiedAt = at;
       const selection = state.history.find(h => h.generation === state.generation);
       if (selection) { selection.outcome = 'verified'; selection.verifiedAt = at; selection.interval = interval!; }
-      await this.event(db, 'graphyard', 'verified', { environment: state.environmentId, generation: state.generation, release: releaseRef(state.expected), interval });
+      await this.event(db, 'mainworks', 'verified', { environment: state.environmentId, generation: state.generation, release: releaseRef(state.expected), interval });
       await this.attribute(db, state, interval!, now);
     }
   }
@@ -649,7 +649,7 @@ export class Delivery {
       if (!work || work.releaseDeliveries?.some(d => d.environment === state.environmentId)) continue;
       const delivery: ReleaseDelivery = { environment: state.environmentId, policyRevision: state.expected!.policyRevision, releaseId: release.id, releaseRevision: release.revision, generation: state.generation, verifiedAt: now.toISOString(), interval };
       (work.releaseDeliveries ??= []).push(delivery);
-      await save(db, work, 'graphyard', 'delivery.verified', now, { delivery, mergeSha: member.mergeSha });
+      await save(db, work, 'mainworks', 'delivery.verified', now, { delivery, mergeSha: member.mergeSha });
     }
   }
   async status() {

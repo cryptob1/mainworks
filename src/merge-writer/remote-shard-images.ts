@@ -23,7 +23,7 @@ export const remainingMs = (deadline: number) => Math.max(1_000, deadline - Date
 export const localRunner = (run: ChildRun, deadline: number): LocalRun => async (command, args) => String(await run(command, args, { timeoutMs: remainingMs(deadline) })).trim();
 export const imageId = (local: LocalRun, image: string) => local('docker', ['image', 'inspect', '--format', '{{.Id}}', image]);
 const hasImage = (local: LocalRun, image: string) => imageId(local, image).then(() => true, () => false);
-const listWarmImages = async (local: LocalRun) => (await local('docker', ['images', 'graphyard-warm', '--format', '{{.Repository}}:{{.Tag}}']).catch(() => '')).split('\n').map(line => line.trim()).filter(Boolean);
+const listWarmImages = async (local: LocalRun) => (await local('docker', ['images', 'mainworks-warm', '--format', '{{.Repository}}:{{.Tag}}']).catch(() => '')).split('\n').map(line => line.trim()).filter(Boolean);
 export const sshPipe = (source: string, words: readonly string[], verb: string, pipefail = true) => `${pipefail ? 'set -o pipefail 2>/dev/null; ' : ''}${source} | ${['ssh', ...words, verb].map(shellQuote).join(' ')}`;
 export type ReadHosts = (targets: readonly string[], transport: ShardSshSession) => Promise<HostReading[]>;
 export const errorTail = (error: unknown, limit = 300) => {
@@ -54,7 +54,7 @@ async function runBuildContainer(local: LocalRun, prefix: string, baseImage: str
 }
 
 async function commitCheckedWarmImage(local: LocalRun, name: string, tag: string, changes: string[] = []) {
-  const candidate = `graphyard-warm-check:${randomUUID().slice(0, 12)}`;
+  const candidate = `mainworks-warm-check:${randomUUID().slice(0, 12)}`;
   await commitWarmContainer(local, [...changes, name, candidate]);
   try {
     for (const check of warmDatabaseChecks) await local('docker', ['run', '--rm', '--name', `${name}-check`, ...warmBuildDockerFlags().split(' '), '--entrypoint', '/bin/sh', candidate, '-c', check.script])
@@ -64,14 +64,14 @@ async function commitCheckedWarmImage(local: LocalRun, name: string, tag: string
 }
 
 export const warmImageTag = (digest: string, lockHash: string, commit?: string) =>
-  `graphyard-warm:${digest.replace(/^sha256:/, '').slice(0, 12)}-${lockHash.slice(0, 12)}${commit ? `-${commit.slice(0, 12)}` : ''}`;
-const warmTagCommit = (tag: string) => /^graphyard-warm:[0-9a-f]{12}-(?:[0-9a-f]{12}|none)-([0-9a-f]{12})$/.exec(tag)?.[1] ?? null;
+  `mainworks-warm:${digest.replace(/^sha256:/, '').slice(0, 12)}-${lockHash.slice(0, 12)}${commit ? `-${commit.slice(0, 12)}` : ''}`;
+const warmTagCommit = (tag: string) => /^mainworks-warm:[0-9a-f]{12}-(?:[0-9a-f]{12}|none)-([0-9a-f]{12})$/.exec(tag)?.[1] ?? null;
 
 export async function warmImagesInUse(directory = warmInUseDirectory()): Promise<Set<string>> {
   const inUse = new Set<string>();
   for (const name of await readdir(directory).catch(() => [] as string[])) {
     const [tag, pid] = name.split('.'), alive = (() => { try { process.kill(Number(pid), 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; } })();
-    if (alive) inUse.add(`graphyard-warm:${tag}`); else await rm(join(directory, name), { force: true });
+    if (alive) inUse.add(`mainworks-warm:${tag}`); else await rm(join(directory, name), { force: true });
   }
   return inUse;
 }
@@ -112,9 +112,9 @@ export async function ensureWarmImage(input: { root: string; commit: string; ima
         `if [ -f bin/built-entry.mjs ] && [ -d node_modules ]; then node bin/built-entry.mjs && mv dist/cli.mjs ${warmDirectory}/dist/cli.mjs && mv dist/server.mjs ${warmDirectory}/dist/server.mjs && ln -s ${warmDirectory}/dist/cli.mjs dist/cli.mjs && ln -s ${warmDirectory}/dist/server.mjs dist/server.mjs && printf '%s\\n' ${shellQuote(input.commit)} > ${warmDirectory}/commit && chmod -R a+rX ${warmDirectory} && chmod 777 ${warmCompileCacheDirectory} && NODE_COMPILE_CACHE=${warmCompileCacheDirectory} node ${warmDirectory}/dist/cli.mjs --help >/dev/null; fi`,
         `rm -rf ${warmDirectory}/build`,
       ].join(' && ');
-    const changes = (input.v1 ? [`GRAPHYARD_DEPS_DIR=${warmDepsDirectory}`] : [`GRAPHYARD_WARM_DIR=${warmDirectory}`, `GRAPHYARD_DEPS_DIR=${warmDepsDirectory}`, `NODE_COMPILE_CACHE=${warmCompileCacheDirectory}`]).flatMap(env => ['--change', `ENV ${env}`]);
+    const changes = (input.v1 ? [`MAINWORKS_DEPS_DIR=${warmDepsDirectory}`] : [`MAINWORKS_WARM_DIR=${warmDirectory}`, `MAINWORKS_DEPS_DIR=${warmDepsDirectory}`, `NODE_COMPILE_CACHE=${warmCompileCacheDirectory}`]).flatMap(env => ['--change', `ENV ${env}`]);
     if (lock === null && !hasBuiltEntry) await local('docker', ['tag', input.image, tag]);
-    else await runBuildContainer(local, 'graphyard-warm', input.image, archive, script, name => commitCheckedWarmImage(local, name, tag, changes));
+    else await runBuildContainer(local, 'mainworks-warm', input.image, archive, script, name => commitCheckedWarmImage(local, name, tag, changes));
     if (!input.v1) await pruneWarmImageFamily(tag, local);
     return { tag, built: true };
   }, { holder: 'a warm test image build' });
@@ -158,7 +158,7 @@ export async function sendWarmCommitToHosts(input: { root: string; commit: strin
   } finally { await transport.close(); }
   return { ...built, pushed, failed };
 }
-export const warmInUseDirectory = (home = homedir()) => join(home, '.graphyard', 'warm-in-use');
+export const warmInUseDirectory = (home = homedir()) => join(home, '.mainworks', 'warm-in-use');
 
 export async function catalogImage(input: { root: string; commit: string; baseTip?: string; image: string; run: ChildRun; deadline: number; version: 'v1' | 'v2' }): Promise<string> {
   const local = localRunner(input.run, input.deadline), warm = await warmBase({ ...input, sha: input.commit }, input.version, Boolean(input.baseTip));
@@ -168,7 +168,7 @@ export async function catalogImage(input: { root: string; commit: string; baseTi
   return withHostLock(imageLock, async () => {
     if (await hasImage(local, tag)) return tag;
     const tar = `tar -cf - -C ${shellQuote(source)} src bin scripts/e2e-shard.mjs package.json -C ${shellQuote(dirname(harnessModules))} ${shellQuote(basename(harnessModules))}`;
-    await runBuildContainer(local, 'mainworks-catalog', warm, tar, `mkdir -p ${warmDirectory}/harness && tar -xf - -C ${warmDirectory}/harness && chmod -R a+rX ${warmDirectory}/harness`, name => commitWarmContainer(local, ['--change', `ENV GRAPHYARD_WARM_DIR=${warmDirectory}`, name, tag]));
+    await runBuildContainer(local, 'mainworks-catalog', warm, tar, `mkdir -p ${warmDirectory}/harness && tar -xf - -C ${warmDirectory}/harness && chmod -R a+rX ${warmDirectory}/harness`, name => commitWarmContainer(local, ['--change', `ENV MAINWORKS_WARM_DIR=${warmDirectory}`, name, tag]));
     await pruneWarmImageFamily(tag, local);
     return tag;
   }, { holder: 'a warm catalog image build' });

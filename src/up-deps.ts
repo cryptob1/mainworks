@@ -51,7 +51,7 @@ export async function redeemSignInClaim(link: string, fetcher: typeof fetch = fe
 
 export const mainworksGitIdentity = { GIT_AUTHOR_NAME: 'Mainworks', GIT_AUTHOR_EMAIL: 'mainworks@localhost', GIT_COMMITTER_NAME: 'Mainworks', GIT_COMMITTER_EMAIL: 'mainworks@localhost' } as const;
 
-/** Publish onboarding files as one commit on `graphyard/onboarding` above the base tip using a scratch index. */
+/** Publish onboarding files as one commit on `mainworks/onboarding` above the base tip using a scratch index. */
 export async function publishOnboarding(root: string, repository: string, run: (program: string, args: string[], env?: Record<string, string>) => string, workflows: readonly string[] = []): Promise<{ commit: string } | null> {
   const child = (program: string, args: string[], env?: Record<string, string>) => {
     try { return run(program, args, env); } catch (error: any) { error.argv = [program, ...args]; if (typeof error?.stderr !== 'string') error.stderr = ''; throw error; }
@@ -168,11 +168,11 @@ export function upHerdr(root: string, repository: string, deps: HerdrHostDeps = 
   const runHerdr = (args: string[]) => herdrSync(args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30_000 }, null);
   return {
     binary: () => ensureHerdrBinary(deps),
-    server: async (binary, installId) => ({ ...await ensureHerdrServer(deps, binary, null, installId), workspace: await ensureHerdrWorkspace(deps, binary, null, root, `graphyard-${installId}`) }),
+    server: async (binary, installId) => ({ ...await ensureHerdrServer(deps, binary, null, installId), workspace: await ensureHerdrWorkspace(deps, binary, null, root, `mainworks-${installId}`) }),
     record: async workspace => { await recordHerdrWorkspace(root, workspace); },
     plugin: async () => { const url = (await herdrPluginBinding(runHerdr, undefined, installIdFor(repository)))?.url; return url ? { url, enabled: await herdrPluginEnabled(runHerdr) === true } : null; },
     enable: async () => {
-      try { runHerdr(['plugin', 'enable', 'graphyard']); }
+      try { runHerdr(['plugin', 'enable', 'mainworks']); }
       catch (error: any) { throw new HerdrSetupFailure('plugin', `herdr plugin enable mainworks exited ${error?.status ?? 'abnormally'}: ${lastLines(String(error?.stderr ?? ''), 3) || error?.message || 'no output'}`); }
     },
   };

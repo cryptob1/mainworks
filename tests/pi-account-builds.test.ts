@@ -17,7 +17,7 @@ let workers: HeadlessWorkers;
 before(async () => { workers = await headlessWorkers('pi-account-builds'); });
 after(async () => { await workers.stop(); });
 
-const coordinator = { id: 'graphyard-master', role: 'coordinator' } as const;
+const coordinator = { id: 'mainworks-master', role: 'coordinator' } as const;
 
 test('e2e:pi-account-builds — a Pi worker launched on its own login runs one item to submitted with a commit', async () => {
   const other = await temporaryDirectory('opencode-a');

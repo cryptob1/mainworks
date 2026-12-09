@@ -28,10 +28,10 @@ import { dispatchEffects } from '../../src/dispatch/effects.js';
 import { server } from '../../src/server.js';
 import type { Store } from '../../src/store.js';
 
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
 const coordinatorToken = `${coordinator.id}-token-${'x'.repeat(32)}`;
 const now = () => new Date().toISOString();
-const launcher = fileURLToPath(new URL('../../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../../bin/mainworks.mjs', import.meta.url));
 
 export async function reviewAbandonHarness(name: string) {
   const store: Store = await withDatabase(name);
@@ -42,8 +42,8 @@ export async function reviewAbandonHarness(name: string) {
     await store.init();
     const engine = new Engine(store, 120, 'owner/project'); engine.gitRunner = null;
     ({ url, close: closeHttp } = await listen(server(engine, [{ ...coordinator, token: coordinatorToken }])));
-    await mkdir(join(process.cwd(), '.graphyard'), { recursive: true });
-    scratch = await temporaryDirectory(name, join(process.cwd(), '.graphyard'));
+    await mkdir(join(process.cwd(), '.mainworks'), { recursive: true });
+    scratch = await temporaryDirectory(name, join(process.cwd(), '.mainworks'));
     const repo = await gitRepo({ root: await temporaryDirectory('coordinator', scratch), files: { 'README.md': 'Named spec file.' } });
     root = repo.root; base = repo.head;
     bin = await temporaryDirectory('bin', scratch);
@@ -65,12 +65,12 @@ export async function reviewAbandonHarness(name: string) {
 
   /** An item in review whose head holds one live review request. */
   async function insertReviewItem(key: string) {
-    const candidate = { sha: head, baseSha: base, pr: 7, branch: 'graphyard/gy-7-1', author: 'graphyard-claude-1' };
+    const candidate = { sha: head, baseSha: base, pr: 7, branch: 'mainworks/gy-7-1', author: 'mainworks-claude-1' };
     const request = { id: randomUUID(), kind: 'review' as const, provider: 'github' as const, reason: 'fixture needs independent review', pr: 7, sha: head, baseSha: base, policyRevision: 1, state: 'requested' as const, requestedAt: now() };
     const work = workFixture({ id: randomUUID(), key, title: `Item ${key}`, priority: 1, criteria: [{ id: 'AC-1', text: 'The flag reads held', proofs: ['unit:works'] }],
       stage: 'review', revision: 3, createdAt: now(), updatedAt: now(), stageEnteredAt: now(), epoch: 1,
-      workspaces: [{ host: 'h', path: '/w', branch: candidate.branch, epoch: 1, owner: 'graphyard-claude-1' }], candidate, submission: { epoch: 1, pr: 7 },
-      gates: [], implementers: ['graphyard-claude-1'], autoDispatch: { review: request, producers: [], history: [] },
+      workspaces: [{ host: 'h', path: '/w', branch: candidate.branch, epoch: 1, owner: 'mainworks-claude-1' }], candidate, submission: { epoch: 1, pr: 7 },
+      gates: [], implementers: ['mainworks-claude-1'], autoDispatch: { review: request, producers: [], history: [] },
       observation: { source: 'control-plane', at: now(), candidate, checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: false,
         files: ['Dockerfile'], scopeFiles: [{ path: 'Dockerfile', status: 'added', sha: head, additions: 1, deletions: 0, binary: false }], baseTip: base, baseTipContained: true } as never });
     await store.pool.query('INSERT INTO work_items(id, document) VALUES ($1,$2)', [work.id, JSON.stringify(work)]);
@@ -107,7 +107,7 @@ console.log(JSON.stringify({ verdict: 'APPROVE', body: 'Reviewed head ${head} ag
       for (let attempt = 1; attempt <= count; attempt++) {
         const closedAt = Date.now() - (count - attempt + 1) * 60 * 60_000, requestedAt = closedAt - ranMs;
         ledger.reviews.push({ id: randomUUID(), key: work.key, pr: 7, sha: head, baseSha: base, policyRevision: 1, profile: 'reviewer', agentName: `independent-reviewer-${attempt}`, pane: null,
-          sessionDirectory: join(root, '.graphyard', 'gone-sessions', randomUUID()), requestedAt: new Date(requestedAt).toISOString(), tokenExpiresAt: new Date(requestedAt + 3_600_000).toISOString(),
+          sessionDirectory: join(root, '.mainworks', 'gone-sessions', randomUUID()), requestedAt: new Date(requestedAt).toISOString(), tokenExpiresAt: new Date(requestedAt + 3_600_000).toISOString(),
           state: 'failed', closedAt: new Date(closedAt).toISOString(), resolution, requestId: request.id, attempt, mode: 'control-plane' } as ReviewRecord);
       }
     });
@@ -126,7 +126,7 @@ console.log(JSON.stringify({ verdict: 'APPROVE', body: 'Reviewed head ${head} ag
   /** `master review GY-N` from the confined master session, which never launches a reviewer itself. */
   async function masterReview(work: Work) {
     const config = await loadMasterConfig(root);
-    return withEnv({ GRAPHYARD_CONFINEMENT: 'master' }, async () => registeredReview(config, [work.key], { work: [await stored(work.id)] }, mutate, async () => assert.fail('the confined master launched a reviewer itself')));
+    return withEnv({ MAINWORKS_CONFINEMENT: 'master' }, async () => registeredReview(config, [work.key], { work: [await stored(work.id)] }, mutate, async () => assert.fail('the confined master launched a reviewer itself')));
   }
 
   /** The item's review record for `requestId` once its run has ended. */

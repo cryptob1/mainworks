@@ -35,8 +35,8 @@ export const trialOptionsFixture = (
   overrides: Pick<RunTrialInput, 'root' | 'base' | 'mergeSha'> & Partial<RunTrialInput>,
 ): RunTrialInput => ({ changedFiles: ['src/index.ts'], timeoutMs: 240_000, retries: 0, ...overrides });
 
-/** The loop config of the fixture install (tests/helpers/loop-fixture.ts) with the CLI at /bin/graphyard; `overrides` replace its top-level fields. */
-export const cycleConfig = (overrides: LoopConfigOverrides = {}) => loopConfig({ cliPath: '/bin/graphyard', ...overrides });
+/** The loop config of the fixture install (tests/helpers/loop-fixture.ts) with the CLI at /bin/mainworks; `overrides` replace its top-level fields. */
+export const cycleConfig = (overrides: LoopConfigOverrides = {}) => loopConfig({ cliPath: '/bin/mainworks', ...overrides });
 
 export type LedgerRow = { kind: string; payload: unknown; work: string };
 
@@ -54,7 +54,7 @@ export const refusedLedger = (key: string, head: string, baseTip: string, reason
   { kind: 'intent', head, baseTip, mergeSha: sha(`refused:${head}`), risk: 'normal', at: iso(0) }, { kind: 'refused', head, reason, cause }] as MergeRecordEvent[])!;
 
 /** The candidate `key` submits: `head` on `baseSha`. */
-export const candidateOf = (key: string, head = sha(`head:${key}`), baseSha = base) => ({ sha: head, baseSha, pr: 7, branch: `graphyard/${key.toLowerCase()}-1`, author: 'worker' });
+export const candidateOf = (key: string, head = sha(`head:${key}`), baseSha = base) => ({ sha: head, baseSha, pr: 7, branch: `mainworks/${key.toLowerCase()}-1`, author: 'worker' });
 
 /** A head (`head`, on `baseTip`, changing `files`) submitted `ageMinutes` ago at `start` whose build and review gates pass: the writer's test stage. */
 export function testStageItem(key: string, ageMinutes: number, start: number, { createdAt = start, head = sha(`head:${key}`), baseTip = base, files = ['src/app.ts'] } = {}): Work {
@@ -85,7 +85,7 @@ export function submittedWork(count: number, rows: readonly LedgerRow[], start: 
   const folded = foldMergeLedger(rows as never);
   return Array.from({ length: count }, (_, index) => index + 1).map(n => {
     const ledger = folded[`GY-${n}`] ?? null, delivered = ledger?.state === 'reconciled';
-    const candidate = { sha: sha(`head${n}`), baseSha: base, pr: n, branch: `graphyard/gy-${n}-1`, author: 'worker' };
+    const candidate = { sha: sha(`head${n}`), baseSha: base, pr: n, branch: `mainworks/gy-${n}-1`, author: 'worker' };
     return workFixture({ id: `w${n}`, key: `GY-${n}`, title: `Item ${n}`, priority: 1, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:item-works'] }],
       createdAt: iso(start + n * 1000), updatedAt: iso(start), stageEnteredAt: iso(start + n * 1000), epoch: 1, submission: { epoch: 1, pr: n }, candidate, mergeLedger: ledger,
       observation: { source: 'control-plane', candidate, files: files(n), checks: [], reviews: [], merged: delivered, mergeSha: delivered ? ledger!.mergeSha : null, mergeable: true, protected: false, baseTip, baseTipContained: true, at: iso(start) } as never,
@@ -157,7 +157,7 @@ export type MergeGateCheckInput = Omit<GateCheck, 'source' | 'reason' | 'selecti
   source?: string; reason?: string; selection?: { command: string; pattern?: string; durations?: string };
 };
 
-/** Serialized `graphyard.json` declaring `delivery.mergeGate.preMerge` (defaulting `source: 'script'`, `reason: 'fixture'`, `perCandidate: []`, and `selection.pattern`). */
+/** Serialized `mainworks.json` declaring `delivery.mergeGate.preMerge` (defaulting `source: 'script'`, `reason: 'fixture'`, `perCandidate: []`, and `selection.pattern`). */
 export function mergeGateConfigFixture(
   preMerge: readonly MergeGateCheckInput[],
   options: { delivery?: Record<string, unknown>; perCandidate?: readonly MergeGateCheckInput[]; top?: Record<string, unknown> } = {},
@@ -238,10 +238,10 @@ export async function trialDockerHost(label: string) {
 export async function timingsFixtureRepo(label: string, testFiles: readonly string[], options: { selectScript?: string } = {}) {
   const base = await temporaryDirectory(`${label}-base`);
   const { root, head: mergeSha, git: gitIn } = await gitRepo({ label: `${label}-repo`, files: {
-    '.gitignore': 'node_modules\n.graphyard\n',
+    '.gitignore': 'node_modules\n.mainworks\n',
     'package.json': JSON.stringify({ name: `${label}-fixture`, scripts: { build: 'node -e ""' } }),
     'package-lock.json': '{"lockfileVersion":3}\n',
-    'graphyard.json': mergeGateConfigFixture([{ check: 'test', command: 'node scripts/run-tests.mjs', selection: { command: 'node scripts/select.mjs' } }]),
+    'mainworks.json': mergeGateConfigFixture([{ check: 'test', command: 'node scripts/run-tests.mjs', selection: { command: 'node scripts/select.mjs' } }]),
     'scripts/select.mjs': options.selectScript ?? 'console.log("tests/alpha.test.ts");\n',
     'scripts/run-tests.mjs': `import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -256,7 +256,7 @@ writeFileSync(process.argv[process.argv.indexOf('--durations') + 1], results.map
 `,
     ...Object.fromEntries(testFiles.map(file => [file, '// fixture\n'])),
   } });
-  mkdirSync(join(root, '.graphyard'));
+  mkdirSync(join(root, '.mainworks'));
   const commit = (durations: Record<string, number>, delays?: Record<string, number>) => {
     writeFileSync(join(root, 'durations.json'), JSON.stringify(durations));
     if (delays) writeFileSync(join(root, 'delays.json'), JSON.stringify(delays));
@@ -272,7 +272,7 @@ export const directTrialRunner = (): ChildRun => async (command, args, { wrapper
   return defaultChildRun(command, args, options);
 };
 
-/** A fixture repository with a base commit and a candidate branch (`graphyard/gy-1-1`) committing `headFiles`. */
+/** A fixture repository with a base commit and a candidate branch (`mainworks/gy-1-1`) committing `headFiles`. */
 export async function trialFixtureRepo(label: string, headFiles: Record<string, string>, options: { root?: string; baseFiles?: Record<string, string>; branch?: string; message?: string } = {}) {
   const defaultFiles: Record<string, string> = {
     'package.json': JSON.stringify({ name: 'site', private: true, scripts: { build: 'node build.mjs', test: 'node -e 0' } }),
@@ -280,7 +280,7 @@ export async function trialFixtureRepo(label: string, headFiles: Record<string, 
     'e2e/cases/fixture.json': JSON.stringify({ id: 'fixture', title: 'Fixture', target: 'any', required: false, steps: [{ kind: 'command', name: 'builds', run: 'node --eval 0' }] }),
   };
   const { root, head: base } = await gitRepo({ ...(options.root ? { root: options.root } : { label }), files: options.baseFiles ?? defaultFiles });
-  git(root, 'checkout', '-q', '-b', options.branch ?? 'graphyard/gy-1-1');
+  git(root, 'checkout', '-q', '-b', options.branch ?? 'mainworks/gy-1-1');
   for (const [path, content] of Object.entries(headFiles)) { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), content); }
   git(root, 'add', '-A'); git(root, 'commit', '-qm', options.message ?? 'head');
   const head = git(root, 'rev-parse', 'HEAD');

@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -31,10 +32,10 @@ const oldDigest = '1'.repeat(64);
 
 /** The pre-GY-3879 helper script: exports MAINWORKS_SHIM (no MAINWORKS_SIGNERS), advertises update-shim:1, accepts unsigned updates by digest. */
 const previousHelperScript = `#!/bin/sh
-refuse() { echo "graphyard-host-shim refuses: $SSH_ORIGINAL_COMMAND" >&2; exit 1; }
+refuse() { echo "mainworks-host-shim refuses: $SSH_ORIGINAL_COMMAND" >&2; exit 1; }
 [ $# -eq 0 ] || { [ $# -eq 2 ] && [ "$1" = --home ]; } || refuse
 if [ -z "$MAINWORKS_SHIM" ]; then
-  export MAINWORKS_SHIM="\${2:-$HOME}/.graphyard/shims/\${0##*/}-\${SSH_CLIENT%% *}"
+  export ${legacyPrefix}_SHIM="\${2:-$HOME}/.mainworks/shims/\${0##*/}-\${SSH_CLIENT%% *}"
   [ ! -f "$MAINWORKS_SHIM" ] || exec sh "$MAINWORKS_SHIM" "$@"
 fi
 case "$SSH_ORIGINAL_COMMAND" in
@@ -49,22 +50,22 @@ case "$SSH_ORIGINAL_COMMAND" in
     echo "runs 0"
     ;;
   update-shim\\ *)
-    exec python3 -I -c "$(cat <<'GRAPHYARD_VERBS'
+    exec python3 -I -c "$(cat <<'MAINWORKS_VERBS'
 import hashlib, os, re, sys, tempfile
 asked = os.environ.get('SSH_ORIGINAL_COMMAND', '')
 words = asked.split(' ')
 if len(words) != 2 or not re.fullmatch(r'[0-9a-f]{64}', words[1]):
-    sys.stderr.write('graphyard-host-shim refuses: ' + asked + '\\n')
+    sys.stderr.write('mainworks-host-shim refuses: ' + asked + '\\n')
     sys.exit(1)
 content = sys.stdin.buffer.read(1 << 20)
 own = os.environ['MAINWORKS_SHIM']
 if hashlib.sha256(content).hexdigest() != words[1]:
-    sys.exit('graphyard-host-shim refuses the update: its content does not match ' + words[1])
+    sys.exit('mainworks-host-shim refuses the update: its content does not match ' + words[1])
 os.makedirs(os.path.dirname(own), exist_ok=True)
 with tempfile.NamedTemporaryFile(dir=os.path.dirname(own), delete=False) as file:
     file.write(content)
 os.replace(file.name, own)
-GRAPHYARD_VERBS
+MAINWORKS_VERBS
 )" "$@" ;;
   *) refuse ;;
 esac
@@ -80,7 +81,7 @@ let config: string, restoreEnv: (() => void) | undefined;
 before(async () => {
   config = await temporaryDirectory('previous-helper-migrates-config');
   // GY-4112 / GY-4328: one heat sample per probe, not five 0.5 s apart (~2.7 s per probe on a host with CPU sensors).
-  restoreEnv = patchEnv({ GRAPHYARD_CONFIG_HOME: config, GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' });
+  restoreEnv = patchEnv({ MAINWORKS_CONFIG_HOME: config, MAINWORKS_PROBE_SAMPLE_SECONDS: '0' });
   helperSigner(config);
 });
 
@@ -105,7 +106,7 @@ async function makeHost(label: string) {
   const hostsJson = join(hosts.root, 'hosts.json');
   await writeFile(hostsJson, JSON.stringify([{ target, addedAt: '2026-11-20T00:00:00.000Z', login: 'vish@box' }]));
   await mkdir(join(hosts.home('box'), '.ssh'), { recursive: true });
-  await writeFile(join(hosts.home('box'), '.ssh', 'authorized_keys'), `restrict,command="graphyard-host-shim" ${keyA}\n`);
+  await writeFile(join(hosts.home('box'), '.ssh', 'authorized_keys'), `restrict,command="mainworks-host-shim" ${keyA}\n`);
   // GY-4328: skip tailscale status --json (2 s timeout when tailscaled is unreachable in trials).
   const run: ChildRun = (command, args, options) => {
     if (command === 'tailscale') throw new Error('no tailscale');
@@ -113,7 +114,7 @@ async function makeHost(label: string) {
   };
   const call = (verb: string, input: string | Buffer = '', extraEnv: Record<string, string> = {}) =>
     spawnAsync(join(hosts.bin, 'ssh'), [target, verb], { input, env: { ...process.env, PATH: `${hosts.bin}:${process.env.PATH}`, ...extraEnv } });
-  const shimsDir = () => join(hosts.home('box'), '.graphyard', 'shims');
+  const shimsDir = () => join(hosts.home('box'), '.mainworks', 'shims');
   return { hosts, hostsJson, run, call, shimsDir };
 }
 
@@ -154,9 +155,9 @@ test(`${proof} — loop migrates an update-shim:1 host without sudo, migrated co
 
   // Run read-only checks on the migrated copy in parallel: post-migration probe, forged updates, and shared-key refusals.
   const [copiedName] = await readdir(shimsDir());
-  assert.ok(copiedName, 'migrated copy exists in ~/.graphyard/shims');
+  assert.ok(copiedName, 'migrated copy exists in ~/.mainworks/shims');
   const copiedPath = join(shimsDir(), copiedName!);
-  const sharedState = join(hosts.home('box'), '.graphyard', 'installs', 'shared-test');
+  const sharedState = join(hosts.home('box'), '.mainworks', 'installs', 'shared-test');
   await mkdir(sharedState, { recursive: true });
   const forged = '#!/bin/sh\necho owned\n';
   const otherKey = join(await temporaryDirectory('migrated-other-key'), 'key');
@@ -188,14 +189,14 @@ test(`${proof} — loop migrates an update-shim:1 host without sudo, migrated co
   // 2. The installed migrated copy refuses update-shim:1 (unsigned) from the primary key and unknown signers.
   for (const refused of forgedResults) {
     assert.equal(refused.status, 1, 'migrated copy must refuse unsigned or wrongly-signed updates');
-    assert.match(refused.stderr, /^graphyard-host-shim refuses the update: /);
+    assert.match(refused.stderr, /^mainworks-host-shim refuses the update: /);
   }
 
   // 3. The migrated copy refuses update-shim, share and unshare from a shared key (--home).
   for (const [index, [verb]] of sharedCalls.entries()) {
     const refused = sharedResults[index]!;
     assert.equal(refused.status, 1, `shared key must be refused ${verb}`);
-    assert.equal(refused.stderr, `graphyard-host-shim refuses: ${verb}\n`, verb);
+    assert.equal(refused.stderr, `mainworks-host-shim refuses: ${verb}\n`, verb);
   }
 
   // 4. Later releases update the migrated copy through the signed form (update-shim:2), still without sudo.

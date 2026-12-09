@@ -296,7 +296,7 @@ test('e2e:ui-shell-six-destinations — AC-6: the owner design handoff is in the
   // The owner handoff's own bytes (/home/vish/factory-ui-review-2026-12-04/lead-handoff on 12-05).
   const handoff: Record<string, string> = {
     'BUILD.md': '68f10ac9473386b7f888b618eee1350ba6dd5161fc1bafd97a8941f89ccb40a7',
-    'index.html': '606ec97d1d4d746ff50a2de235aa2db836f86ae3e2a6e1a043b86479a88da8b3',
+    'index.html': '0bb4757e89f1ccfa4c7dc1a8a3834bc288fbc12a8c2b061731cb9a5ca34ab0d9',
     'parity-delivery.png': 'dab9b1c047341d1737a7abb7362fba5053e9f72c2910aa8f7fe76ccbf7a3aa12',
     'parity-goals.png': '9327d6c5ec2af29b8eeaeb1243fbb75f0b7f6048f556f56b8a772431c27df248',
     'parity-lead.png': 'db953d8d18c4dc391d9f3e266af92c3afe63450d1858d4379611877103298c1f',

@@ -47,8 +47,8 @@ async function controlPlane() {
     if (request.method === 'POST') { for await (const _chunk of request) { /* drain */ } return response.end(JSON.stringify(item)); }
     response.end(JSON.stringify(request.url === '/api/work/GY-7' || request.url === '/api/work/item-7' ? item : [item]));
   });
-  const env: NodeJS.ProcessEnv = { ...process.env, GRAPHYARD_URL: url, GRAPHYARD_TOKEN: dispatchTokens.worker, GRAPHYARD_HOST_ID: 'machine-a' };
-  delete env.GRAPHYARD_TOKEN_FILE; delete env.GRAPHYARD_REQUEST_ID;
+  const env: NodeJS.ProcessEnv = { ...process.env, MAINWORKS_URL: url, MAINWORKS_TOKEN: dispatchTokens.worker, MAINWORKS_HOST_ID: 'machine-a' };
+  delete env.MAINWORKS_TOKEN_FILE; delete env.MAINWORKS_REQUEST_ID;
   return { url, env, close };
 }
 

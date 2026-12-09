@@ -20,8 +20,7 @@
   ],
   "license": "Apache-2.0",
   "bin": {
-    "mainworks": "./bin/mainworks.mjs",
-    "graphyard": "./bin/graphyard.mjs"
+    "mainworks": "./bin/mainworks.mjs"
   },
   "scripts": {
     "dev": "tsx watch src/server.ts",
@@ -34,7 +33,8 @@
     "typecheck": "node --import tsx tests/helpers/run-tests.ts --typecheck",
     "test:browser": "node --import tsx tests/helpers/run-tests.ts --browser",
     "docs:media": "node scripts/docs-media.mjs",
-    "ux:captures": "node scripts/ux-captures.mjs"
+    "ux:captures": "node scripts/ux-captures.mjs",
+    "postinstall": "node --input-type=module -e \"import('node:fs').then(fs => fs.existsSync('bin/legacy-names.mjs') && import('./bin/legacy-names.mjs').then(m => m.prepareForwardHandover(process.cwd())))\""
   },
   "dependencies": {
     "embedded-postgres": "^18.4.0-beta.17",

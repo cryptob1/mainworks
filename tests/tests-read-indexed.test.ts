@@ -43,7 +43,7 @@ const stepsOf = (id: string, index: number, failed: boolean) => Array.from({ len
 const failingStep = (id: string) => ({ index: 0, name: `run browser-tests/${id}.spec.ts part 1`, reason: 'expected the page to read its items' });
 /** A case as `mainworks e2e sync` registers it from its file. */
 const caseInput = (id: string, title = `Ledger case ${id.slice(-3)} reads its page`) => ({ id, title, purpose: 'A seeded repository case.', setup: [], steps: ['open the page'], expected: ['the page reads'],
-  environment: 'any', runner: 'graphyard-e2e', testPath: `e2e/cases/${id}.json`, tags: ['dashboard'], required: false, expectedRevision: 0 });
+  environment: 'any', runner: 'mainworks-e2e', testPath: `e2e/cases/${id}.json`, tags: ['dashboard'], required: false, expectedRevision: 0 });
 /** Where each run of the ledger ran: every fifth a served run of a release, every seventh a merge trial's, the rest the batch gate on main. */
 const placeOf = (run: number) => run % 5 === 0 ? 'served' : run % 7 === 0 ? 'trial' : null;
 const failedAt = (index: number, run: number) => (index + run) % 17 === 0;

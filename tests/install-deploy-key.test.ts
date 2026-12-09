@@ -10,7 +10,7 @@ import { DEPLOY_PUBLIC_KEY, harness, type Harness } from './install-harness.js';
 // and the flags of the App era are refused as unknown.
 
 const APP_ERA = /^(github\.(app|env|webhook|ci-app-ids|protection|reviewer)|verify\.webhook)$/;
-const APP_VARIABLES = /^(GITHUB_(APP_ID|INSTALLATION_ID|PRIVATE_KEY|WEBHOOK_SECRET|CI_APP_IDS)|GRAPHYARD_REVERT_APPROVER_\w+)=/m;
+const APP_VARIABLES = /^(GITHUB_(APP_ID|INSTALLATION_ID|PRIVATE_KEY|WEBHOOK_SECRET|CI_APP_IDS)|MAINWORKS_REVERT_APPROVER_\w+)=/m;
 const githubApiRequests = (fixture: Harness) => fixture.requests.filter(request => /api\.github\.com|\/app\/|\/repos\//.test(request.url));
 const deployKeyAdds = (fixture: Harness) => fixture.commandLines().filter(line => line.startsWith('gh repo deploy-key add '));
 
@@ -53,7 +53,7 @@ test('unit:install-deploy-key — a fresh normal install finishes on the deploy 
 });
 
 test('unit:install-deploy-key — the App-era install flags are unknown options', () => {
-  for (const flag of [['--no-github-app'], ['--github-app', 'app.json'], ['--reuse-app', 'graphyard-owner-project'], ['--reviewer', 'codex']])
+  for (const flag of [['--no-github-app'], ['--github-app', 'app.json'], ['--reuse-app', 'mainworks-owner-project'], ['--reviewer', 'codex']])
     assert.throws(() => installRequestFromArgs(['--provider', 'compose', '--repo', 'owner/project', ...flag]), /Unknown option/, flag[0]);
 });
 

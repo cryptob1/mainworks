@@ -31,8 +31,8 @@ function linkedItem(): Work {
   return { ...base0, id: 'gy-162-probe', key: 'GY-162', stage: 'review', implementers: ['builder'], workspaces: [], lease: null, lastAssignment: undefined,
     criteria: [{ id: 'AC-1', text: 'Checkout works end to end', proofs: proofs.slice(0, 3) }, { id: 'AC-2', text: 'Signing in and searching work', proofs: proofs.slice(3) }],
     scenarioRequirements: proofs.map(proof => ({ proof, revision: 1, environment: 'staging', hash: 'h' })),
-    candidate: { sha: head, baseSha: base, pr: 162, branch: 'graphyard/gy-162-1', author: 'builder' }, policyRevision: 1,
-    observation: { ...(base0.observation ?? {}), candidate: { sha: head, baseSha: base, pr: 162, branch: 'graphyard/gy-162-1', author: 'builder' }, files: ['src/checkout.ts', 'tests/e2e/cart-totals.spec.ts'] } as Work['observation'],
+    candidate: { sha: head, baseSha: base, pr: 162, branch: 'mainworks/gy-162-1', author: 'builder' }, policyRevision: 1,
+    observation: { ...(base0.observation ?? {}), candidate: { sha: head, baseSha: base, pr: 162, branch: 'mainworks/gy-162-1', author: 'builder' }, files: ['src/checkout.ts', 'tests/e2e/cart-totals.spec.ts'] } as Work['observation'],
     evidence: [
       evidence('e2e:checkout-pays', { provenance: { provider: 'github-actions', repository: 'o/r', workflowCommit: head, runId: '4242', runAttempt: 2, artifact: { id: 1, name: 'report', digest: 'sha256:x', url: 'https://example.test/a', createdAt: iso(0) } } }),
       evidence('e2e:refund-issued', { result: 'fail' }),
@@ -72,10 +72,10 @@ test('unit:test-case-repository-ui — a work item page lists the tests linked t
 const trialledItem = (): Work => {
   const base0 = auditBoard()[0]!;
   return { ...base0, id: 'gy-2091-probe', key: 'GY-2091', stage: 'review', implementers: ['builder'], workspaces: [], lease: null, lastAssignment: undefined,
-    criteria: [{ id: 'AC-1', text: 'Proven by tests', proofs: ['unit:a', 'integration:b'] }], scenarioRequirements: [], candidate: { sha: head, baseSha: base, pr: 2091, branch: 'graphyard/gy-2091-1', author: 'builder' }, policyRevision: 1,
+    criteria: [{ id: 'AC-1', text: 'Proven by tests', proofs: ['unit:a', 'integration:b'] }], scenarioRequirements: [], candidate: { sha: head, baseSha: base, pr: 2091, branch: 'mainworks/gy-2091-1', author: 'builder' }, policyRevision: 1,
     mergeLedger: { key: 'GY-2091', state: 'intent', head, baseTip: base, mergeSha: 'd'.repeat(40), risk: null, intentAt: iso(-600_000), pushedAt: null, observedTip: null, refusal: null, events: 2,
       trial: { head, mergeSha: 'd'.repeat(40), proofs: { 'unit:a': { executed: 2, failed: 0 }, 'integration:b': { executed: 1, failed: 1 } }, build: 'pass', testFiles: 12 } } as Work['mergeLedger'],
-    observation: { ...(base0.observation ?? {}), candidate: { sha: head, baseSha: base, pr: 2091, branch: 'graphyard/gy-2091-1', author: 'builder' }, files: [] } as Work['observation'] };
+    observation: { ...(base0.observation ?? {}), candidate: { sha: head, baseSha: base, pr: 2091, branch: 'mainworks/gy-2091-1', author: 'builder' }, files: [] } as Work['observation'] };
 };
 
 test('integration:item-tests-panel — a Tests panel lists every criterion proof with its result from the merge trial of the head, or not run yet without one', () => {

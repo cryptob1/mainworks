@@ -78,7 +78,7 @@ if (command === 'install') {
       }
     }
     const targetCommit = process.env.UPGRADE_TARGET_COMMIT!;
-    const { GRAPHYARD_VERSION: _v, GRAPHYARD_BUILD_REVISION: _r, GRAPHYARD_BUILD_SHA: _s, ...host } = process.env;
+    const { MAINWORKS_VERSION: _v, MAINWORKS_BUILD_REVISION: _r, MAINWORKS_BUILD_SHA: _s, ...host } = process.env;
     const child = spawn(process.execPath, ['--import', ${JSON.stringify(tsxLoader)}, 'src/server.ts'], {
       cwd: ${JSON.stringify(repositoryRoot)},
       detached: true,
@@ -88,9 +88,9 @@ if (command === 'install') {
         DATABASE_URL: ${JSON.stringify(dbUrl)},
         HOST: '127.0.0.1',
         PORT: ${JSON.stringify(String(port))},
-        GRAPHYARD_VERSION: \`unreleased \${targetCommit.slice(0, 12)}\`,
-        GRAPHYARD_BUILD_REVISION: targetCommit,
-        GRAPHYARD_PRINCIPALS: JSON.stringify([{ id: 'admin', role: 'admin', token: 'a'.repeat(32) }]),
+        MAINWORKS_VERSION: \`unreleased \${targetCommit.slice(0, 12)}\`,
+        MAINWORKS_BUILD_REVISION: targetCommit,
+        MAINWORKS_PRINCIPALS: JSON.stringify([{ id: 'admin', role: 'admin', token: 'a'.repeat(32) }]),
       },
     });
     child.unref();
@@ -113,13 +113,13 @@ if (command === 'install') {
 }
 `);
 
-  // Create an unreleased commit on top of HEAD in cliRoot whose bin/graphyard.mjs runs the stand-in CLI.
-  await writeFile(join(cliRoot, 'bin/graphyard.mjs'), `#!/usr/bin/env node
+  // Create an unreleased commit on top of HEAD in cliRoot whose bin/mainworks.mjs runs the stand-in CLI.
+  await writeFile(join(cliRoot, 'bin/mainworks.mjs'), `#!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
 const run = spawnSync(process.execPath, ['--import', ${JSON.stringify(tsxLoader)}, ${JSON.stringify(shimScript)}, ...process.argv.slice(2)], { stdio: 'inherit' });
 process.exit(run.status ?? 1);
 `);
-  cliGit('add', 'bin/graphyard.mjs');
+  cliGit('add', 'bin/mainworks.mjs');
   cliGit('commit', '--quiet', '-m', 'stand-in local install target');
   const newer = cliGit('rev-parse', 'HEAD');
   // Move cliRoot back to the older unreleased commit so upgrade performs the real checkout.
@@ -137,7 +137,7 @@ exit 0
 
   const installRecord = {
     version: 1, installId: 'acme-app', repository: 'acme/app', provider: 'local', baseBranch: 'main',
-    service: 'graphyard-acme-app', domain: null, reviewPolicy: 'agent', principals: [
+    service: 'mainworks-acme-app', domain: null, reviewPolicy: 'agent', principals: [
       { id: 'acme-app-worker-1', role: 'worker', fingerprint: 'f'.repeat(12) },
     ],
     noGithubApp: true, deployment: { local: true, port, image: null }, createdAt: now, updatedAt: now,

@@ -37,7 +37,7 @@ test('integration:runtime-launch-real-progress — named idle/working shells and
 });
 
 test('integration:runtime-launch-real-progress — an unknown-banner runtime alongside its supervisor starts, while the supervisor alone does not', async () => {
-  const supervisor = ['/usr/bin/node', '/repo/bin/graphyard.mjs', 'watch', 'GY-1', '7', '--', 'pi'];
+  const supervisor = ['/usr/bin/node', '/repo/bin/mainworks.mjs', 'watch', 'GY-1', '7', '--', 'pi'];
   for (const present of [false, true]) {
     const run = (_command: string, args: string[]) => {
       const json = (result: unknown) => JSON.stringify({ result });
@@ -81,7 +81,7 @@ test('integration:runtime-launch-real-progress — a different runtime identity 
 test('integration:runtime-launch-real-progress — an absolute executable identifies the runtime but never its node watch supervisor', async () => {
   const program = '/usr/local/bin/node';
   const runtime = [program, '/opt/custom-agent.mjs'];
-  const supervisor = [program, '/repo/bin/graphyard.mjs', 'watch', 'GY-1', '7', '--', ...runtime];
+  const supervisor = [program, '/repo/bin/mainworks.mjs', 'watch', 'GY-1', '7', '--', ...runtime];
   for (const processes of [[runtime], [supervisor], [supervisor, runtime]]) {
     const run = (_command: string, args: string[]) => {
       const json = (result: unknown) => JSON.stringify({ result });

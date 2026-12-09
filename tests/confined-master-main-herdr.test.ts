@@ -31,7 +31,7 @@ import { registryApplyFixture } from './helpers/registry-fixture.js';
 // runs both against the main Herdr's own socket.
 
 const checkout = dirname(dirname(fileURLToPath(import.meta.url)));
-const cli = join(checkout, 'bin', 'graphyard.mjs');
+const cli = join(checkout, 'bin', 'mainworks.mjs');
 const sha40 = (label: string) => label.replace(/[^a-f0-9]/g, '0').padEnd(40, 'f').slice(0, 40);
 const HEAD = sha40('candidate'), BASE = sha40('base');
 
@@ -89,17 +89,17 @@ test(`e2e:confined-master-main-herdr — a fixture install migrated from its pri
   // The fixture HOME lives in this checkout, not the host's tmpdir: the confinement replaces /tmp
   // with its own scratch, which would hide the main Herdr's socket whatever the grant did. It sits
   // directly under the checkout with a short name: a trial checkout is already 70 bytes.
-  mkdirSync(join(checkout, '.graphyard'), { recursive: true });
+  mkdirSync(join(checkout, '.mainworks'), { recursive: true });
   const home = await fixtureHome(checkout);
   const root = await temporaryDirectory('herdr-checkout', checkout);
   const operator = e2eOperator, coordinator = e2eCoordinator, tokens = e2eTokens, store = e2eStore, url = e2eUrl;
 
   let herdrServer: ReturnType<typeof createServer> | null = null;
-  const restoreEnv = patchEnv({ HOME: home, GRAPHYARD_CONFIG_HOME: join(home, '.config', 'graphyard'), PATH: process.env.PATH });
+  const restoreEnv = patchEnv({ HOME: home, MAINWORKS_CONFIG_HOME: join(home, '.config', 'mainworks'), PATH: process.env.PATH });
   try {
     // The control plane the fixture install answers to, with the item its master session reviews.
     const at = new Date().toISOString();
-    const candidate = { sha: HEAD, baseSha: BASE, pr: 7, branch: 'graphyard/gy-1-1', author: 'implementer' };
+    const candidate = { sha: HEAD, baseSha: BASE, pr: 7, branch: 'mainworks/gy-1-1', author: 'implementer' };
     const work = workFixture({ id: '1f0c9a5e-7b2d-4c8a-9f3e-6d5b4a3c2d10', key: 'GY-1', title: 'Migrated review', type: 'bug', priority: 1,
       criteria: [{ id: 'AC-1', text: 'The confined master session reaches the main Herdr', proofs: ['e2e:confined-master-main-herdr'] }],
       stage: 'review', revision: 3, createdAt: at, updatedAt: at, stageEnteredAt: at, epoch: 1,
@@ -111,22 +111,22 @@ test(`e2e:confined-master-main-herdr — a fixture install migrated from its pri
 
     // The checkout a pre-GY-3212 release installed: its credential directory under the fixture
     // home, its workspace on its own private Herdr instance.
-    const installId = 'owner-project', installDirectory = join(home, '.config', 'graphyard', installId);
+    const installId = 'owner-project', installDirectory = join(home, '.config', 'mainworks', installId);
     const instance = { configHome: join(installDirectory, 'herdr'), session: 'gy-fixture' };
     mkdirSync(join(instance.configHome, 'herdr', 'sessions', instance.session), { recursive: true });
-    (await gitRepo({ root, files: { '.gitignore': '.graphyard/\n' } })).git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
+    (await gitRepo({ root, files: { '.gitignore': '.mainworks/\n' } })).git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
     await setupMaster(root, { url, token: tokens.get(coordinator.id)!, cliPath: cli, hostId: 'fixture-host', herdrWorkspace: 'wPrivate',
       credentialDirectory: installDirectory });
     await saveReviewerProfile(root, { name: 'claude-reviewer', agentName: 'review-claude-1', kind: 'claude', agentArgs: ['--setting-sources', 'user'] });
     const config = await loadMasterConfig(root);
     assert.equal(config.herdrWorkspace, 'wPrivate');
     // The pre-GY-3212 record: this install runs its own private Herdr instance.
-    await (await import('node:fs/promises')).writeFile(join(root, '.graphyard/master.json'), JSON.stringify({ ...config, herdrInstance: instance }, null, 2));
+    await (await import('node:fs/promises')).writeFile(join(root, '.mainworks/master.json'), JSON.stringify({ ...config, herdrInstance: instance }, null, 2));
     // The install state a reviewer launch has already created on a real host, which the master
     // session's confinement grants beside its credential.
     mkdirSync(resolve(config.credentialFile, '../..', 'reviewers'), { recursive: true });
     // The registry the reviewer launch selects from, and the account home its login probe reads.
-    const claudeHome = join(root, '.graphyard', 'claude-home');
+    const claudeHome = join(root, '.mainworks', 'claude-home');
     mkdirSync(claudeHome, { recursive: true });
     writeFileSync(join(claudeHome, 'settings.json'), `${JSON.stringify({ env: { ANTHROPIC_API_KEY: 'fixture-key' } })}\n`);
     await apiOk(url, tokens.get(operator.id)!, 'agent-registry/apply', { key: 'confined-master-registry',
@@ -136,7 +136,7 @@ test(`e2e:confined-master-main-herdr — a fixture install migrated from its pri
     // drained private server is removed and every record drops herdrInstance.
     const migrationRun = async (_command: string, args: string[]) => {
       if (args[0] === '--session') return JSON.stringify({ panes: [] });
-      if (args[0] === 'workspace') return JSON.stringify({ workspaces: [{ workspace_id: 'wMain', label: `graphyard-${installId}` }] });
+      if (args[0] === 'workspace') return JSON.stringify({ workspaces: [{ workspace_id: 'wMain', label: `mainworks-${installId}` }] });
       return '';
     };
     await migrateHerdr(root, migrationRun, home);
@@ -163,7 +163,7 @@ test(`e2e:confined-master-main-herdr — a fixture install migrated from its pri
     ].join('\n'));
     chmodSync(join(localBin, 'herdr'), 0o755);
     // What the confined master session runs: the two recovery steps the migration left it owing.
-    const sessionScript = join(root, '.graphyard', 'master-session-fixture.mjs');
+    const sessionScript = join(root, '.mainworks', 'master-session-fixture.mjs');
     writeFileSync(sessionScript, [
       "import { execFileSync } from 'node:child_process';",
       'const run = (command, args, options = {}) => execFileSync(command, args, { encoding: "utf8", timeout: 240_000, ...options });',
@@ -171,7 +171,7 @@ test(`e2e:confined-master-main-herdr — a fixture install migrated from its pri
       'if (!Array.isArray(JSON.parse(list).result?.agents)) throw new Error(`herdr agent list did not answer an inventory: ${list}`);',
       "console.log('MASTER-AGENT-LIST-OK');",
       "let review;",
-      "try { review = run(process.execPath, [process.env.GRAPHYARD_CLI, 'master', 'review', 'GY-1'], { cwd: process.env.GRAPHYARD_REPOSITORY_ROOT }); }",
+      "try { review = run(process.execPath, [process.env.MAINWORKS_CLI, 'master', 'review', 'GY-1'], { cwd: process.env.MAINWORKS_REPOSITORY_ROOT }); }",
       "catch (error) { console.log('MASTER-REVIEW-FAILED ' + String(error.stderr || error.message).replace(/\\s+/g, ' ').slice(0, 1500)); process.exit(1); }",
       "const record = JSON.parse(review);",
       "if (record.work !== 'GY-1' || !record.queued || record.previous !== 'fixture-review-request' || !record.requestId || record.requestId === record.previous) throw new Error(`master review did not renew the durable review request: ${review.slice(0, 400)}`);",
@@ -221,10 +221,10 @@ test(`e2e:confined-master-main-herdr — a fixture install migrated from its pri
     const paneEnvironment: Record<string, string> = {
       PATH: `${localBin}:${dirname(process.execPath)}:${process.env.PATH}`,
       HERDR_SOCKET_PATH: socket,
-      GRAPHYARD_URL: url,
-      GRAPHYARD_HOST_ID: 'fixture-host',
-      GRAPHYARD_CLI: cli,
-      GRAPHYARD_REPOSITORY_ROOT: root,
+      MAINWORKS_URL: url,
+      MAINWORKS_HOST_ID: 'fixture-host',
+      MAINWORKS_CLI: cli,
+      MAINWORKS_REPOSITORY_ROOT: root,
     };
     let masterOutput = '';
     const run = async (_command: string, args: string[]) => {
@@ -242,7 +242,7 @@ test(`e2e:confined-master-main-herdr — a fixture install migrated from its pri
     };
     const launched = await launchSession({ name: config.masterAgentName, kind: process.execPath, args: [sessionScript, '{request}'],
       text: 'Run the recovery steps the migration left this install owing.', workspace: migrated.herdrWorkspace, label: 'Mainworks master · owner/project',
-      environment: { GRAPHYARD_MASTER: '1', ...paneEnvironment }, run,
+      environment: { MAINWORKS_MASTER: '1', ...paneEnvironment }, run,
       onPane: () => undefined,
       start: { directory: root, cwd: root, coordinatorRoot: root, environment: paneEnvironment, confinement: 'master', timeoutMs: 240_000,
         contract: { args: [sessionScript, '{request}'] },
@@ -276,8 +276,8 @@ test('unit:tests/confined-master-main-herdr.test.ts — a master pane a Herdr mi
   const { loopConfig, loopEffects } = await import('./helpers/loop-fixture.js');
   const directory = await temporaryDirectory('confined-master-relaunch');
   const instance = { configHome: join(directory, 'herdr'), session: 'gy-fixture' };
-  const MASTER = 'graphyard-master-project';
-  const config = loopConfig({ credentialFile: `${directory}/coordinator.token`, cliPath: '/bin/graphyard', masterAgentName: MASTER, herdrWorkspace: 'wMain', herdrInstance: instance });
+  const MASTER = 'mainworks-master-project';
+  const config = loopConfig({ credentialFile: `${directory}/coordinator.token`, cliPath: '/bin/mainworks', masterAgentName: MASTER, herdrWorkspace: 'wMain', herdrInstance: instance });
   const state = emptyDaemonState(config);
   state.master = { ...state.master, agentName: MASTER, pane: 'wPrivate:p2', runtime: 'claude', account: 'a', session: 'session-a', startedAt: new Date(Date.now() - 3_600_000).toISOString() };
   const closed: { pane: string; instance: typeof instance }[] = [], ended: string[] = [], launched: string[] = [];

@@ -27,10 +27,10 @@ import { apiOk } from './helpers/api.js';
 // plane, agent registry, loop cycle, worker-pool growth, per-worker claim/workspace/submit and
 // headless dispatch. Claim/workspace setup uses the worker API directly; the runtime
 // executor waits until released and then submits its head under its own lease.
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
 const worker: Principal = { id: 'worker-a', role: 'worker' };
 const token = (principal: Principal) => `${principal.id}-token-${'x'.repeat(32)}`;
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const accounts = ['claude', 'codex', 'muse'];
 let store: Store, registry: AgentRegistry;
 let root: string, scratch: string, checkouts: string, bin: string, url: string, hostId: string;
@@ -49,7 +49,7 @@ const headlessExec: HeadlessExec = async (_command, args, options) => {
   assert.ok(key && epoch, `headless worker prompt must name complete GY-N EPOCH --head: ${args.slice(-2).join(' ')}`);
   startedByHome.set(home, [...(startedByHome.get(home) ?? []), key]);
   await waitForRelease();
-  const workerToken = (await readFile(options.env.GRAPHYARD_TOKEN_FILE!, 'utf8')).trim();
+  const workerToken = (await readFile(options.env.MAINWORKS_TOKEN_FILE!, 'utf8')).trim();
   await apiOk(url, workerToken, `work/${key}/submit`, { method: 'POST', body: { epoch: Number(epoch), head: commitSha }, headers: { 'Idempotency-Key': `${key}:${epoch}` } });
   return '';
 };
@@ -122,7 +122,7 @@ async function prepareInProcess(work: Work, profile: { credentialFile?: string }
   const workerToken = (await readFile(profile.credentialFile!, 'utf8')).trim();
   const claimed = await apiOk(url, workerToken, `work/${work.id}/claim`, { method: 'POST', body: {} }) as Work;
   const epoch = claimed.epoch;
-  const branch = `graphyard/${work.key.toLowerCase()}-${epoch}`;
+  const branch = `mainworks/${work.key.toLowerCase()}-${epoch}`;
   const path = join(checkouts, `${work.key}-${epoch}`);
   await mkdir(path, { recursive: true });
   await apiOk(url, workerToken, `work/${work.id}/workspace`, { method: 'POST', body: { epoch, path, branch, host: hostId } });

@@ -48,7 +48,7 @@ export class EventLoopLag {
 }
 /**
  * The floor on how long reconciliation goes between full evaluations (GY-1867 stretches it past a
- * longer full pass): `GRAPHYARD_RECONCILE_FULL_MS`, 2000..300000 ms, default 300000 (GY-1873 — it
+ * longer full pass): `MAINWORKS_RECONCILE_FULL_MS`, 2000..300000 ms, default 300000 (GY-1873 — it
  * was 10000 under GY-1124, when nothing recorded when each item was next due; the per-item due
  * instants wake the clock-driven changes now, and the full evaluation is the rare safety net).
  */

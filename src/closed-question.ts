@@ -86,7 +86,7 @@ function configuredResponder(config: ResponderConfig, env: NodeJS.ProcessEnv = p
     },
   };
 }
-/** The responder `GRAPHYARD_RESPONDER` configures, or null when none is: closed questions then take their ordinary path. */
+/** The responder `MAINWORKS_RESPONDER` configures, or null when none is: closed questions then take their ordinary path. */
 export function responderFromEnv(env: NodeJS.ProcessEnv = process.env): Responder | null {
   const raw = setting('RESPONDER', env)?.trim();
   return raw ? configuredResponder(responderConfigSchema.parse(JSON.parse(raw)), env) : null;

@@ -15,7 +15,7 @@ import { registryApplyFixture } from './helpers/registry-fixture.js';
 const HOST = 'loop-host';
 const operator: Principal = { id: 'human-operator', role: 'admin', sessionKind: 'human' };
 const coordinator: Principal = { id: 'master-loop', role: 'coordinator', sessionKind: 'ai' };
-const worker: Principal = { id: 'graphyard-cursor-2', role: 'worker', sessionKind: 'ai' };
+const worker: Principal = { id: 'mainworks-cursor-2', role: 'worker', sessionKind: 'ai' };
 const credentials = [operator, coordinator, worker].map(principal => ({ ...principal, token: `${principal.id}-${'x'.repeat(32)}` }));
 const token = (principal: Principal) => credentials.find(credential => credential.id === principal.id)!.token;
 
@@ -41,7 +41,7 @@ test('unit:limit-notice-hold-persists — a session ended on its provider limit 
 
   // The loop ends the session on its pane's limit notice; it could not name the account (the incident's null).
   const resetsAt = new Date(Date.now() + 5 * 3_600_000).toISOString(), notice = 'Usage limit reached · limit resets 1pm';
-  await ok(coordinator, `work/${filed.id}/capacity`, { event: 'exhausted', role: 'worker', epoch: 1, profile: 'graphyard-cursor-2', account: null, runtime: 'claude',
+  await ok(coordinator, `work/${filed.id}/capacity`, { event: 'exhausted', role: 'worker', epoch: 1, profile: 'mainworks-cursor-2', account: null, runtime: 'claude',
     reason: `the session stopped on its provider's limit notice: ${notice}`, resetsAt, partialWork: { state: 'not-applicable', detail: 'fixture' } });
 
   const held = ((await ok(coordinator, 'agent-registry/document')) as Registry).accounts.find(account => account.name === 'claude-c')!.quota;

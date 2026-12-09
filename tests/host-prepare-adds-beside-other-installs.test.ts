@@ -18,16 +18,16 @@ test(`${proof} — a second install's prepare appends its key, bound to its own 
   const hosts = await fakeHosts('host-prepare-adds-beside', [{ name: 'box' }]);
   const keys = join(hosts.home('box'), '.ssh', 'authorized_keys'), bin = join(hosts.host('box'), 'usr-local-bin');
   const first = await readFile(keys, 'utf8');
-  const lineA = `restrict,command="graphyard-host-shim-${hostShimDigest}" ${hosts.publicKey}`;
+  const lineA = `restrict,command="mainworks-host-shim-${hostShimDigest}" ${hosts.publicKey}`;
   assert.equal(first, `${lineA}\n`);
 
   await hosts.prepare('box', { publicKey: keyB, shim: shimB });
-  const lineB = `restrict,command="graphyard-host-shim-${digestB}" ${keyB}`;
+  const lineB = `restrict,command="mainworks-host-shim-${digestB}" ${keyB}`;
   const second = await readFile(keys, 'utf8');
   assert.equal(second, `${first}${lineB}\n`, 'the second key is appended and no line is deleted');
-  assert.deepEqual((await readdir(bin)).sort(), [`graphyard-host-shim-${digestB}`, `graphyard-host-shim-${hostShimDigest}`].sort(), 'each install keeps its own helper');
-  assert.match(await readFile(join(bin, `graphyard-host-shim-${digestB}`), 'utf8'), new RegExp(`echo "shim ${digestB}"`));
-  assert.match(await readFile(join(bin, `graphyard-host-shim-${hostShimDigest}`), 'utf8'), new RegExp(`echo "shim ${hostShimDigest}"`));
+  assert.deepEqual((await readdir(bin)).sort(), [`mainworks-host-shim-${digestB}`, `mainworks-host-shim-${hostShimDigest}`].sort(), 'each install keeps its own helper');
+  assert.match(await readFile(join(bin, `mainworks-host-shim-${digestB}`), 'utf8'), new RegExp(`echo "shim ${digestB}"`));
+  assert.match(await readFile(join(bin, `mainworks-host-shim-${hostShimDigest}`), 'utf8'), new RegExp(`echo "shim ${hostShimDigest}"`));
 
   await hosts.prepare('box', { publicKey: keyB, shim: shimB });
   assert.equal(await readFile(keys, 'utf8'), second, 'running the same script twice changes nothing');

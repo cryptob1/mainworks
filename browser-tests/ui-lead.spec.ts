@@ -105,7 +105,7 @@ async function openAs(browser: Browser, url: string, token: string, hash: string
   const context = await browser.newContext({ viewport });
   await serveXterm(context);
   const page = await context.newPage();
-  await page.addInitScript(value => sessionStorage.setItem('graphyard-token', value), token);
+  await page.addInitScript(value => sessionStorage.setItem('mainworks-token', value), token);
   await page.goto(`${url}/${hash}`);
   return page;
 }
@@ -116,9 +116,9 @@ test('e2e:ui-lead — AC-2/3: steering, live session, history, product brief, go
   test.setTimeout(420_000);
   const database = await signInDatabase();
   const site = await temporaryDirectory('ui-lead');
-  await symlink(process.env.GRAPHYARD_BROWSER_DIST!, join(site, 'dist'));
+  await symlink(process.env.MAINWORKS_BROWSER_DIST!, join(site, 'dist'));
   const child = fork(resolve('tests/helpers/lead-conversation-server.ts'), [database.url, site], { execArgv: ['--import', 'tsx'], stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-    env: { ...process.env, PATH: `${resolve('fixtures/herdr-terminal-stub')}${delimiter}${process.env.PATH}`, HERDR_STUB_LOG: join(site, 'herdr.log'), HERDR_STUB_STATE: join(site, 'master.daemon.json'), GRAPHYARD_HERDR_CONFIG_HOME: '', GRAPHYARD_HERDR_SESSION: '' } });
+    env: { ...process.env, PATH: `${resolve('fixtures/herdr-terminal-stub')}${delimiter}${process.env.PATH}`, HERDR_STUB_LOG: join(site, 'herdr.log'), HERDR_STUB_STATE: join(site, 'master.daemon.json'), MAINWORKS_HERDR_CONFIG_HOME: '', MAINWORKS_HERDR_SESSION: '' } });
   const [{ url, items }] = await once(child, 'message') as [{ url: string; items: { watch: string; fix: string; fixKey: string } }];
   const post = (bearer: string, path: string, body: unknown) => fetch(`${url}/api/${path}`, { method: 'POST', headers: { Authorization: `Bearer ${bearer}`, 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID() }, body: JSON.stringify(body) });
   const read = async (path: string) => (await fetch(`${url}/api/${path}`, { headers: { Authorization: 'Bearer test-human-operator' } })).json() as Promise<any>;
@@ -311,11 +311,11 @@ test('e2e:ui-lead — GY-5172: a running Lead shows as running within 10 s at 12
   test.setTimeout(120_000);
   const database = await signInDatabase();
   const site = await temporaryDirectory('ui-lead-running');
-  await symlink(process.env.GRAPHYARD_BROWSER_DIST!, join(site, 'dist'));
+  await symlink(process.env.MAINWORKS_BROWSER_DIST!, join(site, 'dist'));
   const stateFile = join(site, 'master.daemon.json');
   await saveMasterState(stateFile, { master: { agentName: 'master', pane: 'w1:master', account: 'test-account', runtime: 'codex' }, status: 'working' });
   const child = fork(resolve('tests/helpers/terminal-server.ts'), [database.url, site], { execArgv: ['--import', 'tsx'], stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-    env: { ...process.env, PATH: `${resolve('fixtures/herdr-terminal-stub')}${delimiter}${process.env.PATH}`, HOME: site, HERDR_STUB_LOG: join(site, 'herdr.log'), HERDR_STUB_STATE: stateFile, GRAPHYARD_TEST_BRIDGE_STATE: stateFile, GRAPHYARD_HERDR_CONFIG_HOME: '', GRAPHYARD_HERDR_SESSION: '' } });
+    env: { ...process.env, PATH: `${resolve('fixtures/herdr-terminal-stub')}${delimiter}${process.env.PATH}`, HOME: site, HERDR_STUB_LOG: join(site, 'herdr.log'), HERDR_STUB_STATE: stateFile, MAINWORKS_TEST_BRIDGE_STATE: stateFile, MAINWORKS_HERDR_CONFIG_HOME: '', MAINWORKS_HERDR_SESSION: '' } });
   const [{ url }] = await once(child, 'message') as [{ url: string }];
   const terminals = async (type: 'hold-terminals' | 'release-terminals') => { const answered = once(child, 'message'); child.send({ type }); await answered; };
   try {
@@ -426,7 +426,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         await watcher.setViewportSize(viewport);
         // The viewer sees the real project: nothing held or not moving, so the watch note is the page's last line.
         await watcher.route('**/api/status', mock);
-        await watcher.addInitScript(() => sessionStorage.setItem('graphyard-token', 'test-watch'));
+        await watcher.addInitScript(() => sessionStorage.setItem('mainworks-token', 'test-watch'));
         await watcher.goto('/#lead');
         await phoneBoxes(watcher, watcher.getByText(watchNote), 'viewer');
         await watcher.close();
@@ -531,9 +531,9 @@ test('e2e:ui-lead — GY-5223: at 390 px the status pill is one line and its Car
   const policy = repositoryPolicy();
   setRepositoryPolicy({ ...policy, e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
   // GY-5263: the owner's bar is as crowded as theirs: a full-length repository name, and an app main declares, so Open app shows.
-  const { root } = await gitRepo({ label: 'ui-lead-pill-checkout', files: { 'graphyard.json': JSON.stringify({ app: { url: 'https://shop.example.com' }, e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } }) } });
+  const { root } = await gitRepo({ label: 'ui-lead-pill-checkout', files: { 'mainworks.json': JSON.stringify({ app: { url: 'https://shop.example.com' }, e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } }) } });
   const restoreRoot = pointRepositoryRoot(root);
-  const { url, engine, close } = await openLivePlane(context, 'ui_lead_pill', { repository: 'cryptob1/graphyard-install-proof', gitRunner: gitRunnerFor(root), principals: [
+  const { url, engine, close } = await openLivePlane(context, 'ui_lead_pill', { repository: 'cryptob1/mainworks-install-proof', gitRunner: gitRunnerFor(root), principals: [
     { id: 'operator', role: 'admin', sessionKind: 'human', token: 'test-human-operator' },
     { id: 'loop', role: 'coordinator', sessionKind: 'ai', token: 'test-loop' },
   ] });

@@ -27,9 +27,9 @@ const digests = {
   prelude: sha256(migration.slice(0, migration.indexOf(tables[0].ddl))),
   tables: Object.fromEntries(tables.map(table => [table.name, sha256(table.ddl)])),
 };
-const recorded = async (store: Store) => recordedMigrationDigests((await store.pool.query("SELECT obj_description(to_regclass('graphyard_schema'),'pg_class') AS comment")).rows[0].comment);
+const recorded = async (store: Store) => recordedMigrationDigests((await store.pool.query("SELECT obj_description(to_regclass('mainworks_schema'),'pg_class') AS comment")).rows[0].comment);
 /** A utility statement takes no bind parameters: escape the comment into the statement itself. */
-const setComment = (store: Store, value: string) => store.pool.query(`COMMENT ON TABLE graphyard_schema IS '${value.replace(/'/g, "''")}'`);
+const setComment = (store: Store, value: string) => store.pool.query(`COMMENT ON TABLE mainworks_schema IS '${value.replace(/'/g, "''")}'`);
 /** Rewrite one table's recorded digest as stale, as a release whose registry changed that table's DDL would leave it. */
 async function markStale(store: Store, table: string) {
   const before = await recorded(store);

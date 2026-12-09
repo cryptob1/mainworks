@@ -85,7 +85,7 @@ def unbundle(name, data):
     path = os.path.join(session, name)
     open(path, 'wb').write(base64.b64decode(data))
     return out('bundle', 'unbundle', path).split()
-# GY-5185, GY-5261: the commits of earlier attempts' branches and of the refs the item names (under refs/graphyard/source/), as one bundle against the base.
+# GY-5185, GY-5261: the commits of earlier attempts' branches and of the refs the item names (under refs/mainworks/source/), as one bundle against the base.
 commits = handover.get('commits')
 if commits:
     if commits.get('bundle'):
@@ -122,17 +122,17 @@ def send():
         max_bundle = handover.get('maxWorkBundleBytes', ${defaultMaxWorkBundleBytes})
         bundle = None
         if work != start:
-            git('update-ref', 'refs/graphyard/work', work)
+            git('update-ref', 'refs/mainworks/work', work)
             path = os.path.join(session, 'work.bundle')
-            if git('bundle', 'create', path, 'refs/graphyard/work', '^' + start, *(['^' + sent['head']] if sent.get('head') else [])).returncode == 0:
+            if git('bundle', 'create', path, 'refs/mainworks/work', '^' + start, *(['^' + sent['head']] if sent.get('head') else [])).returncode == 0:
                 size = os.path.getsize(path)
                 if size <= max_bundle:
                     bundle = base64.b64encode(open(path, 'rb').read()).decode()
                 elif work != head:
                     work = head
                     if head != start and head != sent.get('head'):
-                        git('update-ref', 'refs/graphyard/work', head)
-                        if git('bundle', 'create', path, 'refs/graphyard/work', '^' + start, *(['^' + sent['head']] if sent.get('head') else [])).returncode == 0:
+                        git('update-ref', 'refs/mainworks/work', head)
+                        if git('bundle', 'create', path, 'refs/mainworks/work', '^' + start, *(['^' + sent['head']] if sent.get('head') else [])).returncode == 0:
                             head_size = os.path.getsize(path)
                             if head_size <= max_bundle:
                                 bundle = base64.b64encode(open(path, 'rb').read()).decode()

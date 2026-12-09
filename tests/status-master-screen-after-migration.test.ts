@@ -18,19 +18,19 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 test('e2e:status-master-screen-after-migration — status reads the live main-Herdr master despite an inherited private socket and reports read errors', async () => {
   const { root } = await gitRepo({ label: 'status-master-migration' });
   const home = await temporaryDirectory('status-master-home');
-  await mkdir(join(root, '.graphyard'));
-  const file = join(root, '.graphyard/master.json');
+  await mkdir(join(root, '.mainworks'));
+  const file = join(root, '.mainworks/master.json');
   const instance = { configHome: join(home, 'private-herdr'), session: 'private' };
   await writeFile(file, JSON.stringify(loopConfig({ credentialFile: join(home, 'coordinator.token'), repository: 'fixture/status', hostId: 'fixture', masterAgentName: 'master', herdrWorkspace: 'wOld', herdrInstance: instance })));
   // A private worker still drains, while the master has moved to the main server.
   await migrateHerdr(root, async (_command, args) => args[0] === '--session'
     ? JSON.stringify({ panes: [{ pane_id: 'wOld:p1' }] })
-    : JSON.stringify({ workspaces: [{ workspace_id: 'wMain', label: 'graphyard-fixture-status' }] }), home);
+    : JSON.stringify({ workspaces: [{ workspace_id: 'wMain', label: 'mainworks-fixture-status' }] }), home);
   const config = masterConfigSchema.parse(JSON.parse(await readFile(file, 'utf8')));
   assert.equal(config.herdrWorkspace, 'wMain');
   assert.deepEqual(config.herdrInstance, instance);
   const previousTarget = herdrTarget();
-  const restoreEnv = patchEnv({ HERDR_SOCKET_PATH: join(instance.configHome, 'old.sock'), GRAPHYARD_HERDR_CONFIG_HOME: undefined, GRAPHYARD_HERDR_SESSION: undefined, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME });
+  const restoreEnv = patchEnv({ HERDR_SOCKET_PATH: join(instance.configHome, 'old.sock'), MAINWORKS_HERDR_CONFIG_HOME: undefined, MAINWORKS_HERDR_SESSION: undefined, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME });
   try {
     applyHerdrConfig(config);
     const state = emptyDaemonState(config);
@@ -43,10 +43,10 @@ test('e2e:status-master-screen-after-migration — status reads the live main-He
       const env = options?.env ?? process.env;
       assert.equal(env.HERDR_SOCKET_PATH, undefined, 'the main server must not inherit the old pane socket');
       assert.notEqual(args[0], '--session', 'the legacy instance is only a drain record');
-      if (process.env.GRAPHYARD_HERDR_CONFIG_HOME) {
+      if (process.env.MAINWORKS_HERDR_CONFIG_HOME) {
         assert.equal(env.XDG_CONFIG_HOME, join(homedir(), '.config'));
-        assert.equal(env.GRAPHYARD_HERDR_CONFIG_HOME, undefined);
-        assert.equal(env.GRAPHYARD_HERDR_SESSION, undefined);
+        assert.equal(env.MAINWORKS_HERDR_CONFIG_HOME, undefined);
+        assert.equal(env.MAINWORKS_HERDR_SESSION, undefined);
       }
       if (args[0] === 'agent' && args[1] === 'list') return JSON.stringify({ agents: [{ name: 'master', pane_id: 'wMain:p2', agent_status: status }] });
       assert.deepEqual(args, ['agent', 'read', 'wMain:p2', '--source', 'recent-unwrapped', '--lines', '80']);
@@ -57,8 +57,8 @@ test('e2e:status-master-screen-after-migration — status reads the live main-He
     const report = () => masterStatusReport(root, config, async () => ({ work: [], now: new Date().toISOString() }), run);
     for (const legacyEnvironment of [false, true]) {
       if (legacyEnvironment) {
-        process.env.GRAPHYARD_HERDR_CONFIG_HOME = instance.configHome;
-        process.env.GRAPHYARD_HERDR_SESSION = instance.session;
+        process.env.MAINWORKS_HERDR_CONFIG_HOME = instance.configHome;
+        process.env.MAINWORKS_HERDR_SESSION = instance.session;
         process.env.XDG_CONFIG_HOME = instance.configHome;
       }
       for (status of ['working', 'idle', 'done']) {

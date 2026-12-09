@@ -1,4 +1,4 @@
-// `graphyard upgrade` (GY-1962): one command moves the CLI checkout, the server, the loop and
+// `mainworks upgrade` (GY-1962): one command moves the CLI checkout, the server, the loop and
 // executors, and the managed repository's generated files to one dated release, in order.
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, readlinkSync } from 'node:fs';
@@ -6,7 +6,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { writeBackupFile } from '../backup.js';
 import { Store } from '../store.js';
-import { checkoutRelease, compareDateVersions, datedVersionPattern, graphyardBaseBranch, imageRepository, installationRoot, type Release } from '../release.js';
+import { checkoutRelease, compareDateVersions, datedVersionPattern, mainworksBaseBranch, imageRepository, installationRoot, type Release } from '../release.js';
 import { repositoryFromRemote } from '../onboarding.js';
 import { installDirectory, readInstallRecord, type InstallRecord } from '../install/secrets.js';
 import { installIdFor } from '../install/types.js';
@@ -40,11 +40,11 @@ export interface UpgradePlan {
   rollforward: string | null;
 }
 
-const cli = (root: string, ...args: string[]) => ['node', JSON.stringify(join(root, 'bin/graphyard.mjs')), ...args].join(' ');
+const cli = (root: string, ...args: string[]) => ['node', JSON.stringify(join(root, 'bin/mainworks.mjs')), ...args].join(' ');
 const npmCiCommand = (root: string) => `npm ci --prefix ${JSON.stringify(root)}`;
 /** The command that returns to `previous`: the same upgrade towards its release, or its commit when it had none. */
 export const rollbackCommand = (previous: Release, cliRoot: string) => previous.released
-  ? `graphyard upgrade --to ${previous.version}`
+  ? `mainworks upgrade --to ${previous.version}`
   : `git -C ${JSON.stringify(cliRoot)} checkout --detach ${previous.revision} && npm ci --prefix ${JSON.stringify(cliRoot)}, then redeploy the image the server ran before`;
 
 /**
@@ -67,15 +67,15 @@ export function upgradePlan(inputs: UpgradeInputs): UpgradePlan {
   const steps: UpgradeStep[] = [
     { id: 'checkout', title: `Check out ${target.version} (${target.revision.slice(0, 12)}) detached in the CLI checkout`, command: `git -C ${JSON.stringify(cliRoot)} checkout --detach ${target.revision}` },
     { id: 'npm-ci', title: 'Install the dependencies the target\'s lockfile names', command: npmCiCommand(cliRoot) },
-    { id: 'backup', title: `Back up the database at generation ${databaseSchema ?? 'unknown'} (DATABASE_URL) before the server migrates it`, command: `graphyard db backup ${inputs.backupFile}` },
+    { id: 'backup', title: `Back up the database at generation ${databaseSchema ?? 'unknown'} (DATABASE_URL) before the server migrates it`, command: `mainworks db backup ${inputs.backupFile}` },
     { id: 'redeploy', title: `Redeploy the server at ${image} through the install adapter`, command: redeploy },
     { id: 'restart', title: 'Restart the master loop on the target code', command: cli(cliRoot, 'master', 'restart') },
     { id: 'refresh', title: 'Refresh the generated workflows and the AGENTS.md managed block', command: `${cli(cliRoot, 'init', '--scan', ...url)} && ${cli(cliRoot, 'init', '--scan', '--apply', ...url)}` },
-    { id: 'health', title: `Check that /healthz answers healthy at ${target.version}`, command: `GET ${inputs.url ?? 'GRAPHYARD_URL'}/healthz` },
+    { id: 'health', title: `Check that /healthz answers healthy at ${target.version}`, command: `GET ${inputs.url ?? 'MAINWORKS_URL'}/healthz` },
   ];
   const migrates = target.schema !== null && databaseSchema !== null && target.schema > databaseSchema;
   return { from: inputs.current, to: target, databaseSchema, steps, rollback: rollbackCommand(inputs.current, cliRoot), cliChanges: inputs.cliChanges,
-    rollforward: migrates ? `the server migrates the database from generation ${databaseSchema} to ${target.schema} when it redeploys, and ${inputs.current.version} refuses it after that: fix the failing step and rerun graphyard upgrade --to ${target.version}, or restore ${inputs.backupFile} with graphyard db restore into an empty database migrated by ${inputs.current.version} before rolling back` : null };
+    rollforward: migrates ? `the server migrates the database from generation ${databaseSchema} to ${target.schema} when it redeploys, and ${inputs.current.version} refuses it after that: fix the failing step and rerun mainworks upgrade --to ${target.version}, or restore ${inputs.backupFile} with mainworks db restore into an empty database migrated by ${inputs.current.version} before rolling back` : null };
 }
 
 export interface UpgradeEffects {
@@ -88,7 +88,7 @@ const migratedFrom: UpgradeStepId[] = ['redeploy', 'restart', 'refresh', 'health
 
 /** Run the plan's steps in order, stopping at the first that fails with its name and the rollback command. */
 export async function runUpgrade(plan: UpgradePlan, effects: UpgradeEffects): Promise<UpgradeResult> {
-  if (plan.databaseSchema === null) throw new Error('Refusing to upgrade: the database\'s schema generation could not be read (set DATABASE_URL or GRAPHYARD_URL), so a downgrade across a generation cannot be ruled out');
+  if (plan.databaseSchema === null) throw new Error('Refusing to upgrade: the database\'s schema generation could not be read (set DATABASE_URL or MAINWORKS_URL), so a downgrade across a generation cannot be ruled out');
   if (plan.cliChanges.length) throw new Error(`Refusing to upgrade: the CLI checkout has modified tracked files (${plan.cliChanges.join(', ')}), which checkout would carry into the target release; commit or discard them first. Nothing was changed`);
   await effects.record({ previous: plan.from, target: plan.to, rollback: plan.rollback });
   const done: UpgradeStepId[] = [];
@@ -118,13 +118,13 @@ export function schemaAt(source: string): number | null {
   return fixed ? Number(fixed[1]) : null;
 }
 
-/** The dated release `--to` names, or without one Graphyard's fetched origin/main tip, from the CLI checkout's refs. */
+/** The dated release `--to` names, or without one Mainworks's fetched origin/main tip, from the CLI checkout's refs. */
 export function resolveTarget(cliRoot: string, to?: string): UpgradeTarget {
-  if (to !== undefined && !datedVersionPattern.test(to)) throw new Error('Use upgrade --to VERSION (a dated release such as 2026.10.17), or no --to for Graphyard\'s main');
-  const ref = to === undefined ? `refs/remotes/origin/${graphyardBaseBranch}` : `refs/tags/${to}`;
+  if (to !== undefined && !datedVersionPattern.test(to)) throw new Error('Use upgrade --to VERSION (a dated release such as 2026.10.17), or no --to for Mainworks\'s main');
+  const ref = to === undefined ? `refs/remotes/origin/${mainworksBaseBranch}` : `refs/tags/${to}`;
   let revision: string;
   try { revision = git(cliRoot, 'rev-parse', '--verify', '--quiet', `${ref}^{commit}`); }
-  catch { throw new Error(`The CLI checkout has no ${ref}; run git -C ${JSON.stringify(cliRoot)} fetch --tags origin ${graphyardBaseBranch} (upgrade without --plan fetches it)`); }
+  catch { throw new Error(`The CLI checkout has no ${ref}; run git -C ${JSON.stringify(cliRoot)} fetch --tags origin ${mainworksBaseBranch} (upgrade without --plan fetches it)`); }
   const version = to ?? releaseOfCommit(cliRoot, revision).version;
   let source = '';
   try { source = git(cliRoot, 'show', `${revision}:src/release.ts`); } catch {}
@@ -160,12 +160,12 @@ export function liveEffects(inputs: UpgradeInputs, recordFile: string, fetchHeal
     async record(entry) { await mkdir(resolve(recordFile, '..'), { recursive: true }); await writeFile(recordFile, `${JSON.stringify({ at: new Date().toISOString(), ...entry }, null, 2)}\n`); },
     async run(step) {
       if (step.id === 'backup') {
-        if (!process.env.DATABASE_URL) throw new Error('Set DATABASE_URL to the Graphyard database so the upgrade can back it up before the server migrates it');
+        if (!process.env.DATABASE_URL) throw new Error('Set DATABASE_URL to the Mainworks database so the upgrade can back it up before the server migrates it');
         const store = new Store(process.env.DATABASE_URL);
         try { await mkdir(resolve(inputs.backupFile, '..'), { recursive: true }); await writeBackupFile(store.pool, inputs.backupFile); }
         finally { await store.close(); }
       } else if (step.id === 'health') {
-        if (!inputs.url) throw new Error('Set GRAPHYARD_URL so the upgrade can read /healthz');
+        if (!inputs.url) throw new Error('Set MAINWORKS_URL so the upgrade can read /healthz');
         await healthVerdict(await fetchHealth(`${inputs.url}/healthz?strict`), inputs.target.version);
       } else if (step.id === 'redeploy' && !inputs.install) throw new Error(step.command);
       else shell(step.command, step.id === 'checkout' || step.id === 'npm-ci' ? inputs.cliRoot : inputs.repoRoot);
@@ -182,13 +182,13 @@ export async function healthVerdict(response: Pick<Response, 'ok' | 'status' | '
 }
 
 /**
- * The git half of the deploy unit's ports: fetch Graphyard's own main (GY-2982) — never the managed
- * repository's base branch, which Graphyard's origin may not have — read HEAD, check a commit out detached.
+ * The git half of the deploy unit's ports: fetch Mainworks's own main (GY-2982) — never the managed
+ * repository's base branch, which Mainworks's origin may not have — read HEAD, check a commit out detached.
  */
 export function gitWatchPorts(cliRoot: string, run: ChildRun): Pick<DeployWatchPorts, 'fetch' | 'head' | 'checkout'> {
   const git = async (...args: string[]) => String(await run('git', ['-C', cliRoot, ...args])).trim();
   return {
-    fetch: async () => { await git('fetch', '--quiet', 'origin', graphyardBaseBranch); return git('rev-parse', `refs/remotes/origin/${graphyardBaseBranch}`); },
+    fetch: async () => { await git('fetch', '--quiet', 'origin', mainworksBaseBranch); return git('rev-parse', `refs/remotes/origin/${mainworksBaseBranch}`); },
     head: () => git('rev-parse', 'HEAD'),
     checkout: async commit => { await git('checkout', '--detach', '--quiet', commit); },
   };
@@ -314,7 +314,7 @@ export function managedServePorts(input: { root: string; baseBranch: string; run
       return rootGit('rev-parse', ref);
     },
     declaration: async () => {
-      const shown = await rootGit('show', `${ref}:graphyard.json`).catch(() => null);
+      const shown = await rootGit('show', `${ref}:mainworks.json`).catch(() => null);
       return shown === null ? null : servedApplication(shown);
     },
     checkout: async commit => { await ensureCheckout(); await git('checkout', '--detach', '--quiet', commit); },
@@ -357,13 +357,13 @@ export function managedServePorts(input: { root: string; baseBranch: string; run
     // pass records the verdict for that exact commit. No cases, nothing to fail. A malformed case
     // file refuses the whole read and the pass records nothing, so a broken case directory reads
     // as not yet run rather than as a verdict no case earned. The cases' bearer token is
-    // GRAPHYARD_TOKEN; a case that needs the install's own credentials declares secrets, which the
+    // MAINWORKS_TOKEN; a case that needs the install's own credentials declares secrets, which the
     // runner resolves from the install's e2e-secrets env as in every other run.
     check: async (url, baselineUrl) => {
       const cases = existsSync(join(checkout, caseDirectory)) ? await loadCases(checkout) : [];
       const required = cases.filter(entry => entry.definition.required);
       if (!required.length) return { verified: true, case: null, step: null, reason: null };
-      const report = await runCases(required, { url, token: process.env.GRAPHYARD_TOKEN ?? '', root: checkout, baselineUrl: baselineUrl ?? undefined });
+      const report = await runCases(required, { url, token: process.env.MAINWORKS_TOKEN ?? '', root: checkout, baselineUrl: baselineUrl ?? undefined });
       const failing = report.cases.find(outcome => outcome.verdict === 'failed' || outcome.verdict === 'flaky');
       return failing
         ? { verified: false, case: failing.id, step: failing.failingStep ? `step ${failing.failingStep.index + 1} ${failing.failingStep.name}` : null, reason: failing.failingStep?.reason ?? null }
@@ -393,22 +393,22 @@ export const servedRepository = (cliRoot: string): string | null => {
 };
 
 /**
- * Removes every per-commit image `graphyard-local:<sha12>` (or the older `previous-<sha12>`) but the kept
+ * Removes every per-commit image `mainworks-local:<sha12>` (or the older `previous-<sha12>`) but the kept
  * commits', one `docker image rm` each; docker refuses one a container uses, and each failure is one
  * logged line, never the deploy's.
  */
 export async function pruneImages(run: ChildRun, keep: string[], log: (line: string) => void = line => console.error(line)) {
   const kept = new Set(keep.map(sha => sha.slice(0, 12)));
-  const failed = (what: string) => (error: unknown) => log(`[graphyard-deploy] ${what}: ${error instanceof Error ? error.message : String(error)}`);
-  const tags = await Promise.resolve(run('docker', ['image', 'ls', 'graphyard-local', '--format', '{{.Tag}}'])).then(String, failed('could not list the per-commit images'));
+  const failed = (what: string) => (error: unknown) => log(`[mainworks-deploy] ${what}: ${error instanceof Error ? error.message : String(error)}`);
+  const tags = await Promise.resolve(run('docker', ['image', 'ls', 'mainworks-local', '--format', '{{.Tag}}'])).then(String, failed('could not list the per-commit images'));
   for (const tag of (tags ?? '').split('\n').map(line => line.trim())) {
     const sha = /^(?:previous-)?([0-9a-f]{12})$/.exec(tag)?.[1];
-    if (sha && !kept.has(sha)) await Promise.resolve(run('docker', ['image', 'rm', `graphyard-local:${tag}`])).catch(failed(`could not remove graphyard-local:${tag}`));
+    if (sha && !kept.has(sha)) await Promise.resolve(run('docker', ['image', 'rm', `mainworks-local:${tag}`])).catch(failed(`could not remove mainworks-local:${tag}`));
   }
 }
 
 /**
- * The ports `upgrade --watch` (graphyard-deploy.service) runs each base tip through on a compose or
+ * The ports `upgrade --watch` (mainworks-deploy.service) runs each base tip through on a compose or
  * local install: git in the CLI checkout, npm ci and the install adapter's redeploy (with a database
  * backup when DATABASE_URL is set) in the install's own build worktree, /healthz until it passes or
  * three minutes pass, then the watched checkout moved and npm-ci'd onto the tip (GY-2978: a worker
@@ -421,7 +421,7 @@ export async function watchPorts(input: { cliRoot: string; repoRoot: string; rep
   const recorded = await readInstallRecord(directory).catch(() => null);
   // GY-2941: an installation whose own Herdr instance master.json names redeploys with --herdr-instance, though its record predates the field.
   const install = recorded && input.herdrInstance ? { ...recorded, herdrInstance: true } : recorded;
-  if (install?.provider !== 'compose' && install?.provider !== 'local') return `the deploy unit needs a compose or local install; ${install ? `this one runs on ${install.provider}` : 'no install record names this repository'}, so releases reach it only through graphyard upgrade`;
+  if (install?.provider !== 'compose' && install?.provider !== 'local') return `the deploy unit needs a compose or local install; ${install ? `this one runs on ${install.provider}` : 'no install record names this repository'}, so releases reach it only through mainworks upgrade`;
   const run = (command: string, args: string[], cwd: string, env?: NodeJS.ProcessEnv) => Promise.resolve(input.run(command, args, { cwd, timeoutMs: 1_800_000, ...(env ? { env } : {}) })).then(String);
   // GY-2978: the pass builds and redeploys from this worktree at the deployed commit — for a local
   // install the redeploying CLI and the server it starts are this worktree's code — never from the
@@ -430,7 +430,7 @@ export async function watchPorts(input: { cliRoot: string; repoRoot: string; rep
   const inputsFor = (commit: string): UpgradeInputs => {
     const current = checkoutRelease(cliRoot);
     return { cliRoot: build, repoRoot, current, target: { version: releaseOfCommit(cliRoot, commit).version, revision: commit, schema: null }, databaseSchema: null, install, url, cliChanges: [],
-      image: install.provider === 'compose' ? `graphyard-local:${commit.slice(0, 12)}` : install.deployment?.image ?? `graphyard-local:${install.installId}`, backupFile: join(directory, 'backups', `before-${commit.slice(0, 12)}-${Date.now()}.json`) };
+      image: install.provider === 'compose' ? `mainworks-local:${commit.slice(0, 12)}` : install.deployment?.image ?? `mainworks-local:${install.installId}`, backupFile: join(directory, 'backups', `before-${commit.slice(0, 12)}-${Date.now()}.json`) };
   };
   const step = (commit: string, id: UpgradeStepId) => upgradePlan(inputsFor(commit)).steps.find(entry => entry.id === id)!;
   const tree = gitWatchPorts(cliRoot, input.run);
@@ -442,10 +442,10 @@ export async function watchPorts(input: { cliRoot: string; repoRoot: string; rep
     },
     restart: async commit => {
       const inputs = inputsFor(commit);
-      if (process.env.DATABASE_URL) await liveEffects(inputs, join(repoRoot, '.graphyard', 'upgrade.json')).run(step(commit, 'backup'));
+      if (process.env.DATABASE_URL) await liveEffects(inputs, join(repoRoot, '.mainworks', 'upgrade.json')).run(step(commit, 'backup'));
       // Every redeploy builds with the stamp of the commit it deploys (GY-2167), so /healthz names that commit.
       const stamp = releaseOfCommit(cliRoot, commit);
-      await run('sh', ['-c', step(commit, 'redeploy').command], repoRoot, { ...process.env, GRAPHYARD_VERSION: stamp.version, GRAPHYARD_BUILD_REVISION: stamp.revision });
+      await run('sh', ['-c', step(commit, 'redeploy').command], repoRoot, { ...process.env, MAINWORKS_VERSION: stamp.version, MAINWORKS_BUILD_REVISION: stamp.revision });
     },
     checkout: async commit => { await tree.checkout(commit); await run('sh', ['-c', npmCiCommand(cliRoot)], cliRoot); },
     health: deployHealth(cliRoot, url),
@@ -465,11 +465,11 @@ export const upgradeCommands = defineCommands([{
     '  upgrade [--to VERSION] [--plan]',
     '                                Move the CLI checkout (then npm ci), back up the database,',
     '                                redeploy the server, restart loop and executors, refresh the',
-    '                                generated files, and check /healthz, to Graphyard\'s main tip',
+    '                                generated files, and check /healthz, to Mainworks\'s main tip',
     '                                (or the dated release VERSION);',
     '                                --plan prints the steps only; a failure names its step and rollback',
     '  upgrade --watch [--once] [--checkout DIR]',
-    '                                The deploy unit (graphyard-deploy.service): fetch origin and, for',
+    '                                The deploy unit (mainworks-deploy.service): fetch origin and, for',
     '                                each new base tip, build, restart, check /healthz, and roll back',
     '                                to the previous tip on failure; DIR is the install\'s own checkout',
   ],
@@ -484,7 +484,7 @@ export const upgradeCommands = defineCommands([{
       if (typeof ports === 'string') throw new Error(ports);
       const stopping = new AbortController();
       for (const signal of ['SIGTERM', 'SIGINT'] as const) process.once(signal, () => stopping.abort());
-      // The managed repository's own serving (GY-2976): a main that declares .graphyard/serve.json is
+      // The managed repository's own serving (GY-2976): a main that declares .mainworks/serve.json is
       // checked out into the install's own serve checkout, built and served by the same unit's pass;
       // a repository that declares nothing gives the serve pass nothing to do.
       const intervalMs = master.run.intervalSeconds * 1000, once = flags.includes('--once');
@@ -496,22 +496,22 @@ export const upgradeCommands = defineCommands([{
     const toIndex = flags.indexOf('--to');
     const to = toIndex >= 0 ? flags[toIndex + 1] ?? '' : undefined;
     const cliRoot = installationRoot, repoRoot = context.repositoryRoot();
-    if (!flags.includes('--plan')) git(cliRoot, 'fetch', '--tags', '--force', 'origin', graphyardBaseBranch);
+    if (!flags.includes('--plan')) git(cliRoot, 'fetch', '--tags', '--force', 'origin', mainworksBaseBranch);
     const repository = repositoryFromRemote(git(repoRoot, 'remote', 'get-url', 'origin'));
     const directory = repository ? installDirectory(installIdFor(repository)) : null;
-    const url = process.env.GRAPHYARD_URL || context.connection?.url ? context.base : null;
+    const url = process.env.MAINWORKS_URL || context.connection?.url ? context.base : null;
     const current = checkoutRelease(cliRoot);
     const target = resolveTarget(cliRoot, to);
     const inputs: UpgradeInputs = { cliRoot, repoRoot, current, target, cliChanges: cliChangesOf(cliRoot), databaseSchema: await databaseSchemaOf(url), url,
       install: directory ? await readInstallRecord(directory) : null,
-      backupFile: join(directory ?? join(repoRoot, '.graphyard'), 'backups', `before-${target.version}-${Date.now()}.json`) };
+      backupFile: join(directory ?? join(repoRoot, '.mainworks'), 'backups', `before-${target.version}-${Date.now()}.json`) };
     const plan = upgradePlan(inputs);
     console.log(renderPlan(plan));
     if (flags.includes('--plan')) return;
     // Every precondition a later step needs is checked before the record and the checkout move.
-    if (!process.env.DATABASE_URL) throw new Error('Set DATABASE_URL to the Graphyard database so the upgrade can back it up before the server migrates it; nothing was changed');
-    if (!url) throw new Error('Set GRAPHYARD_URL so the upgrade can read /healthz after the redeploy; nothing was changed');
-    const result = await runUpgrade(plan, liveEffects(inputs, join(repoRoot, '.graphyard', 'upgrade.json')));
+    if (!process.env.DATABASE_URL) throw new Error('Set DATABASE_URL to the Mainworks database so the upgrade can back it up before the server migrates it; nothing was changed');
+    if (!url) throw new Error('Set MAINWORKS_URL so the upgrade can read /healthz after the redeploy; nothing was changed');
+    const result = await runUpgrade(plan, liveEffects(inputs, join(repoRoot, '.mainworks', 'upgrade.json')));
     if (result.ok) { console.log(`upgraded to ${target.version}`); return; }
     process.exitCode = 1;
     console.error(`upgrade stopped at ${result.failed}: ${result.error}\nrollback: ${result.rollback}`);

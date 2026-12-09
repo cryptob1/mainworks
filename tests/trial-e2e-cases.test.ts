@@ -67,10 +67,10 @@ useTestStore('trial-e2e-cases', { credentials: principals.map(entry => ({ ...ent
   fixtureRoot = await temporaryDirectory('trial-e2e-fixture', tmpdir());
   root = join(fixtureRoot, 'repo');
   baseTip = (await gitRepo({ root, files: { 'package.json': JSON.stringify({ name: 'fixture', scripts: { test: 'node --eval 0' } }),
-    'graphyard.json': JSON.stringify({ e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'node serve.js', url: serveUrl, readySeconds: 10 } } }), 'serve.js': serveScript } })).head;
+    'mainworks.json': JSON.stringify({ e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'node serve.js', url: serveUrl, readySeconds: 10 } } }), 'serve.js': serveScript } })).head;
   // The worker head: a branch holding the change; the serve declaration is the base's own.
   const worktree = join(root, 'head');
-  git(root, 'worktree', 'add', '-q', '-b', branch = 'graphyard/gy-2965-1', worktree, baseTip);
+  git(root, 'worktree', 'add', '-q', '-b', branch = 'mainworks/gy-2965-1', worktree, baseTip);
   write('src/change.ts', 'export const change = 1;\n');
   git(root, 'add', '-A');
   git(root, 'commit', '-q', '-m', 'change');
@@ -112,7 +112,7 @@ test('unit:trial-serves-head-and-runs-bound-cases — a passing case makes the i
 
   // The item: the trial record rides its ledger, and the verdict makes it landable.
   const defined = await call('scenarios', operator, { id: 'home-shows-change', title: 'The home page shows the change', purpose: 'The home page shows the change',
-    steps: ['open /'], expected: ['the change is shown'], environment: 'any', runner: 'graphyard-e2e', testPath: 'e2e/cases/home-shows-change.json' });
+    steps: ['open /'], expected: ['the change is shown'], environment: 'any', runner: 'mainworks-e2e', testPath: 'e2e/cases/home-shows-change.json' });
   assert.equal(defined.status, 200, JSON.stringify(defined.body));
   let work = await lifecycle(engine, operator, { title: 'The home page shows the change', criteria: [{ id: 'AC-1', text: 'The home page shows the change', proofs: ['e2e:home-shows-change'] }] }, { claim: worker, workspace: { path: '/tmp/trial-e2e', branch }, submit: { head: withCase } });
   const at = new Date().toISOString();
@@ -187,7 +187,7 @@ test('unit:trial-serves-head-and-runs-bound-cases — a trial record carries eve
 test('unit:trial-serves-head-and-runs-bound-cases — each case runs against the application delivery.cases binds it to', async () => {
   const checkout = await temporaryDirectory('trial-e2e-applications', tmpdir());
   const put = (path: string, content: string) => { mkdirSync(dirname(join(checkout, path)), { recursive: true }); writeFileSync(join(checkout, path), content); };
-  put('graphyard.json', JSON.stringify({ delivery: { mode: 'local',
+  put('mainworks.json', JSON.stringify({ delivery: { mode: 'local',
     applications: [{ id: 'site', kind: 'static', directory: 'site', build: null }, { id: 'api', kind: 'static', directory: 'api', build: null }],
     cases: { 'api-answers': 'api', 'site-answers': 'site' },
   } }));

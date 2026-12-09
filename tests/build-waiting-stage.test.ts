@@ -17,8 +17,8 @@ const item = (extra: Record<string, unknown> = {}) => workFixture({ id: 'id', ke
   epoch: 1, gates: [], ...extra });
 const dispatch = (history: { event: string; reason: string; result?: string | null }[]) => ({ actionQueue: { history: [], actions: [{
   id: 'a', kind: 'dispatch', work: 'id', key: 'GY-7', inputs: {}, gate: 'build', refusal: null, reason: 'GY-7 is ready and unassigned', binding: 'dispatch:1',
-  requestedBy: 'graphyard', requestedAt: '2026-11-04T23:00:00Z', state: 'pending', claim: null, attempts: history.length,
-  history: history.map(entry => ({ at: '2026-11-04T23:30:00Z', requester: 'graphyard', executor: 'host', result: null, ...entry })) }] } });
+  requestedBy: 'mainworks', requestedAt: '2026-11-04T23:00:00Z', state: 'pending', claim: null, attempts: history.length,
+  history: history.map(entry => ({ at: '2026-11-04T23:30:00Z', requester: 'mainworks', executor: 'host', result: null, ...entry })) }] } });
 
 test('unit:build-without-session-reads-waiting — an item at build with no lease and no running session reads Waiting with its reason, never Building', async () => {
   // Imported when called, so the regression fails as a test case on a base without the stage label.

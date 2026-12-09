@@ -16,15 +16,15 @@ import { withEnv } from './helpers/env.js';
 // A build machine whose session slots are all taken answers run-session at once, and the Lead starts that
 // attempt on its own machine without pausing the host's sessions; a real boot timeout still pauses them 30 minutes.
 const proof = 'integration:full-build-machine-starts-locally-without-cooldown';
-const image = 'graphyard-trial:full-host';
+const image = 'mainworks-trial:full-host';
 const target = 'gy-compute@full';
 let hosts: ShardHostsFixture, holder: ChildProcess | undefined;
 
 before(async () => {
   hosts = await shardHosts('full-build-machine', ['full'], { [image]: `sha256:${'f0f0'.repeat(16)}` });
-  const state = join(hosts.home('full'), '.graphyard', 'shares-state');
+  const state = join(hosts.home('full'), '.mainworks', 'shares-state');
   await mkdir(state, { recursive: true });
-  await writeFile(join(hosts.home('full'), '.graphyard', 'shares.json'), JSON.stringify({ totals: { shards: 2, containers: 2, sessions: 1 }, owner: { shards: 2, containers: 2, sessions: 1 } }));
+  await writeFile(join(hosts.home('full'), '.mainworks', 'shares.json'), JSON.stringify({ totals: { shards: 2, containers: 2, sessions: 1 }, owner: { shards: 2, containers: 2, sessions: 1 } }));
   // Another live session holds the machine's only session slot.
   const slot = join(state, 'run-sessions-424242-0');
   holder = spawn('python3', ['-c', 'import fcntl, json, os, sys, time\nfd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600)\nfcntl.flock(fd, fcntl.LOCK_EX)\nos.write(fd, json.dumps({"install": "owner", "pid": os.getpid()}).encode())\nprint("held", flush=True)\ntime.sleep(600)', slot], { stdio: ['ignore', 'pipe', 'inherit'] });
