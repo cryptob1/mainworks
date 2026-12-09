@@ -12,6 +12,7 @@ import SettingsPage, { settingRows } from './settings';
 import MapPage from './map';
 import FeatureMapPage from './feature-map';
 import { requestedView } from '../../src/model/setup-checklist';
+import { PageHeader } from '../components/page-layout';
 
 /**
  * The seven destinations (GY-4953 + GY-4978 Map): Overview, Work, Goals, Delivery, Map, Lead,
@@ -104,7 +105,17 @@ export const viewFor = (id: string) => views.find(view => view.id === (oldRouteR
  * including while its full document is still loading (GY-5158), so the old page's forms never
  * absorb input and lose it when the item arrives.
  */
+/**
+ * GY-5423: the page opens on the first snapshot, before the first status answers. Overview, Work and Goals read
+ * true without it; every other page (and an opened item) states facts only the status knows, such as who is
+ * signed in, what is live or which settings apply, so until it answers it shows its heading and 'Loading…'.
+ */
+const readsWithoutStatus = new Set(['home', 'work', 'goals']);
+
 export function MainPage({ dashboard, item }: { dashboard: Dashboard; item: Work | undefined }) {
+  if (!dashboard.status && (dashboard.selected || !readsWithoutStatus.has(viewFor(dashboard.view).id))) {
+    return <div aria-busy="true"><PageHeader title={dashboard.selected ? item?.title ?? 'Item' : viewFor(dashboard.view).label} fact="Loading…"/></div>;
+  }
   if (dashboard.selected) {
     return item
       ? <WorkDetails key={item.id} {...dashboard} item={item}/>

@@ -65,6 +65,20 @@ export const answered = (page: Page, path: string, query: (search: URLSearchPara
 /** The dashboard's first load after sign-in: its open-work snapshot and its board, both answered. */
 export const firstDashboardLoad = (page: Page) => Promise.all([answered(page, 'work-snapshot', query => !query.has('view') && !query.has('since')), answered(page, 'board')]);
 
+/**
+ * GY-5423: the seam that holds /api/status back. Register it after the page's other /api routes: every read of the
+ * status waits at a gate until `release()`, then answers as `reply` says — the next route by default — so a test
+ * sees what the page shows while the status is still on its way, and what a late answer or failure does to it.
+ * `held` counts the reads waiting at the gate.
+ */
+export async function holdStatus(page: Page) {
+  let open = () => {};
+  const gate = new Promise<void>(resolve => { open = resolve; });
+  const seam = { reply: (route: Route) => route.fallback(), held: 0, release: () => open() };
+  await page.route('**/api/status', async route => { seam.held++; await gate; await seam.reply(route); });
+  return seam;
+}
+
 /** Opens the sign-in screen (unless hash is null), fills the token and submits 'Open control plane'. */
 export async function signIn(page: Page, hash: string | null = '#work', token = FIXTURE_TOKEN) {
   if (hash !== null) await page.goto(`/?sign-in${hash}`);
