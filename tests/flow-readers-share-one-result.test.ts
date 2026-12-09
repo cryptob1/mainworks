@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { flowAttention, flowNumbers, flowWindows, type FlowItem } from '../src/flow-numbers.js';
-import { flowUnmeasured, sharedFlow, type FlowAnswer } from '../src/server/flow.js';
+import { sharedFlow, type FlowAnswer } from '../src/server/flow.js';
 import { FlowLine } from '../web/pages/work.js';
 
 // GY-3763: every reader — master status, Home and the loop — is served one stored flow result with
@@ -37,7 +37,7 @@ test('unit:flow-readers-share-one-result — concurrent readers start one comput
   // Five readers at once start one computation, and none of them waits for it: each is answered at once.
   const first = await Promise.all(Array.from({ length: 5 }, () => sharedFlow(key, t0, compute)));
   assert.equal(computations, 1);
-  assert.deepEqual([...new Set(first)], [flowUnmeasured]);
+  assert.deepEqual([...new Set(first.map(answer => JSON.stringify(answer)))], [JSON.stringify({ measured: false, error: null })]);
   await new Promise(resolve => setImmediate(resolve));
   // It has landed: age 0, the same numbers as computing them directly.
   const landed = measured(await sharedFlow(key, t0, compute));
@@ -86,9 +86,9 @@ test('unit:flow-readers-share-one-result — a computation that fails leaves no 
   const errors: string[] = [], error = console.error;
   console.error = (line: string) => { errors.push(line); };
   try {
-    assert.deepEqual(await sharedFlow(key, t0, compute), flowUnmeasured);
+    assert.deepEqual(await sharedFlow(key, t0, compute), { measured: false, error: null });
     await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(await sharedFlow(key, t0 + 1, compute), flowUnmeasured, 'nothing is stored after a failed computation');
+    assert.deepEqual(await sharedFlow(key, t0 + 1, compute), { measured: false, error: 'canceling statement due to statement timeout' }, 'nothing is stored after a failed computation, and the read says why');
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(computations, 2, 'the next read started a new computation');
     assert.deepEqual(errors, ['flow report failed: canceling statement due to statement timeout']);

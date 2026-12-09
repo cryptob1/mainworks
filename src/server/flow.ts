@@ -283,7 +283,7 @@ export const startFlow = (key: object, compute: (now: number) => Promise<FlowSto
  * the stored result with its age.
  * GY-5456: a read never computes and never waits. The first read after each restart used to wait for the
  * computation (49 s under load on 12-08), the Overview gave it up at 15 s and showed no goal merges; now a
- * read starts the computation when none is running and answers the stored report, or `flowUnmeasured` while
+ * read starts the computation when none is running and answers the stored report, or `{ measured: false }` while
  * none is stored, and the page reads again.
  */
 export async function sharedFlow(key: object, now: number, compute: (now: number) => Promise<FlowStored>,
