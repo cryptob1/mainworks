@@ -23,9 +23,9 @@ const work = seeded.map(item => ({ dependencies: [], scenarioRequirements: [], i
   stage: item.stage, stageEnteredAt: item.stageEnteredAt, ready: true, policy: { review: true, checks: ['test'] }, policyRevision: 1, revision: 1, violations: [], workspaces: [], criteria: [], evidence: [], gates: [], sessions: [],
   ...(item.mergedAt ? { delivery: { mergedAt: item.mergedAt, mergeSha: 'a'.repeat(40), authorizationRevision: 1 } } : {}) }));
 
-async function serve(page: Page, hash = '#work') {
+async function serve(page: Page, hash = '#work', flowRoute: () => unknown = () => flow) {
   await openSignedIn(page, { hash,
-    work, now: () => new Date().toISOString(), routes: { flow },
+    work, now: () => new Date().toISOString(), routes: { flow: flowRoute },
     status: { actor: { id: 'operator', role: 'admin', sessionKind: 'human' }, live: { commit: 'c'.repeat(40), waiting: [] }, checksRunning: 0,
       pipelineTime: { merged24h: 0, median: null, p90: null, samples: 0, lastMergeAt: null, oldest: null } },
   });
@@ -61,6 +61,25 @@ for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     await serve(page, '#lead');
     await expect(page.locator('[data-lead-load]')).toHaveText('Lead machine load: median 6, peak 18 on 16 cores over 6 hours; median 9, peak 30 on 16 cores over 24 hours.');
+    expect(await noSideScroll(page)).toBe(true);
+  });
+}
+
+// GY-5596: the fixture's merges are no fixes, so the Lead page shows no split; two fixes merged while it is open
+// (a diagnostic failure on main and a hotfix) show on its next read, split by source for 6 and 24 hours.
+const fixed: FlowItem[] = [...seeded,
+  { key: 'GY-6', title: 'Diagnostic failure on main: test:tests/x.test.ts', stage: 'done', stageEnteredAt: at(10), mergedAt: at(10), reactive: true, source: 'diagnostic failure', attempts: [], events: [] },
+  { key: 'GY-7', title: 'Hotfix: checkout answers 500', stage: 'done', stageEnteredAt: at(8 * 60), mergedAt: at(8 * 60), reactive: true, source: 'main red or hotfix', attempts: [], events: [] }];
+const afterFixes = { ...flow, ...Object.fromEntries(Object.entries(flowWindows).map(([name, hours]) => [name, flowNumbers(fixed, hours, now, [], leadLoad)])) };
+for (const width of [390, 1280]) {
+  test(`e2e:flow-numbers-shown — at ${width}px the Lead page shows no split until fixes merge, then the fixes merged by source on its next read`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    let current: unknown = flow;
+    await serve(page, '#lead', () => current);
+    await expect(page.locator('[data-lead-load]')).toBeVisible();
+    await expect(page.locator('[data-reactive-split]')).toHaveCount(0);
+    current = afterFixes;
+    await expect(page.locator('[data-reactive-split]')).toHaveText('Fixes merged: 1 in 6 hours (diagnostic failure 1); 2 in 24 hours (diagnostic failure 1, main red or hotfix 1).', { timeout: 30_000 });
     expect(await noSideScroll(page)).toBe(true);
   });
 }
