@@ -428,15 +428,15 @@ export const servedApplication = (declared: ReturnType<typeof declaredServeFromT
   declared.applications.find(entry => entry.id === declared.bindings[name]) ?? (declared.serve ? null : declared.applications.length === 1 ? declared.applications[0]! : null);
 export const hostableTrialCase = async (worktree: string, name: string, read?: (path: string) => Promise<string>): Promise<boolean> => (await localOnlyTrialCaseReason(worktree, name, read)) === null;
 
-/** GY-5449: where a trial's local e2e lane (no build machine named, GY-4880) runs its cases: here (`[]`) while this machine is under its core count or
- *  no build machine is ready; over its core count, the ready build machines. `read` answers this machine's reading first. */
-export async function busyLeadLaneHosts(input: { run: ChildRun; cores: number; read?: ReadHosts; transport?: ShardSshSession; hostsFile?: string }): Promise<string[]> {
-  const targets = await shardHosts();
+/** GY-5449, GY-5542: the ready build machines among `hosts` (default: the recorded ones) while this machine's one-minute load is at or over its cores; `[]` while
+ *  it is under them or no build machine is ready, so its e2e cases stay here. `read` answers this machine's reading first. */
+export async function busyLeadLaneHosts(input: { run: ChildRun; cores: number; hosts?: readonly string[]; read?: ReadHosts; transport?: ShardSshSession; hostsFile?: string }): Promise<string[]> {
+  const targets = input.hosts ?? await shardHosts();
   if (!targets.length) return [];
   const transport = input.transport ?? shardSshSession(input.run);
   try {
-    const readings = await (input.read ?? ((named, shared) => readShardHosts(named, input.run, input.cores, shared, input.hostsFile)))(targets, transport);
-    return isOverloadedHost(readings[0]!) ? readings.slice(1).filter(readyHost).map(reading => reading.name) : [];
+    const readings = await (input.read ?? ((named, shared) => readShardHosts(named, input.run, input.cores, shared, input.hostsFile)))(targets, transport), lead = readings[0]!;
+    return !lead.away && lead.cores > 0 && lead.busy >= lead.cores ? readings.slice(1).filter(readyHost).map(reading => reading.name) : [];
   } finally { if (!input.transport) await transport.close(); }
 }
 

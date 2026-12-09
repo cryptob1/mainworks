@@ -385,8 +385,9 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       };
       const runE2e = () => withRestoredOverlay(overlay, needsExclusive && !proofOverlay.length, async () => {
         const named = overlay.length ? [] : remoteTrial ? [remoteTrial.host] : (input.remote?.hosts ?? await shardHosts());
-        // GY-5449: a local lane (no build machine named) stays on this machine only while it is under its core count; over it, every case with no local-only reason goes to the ready build machines.
-        const busy = !named.length && !overlay.length ? await busyLeadLaneHosts({ run, cores: cpu.cores(), read: input.remote?.read, transport: input.remote?.transport, hostsFile: input.remote?.hostsFile })
+        // GY-5449: a local lane (no build machine named) stays on this machine only while it is under its core count; at or over it, every case with no local-only reason goes to the ready build machines.
+        // GY-5542: so does smoke, which otherwise runs here over step lanes: the batch gate's run, re-run and base probe never put its browser steps on a Lead at its cores.
+        const busy = !overlay.length && !remoteTrial && (!named.length || input.e2eProofs!.includes(smokeProof)) ? await busyLeadLaneHosts({ run, cores: cpu.cores(), ...(named.length ? { hosts: named } : {}), read: input.remote?.read, transport: input.remote?.transport, hostsFile: input.remote?.hostsFile })
           .catch(error => { log.push(`[remote] e2e cases stay on this machine: ${errorMessage(error)}`); return []; }) : [];
         const hosts = [...(named.length || overlay.length ? named : busy)];
         const hostable: string[] = [], stay: string[] = [];
