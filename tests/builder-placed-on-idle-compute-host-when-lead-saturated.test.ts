@@ -6,15 +6,14 @@ import { dirname, join } from 'node:path';
 import { hostShimDigest, hostShimVerbs } from '../src/host-shim.js';
 import { coolSessionHost, type HostRecord } from '../src/hosts.js';
 import { dispatchWork } from '../src/master/dispatch.js';
-import { loadRefusal } from '../src/remote-session.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { withEnv } from './helpers/env.js';
 import { workFixture } from './helpers/work-fixture.js';
 
 // GY-5188: When the Lead machine has no load headroom, a Builder launches on a ready,
-// non-cooldown compute host serving this factory that has a free slot. When no host can
-// take it, the refusal lists every host considered with its reason (load, slots, cooldown, away).
+// non-cooldown compute host serving this factory that has a free slot. GY-5572: when no host can
+// take it, the Builder starts on the Lead whatever the Lead's load.
 
 const proofPlaced = 'integration:builder-placed-on-idle-compute-host-when-lead-saturated';
 const proofRefusal = 'integration:builder-refusal-names-every-host';
@@ -252,15 +251,15 @@ test(`${proofPlaced} — when the Lead machine is over its core count, the Build
   assert.equal(headroom.error, null, String(headroom.error));
   assert.equal(headroom.host, 'vishrog', 'with Lead load under cores, a shards-only host stays unused');
 
-  // Inverse: when all 4 slots on the idle compute host are full, it is no longer chosen while Lead is saturated.
+  // Inverse: when all 4 slots on the idle compute host are full, it is no longer chosen and the saturated Lead runs it (GY-5572).
   await yard.setProbe(msi, { cores: 24, load: 1.6, runs: 4 });
   const full = await yard.launch({ load: 61, cores: 24 });
-  assert.ok(loadRefusal(full.error), `expected load refusal when all slots are full: ${String(full.error)}`);
-  assert.equal(full.claims, 0);
-  assert.equal(full.launched, false);
+  assert.equal(full.error, null, String(full.error));
+  assert.equal(full.host, 'vishrog', 'a full compute host leaves the Builder on the Lead');
+  assert.equal(full.claims, 1);
 });
 
-test(`${proofPlaced} — when Lead is saturated and the first account (agy) is not ready on any compute host, dispatch falls back to an account that is ready on the idle compute host`, async () => {
+test(`${proofPlaced} — when Lead is saturated and the first account (agy) is not ready on any compute host, agy starts on the Lead (GY-5572)`, async () => {
   const msi = 'gy-compute@vish-msi-compute';
   const yard = await fixture(
     [{ target: msi, addedAt: added, factories: ['cryptob1/mainworks'], probe: { cores: 24, load: 1.6, runs: 0 } }],
@@ -269,11 +268,11 @@ test(`${proofPlaced} — when Lead is saturated and the first account (agy) is n
 
   const run = await yard.launch({ load: 61, cores: 24 });
   assert.equal(run.error, null, String(run.error));
-  assert.equal(run.host, msi, 'dispatch moves past agy, unready on the host, and launches claude-b on the idle compute host');
+  assert.equal(run.host, 'vishrog', 'agy, unready on the host, starts on the Lead whatever its load');
   assert.equal(run.claims, 1);
 });
 
-test(`${proofRefusal} — when no host can take a Builder, the refusal lists every host considered with its reason (load, slots, cooldown, away) alongside the Lead`, async () => {
+test(`${proofRefusal} — when no host can take a Builder (load, slots, cooldown, away), it starts on the Lead whatever its load`, async () => {
   const loaded = 'gy-compute@loaded-host';
   const fullSlots = 'gy-compute@full-slots-host';
   const cooled = 'gy-compute@omarchypc-compute';
@@ -287,16 +286,9 @@ test(`${proofRefusal} — when no host can take a Builder, the refusal lists eve
   ]);
 
   const run = await yard.launch({ load: 61, cores: 24 });
-  const refusal = loadRefusal(run.error);
-  assert.ok(refusal, `expected load refusal, got: ${String(run.error)}`);
-  assert.equal(run.claims, 0);
-  assert.equal(run.launched, false);
-
-  assert.match(refusal, new RegExp(`${loaded}[^;]*load`), `refusal names loaded host with load reason: ${refusal}`);
-  assert.match(refusal, new RegExp(`${fullSlots}[^;]*slots`), `refusal names full-slots host with slots reason: ${refusal}`);
-  assert.match(refusal, new RegExp(`${cooled}[^;]*cooldown`), `refusal names cooled host with cooldown reason: ${refusal}`);
-  assert.match(refusal, new RegExp(`${away}[^;]*away`), `refusal names away host with away reason: ${refusal}`);
-  assert.match(refusal, /vishrog load 61 on 24 cores/, `refusal also names Lead machine: ${refusal}`);
+  assert.equal(run.error, null, String(run.error));
+  assert.equal(run.host, 'vishrog', 'no host takes it, so the Lead does');
+  assert.equal(run.claims, 1);
 
   // Inverse: once one host recovers (load drops below headroom), the next dispatch succeeds on it.
   await yard.setProbe(loaded, { cores: 24, load: 1, runs: 0 });

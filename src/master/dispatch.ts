@@ -29,7 +29,7 @@ import { launcherCoordinatorRoot, preservePartialWork, prepareConfinedGitPaths, 
 import { continuable, defaultHeadlessExec, HeadlessConfigurationError, liveSessionHosts, remoteLoginFlags, runSessionId, startHeadlessWorker, type HeadlessExec, type HeadlessWorker } from '../headless-session.js';
 import { clearContainedStepFailure, postContainedStepFailure } from '../contained-failure-client.js';
 import { attachContainedStep, containedStepOf, type ContainedStepInput } from '../model/contained-step.js';
-import { hostLoadLine, loadRefusal, loadWaitText, overCores, remoteRuntimes, remoteSessionHost, sourceCommit } from '../remote-session.js';
+import { loadRefusal, loadWaitText, overCores, remoteRuntimes, remoteSessionHost, sourceCommit } from '../remote-session.js';
 import { coolSessionHost, remoteLaunchCooldownMs } from '../hosts.js';
 import { checkLoginHomeRemote, createLoginHomeClient, defaultLoginHomeUrl, extractRefusedLoginHome, isLoginHomeRefusalError, isLoginUnavailableError, isLoginUnavailableMessage, LoginHomeRefusedError, LoginUnavailableError } from '../login-home.js';
 import { setting } from '../setting.js';
@@ -372,11 +372,10 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
   const mergeWriter = 'control-plane' as const;
   let keepAlive = null as ReturnType<typeof launchLeaseKeepAlive> | null;
   const keep = (epoch: number) => { keepAlive ??= launchLeaseKeepAlive(renew ? () => renew(root, work.key, epoch, profile.name) : null, renewIntervalMs); return () => keepAlive!.stop(); };
-  // GY-5074, GY-5188: the host is chosen before the claim, so a launch that waits for load headroom costs the item no attempt.
+  // GY-5188: a saturated Lead lets compute hosts with no configured session count take the Builder.
   const lead = leadLoad?.();
   const leadSaturated = Boolean(lead && overCores(lead.load, lead.cores));
   const loginHomes = launch.loginHome ? undefined : runtimeLoginHomes(launch.environment, launch.contract?.homeVariable, launch.kind);
-  const considered: string[] = [];
   const rawHost = await (remoteHost
     ? remoteHost(launch.kind!, launch.account ?? null)
     : remoteSessionHost(launch.kind!, () => liveSessionHosts(root), defaultChildRun, undefined, {
@@ -386,17 +385,12 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
         factory: config.repository,
         leadSaturated,
         failedHosts,
-        considered,
       })
   ).catch(() => null);
   const host = rawHost && !failedHosts?.has(rawHost) ? rawHost : null;
   // GY-5114: the login home is asked before the claim costs an attempt, so a home it refuses (403) is known here.
   if (host && launch.loginHome) await verifyLoginHomeAllowed(launch.loginHome, config, mockedHeadless, true);
-  // With no build machine taking it, the Builder starts on the Lead, so the Lead's own load must be under its core count too.
-  if (!host && lead && overCores(lead.load, lead.cores)) {
-    const machines = [...considered, hostLoadLine(lead.host, lead.load, lead.cores)].join('; ');
-    throw Object.assign(new Error(`${loadWaitText}: ${machines}`), { loadWait: machines });
-  }
+  // GY-5572: with no build machine taking it, the Builder starts on the Lead whatever its load: a Builder uses under one core, and heavy jobs wait for their own slots.
   // GY-5185: a session on a build machine takes an item's source refs from this repository; one it lacks refuses before the claim spends an attempt.
   if (host) for (const source of work.sourceRefs ?? []) await sourceCommit(defaultChildRun, root, source);
   let prepared: PreparedWorker;
