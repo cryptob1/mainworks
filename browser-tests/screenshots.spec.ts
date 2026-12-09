@@ -67,7 +67,7 @@ for (const viewport of viewports) test(`every page is captured at ${viewport.nam
   // Every top-bar place this session may open, and every page under it, as the dashboard lists them.
   await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings', exact: true })).toBeVisible();
   const entries = (await page.getByRole('navigation', { name: 'Main' }).getByRole('link').allTextContents()).map(t => t.replace(/\s+\d+$/, '').trim());
-  expect(entries).toEqual(['Overview', 'Work', 'Goals', 'Delivery', 'Map', 'Lead', 'Settings']);
+  expect(entries).toEqual(['Overview', 'Work', 'Milestones', 'Delivery', 'Map', 'Lead', 'Settings']);
   for (const entry of entries) {
     await nav(page, entry, phone);
     // GY-4959: Settings shows each of its tabs.

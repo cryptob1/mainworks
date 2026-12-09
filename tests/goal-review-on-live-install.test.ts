@@ -180,7 +180,7 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
 
   // The last item merges and the deploy serving it makes the goal live: one review.
   await deliver(lastItem, last);
-  assert.equal(goalReviewLine((await coordination()).work, goal), 'Goal review waits for the deploy');
+  assert.equal(goalReviewLine((await coordination()).work, goal), 'Milestone review waits for the deploy');
   await cycle(last);
   assert.deepEqual(launched, ['Quiet alerts', 'Clear deploys', goal], 'one goal review launch');
   assert.deepEqual(captures.at(-1), { url, pages: ['goals', 'map'], viewports: ['1280x800', '390x844'] }, 'the goal on the Goals page and the page its outcome names, on the install\'s running dashboard, at both viewports');
@@ -232,7 +232,7 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
   await cycle(fix);
   assert.deepEqual(launched.slice(3), [goal], 'one review for the deploy that made the fix live');
   const notRun = [goalReviewLine(await all(), goal), (await stored(anchor.id)).goalReview?.reason] as string[];
-  assert.deepEqual(notRun, ['Goal review could not run', 'node scripts/goal-review-pages.mjs exited with code 1: Target page, context or browser has been closed'], 'a review that could not open the dashboard says so, and why');
+  assert.deepEqual(notRun, ['Milestone review could not run', 'node scripts/goal-review-pages.mjs exited with code 1: Target page, context or browser has been closed'], 'a review that could not open the dashboard says so, and why');
   assert.equal(goalDelivered(await all(), goal), false);
   assert.ok((state.goalReview.pending as string[]).includes(goal), 'the goal stays owed on the cursor');
   await cycle(fix);
@@ -404,14 +404,14 @@ test(`unit:goal-review-on-live-install — GY-5455: over the loop's own open-onl
   await new Promise<void>(resolve => { captured = resolve; });
 
   // While it runs: the record names every item of the goal, so a page reading every item says the review is running.
-  assert.deepEqual([goalReviewLine(await all(), goal), (await stored(newer.id)).goalReview?.items?.sort()], ['Goal review running', ['GY-90', 'GY-91']], 'the review running on the served commit reads as running, and walked the item the loop\'s own read lacks');
+  assert.deepEqual([goalReviewLine(await all(), goal), (await stored(newer.id)).goalReview?.items?.sort()], ['Milestone review running', ['GY-90', 'GY-91']], 'the review running on the served commit reads as running, and walked the item the loop\'s own read lacks');
   // An item of the goal merged while the judge runs is one the review never walked: its verdict covers what it started with.
   const late = workFixture({ id: randomUUID(), key: 'GY-92', title: 'Quiet retries', goal, stage: 'done', createdAt: new Date(now).toISOString(), delivery: merged(latest, now) });
   await store.pool.query('INSERT INTO work_items(id, document) VALUES ($1,$2)', [late.id, JSON.stringify(late)]);
   release!(); hold = Promise.resolve();
   await Promise.all(launched);
   assert.deepEqual([(await stored(newer.id)).goalReview?.state, (await stored(newer.id)).goalReview?.items?.sort()], ['delivered', ['GY-90', 'GY-91']], 'the verdict names the items the review started with, not one merged while it ran');
-  assert.deepEqual([goalReviewLine(await all(), goal), goalDelivered(await all(), goal)], ['Goal review waits for the deploy', false], 'so the goal is not delivered on a review that never walked its latest item');
+  assert.deepEqual([goalReviewLine(await all(), goal), goalDelivered(await all(), goal)], ['Milestone review waits for the deploy', false], 'so the goal is not delivered on a review that never walked its latest item');
   await store.pool.query('DELETE FROM work_items WHERE id=$1', [late.id]);
   assert.deepEqual([goalReviewLine(await all(), goal), goalDelivered(await all(), goal)], ['Delivered', true], 'and its verdict stands for the items it walked');
   await goalReviewStep({ config, state, effects, snapshot: await loopRead(), clock: Date.parse(snapshot.now), log: () => {} } as unknown as Cycle);
@@ -447,15 +447,15 @@ test('unit:goal-review-on-live-install — a review stands while it walked every
   assert.deepEqual(read([found, second, { ...third, closure: closed }]), [false, '1 shortfall found', { due: [], settled: ['Readable map'] }], 'a shortfall still standing keeps the goal from delivery');
   // An item added since the review is not one it walked: the goal owes a review again once that item is live.
   const before = under('GY-1', { goalReview: review('delivered', ['GY-1']) });
-  assert.deepEqual(read([before, second]), [false, 'Goal review waits for the deploy', { due: [{ goal: 'Readable map', anchor: before, items: [before, second] }], settled: [] }], 'a goal with an item the review never walked is owed again');
+  assert.deepEqual(read([before, second]), [false, 'Milestone review waits for the deploy', { due: [{ goal: 'Readable map', anchor: before, items: [before, second] }], settled: [] }], 'a goal with an item the review never walked is owed again');
   // GY-5455: with no review of the items as they stand, the line reads what is served: a change the served commit lacks
   // (here none is known to be served) is what it waits for; once every change is served, a review starts within the hour.
   const served = { ...noRelease, live: { commit: 'c'.repeat(40), waiting: new Set<string>() } };
-  assert.equal(goalReviewLine([before, second], 'Readable map', served), 'Goal review starts within the hour', 'a served goal with a change no review walked is owed a review, not a deploy');
+  assert.equal(goalReviewLine([before, second], 'Readable map', served), 'Milestone review starts within the hour', 'a served goal with a change no review walked is owed a review, not a deploy');
   const running = under('GY-1', { goalReview: { ...review('delivered', ['GY-1', 'GY-2']), state: 'running' } });
   assert.deepEqual([goalReviewLine([running, second], 'Readable map', served), goalReviewLine([running, second], 'Readable map', { ...served, live: { commit: 'c'.repeat(40), waiting: new Set(['GY-2']) } })],
-    ['Goal review running', 'Goal review running'], 'a review that walked every item reads as running from the moment it starts, whatever is served since');
-  assert.equal(goalReviewLine([running, { ...second, closure: closed }], 'Readable map', served), 'Goal review running', 'and an item closed since it ran takes nothing from it');
+    ['Milestone review running', 'Milestone review running'], 'a review that walked every item reads as running from the moment it starts, whatever is served since');
+  assert.equal(goalReviewLine([running, { ...second, closure: closed }], 'Readable map', served), 'Milestone review running', 'and an item closed since it ran takes nothing from it');
 });
 
 test('unit:goal-review-on-live-install — the verdict is recorded with its screenshots before anything is filed; two findings worded alike file one item between them, and a filing the plane refuses leaves the verdict standing', async () => {

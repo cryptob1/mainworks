@@ -171,18 +171,18 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
       if (id === 'goals') {
         // GY-5455: the goal whose every change is served never says it waits for the deploy, in its row or on its page: a review starts within the hour.
         const servedRow = page.locator(`.goal-row[data-goal="${servedGoal}"]`);
-        await expect(servedRow, `${id}: the served goal's row names the review it is owed`).toContainText('Goal review starts within the hour ›');
-        expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${id}: the Goals list never scrolls sideways`).toBeLessThanOrEqual(0);
+        await expect(servedRow, `${id}: the served goal's row names the review it is owed`).toContainText('Milestone review starts within the hour ›');
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${id}: the Milestones list never scrolls sideways`).toBeLessThanOrEqual(0);
         await servedRow.click();
-        const review = page.getByRole('region', { name: 'Goal review' });
-        await expect(review.locator('[data-fact="goal-review"]'), `${id}: the served goal's page says a review starts within the hour`).toHaveText('Goal review starts within the hour');
+        const review = page.getByRole('region', { name: 'Milestone review' });
+        await expect(review.locator('[data-fact="goal-review"]'), `${id}: the served goal's page says a review starts within the hour`).toHaveText('Milestone review starts within the hour');
         await expect(page.locator('main'), `${id}: a served goal never waits for the deploy`).not.toContainText('waits for the deploy');
       }
       // GY-5369: at 1280 px and GY-5376: at 390 px the owner's real-sized figures reach the pill mid-view and it reads whole.
       if (viewport.width === 1280 || viewport.width === 390) await pillWhole(page, id, viewport.width);
       await expect(page.locator('main .empty'), `${id} is not in its empty state`).toHaveCount(0);
       if (id === 'home') {
-        await expect(page.locator('[data-velocity]'), `home finishes reading goal merges at ${viewport.width} px`).not.toContainText('Reading goal merges…', { timeout: 15_000 });
+        await expect(page.locator('[data-velocity]'), `home finishes reading milestone merges at ${viewport.width} px`).not.toContainText('Reading milestone merges…', { timeout: 15_000 });
         for (const control of await page.locator('header.main-top-bar > *').all()) {
           if (!await control.isVisible()) continue;
           const box = (await control.boundingBox())!;
@@ -292,11 +292,24 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
       expect(read.sideways, `${id} never scrolls sideways at ${viewport.width} px`).toBeLessThanOrEqual(0);
       if (id === 'home') {
         expect(read.text, `home never shows Age unknown at ${viewport.width} px`).not.toContain('Age unknown');
-        expect(read.text, `home never shows stuck Reading goal merges at ${viewport.width} px`).not.toContain('Reading goal merges…');
+        expect(read.text, `home never shows stuck Reading milestone merges at ${viewport.width} px`).not.toContain('Reading milestone merges…');
       }
       for (const line of read.text.split('\n')) if (internal.test(line)) found.push(`${id}: ${line.trim()}`);
     }
     expect(found, `internal words outside Details at ${viewport.width} px`).toEqual([]);
+
+    // GY-5356 AC-2: the Milestones nav tab and page render cleanly at 1440px and 390px.
+    if (viewport.width !== 1024) {
+      const milestonesTab = page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Milestones', exact: true });
+      await expect(milestonesTab, `Milestones nav tab shows at ${viewport.width} px`).toBeVisible();
+      await milestonesTab.click();
+      await expect(page.getByRole('heading', { name: 'Milestones', level: 1 }), `Milestones heading shows at ${viewport.width} px`).toBeVisible({ timeout: 15_000 });
+      await expect(page.locator('main .page-fact').first()).not.toHaveText(/…$/, { timeout: 15_000 });
+      const milestonesRead = await page.evaluate(() => ({ sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth, text: document.body.innerText }));
+      expect(milestonesRead.sideways, `milestones never scrolls sideways at ${viewport.width} px`).toBeLessThanOrEqual(0);
+      for (const line of milestonesRead.text.split('\n')) if (internal.test(line)) found.push(`milestones: ${line.trim()}`);
+      expect(found, `milestones internal words outside Details at ${viewport.width} px`).toEqual([]);
+    }
 
     // GY-5330 AC-2: the seeded Map at 1440 names every district and its largest buildings, and draws a bounded set of roads, not every linked pair.
     // GY-5332 AC-2: at 390 every district's sign shows, no two share a pixel of the page and each lies whole inside the viewport.
@@ -467,11 +480,11 @@ test('e2e:pages-seeded-review — GY-5428: with two of a goal\'s three merges pa
       return route.fulfill({ json: { work, counts, jobs: [], now: iso(0) } });
     } });
     await page.locator(`.goal-row[data-goal="${goal}"]`).click();
-    const facts = page.getByRole('region', { name: 'Goal', exact: true });
-    await expect(facts.locator('[data-fact="verified"]'), 'the Goal page counts the one merge the served commit holds').toHaveText('1 of 3 changes', { timeout: 15_000 });
+    const facts = page.getByRole('region', { name: 'Milestone', exact: true });
+    await expect(facts.locator('[data-fact="verified"]'), 'the Milestone page counts the one merge the served commit holds').toHaveText('1 of 3 changes', { timeout: 15_000 });
     await expect(facts.locator('[data-fact="outcome"]'), 'the Outcome check is not Met while two merges wait').toHaveText('1 of 3 live');
-    await expect(page.getByRole('region', { name: 'Goal items' }).locator(`[data-item="GY-300"]`)).toContainText(/Live · \d/);
-    await expect(page.getByRole('region', { name: 'Goal items' }).locator(`[data-item="GY-302"]`)).toContainText(/Merged, not live yet · \d/);
+    await expect(page.getByRole('region', { name: 'Milestone items' }).locator(`[data-item="GY-300"]`)).toContainText(/Live · \d/);
+    await expect(page.getByRole('region', { name: 'Milestone items' }).locator(`[data-item="GY-302"]`)).toContainText(/Merged, not live yet · \d/);
     const counted = /(\d+) of (\d+) changes/.exec((await facts.locator('[data-fact="verified"]').textContent()) ?? '')!;
     await page.evaluate(() => { location.hash = 'releases'; });
     const onMain = page.getByLabel('Merged on main', { exact: true });
@@ -611,7 +624,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     await openSignedIn(page, { board: true, hash: '#goals', routes: goal.routes });
     await expectGoalTitlesRead(page, viewport.width, 'on load');
     goal.moveOn();
-    await expect(page.getByRole('region', { name: 'Goal items' }).locator('.goal-row .muted').first()).toContainText('In review', { timeout: 15_000 });
+    await expect(page.getByRole('region', { name: 'Milestone items' }).locator('.goal-row .muted').first()).toContainText('In review', { timeout: 15_000 });
     await expectGoalTitlesRead(page, viewport.width, 'after a live update');
   });
 }
@@ -621,7 +634,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
 // reads answered about 8 s late, and the dashboard read its snapshot only after the status read, so the owner waited
 // for both. Here each first read answers 8 s late, at every width the walk opens.
 for (const { width, height } of qaViewports) {
-  test(`e2e:pages-seeded-review — a signed-in owner opening Goals at ${width} px on a live-paced install is past the sign-in screen within the walk's 15 s`, async ({ page }) => {
+  test(`e2e:pages-seeded-review — a signed-in owner opening Milestones at ${width} px on a live-paced install is past the sign-in screen within the walk's 15 s`, async ({ page }) => {
     test.setTimeout(60_000);
     await page.setViewportSize({ width, height });
     await installApiFixture(page, { board: true, routes: longGoalBoard().routes, onRoute: async (route, path, url, fallback) => {
@@ -630,7 +643,7 @@ for (const { width, height } of qaViewports) {
     } });
     await page.addInitScript(token => localStorage.setItem('graphyard-token', token), FIXTURE_TOKEN);
     await page.goto('/#goals');
-    await expect(page.getByRole('heading', { name: 'Goals', exact: true, level: 1 }), `Goals is past the sign-in screen within the walk's 15 s at ${width} px`).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('heading', { name: 'Milestones', exact: true, level: 1 }), `Milestones is past the sign-in screen within the walk's 15 s at ${width} px`).toBeVisible({ timeout: 15_000 });
     await open(page, 'goals');
   });
 }
@@ -654,7 +667,7 @@ test('e2e:pages-seeded-review — command palette click-to-run, open item preser
   // All 7 destinations rank ahead of matching task titles (seeded board has GY-22 "Show the delivery date…" and GY-15 "Add dark mode to settings").
   await page.keyboard.press('Control+k');
   await expect(palette).toBeVisible();
-  for (const destination of ['Overview', 'Work', 'Goals', 'Delivery', 'Map', 'Lead', 'Settings']) {
+  for (const destination of ['Overview', 'Work', 'Milestones', 'Delivery', 'Map', 'Lead', 'Settings']) {
     await search.fill(destination);
     await expect(options.first(), `${destination} ranks first in Command Palette`).toContainText(destination);
     await expect(options.first(), `${destination} is a navigation command`).toContainText('Go');
@@ -692,7 +705,7 @@ test('e2e:pages-seeded-review — command palette click-to-run, open item preser
   await expect(page.getByRole('region', { name: 'Changes by state' })).toBeVisible({ timeout: 15_000 });
   await page.keyboard.press('g');
   await page.keyboard.press('g');
-  await expect(page.getByRole('heading', { name: 'Goals', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('heading', { name: 'Milestones', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
   await page.keyboard.press('g');
   await page.keyboard.press('d');
   await expect(page.getByRole('heading', { name: 'Delivery', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });

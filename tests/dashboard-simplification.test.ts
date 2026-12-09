@@ -135,14 +135,14 @@ test('integration:dashboard-navigation — seven destinations (Overview, Work, G
   // Each destination opens its first visible page; the top bar labels it with the destination.
   const labels = (d: Dashboard) => sections.filter(section => firstViewOfSection(d, section.id)).map(section => section.label);
   // GY-3600: Now and Shipped are filters of Work, not pages of their own.
-  assert.deepEqual(sections.map(section => section.label), ['Overview', 'Work', 'Goals', 'Delivery', 'Map', 'Lead', 'Settings']);
+  assert.deepEqual(sections.map(section => section.label), ['Overview', 'Work', 'Milestones', 'Delivery', 'Map', 'Lead', 'Settings']);
   for (const role of ['admin', 'reader', 'worker', 'coordinator', 'operator-agent']) assert.equal(labels(dashboard({}, role)).length, 7, role);
-  assert.deepEqual(labels(dashboard()), ['Overview', 'Work', 'Goals', 'Delivery', 'Map', 'Lead', 'Settings']);
+  assert.deepEqual(labels(dashboard()), ['Overview', 'Work', 'Milestones', 'Delivery', 'Map', 'Lead', 'Settings']);
   const sectionOf = Object.fromEntries(views.map(view => [view.label, view.section]));
   for (const page of ['Work', 'Needs you']) assert.equal(sectionOf[page], 'work', page);
   for (const page of ['Releases', 'Tests', 'Test cases']) assert.equal(sectionOf[page], 'delivery', page);
   assert.equal(sectionOf.Overview, 'overview');
-  assert.equal(sectionOf.Goals, 'goals');
+  assert.equal(sectionOf.Milestones, 'milestones');
   assert.equal(sectionOf.Map, 'map');
   for (const page of ['Lead', 'Product']) assert.equal(sectionOf[page], 'lead', page);
   // GY-4959: Settings is one page; each old Settings page's route is a row on it.
@@ -206,7 +206,7 @@ test('integration:dashboard-word-budget — the home page answers what needs you
   const order = ['group-blocked', 'group-moving', 'group-up-next', 'group-backlog'].map(group => page.indexOf(`class="task-row ${group}`));
   assert.ok(order.every(index => index > 0) && order.every((index, i) => i === 0 || index > order[i - 1]), `rows in order: ${order}`);
   assert.ok(page.indexOf('Move sessions to Postgres') < page.indexOf('Add dark mode to settings'), 'the stuck item is listed first');
-  assert.match(text(page), /Blocked GY-17 No goal Move sessions to Postgres 26h/);
+  assert.match(text(page), /Blocked GY-17 No milestone Move sessions to Postgres 26h/);
   assert.doesNotMatch(text(page), /a fault blocks it; the master agent clears it/i);
 });
 
@@ -356,7 +356,7 @@ test('integration:work-page-density — an empty Needs you draws no strip, and t
   const { byGroup } = classify(work, NOW);
   assert.equal(byGroup['needs-you'].length, 0);
   assert.ok(!page.includes('aria-label="Needs you"'), 'no empty Needs you strip');
-  assert.match(text(page), /Blocked GY-17 No goal Move sessions to Postgres 26h/, 'the blocked row shows short status and age');
+  assert.match(text(page), /Blocked GY-17 No milestone Move sessions to Postgres 26h/, 'the blocked row shows short status and age');
   assert.doesNotMatch(text(page), /a fault blocks it; the master agent clears it/i, 'no row sentence on Work');
   for (const item of byGroup.moving) assert.ok(page.includes(`data-row="${item.key}"`), item.key);
   assert.ok(words(page).length <= 167, `home renders ${words(page).length} words excluding item titles: ${text(page)}`);

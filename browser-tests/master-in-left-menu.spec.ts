@@ -15,7 +15,7 @@ test('e2e:master-in-left-menu — Lead is a left-menu entry, opens the Lead page
   await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible(settled);
 
   const menu = page.getByRole('navigation', { name: 'Main' }).getByRole('link');
-  await expect(menu).toHaveText(['Overview', 'Work', 'Goals', 'Delivery', 'Map', /^Lead/, 'Settings'], settled);
+  await expect(menu).toHaveText(['Overview', 'Work', 'Milestones', 'Delivery', 'Map', /^Lead/, 'Settings'], settled);
   await menu.nth(5).click();
   await expect(page.getByRole('heading', { name: 'Lead', exact: true, level: 1 })).toBeVisible(settled);
   await expect(page.getByRole('region', { name: 'Conversation with the Lead' })).toBeVisible(settled);
