@@ -37,7 +37,7 @@ export default function FirstTimeChecklist({ force = false }: { force?: boolean 
     <h2>First time here?</h2>
     <p>You set goals and answer what only you can. The Lead and its builders do the rest.</p>
     <ol>
-      <li>Open the <a href="#map">Map</a> — that is home. Glance at the bottleneck and your decisions over it; <a href="#home">Overview</a> is one click away for pace and next action.</li>
+      <li>Open the <a href="#map">Map</a> — that is home. See the code and who is building in it; <a href="#home">Overview</a> is one click away for the bottleneck, next action and your decisions.</li>
       <li>Answer everything under <a href="#needs-you">Needs you</a>. Press Review request; the recommended answer comes first.</li>
       <li>Open <a href="#work">Work</a>. The header shows merges per hour and the median time from review to live.</li>
       <li>Press the Blocked filter on <a href="#work">Work</a>. For any change blocked there, ask the Lead why on the <a href="#lead">Lead</a> page.</li>

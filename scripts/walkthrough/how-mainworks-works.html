@@ -191,7 +191,7 @@ section { display: grid; gap: 14px; }
   }
 
   const chapters = [[0, 'Roles'], [9, 'Decide'], [18, 'Loop'], [27, 'Ready'], [36, 'Build'], [45, 'Review'], [54, 'Merge trial'], [63, 'Deploy'], [72, 'Revert'], [81, 'Failures'], [90, 'Where things run']];
-  const sceneNav = [0, 2, 0, 1, 1, 1, 1, 0, 0, 2, 3];
+  const sceneNav = [0, 2, 1, 1, 1, 1, 1, 1, 1, 2, 3];
   updaters.push(t => {
     let i = 0; chapters.forEach(([s], j) => { if (t >= s) i = j; });
     sceneLabel.textContent = String(i + 1).padStart(2, '0') + ' · ' + chapters[i][1].toUpperCase();
@@ -203,7 +203,7 @@ section { display: grid; gap: 14px; }
   const mapHome = el('g', { class: 'v-card ok' });
   el('rect', { x: -430, y: -36, width: 860, height: 72, rx: 10 }, mapHome);
   text(mapHome, -408, -8, 't-title ok-text', 'MAP · HOME', 'start');
-  text(mapHome, -408, 16, 't-sub', 'Bottleneck: Export monthly report  ·  4 Needs you  ·  Overview one click away', 'start');
+  text(mapHome, -408, 16, 't-sub', 'The code as buildings  ·  2 builders at work  ·  Waiting yard · 3  ·  Overview: bottleneck and decisions', 'start');
   A(mapHome).at(-0.5, 480, 102).out(8.5);
   A(card(270, 76, 'Human (owner)', 'goals · money · credentials', 'hl')).at(-0.5, 190, 200).out(8.5);
   A(card(270, 76, 'Lead (Master AI)', 'decides · plans · unblocks', 'steel')).at(-0.5, 480, 200).out(8.5);
@@ -333,7 +333,7 @@ section { display: grid; gap: 14px; }
   A(where).at(90.2, 480, 295, 0.96).out(94.6);
 
   const captions = [
-    [0, 9, 'The Map is home. The human sets goals. The master (AI) decides. The loop (plain code) acts. Workers build. The merge writer is the only writer of main.'],
+    [0, 9, 'The Map is home: the code and who is building in it. The human sets goals. The master (AI) decides. The loop (plain code) acts. Workers build. The merge writer is the only writer of main.'],
     [9, 13, 'In Lead, the human keeps three decisions: goals and priorities, money and accounts, and credentials for people.'],
     [13, 18, 'The Lead conversation turns goals into cards you can act on and files work items with checkable criteria and proofs.'],
     [18, 27, 'Every cycle the loop dispatches workers and requests independent review and proof, then drives the merge writer while the caretaker checks health.'],

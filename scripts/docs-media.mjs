@@ -100,12 +100,6 @@ async function main() {
 
   try {
     setPhase('before-create');
-    // GY-5351: open with no hash so the polished UI lands on Map as home, then continue the lifecycle on Work.
-    await page.goto(origin);
-    await page.getByRole('heading', { name: 'Map', level: 1 }).waitFor({ timeout: 15_000 }).catch(() => {});
-    await page.waitForTimeout(500);
-    await hold(2.0);
-
     await page.goto(`${origin}/#work`);
     await page.reload();
     await page.getByRole('heading', { name: 'Work', level: 1 }).waitFor();

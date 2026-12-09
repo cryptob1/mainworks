@@ -21,7 +21,7 @@ const copy = {
   heading: 'First time here?',
   intro: 'You set goals and answer what only you can. The Lead and its builders do the rest.',
   steps: [
-    'Open the Map — that is home. Glance at the bottleneck and your decisions over it; Overview is one click away for pace and next action.',
+    'Open the Map — that is home. See the code and who is building in it; Overview is one click away for the bottleneck, next action and your decisions.',
     'Answer everything under Needs you. Press Review request; the recommended answer comes first.',
     'Open Work. The header shows merges per hour and the median time from review to live.',
     'Press the Blocked filter on Work. For any change blocked there, ask the Lead why on the Lead page.',
