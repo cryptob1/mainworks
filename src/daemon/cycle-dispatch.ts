@@ -289,11 +289,20 @@ const tending = new WeakMap<DaemonState['actions'], Map<string, number>>();
  * as after a failed read.
  */
 async function readRegistry(cycle: Cycle) {
-  if (!cycle.effects.registry) return null;
+  const read = sharedRegistryRead(cycle);
+  if (!read) return null;
   let timer: NodeJS.Timeout | undefined;
-  const read = cycle.effects.registry().catch(() => null);
-  try { return await Promise.race([read, new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), registryWaitMs); })]); }
+  try { return await Promise.race([read.catch(() => null), new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), registryWaitMs); })]); }
   finally { clearTimeout(timer); }
+}
+type RegistryRead = ReturnType<NonNullable<Cycle['effects']['registry']>>;
+const registryReads = new WeakMap<object, RegistryRead>();
+/** GY-5494: the cycle's one agent-registry read, shared by the close step and every dispatch scope (each step's cycle copy shares the snapshot). */
+export function sharedRegistryRead(cycle: Cycle): RegistryRead | null {
+  if (!cycle.effects.registry) return null;
+  let read = registryReads.get(cycle.snapshot);
+  if (!read) { read = cycle.effects.registry(); read.catch(() => undefined); registryReads.set(cycle.snapshot, read); }
+  return read;
 }
 
 /** GY-5191: the Lead session's upkeep gets masterWaitMs; a slower one finishes beside the cycle, one per scope at a time. GY-5304: it judges the Lead's account against `registry`, the document this scope already read. */

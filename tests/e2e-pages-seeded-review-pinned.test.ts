@@ -12,7 +12,7 @@ import { runTests } from './helpers/run-tests.js';
 test('unit:e2e-pages-seeded-review-pinned — the 3D Map comes once the browser refused its renderer\'s first WebGL context', async () => {
   const suite = await runTests({
     browser: true,
-    args: ['browser-tests/pages-seeded-review.spec.ts', '--grep', 'plainly at 1440 px', '--reporter=line'],
+    args: ['browser-tests/seeded/GY-3714.spec.ts', '--grep', 'plainly at 1440 px', '--reporter=line'],
     environment: { ...process.env, PAGES_SEEDED_REVIEW_RENDERER_REFUSED: '1' },
     stdio: 'pipe',
   });
@@ -31,7 +31,7 @@ test('unit:e2e-pages-seeded-review-pinned — the 3D Map comes once the browser 
 test('unit:e2e-pages-seeded-review-pinned — the 3D Map comes after the browser\'s GPU process crashed three times', async () => {
   const suite = await runTests({
     browser: true,
-    args: ['browser-tests/pages-seeded-review.spec.ts', '--grep', 'plainly at 1440 px', '--reporter=line'],
+    args: ['browser-tests/seeded/GY-3714.spec.ts', '--grep', 'plainly at 1440 px', '--reporter=line'],
     environment: { ...process.env, PAGES_SEEDED_REVIEW_GPU_CRASHES: '1' },
     stdio: 'pipe',
   });

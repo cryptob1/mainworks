@@ -237,7 +237,7 @@ test('unit:work-state-labels — Work table, filter and task page distinguish Bl
 
 // GY-5434 AC-3: the Overview never shows 'Work blocked' for an item with no blocker and no hold. An unleased item whose
 // head was refused and returned for rework waits only for a Builder: it raises no banner and lists under Queued (its row reads
-// 'Waiting for a Builder' there, browser-tests/pages-seeded-review.spec.ts). The item the Lead still owes a rework decision stays
+// 'Waiting for a Builder' there, browser-tests/seeded/GY-5434.spec.ts). The item the Lead still owes a rework decision stays
 // Blocked with its banner.
 test('unit:work-state-labels — GY-5434: an item returned for rework raises no Work blocked banner and lists under Queued on the Overview', () => {
   const returned = stateScenario().find(item => item.key === 'GY-512')!, awaiting = stateScenario().find(item => item.key === 'GY-503')!;
