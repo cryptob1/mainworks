@@ -1,5 +1,5 @@
 import './map.css';
-import { useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import type { Knowledge, KnowledgeComponent, RuledEdge } from '../../src/architecture/knowledge';
 import type { AskView } from '../../src/architecture/rulings';
 import { layoutArchitecture, type ArchitectureLayout } from '../../src/architecture/layout';
@@ -324,6 +324,13 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
     addEventListener('resize', update);
     return () => removeEventListener('resize', update);
   }, []);
+  // GY-5335: on a phone the scene ends above the fixed version label and bottom bar, however tall what stands above it is:
+  // map.css sizes it from where it starts on the page (--scene-top), read after every render.
+  const sceneBox = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const node = sceneBox.current;
+    if (node) node.style.setProperty('--scene-top', `${Math.round(node.getBoundingClientRect().top + scrollY)}px`);
+  });
 
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   // GY-5119: the base reacts to the line. Stuck tags from the stall detector; a merge recorded since the last refresh plays the train with a banner; main red brings the storm and the gate alarm; night follows the clock.
@@ -502,7 +509,7 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
     </aside>;
   })();
 
-  const scene = town && knowledge && layout && <div className="map-scene" data-map-scene data-night={night ? 'true' : 'false'} data-storm={alarm ? 'true' : 'false'}>
+  const scene = town && knowledge && layout && <div ref={sceneBox} className="map-scene" data-map-scene data-night={night ? 'true' : 'false'} data-storm={alarm ? 'true' : 'false'}>
     {view === '3d' && Scene3D
       ? <Scene3D town={town} knowledge={knowledge} figures={figures} stuck={stuck} zoom={zoom} selection={selection} waiting={waitingItems.length} stations={stations} lineTotal={lineTotal}
         sizeClasses={sizeClasses} focus={focus} cameraMark={cameraMark} minimap={minimap} seed={repository} insetRight={wide && panel ? CARD_WIDTH : 0} onNavigate={go}
