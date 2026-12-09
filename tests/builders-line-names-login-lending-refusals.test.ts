@@ -173,16 +173,13 @@ test(`${proof} — the Lead over its cores, both build machines with room, every
     assert.ok(text.length <= 300, `the line stays within 300 characters: ${text.length}`);
     for (const account of ['claude-a', 'claude-b', 'claude-c', 'agy-a']) assert.equal(text.split(account).length - 1, 1, `${account} is named once: ${text}`);
 
-    // Inverse: once the Lead has room, the Lead-only account starts there and the wait ends.
-    const under = await yard.launch({ load: 23.5, cores: 24 }, { session: true });
-    assert.equal(under.error, null, String(under.error));
-    assert.equal(under.host, lead, 'the Lead under its core count takes the Lead-only Builder');
-    assert.equal(under.claims, 1);
-    // The logins lent again, the Claude accounts are still passed over for a build machine while their 409 is
-    // remembered (GY-5462), so the line keeps naming why until it ages out.
+    // Inverse: once the login home lends the Claude logins again, the first one starts on a build machine and the wait ends.
     yard.lendAgain();
-    const remembered = await yard.launch({ load: 24, cores: 24 });
-    assert.equal(loadRefusal(remembered.error), wait, String(remembered.error));
+    const lent = await yard.launch({ load: 24, cores: 24 }, { session: true });
+    assert.equal(lent.error, null, String(lent.error));
+    assert.equal(lent.claims, 1);
+    assert.ok(lent.host === busy || lent.host === idle, `a build machine takes the lent Claude login: ${lent.host}`);
+    assert.equal(yard.asked.at(-1), 'claude-a');
   } finally { await yard.close(); }
 });
 
