@@ -27,6 +27,7 @@ test('bundle', ({}, info) => { console.log('BUNDLE ' + JSON.stringify({ dist: pr
   for (const { dist, command } of [first, second])
     assert.deepEqual(outDirs(command), [dist, dist], 'a run builds and serves the bundle its specs are handed');
   assert.notEqual(first.dist, second.dist, 'another run’s build never empties the bundle this run serves');
-  for (const file of (await readdir('browser-tests')).filter(name => name.endsWith('.spec.ts')))
+  // GY-5471: specs nested in a directory (browser-tests/seeded/) are read too.
+  for (const file of (await readdir('browser-tests', { recursive: true })).filter(name => name.endsWith('.spec.ts')))
     assert.doesNotMatch(await readFile(join('browser-tests', file), 'utf8'), /\.graphyard\/browser-dist/, `${file} serves its own run's bundle`);
 });

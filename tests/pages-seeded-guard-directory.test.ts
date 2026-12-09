@@ -6,6 +6,9 @@ import { fileURLToPath } from 'node:url';
 import { loadCases, parseCase, type CaseFile, type E2eStep } from '../src/e2e/case.js';
 import { runCases, type StepLane } from '../src/e2e/runner.js';
 import { runProcess } from '../src/e2e/steps.js';
+import { guardCriterion } from '../src/model/qa-walk.js';
+import { guideText } from '../src/guide.js';
+import { masterGuide } from '../src/master/guide.js';
 import { runTests } from './helpers/run-tests.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
@@ -26,7 +29,7 @@ async function reviewStep() {
   return review as Extract<E2eStep, { kind: 'command' }>;
 }
 
-test('unit:pages-seeded-guard-directory — the page guard case runs the whole browser-tests/seeded directory, and no case runs the one-file spec it replaces', async () => {
+test('unit:pages-seeded-guard-directory — the page guard case runs the whole browser-tests/seeded directory, and neither a case nor a text a worker reads still names the one-file spec it replaces', async () => {
   const review = await reviewStep();
   // The suite is handed the directory and no spec file: a spec file added there runs with nothing else edited.
   assert.deepEqual(review.run.split(/\s+/), ['npm', 'run', 'test:browser', '--', seeded], 'the review step names the directory alone');
@@ -37,6 +40,10 @@ test('unit:pages-seeded-guard-directory — the page guard case runs the whole b
     if (step.kind === 'command') assert.ok(!step.run.includes('browser-tests/pages-seeded-review.spec.ts'), `${entry.file} still runs the one-file spec the directory replaces: ${step.name}`);
   // Each spec file is one item's, named for it, beside the seed the files share.
   for (const name of specFiles()) assert.match(name, /^GY-\d+\.spec\.ts$/, `${seeded}/${name} is named for the item that added it`);
+  // Where a worker is told a new seeded check goes: the defect item's own criterion and both guides name the directory.
+  for (const [text, what] of [[guardCriterion('stays on a loading line'), "the defect item's criterion"], [guideText('proof'), 'the proof guide'], [masterGuide, 'the master guide']]) {
+    assert.match(text, /browser-tests\/seeded\/GY-N\.spec\.ts/, `${what} names where a new seeded check goes`);
+  }
 });
 
 test('integration:pages-seeded-guard-directory — the review step\'s suite arguments, as npm runs them, list a test for every spec file in the directory', { timeout: 180_000 }, async () => {
