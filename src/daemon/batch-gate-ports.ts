@@ -6,6 +6,7 @@ import { gateLimitMs, hostLoadFor, type CheckFailure, type DiagnosePort, type Ga
 import { installSecretsDirectory } from '../e2e/steps.js';
 import { e2eProofsOf, openFlakyItem, type MergeTrialRun } from '../merge-writer/executor.js';
 import { baseStillFails, relandItemFor, revertMergeCommit, serveLandings, serveRangeCommits, tipRevertsMerge, trialAndPushRevert, type ServeRevertPorts } from '../merge-writer/serve-revert.js';
+import { scopeOf } from '../merge-writer/base-failure-hold.js';
 import { notCovered, servedPreviewCases } from '../merge-writer/served-previews.js';
 import { gateTrialKey as gateKey } from '../merge-writer/trial-load.js';
 import type { Work } from '../model.js';
@@ -211,6 +212,7 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
     },
     landings: async (from, to) => serveLandings(await serveRangeCommits(git, from, to), work),
     files: async (from, to) => lines(await git(['diff', '--name-only', from, to])),
+    testScope: (commit, test) => scopeOf(git, commit, [test]),
     catalog,
     core: async commit => {
       try {
