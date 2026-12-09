@@ -197,10 +197,12 @@ async function buildLaunchArgv(
 /** Register one live headless run (reviewer, adopted reviewer, or worker) in the session registry. */
 function registerHeadlessRun(run: {
   id: string; name: string; role: 'reviewer' | 'worker'; work: string; subject: string; agent: string;
+  profileAgentName?: string; account?: string | null;
   directory: string; cancel: AbortController; detach: AbortController; outcome: () => Promise<unknown>;
 }) {
   const tool = run.role === 'worker' ? 'complete' : 'answer';
-  registerRun({ name: run.name, role: run.role, work: run.work, subject: run.subject, agent: run.agent, run: {
+  registerRun({ name: run.name, role: run.role, work: run.work, subject: run.subject, agent: run.agent,
+    ...(run.profileAgentName ? { profileAgentName: run.profileAgentName } : {}), ...(run.account !== undefined ? { account: run.account } : {}), run: {
     id: run.id, directory: run.directory, events: [], onEvent: () => () => {},
     cancel: reason => run.cancel.abort(reason), detach: () => run.detach.abort(),
     result: () => run.outcome().then(payload => ({ ok: true as const, tool, payload, payloads: [payload] }), error => ({ ok: false as const, failure: { reason: 'no-payload' as const, detail: String(error?.message ?? error) }, payloads: [] })),
@@ -343,6 +345,7 @@ const sessionRecordSchema = z.object({ id: z.string().optional(), name: z.string
 export type HeadlessSessionRecord = z.infer<typeof sessionRecordSchema>;
 const workerRecordSchema = z.object({ id: z.string().uuid(), name: z.string().min(1).max(200), work: z.string().min(1).max(200), epoch: z.number().int().positive(),
   principal: z.string().min(1).max(200), account: z.string().max(200).nullable(), kind: z.string().min(1).max(40), subject: z.string().min(1).max(300), startedAt: z.string().max(40),
+  profileAgentName: z.string().min(1).max(200).optional(),
   host: z.string().max(300).optional() });
 export type HeadlessWorkerRecord = z.infer<typeof workerRecordSchema>;
 export type HeadlessAdopter = (session: HeadlessSessionRecord) => { answer: (output: string) => Promise<unknown>; settle: (failure: string | null) => Promise<unknown> };
@@ -399,7 +402,7 @@ export function adoptHeadlessSessions(root: string, adopters: Record<HeadlessRou
 // ---- Workers (GY-3259) -----------------------------------------------------------------------------
 
 export interface HeadlessWorker extends HeadlessAccountLaunch {
-  name: string; work: string; subject: string; epoch: number; principal: string; account: string | null;
+  name: string; profileAgentName?: string; work: string; subject: string; epoch: number; principal: string; account: string | null;
   directory: string; supervisor: string[]; coordinatorRoot?: string; prompt: string;
   root: string; exec: HeadlessExec; cores?: number;
   session?: string | null;
@@ -428,7 +431,7 @@ export async function startHeadlessWorker(input: HeadlessWorker): Promise<{ id: 
   const remoteBase = input.remote && stdin === undefined && !promptFile
     ? [...input.remote.words.slice(0, -1), ...(launch.wrapper.length ? ['--confine', JSON.stringify(launch.wrapper)] : [])]
     : undefined;
-  const record: HeadlessWorkerRecord = { id, name: input.name, work: input.work, epoch: input.epoch, principal: input.principal, account: input.account, kind: launch.kind, subject: input.subject.slice(0, 300), startedAt: new Date().toISOString(), ...(remoteBase && input.remote ? { host: input.remote.host } : {}) };
+  const record: HeadlessWorkerRecord = { id, name: input.name, work: input.work, epoch: input.epoch, principal: input.principal, account: input.account, kind: launch.kind, subject: input.subject.slice(0, 300), startedAt: new Date().toISOString(), ...(input.profileAgentName ? { profileAgentName: input.profileAgentName } : {}), ...(remoteBase && input.remote ? { host: input.remote.host } : {}) };
   writeFileSync(join(directory, sessionFile), JSON.stringify(record), { mode: 0o600 });
   const workerRemote = remoteBase ? { includeLocal: true, prefix: (localArgv: string[] | null) => [...remoteBase, '--local', JSON.stringify(localArgv), '--record', join(directory, sessionFile), '--'] } : undefined;
   const confinedArgv = await buildLaunchArgv(launch, request, env, { session: input.session, promptFile, remote: workerRemote });
@@ -463,7 +466,7 @@ export async function startHeadlessWorker(input: HeadlessWorker): Promise<{ id: 
 
 /** Lists the run as a live worker session until it ends; stopping the loop detaches it, and the next loop adopts it. */
 function watchWorker(record: HeadlessWorkerRecord, directory: string, running: Promise<unknown>, stop: AbortController, detached: AbortController) {
-  registerHeadlessRun({ id: record.id, name: record.name, role: 'worker', work: record.work, subject: record.subject, agent: record.kind, directory, cancel: stop, detach: detached, outcome: () => running });
+  registerHeadlessRun({ id: record.id, name: record.name, role: 'worker', work: record.work, subject: record.subject, agent: record.kind, ...(record.profileAgentName ? { profileAgentName: record.profileAgentName } : {}), account: record.account, directory, cancel: stop, detach: detached, outcome: () => running });
   return running.catch(() => {}).then(() => {
     const ended = emptyRunRecord(record.kind, record.startedAt);
     if (!detached.signal.aborted) endRun(record.name, ended);

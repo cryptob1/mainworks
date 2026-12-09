@@ -80,9 +80,9 @@ const bareGround: Region = { x: 0.452, y: 0.47, width: 0.034, height: 0.09 };
 
 /** The scene itself — in 3D its WebGL canvas, in 2D its SVG — without the labels, minimap or cards over it. */
 const sceneShot = (page: Page) => page.locator('[data-map-canvas] canvas, [data-map-canvas] svg').screenshot();
-/** The scene's own paint for a colour measurement: the HUD glass over the scene's left side (the Overview's brief and the minimap, wherever their content puts them) is hidden for the shot and shown again after. Their own colours are read from the page by {@link expectHudIn}. */
+/** The scene's own paint for a colour measurement: the minimap over the scene's left side is hidden for the shot and shown again after. Its own colours are read from the page by {@link expectHudIn}. */
 async function paintShot(page: Page): Promise<Buffer> {
-  const hidden = await page.addStyleTag({ content: '[data-map-brief],[data-map-minimap]{visibility:hidden}' });
+  const hidden = await page.addStyleTag({ content: '[data-map-minimap]{visibility:hidden}' });
   const png = await sceneShot(page);
   await hidden.evaluate(node => (node as HTMLStyleElement).remove());
   return png;

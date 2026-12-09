@@ -27,7 +27,7 @@ import { TrialHeatError, trialFileTimeoutMs } from './merge-writer/trial-load.js
 import { hostCause } from './dispatch/host-cause.js';
 import { TrialTimeoutError } from './merge-writer/trial-log.js';
 import { stateDirectory } from './install/layout.js';
-import { bisectCapLine, gateInFlightSummary, recordCodeSize, timeoutHold, type CodeSizeReading } from './batch-gate-status.js';
+import { gateInFlightSummary, recordCodeSize, timeoutHold, type CodeSizeReading } from './batch-gate-status.js';
 
 import type { HostLoad } from './batch-gate-diagnostics.js';
 
@@ -96,7 +96,7 @@ export interface GateRecord {
   inFlight: {
     tip: string; startedAt: string; files?: string[]; checks?: string[]; results?: Record<string, string[]>;
     step?: string; progress?: string; waitedMs?: number; seenAt?: string;
-    run?: { commit: string; input: string; directory: string }; newestFails?: Record<string, number>; smokeOff?: boolean; // GY-4960: cut with the shared smoke left out by the owner's gateSmoke=off, so the outcome says so however the setting stands when the batch settles
+    run?: { commit: string; input: string; directory: string }; smokeOff?: boolean; // GY-4960: cut with the shared smoke left out by the owner's gateSmoke=off, so the outcome says so however the setting stands when the batch settles
   } | null;
   lastOutcome: GateLastOutcome | null;
   attempt: { recuts: number; timeouts: number };
@@ -266,7 +266,6 @@ export type GateOutcome =
 
 class GateTimeout extends Error {}
 class SwitchTip extends Error { constructor(readonly tip: string) { super(tip); } }
-class BisectCapped extends Error { constructor(readonly checks: string[], readonly latest: string) { super(checks.join(', ')); } }
 
 function boundCases(record: Pick<GateRecord, 'merges'>, landings: readonly ServeLanding[]): { id: string; item: string }[] {
   const reverted = revertedShas(record);
@@ -469,19 +468,15 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
     if (!named) record.sweeps = pushBounded((record.sweeps ?? []).filter(sweep => sweep.tip !== tip), [{
       at: at(), tip, items: landings.flatMap(landing => landing.item ? [landing.item.key] : []), failed: confirmed.filter(check => check.startsWith('test:')).map(check => check.slice(5)),
     }], 20);
-    // GY-4337, GY-4934: re-check failing checks on newest main; end bisect after two confirmations without a culprit.
-    const checkedNewest = new Set<string>(), newestFails: Record<string, number> = { ...adopted?.newestFails };
+    // GY-4337: a check that passes on newest main switches the gate there. GY-5429: one still failing there means the culprit is still in main, so the bisect goes on to revert it.
+    const checkedNewest = new Set<string>();
     const checkNewestTip = async () => {
       const latest = (await ports.fetch()).toLowerCase();
       if (latest === tip || latest === verified || visitedTips.has(latest) || checkedNewest.has(latest)) return;
       checkedNewest.add(latest);
       const stillFailing = await inStep(`re-checking ${confirmed.join(', ')} on newest main ${short(latest)}`, () => run(latest, confirmed));
-      for (const check of stillFailing) newestFails[check] = (newestFails[check] ?? 0) + 1;
-      const capped = stillFailing.filter(check => newestFails[check]! >= 2);
-      if (stillFailing.length) { patchFlight({ newestFails: { ...newestFails } }); await ports.checkpoint?.(); }
-      ports.log?.(`Batch gate on ${short(tip)}: ${capped.length ? `${capped.join(', ')} still failed on newest main ${short(latest)} twice without a culprit; ending bisect` : stillFailing.length ? `${stillFailing.join(', ')} still failed on newest main ${short(latest)}; continuing bisect` : `${confirmed.join(', ')} passed on newest main ${short(latest)}; stopping bisect to verify ${short(latest)}`}`);
+      ports.log?.(`Batch gate on ${short(tip)}: ${stillFailing.length ? `${stillFailing.join(', ')} still failed on newest main ${short(latest)}; continuing bisect` : `${confirmed.join(', ')} passed on newest main ${short(latest)}; stopping bisect to verify ${short(latest)}`}`);
       if (!stillFailing.length) throw new SwitchTip(latest);
-      if (capped.length) throw new BisectCapped(capped, latest);
     };
     if (confirmed.length && !named) await checkNewestTip();
     if (confirmed.length && record.attempt.recuts >= 1) await probe(confirmed);
@@ -589,16 +584,6 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
     return { outcome: 'verified', tip, checks, flakes, knownRed, ...(knownFlaky.length ? { knownFlaky } : {}), ...(smokeOff ? { smokeOff: true } : {}) };
   } catch (error) {
     if (error instanceof SwitchTip) { record.inFlight = null; return gateFlight(ports, record, keepInFlight, error.tip, visitedTips); }
-    if (error instanceof BisectCapped) {
-      const lines: string[] = [];
-      for (const check of error.checks) {
-        if (check !== smokeProof) await exemptFlaky(check, `The batch gate's check ${check} failed on ${short(tip)} and still failed on newest main (${short(error.latest)}) twice without naming a culprit. The batch gate recorded it as flaky and ended the bisect.`);
-        lines.push(bisectCapLine(check, check === smokeProof ? null : record.filed?.[`flake:${check}`]?.item ?? null));
-      }
-      const reason = lines.join(' ');
-      record.held = { tip: error.latest, reason, at: at() };
-      return { outcome: 'held', tip: error.latest, reason };
-    }
     // GY-5284: a run on a kept culprit ran no batch of its own, so it keeps none to adopt: the next run starts with the revert again.
     if (error instanceof TrialHeatError && error.files.length && !named) {
       const rerunChecks = [...new Set(error.files.map(file => `test:${file}`))];

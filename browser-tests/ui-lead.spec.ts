@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { delimiter, join, resolve } from 'node:path';
 import { temporaryDirectory } from '../tests/helpers/temp-dirs';
 import { signInDatabase } from '../tests/helpers/sign-in-database';
-import { openLivePlane, signIn, signInWithLink } from './signed-in';
+import { openLivePlane, answered, signIn, signInWithLink } from './signed-in';
 import { boardFromStatus } from '../src/model/board';
 import { dashboardCounts } from '../src/model/dashboard-snapshot';
 import { serveXterm } from './xterm';
@@ -24,6 +24,7 @@ import { bootstrapGate, gateRecordPath, writeGateRecord } from '../src/batch-gat
 import { gitRunnerFor } from '../src/merge-writer/local-observation';
 import { gitRepo } from '../tests/helpers/git-repo';
 import { pointRepositoryRoot } from '../tests/helpers/repository-root';
+import { forgetFlow } from '../src/server/flow';
 
 // e2e:ui-lead — GY-4958 (Factory UI 6/7): the Lead page is four tabs — Conversation, Live session,
 // History and Product — with decisions, the latest update and the composer first, and held and
@@ -849,7 +850,8 @@ test('e2e:ui-lead — GY-5320: Lead Conversation shows compact Plan review summa
         expect(box.x, `${entry.label} starts on screen at ${viewport.width} px`).toBeGreaterThanOrEqual(0);
         expect(box.x + box.width, `${entry.label} ends on screen at ${viewport.width} px`).toBeLessThanOrEqual(viewport.width);
         const composer = (await page.locator('#lead-message').boundingBox())!;
-        expect(box.y, `${entry.label} does not overlap composer at ${viewport.width} px`).toBeGreaterThanOrEqual(composer.y + composer.height - 1);
+        // GY-5421: with no newer Lead decision the plan review is the latest update, above the composer; either way it never overlaps it.
+        expect(box.y + box.height <= composer.y + 1 || box.y >= composer.y + composer.height - 1, `${entry.label} does not overlap composer at ${viewport.width} px`).toBe(true);
         expect(await sideways(page), `${entry.label} collapsed no sideways scroll at ${viewport.width} px`).toBeLessThanOrEqual(0);
 
         await summary.click();
@@ -872,5 +874,110 @@ test('e2e:ui-lead — GY-5320: Lead Conversation shows compact Plan review summa
   } finally {
     await page.close();
     await close();
+  }
+});
+
+// ── GY-5425: the Lead page shows goal velocity ──
+// One line under the status line, from the flow's last 24 hours as `lead status flow` reads it: goal merges a day
+// and their chain lead time, beside the reactive-fix share of the day's merges. Real merges through the plane's own
+// commands and the merge writer's ledger: a fault repair with a goal and a merge with no goal count as neither; three
+// goal merges, one chain filed 5 h before it merged, read 3 merges/day, chains take 3 h, 1 of 5 merges a reactive fix.
+// The line follows a merge that lands while the page is open, with no reload, and a failed read keeps the last value
+// with its age instead of an error block.
+test('e2e:ui-lead — GY-5425: the Lead page shows goal velocity beside the reactive-fix share, follows a merge without a reload, and keeps its last value with its age on a failed read, at 1280 and 390 px', async ({ page, context }) => {
+  test.setTimeout(300_000);
+  const policy = repositoryPolicy();
+  setRepositoryPolicy({ ...policy, e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
+  const { url, engine, store, close } = await openLivePlane(context, 'ui_lead_goal_velocity');
+  const operator = { id: 'operator', role: 'admin', sessionKind: 'human' } as const, worker = { id: 'builder', role: 'worker' } as const;
+  const head = 'a'.repeat(40), base = 'b'.repeat(40), root = await temporaryDirectory('ui-lead-velocity');
+  // GY-5305: every instant comes from the plane's own database clock, the clock its flow and snapshots judge by; this spec reads no clock of its own.
+  const serverNow = async () => (await store.pool.query('SELECT clock_timestamp() AS now')).rows[0].now as Date;
+  let n = 0;
+  /** One merged item: filed, claimed, submitted, approved and recorded through the writer's ledger `mergedAgo` before `now`; filed `filedAgo` before it. */
+  const merge = async (now: number, input: Record<string, unknown>, mergedAgo: number, filedAgo?: number) => {
+    n += 1;
+    let item = await lifecycle(engine, operator, { type: 'feature', title: `Change ${n}`, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['e2e:fixture'] }], ...input },
+      { claim: worker, workspace: { path: await temporaryDirectory(`delivery-${n}`, root) }, submit: { pr: n } });
+    if (filedAgo !== undefined) await store.pool.query('UPDATE work_items SET document = document || $2::jsonb WHERE id = $1', [item.id, JSON.stringify({ createdAt: new Date(now - filedAgo).toISOString() })]);
+    item = await engine.observe(item.id, item.revision, itemObservation(item, head, base, { files: [], reviews: [{ reviewer: 'independent', sha: head, state: 'APPROVED' }] }));
+    return deliverThroughLedger(engine, item.id, String(n).repeat(40).slice(0, 40), new Date(now - mergedAgo).toISOString());
+  };
+  // The page's flow reads come from the live plane; 'aged' answers the real report as of three minutes earlier, 'fail' answers 500.
+  let flowRead: 'pass' | 'aged' | 'fail' = 'pass';
+  await page.route('**/flow', async (route: Route) => {
+    if (flowRead === 'fail') return route.fulfill({ status: 500, json: { error: 'down' } });
+    const response = await route.fetch({ url: `${url}/api/flow` });
+    if (flowRead !== 'aged') return route.fulfill({ response });
+    const report = await response.json();
+    await route.fulfill({ json: { ...report, asOf: new Date((await serverNow()).getTime() - 3 * minute).toISOString(), ageSeconds: 180 } });
+  });
+  const flowAnswered = () => answered(page, 'flow');
+  try {
+    await serveXterm(context);
+    await page.routeWebSocket(/\/api\/terminal/, () => {});
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signInWithLink(page, url, 'lead');
+    const conversation = page.getByRole('region', { name: 'Conversation with the Lead' });
+    const line = page.locator('[data-goal-velocity]');
+    await expect(conversation).toBeVisible(settled);
+    // A project with no merges: the line says so, not a blank or a zero.
+    await expect(line).toHaveText('No goal merges yet', { timeout: 20_000 });
+
+    const goal = 'Faster trials', now = (await serverNow()).getTime();
+    // Firefighting: a fault repair with a goal. Then a merge with no goal. Neither is goal work; the repair is the day's reactive fix.
+    await merge(now, { goal, faultKey: 'trial-host-fault' }, 30 * minute);
+    await merge(now, {}, 20 * minute);
+    // The chain's first item was filed 5 h ago and merged 2 h ago (3 h); the next on the chain merged 1 h ago (4 h); one merged as filed (0 h).
+    const first = await merge(now, { goal }, 2 * hour, 5 * hour);
+    await merge(now, { goal, dependencies: [first.key] }, hour);
+    await merge(now, { goal }, 0);
+    forgetFlow(engine.store); // the server reads flow at most once a minute; the page's own poll reads again
+    await expect(line, 'the line reads the day\'s merges').toHaveText('Goal work: 3 merges/day · 3 h chain lead time · 20% reactive fixes', { timeout: 30_000 });
+    // Whole, on screen, above the composer, at both widths, with no sideways scroll.
+    for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+      await page.setViewportSize(viewport);
+      const box = (await line.boundingBox())!;
+      expect(box.y, `goal velocity starts on screen at ${viewport.width} px`).toBeGreaterThanOrEqual(0);
+      expect(box.x, `goal velocity starts at the left at ${viewport.width} px`).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width, `goal velocity ends on screen at ${viewport.width} px`).toBeLessThanOrEqual(viewport.width);
+      expect(box.y + box.height, `goal velocity sits above the composer at ${viewport.width} px`).toBeLessThanOrEqual((await page.locator('#lead-message').boundingBox())!.y);
+      expect(await sideways(page), `goal velocity scrolls sideways at ${viewport.width} px`).toBeLessThanOrEqual(0);
+      mkdirSync(shots, { recursive: true });
+      await page.screenshot({ path: `${shots}/goal-velocity-${viewport.width}.png`, fullPage: true });
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // A merge lands while the page is open: a goal item filed 30 minutes ago merges now, so both figures move on the
+    // page's next read (the median of 0, 30, 180 and 240 minutes is 30), with no reload.
+    await merge((await serverNow()).getTime(), { goal }, 0, 30 * minute);
+    forgetFlow(engine.store);
+    await expect(line, 'the line follows a merge without a reload').toHaveText('Goal work: 4 merges/day · 30 min chain lead time · 17% reactive fixes', { timeout: 30_000 });
+
+    // A failed read keeps the last value and says how old it is, as an ordinary line, not an error block.
+    flowRead = 'aged'; await flowAnswered();
+    expect(await line.innerText(), 'a good read, however old, shows its value alone').not.toMatch(/ago$/);
+    flowRead = 'fail';
+    await expect(line, 'a failed read keeps the last value with its age').toHaveText(/^Goal work: 4 merges\/day · 30 min chain lead time · 17% reactive fixes · [34]m ago$/, { timeout: 30_000 });
+    await expect(conversation.locator('[role="alert"]'), 'a failed flow read raises no error block').toHaveCount(0);
+    expect(await line.getAttribute('role'), 'the line is not an alert').not.toBe('alert');
+    // The next good read drops the age.
+    flowRead = 'pass';
+    await expect(line, 'a good read drops the age').toHaveText('Goal work: 4 merges/day · 30 min chain lead time · 17% reactive fixes', { timeout: 30_000 });
+
+    // A first read that fails has no value to keep: one line says it is retrying, and the next read fills it in.
+    // Sign-in clears the hash and the Map is home, so the reload keeps the Lead in the address.
+    flowRead = 'fail';
+    await page.evaluate(() => { location.hash = 'lead'; });
+    await page.reload();
+    await expect(line, 'a failed first read').toHaveText('Goal merges could not be read; retrying.', { timeout: 20_000 });
+    expect(await page.locator('[role="alert"]:visible').count(), 'a failed first read raises no error block').toBe(0);
+    flowRead = 'pass';
+    await expect(line, 'the retry fills the line in').toHaveText('Goal work: 4 merges/day · 30 min chain lead time · 17% reactive fixes', { timeout: 30_000 });
+  } finally {
+    setRepositoryPolicy(policy);
+    await page.close();
+    await close();
+    await rm(root, { recursive: true, force: true });
   }
 });

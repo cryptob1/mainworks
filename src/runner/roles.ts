@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process';
 import { accessSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defaultPiModel, piRunner, piSmoke, runEnvironment, type SmokeResult } from './pi.js';
 import { headlessConfinementWrapper, launcherCoordinatorRoot, sessionConfinement } from '../master/launch.js';
 import { detectShellFailure } from '../master/runtime-prompt.js';
@@ -20,6 +21,8 @@ import { claimRunWatch, liveRun, runsDirectory, superviseRun, writeRunOwner, typ
 import { evidencePayloadSchema, mainworksTools, piRuntimeSchema, type EvidencePayload } from './payloads.js';
 import { runRecord, type RunOptions, type RunRecord, type RunResult, type Runner } from './types.js';
 import { parseProbeFailure } from '../model/account-quota.js';
+
+const defaultCliPath = fileURLToPath(new URL('../../bin/graphyard.mjs', import.meta.url));
 
 /**
  * The coordinator confinement of every headless run (GY-888), as the runner's `confine` option:
@@ -268,7 +271,7 @@ const shellCheckRequest = `Run the shell command echo "$${shellCheckVariable}" a
 /** GY-5186: whether a shell check failed on the runtime's shell: it named the sandbox's own error, or answered without running the command. */
 const shellDidNotStart = (nonce: string | null, text: string, answered: boolean, failure: boolean, answeredCleanly: boolean): { shellFailed?: boolean } =>
   nonce && !answered && !failure && (answeredCleanly || !!detectShellFailure(text)) ? { shellFailed: true } : {};
-export async function smokeRegistryAccount(account: FleetLaunchAccount, options: { cwd?: string; timeoutMs?: number; command?: string; commandArgs?: string[]; shell?: boolean; coordinatorRoot?: string | null } = {}): Promise<SmokeResult> {
+export async function smokeRegistryAccount(account: FleetLaunchAccount, options: { cwd?: string; timeoutMs?: number; command?: string; commandArgs?: string[]; shell?: boolean; coordinatorRoot?: string | null; cliPath?: string } = {}): Promise<SmokeResult> {
   if (options.shell && (account.kind === 'agy' || account.kind === 'pi')) return { ok: false, error: `the ${account.kind} live check runs no shell command` };
   if (account.kind === 'agy') return agySmoke(account, options);
   const launch = registryHeadlessLaunch({ ...account, fleet: { ...account.fleet, policy: undefined } });
@@ -287,12 +290,15 @@ export async function smokeRegistryAccount(account: FleetLaunchAccount, options:
       // GY-3749: Cursor's check trusts the folder as its sessions do (the recipe's flags), from the install's checkout.
       const cursor = account.kind === 'cursor';
       const args = withModel(account.kind, cursor ? launchPlan('cursor', 'auto', launch.args).args : launch.args, account.fleet.contract, account.fleet.modelId);
-      let wrapper: readonly string[] = [];
+      // GY-5435: borrow through the lease like every other local session, so the check is not counted outside it.
+      const lease = account.loginHome ? loginHomeRunPrefix({ ...account.loginHome, cliPath: options.cliPath ?? defaultCliPath }) : [];
+      let confinement: readonly string[] = [];
       if (scratch) {
-        try { wrapper = (await sessionConfinement(account.kind, args, { directory: scratch.work, cwd: scratch.work, environment: launch.environment, secretsBus: null }, options.coordinatorRoot))?.wrapper ?? []; }
+        try { confinement = (await sessionConfinement(account.kind, args, { directory: scratch.work, cwd: scratch.work, environment: launch.environment, secretsBus: null }, options.coordinatorRoot))?.wrapper ?? []; }
         catch (error) { return { ok: false, error: error instanceof Error ? error.message : String(error) }; }
       }
-      const [command, ...argv] = await headlessArgv({ kind: account.kind, args: wrapper.length ? confinedRuntimeArgs(account.kind, args) : args, contract: account.fleet.contract }, nonce ? shellCheckRequest : 'Reply with the single word OK.', env);
+      const wrapper = [...lease, ...confinement];
+      const [command, ...argv] = await headlessArgv({ kind: account.kind, args: confinement.length ? confinedRuntimeArgs(account.kind, args) : args, contract: account.fleet.contract }, nonce ? shellCheckRequest : 'Reply with the single word OK.', env);
       // GY-3819 / GY-3823: OpenCode's log carries the provider's answer its own error event may leave out.
       const logs = account.kind === 'opencode' && !account.fleet.contract.headlessArgs
         ? await acceptedFlags(options.command ?? command!, ['run'], ['--print-logs'], env)

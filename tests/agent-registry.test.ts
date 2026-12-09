@@ -695,28 +695,29 @@ test('unit:settled-sessions-end-without-a-launch — the loop\'s registry read s
   } finally { await fleet.cleanup(); }
 });
 
-test('integration:reviewer-provider-diversity — the select route reads the implementer\'s provider from the retained worker session, else the ledger\'s selected events, and records the reviewer choice', async () => {
+test('integration:reviewer-ignores-implementer-provider — the select route passes over only the account that built the item, read from the retained worker session, else the ledger\'s selected events, and otherwise takes the first eligible reviewer account, on the implementer\'s provider too', async () => {
   await reset();
   await ok('agent-registry/apply', operator, registryApplyFixture({ models: [{ name: 'opus', provider: 'anthropic' }, { name: 'gpt', provider: 'openai' }], host: HOST,
-    accounts: [{ name: 'codex-r', model: 'gpt' }, 'claude-r'], roles: { worker: { accounts: ['codex-r'], concurrency: 5 }, reviewer: 5 } }));
+    accounts: [{ name: 'claude-w', model: 'opus' }, { name: 'claude-r', model: 'opus' }, { name: 'codex-r', model: 'gpt' }],
+    roles: { worker: { accounts: ['claude-w'], concurrency: 5 }, reviewer: { accounts: ['claude-w', 'claude-r', 'codex-r'], concurrency: 5 } } }));
   const select = (role: string, work: string) => ok('agent-registry/select', coordinator, { role, host: HOST, work, principal: role === 'worker' ? 'implementer' : null, observations: [] });
 
-  // A retained worker session on openai: the reviewer passes over codex-r for claude-r.
-  assert.equal((await select('worker', 'GY-7001')).session.account, 'codex-r');
+  // A worker session the registry retains, ended as a finished build's is: the review passes over claude-w alone and takes claude-r, on the implementer's provider.
+  const built = await select('worker', 'GY-7001');
+  assert.equal(built.session.account, 'claude-w');
+  await ok(`agent-registry/sessions/${built.session.id}/end`, coordinator, { reason: 'the build finished' });
   const review = await select('reviewer', 'GY-7001');
   assert.equal(review.session.account, 'claude-r');
-  assert.deepEqual(review.session.skipped, [{ account: 'codex-r', reason: "codex-r shares the implementer's provider openai on GY-7001" }]);
-  assert.match(review.session.reason, /claude-r is the first eligible account for reviewer \(preference 2 of 2; .*\) on provider anthropic, not the implementer's openai/);
+  assert.deepEqual(review.session.skipped, [{ account: 'claude-w', reason: 'claude-w built GY-7001' }]);
+  assert.equal(review.session.reason, 'claude-r is the first eligible account for reviewer (preference 2 of 3; 1 of 5 concurrent) — passed over claude-w built GY-7001');
 
   // A worker session the registry no longer retains is read from the ledger's agent-registry.selected events.
-  const current = await readRegistry(store.pool);
-  const ledgerSession = { id: randomUUID(), role: 'worker', account: 'codex-r', runtime: 'codex', model: 'gpt', host: HOST, work: 'GY-7002', principal: 'implementer', selectedAt: new Date().toISOString(), selectedBy: 'master', reason: 'earlier', skipped: [], endedAt: null, endReason: null };
-  await store.pool.query('INSERT INTO events(work_id,actor,kind,payload) VALUES(NULL,$1,$2,$3)', ['master', 'agent-registry.selected', JSON.stringify({ change: { session: ledgerSession }, registry: current })]);
-  assert.equal((await select('reviewer', 'GY-7002')).session.account, 'claude-r');
-
-  // An implementer provider that is unknown chooses exactly as before.
-  const unknown = await select('reviewer', 'GY-7003');
-  assert.equal(unknown.session.account, 'codex-r'); assert.deepEqual(unknown.session.skipped, []);
+  const ledgerSession = { id: randomUUID(), role: 'worker', account: 'claude-w', runtime: 'claude', model: 'opus', host: HOST, work: 'GY-7002', principal: 'implementer', selectedAt: new Date().toISOString(), selectedBy: 'master', reason: 'earlier', skipped: [], endedAt: null, endReason: null };
+  await store.pool.query('INSERT INTO events(work_id,actor,kind,payload) VALUES(NULL,$1,$2,$3)', ['master', 'agent-registry.selected', JSON.stringify({ change: { session: ledgerSession } })]);
+  await ok(`agent-registry/sessions/${review.session.id}/end`, coordinator, { reason: 'fixture completed' });
+  const earlier = await select('reviewer', 'GY-7002');
+  assert.equal(earlier.session.account, 'claude-r', 'codex-r, on another provider, is not preferred');
+  assert.deepEqual(earlier.session.skipped, [{ account: 'claude-w', reason: 'claude-w built GY-7002' }]);
 });
 
 // Both proofs traverse HTTP registry selection, worker dispatch, and the loop's master-wake decision.
