@@ -19,7 +19,8 @@ import {
 import { startLoginHomeServer } from '../src/login-home-service.js';
 import { runRemoteSession } from '../src/remote-session.js';
 import { defaultChildRun, type ChildRun } from '../src/child-runner.js';
-import { alignLoopUnit, deployUnitText, loopUnitText } from '../src/install/loop-unit.js';
+import { alignLoopUnit } from '../src/install/loop-unit.js';
+import { deployUnitText, loopUnitText } from '../src/install/loop-unit-files.js';
 import { workerLaunchHealth } from '../src/daemon/worker-launch-health.js';
 import { runCycle } from '../src/daemon/cycle.js';
 import { emptyDaemonState } from '../src/daemon/state.js';

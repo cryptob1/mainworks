@@ -20,7 +20,7 @@ import { upDependenciesFixture } from './helpers/up-dependencies-fixture.js';
  * path holds a space is the CLI's, which the unit's ExecStart quotes.
  */
 // Loaded inside the test, so a tree without them fails as a test case, not at load.
-const supervisor = () => import('../src/install/loop-unit.js');
+const supervisor = () => import('../src/install/loop-unit-files.js');
 
 const SERVER = 'http://127.0.0.1:4310';
 const COMMIT = 'a'.repeat(40), OLD_COMMIT = 'b'.repeat(40), REPO_COMMIT = 'c'.repeat(40);

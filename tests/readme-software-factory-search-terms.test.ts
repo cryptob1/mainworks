@@ -34,5 +34,5 @@ test('unit:readme-software-factory-search-terms — README opening, headings and
     'software factory', 'ai software factory', 'multi-agent', 'autonomous coding agents', 'devops']) {
     assert.ok(manifest.keywords.includes(keyword), `package.json keywords include ${keyword}`);
   }
-  assert.equal(manifest.homepage, 'https://github.com/cryptob1/graphyard#readme');
+  assert.equal(manifest.homepage, 'https://github.com/cryptob1/mainworks#readme');
 });
