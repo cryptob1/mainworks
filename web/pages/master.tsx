@@ -110,10 +110,10 @@ export function planReviewSummary(cause: string): string {
   const lines = cause.split('\n').map(line => line.trim()).filter(Boolean);
   if (!lines.length) return 'Plan reviewed';
   const summarize = (line: string) => {
-    const done = /^Goal "([^"]+)" is done\b/.exec(line);
-    if (done) return `Goal "${done[1]}" finished`;
-    const stalled = /^Goal "([^"]+)" has (\d+) open item\(s\) and none could move\b/.exec(line);
-    if (stalled) return `Goal "${stalled[1]}" stalled (${stalled[2]} open)`;
+    const done = /^(?:Milestone|Goal) "([^"]+)" is done\b/.exec(line);
+    if (done) return `Milestone "${done[1]}" finished`;
+    const stalled = /^(?:Milestone|Goal) "([^"]+)" has (\d+) open item\(s\) and none could move\b/.exec(line);
+    if (stalled) return `Milestone "${stalled[1]}" stalled (${stalled[2]} open)`;
     const reactive = /^Reactive fixes are (\d+) of (\d+) merges in the last 24 hours \((\d+)%/.exec(line);
     if (reactive) return `Reactive fixes ${reactive[3]}% (${reactive[1]} of ${reactive[2]})`;
     const first = line.split(/\. Review the plan:|\.\s+/)[0]!.replace(/\.$/, '').trim();

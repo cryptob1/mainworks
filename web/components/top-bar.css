@@ -55,7 +55,8 @@ header.main-top-bar{height:auto;min-height:60px;display:flex;flex-wrap:wrap;alig
 header.main-top-bar{height:48px;min-height:0;flex-wrap:nowrap;gap:12px;padding:0 24px}
 header.main-top-bar .brand-mark{width:26px;height:26px}
 header.main-top-bar .brand-name{font-size:18px}
-.repo-pill{display:inline-flex;align-items:center;gap:8px;min-width:0;flex:0 1 auto;max-width:240px;height:30px;padding:0 10px;border:1px solid var(--border);border-radius:999px;background:var(--raised);font-size:var(--type-small)}
+/* GY-5541: the pill holds the whole repository name wherever the bar has room; it alone trims, first, when the bar is full. */
+.repo-pill{display:inline-flex;align-items:center;gap:8px;min-width:0;flex:0 1000 auto;height:30px;padding:0 10px;border:1px solid var(--border);border-radius:999px;background:var(--raised);font-size:var(--type-small)}
 .repo-pill .project-name{font-size:var(--type-small);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;overflow-wrap:normal;min-width:0}
 .repo-pill .project-emblem{width:16px;height:16px;margin-right:6px;vertical-align:-3px}
 .repo-sha{color:var(--text-2);flex-shrink:0}
@@ -108,10 +109,13 @@ header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);c
 /* GY-5369: from 651 to 1439 px (phones keep their own wrapped bar below) the bar tightens so the status pill keeps its whole text — three-digit counts and the Caretaker line — on one row;
    the repository name trims first (its pill's title holds it whole). */
 @media(min-width:651px) and (max-width:1439px){
-  header.main-top-bar{gap:8px;padding:0 16px}
-  header.main-top-bar .repo-pill{flex:0 1000 auto;min-width:120px;max-width:200px}
+  /* GY-5541: 6 px gaps leave a full day's bar (Delegate milestone included) room for the whole repository name at 1280 px. */
+  header.main-top-bar{gap:6px;padding:0 16px}
+  header.main-top-bar .repo-pill{min-width:120px}
   header.main-top-bar .caretaker-pill,header.main-top-bar .open-app,header.main-top-bar .pause-team-btn,header.main-top-bar .delegate-goal{padding:0 10px}
   header.main-top-bar .palette-button{padding:2px 6px}
+  /* GY-5541: the button reads '＋ Delegate' (its name and the form it opens keep 'milestone'), so the repository name keeps its room. */
+  header.main-top-bar .delegate-what{display:none}
 }
 /* Flex shrinks every shrinkable item at once, so even a subpixel share clips the pill's figures to an ellipsis ('137 merg…'):
    where the bar has room the pill holds its width and only the repository name gives way. */

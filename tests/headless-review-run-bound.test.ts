@@ -12,8 +12,8 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 // the loop launched a second reviewer from scratch and the review gate waited on it.
 test('unit:sre-fault-pinned — a headless review run is bounded by the reviewer session allowance, not the 25-minute headless bound', { timeout: 60_000 }, async () => {
   // The stub runtime must be executable, so its directory sits under the checkout, not a noexec tmpdir.
-  await mkdir(join(process.cwd(), '.graphyard'), { recursive: true });
-  const scratch = await temporaryDirectory('gy-5547-review-bound', join(process.cwd(), '.graphyard'));
+  await mkdir(join(process.cwd(), '.mainworks'), { recursive: true });
+  const scratch = await temporaryDirectory('gy-5547-review-bound', join(process.cwd(), '.mainworks'));
   const [bin, directory, root] = [join(scratch, 'bin'), join(scratch, 'checkout'), join(scratch, 'root')];
   for (const path of [bin, directory, root]) await mkdir(path, { recursive: true });
   await writeFile(join(bin, 'opencode'), '#!/bin/sh\necho \'{"verdict":"approve"}\'\n', { mode: 0o755 });
