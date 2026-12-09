@@ -1040,6 +1040,12 @@ test('e2e:ui-goals — GY-5427: goal page Target shows its own recorded outcome 
     const older = await file('Show Queued → Test merge per-item trials', olderWhy);
     const anchor = await file(goal, firstOutcome);
     await deliver(older, merge1, earlier);
+    // A goal review is recorded, then the anchor's outcome is revised through the requirements route (a delivered item
+    // is immutable, so it is revised before its merge), then the anchor merges: the review predates the outcome.
+    await recordReview(anchor, [older.key, anchor.key]);
+    const document = await (await call('test-human-operator', `work/${anchor.key}`)).json() as { policyRevision: number };
+    const revised = await call('test-human-operator', `work/${anchor.id}/requirements`, { why: updatedOutcome, criteria: [{ id: 'AC-1', text: 'Every page reads the goal velocity it states', proofs: ['e2e:ui-goals'] }], expectedPolicyRevision: document.policyRevision, dependencies: [], exclusiveResources: [], reason: 'The goal is about velocity' });
+    expect(revised.status, await revised.clone().text()).toBe(200);
     await deliver(anchor, serving, ago);
 
     const openGoal = async () => {
@@ -1059,36 +1065,22 @@ test('e2e:ui-goals — GY-5427: goal page Target shows its own recorded outcome 
       await expect(page.getByRole('region', { name: section === 'Open goals' ? 'Delivered goals' : 'Open goals', exact: true }).locator(`.goal-row[data-goal="${goal}"]`)).toHaveCount(0);
     };
 
-    // Before any goal review: Target is the goal's own outcome (not the older item's why) and Outcome check is Not yet reviewed.
+    // The outcome changed after its review: Target is the goal's own new outcome (not the older item's why, nor the
+    // outcome the review judged), and Outcome check reads Not yet reviewed.
     await signInWithLink(page, url, 'goals');
     await expect(header(page)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
     await page.locator(`.goal-row[data-goal="${goal}"]`).click();
     await expect(page.locator('main.main h1')).toHaveText(goal, { timeout: 15_000 });
-    await expect(facts).toContainText(firstOutcome);
-    await expect(facts).not.toContainText(olderWhy);
-    await expect(facts.locator('[data-fact="verified"]')).toHaveText('2 of 2 changes', { timeout: 15_000 });
-    await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Not yet reviewed');
-
-    // A passing goal review taken after the outcome was filed: Outcome check reads Met, and the goal is delivered.
-    await recordReview(anchor, [older.key, anchor.key]);
-    await openGoal();
-    await expect(facts).toContainText(firstOutcome);
-    await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Met');
-    await listedUnder('Delivered goals');
-
-    // The outcome changes through the real requirements revision: Target shows it, and the review taken before it no longer counts.
-    const document = await (await call('test-human-operator', `work/${anchor.key}`)).json() as { policyRevision: number };
-    const revised = await call('test-human-operator', `work/${anchor.id}/requirements`, { why: updatedOutcome, criteria: [], expectedPolicyRevision: document.policyRevision, dependencies: [], exclusiveResources: [], reason: 'The goal is about velocity' });
-    expect(revised.status, await revised.clone().text()).toBe(200);
-    await openGoal();
     await expect(facts).toContainText(updatedOutcome);
+    await expect(facts).not.toContainText(olderWhy);
     await expect(facts).not.toContainText(firstOutcome);
+    await expect(facts.locator('[data-fact="verified"]')).toHaveText('2 of 2 changes', { timeout: 15_000 });
     await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Not yet reviewed');
     await expect(page.locator('[data-fact="goal-review"]')).toHaveText('Its last review judged an earlier outcome');
     await expect(page.getByText('Not yet reviewed', { exact: true })).toHaveCount(1);
     await listedUnder('Open goals');
 
-    // The next goal review, taken after the outcome changed: Outcome check reads Met again.
+    // The next goal review, taken after the outcome changed: Outcome check reads Met, and the goal is delivered.
     await recordReview(anchor, [older.key, anchor.key]);
     await openGoal();
     await expect(facts).toContainText(updatedOutcome);
