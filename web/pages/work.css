@@ -57,17 +57,17 @@
 /* GY-3600, GY-4763, GY-5361: Work is one compact toolbar row over a high-density single-line desktop table (2-line cards on <=650px). */
 .work-console .page-heading{margin:8px 0 8px}
 .work-console .page-heading h1{font-size:22px;margin:0 0 2px;line-height:1.2}
-.work-toolbar{display:flex;align-items:center;gap:8px;margin:0 0 8px;flex-wrap:nowrap;min-width:0}
+/* One row from 1140 px up; narrower windows wrap rather than scroll sideways. */
+.work-toolbar{display:flex;align-items:center;gap:8px;margin:0 0 8px;flex-wrap:wrap;min-width:0}
 .work-filters{display:flex;align-items:center;flex-wrap:nowrap;gap:4px;margin:0;flex:0 0 auto}
 .work-filters .chip{padding:3px 8px;font-size:12px;white-space:nowrap}
 .work-filters .chip .count{margin-left:4px;padding:1px 5px;font-size:10px}
 /* 240 px inside its border: room for the whole placeholder (GY-4955). */
 .work-search{margin:0;flex:0 0 242px}
 .work-search input{width:100%;height:28px;padding:3px 10px;font-size:12px}
-.goal-filters{display:flex;align-items:center;flex-wrap:nowrap;gap:4px;margin:0;flex:1 1 auto;min-width:0;overflow:hidden}
+.goal-filters{display:flex;align-items:center;flex-wrap:nowrap;gap:4px;margin:0;flex:1 1 0;min-width:160px;overflow:hidden}
 .goal-filters .goal-more{order:1}
 .goal-filters .overflow{order:2;visibility:hidden}
-.work-toolbar:has(.goal-filters.open){flex-wrap:wrap}
 .goal-filters.open{flex:1 1 100%;flex-wrap:wrap;overflow:visible}
 .goal-chip{font-size:11px;padding:3px 8px;white-space:nowrap;flex:0 0 auto}
 .goal-chip .count{margin-left:4px;padding:1px 5px;font-size:10px}
@@ -99,7 +99,6 @@
 .sessions-table.work-table .status-age.overdue::before{content:'▲ ';font-size:9px;vertical-align:1px}
 .sessions-table.work-table code{display:inline;margin:0;padding:1px 5px}
 @media(max-width:650px){
-  .work-toolbar{flex-wrap:wrap}
   .work-filters{flex:1 1 100%;min-width:0;flex-wrap:wrap}
   .work-search{flex:1 1 100%;min-width:0}
   .goal-filters{flex:1 1 100%;min-width:0;flex-wrap:wrap;overflow:visible}
