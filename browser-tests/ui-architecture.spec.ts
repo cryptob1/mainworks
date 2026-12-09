@@ -13,7 +13,7 @@ import { makeRevisions } from '../fixtures/architecture-world/make-revisions.mjs
 import { openLivePlane, signIn, signInWithLink } from './signed-in';
 import { withoutWebGL } from './map-scene';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
-import { mapFocus, mapHash } from '../web/pages/map';
+import { mapFocus, mapHash } from '../web/pages/map-labels';
 import { account, architectureWorld, source } from './architecture-world';
 import { checkBuilderList } from './builder-ui-preflight';
 
