@@ -436,7 +436,7 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
   const unread = !status;
   const { faults, minutesAgo } = unread ? { faults: [] as CaretakerFault[], minutesAgo: 0 } : caretakerSummary(status, work, now);
   const checking = unread && dashboard.connected;
-  // GY-5426: until the flow's first read answers — slow over a real ledger — the pill keeps the snapshot's figures in the headline's place, never a Reading line.
+  // GY-5426: until /api/flow has a report — its first computation over a real ledger is slow — the pill keeps the snapshot's figures in the headline's place, never a Reading line.
   const pace = useGoalPace(dashboard.api, dashboard.counts), paceWords = pace === 'loading' ? null : goalPaceWords(pace, now);
 
   const go = (section: Section) => goTo(dashboard, section);
@@ -472,7 +472,7 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
     {/* GY-5436: the same list opens with no fault too. It leads with the faults the Caretaker filed to Mainworks in the last 24 h and where each went, under its heading. */}
     <div key={view} className={checking ? 'caretaker-pill ok' : faults.length > 0 || !dashboard.connected ? 'caretaker-pill faults' : 'caretaker-pill ok'} data-caretaker-faults={unread ? undefined : faults.length} title={unread ? 'Waiting for the first health report' : [!dashboard.connected && 'Offline · retrying', faults[0]?.summary ?? 'Last health pass found no faults'].filter(Boolean).join(' · ')}>
       {/* GY-5426: the pill leads with goal velocity and the reactive share; agents, checks and today's merges open beneath it. Home's own strip carries those.
-          Until the flow's first read answers — slow over a real ledger — the snapshot's figures stand in the headline's place, never a Reading line. */}
+          Until /api/flow has a report — its first computation over a real ledger is slow — the snapshot's figures stand in the headline's place, never a Reading line. */}
       {paceWords === null
         ? (view !== 'home' || selected) && <><ActivityStrip counts={dashboard.counts} work={work} observedAt={observedAt} status={status} onWork={view === 'work' && !selected}/><span className="pill-sep" aria-hidden="true">·</span></>
         : <>
