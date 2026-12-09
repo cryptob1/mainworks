@@ -9,8 +9,9 @@
 .delivery-branch-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; min-width: 0; }
 .delivery-branch-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .delivery-branch-meta strong { font-size: 14px; }
-.delivery-branch-status { font-size: 12px; color: var(--muted, inherit); overflow-wrap: anywhere; }
-.delivery-branch-problem { font-size: 12px; color: var(--danger, inherit); overflow-wrap: anywhere; }
+.delivery-branch-status { font-size: 12px; color: var(--text-2); overflow-wrap: anywhere; }
+.delivery-branch-status code { display: inline; margin: 0; padding: 0 4px; }
+.delivery-branch-problem { font-size: 12px; color: var(--blocked); overflow-wrap: anywhere; }
 .delivery-branch-link { font-size: 13px; overflow-wrap: anywhere; text-align: right; max-width: 100%; }
 .delivery-row { border-bottom: 1px solid var(--border); padding: 12px 0; min-width: 0; overflow-wrap: anywhere; }
 .delivery-row > summary { display: flex; justify-content: space-between; align-items: center; gap: 12px; cursor: pointer; min-height: 36px; }

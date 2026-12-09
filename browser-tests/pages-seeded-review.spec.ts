@@ -429,6 +429,10 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(row).toBeVisible();
       await expect(row).toContainText(entry.branch);
       await expect(row).toContainText(entry.commit.slice(0, 8));
+      const status = row.locator('.delivery-branch-status');
+      await expect(status.locator('code'), `${entry.branch} SHA sits inline in its status line at ${viewport.width} px`).toHaveCSS('display', 'inline');
+      const statusLines = await status.evaluate((el) => el.getClientRects().length);
+      expect(statusLines, `${entry.branch} status reads on one line at ${viewport.width} px`).toBe(1);
       const link = row.getByRole('link');
       await expect(link).toHaveAttribute('href', entry.url);
       const rowBox = (await row.boundingBox())!;
