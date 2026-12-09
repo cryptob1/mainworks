@@ -1,5 +1,5 @@
 import { legacyName } from '../../bin/legacy-names.mjs';
-// Concern: the master loop's own supervisor unit — unit text, installLoopSupervisor, alignLoopUnit,
+// Concern: the master loop's own supervisor unit — installLoopSupervisor, alignLoopUnit (unit text and repointing: loop-unit-files.ts),
 // the durable-checkout preflight and test home guard — and, from inside the running loop, detecting
 // that unit and telling a self-restart that succeeded from one that failed (GY-916).
 import { randomUUID } from 'node:crypto';
