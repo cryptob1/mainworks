@@ -115,6 +115,10 @@ export const zaiRateLimitHoldMs = 15 * 60_000;
 const claudeLimitNotice = /\bYou.ve (?:hit|reached) your (session|Fable|usage) limit\b/i;
 /** A session or usage limit whose notice names no readable reset holds its account one window past the 5-hour one (GY-2962). */
 export const claudeSessionLimitHoldMs = 6 * 3_600_000;
+/** OpenCode's free-model allowance (`Free usage limit reached`, `429 FreeUsageLimitError`, GY-3302). */
+export const opencodeFreeUsageNotice = /\bfree usage limit reached\b|\bFreeUsageLimitError\b/i;
+/** A free-usage notice that names no reset holds its account 6 hours (GY-5571): 30 minutes relaunched Builders onto a spent account. */
+export const opencodeFreeUsageHoldMs = 6 * 3_600_000;
 /** The next 08:00 local: when a Fable limit that names no reset is held until (GY-2962). */
 const nextEightLocal = (now: number): string => {
   const local = new Date(now);
@@ -125,13 +129,14 @@ const nextEightLocal = (now: number): string => {
 /**
  * The reset a limit signal carries: the one its notice names, else the wording's own default —
  * the 429 envelope's 15 minutes (GY-2943), Claude's session and usage wordings' 6 hours and the
- * Fable wording's next 08:00 local (GY-2962). Every other notice that names no reset stays
+ * Fable wording's next 08:00 local (GY-2962), and OpenCode's free-usage wording's 6 hours (GY-5571). Every other notice that names no reset stays
  * unknown, so its account is held by the bounded unknown-reset window instead of a guess this
  * parser did not read (GY-2943).
  */
 export const limitSignalReset = (notice: string, resetsAt: string | null, now: number): string | null => {
   if (resetsAt) return resetsAt;
   if (zaiRateLimitEnvelope.test(notice)) return new Date(now + zaiRateLimitHoldMs).toISOString();
+  if (opencodeFreeUsageNotice.test(notice)) return new Date(now + opencodeFreeUsageHoldMs).toISOString();
   const claude = claudeLimitNotice.exec(notice);
   return claude ? (claude[1].toLowerCase() === 'fable' ? nextEightLocal(now) : new Date(now + claudeSessionLimitHoldMs).toISOString()) : null;
 };
