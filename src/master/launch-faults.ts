@@ -56,7 +56,8 @@ export function classifyRemoteLaunchFault(output: string): RemoteLaunchFault | n
   if (runtimeSessionId(output) || output.includes('\u001emainworks-started')) return null;
   const cleaned = output
     .split('\n')
-    .filter(line => !/^Preparing \S+: sending this commit and any test image it lacks\s*$/.test(line.trim()))
+    // GY-5513: a commit bundle the Lead could not make is the Lead's step, not the host's.
+    .filter(line => !/^Preparing \S+: sending this commit and any test image it lacks\s*$|^could not bundle the commits of /.test(line.trim()))
     .join('\n')
     .trim();
   if (!cleaned) return null;

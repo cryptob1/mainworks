@@ -205,7 +205,7 @@ async function smokeNewPiWorkers(host: string, registry: AgentRegistry, added: s
 
 /**
  * `mainworks master workers [N]` (GY-3285): the one knob for how many workers the install runs. N is
- * the worker role's concurrency — sessions per account — so the install runs its accounts times N;
+ * the worker role's concurrency — sessions per account without its own maxSessions;
  * the loop adds the worker identities and profiles itself. Without N it reports the limit.
  */
 export async function workersCommand(args: string[], api: RegistryCommandApi) {
@@ -216,9 +216,10 @@ export async function workersCommand(args: string[], api: RegistryCommandApi) {
   if (!Number.isInteger(concurrency) || concurrency < 0) throw new Error('Use master workers N, the worker sessions each account of the worker role runs at once');
   if (concurrency !== role.concurrency) await api.write('agent-registry/roles', { role: { name: 'worker', accounts: role.accounts, concurrency, ...(role.policy ? { policy: role.policy } : {}) }, reason: `master workers ${concurrency}` });
   // GY-3730: only accounts a worker launch can start are capacity; the rest are named on the same line.
-  const { launchable, unlaunchable } = workerAccounts(current), allowed = roleLimit({ ...role, accounts: launchable, concurrency });
+  const { launchable, unlaunchable } = workerAccounts(current), allowed = roleLimit({ ...role, accounts: launchable, concurrency }, current.accounts);
+  const own = current.accounts.filter(account => launchable.includes(account.name) && account.maxSessions != null);
   return { allowed, accounts: launchable, unlaunchable, perAccount: concurrency,
-    line: [`${allowed} workers allowed: ${launchable.length} account${launchable.length === 1 ? '' : 's'} × ${concurrency} each; master status shows workers running/allowed.`, unlaunchable.length ? `${unlaunchableLine(unlaunchable)} ${unlaunchableNext}.` : null].filter(Boolean).join(' ') };
+    line: [`${allowed} workers allowed: ${launchable.length} account${launchable.length === 1 ? '' : 's'} × ${concurrency} each${own.length ? `, ${own.map(account => `${account.name} ${account.maxSessions}`).join(', ')}` : ''}; master status shows workers running/allowed.`, unlaunchable.length ? `${unlaunchableLine(unlaunchable)} ${unlaunchableNext}.` : null].filter(Boolean).join(' ') };
 }
 
 /**

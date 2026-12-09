@@ -22,11 +22,13 @@ import { prepareSessionHarness } from './master/harness.js';
 import { defaultReviewerProfile, runtimeLoginHomes, selectReviewerProfile, sessionAgentName, type MasterConfig, type ReviewerProfile } from './master/profiles.js';
 import { credentialMaskFor, insideMasterConfinement, reviewerCredentialDirectory } from './master/confinement.js';
 import { moveOffLoggedOutAccount } from './master/logged-out.js';
-import { withVerificationPath } from './master/verification-slots.js';
+import { tryTakeHeavySlot, withVerificationPath, type HeldSlot } from './master/verification-slots.js';
+import { projectVariable, slotsDirectoryVariable } from './master/verification-budget.js';
+import { setting } from './setting.js';
 import { findingLocation } from './review-cap.js';
 import { postReview, writeReviewBinding } from './review-post.js';
 import { defaultHeadlessExec, liveSessionHosts, startHeadlessSession, type HeadlessExec, type HeadlessSession } from './headless-session.js';
-import { liveRun } from './runner/registry.js';
+import { liveRun, whilePreparing } from './runner/registry.js';
 import type { FleetProbe } from './fleet.js';
 import { implementerIdentities, type Work } from './model.js';
 import { removeSessionCheckout, type FilesystemProbe } from './install/worktree-root.js';
@@ -35,11 +37,11 @@ import { namedPaths } from './model/documentation-glob.js';
 import { readProjectMemory } from './project-memory.js';
 import { reviewLaunchKind } from './model/post-merge-review.js';
 import { servingReport } from './deploy-watch.js';
-import { serveReviewHead } from './review-serve.js';
+import { serveReviewHead, ServeTurnTakenError } from './review-serve.js';
 import { runEnvironment } from './runner/pi.js';
 import { provisionBrowserTool } from './browser-tool.js';
 import { endRegistrySessionById } from './master/registry-slot.js';
-import { remoteSessionHost } from './remote-session.js';
+import { remoteRuntimes, remoteSessionHost } from './remote-session.js';
 import { freePort } from './serve-app.js';
 import { containedStepOf, type ContainedStepInput } from './model/contained-step.js';
 import { postContainedStepFailure } from './contained-failure-client.js';
@@ -162,7 +164,8 @@ export async function launchReview(root: string, work: Work, profileName: string
   if (reservation.replacedSession) await (dependencies.probe?.registry ? dependencies.probe.registry.end(reservation.replacedSession, 'replaced by master review: the reviewer session was not live') : endRegistrySessionById(config, reservation.replacedSession, 'replaced by master review: the reviewer session was not live')).catch(() => {});
   const release = () => updateReviewLedger(root, ledger => { ledger.reviews = ledger.reviews.filter(entry => entry.id !== id); }).catch(() => {});
 
-  try {
+  // GY-5512: until its run starts, the launch reads as a live session under its name (a product review builds and captures its head first).
+  try { return await whilePreparing(agentName, profile.kind ?? 'claude', async () => {
     await holdRepeatedLimitAccount(config, work, now().getTime(), { registry: dependencies.probe?.registry }, 'reviewer').catch((error: unknown) => {
       throw new Error(`${work.key}'s last reviewer sessions each ended on one account's limit notice, and the hold that keeps the next launch off it could not be placed: ${errorMessage(error)}`.slice(0, 500), { cause: error });
     });
@@ -259,7 +262,9 @@ export async function launchReview(root: string, work: Work, profileName: string
       const realData = !!observed && changesPages(observed.files);
       const preview = !realData && work.preview?.state === 'running' ? work.preview : null;
       let remoteServe: { url: string; prefix: string[]; prepareLocal: () => Promise<{ url: string; directory: string; close: () => Promise<void> }> } | null = null;
-      const abortLaunch = async (reason: string) => { await serving?.close(); await on.current.release?.(reason); await cleanupSession(); };
+      // GY-5517: the heavy-job slot the head's serve holds from its start until it stops.
+      let serveSlot: HeldSlot | null = null;
+      const abortLaunch = async (reason: string) => { await serving?.close(); serveSlot?.release(); await on.current.release?.(reason); await cleanupSession(); };
       let approvals: ReturnType<typeof accountLaunch>['plan']['approvals'];
       try {
         const prepared = await prepareAccountLaunch(selected.account);
@@ -271,7 +276,7 @@ export async function launchReview(root: string, work: Work, profileName: string
         const askLoginHome = dependencies.loginHomeCheck ?? (async (loginHome, ask) => {
           if (ask?.remote) await checkLoginHomeRemote({ ...loginHome, account: ask.account ?? loginHome.account });
         });
-        let host: string | null = null;
+        let host: string | null = null, remoteAllowed = false;
         if (!realData) {
           const loginHome = prepared.loginHome;
           let lendable = true;
@@ -282,6 +287,7 @@ export async function launchReview(root: string, work: Work, profileName: string
               lendable = false;
             }
           }
+          remoteAllowed = lendable && remoteRuntimes.includes(prepared.kind);
           if (lendable) host = await (dependencies.sessionHost ?? (kind => remoteSessionHost(kind, () => liveSessionHosts(root), undefined, undefined, { account: activeAccount() ?? undefined })))(prepared.kind).catch(() => null);
         }
         if (host) await ensureWorktree();
@@ -298,6 +304,13 @@ export async function launchReview(root: string, work: Work, profileName: string
             const declared = await headServeDeclaration(root, reviewedSha, dependencies.run);
             if (!declared) noApp = !report?.serve?.url;
             else {
+              // GY-5517: the serve takes a heavy-job slot first — this machine's, else a ready build machine's when the review may run there; with none free it waits for the next cycle.
+              const slots = setting(slotsDirectoryVariable);
+              if (slots) {
+                serveSlot = await tryTakeHeavySlot(slots, `product review ${binding.key}`, { project: setting(projectVariable), step: 'product review', host: remoteAllowed });
+                if (!serveSlot) throw new ServeTurnTakenError('every heavy-job slot is taken; it serves its head when one frees');
+                if (serveSlot.host) { host = serveSlot.host; await ensureWorktree(); }
+              }
               const prepareLocalServe = async () => {
                 const { env } = await buildHead();
                 // A snapshot that cannot be taken is the review's environment failing, never the head's: could not run, and another reviewer is tried.
@@ -389,7 +402,7 @@ export async function launchReview(root: string, work: Work, profileName: string
             if (!await ledgerWritten) return;
             await outcome
               .then(settle, async failure => { await reportProductFailure(failure); return settle(errorMessage(failure)); })
-              .finally(() => { void serving?.close(); return on.current.release?.(`the headless review of ${work.key} finished`); });
+              .finally(() => { void (serving?.close() ?? Promise.resolve()).finally(() => serveSlot?.release()); return on.current.release?.(`the headless review of ${work.key} finished`); });
           },
           root, route: 'review', context });
         ({ transcript } = await (dependencies.handoff ? dependencies.handoff(startSession) : startSession()));
@@ -420,7 +433,7 @@ export async function launchReview(root: string, work: Work, profileName: string
         account: on.current.account ? { environment: on.current.account.name, kind: on.current.account.kind, quota: on.current.health?.quota ?? null, skipped: on.current.skipped } : null,
         recorded: 'the request is recorded; master status reconciles the verdict and closes the session' };
     });
-  } catch (error) { await release(); throw error; }
+  }); } catch (error) { await release(); throw error; }
 }
 
 export interface ControlPlaneLaunchInput { reviewer: string; head: string; baseTip: string; tokenHash: string; expiresAt: string; postMerge: boolean; product?: boolean; mainSha?: string; changedAssertions?: ChangedAssertion[] }
