@@ -317,6 +317,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     const counts = dashboardCounts([...open, ...delivered] as never[], NOW, new Date(NOW).setHours(0, 0, 0, 0));
     expect(counts.goals['Factory clarity']).toEqual({ total: 4014, shipped: 4000, verifiedLive: 1000, state: 'open', review: null });
     await page.setViewportSize(viewport);
+    const late = Number(process.env.BROWSER_BURST_LATE_LOAD_MS ?? 0);
     const { url, close } = await openLivePlane(context, `ui_goals_crowd_${viewport.width}_${Date.now()}`, { principals: principals as never });
     await serveXterm(context);
     await page.routeWebSocket(/\/api\/terminal/, () => {});
@@ -326,6 +327,9 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         const closed = request.searchParams.get('view') === 'closed';
         // GY-5214: the done items answer after the open ones, as on a large install, so a count taken early shows.
         if (closed) await new Promise(resolve => setTimeout(resolve, 1500));
+        // GY-5569: BROWSER_BURST_LATE_LOAD_MS holds an opened goal's done-items read past 5 s, as a loaded trial host does.
+        const goal = request.searchParams.get('goal');
+        if (goal && late) { console.log(`ui-goals: late goal read ${late} ms`); await new Promise(resolve => setTimeout(resolve, late)); }
         return route.fulfill({ json: { work: closed ? delivered : open, counts, now: at(0), jobs: [] } });
       }
       if (path === 'board') return route.fulfill({ json: boardFromStatus(open as never[], NOW, null) });
@@ -363,6 +367,13 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         expect(await page.locator('[role="alert"]:visible').count(), `${label} shows at most one alert`).toBeLessThanOrEqual(1);
         await noSideScroll(page, `${label} at ${viewport.width}px`);
       };
+      // GY-5569: a goal's facts render once its done items are read; that read is answered before a 5 s check starts.
+      const openGoal = async (goal: string) => {
+        const answered = page.waitForResponse(response => { const asked = new URL(response.url());
+          return asked.pathname === '/api/work-snapshot' && asked.searchParams.get('view') === 'closed' && asked.searchParams.get('goal') === goal; });
+        await page.locator(`.goal-row[data-goal="${goal}"]`).click();
+        await answered;
+      };
       // The list: five short rows by default, then a count that expands; never a sentence.
       const goalsList = page.getByRole('region', { name: 'Open milestones' });
       const rows = goalsList.locator('.goal-row');
@@ -395,7 +406,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await expect(page.locator('.goal-row[data-goal="Faster trials"]')).toContainText('0/14 verified live');
 
       // A goal with 4,000 delivered: verified live and merged are separate numbers; items start at five.
-      await page.locator('.goal-row[data-goal="Factory clarity"]').click();
+      await openGoal('Factory clarity');
       const facts = page.getByRole('region', { name: 'Milestone', exact: true });
       await expect(facts.locator('[data-fact="verified"]')).toHaveText('1000 of 4014 changes');
       // GY-5220: no item states the target, so the check counts the items live instead of reading not measured.
@@ -419,7 +430,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       // GY-5104: the goal review — its shortfall with the item it filed, and the screenshots from the live install.
       await page.getByRole('button', { name: '← All milestones' }).click();
       await page.getByRole('region', { name: 'Open milestones' }).getByRole('button', { name: 'Show 5 more', exact: true }).click();
-      await page.locator('.goal-row[data-goal="Readable map"]').click();
+      await openGoal('Readable map');
       const review = page.getByRole('region', { name: 'Milestone review' });
       await expect(review).toContainText('The Map is an unreadable 270 px column at 1280 px.');
       await expect(review.locator('img[alt="Milestone review screenshot goal-review-map-1280.png"]')).toBeVisible();
@@ -436,7 +447,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await goalsNav(page).click();
       if (await page.getByRole('button', { name: '← All milestones' }).isVisible()) await page.getByRole('button', { name: '← All milestones' }).click();
       await page.getByRole('region', { name: 'Open milestones' }).getByRole('button', { name: 'Show 5 more', exact: true }).click();
-      await page.locator('.goal-row[data-goal="Faster trials"]').click();
+      await openGoal('Faster trials');
       await expect(facts).toContainText(trialsTarget);
       await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Failing');
       await expect(facts.locator('[data-fact="verified"]')).toHaveText('0 of 14 changes');
@@ -447,21 +458,21 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       // GY-5177: a goal whose target is attempts per merge reads its 6 h and 24 h values from the flow numbers against the target.
       await page.getByRole('button', { name: '← All milestones' }).click();
       await page.getByRole('region', { name: 'Open milestones' }).getByRole('button', { name: 'Show 5 more', exact: true }).click();
-      await page.locator(`.goal-row[data-goal="${flowGoal}"]`).click();
+      await openGoal(flowGoal);
       await expect(facts).toContainText(flowTarget);
       // GY-5538: the same verdict and figures, now naming the measure and the target.
       await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Failing Attempts per merge 2.4 over 6 h · 2.1 over 24 h · target under 1.5');
       // GY-5252: a goal whose target is small fix to live reads the median over fixes alone, not the features beside them.
       await page.getByRole('button', { name: '← All milestones' }).click();
       await page.getByRole('region', { name: 'Open milestones' }).getByRole('button', { name: 'Show 5 more', exact: true }).click();
-      await page.locator('.goal-row[data-goal="Extra goal 2"]').click();
+      await openGoal('Extra goal 2');
       await expect(facts).toContainText(smallFixTarget);
       await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Met Small fix to live 50 min over 6 h · 50 min over 24 h · target under 60 min');
       // Under the target in both windows, it is met.
       await page.route('**/api/flow', route => route.fulfill({ json: { '6h': flowWindow(14, 10, 6), '24h': flowWindow(26, 20, 24), '7d': flowWindow(60, 50, 168), asOf: at(0), ageSeconds: 30 } }));
       await page.getByRole('button', { name: '← All milestones' }).click();
       await page.getByRole('region', { name: 'Open milestones' }).getByRole('button', { name: 'Show 5 more', exact: true }).click();
-      await page.locator(`.goal-row[data-goal="${flowGoal}"]`).click();
+      await openGoal(flowGoal);
       await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Met Attempts per merge 1.4 over 6 h · 1.3 over 24 h · target under 1.5');
       await check(flowGoal);
       await page.screenshot({ path: `${shots}/goal-flow-${viewport.width}.png`, fullPage: true });
