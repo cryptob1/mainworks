@@ -20,7 +20,7 @@ import { suffixedSessionName } from '../session-name.js';
 import { loadMasterConfig, readWorkerCredential } from './config.js';
 import { readCredentialFile } from '../private-file.js';
 import { CredentialMaskError, type MaskProbe } from './confinement.js';
-import { agentLaunchPlan, NoHealthyAccountError, onSelectedSession, recordObservedExhaustion, selectAccount, sharedGitDirectory, type AccountSkip } from './environments.js';
+import { agentLaunchPlan, NoHealthyAccountError, onSelectedSession, recordObservedExhaustion, selectAccount, sharedGitDirectory } from './environments.js';
 import { workerSessionLaunch } from '../runner/pi-launch.js';
 import type { FleetProbe } from '../fleet.js';
 import { repinPath, type CanaryOffer } from '../model/registry.js';
@@ -29,7 +29,7 @@ import { launcherCoordinatorRoot, preservePartialWork, prepareConfinedGitPaths, 
 import { continuable, defaultHeadlessExec, HeadlessConfigurationError, liveSessionHosts, remoteLoginFlags, runSessionId, startHeadlessWorker, type HeadlessExec, type HeadlessWorker } from '../headless-session.js';
 import { clearContainedStepFailure, postContainedStepFailure } from '../contained-failure-client.js';
 import { attachContainedStep, containedStepOf, type ContainedStepInput } from '../model/contained-step.js';
-import { hostLoadLine, loadRefusal, loadWaitText, overCores, remoteRuntimes, remoteSessionHost, sourceCommit } from '../remote-session.js';
+import { overCores, remoteSessionHost, sourceCommit } from '../remote-session.js';
 import { coolSessionHost, remoteLaunchCooldownMs } from '../hosts.js';
 import { checkLoginHomeRemote, createLoginHomeClient, defaultLoginHomeUrl, extractRefusedLoginHome, isLoginHomeRefusalError, isLoginUnavailableError, isLoginUnavailableMessage, LoginHomeRefusedError, LoginUnavailableError } from '../login-home.js';
 import { setting } from '../setting.js';
@@ -165,22 +165,10 @@ export async function dispatchWork(root: string, work: Work, profile: WorkerProf
     throw new Error(`${work.key}'s last worker launches each ended on ${repeatedLimitAccount(work, holdAt)?.account ?? 'one account'}'s limit notice, and the hold that keeps the next launch off it could not be placed: ${failureText(error).slice(0, 300)}; nothing was claimed`, { cause: error });
   });
   const loginUnavailableAccounts: string[] = [];
-  /** GY-5074: each account refused for load: no machine, the Lead included, had headroom for it (GY-5493: whatever its runtime). */
-  const leadOnly: { account: string; kind: string; machines: string }[] = [];
   /** GY-5114: each account this dispatch passed over because it could not be borrowed, and why. */
   const passedOver: { account: string; reason: string }[] = [];
-  /** GY-5434: each account the registry skipped under this dispatch, with the registry's reason. */
-  const registrySkipped = new Map<string, AccountSkip>();
-  /** GY-5434: a dispatch that ends in a load wait names every account's refusal it collected, grouped by reason, then the machines. */
-  const loadWait = (error: unknown) => {
-    const machines = loadRefusal(error);
-    if (machines === null) return error;
-    const detail = loadWaitDetail(machines, passedOver, [...registrySkipped.values()], leadOnly);
-    return Object.assign(new Error(`${loadWaitText}: ${detail}`, { cause: error }), { loadWait: detail });
-  };
   let lastLoginUnavailable: string | null = null;
   let lastLoginError: LoginUnavailableError | null = null;
-  let lastLoadError: unknown = null;
   let startError: unknown = null, lastContainedStep: ContainedStepInput | null = null;
   const failWorker = async <T>(error: T): Promise<T> => {
     const step = containedStepOf(error) ?? lastContainedStep;
@@ -193,10 +181,9 @@ export async function dispatchWork(root: string, work: Work, profile: WorkerProf
   const exhaustFallback = (detail: string, cause: unknown = startError) =>
     failWorker(new Error(`${describeStartFailures(startFailures, null)}; ${detail}`, { cause }));
   for (;;) {
-    const excludedAccounts = [...startFailures.map(failure => failure.account), ...loginUnavailableAccounts, ...leadOnly.map(entry => entry.account)];
+    const excludedAccounts = [...startFailures.map(failure => failure.account), ...loginUnavailableAccounts];
     const accounts = profile.accounts?.length ? profile.accounts.filter(name => !excludedAccounts.includes(name)) : undefined;
     if (accounts && !accounts.length) {
-      if (lastLoadError && !startFailures.length) throw loadWait(lastLoadError);
       if (lastLoginUnavailable && !startFailures.length) throw lastLoginError ?? new LoginUnavailableError(lastLoginUnavailable);
       throw await exhaustFallback(`no further account of profile ${profile.name} to fall back to`);
     }
@@ -206,13 +193,10 @@ export async function dispatchWork(root: string, work: Work, profile: WorkerProf
     } catch (error) {
       if (idleAccount && !allowIdleFallback && error instanceof NoHealthyAccountError) { allowIdleFallback = true; continue; }
       if (continuing && error instanceof NoHealthyAccountError) { fresh = `${continuing.account} is not available: ${failureText(error).slice(0, 300)}`; continuing = null; continue; }
-      if (lastLoadError && !startFailures.length && error instanceof NoHealthyAccountError) throw loadWait(lastLoadError);
       if (lastLoginUnavailable && !startFailures.length && error instanceof NoHealthyAccountError) throw lastLoginError ?? new LoginUnavailableError(lastLoginUnavailable, { cause: error });
       if (!startFailures.length || !(error instanceof NoHealthyAccountError)) throw error;
       throw await exhaustFallback(`no further account of profile ${profile.name} could be launched: ${failureText(error).slice(0, 300)}`, error);
     }
-    // GY-5434: the registry's own skips are the dispatch's to name when it ends in a load wait; an account excluded for a reason the dispatch already holds says nothing new.
-    for (const skip of selected.skipped) if (!registrySkipped.has(skip.environment) && !/already failed to start a session under this dispatch/.test(skip.reason)) registrySkipped.set(skip.environment, skip);
     const again = selected.account && startFailures.find(failure => failure.account === selected!.account!.name);
     if (again) {
       await selected.release?.(`worker launch for ${work.key}: ${again.account} already failed to start under this dispatch`);
@@ -244,12 +228,6 @@ export async function dispatchWork(root: string, work: Work, profile: WorkerProf
       const step = containedStepOf(error);
       if (step) lastContainedStep = step;
       await chosen.release?.(`worker launch for ${work.key} failed: ${failureText(error).slice(0, 300)}`);
-      if (loadRefusal(error) && chosen.account && !leadOnly.some(entry => entry.account === chosen.account!.name)) {
-        lastLoadError = error;
-        leadOnly.push({ account: chosen.account.name, kind: launch.kind ?? 'unknown', machines: loadRefusal(error) ?? '' });
-        if (continuing) { fresh = `${continuing.account} has no machine with load headroom`; continuing = null; }
-        continue;
-      }
       if (isLoginUnavailableError(error)) {
         lastLoginUnavailable = failureText(error).slice(0, 500);
         const refusedHome = isLoginHomeRefusalError(error) ? error.home : extractRefusedLoginHome(lastLoginUnavailable);
@@ -264,8 +242,6 @@ export async function dispatchWork(root: string, work: Work, profile: WorkerProf
         }
         throw lastLoginError;
       }
-      // GY-5434: a runtime every build machine may run waits on the machines alone, so the accounts passed over before it are named with it.
-      if (loadRefusal(error)) throw loadWait(error);
       if (!chosen.account || !(error instanceof HeadlessWorkerExit && error.moveOn || error instanceof HeadlessConfigurationError)) throw await failWorker(error);
       startError = error;
       const failure: AccountStartFailure = { account: chosen.account.name, kind: launch.kind ?? 'unknown', reason: failureText(error).slice(0, 500), at: new Date().toISOString() };
@@ -297,49 +273,6 @@ export async function dispatchWork(root: string, work: Work, profile: WorkerProf
 
 export const herdrAttach = (pane: string, workspace?: string | null) => `herdr pane attach ${pane}${workspace ? ` --workspace ${workspace}` : ''}`;
 
-/** GY-5434: one line per refusal reason, the accounts sharing a reason named once; a login the login home will not lend reads as the sign-in in use on its host. */
-export function accountRefusalLines(passedOver: readonly { account: string; reason: string }[], skipped: readonly AccountSkip[], leadOnly: readonly { account: string; kind: string }[]): string[] {
-  const groups = new Map<string, string[]>(), named = new Set<string>();
-  const add = (account: string, reason: string) => {
-    const line = capWords(reason.replace(/\s+/g, ' ').trim(), refusalReasonMax);
-    if (!line || named.has(account)) return;
-    named.add(account);
-    groups.set(line, [...groups.get(line) ?? [], account]);
-  };
-  for (const { account, reason } of passedOver) {
-    const host = /live session outside the lease on ([^\s;,)]+)/i.exec(reason)?.[1];
-    add(account, host ? `login in use on ${host}, not lent to build machines` : reason);
-  }
-  // The registry states each skip as 'ACCOUNT is …' or 'ACCOUNT: …': the reason groups, the account is named once.
-  for (const { environment, reason } of skipped) {
-    const rest = reason.startsWith(`${environment}: `) ? reason.slice(environment.length + 2) : reason.startsWith(`${environment} `) ? reason.slice(environment.length + 1) : reason;
-    add(environment, rest.replace(/^(?:is |quota is )/, ''));
-  }
-  return [...groups].map(([reason, accounts]) => `${accounts.join(', ')}: ${reason}`).concat(leadOnly.filter(({ account, kind }) => !named.has(account) && !remoteRuntimes.includes(kind)).map(({ account, kind }) => `${account} (${kind} runs on Lead only)`));
-}
-/** One refusal reason keeps this many characters; the Builders line's whole detail keeps `loadWaitDetailMax`, so with the line's 47-character opening it stays within 300 (GY-5434 AC-2). */
-export const refusalReasonMax = 120, loadWaitDetailMax = 250;
-/** `text` cut at its last word before `max`, with an ellipsis when anything was cut. */
-const capWords = (text: string, max: number) => {
-  if (text.length <= max) return text;
-  const cut = text.lastIndexOf(' ', max - 1);
-  return `${text.slice(0, cut > 0 ? cut : max - 1).trimEnd()}…`;
-};
-/** `text` cut at its last refusal boundary before `max`, so no account is named in half. */
-export const capLine = (text: string, max: number) => {
-  if (text.length <= max) return text;
-  const cut = text.lastIndexOf('; ', max - 1);
-  return `${text.slice(0, cut > 0 ? cut : max - 1).trimEnd()}…`;
-};
-/** GY-5434: the load wait's detail: every account's refusal the dispatch collected, then the machines each account refused on load considered — a Lead-only runtime's per-machine lines folded into its one account line. */
-export function loadWaitDetail(machines: string, passedOver: readonly { account: string; reason: string }[], skipped: readonly AccountSkip[], leadOnly: readonly { account: string; kind: string; machines?: string }[]): string {
-  const lines = accountRefusalLines(passedOver, skipped, leadOnly);
-  // The lines the host choice noted for each account refused on load, by '; ' as launchWorker joined them, each once (GY-5493);
-  // the Lead's own reading, which ends every refusal, goes last.
-  const all = [...leadOnly.flatMap(entry => entry.machines ? entry.machines.split('; ') : []), ...machines.split('; ')], lead = all.at(-1)!;
-  const kept = [...new Set([...all.filter(line => line !== lead), lead])].filter(line => !/\(\S+ runs on Lead only\)$/.test(line));
-  return capLine([...lines, ...kept].join('; '), loadWaitDetailMax);
-}
 
 /** GY-5115: preflight the login-home service before claiming an attempt so a 403 refusal never burns an epoch. GY-5114: `remote` asks too, before a build machine takes the session. */
 async function verifyLoginHomeAllowed(
@@ -372,11 +305,10 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
   const mergeWriter = 'control-plane' as const;
   let keepAlive = null as ReturnType<typeof launchLeaseKeepAlive> | null;
   const keep = (epoch: number) => { keepAlive ??= launchLeaseKeepAlive(renew ? () => renew(root, work.key, epoch, profile.name) : null, renewIntervalMs); return () => keepAlive!.stop(); };
-  // GY-5074, GY-5188: the host is chosen before the claim, so a launch that waits for load headroom costs the item no attempt.
+  // GY-5188: a saturated Lead lets compute hosts with no configured session count take the Builder.
   const lead = leadLoad?.();
   const leadSaturated = Boolean(lead && overCores(lead.load, lead.cores));
   const loginHomes = launch.loginHome ? undefined : runtimeLoginHomes(launch.environment, launch.contract?.homeVariable, launch.kind);
-  const considered: string[] = [];
   const rawHost = await (remoteHost
     ? remoteHost(launch.kind!, launch.account ?? null)
     : remoteSessionHost(launch.kind!, () => liveSessionHosts(root), defaultChildRun, undefined, {
@@ -386,17 +318,12 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
         factory: config.repository,
         leadSaturated,
         failedHosts,
-        considered,
       })
   ).catch(() => null);
   const host = rawHost && !failedHosts?.has(rawHost) ? rawHost : null;
   // GY-5114: the login home is asked before the claim costs an attempt, so a home it refuses (403) is known here.
   if (host && launch.loginHome) await verifyLoginHomeAllowed(launch.loginHome, config, mockedHeadless, true);
-  // With no build machine taking it, the Builder starts on the Lead, so the Lead's own load must be under its core count too.
-  if (!host && lead && overCores(lead.load, lead.cores)) {
-    const machines = [...considered, hostLoadLine(lead.host, lead.load, lead.cores)].join('; ');
-    throw Object.assign(new Error(`${loadWaitText}: ${machines}`), { loadWait: machines });
-  }
+  // GY-5572: with no build machine taking it, the Builder starts on the Lead whatever its load: a Builder uses under one core, and heavy jobs wait for their own slots.
   // GY-5185: a session on a build machine takes an item's source refs from this repository; one it lacks refuses before the claim spends an attempt.
   if (host) for (const source of work.sourceRefs ?? []) await sourceCommit(defaultChildRun, root, source);
   let prepared: PreparedWorker;

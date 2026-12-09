@@ -20,10 +20,11 @@ export const imageRepository = 'ghcr.io/cryptob1/mainworks';
 export const installationRoot = fileURLToPath(new URL('..', import.meta.url));
 /**
  * The GitHub repository this code ships from (GY-5025): the image build stamps it as
- * MAINWORKS_UPSTREAM_REPOSITORY, and a checkout reads its own origin remote; no slug is written down.
+ * MAINWORKS_UPSTREAM_REPOSITORY, and a checkout reads its own origin remote, else (GY-5575) package.json's homepage.
  */
 export const mainworksRepository = (setting('UPSTREAM_REPOSITORY')?.trim()
   || /[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(spawnSync('git', ['-C', installationRoot, 'config', '--get', 'remote.origin.url'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5_000 }).stdout?.trim() ?? '')?.[1]
+  || /github\.com\/([\w.-]+\/[\w.-]+?)(?:\.git)?(?:[/#?]|$)/.exec((() => { try { return JSON.parse(readFileSync(join(installationRoot, 'package.json'), 'utf8')).homepage ?? ''; } catch { return ''; } })())?.[1]
   || '').toLowerCase();
 /**
  * GY-5559: the name `mainworksRepository` is handed down under. A trial's checkout may have no

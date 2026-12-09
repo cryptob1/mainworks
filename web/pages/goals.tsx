@@ -7,6 +7,7 @@ import { plainStage, serveView } from '../../src/model/plain-stage';
 import { flowTarget, reworkCauses } from '../../src/flow-numbers';
 import type { FlowReport } from '../../src/server/flow';
 import { flowReport } from '../flow';
+import { useReadOnMerge } from '../read-on-merge';
 import { evidenceProves } from '../../src/model/mechanical-proofs';
 import { postDeployProof, postDeployProofPrefix } from '../../src/model/post-merge-proofs';
 import { releaseView, verifiedLive, type ReleaseView } from '../../src/model/release';
@@ -177,11 +178,8 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
   // GY-5348: the goal's own done items, read again when a delivery lands; the open ones are the snapshot's.
   // GY-5455: and when the goal's review line moves (a review started, or its verdict landed), so the page open says so.
   const [done, setDone] = useState<Work[] | null>(null);
-  useEffect(() => {
-    let active = true;
-    void api(`work-snapshot?view=closed&goal=${encodeURIComponent(goal)}`).then(result => { if (active) setDone(result.work); }, error => { if (active) dashboard.setError(error.message); });
-    return () => { active = false; };
-  }, [goal, api, dashboard.counts?.delivered, dashboard.counts?.closed, tally.review]);
+  useReadOnMerge(api, `work-snapshot?view=closed&goal=${encodeURIComponent(goal)}`, `${dashboard.counts?.delivered}:${dashboard.counts?.closed}:${tally.review}`,
+    (result: { work: Work[] }) => setDone(result.work), error => dashboard.setError(error.message));
   const work = [...dashboard.work, ...(done ?? []).filter(w => !dashboard.work.some(o => o.id === w.id))];
   const release = releaseView(status), serve = serveView(status);
   // The goal's items and its first — the item Delegate goal filed, titled as the goal — are the loop's own (src/model/goal-review.ts).

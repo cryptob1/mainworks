@@ -20,6 +20,7 @@ import { requestedView } from '../src/model/setup-checklist';
 const itemLink = (hash: string) => /^#([A-Z][A-Z0-9]*-[A-Z0-9]+)$/.exec(hash)?.[1] ?? null;
 import { idempotencyKey } from './idempotency-key';
 import { poll } from './poll';
+import { useReadOnMerge } from './read-on-merge';
 import { PRODUCT_NAME } from '../src/model/product';
 import { ShippedToast, finishedGoal } from './fun';
 import { applyTheme } from './theme';
@@ -207,15 +208,14 @@ function App() {
   useEffect(() => { returnScroll.current = 0; window.scrollTo?.(0, 0); }, [view]);
   // A read answered while the same item is still open is kept even when a work poll re-ran the effect meanwhile, so a later failed read never leaves history empty.
   useEffect(() => { const epoch = sessionEpoch.current, current = () => selectedRef.current === selected && epoch === sessionEpoch.current; if (selected) void api(`events?work=${selected}&payload=details`).then((rows: any[]) => { if (current()) setEvents(rows.map(row => 'details' in row ? (({ details, ...rest }) => ({ ...rest, payload: { details } }))(row) : row)); }).catch(e => { if (current()) setError(e.message); }); }, [selected, work]);
-  // Read newly delivered rows only after the open snapshot reports a delivery during this visit.
-  const visitStart = useRef<string | null>(null), [recentDeliveries, setRecentDeliveries] = useState<Work[]>([]);
+  // Read newly delivered rows only after the open snapshot reports a delivery during this visit (GY-5576: never beside a read in flight).
+  const [visit, setVisit] = useState<{ at: string; delivered?: number } | null>(null), [recentDeliveries, setRecentDeliveries] = useState<Work[]>([]);
   useEffect(() => {
-    if (!counts) { visitStart.current = null; setRecentDeliveries([]); return; }
-    if (!visitStart.current) { visitStart.current = new Date(observedAt).toISOString(); return; }
-    let active = true; const epoch = sessionEpoch.current;
-    void api(`work-snapshot?view=closed&after=${encodeURIComponent(visitStart.current)}`).then(result => { if (active && epoch === sessionEpoch.current) setRecentDeliveries(result.work); }, () => {});
-    return () => { active = false; };
-  }, [counts?.delivered, api]);
+    if (!counts) { setVisit(null); setRecentDeliveries([]); }
+    else if (!visit) setVisit({ at: new Date(observedAt).toISOString(), delivered: counts.delivered });
+  }, [!counts, visit]);
+  useReadOnMerge(api, visit && counts && counts.delivered !== visit.delivered ? `work-snapshot?view=closed&after=${encodeURIComponent(visit.at)}` : null, `${counts?.delivered}`,
+    (result: { work: Work[] }) => setRecentDeliveries(result.work), () => {});
   // GY-3268: an item that goes live while the page is open gets a toast naming its builder, and confetti;
   // GY-3601: live means merged and carried by the live commit, when one is known.
   const merged = useRef<Map<string, boolean> | null>(null);

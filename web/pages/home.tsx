@@ -103,26 +103,22 @@ export default function HomePage(dashboard: Dashboard) {
   }, [detail, api]);
   useEffect(() => {
     if (!dashboard.connected) return;
-    let active = true, again: ReturnType<typeof setTimeout> | undefined, controller: AbortController | undefined;
+    let active = true, again: ReturnType<typeof setTimeout> | undefined;
     // GY-5456: read again each minute, so a merge that lands shows without a reload. A failed read keeps the last report and is read again well inside a minute.
     const read = () => {
-      controller = new AbortController();
-      const timeout = setTimeout(() => controller?.abort(), 15_000);
       const later = (ms: number) => { if (active) again = setTimeout(read, ms); };
-      flowReport(api, controller.signal).then(value => {
-        clearTimeout(timeout);
+      flowReport(api).then(value => {
         if (!active) return;
         setFlow({ report: value, readAt: Date.now(), failed: false });
         later(value.ageSeconds >= minuteSeconds ? retryMs : pollMs);
       }, () => {
-        clearTimeout(timeout);
         if (!active) return;
         setFlow(current => current && current !== 'loading' ? { ...current, failed: true } : null);
         later(retryMs);
       });
     };
     read();
-    return () => { active = false; clearTimeout(again); controller?.abort(); };
+    return () => { active = false; clearTimeout(again); };
   }, [api, dashboard.connected]);
   // GY-5303: goal velocity is Overview's headline: goal-linked, non-reactive merges in the last day, against the 7-day average.
   // GY-5355: live speed, every merge of the last 6 hours an hour, sits beside it from the same read.
