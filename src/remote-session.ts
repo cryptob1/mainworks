@@ -22,8 +22,8 @@ import { detectLoggedOut } from './master/runtime-prompt.js';
 import { machineSlots } from './master/verification-slots.js';
 import { markRemoteTest } from './master/local-jobs.js';
 
-export const remoteRuntimes: readonly string[] = ['claude', 'codex', 'opencode', 'cursor'];
-export const loginFiles = ['.credentials.json', '.claude.json', 'settings.json', 'auth.json', 'config.toml', 'opencode/auth.json', 'cursor/auth.json', 'cli-config.json'];
+export const remoteRuntimes: readonly string[] = ['claude', 'codex', 'opencode', 'cursor', 'pi', 'agy'];
+export const loginFiles = ['.credentials.json', '.claude.json', 'settings.json', 'auth.json', 'config.toml', 'opencode/auth.json', 'cursor/auth.json', 'cli-config.json', 'models.json'];
 const marker = '\u001emainworks-';
 
 export interface RemoteSession {

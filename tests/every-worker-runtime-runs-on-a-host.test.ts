@@ -30,6 +30,8 @@ const runtimes = [
   { kind: 'codex', program: 'codex', variables: ['CODEX_HOME'], login: 'auth.json', installs: '@openai/codex@' },
   { kind: 'opencode', program: 'opencode', variables: ['XDG_DATA_HOME'], login: 'opencode/auth.json', installs: '/usr/local/bin opencode' },
   { kind: 'cursor', program: 'cursor-agent', variables: ['CURSOR_CONFIG_DIR', 'XDG_CONFIG_HOME'], login: 'cursor/auth.json', installs: '/usr/local/bin/cursor-agent' },
+  { kind: 'pi', program: 'pi', variables: ['PI_CODING_AGENT_DIR'], login: 'models.json', installs: '@mariozechner/pi-coding-agent@' },
+  { kind: 'agy', program: 'agy', variables: ['AGY_CONFIG_DIR'], login: 'settings.json', installs: '/usr/local/bin/agy' },
 ];
 const standIn = (kind: string, variable: string, login: string) => `#!/bin/sh
 set -e
