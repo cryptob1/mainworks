@@ -120,6 +120,11 @@ for (const width of [1280, 390]) {
       await pace.click();
       await expect(page.locator('.top-bar .goal-pace-panel')).toBeVisible();
       await expect(page.locator('.top-bar .goal-pace-panel')).toHaveText(/0 agents · 1 check · 0 merged/);
+      // The open fold stays on screen at both widths, and the page never scrolls sideways for it.
+      const fold = (await page.locator('.top-bar .goal-pace-panel').boundingBox())!;
+      expect(fold.x, `${width}px: the open fold starts on screen`).toBeGreaterThanOrEqual(0);
+      expect(fold.x + fold.width, `${width}px: the open fold ends on screen`).toBeLessThanOrEqual(width);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${width}px: no sideways scroll with the fold open`).toBe(true);
       await pace.click();
       await expect(page.locator('.top-bar .goal-pace-panel')).toBeHidden();
       // GY-5426 AC-2: a real goal merge mid-view reaches the pill without a reload: one goal merge a day, none of the day's merges reactive.
