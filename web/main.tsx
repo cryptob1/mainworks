@@ -80,7 +80,7 @@ function App() {
   const [palette, setPalette] = useState(false);
   // Keep api stable per token so page load effects (Fleet, Slack, Setup) do not restart and discard in-flight reads on every 5 s poll (GY-4482).
   const api = useCallback(async (path: string, data?: unknown, signal?: AbortSignal) => {
-    const response = await fetch(`/api/${path}`, { method: data === undefined ? 'GET' : 'POST', headers: { Authorization: `Bearer ${token}`, 'X-Graphyard-View': 'dashboard', 'X-Graphyard-Day-Start': String(new Date().setHours(0, 0, 0, 0)), 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey() }, body: data === undefined ? undefined : JSON.stringify(data), signal });
+    const response = await fetch(`/api/${path}`, { method: data === undefined ? 'GET' : 'POST', headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), 'X-Graphyard-View': 'dashboard', 'X-Graphyard-Day-Start': String(new Date().setHours(0, 0, 0, 0)), 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey() }, body: data === undefined ? undefined : JSON.stringify(data), signal });
     const body = await response.json(); if (!response.ok) throw Object.assign(new Error(!token && response.status === 401 ? SIGN_IN_NEEDED : body.error + (body.issues ? `: ${body.issues.map((i: any) => i.message).join(', ')}` : '')), { status: response.status }); return body;
   }, [token]);
   async function signOut() {
@@ -96,9 +96,13 @@ function App() {
   function forget() {
     sessionEpoch.current++; snapshotCursor.current = ''; setSigningIn(true); setBusy(false); sessionStorage.removeItem(HUMAN_SESSION_KEY); localStorage.removeItem(HUMAN_SESSION_KEY); setToken(''); setDraftToken(''); setStatus(null); setBoard(null); setCounts(undefined); setWork([]); setJobs([]); setView(route(location.hash, location.search).view ?? 'map'); setEditingRequirements(false); setObservedAt(Number.NaN); setSelected(null); setEvents([]); setCreating(false); setDelegating(false); setConnected(false); setLastUpdated(null); setError('');
   }
-  /** Once status accepts the token, read the independent snapshot and board together before opening the dashboard. */
-  async function firstLoad(system: any, signal: AbortSignal) {
-    const epoch = sessionEpoch.current, headers = { Authorization: `Bearer ${token}`, 'X-Graphyard-View': 'dashboard', 'X-Graphyard-Day-Start': String(new Date().setHours(0, 0, 0, 0)) };
+  /**
+   * The dashboard's first snapshot and board, read together as soon as the token is held, beside the status
+   * read that verifies it (web/pages/login.tsx): on a loaded install each read takes seconds, and the owner
+   * waits for the slower one, not for both (GY-5443). Answers `open`, which shows them with the status.
+   */
+  async function firstLoad(signal: AbortSignal) {
+    const epoch = sessionEpoch.current, headers = { ...(token ? { Authorization: `Bearer ${token}` } : {}), 'X-Graphyard-View': 'dashboard', 'X-Graphyard-Day-Start': String(new Date().setHours(0, 0, 0, 0)) };
     const [response, served] = await Promise.all([
       fetch('/api/work-snapshot', { headers, signal }),
       fetch('/api/board', { headers, signal }).then(r => r.ok ? r.json() : null, () => null),
@@ -106,7 +110,7 @@ function App() {
     if (await endedSession(response)) throw Object.assign(new Error(SESSION_ENDED), { unauthorized: true });
     if (!response.ok) throw new Error((await response.json().catch(() => null))?.error ?? `Unable to load dashboard (${response.status}).`);
     const items = await response.json(); if (signal.aborted || epoch !== sessionEpoch.current) throw new Error('Superseded');
-    keepSnapshot(items); keepBoard(served); setJobs(items.jobs ?? []); setObservedAt(Date.parse(items.now)); setStatus(system); setConnected(true); setLastUpdated(new Date().toLocaleTimeString()); setError('');
+    return (system: any) => { keepSnapshot(items); keepBoard(served); setJobs(items.jobs ?? []); setObservedAt(Date.parse(items.now)); setStatus(system); setConnected(true); setLastUpdated(new Date().toLocaleTimeString()); setError(''); };
   }
   async function refresh(epoch: number) { const version = ++refreshVersion.current; const [items, system, served] = await Promise.all([api('work-snapshot'), api('status'), api('board').catch(() => null)]); if (epoch !== sessionEpoch.current || version !== refreshVersion.current) return; keepSnapshot(items); keepBoard(served); setJobs(items.jobs ?? []); setObservedAt(Date.parse(items.now)); setStatus(system); setConnected(true); setLastUpdated(new Date().toLocaleTimeString()); setError(''); }
   // The sign-in page verifies the token first (web/pages/login.tsx); polling starts once it is accepted.
@@ -118,7 +122,7 @@ function App() {
       const version = refreshVersion.current;
       try {
         const read = async (path: string) => {
-          const response = await fetch(`/api/${path}`, { headers: { Authorization: `Bearer ${token}`, 'X-Graphyard-View': 'dashboard', 'X-Graphyard-Day-Start': String(new Date().setHours(0, 0, 0, 0)) }, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) });
+          const response = await fetch(`/api/${path}`, { headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), 'X-Graphyard-View': 'dashboard', 'X-Graphyard-Day-Start': String(new Date().setHours(0, 0, 0, 0)) }, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) });
           // GY-4072: only the server saying the session ended drops it; a refusal shows its reason, anything else reconnects.
           if (await endedSession(response)) throw Object.assign(new Error(SESSION_ENDED), { unauthorized: true });
           // GY-5349: a browser holding no token that the server now refuses (requireBrowserToken turned on) is asked to sign in.

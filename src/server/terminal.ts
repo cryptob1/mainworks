@@ -148,8 +148,11 @@ export async function terminalUpgrade(services: Services, req: IncomingMessage, 
   if (url.pathname !== '/api/terminal') return refuse(socket, 404, 'Not Found');
   const [protocol, token = ''] = String(req.headers['sec-websocket-protocol'] ?? '').split(',').map(part => part.trim());
   let actor: Principal;
-  try { actor = await authenticate(services, `Bearer ${token}`, services.repository, undefined, '', await browserActor(services, req)); } catch { return refuse(socket, 401, 'Unauthorized'); }
+  try { actor = await authenticate(services, `Bearer ${token}`, services.repository, undefined, '', token ? null : await browserActor(services, req)); } catch { return refuse(socket, 401, 'Unauthorized'); }
   if (!canViewMasterPane(actor)) return refuse(socket, 403, 'Forbidden');
+  // GY-5473: the page gives up on an upgrade unanswered for 1 s and opens another (web/components/live-terminal.tsx), so the attempt
+  // it has hung up on can be answered late; that answer reaches nobody and opens no stream.
+  if (socket.destroyed || socket.readableEnded) return socket.destroy();
   const panes = loopPanesRegistry(services.engine).latest, pane = panes?.master ?? null;
   const control = actor.role === 'admin' && actor.sessionKind === 'human';
   const size = (name: string, fallback: number) => String(Math.min(500, Math.max(10, Number(url.searchParams.get(name)) || fallback)));

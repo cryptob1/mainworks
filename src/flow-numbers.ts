@@ -50,6 +50,8 @@ export interface FlowNumbers {
   /** GY-5236: goal velocity, first: merges of goal-linked, non-reactive items a day, and the median minutes from their chain's first filing to their merge. */
   goalMergesPerDay: number; goalChainLeadMinutes: number | null;
   hours: number; attempts: number; attemptsPerHour: number; merges: number; mergesPerHour: number;
+  /** GY-5425: the merges in the window that are repairs or faults — the share of `merges` the Lead page shows beside goal velocity. */
+  reactiveMerges?: number;
   /** Attempts merged with no rework request ÷ attempts ended; null when none ended. */
   firstPassYield: number | null;
   /** Merged-in-window cohorts; counts every attempt through each merge, including attempts before the window. */
@@ -197,7 +199,7 @@ export function flowNumbers(items: readonly FlowItem[], hours: number, now: numb
   const from = now - hours * 3_600_000, inWindow = (at: number) => at > from && at <= now;
   const ended = items.flatMap(attemptOutcomes).filter(outcome => inWindow(outcome.at));
   const merged = items.filter(item => inWindow(ms(item.mergedAt))), merges = merged.length;
-  const goalMerged = merged.filter(item => item.goal && !item.reactive);
+  const goalMerged = merged.filter(item => item.goal && !item.reactive), reactiveMerged = merged.filter(item => item.reactive);
   const goalChainLeadMinutes = spread(goalMerged.flatMap(item => Number.isFinite(ms(item.chainStartedAt)) ? [Math.max(0, ms(item.mergedAt) - ms(item.chainStartedAt))] : []))?.median ?? null;
   const cohort = (affected: boolean): MergeCohort => {
     const members = merged.filter(item => item.events.some(event => event.unchangedBaseFailure && ms(event.at) <= ms(item.mergedAt)) === affected);
@@ -278,7 +280,7 @@ export function flowNumbers(items: readonly FlowItem[], hours: number, now: numb
   const ratio = (part: number, whole: number) => whole ? part / whole : null;
   return {
     goalMergesPerDay: goalMerged.length / (hours / 24), goalChainLeadMinutes,
-    hours, unchangedBaseFailures, attempts: ended.length, attemptsPerHour: ended.length / hours, merges, mergesPerHour: merges / hours,
+    hours, unchangedBaseFailures, attempts: ended.length, attemptsPerHour: ended.length / hours, merges, mergesPerHour: merges / hours, reactiveMerges: reactiveMerged.length,
     firstPassYield: ratio(ended.filter(outcome => outcome.merged).length, ended.length), rework, reviewReasons, leadReasons, endings, flakyChecks, trialFailures, stations,
     filingToLive, mergeToLive, smallFixToLive, notYetLive,
     trials: trials.length, flaky, flakyRate: ratio(flaky, trials.length), reverts, revertRate: ratio(reverts, merges),
