@@ -27,8 +27,9 @@ import { apiOk } from './helpers/api.js';
 /**
  * GY-3421: a sensitive delta (a dependency manifest) implemented on a claude account owes one
  * independent review. The loop's one reviewer selection serves it like any other review: within
- * one dispatch tick a logged-in cursor reviewer launches and posts a verdict. With no eligible
- * reviewer, master status names the item, the reason and the remedy.
+ * one dispatch tick a logged-in reviewer launches and posts a verdict, on the implementer's own
+ * provider too (GY-5465). With no eligible reviewer, master status names the item, the reason and
+ * the remedy.
  */
 const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
 const coordinatorToken = `${coordinator.id}-token-${'x'.repeat(32)}`;
@@ -122,12 +123,12 @@ async function settled(key: string) {
 }
 const reviewerAccount = async (key: string) => (await registry.snapshot(hostId)).sessions.filter(session => session.role === 'reviewer' && session.work === key).at(-1)?.account;
 
-test('integration:sensitive-review-executor — a sensitive claude-implemented head launches a cursor reviewer within one tick', async () => {
+test('integration:sensitive-review-executor — a sensitive claude-implemented head launches the first eligible reviewer within one tick, on the implementer\'s provider too', async () => {
   await configure({ claude: true, cursor: true });
   const work = await insert(sensitiveItem('GY-14'));
   const { result } = await tick(work);
   assert.equal(result.launched.length, 1, JSON.stringify(result));
-  assert.equal(await reviewerAccount(work.key), 'cursor-a', 'the reviewer runs on a provider other than the implementer\'s claude');
+  assert.equal(await reviewerAccount(work.key), 'claude-a', 'the first eligible reviewer account serves, though claude implemented the head');
   const record = await settled(work.key);
   assert.equal(record.verdict?.state, 'APPROVED', record.resolution);
   assert.equal((await stored(work.id)).reviewLaunch?.verdict?.state, 'APPROVED', 'the control plane recorded the verdict');
@@ -144,10 +145,10 @@ test('integration:sensitive-review-executor — with no eligible reviewer master
   assert.match(line.text, /GY-15's review of [0-9a-f]{12} has no reviewer: .*(claude-a|cursor-a)/);
   assert.match(line.next, /log it in.*master registry role set reviewer.*mainworks master review GY-15/);
 
-  // The account logs in: master review GY-15 launches the request on the independent provider.
+  // The accounts log in: master review GY-15 launches the request on the first eligible reviewer.
   await configure({ claude: true, cursor: true });
   const snapshot = { work: [await stored(work.id)], now: now() };
   await reviewCommand(root, ['GY-15'], snapshot, [], { headless: spawnHeadless });
-  assert.equal(await reviewerAccount(work.key), 'cursor-a');
+  assert.equal(await reviewerAccount(work.key), 'claude-a');
   assert.equal((await settled(work.key)).verdict?.state, 'APPROVED');
 });

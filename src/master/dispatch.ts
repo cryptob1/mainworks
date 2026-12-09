@@ -282,7 +282,7 @@ export async function dispatchWork(root: string, work: Work, profile: WorkerProf
 
 export const herdrAttach = (pane: string, workspace?: string | null) => `herdr pane attach ${pane}${workspace ? ` --workspace ${workspace}` : ''}`;
 
-/** GY-5115: preflight the login-home service before claiming an attempt so a 403 refusal never burns an epoch. GY-5114: `remote` asks too whether the login may be lent to another host. */
+/** GY-5115: preflight the login-home service before claiming an attempt so a 403 refusal never burns an epoch. GY-5114: `remote` asks too, before a build machine takes the session. */
 async function verifyLoginHomeAllowed(
   loginHome: { url: string; host: string; home: string; tokenFile: string; account?: string },
   config: Pick<MasterConfig, 'loginHome'>,
@@ -293,9 +293,7 @@ async function verifyLoginHomeAllowed(
   if (mockedHeadless && !configured) return;
   if (remote) {
     try { await checkLoginHomeRemote(loginHome); }
-    catch (error) {
-      if (isLoginHomeRefusalError(error) || !mockedHeadless) throw error;
-    }
+    catch (error) { if (!mockedHeadless || isLoginHomeRefusalError(error)) throw error; }
     return;
   }
   if (!existsSync(loginHome.tokenFile)) {
@@ -333,7 +331,7 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
       })
   ).catch(() => null);
   const host = rawHost && !failedHosts?.has(rawHost) ? rawHost : null;
-  // GY-5114: a login the login home will not lend to another host is refused here, before the claim costs an attempt.
+  // GY-5114: the login home is asked before the claim costs an attempt, so a home it refuses (403) is known here.
   if (host && launch.loginHome) await verifyLoginHomeAllowed(launch.loginHome, config, mockedHeadless, true);
   // With no build machine taking it, the Builder starts on the Lead, so the Lead's own load must be under its core count too.
   if (!host && lead && overCores(lead.load, lead.cores)) {
