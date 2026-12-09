@@ -23,7 +23,7 @@ async function loopRead(url: string, alarm: string | null) {
   expect(read.status).toBe(200);
 }
 
-async function assertTopBar(page: Page, expectedActive: 'Overview' | 'Work' | 'Goals' | 'Delivery' | 'Lead' | 'Settings', width: number) {
+async function assertTopBar(page: Page, expectedActive: 'Overview' | 'Work' | 'Milestones' | 'Delivery' | 'Lead' | 'Settings', width: number) {
   const header = page.locator('header.main-top-bar');
   await expect(header).toHaveCount(1);
   await expect(header).toBeVisible();
@@ -38,7 +38,7 @@ async function assertTopBar(page: Page, expectedActive: 'Overview' | 'Work' | 'G
   const links = nav.getByRole('link');
   await expect(links).toHaveCount(7);
   const labels = (await links.allTextContents()).map(t => t.replace(/\s+\d+$/, '').trim());
-  expect(labels).toEqual(['Overview', 'Work', 'Goals', 'Delivery', 'Map', 'Lead', 'Settings']);
+  expect(labels).toEqual(['Overview', 'Work', 'Milestones', 'Delivery', 'Map', 'Lead', 'Settings']);
   await expect(nav.getByRole('link', { name: new RegExp(`^${expectedActive}(\\s+\\d+)?$`) })).toHaveAttribute('aria-current', 'page');
 
   // No horizontal scroll.
@@ -77,7 +77,7 @@ for (const width of [1280, 390]) {
 
       // Open each destination via the navigation links.
       const nav = page.getByRole('navigation', { name: 'Main' });
-      for (const place of ['Overview', 'Work', 'Goals', 'Delivery', 'Lead', 'Settings'] as const) {
+      for (const place of ['Overview', 'Work', 'Milestones', 'Delivery', 'Lead', 'Settings'] as const) {
         await nav.getByRole('link', { name: new RegExp(`^${place}(\\s+\\d+)?$`) }).click();
         await assertTopBar(page, place, width);
       }

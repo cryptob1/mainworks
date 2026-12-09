@@ -82,7 +82,7 @@ const workHeading = (page: Page) => page.getByRole('heading', { name: 'Work', ex
 async function sidebarEntry(page: Page, entry: string) {
   const mainNav = page.getByRole('navigation', { name: 'Main' });
   const tabs = page.getByRole('navigation', { name: 'Pages in this section' });
-  if (['Overview', 'Work', 'Goals', 'Delivery', 'Lead', 'Settings'].includes(entry)) {
+  if (['Overview', 'Work', 'Milestones', 'Delivery', 'Lead', 'Settings'].includes(entry)) {
     await mainNav.getByRole('link', { name: new RegExp(`^${entry}(\\s+\\d+)?$`) }).click();
   } else if (entry === 'Master') {
     await mainNav.getByRole('link', { name: /^Lead/ }).click();
@@ -410,7 +410,8 @@ test('a delayed post-create refresh cannot restore the signed-out session or lea
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   let rejectLogin!: () => void;
   const rejected = new Promise<void>(resolve => { rejectLogin = resolve; });
-  await page.route('**/api/status', async route => { await rejected; return route.fulfill({ status: 401, json: { error: 'Rejected', code: 'session_expired' } }); });
+  // The refused login's reads are held together (GY-5423: the first snapshot is read beside the status), so the page stays verifying until they are let through.
+  await page.route(/\/api\/(status|work-snapshot|board)$/, async route => { await rejected; return route.fulfill({ status: 401, json: { error: 'Rejected', code: 'session_expired' } }); });
   await login(page, 'invalid', { dashboard: false });
   await expect(page.getByRole('status')).toContainText('Verifying');
   await expect(workHeading(page)).toHaveCount(0);
