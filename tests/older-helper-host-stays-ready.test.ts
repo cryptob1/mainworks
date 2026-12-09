@@ -247,7 +247,7 @@ test(`${proof} — placement uses both a v1 host and a v2 host, sending v1 calls
 });
 
 test(`${proof} — fails when any helper trial verb version is raised without the coordinator keeping a branch for its previous version`, () => {
-  // Parse the verbs directly from the helper script source so any bump in src/host-shim.ts is caught.
+  // Parse the verbs directly from the helper script source so any bump in src/host-shim-script.ts is caught.
   const verbsMatch = /echo "verbs ([^"]+)"/.exec(hostShimScript);
   assert.ok(verbsMatch, 'helper source must print its verbs line');
   const scriptTrialVerbs = verbsMatch[1]!.split(' ').filter(verb => !/^(?:run-session|update-shim|shares?|run-e2e):/.test(verb));
