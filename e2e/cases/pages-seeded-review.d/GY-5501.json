@@ -1,0 +1,6 @@
+{
+  "kind": "command",
+  "name": "the Lead page over the seed says Milestone, never Goal, outside the owner's decision kind 'goals and priorities' at 1440, 1280 and 390 px (GY-5501)",
+  "run": "npm run test:browser -- browser-tests/seeded/GY-3714.spec.ts",
+  "timeoutSeconds": 300
+}
