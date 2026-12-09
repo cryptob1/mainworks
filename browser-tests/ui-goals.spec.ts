@@ -50,23 +50,22 @@ type Box = { x: number; y: number; width: number; height: number };
 const overlaps = (a: Box | null, b: Box | null) => !!a && !!b && a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
 
 /**
- * GY-5168: no part of the main navigation bar or the version label overlaps any Goals card when the
+ * GY-5168: no part of the main navigation bar overlaps any Goals card (GY-5362: the version label sits in the account menu) when the
  * card is in view. On a phone the bar is fixed to the bottom of every page, so each card is scrolled
  * to the bottom edge the browser picks for it (as a tap, a link or keyboard focus does), and the page
- * is scrolled to its end: in both, the card must sit clear of the bar and the label.
+ * is scrolled to its end: in both, the card must sit clear of the bar, and no version label stands over the page at all.
  */
 async function clearOfNavigation(page: Page, cards: Locator, label: string) {
   const nav = page.getByRole('navigation', { name: 'Main' });
-  const tag = page.locator('.version-label');
   await expect(nav, `${label}: main navigation shows`).toBeVisible();
-  await expect(tag, `${label}: version label shows`).toBeVisible();
+  await expect(page.locator('.version-label:visible'), `${label}: no version label stands over the page`).toHaveCount(0);
   const allCards = await cards.all();
   expect(allCards.length, `${label}: at least one Goals card shows`).toBeGreaterThan(0);
   const span = (rect: Box | null) => rect ? `y ${Math.round(rect.y)}–${Math.round(rect.y + rect.height)}` : 'none';
   const clear = async (card: Locator, where: string) => {
-    const [box, bar, version] = await Promise.all([card.boundingBox(), nav.boundingBox(), tag.boundingBox()]);
-    expect(box && bar && version, `${label} (${where}): card, navigation and version label have boxes`).toBeTruthy();
-    expect(overlaps(box, bar) || overlaps(box, version), `${label} (${where}): card sits under the navigation (card ${span(box)}, nav ${span(bar)}, version label ${span(version)})`).toBe(false);
+    const [box, bar] = await Promise.all([card.boundingBox(), nav.boundingBox()]);
+    expect(box && bar, `${label} (${where}): card and navigation have boxes`).toBeTruthy();
+    expect(overlaps(box, bar), `${label} (${where}): card sits under the navigation (card ${span(box)}, nav ${span(bar)})`).toBe(false);
   };
   for (let i = 0; i < allCards.length; i++) {
     await allCards[i].evaluate(el => el.scrollIntoView({ block: 'end' }));

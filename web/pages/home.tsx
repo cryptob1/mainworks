@@ -49,7 +49,6 @@ export default function HomePage(dashboard: Dashboard) {
   const [loading, setLoading] = useState(false), [failed, setFailed] = useState(false);
   // GY-5456: the flow report the strip shows, with when this page read it: the last one stands through a failed read, marked so it shows its age; before the first one the strip says the flow is not measured yet.
   const [flow, setFlow] = useState<{ report: FlowReport; readAt: number; failed: boolean } | null | 'loading'>('loading');
-  const [moreOpen, setMoreOpen] = useState(false);
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   const age = (at: string) => formatDuration(Math.max(0, now - Date.parse(at)) / 60000);
   const unfinished = !(dashboard.counts?.delivered ?? 0) && !hasMergedWork(work);
@@ -103,26 +102,22 @@ export default function HomePage(dashboard: Dashboard) {
   }, [detail, api]);
   useEffect(() => {
     if (!dashboard.connected) return;
-    let active = true, again: ReturnType<typeof setTimeout> | undefined, controller: AbortController | undefined;
+    let active = true, again: ReturnType<typeof setTimeout> | undefined;
     // GY-5456: read again each minute, so a merge that lands shows without a reload. A failed read keeps the last report and is read again well inside a minute.
     const read = () => {
-      controller = new AbortController();
-      const timeout = setTimeout(() => controller?.abort(), 15_000);
       const later = (ms: number) => { if (active) again = setTimeout(read, ms); };
-      flowReport(api, controller.signal).then(value => {
-        clearTimeout(timeout);
+      flowReport(api).then(value => {
         if (!active) return;
         setFlow({ report: value, readAt: Date.now(), failed: false });
         later(value.ageSeconds >= minuteSeconds ? retryMs : pollMs);
       }, () => {
-        clearTimeout(timeout);
         if (!active) return;
         setFlow(current => current && current !== 'loading' ? { ...current, failed: true } : null);
         later(retryMs);
       });
     };
     read();
-    return () => { active = false; clearTimeout(again); controller?.abort(); };
+    return () => { active = false; clearTimeout(again); };
   }, [api, dashboard.connected]);
   // GY-5303: goal velocity is Overview's headline: goal-linked, non-reactive merges in the last day, against the 7-day average.
   // GY-5355: live speed, every merge of the last 6 hours an hour, sits beside it from the same read.
@@ -136,7 +131,9 @@ export default function HomePage(dashboard: Dashboard) {
   const needsClosed = detail === 'Awaiting release';
   const rows = detail?.startsWith('goal:') ? open.filter(item => item.goal && goalName(item.goal) === detail.slice(5)) : lists[detail as State];
   const itemRows = (items: Work[]) => <OverviewItems key={detail} items={items} renderItem={item => <li key={item.id}><button type="button" className="overview-row" onClick={() => setSelected(item.id)}><span>{item.title}</span><span>{label(item).label} · {age(item.stageEnteredAt)} ›</span></button></li>}/>;
+  // GY-5362: the page's heading comes first, then the velocity strip.
   return <div className="overview-console">
+    <PageHeader title="Overview" fact=""/>
     <button type="button" className="overview-velocity" data-velocity onClick={() => setView('milestones')}>
       {flow === 'loading' ? <span>Reading milestone merges…</span> : !held ? <span data-velocity-not-measured>Milestone merges not measured yet</span> : <>
         {speed && <span className="overview-velocity-figure" data-velocity-speed>
@@ -151,21 +148,20 @@ export default function HomePage(dashboard: Dashboard) {
         {aged && <span data-velocity-age>as of {ago(ageSeconds)}</span>}
       </>}
     </button>
-    <PageHeader title="Overview" fact=""/>
     {bottleneck && <div role="alert"><button type="button" className="overview-alert overview-row" data-overview-alert onClick={() => setDetail('Recovery')}><span>{bottleneckLine(bottleneck, now)}</span><span>{owner} · {bottleneck.count} affected ›</span></button></div>}
     <section className="overview-stations" aria-label="Changes by state">{states.map(state => <button type="button" key={state} aria-pressed={detail === state} onClick={() => setDetail(state)}><strong>{state === 'Awaiting release' ? waitingCount : lists[state].length}</strong> {state}</button>)}</section>
     <section aria-label="Human decisions" className="overview-decisions">
       {requests.length ? <>{requests.slice(0, 3).map(row => <button key={row.request.id} type="button" className="overview-row" onClick={() => setSelected(row.id)}><span>{humanAsk(row.request)}</span><span>Decision · {formatDuration(row.waitedMs / 60000)} ›</span></button>)}<button type="button" className="text-button" onClick={() => setView('needs-you')}>Open all requests ({requests.length})</button></> : <button type="button" className="overview-row" onClick={() => setView('needs-you')}><span>Human decisions</span><span>0 open ›</span></button>}
     </section>
     <section aria-label="Active milestones" className="overview-goals"><h2>Active milestones</h2>{goals.length ? goals.slice(0, 3).map(({ goal, shipped, total, verifiedLive }) => <button type="button" className="overview-row" key={goal} data-goal={goal} onClick={() => setDetail(`goal:${goal}`)}><span>{goal}<span className="track" aria-hidden="true"><b style={{ width: `${total ? shipped / total * 100 : 0}%` }}/></span></span><span>{shipped} of {total} merged · {verifiedLive} live-verified ›</span></button>) : <p className="muted">No active milestones; delegate a milestone to start.</p>}{goals.length > 3 && <button type="button" className="text-button" onClick={() => setView('milestones')}>Open all milestones ({goals.length})</button>}</section>
-    {/* One disclosure: its summary opens the links and the chosen detail beneath them, and closing it closes both. */}
-    <details className="panel overview-more" open={moreOpen || Boolean(detail)} onToggle={event => { const open = event.currentTarget.open; setMoreOpen(open); if (!open) setDetail(null); }}><summary>Details</summary><div className="overview-detail-links">
+    {/* GY-5362: the other views are one row of links, never a drawer; the chosen one shows beneath them. */}
+    <div className="panel overview-more"><div className="overview-detail-links">
       {['Diagnostics', 'Activity', 'Work'].map(name => <button type="button" key={name} aria-pressed={detail === name} onClick={() => setDetail(name)}>{name === 'Diagnostics' ? 'Incidents and health' : name === 'Activity' ? 'Activity since last visit' : 'Work lists'}</button>)}
       {unfinished && <button type="button" aria-pressed={detail === 'Onboarding'} onClick={() => setDetail('Onboarding')}>Onboarding</button>}
       <button type="button" aria-pressed={detail === 'Guide'} onClick={() => setDetail('Guide')}>Manager guide</button>
       {(outdated.length > 0 || ownerAdds.length > 0) && <button type="button" aria-pressed={detail === 'Machines'} onClick={() => setDetail('Machines')}>Machine setup</button>}
     </div>
-    <section className="overview-details" aria-label="Details" hidden={!detail}>{detail && <h2>{detail.startsWith('goal:') ? detail.slice(5) : detail}</h2>}
+    <section className="overview-details" aria-label="Details" hidden={!detail}>{detail && <div className="overview-details-head"><h2>{detail.startsWith('goal:') ? detail.slice(5) : detail}</h2><button type="button" className="text-button" onClick={() => setDetail(null)}>Close</button></div>}
       {detail === 'Recovery' && bottleneck && <><dl className="facts"><dt>Recovery owner</dt><dd>{owner}</dd><dt>Affected work</dt><dd>{bottleneck.count}</dd>{bottleneck.item && <><dt>Change</dt><dd>{bottleneck.item.title}</dd></>}<dt>Next action</dt><dd data-bottleneck-next>{bottleneck.next}</dd></dl><div className="overview-actions"><button type="button" onClick={() => setView('lead')}>Open Lead</button><button type="button" onClick={() => setDetail(bottleneck.list)}>Open affected work</button></div></>}
       {rows && <>{needsClosed && loading ? <p role="status">Loading work…</p> : needsClosed && failed ? <p role="status">Could not load work. Close Details and reopen to retry.</p> : rows.length ? itemRows(rows) : <p className="muted">No changes.</p>}</>}
       {/* GY-5434: why no Builder starts, the same account refusals lead status's Builders line names, once above the items waiting for one. */}
@@ -177,6 +173,6 @@ export default function HomePage(dashboard: Dashboard) {
       <div hidden={detail !== 'Machines'}>{outdated.map(host => <p key={host} data-host-action={host}>{machineName(host)} · Takes no test work until a one-time update; updating it moves test work off {coordinator}. Run <code>{hostUpdateCommand(host)}</code> in a terminal.</p>)}{ownerAdds.map(row => <p key={row.work} data-host-owner-add={row.work}>{row.work} · <code>{row.request.needed}</code></p>)}</div>
       {/* Keep the visit recorder mounted on Overview entry, including while Details is closed. */}
       <div hidden={detail !== 'Activity'}><HomeBrief counts={dashboard.counts} work={work} status={status} now={now} api={api}/></div>
-    </section></details>
+    </section></div>
   </div>;
 }

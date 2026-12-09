@@ -87,6 +87,24 @@ const runtimeError = (stdout: string): string => {
   return '';
 };
 
+const exitMessage = (command: string, exit: string, stdout: string, stderr: string) => {
+  const said = stderr.trim().slice(-400) || runtimeError(stdout);
+  return `${command} ${exit === 'spawn' ? 'could not be started' : `exited with code ${exit}`}${said ? `: ${said}` : ''}`;
+};
+const goneMessage = (command: string) => `${command} is gone without recording an exit`;
+/** GY-5580: whether a run's runtime process has ended — its exit is recorded, or its process is gone — as the launcher's own wait reads it. */
+export function runEnded(directory: string): boolean {
+  const meta = readRunMeta(directory);
+  return existsSync(runFiles(directory).exit) || (!!meta && !runAlive(meta));
+}
+/** GY-5580: how a run that exited non-zero, or died without recording an exit, ended; null while it runs or after a clean exit, whose answer may still be being posted. */
+export function failedRunExit(directory: string): string | null {
+  const files = runFiles(directory), exit = readText(files.exit)?.trim() ?? null, meta = readRunMeta(directory), command = meta?.command ?? 'the headless run';
+  if (exit === null) return meta && !runAlive(meta) ? goneMessage(command) : null;
+  if (exit === '0') return null;
+  return exitMessage(command, exit, (readText(files.stdout) ?? '').slice(-outputLimit), (readText(files.stderr) ?? '').slice(-4000));
+}
+
 /** Wait on a detached child from its run directory; `detached` stops waiting while leaving the child running. */
 export function awaitHeadlessRun(directory: string, options: { signal?: AbortSignal; detached?: AbortSignal; failure?: () => string | null; pollMs?: number; onWake?: (wake: () => void) => void } = {}): Promise<string> {
   const files = runFiles(directory);
@@ -103,12 +121,11 @@ export function awaitHeadlessRun(directory: string, options: { signal?: AbortSig
       if (exit !== null) {
         const stdout = (readText(files.stdout) ?? '').slice(-outputLimit), stderr = (readText(files.stderr) ?? '').slice(-4000);
         if (exit === '0') return done(() => resolve(stdout));
-        const said = stderr.trim().slice(-400) || runtimeError(stdout);
-        return done(() => reject(Object.assign(new Error(`${command} ${exit === 'spawn' ? 'could not be started' : `exited with code ${exit}`}${said ? `: ${said}` : ''}`), { output: `${stdout.slice(-4000)}\n${stderr}`, stderr: stderr.trim(), exitCode: exit === 'spawn' ? null : Number(exit) })));
+        return done(() => reject(Object.assign(new Error(exitMessage(command, exit, stdout, stderr)), { output: `${stdout.slice(-4000)}\n${stderr}`, stderr: stderr.trim(), exitCode: exit === 'spawn' ? null : Number(exit) })));
       }
       const failed = options.failure?.();
       if (failed) return done(() => reject(new Error(failed)));
-      if (!meta || !runAlive(meta)) return readText(files.exit) === null ? done(() => reject(new Error(`${command} is gone without recording an exit`))) : tick();
+      if (!meta || !runAlive(meta)) return readText(files.exit) === null ? done(() => reject(new Error(goneMessage(command)))) : tick();
       if (options.signal?.aborted) { signalRun(meta, 'SIGTERM'); return done(() => reject(new Error(`${command} was stopped: ${String(options.signal!.reason ?? 'cancelled')}`))); }
       if (Date.now() - Date.parse(meta.startedAt) > meta.timeoutMs) { signalRun(meta, 'SIGKILL'); return done(() => reject(new Error(`${command} ran past its ${Math.round(meta.timeoutMs / 60_000)}-minute bound and was killed`))); }
       timer = setTimeout(tick, options.pollMs ?? (underTestRunner() ? 25 : 250));

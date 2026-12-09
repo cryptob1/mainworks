@@ -159,6 +159,8 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     undefined, undefined, undefined, () => standingLimit(current().run.trialCap, Date.now()) ?? null);
   const askInvestigator = investigatorAskPump(root, () => current().hostId, mutate);
   let cursor: DispatchCursor | null = null, ticking: Promise<unknown> | null = null;
+  // The Lead's load and cores: worker dispatch gates on it, and the dispatch tick records it each minute for the flow numbers (GY-5574).
+  const leadLoad = deps.leadLoad ?? (() => ({ host: hostname(), load: loadavg()[0] ?? 0, cores: cpus().length }));
   return Object.defineProperties({
     snapshot: async () => {
       const snapshot = await deps.snapshot();
@@ -300,7 +302,7 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
       const directory = installDirectory(installIdFor(current().repository));
       return (await readInstallRecord(directory).catch(() => null))?.provider === 'compose' ? composeServer(join(directory, 'compose'), run) : null;
     },
-    dispatch: (work, profile, _agents, snapshot, launch) => dispatchWork(root, work, profile, { allWork: snapshot.work, observedAt: snapshot.now, coordinatorRoot: deps.coordinatorRoot, headless: deps.headless, capacity: event => mutate(`work/${work.id}/capacity`, event, randomUUID()), leadLoad: deps.leadLoad ?? (() => ({ host: hostname(), load: loadavg()[0] ?? 0, cores: cpus().length })), ...launch }),
+    dispatch: (work, profile, _agents, snapshot, launch) => dispatchWork(root, work, profile, { allWork: snapshot.work, observedAt: snapshot.now, coordinatorRoot: deps.coordinatorRoot, headless: deps.headless, capacity: event => mutate(`work/${work.id}/capacity`, event, randomUUID()), leadLoad, ...launch }),
     registry: () => fleetRequest(current() as Parameters<typeof fleetRequest>[0], 'agent-registry/document'),
     // GY-3593: the install's caretaker pass, every 30 minutes (daemon/caretaker.ts).
     caretaker: () => runCaretaker(root, current(), { headless: deps.headless, coordinatorRoot: deps.coordinatorRoot }),
@@ -343,7 +345,7 @@ export function daemonEffects(root: string, source: MasterConfig | (() => Master
     // the tick would make while the host's CPU is saturated.
     dispatchTick: (snapshot, held) => ticking ??= (async () => {
       cursor ??= await readDispatchCursor(root, current());
-      return runDispatchTick(current(), cursor, { ...dispatchEffects(root, current, { snapshot: async () => snapshot, mutate, run, headless: deps.headless, coordinatorRoot: deps.coordinatorRoot }), alert }, Date.now, dispatchReadTimeoutMs, launchBoundMs(current()), held);
+      return runDispatchTick(current(), cursor, { ...dispatchEffects(root, current, { snapshot: async () => snapshot, mutate, run, headless: deps.headless, coordinatorRoot: deps.coordinatorRoot }), alert, leadLoad }, Date.now, dispatchReadTimeoutMs, launchBoundMs(current()), held);
     })().finally(() => { ticking = null; }),
     personalMasterSession: config => ({
       ...masterSessionEffects(root, () => config, run),

@@ -78,6 +78,28 @@ export interface FlowNumbers {
   reverts: number; revertRate: number | null;
   /** GY-4334: share (0..1) of readings in the window with fewer than 4 ready items and free builder slots; null when no reading falls in the window. */
   starvedShare?: number | null;
+  /** GY-5574: the Lead machine's median and peak 1-minute load beside its core count, from the dispatcher's readings in the window; null when none fall in it. */
+  leadLoad?: LeadLoad | null;
+}
+
+/** GY-5574: one reading of the Lead machine's 1-minute load and core count, as the dispatcher takes it. */
+export interface LeadLoadReading { at: string; load: number; cores: number }
+export interface LeadLoad { median: number; peak: number; cores: number; samples: number }
+/** The dispatcher keeps one reading a minute for 24 hours. */
+export const leadLoadReadingsKept = 1500;
+export function recordLeadLoad(readings: readonly LeadLoadReading[], reading: { load: number; cores: number }, now: number): LeadLoadReading[] {
+  const kept = readings.filter(entry => now - Date.parse(entry.at) < 24 * 3_600_000);
+  const last = kept.at(-1);
+  if (last && now - Date.parse(last.at) < 60_000 && now >= Date.parse(last.at)) return kept;
+  return [...kept, { at: new Date(now).toISOString(), load: Math.round(reading.load * 100) / 100, cores: reading.cores }].slice(-leadLoadReadingsKept);
+}
+/** The median and peak load over the readings in the `hours` before `now`, with the newest reading's core count. */
+export function leadLoad(readings: readonly LeadLoadReading[], hours: number, now: number): LeadLoad | null {
+  const from = now - hours * 3_600_000;
+  const inWindow = readings.filter(entry => Date.parse(entry.at) > from && Date.parse(entry.at) <= now);
+  if (!inWindow.length) return null;
+  const loads = inWindow.map(entry => entry.load).sort((a, b) => a - b);
+  return { median: loads[Math.ceil(loads.length / 2) - 1], peak: loads.at(-1)!, cores: inWindow.at(-1)!.cores, samples: loads.length };
 }
 
 /** Which station sent the head back, read from the rework's reason and the ground it binds. */
@@ -195,7 +217,7 @@ function attemptOutcomes(item: FlowItem) {
 }
 
 /** The flow over the `hours` before `now`; `releaseFlakes` are the release checks' own flakes, which no item's history holds. */
-export function flowNumbers(items: readonly FlowItem[], hours: number, now: number, releaseFlakes: readonly FlakeEvent[] = []): FlowNumbers {
+export function flowNumbers(items: readonly FlowItem[], hours: number, now: number, releaseFlakes: readonly FlakeEvent[] = [], leadLoadReadings: readonly LeadLoadReading[] = []): FlowNumbers {
   const from = now - hours * 3_600_000, inWindow = (at: number) => at > from && at <= now;
   const ended = items.flatMap(attemptOutcomes).filter(outcome => inWindow(outcome.at));
   const merged = items.filter(item => inWindow(ms(item.mergedAt))), merges = merged.length;
@@ -284,6 +306,7 @@ export function flowNumbers(items: readonly FlowItem[], hours: number, now: numb
     firstPassYield: ratio(ended.filter(outcome => outcome.merged).length, ended.length), rework, reviewReasons, leadReasons, endings, flakyChecks, trialFailures, stations,
     filingToLive, mergeToLive, smallFixToLive, notYetLive,
     trials: trials.length, flaky, flakyRate: ratio(flaky, trials.length), reverts, revertRate: ratio(reverts, merges),
+    leadLoad: leadLoad(leadLoadReadings, hours, now),
   };
 }
 
@@ -302,6 +325,9 @@ export function flowAttention(flow: FlowNumbers): { subject: string; text: strin
 
 /** "75%", or a dash when nothing ended. */
 export const percent = (fraction: number | null) => fraction === null ? '—' : `${Math.round(fraction * 100)}%`;
+
+/** GY-5574: "median 5.2, peak 14 on 16 cores", or null when no reading falls in the window. */
+export const leadLoadText = (load: LeadLoad | null | undefined) => load ? `median ${load.median}, peak ${load.peak} on ${load.cores} cores` : null;
 
 /** GY-5078: the flow numbers an SRE action may name, by the name the owner reads; percentages as 0–100. */
 const namedNumbers: Record<string, (flow: FlowNumbers) => number | null | undefined> = {

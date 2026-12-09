@@ -1,0 +1,6 @@
+{
+  "kind": "command",
+  "name": "Settings Costs and Accounts show their page with no accordion, a task's criteria read as a flat checklist, Overview opens on its heading with no drawer, and at 390 px the bottom bar holds at most five destinations with the version line in the account menu (GY-5362)",
+  "run": "npm run test:browser -- browser-tests/seeded/GY-5362.spec.ts",
+  "timeoutSeconds": 300
+}

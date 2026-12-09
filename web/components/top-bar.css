@@ -28,9 +28,8 @@ kbd{font-family:var(--font-mono);font-size:11px;color:var(--text);background:var
 .shortcuts li:last-child{border-bottom:0}
 .shortcuts kbd{white-space:nowrap}
 
-/* GY-3310: the served build, part of the sidebar foot (GY-3479), pinned to the bottom-left corner; the sidebar keeps its strip clear, and the page's own bottom padding (never the shell's, which would make the document scroll) clears it in main.
-   On a phone the folded foot shows only the label; the open menu shows it in the foot's own flow. */
-/* GY-5202: readable — 12 px in the secondary text colour, wrapping inside the 168 px sidebar on a laptop; a deploy this page saw lights it up. */.version-label{position:fixed;left:0;bottom:0;z-index:5;display:flex;flex-wrap:wrap;column-gap:4px;max-width:168px;padding:3px 8px;font-size:12px;line-height:16px;color:var(--text-2);background:var(--bg);cursor:default}.version-label.fresh{color:var(--on-accent);background:var(--accent);font-weight:600}@media(min-width:651px){.sidebar-inner{padding-bottom:calc(var(--space-5) + 18px)}}
+/* GY-5202: readable — 12 px in the secondary text colour; a deploy this page saw lights it up.
+   GY-5362: it closes the account menu, in the menu's own flow, never pinned over the page. */.version-label{display:flex;flex-wrap:wrap;column-gap:4px;padding:3px 0;font-size:12px;line-height:16px;color:var(--text-2);cursor:default}.version-label.fresh{color:var(--on-accent);background:var(--accent);font-weight:600;padding:3px 6px;border-radius:4px}
 
 header.main-top-bar{height:auto;min-height:60px;display:flex;flex-wrap:wrap;align-items:center;gap:10px 20px;padding:12px 32px;border-bottom:1px solid var(--border);background:var(--bg);color:var(--text);font-size:var(--type-body)}
 .brand-link{display:inline-flex;align-items:center;gap:10px;color:var(--text);text-decoration:none;flex-shrink:0}
@@ -150,7 +149,10 @@ header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);c
   header.main-top-bar .caretaker-dot{margin-right:3px}
 }
 
+/* GY-5362: the account menu lists the places a phone's bottom bar leaves out; wider screens show them in the sidebar. The place in view reads as an active nav link. */
+.menu-places{display:none;flex-direction:column;gap:6px}
+.menu-places a[aria-current="page"]{color:var(--text);font-weight:600}
 @media(max-width:575px){
-  /* GY-5202: one line just above the bottom bar. */
-  .version-label{z-index:25;bottom:53px;max-width:none}
+  .shell-body .nav-link.nav-phone-menu{display:none}
+  .menu-places{display:flex}
 }

@@ -26,7 +26,9 @@ export function deliveryStatus(
       // GY-5543: a run in flight shows its own cases so far, never the previous run's verdict under this commit.
       cases: flight ? gatedCases(flight) ?? {} : outcome?.cases ?? {},
       // GY-5119: main is red from a failed, reverted or held batch until the gate verifies main again; a run in flight keeps the last verdict.
-      red: !!gate?.held || outcome?.outcome === 'reverted' || outcome?.outcome === 'error' || outcome?.outcome === 'held',
+      // GY-5584: so is a timed-out batch whose own runs failed a case.
+      red: !!gate?.held || outcome?.outcome === 'reverted' || outcome?.outcome === 'error' || outcome?.outcome === 'held'
+        || (outcome?.outcome === 'timeout' && Object.values(outcome.cases ?? {}).includes('fail')),
     },
   };
 }

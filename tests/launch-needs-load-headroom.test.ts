@@ -5,9 +5,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { hostShimDigest, hostShimVerbs } from '../src/host-shim.js';
 import { dispatchWork } from '../src/master/dispatch.js';
-import { capacityRefusal } from '../src/fleet.js';
 import { loadRefusal } from '../src/remote-session.js';
-import { isSlotWait } from '../src/daemon/master-stalled-delivery.js';
 import { readyHost } from '../src/shard-placement.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
@@ -19,10 +17,9 @@ import { dispatchKey } from '../src/daemon/reconcile.js';
 import { emptyDaemonState, writeDaemonState } from '../src/daemon/state.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
 
-// GY-5074: before a Builder launches, the loop skips any machine whose one-minute load is at or over
-// its core count and takes the next one, or waits a cycle when none qualifies. The wait comes before
-// the claim, so it costs the item no attempt, and its line names each machine and its load. Runs the
-// real dispatchWork with a stub ssh on PATH answering each host's probe; the Lead's own reading is
+// GY-5074, GY-5572: before a Builder launches, the loop skips any build machine whose one-minute load is at or over
+// its core count and takes the next one; when none qualifies the Builder starts on the Lead whatever its load.
+// Runs the real dispatchWork with a stub ssh on PATH answering each host's probe; the Lead's own reading is
 // the one the loop passes in.
 
 const proof = 'unit:launch-needs-load-headroom';
@@ -99,85 +96,73 @@ test(`${proof} — one host over its core count and one under: the Builder skips
   assert.equal(run.claims, 1);
 });
 
-test(`${proof} — both hosts and the Lead over their core counts: the launch waits a cycle, claims nothing and names each machine and its load`, async () => {
-  const yard = await fixture({ [busy]: { cores: 8, load: 8 }, [idle]: { cores: 4, load: 6.5 } });
-  const run = await yard.launch({ load: 8, cores: 8 });
-  const wait = loadRefusal(run.error);
-  assert.ok(wait, `the refusal is a load wait the loop retries next cycle, not a failed launch: ${String(run.error)}`);
-  assert.equal(capacityRefusal(run.error), null, 'a load wait is not a worker slot wait');
-  assert.equal(wait, `${busy} load 8 on 8 cores; ${idle} load 6 on 4 cores; lead-host load 8 on 8 cores`);
-  assert.equal(run.claims, 0, 'the skip costs the item nothing: no lease is claimed, so no attempt is spent');
-  assert.equal(run.unclaims, 0);
-  assert.equal(run.launched, false, 'no session starts');
+const overLead = 'unit:builder-launches-over-lead-cores';
 
-  // Inverse: once the Lead is under its core count the same launch starts there; once a host is, it starts on that host.
-  const lead = await yard.launch({ load: 7.99, cores: 8 });
-  assert.equal(lead.error, null, String(lead.error));
-  assert.equal(lead.host, 'lead', 'the Lead under its core count takes the Builder when no host qualifies');
+// GY-5572: a Builder uses under one core, so the Lead's own load no longer refuses one that starts there;
+// trials, review serves and e2e runs still take heavy-job slots, and the CPU-pressure ceiling holds every launch.
+test(`${overLead} — both hosts and the Lead over their core counts: the Builder starts on the Lead and claims its attempt`, async () => {
+  const yard = await fixture({ [busy]: { cores: 8, load: 8 }, [idle]: { cores: 4, load: 6.5 } });
+  const run = await yard.launch({ load: 30, cores: 8 });
+  assert.equal(run.error, null, String(run.error));
+  assert.equal(loadRefusal(run.error), null, 'no load wait is raised');
+  assert.equal(run.host, 'lead', 'the Lead takes the Builder whatever its load');
+  assert.equal(run.claims, 1);
+  assert.equal(run.launched, true);
+
+  // A host back under its core count still takes the Builder off the Lead.
   await yard.setLoad(idle, 4, 1);
-  const host = await yard.launch({ load: 8, cores: 8 });
+  const host = await yard.launch({ load: 30, cores: 8 });
   assert.equal(host.error, null, String(host.error));
   assert.equal(host.host, idle);
 });
 
-test(`${proof} — with no added hosts, the Lead at or over its core count waits a cycle and under it starts the Builder`, async () => {
+test(`${overLead} — with no added hosts, the Lead at or over its core count starts the Builder`, async () => {
   const none = await fixture({});
-  const run = await none.launch({ load: 24, cores: 24 });
-  assert.equal(loadRefusal(run.error), 'lead-host load 24 on 24 cores', `the Lead over its core count refuses the launch: ${String(run.error)}`);
-  assert.equal(run.claims, 0);
-  assert.equal(run.launched, false);
-  const under = await none.launch({ load: 23.5, cores: 24 });
-  assert.equal(under.error, null, String(under.error));
-  assert.equal(under.host, 'lead');
+  for (const load of [24, 48, 23.5]) {
+    const run = await none.launch({ load, cores: 24 });
+    assert.equal(run.error, null, String(run.error));
+    assert.equal(run.host, 'lead', `load ${load} on 24 cores`);
+    assert.equal(run.claims, 1);
+  }
 });
 
-test(`${proof} — an added host turned away for heat, not load, still leaves the Lead's own load to decide`, async () => {
+test(`${overLead} — an added host turned away for heat leaves the Builder on the Lead over its core count`, async () => {
   const yard = await fixture({ [idle]: { cores: 8, load: 1 } });
   await yard.setLoad(idle, 8, 1, 95);
   const run = await yard.launch({ load: 10, cores: 8 });
-  assert.equal(loadRefusal(run.error), `${idle} hot (95°C/85°C); lead-host load 10 on 8 cores`);
-  assert.equal(run.claims, 0);
-  const under = await yard.launch({ load: 2, cores: 8 });
-  assert.equal(under.error, null, String(under.error));
-  assert.equal(under.host, 'lead');
+  assert.equal(run.error, null, String(run.error));
+  assert.equal(run.host, 'lead');
 });
 
-test(`${proof} — the wait touches no running session, and the batch gate and merge writer keep placing on a host at its core count`, async () => {
+test(`${overLead} — the Builder on the Lead over its cores ends no running session, and the batch gate and merge writer keep placing on a host at its core count`, async () => {
   const yard = await fixture({ [busy]: { cores: 8, load: 9 } });
   const run = await yard.launch({ load: 12, cores: 8 });
-  assert.ok(loadRefusal(run.error), String(run.error));
-  assert.deepEqual(yard.ended, ['sess-5074'], 'only this launch\'s own reservation returns to the registry; no running session is ended');
+  assert.equal(run.error, null, String(run.error));
+  assert.equal(run.host, 'lead');
+  assert.deepEqual(yard.ended, ['sess-5074'], 'only this launch\'s own session ends when its run finishes; no other is touched');
   const calls = await yard.sshCalls();
   assert.ok(calls.length > 0 && calls.every(call => call.endsWith(' probe')), `the hosts are only probed, never told to stop anything: ${calls.join(' | ')}`);
   // Merge-trial and batch-gate shards place through readyHost; a host at its core count still takes them.
   assert.equal(readyHost({ name: busy, cores: 8, busy: 8, steal: 0, celsius: 50, limit: 90, away: false }), true, 'the Builder rule does not hold shards');
 });
 
-test(`${proof} — the loop records the load wait in its own phrase, never as a slot wait, retries next cycle, and the Builders line lists each host it considered`, async () => {
+test(`unit:no-load-headroom-line-for-builders — the Lead over its cores: the loop launches the Builder, no load wait is recorded and lead status has no Builders load line`, async () => {
   // The build machine is under its core count (turned away only by its stricter shard-room rule), the Lead over it.
   const yard = await fixture({ [busy]: { cores: 8, load: 6.7 } });
-  const refused = (await yard.launch({ load: 9, cores: 8 })).error;
   const { directory, credentialFile } = await loopConfigWithToken('launch-needs-load-headroom-loop');
   const credential = join(directory, 'worker.token');
   await writeFile(credential, 'worker-token-'.padEnd(40, 'x'), { mode: 0o600 });
   const master = loopConfig({ credentialFile, workers: [{ name: 'worker-1', principal: 'worker-1-principal', agentName: 'agent-worker-1', mode: 'launch', kind: 'codex', credentialFile: credential, agentArgs: [], approvals: 'auto', environment: {} }] });
   const at = Date.parse('2030-01-01T12:00:00Z'), item = workFixture({ key: 'GY-1', title: 'Item', createdAt: new Date(at - 3_600_000).toISOString(), updatedAt: new Date(at).toISOString(), stageEnteredAt: new Date(at - 3_600_000).toISOString() });
-  let tries = 0;
-  const effects = loopEffects({ credentials: async list => Object.fromEntries(list.map(entry => [entry.name, { available: true, reason: null }])), snapshot: async () => ({ work: [item], now: new Date(at).toISOString() }), dispatch: async () => { tries++; throw refused; } });
+  const runs: { host: string | null }[] = [];
+  const effects = loopEffects({ credentials: async list => Object.fromEntries(list.map(entry => [entry.name, { available: true, reason: null }])), snapshot: async () => ({ work: [item], now: new Date(at).toISOString() }),
+    dispatch: async () => { const run = await yard.launch({ load: 9, cores: 8 }); runs.push(run); if (run.error) throw run.error; } });
   const state = emptyDaemonState(master), launcher = new Launcher();
-  for (let cycle = 0; cycle < 2; cycle++) { await runCycle(master, state, effects, () => at, launcher); await launcher.idle(); }
-  assert.equal(tries, 2, 'the wait is retried on the next cycle');
+  await runCycle(master, state, effects, () => at, launcher); await launcher.idle();
+  assert.deepEqual(runs.map(run => run.host), ['lead'], 'the real dispatch starts the Builder on the Lead');
   const action = state.actions[dispatchKey(item)];
-  assert.equal(action?.state, 'waiting', action?.detail);
-  const expectedMachines = `${busy} load 6 on 8 cores (no shard room); lead-host load 9 on 8 cores`;
-  assert.equal(action.detail, `Dispatch of GY-1 waits for machine load headroom, retried next cycle: ${expectedMachines}`);
-  assert.equal(isSlotWait(action.detail), false, 'stalled-delivery and status do not count it as a worker slot wait');
-  assert.equal(Object.keys(state.launchBackoff).length, 0, 'no launch back-off is placed: the skip costs the item nothing');
+  assert.ok(!action?.detail.includes('load headroom'), `no load wait is recorded: ${action?.detail}`);
   await writeDaemonState(master, state);
   const status = await masterStatusReport((await gitRepo({ root: await temporaryDirectory('launch-needs-load-headroom-root'), files: { 'README.md': '# repo\n' } })).root, master, async () => ({ work: [item], now: new Date(at).toISOString() }), async () => { throw new Error('no git in the fixture'); });
-  const line = status.attention.find((entry: { subject: string }) => entry.subject === 'Builders');
-  assert.ok(line, `Lead status carries the wait: ${JSON.stringify(status.attention)}`);
-  assert.equal(line.text, `No machine has load headroom for a new Builder: ${expectedMachines}`);
-  const row = status.items.find((entry: { key: string }) => entry.key === 'GY-1');
-  assert.equal(row?.waiting, `waits for machine load headroom, retried next cycle: ${expectedMachines}`, JSON.stringify(row));
+  assert.equal(status.attention.some((entry: { text: string }) => entry.text.startsWith('No machine has load headroom')), false, JSON.stringify(status.attention));
 });

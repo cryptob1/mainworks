@@ -1,6 +1,6 @@
 // What a worker runs before complete (GY-3139): the tests scripts/ci-tests.mjs selects for the files
 // this checkout changes against its merge-base with origin/main — committed, uncommitted and
-// untracked — plus the test files named as arguments (the item's bound proof test files); above 60, only the direct importers (GY-5258); on a ready
+// untracked — plus the test files named as arguments (the item's bound proof test files); above 60, only the direct importers and directory listers (GY-5258, GY-5581); on a ready
 // compute host or through the suite's own runner here (GY-3610). The merge writer's trial runs the same selection; `npm test` stays for
 // whole-suite runs by hand.
 //
@@ -28,10 +28,13 @@ const cap = 60;
 /** The selection for this checkout's changes, narrowed to the declarations they touch, with the named test files appended. */
 export function affectedTests(root = repositoryRoot, extra = []) {
   const tests = listTestFiles(root), changed = changedFiles(root), mergeBase = mergeBaseOf(root, 'main'), map = dependencyMap(root, tests, changed);
-  const selection = selectAffected(changed, map, tests, changed && mergeBase ? changedDeclarations(changed, mergeBase, root) : undefined);
+  const narrowed = selectAffected(changed, map, tests, changed && mergeBase ? changedDeclarations(changed, mergeBase, root) : undefined);
+  // GY-5581: unlike the trial (GY-3541), the tests listing a changed file's directory run here: they are the repo-wide guards.
+  const listers = new Set((changed ?? []).flatMap(file => map.listers?.get(file) ?? []));
+  const selection = { ...narrowed, files: narrowed.mode === 'full' ? narrowed.files : tests.filter(test => listers.has(test) || narrowed.files.includes(test)) };
   if (selection.files.length <= cap) return { ...selection, files: [...new Set([...selection.files, ...extra])] };
   // Unknown changes (no merge-base with origin/main) have no direct importers: only the named files run.
-  const direct = new Set((changed ?? []).flatMap(file => [file, ...[...(map.importers?.get(file)?.values() ?? [])].flat(), ...(map.readers?.get(file) ?? [])]));
+  const direct = new Set((changed ?? []).flatMap(file => [file, ...[...(map.importers?.get(file)?.values() ?? [])].flat(), ...(map.readers?.get(file) ?? []), ...(map.listers?.get(file) ?? [])]));
   const files = selection.files.filter(test => direct.has(test));
   return { mode: 'narrowed', reason: `${selection.files.length} test files exceed ${cap}: running the ${files.length} importing a changed file directly and left ${selection.files.length - files.length} to the batch gate`, files: [...new Set([...files, ...extra])] };
 }

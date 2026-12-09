@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync } from 'node:fs';
 import { promisify } from 'node:util';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -11,6 +13,7 @@ import { runCycle } from '../src/daemon/cycle.js';
 import { loopConfig, loopEffects } from './helpers/loop-fixture.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { apiOk } from './helpers/api.js';
+import { until } from './helpers/until.js';
 import { repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
 import { chooseSession, type AgentRegistry } from '../src/model/registry.js';
 import { accountSchema, modelSchema, roleSchema, runtimeSchema } from '../src/model-boundary/registry.js';
@@ -47,11 +50,12 @@ async function initRepo(label: string) {
 
 useTestStore('attempt-stops-after-20-idle-minutes', { leaseSeconds: 40_000, repository, credentials }, ctx => { ({ store, url } = ctx); });
 
-test('e2e:attempt-stops-after-20-idle-minutes — stops an active attempt with no file change for 20 minutes, records the ending, hands off to another account without holding the first, while a file-changing attempt runs on', async () => {
+test('e2e:attempt-stops-after-20-idle-minutes — stops an active attempt with no file change for 20 minutes, records the ending, hands off to another account without holding the first, while a file-changing attempt runs on, and an attempt running a test file runs on until 20 minutes after the run ends', async t => {
   await store.pool.query('TRUNCATE work_items, events, receipts, jobs CASCADE');
   const now = Date.now(), minute = 60_000;
   const idleRepo = await initRepo('idle-worktree');
   const activeRepo = await initRepo('active-worktree');
+  const testingRepo = await initRepo('testing-worktree');
 
   const createClaimed = async (title: string, dir: string, head: string, pane: string) => {
     const filed = await ok(operator, 'POST', 'work', {
@@ -71,7 +75,8 @@ test('e2e:attempt-stops-after-20-idle-minutes — stops an active attempt with n
 
   const idleItem = await createClaimed('Prints and uses CPU without editing files', idleRepo.dir, idleRepo.head, 'pane-idle');
   const activeItem = await createClaimed('Edits a file every 10 minutes', activeRepo.dir, activeRepo.head, 'pane-active');
-  const claimedNow = Math.max(Date.parse(idleItem.lastAssignment!.claimedAt!), Date.parse(activeItem.lastAssignment!.claimedAt!));
+  const testingItem = await createClaimed('Runs a slow test file and edits nothing', testingRepo.dir, testingRepo.head, 'pane-testing');
+  const claimedNow = Math.max(...[idleItem, activeItem, testingItem].map(item => Date.parse(item.lastAssignment!.claimedAt!)));
   // A second ready item to prove account-a is NOT held and remains eligible for other work.
   const otherItem = await ok(operator, 'POST', 'work', {
     why: 'w', simplest: 's', title: 'Other ready item', type: 'bug',
@@ -107,7 +112,27 @@ test('e2e:attempt-stops-after-20-idle-minutes — stops an active attempt with n
   const herdr: { name: string; pane_id: string; agent_status: string }[] = [
     { name: 'agent-worker-a', pane_id: 'pane-idle', agent_status: 'working' },
     { name: 'agent-worker-a-active', pane_id: 'pane-active', agent_status: 'working' },
+    { name: 'agent-worker-a-testing', pane_id: 'pane-testing', agent_status: 'working' },
   ];
+
+  // GY-5573: the third Builder runs one node:test file straight through node, as Builders run their affected tests; it changes no file until it ends.
+  const scratch = await temporaryDirectory('testing-go'), go = join(scratch, 'go');
+  await writeFile(join(testingRepo.dir, 'slow.test.mjs'), [
+    "import { test } from 'node:test';",
+    "import { existsSync, writeFileSync } from 'node:fs';",
+    "test('slow browser spec', async () => {",
+    "  writeFileSync(`${process.env.GO}.started`, '');",
+    '  for (const deadline = Date.now() + 120_000; !existsSync(process.env.GO) && Date.now() < deadline;) await new Promise(done => setTimeout(done, 20));',
+    '});',
+    '',
+  ].join('\n'));
+  await run('git', ['-C', testingRepo.dir, 'add', '.']);
+  await run('git', ['-C', testingRepo.dir, 'commit', '-m', 'slow test']);
+  const testingHead = (await run('git', ['-C', testingRepo.dir, 'rev-parse', 'HEAD'])).trim();
+  const testRun = spawn(process.execPath, ['slow.test.mjs'], { cwd: testingRepo.dir, stdio: 'ignore', env: { ...process.env, GO: go } });
+  const testRunClosed = once(testRun, 'close');
+  t.after(() => testRun.kill('SIGKILL'));
+  await until(() => existsSync(`${go}.started`), 'the test file started');
 
   // Dynamically import readWorktreeState from effects-session-endings if exported, else use git status/rev-parse.
   const prod = await import('../src/daemon/effects-session-endings.js') as { readWorktreeState?: (path: string, runner: (cmd: string, args: string[], opts?: { timeoutMs?: number }) => Promise<string>) => Promise<{ head: string | null; dirty: string | null } | null> };
@@ -216,4 +241,25 @@ test('e2e:attempt-stops-after-20-idle-minutes — stops an active attempt with n
   clockNow = claimedNow + 40 * minute;
   await runCycle(config, state, effects, () => clockNow, undefined, () => {});
   assert.ok((await reload(activeItem.id)).lease, 'active attempt changing an untracked file every 10 minutes runs on at 40 minutes');
+
+  // The attempt running its test file ran on through every cycle so far; its run ends after the 40-minute cycle.
+  assert.equal((await reload(testingItem.id)).lease?.epoch, testingItem.epoch, 'an attempt whose test file runs is not stopped while the run lasts');
+  assert.ok(!closed.includes('pane-testing'), 'the testing session pane stayed open');
+  await writeFile(go, '');
+  await testRunClosed;
+  assert.equal((await run('git', ['-C', testingRepo.dir, 'rev-parse', 'HEAD'])).trim(), testingHead, 'the run committed nothing');
+
+  // 50 minutes: its run was last seen at 40, so it runs on; 60 minutes: 20 minutes with no run and no file change, so it is stopped as before.
+  await writeFile(join(activeRepo.dir, 'notes.tmp'), 'step 5\n');
+  clockNow = claimedNow + 50 * minute;
+  await runCycle(config, state, effects, () => clockNow, undefined, () => {});
+  assert.equal((await reload(testingItem.id)).lease?.epoch, testingItem.epoch, 'the attempt runs on inside 20 minutes of its run ending');
+  await writeFile(join(activeRepo.dir, 'notes.tmp'), 'step 6\n');
+  clockNow = claimedNow + 60 * minute;
+  await runCycle(config, state, effects, () => clockNow, undefined, () => {});
+  const testingAt60 = await reload(testingItem.id);
+  assert.equal(testingAt60.lease, null, 'the attempt is stopped 20 minutes after its test run ended with no file change');
+  assert.equal(testingAt60.pipeline?.attempts?.[0]?.cause, 'no file change for 20 minutes', 'its ending reads "no file change for 20 minutes"');
+  assert.ok(closed.includes('pane-testing'), 'its session pane was closed');
+  assert.ok((await reload(activeItem.id)).lease, 'the file-changing attempt still runs on at 60 minutes');
 });

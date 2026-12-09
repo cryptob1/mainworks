@@ -23,7 +23,6 @@ test('e2e:home-needs-you-host-action — one Needs you card per outdated test ma
     await page.setViewportSize({ width, height: 900 });
     await page.reload();
     await expect(page.getByRole('heading', { name: 'Overview', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
-    await page.locator('.overview-more summary').click();
     await page.getByRole('button', { name: 'Machine setup', exact: true }).click();
     const section = page.locator('.overview-console');
     const cards = section.locator('[data-host-action]');
@@ -48,7 +47,6 @@ test('e2e:home-needs-you-host-action — one Needs you card per outdated test ma
     hosts = [{ host: 'vishrog', local: true, away: false }, { host: 'gy-compute@vish-msi', away: false }, old('gy-compute@omarchypc')];
     await page.reload();
     await expect(page.getByRole('heading', { name: 'Overview', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
-    await page.locator('.overview-more summary').click();
     await page.getByRole('button', { name: 'Machine setup', exact: true }).click();
     await expect(cards).toHaveCount(1);
     await expect(cards.first()).toBeVisible();

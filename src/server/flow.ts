@@ -3,7 +3,7 @@ import type { Work } from '../model.js';
 import { onboardingBranch } from '../model/onboarding-work.js';
 import { unproducedManualProofs } from '../model/unproduced-attestation.js';
 import type { DeployHistoryEntry, GitRead } from '../deploy-watch.js';
-import { flowAttention, flowNumbers, flowWindows, type FlakeEvent, type FlowEvent, type FlowItem, type FlowNumbers, type FlowWindow } from '../flow-numbers.js';
+import { flowAttention, flowNumbers, flowWindows, type FlakeEvent, type FlowEvent, type FlowItem, type FlowNumbers, type FlowWindow, type LeadLoadReading } from '../flow-numbers.js';
 import { deriveNotMoving, isRepairItem, notMovingSubjects, type HeldItem, type NotMovingItem } from '../daemon/stall-alarm.js';
 
 interface Queryable { query: (text: string, values: unknown[]) => Promise<{ rows: any[] }> }
@@ -83,6 +83,13 @@ async function onboarding(pool: Queryable, repository: string | null | undefined
     minutes: Math.max(0, Math.round(((merged ?? now) - connected) / 60_000)), waiting: merged === null,
     firstRealMergeAt: firstReal === null ? null : new Date(firstReal).toISOString(),
     firstRealMinutes: firstReal === null ? null : Math.max(0, Math.round((firstReal - onboardingFinished) / 60_000)) }];
+}
+
+/** GY-5574: the Lead machine's load readings, from the dispatch cursor that ticked last. */
+export const leadLoadSql = `SELECT data->'leadLoad' AS readings FROM loop_state WHERE kind = 'dispatch' ORDER BY data->>'lastTickAt' DESC NULLS LAST LIMIT 1`;
+async function leadLoadReadings(pool: Queryable): Promise<LeadLoadReading[]> {
+  const readings = (await pool.query(leadLoadSql, [])).rows[0]?.readings;
+  return Array.isArray(readings) ? readings : [];
 }
 
 async function rows(pool: Queryable, now: number) {
@@ -214,20 +221,21 @@ export type Flow = Record<FlowWindow, FlowNumbers> & { attention: ReturnType<typ
 export type FlowReport = Flow & { asOf: string; ageSeconds: number };
 export type NotMovingReport = { notMoving: NotMovingItem[]; waitingOnPerson: NotMovingItem[]; held: HeldItem[]; asOf: string; ageSeconds: number };
 
-function numbers(items: readonly FlowItem[], now: number, releaseFlakes: readonly FlakeEvent[] = []): Omit<Flow, 'onboarding'> {
-  const windows = Object.fromEntries(Object.entries(flowWindows).map(([name, hours]) => [name, flowNumbers(items, hours, now, releaseFlakes)])) as Record<FlowWindow, FlowNumbers>;
+function numbers(items: readonly FlowItem[], now: number, releaseFlakes: readonly FlakeEvent[] = [], leadLoad: readonly LeadLoadReading[] = []): Omit<Flow, 'onboarding'> {
+  const windows = Object.fromEntries(Object.entries(flowWindows).map(([name, hours]) => [name, flowNumbers(items, hours, now, releaseFlakes, leadLoad)])) as Record<FlowWindow, FlowNumbers>;
   return { ...windows, attention: flowAttention(windows['24h']) };
 }
 
 /** The flow numbers for 6 hours, 24 hours and 7 days over `work`, and the attention line the 24 hours raise. */
 export async function readFlow(pool: Queryable, work: readonly Flowed[], now: number, live?: FlowLiveOptions): Promise<Flow & { items: FlowItem[] }> {
-  const [{ ledger, attempts }, deployed, onboarded] = await Promise.all([
+  const [{ ledger, attempts }, deployed, onboarded, leadLoad] = await Promise.all([
     rows(pool, now),
     live?.deploys?.length && live.git ? resolveDeployedAt(work, live.deploys, live.git, now) : Promise.resolve(new Map<string, string | null>()),
     onboarding(pool, live?.repository, now),
+    leadLoadReadings(pool),
   ]);
   const items = flowItems(work, ledger, attempts, deployed, now);
-  return { ...numbers(items, now, live?.releaseFlakes), onboarding: onboarded, items };
+  return { ...numbers(items, now, live?.releaseFlakes, leadLoad), onboarding: onboarded, items };
 }
 
 /** GY-5329: the not-moving alarm alone, reading the ledger rows of only the items it judges or takes stage medians from. */

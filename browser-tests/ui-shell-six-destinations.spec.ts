@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { openLivePlane, signIn, signInWithLink } from './signed-in';
+import { openLivePlane, openPlace, signIn, signInWithLink } from './signed-in';
 import { boardFromStatus } from '../src/model/board';
 import { serveXterm } from './xterm';
 import { proposedRuntimes } from '../src/model/registry';
@@ -31,7 +31,9 @@ const routeIds = new Set(routes.map(([hash]) => hash.slice(1)));
 const shots = 'test-results/screenshots/ui-shell-six-destinations';
 
 const nav = (page: Page) => page.getByRole('navigation', { name: 'Main' });
-const destination = (page: Page, name: Destination) => nav(page).getByRole('link', { name: new RegExp(`^${name}(\\s+\\d+)?$`) });
+// GY-5362: a phone's bottom bar holds five; Delivery and Map sit in the account menu there.
+const shown = (width: number) => width <= 575 ? destinations.filter(name => name !== 'Delivery' && name !== 'Map') : [...destinations];
+const destination = (page: Page, name: Destination) => nav(page).locator(`[data-nav="${name.toLowerCase()}"]`);
 
 async function noSideScroll(page: Page, label: string) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${label} scrolls sideways`).toBeLessThanOrEqual(0);
@@ -40,8 +42,8 @@ async function noSideScroll(page: Page, label: string) {
 /** Exactly the seven destinations, the current one marked, laid out as a left sidebar (1280) or a bottom bar (390). */
 async function assertShell(page: Page, current: Destination, width: number) {
   const links = nav(page).getByRole('link');
-  await expect(links).toHaveCount(7);
-  expect((await links.allTextContents()).map(text => text.replace(/\s+\d+$/, '').trim())).toEqual([...destinations]);
+  await expect(links).toHaveCount(shown(width).length);
+  expect((await links.allTextContents()).map(text => text.replace(/\s+\d+$/, '').trim())).toEqual(shown(width));
   await expect(destination(page, current)).toHaveAttribute('aria-current', 'page');
   const box = (await nav(page).boundingBox())!, header = (await page.locator('header.main-top-bar').boundingBox())!, viewport = page.viewportSize()!;
   if (width >= 1280) {
@@ -112,7 +114,7 @@ for (const width of [1280, 390]) {
       await assertShell(page, 'Overview', width);
       await assertHeader(page);
       for (const name of destinations) {
-        await destination(page, name).click();
+        await openPlace(page, name);
         await assertShell(page, name, width);
         await noDeadLinks(page, `${name} as operator`);
       }
@@ -177,7 +179,7 @@ for (const width of [1280, 390]) {
       await expect(header.locator('.pause-team-btn')).toBeDisabled();
       await expect(header.locator('.pause-team-btn')).toHaveAttribute('title', 'Only the owner can pause the team');
       for (const name of destinations) {
-        await destination(page, name).click();
+        await openPlace(page, name);
         await assertShell(page, name, width);
         await noDeadLinks(page, `${name} as viewer`);
       }
@@ -186,7 +188,7 @@ for (const width of [1280, 390]) {
         await assertShell(page, expected, width);
       }
       // Owner-only pages stay out of the viewer's tabs.
-      await destination(page, 'Settings').click();
+      await openPlace(page, 'Settings');
       const tabs = page.getByRole('navigation', { name: 'Pages in this section' });
       for (const owner of ['Slack', 'Release', 'Setup']) await expect(tabs.getByRole('button', { name: owner, exact: true })).toHaveCount(0);
       await page.keyboard.press('Control+k');
@@ -273,7 +275,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     await expect(page.locator('header.main-top-bar')).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
     mkdirSync(shots, { recursive: true });
     for (const name of destinations) {
-      await destination(page, name).click();
+      await openPlace(page, name);
       await assertShell(page, name, viewport.width);
       // Primary content: the page heading sits above the fold, under the header.
       const heading = page.locator('main.main h1').first();

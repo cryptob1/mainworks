@@ -20,6 +20,7 @@ import { plainDuration } from '../../src/pipeline-speed';
 import { flowStations, percent, reworkCauses } from '../../src/flow-numbers';
 import type { FlowReport } from '../../src/server/flow';
 import { flowReport } from '../flow';
+import { useReadOnMerge } from '../read-on-merge';
 
 /** GY-3600 / GY-4652: the Work list's filters, each a query parameter (`?filter=blocked`). */
 export const workFilters = ['in-flight', 'blocked', 'up-next', 'shipped-today'] as const;
@@ -170,13 +171,12 @@ export default function WorkPage(props: Dashboard) {
   const setGoalFilter = props.setGoalFilter ?? setLocalGoal;
   const work = [...openWork, ...closed.filter(w => !openWork.some(o => o.id === w.id))];
   const dayStart = new Date(Number.isNaN(observedAt) ? Date.now() : observedAt).setHours(0, 0, 0, 0);
-  useEffect(() => {
-    if (!totals || (filter && filter !== 'shipped-today' && !query.trim())) { setClosed([]); return; }
-    let active = true;
-    const after = query.trim() ? '' : `&after=${encodeURIComponent(new Date(dayStart).toISOString())}`;
-    void api(`work-snapshot?view=closed${after}`).then(result => { if (active) { setClosed(result.work); setClosedError(''); } }, () => { if (active) setClosedError('Could not load shipped tasks. Reload to try again.'); });
-    return () => { active = false; };
-  }, [api, filter, query, dayStart, totals?.delivered, totals?.closed]);
+  const after = query.trim() ? '' : `&after=${encodeURIComponent(new Date(dayStart).toISOString())}`;
+  const closedPath = !totals || (filter && filter !== 'shipped-today' && !query.trim()) ? null : `work-snapshot?view=closed${after}`;
+  useEffect(() => { if (closedPath === null) setClosed([]); }, [closedPath]);
+  useReadOnMerge(api, closedPath, `${totals?.delivered}:${totals?.closed}`,
+    (result: { work: Work[] }) => { setClosed(result.work); setClosedError(''); },
+    () => setClosedError('Could not load shipped tasks. Reload to try again.'));
   return <WorkList {...props} work={work} goalFilter={goalFilter} setGoalFilter={setGoalFilter} closedError={closedError}/>;
 }
 

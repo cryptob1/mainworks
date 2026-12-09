@@ -61,16 +61,15 @@ async function wholeCards(page: Page, label: string) {
   expect(showing, `${label}: a card shows`).toBeGreaterThan(0);
 }
 /** AC-1 (GY-5175): at 390 px every card showing in the feed shows its whole text, and the line under the
- *  composer sits whole above the version label and the bottom navigation. */
+ *  composer sits whole above the bottom navigation (GY-5362: the version label sits in the account menu). */
 async function phoneBoxes(page: Page, footer: Locator, label: string) {
-  await expect(page.locator('.version-label'), `${label}: version label`).toBeVisible(settled);
   await expect(footer, `${label}: footer`).toBeVisible(settled);
+  await expect(page.locator('.version-label:visible'), `${label}: no version label stands over the page`).toHaveCount(0);
   await wholeCards(page, label);
-  const [version, nav, note] = await Promise.all([page.locator('.version-label'), page.locator('.shell-body>.main-nav'), footer].map(async box => (await box.boundingBox())!));
+  const [nav, note] = await Promise.all([page.locator('.shell-body>.main-nav'), footer].map(async box => (await box.boundingBox())!));
   expect(await footer.evaluate(element => element.scrollHeight - element.clientHeight), `${label}: footer clipped`).toBeLessThanOrEqual(0);
   const clip = await footer.evaluate(element => element.closest('.lead-conversation')!.getBoundingClientRect().bottom);
   expect(note.y + note.height, `${label}: footer cut off by the conversation`).toBeLessThanOrEqual(clip);
-  expect(note.y + note.height, `${label}: footer over the version label`).toBeLessThanOrEqual(version.y);
   expect(note.y + note.height, `${label}: footer over the bottom navigation`).toBeLessThanOrEqual(nav.y);
 }
 /** GY-5170: painted whole where it stands — near every corner it is this element, not clipped by a scroll box or under the navigation. */
