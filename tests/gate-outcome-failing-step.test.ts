@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { join } from 'node:path';
 import { bootstrapGate, gateSummary, runGate, type GatePorts } from '../src/batch-gate.js';
 import { batchGatePorts } from '../src/daemon/cycle-batch-gate.js';
@@ -12,6 +14,8 @@ import { git, gitRepo } from './helpers/git-repo.js';
 import { mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { workFixture } from './helpers/work-fixture.js';
+import DeliveryPage from '../web/pages/delivery.js';
+import type { Dashboard } from '../web/pages/dashboard.js';
 
 // GY-5600: on 12-09 create-work-item failed the release check for 12 h and lead status showed only
 // `'create-work-item': 'fail'`, so nobody could see which step failed. Each failing case now carries its
@@ -93,6 +97,11 @@ test('unit:gate-outcome-failing-step — a release check case that fails names i
   const check = deliveryStatus({ main: tip, pending: 1 }, null, record).check;
   assertDetail(check.cases.red, 'Releases page');
   assert.equal(check.red, true);
+  const page = renderToStaticMarkup(createElement(DeliveryPage, { status: { deliveryStatus: { check } }, view: 'releases', api: async () => ({}), work: [], observedAt: Date.now(), setView: () => {}, setSelected: () => {}, token: 't' } as unknown as Dashboard));
+  assert.match(page, /red · Failed at step 2, release the item: the command exited 1/, 'the Releases page names the failing step and why');
+  assert.match(page, /expected 200, received 500<\/pre>/, 'and its last output lines');
+  assert.ok(!page.includes(secret), 'with the credential masked');
+  assert.match(page, /green · Passed/);
 });
 
 test('unit:gate-outcome-failing-step — a run that times out keeps the failing-step detail of every case that failed before the timeout', { timeout: 120_000 }, async () => {
