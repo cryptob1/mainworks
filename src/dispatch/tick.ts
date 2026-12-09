@@ -393,6 +393,19 @@ export async function runDispatchTick(config: MasterConfig, cursor: DispatchCurs
   };
   // Review, product review and producer launches run side by side (GY-377, GY-3642, GY-3963),
   // bounded by the profiles' concurrency (reserveSlot); only fixed-port product serves take turns.
+  // GY-5512: a product review's launch builds and captures its head before its session starts — minutes on a loaded
+  // host — and no next tick starts while this one runs. The tick waits for it up to the launch bound; past that the
+  // launch goes on beside the loop (it reads as a live session meanwhile) and every other request is launched on time.
+  const preparedWithinBound = (item: Work, request: DispatchRequest, launch: Promise<void>): Promise<void> => {
+    if (!Number.isFinite(launchBound)) return launch;
+    let timer: NodeJS.Timeout | undefined;
+    const preparing = new Promise<void>(resolve => { timer = setTimeout(() => {
+      wait('review', item, request, `the product review of ${item.key} is preparing its head (build and page capture); its session starts when they finish`);
+      launch.catch(() => { /* its refusal is recorded by dispatchReview */ });
+      resolve();
+    }, launchBound); });
+    return Promise.race([launch.finally(() => clearTimeout(timer)), preparing]);
+  };
   const launches: Promise<{ error: unknown } | null>[] = [];
   const sideBySide = (launch: () => Promise<void>) => { const started = launch(); launches.push(started.then(() => null, (error: unknown) => ({ error }))); return started; };
   let outcomes: ({ error: unknown } | null)[] = [];
@@ -451,7 +464,7 @@ export async function runDispatchTick(config: MasterConfig, cursor: DispatchCurs
       // GY-3684: launch owed product reviews oldest request first so long-waiting heads are never starved.
       const requestedAt = (r: DispatchRequest) => { const t = Date.parse(r.requestedAt); return Number.isNaN(t) ? -Infinity : t; };
       for (const { item, product } of productLaunches.sort((a, b) => requestedAt(a.product) - requestedAt(b.product) || (a.product.id < b.product.id ? -1 : a.product.id > b.product.id ? 1 : 0))) {
-        sideBySide(() => dispatchReview(item, product, 'product'));
+        sideBySide(() => preparedWithinBound(item, product, dispatchReview(item, product, 'product')));
       }
     } finally { outcomes = await Promise.all(launches); }
   })();

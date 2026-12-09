@@ -13,6 +13,6 @@ export const routes = [...views, ...settingRoutes];
 
 /** The parse found the router's exact pages and every page GY-4959 folded into Settings, so no page goes unvisited. */
 export function expectEveryRoute() {
-  expect(views, 'the router lists its pages').toEqual(['home', 'work', 'needs-you', 'milestones', 'releases', 'tests', 'scenarios', 'map', 'lead', 'product', 'settings']);
+  expect(views, 'the router lists its pages').toEqual(['home', 'work', 'needs-you', 'milestones', 'releases', 'tests', 'scenarios', 'map', 'features', 'lead', 'product', 'settings']);
   expect(settingRoutes, 'Settings keeps every folded page as a row').toEqual(expect.arrayContaining(['agents', 'workers', 'costs', 'slack', 'release', 'setup', 'environments', 'guide', 'automation']));
 }

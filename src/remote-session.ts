@@ -18,13 +18,14 @@ import { checkHostAccountReadiness, defaultRemoteStartupTimeoutMs, recordHostAcc
 import { setting } from './setting.js';
 import { noSessionSlotExit, yieldedShareLine } from './host-shim.js';
 import { expandLoginHome } from './model/login-homes.js';
+import { remoteRuntimeKinds } from './model/registry.js';
 import { accountHomeEnvironment } from './master/runtimes.js';
 import { detectLoggedOut } from './master/runtime-prompt.js';
 import { machineSlots } from './master/verification-slots.js';
 import { markRemoteTest } from './master/local-jobs.js';
 
-export const remoteRuntimes: readonly string[] = ['claude', 'codex', 'opencode', 'cursor'];
-export const loginFiles = ['.credentials.json', '.claude.json', 'settings.json', 'auth.json', 'config.toml', 'opencode/auth.json', 'cursor/auth.json', 'cli-config.json'];
+export const remoteRuntimes = remoteRuntimeKinds;
+export const loginFiles = ['.credentials.json', '.claude.json', 'settings.json', 'auth.json', 'config.toml', 'opencode/auth.json', 'cursor/auth.json', 'cli-config.json', 'models.json'];
 const marker = '\u001emainworks-';
 
 export interface RemoteSession {
@@ -75,8 +76,8 @@ function remoteSettingsFiles(argv: readonly string[], worktree: string): string[
   return [...new Set(paths)];
 }
 
-/** The attempt starts here instead: `host` pauses the host's sessions, `full` leaves it open, `account` keeps only this account off it. */
-class SessionPreparationError extends Error { constructor(message: string, readonly scope: 'host' | 'full' | 'account' = 'host', readonly lent = false) { super(message); } }
+/** The attempt starts here instead: `host` pauses the host's sessions, `full` and `lead` (a step that ran on this machine) leave it open, `account` keeps only this account off it. */
+class SessionPreparationError extends Error { constructor(message: string, readonly scope: 'host' | 'full' | 'lead' | 'account' = 'host', readonly lent = false) { super(message); } }
 
 /** Preparation never ends the attempt: the same supervisor starts its local command instead. */
 export async function runRemoteSession(input: RemoteSession): Promise<number> {
@@ -86,7 +87,7 @@ export async function runRemoteSession(input: RemoteSession): Promise<number> {
     return await runOnHost(input);
   } catch (error) {
     if (!(error instanceof SessionPreparationError)) throw error;
-    if (error.scope === 'full') (input.errors ?? process.stderr).write(`${error.message}. Starting this attempt on this machine.\n`);
+    if (error.scope === 'full' || error.scope === 'lead') (input.errors ?? process.stderr).write(`${error.message}. Starting this attempt on this machine.\n`);
     else {
       // GY-5122: a lent file that arrived incomplete is the transfer's fault, not the account's.
       if (input.account && !error.lent) await recordHostAccountReadiness(input.target, input.account, { ok: false, reason: error.message }, input.hostsFile).catch(() => {});
@@ -186,6 +187,7 @@ async function runOnHost(input: RemoteSession): Promise<number> {
     // GY-5185, GY-5261: the commits earlier attempts' branches and the item's source refs add over the base, as the one bundle the session
     // receives. `git bundle` takes only refs as tips and an item may name a bare commit, so a scratch repository borrowing this one's objects
     // holds them, and the coordinator's own refs are untouched. A bundle that cannot be made names the refs: the session starts on this machine.
+    // GY-5513: the bundle is made here, so its failure (a busy Lead's timeout) leaves the build machine open.
     const commitsBundle = async (refs: Record<string, string>, named: readonly string[]) => {
       if (!Object.keys(refs).length) return undefined;
       if (!await git('rev-list', '-n', '1', ...Object.values(refs), '--not', sha).catch(() => '')) return { refs, bundle: null };
@@ -199,7 +201,7 @@ async function runOnHost(input: RemoteSession): Promise<number> {
       } catch (error) {
         // What git said, not the invocation it was asked to run; a git that did not start says so in its error.
         const reason = String((error as { stderr?: unknown } | null)?.stderr ?? '').trim().replace(/\s+/g, ' ') || errorHeadAndTail(error instanceof Error ? error.message : String(error), 300).replace(/\s+/g, ' ').trim();
-        throw new SessionPreparationError(`could not bundle the commits of ${(named.length ? named : Object.keys(refs)).join(', ')} for this session: ${reason.slice(-300).trim()}`);
+        throw new SessionPreparationError(`could not bundle the commits of ${(named.length ? named : Object.keys(refs)).join(', ')} for this session: ${reason.slice(-300).trim()}`, 'lead');
       } finally { await rm(held, { recursive: true, force: true }); await rm(path, { force: true }); }
     };
     const mirror = async (body: string) => {

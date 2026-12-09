@@ -1,5 +1,5 @@
 import './map.css';
-import { useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import type { Knowledge, KnowledgeComponent, RuledEdge } from '../../src/architecture/knowledge';
 import type { AskView } from '../../src/architecture/rulings';
 import { layoutArchitecture, type ArchitectureLayout } from '../../src/architecture/layout';
@@ -12,7 +12,7 @@ import { DEFAULT_MAP_PREFERENCE, MAP_THEMES, keepsMapLook, mapPreferenceSchema, 
 import type { Dashboard } from './dashboard';
 import { EmptyState, MoreDetails, PageHeader } from '../components/page-layout';
 import {
-  FACTORY_ID, LINE_STATIONS as lineStations, buildTown, knowledgeFingerprint, navigationFor, webglAvailable,
+  FACTORY_ID, LINE_STATIONS as lineStations, buildTown, knowledgeFingerprint, navigationFor, roadShown, selectedKey, webglAvailable,
   type LineStation, type MapSelection, type MapZoom, type SceneProps, type StationCounts, type Town,
 } from './map-town';
 import { mapTheme, mapThemeStyle, type MapThemeTokens } from './map-themes';
@@ -324,6 +324,13 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
     addEventListener('resize', update);
     return () => removeEventListener('resize', update);
   }, []);
+  // GY-5335: on a phone the scene ends above the fixed version label and bottom bar, however tall what stands above it is:
+  // map.css sizes it from where it starts on the page (--scene-top), read after every render.
+  const sceneBox = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const node = sceneBox.current;
+    if (node) node.style.setProperty('--scene-top', `${Math.round(node.getBoundingClientRect().top + scrollY)}px`);
+  });
 
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   // GY-5119: the base reacts to the line. Stuck tags from the stall detector; a merge recorded since the last refresh plays the train with a banner; main red brings the storm and the gate alarm; night follows the clock.
@@ -502,7 +509,7 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
     </aside>;
   })();
 
-  const scene = town && knowledge && layout && <div className="map-scene" data-map-scene data-night={night ? 'true' : 'false'} data-storm={alarm ? 'true' : 'false'}>
+  const scene = town && knowledge && layout && <div ref={sceneBox} className="map-scene" data-map-scene data-night={night ? 'true' : 'false'} data-storm={alarm ? 'true' : 'false'}>
     {view === '3d' && Scene3D
       ? <Scene3D town={town} knowledge={knowledge} figures={figures} stuck={stuck} zoom={zoom} selection={selection} waiting={waitingItems.length} stations={stations} lineTotal={lineTotal}
         sizeClasses={sizeClasses} focus={focus} cameraMark={cameraMark} minimap={minimap} seed={repository} insetRight={wide && panel ? CARD_WIDTH : 0} onNavigate={go}
@@ -510,7 +517,7 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
       : <MapScene2D town={town} knowledge={knowledge} figures={figures} stuck={stuck} zoom={zoom} selection={selection} waiting={waitingItems.length} stations={stations} lineTotal={lineTotal}
         sizeClasses={sizeClasses} focus={focus} cameraMark={cameraMark} minimap={minimap} insetRight={wide && panel ? CARD_WIDTH : 0} onNavigate={go} motion={motion}/>}
     <LiveLayer train={train} alarm={alarm} night={night} motion={motion} insetRight={wide && panel ? CARD_WIDTH : 0} alarmElsewhere={wide}/>
-    <Minimap town={town} selection={selection} cameraMark={cameraMark} minimap={minimap} onPick={go}/>
+    <Minimap town={town} zoom={zoom} selection={selection} cameraMark={cameraMark} minimap={minimap} onPick={go}/>
   </div>;
 
   return <div className="map-page" data-map-page data-theme={theme} data-motion={motion ? 'on' : 'off'} style={mapThemeStyle(theme)}>
@@ -574,7 +581,7 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
 }
 
 /** The whole base at a glance, bottom left: its lots and buildings, what is selected, and where the camera looks. A click flies to the nearest thing. The scenes read its box, so the base and its labels keep clear of it. */
-function Minimap({ town, selection, cameraMark, minimap, onPick }: { town: Town; selection: MapSelection; cameraMark: { current: SVGGElement | null }; minimap: { current: SVGSVGElement | null }; onPick(zoom: MapZoom, selection: MapSelection): void }) {
+function Minimap({ town, zoom, selection, cameraMark, minimap, onPick }: { town: Town; zoom: MapZoom; selection: MapSelection; cameraMark: { current: SVGGElement | null }; minimap: { current: SVGSVGElement | null }; onPick(zoom: MapZoom, selection: MapSelection): void }) {
   const bounds = town.bounds, width = Math.max(1, bounds.maxX - bounds.minX), depth = Math.max(1, bounds.maxZ - bounds.minZ);
   const selected = selection?.kind === 'building' ? selection.id : selection?.kind === 'block' ? `block:${selection.id}` : selection?.kind === 'factory' ? FACTORY_ID : selection?.kind === 'yard' ? 'yard' : null;
   const lots = new Map(town.districts.map(lot => [lot.id, lot]));
@@ -589,7 +596,7 @@ function Minimap({ town, selection, cameraMark, minimap, onPick }: { town: Town;
   };
   return <svg ref={minimap} className="map-minimap" data-map-minimap viewBox={`${bounds.minX} ${bounds.minZ} ${width} ${depth}`} role="img" aria-label="Minimap of the base" onClick={click}>
     <rect x={bounds.minX} y={bounds.minZ} width={width} height={depth} className="map-mini-ground"/>
-    {town.roads.filter(road => road.primary).map(road => <line key={`${road.from}->${road.to}`} className="map-mini-road" x1={road.x.from} y1={road.z.from} x2={road.x.to} y2={road.z.to}/>)}
+    {town.roads.filter(road => roadShown(road, [selectedKey(selection, zoom)])).map(road => <line key={`${road.from}->${road.to}`} className="map-mini-road" x1={road.x.from} y1={road.z.from} x2={road.x.to} y2={road.z.to}/>)}
     {town.districts.map(lot => <rect key={lot.id} data-minimap-lot={lot.id} className="map-mini-lot" x={lot.x - lot.half} y={lot.z - lot.halfDepth} width={lot.half * 2} height={lot.halfDepth * 2} style={{ '--lot': lot.colour } as CSSProperties}/>)}
     {town.buildings.map(entry => <rect key={entry.id} data-minimap-building={entry.id} className={entry.id === selected ? 'map-mini-building selected' : 'map-mini-building'}
       fill={lots.get(entry.district)!.colour} x={entry.x - entry.size.width / 2} y={entry.z - entry.size.depth / 2} width={entry.size.width} height={entry.size.depth}/>)}

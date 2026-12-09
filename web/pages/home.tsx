@@ -96,7 +96,7 @@ export default function HomePage(dashboard: Dashboard) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 13_000);
     setLoading(true); setFailed(false);
-    void api('work-snapshot?view=closed', undefined, controller.signal)
+    void api('work-snapshot?view=closed&unreleased=1', undefined, controller.signal)
       .then(result => { if (active) setClosed(result.work); }, () => { if (active) setFailed(true); })
       .finally(() => { clearTimeout(timer); if (active) setLoading(false); });
     return () => { active = false; clearTimeout(timer); controller.abort(); };

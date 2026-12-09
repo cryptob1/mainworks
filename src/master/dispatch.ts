@@ -164,8 +164,8 @@ export async function dispatchWork(root: string, work: Work, profile: WorkerProf
     throw new Error(`${work.key}'s last worker launches each ended on ${repeatedLimitAccount(work, holdAt)?.account ?? 'one account'}'s limit notice, and the hold that keeps the next launch off it could not be placed: ${failureText(error).slice(0, 300)}; nothing was claimed`, { cause: error });
   });
   const loginUnavailableAccounts: string[] = [];
-  /** GY-5074: each account whose runtime runs on the Lead only, refused there while the Lead has no load headroom. */
-  const leadOnly: { account: string; kind: string }[] = [];
+  /** GY-5074: each account refused for load: no machine, the Lead included, had headroom for it (GY-5493: whatever its runtime). */
+  const leadOnly: { account: string; kind: string; machines: string }[] = [];
   /** GY-5114: each account this dispatch passed over because it could not be borrowed, and why. */
   const passedOver: { account: string; reason: string }[] = [];
   /** GY-5434: each account the registry skipped under this dispatch, with the registry's reason. */
@@ -243,10 +243,10 @@ export async function dispatchWork(root: string, work: Work, profile: WorkerProf
       const step = containedStepOf(error);
       if (step) lastContainedStep = step;
       await chosen.release?.(`worker launch for ${work.key} failed: ${failureText(error).slice(0, 300)}`);
-      if (loadRefusal(error) && chosen.account && !remoteRuntimes.includes(launch.kind ?? '') && !leadOnly.some(entry => entry.account === chosen.account!.name)) {
+      if (loadRefusal(error) && chosen.account && !leadOnly.some(entry => entry.account === chosen.account!.name)) {
         lastLoadError = error;
-        leadOnly.push({ account: chosen.account.name, kind: launch.kind ?? 'unknown' });
-        if (continuing) { fresh = `${continuing.account} runs on the Lead only while it has no load headroom`; continuing = null; }
+        leadOnly.push({ account: chosen.account.name, kind: launch.kind ?? 'unknown', machines: loadRefusal(error) ?? '' });
+        if (continuing) { fresh = `${continuing.account} has no machine with load headroom`; continuing = null; }
         continue;
       }
       if (isLoginUnavailableError(error)) {
@@ -314,7 +314,7 @@ export function accountRefusalLines(passedOver: readonly { account: string; reas
     const rest = reason.startsWith(`${environment}: `) ? reason.slice(environment.length + 2) : reason.startsWith(`${environment} `) ? reason.slice(environment.length + 1) : reason;
     add(environment, rest.replace(/^(?:is |quota is )/, ''));
   }
-  return [...groups].map(([reason, accounts]) => `${accounts.join(', ')}: ${reason}`).concat(leadOnly.filter(({ account }) => !named.has(account)).map(({ account, kind }) => `${account} (${kind} runs on Lead only)`));
+  return [...groups].map(([reason, accounts]) => `${accounts.join(', ')}: ${reason}`).concat(leadOnly.filter(({ account, kind }) => !named.has(account) && !remoteRuntimes.includes(kind)).map(({ account, kind }) => `${account} (${kind} runs on Lead only)`));
 }
 /** One refusal reason keeps this many characters; the Builders line's whole detail keeps `loadWaitDetailMax`, so with the line's 47-character opening it stays within 300 (GY-5434 AC-2). */
 export const refusalReasonMax = 120, loadWaitDetailMax = 250;
@@ -330,11 +330,13 @@ export const capLine = (text: string, max: number) => {
   const cut = text.lastIndexOf('; ', max - 1);
   return `${text.slice(0, cut > 0 ? cut : max - 1).trimEnd()}…`;
 };
-/** GY-5434: the load wait's detail: every account's refusal the dispatch collected, then the machines the last account considered — a Lead-only runtime's per-machine lines folded into its one account line. */
-export function loadWaitDetail(machines: string, passedOver: readonly { account: string; reason: string }[], skipped: readonly AccountSkip[], leadOnly: readonly { account: string; kind: string }[]): string {
+/** GY-5434: the load wait's detail: every account's refusal the dispatch collected, then the machines each account refused on load considered — a Lead-only runtime's per-machine lines folded into its one account line. */
+export function loadWaitDetail(machines: string, passedOver: readonly { account: string; reason: string }[], skipped: readonly AccountSkip[], leadOnly: readonly { account: string; kind: string; machines?: string }[]): string {
   const lines = accountRefusalLines(passedOver, skipped, leadOnly);
-  // The lines the host choice noted for the last account, by '; ' as launchWorker joined them.
-  const kept = machines.split('; ').filter(line => !leadOnly.length || !/\(\S+ runs on Lead only\)$/.test(line));
+  // The lines the host choice noted for each account refused on load, by '; ' as launchWorker joined them, each once (GY-5493);
+  // the Lead's own reading, which ends every refusal, goes last.
+  const all = [...leadOnly.flatMap(entry => entry.machines ? entry.machines.split('; ') : []), ...machines.split('; ')], lead = all.at(-1)!;
+  const kept = [...new Set([...all.filter(line => line !== lead), lead])].filter(line => !/\(\S+ runs on Lead only\)$/.test(line));
   return capLine([...lines, ...kept].join('; '), loadWaitDetailMax);
 }
 

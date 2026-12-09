@@ -18,10 +18,10 @@ import type { AskView, Ruling } from '../src/architecture/rulings';
 import type { Work } from '../src/model';
 import { humanAsk } from '../src/model/human-ask';
 import type { ArchitectureReply } from '../web/pages/map';
-import { DOUBLE_CLICK_MS, PRIMARY_ROADS, buildingSize, largestModuleLines, shapeOf, shapeTop, type Shape } from '../web/pages/map-town';
+import { DOUBLE_CLICK_MS, buildingSize, largestModuleLines, shapeOf, shapeTop, type Shape } from '../web/pages/map-town';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { openLivePlane, signInWithLink } from './signed-in';
-import { building, clickTimerDelayed, paintedAround, settled, expectedRoads, noSideScroll, sceneState, expectLabelsPlaced, expectLotsWhole, expectStationsLegible, expectBaseKeepsPlan, expectDistrictSignsPlaced, expectHolds, mainBuildings, reachBuilding, shownRoads, visibleTags, wholeBase } from './map-scene';
+import { building, clickBuilding, clickTimerDelayed, paintedAround, settled, expectedRoads, noSideScroll, sceneState, expectLabelsPlaced, expectLotsWhole, expectStationsLegible, expectBaseKeepsPlan, expectDistrictSignsPlaced, expectMapClearOfBottomBars, expectHolds, mainBuildings, reachBuilding, shownRoads, visibleTags, wholeBase } from './map-scene';
 
 // e2e:map-3d-mainworks — GY-5117 AC-1 and AC-4. On this repository's served revision (the candidate
 // checkout's HEAD, in a clone without a working tree) the loop's architecture pass posts the knowledge
@@ -70,11 +70,15 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
 
   // The loop's architecture pass extracts the revision and posts the knowledge base to a real control plane, as it does after every merge.
   let restoreRoot = pointRepositoryRoot(clone);
+  // GY-5335: the control plane runs the served revision, as a deployed one does, so the dashboard shows its version label.
+  const build = process.env.MAINWORKS_BUILD_SHA;
+  process.env.MAINWORKS_BUILD_SHA = served;
   const plane = await openLivePlane(context, `map_3d_mainworks_${Date.now()}`, { repository, gitRunner: 'default', principals: [
     { id: 'operator', role: 'admin', sessionKind: 'human', token: adminToken },
     { id: 'loop', role: 'coordinator', sessionKind: 'ai', token: coordinatorToken },
     { id: 'builder-1', role: 'worker', token: workerToken },
   ] });
+  if (build === undefined) delete process.env.MAINWORKS_BUILD_SHA; else process.env.MAINWORKS_BUILD_SHA = build;
   const read = async <T>(path: string): Promise<T> => (await (await fetch(`${plane.url}/api/${path}`, { headers: { Authorization: `Bearer ${adminToken}` } })).json()) as T;
   const posts: GraphPost[] = [];
   const effects: ArchitectureEffects = {
@@ -151,13 +155,11 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
     const tagsAt = (what: string) => expectLabelsPlaced(page, what);
     const defaultTags = await tagsAt('the default view at 1280');
     expect(defaultTags.filter(tag => tag.kind === 'district').map(tag => tag.id).sort()).toEqual(districts.map(entry => entry.id).sort());
-    // GY-5330 AC-1: the whole base reads at a glance at 1280x800. It draws a bounded set of roads — the busiest link between
-    // each pair of districts, at most PRIMARY_ROADS — not every linked pair; and each district's largest buildings are named
-    // in a legible size and stand larger than a dot.
-    expect(roads.length, 'this repository links more pairs than the base draws').toBeGreaterThan(PRIMARY_ROADS);
-    const homeRoads = await shownRoads(page);
-    expect(homeRoads.length, 'the whole base draws some roads').toBeGreaterThan(0);
-    expect(homeRoads.length, 'the whole base draws a bounded set of roads, not every linked pair').toBeLessThanOrEqual(PRIMARY_ROADS);
+    // GY-5390 AC-1: with nothing hovered or selected the base draws no road, neither in the scene nor on the minimap;
+    // GY-5330: each district's largest buildings are named in a legible size and stand larger than a dot.
+    expect(roads.length, 'this repository links its components').toBeGreaterThan(0);
+    expect(await shownRoads(page), 'the whole base draws no road until something is hovered or selected').toEqual([]);
+    await expect(page.locator('[data-map-minimap] .map-mini-road'), 'the minimap draws no road either').toHaveCount(0);
     const main = await mainBuildings(page);
     expect(main.length, 'each district has its largest buildings').toBeGreaterThanOrEqual(districts.length);
     const named = defaultTags.filter(tag => tag.kind === 'building');
@@ -191,14 +193,14 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
     const hoverNamed = (await tagsAt('a hovered building')).filter(tag => tag.kind === 'building').map(tag => tag.id);
     expect(hoverNamed).toContain(store.id);
     for (const id of hoverNamed.filter(id => id !== store.id)) expect(main).toContain(id);
-    // GY-5330 AC-1: hovering a building still reveals every one of its roads; moving away folds them again.
-    const storeRoads = roads.map(entry => entry.road).filter(road => road.split('->').includes(store.id));
+    // GY-5390 AC-1: hovering a building reveals its roads and no other; moving away hides them again.
+    const roadsOf = (id: string) => roads.map(entry => entry.road).filter(road => road.split('->').includes(id)).sort();
+    const storeRoads = roadsOf(store.id);
     expect(storeRoads.length, `${store.name} has links`).toBeGreaterThan(0);
-    const hoverRoads = await shownRoads(page);
-    for (const road of storeRoads) expect(hoverRoads, `hovering ${store.name} shows its road ${road}`).toContain(road);
+    expect(await shownRoads(page), `hovering ${store.name} shows its roads alone`).toEqual(storeRoads);
     await page.mouse.move(5, 5);
     await expect(tooltip).toBeHidden();
-    expect(await shownRoads(page), 'moving away folds the hovered building\'s roads again').toEqual(homeRoads);
+    expect(await shownRoads(page), 'moving away hides the hovered building\'s roads again').toEqual([]);
 
     // Click selects: the side card fills from the knowledge base, the building is marked, and its name shows.
     await click(store.id);
@@ -211,9 +213,13 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
     await expect(building(page, store.id)).toHaveClass(/selected/);
     expect((await sceneState(page)).buildings.find(entry => entry.id === store.id)?.selected).toBe(true);
     expect((await tagsAt('a selected building')).filter(tag => tag.kind === 'building').map(tag => tag.id)).toContain(store.id);
-    // GY-5330 AC-1: selecting a building shows every one of its roads.
-    const selectedRoads = await shownRoads(page);
-    for (const road of storeRoads) expect(selectedRoads, `selecting ${store.name} shows its road ${road}`).toContain(road);
+    // GY-5390 AC-1: selecting a building shows its roads alone, on the minimap too, and they stay through the next live read of the Map.
+    await page.mouse.move(5, 5);
+    expect(await shownRoads(page), `selecting ${store.name} shows its roads alone`).toEqual(storeRoads);
+    await expect(page.locator('[data-map-minimap] .map-mini-road')).toHaveCount(storeRoads.length);
+    await page.waitForResponse(response => new URL(response.url()).pathname === '/api/architecture');
+    await page.waitForResponse(response => new URL(response.url()).pathname === '/api/architecture/overlays');
+    expect(await shownRoads(page), `${store.name}'s roads stay shown across live reads`).toEqual(storeRoads);
     // Selecting flew to its district, so the buildings around it are near and named, still apart.
     await expect.poll(async () => (await sceneState(page)).near, { timeout: VERIFY_TIMEOUT_MS }).toBe(true);
     const nearTags = await tagsAt('near buildings');
@@ -287,6 +293,8 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
       await expectBaseKeepsPlan(page, 'the 3D map at 390');
       expect((await expectDistrictSignsPlaced(page, 'the 3D map at 390')).map(tag => tag.id).sort(), 'every district is named at 390').toEqual(districts.map(entry => entry.id).sort());
     }, 'the 3D map at 390 keeps its plan\'s shape with every district\'s sign apart inside the viewport');
+    // GY-5335 AC-1: the Map's bottom edge, its Production badge and lowest station badge sit above the version label and the bottom bar.
+    await expectMapClearOfBottomBars(page, 'the 3D map at 390');
     await noSideScroll(page, 'the 3D map at 390');
     await page.mouse.move(2, 2);
     await reachBuilding(page, biggest.id);
@@ -314,6 +322,36 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
     expect(flat.districts).toEqual(districts);
     expect(flat.roads).toEqual(roads);
     await expect(panel).toHaveAttribute('data-building', tallest.id);
+    // GY-5390 AC-1: in 2D too, the selected building's roads alone show, and none once nothing is selected.
+    expect(await shownRoads(page), `selecting ${tallest.name} in 2D shows its roads alone`).toEqual(roadsOf(tallest.id));
+    await page.mouse.move(2, 2);
+    await page.evaluate(() => { location.hash = '#map'; });
+    await expect(panel).toHaveCount(0);
+    expect(await shownRoads(page), 'the 2D base draws no road with nothing selected').toEqual([]);
+    await expect(page.locator('[data-map-minimap] .map-mini-road')).toHaveCount(0);
+    // GY-5390 AC-1: a district hovered or selected shows its buildings' roads alone, in 2D, in 3D and on the minimap; clearing hides them again.
+    const lotOf = new Map(home.buildings.map(entry => [entry.id, entry.district]));
+    const district = lotOf.get(store.id)!;
+    const districtRoads = roads.map(entry => entry.road).filter(road => road.split('->').some(end => lotOf.get(end) === district || end === `block:${district}`)).sort();
+    expect(districtRoads.length, `the ${district} district has links`).toBeGreaterThan(0);
+    await page.locator(`[data-map-canvas] .map-sign[data-tag="district"][data-tag-id="${district}"]`).hover();
+    await expect.poll(() => shownRoads(page), `hovering the ${district} district shows its roads alone in 2D`).toEqual(districtRoads);
+    await page.mouse.move(2, 2);
+    await expect.poll(() => shownRoads(page), 'moving off the district hides its roads again').toEqual([]);
+    await page.evaluate(id => { location.hash = `#map/district/${encodeURIComponent(id)}`; }, district);
+    await expect.poll(() => shownRoads(page), `selecting the ${district} district shows its roads alone in 2D`).toEqual(districtRoads);
+    await expect(page.locator('[data-map-minimap] .map-mini-road')).toHaveCount(districtRoads.length);
+    await page.locator('[data-map-view="3d"]').click();
+    await expect(page.locator('[data-map-canvas][data-view="3d"]')).toBeVisible();
+    await expect.poll(() => shownRoads(page), `the ${district} district's roads show in 3D too`).toEqual(districtRoads);
+    await expect(page.locator('[data-map-minimap] .map-mini-road')).toHaveCount(districtRoads.length);
+    await page.evaluate(() => { location.hash = '#map'; });
+    await expect.poll(() => shownRoads(page), 'clearing the district hides its roads in 3D').toEqual([]);
+    await expect(page.locator('[data-map-minimap] .map-mini-road')).toHaveCount(0);
+    await page.locator('[data-map-view="2d"]').click();
+    await expect(page.locator('[data-map-canvas][data-view="2d"]')).toBeVisible();
+    await clickBuilding(page, tallest.id);
+    await expect(panel).toHaveAttribute('data-building', tallest.id);
     await expect(page.locator('[data-map-view="2d"]')).toHaveAttribute('aria-pressed', 'true');
     // The 2D view at its default zoom with the side card open is legible at 1280x800: the six station counts apart on the factory's board, every lot whole inside the canvas, no label under the minimap.
     await page.getByRole('button', { name: 'Whole base' }).click();
@@ -334,6 +372,7 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
       expect((await expectDistrictSignsPlaced(page, 'the 2D map at 390')).map(tag => tag.id).sort(), 'every district is named in 2D at 390').toEqual(districts.map(entry => entry.id).sort());
     }, 'the 2D map at 390 keeps its plan\'s shape with every district\'s sign apart inside the viewport');
     await shot('2d-390x844');
+    await expectMapClearOfBottomBars(page, 'the 2D map at 390', { stations: false });
     await noSideScroll(page, 'the 2D map at 390');
     await page.locator('[data-map-view="3d"]').click();
     await expect(page.locator('[data-map-canvas][data-view="3d"]')).toBeVisible();

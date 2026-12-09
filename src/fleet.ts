@@ -19,7 +19,7 @@ import { checkEnvironmentFault, exhaustionEvidence, parseProbeFailure, shellBrok
 import { keyFingerprint } from './master/environment-quota.js';
 import { fleetOrder, roleUnsupported } from './model/worker-preference.js';
 import type { SmokeResult } from './runner/pi.js';
-import { accountIneligibility, lastGoodUsage, windowHold, deriveAccountPlan, pinnedInstall, fleetRoles, liveSessions, roleLimit, proposedConcurrency, proposedRuntimeRoles, proposedRuntimes, rolePolicy, roleRuntimeKinds, roleRuntimeRefusal, smokeFailureDue, smokeTestedKinds, type AccountKey, type AgentRegistry, type MachineLogin, type RolePolicy, type FleetAccount, type FleetAccountInput, type FleetModel, type FleetRole, type FleetRoleName, type FleetRuntime, type FleetSession, type LaunchContract, type QuotaObservation, type RunOutcome, type SessionSkip, type SmokeObservation } from './model/registry.js';
+import { accountIneligibility, lastGoodUsage, windowHold, deriveAccountPlan, pinnedInstall, fleetRoles, liveSessions, roleLimit, workerCap, proposedConcurrency, proposedRuntimeRoles, proposedRuntimes, rolePolicy, roleRuntimeKinds, roleRuntimeRefusal, smokeFailureDue, smokeTestedKinds, type AccountKey, type AgentRegistry, type MachineLogin, type RolePolicy, type FleetAccount, type FleetAccountInput, type FleetModel, type FleetRole, type FleetRoleName, type FleetRuntime, type FleetSession, type LaunchContract, type QuotaObservation, type RunOutcome, type SessionSkip, type SmokeObservation } from './model/registry.js';
 import { hostAccountCheck, hostAccountUsage, readMachineLogins, recordHostAccountCheck, recordHostAccountUsage, withHostAccountUsageLock, clearEndedHostAccountSessions, clearHostAccountSession, hostAccountSessions, registerHostAccountSession } from './host-accounts.js';
 import { defaultLoginHomeTokenFile, defaultLoginHomeUrl, LoginUnavailableError, probeLoginHome, sessionsOutsideLease, type LoginHomeReachability } from './login-home.js';
 import { setting } from './setting.js';
@@ -427,7 +427,8 @@ export async function fleetRoleHealth(config: FleetConfig, role: FleetRoleName, 
   const roleAccountLimit = (account: FleetAccount) => {
     if (role !== 'worker') return null;
     const count = roleLive.filter(session => session.account === account.name).length;
-    return count >= definition.concurrency ? `${account.name} is at its ${role} session limit (${count} of ${definition.concurrency} live)` : null;
+    const cap = workerCap(definition, account);
+    return count >= cap ? `${account.name} is at its ${role} session limit (${count} of ${cap} live)` : null;
   };
   const accounts = definition.accounts.map(name => {
     const account = fleet.registry.accounts.find(entry => entry.name === name);
@@ -435,7 +436,7 @@ export async function fleetRoleHealth(config: FleetConfig, role: FleetRoleName, 
     return { environment: name, healthy: !reason, reason, quota: account?.quota.state ?? 'unknown', resetsAt: account?.quota.resetsAt ?? null };
   });
   const running = roleLive.length;
-  const full = running >= roleLimit(definition) ? `role ${role} is at its concurrency limit (${running} of ${roleLimit(definition)} live)` : null;
+  const limit = roleLimit(definition, fleet.registry.accounts), full = running >= limit ? `role ${role} is at its concurrency limit (${running} of ${limit} live)` : null;
   // With none of its own accounts healthy, the role still launches when another registry account can serve it (GY-3092) — except the worker role, a Builder's fence (GY-5124).
   const failover = role !== 'worker' && definition.accounts.length && !accounts.some(account => account.healthy) ? fleetOrder(fleet.registry, definition, null).find(name => {
     const account = fleet.registry.accounts.find(entry => entry.name === name)!;
