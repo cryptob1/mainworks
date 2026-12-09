@@ -116,12 +116,12 @@ const servedChanges = [310, 311].map(n => {
 const seededSnapshot = () => ({ ...boardApi('work-snapshot'), work: [...longGoalWork(), ...servedChanges] });
 
 // What each page shows from the seed; Setup and Help hold no list, so only their empty state is checked.
-// GY-5438: the goal page, whose items carry the seed's longest titles.
+// GY-5438: the goal page, whose items carry the seed's longest titles, first so the next page closes it.
 const pages: [string, RegExp | null][] = [
+  ['goal', /Report every crash the control plane catches/],
   ['home', /Approve a spending cap/], ['work', /Cut the documentation to a short set/], ['item', /Cut the documentation to a short set/], ['lead', /Move sessions to Postgres/],
   ['goals', /Orders arrive calm/],
   ['agents', /claude-a/], ['workers', /Export monthly reports as CSV/], ['costs', /\$\d/], ['setup', null], ['access', /Require browser token/], ['environments', /web · static site in dist/], ['guide', null],
-  ['goal', /Report every crash the control plane catches/],
 ];
 
 async function open(page: Page, id: string) {

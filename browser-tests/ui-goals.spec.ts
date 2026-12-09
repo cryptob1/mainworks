@@ -1012,7 +1012,7 @@ test('e2e:ui-goals — GY-5438 AC-1: long item titles sit clear of their rows on
     for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
       await page.setViewportSize(viewport);
       // The Goals list, then the goal's items: every list row on each holds its text.
-      const back = page.getByRole('button', { name: '← All goals' });
+      const back = page.getByRole('button', { name: '← All milestones' });
       if (await back.isVisible()) await back.click();
       await expect(page.locator('.goal-row[data-goal]')).toHaveCount(1, { timeout: 15_000 });
       await expectRowsHoldTheirText(page, `Goals at ${viewport.width} px`);
