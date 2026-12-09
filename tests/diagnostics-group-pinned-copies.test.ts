@@ -38,6 +38,7 @@ function install(failing: Set<string>) {
       const failed = tests.includes('package.json') ? [...failing].filter(check => check.startsWith('test:')).map(check => check.slice(5)) : tests.filter(file => failing.has(`test:${file}`));
       return mergeTrialRunFixture({
         tests: { passed: 10, failed, files: 14 },
+        ...(failed.length ? { failingCase: assertions[failed[0]!] } : {}),
         assertions: Object.fromEntries(tests.filter(file => file in assertions).map(file => [file, assertions[file]!])),
         e2e: proofs.filter(proof => failing.has(proof)).map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 1, failingStep: steps[proof] ?? null })),
       } as unknown as Partial<MergeTrialRun>);
