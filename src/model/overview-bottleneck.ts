@@ -28,7 +28,7 @@ const bottleneckWakeMs = 30 * 60_000;
 
 const incidentNames = { 'release-check': 'Release delayed', 'not-pushed': 'Push delayed', accounts: 'Builder accounts held', 'machine-away': 'Test machine offline', 'machine-benched': 'Test machine benched', 'no-merge': 'Merges delayed', 'repeated-failure': 'Repeated failure', 'loop-failing': 'Loop stopped', login: 'Account signed out' } as const;
 
-type Status = StatusSnapshot & { setup?: { stallAlarm?: string | null; cycleFailure?: string | null } | null; releaseCheck?: { since?: string; note?: string; startedAt?: string; waitedMs?: number; step?: string | null; failing?: string[]; held?: string } | null };
+type Status = StatusSnapshot & { setup?: { stallAlarm?: string | null; cycleFailure?: string | null; builderWaits?: readonly string[] } | null; releaseCheck?: { since?: string; note?: string; startedAt?: string; waitedMs?: number; step?: string | null; failing?: string[]; held?: string } | null };
 
 /** GY-5250: an in-flight release check that spent most of its run waiting for test slots names that wait, never a fix for main. */
 export function releaseSlotWaitLine(releaseCheck: Status['releaseCheck'], now: number): string | null {
@@ -71,7 +71,7 @@ export function overviewBottleneck(status: Status, work: readonly Work[], now: n
   // A Lead's hold is deliberate: only a real blocker on an unheld item raises the banner, aged by the oldest one.
   const groups = classify(list, now).byGroup;
   const grouped = new Map(Object.entries(groups).flatMap(([group, items]) => items.map(item => [item.id, group] as const)));
-  const blocked = open.filter(item => !item.hold && workState(item, (grouped.get(item.id) ?? null) as Parameters<typeof workState>[1], now).blocked)
+  const blocked = open.filter(item => !item.hold && workState(item, (grouped.get(item.id) ?? null) as Parameters<typeof workState>[1], now, { builderWait: status.setup?.builderWaits?.includes(item.key) }).blocked)
     .sort((a, b) => (a.blockedAt ?? a.stageEnteredAt).localeCompare(b.blockedAt ?? b.stageEnteredAt));
   if (blocked.length) {
     const first = blocked[0]!, worker = live(first);

@@ -49,7 +49,7 @@ function holdLabel(until: HoldUntil | undefined, now: number): string {
 }
 
 export interface WorkState {
-  /** True only for the intervention state: a recorded blocker, the rework cap, or a refused head with no Builder working on it. */
+  /** True only for the intervention state: a recorded blocker, the rework cap, or a refused head with no Builder working on it nor waiting for capacity. */
   blocked: boolean;
   /** The one plain label for the Work table and Task page badge. */
   label: string;
@@ -64,16 +64,19 @@ export function workState(
   item: Work,
   group: Group | null,
   now: number,
-  options: { live?: boolean; queued?: boolean } = {},
+  options: { live?: boolean; queued?: boolean; builderWait?: boolean } = {},
 ): WorkState {
   if (isClosed(item)) return { blocked: false, label: 'Closed' };
   if (group === 'shipped' || item.stage === 'done') return { blocked: false, label: options.live ? 'Shipped' : 'Merged' };
   if (group === 'needs-you' || parkedOnHuman(item)) return { blocked: false, label: 'Needs you' };
 
   // GY-4949: an item held at the rework cap waits on the Lead, so it is Blocked too.
-  if (item.blocker || reworkCapHeld(item) || (hasRefusedHead(item) && !builderWorking(item, now))) {
+  const refusedIdle = hasRefusedHead(item) && !builderWorking(item, now);
+  if (item.blocker || reworkCapHeld(item) || (refusedIdle && !options.builderWait)) {
     return { blocked: true, label: 'Blocked' };
   }
+  // GY-5474: a refused head whose Builder dispatch waits only for worker capacity is a normal wait.
+  if (refusedIdle && !item.hold) return { blocked: false, label: 'Waiting for a Builder' };
   // A Lead's hold is deliberate, not a fault: it names what it waits for and reads as a normal wait.
   if (item.hold) return { blocked: false, label: holdLabel(item.holdUntil, now) };
 

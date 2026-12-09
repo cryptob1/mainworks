@@ -52,7 +52,7 @@ export default function HomePage(dashboard: Dashboard) {
   const groups = classify(work, now).byGroup;
   const grouped = new Map(Object.entries(groups).flatMap(([group, items]) => items.map(item => [item.id, group] as const)));
   const queues = new Set(Object.values(dashboard.board?.groups ?? {}).flat().filter(item => item.queue).map(item => item.id));
-  const label = (item: Work) => workState(item, grouped.get(item.id) as Parameters<typeof workState>[1] ?? null, now, { queued: queues.has(item.id) });
+  const label = (item: Work) => workState(item, grouped.get(item.id) as Parameters<typeof workState>[1] ?? null, now, { queued: queues.has(item.id), builderWait: status?.setup?.builderWaits?.includes(item.key) });
   const open = work.filter(item => item.stage !== 'done' && !isClosed(item));
   const waiting = Array.isArray(status?.live?.waiting) ? new Set<string>(status.live.waiting) : null;
   const release = releaseView(status);

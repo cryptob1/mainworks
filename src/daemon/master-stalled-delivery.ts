@@ -13,6 +13,7 @@ import { unproducedManualProofs } from '../model/unproduced-attestation.js';
 import { stableCliPath } from '../install/cli-release.js';
 import { quotedTextIsData, trustedSender } from '../trusted-sender.js';
 import { bottleneckWake, onceBottleneck, type Bottleneck } from '../model/overview-bottleneck.js';
+import { loadWaitPhrase } from '../remote-session.js';
 
 /** GY-3770: repeat a sign-off wait wake every 30 minutes while the item remains unchanged. */
 const signoffWakeRepeatMs = 30 * 60_000;
@@ -26,6 +27,10 @@ export const unclaimedAttentionMs = 30 * 60_000;
 export const capacityWaitWakeMs = 2 * 60 * 60_000;
 /** GY-5082: the loop's record of a dispatch that waits only for a worker slot (src/daemon/cycle.ts). */
 export const isSlotWait = (detail: string) => /^Dispatch of \S+ waits for a worker slot \(/.test(detail);
+/** GY-5474: the items whose Builder dispatch waits only for capacity (a worker slot or machine load headroom), for the Overview to read them as waiting, not blocked. */
+export const builderWaitKeys = (actions: DaemonState['actions']) => [...new Set(Object.values(actions)
+  .filter(action => action.kind === 'dispatch' && action.state === 'waiting' && action.work && (isSlotWait(action.detail) || action.detail.includes(loadWaitPhrase)))
+  .map(action => action.work!))].sort();
 /** GY-5082: lead status's line for a standing slot wait — the wait and its earliest slot or reset, without the registry's account list. */
 export const slotWaitLine = (detail: string) => /^Dispatch of \S+ (waits for a worker slot \([^)]*\))/.exec(detail)?.[1] ?? detail;
 
