@@ -74,7 +74,7 @@ test('e2e:client-beacon — a read that never answers and a script error each po
     // Overview shows each once: the Caretaker count is two, and its list has one line per fault, each opening Overview.
     await expect(pill).toHaveAttribute('data-caretaker-faults', '2');
     await expect(pill).toContainText('2 faults');
-    await pill.locator('summary').click();
+    await pill.locator('summary.caretaker-count').click();
     const list = page.getByRole('list', { name: 'Caretaker faults' });
     await expect(list.getByRole('link')).toHaveCount(2);
     const stuck = list.getByRole('link').filter({ hasText: 'stuck' }), crash = list.getByRole('link').filter({ hasText: 'error' });
@@ -93,7 +93,7 @@ test('e2e:client-beacon — a read that never answers and a script error each po
     const panel = pill.locator('.caretaker-faults-panel');
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 900 });
-      await pill.locator('summary').click();
+      await pill.locator('summary.caretaker-count').click();
       await checkBuilderList(panel, 'li', 6);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `no sideways scroll at ${width} px`).toBe(true);
       for (const link of await panel.getByRole('link').all()) expect(await link.evaluate(el => el.scrollWidth <= el.clientWidth), `a fault line wraps inside the list at ${width} px`).toBe(true);

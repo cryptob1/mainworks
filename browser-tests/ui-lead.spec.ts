@@ -484,7 +484,7 @@ const pillText = (pill: Locator) => pill.evaluate(node => {
     let element: HTMLElement | null = text.parentElement, clipped = false;
     for (; element && element !== node && !clipped; element = element.parentElement) {
       const style = getComputedStyle(element);
-      clipped = element.classList.contains('caretaker-faults-panel') || style.display === 'none' || style.visibility === 'hidden' || style.clip !== 'auto';
+      clipped = element.classList.contains('caretaker-faults-panel') || element.classList.contains('goal-pace-panel') || style.display === 'none' || style.visibility === 'hidden' || style.clip !== 'auto';
     }
     if (clipped || !text.textContent!.trim()) continue;
     const range = document.createRange(); range.selectNodeContents(text);
@@ -603,7 +603,7 @@ test('e2e:ui-lead — GY-5223: at 390 px the status pill is one line and its Car
 
     // The Caretaker count opens the list of the five faults it counts, each a link to the page that shows it.
     const count = pill.locator('.caretaker-count');
-    await expect(pill.locator('summary')).toHaveAccessibleName('Caretaker: 5 faults · 0 min ago');
+    await expect(pill.locator('summary.caretaker-count')).toHaveAccessibleName('Caretaker: 5 faults · 0 min ago');
     await count.click();
     const list = page.getByRole('list', { name: 'Caretaker faults' }), links = list.getByRole('link');
     await expect(links).toHaveCount(5);
