@@ -8,6 +8,8 @@ import { isBaseRepair, isGateRepair, isHotfix, submittedAtOf } from '../model/me
 import { reworkCapHeld } from '../model/rework-ground.js';
 import { unproducedManualProofs } from '../model/unproduced-attestation.js';
 import { machineName } from '../model/machine-load.js';
+import { quotaExhaustedEnding } from '../model/capacity.js';
+import { detectLoggedOut, isLoginUnavailableMessage } from '../master/runtime-prompt.js';
 import { parseBaseFailureReason } from '../merge-writer/executor.js';
 import { supervisorCause, type FlowEvent } from '../flow-numbers.js';
 import type { CoordinationRounds } from '../server/work-view.js';
@@ -25,7 +27,7 @@ const throughputStallMs = 2 * 3_600_000;
 const throughputStallCauseMarker = 'zero-merge throughput stall';
 export const isThroughputStallAlarm = (detail: string) => detail.includes(throughputStallCauseMarker);
 
-/** GY-4783: any open P0 item reaching >=3 attempts without merging raises the looping-P0 repair alarm. */
+/** GY-4783: any open P0 item reaching >=3 attempts on its own work without merging raises the looping-P0 repair alarm; GY-5504: attempts that ended on an account or quota fault do not count, and a submitted head in review or test raises none. */
 const p0LoopMinAttempts = 3;
 const p0LoopCauseMarker = 'looping P0 repair';
 export const isP0LoopAlarm = (detail: string) => detail.includes(p0LoopCauseMarker);
@@ -163,6 +165,11 @@ export const isRepairItem = (item: Work) => item.priority === 0 || isBaseRepair(
 function attemptCountOf(item: WorkWithRounds): number {
   return Math.max(item.epoch ?? 0, item.pipeline?.attempts?.length ?? item.attemptCount ?? 0, item.reworkHistory?.length ?? 0);
 }
+
+/** GY-5504: an attempt that ended on its account (a spent quota or a login it could not use) said nothing about the item's own work. */
+const accountEnding = (cause: string | null) => !!cause && (cause.includes(quotaExhaustedEnding) || isLoginUnavailableMessage(cause) || !!detectLoggedOut(cause));
+const ownWorkAttempts = (item: WorkWithRounds & CoordinationRounds) => attemptCountOf(item) - (item.attemptCauses ?? []).filter(accountEnding).length;
+const submittedInReview = (item: Work) => !!item.submission && item.submission.epoch === item.epoch && !item.reworkRequested && (item.stage === 'review' || item.stage === 'test');
 
 function lastMergeAt(work: readonly Work[], state: StallReadings['state']): number | null {
   const times: number[] = [];
@@ -330,7 +337,7 @@ export function stallAlarm(readings: StallReadings): string | null {
 
   // GY-4783 AC-2: any open P0 item reaches >=3 attempts without merging, even while a worker session is actively running.
   const loopingP0 = allWork
-    .filter(item => isOpenUnmerged(item) && item.priority === 0 && attemptCountOf(item) >= p0LoopMinAttempts)
+    .filter(item => isOpenUnmerged(item) && item.priority === 0 && !submittedInReview(item) && ownWorkAttempts(item) >= p0LoopMinAttempts)
     .sort((a, b) => attemptCountOf(b) - attemptCountOf(a) || a.key.localeCompare(b.key));
   if (loopingP0.length > 0) {
     const lead = loopingP0[0]!;

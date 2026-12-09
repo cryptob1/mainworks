@@ -8,7 +8,7 @@ import { expectStripFits } from '../overview-strip';
 import { serveXterm } from '../xterm';
 import { PRIMARY_ROADS } from '../../web/pages/map-town';
 import { expectDistrictSignsPlaced, expectHolds, expectLabelsPlaced, expectedRoads, mainBuildings, noSideScroll, sceneState, shownRoads, rendererRefusedOnce, gpuProcessCrashes } from '../map-scene';
-import { iso, minute, flow, registry, costs, delivery, operatorLine, leadTyped, itemId, seededPlanReview, open, pages, seededMap } from './seed';
+import { iso, minute, flow, registry, costs, delivery, operatorLine, leadTyped, itemId, seededPlanReview, open, pages, seededMap, expectSummaryWhole } from './seed';
 
 // GY-3714: the pages an owner reads, opened over the seed fixture (browser-tests/ui-board.ts: work in
 // every stage, a human-only request, agent sessions) plus a connected agent account, a week of usage
@@ -144,13 +144,13 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
         await expect(summary).toContainText('Plan review');
         await expect(summary).toContainText('45m ago');
         await expect(summary).toContainText('Milestone "Ship checkout" stalled (2 open)');
+        // GY-5422: the line wraps on a phone rather than ending in an ellipsis, its count whole: at most two lines at 390 px, one line wider.
+        const lines = await expectSummaryWhole(review, viewport, 'stalled (2 open)', `lead's plan review at ${viewport.width} px`);
+        expect(lines, `plan review summary stays compact at ${viewport.width} px`).toBeLessThanOrEqual(viewport.width === 390 ? 2 : 1);
         // GY-5501: Goals are Milestones on the dashboard; the Lead page's visible text says Goal nowhere but the owner's decision kind 'goals and priorities'.
         const leadText = (await page.getByRole('main').innerText()).replace(/goals and priorities/gi, '');
         expect(leadText.match(/.{0,40}\bgoals?\b.{0,40}/gi) ?? [], `the Lead page says Milestone, not Goal, at ${viewport.width} px`).toEqual([]);
         const box = (await summary.boundingBox())!;
-        expect(box.height, `plan review summary is one line at ${viewport.width} px`).toBeLessThan(40);
-        expect(box.x, `plan review starts on screen at ${viewport.width} px`).toBeGreaterThanOrEqual(0);
-        expect(box.x + box.width, `plan review ends on screen at ${viewport.width} px`).toBeLessThanOrEqual(viewport.width);
         const composer = (await page.locator('#lead-message').boundingBox())!;
         // GY-5421: the plan review is newer than the Lead's last decision, so it is the latest update, above the composer, whole.
         const latest = page.locator('[data-latest-update]');
@@ -183,7 +183,10 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
           const line = (await latest.boundingBox())!;
           expect(line.x + line.width, `latest decision ends on screen at ${viewport.width} px`).toBeLessThanOrEqual(viewport.width);
           expect(line.y + line.height, `latest decision sits above the composer at ${viewport.width} px`).toBeLessThanOrEqual(composer.y + 1);
-          expect((await summary.boundingBox())!.y, `plan review moves below the composer at ${viewport.width} px`).toBeGreaterThanOrEqual(composer.y + composer.height - 1);
+          // The composer is read again: it has moved since the plan review left the space above the feed.
+          const moved = (await page.locator('#lead-message').boundingBox())!;
+          expect((await summary.boundingBox())!.y, `plan review moves below the composer at ${viewport.width} px`).toBeGreaterThanOrEqual(moved.y + moved.height - 1);
+          await expectSummaryWhole(review, viewport, 'stalled (2 open)', `lead's plan review below the composer at ${viewport.width} px`);
         }
       }
       const read = await page.evaluate(() => ({ sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth, text: document.body.innerText }));
