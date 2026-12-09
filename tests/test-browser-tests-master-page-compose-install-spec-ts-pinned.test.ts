@@ -10,7 +10,8 @@ import { join } from 'node:path';
 const root = process.cwd();
 
 test('unit:test-browser-tests-master-page-compose-install-spec-ts-pinned — every browser spec that boots a database, master-page-compose-install included, carries a budget of at least 60 s', () => {
-  const specs = readdirSync(join(root, 'browser-tests')).filter(name => name.endsWith('.spec.ts'))
+  // GY-5471: specs nested in a directory (browser-tests/seeded/) are read too.
+  const specs = readdirSync(join(root, 'browser-tests'), { recursive: true, encoding: 'utf8' }).filter(name => name.endsWith('.spec.ts'))
     .map(name => ({ name, spec: readFileSync(join(root, 'browser-tests', name), 'utf8') }))
     .filter(({ spec }) => /signInDatabase\(\)|databaseUrl\(/.test(spec));
   assert.ok(specs.some(({ name }) => name === 'master-page-compose-install.spec.ts'), 'master-page-compose-install boots a database');

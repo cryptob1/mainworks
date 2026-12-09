@@ -44,12 +44,12 @@ const symptomText: Record<QaSymptom, [page: string, pages: string]> = {
   error_text: ['shows an error', 'show an error'], overlap: ['has overlapping controls or text', 'have overlapping controls or text'], sideways_scroll: ['scrolls sideways', 'scroll sideways'],
   feature_broken: ['does not do what its deployed item promised', 'do not do what their deployed item promised'],
 };
-/** The shared page guard every defect item extends, so its kind is caught before merge, and the case that runs it. */
-export const pageGuard = 'browser-tests/pages-seeded-review.spec.ts';
+/** The shared page guard every defect item extends, so its kind is caught before merge, and the case that runs it: one spec file per item under browser-tests/seeded/ (GY-5471), which the case runs whole. */
+export const pageGuard = 'browser-tests/seeded/GY-N.spec.ts';
 export const pageGuardProof = 'e2e:pages-seeded-review';
 /** The criterion every defect item (and every item filed from an owner report) carries. */
 export const guardCriterion = (symptom: string) =>
-  `Extend the shared page guard (${pageGuard}) or its realistic seed so a page that ${symptomText[symptom as QaSymptom]?.[0] ?? `shows ${symptom}`} fails before merge, or say in one line why it cannot be`;
+  `Extend the shared page guard (add ${pageGuard}, named for this item) or its realistic seed so a page that ${symptomText[symptom as QaSymptom]?.[0] ?? `shows ${symptom}`} fails before merge, or say in one line why it cannot be`;
 
 /** home, work and goals: the pages one item names. */
 const listed = (routes: readonly string[]) => routes.length > 1 ? `${routes.slice(0, -1).join(', ')} and ${routes.at(-1)}` : routes[0]!;

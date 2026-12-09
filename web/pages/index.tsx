@@ -21,7 +21,7 @@ import { PageHeader } from '../components/page-layout';
 export const sections = [
   { id: 'overview', label: 'Overview' },
   { id: 'work', label: 'Work' },
-  { id: 'goals', label: 'Goals' },
+  { id: 'milestones', label: 'Milestones' },
   { id: 'delivery', label: 'Delivery' },
   { id: 'map', label: 'Map' },
   { id: 'lead', label: 'Lead' },
@@ -35,6 +35,7 @@ export const oldRouteRedirects: Record<string, string> = {
   start: 'home',
   overview: 'home',
   delivery: 'releases',
+  goals: 'milestones',
 };
 
 /**
@@ -61,7 +62,7 @@ export const views: readonly View[] = [
   { id: 'home', icon: '⌂', label: 'Overview', section: 'overview', render: dashboard => <HomePage {...dashboard}/> },
   { id: 'work', icon: '▥', label: 'Work', section: 'work', render: dashboard => <WorkPage {...dashboard}/> },
   { id: 'needs-you', icon: '☝', label: 'Needs you', section: 'work', inlineOnly: true, render: dashboard => <HumanRequestsPage {...dashboard}/> },
-  { id: 'goals', icon: '◎', label: 'Goals', section: 'goals', render: dashboard => <GoalsPage {...dashboard}/> },
+  { id: 'milestones', icon: '◎', label: 'Milestones', section: 'milestones', render: dashboard => <GoalsPage {...dashboard}/> },
   { id: 'releases', icon: '⇈', label: 'Releases', section: 'delivery', render: dashboard => <DeliveryPage {...dashboard}/> },
   { id: 'tests', icon: '⚗', label: 'Tests', section: 'delivery', visible: dashboard => role(dashboard) !== 'operator-agent', render: dashboard => <DeliveryPage {...dashboard}/> },
   { id: 'scenarios', icon: '✓', label: 'Test cases', section: 'delivery', visible: dashboard => role(dashboard) === 'admin' || configured(dashboard.features.scenarios), render: dashboard => <DeliveryPage {...dashboard}/> },
@@ -106,11 +107,11 @@ export const viewFor = (id: string) => views.find(view => view.id === (oldRouteR
  * absorb input and lose it when the item arrives.
  */
 /**
- * GY-5423: the page opens on the first snapshot, before the first status answers. Overview, Work and Goals read
+ * GY-5423: the page opens on the first snapshot, before the first status answers. Overview, Work and Milestones read
  * true without it; every other page (and an opened item) states facts only the status knows, such as who is
  * signed in, what is live or which settings apply, so until it answers it shows its heading and 'Loading…'.
  */
-const readsWithoutStatus = new Set(['home', 'work', 'goals']);
+const readsWithoutStatus = new Set(['home', 'work', 'milestones']);
 
 export function MainPage({ dashboard, item }: { dashboard: Dashboard; item: Work | undefined }) {
   if (!dashboard.status && (dashboard.selected || !readsWithoutStatus.has(viewFor(dashboard.view).id))) {

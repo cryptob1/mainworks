@@ -6,11 +6,13 @@ import { settledPurpose } from '../model/session-state.js';
 import { attemptClaimedAt, attemptProgressFresh, attemptProgressWindowMs, noFileChangeEnding } from '../model/attempt-bound.js';
 import { attemptCeilingMs, boundMinutes } from '../master/attempt-bound.js';
 import { liveSessions } from '../model/registry-sessions.js';
+import { exhaustionEvidence } from '../model/account-quota.js';
+import type { FleetAccount } from '../model/registry.js';
 import { skipHostHelperUpdate } from '../hosts.js';
 import { hostShimDigest } from '../host-shim.js';
 import { recordLaunchFailure } from './sessions.js';
 import { record, type DaemonEffects } from './effects.js';
-import { message } from './state.js';
+import { message, type DaemonState } from './state.js';
 import { diskHeadroomStep } from './disk-headroom.js';
 import { cpuPressureStep, heatClear, sessionUsageStep } from './cpu-pressure.js';
 import { causeCleared, environmentCause } from './environment-blockers.js';
@@ -18,12 +20,23 @@ import { tallyLeftovers } from './leftovers.js';
 import { earlyExitKey, silentLaunchMs, workerLaunchHealth } from './worker-launch-health.js';
 import { closePane, iso, recordAction, tryNote } from './cycle-actions.js';
 import { reclaimHostLeftovers, reclaimWorktrees } from './cycle-reclaim.js';
+import { sharedRegistryRead } from './cycle-dispatch.js';
 import type { Cycle } from './cycle.js';
 
 const sessionEpoch = (session: { id: string; epoch?: number | null }) => session.epoch ?? Number(/:(\d+)$/.exec(session.id)?.[1]);
 
 const recordSessionPatch = (effects: DaemonEffects, item: Work, session: NonNullable<Work['sessions']>[number], patch: { state: 'running' | 'finished'; outcome?: string; workTree?: { head: string | null; dirty: string | null; at: string } }) =>
   effects.recordSession?.(item, { id: session.id, kind: session.kind, principal: session.principal, runtime: session.runtime, host: session.host, subject: session.subject, ...patch });
+/**
+ * GY-5494: why a Builder session's account can no longer run it — the registry read it signed out, broken or
+ * exhausted after the session started — or null. Such a session only holds its lease and Builder slot.
+ */
+function unusableAccount(account: FleetAccount | undefined, startedAt: string, now: number): string | null {
+  const quota = account?.quota, readAt = Date.parse(quota?.since ?? quota?.observedAt ?? '');
+  if (!account || !quota || !(readAt > Date.parse(startedAt))) return null;
+  const why = quota.loggedIn === false ? 'is signed out' : quota.state === 'broken' ? 'is broken' : exhaustionEvidence(quota, now) ? 'is exhausted' : null;
+  return why && `its account ${account.name} ${why}${quota.reason ? ` (${quota.reason})` : ''}`;
+}
 const isControlPlaneUnreachable = (error: unknown): boolean => {
   if (!error || typeof error !== 'object') return false;
   if ((error as { confirmedRefusal?: unknown }).confirmedRefusal === true) return false;
@@ -36,24 +49,63 @@ const isControlPlaneUnreachable = (error: unknown): boolean => {
     || /is unreachable:|operation was aborted due to timeout|timed out|socket hang up|ECONNRESET|ECONNREFUSED|ETIMEDOUT/i.test(text);
 };
 
+/** GY-5484: how long one cycle's close step waits on its control-plane calls; those still waiting at its end finish beside the cycle. */
+export const closePlaneWaitMs = 10_000;
+/** GY-5484: the close step's control-plane calls still waiting on a slow plane, per loop; the next cycle starts no new round while these wait. */
+const planeRounds = new WeakMap<DaemonState, Promise<unknown>>();
+
 export async function closeStep(cycle: Cycle) {
-  const attemptedPanes = new Set<string>(), original = cycle.effects;
-  // GY-4968: once a control-plane call in closeStep fails as unreachable (e.g. a 30 s HTTP timeout),
-  // skip later control-plane calls in this cycle so sequential timeouts never stack past the 60 s step bound.
-  let planeUnreachable = false;
-  const trackPlane = <T>(call: () => Promise<T> | undefined): Promise<T | undefined> =>
-    Promise.resolve().then(call).catch(error => { if (isControlPlaneUnreachable(error)) planeUnreachable = true; throw error; });
-  cycle = { ...cycle, effects: { ...original, closeSession: pane => {
+  const attemptedPanes = new Set<string>(), reported = cycle.performed, cycleNumber = cycle.state.cycle, original = cycle.effects;
+  // GY-5484: the step's notes go to their own list, handed to the cycle as the step ends; a session flow still waiting on the plane then reports through the launcher when it settles.
+  cycle = { ...cycle, performed: [], effects: { ...original, closeSession: pane => {
     attemptedPanes.add(pane);
     let timer: NodeJS.Timeout | undefined;
     return Promise.race([Promise.resolve().then(() => original.closeSession(pane)), new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error('session close timed out after 5s; retrying next cycle')), 5_000);
     })]).finally(() => clearTimeout(timer));
   } } };
+  try { await closeWork(cycle, attemptedPanes); }
+  finally {
+    reported.push(...cycle.performed);
+    const handed = cycle.performed.length;
+    planeRounds.get(cycle.state)?.then(() => {
+      const waiting = cycle.performed.splice(handed);
+      if (waiting.length) cycle.launcher.submit(`close-plane:${cycleNumber}`, [], async sink => { sink.push(...waiting); });
+    });
+  }
+}
+
+/**
+ * GY-5484: the close step's control-plane calls — a session record for each live Builder whose worktree changed, the registry
+ * document, registry-session ends, lease reclaims, unblocks and closures — queue on the plane's coordination lock, and under load
+ * each answers slowly, so the unreachable short-circuit (GY-4968) never fired and the step ran past its timeout
+ * (cryptob1/graphyard, cycles 117278, 117280 and 117293, 2026-12-09). The calls now share one wait per cycle: those still
+ * waiting at its end finish beside the cycle and record their outcomes, the rest wait for the next cycle, and no new round
+ * starts while one is still waiting; the round it leaves waiting is in planeRounds for closeStep to report.
+ */
+async function closeWork(cycle: Cycle, attemptedPanes: Set<string>): Promise<void> {
   const { config, state, effects, snapshot, clock } = cycle;
+  // GY-4968: once a control-plane call in closeStep fails as unreachable (e.g. a 30 s HTTP timeout),
+  // skip later control-plane calls in this cycle so sequential timeouts never stack past the 60 s step bound.
+  let planeUnreachable = false, late = false;
+  const planeDeadline = Date.now() + closePlaneWaitMs, priorRound = planeRounds.get(state), cycleNumber = state.cycle;
+  /** Whether this cycle is done with the control plane: a call failed as unreachable, the step's wait was spent, or an earlier round still waits. */
+  const planeOut = () => {
+    if (!planeUnreachable && (priorRound || late || Date.now() >= planeDeadline)) planeUnreachable = true;
+    return planeUnreachable;
+  };
+  const trackPlane = <T>(call: () => Promise<T> | undefined): Promise<T | undefined> => {
+    if (Date.now() >= planeDeadline) {
+      planeUnreachable = true;
+      return Promise.reject(new Error(`the control plane took longer than this cycle's ${Math.round(closePlaneWaitMs / 1_000)} s wait; it is tried again next cycle`));
+    }
+    return Promise.resolve().then(call).catch(error => { if (isControlPlaneUnreachable(error)) planeUnreachable = true; throw error; });
+  };
   for (const item of snapshot.work) if (item.stage === 'done') delete state.actions[earlyExitKey(item)];
+  const registryRead = priorRound ? null : sharedRegistryRead(cycle);
+  const registry = registryRead ? trackPlane(() => registryRead).catch(() => null) : Promise.resolve(null);
   // Close ended, failed-launch, or attempt-bound sessions and record worktree progress on live ones (GY-2961).
-  await Promise.all(snapshot.work.flatMap(item => (item.sessions ?? []).map(async session => {
+  const round = priorRound ? null : Promise.all(snapshot.work.flatMap(item => (item.sessions ?? []).map(async session => {
     const here = session.host === config.hostId, key = `close:${item.id}:${session.id}`;
     if ((!here && session.state !== 'running') || state.actions[key]?.state === 'done' || cycle.launcher.busy(key) || (session.state !== 'running' && item.stage === 'done')) return;
     const failure = item.stage === 'done' || !here ? null : await workerLaunchHealth(cycle, item, session);
@@ -111,30 +163,44 @@ export async function closeStep(cycle: Cycle) {
     const running = !!reading?.testing || !!snapshot.workerVerifications?.some(job => job.key === item.key && job.epoch === epoch);
     const changed = (!!reading && !baseline && (!session.workTree || session.workTree.head !== reading.head || session.workTree.dirty !== reading.dirty)) || running;
     const tree = reading ?? (running ? { head: session.workTree?.head ?? session.initialHead ?? null, dirty: session.workTree?.dirty ?? null } : null);
-    if (tree && (changed || baseline) && !planeUnreachable) try {
+    if (tree && (changed || baseline) && !planeOut()) try {
       await trackPlane(() => recordSessionPatch(effects, item, session, { state: 'running', workTree: { head: tree.head, dirty: tree.dirty, at: baseline && !running ? claimedAt : iso(clock) } }));
       session.updatedAt = iso(clock);
     } catch { /* the reading stands for the next cycle */ }
+    // GY-5494: a session whose account turned unusable ends now, so its lease and Builder slot go to a launch that can work.
+    const fleet = space ? await registry : null;
+    const account = fleet ? (await Promise.resolve(effects.workerRunRecord?.(session, space!.path)).catch(() => null))?.account : null;
+    const unusable = account ? unusableAccount(fleet!.accounts.find(entry => entry.name === account), session.runtimeStartedAt ?? session.startedAt, clock) : null;
     const age = clock - Date.parse(claimedAt), ceiling = attemptCeilingMs(config.run);
-    if (age < attemptProgressWindowMs || (age < ceiling && (changed || attemptProgressFresh(item, epoch, session.principal, claimedAt, clock)))) return;
-    const why = age >= ceiling
+    if (!unusable && (age < attemptProgressWindowMs || (age < ceiling && (changed || attemptProgressFresh(item, epoch, session.principal, claimedAt, clock))))) return;
+    const why = unusable ?? (age >= ceiling
       ? `it ran past the ${boundMinutes(ceiling)} ceiling with no submission, however steadily it progressed`
-      : noFileChangeEnding;
+      : noFileChangeEnding);
+    const stoppedBy = unusable ? 'stopped because its account cannot run it' : 'stopped by the attempt bound';
     // GY-5203: the stop commits the attempt's uncommitted work and writes the capacity record, which on a loaded host outlasts the step; it runs beside the cycle.
     cycle.launcher.submit(key, [], async sink => {
       try {
         await closePane(effects, session.pane);
-        const kept = await effects.endAttemptBound!(item, session, why);
-        await recordSessionPatch(effects, item, session, { state: 'finished', outcome: `stopped by the attempt bound: ${why}`.slice(0, 500) });
-        sink.push(await recordAction(cycle, key, 'close', item.key, 'done', `Ended ${session.id}${session.pane ? ` (pane ${session.pane})` : ''}: the attempt ${why}${kept?.state === 'committed' && kept.commit ? `; its uncommitted work is kept as ${kept.commit.slice(0, 12)}` : kept?.state === 'discarded' ? `; its uncommitted work could not be kept (${kept.detail ?? 'no detail'})` : ', and its worktree is as the attempt left it'}`, { principal: session.principal }));
-      } catch (error) { sink.push(await recordAction(cycle, key, 'close', item.key, 'failed', `Could not end ${session.id} at its attempt bound: ${message(error)}`, { principal: session.principal })); }
+        const kept = await effects.endAttemptBound!(item, session, why, stoppedBy);
+        await recordSessionPatch(effects, item, session, { state: 'finished', outcome: `${stoppedBy}: ${why}`.slice(0, 500) });
+        sink.push(await recordAction(cycle, key, 'close', item.key, 'done', `Ended ${session.id}${session.pane ? ` (pane ${session.pane})` : ''}: ${unusable ? '' : 'the attempt '}${why}${kept?.state === 'committed' && kept.commit ? `; its uncommitted work is kept as ${kept.commit.slice(0, 12)}` : kept?.state === 'discarded' ? `; its uncommitted work could not be kept (${kept.detail ?? 'no detail'})` : ', and its worktree is as the attempt left it'}`, { principal: session.principal }));
+      } catch (error) { sink.push(await recordAction(cycle, key, 'close', item.key, 'failed', `Could not end ${session.id} (${stoppedBy}): ${message(error)}`, { principal: session.principal })); }
     });
-  })));
+  }))).then(() => undefined, () => undefined);
+  if (priorRound) cycle.log(`[mainworks-master] cycle ${cycleNumber}: the close step makes no control-plane calls this cycle; its earlier calls are still waiting on the plane`);
+  if (round) {
+    planeRounds.set(state, round);
+    void round.then(() => { if (planeRounds.get(state) === round) planeRounds.delete(state); });
+    let timer: NodeJS.Timeout | undefined;
+    try { await Promise.race([round, new Promise<void>(resolve => { timer = setTimeout(() => { late = true; resolve(); }, Math.max(0, planeDeadline - Date.now())); })]); }
+    finally { clearTimeout(timer); }
+    if (late) cycle.log(`[mainworks-master] cycle ${cycleNumber}: the close step's control-plane calls outlasted their ${Math.round(closePlaneWaitMs / 1_000)} s wait this cycle; those still waiting finish beside the cycle, and the rest wait for the next cycle`);
+  }
   // GY-3346: end live registry sessions recorded on another host so their role slots return before dispatch.
-  if (!planeUnreachable && effects.registry && effects.endRegistrySession) {
-    const registry = await trackPlane(() => effects.registry!()).catch(() => null);
-    for (const session of liveSessions({ sessions: registry?.sessions ?? [] })) {
-      if (planeUnreachable) break;
+  if (!planeOut() && effects.registry && effects.endRegistrySession) {
+    const fleet = await registry;
+    for (const session of liveSessions({ sessions: fleet?.sessions ?? [] })) {
+      if (planeOut()) break;
       if (session.host === config.hostId) continue;
       await tryNote(cycle, `close:registry:${session.id}`, 'close', session.work, async () => {
         await trackPlane(() => effects.endRegistrySession!(session.id, `recorded on ${session.host}, this install runs on ${config.hostId}`));
@@ -142,8 +208,8 @@ export async function closeStep(cycle: Cycle) {
       }, `Could not end the ${session.role} registry session ${session.id} recorded on ${session.host}`);
     }
   }
-  if (!planeUnreachable && effects.reclaimLease) for (const item of snapshot.work) {
-    if (planeUnreachable) break;
+  if (!planeOut() && effects.reclaimLease) for (const item of snapshot.work) {
+    if (planeOut()) break;
     if (item.stage === 'done' || item.submission) continue;
     const lease = item.lease, end = (item as Work & CoordinationRounds).attemptEnd;
     // GY-2953, GY-2956: preserve uncommitted work on a lapsed or already-reconciled expired lease.
@@ -162,10 +228,10 @@ export async function closeStep(cycle: Cycle) {
   }
   await reclaimWorktrees(cycle);
   // GY-2944: release agent-registry sessions for settled or vanished review/proof panes.
-  if (!planeUnreachable && effects.releaseRegistrySession) for (const item of snapshot.work) {
-    if (planeUnreachable) break;
+  if (!planeOut() && effects.releaseRegistrySession) for (const item of snapshot.work) {
+    if (planeOut()) break;
     for (const session of item.sessions ?? []) {
-      if (planeUnreachable) break;
+      if (planeOut()) break;
       if (session.state !== 'running' || session.host !== config.hostId || (session.kind !== 'review' && session.kind !== 'proof')) continue;
       const paneGone = !!session.pane && cycle.herdr.available && !cycle.herdr.agents.some(agent => agent.pane_id === session.pane);
       const reason = settledPurpose(item, session, clock)
@@ -180,14 +246,14 @@ export async function closeStep(cycle: Cycle) {
   }
   const { reclaimDone } = await reclaimHostLeftovers(cycle, {
     attemptedPanes,
-    planeUnreachable: () => planeUnreachable,
+    planeUnreachable: planeOut,
     trackPlane,
     isControlPlaneUnreachable,
   });
   await diskHeadroomStep(reclaimDone ? { ...cycle, afterReclaim: reclaimDone } : cycle);
   await cpuPressureStep(cycle);
   // GY-3553: clear host-caused blockers once their cause clears; person/change blockers stay.
-  if (!planeUnreachable && effects.unblock && effects.environmentReadings) {
+  if (!planeOut() && effects.unblock && effects.environmentReadings) {
     const blocked = snapshot.work.flatMap(item => {
       const cause = item.stage !== 'done' && item.blocker && !item.lease ? environmentCause(item.blocker) : null;
       return cause ? [{ item, cause }] : [];
@@ -195,7 +261,7 @@ export async function closeStep(cycle: Cycle) {
     if (blocked.length) {
       const readings = { ...await effects.environmentReadings(), heatClear: heatClear(state) };
       for (const { item, cause } of blocked) {
-        if (planeUnreachable) break;
+        if (planeOut()) break;
         const key = `environment-unblock:${item.id}:${item.blockedAt ?? item.revision}`;
         if (state.actions[key]?.state === 'done' || !await causeCleared(cause, item, readings)) continue;
         const reason = `The loop cleared the blocker: the ${cause} has cleared`;
@@ -205,8 +271,8 @@ export async function closeStep(cycle: Cycle) {
   }
   // GY-5160: an item whose worker's blocker says main already fixes it is closed on this pass, as superseded by the fix it names. The close route judges that reference;
   // its refusal is the one note, per item and blocker, that says why the item cannot be closed, and the close is tried again next pass.
-  if (!planeUnreachable && effects.close) for (const item of snapshot.work) {
-    if (planeUnreachable) break;
+  if (!planeOut() && effects.close) for (const item of snapshot.work) {
+    if (planeOut()) break;
     const blocker = item.stage !== 'done' && item.ready && !item.lease ? item.blocker : null;
     const fixed = blocker ? alreadyFixedClosure(blocker, item.key) : null;
     if (!blocker || !fixed) continue;
