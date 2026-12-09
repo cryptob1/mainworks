@@ -16,8 +16,8 @@ import { smokeRegistryAccount } from '../src/runner/roles.js';
 
 // GY-5450: on 2026-12-08 agy's quota ran out for 101 hours. Its print-mode check answered with agy
 // 1.5.12's error envelope, whose sentence sits in `short_error`; the live check read no sentence out
-// of it, recorded the label `AGY_ERROR` and marked the account broken — probed again every 30
-// minutes, and lead status said "broken", never "out of quota until 12-12".
+// of it, recorded the label `AGY_ERROR` and marked the account broken — so lead status said "broken"
+// and hid that the account was simply out of quota until 12-12.
 
 /** The live check's output on 2026-12-08, as agy 1.5.12's print mode writes it to stderr before exiting 3. */
 const agyQuotaEnvelope = 'AGY_ERROR: {"short_error":"RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 101h10m44s.","status":"RESOURCE_EXHAUSTED","error_code":429,"retryable":false}';
