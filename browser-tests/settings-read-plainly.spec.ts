@@ -13,7 +13,7 @@ const app = { url: null, refused: null, missing: 'No app address set: add "app":
 async function open(page: Page) {
   await page.clock.setFixedTime(new Date(NOW));
   await openSignedIn(page, {
-    board: true, hash: '',
+    board: true,
     status: { app, project: { delivery }, setup: { ...(boardApi('status') as any).setup, loop: true } },
     routes: { 'product-brief': { brief } },
   });

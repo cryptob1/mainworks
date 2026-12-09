@@ -8,7 +8,7 @@ import { openSetting } from './settings-row';
 
 async function open(page: Page, owner: { name: string; email: string } | null) {
   await page.clock.setFixedTime(new Date(NOW));
-  await openSignedIn(page, { board: true, hash: '', status: { owner } });
+  await openSignedIn(page, { board: true, status: { owner } });
   // GY-5444: the dashboard's top bar; a heading named Work matched the sign-in screen's 'Keep the work moving forward.'
   await expect(page.locator('header.main-top-bar')).toBeVisible({ timeout: 15_000 });
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Settings(\s+\d+)?$/ }).click();
