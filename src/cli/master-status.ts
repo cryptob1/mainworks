@@ -15,7 +15,7 @@ import { diskHeadroomSummary } from '../daemon/disk-headroom.js';
 import { emptyMasterSession, masterSummary, readDaemonState, type DaemonAction } from '../daemon/state.js';
 import { deployReleaseAttention } from '../daemon/deploy-release.js';
 import { standingStepFailures } from '../daemon/cycle.js';
-import { workerGrowthKey } from '../daemon/cycle-dispatch.js';
+import { latestLoadWait, workerGrowthKey } from '../daemon/cycle-dispatch.js';
 import { testQueueStatus } from '../daemon/dispatch-queue.js';
 import { masterLaunchKey, masterLaunchBackoffAfter, trustHoldLine, trustHoldNext, nextHeartbeatLine } from '../daemon/cycle-master.js';
 import { fetchRefusalKey, gateStallKey } from '../daemon/cycle-batch-gate.js';
@@ -52,7 +52,7 @@ import { plannerBufferStatus, plannerDraftAttention } from '../daemon/planner.js
 import { starvedShare } from '../daemon/supply-history.js';
 import { stoppedRoles, type StoppedRole } from '../master/stopped-roles.js';
 import { deliverySpeed, reviewTimes, type MergedItem, type SpeedEvent } from '../pipeline-speed.js';
-import type { FlowReport } from '../server/flow.js';
+import type { FlowAnswer, FlowReport } from '../server/flow.js';
 import { type FleetView } from '../model/registry.js';
 import { observeApplications } from '../production-watch.js';
 import { appRelease } from '../app-url.js';
@@ -70,7 +70,7 @@ import { currentConfigName } from '../model-boundary/repository-policy.js';
 import { backedOffProfiles, readDispatchCursor } from '../dispatch/cursor.js';
 import { remoteWorkerRuns, runningReviewPlaces, runningWorkerPlaces } from '../headless-session.js';
 import { configuredHostReadings, readHosts, sessionCooldown } from '../hosts.js';
-import { builderSessionCounts, loadWaitPhrase } from '../remote-session.js';
+import { builderSessionCounts, loadWaitDetailOf, loadWaitPhrase } from '../remote-session.js';
 import { readReviewLedger } from '../reviewer.js';
 import { benchResultsPath, benchStatus, readBenchResults } from '../bench.js';
 import { repeatedFailureAttention } from '../model/incidents.js';
@@ -167,7 +167,10 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
   // An unreachable control plane (GY-2966) is reported, not thrown: since when, the server's last exit and the free disk space, as the loop recorded them.
   let unreachable: string | null = null;
   // GY-3699: the flow numbers come from their own route, read beside the other reads so a slow or failed read delays nothing; a failure carries its reason.
-  const flowRead: Promise<FlowReport | { error: string }> = Promise.resolve().then(() => masterApi('flow')).catch(error => ({ error: `The flow numbers could not be read: ${error instanceof Error ? error.message : String(error)}` }));
+  // GY-5456: a read never waits for the computation (src/server/flow.ts): until the server has a report it answers that the flow is not measured, and why when a computation failed.
+  const flowRead: Promise<FlowReport | { error: string }> = Promise.resolve().then(() => masterApi('flow')).then((body: FlowAnswer): FlowReport | { error: string } => 'measured' in body
+    ? { error: body.error ? `The flow numbers could not be measured: ${body.error}; the server measures them again within a minute` : 'The flow numbers are not measured yet: the server measures them within a minute of its start; read status again' } : body)
+    .catch(error => ({ error: `The flow numbers could not be read: ${error instanceof Error ? error.message : String(error)}` }));
   const notMovingRead = Promise.resolve().then(() => masterApi('not-moving')).then(body => ({
     notMoving: Array.isArray(body?.notMoving) ? body.notMoving as NotMovingItem[] : [],
     held: Array.isArray(body?.held) ? body.held as HeldItem[] : [],
@@ -367,9 +370,10 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
   const held = formatHeldLines(heldItems);
   // GY-3850: one line while no owner is named; commits are then authored 'Mainworks'.
   const ownerAttention = unreachable ? [] : await Promise.resolve().then(() => masterApi('owner')).then(body => body && 'owner' in body && !body.owner ? [{ subject: 'commit author', text: ownerAttentionLine, next: 'It clears once the owner is named' }] : [], () => []);
-  // GY-5074: one line while a Builder launch waits for a machine under its core count, naming each machine and its load.
-  const loadWait = Object.values(state?.actions ?? {}).filter(action => action.kind === 'dispatch' && action.state === 'waiting' && action.detail.includes(loadWaitPhrase)).sort((a, b) => b.at.localeCompare(a.at))[0];
-  const loadWaitAttention = loadWait ? [{ subject: 'Builders', text: `No machine has load headroom for a new Builder: ${loadWait.detail.slice(loadWait.detail.indexOf(loadWaitPhrase) + loadWaitPhrase.length + 2)}`, next: 'Nothing to do: the next Builder starts once a machine is under its core count' }] : [];
+  // GY-5074: one line while a Builder launch waits for a machine under its core count, naming each machine and its load;
+  // GY-5434: and each account's refusal the dispatch collected, so the Lead reads the real cause, not the last account tried.
+  const loadWait = latestLoadWait(state?.actions);
+  const loadWaitAttention = loadWait ? [{ subject: 'Builders', text: `No machine has load headroom for a new Builder: ${loadWaitDetailOf(loadWait.detail)}`, next: 'Nothing to do: the next Builder starts once a machine is under its core count' }] : [];
   const overloadAttention = overloaded(state?.sessions ?? [], now).map(session => ({ subject: session.name ?? session.unit, text: `Overload: ${overloadAlarm(session, now)}`, next: 'The session is only held to its share, not stopped; see what it runs on the Workers page' }));
   // GY-3757: the slowest database query of the last 10 minutes, by name, when it ran past 3 s.
   // GY-4490: with the server's last reconciliation tick duration, flagged when over 10 s.

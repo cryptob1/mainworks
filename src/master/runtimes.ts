@@ -318,7 +318,8 @@ const builtInAdapters = {
     request: reference => `--prompt-interactive ${reference}`,
     // Its registry one-task form, `agy --print`, prints nothing until the task is done.
     quiet: true,
-    limitNotices: [...providerUsageErrors, /\bIndividual quota reached\b(?=.*\b(?:upgrade your subscription|resets? in)\b)/i], // GY-1135
+    // GY-5450: the status its print-mode envelope names, `AGY_ERROR: {"short_error":"RESOURCE_EXHAUSTED (code 429): …","status":"RESOURCE_EXHAUSTED","error_code":429,…}`, is the same limit.
+    limitNotices: [...providerUsageErrors, /\bIndividual quota reached\b(?=.*\b(?:upgrade your subscription|resets? in)\b)/i, /\bRESOURCE_EXHAUSTED \(code \d+\)/i], // GY-1135
   },
   // Kinds a profile may name with no built-in contract: launched only through an agent-registry contract.
   devin: {}, cline: {}, omp: {}, mastracode: {}, kimi: {}, kiro: {}, droid: {}, amp: {}, grok: {}, hermes: {}, kilo: {}, qodercli: {}, maki: {},

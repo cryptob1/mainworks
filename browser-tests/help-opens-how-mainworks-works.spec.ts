@@ -8,9 +8,9 @@ import { temporaryDirectory } from '../tests/helpers/temp-dirs';
 import { installApiFixture, signIn } from './signed-in';
 import { openSetting } from './settings-row';
 
-// e2e:help-opens-how-mainworks-works — GY-5190: Help's guide link and the first-time checklist's guide link both
+// e2e:help-opens-how-mainworks-works — GY-5190 / GY-5351: Help's guide link and the first-time checklist's guide link both
 // read 'How Mainworks works' and open /how-mainworks-works.html, served by the dashboard itself, in a new tab.
-// That page answers 200 as text/html, shows 'Version 9 · updated 7 Dec 2026' in its bottom-left corner, is titled
+// That page answers 200 as text/html, shows 'Version 10 · updated 8 Dec 2026' in its bottom-left corner, is titled
 // 'How Mainworks works', says every page is checked at many screen widths, draws eight steps from Idea to Live,
 // and choosing Combine shows Combine in its readout, with no script errors at 1280 and 380 px wide. No link to
 // the old artifact remains under web/.
@@ -32,7 +32,7 @@ const status = { actor: { id: 'operator', role: 'admin', sessionKind: 'human' },
 const steps = ['Idea', 'Plan', 'Ready', 'Build', 'Check', 'Combine', 'Test', 'Live'];
 const oldArtifact = 'claude.ai/artifact/WdyKuULnFYMx8qF5eTmFbg';
 
-/** The link opens the served page in a new tab on this origin; that tab shows Version 9, says every page is checked, draws the steps, and Combine shows in the readout. */
+/** The link opens the served page in a new tab on this origin; that tab shows Version 10, says every page is checked, draws the steps, and Combine shows in the readout. */
 async function opensTheGuide(page: Page, link: ReturnType<Page['getByRole']>, width: number) {
   await expect(link).toHaveText('How Mainworks works');
   await expect(link).toHaveAttribute('target', '_blank');
@@ -48,7 +48,7 @@ async function opensTheGuide(page: Page, link: ReturnType<Page['getByRole']>, wi
   await expect(tab).toHaveTitle('How Mainworks works');
   const version = tab.locator('#page-version');
   await expect(version).toBeVisible();
-  await expect(version).toHaveText('Version 9 · updated 7 Dec 2026');
+  await expect(version).toHaveText('Version 10 · updated 8 Dec 2026');
   await expect(tab.locator('body')).toContainText('Every page is checked the way you use it.');
   await expect(tab.locator('body')).toContainText('opens every page at many screen widths');
   const box = await version.boundingBox();
@@ -90,7 +90,7 @@ test('e2e:help-opens-how-mainworks-works — Help and the first-time checklist o
     expect(served.headers.get('content-type')).toMatch(/^text\/html/);
     const html = await served.text();
     expect(html).toContain('<title>How Mainworks works</title>');
-    expect(html).toContain('Version 9 · updated 7 Dec 2026');
+    expect(html).toContain('Version 10 · updated 8 Dec 2026');
 
     await installApiFixture(page, { work: [merged], now: () => new Date().toISOString(), status: () => ({ ...status, now: new Date().toISOString() }) });
     await page.goto(`${http.url}/?sign-in#home`);

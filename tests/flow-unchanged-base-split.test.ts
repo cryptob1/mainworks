@@ -13,7 +13,7 @@ import { masterStatusReport } from '../src/cli/master-status.js';
 import { loopConfigWithToken } from './helpers/loop-fixture.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { isHerdrCommand, herdrSubcommand } from '../src/master/herdr.js';
-import { apiOk } from './helpers/api.js';
+import { apiOk, measuredFlow } from './helpers/api.js';
 import { repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
 setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
 const now = Date.parse('2026-12-06T12:00:00Z');
@@ -44,7 +44,7 @@ useTestStore('flow-unchanged-base-split', { credentials: [{ ...operator, token }
 
 test('unit:flow-unchanged-base-split — real submissions record failures, merges reach /api/flow and lead status, and unreconciled work stays out', async () => {
   const api = (path: string) => apiOk(url, token, path);
-  assert.deepEqual((await api('flow'))['6h'].unchangedBaseFailures, { affected: group(0, 0), unaffected: group(0, 0) });
+  assert.deepEqual((await measuredFlow(url, token))['6h'].unchangedBaseFailures, { affected: group(0, 0), unaffected: group(0, 0) });
   let since: Date;
   for (const [index, affected] of [true, false, true].entries()) {
     let work = await lifecycle(engine, operator, { type: 'chore', title: `Flow ${index}`, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:flow-unchanged-base-split', 'e2e:fixture'] }] }, { claim: worker, workspace: {} });
@@ -63,7 +63,7 @@ test('unit:flow-unchanged-base-split — real submissions record failures, merge
   const historical = await store.pool.query(flowLedgerSql, [since!, flowKinds]);
   assert.ok(historical.rows.some(row => row.kind === 'complete.base-failure' && row.created_at <= since! && row.base_failure));
   forgetFlow(store);
-  const report = await api('flow');
+  const report = await measuredFlow(url, token);
   const expected = { affected: group(1, 2), unaffected: group(1, 1) };
   for (const window of ['6h', '24h']) assert.deepEqual(report[window].unchangedBaseFailures, expected);
   const { config } = await loopConfigWithToken('flow-base-status', { url, repository: 'owner/project', hostId: 'test', masterAgentName: 'master' });

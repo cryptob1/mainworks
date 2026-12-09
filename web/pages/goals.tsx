@@ -6,6 +6,7 @@ import { formatAge, formatDuration } from '../../src/model/duration';
 import { plainStage, serveView } from '../../src/model/plain-stage';
 import { flowTarget } from '../../src/flow-numbers';
 import type { FlowReport } from '../../src/server/flow';
+import { flowReport } from '../flow';
 import { evidenceProves } from '../../src/model/mechanical-proofs';
 import { postDeployProof, postDeployProofPrefix } from '../../src/model/post-merge-proofs';
 import { releaseView, verifiedLive, type ReleaseView } from '../../src/model/release';
@@ -158,12 +159,13 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
     }, () => {});
     return () => { active = false; };
   }, [ready, first?.key, first?.whyAt, api]);
-  // GY-5177: the flow numbers, for a target that names one of them.
+  // GY-5177: the flow numbers, for a target that names one of them. GY-5456: a read never waits for the server's first report, so a failed one is read again until it has it.
   const [flow, setFlow] = useState<FlowReport | null>(null);
   useEffect(() => {
-    let active = true;
-    void api('flow').then((value: FlowReport) => { if (active) setFlow(value); }, () => {});
-    return () => { active = false; };
+    let active = true, again: ReturnType<typeof setTimeout>;
+    const read = () => flowReport(api).then((value: FlowReport) => { if (active) setFlow(value); }, () => { if (active) again = setTimeout(read, 5_000); });
+    read();
+    return () => { active = false; clearTimeout(again); };
   }, [api]);
   const line = goalReviewLine(work, goal, release), reviewed = goalReviewOn(work, goal);
   const evidence = goalEvidence(work, goal);

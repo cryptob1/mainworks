@@ -3,7 +3,7 @@ import { readBranchDeploys } from '../../deploy-commands.js';
 import { shippedCounts } from '../../model/board.js';
 import { noRelease } from '../../model/release.js';
 import { dashboardSnapshot, dashboardWork } from '../../store/dashboard-snapshot.js';
-import { caretakerFaults, newestCaretakerReport } from './caretaker.js';
+import { caretakerFaults, caretakerFilings, newestCaretakerReport } from './caretaker.js';
 import { pendingWorkerVerifications } from '../worker-verification-queue.js';
 import { readWorkReplay } from '../work-replay.js';
 import { z } from 'zod';
@@ -11,7 +11,7 @@ import { demand, type Work } from '../../model.js';
 import type { IntegrationJob } from '../../coordination.js';
 import { parseEventHistoryQuery, readEventHistory } from '../../events-history.js';
 import { delegationSnapshot } from '../../delegation.js';
-import { loopAlerts, loopAlertsHeader, loopCheckoutTrust, loopCheckoutTrustHeader, loopCpu, loopCpuHeader, loopCycleFailureHeader, loopLastReview, loopLastReviewHeader, loopPinnedCliHeader, loopHosts, loopHostsHeader, loopSessions, loopSessionsHeader, loopFetchRefusalHeader, loopStallAlarmHeader, loopStepFailureHeader, loopSupervision, loopSupervisionHeader, loopWorkerGrowthHeader, loopPresenceHeader, loopPresenceInterval, loopPanes, loopPanesHeader, loopPanesRegistry, loopRegistry, reportedLoopMerger } from '../../model/loop-presence.js';
+import { loopAlerts, loopAlertsHeader, loopBuildersWaitHeader, loopCheckoutTrust, loopCheckoutTrustHeader, loopCpu, loopCpuHeader, loopCycleFailureHeader, loopLastReview, loopLastReviewHeader, loopPinnedCliHeader, loopHosts, loopHostsHeader, loopSessions, loopSessionsHeader, loopFetchRefusalHeader, loopStallAlarmHeader, loopStepFailureHeader, loopSupervision, loopSupervisionHeader, loopWorkerGrowthHeader, loopPresenceHeader, loopPresenceInterval, loopPanes, loopPanesHeader, loopPanesRegistry, loopRegistry, reportedLoopMerger } from '../../model/loop-presence.js';
 import { loopWhere, loopWhereHeader, loopWhereRegistry } from '../../model/where-things-run.js';
 import { releaseInfo, schemaVersion } from '../../release.js';
 import { databaseBoundWarning, databaseSizeLine, readDatabaseCapacity } from '../plane-health.js';
@@ -38,7 +38,7 @@ import { boundedSnapshot, workDocument } from '../../store/bounded-snapshot.js';
 import { snapshotPage } from '../../store/paged-snapshot.js';
 import { pipelineItems, pipelineTime } from '../../pipeline-speed.js';
 import { releaseCheckSince } from '../../model/incidents.js';
-import { readFlow, readNotMoving, sharedFlow, sharedNotMoving } from '../flow.js';
+import { readFlow, readNotMoving, sharedFlow, sharedNotMoving, startFlow, type FlowStored } from '../flow.js';
 import { boundedHistoryRead } from '../history-reads.js';
 import { longestLockHold, slowestQuery } from '../../store/slow-queries.js';
 import { checkInOwner } from '../../store/check-in-owner.js';
@@ -46,8 +46,19 @@ import { setting } from '../../setting.js';
 import { overviewBottleneck } from '../../model/overview-bottleneck.js';
 import { servingCheckout } from '../serving-checkout.js';
 import { goalSeamsSql, withGoalSeams } from '../../model/goal-seam.js';
-
 /** Control-plane status and the work reads every client polls. */
+
+/** GY-3624: the flow's computation: the fleet's attempts, stages, reworks and trials over the last 7 days' ledger, each merge's first serving deploy, and the onboarding times. */
+async function computeFlow(services: any, now: number): Promise<FlowStored> {
+  const { engine, repository } = services;
+  const { servingRoot, read } = servingCheckout(engine);
+  const deploys = servingRoot ? readDeployHistory(servingRoot, repository ?? null) : [];
+  const work = await engine.store.fleet();
+  return { at: now, work, flow: await readFlow(engine.store.pool, work, now, { repository, deploys, git: read, releaseFlakes: servingRoot ? readGateRecord(gateRecordPath(servingRoot))?.flakes : [] }) };
+}
+/** GY-5456: the flow's first computation starts with the server (src/server/main.ts), so the first read after a restart finds a report sooner; a read never waits for it. */
+export const measureFlowAtStart = (services: any) => startFlow(services.engine.store, now => computeFlow(services, now));
+
 
 // GY-5113: `servingCheckout` lives in ../serving-checkout.ts, a leaf outside this module's import cycle, so readers inside it re-export it.
 export { servingCheckout };
@@ -60,21 +71,13 @@ export const statusRoutes = defineRoutes('status', [
     return { ...replay, items: operatorVisible(replay.items) };
   } },
   // GY-3624: the flow numbers, for master status and the Work page; /api/status does not carry them (GY-3677).
-  // GY-3763: computed at most once a minute and served from memory with its age.
-  ...((computeFlow) => [
-    { method: 'GET' as const, path: '/api/flow', handle: ({ services, operatorVisible }: any) => sharedFlow(services.engine.store, Date.now(), now => computeFlow(services, now), operatorVisible) },
-    // GY-5329: its own read, of only the items the alarm judges, not the flow's whole 7-day ledger.
-    { method: 'GET' as const, path: '/api/not-moving', handle: ({ services, operatorVisible }: any) => sharedNotMoving(services.engine.store, Date.now(), async now => {
-      const work = await services.engine.store.fleet();
-      return { at: now, work, stall: await readNotMoving(services.engine.store.pool, work, now) };
-    }, operatorVisible) },
-  ])(async (services: any, now: number) => {
-    const { engine, repository } = services;
-    const { servingRoot, read } = servingCheckout(engine);
-    const deploys = servingRoot ? readDeployHistory(servingRoot, repository ?? null) : [];
-    const work = await engine.store.fleet();
-    return { at: now, work, flow: await readFlow(engine.store.pool, work, now, { repository, deploys, git: read, releaseFlakes: servingRoot ? readGateRecord(gateRecordPath(servingRoot))?.flakes : [] }) };
-  }),
+  // GY-3763: computed at most once a minute and served from memory with its age. GY-5456: never in the read (src/server/flow.ts).
+  { method: 'GET' as const, path: '/api/flow', handle: ({ services, operatorVisible }: any) => sharedFlow(services.engine.store, Date.now(), now => computeFlow(services, now), operatorVisible) },
+  // GY-5329: its own read, of only the items the alarm judges, not the flow's whole 7-day ledger.
+  { method: 'GET' as const, path: '/api/not-moving', handle: ({ services, operatorVisible }: any) => sharedNotMoving(services.engine.store, Date.now(), async now => {
+    const work = await services.engine.store.fleet();
+    return { at: now, work, stall: await readNotMoving(services.engine.store.pool, work, now) };
+  }, operatorVisible) },
   // GY-3757: the slowest database query of the last 10 minutes when it ran past 3 s, for master status; `name` keeps the queries whose name starts with it.
   // GY-3799: with the longest coordination-lock hold of the last 10 minutes, 1 s or more.
   // GY-4005: the line /healthz shows once the database passes 80% of its bound, for master status. GY-4080: and the last compaction run. GY-4408: and the database size with the five largest event kinds.
@@ -179,6 +182,8 @@ export const statusRoutes = defineRoutes('status', [
         caretaker: actor.role === 'operator-agent' || actor.role === 'reporter' ? null : await newestCaretakerReport(engine.store.pool),
         // GY-5269: the faults the dashboard itself reported, each once per page and kind, for the Caretaker list.
         dashboardFaults: actor.role === 'operator-agent' || actor.role === 'reporter' ? null : await caretakerFaults(engine.store.pool),
+        // GY-5436: where each fault the caretaker filed in the last day went, for the Caretaker list.
+        caretakerFilings: actor.role === 'operator-agent' || actor.role === 'reporter' ? null : await caretakerFilings(engine.store.pool, observedAt.getTime()),
         // The installation facts the master and doctor raise as attention: capacity variables
         // that no longer cover the roster, what production serves against the base branch, and
         // the build/protocol the CLI checks before brokering a merge. Production names work
@@ -224,7 +229,8 @@ export const statusRoutes = defineRoutes('status', [
       // GY-5123: the Overview's bottleneck, the same one the loop wakes the Lead with once it has stood 30 minutes.
       // GY-5148: a verified deploy the watch still holds is what the release line names, unless the release check itself is held on a failed batch: that red check is the thing to fix.
       const deployWait = servingRoot && !gate?.held ? deployWaitLine(readControlPlaneRecord(controlPlaneRecordPath(servingRoot)), observedAt.getTime()) : null;
-      return { ...status, bottleneck: overviewBottleneck(status, visibleWork, observedAt.getTime(), deployWait) };
+      // GY-5434: the Builders line's account refusals as the loop last recorded a load wait, so an item waiting for a Builder reads why on the Overview.
+      return { ...status, buildersWait: loopRegistry(engine).live(observedAt)?.buildersWait ?? null, bottleneck: overviewBottleneck(status, visibleWork, observedAt.getTime(), deployWait) };
     },
   },
   {
@@ -253,7 +259,7 @@ export const statusRoutes = defineRoutes('status', [
       const view = z.enum(['bounded', 'full', 'coordination', 'dashboard', 'closed', 'details']).parse(Array.isArray(requested) ? requested[0] : requested ?? 'bounded');
       // The loop's own read is its presence (GY-916): it merges while it lives, however long nothing is mergeable.
       const loopInterval = actor.role === 'coordinator' ? loopPresenceInterval(req.headers[loopPresenceHeader.toLowerCase()]) : null;
-      if (loopInterval !== null) loopRegistry(services.engine).observe({ principal: actor.id, intervalSeconds: loopInterval, supervision: loopSupervision(req.headers[loopSupervisionHeader.toLowerCase()]), alerts: loopAlerts(req.headers[loopAlertsHeader.toLowerCase()]), checkoutTrust: loopCheckoutTrust(req.headers[loopCheckoutTrustHeader.toLowerCase()]) ?? undefined, workerGrowth: loopCheckoutTrust(req.headers[loopWorkerGrowthHeader.toLowerCase()]), stepFailure: loopCheckoutTrust(req.headers[loopStepFailureHeader.toLowerCase()]), fetchRefusal: loopCheckoutTrust(req.headers[loopFetchRefusalHeader.toLowerCase()]), stallAlarm: loopCheckoutTrust(req.headers[loopStallAlarmHeader.toLowerCase()]), cycleFailure: loopCheckoutTrust(req.headers[loopCycleFailureHeader.toLowerCase()]), pinnedCli: loopCheckoutTrust(req.headers[loopPinnedCliHeader.toLowerCase()]), lastReview: loopLastReview(req.headers[loopLastReviewHeader.toLowerCase()]), cpu: loopCpu(req.headers[loopCpuHeader.toLowerCase()]), hosts: loopHosts(req.headers[loopHostsHeader.toLowerCase()]), sessions: loopSessions(req.headers[loopSessionsHeader.toLowerCase()]) }, new Date());
+      if (loopInterval !== null) loopRegistry(services.engine).observe({ principal: actor.id, intervalSeconds: loopInterval, supervision: loopSupervision(req.headers[loopSupervisionHeader.toLowerCase()]), alerts: loopAlerts(req.headers[loopAlertsHeader.toLowerCase()]), checkoutTrust: loopCheckoutTrust(req.headers[loopCheckoutTrustHeader.toLowerCase()]) ?? undefined, workerGrowth: loopCheckoutTrust(req.headers[loopWorkerGrowthHeader.toLowerCase()]), stepFailure: loopCheckoutTrust(req.headers[loopStepFailureHeader.toLowerCase()]), fetchRefusal: loopCheckoutTrust(req.headers[loopFetchRefusalHeader.toLowerCase()]), stallAlarm: loopCheckoutTrust(req.headers[loopStallAlarmHeader.toLowerCase()]), cycleFailure: loopCheckoutTrust(req.headers[loopCycleFailureHeader.toLowerCase()]), pinnedCli: loopCheckoutTrust(req.headers[loopPinnedCliHeader.toLowerCase()]), lastReview: loopLastReview(req.headers[loopLastReviewHeader.toLowerCase()]), cpu: loopCpu(req.headers[loopCpuHeader.toLowerCase()]), hosts: loopHosts(req.headers[loopHostsHeader.toLowerCase()]), sessions: loopSessions(req.headers[loopSessionsHeader.toLowerCase()]), buildersWait: loopCheckoutTrust(req.headers[loopBuildersWaitHeader.toLowerCase()]) }, new Date());
       if (loopInterval !== null) loopPanesRegistry(services.engine).observe(loopPanes(req.headers[loopPanesHeader.toLowerCase()]), new Date());
       if (loopInterval !== null) loopWhereRegistry(services.engine).observe(loopWhere(req.headers[loopWhereHeader.toLowerCase()]));
       // GY-5234: each item carries its goal's seam spec, so the builder and reviewer the loop launches quote it.

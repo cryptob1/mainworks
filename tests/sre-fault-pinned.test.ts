@@ -26,7 +26,7 @@ import { startLoginHomeServer } from '../src/login-home-service.js';
 import { loopStateContext, type LoopStateKind } from '../src/loop-state.js';
 import { proposedRuntimes, type FleetAccount, type FleetRuntime } from '../src/model/registry.js';
 import { launchReview, saveReviewerProfile } from '../src/reviewer.js';
-import { endRun } from '../src/runner/registry.js';
+import { endRun, liveRun } from '../src/runner/registry.js';
 import { smokeRegistryAccount } from '../src/runner/roles.js';
 import { patchEnv, withEnv } from './helpers/env.js';
 import { gitRepo } from './helpers/git-repo.js';
@@ -340,4 +340,79 @@ test(`${proof} — an agy live check that answers 429 RESOURCE_EXHAUSTED reads e
       assert.notEqual(quota.loggedIn, false, `${shape}: a spent account is still signed in`);
     }
   });
+});
+
+test(`${proof} — a master hold until a named item merges waits on that item, then on the master once it is done, never on a human`, async () => {
+  const { evaluateWork } = await import('../src/engine/evaluate.js');
+  const now = new Date('2026-12-09T05:16:00.000Z');
+  const gates = [{ name: 'ready', passed: true, reasons: [] }, { name: 'build', passed: false, reasons: ['Worker has not submitted implementation for this attempt'] }];
+  const criteria = [{ id: 'AC-1', text: 'Works', proofs: ['unit:x'] }];
+  const submission = { epoch: 1, pr: 5335, sha: 'b'.repeat(40), at: '2026-12-09T03:00:00.000Z', by: 'worker-1' };
+  const blocker = workFixture({ key: 'GY-5471', stage: 'build', ready: true, criteria, gates });
+  const held = (key: string, extra: Partial<Work> = {}) => workFixture({ key, id: `id-${key}`, stage: 'build', ready: true, lease: null, criteria, submission, gates,
+    hold: true, holdReason: 'Held until GY-5471 merges', heldBy: 'graphyard-master-graphyard-operator', heldAt: '2026-12-09T03:30:00.000Z', holdUntil: { kind: 'item', key: 'GY-5471' }, ...extra });
+  const waitOf = (item: Work) => item.nextAction?.inputs.kind === 'wait' ? `${item.nextAction.inputs.wait}:${item.nextAction.inputs.on}` : String(item.nextAction?.kind);
+
+  const before = held('GY-5390');
+  evaluateWork(before, [before, blocker], now);
+  assert.equal(waitOf(before), 'dependency:GY-5471');
+
+  const merged = workFixture({ ...blocker, stage: 'done', delivery: { mergeSha: 'a'.repeat(40), mergedAt: '2026-12-09T04:45:00.000Z', authorizationRevision: 1 } as Work['delivery'] });
+  const after = held('GY-5335');
+  evaluateWork(after, [after, merged], now);
+  assert.equal(waitOf(after), 'session:master');
+  assert.match(after.nextAction!.reason, /GY-5471 is done.*mainworks master release GY-5335/);
+
+  // A hold with no named item stays the holder's call.
+  const plain = held('GY-1', { holdReason: 'Paused for an outage', holdUntil: undefined });
+  evaluateWork(plain, [plain], now);
+  assert.equal(waitOf(plain), 'human:graphyard-master-graphyard-operator');
+});
+
+// GY-5509: GY-5434's product review request sat 38 minutes with no reviewer while reviewer capacity was
+// free. Its handle (keyed by the request id) still named the run of an earlier attempt,
+// review-codex-8e53408c, while the request's live run was review-claude-1-8e53408c-2. The session report
+// matched a headless product review by that stored name alone, so it read the live run as gone, closed
+// the handle lost 9 s after launch and ended the item's product reviewer slot: no reviewer showed on the
+// item while the live run's pending review blocked a relaunch. A headless product review is now matched
+// by any run named for its request.
+test(`${proof} — a headless product review is not lost while a run named for its request lives under a later attempt's name`, { timeout: 60_000 }, async () => {
+  const requestId = '8e53408c110696aa0a8306154e5f6312', staleName = 'review-codex-8e53408c', liveName = 'review-claude-1-8e53408c-2';
+  const host = await fleet({ name: 'claude-reviewer', agentName: 'review-claude-1', kind: 'claude', concurrency: 2 }, 'claude-reviewer');
+  const config = await loadMasterConfig(host.root);
+  const base = requested(1);
+  const product = { ...base.autoDispatch!.review!, id: requestId, kind: 'product' as const, reason: 'product review is required before this user-facing change merges' };
+  const startedAt = new Date(Date.now() - 10 * 60_000).toISOString();
+  const handle = { id: requestId, kind: 'review', principal: 'graphyard-master', epoch: null, runtime: 'claude', host: config.hostId!, workspace: 'wC', tab: null, pane: null,
+    agentName: staleName, role: 'review:product', head: product.sha, attach: null, transcript: null, subject: `${base.key}: product review ${product.sha.slice(0, 12)}`,
+    startedAt, updatedAt: startedAt, endedAt: null, state: 'running', outcome: null, observed: 'working', observedAt: startedAt, missedReports: 1 } as SessionHandle;
+  const item = { ...base, autoDispatch: { ...base.autoDispatch!, review: null, product }, sessions: [handle] } as Work;
+
+  // The request's real headless run, still working under the later attempt's name.
+  const scratch = await temporaryDirectory('gy-5509-live-review', join(process.cwd(), '.graphyard'));
+  const bin = join(scratch, 'bin'), directory = join(scratch, 'checkout');
+  for (const path of [bin, directory]) await mkdir(path, { recursive: true });
+  await writeFile(join(bin, 'claude'), '#!/bin/sh\nsleep 30\n', { mode: 0o755 });
+  const session = await startHeadlessSession({ name: liveName, work: base.key, subject: requestId, kind: 'claude', account: 'claude-a', args: [], environment: { PATH: `${bin}:/usr/bin:/bin` },
+    directory, root: host.root, route: 'review', context: {}, prompt: `Review ${base.key}.`, exec: spawnHeadless, startupMs: 0,
+    answer: async output => output, settle: async () => {} });
+  const effects = { ...host.effects(() => [item], () => config),
+    snapshot: async () => ({ work: [item], now: new Date().toISOString() }),
+    // An earlier attempt's run that exited is still listed ahead of it while its settle runs (GY-5498).
+    inventory: async () => ({ available: true, sessions: [{ name: 'review-opencode-1-8e53408c-1', runtime: 'opencode', state: 'exited', pane: null, workspace: null }, ...headlessInventory().sessions] }),
+    reconcileReviews: async () => ({ reviews: [], released: [], notLive: [] }),
+    recordSession: async (work: Work, input: SessionHandleInput) => applyHandle(work, input),
+    endSession: async (closure: SessionClosure) => applyHandle(item, closureHandle(closure)),
+    launchProductReview: async () => ({ agentName: 'review-claude-1-8e53408c-3' }) };
+  try {
+    assert.ok(headlessInventory().sessions.some(entry => entry.name === liveName && entry.state === 'working'), 'the request\'s run is live');
+    // The previous report already missed the stored name once.
+    const cursor = { ...emptyDispatchCursor(config), sessionMisses: { [`${item.id}/${requestId}`]: new Date(Date.now() - 5_000).toISOString() } };
+    const tick = await runDispatchTick(config, cursor, effects, Date.now);
+    assert.equal(tick.closed.find(closure => closure.id === requestId), undefined, `the live run ${liveName} answers for the request's product review handle; got ${JSON.stringify(tick.closed.map(closure => closure.outcome))}`);
+    assert.equal(item.sessions!.find(entry => entry.id === requestId)!.state, 'running', 'the item still shows its product reviewer');
+  } finally {
+    liveRun(liveName)?.run.cancel('test done');
+    await session.settled.catch(() => {});
+  }
 });
