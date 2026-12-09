@@ -63,7 +63,7 @@ function agyRegistry(home: string, clock: () => number) {
   return mem;
 }
 
-test('unit:agy-quota-notice-holds-until-reset — agy\'s RESOURCE_EXHAUSTED envelope is a limit notice: the live check records the account quota exhausted until the check time plus 101h10m44s, quoting the notice, and asks it again only at that reset', async () => {
+test('unit:agy-quota-notice-holds-until-reset — agy\'s RESOURCE_EXHAUSTED envelope is a limit notice: the live check records the account quota exhausted until the check time plus 101h10m44s, quoting the notice, and the fleet\'s next selection refuses it until then', async () => {
   process.env[hostAccountsVariable] = await temporaryDirectory('agy-quota-host-accounts');
   let clock = checkedAt;
   const home = await agyHome(), bin = await temporaryDirectory('agy-quota-bin');
@@ -85,16 +85,21 @@ test('unit:agy-quota-notice-holds-until-reset — agy\'s RESOURCE_EXHAUSTED enve
   assert.equal(quota().loggedIn, true, 'a spent account is still signed in');
   assert.deepEqual(health.accounts, [{ environment: 'agy', healthy: false, reason: `agy quota is exhausted until ${resetsAt} (${agyNotice})`, quota: 'exhausted', resetsAt }], 'the role names the account spent until its reset');
   assert.equal(health.available, false);
-  // Half an hour later, when a broken account is asked again, the hold stands and agy is left alone: the next selection refuses the account until its reset.
-  clock = checkedAt + accountCheckIntervalMs + 1;
-  await fleetRoleHealth(config, 'worker', probe);
+  // The fleet's next selection refuses the held account, naming when it is back, and asks agy nothing more.
   await assert.rejects(selectFleetSession(config, 'worker', { name: 'builder' }, probe), new RegExp(`No healthy agent account for worker profile builder: .*agy quota is exhausted until ${resetsAt}`));
-  assert.equal(probes, 1, 'a held account is not probed again within the 30-minute interval');
-  // At the reset the account is asked again, and a passing answer frees it.
-  clock = Date.parse(resetsAt) + 60_000;
+  assert.equal(probes, 1, 'a fresh check stands');
+  // Half an hour later, when any held account is asked again, agy says the same and the hold is recorded afresh from that check's clock.
+  clock = checkedAt + accountCheckIntervalMs + 1;
+  const again = await fleetRoleHealth(config, 'worker', probe);
+  assert.equal(probes, 2, 'the account is asked again within the interval, as every held account is');
+  assert.equal(quota().state, 'exhausted', `the account stays held: ${JSON.stringify(quota())}`);
+  assert.equal(quota().resetsAt, new Date(clock + (101 * 3_600 + 10 * 60 + 44) * 1_000).toISOString(), 'the reset is the notice\'s wait from the check that read it');
+  assert.equal(again.accounts[0]!.healthy, false);
+  // Once the reset has passed, a passing answer frees the account.
+  clock = Date.parse(quota().resetsAt!) + 60_000;
   probe.smoke = smoke(writeStubAgy(bin, 'agy-rested', null));
   const freed = await fleetRoleHealth(config, 'worker', probe);
-  assert.equal(probes, 2, 'the account is probed again once its reset has passed');
+  assert.equal(probes, 3);
   assert.equal(quota().state, 'available', `a passing check after the reset frees the account: ${JSON.stringify(quota())}`);
   assert.equal(freed.accounts[0]!.healthy, true);
 });
