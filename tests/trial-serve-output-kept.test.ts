@@ -29,7 +29,7 @@ async function trialOf(exit: boolean) {
   const scratch = await temporaryDirectory('trial-serve-output', tmpdir());
   const { root, head } = await gitRepo({ root: join(scratch, 'repo'), files: {
     'package.json': JSON.stringify({ name: 'fixture', scripts: { build: readOnlyBuild, test: 'node --eval 0' } }),
-    'graphyard.json': JSON.stringify({ e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'sh serve.sh', url: `http://127.0.0.1:${port}`, readySeconds: 3 } } }),
+    'mainworks.json': JSON.stringify({ e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'sh serve.sh', url: `http://127.0.0.1:${port}`, readySeconds: 3 } } }),
     'serve.sh': printer(exit),
     'e2e/cases/home.json': JSON.stringify(homeCase),
   } });

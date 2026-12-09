@@ -4,10 +4,10 @@ import { execFileSync } from 'node:child_process';
 
 import { readBinding } from './config.mjs';
 const config = await readBinding();
-const url = config.url || process.env.GRAPHYARD_URL;
-const token = config.token || process.env.GRAPHYARD_TOKEN;
-const hostId = config.hostId ?? process.env.GRAPHYARD_HOST_ID;
-const cliPath = config.cliPath || process.env.GRAPHYARD_CLI;
+const url = config.url || process.env.MAINWORKS_URL;
+const token = config.token || process.env.MAINWORKS_TOKEN;
+const hostId = config.hostId ?? process.env.MAINWORKS_HOST_ID;
+const cliPath = config.cliPath || process.env.MAINWORKS_CLI;
 if (!url || !token) { console.error('Configure Mainworks URL and an individual worker/reader token in the Herdr plugin config.json.'); process.exit(1); }
 // Treat server content as text, never terminal control sequences.
 const clean = value => String(value).replace(/[\x00-\x1f\x7f-\x9f]/g, ' ');
@@ -44,7 +44,7 @@ try {
       if (command === 'show') console.log(clean(JSON.stringify(work, null, 2)).replaceAll('  ', ' '));
       else if (command === 'handoff') {
         try {
-          const result = execFileSync(process.execPath, [cliPath, 'handoff', work.key], { env: { ...process.env, GRAPHYARD_URL: url, GRAPHYARD_TOKEN: token, ...(hostId !== undefined ? { GRAPHYARD_HOST_ID: hostId } : {}) }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+          const result = execFileSync(process.execPath, [cliPath, 'handoff', work.key], { env: { ...process.env, MAINWORKS_URL: url, MAINWORKS_TOKEN: token, ...(hostId !== undefined ? { MAINWORKS_HOST_ID: hostId } : {}) }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
           const data = JSON.parse(result); console.log(data.commands.map(clean).join('\n')); console.log(clean(data.note));
         } catch { throw new Error('Handoff refused. Check current ownership, expiry, registered host, and the configured CLI version.'); }
       }

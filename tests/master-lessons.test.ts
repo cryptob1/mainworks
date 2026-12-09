@@ -29,7 +29,7 @@ import { patchEnv } from './helpers/env.js';
 
 /** A lesson command's deps: the control plane's word on a credential, and a movable clock. */
 const lessonDeps = (actors: Record<string, { id: string; role: string }>, clock = { at: 0 }) => ({
-  status: async (credential: string) => ({ actor: actors[credential] ?? { id: 'graphyard-master', role: 'coordinator' } }),
+  status: async (credential: string) => ({ actor: actors[credential] ?? { id: 'mainworks-master', role: 'coordinator' } }),
   now: () => clock.at,
 });
 
@@ -50,7 +50,7 @@ test('e2e:master-lessons — lesson add stores a lesson the next master launch p
   await writeFile(join(binary, 'bwrap'), '#!/bin/sh\nwhile [ "$#" -gt 0 ]; do if [ "$1" = "--" ]; then shift; exec "$@"; fi; shift; done\necho "fixture bwrap stub: no -- separator" >&2\nexit 1\n', { mode: 0o700 });
   const home = await temporaryDirectory('claude-a', homes);
   const account = { name: 'claude-a', runtime: 'claude', model: 'test', credential: { host: 'test-host', home }, enabled: true, maxSessions: null, quota: { ...unobservedQuota } };
-  const config = loopConfig({ repository: 'owner/lessons', hostId: 'test-host', credentialFile: join(credentials, 'coordinator.token'), cliPath: '/bin/graphyard', githubAppId: 1, masterAgentName: 'lessons-master', run: { launchStartSeconds: 10 } });
+  const config = loopConfig({ repository: 'owner/lessons', hostId: 'test-host', credentialFile: join(credentials, 'coordinator.token'), cliPath: '/bin/mainworks', githubAppId: 1, masterAgentName: 'lessons-master', run: { launchStartSeconds: 10 } });
   const registry = registryDocFixture({ accounts: [account], runtimes: proposedRuntimes.filter(entry => entry.name === 'claude').map(entry => ({ ...entry, launch: { ...entry.launch, args: [...entry.launch.args, '--setting-sources', 'user'], environment: { PATH: `${binary}:${process.env.PATH}`, GY_RUNTIME: entry.name } } })),
     models: [{ name: 'test', id: null, cost: { inputPerMTok: null, outputPerMTok: null }, capability: { tier: 'strong', contextTokens: null } }], roles: [{ name: 'master', accounts: ['claude-a'], concurrency: 1 }] });
   let allocation = 0;
@@ -60,7 +60,7 @@ test('e2e:master-lessons — lesson add stores a lesson the next master launch p
     return { selected: true, reason: 'fixture account', skipped: [], session, account, runtime: fleetRuntime, model: registry.models[0], revision: 1 };
   } };
   const panes = new Map<string, { env: NodeJS.ProcessEnv; child?: ChildProcess }>();
-  const resultFile = (pane: string) => join(root, '.graphyard', `${pane}.result.json`);
+  const resultFile = (pane: string) => join(root, '.mainworks', `${pane}.result.json`);
   let paneId = 0;
   const stop = async () => { for (const pane of panes.values()) { const child = pane.child; if (child && child.exitCode === null) { child.stdin?.end(); await once(child, 'exit').catch(() => {}); } } };
   const run: ChildRun = async (_command, args) => {
@@ -123,7 +123,7 @@ test('e2e:master-lessons — lesson add stores a lesson the next master launch p
   }
 
   // A worker's prompt carries only the lesson marked for it, under the project-memory digest.
-  const worker = workerPrompt({ cliPath: '/bin/graphyard' }, { key: 'GY-9', title: 'Any item' }, { principal: 'graphyard-worker-1' }, 1, null, memory);
+  const worker = workerPrompt({ cliPath: '/bin/mainworks' }, { key: 'GY-9', title: 'Any item' }, { principal: 'mainworks-worker-1' }, 1, null, memory);
   assert.ok(worker.includes('Master lessons for workers:'), 'the digest names the workers\' section');
   assert.ok(worker.includes(shared), 'the for-workers lesson reaches the worker');
   assert.ok(!worker.includes(plain), 'a plain master lesson never reaches the worker');

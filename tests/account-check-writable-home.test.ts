@@ -197,8 +197,8 @@ test('integration:account-check-writable-home — agy and Pi live checks get a w
 
 test('integration:account-check-writable-home — agy and Pi live checks return a login verdict inside core bwrap confinement', async () => {
   assert.ok(await sessionMountNamespaceWorks(), 'mount namespaces work on this host');
-  mkdirSync(join(repoRoot, '.graphyard'), { recursive: true });
-  const holder = await temporaryDirectory('ac-confined-core', join(repoRoot, '.graphyard'));
+  mkdirSync(join(repoRoot, '.mainworks'), { recursive: true });
+  const holder = await temporaryDirectory('ac-confined-core', join(repoRoot, '.mainworks'));
   const root = join(holder, 'checkout');
   const agyHome = join(holder, 'coding_agents', 'agy');
   const piHome = join(holder, 'coding_agents', 'pi-a');
@@ -207,7 +207,7 @@ test('integration:account-check-writable-home — agy and Pi live checks return 
   const configHome = join(holder, 'config');
   const masterToken = join(configHome, 'install', 'tokens', 'coordinator.token');
   for (const dir of [root, agyHome, piHome, masterHome, bin, dirname(masterToken)]) mkdirSync(dir, { recursive: true });
-  await gitRepo({ root, files: { '.gitignore': '.graphyard/\n' }, message: 'seed' });
+  await gitRepo({ root, files: { '.gitignore': '.mainworks/\n' }, message: 'seed' });
   writeFileSync(masterToken, 'coord-token\n', { mode: 0o600 });
   writeFileSync(join(agyHome, 'antigravity-oauth-token'), 'oauth-token-fixture');
   writeFileSync(join(agyHome, 'settings.json'), JSON.stringify({ theme: 'dark' }));
@@ -259,7 +259,7 @@ console.log(JSON.stringify({ agy: agyRes.state, pi: piRes.state }));
     root,
     { bwrap: 'bwrap', platform: 'linux', mountNamespaceWorks: true },
     [masterHome, dirname(masterToken)],
-    { CLAUDE_CONFIG_DIR: masterHome, GRAPHYARD_CONFIG_HOME: configHome },
+    { CLAUDE_CONFIG_DIR: masterHome, MAINWORKS_CONFIG_HOME: configHome },
     masterCredentialMask({ credentialFile: masterToken }, [masterHome], configHome),
   );
   const ran = spawnSync(confinement.wrapper[0], [...confinement.wrapper.slice(1), process.execPath, '--import', 'tsx', probeScript], {
@@ -303,7 +303,7 @@ test('e2e:account-check-writable-home — on a running test install an agy accou
 
   const credFile = join(base, 'coordinator.token');
   writeFileSync(credFile, `${token(e2eCoordinator)}\n`, { mode: 0o600 });
-  const cfg: MasterConfig = loopConfig({ url, credentialFile: credFile, repository: 'owner/e2e-agy-check', hostId: 'e2e-host', masterAgentName: 'graphyard-master-e2e' });
+  const cfg: MasterConfig = loopConfig({ url, credentialFile: credFile, repository: 'owner/e2e-agy-check', hostId: 'e2e-host', masterAgentName: 'mainworks-master-e2e' });
 
   const restoreEnv = patchEnv({ TMPDIR: tmp });
   try {

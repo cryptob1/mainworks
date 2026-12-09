@@ -143,7 +143,7 @@ test('unit:lease-lapse-cause-fixed — mid-session fetch failed through a restar
     work = await engine.execute(worker, 'claim', work.id, {}, randomUUID());
     const epoch = work.epoch;
     work = await engine.execute(worker, 'workspace', work.id, {
-      epoch, host: 'test-host', path: dir, branch: `graphyard/${work.key.toLowerCase()}-${epoch}`,
+      epoch, host: 'test-host', path: dir, branch: `mainworks/${work.key.toLowerCase()}-${epoch}`,
     }, randomUUID());
 
     const builderScript = `

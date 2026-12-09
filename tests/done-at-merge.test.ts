@@ -33,7 +33,7 @@ const smokePolicy: Work['policy'] = { ...policy, deploySmoke: true };
 const recorded = { sha: release, mergeSha, source: 'endpoint' as const, observedAt: iso(nowMs - day + 60_000), covers: 'descendant' as const, at: iso(nowMs - day + 61_000), observer: 'executor-1' };
 /** A verify-deployment row and action as an executor left them before GY-1981. */
 const legacyRow = (work: Work) => ({ id: 'legacy-row', kind: 'verify-deployment', work: work.id, key: work.key, gate: null, refusal: null, reason: `${work.key} merged`, binding: `delivery:${mergeSha}`,
-  inputs: { kind: 'verify-deployment', mergeSha, mergedAt: work.delivery!.mergedAt, state: 'awaiting-deployment' }, state: 'pending', claim: null, attempts: 0, requestedAt: iso(nowMs - day), requestedBy: 'graphyard', history: [] });
+  inputs: { kind: 'verify-deployment', mergeSha, mergedAt: work.delivery!.mergedAt, state: 'awaiting-deployment' }, state: 'pending', claim: null, attempts: 0, requestedAt: iso(nowMs - day), requestedBy: 'mainworks', history: [] });
 
 /** A done, unclosed delivery merged a day ago. */
 const delivered = (key: string, itemPolicy: Work['policy'], overrides: Partial<Work> = {}): Work => workFixture({

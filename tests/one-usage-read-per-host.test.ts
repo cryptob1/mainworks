@@ -71,9 +71,9 @@ test('integration:one-usage-read-per-host — the provider is read once per home
   assert.equal(hostAccountUsage(home)!.at, iso(start + 5 * minute));
 });
 
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
 const token = (install: number) => `${coordinator.id}-token-${install}-${'x'.repeat(24)}`;
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const hostId = 'shared-host';
 interface Install { config: MasterConfig; registry: AgentRegistry }
 const installs: Install[] = [];
@@ -82,8 +82,8 @@ let scratch: string, home: string, shared: Promise<void> | undefined;
 for (const [index, repository] of ['owner/one', 'owner/two'].entries()) {
   useTestStore(`one-usage-read-${index + 1}`, { repository, credentials: [{ ...coordinator, token: token(index + 1) }] }, async ({ store, url }) => {
     await (shared ??= (async () => {
-      await mkdir(join(process.cwd(), '.graphyard'), { recursive: true });
-      scratch = await temporaryDirectory('one-usage-read-per-host', join(process.cwd(), '.graphyard'));
+      await mkdir(join(process.cwd(), '.mainworks'), { recursive: true });
+      scratch = await temporaryDirectory('one-usage-read-per-host', join(process.cwd(), '.mainworks'));
       home = await claudeHome(scratch);
     })());
     const root = await temporaryDirectory(index === 0 ? 'one' : 'two', scratch);
@@ -100,7 +100,7 @@ for (const [index, repository] of ['owner/one', 'owner/two'].entries()) {
 }
 
 test('e2e:one-usage-read-per-host — two installs sharing one home each select twice within five minutes on one usage read', async () => {
-  process.env[hostAccountsVariable] = await temporaryDirectory('host-accounts', join(process.cwd(), '.graphyard'));
+  process.env[hostAccountsVariable] = await temporaryDirectory('host-accounts', join(process.cwd(), '.mainworks'));
   const endpoint = usageEndpoint();
   // Each selection is a minute apart, past any one install's own short probe cache.
   for (const [install, at] of [[0, start], [1, start + minute], [0, start + 2 * minute], [1, start + 3 * minute]] as const) {

@@ -7,7 +7,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { listen } from './helpers/http-server.js';
 
 const exec = promisify(execFile);
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 
 // One case per proof: integration:cli-resolves-one-item (GY-1377).
 test('integration:cli-resolves-one-item — claim, heartbeat and status resolve their item through GET /api/work/:id, never the whole fleet, and an unknown key is refused as before', async () => {
@@ -28,7 +28,7 @@ test('integration:cli-resolves-one-item — claim, heartbeat and status resolve 
     if (req.method === 'POST' && path === '/api/work/task-id/heartbeat') return res.end(JSON.stringify({ epoch: 1, expiresAt: '2026-01-01T00:02:00Z' }));
     res.statusCode = 404; res.end(JSON.stringify({ error: 'unexpected' }));
   });
-  const env = { ...process.env, GRAPHYARD_TOKEN: 'worker-token', GRAPHYARD_TOKEN_FILE: undefined, GRAPHYARD_REQUEST_ID: undefined, GRAPHYARD_URL: url };
+  const env = { ...process.env, MAINWORKS_TOKEN: 'worker-token', MAINWORKS_TOKEN_FILE: undefined, MAINWORKS_REQUEST_ID: undefined, MAINWORKS_URL: url };
   try {
     assert.deepEqual(JSON.parse((await exec(process.execPath, [launcher, 'claim', 'GY-7'], { cwd, env })).stdout), { epoch: 1 });
     assert.equal(JSON.parse((await exec(process.execPath, [launcher, 'heartbeat', 'GY-7', '1'], { cwd, env })).stdout).epoch, 1);

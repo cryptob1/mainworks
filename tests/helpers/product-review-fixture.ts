@@ -18,9 +18,9 @@ import type { Principal, Work } from '../../src/model.js';
 import { readReviewLedger, saveReviewerProfile, type ReviewRecord } from '../../src/reviewer.js';
 import { liveRun } from '../../src/runner/registry.js';
 
-export const productReviewCoordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
+export const productReviewCoordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
 export const productReviewCoordinatorToken = `${productReviewCoordinator.id}-token-${'x'.repeat(32)}`;
-export const productReviewLauncher = fileURLToPath(new URL('../../bin/graphyard.mjs', import.meta.url));
+export const productReviewLauncher = fileURLToPath(new URL('../../bin/mainworks.mjs', import.meta.url));
 export const now = () => new Date().toISOString();
 
 const defaultCoordinatorStatus = async () => new Response(JSON.stringify({
@@ -62,7 +62,7 @@ export async function setupReviewMaster(label: string, options: SetupReviewMaste
     ? { ...(options.worktreeRoot ? { worktreeRoot: options.worktreeRoot } : {}), ...(options.reviewerProfile ? { reviewerProfile: options.reviewerProfile } : {}) }
     : undefined;
   await setupMaster(root, {
-    url: options.url ?? 'https://graphyard.example',
+    url: options.url ?? 'https://mainworks.example',
     token: options.token ?? 'coordinator-token-'.padEnd(40, 'x'),
     cliPath: productReviewLauncher,
     credentialDirectory,
@@ -90,7 +90,7 @@ export interface ProductReviewFixtureOptions<T extends Record<string, unknown>> 
   profile?: Record<string, unknown>;
   concurrency?: number;
   browserTool?: boolean | 'bin';
-  worktreeRoot?: 'graphyard' | (() => Promise<string>);
+  worktreeRoot?: 'mainworks' | (() => Promise<string>);
   proof?: string;
   criterionText?: string;
   file?: string;
@@ -152,13 +152,13 @@ export function useProductReviewFixture<T extends Record<string, unknown> = Reco
     hostId: '',
     commits: {} as T,
     item(key, head, overrides = {}) {
-      const candidate = { sha: head, baseSha: fx.base, pr: 7, branch: `graphyard/${key.toLowerCase()}-1`, author: 'graphyard-claude-1' };
+      const candidate = { sha: head, baseSha: fx.base, pr: 7, branch: `mainworks/${key.toLowerCase()}-1`, author: 'mainworks-claude-1' };
       return workFixture({
         id: randomUUID(), key, title: `Item ${key}`, priority: 1, stage: 'review', revision: 3, epoch: 1,
         criteria: [{ id: 'AC-1', text: criterionText, proofs: [proof] }],
         createdAt: now(), updatedAt: now(), stageEnteredAt: now(),
-        workspaces: [{ host: 'h', path: '/w', branch: candidate.branch, epoch: 1, owner: 'graphyard-claude-1' }],
-        candidate, submission: { epoch: 1, pr: 7 }, gates: [], implementers: ['graphyard-claude-1'],
+        workspaces: [{ host: 'h', path: '/w', branch: candidate.branch, epoch: 1, owner: 'mainworks-claude-1' }],
+        candidate, submission: { epoch: 1, pr: 7 }, gates: [], implementers: ['mainworks-claude-1'],
         pipeline: { attempts: [], submittedAt: null, resubmittedAt: null, reworkRounds: 0, interventions: { blocked: 0, requirements: 0 } },
         observation: {
           source: 'control-plane', at: now(), candidate, checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: false,
@@ -221,9 +221,9 @@ export function useProductReviewFixture<T extends Record<string, unknown> = Reco
     }
     if (fx.base) repo.git('checkout', '-q', fx.base);
     let worktreeRoot: string;
-    if (options.worktreeRoot === 'graphyard') {
-      await mkdir(join(process.cwd(), '.graphyard'), { recursive: true });
-      worktreeRoot = await temporaryDirectory(`${label}-checkouts`, join(process.cwd(), '.graphyard'));
+    if (options.worktreeRoot === 'mainworks') {
+      await mkdir(join(process.cwd(), '.mainworks'), { recursive: true });
+      worktreeRoot = await temporaryDirectory(`${label}-checkouts`, join(process.cwd(), '.mainworks'));
     } else {
       worktreeRoot = options.worktreeRoot ? await options.worktreeRoot() : await temporaryDirectory(`${label}-checkouts`);
     }

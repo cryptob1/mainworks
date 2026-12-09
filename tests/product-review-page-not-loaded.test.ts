@@ -63,7 +63,7 @@ const fx = useProductReviewFixture('product-review-page-not-loaded', {
   criterionText: 'The Work page shows its items',
   file: 'web/pages/home.tsx',
   fileStatus: 'added',
-  worktreeRoot: 'graphyard',
+  worktreeRoot: 'mainworks',
   async setup({ root, commit }) {
     // The head changes two dashboard pages' own files and the build their screenshots are captured from.
     await mkdir(join(root, 'web/pages'), { recursive: true });

@@ -60,7 +60,7 @@ test('integration:trial-selection-fast — ci-tests.mjs affected on 1000 tests a
   // An item's trial against its base: a body-only change selects only the direct importer.
   execFileSync('sed', ['-i', 's/const local = n + 700;/const local = n + 701;/', join(root, 'src/m700.ts')]);
   git('commit', '-qam', 'change');
-  const trial = run(root, { GRAPHYARD_SELECTION_BASE: head, GRAPHYARD_SELECTION_IMPORTERS: '1' }, 'src/m700.ts');
+  const trial = run(root, { MAINWORKS_SELECTION_BASE: head, MAINWORKS_SELECTION_IMPORTERS: '1' }, 'src/m700.ts');
   assert.deepEqual(trial.lines, [`affected: selected 1 of ${tests - 700} reachable: the trial runs the direct importers of 1 changed file(s)`, 'tests/t700.test.ts']);
   assert.ok(trial.seconds < 5, `the trial's selection took ${trial.seconds.toFixed(1)} s`);
 });

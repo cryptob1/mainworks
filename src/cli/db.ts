@@ -33,7 +33,7 @@ export const dbCommands = defineCommands([
           const backup = await writeBackupFile(store.pool, resolve(args[0]));
           return print({ file: args[0], ...backup, note: 'Treat the file like the database: it holds private artifacts, evidence and credential hashes' });
         }
-        if (id === 'verify' && args.length === 1) { const backup = await verifyBackupFile(resolve(args[0])); return print({ file: args[0], valid: true, takenAt: backup.takenAt, graphyardVersion: backup.graphyardVersion, schema: backup.schemaVersion, rows: backup.rows }); }
+        if (id === 'verify' && args.length === 1) { const backup = await verifyBackupFile(resolve(args[0])); return print({ file: args[0], valid: true, takenAt: backup.takenAt, mainworksVersion: backup.mainworksVersion, schema: backup.schemaVersion, rows: backup.rows }); }
         if (id === 'restore' && args.length === 1) {
           const file = resolve(args[0]);
           await verifyBackupFile(file);

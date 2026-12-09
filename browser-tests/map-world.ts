@@ -83,7 +83,7 @@ export function tangledRepository(): Record<string, string> {
 }
 
 /** Names only this repository's knowledge base has; a Map of another repository never shows them. */
-export const mainworksOnlyNames = /merge-writer|model-boundary|deploy-watch|batch-gate|graphyard-master|control-plane server|web\/pages|src\/(model|master|daemon|install)/;
+export const mainworksOnlyNames = /merge-writer|model-boundary|deploy-watch|batch-gate|mainworks-master|control-plane server|web\/pages|src\/(model|master|daemon|install)/;
 
 /** A scratch Git repository holding `files` on main, with its knowledge base read as the loop reads one. */
 export async function knowledgeOf(files: Record<string, string>, label: string) {

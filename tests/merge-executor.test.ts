@@ -35,7 +35,7 @@ import { repositoryPolicy,setRepositoryPolicy } from '../src/model-boundary/repo
 import { api } from './helpers/api.js';
 import { patchEnv } from './helpers/env.js';
 setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
-const restoreVersionEnv = patchEnv({ GRAPHYARD_VERSION: 'unreleased 000000000000' });
+const restoreVersionEnv = patchEnv({ MAINWORKS_VERSION: 'unreleased 000000000000' });
 after(async () => { await closeTemplate(); restoreVersionEnv(); });
 
 // GY-1524: the control-plane merge executor — one serial queue, intent before push, the trial on the
@@ -50,8 +50,8 @@ const item = (fields: Record<string, unknown>) => workFixture({ priority: 1, cri
   gates: gates({ ready: true, build: true, review: true, test: true }), stage: 'build', ...fields });
 /** A control-plane candidate submitted `minutesAgo` minutes ago, its delta touching `files`. */
 const submitted = (n: number, minutesAgo: number, files: string[] = ['src/app.ts'], fields: Record<string, unknown> = {}) => item({ id: `w${n}`, key: `GY-${n}`, stageEnteredAt: iso(start - minutesAgo * minute),
-  submission: { epoch: 1, pr: n }, candidate: { sha: sha(`head${n}`), baseSha: tip, pr: n, branch: `graphyard/gy-${n}-1`, author: 'worker' },
-  observation: { source: 'control-plane', candidate: { sha: sha(`head${n}`), baseSha: tip, pr: n, branch: `graphyard/gy-${n}-1`, author: 'worker' }, files, checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: false, baseTip: tip, baseTipContained: true, at: iso(start) }, ...fields });
+  submission: { epoch: 1, pr: n }, candidate: { sha: sha(`head${n}`), baseSha: tip, pr: n, branch: `mainworks/gy-${n}-1`, author: 'worker' },
+  observation: { source: 'control-plane', candidate: { sha: sha(`head${n}`), baseSha: tip, pr: n, branch: `mainworks/gy-${n}-1`, author: 'worker' }, files, checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: false, baseTip: tip, baseTipContained: true, at: iso(start) }, ...fields });
 const ledgerState = (key: string, n: number, state: MergeLedgerState['state'], fields: Partial<MergeLedgerState> = {}): MergeLedgerState =>
   ({ key, state, head: sha(`head${n}`), baseTip: tip, mergeSha: sha(`merge${n}`), risk: 'normal', intentAt: iso(start), pushedAt: null, observedTip: null, refusal: null, events: 1, ...fields });
 
@@ -184,12 +184,12 @@ const childFailure = (status: number, stdout: string, stderr: string) => Object.
 
 test('unit:executor-push-leased-deploy-key-only — the push is `git push origin --force-with-lease=refs/heads/BASE:<baseTip> <mergeSha>:refs/heads/BASE` with GIT_SSH_COMMAND naming the deploy key alone (IdentitiesOnly, accept-new) and an allowlisted child environment: no token, askpass, cloud secret, agent socket or Mainworks variable reaches it; only git\'s stale-lease wording (`stale info`) answers rejected, a remote\'s own rejection (a branch rule, a hook) and any other failure throw', async () => {
   const mergeSha = sha('merge1');
-  const environment = { PATH: '/usr/bin', HOME: '/home/loop', LANG: 'C.UTF-8', GH_TOKEN: 'gh', GITHUB_TOKEN: 'ghs', GH_ENTERPRISE_TOKEN: 'ghe', GIT_ASKPASS: '/usr/bin/leak-askpass', AWS_SECRET_ACCESS_KEY: 'aws', NPM_TOKEN: 'npm', SSH_AUTH_SOCK: '/run/agent.sock', GIT_SSH_COMMAND: 'ssh -i /home/loop/.ssh/id_ed25519', GRAPHYARD_TOKEN_FILE: '/outside/token', GRAPHYARD_COORDINATOR_URL: 'https://x', HERDR_ENV: '1', GH_CONFIG_DIR: '/home/loop/.config/gh' };
+  const environment = { PATH: '/usr/bin', HOME: '/home/loop', LANG: 'C.UTF-8', GH_TOKEN: 'gh', GITHUB_TOKEN: 'ghs', GH_ENTERPRISE_TOKEN: 'ghe', GIT_ASKPASS: '/usr/bin/leak-askpass', AWS_SECRET_ACCESS_KEY: 'aws', NPM_TOKEN: 'npm', SSH_AUTH_SOCK: '/run/agent.sock', GIT_SSH_COMMAND: 'ssh -i /home/loop/.ssh/id_ed25519', MAINWORKS_TOKEN_FILE: '/outside/token', MAINWORKS_COORDINATOR_URL: 'https://x', HERDR_ENV: '1', GH_CONFIG_DIR: '/home/loop/.config/gh' };
   const env = pushEnvironment('/keys/deploy', environment);
   assert.equal(env.GIT_SSH_COMMAND, 'ssh -i /keys/deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new');
   assert.equal(deployKeySshCommand('/k'), 'ssh -i /k -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new');
   assert.deepEqual(Object.keys(env).sort(), ['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'GIT_SSH_COMMAND', 'GIT_TERMINAL_PROMPT', 'HOME', 'LANG', 'PATH'], 'only the allowlisted variables are inherited: a credential under any other name is withheld, not only the denylisted ones');
-  for (const name of ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GIT_ASKPASS', 'AWS_SECRET_ACCESS_KEY', 'NPM_TOKEN', 'SSH_AUTH_SOCK', 'GRAPHYARD_TOKEN_FILE', 'HERDR_ENV', 'GH_CONFIG_DIR']) assert.equal(env[name], undefined, `${name} is withheld`);
+  for (const name of ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GIT_ASKPASS', 'AWS_SECRET_ACCESS_KEY', 'NPM_TOKEN', 'SSH_AUTH_SOCK', 'MAINWORKS_TOKEN_FILE', 'HERDR_ENV', 'GH_CONFIG_DIR']) assert.equal(env[name], undefined, `${name} is withheld`);
   assert.ok(!pushInheritedVariables.some(name => /TOKEN|SECRET|KEY|PASS|SOCK|AUTH/i.test(name)), 'the allowlist names no credential-shaped variable');
   assert.equal(env.GIT_TERMINAL_PROMPT, '0', 'the child never prompts for a credential');
   assert.deepEqual(pushArgs('main', tip, mergeSha), ['push', 'origin', `--force-with-lease=refs/heads/main:${tip}`, `${mergeSha}:refs/heads/main`]);
@@ -205,7 +205,7 @@ test('unit:executor-push-leased-deploy-key-only — the push is `git push origin
   const push = git.calls.find(call => call.args.includes('push'))!;
   assert.deepEqual([push.command, push.args], ['git', ['-C', '/coordinator', 'push', 'origin', `--force-with-lease=refs/heads/main:${tip}`, `${mergeSha}:refs/heads/main`]]);
   assert.deepEqual(push.env, env, 'the push child sees exactly the credential-free environment plus the deploy key');
-  assert.equal(push.env!.GH_TOKEN, undefined); assert.equal(push.env!.SSH_AUTH_SOCK, undefined); assert.equal(push.env!.GRAPHYARD_TOKEN_FILE, undefined);
+  assert.equal(push.env!.GH_TOKEN, undefined); assert.equal(push.env!.SSH_AUTH_SOCK, undefined); assert.equal(push.env!.MAINWORKS_TOKEN_FILE, undefined);
   answer = 'stale';
   assert.equal(await reads.push(mergeSha, tip), 'rejected', 'a lease the tip moved under is a rejection, not a failure');
   answer = 'broken';
@@ -218,9 +218,9 @@ test('unit:executor-push-leased-deploy-key-only — the push is `git push origin
   assert.equal(await reads.fetch(), tip);
   const fetch = git.calls.find(call => call.args.includes('fetch'))!;
   assert.deepEqual(fetch.args, ['-C', '/coordinator', 'fetch', '--no-tags', 'origin', 'main'], 'only the base is fetched: the head is already in the shared object store');
-  // The deploy key defaults to the install's, under ~/.config/graphyard/<install>/deploy-key, and `~/` is the home directory.
-  assert.deepEqual(mergeWriterSettings({}, 'owner-project', '/home/loop'), { deployKeyFile: '/home/loop/.config/graphyard/owner-project/deploy-key', parallel: defaultMergeWriterParallel });
-  assert.equal(defaultDeployKeyFile('owner-project', '/h'), '/h/.config/graphyard/owner-project/deploy-key');
+  // The deploy key defaults to the install's, under ~/.config/mainworks/<install>/deploy-key, and `~/` is the home directory.
+  assert.deepEqual(mergeWriterSettings({}, 'owner-project', '/home/loop'), { deployKeyFile: '/home/loop/.config/mainworks/owner-project/deploy-key', parallel: defaultMergeWriterParallel });
+  assert.equal(defaultDeployKeyFile('owner-project', '/h'), '/h/.config/mainworks/owner-project/deploy-key');
   assert.deepEqual(mergeWriterSettings({ mergeWriter: { deployKeyFile: '~/keys/deploy', parallel: 2 } }, 'owner-project', '/home/loop'), { deployKeyFile: '/home/loop/keys/deploy', parallel: 2 });
   assert.deepEqual(mergeWriterSettings({ mergeWriter: mergeWriterSettingsSchema.parse({ retrials: 11 }) }, 'owner-project', '/home/loop').parallel, defaultMergeWriterParallel, 'the retired retrials key still loads and is ignored');
   assert.throws(() => mergeWriterSettingsSchema.parse({ parallel: 7 }));
@@ -248,7 +248,7 @@ test('unit:executor-trial-runs-criterion-tests — the trial\'s selection is the
     if (command === 'git' && args.includes('worktree') && args.includes('add')) {
       const worktree = args[args.indexOf('--detach') + 1]!;
       await mkdir(worktree, { recursive: true });
-      await writeFile(join(worktree, 'graphyard.json'), readFileSync(new URL('../graphyard.json', import.meta.url), 'utf8'));
+      await writeFile(join(worktree, 'mainworks.json'), readFileSync(new URL('../mainworks.json', import.meta.url), 'utf8'));
     }
     if (command === 'git' && args.includes('cat-file') && args.at(-1)!.endsWith(':mainworks.json')) throw childFailure(128, '', 'fatal: path does not exist');
     if (command === 'node' && args[0] === 'scripts/ci-tests.mjs') { assert.deepEqual(args.slice(1), ['affected', 'src/app.ts']); return 'affected: 1 of 5 test files are affected by 1 changed file(s)\ntests/a.test.ts\n'; }
@@ -279,7 +279,7 @@ test('unit:base-failure-reason-carries-crash-detail — a trial whose base run e
   const head = sha('head-crash'), baseTip = sha('base-crash');
   const file = 'tests/registry.test.ts', caseTitle = 'integration:registry-model — the control plane stores runtimes with launch contracts';
   const crashLine = 'Process 672520 (postgres) of user 1000 dumped core.';
-  const assertion = 'Error: listen EINVAL: invalid argument /var/tmp/gy-t/mainworks-keyring-probe-backoff-x/graphyard-secrets-bus';
+  const assertion = 'Error: listen EINVAL: invalid argument /var/tmp/gy-t/mainworks-keyring-probe-backoff-x/mainworks-secrets-bus';
   const refused = (error: string) => `TAP version 13\n# Subtest: ${file}\n    not ok 1 - ${caseTitle}\n      ---\n      failureType: \'testCodeFailure\'\n      error: \'${error}\'\n      ...\n    1..1\nnot ok 2 - ${file}\n  ---\n  error: \'1 test failed\'\n  ...\n1..2\n`;
   const first: MergeTrialRun = { build: 'pass', tests: { passed: 0, failed: [file], files: 1 }, durationMs: 1, logTail: '', files: [file], proofs: {} };
   const runs: string[] = [];
@@ -446,7 +446,7 @@ async function submittedItem(n: number, proofs = ['unit:app-works', 'e2e:fixture
   w = await engine.execute(admin, 'ready', w.id, {}, randomUUID());
   const pulled = await engine.pullAssignment(worker, { work: w.id }, randomUUID());
   assert.equal(pulled.assigned?.id, w.id, JSON.stringify(pulled.refused)); w = pulled.assigned!;
-  await engine.execute(worker, 'workspace', w.id, { epoch: 1, host: 'test', path: `/tmp/exec-${workspace}`, branch: `graphyard/gy-${workspace}-1` }, randomUUID());
+  await engine.execute(worker, 'workspace', w.id, { epoch: 1, host: 'test', path: `/tmp/exec-${workspace}`, branch: `mainworks/gy-${workspace}-1` }, randomUUID());
   const body = completionBody(['1', '--head', heads[n]!], () => heads[n]!);
   assert.deepEqual(body, { epoch: 1, head: heads[n] });
   return engine.execute(worker, 'submit', w.id, body, randomUUID());
@@ -530,12 +530,12 @@ before(async () => {
   // Each worker's branch commit lands in the shared object store, nothing is pushed (GY-1523).
   const branches = [[2, 'src/other.ts'], [3, 'src/third.ts'], [4, 'src/fourth.ts']] as const;
   await fastImport(checkout, [
-    ...branches.map(([n, file]) => ({ ref: `refs/heads/graphyard/gy-${n}-1`, from: baseTip, message: `change ${n}`, files: { [file]: `export const value = ${n};\n` } })),
+    ...branches.map(([n, file]) => ({ ref: `refs/heads/mainworks/gy-${n}-1`, from: baseTip, message: `change ${n}`, files: { [file]: `export const value = ${n};\n` } })),
     { ref: 'refs/heads/main', from: baseTip, message: 'change 1', files: { 'src/prior.ts': 'export const prior = 1;\n' } },
   ]);
   const [, shasRaw] = await Promise.all([
     gitAsync(checkout, 'push', '-q', 'origin', 'main'),
-    gitAsync(checkout, 'rev-parse', ...branches.map(([n]) => `refs/heads/graphyard/gy-${n}-1`)),
+    gitAsync(checkout, 'rev-parse', ...branches.map(([n]) => `refs/heads/mainworks/gy-${n}-1`)),
   ]);
   const shas = shasRaw.split('\n');
   branches.forEach(([n], i) => { heads[n] = shas[i]!; });
@@ -642,7 +642,7 @@ test('integration:executor-reconcile-after-crash — holds reads the whole first
 test('integration:control-plane-merge-end-to-end — a worker commit under a lease, complete --head, the executor merges in a cycle: main\'s first parent is the exact tested commit (the head itself, fast-forwarded), the item is done with that mergeSha, the ledger holds intent, pushed and reconciled in order, and no trial runs', async () => {
   const fx = await isolatedFixture('control-plane-merge');
   try {
-    const head1 = await fx.commitOn('refs/heads/graphyard/gy-1-1', fx.baseTip, { 'src/app.ts': 'export const value = 1;\n' }, 'change 1');
+    const head1 = await fx.commitOn('refs/heads/mainworks/gy-1-1', fx.baseTip, { 'src/app.ts': 'export const value = 1;\n' }, 'change 1');
     const w = await fx.submittedItem(1, head1);
     assert.equal(w.observation?.source, 'control-plane');
     assert.deepEqual(w.gates.find(gate => gate.name === 'test')!.reasons, [trialRefusal(head1, fx.baseTip)]);
@@ -668,7 +668,7 @@ test('integration:control-plane-merge-end-to-end — a worker commit under a lea
     assert.equal(pushes.length, 1);
     assert.deepEqual(pushes[0]!.args.slice(2), ['push', 'origin', `--force-with-lease=refs/heads/main:${fx.baseTip}`, `${mergeSha}:refs/heads/main`]);
     assert.equal(pushes[0]!.env?.GIT_SSH_COMMAND, deployKeySshCommand(join(dirname(fx.checkout), 'deploy-key')));
-    assert.equal(pushes[0]!.env?.GRAPHYARD_TEST_PORT, undefined, 'no Mainworks variable reaches the push child');
+    assert.equal(pushes[0]!.env?.MAINWORKS_TEST_PORT, undefined, 'no Mainworks variable reaches the push child');
     assert.equal(trials.length, 0, 'no trial runs before the push');
     // Delivered, the item is out of the queue; the gates passed through the ledger.
     assert.equal(nextToMerge([done], snapshotLedger([done]), start), null);
@@ -679,7 +679,7 @@ test('integration:control-plane-merge-end-to-end — a worker commit under a lea
 test('integration:merge-record-delivers-in-one-transaction — POST /api/work/:id/merge-record is the coordinator\'s alone; intent and pushed re-fold the ledger onto the item and move its gates, and reconciled sets stage done and the delivery, settles the delivered item, deletes its jobs row and saves as merge-writer.delivered, in one transaction, replaying under its key', async () => {
   const fx = await isolatedFixture('merge-record-delivers');
   try {
-    const head5 = await fx.commitOn('refs/heads/graphyard/gy-5-1', fx.baseTip, { 'src/fifth.ts': 'export const value = 5;\n' }, 'change 5');
+    const head5 = await fx.commitOn('refs/heads/mainworks/gy-5-1', fx.baseTip, { 'src/fifth.ts': 'export const value = 5;\n' }, 'change 5');
     const w = await fx.submittedItem(5, head5);
     const body: MergeRecordEvent = { kind: 'intent', head: head5, baseTip: fx.baseTip, mergeSha: sha('m5'), risk: 'normal', at: iso(start) };
     for (const credential of [token(admin), token(worker)]) assert.equal((await fx.request(credential, `work/${w.id}/merge-record`, body)).status, 403);
@@ -738,11 +738,11 @@ test('integration:merge-record-refuses-unheld-sha — a reconciled naming a merg
   const fx = await isolatedFixture('merge-record-refuses');
   try {
     await fx.fastImport([
-      { ref: 'refs/heads/graphyard/gy-4-1', from: fx.baseTip, message: 'change 4', files: { 'src/fourth.ts': 'export const value = 4;\n' } },
-      { ref: 'refs/heads/graphyard/gy-5-1', from: fx.baseTip, message: 'change 5', files: { 'src/fifth.ts': 'export const value = 5;\n' } },
-      { ref: 'refs/heads/graphyard/gy-6-1', from: fx.baseTip, message: 'change 6', files: { 'src/sixth.ts': 'export const value = 6;\n' } },
+      { ref: 'refs/heads/mainworks/gy-4-1', from: fx.baseTip, message: 'change 4', files: { 'src/fourth.ts': 'export const value = 4;\n' } },
+      { ref: 'refs/heads/mainworks/gy-5-1', from: fx.baseTip, message: 'change 5', files: { 'src/fifth.ts': 'export const value = 5;\n' } },
+      { ref: 'refs/heads/mainworks/gy-6-1', from: fx.baseTip, message: 'change 6', files: { 'src/sixth.ts': 'export const value = 6;\n' } },
     ]);
-    const [head4, head5, head6] = (await gitAsync(fx.checkout, 'rev-parse', 'refs/heads/graphyard/gy-4-1', 'refs/heads/graphyard/gy-5-1', 'refs/heads/graphyard/gy-6-1')).split('\n') as [string, string, string];
+    const [head4, head5, head6] = (await gitAsync(fx.checkout, 'rev-parse', 'refs/heads/mainworks/gy-4-1', 'refs/heads/mainworks/gy-5-1', 'refs/heads/mainworks/gy-6-1')).split('\n') as [string, string, string];
     const w = await fx.submittedItem(6, head6);
     const before = await fx.document(w.id), events = await fx.ledgerKinds(w.id);
     // A merge commit main holds, but for another item: the item's ledger intends nothing, so nothing delivers it (AC-4).
@@ -777,10 +777,10 @@ test('integration:executor-trial-failure-rework-no-approver — a merge.refused 
   const fx = await isolatedFixture('trial-failure-rework');
   try {
     await fx.fastImport([
-      { ref: 'refs/heads/graphyard/gy-5-1', from: fx.baseTip, message: 'change 5', files: { 'src/fifth.ts': 'export const value = 5;\n' } },
-      { ref: 'refs/heads/graphyard/gy-7-1', from: fx.baseTip, message: 'change 7', files: { 'src/seventh.ts': 'export const value = 7;\n' } },
+      { ref: 'refs/heads/mainworks/gy-5-1', from: fx.baseTip, message: 'change 5', files: { 'src/fifth.ts': 'export const value = 5;\n' } },
+      { ref: 'refs/heads/mainworks/gy-7-1', from: fx.baseTip, message: 'change 7', files: { 'src/seventh.ts': 'export const value = 7;\n' } },
     ]);
-    const [head5, head7] = (await gitAsync(fx.checkout, 'rev-parse', 'refs/heads/graphyard/gy-5-1', 'refs/heads/graphyard/gy-7-1')).split('\n') as [string, string];
+    const [head5, head7] = (await gitAsync(fx.checkout, 'rev-parse', 'refs/heads/mainworks/gy-5-1', 'refs/heads/mainworks/gy-7-1')).split('\n') as [string, string];
     const w = await fx.submittedItem(7, head7);
     const head = head7;
     const reason = 'trial failed: tests tests/app.test.ts';
@@ -810,7 +810,7 @@ test('unit:superseded-intent-settles — an item resubmitted with a new head whi
     item = await fx.engine.execute(admin, 'ready', item.id, {}, randomUUID());
     const pulled = await fx.engine.pullAssignment(actor, { work: item.id }, randomUUID());
     assert.ok(pulled.assigned, JSON.stringify(pulled.refused)); item = pulled.assigned!;
-    await fx.engine.execute(actor, 'workspace', item.id, { epoch: 1, host: 'test', path: `/tmp/exec-sup-${n}`, branch: `graphyard/gy-${n}-1` }, randomUUID());
+    await fx.engine.execute(actor, 'workspace', item.id, { epoch: 1, host: 'test', path: `/tmp/exec-sup-${n}`, branch: `mainworks/gy-${n}-1` }, randomUUID());
     return fx.engine.execute(actor, 'submit', item.id, { epoch: 1, head }, randomUUID());
   };
   const resubmitOn = async (fx: Awaited<ReturnType<typeof isolatedFixture>>, item: Work, n: number) => {
@@ -819,8 +819,8 @@ test('unit:superseded-intent-settles — an item resubmitted with a new head whi
     const pulled = await fx.engine.pullAssignment(actor, { work: item.id }, randomUUID());
     assert.ok(pulled.assigned, `rework of ${item.key} is claimable again: ${JSON.stringify(pulled.refused)}`);
     const epoch = pulled.assigned!.lease!.epoch;
-    await fx.engine.execute(actor, 'workspace', item.id, { epoch, host: 'test', path: `/tmp/exec-resub-${n}`, branch: `graphyard/gy-${n}-1` }, randomUUID());
-    const head = await fx.commitOn(`refs/heads/graphyard/gy-${n}-1`, item.candidate!.sha, { [`src/resub-${n}.ts`]: `export const resub${n} = ${epoch};\n` }, `resubmission of GY-${n}`);
+    await fx.engine.execute(actor, 'workspace', item.id, { epoch, host: 'test', path: `/tmp/exec-resub-${n}`, branch: `mainworks/gy-${n}-1` }, randomUUID());
+    const head = await fx.commitOn(`refs/heads/mainworks/gy-${n}-1`, item.candidate!.sha, { [`src/resub-${n}.ts`]: `export const resub${n} = ${epoch};\n` }, `resubmission of GY-${n}`);
     return fx.engine.execute(actor, 'submit', item.id, { epoch, head }, randomUUID());
   };
   await Promise.all([
@@ -829,10 +829,10 @@ test('unit:superseded-intent-settles — an item resubmitted with a new head whi
       const fx = await isolatedFixture('superseded-intent-ac1');
       try {
         await fx.fastImport([
-          { ref: 'refs/heads/graphyard/gy-8-1', from: fx.baseTip, message: 'change 8', files: { 'src/eight.ts': 'export const value8 = 8;\n' } },
-          { ref: 'refs/heads/graphyard/gy-9-1', from: fx.baseTip, message: 'change 9', files: { 'src/nine.ts': 'export const value9 = 9;\n' } },
+          { ref: 'refs/heads/mainworks/gy-8-1', from: fx.baseTip, message: 'change 8', files: { 'src/eight.ts': 'export const value8 = 8;\n' } },
+          { ref: 'refs/heads/mainworks/gy-9-1', from: fx.baseTip, message: 'change 9', files: { 'src/nine.ts': 'export const value9 = 9;\n' } },
         ]);
-        const [head8, head9] = (await gitAsync(fx.checkout, 'rev-parse', 'refs/heads/graphyard/gy-8-1', 'refs/heads/graphyard/gy-9-1')).split('\n') as [string, string];
+        const [head8, head9] = (await gitAsync(fx.checkout, 'rev-parse', 'refs/heads/mainworks/gy-8-1', 'refs/heads/mainworks/gy-9-1')).split('\n') as [string, string];
         const other = await submitBranchHeadOn(fx, 8, head8);
         const w = await submitBranchHeadOn(fx, 9, head9);
         const { reads } = fx.fixtureReads();
@@ -870,7 +870,7 @@ test('unit:superseded-intent-settles — an item resubmitted with a new head whi
     (async () => {
       const fx = await isolatedFixture('superseded-intent-ac2');
       try {
-        const head10 = await fx.commitOn('refs/heads/graphyard/gy-10-1', fx.baseTip, { 'src/ten.ts': 'export const value10 = 10;\n' }, 'change 10');
+        const head10 = await fx.commitOn('refs/heads/mainworks/gy-10-1', fx.baseTip, { 'src/ten.ts': 'export const value10 = 10;\n' }, 'change 10');
         const wC = await submitBranchHeadOn(fx, 10, head10);
         const { reads } = fx.fixtureReads();
         const tipC = await reads.fetch();

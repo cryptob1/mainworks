@@ -146,9 +146,9 @@ export function trialAttemptEnvironment(a: TrialAttempt) {
       chosen = own;
     }
     await initDependencyCache(chosen ?? trialImage(), true);
-    // GY-4226: give concurrent local trials sharing a kept tree their own private .graphyard bind mount.
-    const keptOverlays: [string, string][] = a.kept ? [[await mkdtemp(join(a.checkout!.directory, 'state-')), join(a.kept, '.graphyard')]] : [];
-    if (a.kept) await mkdir(join(a.kept, '.graphyard'), { recursive: true });
+    // GY-4226: give concurrent local trials sharing a kept tree their own private .mainworks bind mount.
+    const keptOverlays: [string, string][] = a.kept ? [[await mkdtemp(join(a.checkout!.directory, 'state-')), join(a.kept, '.mainworks')]] : [];
+    if (a.kept) await mkdir(join(a.kept, '.mainworks'), { recursive: true });
     a.boundary = trialContainerBoundary([a.checkout!.directory, a.place, a.kept, a.temporary, a.home], [...trialContainerDependencies(a.input.root), ...(a.warm ? [a.warm] : [])], Date.now() + a.remaining(), { ...await trialLoad(a.input.root, a.input.key === gateTrialKey ? 'gate' : 'merge', a.cpu.cores(), a.input.cores ?? availableParallelism()), owner: trialStartOwner(a.input.root, a.input.mergeSha) }, chosen ?? undefined, keptOverlays);
     a.wrapper = a.boundary(); a.unqueued = a.boundary(undefined, false); a.runImage = chosen ?? undefined;
   };

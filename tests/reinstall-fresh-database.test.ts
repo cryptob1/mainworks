@@ -10,7 +10,7 @@ import { gitRepo } from './helpers/git-repo.js';
 /**
  * GY-1851: a repository reinstalled onto a fresh control-plane database, its install directory kept.
  * The control plane below is simulated: the coordinator's credential stays accepted (it is deployed
- * with the install, as GRAPHYARD_PRINCIPALS), while the operator-agent identity lived
+ * with the install, as MAINWORKS_PRINCIPALS), while the operator-agent identity lived
  * in the database and are gone with it. `master init` and `master autonomy` are the real commands.
  */
 // Loaded inside the test, so a tree without them fails as a test case, not at load.
@@ -72,7 +72,7 @@ test('unit:reinstall-fresh-database — up re-issues the coordinator and operato
     if (args[0] === 'install' && args.includes('--apply')) return { code: 0, stdout: JSON.stringify({ ok: true }) };
     if (args[0] === 'master' && args[1] === 'init') {
       assert.equal(options.stdin, MASTER);
-      await setupMaster(root, { url: SERVER, token: options.stdin!, cliPath: resolve(import.meta.dirname, '../bin/graphyard.mjs'), credentialDirectory: credentials }, planeFetch(plane));
+      await setupMaster(root, { url: SERVER, token: options.stdin!, cliPath: resolve(import.meta.dirname, '../bin/mainworks.mjs'), credentialDirectory: credentials }, planeFetch(plane));
       return { code: 0, stdout: '{}' };
     }
     if (args[0] === 'master' && args[1] === 'autonomy') {
@@ -101,7 +101,7 @@ test('unit:reinstall-fresh-database — up re-issues the coordinator and operato
   // The first install, on the first database.
   const first = await runUp(request, deps([]));
   assert.equal(first.exitCode, 0, first.next);
-  assert.deepEqual(plane.agents.map(agent => agent.id), ['graphyard-master-shop-operator']);
+  assert.deepEqual(plane.agents.map(agent => agent.id), ['mainworks-master-shop-operator']);
   const old = { operator: await credential() };
   // The loop ran a long while on it.
   loop!.cycle = 16602; await writeCursor(16602);
@@ -121,7 +121,7 @@ test('unit:reinstall-fresh-database — up re-issues the coordinator and operato
   assert.equal(count('install --apply'), before.apply + 1, 'the install runs again');
   assert.equal(count('master init'), before.init + 1, 'the coordinator credential is recorded again by master init');
   assert.equal(count('master autonomy'), before.autonomy + 1, 'master autonomy provisions the agent identities again');
-  assert.deepEqual(plane.agents.map(agent => agent.id), ['graphyard-master-shop-operator'], 'the identity exists on the fresh database');
+  assert.deepEqual(plane.agents.map(agent => agent.id), ['mainworks-master-shop-operator'], 'the identity exists on the fresh database');
   assert.notEqual(await credential(), old.operator);
   assert.deepEqual((await recordedCredentialAnswers(root, SERVER, planeFetch(plane))).map(answer => answer.status), [200, 200], 'every recorded credential is accepted now');
   // The loop is stopped first, so its shutdown write lands before the archive: the cursor it wrote
@@ -137,7 +137,7 @@ test('unit:reinstall-fresh-database — up re-issues the coordinator and operato
   await stopLoop(); await startLoop();
   assert.equal(JSON.parse(await readFile(await cursor(), 'utf8')).cycle, 0, 'the old cursor never comes back');
   assert.ok(notes.some(text => /Re-issued the coordinator and operator-agent credentials for the fresh database; the loop started a fresh cursor; the old one \(cycle 16603\) is archived at \S+\.archived-/.test(text)), notes.join('\n'));
-  assert.equal(JSON.parse(await readFile(join(root, '.graphyard/up.json'), 'utf8')).reissue, null, 'the re-issue is done');
+  assert.equal(JSON.parse(await readFile(join(root, '.mainworks/up.json'), 'utf8')).reissue, null, 'the re-issue is done');
 
   // Accepted credentials change nothing: no install, no new credential, no archive, no restart.
   const settled = { calls: calls.length, operator: await credential(), agents: plane.agents.length };
@@ -153,7 +153,7 @@ test('unit:reinstall-fresh-database — up re-issues the coordinator and operato
   assert.ok(!quiet.some(event => event.kind === 'note' && /fresh database/.test(event.text)));
 
   // A revoked identity also draws 401, but the plane still lists it: its database is not fresh, so nothing is re-issued.
-  plane.agents.find(agent => agent.id === 'graphyard-master-shop-operator')!.revoked = true;
+  plane.agents.find(agent => agent.id === 'mainworks-master-shop-operator')!.revoked = true;
   const revoked: UpEvent[] = [];
   const kept = { calls: calls.length, operator: await credential() };
   const afterRevoke = await runUp(request, deps(revoked));
@@ -165,7 +165,7 @@ test('unit:reinstall-fresh-database — up re-issues the coordinator and operato
 
   // With no admin credential, or a failed listing, the revoked identity's absence is unknown: nothing
   // is re-issued and up.json keeps its steps, so the run after the listing answers again still sees it listed.
-  const upState = async () => JSON.parse(await readFile(join(root, '.graphyard/up.json'), 'utf8'));
+  const upState = async () => JSON.parse(await readFile(join(root, '.mainworks/up.json'), 'utf8'));
   for (const [noAdmin, fails, why] of [[true, false, /admin credential is not on this machine/], [false, true, /GET \/api\/operator-agents failed/]] as const) {
     admin = !noAdmin; listingFails = fails;
     const blind: UpEvent[] = [], kept = { calls: calls.length, state: await upState() };

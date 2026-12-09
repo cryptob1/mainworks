@@ -32,7 +32,7 @@ for (const mounted of [false, true]) test(`integration:codex-probe-finds-binary 
   const confinement = mounted ? readOnlyMountWrapper({ coordinatorRoot: root, sessionDirectory: cwd, environment }) : socketConfinementWords([cwd]);
   const launch = { kind: 'codex', args: ['--sandbox', 'workspace-write'], environment, confinement };
   assert.deepEqual(verifyWorkerSandbox(launch, cwd, [cwd]).verified, [cwd]);
-  assert.equal(readdirSync(cwd).some(name => name.startsWith('.graphyard-sandbox-probe-')), false);
+  assert.equal(readdirSync(cwd).some(name => name.startsWith('.mainworks-sandbox-probe-')), false);
   assert.throws(() => verifyWorkerSandbox(launch, cwd, [join(cwd, 'missing-directory')]), /cannot write.*missing-directory/);
 });
 

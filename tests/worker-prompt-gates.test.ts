@@ -23,11 +23,11 @@ import { workerFastGates, workerFastGatesCommand, workerFastGatesSentence } from
 // whether this checkout still carries them is the launcher's reading, not pinned here.
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const cli = '/bin/graphyard.mjs';
+const cli = '/bin/mainworks.mjs';
 const gates = [...workerFastGates.tests];
 const gatesIn = (text: string) => gates.filter(gate => text.includes(gate));
 const render = (fastGates?: boolean, dependencies?: Parameters<typeof workerPrompt>[4], maps?: Parameters<typeof workerPrompt>[7]) =>
-  workerPrompt({ cliPath: cli, ...(fastGates === undefined ? {} : { fastGates }) }, { key: 'GY-1', title: 'Fast gates' }, { principal: 'graphyard-test-1' }, 1, dependencies ?? null, null, null, maps ?? null);
+  workerPrompt({ cliPath: cli, ...(fastGates === undefined ? {} : { fastGates }) }, { key: 'GY-1', title: 'Fast gates' }, { principal: 'mainworks-test-1' }, 1, dependencies ?? null, null, null, maps ?? null);
 const sync = `1. Run node ${cli} sync GY-1 and resolve conflicts. `;
 
 test('unit:worker-request-names-fast-gates — the request names the fast mechanical gates and their one command line, after the sync instruction and before the complete instruction, and an input that adds nothing leaves the request byte-identical', () => {
@@ -58,8 +58,8 @@ test('unit:worker-request-names-fast-gates — the request names the fast mechan
   const withSections = workerPrompt(
     { cliPath: cli, repository: 'owner/mainworks', fastGates: true },
     { key: 'GY-1', title: 'Fast gates', description: 'Touches src/master/dispatch.ts.' },
-    { principal: 'graphyard-test-1' }, 2,
-    { shared: [{ name: 'node_modules', source: '/opt/graphyard/node_modules', how: 'reachable' }] },
+    { principal: 'mainworks-test-1' }, 2,
+    { shared: [{ name: 'node_modules', source: '/opt/mainworks/node_modules', how: 'reachable' }] },
   );
   assert.equal(withSections.split(workerFastGatesSentence).length - 1, 1, 'the sentence appears exactly once however much else the input adds');
   assert.equal(withSections.split(sync).length - 1, 1, 'the sync instruction appears exactly once');
@@ -70,7 +70,7 @@ test('unit:worker-request-names-fast-gates — the request names the fast mechan
   assert.equal(other, request.replace(workerFastGatesSentence, ''), "another repository's request differs only by the gates sentence");
   assert.ok(!other.includes('fast gates') && gatesIn(other).length === 0 && other.includes(sync), "another repository's request names no gate and still syncs");
   assert.equal(render(), other, 'a request whose launcher said nothing of the gates renders as before');
-  assert.equal(workerPrompt({ cliPath: cli, repository: 'owner/mainworks' }, { key: 'GY-1', title: 'Fast gates' }, { principal: 'graphyard-test-1' }, 1), other, 'the repository name alone adds nothing: the gates are an input the launcher reads from its checkout');
+  assert.equal(workerPrompt({ cliPath: cli, repository: 'owner/mainworks' }, { key: 'GY-1', title: 'Fast gates' }, { principal: 'mainworks-test-1' }, 1), other, 'the repository name alone adds nothing: the gates are an input the launcher reads from its checkout');
 });
 
 test('unit:worker-prompt-names-review-self — every worker request names review self with the item key and the configured CLI, before the autonomous-session line (GY-1987)', () => {
@@ -92,9 +92,9 @@ test('unit:worker-prompt-names-review-self — every worker request names review
   const full = workerPrompt(
     { cliPath: cli, repository: 'owner/mainworks', fastGates: true },
     { key: 'GY-2', title: 'Anything', criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:works'] }], description: 'Anything at all.' },
-    { principal: 'graphyard-test-1' }, 3,
+    { principal: 'mainworks-test-1' }, 3,
   );
   assert.ok(full.includes(sentence(cli, 'GY-2')), 'any item\'s request names review self with its own key');
   // The sentence is a pure function of its inputs: the same item renders byte-identical requests.
-  assert.equal(workerPrompt({ cliPath: cli }, { key: 'GY-2', title: 'Anything' }, { principal: 'graphyard-test-1' }, 3), workerPrompt({ cliPath: cli }, { key: 'GY-2', title: 'Anything' }, { principal: 'graphyard-test-1' }, 3), 'the same inputs render byte-identical');
+  assert.equal(workerPrompt({ cliPath: cli }, { key: 'GY-2', title: 'Anything' }, { principal: 'mainworks-test-1' }, 3), workerPrompt({ cliPath: cli }, { key: 'GY-2', title: 'Anything' }, { principal: 'mainworks-test-1' }, 3), 'the same inputs render byte-identical');
 });

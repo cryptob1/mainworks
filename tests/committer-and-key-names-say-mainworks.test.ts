@@ -14,6 +14,7 @@ import { revertMergeCommit } from '../src/merge-writer/serve-revert.js';
 import { completePreflight } from '../src/cli/complete.js';
 import { ensureDeployKey } from '../src/install/deploy-key.js';
 import type { GitHubCli } from '../src/install/github.js';
+import { legacyName } from '../bin/legacy-names.mjs';
 import type { Work } from '../src/model.js';
 import { recordedRuns } from './helpers/headless-runs.js';
 import { registryFixture } from './helpers/registry-fixture.js';
@@ -21,10 +22,10 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { workFixture } from './helpers/work-fixture.js';
 
 // GY-3872: the merge writer, the workers and the deploy key say Mainworks; history, in-flight
-// branches and keys made under the old 'graphyard-' names still pass and are left in place.
+// branches and keys made under the former name's names still pass and are left in place.
 
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
-const oldWorker = 'graphyard-codex-9';
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
+const oldWorker = `${legacyName}-codex-9`;
 const clean = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/.test(name)));
 const show = (root: string, format: string, sha = 'HEAD') => execFileSync('git', ['-C', root, 'show', '-s', `--format=${format}`, sha], { encoding: 'utf8' }).trim();
 const gitIn = (root: string) => async (args: string[], env?: Record<string, string>) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', env: { ...clean, ...env } });
@@ -59,16 +60,16 @@ test('integration:committer-and-key-names-say-mainworks — a new merge, revert 
   git('update-ref', 'refs/remotes/origin/main', base);
 
   // A branch made before the change: its commits are committed by the old worker name.
-  git('checkout', '-qb', 'graphyard/gy-78-1');
+  git('checkout', '-qb', 'mainworks/gy-78-1');
   await writeFile(join(root, 'b.txt'), 'old worker\n'); git('add', '-A'); git('commit', '-qm', 'GY-78: made before the rename');
   const oldHead = git('rev-parse', 'HEAD').trim();
   assert.equal(show(root, '%cn'), oldWorker);
 
-  // A worker launched now commits as mainworks-<identity>.
+  // A worker launched now commits as mainworks-<identity>, from a principal the install created under the former name.
   const credentialDirectory = await temporaryDirectory('mainworks-names-credentials');
   const credential = join(credentialDirectory, 'worker.token'); await writeFile(credential, 'worker-token-'.padEnd(40, 'x'), { mode: 0o600 });
   await installedMaster('committer-and-key-names-say-mainworks', { root, input: { url: 'https://mainworks.example', token: 'coordinator-token-'.padEnd(40, 'x'), cliPath: launcher, credentialDirectory }, fetcher: (async () => new Response(JSON.stringify({ actor: { id: 'master', role: 'coordinator' }, repository: 'owner/project', baseBranch: 'main' }))) as typeof fetch });
-  const profile: WorkerProfile = { name: 'launch', principal: 'graphyard-codex-9', agentName: 'eng-a', mode: 'launch', kind: 'codex', credentialFile: credential, agentArgs: [], approvals: 'auto', environment: {} };
+  const profile: WorkerProfile = { name: 'launch', principal: oldWorker, agentName: 'eng-a', mode: 'launch', kind: 'codex', credentialFile: credential, agentArgs: [], approvals: 'auto', environment: {} };
   const worker = recordedRuns(), item = work('GY-78');
   await dispatchWork(root, item, profile, { allWork: [item], prepare: async () => ({ epoch: 1, path: root, base: 'c'.repeat(40) }), release: async () => {}, observedAt: new Date().toISOString(), headless: worker.exec, probe: registryFixture(hostname(), ['codex']).probe });
   const session = worker.runs[0]!.env;
@@ -114,10 +115,10 @@ test('integration:committer-and-key-names-say-mainworks — a new merge, revert 
 
   // An install whose key was registered under the old title keeps it: recognised, left in place, never added again.
   const existing = await temporaryDirectory('mainworks-names-old-key');
-  const oldKey = openSshPublicKey('graphyard-merge-writer-box');
+  const oldKey = openSshPublicKey(`${legacyName}-merge-writer-box`);
   await writeFile(join(existing, 'deploy-key'), 'placeholder private key\n', { mode: 0o600 });
   await writeFile(join(existing, 'deploy-key.pub'), `${oldKey}\n`, { mode: 0o600 });
-  const listed = [{ id: 7, key: oldKey.split(' ').slice(0, 2).join(' '), title: 'graphyard-merge-writer-box' }];
+  const listed = [{ id: 7, key: oldKey.split(' ').slice(0, 2).join(' '), title: `${legacyName}-merge-writer-box` }];
   await ensureDeployKey(existing, 'owner/project', github(listed), { keygen: async () => { throw new Error('no key is generated for an install that has one'); }, hostname: 'box' });
-  assert.deepEqual(listed.map(entry => [entry.id, entry.title]), [[7, 'graphyard-merge-writer-box']]);
+  assert.deepEqual(listed.map(entry => [entry.id, entry.title]), [[7, `${legacyName}-merge-writer-box`]]);
 });

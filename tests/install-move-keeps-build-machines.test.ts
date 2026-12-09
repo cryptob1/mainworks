@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { moveDeps } from './helpers/install-move.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -30,11 +31,11 @@ import { useTestStore } from './helpers/test-store.js';
 // helper-signing-key, mode 0600) to the target, merging into an existing target machine directory.
 
 const proof = 'integration:install-move-keeps-build-machines';
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const token = 'move-hosts-coordinator-'.padEnd(40, 'x');
 const image = 'mainworks-trial:gy4290';
 const trialFiles = Array.from({ length: 4 }, (_, index) => `tests/plain-${index}.test.ts`);
-const probeOnce = { GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' };
+const probeOnce = { MAINWORKS_PROBE_SAMPLE_SECONDS: '0' };
 
 let url = '';
 useTestStore('install_move_keeps_build_machines', { credentials: [{ id: 'coordinator', role: 'coordinator', token }] }, ctx => { url = ctx.url; });
@@ -42,34 +43,34 @@ useTestStore('install_move_keeps_build_machines', { credentials: [{ id: 'coordin
 test(`${proof} — install move carries hosts.json, known_hosts and helper-signing-key (0600) so trials, Builders and helper updates work on target, and merges into an existing target machine directory`, { timeout: 300_000 }, async () => {
   const scratch = await temporaryDirectory('gy4290-move-hosts');
   const sourceHome = join(scratch, 'home');
-  const sourceConfigHome = join(sourceHome, '.config', 'graphyard');
+  const sourceConfigHome = join(sourceHome, '.config', 'mainworks');
   const root = join(scratch, 'checkout');
   const units = join(scratch, 'units');
   const installId = installIdFor('owner/project');
   const sourceInstallDir = installDirectory(installId, sourceConfigHome);
 
   await gitRepo({ root, files: { 'README.md': 'owner/project\n' }, message: 'initial' });
-  await mkdir(join(root, '.graphyard'), { recursive: true });
+  await mkdir(join(root, '.mainworks'), { recursive: true });
   await mkdir(join(sourceInstallDir, 'postgres'), { recursive: true, mode: 0o700 });
   await mkdir(join(sourceConfigHome, 'masters'), { recursive: true, mode: 0o700 });
   await mkdir(units, { recursive: true });
 
   const credentialFile = join(sourceConfigHome, 'masters', 'coordinator.token');
   await atomicPrivateText(credentialFile, token);
-  await atomicPrivateWrite(join(root, '.graphyard', 'master.json'), loopConfig({
+  await atomicPrivateWrite(join(root, '.mainworks', 'master.json'), loopConfig({
     url, credentialFile, cliPath: launcher, hostId: 'source-host', masterAgentName: 'master',
   }));
-  await atomicPrivateWrite(join(root, '.graphyard', 'connection.json'), { url, cliPath: launcher, hostId: 'source-host' });
+  await atomicPrivateWrite(join(root, '.mainworks', 'connection.json'), { url, cliPath: launcher, hostId: 'source-host' });
 
   // Prepare one build machine on the source install so hosts.json, known_hosts and helper-signing-key exist.
   const prepared = await fakeHosts('gy4290-prepare', [{ name: 'box', owner: true }]);
   const basePath = process.env.PATH ?? '';
   const withSource = <T>(fn: () => Promise<T>) => withEnv({
     HOME: sourceHome,
-    MAINWORKS_CONFIG_HOME: sourceConfigHome,
-    GRAPHYARD_CONFIG_HOME: undefined,
+    [legacyPrefix + "_CONFIG_HOME"]: sourceConfigHome,
+    MAINWORKS_CONFIG_HOME: undefined,
+    [legacyPrefix + "_CLUSTER_HOME"]: undefined,
     MAINWORKS_CLUSTER_HOME: undefined,
-    GRAPHYARD_CLUSTER_HOME: undefined,
     PATH: `${prepared.bin}:${basePath}`,
   }, fn);
 
@@ -124,10 +125,10 @@ test(`${proof} — install move carries hosts.json, known_hosts and helper-signi
 
   const withMoved = <T>(fn: () => Promise<T>, extraEnv: Record<string, string | undefined> = {}) => withEnv({
     HOME: movedHome,
-    MAINWORKS_CONFIG_HOME: movedConfigHome,
-    GRAPHYARD_CONFIG_HOME: undefined,
+    [legacyPrefix + "_CONFIG_HOME"]: movedConfigHome,
+    MAINWORKS_CONFIG_HOME: undefined,
+    [legacyPrefix + "_CLUSTER_HOME"]: undefined,
     MAINWORKS_CLUSTER_HOME: undefined,
-    GRAPHYARD_CLUSTER_HOME: undefined,
     PATH: `${prepared.bin}:${basePath}`,
     ...extraEnv,
   }, fn);
@@ -157,7 +158,7 @@ test(`${proof} — install move carries hosts.json, known_hosts and helper-signi
       root: repo.root, base: await temporaryDirectory('gy4290-trial-base'), mergeSha: repo.sha, changedFiles: trialFiles, cores: 2, run: shardRun,
       remote: { hosts: targets, read: async named => (await readShardHosts(named, shardRun, 2)).map(r => ({ ...r, cores: r.away ? 0 : 2, busy: 0, steal: 0, celsius: null })) },
     }));
-  }, { GRAPHYARD_TRIAL_IMAGE: image, [slotsDirectoryVariable]: join(shards.root, 'slots') });
+  }, { MAINWORKS_TRIAL_IMAGE: image, [slotsDirectoryVariable]: join(shards.root, 'slots') });
   assert.equal(trialResult.build, 'pass', trialResult.logTail);
   assert.ok((await dockerCreates(shards.state('box'))).length > 0, 'moved install ran trial shards on the host without host add');
 

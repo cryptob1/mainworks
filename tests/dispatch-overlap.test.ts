@@ -30,7 +30,7 @@ const claimed = (key: string, sinceMs = hour, overrides: Partial<Work> = {}) => 
 const submitted = (key: string, files: string[], sinceMs = hour, overrides: Partial<Work> = {}) => work(key, { stage: 'review', epoch: 1, submission: { epoch: 1, pr: 7 },
   lastAssignment: { owner: `${key}-worker`, epoch: 1, claimedAt: iso(-sinceMs) },
   candidate: candidateOf(key), observation: { candidate: candidateOf(key), files, at: iso(-60_000), merged: false, prState: 'open', checks: [], reviews: [] } as any, ...overrides });
-const candidateOf = (key: string) => ({ sha: key.toLowerCase().padEnd(40, 'f').replace(/[^0-9a-f]/g, 'e'), baseSha: 'b'.repeat(40), pr: 7, branch: `graphyard/${key.toLowerCase()}-1`, author: 'worker' });
+const candidateOf = (key: string) => ({ sha: key.toLowerCase().padEnd(40, 'f').replace(/[^0-9a-f]/g, 'e'), baseSha: 'b'.repeat(40), pr: 7, branch: `mainworks/${key.toLowerCase()}-1`, author: 'worker' });
 /** The same item with its pull request not observed open: the observation carries no pull-request state. */
 const notOpen = (item: Work) => ({ ...item, observation: { ...item.observation!, prState: undefined } }) as Work;
 /** Submitted, then sent back for rework: dispatchable again, a peer of the ready items rather than ahead of anything. */

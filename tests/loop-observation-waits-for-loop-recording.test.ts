@@ -19,18 +19,18 @@ const iso = (at: number) => new Date(at).toISOString();
 const sha = (seed: string) => seed.repeat(40).slice(0, 40);
 const filed = sha('a'), serving = sha('b'), mergeSha = sha('c');
 const proof = 'manual:post-deploy/github-budget-attention-row-clears', own = 'manual:github-budget-attention-row-clears-on-serving-release';
-const parent = { id: '11111111-1111-4111-8111-111111111111', key: 'GY-1700', stage: 'done', policy: { checks: [], review: true }, delivery: { mergeSha, mergedAt: iso(now - 50 * hour), deployment: { sha: filed, mergeSha, source: 'endpoint', observedAt: iso(now - 40 * hour), covers: 'descendant', at: iso(now - 40 * hour), observer: 'graphyard-master' } }, criteria: [{ id: 'AC-3', text: 'The github-budget row clears for 24h', proofs: [proof] }] } as unknown as Work;
+const parent = { id: '11111111-1111-4111-8111-111111111111', key: 'GY-1700', stage: 'done', policy: { checks: [], review: true }, delivery: { mergeSha, mergedAt: iso(now - 50 * hour), deployment: { sha: filed, mergeSha, source: 'endpoint', observedAt: iso(now - 40 * hour), covers: 'descendant', at: iso(now - 40 * hour), observer: 'mainworks-master' } }, criteria: [{ id: 'AC-3', text: 'The github-budget row clears for 24h', proofs: [proof] }] } as unknown as Work;
 const item = (n: number, extra: Partial<Work> = {}): Work => workFixture({
   id: `00000000-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`, key: `GY-${n}`, title: `Observation ${n}`, description: `Post-deploy follow-up: post-deploy:${parent.id}:AC-3:${proof}:${filed}\n\nowed`, type: 'chore', priority: 1, revision: 5,
   createdAt: iso(now - 40 * hour), updatedAt: iso(now - 30 * hour), stageEnteredAt: iso(now - 30 * hour), lastAssignment: null as never, sessions: [],
   criteria: [{ id: 'AC-1', text: 'The row clears and does not re-fire during 24h', proofs: [own] }], policy: { checks: ['test', 'typecheck'], review: true },
   observationWindow: { notBefore: iso(now - hour), basis: 'criterion-window', detail: 'the 24-hour live window ran' },
   gates: [{ name: 'ready', passed: true, reasons: [] }, { name: 'build', passed: false, reasons: ['Worker has not submitted implementation for this attempt'] }], ...extra });
-const reading = (extra: object = {}) => ({ id: 'r1', proof: own, trusted: true, result: 'pass', policyRevision: 1, sha: serving, baseSha: mergeSha, executed: 1, skipped: 0, at: iso(now - 600_000), producer: 'graphyard-master', reading: { detail: 'no github-budget row in 24h' }, ...extra });
+const reading = (extra: object = {}) => ({ id: 'r1', proof: own, trusted: true, result: 'pass', policyRevision: 1, sha: serving, baseSha: mergeSha, executed: 1, skipped: 0, at: iso(now - 600_000), producer: 'mainworks-master', reading: { detail: 'no github-budget row in 24h' }, ...extra });
 
 test('unit:loop-observation-waits-for-loop-recording — a due reading is a window wait on the loop, never an operator-proof escalation, for a ready item and for one left in build with an unsubmitted worker candidate', () => {
   const due = item(1724), windowed = item(1728, { observationWindow: { notBefore: iso(now + 6 * hour), basis: 'criterion-window', detail: 'later' } });
-  const inBuild = item(1725, { stage: 'build', epoch: 3, candidate: { pr: 1172, sha: sha('d'), baseSha: sha('e'), author: 'graphyard-cryptob1-graphyard[bot]', branch: 'graphyard/gy-1725-3', createdAt: iso(now - 5 * hour) } } as Partial<Work>);
+  const inBuild = item(1725, { stage: 'build', epoch: 3, candidate: { pr: 1172, sha: sha('d'), baseSha: sha('e'), author: 'mainworks-cryptob1-mainworks[bot]', branch: 'mainworks/gy-1725-3', createdAt: iso(now - 5 * hour) } } as Partial<Work>);
   const all = [parent, due, windowed, inBuild];
   for (const work of [due, inBuild]) {
     assert.equal(loopObservation(work, new Date(now), all)?.due, true);

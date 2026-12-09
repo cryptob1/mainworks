@@ -19,7 +19,7 @@ const retentionTest = fileURLToPath(new URL('./events-retention-bounded.test.ts'
  * (`the slowest statement took 2842 ms: DELETE FROM events WHERE seq = ANY($1::bigint[]) AND work_id IS NULL RETURNING s`).
  *
  * When `tests/events-retention-bounded.test.ts` runs on the shard's shared Postgres cluster
- * (`GRAPHYARD_TEST_DATABASE_URL`), sibling test files contending on shared_buffers, WAL,
+ * (`MAINWORKS_TEST_DATABASE_URL`), sibling test files contending on shared_buffers, WAL,
  * checkpoints, and autovacuum can stall a primary-key delete past the 2,000 ms statement bound it had before GY-4721.
  * This seam intercepts queries sent to the shared cluster's port and stalls the first bookkeeping
  * delete there by 2,100 ms without loading the host or touching `performance.now()`. When
@@ -71,7 +71,7 @@ async function runRetentionUnderSharedClusterSeam(sharedUrl: string) {
     const { stdout, stderr } = await execFileAsync(
       process.execPath,
       ['--import', pathToFileURL(seamPath).href, '--import', 'tsx', '--test', retentionTest],
-      { cwd: repoRoot, env: { ...childEnv, GRAPHYARD_TEST_DATABASE_URL: sharedUrl }, maxBuffer: 10 * 1024 * 1024 },
+      { cwd: repoRoot, env: { ...childEnv, MAINWORKS_TEST_DATABASE_URL: sharedUrl }, maxBuffer: 10 * 1024 * 1024 },
     );
     return { ok: true as const, output: stdout + stderr };
   } catch (error) {
@@ -84,7 +84,7 @@ async function runRetentionUnderSharedClusterSeam(sharedUrl: string) {
 // not serialize on shared WAL flushes under load.
 // GY-4312: throwaway warm clusters also disable autovacuum (so deleting 120,000+ rows mid-pass
 // cannot wake background autovacuum/autoanalyze workers on events), and events-retention-bounded
-// runs on its own dedicated warm cluster instead of the shard's shared GRAPHYARD_TEST_DATABASE_URL
+// runs on its own dedicated warm cluster instead of the shard's shared MAINWORKS_TEST_DATABASE_URL
 // cluster.
 test('unit:events-retention-bounded-pinned — throwaway warm clusters disable synchronous_commit, full_page_writes and autovacuum, and events-retention-bounded isolates itself from shared-cluster stalls and passes when VACUUM is slow, deciding on rows and statements rather than a statement duration', { timeout: 120_000 }, async () => {
   const client = new pg.Client({ connectionString: await databaseUrl('retention-commit-pin') });
@@ -102,7 +102,7 @@ test('unit:events-retention-bounded-pinned — throwaway warm clusters disable s
     await client.end();
   }
 
-  // Run events-retention-bounded.test.ts with GRAPHYARD_TEST_DATABASE_URL pointed at a shared
+  // Run events-retention-bounded.test.ts with MAINWORKS_TEST_DATABASE_URL pointed at a shared
   // cluster guarded by the stall seam: fails on the base tip (which queries the shared cluster and
   // hits the 2,100 ms delete stall), passes with dedicated-cluster isolation.
   const shared = await startPostgres();
@@ -111,7 +111,7 @@ test('unit:events-retention-bounded-pinned — throwaway warm clusters disable s
     assert.ok(result.ok, `events-retention-bounded failed when the shard shared cluster stalled:\n${result.output}`);
     assert.match(result.output, /\bpass 1\b/);
     assert.match(result.output, /\bfail 0\b/);
-    assert.match(result.output, /\[shared-cluster-seam\] sharedQueries=0 stalled=false vacuumStalled=true/, `events-retention-bounded must not share GRAPHYARD_TEST_DATABASE_URL:\n${result.output}`);
+    assert.match(result.output, /\[shared-cluster-seam\] sharedQueries=0 stalled=false vacuumStalled=true/, `events-retention-bounded must not share MAINWORKS_TEST_DATABASE_URL:\n${result.output}`);
   } finally {
     await shared.stop();
   }

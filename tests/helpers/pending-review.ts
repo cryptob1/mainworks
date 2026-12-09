@@ -20,7 +20,7 @@ export const launchLegacyReview: typeof launch = async (root, work, profile, age
   await rm(directory, { recursive: true, force: true });
   const config = await loadMasterConfig(root);
   const record = (await readReviewLedger(root)).reviews.find(entry => entry.id === result.review)!;
-  const created = JSON.parse(String(await deps!.run!('herdr', ['tab', 'create', '--cwd', result.checkout, '--label', `${work.key} review · ${result.agentName}`, `GH_CONFIG_DIR=${record.sessionDirectory}`, `GRAPHYARD_REVIEW=${work.key}@${result.sha}`, `GRAPHYARD_URL=${config.url}`])));
+  const created = JSON.parse(String(await deps!.run!('herdr', ['tab', 'create', '--cwd', result.checkout, '--label', `${work.key} review · ${result.agentName}`, `GH_CONFIG_DIR=${record.sessionDirectory}`, `MAINWORKS_REVIEW=${work.key}@${result.sha}`, `MAINWORKS_URL=${config.url}`])));
   const pane = created.result.root_pane.pane_id as string;
   await deps!.run!('herdr', ['agent', 'rename', pane, result.agentName]);
   await updateReviewLedger(root, ledger => {

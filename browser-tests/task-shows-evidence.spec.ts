@@ -15,7 +15,7 @@ const at = (minutesAgo: number) => new Date(fixtureNow - minutesAgo * 60_000).to
 const head = 'a'.repeat(40), base = 'b'.repeat(40), merge = 'c'.repeat(40), run = '11111111-2222-4333-8444-555555555555';
 const builder = 'claude-builder-7', slow = 'tests/remote-shards.test.ts';
 const output = `trial failed: ${slow}\n  ✓ a hot local host keeps its room (412 ms)\n  × a remote host with a hot reading gets no shard\n    a CPU sensor reads 96C, at or over 85C`;
-const candidate = { sha: head, baseSha: base, pr: 412, branch: 'graphyard/gy-3588-3', author: builder };
+const candidate = { sha: head, baseSha: base, pr: 412, branch: 'mainworks/gy-3588-3', author: builder };
 const item = {
   dependencies: [], scenarioRequirements: [], id: 'w-3588', key: 'GY-3588', title: 'Trials stop running one test group at a time when hot',
   why: 'A hot reading made every trial slow.', description: 'The launcher already waits on heat per container.', type: 'feature', priority: 1,
@@ -39,9 +39,9 @@ const timings = { releasedAt: at(41), checkout: '/srv/mainworks/checkout', trial
 const files = [{ path: 'src/merge-writer/remote-shards.ts', additions: 9, deletions: 4 }, { path: slow, additions: 77, deletions: 0 }, { path: 'e2e/cases/verification-uses-remote-hosts.json', additions: 0, deletions: 27 }];
 const patch = '@@ -1,2 +1,3 @@\n-const usable = host => underHeatLimit(host.reading);\n+// This machine\'s launcher already waits on heat per container.\n+const usable = host => host === hosts[0] || underHeatLimit(host.reading);';
 const events = [
-  { seq: 3, kind: 'message', actor: 'graphyard-master-project', created_at: at(35), payload: { details: { text: 'Keep the local host in placement.' } } },
+  { seq: 3, kind: 'message', actor: 'mainworks-master-project', created_at: at(35), payload: { details: { text: 'Keep the local host in placement.' } } },
   { seq: 2, kind: 'claim', actor: builder, created_at: at(41), payload: {} },
-  { seq: 1, kind: 'ready', actor: 'graphyard-master-project', created_at: at(41), payload: { details: { reason: 'Hotfix for the trial bottleneck' } } },
+  { seq: 1, kind: 'ready', actor: 'mainworks-master-project', created_at: at(41), payload: { details: { reason: 'Hotfix for the trial bottleneck' } } },
 ];
 
 async function open(page: Page, width: number, task: typeof item = item, trialTimings: Omit<typeof timings, 'trial'> & { trial: typeof timings.trial | null } = timings) {
@@ -135,9 +135,12 @@ for (const width of [1280, 390]) {
     await expect(session.locator('.live-run-state')).toHaveText(/following the output/);
     await expect(session.locator('input, textarea, [contenteditable]')).toHaveCount(0);
     await terminal.click();
-    await page.keyboard.type('rm -rf /\n');
+    // GY-5520: the output is not a field, so keys reach the page's own keys; since GY-5360 a bare '/' opens Work search,
+    // so the typed command holds no page key and the Task page stays open.
+    await page.keyboard.type('rm -rf ~\n');
     await page.waitForTimeout(500);
     expect(writes, 'typing into the live session sends nothing').toEqual([]);
+    await expect(task).toBeVisible();
     // Its saved output once the session has ended.
     end();
     await expect(session.locator('.live-run-state')).toHaveText(/the run has ended/, { timeout: 15_000 });
@@ -171,7 +174,7 @@ for (const width of [1280, 390]) {
     // The end of Technical details: follow the log, check the branch out.
     await details.locator('details.more-details > summary').click();
     const footer = task.locator('.task-commands');
-    await expect(footer.locator('code')).toHaveText([`tail -f .graphyard/worker-runs/${run}/log.jsonl`, 'git fetch origin graphyard/gy-3588-3 && git checkout FETCH_HEAD']);
+    await expect(footer.locator('code')).toHaveText([`tail -f .mainworks/worker-runs/${run}/log.jsonl`, 'git fetch origin mainworks/gy-3588-3 && git checkout FETCH_HEAD']);
     await expect(footer).toBeVisible();
     expect(await noSideScroll(page)).toBe(true);
     expect(writes).toEqual([]);
@@ -263,6 +266,6 @@ test('e2e:task-shows-evidence — a change the control plane observed itself is 
   const task = page.locator('article.item-page');
   await expect(task.locator('.task-header').getByRole('link', { name: new RegExp(`${head.slice(0, 8)}, open commit for GY-3588 in GitHub`) })).toHaveAttribute('href', `https://github.com/fixture/repository/commit/${head}`);
   await expect(task.locator('.task-header').getByRole('link', { name: /PR #/ })).toHaveCount(0);
-  await expect(task.locator('.task-commands code')).toHaveText([`tail -f .graphyard/worker-runs/${run}/log.jsonl`, `git -C /srv/mainworks/checkout worktree add /tmp/GY-3588 ${head}`]);
+  await expect(task.locator('.task-commands code')).toHaveText([`tail -f .mainworks/worker-runs/${run}/log.jsonl`, `git -C /srv/mainworks/checkout worktree add /tmp/GY-3588 ${head}`]);
   expect(await noSideScroll(page)).toBe(true);
 });

@@ -35,9 +35,9 @@ useTestStore('dispatch_state_saves', { principals: [operator, worker, coordinato
   const { url } = ctx;
   const credentialFile = await dispatchTokenFile('dispatch-state-saves', token);
   config = dispatchMasterConfig({
-    url, credentialFile, cliPath: '/outside/graphyard.mjs', githubAppId: 15368, hostId: 'host-1', masterAgentName: 'm', herdrWorkspace: 'wF',
+    url, credentialFile, cliPath: '/outside/mainworks.mjs', githubAppId: 15368, hostId: 'host-1', masterAgentName: 'm', herdrWorkspace: 'wF',
     workers: [dispatchWorkerProfile('claude-worker', { principal: worker.id, agentName: 'work-claude', kind: 'claude', credentialFile: '/outside/worker.token' })],
-    reviewer: { appId: 4242, installationId: 99, slug: 'graphyard-reviewer', credentialFile: '/outside/reviewer.json', boundAt: '2026-09-01T00:00:00.000Z' },
+    reviewer: { appId: 4242, installationId: 99, slug: 'mainworks-reviewer', credentialFile: '/outside/reviewer.json', boundAt: '2026-09-01T00:00:00.000Z' },
     reviewers: [{ name: 'claude-reviewer', agentName: 'review-claude', kind: 'claude', approvals: 'auto', concurrency: 1 }],
     run: { reviewerProfile: 'claude-reviewer' },
   });

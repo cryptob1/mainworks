@@ -76,7 +76,7 @@ try {
         return route.abort('blockedbyclient');
       });
       const tab = await context.newPage();
-      await tab.addInitScript(value => { localStorage.setItem('graphyard.theme', 'daylight'); localStorage.setItem('graphyard-token', value); }, token);
+      await tab.addInitScript(value => { localStorage.setItem('mainworks.theme', 'daylight'); localStorage.setItem('mainworks-token', value); }, token);
       await tab.goto(`${url}/#${page}`);
       // The QA walk waits once per page; a page already seen stuck is not waited on again at the next width.
       const stuck = defects.some(seen => seen.route === page && seen.symptom === 'stuck_loading');

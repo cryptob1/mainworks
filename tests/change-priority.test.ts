@@ -10,7 +10,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { intentCommand } from '../src/cli/master/intent.js';
 import type { MasterSession } from '../src/cli/master/session.js';
 
-const cli = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const cli = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const fields = { type: 'chore', priority: 3, why: 'w', simplest: 's', criteria: [{ id: 'AC-1', text: 'Priority works', proofs: ['e2e:change-priority'] }] };
 
 test('change-priority: authenticated roles, validation, audit, CLI and next dispatch', async () => {
@@ -46,7 +46,7 @@ test('change-priority: authenticated roles, validation, audit, CLI and next disp
     const legacy = await f.ok('work', { ...fields, title: 'Existing P4', priority: 4 });
     assert.equal((await f.store.workDocument(legacy.id))!.priority, 4);
     const directory = await temporaryDirectory('priority-cli');
-    const env: NodeJS.ProcessEnv = { ...process.env, GRAPHYARD_URL: f.url, GRAPHYARD_TOKEN: f.tokens.operator }; delete env.GRAPHYARD_TOKEN_FILE;
+    const env: NodeJS.ProcessEnv = { ...process.env, MAINWORKS_URL: f.url, MAINWORKS_TOKEN: f.tokens.operator }; delete env.MAINWORKS_TOKEN_FILE;
     const output = await promisify(execFile)(process.execPath, [cli, 'priority', later.key, '1', 'CLI caller reason'], { cwd: directory, env });
     assert.equal(JSON.parse(output.stdout).priority, 1);
     await assert.rejects(promisify(execFile)(process.execPath, [cli, 'priority', later.key, '0'], { cwd: directory, env }));

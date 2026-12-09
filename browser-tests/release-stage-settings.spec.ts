@@ -22,11 +22,11 @@ const noSideScroll = (page: Page) => page.evaluate(() => document.scrollingEleme
 test('e2e:release-stage-settings — Settings › Release sets up a test stage from an empty project, shows test, live and what waits, and one Approve takes the commit live, at 1280 and 390 px', async ({ browser }) => {
   test.setTimeout(120_000);
   const site = await temporaryDirectory('release-stage-site');
-  await symlink(process.env.GRAPHYARD_BROWSER_DIST!, join(site, 'dist'));
+  await symlink(process.env.MAINWORKS_BROWSER_DIST!, join(site, 'dist'));
   const stages = await temporaryDirectory('release-stage-stages', site);
-  const command = (stage: string) => `echo "${stage} $GRAPHYARD_CANDIDATE_SHA" >> "$STAGES/log"; echo "$GRAPHYARD_CANDIDATE_SHA" > "$STAGES/${stage}"`;
+  const command = (stage: string) => `echo "${stage} $MAINWORKS_CANDIDATE_SHA" >> "$STAGES/log"; echo "$MAINWORKS_CANDIDATE_SHA" > "$STAGES/${stage}"`;
   const repo = await gitRepo({ label: 'release-stage-repo', origin: true,
-    files: { 'graphyard.json': JSON.stringify({ delivery: { deploy: { adapter: 'command', uat: command('uat'), production: command('production') } } }) } });
+    files: { 'mainworks.json': JSON.stringify({ delivery: { deploy: { adapter: 'command', uat: command('uat'), production: command('production') } } }) } });
   const install = await temporaryDirectory('release-stage-install', site);
   await writeFile(deployEnvFile(install), `STAGES=${stages}\n`); await chmod(deployEnvFile(install), 0o600);
   const app = await listen(createServer((req, res) => {

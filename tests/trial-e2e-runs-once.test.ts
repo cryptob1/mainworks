@@ -52,7 +52,7 @@ async function makeFixtureRepo(label: string, eventsFile: string) {
       scripts: { build: 'sh scripts/build.mjs', test: 'sh scripts/tests.mjs' },
     }),
     'package-lock.json': lockText,
-    'graphyard.json': mergeGateConfigFixture([
+    'mainworks.json': mergeGateConfigFixture([
       { check: 'browser-tests/', command: 'sh scripts/browser.mjs' }, { check: 'test', command: 'sh scripts/tests.mjs', selection: { command: 'sh scripts/select.mjs' } },
     ], { top: { e2e: { serve: { command: 'node -e "setInterval(() => {}, 1e6)"', url: 'http://127.0.0.1:1', readySeconds: 5 } } } }),
     'e2e/cases/smoke.json': JSON.stringify({
@@ -112,7 +112,7 @@ const readEvents = async (eventsFile: string) =>
 before(async () => {
   hosts = await shardHosts('trial-e2e-runs-once', ['host-a'], preseededWarmImages());
   await seedHostBins(hosts, ['host-a'], preseededWarmImages());
-  restoreEnv = patchEnv({ GRAPHYARD_TRIAL_IMAGE: image, GRAPHYARD_VERIFICATION_POLL_MS: '15' });
+  restoreEnv = patchEnv({ MAINWORKS_TRIAL_IMAGE: image, MAINWORKS_VERIFICATION_POLL_MS: '15' });
 });
 
 after(() => restoreEnv?.());
@@ -128,7 +128,7 @@ describe('trial-e2e-runs-once', () => {
     const steps: string[] = [];
 
     const run: ChildRun = async (command, args, options) => {
-      const env = { ...process.env, ...options?.env, PATH: `${hosts.bin}:${process.env.PATH}`, ...(command === 'sh' ? { GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' } : {}) };
+      const env = { ...process.env, ...options?.env, PATH: `${hosts.bin}:${process.env.PATH}`, ...(command === 'sh' ? { MAINWORKS_PROBE_SAMPLE_SECONDS: '0' } : {}) };
       // Simulate the build host dropping right after e2e finishes (on the next remote step).
       if (e2eCompleted && !droppedOnce && command === 'sh' && args[0] === '-c' && /run-e2e /.test(args[1] ?? '')) {
         droppedOnce = true;
@@ -196,7 +196,7 @@ describe('trial-e2e-runs-once', () => {
     const steps: string[] = [];
 
     const run: ChildRun = async (command, args, options) => {
-      const env = { ...process.env, ...options?.env, PATH: `${hosts.bin}:${process.env.PATH}`, ...(command === 'sh' ? { GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' } : {}) };
+      const env = { ...process.env, ...options?.env, PATH: `${hosts.bin}:${process.env.PATH}`, ...(command === 'sh' ? { MAINWORKS_PROBE_SAMPLE_SECONDS: '0' } : {}) };
       if (command === 'ssh' && args.includes('-fNM')) {
         masterOpens++;
         return defaultChildRun(command, args, { ...options, env });

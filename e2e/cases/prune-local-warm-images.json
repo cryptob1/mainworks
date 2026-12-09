@@ -1,7 +1,7 @@
 {
   "id": "prune-local-warm-images",
-  "title": "One loop reclaim leaves only the kept warm images and master status shows the graphyard-warm total drop",
-  "description": "With several stale graphyard-warm images present, runs the loop's leftovers sweep once and checks that only the current trial image's warm images and the two newest stay, and that master status diskHeadroom shows the graphyard-warm total drop (GY-3745).",
+  "title": "One loop reclaim leaves only the kept warm images and master status shows the mainworks-warm total drop",
+  "description": "With several stale mainworks-warm images present, runs the loop's leftovers sweep once and checks that only the current trial image's warm images and the two newest stay, and that master status diskHeadroom shows the mainworks-warm total drop (GY-3745).",
   "target": "any",
   "required": false,
   "steps": [

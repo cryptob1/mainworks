@@ -11,7 +11,7 @@ import { runHasLog, workerRunsDirectory } from '../src/headless-session.js';
 async function workerRun(root: string, kind: string) {
   const id = randomUUID(), directory = join(workerRunsDirectory(root), id);
   await mkdir(directory, { recursive: true });
-  await writeFile(join(directory, 'session.json'), JSON.stringify({ id, name: 'graphyard-opencode-1', work: 'GY-4973', epoch: 1, principal: 'graphyard-opencode-1',
+  await writeFile(join(directory, 'session.json'), JSON.stringify({ id, name: 'mainworks-opencode-1', work: 'GY-4973', epoch: 1, principal: 'mainworks-opencode-1',
     account: `${kind}-b`, kind, subject: 'GY-4973: a Builder task', startedAt: new Date().toISOString() }));
   return id;
 }

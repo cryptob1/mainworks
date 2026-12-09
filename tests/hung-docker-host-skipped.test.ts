@@ -19,7 +19,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { until } from './helpers/until.js';
 
 // GY-4884: a build machine whose Docker hangs costs one detection, not a 30-minute trial each time. Every
-// Docker call the real graphyard-host-shim makes runs under a timeout; one that times out makes the probe say
+// Docker call the real mainworks-host-shim makes runs under a timeout; one that times out makes the probe say
 // "Docker not answering", so no shard or builder goes there until a later probe answers. A helper whose ssh
 // session ends exits with everything it started. Only Docker is a stand-in; `hang` in its state makes every
 // call but `info` sleep, `hang-all` makes `info` sleep too.
@@ -32,7 +32,7 @@ let hosts: ShardHostsFixture;
 before(async () => {
   hosts = await shardHosts('hung-docker-host-skipped', ['box', 'ok']);
   process.env.PATH = `${hosts.bin}:${process.env.PATH}`;
-  process.env.GRAPHYARD_PROBE_SAMPLE_SECONDS = '0';
+  process.env.MAINWORKS_PROBE_SAMPLE_SECONDS = '0';
   const bin = join(hosts.root, 'hosts', 'box', 'bin'), state = hosts.state('box');
   await rename(join(bin, 'docker'), join(bin, 'docker-real'));
   await writeFile(join(bin, 'docker'), `#!/bin/sh
@@ -52,14 +52,14 @@ const readings = async () => {
   const at = Date.now(), read = await readShardHosts([box, ok], defaultChildRun, 2);
   return { box: read.find(entry => entry.name === box)!, ok: read.find(entry => entry.name === ok)!, ms: Date.now() - at };
 };
-const hungMarker = () => join(hosts.home('box'), '.graphyard', 'docker-hung');
+const hungMarker = () => join(hosts.home('box'), '.mainworks', 'docker-hung');
 
 test(`${proof} — a timed-out helper Docker call marks the host; the probe reports it down within the timeout, no shard or builder goes there, status says so in one line, and a later answering probe readmits it`, { timeout: 90_000 }, async () => {
   assert.equal((await readings()).box.away, false, 'the build machine starts ready');
 
   await hang('hang');
   const at = Date.now();
-  const call = spawnSync('ssh', [box, checkReceive], { encoding: 'utf8', env: { ...process.env, GRAPHYARD_DOCKER_SECONDS: '2' }, timeout: 60_000 });
+  const call = spawnSync('ssh', [box, checkReceive], { encoding: 'utf8', env: { ...process.env, MAINWORKS_DOCKER_SECONDS: '2' }, timeout: 60_000 });
   assert.ok(Date.now() - at < 20_000, `the helper's hung Docker calls ended within their timeout (took ${Date.now() - at} ms)`);
   assert.equal(call.stdout.trim(), 'need-image', call.stderr);
   assert.equal(existsSync(hungMarker()), true, 'the timed-out call left the not-answering mark');
@@ -129,7 +129,7 @@ test(`${proof} — a helper process exits when its ssh session ends, leaving no 
   await mkdir(bin, { recursive: true });
   const path = process.env.PATH;
   process.env.PATH = path!.replace(`${hosts.bin}:`, '');
-  const server = await sshdHost(join(hosts.root, 'session'), hosts.shim, hosts.home('box'), join(hosts.root, 'hosts', 'box', 'bin'), bin, { GRAPHYARD_DOCKER_SECONDS: '600', HUNG_DOCKER_FIXTURE: tag });
+  const server = await sshdHost(join(hosts.root, 'session'), hosts.shim, hosts.home('box'), join(hosts.root, 'hosts', 'box', 'bin'), bin, { MAINWORKS_DOCKER_SECONDS: '600', HUNG_DOCKER_FIXTURE: tag });
   process.env.PATH = path;
   await hang('hang');
   try {

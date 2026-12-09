@@ -27,7 +27,7 @@ async function catalogRepo(label: string) {
     label,
     files: {
       'package.json': JSON.stringify({ name: label, type: 'module', scripts: { test: 'node --eval 0' } }),
-      'graphyard.json': mergeGateConfigFixture([
+      'mainworks.json': mergeGateConfigFixture([
         { check: 'test', command: 'node --import tsx tests/helpers/run-tests.ts', selection: { command: 'node scripts/select.mjs' } },
       ], { top: { e2e: { serve: { command: 'node serve.js', url: 'http://127.0.0.1:4391', readySeconds: 10 } } } }),
       'e2e/cases/smoke.json': smokeCase,

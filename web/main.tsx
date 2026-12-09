@@ -7,7 +7,7 @@ import './style.css';
 import './components/top-bar.css';
 import type { IntegrationJob } from '../src/coordination';
 import type { Dashboard } from './pages/dashboard';
-import { MainPage, allRouteIds, oldRouteRedirects, redirects, resolveViewId, route } from './pages';
+import { MainPage, allRouteIds, oldRouteRedirects, redirects, resolveViewId, route, workGoalFromUrl, workUrl } from './pages';
 import type { WorkFilter } from './pages/work';
 import PageHeader, { MainNav, MainTopBar } from './components/top-bar';
 import { useFeatures } from './features';
@@ -66,15 +66,43 @@ function App() {
   const [error, setError] = useState('');
   const [connected, setConnected] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
-  // GY-3600: the address names the page and the Work filter; the old Now and Shipped routes open Work filtered.
+  // GY-3600, GY-5361: the address names the page, Work status filter and milestone/goal filter; old Now and Shipped routes open Work filtered.
   const [view, setView] = useState(() => resolveViewId(initialView([...allRouteIds, ...Object.keys(redirects)])));
   const [filter, keepFilter] = useState<WorkFilter | null>(() => route(location.hash || '#work', location.search).filter);
-  const setFilter = (next: WorkFilter | null) => {
-    const search = new URLSearchParams(location.search); if (next) search.set('filter', next); else search.delete('filter');
-    history.replaceState(null, '', `${location.pathname}${search.size ? `?${search}` : ''}#work`); keepFilter(next);
-  };
+  const [goalFilter, keepGoalFilter] = useState<string | null>(() => workGoalFromUrl(location.hash || '#work', location.search));
+  const filterRef = useRef(filter); filterRef.current = filter;
+  const goalFilterRef = useRef(goalFilter); goalFilterRef.current = goalFilter;
+  const setFilter = useCallback((next: WorkFilter | null) => {
+    filterRef.current = next;
+    history.replaceState(null, '', workUrl(location.pathname, location.search, next, goalFilterRef.current));
+    keepFilter(next);
+  }, []);
+  const setGoalFilter = useCallback((next: string | null) => {
+    goalFilterRef.current = next;
+    history.replaceState(null, '', workUrl(location.pathname, location.search, filterRef.current, next));
+    keepGoalFilter(next);
+  }, []);
   useEffect(() => { if (/^#(now|shipped)$/.test(location.hash)) setFilter(filter); }, []);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, keepSelected] = useState<string | null>(null);
+  const selectedRef = useRef(selected); selectedRef.current = selected;
+  const workRef = useRef<Work[]>([]);
+  const returnUrl = useRef<string | null>(null);
+  const returnScroll = useRef(0);
+  const setSelected = useCallback((next: string | null) => {
+    if (next && !selectedRef.current) {
+      returnScroll.current = typeof window !== 'undefined' ? window.scrollY : 0;
+      returnUrl.current = typeof location !== 'undefined' ? `${location.pathname}${location.search}${location.hash}` : null;
+      const found = workRef.current.find(w => w.id === next);
+      if (found && typeof history !== 'undefined' && typeof location !== 'undefined' && location.hash !== `#${found.key}`) {
+        history.pushState({ fromWork: true }, '', `${location.pathname}${location.search}#${found.key}`);
+      }
+    } else if (!next && selectedRef.current) {
+      if (returnUrl.current && typeof history !== 'undefined' && typeof location !== 'undefined' && itemLink(location.hash)) {
+        history.replaceState(null, '', returnUrl.current);
+      }
+    }
+    keepSelected(next);
+  }, []);
   const [events, setEvents] = useState<any[]>([]);
   // The New work item dialog is open while this holds the goal its item files under ('' for none); GY-5393.
   const [creation, setCreation] = useState<string | null>(null);
@@ -87,7 +115,7 @@ function App() {
   const [palette, setPalette] = useState(false);
   // Keep api stable per token so page load effects (Fleet, Slack, Setup) do not restart and discard in-flight reads on every 5 s poll (GY-4482).
   const api = useCallback(async (path: string, data?: unknown, signal?: AbortSignal) => {
-    const response = await fetch(`/api/${path}`, { method: data === undefined ? 'GET' : 'POST', headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), 'X-Graphyard-View': 'dashboard', 'X-Graphyard-Day-Start': String(new Date().setHours(0, 0, 0, 0)), 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey() }, body: data === undefined ? undefined : JSON.stringify(data), signal });
+    const response = await fetch(`/api/${path}`, { method: data === undefined ? 'GET' : 'POST', headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), 'X-Mainworks-View': 'dashboard', 'X-Mainworks-Day-Start': String(new Date().setHours(0, 0, 0, 0)), 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey() }, body: data === undefined ? undefined : JSON.stringify(data), signal });
     const body = await response.json(); if (!response.ok) throw Object.assign(new Error(!token && response.status === 401 ? SIGN_IN_NEEDED : body.error + (body.issues ? `: ${body.issues.map((i: any) => i.message).join(', ')}` : '')), { status: response.status }); return body;
   }, [token]);
   async function signOut() {
@@ -101,7 +129,7 @@ function App() {
   }
   /** Drop this browser's stored session and return to the sign-in page, without asking the server. */
   function forget() {
-    sessionEpoch.current++; snapshotCursor.current = ''; setSigningIn(true); setBusy(false); sessionStorage.removeItem(HUMAN_SESSION_KEY); localStorage.removeItem(HUMAN_SESSION_KEY); setToken(''); setDraftToken(''); setStatus(null); setOpened(false); setAwaitingStatus(false); setBoard(null); setCounts(undefined); setWork([]); setJobs([]); setView(route(location.hash, location.search).view ?? 'map'); setEditingRequirements(false); setObservedAt(Number.NaN); setSelected(null); setEvents([]); setCreation(null); setDelegating(false); setConnected(false); setLastUpdated(null); setError('');
+    sessionEpoch.current++; snapshotCursor.current = ''; setSigningIn(true); setBusy(false); sessionStorage.removeItem(HUMAN_SESSION_KEY); localStorage.removeItem(HUMAN_SESSION_KEY); setToken(''); setDraftToken(''); setStatus(null); setOpened(false); setAwaitingStatus(false); setBoard(null); setCounts(undefined); setWork([]); setJobs([]); setView(route(location.hash, location.search).view ?? 'map'); keepGoalFilter(null); setEditingRequirements(false); setObservedAt(Number.NaN); keepSelected(null); setEvents([]); setCreation(null); setDelegating(false); setConnected(false); setLastUpdated(null); setError('');
   }
   /**
    * The dashboard's first read: the open snapshot and the board together, whose answer opens the page (GY-5423).
@@ -109,7 +137,7 @@ function App() {
    * page once the status read accepts the token instead; its poll reads the snapshot once startup completes.
    */
   async function firstLoad(signal: AbortSignal) {
-    const epoch = sessionEpoch.current, headers = { ...(token ? { Authorization: `Bearer ${token}` } : {}), 'X-Graphyard-View': 'dashboard', 'X-Graphyard-Day-Start': String(new Date().setHours(0, 0, 0, 0)) };
+    const epoch = sessionEpoch.current, headers = { ...(token ? { Authorization: `Bearer ${token}` } : {}), 'X-Mainworks-View': 'dashboard', 'X-Mainworks-Day-Start': String(new Date().setHours(0, 0, 0, 0)) };
     const [response, served] = await Promise.all([
       fetch('/api/work-snapshot', { headers, signal }),
       fetch('/api/board', { headers, signal }).then(r => r.ok ? r.json() : null, () => null),
@@ -130,7 +158,7 @@ function App() {
       const version = refreshVersion.current;
       try {
         const read = async (path: string) => {
-          const response = await fetch(`/api/${path}`, { headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), 'X-Graphyard-View': 'dashboard', 'X-Graphyard-Day-Start': String(new Date().setHours(0, 0, 0, 0)) }, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) });
+          const response = await fetch(`/api/${path}`, { headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), 'X-Mainworks-View': 'dashboard', 'X-Mainworks-Day-Start': String(new Date().setHours(0, 0, 0, 0)) }, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) });
           // GY-4072: only the server saying the session ended drops it; a refusal shows its reason, anything else reconnects.
           if (await endedSession(response)) throw Object.assign(new Error(SESSION_ENDED), { unauthorized: true });
           // GY-5349: a browser holding no token that the server now refuses (requireBrowserToken turned on) is asked to sign in.
@@ -164,11 +192,20 @@ function App() {
   // GY-5269: the page reports its own faults (web/beacon.ts) from the page it shows and the commit it runs.
   useEffect(() => { faultPage(selected ? 'item' : view); }, [view, selected]);
   useEffect(() => { faultVersion(status?.build?.commit); }, [status?.build?.commit]);
-  useEffect(() => { setEvents([]); setEditingRequirements(false); window.scrollTo?.(0, 0); }, [selected, token]);
+  const prevSelected = useRef<string | null>(null);
+  useEffect(() => {
+    setEvents([]); setEditingRequirements(false);
+    if (selected) window.scrollTo?.(0, 0);
+    else if (prevSelected.current) {
+      const y = returnScroll.current;
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => window.scrollTo?.(0, y));
+      else window.scrollTo?.(0, y);
+    }
+    prevSelected.current = selected;
+  }, [selected, token]);
   // GY-5243: every page opens from its top, however far down the last one was scrolled, so the side menu starts at the top bar.
-  useEffect(() => { window.scrollTo?.(0, 0); }, [view]);
+  useEffect(() => { returnScroll.current = 0; window.scrollTo?.(0, 0); }, [view]);
   // A read answered while the same item is still open is kept even when a work poll re-ran the effect meanwhile, so a later failed read never leaves history empty.
-  const selectedRef = useRef(selected); selectedRef.current = selected;
   useEffect(() => { const epoch = sessionEpoch.current, current = () => selectedRef.current === selected && epoch === sessionEpoch.current; if (selected) void api(`events?work=${selected}&payload=details`).then((rows: any[]) => { if (current()) setEvents(rows.map(row => 'details' in row ? (({ details, ...rest }) => ({ ...rest, payload: { details } }))(row) : row)); }).catch(e => { if (current()) setError(e.message); }); }, [selected, work]);
   // Read newly delivered rows only after the open snapshot reports a delivery during this visit.
   const visitStart = useRef<string | null>(null), [recentDeliveries, setRecentDeliveries] = useState<Work[]>([]);
@@ -210,9 +247,17 @@ function App() {
         if (oldRouteRedirects[page] && page !== 'settings') {
           history.replaceState(null, '', `${location.pathname}${location.search}#${target}${location.hash.startsWith(`#${page}/`) ? location.hash.slice(1 + page.length) : ''}`);
         }
-        setSelected(null);
+        keepSelected(null);
         setView(target);
-        if (target === 'work') setFilter(route(location.hash, location.search).filter ?? (redirects[page] ?? null));
+        if (target === 'work') {
+          const nextFilter = route(location.hash, location.search).filter ?? (redirects[page] ?? null);
+          const nextGoal = workGoalFromUrl(location.hash, location.search);
+          filterRef.current = nextFilter;
+          goalFilterRef.current = nextGoal;
+          keepFilter(nextFilter);
+          keepGoalFilter(nextGoal);
+          if (redirects[page]) history.replaceState(null, '', workUrl(location.pathname, location.search, nextFilter, nextGoal));
+        }
       }
     };
     addEventListener('hashchange', follow);
@@ -295,10 +340,11 @@ function App() {
     });
   }, [historyRead, needsHistory, connected, api, counts?.delivered, counts?.closed, selected, selected ? observedAt : null, historyTick]);
   const pageWork = selected && historical.length ? historical : [...work, ...historical.filter(w => !work.some(o => o.id === w.id))];
+  workRef.current = pageWork;
   const item = useOpenedWork(work, selected, token, api, sessionEpoch, setError, observedAt);
   async function action(id: string, command: string, data: unknown = {}) { const epoch = sessionEpoch.current; setBusy(true); try { await api(`work/${id}/${command}`, data); if (epoch !== sessionEpoch.current) return; await refresh(epoch); } catch (e) { if (epoch === sessionEpoch.current) setError((e as Error).message); } finally { if (epoch === sessionEpoch.current) setBusy(false); } }
   const { features, operatorAgents, operatorAgentsError } = useFeatures(token, !!status, api, status?.actor?.role === 'admin', work.some(w => w.scenarioRequirements?.length > 0));
-  const dashboard: Dashboard = { token, work: pageWork, counts, board, status, error, connected, lastUpdated, view, setView, filter, setFilter, selected, setSelected,
+  const dashboard: Dashboard = { token, work: pageWork, counts, board, status, error, connected, lastUpdated, view, setView, filter, setFilter, goalFilter, setGoalFilter, selected, setSelected,
     creating: creation !== null, setCreating: (open: boolean, goal?: string) => setCreation(open ? goal ?? '' : null), creatingGoal: creation ?? '', delegating, setDelegating, busy, setBusy, observedAt, jobs, query, setQuery, operatorAgents, operatorAgentsError, features, events, editingRequirements, setEditingRequirements, sessionEpoch, api, refresh, action, setError, signOut };
   if (!opened) return <LoginPage install={install} signingIn={signingIn} setSigningIn={setSigningIn} token={token} error={error} signOut={signOut} forget={forget} setError={setError} sessionEpoch={sessionEpoch} setToken={setToken} draftToken={draftToken} setDraftToken={setDraftToken} host={location.host} onOpened={firstLoad} onStatus={setStatus}/>;
   // One page at a time: one Mainworks top bar across every page; an open item replaces the page it was opened from, and "← Back" returns to it.

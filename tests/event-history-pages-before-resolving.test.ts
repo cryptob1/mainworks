@@ -11,7 +11,7 @@ import { eventHistorySql, parseEventHistoryQuery, readEventHistory, routineSumma
 import { listen } from './helpers/http-server.js';
 import { api } from './helpers/api.js';
 
-// GY-3761: the history page resolved every candidate row's payload (graphyard_event_work) before
+// GY-3761: the history page resolved every candidate row's payload (mainworks_event_work) before
 // it applied its limit, so on a real ledger it ran for minutes and loaded the database while
 // failing. It now selects the page's seq values first and resolves payloads for those rows only.
 const adminToken = `operator-${'a'.repeat(32)}`;
@@ -23,7 +23,7 @@ const get = (path: string) => api(url, adminToken, path, { signal: AbortSignal.t
 before(async () => {
   const connection = await databaseUrl('event-history-pages');
   store = new Store(connection); await store.init();
-  // One connection that counts plpgsql calls, so a read's graphyard_event_work calls can be read back.
+  // One connection that counts plpgsql calls, so a read's mainworks_event_work calls can be read back.
   counted = new pg.Pool({ connectionString: connection, max: 1, options: '-c track_functions=pl' }); counted.on('error', () => {});
   const engine = new Engine(store, 120, 'owner/project'); engine.gitRunner = null;
   ({ url, close } = await listen(server(engine, [{ id: 'operator', role: 'admin', sessionKind: 'human', token: adminToken }])));
@@ -50,12 +50,12 @@ before(async () => {
 
 after(async () => { await close?.(); await counted?.end(); await store?.close(); });
 
-/** graphyard_event_work calls one read makes, from the counting connection's own function statistics. */
+/** mainworks_event_work calls one read makes, from the counting connection's own function statistics. */
 async function calls(params: Record<string, string>) {
   const total = async () => {
     await counted.query('SELECT pg_stat_force_next_flush()');
     await counted.query('SELECT pg_stat_clear_snapshot()');
-    return Number((await counted.query(`SELECT coalesce(sum(calls), 0) AS calls FROM pg_stat_user_functions WHERE funcname='graphyard_event_work'`)).rows[0].calls);
+    return Number((await counted.query(`SELECT coalesce(sum(calls), 0) AS calls FROM pg_stat_user_functions WHERE funcname='mainworks_event_work'`)).rows[0].calls);
   };
   const before = await total();
   const query = parseEventHistoryQuery(new URLSearchParams(params));
@@ -72,7 +72,7 @@ test('integration:event-history-pages-before-resolving — a history page resolv
     { work: id, payload: 'full', order: 'asc' }]) {
     const read = await calls(params);
     assert.equal(read.page.events.length, read.limit, JSON.stringify(params));
-    assert.ok(read.calls <= read.limit + 1, `${JSON.stringify(params)}: graphyard_event_work ran ${read.calls} times for a page of ${read.limit}`);
+    assert.ok(read.calls <= read.limit + 1, `${JSON.stringify(params)}: mainworks_event_work ran ${read.calls} times for a page of ${read.limit}`);
     assert.ok(read.page.events.every(row => !('work' in params) || row.payload?.work), JSON.stringify(params));
     // The page's keys come from an index, and its rows are those of the plain statement that resolves before it limits.
     const page = eventHistorySql(parseEventHistoryQuery(new URLSearchParams(params)));

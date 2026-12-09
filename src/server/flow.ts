@@ -66,7 +66,7 @@ const onboardingItemSql = `(COALESCE(w.document->>'title' = 'Add Mainworks onboa
  * merge, plus minutes from onboarding finishing (the onboarding change's merge, else connection) to
  * the first merged item that is not the onboarding change.
  */
-export const onboardingSql = `SELECT LEAST((SELECT min(applied_at) FROM graphyard_schema),
+export const onboardingSql = `SELECT LEAST((SELECT min(applied_at) FROM mainworks_schema),
   (SELECT (w.document->>'createdAt')::timestamptz FROM work_index i JOIN work_items w ON w.id = i.id ORDER BY i.number LIMIT 1)) AS connected_at,
   (SELECT min(merged_at) FROM work_index) AS merged_at,
   (SELECT i.merged_at FROM work_index i JOIN work_items w ON w.id = i.id WHERE i.merged_at IS NOT NULL AND ${onboardingItemSql} ORDER BY i.merged_at ASC LIMIT 1) AS onboarding_merged_at,

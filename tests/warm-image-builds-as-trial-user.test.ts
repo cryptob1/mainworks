@@ -10,7 +10,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 // GY-4164 AC-2: The warm build runs as uid 1000 on a trial image whose / is read-only to uid 1000
 // (no pre-created /deps or /warm owned by node, as on 2026-11-28 after ensureTrialImage re-tagged
-// the pre-GY-3914 graphyard-trial:local image as mainworks-trial:local) and only /home/node is
+// the pre-GY-3914 mainworks-trial:local image as mainworks-trial:local) and only /home/node is
 // writable by uid 1000. Both v2 (ensureWarmImage) and v1 (ensureWarmImageV1) builds must finish
 // without 'Permission denied' on /deps or /warm.
 
@@ -131,7 +131,7 @@ test('integration:warm-image-builds-as-trial-user — warm image build finishes 
       'package.json': `${JSON.stringify(manifest)}\n`,
       'package-lock.json': `${JSON.stringify({ name: 'fixture', lockfileVersion: 3, packages: { '': manifest } })}\n`,
       'bin/built-entry.mjs': "import { mkdirSync, writeFileSync } from 'node:fs'; mkdirSync('dist', { recursive: true }); writeFileSync('dist/cli.mjs', 'console.log(\"cli\");\\n'); writeFileSync('dist/server.mjs', 'console.log(\"server\");\\n');\n",
-      'bin/graphyard.mjs': "process.exit(0);\n",
+      'bin/mainworks.mjs': "process.exit(0);\n",
     },
   });
 
@@ -152,8 +152,8 @@ test('integration:warm-image-builds-as-trial-user — warm image build finishes 
   const commitCall = calls.find(call => call[0] === 'commit');
   assert.ok(commitCall, 'warm container was committed');
   const commitText = commitCall.join(' ');
-  assert.match(commitText, /ENV GRAPHYARD_WARM_DIR=\/home\/node\/warm/);
-  assert.match(commitText, /ENV GRAPHYARD_DEPS_DIR=\/home\/node\/deps/);
+  assert.match(commitText, /ENV MAINWORKS_WARM_DIR=\/home\/node\/warm/);
+  assert.match(commitText, /ENV MAINWORKS_DEPS_DIR=\/home\/node\/deps/);
   assert.match(commitText, /ENV NODE_COMPILE_CACHE=\/home\/node\/warm\/compile-cache/);
 
   // v1 warm build (older host helper without prepare-run:2) also finishes as uid 1000 without /deps.

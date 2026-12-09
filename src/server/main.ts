@@ -30,7 +30,7 @@ export async function main(options: MainOptions = {}) {
   demand(new Set(credentials.map(p => p.id)).size === credentials.length && new Set(credentials.map(p => p.token)).size === credentials.length, 'Principal IDs and tokens must be unique');
   // The pool and the observation workers are sized together (GY-1114): workers at most half the pool.
   const capacity = observationCapacity();
-  const store = new Store(process.env.DATABASE_URL ?? 'postgres://graphyard:graphyard@localhost:5438/graphyard', { max: capacity.poolMax });
+  const store = new Store(process.env.DATABASE_URL ?? 'postgres://mainworks:mainworks@localhost:5438/mainworks', { max: capacity.poolMax });
   const startedAt = Date.now(); const mark = (step: string) => console.log(`startup ${step} at ${Date.now() - startedAt} ms`);
   mark('database'); await waitForDatabase(store.pool);
   mark('store.init'); await store.init(); mark('store.init done');
@@ -44,7 +44,7 @@ export async function main(options: MainOptions = {}) {
   const production = new ProductionWatch(store, { provider, build, baseBranch: process.env.GITHUB_BASE_BRANCH ?? 'main' });
   const http = server(engine, credentials, { knownPrincipals, production });
   // The deployed-variables record the status route reports gains the generated-files variable the
-  // installers set beside GRAPHYARD_PRINCIPALS, so master status can compare what the deployment
+  // installers set beside MAINWORKS_PRINCIPALS, so master status can compare what the deployment
   // runs with against the managed repository's manifest and name the command that fixes it.
   http.services.delegationLimits.deployed[generatedFilesVariable] = setting('GENERATED_FILES') ?? null;
   for (const line of http.services.delegationLimits.attention) console.error(`Delegation limits: ${line}`);
@@ -167,7 +167,7 @@ export type ReconciliationStep = <T>(name: string, run: () => Promise<T>) => Pro
 
 /**
  * The database pool and the observation workers, configured together (GY-492, GY-1114):
- * `GRAPHYARD_DATABASE_POOL_SIZE` connections (default 16) and `GRAPHYARD_OBSERVATION_CONCURRENCY`
+ * `MAINWORKS_DATABASE_POOL_SIZE` connections (default 16) and `MAINWORKS_OBSERVATION_CONCURRENCY`
  * workers (default 8), never more than half the pool — the background share; a worker beyond it
  * only queues on a connection the API and the tick need. Naming only the workers grows the pool to
  * fit them; naming the pool caps the workers at half of it. The default keeps the merge and review
@@ -183,7 +183,7 @@ export function observationCapacity(env: Record<string, string | undefined> = pr
   return { poolMax, concurrency: Math.max(1, Math.min(workers ?? defaultObservationConcurrency, Math.floor(poolMax / 2))) };
 }
 /** The worker count for a pool of `poolMax` connections, from the environment's configured workers. */
-export const observationConcurrency = (poolMax = defaultDatabasePoolSize) => observationCapacity({ GRAPHYARD_OBSERVATION_CONCURRENCY: setting('OBSERVATION_CONCURRENCY'), GRAPHYARD_DATABASE_POOL_SIZE: String(poolMax) }).concurrency;
+export const observationConcurrency = (poolMax = defaultDatabasePoolSize) => observationCapacity({ MAINWORKS_OBSERVATION_CONCURRENCY: setting('OBSERVATION_CONCURRENCY'), MAINWORKS_DATABASE_POOL_SIZE: String(poolMax) }).concurrency;
 
 /**
  * The observation workers (GY-492): `concurrency` long-lived loops beside the reconciliation tick,

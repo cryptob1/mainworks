@@ -15,7 +15,7 @@ import { setting } from '../setting.js';
  * and they must sit on durable storage: a temporary directory is a tmpfs on many hosts, so every
  * checkout there is paid for in memory, and its quota is shared with everything else that writes
  * there. The root defaults to the installation's data directory, is named by `run.worktreeRoot`
- * in .graphyard/master.json when the operator wants it on another volume, and is never derived
+ * in .mainworks/master.json when the operator wants it on another volume, and is never derived
  * from the system temporary directory.
  */
 
@@ -30,8 +30,8 @@ export interface WorktreeRootSettings { repository: string; run?: { worktreeRoot
  */
 export function dataDirectory(environment: Environment = process.env) {
   const configured = setting('DATA_HOME', environment);
-  if (configured && !isAbsolute(configured)) throw new Error('GRAPHYARD_DATA_HOME must be an absolute path');
-  return resolve(configured || resolve(homedir(), '.local/share/graphyard'));
+  if (configured && !isAbsolute(configured)) throw new Error('MAINWORKS_DATA_HOME must be an absolute path');
+  return resolve(configured || resolve(homedir(), '.local/share/mainworks'));
 }
 /** Two checkouts of one repository on one host are two installations: each reclaims only its own root. */
 export function defaultWorktreeRoot(root: string, repository: string, environment: Environment = process.env) {
@@ -85,8 +85,8 @@ export interface WorktreeRootVerification { path: string; probed: string; freeBy
 export async function verifyWorktreeRoot(path: string, options: { minFreeBytes: number; probe?: FilesystemProbe }): Promise<WorktreeRootVerification> {
   if (!isAbsolute(path)) throw new Error('The managed worktree root must be an absolute path');
   const facts = await (options.probe ?? probeFilesystem)(path);
-  if (facts.volatile) throw new Error(`The managed worktree root ${path} is on a ${facts.volatile} (${facts.probed}): every checkout there is held in memory and lost at the next boot. Set run.worktreeRoot in .graphyard/master.json (or GRAPHYARD_DATA_HOME) to a directory on durable storage, then rerun`);
-  if (facts.freeBytes !== null && facts.freeBytes < options.minFreeBytes) throw new Error(`The managed worktree root ${path} has ${gigabytes(facts.freeBytes)} free, below the required ${gigabytes(options.minFreeBytes)}. Free space on that volume, point run.worktreeRoot at a larger one, or lower run.worktreeRootMinFreeGb in .graphyard/master.json`);
+  if (facts.volatile) throw new Error(`The managed worktree root ${path} is on a ${facts.volatile} (${facts.probed}): every checkout there is held in memory and lost at the next boot. Set run.worktreeRoot in .mainworks/master.json (or MAINWORKS_DATA_HOME) to a directory on durable storage, then rerun`);
+  if (facts.freeBytes !== null && facts.freeBytes < options.minFreeBytes) throw new Error(`The managed worktree root ${path} has ${gigabytes(facts.freeBytes)} free, below the required ${gigabytes(options.minFreeBytes)}. Free space on that volume, point run.worktreeRoot at a larger one, or lower run.worktreeRootMinFreeGb in .mainworks/master.json`);
   return { path, probed: facts.probed, freeBytes: facts.freeBytes, minFreeBytes: options.minFreeBytes };
 }
 
@@ -99,9 +99,9 @@ export async function verifyWorktreeRoot(path: string, options: { minFreeBytes: 
 // `trial` is the merge writer's detached checkout of a trial merge commit (GY-1524).
 export const checkoutKinds = ['proof', 'review', 'approval', 'trial'] as const;
 export type CheckoutKind = typeof checkoutKinds[number];
-const managedName = /^graphyard-(proof|review|approval|trial)-[a-z0-9][a-z0-9-]{0,39}-[0-9a-f]{7}-[0-9a-f]{8}$/;
+const managedName = /^mainworks-(proof|review|approval|trial)-[a-z0-9][a-z0-9-]{0,39}-[0-9a-f]{7}-[0-9a-f]{8}$/;
 export interface SessionCheckout { directory: string; worktree: string }
-export const sessionCheckoutName = (kind: CheckoutKind, key: string, sha: string, id: string) => `graphyard-${kind}-${key.toLowerCase().replace(/[^a-z0-9-]/g, '-')}-${sha.slice(0, 7).toLowerCase()}-${id.replace(/-/g, '').slice(0, 8).toLowerCase()}`;
+export const sessionCheckoutName = (kind: CheckoutKind, key: string, sha: string, id: string) => `mainworks-${kind}-${key.toLowerCase().replace(/[^a-z0-9-]/g, '-')}-${sha.slice(0, 7).toLowerCase()}-${id.replace(/-/g, '').slice(0, 8).toLowerCase()}`;
 export function sessionCheckout(base: string, kind: CheckoutKind, key: string, sha: string, id: string): SessionCheckout {
   const directory = resolve(base, sessionCheckoutName(kind, key, sha, id));
   return { directory, worktree: resolve(directory, 'checkout') };

@@ -23,7 +23,7 @@ import { gitRepo } from './helpers/git-repo.js';
 // confined is refused.
 
 const coordinator = (base: string) => gitRepo({ root: join(base, 'coordinator'), message: 'coordinator', files: {
-  'src/loop.ts': 'export const loop = 1;\n', 'src/gone.ts': 'export const gone = 1;\n', 'Dockerfile': 'FROM node:22\n', '.gitignore': '.graphyard/\n*.log\n' } });
+  'src/loop.ts': 'export const loop = 1;\n', 'src/gone.ts': 'export const gone = 1;\n', 'Dockerfile': 'FROM node:22\n', '.gitignore': '.mainworks/\n*.log\n' } });
 test('integration:master-session-checkout-readonly — the master session cannot write a tracked path of the coordinator checkout, directly or through a host process it asks to start, while its managed state and its admin writes still work', async () => {
   const base = await temporaryDirectory('master-confinement');
   const { root, git } = await coordinator(base);
@@ -32,7 +32,7 @@ test('integration:master-session-checkout-readonly — the master session cannot
   const words = confinement.wrapper;
   const at = words.indexOf(root);
   assert.ok(at > 0 && words[at - 1] === '--ro-bind', 'the checkout is bound read-only');
-  assert.ok(words.includes(join(root, '.graphyard')) && words[words.indexOf(join(root, '.graphyard')) - 1] === '--bind', 'the managed .graphyard state is re-exposed writable');
+  assert.ok(words.includes(join(root, '.mainworks')) && words[words.indexOf(join(root, '.mainworks')) - 1] === '--bind', 'the managed .mainworks state is re-exposed writable');
   assert.ok(words.includes('--unshare-pid') && words[words.indexOf('--proc') + 1] === '/proc', 'the master runs in its own PID namespace with a fresh /proc: no /proc/PID/root route back to the writable checkout');
   // The host's process-launch channels are hidden exactly as for every other session: no systemd-run --user, no system bus.
   const targets = hostProcessLaunchTargets();
@@ -58,12 +58,12 @@ test('integration:master-session-checkout-readonly — the master session cannot
   assert.notEqual(inside(`echo forged > ${record}`).status, 0, 'conversation records stay read-only');
   assert.notEqual(inside(`rm ${record}`).status, 0, 'conversation records cannot be deleted');
   assert.equal(readFileSync(record, 'utf8'), 'original\n');
-  // Its managed .graphyard state, the state beside its credential, a dispatch's worktree and the
+  // Its managed .mainworks state, the state beside its credential, a dispatch's worktree and the
   // host's processes (the loop's pid its commands judge) all stay reachable.
-  const managed = inside(`mkdir -p .graphyard/master-actions && echo '{}' > .graphyard/master-actions/record.json && echo '{}' > ${outside}/coordinator.daemon.json`);
+  const managed = inside(`mkdir -p .mainworks/master-actions && echo '{}' > .mainworks/master-actions/record.json && echo '{}' > ${outside}/coordinator.daemon.json`);
   assert.equal(managed.status, 0, managed.stderr);
-  assert.ok(existsSync(join(root, '.graphyard', 'master-actions', 'record.json')) && existsSync(join(outside, 'coordinator.daemon.json')));
-  const dispatch = inside(`git -C ${root} worktree add -q -b graphyard/gy-1-1 .graphyard/worktrees/GY-1-1 main && git -C ${root}/.graphyard/worktrees/GY-1-1 commit -q --allow-empty -m work`);
+  assert.ok(existsSync(join(root, '.mainworks', 'master-actions', 'record.json')) && existsSync(join(outside, 'coordinator.daemon.json')));
+  const dispatch = inside(`git -C ${root} worktree add -q -b mainworks/gy-1-1 .mainworks/worktrees/GY-1-1 main && git -C ${root}/.mainworks/worktrees/GY-1-1 commit -q --allow-empty -m work`);
   assert.equal(dispatch.status, 0, dispatch.stderr);
   assert.equal(git('rev-parse', '--abbrev-ref', 'HEAD'), 'main', 'the coordinator checkout did not move');
   assert.notEqual(inside(`kill -0 ${process.pid}`).status, 0, 'no host process is visible to signal');
@@ -118,7 +118,7 @@ test('unit:master-session-confinement-refusal — a master launch that cannot ca
   // Through the launcher: the refusal comes before anything is typed into the pane.
   const typed: string[][] = [];
   const run = (_bin: string, args: string[]) => { typed.push(args); return '{}'; };
-  await assert.rejects(startAgentSession('graphyard-master-project', 'cursor', 'w1V:pM1', ['--force', '--trust'], 'Run the master loop', run, { directory: root, coordinatorRoot: root, confinement: 'master', confinementProbe: { bwrap: null, platform: 'linux' } }),
+  await assert.rejects(startAgentSession('mainworks-master-project', 'cursor', 'w1V:pM1', ['--force', '--trust'], 'Run the master loop', run, { directory: root, coordinatorRoot: root, confinement: 'master', confinementProbe: { bwrap: null, platform: 'linux' } }),
     /bubblewrap \(bwrap\) is not installed.*master session is refused/s);
   assert.equal(typed.filter(args => args[0] === 'pane' && args[1] === 'run').length, 0, 'no runtime command reached the pane');
   // No production launch opts out of the confinement any more.
@@ -132,9 +132,9 @@ test('e2e:master-sandbox-allows-only-its-work — from a confined master session
   if (process.platform !== 'linux') return;
   assert.ok(await sessionMountNamespaceWorks(), 'mount namespaces work on this Linux host');
   const checkout = dirname(dirname(fileURLToPath(import.meta.url)));
-  mkdirSync(join(checkout, '.graphyard'), { recursive: true });
+  mkdirSync(join(checkout, '.mainworks'), { recursive: true });
   // Keep fixture state outside /tmp: bwrap replaces /tmp with its own scratch.
-  const base = await temporaryDirectory('master-host-add', join(checkout, '.graphyard'));
+  const base = await temporaryDirectory('master-host-add', join(checkout, '.mainworks'));
   const { root } = await coordinator(base);
   const config = join(base, 'config'), install = join(config, 'own-install'), machine = join(config, 'machine');
   mkdirSync(join(install, 'masters'), { recursive: true });
@@ -144,9 +144,9 @@ test('e2e:master-sandbox-allows-only-its-work — from a confined master session
   const tailnetFile = join(machine, 'tailnet.json');
   writeFileSync(tailnetFile, '{"ip":"100.64.0.1"}\n', { mode: 0o600 });
 
-  // A real OpenSSH server on 127.0.0.1 whose key is restricted to graphyard-host-shim,
+  // A real OpenSSH server on 127.0.0.1 whose key is restricted to mainworks-host-shim,
   // with stand-in id/docker so the host reports unprivileged gy-compute with rootless Docker.
-  const shim = join(base, 'graphyard-host-shim'), hostHome = join(base, 'host-home'), hostBin = join(base, 'host-bin'), bin = join(base, 'bin');
+  const shim = join(base, 'mainworks-host-shim'), hostHome = join(base, 'host-home'), hostBin = join(base, 'host-bin'), bin = join(base, 'bin');
   mkdirSync(hostBin, { recursive: true });
   mkdirSync(bin, { recursive: true });
   writeFileSync(shim, hostShimScript); chmodSync(shim, 0o755);
@@ -160,7 +160,7 @@ test('e2e:master-sandbox-allows-only-its-work — from a confined master session
 
   try {
     const mask = masterCredentialMask({ credentialFile }, [], config);
-    const live = await masterSessionConfinement('claude', root, {}, [join(install, 'masters')], { GRAPHYARD_CONFIG_HOME: config }, mask);
+    const live = await masterSessionConfinement('claude', root, {}, [join(install, 'masters')], { MAINWORKS_CONFIG_HOME: config }, mask);
     const target = `${server.user}@127.0.0.1:${server.port}`;
     const driver = join(base, 'add-host-driver.mjs');
     writeFileSync(driver, [
@@ -170,7 +170,7 @@ test('e2e:master-sandbox-allows-only-its-work — from a confined master session
     ].join('\n'));
     const run = spawnSync(live.wrapper[0], [...live.wrapper.slice(1), 'node', '--import', 'tsx', driver], {
       cwd: checkout, encoding: 'utf8', timeout: 60_000,
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GRAPHYARD_CONFIG_HOME: config },
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, MAINWORKS_CONFIG_HOME: config },
     });
     assert.equal(run.status, 0, `confined host add succeeded: ${run.stdout}\n${run.stderr}`);
     const parsed = JSON.parse(run.stdout.trim().split('\n').at(-1)!) as { added: boolean; cores: number | null };

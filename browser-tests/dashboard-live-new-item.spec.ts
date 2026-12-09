@@ -9,7 +9,7 @@ import { signInDatabase } from '../tests/helpers/sign-in-database';
 import { signInProcess } from '../tests/helpers/sign-in-process';
 
 const exec = promisify(execFile);
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 /** The remote browser's link once the dashboard is open: 2 Mbit/s, as over a tailnet from a phone or a busy Wi-Fi. */
 const bytesPerMs = 250;
@@ -47,8 +47,8 @@ test('e2e:dashboard-live-new-item — an item filed through the CLI, and its sta
     await sleep(6_000);
 
     const cwd = await temporaryDirectory('dashboard-live');
-    const env: NodeJS.ProcessEnv = { ...process.env, GRAPHYARD_URL: http.url, GRAPHYARD_TOKEN: 'test-human-operator' };
-    delete env.GRAPHYARD_TOKEN_FILE;
+    const env: NodeJS.ProcessEnv = { ...process.env, MAINWORKS_URL: http.url, MAINWORKS_TOKEN: 'test-human-operator' };
+    delete env.MAINWORKS_TOKEN_FILE;
     const cli = async (...args: string[]) => JSON.parse((await exec(process.execPath, [launcher, ...args], { cwd, env })).stdout);
     await writeFile(join(cwd, 'work.json'), JSON.stringify({ title: 'Filed while the dashboard is open', why: 'The owner sees new work at once.', simplest: 'The page already polls.', type: 'chore', owner: 'operator',
       criteria: [{ id: 'AC-1', text: 'Shows without a reload', proofs: ['e2e:dashboard-live-new-item'] }] }));

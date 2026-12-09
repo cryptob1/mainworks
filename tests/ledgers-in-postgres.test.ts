@@ -29,7 +29,7 @@ useTestStore('ledgers_in_postgres', { credentials: [{ id: 'fixture-loop', role: 
 
 test('ledgers-in-postgres: first cycle migrates legacy files, resumes attempts and dispatch, and launches past 200 records', async () => {
   const host = await fleet({ name: 'claude-reviewer', agentName: 'reviewer', kind: 'claude', concurrency: 20 }, 'claude-reviewer');
-  const configFile = join(host.root, '.graphyard/master.json');
+  const configFile = join(host.root, '.mainworks/master.json');
   const stored = JSON.parse(await readFile(configFile, 'utf8'));
   stored.url = url;
   await writeFile(configFile, JSON.stringify(stored), { mode: 0o600 });
@@ -48,7 +48,7 @@ test('ledgers-in-postgres: first cycle migrates legacy files, resumes attempts a
   const producers = items.map((item, i) => producerRecordSchema.parse({ id: randomUUID(), key: item.key, pr: item.candidate!.pr, sha: item.candidate!.sha, baseSha: item.candidate!.baseSha, policyRevision: 1,
     requestId: item.autoDispatch!.producers[0].id, attempt: 1, group: 'unit', proofs: ['unit:review'], profile: i === 200 ? 'producer' : 'legacy-producer', principal: 'proof-runner', agentName: `legacy-producer-${i}`, pane: null,
     requestedAt: i === 200 ? past : new Date(now).toISOString(), expiresAt: future, state: i === 200 ? 'failed' : 'pending', ...(i === 200 ? { closedAt: past } : {}) }));
-  const reviewFile = join(host.root, '.graphyard/reviews.json'), producerFile = join(host.root, '.graphyard/producers.json');
+  const reviewFile = join(host.root, '.mainworks/reviews.json'), producerFile = join(host.root, '.mainworks/producers.json');
   await writeFile(reviewFile, JSON.stringify({ version: 1, reviews }), { mode: 0o600 });
   await writeFile(producerFile, JSON.stringify({ version: 1, producers }), { mode: 0o600 });
   const cursor = emptyDispatchCursor(config);
@@ -119,7 +119,7 @@ test('ledgers-in-postgres: first cycle migrates legacy files, resumes attempts a
 
 test('ledgers-in-postgres: a loop-state write never waits on the coordination lock (GY-3341)', async () => {
   const scope = '00'.padEnd(64, '0');
-  const cursor = emptyDispatchCursor(loopConfig({ cliPath: '/bin/graphyard', githubAppId: 1, masterAgentName: 'gmp' }));
+  const cursor = emptyDispatchCursor(loopConfig({ cliPath: '/bin/mainworks', githubAppId: 1, masterAgentName: 'gmp' }));
   cursor.ticks = 3;
   // Another session holds the fleet advisory lock, as a slow host's coordination batches do.
   const holder = await store.pool.connect();

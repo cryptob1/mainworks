@@ -48,7 +48,7 @@ async function delivered(input: Record<string, unknown>) {
   const n = ++serial;
   let w = await lifecycle(engine, admin, { type: 'feature', why: 'Owners see what shipped.', simplest: 'One read.', ...input,
     criteria: [{ id: 'AC-1', text: 'Behaves', proofs: ['integration:feature-map', 'e2e:fixture'] }] },
-  { claim: worker, workspace: { path: `/tmp/feature-map-${n}`, branch: `graphyard/feature-map-${n}` }, submit: { pr: n } });
+  { claim: worker, workspace: { path: `/tmp/feature-map-${n}`, branch: `mainworks/feature-map-${n}` }, submit: { pr: n } });
   const observe = async () => engine.observe(w.id, (await engine.store.workItem(w.id))!.revision, itemObservation(w, head, base, { reviews: [{ reviewer: 'reviewer', sha: head, state: 'APPROVED' }], files: [] }));
   w = await observe();
   w = await engine.execute(ci, 'evidence', w.id, { proof: 'integration:feature-map', sha: head, baseSha: base, policyRevision: 1, result: 'pass', executed: 1, skipped: 0, exercise: { behaviour: 'the change under test', result: 'fail', executed: 1 } }, randomUUID());
@@ -87,7 +87,7 @@ test('unit:feature-map-extract-and-api — GET /api/feature-map answers signed-i
 
   // The served route, over a ledger the real lifecycle wrote, with the served checkout's declared features.
   const root = await temporaryDirectory('feature-map-root');
-  writeFileSync(join(root, 'graphyard.json'), JSON.stringify({ e2e: { serve: { command: 'npm run serve', url: 'http://127.0.0.1:4000', readySeconds: 30 } },
+  writeFileSync(join(root, 'mainworks.json'), JSON.stringify({ e2e: { serve: { command: 'npm run serve', url: 'http://127.0.0.1:4000', readySeconds: 30 } },
     featureMap: [{ name: 'Board', url: '/board', traps: [] }, { name: 'Command line', command: 'mainworks status', traps: [] }] }));
   // An empty ledger in a checkout that declares no features answers an empty map, not an error.
   patchEnv({ MAINWORKS_REPOSITORY_ROOT: await temporaryDirectory('feature-map-empty') }, t);
@@ -119,11 +119,11 @@ test('unit:feature-map-extract-and-api — GET /api/feature-map answers signed-i
     assert.deepEqual(feature.recentChanges.map(change => [change.key, change.at]), [[second.key, second.delivery!.mergedAt], [first.key, first.delivery!.mergedAt]]);
     assert.deepEqual(map.pillars.find(pillar => pillar.name === 'Infrastructure')!.features.map(f => [f.name, f.status, f.capabilities.length]), [['Fleet view', 'planned', 0]]);
     assert.deepEqual(map.pillars.find(pillar => pillar.name === 'Application')!.features.map(f => [f.name, f.status, f.capabilities[0]!.e2e]),
-      [['Board', 'live', 'graphyard-feature-map'], ['Command line', 'live', 'graphyard-feature-map']]);
+      [['Board', 'live', 'mainworks-feature-map'], ['Command line', 'live', 'mainworks-feature-map']]);
   }
   assert.equal((await api(url, 'forged-token-'.padEnd(44, 'z'), 'feature-map')).status, 401, 'a credential the plane does not know reads nothing');
 
-  // A bare repository checkout (as on a live install) has no working-tree graphyard.json; GET /api/feature-map reads it from git main.
+  // A bare repository checkout (as on a live install) has no working-tree mainworks.json; GET /api/feature-map reads it from git main.
   const seed = await temporaryDirectory('feature-map-seed');
   const bare = await temporaryDirectory('feature-map-bare');
   const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, ...args], { stdio: 'pipe' });
@@ -131,11 +131,11 @@ test('unit:feature-map-extract-and-api — GET /api/feature-map answers signed-i
   git(seed, 'init', '-b', 'main');
   git(seed, 'config', 'user.name', 'Test');
   git(seed, 'config', 'user.email', 'test@example.com');
-  writeFileSync(join(seed, 'graphyard.json'), JSON.stringify({
+  writeFileSync(join(seed, 'mainworks.json'), JSON.stringify({
     e2e: { serve: { command: 'npm run serve', url: 'http://127.0.0.1:4000', readySeconds: 30 } },
     featureMap: [{ name: 'Dashboard', url: '/', traps: [] }, { name: 'Work', url: '/work', traps: [] }],
   }));
-  git(seed, 'add', 'graphyard.json');
+  git(seed, 'add', 'mainworks.json');
   git(seed, 'commit', '-m', 'Add onboarding config');
   git(seed, 'push', bare, 'main:refs/heads/main');
   process.env.MAINWORKS_REPOSITORY_ROOT = bare;
@@ -144,7 +144,7 @@ test('unit:feature-map-extract-and-api — GET /api/feature-map answers signed-i
   assertBounded(bareMap);
   assert.deepEqual(
     bareMap.pillars.find(pillar => pillar.name === 'Application')?.features.map(f => [f.name, f.status, f.capabilities[0]!.e2e]),
-    [['Dashboard', 'live', 'graphyard-feature-map'], ['Work', 'live', 'graphyard-feature-map']],
+    [['Dashboard', 'live', 'mainworks-feature-map'], ['Work', 'live', 'mainworks-feature-map']],
     'bare repository checkout reads declared onboarding features from git main',
   );
 });

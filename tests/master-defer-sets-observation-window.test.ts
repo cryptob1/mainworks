@@ -22,7 +22,7 @@ setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocki
 const day = 86_400_000, repository = 'owner/master-defer';
 const admin: Principal = { id: 'human-operator', role: 'admin', sessionKind: 'human' };
 const worker: Principal = { id: 'implementer', role: 'worker', sessionKind: 'ai' };
-const operatorAgent = { id: 'graphyard-operator', role: 'operator-agent', sessionKind: 'ai', capabilities: [],
+const operatorAgent = { id: 'mainworks-operator', role: 'operator-agent', sessionKind: 'ai', capabilities: [],
   scope: { repositories: [repository], workItems: ['*'] } } as unknown as Principal;
 const followUp = { id: 'AC-1', text: 'From this head against the serving release f1984c118352: the intervention report shows the escalation rate at the build stage below 3 per 7 days after the change ships', proofs: ['manual:intervention-pattern-escalation-build-on-serving-release', 'e2e:fixture'] };
 
@@ -63,11 +63,11 @@ test('integration:master-defer-sets-observation-window — master defer sets the
   assert.deepEqual(posted.map(call => [call.path, call.body.notBefore, call.body.reason, call.body.expectedRevision]), [[`work/${item.id}/window`, notBefore, 'the 7-day window has not elapsed', item.revision]]);
   assert.equal(posted[0]!.token, 'o'.repeat(40), 'sent with the operator agent credential');
   assert.deepEqual([deferred.blocker, deferred.lease, deferred.observationWindow?.notBefore, deferred.observationWindow?.basis], [null, null, notBefore, 'operator-hold']);
-  assert.match(deferred.observationWindow!.detail, /graphyard-operator held it until then: the 7-day window has not elapsed/);
+  assert.match(deferred.observationWindow!.detail, /mainworks-operator held it until then: the 7-day window has not elapsed/);
   assert.equal(deferred.revision, item.revision + 1, 'the window and the cleared blocker are one write');
   const history = (await store.pool.query('SELECT actor, kind, payload FROM events WHERE work_id = $1 ORDER BY seq', [item.id])).rows;
   const entry = history.at(-1)!;
-  assert.deepEqual([entry.actor, entry.kind], ['graphyard-operator', 'window'], 'the history entry names the operator agent');
+  assert.deepEqual([entry.actor, entry.kind], ['mainworks-operator', 'window'], 'the history entry names the operator agent');
   assert.equal(entry.payload.details?.reason ?? entry.payload.reason, 'the 7-day window has not elapsed');
 
   // A later instant extends the window; an earlier one never shortens it.

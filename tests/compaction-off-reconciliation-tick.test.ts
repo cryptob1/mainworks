@@ -15,7 +15,7 @@ import { workFixture } from './helpers/work-fixture.js';
  */
 test('integration:compaction-off-reconciliation-tick — reconciliation keeps ticking while the server compacts a multi-second backlog', { timeout: 180_000 }, async t => {
   process.env.DATABASE_URL = await createDatabaseUrl('compaction-off-tick');
-  process.env.GRAPHYARD_PRINCIPALS = JSON.stringify([{ id: 'admin', role: 'admin', token: 'a'.repeat(32) }]);
+  process.env.MAINWORKS_PRINCIPALS = JSON.stringify([{ id: 'admin', role: 'admin', token: 'a'.repeat(32) }]);
   process.env.PORT = '0';
   process.env.HOST = '127.0.0.1';
   process.env.GITHUB_CI_APP_IDS = '15368';

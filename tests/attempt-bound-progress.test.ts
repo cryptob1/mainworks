@@ -42,7 +42,7 @@ const item = async (key: string, title: string) => {
   const filed = await ok(operator, 'POST', 'work', { why: 'w', simplest: 's', title, type: 'chore', criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:attempt-bound-extends-while-progressing', 'e2e:fixture'] }] }) as Work;
   await ok(operator, 'POST', `work/${filed.id}/ready`, {});
   const claimed = await ok(worker, 'POST', `work/${filed.id}/claim`, {}) as Work;
-  await ok(worker, 'POST', `work/${filed.id}/workspace`, { epoch: claimed.epoch, host: 'loop-host', path: `/srv/worktrees/${key.toLowerCase()}-1`, branch: `graphyard/${key.toLowerCase()}-1` });
+  await ok(worker, 'POST', `work/${filed.id}/workspace`, { epoch: claimed.epoch, host: 'loop-host', path: `/srv/worktrees/${key.toLowerCase()}-1`, branch: `mainworks/${key.toLowerCase()}-1` });
   await ok(worker, 'POST', `work/${filed.id}/session`, { id: `${worker.id}:1`, kind: 'implementation', principal: worker.id, epoch: claimed.epoch, runtime: 'claude', host: 'loop-host', pane: `pane-${key.toLowerCase()}`, subject: `${key}: ${title}`, state: 'running' });
   return claimed;
 };
@@ -54,7 +54,7 @@ test('unit:attempt-bound-extends-while-progressing — an attempt whose worktree
   const now = Date.now(), minute = 60_000;
   const progressing = await item('GY-71', 'Commits every ten minutes');
   const idle = await item('GY-72', 'Idle from the claim');
-  const config = loopConfig({ cliPath: '/bin/graphyard', repository, hostId: 'loop-host', masterAgentName: 'graphyard-master-bound' });
+  const config = loopConfig({ cliPath: '/bin/mainworks', repository, hostId: 'loop-host', masterAgentName: 'mainworks-master-bound' });
   const herdr = [
     { name: 'worker-a', pane_id: 'pane-gy-71', agent_status: 'working' },
     { name: 'worker-a', pane_id: 'pane-gy-72', agent_status: 'working' },
@@ -70,7 +70,7 @@ test('unit:attempt-bound-extends-while-progressing — an attempt whose worktree
   const closed: string[] = [], stops: { key: string; why: string }[] = [];
   const effects = loopEffects({
     snapshot: async () => {
-      const snap = await apiOk(url, token(coordinator), 'work-snapshot', { headers: { 'X-Graphyard-View': 'coordination' } }) as { work: Work[] };
+      const snap = await apiOk(url, token(coordinator), 'work-snapshot', { headers: { 'X-Mainworks-View': 'coordination' } }) as { work: Work[] };
       return { work: snap.work, now: new Date(clockNow).toISOString() };
     },
     agents: () => herdr as any, herdr: () => ({ agents: herdr as any[], available: true }),
@@ -122,7 +122,7 @@ test('unit:attempt-bound-extends-while-progressing — an attempt whose worktree
 test('unit:brief-and-status-name-attempt-bound — the launch brief names the session\'s end instant and the handoff rule, and master status names a live attempt\'s remaining time', async () => {
   const now = Date.now(), claimedAt = new Date(now - 50 * 60_000).toISOString();
   const brief = workerPrompt(
-    { cliPath: '/bin/graphyard', run: masterRunSchema.parse({}) },
+    { cliPath: '/bin/mainworks', run: masterRunSchema.parse({}) },
     { key: 'GY-73', title: 'Names the bound', lastAssignment: { owner: 'worker-a', epoch: 1, claimedAt } },
     { principal: 'worker-a' }, 1);
   assert.ok(brief.includes(`Your session ends at ${new Date(now - 50 * 60_000 + defaultAttemptBoundMinutes * 60_000).toISOString()}`), 'the brief names the bound instant');
@@ -130,13 +130,13 @@ test('unit:brief-and-status-name-attempt-bound — the launch brief names the se
   assert.ok(brief.includes('commit forward often, and a successor receives your diff'), 'the brief names the handoff rule');
   // The install's own bound and ceiling are what the brief names.
   const tuned = workerPrompt(
-    { cliPath: '/bin/graphyard', run: masterRunSchema.parse({ attemptBoundMinutes: 60, attemptCeilingMinutes: 1440 }) },
+    { cliPath: '/bin/mainworks', run: masterRunSchema.parse({ attemptBoundMinutes: 60, attemptCeilingMinutes: 1440 }) },
     { key: 'GY-73', title: 'Names the bound', lastAssignment: { owner: 'worker-a', epoch: 1, claimedAt } },
     { principal: 'worker-a' }, 1);
   assert.ok(tuned.includes(`Your session ends at ${new Date(now + 10 * 60_000).toISOString()}`), 'the configured bound is named');
   assert.ok(tuned.includes(`nothing runs past ${new Date(now + 1390 * 60_000).toISOString()}`), 'the configured ceiling is named');
   // No claim time on the record, no instant to name.
-  const plain = workerPrompt({ cliPath: '/bin/graphyard' }, { key: 'GY-73', title: 'Names the bound' }, { principal: 'worker-a' }, 1);
+  const plain = workerPrompt({ cliPath: '/bin/mainworks' }, { key: 'GY-73', title: 'Names the bound' }, { principal: 'worker-a' }, 1);
   assert.ok(!plain.includes('Your session ends at'), 'a brief without a claim time names no instant');
 
   // Master status names the remaining time of a live attempt.
@@ -147,10 +147,10 @@ test('unit:brief-and-status-name-attempt-bound — the launch brief names the se
     stage: 'build', revision: 3, createdAt: claimedAt, updatedAt: claimedAt, stageEnteredAt: claimedAt, epoch: 1,
     lease: { owner: 'worker-a', epoch: 1, expiresAt: new Date(now + 60 * 60_000).toISOString() },
     lastAssignment: { owner: 'worker-a', epoch: 1, claimedAt },
-    workspaces: [{ host: 'loop-host', path: '/srv/worktrees/GY-73-1', epoch: 1, owner: 'worker-a', branch: 'graphyard/gy-73-1' }],
+    workspaces: [{ host: 'loop-host', path: '/srv/worktrees/GY-73-1', epoch: 1, owner: 'worker-a', branch: 'mainworks/gy-73-1' }],
     sessions: [{ id: 'worker-a:1', kind: 'implementation', principal: 'worker-a', epoch: 1, runtime: 'claude', host: 'loop-host', pane: 'pane-73', subject: 'GY-73: Names the bound', state: 'running', startedAt: claimedAt, updatedAt: claimedAt, endedAt: null, outcome: null, agentName: null, role: null, head: null, workspace: null, tab: null, attach: null, transcript: null }],
   });
-  const master = loopConfig({ cliPath: '/bin/graphyard', repository, hostId: 'loop-host', masterAgentName: 'graphyard-master-bound' });
+  const master = loopConfig({ cliPath: '/bin/mainworks', repository, hostId: 'loop-host', masterAgentName: 'mainworks-master-bound' });
   const report = await masterStatusReport(root, master, async () => ({ work: [item], now: new Date(now).toISOString() }), async () => { throw new Error('no git in the fixture'); });
   const attempt = report.sessions.find(session => session.id === 'worker-a:1')?.attempt;
   assert.ok(attempt, 'master status names a live attempt\'s bound');

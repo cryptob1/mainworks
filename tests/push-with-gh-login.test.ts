@@ -105,7 +105,7 @@ test('e2e:push-with-gh-login — install --push-auth gh --apply registers no dep
     // environment; without it the stub prints nothing and the remote refuses the empty password.
     const bus = 'unix:path=/run/user/fixture/bus';
     const reads = mergeWriterReads(masterConfig({ mergeWriter: { pushAuth: 'gh' } }), remote.checkout, defaultChildRun,
-      { base: join(directory, 'managed'), record: async () => {}, environment: { PATH: `${bin}:${process.env.PATH}`, GRAPHYARD_MERGE_WRITER_GIT_URL: server.url, DBUS_SESSION_BUS_ADDRESS: bus } });
+      { base: join(directory, 'managed'), record: async () => {}, environment: { PATH: `${bin}:${process.env.PATH}`, MAINWORKS_MERGE_WRITER_GIT_URL: server.url, DBUS_SESSION_BUS_ADDRESS: bus } });
     assert.equal(await reads.fetch(), remote.baseTip, 'the fetch reads the base tip over the gh login');
     assert.equal(await reads.push(remote.mergeSha, remote.baseTip), 'pushed');
     assert.equal(git(remote.origin, 'rev-parse', 'main'), remote.mergeSha, 'the merge landed on the served repository');

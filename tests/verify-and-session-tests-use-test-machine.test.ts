@@ -26,7 +26,7 @@ import type { Work } from '../src/model.js';
 // free test machine, reporting as before. A proof the repository's own runner counts (vitest, pytest)
 // is counted from the report that runner writes on the test machine, which this machine cannot read.
 
-const cli = new URL('../bin/graphyard.mjs', import.meta.url).pathname;
+const cli = new URL('../bin/mainworks.mjs', import.meta.url).pathname;
 const checkout = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const computeHostTests = new URL('./helpers/compute-host-tests.ts', import.meta.url).pathname;
 const worker = { id: 'worker', role: 'worker' as const }, operator = { id: 'operator', role: 'admin' as const, sessionKind: 'human' as const };
@@ -62,7 +62,7 @@ async function verifyWorld(t: { after(fn: () => unknown): unknown }, label: stri
   const slots = join(root, 'heavy-jobs'), answers = join(hosts.root, 'answers.jsonl');
   mkdirSync(slots, { recursive: true });
   await seedHostImages(hosts.state('host-a'), images);
-  const restoreEnv = patchEnv({ [slotsDirectoryVariable]: slots, GRAPHYARD_TRIAL_IMAGE: image, GRAPHYARD_VERIFICATION_POLL_MS: '15' });
+  const restoreEnv = patchEnv({ [slotsDirectoryVariable]: slots, MAINWORKS_TRIAL_IMAGE: image, MAINWORKS_VERIFICATION_POLL_MS: '15' });
   t.after(() => restoreEnv());
 
   let work = await lifecycle(engine, operator, {
@@ -70,9 +70,9 @@ async function verifyWorld(t: { after(fn: () => unknown): unknown }, label: stri
     criteria: [{ id: 'AC-1', text: 'Proof passes on HEAD and fails on base', proofs: [proof, 'e2e:fixture'] }],
   }, { claim: worker });
 
-  const coordinator = await temporaryDirectory('coordinator', root), branch = `graphyard/${work.key.toLowerCase()}-1`, repository = join(root, 'worker');
-  // As in a real repository, the verify record under .graphyard/ stays out of the commits.
-  await gitRepo({ root: coordinator, files: { '.gitignore': '.graphyard/\n', ...base } });
+  const coordinator = await temporaryDirectory('coordinator', root), branch = `mainworks/${work.key.toLowerCase()}-1`, repository = join(root, 'worker');
+  // As in a real repository, the verify record under .mainworks/ stays out of the commits.
+  await gitRepo({ root: coordinator, files: { '.gitignore': '.mainworks/\n', ...base } });
   git(coordinator, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
   git(coordinator, 'worktree', 'add', '-qb', branch, repository);
   work = await engine.execute(worker, 'workspace', work.id, { epoch: 1, host: 'test', path: repository, branch }, randomUUID()) as Work;
@@ -100,7 +100,7 @@ async function verifyWorld(t: { after(fn: () => unknown): unknown }, label: stri
   const runVerify = async <T>(busy: number, hostBusy: number | null) => {
     machines(slots, busy, hostBusy);
     await rm(answers, { force: true });
-    const env = { PATH: process.env.PATH!, HOME: process.env.HOME!, GRAPHYARD_URL: url, GRAPHYARD_TOKEN: 'worker-test-token', ...session };
+    const env = { PATH: process.env.PATH!, HOME: process.env.HOME!, MAINWORKS_URL: url, MAINWORKS_TOKEN: 'worker-test-token', ...session };
     let stdout = '', status = 0;
     try { stdout = String(await defaultChildRun(process.execPath, [cli, 'verify', work.key], { cwd: repository, env, timeoutMs: 240_000 })); }
     catch (error: any) { status = error.status ?? 1; stdout = String(error.stdout ?? ''); if (!stdout.trim()) throw new Error(`${error.stdout ?? ''}${error.stderr ?? ''}\ngit status: ${git(repository, 'status', '--porcelain')}`); }
@@ -233,7 +233,7 @@ test('e2e:verification-uses-remote-hosts — Builder session npm run test:affect
   const slots = join(root, 'heavy-jobs'), answers = join(hosts.root, 'answers.jsonl');
   mkdirSync(slots, { recursive: true });
   await seedHostImages(hosts.state('host-a'), images);
-  const restoreEnv = patchEnv({ [slotsDirectoryVariable]: slots, GRAPHYARD_TRIAL_IMAGE: image });
+  const restoreEnv = patchEnv({ [slotsDirectoryVariable]: slots, MAINWORKS_TRIAL_IMAGE: image });
   t.after(() => restoreEnv());
 
   const repository = await temporaryDirectory('session-repo', root);
@@ -291,7 +291,7 @@ process.exitCode = await runOnComputeHosts({ root, files, command }) ?? await ru
   assert.deepEqual(heldSlots(slots), [], 'slot is released when npm exits');
 
   // The same with the session's settings under their MAINWORKS_ names: the wrapper still names the test machine the slot holds.
-  const plainEnv = Object.fromEntries(Object.entries(baseEnv).filter(([name]) => !/^GRAPHYARD_(VERIFICATION_SLOTS_DIR|HEAVY_JOB_PROJECT)$/.test(name)));
+  const plainEnv = Object.fromEntries(Object.entries(baseEnv).filter(([name]) => !/^MAINWORKS_(VERIFICATION_SLOTS_DIR|HEAVY_JOB_PROJECT)$/.test(name)));
   const modern = await runAffected(64, 1, ['tests/pass.test.ts'], { ...plainEnv, PATH: sessionEnv.PATH!, MAINWORKS_VERIFICATION_SLOTS_DIR: slots, MAINWORKS_HEAVY_JOB_PROJECT: 'acme/app' });
   assert.equal(modern.status, 0, modern.out);
   assert.deepEqual(modern.ran.map(entry => [entry.file, entry.where]), [['tests/pass.test.ts', 'host-a']], `above cores test:affected runs on host-a under MAINWORKS_* settings: ${JSON.stringify(modern.ran)}\n${modern.out}`);

@@ -2,7 +2,7 @@
 
 Continues `reports/gy-3471-lumina-merge-provenance.md` with the new audit metadata the core
 Master relayed on 2026-11-18T07:09:35Z. Investigated 2026-11-18T07:29Z–07:35Z by worker
-`graphyard-opencode-2` (epoch 1) on host `vishrog`, against the core install
+`mainworks-opencode-2` (epoch 1) on host `vishrog`, against the core install
 (`http://127.0.0.1:4311`), using only that worker's own identity. Read-only: no Lumina code,
 gate, deployment, credential or token was touched, read or changed, and no person was contacted.
 
@@ -95,7 +95,7 @@ The records read here do not tell (a) from (b).
 | --- | --- |
 | `ls -la /home/vish/.config/gh` (gh's config: hosts and login names) | `Permission denied` (sandbox mask `d--x--x--x`). The gh token is not read either way. |
 | `which gh` | not installed in the worker environment |
-| `ls -la /home/vish/.config/graphyard/workers /home/vish/.config/graphyard/cryptob1-graphyard` (install records that would show `pushAuth`) | refused by the harness: "Permission to use Bash with command … has been denied" |
+| `ls -la /home/vish/.config/mainworks/workers /home/vish/.config/mainworks/cryptob1-mainworks` (install records that would show `pushAuth`) | refused by the harness: "Permission to use Bash with command … has been denied" |
 | `ssh -o BatchMode=yes -o ConnectTimeout=6 rexera-remote true`, 2026-11-18T07:29Z | `connect to host rexera-remote port 22: Connection timed out` |
 | `mainworks audit-merge-admission`, 2026-11-18T07:29:59Z | core install: 1672 merges enumerated, 584 audited, **0** occurrences of `lumina`, `1239175`, `f52351f`, `e23dda7` or `6230811737`. Install discovery: "Configured install list unavailable; only the current connection could be discovered." |
 | GitHub organization audit log, repository activity log | no access from this identity. Only the peer's bounded query above. |
@@ -114,7 +114,7 @@ provenance, and neither is used as provenance here.
 1. **Which install, if any, runs on that gh login with `--push-auth gh`.** Each install records
    this as `pushAuth: "gh"` in its install record and `run.mergeWriter.pushAuth` in
    `master.json`. A reader of the install records on the hosts where Abhishek-457's gh login is
-   signed in can find it. That means this host's `/home/vish/.config/graphyard/` (refused to
+   signed in can find it. That means this host's `/home/vish/.config/mainworks/` (refused to
    this worker), `rexera-remote` once it is reachable, and any Lumina host. Reading
    `pushAuth` means no token is read.
 2. **That install's own ledger** for the exact heads: `mainworks audit-merge-admission` and

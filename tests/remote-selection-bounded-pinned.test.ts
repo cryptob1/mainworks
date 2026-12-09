@@ -37,7 +37,7 @@ esac
   await chmod(ssh, 0o755);
   const restoreEnv = patchEnv({ PATH: `${bin}:${process.env.PATH}` });
   // The real session over the real runner: the hung step is a real child the runner kills at the step's own bound.
-  const session = remoteShardSession({ root, sha: 'a'.repeat(40), image: 'mainworks-trial:pinned', run: defaultChildRun, deadline: Date.now() + 20_000, hostsFile, warm: async () => 'graphyard-warm:pinned' });
+  const session = remoteShardSession({ root, sha: 'a'.repeat(40), image: 'mainworks-trial:pinned', run: defaultChildRun, deadline: Date.now() + 20_000, hostsFile, warm: async () => 'mainworks-warm:pinned' });
   try {
     const error = await session.step(target, 0, ['node', 'scripts/select.mjs', 'src/example.ts'], 4, { network: true, timeoutMs: 1_500 }).then(() => null, (error: unknown) => error as (Error & { timedOut?: unknown; stdout?: unknown; stderr?: unknown }) | null);
     assert.ok(error, 'a step that never returns ends in an error');

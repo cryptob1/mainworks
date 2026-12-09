@@ -26,10 +26,10 @@ let hosts: ShardHostsFixture, keys: string, config: string, restoreEnv: (() => v
 before(async () => {
   hosts = await shardHosts('shared-key-escape', ['box'], {});
   config = await temporaryDirectory('shared-key-escape-config');
-  restoreEnv = patchEnv({ GRAPHYARD_CONFIG_HOME: config });
+  restoreEnv = patchEnv({ MAINWORKS_CONFIG_HOME: config });
   keys = join(hosts.home('box'), '.ssh', 'authorized_keys');
   await mkdir(join(hosts.home('box'), '.ssh'), { recursive: true });
-  await writeFile(keys, `restrict,command="graphyard-host-shim" ${keyA}\n`);
+  await writeFile(keys, `restrict,command="mainworks-host-shim" ${keyA}\n`);
   // What prepare records root-owned: this machine's signing key.
   await writeFile(hosts.shim, fixtureShim(hostShimScript, hosts.root));
 });
@@ -41,7 +41,7 @@ const call = (verb: string, input: string | Buffer, key?: string) => spawnSync(j
 const sha = (text: string | Buffer) => createHash('sha256').update(text).digest('hex');
 const sign = (text: string, key = helperSigningKeyFile(config)) => execFileSync('ssh-keygen', ['-Y', 'sign', '-q', '-f', key, '-n', 'mainworks-helper'], { input: text, encoding: 'utf8' });
 const tagged = (tag: string) => spawnSync(join(hosts.home('box'), '..', 'bin', 'docker'), ['image', 'inspect', '--format', '{{.Id}}', tag], { encoding: 'utf8' }).stdout.trim();
-const shims = () => join(hosts.home('box'), '.graphyard', 'shims');
+const shims = () => join(hosts.home('box'), '.mainworks', 'shims');
 
 test(`${proof} — a shared key is refused update-shim, share and unshare of the owner's key with the helper's one-line refusal`, async () => {
   await shareHost(target, keyB, { run });
@@ -49,20 +49,20 @@ test(`${proof} — a shared key is refused update-shim, share and unshare of the
   for (const [verb, input] of [[`update-shim ${sha(hostShimScript)}`, sign(hostShimScript) + hostShimScript], ['share', `${keyC}\n`], ['unshare', `${keyA}\n`]] as const) {
     const refused = call(verb, input, keyB);
     assert.equal(refused.status, 1, verb);
-    assert.equal(refused.stderr, `graphyard-host-shim refuses: ${verb}\n`, verb);
+    assert.equal(refused.stderr, `mainworks-host-shim refuses: ${verb}\n`, verb);
   }
   assert.equal(await readFile(keys, 'utf8'), before, 'authorized_keys is unchanged');
-  assert.equal(existsSync(join(hosts.home('box'), '.graphyard', 'installs')) && existsSync(shims()), false, 'no helper copy was written');
+  assert.equal(existsSync(join(hosts.home('box'), '.mainworks', 'installs')) && existsSync(shims()), false, 'no helper copy was written');
 });
 
 test(`${proof} — a shared key cannot re-tag or remove a warm image the owner's install loaded`, () => {
-  const owners = 'graphyard-warm:aaaaaaaaaaaa-bbbbbbbbbbbb-cccccccccccc', older = 'graphyard-warm:aaaaaaaaaaaa-bbbbbbbbbbbb-dddddddddddd';
+  const owners = 'mainworks-warm:aaaaaaaaaaaa-bbbbbbbbbbbb-cccccccccccc', older = 'mainworks-warm:aaaaaaaaaaaa-bbbbbbbbbbbb-dddddddddddd';
   for (const [tag, id] of [[older, '1'], [owners, '2']]) assert.equal(call(`receive-image ${tag}`, JSON.stringify({ name: tag, id: `sha256:${id.repeat(64)}` })).status, 0);
   const refused = call(`receive-image ${owners}`, JSON.stringify({ name: owners, id: `sha256:${'9'.repeat(64)}` }), keyB);
   assert.equal(refused.status, 1);
-  assert.equal(refused.stderr, `graphyard-host-shim refuses: receive-image ${owners}\n`);
+  assert.equal(refused.stderr, `mainworks-host-shim refuses: receive-image ${owners}\n`);
   assert.equal(tagged(owners), `sha256:${'2'.repeat(64)}`, "the owner's tag still names its image");
-  const own = 'graphyard-warm:111111111111-222222222222-333333333333';
+  const own = 'mainworks-warm:111111111111-222222222222-333333333333';
   assert.equal(call(`receive-image ${own}`, JSON.stringify({ name: own, id: `sha256:${'7'.repeat(64)}` }), keyB).status, 0, 'its own tag loads');
   assert.equal(tagged(older), `sha256:${'1'.repeat(64)}`, "loading its own leaves the owner's older warm image");
   assert.equal(tagged(own), `sha256:${'7'.repeat(64)}`);
@@ -76,7 +76,7 @@ test(`${proof} — the owner's key takes only a signed helper update: a caller-c
   for (const input of [forged, sign(forged, other) + forged, sign(hostShimScript) + forged]) {
     const refused = call(`update-shim ${sha(forged)}`, input);
     assert.equal(refused.status, 1);
-    assert.match(refused.stderr, /^graphyard-host-shim refuses the update: /);
+    assert.match(refused.stderr, /^mainworks-host-shim refuses the update: /);
   }
   assert.equal(existsSync(shims()), false, 'nothing was written');
   // An older helper on the host: the loop sends this release's, signed, and the host runs it.
@@ -92,7 +92,7 @@ test(`${proof} — the owner's key takes only a signed helper update: a caller-c
 test(`${proof} — unshare by the owner's key removes only the shared line it names, never the owner's own`, async () => {
   assert.equal(call('unshare', `${keyA}\n`).status, 0);
   assert.equal(call('share', `${keyA}\n`).status, 1, "the owner's own key is not turned into a shared one");
-  assert.ok((await readFile(keys, 'utf8')).includes(`restrict,command="graphyard-host-shim" ${keyA}`), "the owner's line stays");
+  assert.ok((await readFile(keys, 'utf8')).includes(`restrict,command="mainworks-host-shim" ${keyA}`), "the owner's line stays");
   assert.equal(call('unshare', `${keyB}\n`).status, 0);
   const left = await readFile(keys, 'utf8');
   assert.ok(!left.includes(keyB.split(' ')[1]!), 'the shared line is gone');

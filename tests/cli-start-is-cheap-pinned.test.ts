@@ -7,7 +7,7 @@ import { builtEntry } from '../bin/built-entry.mjs';
 /**
  * GY-3754: `tests/cli-start-is-cheap.test.ts` flaked because `src/cli/index.ts` eagerly loaded
  * every command module (master, install, upgrade, db, merge-writer, daemon, reviewer, hundreds of
- * Zod schemas) on every CLI start, pushing 20 starts of `bin/graphyard.mjs --help` past the 10 s
+ * Zod schemas) on every CLI start, pushing 20 starts of `bin/mainworks.mjs --help` past the 10 s
  * CPU budget. Pin both the cause (importing `src/cli/index.ts` and answering `--help` never loads
  * heavy command implementations) and the result (20 starts stay well under budget).
  * Proof: unit:cli-start-is-cheap-pinned.
@@ -50,7 +50,7 @@ test('unit:cli-start-is-cheap-pinned — answering --help loads no heavy command
 
 test('unit:cli-start-is-cheap-pinned — twenty starts of the built CLI answering --help stay well under 10 s CPU', { timeout: 120_000 }, () => {
   assert.ok(builtEntry(root, 'cli'), 'the test runner built dist/cli.mjs before the first file');
-  const times = execFileSync('/bin/sh', ['-c', 'i=0; while [ $i -lt 20 ]; do "$0" bin/graphyard.mjs --help >/dev/null || exit 1; i=$((i+1)); done; times', process.execPath], { cwd: root, encoding: 'utf8' });
+  const times = execFileSync('/bin/sh', ['-c', 'i=0; while [ $i -lt 20 ]; do "$0" bin/mainworks.mjs --help >/dev/null || exit 1; i=$((i+1)); done; times', process.execPath], { cwd: root, encoding: 'utf8' });
   const [user, system] = [...times.trim().split('\n')[1]!.matchAll(/(\d+)m([\d.]+)s/g)].map(([, minutes, seconds]) => Number(minutes) * 60 + Number(seconds));
   const cpu = user! + system!;
   assert.ok(cpu < 8, `twenty starts took ${cpu.toFixed(2)} s of CPU (user ${user}, system ${system}); expected < 8 s`);

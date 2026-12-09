@@ -63,7 +63,7 @@ async function exercise(url: string, principals: unknown[], inventory = createIn
     const work = await request('work', operator, { title: `${title} (${crypto.randomUUID().slice(0, 8)})`, why: 'w', simplest: 's', type: 'chore', criteria: [{ id: 'AC-1', text: 'A replacement machine recovers expired work', proofs: ['integration:herdr-recovery', 'e2e:fixture'] }] });
     return request(`work/${work.id}/ready`, operator, {});
   }
-  const worktree = (machine: (typeof machines)[number], work: any, epoch: number) => ({ epoch, host: machine.host, path: `/srv/graphyard/${machine.host}/${work.key.toLowerCase()}-${epoch}`, branch: `graphyard/${work.key.toLowerCase()}-${epoch}` });
+  const worktree = (machine: (typeof machines)[number], work: any, epoch: number) => ({ epoch, host: machine.host, path: `/srv/mainworks/${machine.host}/${work.key.toLowerCase()}-${epoch}`, branch: `mainworks/${work.key.toLowerCase()}-${epoch}` });
   // submit names a head: the HTTP route refuses a pull-request number before the lease fence runs.
   const staleBody = (command: string, work: any, machine: (typeof machines)[number]) => ({ heartbeat: { epoch: 1 }, release: { epoch: 1 }, blocked: { epoch: 1, reason: 'Stale owner note' },
     workspace: worktree(machine, work, 1), submit: { epoch: 1, head: 'a'.repeat(40) } } as Record<string, unknown>)[command];

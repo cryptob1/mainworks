@@ -23,10 +23,10 @@ test('unit:readme-guide-details — guide setup prints every prerequisite, check
     'Python 3 (Landlock probe)', 'python3 --version',
     'Herdr', '`up` installs it if absent', 'herdr --version',
     'systemd user manager', 'systemctl --user status',
-    'npx @cryptob1/graphyard doctor', 'checks credentials, agent logins, confinement, the kernel and services', 'failed check prints its fix',
+    'npx @cryptob1/mainworks doctor', 'checks credentials, agent logins, confinement, the kernel and services', 'failed check prints its fix',
     'gh auth login --scopes repo', 'No GitHub App is needed', 'merge writer\'s deploy key',
     'Contents read/write on the one repository', '--merge-token-stdin',
-    'npx @cryptob1/graphyard install --repo OWNER/NAME --plan', '--provider local',
+    'npx @cryptob1/mainworks install --repo OWNER/NAME --plan', '--provider local',
   ]) assert.ok(setup.includes(detail), `guide setup carries ${detail}`);
   assert.ok(setupDoc.includes('mainworks guide setup'), 'docs/reference.md names mainworks guide setup');
 });
@@ -34,11 +34,11 @@ test('unit:readme-guide-details — guide setup prints every prerequisite, check
 test('unit:readme-guide-details — guide publishing prints the publishing account setup the landing page summarizes, and the README names it', () => {
   const publishing = guide('publishing');
   for (const detail of [
-    'vYYYY.M.D-<sha12>', 'GitHub Actions', '@cryptob1/graphyard', 'npm OIDC provenance',
+    'vYYYY.M.D-<sha12>', 'GitHub Actions', '@cryptob1/mainworks', 'npm OIDC provenance',
     'both GHCR images (`mainworks`, `mainworks-trial`)', 'GITHUB_TOKEN', 'the host holds no publish token',
     'Publishing runs apart from merge and deploy', "npm's latest version", 'mainworks lead status',
-    'placeholder `0.0.0`', 'npm publish --access public', 'Trusted Publisher', 'cryptob1/graphyard',
-    'workflow **publish.yml**', 'grant **cryptob1/graphyard** Actions write access',
+    'placeholder `0.0.0`', 'npm publish --access public', 'Trusted Publisher', 'cryptob1/mainworks',
+    'workflow **publish.yml**', 'grant **cryptob1/mainworks** Actions write access',
   ]) assert.ok(publishing.includes(detail), `guide publishing carries ${detail}`);
   assert.ok(setupDoc.includes('mainworks guide publishing'), 'docs/reference.md names mainworks guide publishing');
 });

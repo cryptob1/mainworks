@@ -1,3 +1,4 @@
+import { legacyName } from '../bin/legacy-names.mjs';
 import { realpathSync } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
@@ -42,7 +43,7 @@ export interface LoopCodeReading {
 }
 const canonicalPath = (path: string) => { const absolute = resolve(path); try { return realpathSync(absolute); } catch { return absolute; } };
 const shortSha = (commit: string | null | undefined) => commit ? String(commit).slice(0, 12) : 'no commit';
-/** The checkout a unit runs its code from: the directory above the launcher its ExecStart names — `bin/graphyard.mjs` or a pin's `dist/cli.js` — else its WorkingDirectory (GY-1859). A unit naming neither reads as its WorkingDirectory, so a unit this install wrote never reads as foreign. */
+/** The checkout a unit runs its code from: the directory above the launcher its ExecStart names — `bin/mainworks.mjs` or a pin's `dist/cli.js` — else its WorkingDirectory (GY-1859). A unit naming neither reads as its WorkingDirectory, so a unit this install wrote never reads as foreign. */
 function unitCodeCheckout(text: string, home: string): string | null {
   return unitLauncherCheckout(text, home) ?? unitCheckout(text, home).workingDirectory;
 }
@@ -51,12 +52,12 @@ export { systemdCommandLineWords };
 /** The checkout whose Mainworks launcher a unit's ExecStart starts, null when it names none: the executable alone, never the rest of the unit (GY-1859). The line is worded by systemd's own quoting rules (GY-1880), so a launcher `loopUnitText` spelled quoted for a path holding whitespace reads back as exactly that checkout. */
 export function unitLauncherCheckout(text: string, home: string): string | null {
   const start = unitCheckout(text, home).execStart;
-  const launcher = start ? systemdCommandLineWords(start).find(part => /(?:bin\/(?:graphyard|mainworks)\.mjs|dist\/cli\.js)$/.test(part)) : undefined;
+  const launcher = start ? systemdCommandLineWords(start).find(part => new RegExp("(?:bin\\/(?:" + legacyName + "|mainworks)\\.mjs|dist\\/cli\\.js)$", "").test(part)) : undefined;
   if (!launcher) return null;
   // GY-3337: the install's launcher is itself a symlink to the release's own; the checkout whose
   // code the loop starts is the release tree that symlink resolves into.
   const resolved = canonicalPath(launcher);
-  return dirname(dirname(/(?:bin\/(?:graphyard|mainworks)\.mjs|dist\/cli\.js)$/.test(resolved) ? resolved : launcher));
+  return dirname(dirname(new RegExp("(?:bin\\/(?:" + legacyName + "|mainworks)\\.mjs|dist\\/cli\\.js)$", "").test(resolved) ? resolved : launcher));
 }
 /** Under the test runner only a unit directory under the system temporary directory is read, as legacyUnitFiles guards: the operator's real units belong to no checkout a test made. */
 const readableUnitsDirectory = (unitDirectory: string) => {
@@ -149,7 +150,7 @@ export async function readLoopCode(root: string, options: {
   units?: InstallUnits | null;
   unitDirectory?: string;
   home?: string;
-  /** The master configuration; default .graphyard/master.json in ROOT. */
+  /** The master configuration; default .mainworks/master.json in ROOT. */
   master?: { cliPath?: string | null; credentialFile?: string | null; repository?: string | null } | null;
   /** The loop cursor's text; default read beside the master credential. */
   cursor?: string | null;
@@ -158,7 +159,7 @@ export async function readLoopCode(root: string, options: {
   const run = options.run ?? ((command: string, args: string[]) => execFileSync(command, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000 }));
   const files = options.files ?? localLoopCodeFiles;
   const unitDirectory = options.unitDirectory ?? userUnitDirectory(), home = options.home ?? homedir();
-  const cliPath = options.cliPath ?? fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+  const cliPath = options.cliPath ?? fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
   const cliRoot = coordinatorCheckoutRoot(cliPath);
   const head = (checkout: string) => { try { return run('git', ['-C', checkout, 'rev-parse', 'HEAD']).trim() || null; } catch { return null; } };
   const cliCommit = head(cliRoot);
@@ -199,6 +200,6 @@ export async function readInstallLoopCode(root: string, options: {
   /** Reads this machine's units; default readLoopCode. */
   local?: (root: string, cliPath: string) => Promise<LoopCodeReading>;
 } = {}): Promise<LoopCodeReading> {
-  const cliPath = options.cliPath ?? fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+  const cliPath = options.cliPath ?? fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
   return (options.local ?? ((at: string, path: string) => readLoopCode(at, { cliPath: path })))(root, cliPath);
 }

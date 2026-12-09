@@ -1,10 +1,10 @@
 #!/bin/sh
-# graphyard-host-shim: the only command Mainworks's SSH key may run here (mainworks host prepare).
-refuse() { echo "graphyard-host-shim refuses: $SSH_ORIGINAL_COMMAND" >&2; exit 1; }
+# mainworks-host-shim: the only command Mainworks's SSH key may run here (mainworks host prepare).
+refuse() { echo "mainworks-host-shim refuses: $SSH_ORIGINAL_COMMAND" >&2; exit 1; }
 [ $# -eq 0 ] || { [ $# -eq 2 ] && [ "$1" = --home ]; } || refuse
 # GY-3780: run this user's own updated copy when there is one, one per installed helper and coordinator address: another install's update is not this one's.
 if [ -z "$MAINWORKS_SHIM" ]; then
-  export MAINWORKS_SHIM="${2:-$HOME}/.graphyard/shims/${0##*/}-${SSH_CLIENT%% *}" MAINWORKS_SIGNERS=/etc/ssh/graphyard_helper_signers
+  export MAINWORKS_SHIM="${2:-$HOME}/.mainworks/shims/${0##*/}-${SSH_CLIENT%% *}" MAINWORKS_SIGNERS=/etc/ssh/mainworks_helper_signers
   [ ! -f "$MAINWORKS_SHIM" ] || exec sh "$MAINWORKS_SHIM" "$@"
 fi
 export XDG_RUNTIME_DIR="/run/user/$(id -u)"
@@ -15,7 +15,7 @@ case "$SSH_ORIGINAL_COMMAND" in
     echo "verbs probe:1 receive-pack:1 receive-image:3 prepare-run:2 run-shard:2 fetch-records:1 clean:1 run-session:1 update-shim:2 share:1"
     echo "user $(id -u) $(id -Gn)"
     echo "compose $(docker compose version --short 2>/dev/null)"
-    docker info --format "{{.ID}}" >/dev/null 2>&1 || { echo "docker-unit $(systemctl --user is-enabled docker.service 2>/dev/null) $(systemctl --user is-active docker.service 2>/dev/null)"; echo graphyard-no-docker; exit 0; }
+    docker info --format "{{.ID}}" >/dev/null 2>&1 || { echo "docker-unit $(systemctl --user is-enabled docker.service 2>/dev/null) $(systemctl --user is-active docker.service 2>/dev/null)"; echo mainworks-no-docker; exit 0; }
     echo "cores $(nproc)"
     echo "load $(cut -d " " -f 1 /proc/loadavg)"
     head -n 1 /proc/stat
@@ -24,12 +24,12 @@ case "$SSH_ORIGINAL_COMMAND" in
     ;;
   receive-pack\ *|receive-image\ *|prepare-run\ *|run-shard\ *|run-check\ *|fetch-records\ *|clean\ *|run-session\ *|update-shim\ *|share|unshare)
     # The verbs that take arguments, validated and run in Python.
-    exec python3 -I -c "$(cat <<'GRAPHYARD_VERBS'
+    exec python3 -I -c "$(cat <<'MAINWORKS_VERBS'
 import hashlib, json, os, re, shutil, signal, subprocess, sys, tempfile, time
 LAUNCHER = "\nimport fcntl, glob, json, math, os, select, signal, subprocess, sys, time, uuid\nspec = json.loads(sys.argv[1])\ncontainer_name = 'mainworks-trial-' + uuid.uuid4().hex\nif os.getuid() == 0:\n    sys.exit('Mainworks trials require a nonroot launcher')\n\nload = spec.get('load')\ncpu_sensors = [\"coretemp\",\"k10temp\",\"zenpower\",\"cpu_thermal\"]\ndef read(path):\n    try:\n        with open(path) as file:\n            return file.read().strip()\n    except OSError:\n        return ''\ndef limit(path):\n    # GY-3416: the lower of the constant and the sensor's own critical (else max) minus 3.\n    for kind in ('_crit', '_max'):\n        value = read(path.replace('_input', kind))\n        if value.isdigit() and int(value) > 0:\n            return min(load['hotCelsius'], int(value) // 1000 - 3)\n    return load['hotCelsius']\ndef hottest():\n    # (reading, limit) of the first CPU sensor at or over its own limit, else None.\n    for path in glob.glob(load['hwmon'] + '/*/temp*_input'):\n        reading = read(path)\n        if reading.isdigit() and read(os.path.dirname(path) + '/name') in cpu_sensors and int(reading) // 1000 >= limit(path):\n            return int(reading) // 1000, limit(path)\n    return None\ndef free(path):\n    try:\n        return int(subprocess.check_output(['df', '--output=avail', '-B1', path], stderr=subprocess.DEVNULL).split()[-1])\n    except (OSError, ValueError, IndexError, subprocess.CalledProcessError):\n        return None\ndef gb(size):\n    return '%.1f GB' % (size / 1e9)\ndef cap():\n    # GY-3444: a hot CPU never holds the batch gate's start: it starts within half the cap instead.\n    return load['hotCap'] if load.get('hotCap') and hottest() else load['cap']\ndef pressure():\n    hot = hottest()\n    if hot and not load.get('hotCap'):\n        return 'a CPU sensor reads ' + str(hot[0]) + 'C, at or over its ' + str(hot[1]) + 'C limit', False\n    for source, target, readonly in spec['mounts']:\n        space = None if readonly else free(source)\n        if space is not None and space < load['floorBytes']:\n            return source + ' is under the disk floor: ' + gb(space) + ' free of the ' + gb(load['floorBytes']) + ' kept free', True\n    return None, False\ndef locked(name, flags):\n    fd = os.open(os.path.join(load['slots'], name), os.O_RDWR | os.O_CREAT, 0o600)\n    try:\n        fcntl.flock(fd, flags)\n        return fd\n    except BlockingIOError:\n        os.close(fd)\n        return None\ndef take_slot():\n    for earlier in range(load['order']):\n        probe = locked('waiting-' + str(earlier), fcntl.LOCK_EX | fcntl.LOCK_NB)\n        if probe is None:\n            return None\n        os.close(probe)\n    # A lower cap must count containers already holding higher-numbered slots. Serialize\n    # counting and claiming, so simultaneous starts cannot both spend the same free capacity.\n    admission = locked('admission', fcntl.LOCK_EX)\n    spare = None\n    try:\n        names = set(os.path.basename(path) for path in glob.glob(os.path.join(load['slots'], 'slot-*')))\n        allowed = cap()\n        names.update('slot-' + str(slot) for slot in range(allowed))\n        occupied = 0\n        for name in sorted(names):\n            fd = locked(name, fcntl.LOCK_EX | fcntl.LOCK_NB)\n            if fd is None:\n                occupied += 1\n            elif spare is None:\n                spare = fd\n            else:\n                os.close(fd)\n        if occupied < allowed:\n            return spare\n        if spare is not None:\n            os.close(spare)\n        return None\n    finally:\n        os.close(admission)\n\ndef admit():\n    # The kernel drops a flock with its last holder, so a killed launcher leaves no slot and no place in the queue.\n    os.makedirs(load['slots'], exist_ok=True)\n    # A start waiting on the disk floor says so here, for master status; a killed launcher's note names a dead pid.\n    note = os.path.join(load['slots'], 'floor-' + str(os.getpid()))\n    # GY-3444: any wait says so too, by start order, so the batch gate's bound leaves the wait out.\n    waiting = os.path.join(load['slots'], 'wait-' + str(load['order']) + '-' + str(os.getpid()))\n    queued = None\n    said = None\n    began = time.time()\n    hot_since = None\n    try:\n        while True:\n            why, floor = pressure()\n            # GY-3535: a heat wait says how long it held the start when it ends and every 30s, so a trial killed mid-wait can still tell heat from the head.\n            hot = why is not None and why.startswith('a CPU sensor')\n            if hot and hot_since is None:\n                hot_since = time.time()\n            elif hot_since is not None and (not hot or time.time() - hot_since >= 30):\n                print('mainworks trial container: waiting: a CPU sensor held this start ' + str(int(time.time() - hot_since)) + 's', file=sys.stderr, flush=True)\n                hot_since = time.time() if hot else None\n            slot = None if why else take_slot()\n            if floor and why != said:\n                with open(note, 'w') as file:\n                    file.write(why)\n            elif not floor and os.path.exists(note):\n                os.remove(note)\n            if slot is not None:\n                if queued is not None:\n                    os.close(queued)\n                if said:\n                    print('mainworks trial container: starting', file=sys.stderr, flush=True)\n                return slot\n            if why:\n                # A start held by host pressure keeps no place in the queue: later-ordered starts go on without it.\n                if queued is not None:\n                    os.close(queued)\n                    queued = None\n                bound = load['pressureBoundSeconds']\n            else:\n                why = 'the machine-wide cap of ' + str(cap()) + ' trial containers is reached'\n                if queued is None:\n                    queued = locked('waiting-' + str(load['order']), fcntl.LOCK_SH)\n                # A slot wait is capacity, never a fault: it has no bound, and only pressure that follows it is timed.\n                bound = None\n                began = time.time()\n            if why != said:\n                if said is None:\n                    with open(waiting, 'w') as file:\n                        file.write(load.get('owner', ''))\n                print('mainworks trial container: waiting: ' + why, file=sys.stderr, flush=True)\n                said = why\n            if bound is not None and time.time() - began >= bound:\n                print('mainworks trial container: Trial-host fault: the trial container waited ' + str(int(time.time() - began)) + 's to start and gave up: ' + why, file=sys.stderr, flush=True)\n                sys.exit(75)\n            time.sleep(load.get('pollSeconds', 1))\n    finally:\n        for path in (note, waiting):\n            if os.path.exists(path):\n                os.remove(path)\n\n# The slot's fd passes to the guardian, so the slot is held until the container is removed.\nslot = admit() if load else None\ndocker = ['docker', '--host', spec.get('docker', 'unix:///var/run/docker.sock')]\n# Tests start nested sandboxes, so seccomp and system paths are unconfined, here and on a remote shard (GY-3549),\n# which also runs under CPU, memory and process limits.\nlimits = spec.get('limits')\nargs = docker + ['create', '--name', container_name, '-i', '--init',\n        '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges',\n        '--security-opt=seccomp=unconfined', '--security-opt=systempaths=unconfined',\n        *(['--cpus=' + str(limits['cpus']), '--memory=' + str(limits['memory']), '--pids-limit=' + str(limits['pids'])] if limits else []), '--network=' + spec['network'],\n        *(['--security-opt=apparmor=' + spec['apparmor']] if spec.get('apparmor') else []),\n        *(['--cpu-shares=' + str(load['cpuShares'])] if load and load.get('cpuShares') else []),\n        '--ulimit', 'core=0', '--user', spec.get('user') or str(os.getuid()) + ':' + str(os.getgid()),\n        '--tmpfs', '/tmp:rw,nosuid,nodev,exec,mode=1777',\n        '--tmpfs', '/run:rw,nosuid,nodev,mode=1777', '--workdir', os.getcwd()]\nfor source, target, readonly in spec['mounts']:\n    args += ['--mount', 'type=bind,src=' + source + ',dst=' + target + (',readonly' if readonly else '')]\nfor name, value in os.environ.items():\n    args += ['--env', name + '=' + value]\ncommand = sys.argv[2:]\n# The container stops at the trial deadline on its own, even when no launcher or guardian is left to remove it.\nif spec.get('deadline'):\n    command = ['/usr/bin/timeout', '--kill-after=10', str(max(1, math.ceil(spec['deadline'] / 1000 - time.time())))] + command\nargs += ['--entrypoint', '/usr/bin/env', spec['image']] + command\n# A separate session owns the container, including after SIGKILL of the launcher\n# or its process group. Only the launcher holds the pipe's write end; exec'd\n# Docker clients cannot keep it alive. Create before start closes the cleanup\n# race where a killed docker-run client still creates a container afterwards.\nreader, writer = os.pipe()\nguardian = os.fork()\nif guardian == 0:\n    os.close(writer)\n    os.setsid()\n    def owner_gone():\n        return bool(select.select([reader], [], [], 0)[0])\n    try:\n        created = subprocess.call(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)\n        if created != 0:\n            sys.exit(created)\n        status = 137\n        if not owner_gone():\n            client = subprocess.Popen(docker + ['start', '--attach', '--interactive', container_name])\n            while client.poll() is None:\n                if select.select([reader], [], [], 0.05)[0]:\n                    break\n            # Remove first: this also ends the attached client and its output pipes.\n            subprocess.run(docker + ['rm', '--force', '--volumes', container_name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n            status = client.wait()\n    finally:\n        subprocess.run(docker + ['rm', '--force', '--volumes', container_name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n    os._exit(status if status >= 0 else 128 - status)\nos.close(reader)\ndef stop(number, frame):\n    raise SystemExit(128 + number)\nsignal.signal(signal.SIGTERM, stop)\nsignal.signal(signal.SIGINT, stop)\ntry:\n    _, status = os.waitpid(guardian, 0)\n    sys.exit(os.waitstatus_to_exitcode(status))\nfinally:\n    os.close(writer)\n    # Graceful cancellation waits for removal; SIGKILL is handled by pipe EOF.\n    try:\n        os.waitpid(guardian, 0)\n    except ChildProcessError:\n        pass\n"
 asked = os.environ.get('SSH_ORIGINAL_COMMAND', '')
 def refuse():
-    sys.stderr.write('graphyard-host-shim refuses: ' + asked + '\n')
+    sys.stderr.write('mainworks-host-shim refuses: ' + asked + '\n')
     sys.exit(1)
 shared = len(sys.argv) == 3
 home = sys.argv[2] if shared else os.path.expanduser('~')
@@ -38,7 +38,7 @@ verb, args = words[0], words[1:]
 NAME = r'[A-Za-z0-9][A-Za-z0-9._-]{0,99}'
 SHA = r'[0-9a-f]{40}(?:[0-9a-f]{24})?'
 RUN = r'trial-[A-Za-z0-9_]{6,40}'
-IMAGE = "graphyard-warm:[0-9a-f]{12}-(?:[0-9a-f]{12}|none)(?:-[0-9a-f]{12})?"
+IMAGE = "mainworks-warm:[0-9a-f]{12}-(?:[0-9a-f]{12}|none)(?:-[0-9a-f]{12})?"
 CHECK_FILE = r'[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}'
 CHECK_IMAGE = r'[A-Za-z0-9][A-Za-z0-9._/:@-]{0,255}'
 IMAGE_ID = r'sha256:[0-9a-f]{64}'
@@ -50,7 +50,7 @@ def matches_shape(shape, values):
 check_image_receive = verb == 'receive-image' and (matches_shape([RUN, CHECK_FILE, CHECK_IMAGE, IMAGE_ID], args) or matches_shape([RUN, CHECK_FILE, CHECK_IMAGE, IMAGE_ID, r'check'], args))
 if shared and verb in ('update-shim', 'share', 'unshare') or not check_image_receive and (verb not in SHAPES or not matches_shape(SHAPES[verb], args)):
     refuse()
-mirrors, runs, check_images = os.path.join(home, '.graphyard', 'mirrors'), os.path.join(home, '.graphyard', 'runs'), os.path.join(home, '.graphyard', 'check-images')
+mirrors, runs, check_images = os.path.join(home, '.mainworks', 'mirrors'), os.path.join(home, '.mainworks', 'runs'), os.path.join(home, '.mainworks', 'check-images')
 def quiet(*command, **options):
     return subprocess.call(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **options) == 0
 def has_image(image):
@@ -83,11 +83,11 @@ def load_compose_config(run_dir, project_name, file_path):
     base = ['docker', 'compose', '-p', project_name, '--project-directory', os.path.dirname(compose), '--env-file', os.devnull, '-f', compose]
     # Compose reads include, extends and label files from anywhere before any configuration can be checked; an escape could spell those words.
     if re.search(r'\b(?:include|extends|label_file)\b|\\[xuU]', open(compose, errors='replace').read()):
-        sys.exit('graphyard-host-shim refuses: ' + file_path + ' includes or extends other files, or writes a character by an escape')
+        sys.exit('mainworks-host-shim refuses: ' + file_path + ' includes or extends other files, or writes a character by an escape')
     try:
         config = json.loads(subprocess.run(base + ['config', '--format', 'json'], capture_output=True, text=True).stdout)
     except ValueError:
-        sys.exit('graphyard-host-shim: docker compose cannot read ' + file_path)
+        sys.exit('mainworks-host-shim: docker compose cannot read ' + file_path)
     # The host lends this run directory and nothing else: no host path outside it, no host namespace, device or
     # capability, and no volume, network, secret or config shared or driven from outside (compose-preview.ts holds a local check alike).
     within = lambda path: isinstance(path, str) and (os.path.realpath(os.path.join(os.path.dirname(compose), path)) + os.sep).startswith(os.path.realpath(run_dir) + os.sep)
@@ -116,7 +116,7 @@ def load_compose_config(run_dir, project_name, file_path):
             if entry and (entry.get('external') or entry.get('environment') or ('file' in entry and not within(entry['file']))):
                 problems.append(kind[:-1] + ' ' + name + ' reads from outside the run directory')
     if problems:
-        sys.exit('graphyard-host-shim refuses: ' + file_path + ' ' + '; '.join(problems))
+        sys.exit('mainworks-host-shim refuses: ' + file_path + ' ' + '; '.join(problems))
     return base, config
 if verb in ('receive-pack', 'prepare-run'):
     mirror = os.path.join(mirrors, args[0] + '.git')
@@ -128,8 +128,8 @@ if verb in ('receive-pack', 'prepare-run'):
 if verb == 'receive-pack':
     subprocess.check_call(['git', '--git-dir=' + mirror, 'index-pack', '--stdin'], stdout=subprocess.DEVNULL)
     if not has_commit(args[1]):
-        sys.exit('graphyard-host-shim: the pack does not hold ' + args[1])
-    subprocess.check_call(['git', '--git-dir=' + mirror, 'update-ref', 'refs/graphyard/last', args[1]])
+        sys.exit('mainworks-host-shim: the pack does not hold ' + args[1])
+    subprocess.check_call(['git', '--git-dir=' + mirror, 'update-ref', 'refs/mainworks/last', args[1]])
     quiet('git', '--git-dir=' + mirror, 'gc', '--auto', '-q')
 elif verb == 'receive-image' and check_image_receive:
     run_dir = os.path.join(runs, args[0])
@@ -153,7 +153,7 @@ elif verb == 'receive-image' and check_image_receive:
         sys.exit(0)
     subprocess.check_call(['docker', 'load', '-q'], stdout=subprocess.DEVNULL)
     if not has_image(expected_id):
-        sys.exit('graphyard-host-shim: the image stream does not hold ' + args[2])
+        sys.exit('mainworks-host-shim: the image stream does not hold ' + args[2])
     if image_id(args[2]) != expected_id:
         subprocess.check_call(['docker', 'tag', expected_id, args[2]], stdout=subprocess.DEVNULL)
     record_check_image(expected_id, args[2])
@@ -161,19 +161,19 @@ elif verb == 'receive-image':
     before = image_id(args[0])
     subprocess.check_call(['docker', 'load', '-q'], stdout=subprocess.DEVNULL)
     if not has_image(args[0]):
-        sys.exit('graphyard-host-shim: the image stream does not hold ' + args[0])
+        sys.exit('mainworks-host-shim: the image stream does not hold ' + args[0])
     if shared and before and image_id(args[0]) != before:
         quiet('docker', 'tag', before, args[0])
         refuse()
-    owned = os.path.join(home, '.graphyard', 'images')
+    owned = os.path.join(home, '.mainworks', 'images')
     os.makedirs(owned, exist_ok=True)
     open(os.path.join(owned, args[0].replace(':', '_')), 'w').close()
     # A shared key removes only warm images it loaded; the host's own key never removes one a shared install loaded.
-    others = set() if shared else {name for root, _, names in os.walk(os.path.join(home, '.graphyard', 'installs')) if root.endswith(os.sep + 'images') for name in names}
+    others = set() if shared else {name for root, _, names in os.walk(os.path.join(home, '.mainworks', 'installs')) if root.endswith(os.sep + 'images') for name in names}
     # The two newest warm images of this trial image and lockfile are kept (a trial on the older base may
     # still be starting); the others go unless a running shard still uses one. Docker lists newest first.
     family, kept = (args[0].rsplit('-', 1)[0] + '-' if args[0].split(':', 1)[1].count('-') == 2 else args[0]), [args[0]]
-    for image in subprocess.run(['docker', 'images', 'graphyard-warm', '--format', '{{.Repository}}:{{.Tag}}'], capture_output=True, text=True).stdout.split():
+    for image in subprocess.run(['docker', 'images', 'mainworks-warm', '--format', '{{.Repository}}:{{.Tag}}'], capture_output=True, text=True).stdout.split():
         if image in kept:
             continue
         if len(kept) < 2 and image.startswith(family):
@@ -182,7 +182,7 @@ elif verb == 'receive-image':
             quiet('docker', 'image', 'rm', image)
 elif verb == 'prepare-run':
     if not has_commit(args[1]):
-        last = subprocess.run(['git', '--git-dir=' + mirror, 'rev-parse', '-q', '--verify', 'refs/graphyard/last'], capture_output=True, text=True).stdout.strip()
+        last = subprocess.run(['git', '--git-dir=' + mirror, 'rev-parse', '-q', '--verify', 'refs/mainworks/last'], capture_output=True, text=True).stdout.strip()
         print('need-pack ' + (last or '-'))
         sys.exit(0)
     if not has_image(args[2]):
@@ -218,14 +218,14 @@ elif verb == 'update-shim':
         signature, content = b'', signature
     own = os.environ['MAINWORKS_SHIM']
     if hashlib.sha256(content).hexdigest() != args[0]:
-        sys.exit('graphyard-host-shim refuses the update: its content does not match ' + args[0])
+        sys.exit('mainworks-host-shim refuses the update: its content does not match ' + args[0])
     with tempfile.NamedTemporaryFile() as file:
         file.write(signature + b'-----END SSH SIGNATURE-----\n')
         file.flush()
         verified = subprocess.run(['ssh-keygen', '-Y', 'verify', '-f', os.environ['MAINWORKS_SIGNERS'], '-I', 'mainworks-helper', '-n', 'mainworks-helper', '-s', file.name],
                                   input=content, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if verified.returncode != 0 or b'Good "mainworks-helper" signature' not in verified.stdout:
-        sys.exit('graphyard-host-shim refuses the update: no key this host was prepared with signed it')
+        sys.exit('mainworks-host-shim refuses the update: no key this host was prepared with signed it')
     os.makedirs(os.path.dirname(own), exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=os.path.dirname(own), delete=False) as file:
         file.write(content)
@@ -233,18 +233,18 @@ elif verb == 'update-shim':
 elif verb in ('share', 'unshare'):
     found = re.fullmatch(r'(ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43})( [A-Za-z0-9@._+-]{1,100})?\n?', sys.stdin.read(4096))
     if not found:
-        sys.exit('graphyard-host-shim refuses: not one ssh-ed25519 public key line')
+        sys.exit('mainworks-host-shim refuses: not one ssh-ed25519 public key line')
     key, ssh = found.group(1), os.path.join(os.path.expanduser('~'), '.ssh')
     keys = os.path.join(ssh, 'authorized_keys')
     lines = open(keys).read().splitlines() if os.path.exists(keys) else []
     holds = lambda line: (' ' + key + ' ') in (line + ' ')
     if verb == 'share' and any(holds(line) and ' --home ' not in line for line in lines):
-        sys.exit("graphyard-host-shim refuses: that key is this host's own")
+        sys.exit("mainworks-host-shim refuses: that key is this host's own")
     # Only a shared line goes: the host's own lines stay whatever key is named.
     lines = [line for line in lines if line and not (holds(line) and ' --home ' in line)]
     if verb == 'share':
-        helper = re.match(r'graphyard-host-shim(?:-[0-9a-f]{64})?', os.path.basename(os.environ['MAINWORKS_SHIM'])).group(0)
-        state = os.path.join(os.path.expanduser('~'), '.graphyard', 'installs', hashlib.sha256(key.encode()).hexdigest()[:12])
+        helper = re.match(r'mainworks-host-shim(?:-[0-9a-f]{64})?', os.path.basename(os.environ['MAINWORKS_SHIM'])).group(0)
+        state = os.path.join(os.path.expanduser('~'), '.mainworks', 'installs', hashlib.sha256(key.encode()).hexdigest()[:12])
         os.makedirs(state, exist_ok=True)
         lines.append('restrict,command="' + helper + ' --home ' + state + '" ' + key + (found.group(2) or ''))
     os.makedirs(ssh, mode=0o700, exist_ok=True)
@@ -274,7 +274,7 @@ elif verb == 'run-session':
         refuse()
     run = os.path.join(runs, args[0])
     if not os.path.isdir(run):
-        sys.exit('graphyard-host-shim: no run ' + args[0])
+        sys.exit('mainworks-host-shim: no run ' + args[0])
     name = 'mainworks-session-' + args[0][len('trial-'):]
     # The network is the default one: the session reaches its model provider and the control plane. Only the checkout is mounted; the root is
     # read-only, as a trial's is, and every home and /tmp is memory.
@@ -284,7 +284,7 @@ elif verb == 'run-session':
               '--pids-limit', '4096',
               '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges', '--security-opt', 'seccomp=unconfined', '--tmpfs', '/tmp:mode=1777']
     if 'apparmor' in subprocess.run(['docker', 'info', '--format', '{{json .SecurityOptions}}'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout:
-        create += ['--security-opt', 'apparmor=graphyard-trial']
+        create += ['--security-opt', 'apparmor=mainworks-trial']
     for home in homes:
         create += ['--tmpfs', home + ':uid=1000,gid=0,mode=0700']
     create += ['--mount', 'type=bind,src=' + os.path.join(run, 'repo') + ',dst=' + cwd]
@@ -294,7 +294,7 @@ elif verb == 'run-session':
     create += ['--entrypoint', '/usr/bin/timeout', open(os.path.join(run, 'image')).read().strip(), '--kill-after=10', '8h'] + argv
     # A container of this name already live (a retried session) is left alone: no guardian is started for a container this call did not create.
     if not quiet(*create):
-        sys.exit('graphyard-host-shim: the session container could not be created')
+        sys.exit('mainworks-host-shim: the session container could not be created')
     # A guardian outside this process tree removes the container once the shim is gone, however it ended (a dropped SSH session, a kill).
     reader, writer = os.pipe()
     if os.fork() == 0:
@@ -331,7 +331,7 @@ else:
         if not strings(argv, '\0') or type(cpus) is not int or type(deadline) is not int:
             refuse()
     if not os.path.isdir(run):
-        sys.exit('graphyard-host-shim: no run ' + args[0])
+        sys.exit('mainworks-host-shim: no run ' + args[0])
     def launch(network, command, variables={}, **options):
         cores = os.cpu_count() or 1
         cap = max(2, max(6, cores // 2))
@@ -339,16 +339,16 @@ else:
         spec = {'image': open(os.path.join(run, 'image')).read().strip(), 'mounts': [[run, run, False]], 'network': network,
                 'deadline': min(deadline, int(time.time() * 1000) + 3 * 3600 * 1000), 'docker': os.environ['DOCKER_HOST'], 'user': '1000:0',
                 'limits': {'cpus': max(1, min(cpus, cores)), 'memory': '%dm' % max(512, memory), 'pids': 4096},
-                'apparmor': 'graphyard-trial' if 'apparmor' in subprocess.run(['docker', 'info', '--format', '{{json .SecurityOptions}}'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout else None,
+                'apparmor': 'mainworks-trial' if 'apparmor' in subprocess.run(['docker', 'info', '--format', '{{json .SecurityOptions}}'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout else None,
                 'load': {'slots': os.path.join(home, '.gy', 'trial-slots'), 'cap': cap, 'order': 1, 'hotCelsius': 85,
-                         'floorBytes': float(os.environ.get('GRAPHYARD_HOST_FLOOR_GB', 30)) * 1e9, 'hwmon': '/sys/class/hwmon', 'pressureBoundSeconds': 600}}
+                         'floorBytes': float(os.environ.get('MAINWORKS_HOST_FLOOR_GB', 30)) * 1e9, 'hwmon': '/sys/class/hwmon', 'pressureBoundSeconds': 600}}
         # Keep new files removable by the host's mapped group too, point Node at the warm image's compile cache,
         # and overlay its built CLI/server entries when src/ matches its commit (or rebuild them when the head changed src/).
         # Shards of one trial on this host share run/repo from separate PID namespaces: each takes a lock on a shared
         # file before reading dist/, and only the first links or rebuilds it, so nothing writes there once any shard runs.
         prelude = (
             'umask 0002; '
-            'warm="${GRAPHYARD_WARM_DIR:-/warm}"; '
+            'warm="${MAINWORKS_WARM_DIR:-/warm}"; '
             'if [ -d "$warm/compile-cache" ] && [ -z "${NODE_COMPILE_CACHE:-}" ]; then export NODE_COMPILE_CACHE="$warm/compile-cache"; fi; '
             'if [ -f "$warm/commit" ] && [ -f "$warm/dist/cli.mjs" ]; then '
             '  mkdir -p dist; exec 9>dist/.warm-lock; flock 9; '
@@ -449,14 +449,14 @@ else:
                         print('service %s: image %s is neither local nor pullable' % missing)
                         status = 1
                     else:
-                        sys.exit('graphyard-host-shim: the services did not start: ' + up.stdout[-500:])
+                        sys.exit('mainworks-host-shim: the services did not start: ' + up.stdout[-500:])
                 else:
-                    sys.exit('graphyard-host-shim: the services did not start: ' + up.stdout[-500:])
+                    sys.exit('mainworks-host-shim: the services did not start: ' + up.stdout[-500:])
             else:
                 steps.append('services %d' % ((time.time() - at) * 1000))
                 variables = {}
                 for entry in services:
-                    name = 'GRAPHYARD_SERVICE_' + re.sub('[^A-Z0-9]', '_', entry['service'].upper())
+                    name = 'MAINWORKS_SERVICE_' + re.sub('[^A-Z0-9]', '_', entry['service'].upper())
                     variables[name + '_HOST'], variables[name + '_PORT'] = entry['service'], str(entry['port'])
                 at = time.time()
                 status = launch('container:' + container[0], argv, variables, stderr=subprocess.STDOUT)
@@ -468,7 +468,7 @@ else:
             steps.append('teardown %d' % ((time.time() - at) * 1000))
         # The command's own exit travels as a line: this verb exits 0 whenever the command ran.
         print('\n' + '\n'.join('mainworks-check ' + step for step in steps) + '\nmainworks-check exit %d' % status)
-GRAPHYARD_VERBS
+MAINWORKS_VERBS
 )" "$@" ;;
   *) refuse ;;
 esac

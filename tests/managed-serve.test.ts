@@ -13,7 +13,7 @@ import { listen } from './helpers/http-server.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 import { until } from './helpers/until.js';
 
-// GY-2976, GY-3201: a managed repository whose graphyard.json declares a node application has its
+// GY-2976, GY-3201: a managed repository whose mainworks.json declares a node application has its
 // main installed at the root, built in the application's directory and started there on a loopback
 // port (PORT) after every merge, and master status, the dashboard and doctor report it. A
 // repository that declares none reports exactly what it reported before.
@@ -55,7 +55,7 @@ const serveJs = [
   `  response.writeHead(200, { "Content-Type": "text/plain" }).end(commit + "\\n");`,
   '}).listen(port, "127.0.0.1");',
 ].join('\n');
-/** The workspace app graphyard.json declares: its lockfile at the root, its build and start in apps/game. */
+/** The workspace app mainworks.json declares: its lockfile at the root, its build and start in apps/game. */
 const application = { id: 'game', kind: 'node', directory: 'apps/game', build: 'node build.js', start: 'node serve.js' };
 const mainworksJson = JSON.stringify({ delivery: { mode: 'local', applications: [{ id: 'site', kind: 'static', directory: 'public', build: null }, application] } });
 
@@ -68,7 +68,7 @@ async function managedRepository(label: string) {
   const base = await temporaryDirectory(label);
   const { root: pusher, origin } = await gitRepo({ root: join(base, 'pusher'), origin: true }), root = join(base, 'checkout');
   await push(pusher, { 'package.json': packageJson, 'package-lock.json': packageLock, 'apps/game/build.js': buildJs, 'apps/game/serve.js': serveJs, 'apps/game/fail.txt': 'no' }, 'the build and its serve');
-  await push(pusher, { 'graphyard.json': mainworksJson }, 'declare the node application');
+  await push(pusher, { 'mainworks.json': mainworksJson }, 'declare the node application');
   git(base, 'clone', '-q', origin, root);
   return { root, pusher, push };
 }
@@ -206,7 +206,7 @@ test('unit:tests/managed-serve.test.ts — a repository declaring no node applic
   // failure, main's tip named, and the serve fields null when nothing is declared.
   const base = await temporaryDirectory('serve-optional');
   const { root: pusher, origin } = await gitRepo({ root: join(base, 'pusher'), origin: true }), root = join(base, 'checkout');
-  await push(pusher, { 'game.txt': 'the game\n', 'graphyard.json': JSON.stringify({ delivery: { mode: 'local', applications: [{ id: 'site', kind: 'static', directory: 'public', build: null }] } }) }, 'the game, declaring only a static site');
+  await push(pusher, { 'game.txt': 'the game\n', 'mainworks.json': JSON.stringify({ delivery: { mode: 'local', applications: [{ id: 'site', kind: 'static', directory: 'public', build: null }] } }) }, 'the game, declaring only a static site');
   git(base, 'clone', '-q', origin, root);
   const main = git(root, 'rev-parse', 'refs/remotes/origin/main');
 
@@ -215,7 +215,7 @@ test('unit:tests/managed-serve.test.ts — a repository declaring no node applic
   assert.equal(readServeRecord(serveRecordPath(root)), null, 'nothing was recorded');
 
   assert.deepEqual((await statusOf(root, 'owner/game')).serving,
-    { onboarding: { onboarded: false, fault: 'Declare e2e.serve in graphyard.json to start the real application.', features: [] }, unconfigured: true, commit: null, main: main.slice(0, 12), atMain: null, failedDeploy: null, serve: null });
+    { onboarding: { onboarded: false, fault: 'Declare e2e.serve in mainworks.json to start the real application.', features: [] }, unconfigured: true, commit: null, main: main.slice(0, 12), atMain: null, failedDeploy: null, serve: null });
   // doctor prints no serve line for a repository that declares nothing.
   const doctorInput = { root, env: {}, status: null, reachable: true, environments: '/nonexistent', sandbox: () => null };
   assert.equal((await setupFromZeroChecks(doctorInput)).find(check => check.id === 'serve'), undefined);
@@ -223,7 +223,7 @@ test('unit:tests/managed-serve.test.ts — a repository declaring no node applic
   // A declared serve that does not answer: one FAIL line naming the URL, the last build failure with it.
   // Use an unbindable reserved loopback port so concurrent tests cannot claim it before doctor probes it.
   const deadUrl = 'http://127.0.0.1:5';
-  await mkdir(join(root, '.graphyard'), { recursive: true });
+  await mkdir(join(root, '.mainworks'), { recursive: true });
   await writeFile(serveRecordPath(root), `${JSON.stringify({ commit: main, url: deadUrl, failed: main, reason: 'the build was told to fail', pid: null, at: new Date().toISOString() }, null, 2)}\n`);
   const checks = await setupFromZeroChecks(doctorInput);
   const serve = checks.find(check => check.id === 'serve') as SetupCheck | undefined;

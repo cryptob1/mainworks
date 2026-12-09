@@ -7,6 +7,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { installedMasterUnit, legacyName } from '../bin/legacy-names.mjs';
 import { dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import type { ChildRun } from './child-runner.js';
@@ -95,11 +96,11 @@ export async function readRegisteredLoginHomes(options: { configHome?: string; h
     let units: string[] = [];
     try { units = readdirSync(unitDir); } catch { /* no unit dir */ }
     for (const name of units) {
-      if (!/^(?:graphyard|mainworks)-master[A-Za-z0-9@._-]*\.service$/.test(name)) continue;
+      if (!installedMasterUnit.test(name)) continue;
       try {
         const working = unitCheckout(readFileSync(join(unitDir, name), 'utf8'), userHome).workingDirectory;
         if (!working) continue;
-        for (const stateDir of ['.mainworks', '.graphyard']) {
+        for (const stateDir of ['.mainworks', `.${legacyName}`]) {
           const masterFile = join(working, stateDir, 'master.json');
           if (!existsSync(masterFile)) continue;
           const master = JSON.parse(readFileSync(masterFile, 'utf8')) as { url?: unknown; credentialFile?: unknown };

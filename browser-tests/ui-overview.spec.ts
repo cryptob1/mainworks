@@ -21,12 +21,12 @@ test('e2e:ui-overview — real Overview opens state details and unfinished onboa
     }
     await page.locator('.overview-more summary').click();
     await expect(page.getByRole('region', { name: 'Details', exact: true })).toHaveCount(0);
-    await page.route('**/api/work-snapshot?view=closed', route => route.fulfill({ status: 503, json: { error: 'History unavailable' } }));
+    await page.route('**/api/work-snapshot?view=closed&unreleased=1', route => route.fulfill({ status: 503, json: { error: 'History unavailable' } }));
     await page.getByRole('button', { name: '0 Awaiting release', exact: true }).click();
     await expect(page.getByRole('region', { name: 'Details', exact: true })).toContainText('Could not load work.');
     await page.getByRole('button', { name: '0 Held', exact: true }).click();
     await expect(page.getByRole('region', { name: 'Details', exact: true })).toContainText('No changes.');
-    await page.unroute('**/api/work-snapshot?view=closed');
+    await page.unroute('**/api/work-snapshot?view=closed&unreleased=1');
     const guide = page.getByRole('button', { name: 'Manager guide', exact: true });
     expect(await guide.evaluate(el => getComputedStyle(el).backgroundColor)).toBe(await page.locator('.overview-stations button').first().evaluate(el => getComputedStyle(el).backgroundColor));
     await page.getByText('Onboarding', { exact: true }).click();
@@ -50,7 +50,7 @@ test('e2e:ui-overview — full workload, operator and viewer controls, failure a
     const workload = await overviewWorkload(plane.engine);
     const verification = await verifyOverviewDelivery(plane.engine, workload.recent);
     expect((await verification.observe(false)).verification.status).not.toBe('verified');
-    const snapshot = await apiOk(plane.url, 'test-human-operator', 'work-snapshot', { headers: { 'X-Graphyard-View': 'dashboard' } });
+    const snapshot = await apiOk(plane.url, 'test-human-operator', 'work-snapshot', { headers: { 'X-Mainworks-View': 'dashboard' } });
     expect(snapshot.counts.delivered).toBe(4000);
     for (const token of ['test-human-operator', 'test-viewer']) {
       await workload.heartbeat();
@@ -177,7 +177,7 @@ test('e2e:ui-overview — full workload, operator and viewer controls, failure a
     await page.unroute('**/api/status');
     await expect(page.locator('header.main-top-bar')).not.toContainText('Reconnecting', { timeout: 20_000 });
     // Failed transport leaves the last known state visible; retry recovers without fabricated data.
-    await page.route('**/api/work-snapshot?view=closed', route => route.fulfill({ status: 503, json: { error: 'Temporary read failure' } }));
+    await page.route('**/api/work-snapshot?view=closed&unreleased=1', route => route.fulfill({ status: 503, json: { error: 'Temporary read failure' } }));
     await page.getByRole('button', { name: /^3999 Awaiting release$/ }).click();
     await expect(page.getByRole('region', { name: 'Details', exact: true })).toContainText('Could not load work.');
     for (const [width, height] of [[1280, 800], [390, 844]]) {
@@ -185,7 +185,7 @@ test('e2e:ui-overview — full workload, operator and viewer controls, failure a
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await page.screenshot({ path: testInfo.outputPath(`overview-failed-read-${width}.png`), fullPage: true });
     }
-    await page.unroute('**/api/work-snapshot?view=closed');
+    await page.unroute('**/api/work-snapshot?view=closed&unreleased=1');
     await page.locator('.overview-more summary').click();
     await page.getByRole('button', { name: /^3999 Awaiting release$/ }).click();
     await expect(page.getByRole('region', { name: 'Details', exact: true })).toContainText('Delivered change');
@@ -506,7 +506,7 @@ test('e2e:ui-overview — mid-desktop widths fit without clipping, omit Age unkn
   test.setTimeout(120_000);
   page.setDefaultTimeout(15_000);
   const plane = await openLivePlane(context, 'overview-mid-desktop', {
-    repository: 'cryptob1/graphyard',
+    repository: 'cryptob1/mainworks',
     principals: [
       { ...operator, token: 'test-human-operator' },
       { id: 'loop', role: 'coordinator', token: 'test-loop' },

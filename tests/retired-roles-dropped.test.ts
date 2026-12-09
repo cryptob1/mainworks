@@ -21,7 +21,7 @@ import { loopConfig, loopEffects } from './helpers/loop-fixture.js';
 import { repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
 
 const retired = ['approver', 'escalation-handler', 'diagnostician', 'doctor', 'acceptance', 'planner'];
-const base = { version: 1, url: 'https://graphyard.example', credentialFile: '/outside/token', cliPath: resolve('bin/graphyard.mjs'), repository: 'owner/project', baseBranch: 'main', hostId: 'fixture', masterAgentName: 'master' };
+const base = { version: 1, url: 'https://mainworks.example', credentialFile: '/outside/token', cliPath: resolve('bin/mainworks.mjs'), repository: 'owner/project', baseBranch: 'main', hostId: 'fixture', masterAgentName: 'master' };
 const admin = { id: 'fixture-admin', role: 'admin' as const }, worker = { id: 'ordinary-worker', role: 'worker' as const };
 let store: Engine['store'], engine: Engine;
 useTestStore('retired-roles', {}, ctx => { store = ctx.store; });
@@ -40,7 +40,7 @@ test('e2e:retired-roles-dropped — legacy registry migrates once on a successfu
   assert.ok(Object.values(proposedRuntimeRoles).flat().every(role => fleetRoles.includes(role!)));
   const pi = await import('../integrations/pi/index.js');
   for (const role of [...retired, 'research', 'decomposition', 'triage']) assert.deepEqual(pi.mainworksTools(role), []);
-  assert.deepEqual(pi.mainworksTools('producer').map(tool => tool.name), ['graphyard_submit_evidence']);
+  assert.deepEqual(pi.mainworksTools('producer').map(tool => tool.name), ['mainworks_submit_evidence']);
   const payloads = await import('../src/runner/payloads.js'), settings = await import('../src/master/merge-writer-settings.js');
   assert.equal('diagnosticianSettings' in payloads, false); assert.equal('candidateSettingsSchema' in settings, false);
   // The legacy document predates the caretaker role (GY-3593), so it configures every role but that one.
@@ -71,8 +71,8 @@ test('e2e:retired-roles-dropped — legacy registry migrates once on a successfu
 test('e2e:retired-roles-dropped — every retired setting accepts arbitrary legacy values, drops on ordinary save, and future settings survive', async () => {
   const { root } = await gitRepo({ label: 'retired-config' }), credentials = await temporaryDirectory('retired-config-credentials');
   const credentialFile = join(credentials, 'token'); await writeFile(credentialFile, 'fixture-token', { mode: 0o600 });
-  await mkdir(join(root, '.graphyard'));
-  const file = join(root, '.graphyard/master.json');
+  await mkdir(join(root, '.mainworks'));
+  const file = join(root, '.mainworks/master.json');
   const top = ['autoMerge', 'reviewRoundCap', 'reviewer', 'approver', 'invariants', 'browser', 'mergeQueue'];
   const run = ['research', 'decomposition', 'doctor', 'diagnostician', 'candidates', 'awaitReviewers', 'awaitReviewersMinutes'];
   for (const arbitrary of [false, 42, 'old', null, ['arbitrary'], { future: true }]) {

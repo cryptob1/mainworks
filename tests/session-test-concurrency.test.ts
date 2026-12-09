@@ -1,3 +1,4 @@
+import { legacyPrefix } from '../bin/legacy-names.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -19,7 +20,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 const proof = 'unit:session-test-concurrency';
 const runner = fileURLToPath(new URL('./helpers/run-tests.ts', import.meta.url));
 /** The caller's own session settings stay out: the runner sees only what the launch gives it. */
-const outside = () => Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== 'NODE_TEST_CONTEXT' && !/^(VITEST_|PLAYWRIGHT_|GRAPHYARD_|MAINWORKS_|HERDR_)/.test(name)));
+const outside = () => Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== 'NODE_TEST_CONTEXT' && !new RegExp(`^(VITEST_|PLAYWRIGHT_|${legacyPrefix}_|MAINWORKS_|HERDR_)`).test(name)));
 
 /** Start the suite runner through a watched Builder's launch with `properties` on its scope; the most files at once and the VITEST_MAX_WORKERS each saw. */
 async function runThroughLaunch(properties: string[], count: number) {

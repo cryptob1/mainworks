@@ -5,7 +5,7 @@ import type { Engine } from '../engine.js';
 import { gitRunnerFor } from '../merge-writer/local-observation.js';
 
 /**
- * The checkout this process serves from — GRAPHYARD_REPOSITORY_ROOT, else its own working directory's
+ * The checkout this process serves from — MAINWORKS_REPOSITORY_ROOT, else its own working directory's
  * git toplevel — with a git runner and a reader that throws on a failed command, for every read of what serves.
  * GY-5113: a leaf of its own, so a reader outside the status routes' import cycle (an ask, the Map) reads what serves too.
  */

@@ -16,7 +16,7 @@ const load = async () => (await import('../src/runner-report.js')).importExterna
 const sha = 'a'.repeat(40);
 /** A hand-in whose result fields and names all carry the surrounding whitespace a tool may print. */
 const handIn = {
-  format: 'graphyard-external-run-v1',
+  format: 'mainworks-external-run-v1',
   producer: ' huck-engineer ',
   sha,
   runId: ' he-run-7 ',

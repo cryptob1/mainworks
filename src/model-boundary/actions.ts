@@ -19,7 +19,7 @@ export const actionId = (kind: NextActionKind, workId: string, binding: string) 
  * count, which is what makes a dead executor cost one attempt rather than the action.
  */
 export function reconcileActions(work: Work, all: Work[], now: Date, options: { requester?: string; next?: NextAction | null } = {}): ActionTransition[] {
-  const requester = options.requester ?? 'graphyard';
+  const requester = options.requester ?? 'mainworks';
   const queue = actionQueue(work);
   const at = now.toISOString();
   const transitions: ActionTransition[] = [];

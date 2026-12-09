@@ -41,7 +41,7 @@ const state = (page: Page, key: string) => page.locator(`[data-row="${key}"] [da
 async function lands(engine: Engine, item: Work, merge: string, head: string, base: string): Promise<Work> {
   let current = await engine.execute(worker, 'claim', item.id, {}, randomUUID());
   const key = current.key.toLowerCase();
-  current = await engine.execute(worker, 'workspace', current.id, { epoch: current.epoch, host: 'machine-a', path: `/tmp/${key}/${current.id}`, branch: `graphyard/${key}-${current.epoch}` }, randomUUID());
+  current = await engine.execute(worker, 'workspace', current.id, { epoch: current.epoch, host: 'machine-a', path: `/tmp/${key}/${current.id}`, branch: `mainworks/${key}-${current.epoch}` }, randomUUID());
   current = await engine.execute(worker, 'submit', current.id, { epoch: current.epoch, pr: Number(current.key.slice(3)) }, randomUUID());
   current = await engine.observe(current.id, current.revision, itemObservation(current, head, base, { source: 'control-plane', files: ['src/a.ts'],
     scopeFiles: [{ path: 'src/a.ts', status: 'modified' as const, sha: null, additions: 1, deletions: 0, binary: false }] }));

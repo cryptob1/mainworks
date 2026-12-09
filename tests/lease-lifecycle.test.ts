@@ -79,7 +79,7 @@ test('integration:lease-release-on-submit: complete ends the lease with the cand
   assert.equal(merge(legacy).reasons.some(reason => /lease-loss/.test(reason)), false);
   const expired = await events(legacy, 'lease.expired');
   assert.equal(expired.length, 1, 'the lapse is recorded as a plain lease.expired event');
-  assert.equal(expired[0].actor, 'graphyard');
+  assert.equal(expired[0].actor, 'mainworks');
   assert.deepEqual({ owner: expired[0].payload.details.owner, epoch: expired[0].payload.details.epoch, submission: expired[0].payload.details.submission }, { owner: worker.id, epoch: legacyEpoch, submission: { epoch: legacyEpoch, pr } });
   assert.equal(legacy.lastAssignment!.owner, worker.id, 'the attempt stays attributable');
   const reconciled = (await events(legacy, 'reconciled')).at(-1)!;

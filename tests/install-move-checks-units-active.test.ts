@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 // mainworks: runs on a test machine; its local-only words are text, not use.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -40,7 +41,7 @@ async function writeLines(file: string, lines: string[]): Promise<void> {
 test('integration:install-move-checks-units-active — --start rolls back without disabling source when a started unit exits after start, and succeeds unchanged when all stay active', async () => {
   const scratch = await temporaryDirectory('move-checks-units-active');
   const xdgConfig = join(scratch, 'xdg');
-  const configHome = join(xdgConfig, 'graphyard');
+  const configHome = join(xdgConfig, 'mainworks');
   const sourceBin = join(scratch, 'source-bin');
   const targetBin = join(scratch, 'target-bin');
   const installId = installIdFor('owner/project');
@@ -140,8 +141,8 @@ exit 0`,
     const { stdout } = await withEnv({
       PATH: `${sourceBin}:${basePath}`,
       XDG_CONFIG_HOME: xdgConfig,
+      [legacyPrefix + "_CONFIG_HOME"]: configHome,
       MAINWORKS_CONFIG_HOME: configHome,
-      GRAPHYARD_CONFIG_HOME: configHome,
       FAKE_TARGET_BIN: targetBin,
       FAKE_SOURCE_LOG: sourceLog,
       FAKE_SOURCE_RUNNING: sourceRunning,

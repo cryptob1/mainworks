@@ -49,7 +49,7 @@ const fx = useProductReviewFixture('review-capture-meets-deadline', {
   criterionText: 'The capture returns before the limit with the shots it took',
   file: 'web/pages/home.tsx',
   fileStatus: 'added',
-  worktreeRoot: 'graphyard',
+  worktreeRoot: 'mainworks',
   async setup({ root, commit }) {
     await mkdir(join(root, 'web/pages'), { recursive: true });
     await writeFile(join(root, 'web/pages/home.tsx'), 'export const home = true;\n');

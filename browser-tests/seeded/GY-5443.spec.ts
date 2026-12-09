@@ -16,7 +16,7 @@ for (const { width, height } of qaViewports) {
       if (path === 'status' || path === 'board' || (path === 'work-snapshot' && !url.search)) await new Promise(resolve => setTimeout(resolve, 8_000));
       return fallback();
     } });
-    await page.addInitScript(token => localStorage.setItem('graphyard-token', token), FIXTURE_TOKEN);
+    await page.addInitScript(token => localStorage.setItem('mainworks-token', token), FIXTURE_TOKEN);
     await page.goto('/#goals');
     await expect(page.getByRole('heading', { name: 'Milestones', exact: true, level: 1 }), `Milestones is past the sign-in screen within the walk's 15 s at ${width} px`).toBeVisible({ timeout: 15_000 });
     await open(page, 'goals');

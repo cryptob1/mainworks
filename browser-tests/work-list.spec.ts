@@ -16,7 +16,7 @@ function tasks(now: number, { request = true } = {}) {
     policyRevision: 1, revision: 1, ready: true, epoch: 1, lease: null, gates: [], violations: [], workspaces: [], evidence: [], scenarioRequirements: [], sessions: [],
     candidate: null, submission: null, observation: null, blocker: null, reworkRequested: false, createdAt: at(-10 * hour), updatedAt: at(-minute) };
   const builder = (owner: string, displayName: string, runtime: string) => ({ lease: { owner, epoch: 1, expiresAt: at(hour) }, lastAssignment: { owner, epoch: 1, displayName, runtime } });
-  const pr = (n: number, opened: number) => ({ candidate: { sha: sha(String(n % 10)), baseSha: sha('b'), pr: n, branch: `graphyard/gy-${n}`, author: 'worker', createdAt: at(opened) }, submission: { epoch: 1, pr: n } });
+  const pr = (n: number, opened: number) => ({ candidate: { sha: sha(String(n % 10)), baseSha: sha('b'), pr: n, branch: `mainworks/gy-${n}`, author: 'worker', createdAt: at(opened) }, submission: { epoch: 1, pr: n } });
   const item = (n: number, title: string, fields: Record<string, unknown>) => ({ ...base, id: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`, key: `GY-${n}`, title, ...fields });
   const decision = request ? {
     humanRequest: { id: '11111111-2222-4333-8444-555555555555', kind: 'money-or-accounts', reason: 'More builders need more seats.', needed: seats, requestedBy: 'worker-3', epoch: 1, at: at(-2 * hour) },

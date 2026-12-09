@@ -12,13 +12,14 @@ import { guideTopics } from '../src/guide.js';
 import { loopConfig, loopEffects, loopState } from './helpers/loop-fixture.js';
 import { mergeWriterReadsFixture } from './helpers/merge-writer-cycle.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { mainworksRepository } from '../src/release.js';
 
 // GY-3233: a fault in Mainworks itself — a stuck control-plane upgrade, a loop step past its
 // timeout — on an install for another repository is never filed as work in that repository: it is
 // filed once to the upstream install, or without one raised as one attention line, every cycle after.
 
 const b = 'b'.repeat(40), c = 'c'.repeat(40);
-const config = (upstream?: { url: string; credentialFile: string }) => loopConfig({ cliPath: '/bin/graphyard', repository: 'owner/game', masterAgentName: 'graphyard-master-game', ...(upstream ? { upstream } : {}) });
+const config = (upstream?: { url: string; credentialFile: string }) => loopConfig({ cliPath: '/bin/mainworks', repository: 'owner/game', masterAgentName: 'mainworks-master-game', ...(upstream ? { upstream } : {}) });
 
 /** A fixture install for owner/game with a stuck upgrade on record and a dispatch step that never returns. */
 async function install(fileUpstream?: DaemonEffects['fileUpstream']) {
@@ -84,6 +85,6 @@ test('e2e:control-plane-fault-upstream — without upstream, each fault raises o
 
 test('e2e:control-plane-fault-upstream — the master prompt and guide master state the upstream rule', () => {
   assert.match(masterPrompt(config()), /A Mainworks fault .* goes to master\.json's upstream or master status; never file it in owner\/game or change owner\/game to work around it\./);
-  assert.doesNotMatch(masterPrompt({ ...config(), repository: 'cryptob1/graphyard' }), /A Mainworks fault/, 'Mainworks\'s own install manages the repository its faults belong to');
+  assert.doesNotMatch(masterPrompt({ ...config(), repository: mainworksRepository }), /A Mainworks fault/, 'Mainworks\'s own install manages the repository its faults belong to');
   assert.match(guideTopics.lead, /A Mainworks fault .* files it once to the upstream install .*never file it as work in the managed repository/);
 });

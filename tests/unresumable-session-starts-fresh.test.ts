@@ -42,7 +42,7 @@ async function run(label: string, error: string, t: TestContext) {
     environment: { PATH: `${join(base, 'bin')}:${process.env.PATH}`, CODEX_HOME: join(base, 'codex-home') }, directory: join(base, 'worktree'), supervisor: [],
     prompt: 'trial failed: fix the widget count', session: 'thread-on-another-machine', freshPrompt: 'Implement GY-1 from the start.', root: base, timeoutMs: 60_000, startupMs: 30_000,
     exec: async (command, args, options) => {
-      log = String(options.env.GRAPHYARD_RUN_LOG);
+      log = String(options.env.MAINWORKS_RUN_LOG);
       const code = await supervise(command, args, 1, renew, { log, detached: true, graceMs: 50, session: { surrender: async cause => { surrendered.push(cause); } } });
       if (code) throw new Error(`exited with code ${code}`);
       return '';

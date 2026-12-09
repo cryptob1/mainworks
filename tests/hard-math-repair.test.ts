@@ -10,7 +10,7 @@ import { fixtureExecutor } from '../benchmarks/hard-math/fixture.js';
 // A file of its own (GY-3206): the runner bounds each test file, so these fixture runs no longer
 // share tests/hard-math-smoke.test.ts's bound with every other one.
 // One verified environment per checkout: no wheel download or bytecode compile on each run (GY-3848).
-const python=await pinnedPython(join(process.cwd(),'.graphyard','hard-math-python'));
+const python=await pinnedPython(join(process.cwd(),'.mainworks','hard-math-python'));
 
 test('integration:hard-math-smoke — real scratch Postgres/control plane and Git merge eight normal-risk components before native review dispatch/completion, reject an integration fault, repair and certify pushed CLI/API/UI', {timeout:295_000},async()=>{
   let run='';

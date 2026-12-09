@@ -30,10 +30,10 @@ test('integration:remote-ssh-confined — shards reach the shim with foreign-own
   const fail = join(hosts.root, 'fail');
   const repository = await shardRepository('remote-ssh-confined-repo', files, { 'scripts/tests.mjs': `import { readFileSync, appendFileSync, existsSync } from 'node:fs';
 const at = name => process.argv[process.argv.indexOf(name) + 1];
-if (process.cwd().includes('/.graphyard/runs/') && existsSync(${JSON.stringify(fail)})) { console.error('remote fixture: forced shard failure'); process.exit(137); }
+if (process.cwd().includes('/.mainworks/runs/') && existsSync(${JSON.stringify(fail)})) { console.error('remote fixture: forced shard failure'); process.exit(137); }
 for (const file of readFileSync(at('--files-from'), 'utf8').split('\\n').filter(Boolean)) appendFileSync(at('--durations'), JSON.stringify({ file, passed: true, durationMs: 1 }) + '\\n');
 ` });
-  patchEnv({ HOME: home, GRAPHYARD_TRIAL_IMAGE: image }, t);
+  patchEnv({ HOME: home, MAINWORKS_TRIAL_IMAGE: image }, t);
   const run: ChildRun = async (program, args, options) => {
     if (program === 'npm') return '';
     if (program === 'node' && args[0] === 'scripts/select.mjs') return files.join('\n');

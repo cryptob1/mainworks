@@ -19,7 +19,7 @@ import { repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/rep
 
 /**
  * GY-1500: `mainworks install --provider local` (and `mainworks up --local`) runs the control plane
- * on this machine against an embedded Postgres cluster under ~/.config/graphyard/INSTALL/postgres,
+ * on this machine against an embedded Postgres cluster under ~/.config/mainworks/INSTALL/postgres,
  * supervised by a systemd user unit. Docker is reserved for merge trials. Each test is named for the proof it produces.
  */
 // Loaded inside each test, so a tree without them fails as a test case, not at load.
@@ -78,7 +78,7 @@ async function applyProvider(session: InstallSession, { seed = false } = {}) {
   if (seed && !existsSync(join(paths.data, 'PG_VERSION'))) {
     const { postgresBinaries } = await runtimeModule();
     await mkdir(paths.postgres, { recursive: true, mode: 0o700 });
-    execFileSync((await postgresBinaries()).initdb, [`--pgdata=${paths.data}`, '--auth=scram-sha-256', '--username=graphyard', `--pwfile=${paths.passwordFile}`, '--encoding=UTF8', '--locale=C', '--no-sync'], { stdio: 'ignore' });
+    execFileSync((await postgresBinaries()).initdb, [`--pgdata=${paths.data}`, '--auth=scram-sha-256', '--username=mainworks', `--pwfile=${paths.passwordFile}`, '--encoding=UTF8', '--locale=C', '--no-sync'], { stdio: 'ignore' });
   }
   await adapter.provision(context, observation);
   const conf = join(paths.data, 'postgresql.auto.conf');
@@ -186,7 +186,7 @@ test('integration:local-provider-embedded-postgres — --apply creates the clust
     const environment = JSON.parse(await readFile(paths.environment, 'utf8'));
     const password = (await readFile(paths.passwordFile, 'utf8')).trim();
     const pgPort = Number((await readFile(paths.portFile, 'utf8')).trim());
-    assert.equal(environment.DATABASE_URL, `postgres://graphyard:${password}@127.0.0.1:${pgPort}/graphyard`, 'DATABASE_URL points at the embedded cluster');
+    assert.equal(environment.DATABASE_URL, `postgres://mainworks:${password}@127.0.0.1:${pgPort}/mainworks`, 'DATABASE_URL points at the embedded cluster');
     assert.equal(environment.HOST, '127.0.0.1');
     assert.equal(systemd.runtime()!.databaseUrl, environment.DATABASE_URL, 'the server runs against it');
     // The server migrated that database through the Store: its schema generation is the one it expects.
@@ -234,7 +234,7 @@ test('integration:local-runtime-restart — the supervised process starts the cl
     await systemd.stop();
     const directory = join(fixture.configHome, INSTALL), paths = localPaths(directory);
     const environment = JSON.parse(await readFile(paths.environment, 'utf8'));
-    const admin = JSON.parse(environment.GRAPHYARD_PRINCIPALS).find((principal: any) => principal.role === 'admin');
+    const admin = JSON.parse(environment.MAINWORKS_PRINCIPALS).find((principal: any) => principal.role === 'admin');
     const url = `http://127.0.0.1:${port}`;
 
     // In process: the server closes (awaiting store.close()) before the cluster is stopped.
@@ -311,7 +311,7 @@ test('unit:local-provider-credentials-outside-repo — the local provider writes
     }
 
     // A config home inside the repository is refused before anything is written.
-    const inside = { ...deps, configHome: join(fixture.root, '.graphyard', 'config') };
+    const inside = { ...deps, configHome: join(fixture.root, '.mainworks', 'config') };
     await assert.rejects(prepareInstall(fixture.root, inputs, inside, 'apply'), /Refusing to store installation credentials inside the managed repository/);
   } finally { await fixture.cleanup(); }
 });

@@ -16,7 +16,7 @@ import { shardHosts } from './helpers/shard-hosts.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { useTestStore } from './helpers/test-store.js';
 
-const config = loopConfig({ cliPath: '/bin/graphyard', hostId: 'vishrog', run: {} });
+const config = loopConfig({ cliPath: '/bin/mainworks', hostId: 'vishrog', run: {} });
 const baseEffects = (now: () => number, overrides: Parameters<typeof loopEffects>[0] = {}) => loopEffects({
   snapshot: async () => ({ work: [], now: new Date(now()).toISOString() }),
   dispatchTick: async () => {}, recordSession: async () => {}, removeWorktree: async () => true, ...overrides,
@@ -94,7 +94,7 @@ test('unit:older-host-helper-refreshed — a host reading with older:true reques
   // Failure path: records updateError with the command's own message and shows it in status.
   const failedState = loopState(config);
   const failedRequests: string[] = [];
-  const commandMessage = 'graphyard-host-shim refuses the update: no key this host was prepared with signed it';
+  const commandMessage = 'mainworks-host-shim refuses the update: no key this host was prepared with signed it';
   const failedEffects = baseEffects(now, {
     hostReadings: async () => [{ ...olderReading, at: new Date(clock).toISOString() }],
     refreshHostHelper: async host => {
@@ -120,7 +120,7 @@ test('unit:older-host-helper-refreshed — a host reading with older:true reques
 /** GY-4345: this machine's home and SSH public key for a fake-hosts fixture, so `host add` and the refresh reach its hosts as the Lead does. */
 async function leadHome(label: string, hosts: FakeHosts, t: TestContext): Promise<ChildRun> {
   // Probe content and signed updates stay real; these fixtures do not test physical heat.
-  patchEnv({ GRAPHYARD_PROBE_SAMPLE_SECONDS: '0', HOME: await temporaryDirectory(`${label}-home`), GRAPHYARD_CONFIG_HOME: await temporaryDirectory(`${label}-config`) }, t);
+  patchEnv({ MAINWORKS_PROBE_SAMPLE_SECONDS: '0', HOME: await temporaryDirectory(`${label}-home`), MAINWORKS_CONFIG_HOME: await temporaryDirectory(`${label}-config`) }, t);
   // Preserve the sensor redirection when refresh falls back to preparing over the owner door.
   await writeFile(join(hosts.host('vish-msi-compute'), 'no-hwmon'), '');
   await mkdir(join(process.env.HOME!, '.ssh'), { recursive: true });
@@ -148,7 +148,7 @@ test('unit:stale-helper-without-signers-is-replaced — refreshing a host whose 
   const after = await hostsModule.probeHost(target, run, knownHosts, login);
   assert.equal(after.ok, true);
   assert.equal(after.shim, hostShimDigest, 'host now runs the current helper');
-  const signersFile = await readFile(join(hosts.host('vish-msi-compute'), 'etc', 'ssh', 'graphyard_helper_signers'), 'utf8');
+  const signersFile = await readFile(join(hosts.host('vish-msi-compute'), 'etc', 'ssh', 'mainworks_helper_signers'), 'utf8');
   assert.ok(signersFile.includes(hostsModule.helperSigner()), 'helper signers file carries this coordinator signing key');
   assert.ok(!(await authorizedKeys(hosts, 'vish-msi-compute')).includes(vishMsiHelperName), 'no key names the old helper any more');
 
@@ -264,22 +264,22 @@ test('e2e:older-host-helper-refreshed — registers a build machine with an olde
   assert.deepEqual(staleStatus.humanOnly, [], 'a replaced helper raises no Needs-you entry');
 
   // Part 2: standard older helper (post-MAINWORKS_SIGNERS) updates without sudo, and a refused update records updateError.
-  patchEnv({ GRAPHYARD_CONFIG_HOME: await temporaryDirectory('older-helper-e2e-config') }, t);
+  patchEnv({ MAINWORKS_CONFIG_HOME: await temporaryDirectory('older-helper-e2e-config') }, t);
   const hosts = await shardHosts('older-helper-e2e', ['box'], {});
   const target = 'gy-compute@box';
   const file = join(hosts.root, 'hosts.json');
   const knownHosts = join(hosts.root, 'known_hosts');
   await writeFile(file, JSON.stringify([{ target, login: 'vish@box', addedAt: '2026-11-28T00:00:00Z' }]));
 
-  const own = join(hosts.home('box'), '.graphyard/shims/graphyard-host-shim-');
-  await mkdir(join(hosts.home('box'), '.graphyard/shims'), { recursive: true });
-  const installed = hostShimScript.replaceAll('/etc/ssh/graphyard_helper_signers', join(hosts.root, 'mainworks-helper-signers'))
+  const own = join(hosts.home('box'), '.mainworks/shims/mainworks-host-shim-');
+  await mkdir(join(hosts.home('box'), '.mainworks/shims'), { recursive: true });
+  const installed = hostShimScript.replaceAll('/etc/ssh/mainworks_helper_signers', join(hosts.root, 'mainworks-helper-signers'))
     .replaceAll('/sys/class/hwmon', join(hosts.root, 'hwmon'));
   // An older helper whose digest differs from this release's but still speaks every current verb (the GY-4145 case).
   const olderDigest = 'a'.repeat(64);
   await writeFile(own, installed.replace(hostShimDigest, olderDigest));
   await writeFile(hosts.shim, `#!/bin/sh
-exec /usr/bin/env -i GRAPHYARD_PROBE_SAMPLE_SECONDS=0 HOME="$HOME" PATH="$PATH" SSH_ORIGINAL_COMMAND="$SSH_ORIGINAL_COMMAND" MAINWORKS_SHIM="$HOME/.graphyard/shims/graphyard-host-shim-" /bin/sh "$HOME/.graphyard/shims/graphyard-host-shim-" "$@"
+exec /usr/bin/env -i MAINWORKS_PROBE_SAMPLE_SECONDS=0 HOME="$HOME" PATH="$PATH" SSH_ORIGINAL_COMMAND="$SSH_ORIGINAL_COMMAND" MAINWORKS_SHIM="$HOME/.mainworks/shims/mainworks-host-shim-" /bin/sh "$HOME/.mainworks/shims/mainworks-host-shim-" "$@"
 `);
 
   const run: ChildRun = (command, args, options) => {
@@ -324,7 +324,7 @@ exec /usr/bin/env -i GRAPHYARD_PROBE_SAMPLE_SECONDS=0 HOME="$HOME" PATH="$PATH" 
   await writeFile(own, installed.replace(hostShimDigest, olderDigest));
   const refusingRun: ChildRun = (command, args, options) => {
     if (command === 'sh' && args[1]?.includes('update-shim ')) {
-      return Promise.reject(Object.assign(new Error('exit 1'), { status: 1, stderr: 'graphyard-host-shim refuses: update-shim\n' }));
+      return Promise.reject(Object.assign(new Error('exit 1'), { status: 1, stderr: 'mainworks-host-shim refuses: update-shim\n' }));
     }
     return run(command, args, options);
   };
@@ -338,5 +338,5 @@ exec /usr/bin/env -i GRAPHYARD_PROBE_SAMPLE_SECONDS=0 HOME="$HOME" PATH="$PATH" 
     headers: { [loopPresenceHeader]: '15', [loopSupervisionHeader]: 'autonomous', [loopHostsHeader]: encodeLoopHosts(failedState.hosts) },
   });
   const failedStatus = await apiOk(serverUrl, loopToken, 'status') as { hosts: Array<{ host: string; away: boolean; older?: boolean; updateError?: string }> };
-  assert.equal(failedStatus.hosts.find(h => h.host === target)?.updateError, 'graphyard-host-shim refuses: update-shim', 'status shows updateError with the command message');
+  assert.equal(failedStatus.hosts.find(h => h.host === target)?.updateError, 'mainworks-host-shim refuses: update-shim', 'status shows updateError with the command message');
 });

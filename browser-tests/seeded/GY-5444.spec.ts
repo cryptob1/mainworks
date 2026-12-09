@@ -19,7 +19,7 @@ for (const viewport of qaViewports) {
     let starting = true;
     await installApiFixture(page, { board: true, status: { project: { delivery } }, routes: { 'agent-registry': fleetView(registry, NOW), costs }, onRoute: (route, path, _url, fallback) =>
       path === 'work-snapshot' && starting ? route.fulfill({ status: 503, json: { error: 'Startup initialization has not completed; retry shortly', retryable: true, starting: true } }) : fallback() });
-    await page.addInitScript(token => localStorage.setItem('graphyard-token', token), FIXTURE_TOKEN);
+    await page.addInitScript(token => localStorage.setItem('mainworks-token', token), FIXTURE_TOKEN);
     for (const id of qaRotation) {
       starting = true;
       await page.goto(`/#${id}`);

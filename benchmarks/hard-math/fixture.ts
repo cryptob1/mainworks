@@ -77,7 +77,7 @@ export async function fixtureExecutor(c:RunContext,options:{missingDelivery?:boo
     assert.equal(selected.assigned?.id,work.id,JSON.stringify(selected));
     const item=selected.assigned,epoch=item.epoch;
     const previous=item.submission?item.workspaces.find((w:any)=>w.epoch===item.submission!.epoch):null;
-    const branch=previous?.branch??`graphyard/${item.key.toLowerCase()}-${epoch}`;
+    const branch=previous?.branch??`mainworks/${item.key.toLowerCase()}-${epoch}`;
     const directory=join(c.directory,`${item.key}-${epoch}`);
     const baseTip=await (waveBaseTip??=writer.fetch());
     const [,selection]=await Promise.all([
@@ -226,10 +226,10 @@ export async function fixtureExecutor(c:RunContext,options:{missingDelivery?:boo
       roles:[...fleet.roles,{name:'reviewer',accounts:['fixture-reviewer'],concurrency:16}],reason:'Controlled independent reviewer for native post-merge review dispatch'});
     const credentialFile=join(c.install,'fixture-review-coordinator.token');
     await atomicPrivateText(credentialFile,c.coordinator);
-    const config=masterConfigSchema.parse({version:1,url:c.plane.url,credentialFile,cliPath:join(c.config.sourceRoot,'bin/graphyard.mjs'),repository:'scratch/hard-math',baseBranch:'main',githubAppId:0,hostId:'scratch',masterAgentName:'fixture-master',herdrWorkspace:'fixture-review',workers:[],
+    const config=masterConfigSchema.parse({version:1,url:c.plane.url,credentialFile,cliPath:join(c.config.sourceRoot,'bin/mainworks.mjs'),repository:'scratch/hard-math',baseBranch:'main',githubAppId:0,hostId:'scratch',masterAgentName:'fixture-master',herdrWorkspace:'fixture-review',workers:[],
       reviewers:[{name:'fixture-reviewer',agentName:'controlled-independent-reviewer',kind:'claude',concurrency:16}],run:{worktreeRoot:join(c.directory,'review-worktrees')}});
-    await mkdir(join(c.root,'.graphyard'),{recursive:true});
-    await atomicPrivateWrite(join(c.root,'.graphyard/master.json'),config);
+    await mkdir(join(c.root,'.mainworks'),{recursive:true});
+    await atomicPrivateWrite(join(c.root,'.mainworks/master.json'),config);
     const cursor=emptyDispatchCursor(config);
     // Replace only the AI runtime: dispatch, session binding, launch registration and verdict ingestion are native.
     const runtime=(_command:string,args:string[])=>JSON.stringify({result:args[0]==='pane' && args[1]==='list'?{panes:[]}:{}});

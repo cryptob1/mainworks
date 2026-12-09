@@ -51,7 +51,7 @@ test('e2e:weakened-test-is-caught — loosened assertion is classed sensitive, h
   });
 
   // Candidate introduces a defect and loosens the existing assertion to make itself pass.
-  git(root, 'checkout', '-b', 'graphyard/gy-777-1');
+  git(root, 'checkout', '-b', 'mainworks/gy-777-1');
   await writeFiles(root, {
     'src/math.ts': 'export const add = (a: number, b: number) => a + b + 1;\n',
     'tests/math.test.ts': [
@@ -72,7 +72,7 @@ test('e2e:weakened-test-is-caught — loosened assertion is classed sensitive, h
   const observation = await observeHead(gitRunnerFor(root), {
     head: headSha,
     base: 'main',
-    branch: 'graphyard/gy-777-1',
+    branch: 'mainworks/gy-777-1',
     author: 'worker-1',
   });
   const work = (await engine.execute(
@@ -204,7 +204,7 @@ test('e2e:weakened-test-is-caught — loosened assertion is classed sensitive, h
 test('e2e:weakened-test-is-caught — merge trial uses base commit scripts/ci-tests.mjs and timing baseline unless approved, and still runs candidate new tests', async () => {
   const { root, baseSha } = await initRepo('trial-base-selector', {
     'package.json': JSON.stringify({ name: 'fixture', type: 'module', scripts: {} }, null, 2) + '\n',
-    'graphyard.json': mergeGateConfigFixture([{ check: 'test', command: 'node tests/helpers/run-tests.mjs', reason: 'Run selected tests', selection: { command: 'node scripts/ci-tests.mjs affected', pattern: '^tests/[\\w./-]+\\.test\\.mjs$', durations: 'tests/helpers/timing-baseline.json' } }]),
+    'mainworks.json': mergeGateConfigFixture([{ check: 'test', command: 'node tests/helpers/run-tests.mjs', reason: 'Run selected tests', selection: { command: 'node scripts/ci-tests.mjs affected', pattern: '^tests/[\\w./-]+\\.test\\.mjs$', durations: 'tests/helpers/timing-baseline.json' } }]),
     'tests/helpers/run-tests.mjs': String.raw`import { readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 const args = process.argv.slice(2);
@@ -238,7 +238,7 @@ console.log(tests.join('\n'));
   });
 
   // Candidate breaks src/value.mjs, tampers with scripts/ci-tests.mjs to select NOTHING, and adds a new test.
-  git(root, 'checkout', '-b', 'graphyard/gy-778-1');
+  git(root, 'checkout', '-b', 'mainworks/gy-778-1');
   await writeFiles(root, {
     'src/value.mjs': 'export const value = 999;\n',
     'scripts/ci-tests.mjs': 'console.log("");\n',

@@ -24,7 +24,7 @@ import { gitRepo } from './helpers/git-repo.js';
 // unprefixed/unmatched, and throwing/refused-call boundary states (and real endpoints) untested.
 // `review self` closes this gap in one sentence right where every Builder checks its diff before complete.
 
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const criteria = [{ id: 'AC-1', text: 'Reports machine logins even on an empty registry', proofs: ['integration:builder-brief-criterion-gap'] }];
 const lessonOpening = 'Before complete, check each criterion on its empty, absent and failed-call states';
 const lessons = (stdout: string) => stdout.split('\n').filter(line => line.startsWith(lessonOpening));
@@ -32,7 +32,7 @@ const lessons = (stdout: string) => stdout.split('\n').filter(line => line.start
 async function reviewSelf(t: TestContext, changes: Record<string, string | null>, itemCriteria = criteria) {
   const { root: work, head: base, git } = await gitRepo({ label: 'builder-brief-criterion-gap', files: { 'README.md': 'base\n', 'src/feature.ts': 'base\n', 'web/pages/home.tsx': 'base\n' } });
   git('update-ref', 'refs/remotes/origin/main', base);
-  git('checkout', '-q', '-b', 'graphyard/gy-1-1');
+  git('checkout', '-q', '-b', 'mainworks/gy-1-1');
   for (const [name, text] of Object.entries(changes)) {
     if (text === null) git('rm', '-q', '--', name);
     else { mkdirSync(dirname(join(work, name)), { recursive: true }); writeFileSync(join(work, name), text); git('add', '--', name); }
@@ -48,7 +48,7 @@ async function reviewSelf(t: TestContext, changes: Record<string, string | null>
   }, t);
   const child = spawn(process.execPath, [launcher, 'review', 'self', 'GY-1'], {
     cwd: work,
-    env: { ...process.env, GRAPHYARD_URL: `http://127.0.0.1:${port}`, GRAPHYARD_TOKEN: 'g'.repeat(40) },
+    env: { ...process.env, MAINWORKS_URL: `http://127.0.0.1:${port}`, MAINWORKS_TOKEN: 'g'.repeat(40) },
   });
   t.after(() => child.kill());
   const { code, stdout, stderr } = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
@@ -91,7 +91,7 @@ test('integration:builder-brief-criterion-gap AC-2 — items without criteria om
 });
 
 test('integration:builder-brief-criterion-gap AC-2 — no reviewer request gains the Builder sentence and no review requirement is loosened', () => {
-  const head = 'a'.repeat(40), base = 'b'.repeat(40), cli = '/bin/graphyard.mjs';
+  const head = 'a'.repeat(40), base = 'b'.repeat(40), cli = '/bin/mainworks.mjs';
   const files = ['src/feature.ts'];
   const code = reviewStandard({ key: 'GY-1', head, base }, criteria, files);
   assert.ok(code.includes('Judge every criterion met or unmet'), 'code review still judges every criterion');

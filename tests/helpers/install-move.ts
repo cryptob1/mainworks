@@ -15,7 +15,7 @@ import { installIdFor } from '../../src/install/types.js';
 import type { MoveDependencies } from '../../src/install/move.js';
 import { deployUnitOf, proposedInstallUnits, recordInstallUnits } from '../../src/install/units.js';
 
-export const launcher = fileURLToPath(new URL('../../bin/graphyard.mjs', import.meta.url));
+export const launcher = fileURLToPath(new URL('../../bin/mainworks.mjs', import.meta.url));
 export const which = (name: string) => execFileSync('sh', ['-c', `command -v ${name}`], { encoding: 'utf8' }).trim();
 export const sh = which('sh');
 
@@ -142,12 +142,12 @@ export async function moveFixture(scratch: string, options: {
   const { url, admin, token, configHome, units = join(scratch, 'units') } = options;
   const root = join(scratch, 'checkout'), directory = installDirectory(installIdFor('owner/project'), configHome);
   await (options.checkout ?? (root => gitRepo({ root, files: { 'README.md': 'fixture\n' } })))(root);
-  await mkdir(join(root, '.graphyard'), { recursive: true });
+  await mkdir(join(root, '.mainworks'), { recursive: true });
   await mkdir(units, { recursive: true });
   await mkdir(configHome, { recursive: true });
   const credentialFile = join(configHome, 'coordinator.token');
   await atomicPrivateText(credentialFile, token);
-  await atomicPrivateWrite(join(root, '.graphyard', 'master.json'), masterConfigSchema.parse({
+  await atomicPrivateWrite(join(root, '.mainworks', 'master.json'), masterConfigSchema.parse({
     version: 1, url, credentialFile, repository: 'owner/project', baseBranch: 'main',
     cliPath: launcher, hostId: 'old-host', masterAgentName: 'master', workers: [],
   }));

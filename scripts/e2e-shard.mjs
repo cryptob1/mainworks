@@ -53,7 +53,7 @@ try {
 } catch (error) { refuse(`the shard's worktree of ${mergeSha.slice(0, 12)}`, error); }
 // GY-3968: the shard's checkout is a fresh clone, so install and build it first as a trial does:
 // a pnpm/turbo project has no pre-installed warm node_modules (GY-4370), and a served dashboard needs dist/.
-// GY-4247: run the build graphyard.json declares when one is declared, falling back to today's build otherwise.
+// GY-4247: run the build mainworks.json declares when one is declared, falling back to today's build otherwise.
 const hasPackage = existsSync('package.json');
 const manager = hasPackage ? packageManager(worktree) : { name: 'npm' };
 if (manager.name === 'npm' && existsSync(join(checkout, 'node_modules'))) {

@@ -57,7 +57,7 @@ test('e2e:remote-shards-allow-sandbox — a trial with one ready compute host ru
   const runner = `import { readFileSync, appendFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 const at = name => process.argv[process.argv.indexOf(name) + 1];
-const remote = process.cwd().includes('/.graphyard/runs/');
+const remote = process.cwd().includes('/.mainworks/runs/');
 let failed = 0;
 for (const file of readFileSync(at('--files-from'), 'utf8').split('\\n').filter(Boolean)) {
   const ran = spawnSync(process.execPath, ['--import', ${JSON.stringify(loader)}, '--test', file], { encoding: 'utf8' });
@@ -82,7 +82,7 @@ process.exit(failed ? 1 : 0);
   };
   const reading = (name: string, cores: number): HostReading => ({ name, cores, busy: 0, steal: 0, celsius: 60, limit: 92, away: false });
   const timings: string[] = [];
-  await withEnv({ GRAPHYARD_TRIAL_IMAGE: image }, async () => {
+  await withEnv({ MAINWORKS_TRIAL_IMAGE: image }, async () => {
     const result = await runTrial({ root: repository.root, base: await temporaryDirectory('allow-sandbox-base'), mergeSha: sha, changedFiles: [file], timeoutMs: 400_000, cores: 2, run, retries: 0,
       onTiming: step => timings.push(step), remote: { hosts: ['gy-compute@box'], read: async () => [reading('this-machine', 2), reading('gy-compute@box', 8)] } });
     const lines = (await readFile(answers, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(line => JSON.parse(line) as { file: string; remote: boolean; passed: boolean });

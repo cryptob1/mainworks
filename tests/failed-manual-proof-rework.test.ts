@@ -23,7 +23,7 @@ const PROOF = 'manual:review-followups-triaged';
 const WITNESS = 'manual:witness-only';
 
 function item(evidence: Partial<Evidence>[] = [{}], extra: Partial<Work> = {}): Work {
-  const candidate = { sha: head, baseSha: base, pr: 901, branch: 'graphyard/gy-901-1', author: 'worker' };
+  const candidate = { sha: head, baseSha: base, pr: 901, branch: 'mainworks/gy-901-1', author: 'worker' };
   return workFixture({ id: 'gy-901', key: 'GY-901', title: 'Follow-up triage', type: 'bug', priority: 0, criteria: [{ id: 'AC-1', text: 'Review follow-ups are triaged', proofs: [PROOF] }],
     stage: 'acceptance', revision: 4, createdAt: at, updatedAt: at, stageEnteredAt: at, epoch: 1, candidate, submission: { epoch: 1, pr: 901 }, gates: [], producerProofs: [PROOF],
     evidence: evidence.map(entry => ({ id: 'e1', proof: PROOF, sha: head, baseSha: base, policyRevision: 1, result: 'fail' as const, executed: 0, skipped: 0, producer: 'trusted-producer', trusted: true, at, ...entry })),
@@ -34,7 +34,7 @@ function item(evidence: Partial<Evidence>[] = [{}], extra: Partial<Work> = {}): 
 test('unit:producer-prompt-manual-proof-judged — both producer prompts judge a manual proof and scope the title rule to unit/integration', () => {
   const binding = { key: 'GY-901', pr: 901, sha: head, baseSha: base, policyRevision: 1, group: 'manual', proofs: [PROOF], checkout: '/tmp/producer-session' };
   const prompts = [
-    producerPrompt({ repository: 'owner/project', cliPath: '/bin/graphyard.mjs' }, binding, { principal: 'graphyard-producer-x' }),
+    producerPrompt({ repository: 'owner/project', cliPath: '/bin/mainworks.mjs' }, binding, { principal: 'mainworks-producer-x' }),
     piProducerPrompt({ repository: 'owner/project' }, binding, [{ id: 'AC-1', text: 'Review follow-ups are triaged', proofs: [PROOF] }],
       { directory: '/tmp/producer-session', worktree: '/tmp/producer-session/checkout' }),
   ];
@@ -75,9 +75,9 @@ test('unit:producer-manual-proof-never-escalated — a judged manual failure rew
   // The shepherd never parks the producer-runnable proof as operator-witnessed. Since GY-1235 proofs
   // gate nothing and the shepherd raises no proof escalation at all (only exhausted producers), so
   // the proof no producer may run is no longer escalated either.
-  const config = loopConfig({ credentialFile: '/tmp/coordinator.token', cliPath: '/bin/graphyard.mjs', autoMerge: true, mergeMethod: 'merge',
+  const config = loopConfig({ credentialFile: '/tmp/coordinator.token', cliPath: '/bin/mainworks.mjs', autoMerge: true, mergeMethod: 'merge',
     run: { intervalSeconds: 20, proofWorkflow: 'acceptance.yml', deploymentShaField: 'commit' } });
-  const candidate = { sha: head, baseSha: base, pr: 901, branch: 'graphyard/gy-901-1', author: 'worker' };
+  const candidate = { sha: head, baseSha: base, pr: 901, branch: 'mainworks/gy-901-1', author: 'worker' };
   const outstanding = item([{ trusted: false }], {
     id: 'acc-1', stage: 'merge', submission: { epoch: 1, pr: 901 }, candidate,
     criteria: [{ id: 'AC-1', text: 'Triaged', proofs: [PROOF] }, { id: 'AC-2', text: 'Witnessed', proofs: [WITNESS] }],

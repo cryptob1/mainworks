@@ -35,7 +35,7 @@ async function dependencies(root: string) {
 }
 
 async function maskedSession(root: string, checkout: string, config: string, credential: string, legacy = false) {
-  const mask = credentialMaskFor({ cliPath: join(root, 'bin/graphyard.mjs') }, {}, config);
+  const mask = credentialMaskFor({ cliPath: join(root, 'bin/mainworks.mjs') }, {}, config);
   // Reproduce a session launched by the predecessor: it exposes only its original checkout.
   if (legacy) mask.cli = [root];
   const wrapper = readOnlyMountWrapper({ coordinatorRoot: checkout, sessionDirectory: checkout, credentialMask: mask, secretsBus: null });
@@ -44,7 +44,7 @@ async function maskedSession(root: string, checkout: string, config: string, cre
     try { fs.readFileSync(process.argv[1]); console.log('CREDENTIAL-EXPOSED'); } catch { console.log('CREDENTIAL-HIDDEN'); }
     try { fs.writeFileSync(process.argv[2] + '/write-probe', 'bad'); console.log('CLI-WRITABLE'); } catch { console.log('CLI-READ-ONLY'); }
     require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
-      execFile(process.execPath, [process.argv[2] + '/bin/graphyard.mjs', 'status'], { env: { ...process.env, GRAPHYARD_URL: line, GRAPHYARD_TOKEN: 'fixture-token' } },
+      execFile(process.execPath, [process.argv[2] + '/bin/mainworks.mjs', 'status'], { env: { ...process.env, MAINWORKS_URL: line, MAINWORKS_TOKEN: 'fixture-token' } },
         (error, out, err) => console.log(JSON.stringify({ code: error ? error.code : 0, out, err })));
     });`;
   const child = spawn(wrapper[0]!, [...wrapper.slice(1), process.execPath, '-e', driver, credential, root], { cwd: root, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -65,8 +65,8 @@ async function maskedSession(root: string, checkout: string, config: string, cre
 }
 
 function invoke(root: string, url: string) {
-  const child = spawn(process.execPath, [join(root, 'bin/graphyard.mjs'), 'status'], {
-    cwd: root, env: { ...process.env, GRAPHYARD_URL: url, GRAPHYARD_TOKEN: 'fixture-token' }, stdio: ['ignore', 'pipe', 'pipe'],
+  const child = spawn(process.execPath, [join(root, 'bin/mainworks.mjs'), 'status'], {
+    cwd: root, env: { ...process.env, MAINWORKS_URL: url, MAINWORKS_TOKEN: 'fixture-token' }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   let out = '', err = '';
   child.stdout.on('data', data => { out += data; }); child.stderr.on('data', data => { err += data; });
@@ -128,7 +128,7 @@ test('integration:deploy-predecessor-watcher — a running predecessor watcher u
       const id = ++sequence; pending.set(id, { resolve, reject }); process.send({ kind: 'run', id, command, args, options });
     });
   `);
-  const { head: a } = await gitRepo({ root: checkout, message: 'A', files: { '.gitignore': 'node_modules/\n.graphyard/\n' } });
+  const { head: a } = await gitRepo({ root: checkout, message: 'A', files: { '.gitignore': 'node_modules/\n.mainworks/\n' } });
   const origin = join(base, 'origin.git'); git(base, 'clone', '-q', '--bare', checkout, origin); git(checkout, 'remote', 'add', 'origin', origin);
   await dependencies(checkout);
   // Also retain a legacy deploy/build CLI, the path workers used before this change.
@@ -148,7 +148,7 @@ test('integration:deploy-predecessor-watcher — a running predecessor watcher u
   });
   await writeFile(join(directory, 'install.json'), JSON.stringify({ version: 1, installId: 'owner-project', repository: 'owner/project', provider: 'compose', baseBranch: 'main', createdAt: 'now', updatedAt: 'now' }));
   // GY-4003: the handover window is a minute; three seconds keeps the true-mismatch case short.
-  const restoreEnv = patchEnv({ GRAPHYARD_CONFIG_HOME: configHome, GRAPHYARD_RELEASE_HANDOVER_MS: '3000' });
+  const restoreEnv = patchEnv({ MAINWORKS_CONFIG_HOME: configHome, MAINWORKS_RELEASE_HANDOVER_MS: '3000' });
   let releaseInstall!: () => void, started!: () => void, releaseBuild!: () => void, buildStarted!: () => void;
   let waitForInstall = Promise.resolve(), installStarted = Promise.resolve(), failInstall = false, unhealthy: string | null = null;
   let waitForBuild = Promise.resolve();
@@ -196,9 +196,9 @@ test('integration:deploy-predecessor-watcher — a running predecessor watcher u
     await check();
     // Start the real predecessor entry on A, then change its file on disk. Its
     // loaded functions would still npm-ci deploy/build on the next poll.
-    await mkdir(join(checkout, '.graphyard'), { recursive: true });
-    await writeFile(join(checkout, '.graphyard/master.json'), JSON.stringify(loopConfig({
-      url, credentialFile: secret, cliPath: join(checkout, 'bin/graphyard.mjs'), hostId: 'test-host', masterAgentName: 'test-master', run: { intervalSeconds: 300 },
+    await mkdir(join(checkout, '.mainworks'), { recursive: true });
+    await writeFile(join(checkout, '.mainworks/master.json'), JSON.stringify(loopConfig({
+      url, credentialFile: secret, cliPath: join(checkout, 'bin/mainworks.mjs'), hostId: 'test-host', masterAgentName: 'test-master', run: { intervalSeconds: 300 },
     })), { mode: 0o600 });
     const upgrade = join(checkout, 'src/cli/upgrade.ts');
     await cp(join(source, 'tests/fixtures/deploy-predecessor/upgrade.ts.txt'), upgrade);
@@ -213,8 +213,8 @@ test('integration:deploy-predecessor-watcher — a running predecessor watcher u
     const home = join(base, 'supervisor'), unitDirectory = join(home, '.config/systemd/user');
     await mkdir(unitDirectory, { recursive: true });
     const units = perInstallUnits('owner/project');
-    await writeFile(join(checkout, '.graphyard/units.json'), JSON.stringify(units));
-    const unitInput = { root: checkout, cliPath: join(checkout, 'bin/graphyard.mjs'), repository: 'owner/project', intervalSeconds: 300, installDir: directory };
+    await writeFile(join(checkout, '.mainworks/units.json'), JSON.stringify(units));
+    const unitInput = { root: checkout, cliPath: join(checkout, 'bin/mainworks.mjs'), repository: 'owner/project', intervalSeconds: 300, installDir: directory };
     await writeFile(join(unitDirectory, units.master), loopUnitText(unitInput));
     await writeFile(join(unitDirectory, deployUnitOf(units)), deployUnitText(unitInput).replace(/^# Deploy implementation:.*\n/m, ''));
     const calls: string[] = [];
@@ -240,14 +240,14 @@ test('integration:deploy-predecessor-watcher — a running predecessor watcher u
     assert.deepEqual(await readFile(join(legacy, 'src/cli/context.ts')), oldSource);
     releaseBuild(); assert.equal(await pending, 'deployed');
     assert.equal(await activeCliRoot(legacy), cliReleasePath(directory, b)); await check(); await check(checkout);
-    assert.match(restartCause({ credentialFile: join(base, 'token'), cliPath: join(legacy, 'bin/graphyard.mjs') }, checkout, a) ?? '', /deploy unit serves/);
+    assert.match(restartCause({ credentialFile: join(base, 'token'), cliPath: join(legacy, 'bin/mainworks.mjs') }, checkout, a) ?? '', /deploy unit serves/);
     assert.equal(await ports.head(), b); assert.deepEqual(previews, [b]);
     // GY-3337: the first publication moves the unit once onto the install's one stable launcher,
     // which starts whatever release the install serves; from there publications move only what the
     // launcher resolves to, never the unit text again.
     const migrated = await alignLoopUnit(unitInput, { home, temporaryDirectories: [], run: (command, args) => args.includes('is-enabled') ? 'enabled' : args.includes('is-active') ? 'active' : args.includes('show-user') ? 'yes' : '' });
     assert.equal(migrated.wrote, 'updated');
-    assert.ok((await readFile(join(unitDirectory, units.master), 'utf8')).includes(join(directory, 'bin/graphyard.mjs')), 'the unit names the install launcher, never a release path');
+    assert.ok((await readFile(join(unitDirectory, units.master), 'utf8')).includes(join(directory, 'bin/mainworks.mjs')), 'the unit names the install launcher, never a release path');
     const aligned = await alignLoopUnit(unitInput, { home, run: () => { throw new Error('unchanged units must not restart'); } });
     assert.equal(aligned.wrote, 'unchanged');
 

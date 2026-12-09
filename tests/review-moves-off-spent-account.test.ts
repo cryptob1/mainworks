@@ -28,7 +28,7 @@ const fx = useProductReviewFixture('review-moves-off-spent', {
   headFiles: { 'feature.ts': 'export const moved = true;\n' },
   browserTool: false,
   registry: false,
-  worktreeRoot: 'graphyard',
+  worktreeRoot: 'mainworks',
   criterionText: 'feature.ts exports moved',
   proof: 'unit:works',
   file: 'feature.ts',

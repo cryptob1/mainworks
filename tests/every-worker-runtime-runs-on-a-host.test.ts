@@ -15,13 +15,13 @@ import { dockerCreates, git, shardHosts, shardRepository, type ShardHostsFixture
 
 // GY-4004 AC-1: every runtime the install's builders use runs on an added host. The worker image's trial
 // stage installs each one remoteRuntimes lists. Per runtime, the dispatch's placement picks the host,
-// whatever the runtime, and the session runs there under the real graphyard-host-shim (Docker the
+// whatever the runtime, and the session runs there under the real mainworks-host-shim (Docker the
 // fixture's read-only-root stand-in, whose --tmpfs is memory): a stand-in runtime at the runtime's own
 // program name reads its login where that runtime does, commits, and refreshes the login. No file on
 // the host holds the login during or after, and the refreshed login comes back here.
 
 const proof = 'integration:every-worker-runtime-runs-on-a-host';
-const image = 'graphyard-trial:every-runtime';
+const image = 'mainworks-trial:every-runtime';
 const target = 'gy-compute@buildhost';
 const repo = fileURLToPath(new URL('..', import.meta.url));
 /** Each runtime: the program its one-task form runs, its login-home variables, and the login file it reads there. */
@@ -55,9 +55,9 @@ before(async () => {
   git(repository.root, 'commit', '-qm', 'runtime executables');
   git(repository.root, 'config', 'user.name', 'Worker'); git(repository.root, 'config', 'user.email', 'worker@example.com');
   worktree = join(await temporaryDirectory('every-runtime-worktrees'), 'GY-9-1');
-  git(repository.root, 'worktree', 'add', '-q', '-b', 'graphyard/gy-9-1', worktree);
+  git(repository.root, 'worktree', 'add', '-q', '-b', 'mainworks/gy-9-1', worktree);
   const tools = await temporaryDirectory('every-runtime-cli');
-  cli = join(tools, 'bin', 'graphyard.mjs');
+  cli = join(tools, 'bin', 'mainworks.mjs');
   await mkdir(join(tools, 'bin'));
   await writeFile(cli, 'console.log("relayed");\n');
   process.env.PATH = `${hosts.bin}:${worktree}/bin:${join(process.execPath, '..')}:${process.env.PATH}`;

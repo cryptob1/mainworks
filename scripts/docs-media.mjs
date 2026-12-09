@@ -6,7 +6,8 @@
 //   - docs/media/setup-connect.png and docs/media/setup-first-goal.png (1600x900, the getting-started steps 3 and 4)
 //   - docs/media/map-3d.png, map-2d.png, feature-coverage.png, overview.png (1440x900, GY-5431): the Map in 3D and in
 //     2D on the Highlands theme, drawn from this repository's own architecture at HEAD (`mainworks architecture --repo .`);
-//     the Tests page's Feature coverage tiles over graphyard.json's featureMap and e2e/cases; the Overview's delivery numbers.
+//     the Tests page's Feature coverage tiles over mainworks.json's featureMap and e2e/cases; the Overview's delivery numbers.
+//   - docs/media/feature-map.png (1440x900, GY-5514): the Feature Map page (#features) over the demo work and mainworks.json's featureMap.
 //
 // Usage: npm run docs:media
 // Serves the built dist/ dashboard on a local loopback port with seeded demo data only.
@@ -109,6 +110,14 @@ async function main() {
   const coverage = await page.getByRole('region', { name: 'Coverage overview' }).boundingBox();
   await page.screenshot({ path: join(outDir, 'feature-coverage.png'), fullPage: true, clip: { x: 0, y: coverage.y + 10, width: 1440, height: coverage.height + 2 } });
   console.log('wrote docs/media/feature-coverage.png');
+
+  await page.goto(`${origin}/#features`);
+  await page.reload();
+  await page.getByRole('heading', { name: 'Features', level: 1 }).waitFor();
+  await page.getByText(/^\d+ features/).waitFor();
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: join(outDir, 'feature-map.png'), fullPage: false });
+  console.log('wrote docs/media/feature-map.png');
 
   delete reads.status;
   await page.goto(`${origin}/#home`);
@@ -219,13 +228,15 @@ let mapPreference = { theme: 'frontier', view: '3d' };
 
 /**
  * GY-5431: the Map and Tests reads from this repository itself: its architecture at HEAD as the knowledge
- * base the Map draws, and graphyard.json's featureMap over e2e/cases, each case's last run on main a pass.
+ * base the Map draws, and mainworks.json's featureMap over e2e/cases, each case's last run on main a pass.
  */
 async function repositoryReads() {
   const { register } = await import('tsx/esm/api');
   register();
   const { knowledgeAt } = await import('../src/architecture/knowledge.ts');
   const { computeTestCoverage } = await import('../src/test-coverage.ts');
+  const { extractFeatureMap } = await import('../src/feature-map/extract.ts');
+  const { readAppOnboarding } = await import('../src/app-feature-check.ts');
   const document = JSON.parse(execFileSync('node', [join(root, 'bin/mainworks.mjs'), 'architecture', '--repo', root], { cwd: root, maxBuffer: 1 << 30, encoding: 'utf8' }));
   const revision = document.revision;
   const ranAt = new Date(NOW - 3 * 3_600_000).toISOString();
@@ -235,6 +246,7 @@ async function repositoryReads() {
     architecture: { repository: 'cryptob1/mainworks', main: revision, served: revision, shown: revision, pending: null, rolledBackFrom: null, sameAs: null, knowledge: knowledgeAt(document, [], []), progress: null, readError: null, nextRetryAt: null, emptyReason: null },
     'architecture/overlays': { revision, buildings: [], figures: [], lobby: [], changed: [] },
     get 'map-preferences'() { return mapPreference; },
+    'feature-map': extractFeatureMap({ work: buildDemoState('static').work, appFeatures: readAppOnboarding(root).features, now: new Date(NOW) }),
     tests: { window: 20, cases: [], manual: [], environments: [], coverage: await computeTestCoverage(root, cases, NOW) },
   };
 }

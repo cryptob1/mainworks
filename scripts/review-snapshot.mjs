@@ -4,7 +4,7 @@
 // instead: every ledger table as the install holds it, except events older than eight days (the
 // pages read at most the last seven, and the whole ledger is gigabytes of them). The snapshot is
 // a stopped Postgres cluster a serve copies as it copies the warm template (scripts/e2e-serve.mjs,
-// GRAPHYARD_E2E_SNAPSHOT), kept under the install's state directory and taken again whenever it
+// MAINWORKS_E2E_SNAPSHOT), kept under the install's state directory and taken again whenever it
 // is older than a day. The review launcher (src/reviewer.ts) runs this as a tool, as it runs the
 // page capture, so the launcher's own import graph never reaches the server's:
 //
@@ -87,7 +87,7 @@ async function copyLedger(fromUrl, toUrl) {
     source = await from.connect(); target = await to.connect();
     await source.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     for (const name of ledgerTables) {
-      if (name === 'graphyard_schema') continue;
+      if (name === 'mainworks_schema') continue;
       if (ledgerSeeded.includes(name)) await target.query(`DELETE FROM ${name}`);
       const recent = name === 'events' ? " WHERE created_at > now() - interval '8 days'" : '';
       await source.query(`DECLARE snapshot_rows NO SCROLL CURSOR FOR SELECT row_to_json(t) AS row FROM ${name} t${recent} ORDER BY ${ledgerOrder[name]}`);

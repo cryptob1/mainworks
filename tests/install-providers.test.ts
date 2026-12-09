@@ -67,7 +67,7 @@ test('unit:install-providers — a changed value is reported as drift with a red
     const session = await materializeInstall(await prepareInstall(first.root, inputsFor(), first.deps));
     const core = coreEnv(session);
     const drifted = core.map(value => value.name === 'GITHUB_BASE_BRANCH' ? { ...value, value: 'trunk' }
-      : value.name === 'GRAPHYARD_PRINCIPALS' ? { ...value, value: '[{"id":"stale","role":"admin","token":"stale-token-value-0123456789abcd"}]' }
+      : value.name === 'MAINWORKS_PRINCIPALS' ? { ...value, value: '[{"id":"stale","role":"admin","token":"stale-token-value-0123456789abcd"}]' }
       : value).filter(value => value.name !== 'GITHUB_REPOSITORY');
 
     second = await harness({ provider: 'compose', installed: true, envFile: renderEnv(drifted), root: first.root, configHome: first.configHome });
@@ -78,7 +78,7 @@ test('unit:install-providers — a changed value is reported as drift with a red
 
     const branch = action.drift!.find(entry => entry.field === 'GITHUB_BASE_BRANCH')!;
     assert.deepEqual(branch, { action: 'provider.env.core', field: 'GITHUB_BASE_BRANCH', expected: 'main', observed: 'trunk' });
-    const principals = action.drift!.find(entry => entry.field === 'GRAPHYARD_PRINCIPALS')!;
+    const principals = action.drift!.find(entry => entry.field === 'MAINWORKS_PRINCIPALS')!;
     assert.match(principals.expected, /^sha:[0-9a-f]{12}$/);
     assert.match(principals.observed, /^sha:[0-9a-f]{12}$/);
     assert.notEqual(principals.expected, principals.observed);
@@ -107,7 +107,7 @@ test('unit:install-providers — changing the domain of an existing installation
 });
 
 test('unit:install-providers — an observed value is compared by fingerprint only when it is a credential', () => {
-  assert.match(variableMarker('DATABASE_URL', 'postgres://graphyard:secret@db:5432/graphyard'), /^sha:[0-9a-f]{12}$/);
+  assert.match(variableMarker('DATABASE_URL', 'postgres://mainworks:secret@db:5432/mainworks'), /^sha:[0-9a-f]{12}$/);
   assert.match(variableMarker('GITHUB_PRIVATE_KEY', 'pem'), /^sha:[0-9a-f]{12}$/);
   assert.equal(variableMarker('HOST', '0.0.0.0'), '0.0.0.0');
 });

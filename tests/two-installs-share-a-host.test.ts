@@ -21,7 +21,7 @@ let hosts: Awaited<ReturnType<typeof fakeHosts>>, restoreEnv: (() => void) | und
 before(async () => {
   hosts = await fakeHosts('two-installs-share-a-host', [{ name: 'box', hwmon: false }]);
   await hosts.prepare('box', { publicKey: keyB, shim: { script: hostShimScript.replace(hostShimDigest, digestB), digest: digestB } });
-  restoreEnv = patchEnv({ PATH: `${hosts.bin}:${process.env.PATH}`, GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' });
+  restoreEnv = patchEnv({ PATH: `${hosts.bin}:${process.env.PATH}`, MAINWORKS_PROBE_SAMPLE_SECONDS: '0' });
 });
 after(() => restoreEnv?.());
 
@@ -50,7 +50,7 @@ test(`${proof} — each install's probe answers through its own helper, both hos
   const again = await as(undefined, () => probeHost('gy-compute@box'));
   assert.equal(again.ok && again.shim, hostShimDigest, 'A still answers through its own helper');
   await hosts.prepare('box');
-  assert.deepEqual(await readdir(join(hosts.host('box'), 'usr-local-bin')), [`graphyard-host-shim-${hostShimDigest}`], "A's prepare removes the helper no key names");
+  assert.deepEqual(await readdir(join(hosts.host('box'), 'usr-local-bin')), [`mainworks-host-shim-${hostShimDigest}`], "A's prepare removes the helper no key names");
   const after = await as(undefined, () => probeHost('gy-compute@box'));
   assert.equal(after.ok && after.shim, hostShimDigest);
 });

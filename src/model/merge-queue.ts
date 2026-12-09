@@ -76,7 +76,7 @@ export const awaitsReviewReason = (key: string, proofs?: string[]) => proofs
  * as the control plane served them. No trial runs before the landing: the batch gate tests main's tip
  * after it. A head refused for a conflict waits for its rework; one refused for another cause (a push
  * rejected on an unmoved tip, a lost approval) is queued again. The served gates are the control
- * plane's verdict under the deployment's policy, never this process's own reading of graphyard.json (GY-1843).
+ * plane's verdict under the deployment's policy, never this process's own reading of mainworks.json (GY-1843).
  */
 export function awaitsMerge(item: Work, ledger: Readonly<Record<string, MergeLedgerState>>): boolean {
   const candidate = item.candidate;

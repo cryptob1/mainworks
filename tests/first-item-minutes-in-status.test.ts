@@ -60,7 +60,7 @@ test('unit:first-item-minutes-in-status — a new repository lands its first rel
     await execute(admin, 'ready', first.id, {});
     const submit = async (item: Work, name: string) => {
       const claimed = await execute(worker, 'claim', item.id, {});
-      const branch = `graphyard/${item.key.toLowerCase()}-1`;
+      const branch = `mainworks/${item.key.toLowerCase()}-1`;
       const workspace = await temporaryDirectory(`first-item-${name}`, scratch);
       await execute(worker, 'workspace', item.id, { epoch: claimed.epoch, host: 'test-host', path: workspace, branch });
       git(root, 'worktree', 'add', '-qb', branch, workspace, 'origin/main');

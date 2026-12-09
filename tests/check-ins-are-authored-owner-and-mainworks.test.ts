@@ -23,10 +23,10 @@ import { workFixture } from './helpers/work-fixture.js';
 // work-in-progress, the merge writer's merge and revert — is authored 'NAME (Mainworks) <EMAIL>',
 // while the committer stays the agent identity every gate reads. complete refuses another author.
 
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const owner = { name: 'Ada Lovelace', email: 'ada@example.com' };
 const ownerAuthor = 'Ada Lovelace (Mainworks) <ada@example.com>';
-const agent = 'graphyard-codex-9';
+const agent = 'mainworks-codex-9';
 const clean = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/.test(name)));
 const show = (root: string, format: string, sha = 'HEAD') => execFileSync('git', ['-C', root, 'show', '-s', `--format=${format}`, sha], { encoding: 'utf8' }).trim();
 const gitIn = (root: string) => async (args: string[], env?: Record<string, string>) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', env: { ...clean, ...env } });
@@ -59,7 +59,7 @@ test('integration:check-ins-are-authored-owner-and-mainworks — worker, kept-wo
     const worker = recordedRuns(), item = work('GY-77');
     await dispatchWork(root, item, profile, { allWork: [item], prepare: async () => ({ epoch: 1, path: root, base: 'c'.repeat(40) }), release: async () => {}, observedAt: new Date().toISOString(), headless: worker.exec, probe: registryFixture(hostname(), ['codex']).probe });
     const session = worker.runs[0]!.env;
-    git('checkout', '-qb', 'graphyard/gy-77-1');
+    git('checkout', '-qb', 'mainworks/gy-77-1');
     await writeFile(join(root, 'b.txt'), 'worker\n');
     execFileSync('git', ['-C', root, 'add', '-A'], { env: session });
     execFileSync('git', ['-C', root, 'commit', '-qm', 'GY-77: the worker change'], { env: session });

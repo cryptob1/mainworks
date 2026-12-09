@@ -76,7 +76,7 @@ printf 'REMOTE_SESSION=%s REMOTE_MSG=%s\\n' "$session" "$msg"
 const renewal = () => ({ updatedAt: new Date().toISOString(), lease: { epoch: 1, expiresAt: new Date(Date.now() + 20_000).toISOString() } });
 
 test(`${proof} — remote and local opencode builders (fresh and continued) through session-watch start with and without reserved CPUs`, { timeout: 120_000 }, async () => {
-  const image = 'graphyard-trial:gy4034-opencode';
+  const image = 'mainworks-trial:gy4034-opencode';
   const target = 'gy-compute@buildhost';
   const hosts = await shardHosts('gy4034-opencode', ['buildhost'], { [image]: `sha256:${'d403'.repeat(16)}` });
   const repository = await shardRepository('gy4034-opencode-repo', [], { 'bin/opencode': remoteOpencode });
@@ -85,12 +85,12 @@ test(`${proof} — remote and local opencode builders (fresh and continued) thro
   git(repository.root, 'config', 'user.name', 'Worker');
   git(repository.root, 'config', 'user.email', 'worker@example.com');
   const worktree = join(await temporaryDirectory('gy4034-opencode-worktrees'), 'GY-4034-1');
-  git(repository.root, 'worktree', 'add', '-q', '-b', 'graphyard/gy-4034-1', worktree);
+  git(repository.root, 'worktree', 'add', '-q', '-b', 'mainworks/gy-4034-1', worktree);
   const loopRoot = await temporaryDirectory('gy4034-opencode-loop');
   const { home: account, bin: localBin, stub } = await opencodeFixture('gy4034-opencode-account', { auth: { zai: { type: 'api', key: 'test' } } });
   await stub(localOpencode);
   const tools = await temporaryDirectory('gy4034-opencode-cli');
-  const fakeCli = join(tools, 'bin', 'graphyard.mjs');
+  const fakeCli = join(tools, 'bin', 'mainworks.mjs');
   await mkdir(join(tools, 'bin'));
   await writeFile(fakeCli, 'console.log("ok");\n');
   const shimBin = await temporaryDirectory('gy4034-opencode-ssh');
@@ -102,11 +102,11 @@ exec ${JSON.stringify(realSsh)} "$@"
   await chmod(join(shimBin, 'ssh'), 0o755);
   const coordinatorPath = `${shimBin}:${hosts.bin}:${localBin}:${dirname(process.execPath)}:${process.env.PATH}`;
   const remotePath = `${worktree}/bin:${dirname(process.execPath)}:${process.env.PATH}`;
-  const restoreEnv = patchEnv({ PATH: coordinatorPath, GRAPHYARD_TRIAL_IMAGE: image });
+  const restoreEnv = patchEnv({ PATH: coordinatorPath, MAINWORKS_TRIAL_IMAGE: image });
   const previousCwd = process.cwd();
   try {
     process.chdir(worktree);
-    process.env.GRAPHYARD_TRIAL_IMAGE = image;
+    process.env.MAINWORKS_TRIAL_IMAGE = image;
     const remoteWords = [process.execPath, '--import', tsx, join(repo, 'src', 'cli.ts'), 'host', 'session', target,
       '--home', account, '--env', 'PATH', '--env', 'XDG_DATA_HOME', '--cli', fakeCli, '--'];
     for (const setting of [reserved, undefined] as const) {
@@ -116,7 +116,7 @@ exec ${JSON.stringify(realSsh)} "$@"
           const started = await startHeadlessWorker({
             name: 'worker-opencode', work: 'GY-4034', subject: 'GY-4034: opencode', epoch: 1,
             principal: 'worker-opencode', account: null, kind: 'opencode', args: ['--standalone'],
-            environment: { PATH: coordinatorPath, GRAPHYARD_TRIAL_IMAGE: image, XDG_DATA_HOME: account },
+            environment: { PATH: coordinatorPath, MAINWORKS_TRIAL_IMAGE: image, XDG_DATA_HOME: account },
             directory: worktree, supervisor: [], prompt: 'Implement GY-4034.', session, freshPrompt: 'Fresh GY-4034.',
             root: loopRoot, timeoutMs: 60_000, startupMs: 60_000, remote: { host: target, words: remoteWords },
             exec: async (command, args, options) => {

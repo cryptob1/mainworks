@@ -64,7 +64,7 @@ test('integration:full-run-compose-finds-docker — the daily run keeps a case s
   const scratch = await temporaryDirectory('full-run-compose');
   // A repository shaped like hello-huck/huck: one declared application, Compose, no e2e.serve and no binding.
   const { root, head } = await gitRepo({ label: 'full-run-compose-repo', files: {
-    'graphyard.json': JSON.stringify({ delivery: { mode: 'local', applications: [{ id: 'app', kind: 'compose', file: 'compose.json', service: 'web', port: 3000 }] } }),
+    'mainworks.json': JSON.stringify({ delivery: { mode: 'local', applications: [{ id: 'app', kind: 'compose', file: 'compose.json', service: 'web', port: 3000 }] } }),
     'compose.json': JSON.stringify({ services: { web: { image: 'fixture/web', ports: ['3000'] } } }),
     'e2e/cases/falls-back.json': JSON.stringify({ id: 'falls-back', title: 'The Compose application answers', target: 'any', required: false,
       steps: [{ kind: 'http', name: 'the service answers', method: 'GET', path: '/', status: 200, expect: [{ path: 'message', equals: 'up' }] }] }),

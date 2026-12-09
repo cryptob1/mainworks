@@ -27,16 +27,16 @@ import { iso } from './helpers/merge-writer-cycle.js';
 
 const start = Date.parse('2030-09-01T00:00:00Z');
 const sleep = (ms: number) => new Promise(done => setTimeout(done, ms));
-const masterInput = { version: 1, url: 'https://graphyard.example', cliPath: process.execPath, repository: 'acme/app', baseBranch: 'main', githubAppId: 1234, hostId: 'loop-host',
-  masterAgentName: 'graphyard-master-app', workers: [], run: { mergeWriter: { parallel: 4 } } };
+const masterInput = { version: 1, url: 'https://mainworks.example', cliPath: process.execPath, repository: 'acme/app', baseBranch: 'main', githubAppId: 1234, hostId: 'loop-host',
+  masterAgentName: 'mainworks-master-app', workers: [], run: { mergeWriter: { parallel: 4 } } };
 
-/** An install's .graphyard/master.json, for master config to change. */
+/** An install's .mainworks/master.json, for master config to change. */
 async function install() {
   const { root } = await gitRepo({ label: 'temporary-limits' }), credentials = await temporaryDirectory('temporary-limits-credentials');
   const credentialFile = join(credentials, 'token');
   await writeFile(credentialFile, 'fixture-token', { mode: 0o600 });
-  await mkdir(join(root, '.graphyard'));
-  await writeFile(join(root, '.graphyard/master.json'), JSON.stringify({ ...masterInput, credentialFile }), { mode: 0o600 });
+  await mkdir(join(root, '.mainworks'));
+  await writeFile(join(root, '.mainworks/master.json'), JSON.stringify({ ...masterInput, credentialFile }), { mode: 0o600 });
   return root;
 }
 const status = (root: string, master: MasterConfig, now: number) =>
@@ -55,7 +55,7 @@ test('integration:temporary-trial-limits — trialCap=2 and launchHotCelsius=80 
   await assert.rejects(saveMasterSettings(root, masterSettingsFromArgs(['launchHotCelsius=90', `until=${iso(expiry)}`], start)), /only lowers the heat limit|85/);
   const saved = await saveMasterSettings(root, masterSettingsFromArgs(['trialCap=2', 'launchHotCelsius=80', `until=${iso(expiry)}`], start));
   assert.deepEqual(saved.changed, ['trialCap', 'launchHotCelsius']);
-  const master = masterConfigSchema.parse(JSON.parse(readFileSync(join(root, '.graphyard/master.json'), 'utf8'))) as MasterConfig;
+  const master = masterConfigSchema.parse(JSON.parse(readFileSync(join(root, '.mainworks/master.json'), 'utf8'))) as MasterConfig;
   assert.deepEqual(master.run.trialCap, { value: 2, until: iso(expiry) });
 
   const state = emptyDaemonState(master);
@@ -110,8 +110,8 @@ async function host() {
   writeFileSync(join(sensors, 'hwmon0', 'name'), 'coretemp\n');
   writeFileSync(join(sensors, 'hwmon0', 'temp1_label'), 'Package id 0\n');
   celsius(60);
-  const env = { PATH: `${fakeBin}:${process.env.PATH ?? ''}`, HOME: process.env.HOME, GRAPHYARD_DATA_HOME: data, GRAPHYARD_HWMON: sensors, GRAPHYARD_VERIFICATION_POLL_MS: '15', RUN_DWELL_MS: '15', RUN_GO: go, RUN_LOG: log };
-  const started: ChildProcess[] = [], restoreEnv = patchEnv({ GRAPHYARD_HWMON: sensors });
+  const env = { PATH: `${fakeBin}:${process.env.PATH ?? ''}`, HOME: process.env.HOME, MAINWORKS_DATA_HOME: data, MAINWORKS_HWMON: sensors, MAINWORKS_VERIFICATION_POLL_MS: '15', RUN_DWELL_MS: '15', RUN_GO: go, RUN_LOG: log };
+  const started: ChildProcess[] = [], restoreEnv = patchEnv({ MAINWORKS_HWMON: sensors });
   after(() => {
     for (const child of started) child.kill('SIGKILL');
     restoreEnv();
@@ -139,10 +139,10 @@ test('integration:temporary-trial-limits — a host-wide strict cap of 1 seriali
   await until(() => yard.ran('GY-1') && yard.ran('HK-1'), 'both trials run', 60_000, 25);
 
   // The strict cap of 1 lands: nothing running is stopped, and no new job starts until fewer than one run.
-  const cap = setStrictCap(yard.directory, { value: 1, until: iso(Date.now() + 3600_000) }, 'graphyard-master-app')!;
+  const cap = setStrictCap(yard.directory, { value: 1, until: iso(Date.now() + 3600_000) }, 'mainworks-master-app')!;
   assert.equal(heavyJobLimit(yard.directory), 1);
   assert.equal(heldSlots(yard.directory).length, 2, 'lowering kills no running job');
-  assert.throws(() => setStrictCap(yard.directory, { value: 3, until: cap.until }, 'graphyard-master-app'), /only tightens.*1 to 2/);
+  assert.throws(() => setStrictCap(yard.directory, { value: 3, until: cap.until }, 'mainworks-master-app'), /only tightens.*1 to 2/);
   // The batch gate loses its reservation beside the limit; a worker check, a selected test run and an affected run take a slot (GY-3447 exempts them otherwise).
   const queued = [yard.launch('gate', 'gate-huck', 'huck/app'), yard.launch('check', 'GY-3', 'acme/app'),
     yard.session('selected', ['test', '--', 'tests/a.test.ts']), yard.session('affected', ['run', 'test:affected'], 'huck/app')];
@@ -180,7 +180,7 @@ test('integration:temporary-trial-limits — a host-wide strict cap of 1 seriali
   // At its expiry the strict cap lifts on its own: the ordinary limit, reservation and exemptions return.
   assert.ok(readStrictCap(yard.directory, Date.parse(cap.until) + 1000) === null);
   const expired = Date.now() - 1000;
-  setStrictCap(yard.directory, { value: 1, until: iso(expired) }, 'graphyard-master-app', new Date(expired - 1000));
+  setStrictCap(yard.directory, { value: 1, until: iso(expired) }, 'mainworks-master-app', new Date(expired - 1000));
   assert.equal(heavyJobLimit(yard.directory), 2);
   const holders = [yard.launch('hold', 'GY-5', 'acme/app'), yard.launch('hold', 'HK-5', 'huck/app')];
   await until(() => yard.ran('GY-5') && yard.ran('HK-5'), 'two jobs hold both ordinary slots again', 60_000, 25);
@@ -195,24 +195,24 @@ test('e2e:temporary-trial-limits — master config sets a temporary trial cap, h
   const root = await install(), data = await temporaryDirectory('temporary-limits-data'), expiry = Date.now() + 3600_000;
   const directory = join(data, 'heavy-jobs');
   patchEnv({ [slotsDirectoryVariable]: directory }, t);
-  const stored = masterConfigSchema.parse(JSON.parse(readFileSync(join(root, '.graphyard/master.json'), 'utf8'))) as MasterConfig;
+  const stored = masterConfigSchema.parse(JSON.parse(readFileSync(join(root, '.mainworks/master.json'), 'utf8'))) as MasterConfig;
     const printed: unknown[] = [];
-    const config = (args: string[]) => fleetCommand({ id: 'config', args, root, master: stored, print: (value: unknown) => { printed.push(value); return value; }, coordinator: { actor: { id: 'graphyard-master-app' } } } as never);
+    const config = (args: string[]) => fleetCommand({ id: 'config', args, root, master: stored, print: (value: unknown) => { printed.push(value); return value; }, coordinator: { actor: { id: 'mainworks-master-app' } } } as never);
     await config(['trialCap=2', 'launchHotCelsius=80', 'hostHeavyJobs=1', `until=${iso(expiry)}`]);
     await assert.rejects(config(['launchHotCelsius=90', `until=${iso(expiry)}`]), /only lowers the heat limit/);
     assert.match(JSON.stringify(printed[0]), /"hostHeavyJobs":\{"limit":1/);
 
-    const master = masterConfigSchema.parse(JSON.parse(readFileSync(join(root, '.graphyard/master.json'), 'utf8'))) as MasterConfig;
+    const master = masterConfigSchema.parse(JSON.parse(readFileSync(join(root, '.mainworks/master.json'), 'utf8'))) as MasterConfig;
     const shown = await status(root, master, Date.now());
     assert.deepEqual(shown.temporaryLimits, { trialCap: { value: 2, until: iso(expiry) }, launchHotCelsius: { value: 80, until: iso(expiry) },
-      hostHeavyJobs: { value: 1, until: iso(expiry), by: 'graphyard-master-app' } });
+      hostHeavyJobs: { value: 1, until: iso(expiry), by: 'mainworks-master-app' } });
     assert.equal(shown.heavyJobs.limit, 1);
 
     const reverted = await status(root, master, expiry + 1000);
     assert.deepEqual(reverted.temporaryLimits, { trialCap: null, launchHotCelsius: null, hostHeavyJobs: null });
     // Cleared early with an empty value, each returns to its default at once.
     await config(['trialCap=', 'launchHotCelsius=', 'hostHeavyJobs=']);
-    const cleared = masterConfigSchema.parse(JSON.parse(readFileSync(join(root, '.graphyard/master.json'), 'utf8'))) as MasterConfig;
+    const cleared = masterConfigSchema.parse(JSON.parse(readFileSync(join(root, '.mainworks/master.json'), 'utf8'))) as MasterConfig;
     assert.deepEqual((await status(root, cleared, Date.now())).temporaryLimits, { trialCap: null, launchHotCelsius: null, hostHeavyJobs: null });
     assert.equal(heavyJobLimit(directory), 2);
 });

@@ -43,9 +43,9 @@ async function mutateOnce<T>(store: Store, actor: Principal, key: string, input:
 }
 
 /** The environment variables the limits are read from, in the order an installer sets them. */
-export const delegationLimitVariables = ['GRAPHYARD_MAX_SLICE_LEADS', 'GRAPHYARD_MIN_REVIEWERS', 'GRAPHYARD_MAX_REVIEWERS'] as const;
+export const delegationLimitVariables = ['MAINWORKS_MAX_SLICE_LEADS', 'MAINWORKS_MIN_REVIEWERS', 'MAINWORKS_MAX_REVIEWERS'] as const;
 export type DelegationLimitVariable = typeof delegationLimitVariables[number];
-const limitDefaults: Record<DelegationLimitVariable, number> = { GRAPHYARD_MAX_SLICE_LEADS: 3, GRAPHYARD_MIN_REVIEWERS: 1, GRAPHYARD_MAX_REVIEWERS: 2 };
+const limitDefaults: Record<DelegationLimitVariable, number> = { MAINWORKS_MAX_SLICE_LEADS: 3, MAINWORKS_MIN_REVIEWERS: 1, MAINWORKS_MAX_REVIEWERS: 2 };
 const countLeads = (principals: Roster) => principals.filter(p => p.role === 'slice-lead').length;
 type Roster = readonly Pick<Principal, 'id' | 'role' | 'grants' | 'proofs' | 'deploymentProviders'>[];
 // A reviewer slot is held only by a producer whose roster entry carries proof patterns (GY-1879): a
@@ -64,9 +64,9 @@ export function requiredDelegationLimits(principals: Roster, deployed: Record<st
     return String(Math.max(limitDefaults[name], needed, Number.isInteger(explicit) && explicit > 0 ? explicit : 0));
   };
   return {
-    GRAPHYARD_MAX_SLICE_LEADS: widened('GRAPHYARD_MAX_SLICE_LEADS', countLeads(principals)),
-    GRAPHYARD_MIN_REVIEWERS: widened('GRAPHYARD_MIN_REVIEWERS', 0),
-    GRAPHYARD_MAX_REVIEWERS: widened('GRAPHYARD_MAX_REVIEWERS', countProducers(principals)),
+    MAINWORKS_MAX_SLICE_LEADS: widened('MAINWORKS_MAX_SLICE_LEADS', countLeads(principals)),
+    MAINWORKS_MIN_REVIEWERS: widened('MAINWORKS_MIN_REVIEWERS', 0),
+    MAINWORKS_MAX_REVIEWERS: widened('MAINWORKS_MAX_REVIEWERS', countProducers(principals)),
   };
 }
 
@@ -84,11 +84,11 @@ export function delegationLimitDrift(principals: Roster, env: Record<string, str
     const limit = deployed === null ? limitDefaults[variable] : Number(deployed);
     if (Number.isInteger(limit) && limit > 0 && count > limit) drift.push({ variable, deployed, required: String(count), principals: count,
       reason: deployed === null
-        ? `${variable} is unset and its default of ${limit} does not cover the ${count} ${noun} principals configured in GRAPHYARD_PRINCIPALS; the limit is derived as ${count} for this start. Set ${variable}=${count} on the deployment so the value is explicit.`
-        : `${variable}=${deployed} no longer covers the ${count} ${noun} principals configured in GRAPHYARD_PRINCIPALS. Set ${variable}=${count} on the deployment.` });
+        ? `${variable} is unset and its default of ${limit} does not cover the ${count} ${noun} principals configured in MAINWORKS_PRINCIPALS; the limit is derived as ${count} for this start. Set ${variable}=${count} on the deployment so the value is explicit.`
+        : `${variable}=${deployed} no longer covers the ${count} ${noun} principals configured in MAINWORKS_PRINCIPALS. Set ${variable}=${count} on the deployment.` });
   };
-  check('GRAPHYARD_MAX_SLICE_LEADS', countLeads(principals), 'slice-lead');
-  check('GRAPHYARD_MAX_REVIEWERS', countProducers(principals), 'producer');
+  check('MAINWORKS_MAX_SLICE_LEADS', countLeads(principals), 'slice-lead');
+  check('MAINWORKS_MAX_REVIEWERS', countProducers(principals), 'producer');
   return drift;
 }
 
@@ -103,7 +103,7 @@ export function delegationLimits(env: NodeJS.ProcessEnv = process.env, principal
     if (setting(name, env) === undefined) return Math.max(limitDefaults[name], derived);
     const value = Number(setting(name, env)); demand(Number.isInteger(value) && value > 0, `${name} must be a positive integer`, 500); return value;
   };
-  const result = { maxLeads: integer('GRAPHYARD_MAX_SLICE_LEADS', countLeads(principals)), minReviewers: integer('GRAPHYARD_MIN_REVIEWERS', 0), maxReviewers: integer('GRAPHYARD_MAX_REVIEWERS', countProducers(principals)) };
+  const result = { maxLeads: integer('MAINWORKS_MAX_SLICE_LEADS', countLeads(principals)), minReviewers: integer('MAINWORKS_MIN_REVIEWERS', 0), maxReviewers: integer('MAINWORKS_MAX_REVIEWERS', countProducers(principals)) };
   demand(result.minReviewers <= result.maxReviewers, 'Reviewer minimum cannot exceed maximum', 500);
   return result;
 }
@@ -128,10 +128,10 @@ export function validateDelegationPrincipals(principals: (Principal & { token?: 
     demand(!added.length, `${what} limit exceeded: ${group.length}/${limit}; ${fix} before adding ${added.join(', ')}`);
     attention.push(`${what} limit exceeded: ${group.length}/${limit}; the ${group.length} configured principals were already running here, so the server started and enforces ${group.length}. ${fix[0].toUpperCase()}${fix.slice(1)}.`);
   };
-  overLimit(leads, limits.maxLeads, 'GRAPHYARD_MAX_SLICE_LEADS', 'Slice lead');
+  overLimit(leads, limits.maxLeads, 'MAINWORKS_MAX_SLICE_LEADS', 'Slice lead');
   for (const lead of leads) demand(lead.sessionKind === 'ai' && lead.slice && sliceIds.includes(lead.slice), 'Slice leads must be AI sessions assigned to a formal slice');
   for (const slice of sliceIds) demand(leads.filter(p => p.slice === slice).length <= 1, `Slice ${slice} already has a lead`);
-  overLimit(reviewers, limits.maxReviewers, 'GRAPHYARD_MAX_REVIEWERS', 'Independent review/proof agent');
+  overLimit(reviewers, limits.maxReviewers, 'MAINWORKS_MAX_REVIEWERS', 'Independent review/proof agent');
   // Review/proof agents are shared and independent: never a lead identity, never
   // bound to one slice. Co-located credentials are not a separation of duties.
   const leadIds = new Set(leads.map(p => p.id));

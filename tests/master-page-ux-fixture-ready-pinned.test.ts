@@ -62,8 +62,8 @@ test('unit:master-page-ux-fixture-ready-pinned — server fixture waits on the s
       args: ['--workers=1', '-g', 'e2e:master-page-phone', 'browser-tests/master-page-ux.spec.ts'],
       environment: {
         ...process.env,
-        GRAPHYARD_BROWSER_DIST: resolve('dist'),
-        GRAPHYARD_PLAYWRIGHT_NO_WEBSERVER: '1',
+        MAINWORKS_BROWSER_DIST: resolve('dist'),
+        MAINWORKS_PLAYWRIGHT_NO_WEBSERVER: '1',
         MASTER_UX_SHARED_SERVERS: shared.config,
         MASTER_UX_REPEAT: '1',
       },

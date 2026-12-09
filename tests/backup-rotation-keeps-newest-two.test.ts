@@ -19,7 +19,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 // written in full now keeps the newest two before-*.json beside it, on either path.
 
 const modules = resolve(createRequire(import.meta.url).resolve('tsx'), '../../..');
-const deadDatabase = 'postgres://graphyard:testing-only@127.0.0.1:1/graphyard';
+const deadDatabase = 'postgres://mainworks:testing-only@127.0.0.1:1/mainworks';
 
 test('e2e:backup-rotation-keeps-newest-two — a deploy restart backup and then an upgrade backup each leave exactly the two newest before-*.json in the install\'s backups directory, the one just written among them; a backup that fails removes nothing; files not named before-*.json are untouched', { timeout: 180_000 }, async t => {
   const base = await temporaryDirectory('backup-rotation');
@@ -43,7 +43,7 @@ test('e2e:backup-rotation-keeps-newest-two — a deploy restart backup and then 
   assert.deepEqual(await listing(), seeded);
 
   const database = await databaseUrl('backup-rotation', { migrated: true });
-  patchEnv({ GRAPHYARD_CONFIG_HOME: home, DATABASE_URL: database }, t);
+  patchEnv({ MAINWORKS_CONFIG_HOME: home, DATABASE_URL: database }, t);
 
   // The restart's redeploy loads the release's CLI through node_modules; the install itself is stood in for, as nothing here deploys.
   const build = cliReleasePath(install, commit);

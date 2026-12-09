@@ -25,7 +25,7 @@ async function fixtureRepo(label: string, steps: unknown[]) {
     root: join(scratch, 'repo'),
     files: {
       'package.json': JSON.stringify({ name: 'fixture', scripts: { test: 'node --eval 0' } }),
-      'graphyard.json': JSON.stringify({
+      'mainworks.json': JSON.stringify({
         e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'node serve.js', url: `http://127.0.0.1:${port}`, readySeconds: 10 } },
       }),
       'serve.js': `require('node:http').createServer((_req, res) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ok: true })); }).listen(${port}, '127.0.0.1');\n`,

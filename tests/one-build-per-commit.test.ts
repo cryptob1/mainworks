@@ -30,7 +30,7 @@ async function fixture() {
   const { root, head: tip } = await gitRepo({ label: 'one-build-repo', files: {
     // The build counts its runs: each appends the commit it built, and takes long enough for a second pass to arrive.
     'package.json': JSON.stringify({ name: 'fixture', scripts: { build: `git rev-parse HEAD >> ${builds} && sleep 1`, test: 'node test.js' } }),
-    'graphyard.json': JSON.stringify({ delivery: policy }),
+    'mainworks.json': JSON.stringify({ delivery: policy }),
     // The proof holds only on the head; the other case fails the first time it runs on the head, then passes.
     'test.js': `const { existsSync, writeFileSync } = require('node:fs');
 const fixed = existsSync('src/fixed'), seen = ${JSON.stringify(join(state, 'ran-once'))};

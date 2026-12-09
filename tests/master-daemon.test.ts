@@ -42,7 +42,7 @@ function work(overrides: Partial<Work> = {}): Work {
 }
 const submitted = (overrides: Partial<Work> = {}) => work({
   stage: 'review', epoch: 1, submission: { epoch: 1, pr: 42 },
-  candidate: { sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), pr: 42, branch: 'graphyard/gy-42-1', author: 'worker' },
+  candidate: { sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), pr: 42, branch: 'mainworks/gy-42-1', author: 'worker' },
   gates: [{ name: 'build', passed: true, reasons: [] }, { name: 'review', passed: false, reasons: ['Independent approval of the current commit is required'] }],
   ...overrides,
 });
@@ -394,7 +394,7 @@ test('unit:fast-failure-backoff — a transient read failure costs seconds, not 
   const start = Date.parse('2030-01-10T00:00:00Z');
   const iso = (at: number) => new Date(at).toISOString();
   const sha = (n: number) => String(n).padStart(40, 'c');
-  const config = loopConfig({ cliPath: '/bin/graphyard' });
+  const config = loopConfig({ cliPath: '/bin/mainworks' });
   const flakyName = 'unit:fleet-panel-renders — the fleet panel renders';
 
   /** An item as the snapshot lists it, around the fields the old flake filer read. */
@@ -443,7 +443,7 @@ test('unit:fast-failure-backoff — a transient read failure costs seconds, not 
   const tip = sha('main-tip');
   const passed = ['ready', 'build', 'review', 'test'];
   const submitted = (n: number, minutesAgo: number) => {
-    const candidate = { sha: sha(`head${n}`), baseSha: tip, pr: n, branch: `graphyard/gy-${n}-1`, author: 'worker' };
+    const candidate = { sha: sha(`head${n}`), baseSha: tip, pr: n, branch: `mainworks/gy-${n}-1`, author: 'worker' };
     return workFixture({
       id: `w${n}`, key: `GY-${n}`, title: undefined, priority: 1, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:item-works'] }], createdAt: iso(start), updatedAt: iso(start),
       stageEnteredAt: iso(start - minutesAgo * 60_000), epoch: 1, submission: { epoch: 1, pr: n }, candidate, stage: 'build',
@@ -453,7 +453,7 @@ test('unit:fast-failure-backoff — a transient read failure costs seconds, not 
   };
 
   test('unit:daemon-no-shadow-gate — a cycle with submitted heads starts no trial, a cursor preserves old shadow verdicts as passive data, and master status has no shadowGate', async () => {
-    const { config } = await loopConfigWithToken('no-shadow-trial', { cliPath: '/bin/graphyard', run: { mergeWriter: { deployKeyFile: '/keys/deploy' } } });
+    const { config } = await loopConfigWithToken('no-shadow-trial', { cliPath: '/bin/mainworks', run: { mergeWriter: { deployKeyFile: '/keys/deploy' } } });
     const work = [submitted(2, 5), submitted(1, 30)];
     const trials: string[] = [];
     const mergeWriter = mergeWriterReadsFixture({

@@ -60,7 +60,7 @@ test(`${proof} — a priority-0 item whose every account has no usable login wai
     reason: 'two Claude accounts of the worker role',
   });
   const workers = ['w1', 'w2'].map(name => dispatchWorkerProfile(name, { kind: 'claude', credentialFile: workerCredential }));
-  await writeFile(join(root, '.graphyard', 'master.json'), JSON.stringify({ ...await loadMasterConfig(root), workers }), { mode: 0o600 });
+  await writeFile(join(root, '.mainworks', 'master.json'), JSON.stringify({ ...await loadMasterConfig(root), workers }), { mode: 0o600 });
   const master = await loadMasterConfig(root);
   const items = [dispatchWorkItem('GY-1', { title: 'Ordinary item', priority: 1 }), dispatchWorkItem('GY-0', { title: 'Hotfix', priority: 0 })];
   const [ordinaryItem, hotfix] = items as [typeof items[0], typeof items[0]];
@@ -76,7 +76,7 @@ test(`${proof} — a priority-0 item whose every account has no usable login wai
     if (key === hotfix.key && shared) {
       const line = `mainworks: ${account} is shared with the owner's sign-in: Builders for it run only on ${host} while ${account} has a live session outside the lease on ${host}`;
       const stderr = Readable.from([`${line}\n`]);
-      runLogLines(stderr, 'stderr', options.env.GRAPHYARD_RUN_LOG!);
+      runLogLines(stderr, 'stderr', options.env.MAINWORKS_RUN_LOG!);
       await once(stderr, 'end');
       throw Object.assign(new Error(`node exited with code 1: ${line}`), { output: line });
     }

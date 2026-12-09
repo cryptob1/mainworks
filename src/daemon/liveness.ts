@@ -38,7 +38,7 @@ export function loopLiveness(state: Pick<DaemonState, 'lock' | 'cycle' | 'lastCy
   // intervals past the retry it announced, so the backoff never reads as a stall to restart.
   const backoff = backingOff(state.failures, now);
   const stalledAfterMs = 2 * intervalMs + (backoff ? Math.max(0, backoff.dueAt - lastCycleAt) : 0);
-  const restart = 'mainworks master restart (a supervised deployment restarts it on its own: systemctl --user restart graphyard-master)';
+  const restart = 'mainworks master restart (a supervised deployment restarts it on its own: systemctl --user restart mainworks-master)';
   const lock = state.lock;
   const alive = !!lock && !!hostId && lock.host === hostId ? probe(lock.pid, lock.pidNamespace) : true;
   const gone = alive === false;
@@ -128,7 +128,7 @@ export function noteUnhandled(state: DaemonState, error: unknown, origin: 'unhan
   state.failures = { ...state.failures, unhandled: state.failures.unhandled + 1, lastUnhandled: entry };
   return entry;
 }
-const callTag = Symbol.for('graphyard.daemonCall');
+const callTag = Symbol.for('mainworks.daemonCall');
 const failingCall = (error: unknown) => { const call = (error as { [callTag]?: unknown } | null)?.[callTag]; return typeof call === 'string' ? call : null; };
 /**
  * The same effects, with every rejection or throw tagged with the name of the effect it escaped
