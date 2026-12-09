@@ -187,8 +187,7 @@ function namesZone(text: string): boolean {
  * spent. The same tail, lead-of-line and reset-time rules as `detectExhaustion`, matched against
  * the runtime's own provider-authored notices instead of generic quota wording, so a worker's own
  * prose about a quota — a disk's, not the account's — is never a failover. A leading severity
- * label (the runtime's rendering of the provider's answer) is not counted as label words, and a
- * compact wait (agy's `Resets in 1h31m31s`) is spaced into units the reset parser reads. A
+ * label (the runtime's rendering of the provider's answer) is not counted as label words. A
  * runtime whose provider writes its reset without a zone has that wall clock read in UTC.
  */
 export function detectRuntimeExhaustion(output: string, runtime: string | null | undefined, now: number): ExhaustionSignal | null {
@@ -208,7 +207,7 @@ export function detectRuntimeExhaustion(output: string, runtime: string | null |
     if (line.length > exhaustionNoticeMaxLength) continue;
     const at = notices.map(notice => notice.exec(line)?.index ?? -1).filter(offset => offset >= 0);
     if (!at.length || (line.slice(0, Math.min(...at)).match(/\S+/g) ?? []).length > exhaustionNoticeLabelWords) continue;
-    const context = [line, ...lines.slice(index + 1, index + 3)].join(' ').replace(/(\d+[dhms])(?=\d)/gi, '$1 ');
+    const context = [line, ...lines.slice(index + 1, index + 3)].join(' ');
     // The runtime's zone-less resets are its provider's UTC wall clock (GY-1817); every other shape parses as before.
     // A notice that names no reset at all — Z.AI's 429 rate-limit envelope — is held for the envelope's own default (GY-2943).
     return { reason: line.slice(0, 300), resetsAt: limitSignalReset(line, parseResetTime(runtimeAdapter(runtime)?.zonelessBeijingResets && !namesZone(context) ? context.replace(zonelessWallClock, '$1+08:00') : context, now), now) };
@@ -286,11 +285,7 @@ function runtimeErrors(row: any): string[] {
 }
 
 /** Parse only a reset stated by this provider; a missing reset remains unknown. */
-// A compact wait (agy's `Resets in 101h10m`) is spaced into units the reset parser reads, as detectRuntimeExhaustion does (GY-5452).
-export const runtimeResetTime = (text: string, runtime: string, now: number) => {
-  const spaced = text.replace(/(\d+[dhms])(?=\d)/gi, '$1 ');
-  return parseResetTime(runtimeAdapter(runtime)?.zonelessBeijingResets && !namesZone(spaced) ? spaced.replace(zonelessWallClock, '$1+08:00') : spaced, now);
-};
+export const runtimeResetTime = (text: string, runtime: string, now: number) => parseResetTime(runtimeAdapter(runtime)?.zonelessBeijingResets && !namesZone(text) ? text.replace(zonelessWallClock, '$1+08:00') : text, now);
 
 /** A pane's current login refusal, without its scrollback or terminal colour codes. */
 export function detectPaneLoggedOut(output: string): ExhaustionSignal | null {
