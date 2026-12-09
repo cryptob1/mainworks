@@ -1,3 +1,4 @@
+import { legacyName } from '../../bin/legacy-names.mjs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { existsSync } from 'node:fs';
@@ -20,7 +21,7 @@ import { stateDirectory } from '../install/layout.js';
  * criterion — as outstanding rather than pretending to settle it. A proof is the set of test cases
  * whose title begins with its name, which is how producers find it too.
  *
- * The record is written to `.graphyard/verify/GY-N.json` in the worktree and bound to HEAD, so
+ * The record is written to `.mainworks/verify/GY-N.json` in the worktree and bound to HEAD, so
  * `complete` can report what was run on the head it submits. It is the worker's own reading and is
  * never evidence: trusted evidence still comes only from an independent producer, and the control
  * plane requests no review until that evidence has passed on the head.
@@ -112,7 +113,7 @@ export async function runProof(root: string, proof: string, files: string[], por
     if (wrapped.report && xml !== null) reports.set(wrapped.report, xml);
     return ran;
   };
-  const scratch = remote ? '/tmp' : await mkdtemp(join(tmpdir(), 'graphyard-proof-'));
+  const scratch = remote ? '/tmp' : await mkdtemp(join(tmpdir(), 'mainworks-proof-'));
   try {
     const needsTsx = files.some(file => /\.(ts|mts)$/.test(file));
     const cssHook = join(root, 'tests', 'helpers', 'ignore-css.mjs');
@@ -141,7 +142,7 @@ export async function runProof(root: string, proof: string, files: string[], por
  */
 export const testSide = (file: string) => /(^|\/)(tests?|__tests__|fixtures?)\//.test(file) || /\.test\.(ts|mts|js|mjs|cjs)$/.test(file);
 /** Mainworks's own state in a worktree (records, the base scratch tree): never part of the change. */
-const mainworksState = (file: string) => file.startsWith('.graphyard/') || file.startsWith('.mainworks/');
+const mainworksState = (file: string) => file.startsWith(`.${legacyName}/`) || file.startsWith('.mainworks/');
 
 /** The commit the change is measured from: the merge base of HEAD with the base branch's remote tip, or null when it cannot be resolved here. */
 export function changeBase(root: string, baseBranch = 'main') {
@@ -163,7 +164,7 @@ function changedFiles(root: string, base: string) {
  * inputs (GY-1131), or when it measures an aggregate that one change cannot move (GY-1142). A
  * change with no non-test file has nothing to revert and yields null: it is not judged.
  *
- * The tree lives under the worktree's own `.graphyard/verify/`, not the host's tmpdir, whose quota
+ * The tree lives under the worktree's own `.mainworks/verify/`, not the host's tmpdir, whose quota
  * workers have exhausted (GY-1240); a tree that cannot be extracted is returned with its reason, so
  * every proof records an indeterminate exercise instead of none.
  */

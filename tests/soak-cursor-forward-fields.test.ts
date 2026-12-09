@@ -22,7 +22,7 @@ const sha = (digit: string) => digit.repeat(40);
 
 test('unit:soak-cursor-forward-fields — over a simulated day of loop restarts, cycles and reloads, the unknown top-level and nested cursor fields a newer loop wrote survive every write while the release and reload records stay this process\'s', { timeout: 300_000 }, async () => {
   const { root } = await gitRepo({ label: 'soak-cursor-forward' });
-  const { config: master } = await loopConfigWithToken('soak-cursor-forward-credentials', { hostId: 'soak-host', masterAgentName: 'graphyard-master-soak' });
+  const { config: master } = await loopConfigWithToken('soak-cursor-forward-credentials', { hostId: 'soak-host', masterAgentName: 'mainworks-master-soak' });
   const file = daemonStatePath(master);
   const futureTop = { addedBy: 'a newer loop' }, futureRelease = { builtBy: 'a newer loop' }, futureReload = { since: 'a newer loop' };
   await writeFile(file, JSON.stringify({ ...emptyDaemonState(master), futureTop,

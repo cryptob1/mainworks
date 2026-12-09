@@ -79,7 +79,7 @@ test('unit:loop-files-no-items — the loop exposes no filing effect at all', as
   const root = await temporaryDirectory('loop-files-no-effects');
   const deps = { snapshot: async () => ({ work: [], now: iso(0) }), mutate: async () => ({}), executor: { principal: 'coordinator', instance: 'test' } };
   const bare = daemonEffects(root, config(), deps) as unknown as Record<string, unknown>;
-  const provisioned = daemonEffects(root, { ...config(), operatorAgent: { id: 'graphyard-master-operator', credentialFile: '/outside/operator.token' } } as MasterConfig, deps) as unknown as Record<string, unknown>;
+  const provisioned = daemonEffects(root, { ...config(), operatorAgent: { id: 'mainworks-master-operator', credentialFile: '/outside/operator.token' } } as MasterConfig, deps) as unknown as Record<string, unknown>;
   for (const effects of [bare, provisioned]) {
     assert.equal('fileFaultClass' in effects, false, 'no fault-class filing effect');
     assert.equal('fileBaseFailure' in effects, false, 'no base-failure filing effect');
@@ -123,7 +123,7 @@ function tip40() { return sha('basetip'); }
 test('unit:diagnostician-removed-cursor-loads — the loop launches no diagnostician session, and reports no diagnoses', async () => {
   // The role's tool is gone from the Pi integration, and no module launches its sessions.
   const pi = await import('../integrations/pi/index.js');
-  assert.equal('diagnose' in pi.mainworksTools, false, 'graphyard_diagnose is retired');
+  assert.equal('diagnose' in pi.mainworksTools, false, 'mainworks_diagnose is retired');
   // A daemon summary carries no diagnoses section, so no status line can name a diagnostician run.
   const summary = await import('../src/daemon/run.js');
   const master = config(), state = loopState(master);

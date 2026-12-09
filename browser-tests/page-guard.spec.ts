@@ -345,7 +345,7 @@ test('e2e:page-guard — every dashboard route holds across widths, disclosures,
       reducedMotion: 'reduce',
     });
     await context.addInitScript(() => {
-      localStorage.setItem('graphyard.theme', 'daylight');
+      localStorage.setItem('mainworks.theme', 'daylight');
     });
 
     const page = await context.newPage();

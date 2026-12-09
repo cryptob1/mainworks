@@ -18,7 +18,7 @@ import { openSetting } from './settings-row';
 /** The real control plane serving the built dashboard from site/dist, as an install serves it. */
 async function plane(database: string, site: string) {
   const child = fork(resolve('tests/helpers/terminal-server.ts'), [database, site], { execArgv: ['--import', 'tsx'], stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-    env: { ...process.env, PATH: `${resolve('fixtures/herdr-terminal-stub')}${delimiter}${process.env.PATH}`, HERDR_STUB_LOG: join(site, 'herdr.log'), GRAPHYARD_HERDR_CONFIG_HOME: '', GRAPHYARD_HERDR_SESSION: '' } });
+    env: { ...process.env, PATH: `${resolve('fixtures/herdr-terminal-stub')}${delimiter}${process.env.PATH}`, HERDR_STUB_LOG: join(site, 'herdr.log'), MAINWORKS_HERDR_CONFIG_HOME: '', MAINWORKS_HERDR_SESSION: '' } });
   const [{ url }] = await once(child, 'message') as [{ url: string }];
   return { url, close: async () => { const ended = once(child, 'exit'); child.send('stop'); await ended; } };
 }
@@ -79,7 +79,7 @@ test('e2e:help-opens-how-mainworks-works — Help and the first-time checklist o
 
   const database = await signInDatabase();
   const site = await temporaryDirectory('how-mainworks-works');
-  await symlink(process.env.GRAPHYARD_BROWSER_DIST!, join(site, 'dist'));
+  await symlink(process.env.MAINWORKS_BROWSER_DIST!, join(site, 'dist'));
   const http = await plane(database.url, site);
   try {
     // The page's web font is decoration; the case must not depend on reaching Google.

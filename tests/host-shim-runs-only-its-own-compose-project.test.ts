@@ -41,13 +41,13 @@ const escapeWords: Record<string, RegExp> = {
 before(async () => {
   hosts = await shardHosts('host-shim-compose', ['box']);
   // A run directory as prepare-run leaves it: the commit's checkout and the image's name.
-  repo = join(hosts.home('box'), '.graphyard', 'runs', run, 'repo');
+  repo = join(hosts.home('box'), '.mainworks', 'runs', run, 'repo');
   mkdirSync(repo, { recursive: true });
-  writeFileSync(join(repo, '..', 'image'), 'graphyard-warm:000000000000-none');
+  writeFileSync(join(repo, '..', 'image'), 'mainworks-warm:000000000000-none');
   // The host holds that image, as prepare-run confirmed before writing its name.
   const stateFile = join(hosts.state('box'), 'state.json');
   const state = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, 'utf8')) : { images: {}, image_ids: [], containers: {} };
-  state.images['graphyard-warm:000000000000-none'] = 'sha256:warm';
+  state.images['mainworks-warm:000000000000-none'] = 'sha256:warm';
   mkdirSync(hosts.state('box'), { recursive: true });
   writeFileSync(stateFile, JSON.stringify(state));
   await gitRepo({ root: repo });
@@ -64,7 +64,7 @@ before(async () => {
 });
 const request = (extra: Record<string, unknown> = {}) => JSON.stringify({ file: 'compose.json', services: [{ service: 'db', port: 5432 }], argv: ['true'], cpus: 1, deadline: Date.now() + 60_000, ...extra });
 const shim = (command: string, input: string) => spawnSync(hosts.shim, ['--home', hosts.home('box')], { encoding: 'utf8', input,
-  env: { PATH: `${join(hosts.root, 'hosts', 'box', 'bin')}:/usr/bin:/bin`, HOME: hosts.home('box'), SSH_ORIGINAL_COMMAND: command, GRAPHYARD_HOST_FLOOR_GB: '0' } });
+  env: { PATH: `${join(hosts.root, 'hosts', 'box', 'bin')}:/usr/bin:/bin`, HOME: hosts.home('box'), SSH_ORIGINAL_COMMAND: command, MAINWORKS_HOST_FLOOR_GB: '0' } });
 const started = () => dockerCalls(hosts.state('box')).filter(call => call.startsWith('compose up'));
 
 test(`${proof} — a Compose file outside the run directory, absent from the commit or changed since it, and any request beyond file, services and command, are refused before Docker runs`, () => {
@@ -87,7 +87,7 @@ test(`${proof} — a Compose file outside the run directory, absent from the com
     const result = shim(command, input);
     assert.equal(result.status, 1, `${name}: ${result.stdout}${result.stderr}`);
     assert.equal(result.stdout, '', name);
-    assert.match(result.stderr, /graphyard-host-shim refuses/, name);
+    assert.match(result.stderr, /mainworks-host-shim refuses/, name);
   }
   assert.equal(dockerEveryCall(hosts.state('box')).length, calls, 'no Docker call was made for a refused request');
 });
@@ -95,21 +95,21 @@ test(`${proof} — a Compose file outside the run directory, absent from the com
 test(`${proof} — a run directory the shim did not create is refused, and so is a committed Compose file that reaches the host outside the run directory: a bind, a driver-option volume, a secret, config or env file, a build, a privileged, host-network or provider service, an external network, an include or an escaped key`, () => {
   const unknown = shim('run-check trial-zzzzzz', request());
   assert.equal(unknown.status, 1);
-  assert.match(unknown.stderr, /graphyard-host-shim: no run trial-zzzzzz/);
+  assert.match(unknown.stderr, /mainworks-host-shim: no run trial-zzzzzz/);
 
   const binds = shim(`run-check ${run}`, request({ file: 'binds.json' }));
   assert.equal(binds.status, 1, binds.stdout);
-  assert.match(binds.stderr, /graphyard-host-shim refuses: binds\.json binds \/etc, outside the run directory/);
+  assert.match(binds.stderr, /mainworks-host-shim refuses: binds\.json binds \/etc, outside the run directory/);
   for (const name of Object.keys(escapes)) {
     const result = shim(`run-check ${run}`, request({ file: `${name}.json` }));
     assert.equal(result.status, 1, `${name}: ${result.stdout}`);
-    assert.match(result.stderr, new RegExp(`graphyard-host-shim refuses: ${name}\\.json .*${escapeWords[name]!.source}`), name);
+    assert.match(result.stderr, new RegExp(`mainworks-host-shim refuses: ${name}\\.json .*${escapeWords[name]!.source}`), name);
   }
   assert.deepEqual(started(), [], 'no project was started');
 });
 
 test(`${proof} — the commit's own Compose file runs: its services start, the command runs with their variables and the project is removed`, { timeout: 60_000 }, () => {
-  const result = shim(`run-check ${run}`, request({ argv: ['/bin/sh', '-c', 'echo "db at $GRAPHYARD_SERVICE_DB_HOST:$GRAPHYARD_SERVICE_DB_PORT"; exit 7'] }));
+  const result = shim(`run-check ${run}`, request({ argv: ['/bin/sh', '-c', 'echo "db at $MAINWORKS_SERVICE_DB_HOST:$MAINWORKS_SERVICE_DB_PORT"; exit 7'] }));
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /^db at db:5432$/m);
   assert.match(result.stdout, /\nmainworks-check services \d+\nmainworks-check command \d+\nmainworks-check teardown \d+\nmainworks-check exit 7\n$/, 'the command\'s exit code and each step\'s time');

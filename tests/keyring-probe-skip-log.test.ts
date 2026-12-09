@@ -11,7 +11,7 @@ const close = (server: Server) => new Promise<void>(done => server.close(() => d
 
 test('unit:keyring-probe-skip-logged — a launch skipped inside a backoff window logs the skip once per window, keeping its null (GY-1226)', async () => {
   const base = await temporaryDirectory('keyring-probe-skip-log');
-  const endpoint = join(base, 'graphyard-secrets-bus');
+  const endpoint = join(base, 'mainworks-secrets-bus');
   const server = await listen(endpoint);
   try {
     let clock = 0;

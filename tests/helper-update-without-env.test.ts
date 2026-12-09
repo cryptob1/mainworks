@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import { patchEnv } from './helpers/env.js';
 import assert from 'node:assert/strict';
@@ -21,22 +22,22 @@ useTestStore('helper-update-without-env', { repository: 'fixture/helpers', crede
 
 test(`${proof} — the shipped helper under the previous launcher updates without optional settings and remains signed-only`, async t => {
   // GY-4333: sample heat once per probe instead of five 0.5 s samples (~2.5 s each on hosts with CPU sensors).
-  patchEnv({ GRAPHYARD_CONFIG_HOME: await temporaryDirectory('missing-signers-config'), GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' }, t);
+  patchEnv({ MAINWORKS_CONFIG_HOME: await temporaryDirectory('missing-signers-config'), MAINWORKS_PROBE_SAMPLE_SECONDS: '0' }, t);
   const hosts = await shardHosts('missing-signers', ['box'], {});
     const target = 'gy-compute@box';
     const file = join(hosts.root, 'hosts.json');
     await writeFile(file, JSON.stringify([{ target, login: 'vish@box', addedAt: '2026-11-20T00:00:00Z' }]));
-    const own = join(hosts.home('box'), '.graphyard/shims/graphyard-host-shim-');
-    await mkdir(join(hosts.home('box'), '.graphyard/shims'), { recursive: true });
+    const own = join(hosts.home('box'), '.mainworks/shims/mainworks-host-shim-');
+    await mkdir(join(hosts.home('box'), '.mainworks/shims'), { recursive: true });
     // GY-3895's launcher, with a clean environment, exercises the helper this release ships.
     // Relocate only the host-add signers path into the fixture's isolated filesystem.
-    const installed = hostShimScript.replaceAll('/etc/ssh/graphyard_helper_signers', join(hosts.root, 'mainworks-helper-signers'));
+    const installed = hostShimScript.replaceAll('/etc/ssh/mainworks_helper_signers', join(hosts.root, 'mainworks-helper-signers'));
     await writeFile(own, installed);
     await writeFile(hosts.shim, `#!/bin/sh
 if [ "$SSH_ORIGINAL_COMMAND" = probe ]; then
-  exec /usr/bin/env -i HOME="$HOME" PATH="$PATH" SSH_ORIGINAL_COMMAND="$SSH_ORIGINAL_COMMAND" MAINWORKS_SHIM="$HOME/.graphyard/shims/graphyard-host-shim-" GRAPHYARD_PROBE_SAMPLE_SECONDS=0 /bin/sh "$HOME/.graphyard/shims/graphyard-host-shim-" "$@"
+  exec /usr/bin/env -i HOME="$HOME" PATH="$PATH" SSH_ORIGINAL_COMMAND="$SSH_ORIGINAL_COMMAND" MAINWORKS_SHIM="$HOME/.mainworks/shims/mainworks-host-shim-" MAINWORKS_PROBE_SAMPLE_SECONDS=0 /bin/sh "$HOME/.mainworks/shims/mainworks-host-shim-" "$@"
 fi
-exec /usr/bin/env -i HOME="$HOME" PATH="$PATH" SSH_ORIGINAL_COMMAND="$SSH_ORIGINAL_COMMAND" MAINWORKS_SHIM="$HOME/.graphyard/shims/graphyard-host-shim-" /bin/sh "$HOME/.graphyard/shims/graphyard-host-shim-" "$@"
+exec /usr/bin/env -i HOME="$HOME" PATH="$PATH" SSH_ORIGINAL_COMMAND="$SSH_ORIGINAL_COMMAND" ${legacyPrefix}_SHIM="$HOME/.mainworks/shims/mainworks-host-shim-" /bin/sh "$HOME/.mainworks/shims/mainworks-host-shim-" "$@"
 `);
     const run: ChildRun = (command, args, options) => {
       assert.notEqual(command, 'sudo');
@@ -84,5 +85,5 @@ exec /usr/bin/env -i HOME="$HOME" PATH="$PATH" SSH_ORIGINAL_COMMAND="$SSH_ORIGIN
       env: { ...process.env, HOME: hosts.home('box'), MAINWORKS_SHIM: own, SSH_ORIGINAL_COMMAND: `update-shim ${digest}` },
     });
     assert.equal(shared.status, 1);
-    assert.match(shared.stderr, /graphyard-host-shim refuses:/);
+    assert.match(shared.stderr, /mainworks-host-shim refuses:/);
 });

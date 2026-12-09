@@ -22,8 +22,8 @@ const start = Date.parse('2030-07-01T00:00:00Z');
 
 /** A CLI release directory: a git checkout holding one commit; returns its launcher path and commit. */
 async function release(root: string, name: string) {
-  const { root: directory, head: commit } = await gitRepo({ root: join(root, '.graphyard', 'cli-releases', name), files: { 'bin/graphyard.mjs': `// ${name}\n` }, message: name });
-  return { cliPath: join(directory, 'bin', 'graphyard.mjs'), commit };
+  const { root: directory, head: commit } = await gitRepo({ root: join(root, '.mainworks', 'cli-releases', name), files: { 'bin/mainworks.mjs': `// ${name}\n` }, message: name });
+  return { cliPath: join(directory, 'bin', 'mainworks.mjs'), commit };
 }
 
 test('integration:loop-adopts-new-cli — a deploy moves master.json cliPath to the serving release, and the running loop restarts through its supervisor unit within one cycle, leaving its in-flight trials for the next loop to adopt', { timeout: 60_000 }, async () => {
@@ -46,8 +46,8 @@ test('integration:loop-adopts-new-cli — a deploy moves master.json cliPath to 
       clock += 60_000; cycle += 1;
       // After two cycles on the old release, the deploy serves the new one and moves cliPath to it.
       if (cycle === 2) {
-        await mkdir(join(root, '.graphyard'), { recursive: true });
-        await writeFile(join(root, '.graphyard', 'deploy.json'), JSON.stringify({ tip: served.commit, failed: null, reason: null, at: new Date(clock).toISOString() }));
+        await mkdir(join(root, '.mainworks'), { recursive: true });
+        await writeFile(join(root, '.mainworks', 'deploy.json'), JSON.stringify({ tip: served.commit, failed: null, reason: null, at: new Date(clock).toISOString() }));
         file = { ...config, cliPath: served.cliPath };
       }
       if (cycle >= 10) host.emit('SIGUSR2');

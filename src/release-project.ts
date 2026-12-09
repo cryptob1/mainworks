@@ -66,7 +66,7 @@ export const groupBuildShell = (timeoutMs: number, wrapper: readonly string[] = 
   child.on('close', code => settle(code));
 });
 /**
- * Build a static site's output in `checkout` with its `build` shell command (`GRAPHYARD_UAT_BUILD`):
+ * Build a static site's output in `checkout` with its `build` shell command (`MAINWORKS_UAT_BUILD`):
  * null when the build passed, else the failure's detail naming the command and its last output
  * lines. The merge preview (GY-1718) builds in `groupBuildShell`; `signal` cancels the build, killing its process group; `env`, when named, is
  * the build's whole environment (the merge preview's holds no coordinator credential), else it

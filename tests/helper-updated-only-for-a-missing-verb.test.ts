@@ -20,7 +20,7 @@ const probeText = (digest: string, verbs: readonly string[]) => [`shim ${digest}
 let file: string, restoreEnv: (() => void) | undefined;
 before(async () => {
   const config = await temporaryDirectory('helper-missing-verb-config');
-  restoreEnv = patchEnv({ GRAPHYARD_CONFIG_HOME: config });
+  restoreEnv = patchEnv({ MAINWORKS_CONFIG_HOME: config });
   file = join(config, 'hosts.json');
   await writeFile(file, JSON.stringify([{ target, addedAt: '2026-11-26T00:00:00.000Z', login: 'vish@msi' }]));
 });

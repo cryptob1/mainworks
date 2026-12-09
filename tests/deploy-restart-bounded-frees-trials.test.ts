@@ -44,7 +44,7 @@ test('integration:deploy-restart-bounded-frees-trials — after the image build 
         if (restartCalls === 1) {
           hungSignal = options?.signal;
           const ctx: AdapterContext = {
-            provider: 'compose', repository: 'cryptob1/graphyard', installId: 'test', service: 'svc',
+            provider: 'compose', repository: 'cryptob1/mainworks', installId: 'test', service: 'svc',
             domain: null, image: `mainworks-local:${commit.slice(0, 12)}`, workdir: sourceRoot, sourceRoot,
             databasePassword: 'pw', port: 4311, wait: async () => {}, fetch, vault: new Vault(),
             log: line => { substeps.push(line); options?.onOutput?.(`${line}\n`); },
@@ -65,7 +65,7 @@ test('integration:deploy-restart-bounded-frees-trials — after the image build 
           };
           // Real composeAdapter.provision acquires imageLock around provisionComposeImage and releases it on return.
           await composeAdapter.provision(ctx, observation);
-          options?.onOutput?.('Writing environment and starting compose for cryptob1/graphyard\nWaiting for health at http://127.0.0.1:4311\n');
+          options?.onOutput?.('Writing environment and starting compose for cryptob1/mainworks\nWaiting for health at http://127.0.0.1:4311\n');
           enteredHungProvision();
           // Stand-in compose provisioning / health wait that never returns after the image build.
           return new Promise<void>(() => {});
@@ -74,7 +74,7 @@ test('integration:deploy-restart-bounded-frees-trials — after the image build 
       },
       health: async commit => { if (running !== commit) throw new Error(`serves ${running.slice(0, 12)}`); },
       lockFile: `${root}/deploy.lock`,
-      install: 'cryptob1/graphyard',
+      install: 'cryptob1/mainworks',
       retryBackoffMs: [200],
       restartTimeoutMs: 2_000,
     });
@@ -95,7 +95,7 @@ test('integration:deploy-restart-bounded-frees-trials — after the image build 
       });
 
       // Confirm the trial waits while the image build is running.
-      await until(() => waits.some(w => w.includes("waits for cryptob1/graphyard's image build to finish")), 'the trial waits on the deploy image build', 3_000, 25);
+      await until(() => waits.some(w => w.includes("waits for cryptob1/mainworks's image build to finish")), 'the trial waits on the deploy image build', 3_000, 25);
 
       // Finish the image build and enter the hung compose provisioning step.
       releaseImageBuild();
@@ -108,7 +108,7 @@ test('integration:deploy-restart-bounded-frees-trials — after the image build 
         new Promise<never>((_, reject) => setTimeout(() => reject(new Error('waiting trial did not get the image lock as soon as the image build finished')), 1_200)),
       ]);
       assert.equal(trialResult, 'built', 'the waiting trial acquires the image lock as soon as the image build finishes');
-      assert.deepEqual(waits, ["waits for cryptob1/graphyard's image build to finish", 'acquired']);
+      assert.deepEqual(waits, ["waits for cryptob1/mainworks's image build to finish", 'acquired']);
       assert.equal(readControlPlaneRecord(controlFile)?.failedStep ?? null, null, 'the trial proceeded while compose provisioning was still running, before the restart timeout fired');
 
       // Verify composeAdapter.provision logged each sub-step as it started.

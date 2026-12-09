@@ -91,14 +91,14 @@ test('unit:base-break-never-blocks — a core case red on tip and verified tip i
 });
 
 test('unit:base-break-never-blocks — a feature-map check already red on the verified tip is filed as a base break and the batch still verifies', async () => {
-  const verified = sha(1), tip = sha(2), check = 'e2e:graphyard-feature-map';
+  const verified = sha(1), tip = sha(2), check = 'e2e:mainworks-feature-map';
   const filed: string[] = [];
   const reverted: string[] = [];
   const ports = gatePortsFixture({
     now: () => 0, fetch: async () => tip,
     landings: async () => [landing(2, ['unit:x'])],
-    catalog: async () => ['graphyard-feature-map'],
-    core: async () => ['graphyard-feature-map'],
+    catalog: async () => ['mainworks-feature-map'],
+    core: async () => ['mainworks-feature-map'],
     run: async (_commit, checks) => checks.filter(name => name === check),
     revert: async culprit => { reverted.push(culprit.item.key); return { revertSha: 'e'.repeat(40) }; },
     file: async input => { filed.push(input.key); return { item: 'GY-99' }; },

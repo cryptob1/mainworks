@@ -28,8 +28,8 @@ useTestStore('rework-after-resubmit', { leaseSeconds: 600 }, ctx => { engine = c
 
 test(`${proof} — the rework of a resubmitted head reserves the candidate's branch, and a worker completes on it`, { timeout: 120_000 }, async () => {
   const base = await realpath(await temporaryDirectory('rework-after-resubmit'));
-  const { root: checkout } = await gitRepo({ root: join(base, 'checkout'), files: { 'README.md': '# Fixture\n' }, origin: true }), branch = 'graphyard/gy-1-1';
-  const attempt = join(checkout, '.graphyard', 'worktrees', 'GY-1-1'), rework = join(checkout, '.graphyard', 'worktrees', 'GY-1-3');
+  const { root: checkout } = await gitRepo({ root: join(base, 'checkout'), files: { 'README.md': '# Fixture\n' }, origin: true }), branch = 'mainworks/gy-1-1';
+  const attempt = join(checkout, '.mainworks', 'worktrees', 'GY-1-1'), rework = join(checkout, '.mainworks', 'worktrees', 'GY-1-3');
   await mkdir(join(checkout, 'src', 'store'), { recursive: true }); git(checkout, 'fetch', '-q', 'origin');
   git(checkout, 'worktree', 'add', '-q', '-b', branch, attempt);
   // A store change is sensitive under the test process's policy, so every head here owes its
@@ -72,7 +72,7 @@ test(`${proof} — the rework of a resubmitted head reserves the candidate's bra
   assert.equal(epoch, 3, 'the rework claim is the attempt after the resubmission');
 
   // A different branch is still refused: the rework must use the already linked PR branch.
-  await assert.rejects(run(worker, 'workspace', work.id, { epoch, host: 'test', path: rework, branch: 'graphyard/gy-1-rework' }), /Rework must use the already linked PR branch in a fresh workspace/);
+  await assert.rejects(run(worker, 'workspace', work.id, { epoch, host: 'test', path: rework, branch: 'mainworks/gy-1-rework' }), /Rework must use the already linked PR branch in a fresh workspace/);
   // The candidate's branch is reserved — the reservation every rework launch of a resubmitted item failed to make.
   work = await run(worker, 'workspace', work.id, { epoch, host: 'test', path: rework, branch });
   const reserved = work.workspaces.at(-1)!;

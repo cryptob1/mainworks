@@ -55,7 +55,7 @@ const runnerFor = (files: readonly string[]): ChildRun => async (command, args, 
 
 before(async () => {
   hosts = await shardHosts('quiet-shard-retried', ['host-a', 'host-b'], { [image]: imageDigest, [fixtureWarmImage]: imageDigest });
-  restoreEnv = patchEnv({ GRAPHYARD_TRIAL_IMAGE: image, GRAPHYARD_PROBE_SAMPLE_SECONDS: '0', MAINWORKS_LOCK_ROOT: join(hosts.root, 'locks') });
+  restoreEnv = patchEnv({ MAINWORKS_TRIAL_IMAGE: image, MAINWORKS_PROBE_SAMPLE_SECONDS: '0', MAINWORKS_LOCK_ROOT: join(hosts.root, 'locks') });
   const initial = await readShardHosts([hostA, hostB], runnerFor([]), 2);
   localReading = initial[0]!;
   probed = new Map(initial.slice(1).map(reading => [reading.name, reading]));

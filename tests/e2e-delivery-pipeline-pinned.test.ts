@@ -43,15 +43,15 @@ test('unit:e2e-delivery-pipeline-pinned — the delivery case\'s scratch trial p
   }
 });
 
-// GY-4109: scripts/e2e-serve.mjs used to write .graphyard/e2e-serve-PORT.json only after
+// GY-4109: scripts/e2e-serve.mjs used to write .mainworks/e2e-serve-PORT.json only after
 // startLocalRuntime returned. Once /healthz?ready answered 200, e2e:delivery-pipeline could run
 // before that file existed and fail with ENOENT. The seed file must be on disk before the control
 // plane starts serving.
 test('unit:e2e-delivery-pipeline-pinned — e2e-serve writes its port seed file before the control plane starts serving', async () => {
   const cwd = await temporaryDirectory('e2e-serve-seed-before-listen');
   const port = 4391;
-  const seedPath = join(cwd, '.graphyard', `e2e-serve-${port}.json`);
-  const databaseUrl = 'postgres://graphyard:warm@127.0.0.1:5432/graphyard';
+  const seedPath = join(cwd, '.mainworks', `e2e-serve-${port}.json`);
+  const databaseUrl = 'postgres://mainworks:warm@127.0.0.1:5432/mainworks';
   type Seed = { databaseUrl?: string; delivery?: { root?: string; origin?: string; workerToken?: string; coordinatorToken?: string } };
   const observed: { seed: Seed | null } = { seed: null };
   const started = await startE2eServe({
@@ -92,15 +92,15 @@ function writableBindMounts(wrapper: readonly string[]): [string, string][] {
 
 // GY-4226: concurrent local trials sharing a commit's kept built tree (such as the daily catalog's
 // local lanes) each run e2e-serve on 127.0.0.1:4391 inside their own container network namespace.
-// Without a per-trial private .graphyard mount over the shared kept tree, one lane's e2e-serve
-// overwrites the other's .graphyard/e2e-serve-4391.json, causing e2e:delivery-pipeline's
+// Without a per-trial private .mainworks mount over the shared kept tree, one lane's e2e-serve
+// overwrites the other's .mainworks/e2e-serve-4391.json, causing e2e:delivery-pipeline's
 // assignments/claim call to fail with 401 session_expired.
-test('unit:e2e-delivery-pipeline-pinned — concurrent trials reusing a kept built tree each isolate .graphyard in their container', async () => {
+test('unit:e2e-delivery-pipeline-pinned — concurrent trials reusing a kept built tree each isolate .mainworks in their container', async () => {
   const { root, head } = await gitRepo({
     label: 'kept-tree-state-isolation',
     files: {
       'package.json': JSON.stringify({ name: 'fixture', scripts: { build: 'true' } }),
-      'graphyard.json': JSON.stringify({
+      'mainworks.json': JSON.stringify({
         e2e: { serve: { command: 'node --import tsx scripts/e2e-serve.mjs', url: 'http://127.0.0.1:4391/healthz?ready', readySeconds: 30 } },
         delivery: { mode: 'local', mergeGate: { preMerge: [], perCandidate: [] }, candidateSchedule: null, deploy: { adapter: 'command', project: null, uat: null, production: null } },
       }),
@@ -117,7 +117,7 @@ test('unit:e2e-delivery-pipeline-pinned — concurrent trials reusing a kept bui
   const run: ChildRun = async (command, args, options) => {
     if (command === 'git') return defaultChildRun(command, args, options);
     if (command === 'node' && options?.wrapper?.length) {
-      const target = join(options.cwd!, '.graphyard');
+      const target = join(options.cwd!, '.mainworks');
       const mount = writableBindMounts(options.wrapper).find(([, dst]) => dst === target);
       seen.push({ cwd: options.cwd!, wrapper: options.wrapper, source: mount?.[0] ?? null });
       // Hold both concurrent trials in flight together so they overlap on the kept tree.
@@ -156,9 +156,9 @@ test('unit:e2e-delivery-pipeline-pinned — concurrent trials reusing a kept bui
   assert.equal(seen.length, 2, 'both concurrent lanes ran their E2E container');
   assert.equal(seen[0]!.cwd, kept, 'lane 1 reused the kept built tree');
   assert.equal(seen[1]!.cwd, kept, 'lane 2 reused the kept built tree');
-  assert.ok(seen[0]!.source, 'lane 1 container must bind-mount a private .graphyard over the shared kept tree');
-  assert.ok(seen[1]!.source, 'lane 2 container must bind-mount a private .graphyard over the shared kept tree');
-  assert.notEqual(seen[0]!.source, join(kept, '.graphyard'), 'lane 1 must not share the kept tree .graphyard');
-  assert.notEqual(seen[1]!.source, join(kept, '.graphyard'), 'lane 2 must not share the kept tree .graphyard');
-  assert.notEqual(seen[0]!.source, seen[1]!.source, 'concurrent lanes must get distinct private .graphyard directories');
+  assert.ok(seen[0]!.source, 'lane 1 container must bind-mount a private .mainworks over the shared kept tree');
+  assert.ok(seen[1]!.source, 'lane 2 container must bind-mount a private .mainworks over the shared kept tree');
+  assert.notEqual(seen[0]!.source, join(kept, '.mainworks'), 'lane 1 must not share the kept tree .mainworks');
+  assert.notEqual(seen[1]!.source, join(kept, '.mainworks'), 'lane 2 must not share the kept tree .mainworks');
+  assert.notEqual(seen[0]!.source, seen[1]!.source, 'concurrent lanes must get distinct private .mainworks directories');
 });

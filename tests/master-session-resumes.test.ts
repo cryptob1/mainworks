@@ -57,7 +57,7 @@ test('unit:master-session-resumes — native event metadata distinguishes person
 
 test('unit:master-session-resumes — current and superseded identities survive state replacement and daemon reload separately from allocations', async () => {
   const { root } = await gitRepo({ label: 'master-continuity-state' });
-  const { config } = await loopConfigWithToken('master-continuity-credentials', { repository: 'owner/repo', hostId: 'host', masterAgentName: 'test-master', cliPath: '/bin/graphyard', githubAppId: 1 });
+  const { config } = await loopConfigWithToken('master-continuity-credentials', { repository: 'owner/repo', hostId: 'host', masterAgentName: 'test-master', cliPath: '/bin/mainworks', githubAppId: 1 });
   const source = (launch: string, runtime: string): Conversation => ({ launch, runtime, account: launch, nativeId: `native-${launch}`, transcript: join(root, `${launch}.jsonl`), record: join(masterRecords(root), `${launch}.jsonl`), origins: masterInputs(root, launch), predecessor: null, supersededBy: null });
   const a = source('a', 'claude'), b = { ...source('b', 'codex'), predecessor: 'a' };
   const continuity = { current: b, predecessor: { ...a, supersededBy: b.launch } };

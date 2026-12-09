@@ -34,7 +34,7 @@ import { apiOk } from './helpers/api.js';
 // executable when execvp fails, and a launch failing the same way three times is retried with
 // backoff behind one attention line instead of a new pane each cycle.
 
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } as NodeJS.ProcessEnv;
 const repository = 'inspecthoa/lumina-investor';
 
@@ -44,7 +44,7 @@ const samlRefusal = () => Object.assign(
   { stderr: "ERROR: The 'InspectHOA' organization has enabled or enforced SAML SSO. Your SSH key is not authorized for this organization. Visit https://github.com/settings/ssh to authorize.\nfatal: Could not read from remote repository.\nPlease make sure you have the correct access rights\nand the repository exists.\n" });
 
 /** A bare origin holding one main commit — a repository Mainworks has never gated, with no e2e/cases — and its coordinator checkout. */
-async function freshRepository(label: string, files: Record<string, string> = { 'graphyard.json': '{}\n', 'package.json': '{"name":"lumina-investor"}\n' }) {
+async function freshRepository(label: string, files: Record<string, string> = { 'mainworks.json': '{}\n', 'package.json': '{"name":"lumina-investor"}\n' }) {
   const base = await temporaryDirectory(label), coordinator = join(base, 'coordinator');
   const { origin, head: tip } = await gitRepo({ root: join(base, 'pusher'), label, files, origin: true });
   git(base, 'clone', '-q', origin, coordinator);
@@ -75,7 +75,7 @@ function gateCycle(state: DaemonState, value: MergeWriterReads, clock: () => num
 
 test('e2e:onboard-new-repository-faults — a fresh install on a repository with no e2e/cases directory completes its batch-gate diagnostics with an empty case list', async () => {
   const { coordinator, tip } = await freshRepository('onboard-no-cases');
-  const state = emptyDaemonState({ url: 'https://graphyard.example', repository } as any);
+  const state = emptyDaemonState({ url: 'https://mainworks.example', repository } as any);
   let clock = Date.now();
   const loop = reads(coordinator, { root: coordinator, repository }, async () => { git(coordinator, 'fetch', '-q', 'origin', 'main'); return git(coordinator, 'rev-parse', 'origin/main'); });
   const first = await batchGateStep(gateCycle(state, loop.value, () => clock));
@@ -95,7 +95,7 @@ test('e2e:onboard-new-repository-faults — a fresh install on a repository with
 
 test('e2e:onboard-new-repository-faults — a remote refusing the fetch is one standing line quoting the refusal, and the loop retries with backoff, not every cycle', async () => {
   const { coordinator, tip } = await freshRepository('onboard-refused-fetch');
-  const state = emptyDaemonState({ url: 'https://graphyard.example', repository } as any);
+  const state = emptyDaemonState({ url: 'https://mainworks.example', repository } as any);
   const journal: string[] = [];
   let clock = Date.now(), refused = true, fetches = 0;
   const loop = reads(coordinator, { root: coordinator, repository }, async () => {
@@ -156,7 +156,7 @@ test('e2e:onboard-new-repository-faults — master status shows one attention li
     await gitRepo({ root });
     const credentialFile = join(credentialsDir, 'coordinator.token');
     await writeFile(credentialFile, `coordinator-token-`.padEnd(40, 'x'), { mode: 0o600 });
-    const config: MasterConfig = loopConfig({ credentialFile, cliPath: launcher, repository, hostId: 'rexera-remote', masterAgentName: 'graphyard-master-lumina' }) as MasterConfig;
+    const config: MasterConfig = loopConfig({ credentialFile, cliPath: launcher, repository, hostId: 'rexera-remote', masterAgentName: 'mainworks-master-lumina' }) as MasterConfig;
     const state = emptyDaemonState(config);
     const entry = state.actions[fetchRefusalKey] = daemonActionFixture({ detail: `The remote refuses the fetch of main for ${repository}: "ERROR: The 'InspectHOA' organization has enabled or enforced SAML SSO. Your SSH key is not authorized for this organization. Visit https://github.com/settings/ssh to authorize.". The owner must authorise the merge writer's access — for a SAML organization, authorise the SSH key for it on GitHub (Settings → SSH and GPG keys → Configure SSO → Authorize), or reinstall with --push-auth gh so the merge writer fetches over https with the gh login — and the loop retries with backoff until then.`, attempts: 2, cycle: 4 });
     await writeDaemonState(config, state);
@@ -168,7 +168,7 @@ test('e2e:onboard-new-repository-faults — master status shows one attention li
     assert.match(attention[0]!.text, /--push-auth gh/);
 
     // The loop names the same line on its coordination read, and the Setup page shows it as one item.
-    await apiOk(url, credentials[1]!.token, 'work-snapshot', { headers: { 'x-graphyard-loop-interval': '20', [loopFetchRefusalHeader]: encodeLoopCheckoutTrust(entry.detail) } });
+    await apiOk(url, credentials[1]!.token, 'work-snapshot', { headers: { 'x-mainworks-loop-interval': '20', [loopFetchRefusalHeader]: encodeLoopCheckoutTrust(entry.detail) } });
     const status = await apiOk(url, credentials[0]!.token, 'status') as any;
     assert.equal(status.setup.fetchRefusal, entry.detail);
     const items = setupChecklist(status).filter(item => item.id === 'fetch-refusal');
@@ -177,7 +177,7 @@ test('e2e:onboard-new-repository-faults — master status shows one attention li
     assert.equal(items[0]!.human, true, 'only the owner can authorise the key');
 
     // A loop that names none (the fetch recovered, or an older loop) shows no item.
-    await apiOk(url, credentials[1]!.token, 'work-snapshot', { headers: { 'x-graphyard-loop-interval': '20', [loopFetchRefusalHeader]: 'off' } });
+    await apiOk(url, credentials[1]!.token, 'work-snapshot', { headers: { 'x-mainworks-loop-interval': '20', [loopFetchRefusalHeader]: 'off' } });
     const after = await apiOk(url, credentials[0]!.token, 'status') as any;
     assert.equal(after.setup.fetchRefusal, null);
     assert.ok(!setupChecklist(after).some(item => item.id === 'fetch-refusal'));
@@ -219,7 +219,7 @@ test('e2e:onboard-new-repository-faults — the launcher accepts the folder-trus
   const worktree = await temporaryDirectory('onboard-other-folder');
   // The launch the loop's own master session gets: its directory is the coordinator checkout (master-session.ts).
   const pane = new StubPane('claude', trustDialog, ['1']);
-  const command = 'GY=/c/.graphyard/launch/graphyard-master-lumina; claude --permission-mode bypassPermissions "$(cat "$GY.request")"';
+  const command = 'GY=/c/.mainworks/launch/mainworks-master-lumina; claude --permission-mode bypassPermissions "$(cat "$GY.request")"';
   const started = await awaitRuntimeStart('w1V:pC1', 'claude', command, pane.run, { ...pane.bounds(), trustFolder: true });
   assert.equal(started.state, 'ready');
   assert.deepEqual(pane.keys, [['1']], 'the trust prompt was answered with its own option number');
@@ -229,7 +229,7 @@ test('e2e:onboard-new-repository-faults — the launcher accepts the folder-trus
 
   // Through the launcher itself, with the master launch's own shape: the session starts and is named.
   const launched = new StubPane('claude', trustDialog, ['1']);
-  const session = await startAgentSession('graphyard-master-lumina', 'claude', 'w1V:pC1', ['--permission-mode', 'bypassPermissions'], 'Run the loop', launched.run,
+  const session = await startAgentSession('mainworks-master-lumina', 'claude', 'w1V:pC1', ['--permission-mode', 'bypassPermissions'], 'Run the loop', launched.run,
     { directory: checkout, coordinatorRoot: checkout, confinement: false, ...launched.bounds() });
   assert.equal(session.started.state, 'started');
   assert.deepEqual(launched.keys, [['1']]);
@@ -237,7 +237,7 @@ test('e2e:onboard-new-repository-faults — the launcher accepts the folder-trus
 
   // Any other folder — a worker's worktree, a review checkout — is still refused, never answered.
   const refused = new StubPane('claude', trustDialog, ['1']);
-  await assert.rejects(startAgentSession('graphyard-worker-1', 'claude', 'w1V:pC9', ['--permission-mode', 'bypassPermissions'], 'Implement GY-1', refused.run,
+  await assert.rejects(startAgentSession('mainworks-worker-1', 'claude', 'w1V:pC9', ['--permission-mode', 'bypassPermissions'], 'Implement GY-1', refused.run,
     { directory: worktree, coordinatorRoot: checkout, confinement: false, ...refused.bounds() }),
     (error: unknown) => error instanceof SessionStartError && error.startCase === 'awaiting consent' && /stopped at a workspace-trust prompt/.test(error.message));
   assert.deepEqual(refused.keys, [], 'a prompt outside the install\'s own checkout is never answered');
@@ -248,7 +248,7 @@ test('e2e:onboard-new-repository-faults — the launcher accepts the folder-trus
 });
 
 test('e2e:onboard-new-repository-faults — an execvp failure names the missing executable, so the fault says what to install', async () => {
-  const command = 'GY=/c/.graphyard/launch/graphyard-master-lumina; bwrap ... claude --permission-mode bypassPermissions "$(cat "$GY.request")"';
+  const command = 'GY=/c/.mainworks/launch/mainworks-master-lumina; bwrap ... claude --permission-mode bypassPermissions "$(cat "$GY.request")"';
   const screen = [`vish@rexera-remote lumina-investor ❯ ${command}`, 'bwrap: execvp claude: No such file or directory', 'vish@rexera-remote lumina-investor ❯'].join('\n');
   const pane = new StubPane('claude', screen, null, () => 4100);
   await assert.rejects(awaitRuntimeStart('w1V:pC1', 'claude', command, pane.run, { ...pane.bounds(), timeoutMs: 5_000 }),
@@ -266,7 +266,7 @@ test('e2e:onboard-new-repository-faults — a launch that fails the same way thr
   await gitRepo({ root });
   const credentialFile = join(credentialsDir, 'coordinator.token');
   await writeFile(credentialFile, `coordinator-token-`.padEnd(40, 'x'), { mode: 0o600 });
-  const config: MasterConfig = loopConfig({ credentialFile, cliPath: launcher, repository, hostId: 'rexera-remote', masterAgentName: 'graphyard-master-lumina' }) as MasterConfig;
+  const config: MasterConfig = loopConfig({ credentialFile, cliPath: launcher, repository, hostId: 'rexera-remote', masterAgentName: 'mainworks-master-lumina' }) as MasterConfig;
   const state: DaemonState = emptyDaemonState(config);
   const failure = 'the claude runtime exited back to the shell in pane w1V:p9 before it was ready: its command names claude, which is not installed on this host';
   let launches = 0;

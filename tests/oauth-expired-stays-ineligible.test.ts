@@ -40,7 +40,7 @@ test('unit:oauth-expired-stays-ineligible — the runtime\'s own OAuth expiry an
 
 test('unit:oauth-expired-stays-ineligible — an account answering OAuth expiry on launch and on probe takes no session until a probe passes, and the attempt moves without a strike', { timeout: 120_000 }, async () => {
   const workers = await headlessWorkers('oauth-expired', 120, 'builder-oauth', false);
-  const coordinator = { id: 'graphyard-master', role: 'coordinator' as const };
+  const coordinator = { id: 'mainworks-master', role: 'coordinator' as const };
   try {
     // No smokePass: the live probe gets the same expiry answer as the launch.
     await workers.configure([{ name: 'expired', kind: 'claude', failure: expiry }, { name: 'next', kind: 'codex' }]);

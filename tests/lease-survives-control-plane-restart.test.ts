@@ -67,7 +67,7 @@ test('unit:lease-survives-control-plane-restart — stops a stub server past lea
     work = await engine.execute(workerA, 'claim', work.id, {}, randomUUID());
     const epoch = work.epoch;
     work = await engine.execute(workerA, 'workspace', work.id, {
-      epoch, host: 'test-host', path: dir, branch: `graphyard/${work.key.toLowerCase()}-${epoch}`,
+      epoch, host: 'test-host', path: dir, branch: `mainworks/${work.key.toLowerCase()}-${epoch}`,
     }, randomUUID());
 
     // Stub builder keeps working until submitMarker appears, then submits on the same epoch and exits 0.
@@ -241,7 +241,7 @@ async function restartFixture(label: string) {
   const claim = async (id: string, actor: Principal = workerA) => {
     const work = await engine.execute(actor, 'claim', id, {}, randomUUID());
     // A rework attempt builds on the pull request branch its earlier attempt submitted.
-    const branch = work.submission ? work.workspaces[0].branch : `graphyard/${work.key.toLowerCase()}-${work.epoch}`;
+    const branch = work.submission ? work.workspaces[0].branch : `mainworks/${work.key.toLowerCase()}-${work.epoch}`;
     return engine.execute(actor, 'workspace', work.id, { epoch: work.epoch, host: 'restart-host', path: `/tmp/restart/${work.id}-${work.epoch}`, branch }, randomUUID());
   };
   const submit = (work: Work, actor: Principal = workerA) => engine.execute(actor, 'submit', work.id, { epoch: work.epoch, head }, randomUUID());

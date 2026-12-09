@@ -117,12 +117,12 @@ test(`${proof} — real environment write, inverse cleanup, log failure parse, a
 
   // Environment: credential names are stripped; home/tmp vars write where the trial allocates.
   const env = trialEnvironment({
-    PATH: '/usr/bin', HOME: '/home/owner', GRAPHYARD_URL: 'http://x', MAINWORKS_TOKEN: 'secret',
+    PATH: '/usr/bin', HOME: '/home/owner', MAINWORKS_URL: 'http://x', MAINWORKS_TOKEN: 'secret',
     GITHUB_TOKEN: 'gh', NPM_TOKEN: 'npm', LANG: 'en_US.UTF-8', FORCE_COLOR: '1',
   });
   assert.equal(env.GITHUB_TOKEN, undefined);
   assert.equal(env.NPM_TOKEN, undefined);
-  assert.equal(env.GRAPHYARD_URL, undefined);
+  assert.equal(env.MAINWORKS_URL, undefined);
   assert.equal(env.MAINWORKS_TOKEN, undefined);
   assert.equal(env.LANG, 'C.UTF-8');
   assert.equal(env.FORCE_COLOR, '1');

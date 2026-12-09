@@ -15,7 +15,7 @@ import { git, gitRepo } from './helpers/git-repo.js';
 // Main's own app row (GY-3434) leads; the declared applications follow it.
 const declaredApps = (report: { applications: readonly object[] }) => report.applications.filter((app): app is { id: string; serving: string; main: string; state: string } => 'state' in app);
 
-// GY-3459: master status observes applications as main's graphyard.json declares them, not as a
+// GY-3459: master status observes applications as main's mainworks.json declares them, not as a
 // coordinator checkout behind origin/main does, and names a declaration that does not parse rather
 // than reporting no applications. An externally deployed service (a Go service on Railway) is
 // declared with only id, directory and versionUrl: observed, never previewed.
@@ -26,13 +26,13 @@ const endpoint = async (commit: () => string) => {
   return { url: `${url}/healthz`, close };
 };
 
-/** An origin and a coordinator checkout cloned from it; `publish` commits graphyard.json on origin's main and fetches, leaving the checkout behind. */
+/** An origin and a coordinator checkout cloned from it; `publish` commits mainworks.json on origin's main and fetches, leaving the checkout behind. */
 async function staleCheckout(name: string, checkoutDelivery: unknown) {
-  const { root: origin } = await gitRepo({ label: `${name}-origin`, files: { 'graphyard.json': JSON.stringify({ delivery: checkoutDelivery }) }, message: 'old declaration' });
+  const { root: origin } = await gitRepo({ label: `${name}-origin`, files: { 'mainworks.json': JSON.stringify({ delivery: checkoutDelivery }) }, message: 'old declaration' });
   const checkout = await temporaryDirectory(`${name}-checkout`);
   git(checkout, 'clone', '-q', origin, '.');
   const publish = async (delivery: unknown, raw?: string) => {
-    await writeFile(join(origin, 'graphyard.json'), raw ?? JSON.stringify({ delivery }));
+    await writeFile(join(origin, 'mainworks.json'), raw ?? JSON.stringify({ delivery }));
     git(origin, 'add', '.'); git(origin, 'commit', '-q', '-m', 'main declaration');
     git(checkout, 'fetch', '-q', 'origin');
     return git(origin, 'rev-parse', 'HEAD');
@@ -52,7 +52,7 @@ test('integration:application-observation-main-config — master status observes
     // Main declares an externally deployed Go service: id, directory and versionUrl only.
     const main = await publish({ mode: 'local', applications: [{ id: 'api', directory: 'services/api', versionUrl: api.url }], cases: { 'api-health': 'api' } });
     served = main;
-    const head = git(checkout, 'rev-parse', 'HEAD'), file = await readFile(join(checkout, 'graphyard.json'), 'utf8');
+    const head = git(checkout, 'rev-parse', 'HEAD'), file = await readFile(join(checkout, 'mainworks.json'), 'utf8');
     assert.notEqual(head, main, 'the checkout is behind origin/main');
 
     const report = await status();
@@ -60,11 +60,11 @@ test('integration:application-observation-main-config — master status observes
       'main\'s declaration is observed through its versionUrl; the checkout\'s stale "old" app is not');
     assert.equal((report as { applicationsError?: string }).applicationsError, undefined);
     assert.equal(git(checkout, 'rev-parse', 'HEAD'), head, 'observation leaves the checkout where it was');
-    assert.equal(await readFile(join(checkout, 'graphyard.json'), 'utf8'), file);
+    assert.equal(await readFile(join(checkout, 'mainworks.json'), 'utf8'), file);
     assert.equal(git(checkout, 'status', '--porcelain'), '');
 
     // Observation-only: never launched as a local preview or served in a trial; local kinds keep previewing.
-    const delivery = parseProjectDelivery(git(checkout, 'show', 'origin/main:graphyard.json'));
+    const delivery = parseProjectDelivery(git(checkout, 'show', 'origin/main:mainworks.json'));
     assert.deepEqual(delivery.applications, [{ id: 'api', kind: 'external', directory: 'services/api', versionUrl: api.url }]);
     assert.equal(previewDemand({ criteria: [{ proofs: ['e2e:api-health'] }] } as never, delivery), null);
     git(checkout, 'checkout', '-q', 'origin/main');

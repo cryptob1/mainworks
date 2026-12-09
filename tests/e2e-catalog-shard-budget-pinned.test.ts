@@ -32,7 +32,7 @@ test('unit:e2e-catalog-pinned — a catalog shard whose build eats its budget st
   const root = await temporaryDirectory('e2e-catalog-shard-budget'), port = await freePort();
   await gitRepo({ root, files: {
     'package.json': JSON.stringify({ name: 'shard-budget', private: true, scripts: { build: 'node -e "setTimeout(() => {}, 6000)"' } }),
-    'graphyard.json': JSON.stringify({ e2e: { serve: { command: 'node serve.mjs', url: `http://127.0.0.1:${port}/healthz`, readySeconds: 10 } } }),
+    'mainworks.json': JSON.stringify({ e2e: { serve: { command: 'node serve.mjs', url: `http://127.0.0.1:${port}/healthz`, readySeconds: 10 } } }),
     'serve.mjs': `import { createServer } from 'node:http';\ncreateServer((_req, res) => { res.writeHead(200); res.end('ok'); }).listen(${port}, '127.0.0.1');\n`,
     'e2e/cases/slow-case.json': JSON.stringify({ id: 'slow-case', title: 'Slow case', target: 'any', required: false,
       steps: [{ kind: 'command', name: 'outlasts the budget', run: 'sleep 60', timeoutSeconds: 120 }] }),

@@ -10,6 +10,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { extractArchitecture, type ArchitectureDocument, type Evidence } from '../src/architecture/extract.js';
 import { knowledgeAt, type KnowledgeCard } from '../src/architecture/knowledge.js';
 import type { Principal } from '../src/model.js';
+import { mainworksRepository } from '../src/release.js';
 
 // GY-5113: `mainworks map` reads the knowledge base the Map shows (GET /api/architecture/card). The
 // proofs run the real launcher as a Builder against a control plane that stores this repository's
@@ -24,7 +25,7 @@ const mainRevision = (() => {
   catch { return gitOut('rev-parse', 'HEAD').trim(); }
 })();
 
-const repository = 'cryptob1/graphyard';
+const repository = mainworksRepository;
 const admin: Principal = { id: 'admin', role: 'admin' };
 const loop: Principal = { id: 'loop', role: 'operator-agent', sessionKind: 'ai', scope: { repositories: [repository], workItems: ['*'] } } as Principal;
 const worker: Principal = { id: 'worker-1', role: 'worker' };
@@ -35,7 +36,7 @@ let restoreEnv: (() => void) | undefined;
 let stored: Promise<ArchitectureDocument> | undefined;
 
 useTestStore('cli-map', { repository, credentials: [admin, loop, worker].map(principal => ({ ...principal, token: token(principal) })) }, async ctx => {
-  restoreEnv = patchEnv({ GRAPHYARD_REPOSITORY_ROOT: root });
+  restoreEnv = patchEnv({ MAINWORKS_REPOSITORY_ROOT: root });
   ({ url } = ctx);
 });
 after(() => restoreEnv?.());
@@ -50,7 +51,7 @@ const storeMainworksGraph = () => stored ??= (async () => {
 /** Run the real launcher as the Builder, pointed at the test control plane and nothing else: no inherited server, credential or connection setting survives. */
 async function runMap(args: string[]) {
   const env: NodeJS.ProcessEnv = { ...process.env };
-  for (const key of Object.keys(env)) if (/^(GRAPHYARD|MAINWORKS)_(URL|TOKEN|TOKEN_FILE|HOST_ID|REQUEST_ID|.*CLI_MARK|REPOSITORY_ROOT)$/.test(key)) delete env[key];
+  for (const key of Object.keys(env)) if (/^MAINWORKS_(URL|TOKEN|TOKEN_FILE|HOST_ID|REQUEST_ID|.*CLI_MARK|REPOSITORY_ROOT)$/.test(key)) delete env[key];
   env.MAINWORKS_URL = url;
   env.MAINWORKS_TOKEN = token(worker);
   return execFileAsync(process.execPath, [cli, 'map', ...args], { cwd: root, env, maxBuffer: 10 * 1024 * 1024 });

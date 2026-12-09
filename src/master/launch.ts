@@ -1,3 +1,4 @@
+import { legacyName } from '../../bin/legacy-names.mjs';
 // Concern: launching an agent session — request files, start observation, prompt delivery and acknowledgement.
 import { PRODUCT_NAME } from '../model/product.js';
 import { createHash } from 'node:crypto';
@@ -61,7 +62,7 @@ export async function preservePartialWork(path: string, label: string, run: Chil
  * The instruction a launched session starts on is its own first request on the runtime's command
  * line, never a bracketed paste a coding agent rightly treats as untrusted (GY-93). The typed line
  * stays short (GY-121): the request and role live in 0600 files under the checkout's
- * `.graphyard/launch/NAME.{request,role}`, referenced through the stem `GY=DIR/.graphyard/launch/NAME;`
+ * `.mainworks/launch/NAME.{request,role}`, referenced through the stem `GY=DIR/.mainworks/launch/NAME;`
  * — the role by the runtime's flag, the request by `"$(cat "$GY.request")"`, which the pane's shell
  * expands before the runtime starts — so the line is bounded by `launchCommandLimit`.
  */
@@ -72,14 +73,14 @@ export const requestContractRefusal = (kind: string) => `${PRODUCT_NAME} refuses
 /** The most bytes a launch command line may hold: the runtime, its flags and two file paths, never the request. */
 export const launchCommandLimit = 512;
 export const launchDirectory = (directory: string) => resolve(stateDirectory(directory), 'launch');
-/** The session's launch files: `stem` is `DIR/.graphyard/launch/NAME`, and each file present is `STEM.role` or `STEM.request` (and `STEM.launch`, the runtime's words, for a line that would exceed the bound). */
+/** The session's launch files: `stem` is `DIR/.mainworks/launch/NAME`, and each file present is `STEM.role` or `STEM.request` (and `STEM.launch`, the runtime's words, for a line that would exceed the bound). */
 export interface LaunchFiles { stem: string; role: string | null; request: string | null }
 /** A word for the pane's shell: bare when it needs no quoting, single-quoted otherwise. */
 export const shellWord = (value: string) => /^[A-Za-z0-9_./:=@%+,-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
 /** The shell variable the command line binds to the stem, so each file is referenced once and the line stays short. */
 export const launchVariable = 'GY';
 const roleReference = `"$${launchVariable}.role"`, requestReference = `"$(cat "$${launchVariable}.request")"`, launchScriptReference = `"$${launchVariable}.launch"`;
-/** Writes the session's request and role as private files under the checkout's `.graphyard/launch/`, replaced on every launch. */
+/** Writes the session's request and role as private files under the checkout's `.mainworks/launch/`, replaced on every launch. */
 export function writeLaunchFiles(directory: string, name: string, text: { role?: string | null; request?: string | null }): LaunchFiles {
   const folder = launchDirectory(directory);
   mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -100,12 +101,12 @@ export function writeLaunchFiles(directory: string, name: string, text: { role?:
 
 /**
  * The launcher's own coordinator checkout: null when the test runner drives or `argv1` is not a
- * Mainworks CLI entry (`bin/graphyard.mjs`, or the `src/cli.ts`/`dist/cli.mjs` child it spawns —
+ * Mainworks CLI entry (`bin/mainworks.mjs`, or the `src/cli.ts`/`dist/cli.mjs` child it spawns —
  * the checkout two levels up), else the checkout found or '' when it cannot be derived. GY-1790: a
  * snapshot entry is handed the checkout it serves in CHECKOUT_ROOT.
  */
 function launcherRoot(argv1: string | undefined, testRunner: boolean): { root: string; handed: boolean } | null {
-  if (!argv1 || testRunner || !['mainworks.mjs', 'graphyard.mjs', 'cli.ts', 'cli.mjs'].includes(basename(argv1))) return null;
+  if (!argv1 || testRunner || !['mainworks.mjs', `${legacyName}.mjs`, 'cli.ts', 'cli.mjs'].includes(basename(argv1))) return null;
   const handed = setting('CHECKOUT_ROOT')?.trim();
   const root = handed || coordinatorCheckoutRoot(resolve(argv1));
   return { root: root && root !== '/' ? root : '', handed: !!handed };
@@ -126,17 +127,17 @@ function confinementRoot(kind: string, directory: string, coordinatorRoot: strin
   return null;
 }
 /**
- * Creates the shared Git paths a confined session writes that may not exist yet — the `graphyard/`
+ * Creates the shared Git paths a confined session writes that may not exist yet — the `mainworks/`
  * branches and reflogs, remote-tracking refs and an empty FETCH_HEAD — so the confinement re-exposes
  * them; resolved through the real common Git directory when the coordinator is a linked worktree (GY-957).
  */
 export function prepareConfinedGitPaths(root: string): void {
   const gitDir = checkoutGitDirectory(root);
   if (!existsSync(gitDir)) return;
-  // GY-3279: the `.keep` directory holds `refs/heads/graphyard` in place. Git removes that directory
+  // GY-3279: the `.keep` directory holds `refs/heads/mainworks` in place. Git removes that directory
   // when a pack leaves it empty, which unmounts it from every running session and leaves the
   // read-only `refs/heads` above it, so no worker could commit; Git reads no ref from a dot name.
-  for (const path of [join(gitDir, 'refs', 'heads', 'graphyard', '.keep'), join(gitDir, 'logs', 'refs', 'heads', 'graphyard'), join(gitDir, 'refs', 'remotes'), join(gitDir, 'logs', 'refs', 'remotes')]) mkdirSync(path, { recursive: true });
+  for (const path of [join(gitDir, 'refs', 'heads', 'mainworks', '.keep'), join(gitDir, 'logs', 'refs', 'heads', 'mainworks'), join(gitDir, 'refs', 'remotes'), join(gitDir, 'logs', 'refs', 'remotes')]) mkdirSync(path, { recursive: true });
   const fetchHead = join(checkoutWorktreeAdminDirectory(root) ?? gitDir, 'FETCH_HEAD');
   if (!existsSync(fetchHead)) closeSync(openSync(fetchHead, 'a'));
 }
@@ -155,8 +156,8 @@ export function leadSandboxLine(root: string, setting: 'off' | undefined): strin
 export interface MasterConfinementProbe { bwrap?: string | null; platform?: string; mountNamespaceWorks?: boolean }
 /**
  * The master session's confinement (GY-1658): the checkout at `root` read-only with its managed
- * `.graphyard` state and shared Git areas re-exposed, in a PID namespace with host systemd and bus
- * sockets hidden, GRAPHYARD_CONFINEMENT=master set; a host that cannot build it refuses the launch.
+ * `.mainworks` state and shared Git areas re-exposed, in a PID namespace with host systemd and bus
+ * sockets hidden, MAINWORKS_CONFINEMENT=master set; a host that cannot build it refuses the launch.
  */
 export async function masterSessionConfinement(kind: string, root: string, probe: MasterConfinementProbe = {}, writable: readonly string[] = [], environment?: NodeJS.ProcessEnv, credentialMask?: CredentialMask, herdrPaths?: readonly string[]): Promise<CoordinatorConfinement> {
   const refusal = await coordinatorConfinementRefusal({ kind, args: [], coordinatorRoot: root, sessionDirectory: root, ...probe });
@@ -192,7 +193,7 @@ export async function masterSessionConfinement(kind: string, root: string, probe
   // GY-3237: the session's HOME is a scratch home, so the host's data directory is named outright:
   // the checkouts its `master review` allocates land in the host's managed worktree root, where
   // the Herdr pane the host starts for the reviewer finds them.
-  const wrapper = [bwrap, '--setenv', masterConfinementVariable, 'master', '--setenv', 'GRAPHYARD_DATA_HOME', dataDirectory(), '--setenv', 'GRAPHYARD_CONFIG_HOME', config, ...words.slice(0, command), '--ro-bind', records, records, ...extraRoBinds, ...words.slice(command)];
+  const wrapper = [bwrap, '--setenv', masterConfinementVariable, 'master', '--setenv', 'MAINWORKS_DATA_HOME', dataDirectory(), '--setenv', 'MAINWORKS_CONFIG_HOME', config, ...words.slice(0, command), '--ro-bind', records, records, ...extraRoBinds, ...words.slice(command)];
   await assertCredentialsMasked(wrapper, { coordinatorRoot: root, sessionDirectory: root, credentialMask });
   const reexposed = wrapper.filter((word, index) => index > 0 && wrapper[index - 1] === '--bind');
   return { mechanism: 'read-only-mount', wrapper, detail: `the coordinator checkout at ${resolve(root)} is bind-mounted read-only for the master session in a bubblewrap namespace whose /proc shows only its own processes and whose host systemd and bus sockets are hidden; only ${reexposed.join(', ')} are re-exposed writable, so no command it runs, nor any host process it could ask to start, can patch the checkout's tracked files` };
@@ -319,8 +320,8 @@ export function outputAfterCommand(screen: string | null, command: string) {
   if (prompted && echoed > 0 && lines[echoed - 1] && after.at(-1) === lines[echoed - 1]) after.pop();
   return after.length ? after.slice(-exitedLineLimit).map(line => line.length > paneLineLimit ? `${line.slice(0, paneLineLimit)}…` : line) : null;
 }
-/** Whether an argv word is the mainworks CLI: `mainworks`, or its `graphyard.mjs` script, by basename. */
-const mainworksCli = (word: string) => (word.split('/').at(-1) ?? '').replace(/\.[cm]?js$/, '') === 'graphyard';
+/** Whether an argv word is the mainworks CLI: `mainworks`, or its `mainworks.mjs` script, by basename. */
+const mainworksCli = (word: string) => (word.split('/').at(-1) ?? '').replace(/\.[cm]?js$/, '') === 'mainworks';
 /** The words a shell wrapper's `-c` string (`-c`, `-lc`, …) runs, split on whitespace (GY-1225); only a shell's: `grep -c` is not a wrapper. */
 const wrappedWords = (argv: string[]) => /^(sh|bash|zsh|dash)$/.test(argv[0]?.split('/').at(-1) ?? '') ? argv.flatMap((word, index) => index > 0 && /^-[a-z]*c$/.test(argv[index - 1]) ? word.split(/\s+/).filter(Boolean) : []) : [];
 /**
@@ -497,7 +498,7 @@ export async function awaitRuntimeStart(pane: string, kind: string, command: str
 export interface SessionStart extends PromptDelivery, StartBounds { directory: string; role?: string | null; prefix?: string[]; confirm?: 'inline' | 'follow'; retry?: string; contract?: RegisteredLaunch | null;
   /** `'master'`: the master session's own confinement (masterSessionConfinement, GY-1658), judged with `confinementProbe`. `false` is a test seam for launches whose runner is faked: no production launch passes it (GY-1658). */
   confinement?: false | 'master';
-  /** GY-4899: the install's leadSandbox=off — honoured only with `confinement: 'master'`: the Lead runtime starts with no wrapper and no GRAPHYARD_CONFINEMENT. */
+  /** GY-4899: the install's leadSandbox=off — honoured only with `confinement: 'master'`: the Lead runtime starts with no wrapper and no MAINWORKS_CONFINEMENT. */
   unconfined?: boolean;
   confinementProbe?: MasterConfinementProbe;
   /** The master's private coordinator state beside its credential, granted explicitly by its launcher. */

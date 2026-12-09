@@ -31,7 +31,7 @@ test('integration:one-deploy-at-a-time — two watchers on one control plane and
   // AC-1: two watchers act on the same control plane and the same verified commit at once.
   {
     const directory = await temporaryDirectory('one-deploy-at-a-time');
-    const file = join(directory, '.graphyard', 'deploy.json');
+    const file = join(directory, '.mainworks', 'deploy.json');
     const { state, ports } = plane();
     const outcomes = await Promise.all([deployOnce(file, ports(), () => {}), delay(5).then(() => deployOnce(file, ports(), () => {}))]);
     assert.equal(state.serving, b, 'the commit stays served');
@@ -46,7 +46,7 @@ test('integration:one-deploy-at-a-time — two watchers on one control plane and
   // AC-2: this watcher's own restart failed, but the target commit already serves and is healthy.
   {
     const directory = await temporaryDirectory('one-deploy-at-a-time');
-    const file = join(directory, '.graphyard', 'deploy.json');
+    const file = join(directory, '.mainworks', 'deploy.json');
     const { state, ports } = plane();
     const own = ports();
     own.restart = async () => { state.serving = b; throw new Error('the container is already being recreated'); };
@@ -57,7 +57,7 @@ test('integration:one-deploy-at-a-time — two watchers on one control plane and
   // A genuine failed restart still rolls back as today.
   {
     const directory = await temporaryDirectory('one-deploy-at-a-time');
-    const file = join(directory, '.graphyard', 'deploy.json');
+    const file = join(directory, '.mainworks', 'deploy.json');
     const { state, ports } = plane({ restartFails: commit => commit === b });
     assert.equal(await deployOnce(file, ports(), () => {}), 'rolled-back');
     assert.equal(state.serving, a);

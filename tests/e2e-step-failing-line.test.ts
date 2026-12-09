@@ -9,7 +9,7 @@ import { runCases } from '../src/e2e/runner.js';
 // GY-5288: a browser run whose web server printed proxy errors before Playwright's failure names
 // the failing test and its assertion, never the [WebServer] line.
 const playwrightOutput = [
-  '> graphyard@0.0.0 test:browser',
+  '> mainworks@0.0.0 test:browser',
   'Running 12 tests using 4 workers',
   '[WebServer] 3:02:11 AM [vite] http proxy error: /api/status',
   '[WebServer] Error: connect ECONNREFUSED 127.0.0.1:4310',

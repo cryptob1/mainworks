@@ -1,3 +1,4 @@
+import { legacyPrefix } from '../bin/legacy-names.mjs';
 import { atomicPrivateWrite, readCredentialFile } from './private-file.js';
 import type { ReviewCriterion } from './review-prompt.js';
 export type { ReviewCriterion };
@@ -147,7 +148,7 @@ export function cliUnreachableRefusal(config: Partial<Pick<MasterConfig, 'cliPat
 }
 
 export function productLaunchRefusal(config: Pick<MasterConfig, 'url' | 'cliPath'>, mask: CredentialMask | undefined, tool: string | null, installError?: string | null): string | null {
-  if (!config.url) return 'GRAPHYARD_URL is unset: this launch cannot tell its reviewer the control plane\'s address; set url with mainworks master setup';
+  if (!config.url) return 'MAINWORKS_URL is unset: this launch cannot tell its reviewer the control plane\'s address; set url with mainworks master setup';
   const unreachable = cliUnreachableRefusal(config, mask);
   if (unreachable) return unreachable;
   if (!tool && installError) return `no browser tool on the session's PATH (agent-browser), and ${installError}; the loop tries the install again in 15 minutes, or run: ${browserInstallCommand()}`;
@@ -178,7 +179,7 @@ export function serveStarter(serve: E2eServe, url: string, port: string, build: 
   const quote = (word: string) => `'${word.replace(/'/g, "'\\''")}'`;
   return ['sh', '-c', `command=$0 url=$1 seconds=$2; shift 2
 ${build ? `${build.map(quote).join(' ')} >&2 || exit 1
-` : ''}PORT=${port} MAINWORKS_SERVE_PORT=${port} GRAPHYARD_E2E_SERVE_PORT=${port} MAINWORKS_E2E_SERVE_PORT=${port} setsid sh -c "$command" </dev/null >&2 & served=$!
+` : ''}PORT=${port} MAINWORKS_SERVE_PORT=${port} MAINWORKS_E2E_SERVE_PORT=${port} ${legacyPrefix}_E2E_SERVE_PORT=${port} setsid sh -c "$command" </dev/null >&2 & served=$!
 trap 'kill -TERM -"$served" 2>/dev/null; wait "$served" 2>/dev/null' EXIT
 trap 'exit 143' HUP INT TERM
 node -e ${quote(wait)} "$url" "$seconds" >&2 || exit 1
@@ -198,9 +199,9 @@ const headlessVerdictEvents = { APPROVE: 'APPROVE', REJECT: 'REJECT', COULD_NOT_
 export function headlessVerdictPost(answer: z.infer<typeof headlessVerdictSchema>) {
   return { event: headlessVerdictEvents[answer.verdict], body: [answer.body, ...answer.findings.map(finding => `BLOCKING: ${finding.replace(/^BLOCKING:\s*/i, '')}`)].join('\n') };
 }
-export type HeadlessReviewContext = { id: string; sha: string; reviewer: string; kind: string; cliPath: string; GH_CONFIG_DIR: string; GRAPHYARD_REVIEW: string; GRAPHYARD_URL: string; screenshots?: string; serve?: string; /** GY-5107: the measured comparison with the goal's approved reference, closed into the verdict body. */ reference?: string };
+export type HeadlessReviewContext = { id: string; sha: string; reviewer: string; kind: string; cliPath: string; GH_CONFIG_DIR: string; MAINWORKS_REVIEW: string; MAINWORKS_URL: string; screenshots?: string; serve?: string; /** GY-5107: the measured comparison with the goal's approved reference, closed into the verdict body. */ reference?: string };
 export function postHeadlessReview(root: string, context: HeadlessReviewContext, output: string, run: ChildRun = defaultChildRun) {
-  const environment = { GH_CONFIG_DIR: context.GH_CONFIG_DIR, GRAPHYARD_REVIEW: context.GRAPHYARD_REVIEW, GRAPHYARD_URL: context.GRAPHYARD_URL };
+  const environment = { GH_CONFIG_DIR: context.GH_CONFIG_DIR, MAINWORKS_REVIEW: context.MAINWORKS_REVIEW, MAINWORKS_URL: context.MAINWORKS_URL };
   const posted = headlessVerdictPost(jsonAnswer(output, headlessVerdictSchema));
   // The reference check's measurements ride under the reviewer's own words, whatever it decided.
   if (context.reference) posted.body = `${posted.body}\n\n${context.reference}`;

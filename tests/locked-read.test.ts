@@ -207,7 +207,7 @@ async function lifecycle(round: string) {
   work = await engine.execute(operator, 'ready', work.id, {}, randomUUID());
   const claim = await held('claim', () => engine.execute(worker, 'claim', work.id, {}, randomUUID()));
   work = claim.result;
-  work = await engine.execute(worker, 'workspace', work.id, { epoch: work.epoch, host: 'bench-host', path: `/tmp/bench/${work.id}`, branch: `graphyard/${work.key.toLowerCase()}-${work.epoch}` }, randomUUID());
+  work = await engine.execute(worker, 'workspace', work.id, { epoch: work.epoch, host: 'bench-host', path: `/tmp/bench/${work.id}`, branch: `mainworks/${work.key.toLowerCase()}-${work.epoch}` }, randomUUID());
   const renew = await held('renew', () => engine.execute(worker, 'heartbeat', work.id, { epoch: work.epoch }, randomUUID()));
   const submit = await held('submit', () => engine.execute(worker, 'submit', work.id, { epoch: work.epoch, pr: 5000 + (++prs) }, randomUUID()));
   const select = await held('select', () => registry.select(coordinator, { role: 'worker', host: 'bench-host', work: work.key, principal: worker.id }, randomUUID()));
@@ -232,7 +232,7 @@ async function measure(round: string) {
 }
 
 const execFileAsync = promisify(execFile);
-const coreChildGroup = process.env.GRAPHYARD_LOCKED_READ_CORE_CHILD;
+const coreChildGroup = process.env.MAINWORKS_LOCKED_READ_CORE_CHILD;
 const isCoreChild = Boolean(coreChildGroup);
 const thisFile = fileURLToPath(import.meta.url);
 const coreMarker = '__LOCKED_READ_CORE__:';
@@ -240,7 +240,7 @@ type CoreResult = { id: string; ok: boolean; error?: string; logs: string[] };
 type CoreRun = { results: Map<string, CoreResult>; output: string; abnormalExit: string | null };
 
 async function runCoreChild(group: 'a' | 'b'): Promise<CoreRun> {
-  const { NODE_TEST_CONTEXT: _ctx, GRAPHYARD_TEST_DATABASE_URL: _db, ...childEnv } = process.env;
+  const { NODE_TEST_CONTEXT: _ctx, MAINWORKS_TEST_DATABASE_URL: _db, ...childEnv } = process.env;
   type ChildError = Error & { code?: number | string | null; signal?: NodeJS.Signals | null; stdout?: string; stderr?: string };
   let stdout = '', stderr = '';
   let childError: ChildError | null = null;
@@ -248,7 +248,7 @@ async function runCoreChild(group: 'a' | 'b'): Promise<CoreRun> {
     ({ stdout, stderr } = await execFileAsync(
       process.execPath,
       ['--import', 'tsx', '--test', thisFile],
-      { env: { ...childEnv, GRAPHYARD_LOCKED_READ_CORE_CHILD: group }, maxBuffer: 10 * 1024 * 1024 },
+      { env: { ...childEnv, MAINWORKS_LOCKED_READ_CORE_CHILD: group }, maxBuffer: 10 * 1024 * 1024 },
     ));
   } catch (error) {
     childError = error as ChildError;
@@ -294,7 +294,7 @@ if (!isCoreChild) {
 test('unit:locked-read-relative-bound — a full reconciliation pass over 1000 items (600 delivered) holds the coordination lock within a fixed multiple of the trivial-lock baseline the host measures plus the batch budget, the opening read and every locked batch beyond a single transient outlier within the batch budget', async () => {
   // GY-4527: this test enforces a strict 500 ms wall-clock bound on the opening read and every
   // locked commit batch beyond a single transient outlier, so it runs on its own dedicated warm
-  // Postgres cluster rather than the shard's shared GRAPHYARD_TEST_DATABASE_URL cluster.
+  // Postgres cluster rather than the shard's shared MAINWORKS_TEST_DATABASE_URL cluster.
   const bench = await createBench('locked-read-relative', { isolated: true });
   try {
   const { store, engine, holds, template, setLabel, seed, trivialLockHold } = bench;

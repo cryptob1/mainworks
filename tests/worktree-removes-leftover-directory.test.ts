@@ -10,15 +10,16 @@ import { listen } from './helpers/http-server.js';
 import { workFixture } from './helpers/work-fixture.js';
 import { dispatchLauncher, dispatchTokens } from './helpers/dispatch-fixture.js';
 
-// GY-5326: GY-5025 epoch 17 failed on `fatal: '.graphyard/worktrees/GY-5025-17' already exists`: an
-// earlier crashed attempt left a directory on disk that git no longer registered as a worktree, and
-// the worktree command let git refuse it, releasing the claim as a workspace failure. A directory
-// git does not list, at the path the command is about to add, is the host's leftover: it is removed
-// and the worktree is built. A directory git does list as a worktree is never touched.
+// GY-5326: GY-5025 epoch 17 failed on `fatal: '…/worktrees/GY-5025-17' already exists`, the state
+// directory still under its former name at the time: an earlier crashed attempt left a directory on
+// disk that git no longer registered as a worktree, and the worktree command let git refuse it,
+// releasing the claim as a workspace failure. A directory git does not list, at the path the command
+// is about to add, is the host's leftover: it is removed and the worktree is built. A directory git
+// does list as a worktree is never touched.
 // The real `worktree` command runs against a real repository; the stub stands for the control plane.
 const run = promisify(execFile);
 const proof = 'integration:worktree-leftover-directory';
-const key = 'GY-1', branch = 'graphyard/gy-1-1';
+const key = 'GY-1', branch = 'mainworks/gy-1-1';
 const wip = 'another item\'s uncommitted work\n';
 const item = workFixture({ key, epoch: 1, lease: { owner: 'worker-a', epoch: 1, expiresAt: new Date(Date.now() + 600_000).toISOString() } });
 
@@ -26,10 +27,10 @@ const item = workFixture({ key, epoch: 1, lease: { owner: 'worker-a', epoch: 1, 
 async function repository() {
   const { root, head } = await gitRepo({ label: 'gy-5326-repo', files: { 'README.md': 'base\n' } });
   git(root, 'remote', 'add', 'origin', 'https://github.com/owner/project.git');
-  const other = join(root, '.graphyard', 'worktrees', 'GY-2-1');
-  git(root, 'worktree', 'add', '-q', '-b', 'graphyard/gy-2-1', other, 'main');
+  const other = join(root, '.mainworks', 'worktrees', 'GY-2-1');
+  git(root, 'worktree', 'add', '-q', '-b', 'mainworks/gy-2-1', other, 'main');
   await writeFile(join(other, 'wip.txt'), wip);
-  return { root, head, other, target: join(root, '.graphyard', 'worktrees', 'GY-1-1') };
+  return { root, head, other, target: join(root, '.mainworks', 'worktrees', 'GY-1-1') };
 }
 
 /** The control plane the worktree command talks to: the leased item, and every POST it receives. */
@@ -41,8 +42,8 @@ async function controlPlane() {
     if (request.method === 'POST') { posted.push(request.url!); for await (const _chunk of request) { /* drain */ } return response.end(JSON.stringify(item)); }
     response.end(JSON.stringify(request.url === `/api/work/${item.key}` || request.url === `/api/work/${item.id}` ? item : [item]));
   });
-  const env: NodeJS.ProcessEnv & { GRAPHYARD_URL: string } = { ...process.env, GRAPHYARD_URL: url, GRAPHYARD_TOKEN: dispatchTokens.worker, GRAPHYARD_HOST_ID: 'machine-a' };
-  delete env.GRAPHYARD_TOKEN_FILE; delete env.GRAPHYARD_REQUEST_ID;
+  const env: NodeJS.ProcessEnv & { MAINWORKS_URL: string } = { ...process.env, MAINWORKS_URL: url, MAINWORKS_TOKEN: dispatchTokens.worker, MAINWORKS_HOST_ID: 'machine-a' };
+  delete env.MAINWORKS_TOKEN_FILE; delete env.MAINWORKS_REQUEST_ID;
   return { env, posted, close };
 }
 
@@ -56,7 +57,7 @@ async function claim(env: NodeJS.ProcessEnv, root: string) {
 /** The other item's registered worktree is exactly as the fixture left it, and git still lists it. */
 function registeredUntouched(root: string, other: string) {
   assert.ok(git(root, 'worktree', 'list', '--porcelain').includes(`worktree ${other}\n`), 'git still lists the other item\'s worktree');
-  assert.equal(git(other, 'rev-parse', '--abbrev-ref', 'HEAD'), 'graphyard/gy-2-1', 'the other item\'s worktree keeps its branch');
+  assert.equal(git(other, 'rev-parse', '--abbrev-ref', 'HEAD'), 'mainworks/gy-2-1', 'the other item\'s worktree keeps its branch');
   assert.equal(readFileSync(join(other, 'wip.txt'), 'utf8'), wip, 'the other item\'s uncommitted work stays');
 }
 
@@ -105,7 +106,7 @@ test(`${proof} — the crashed attempt's own registered worktree, prunable once 
 
 test(`${proof} — a plain file at the path goes the same way`, async () => {
   const { root, head, other, target } = await repository();
-  await mkdir(join(root, '.graphyard', 'worktrees'), { recursive: true });
+  await mkdir(join(root, '.mainworks', 'worktrees'), { recursive: true });
   await writeFile(target, 'not a directory\n');
   const plane = await controlPlane();
   try {

@@ -65,7 +65,7 @@ before(async () => {
 
   repo = await shardRepository('gy-4685-repo', [], {
     'package.json': JSON.stringify({ name: 'fixture', type: 'module' }),
-    'graphyard.json': JSON.stringify({
+    'mainworks.json': JSON.stringify({
       delivery: { mode: 'local', applications: [{ id: 'app', kind: 'static', directory: 'public', build: null }] },
     }),
     'public/index.html': 'ok\n',
@@ -81,8 +81,8 @@ before(async () => {
   });
 
   restoreEnv = patchEnv({
-    GRAPHYARD_TRIAL_IMAGE: image,
-    GRAPHYARD_STANDIN_NODE_MODULES: join(repository, 'node_modules'),
+    MAINWORKS_TRIAL_IMAGE: image,
+    MAINWORKS_STANDIN_NODE_MODULES: join(repository, 'node_modules'),
     PATH: `${hosts.bin}:${process.env.PATH}`,
   });
 });
@@ -148,7 +148,7 @@ test(`${proof} — e2e shard on a stub build machine runs from a short durable r
   const mounts = creates.at(-1)!.filter((_, index, argv) => argv[index - 1] === '--mount');
   const shardMount = mounts.find(mount => mount.endsWith(',dst=/mnt'));
   assert.ok(shardMount, 'the shard bind is writable');
-  assert.ok(shardRoot.startsWith(join(hosts.home('box'), '.graphyard', 'runs') + '/'), 'the shard source belongs to its writable run');
+  assert.ok(shardRoot.startsWith(join(hosts.home('box'), '.mainworks', 'runs') + '/'), 'the shard source belongs to its writable run');
   assert.ok(
     mounts.includes(`type=bind,src=${shardRoot},dst=/mnt`),
     `e2e container must bind-mount its short root writable (${shardRoot}): ${JSON.stringify(mounts)}`,

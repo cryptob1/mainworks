@@ -19,7 +19,7 @@ import { HOST, batchProducer, commit, edge, queue, queueWorkspace, registerStand
 // GY-4980: e2e:architecture-inferred-link-investigation. An engineer maps a workspace with
 // `mainworks architecture`, sees its table-queue edge is only inferred, investigates it, and the
 // investigator's verdict follows the edge across revisions until a new producer file changes the evidence.
-const cli = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const cli = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const run = promisify(execFile);
 
 test('e2e:architecture-inferred-link-investigation — the architecture command\'s inferred table-queue edge is investigated through the real launcher, server and host pump; CONFIRMED and DENIED follow the evidence across revisions', async () => {

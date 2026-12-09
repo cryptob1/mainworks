@@ -18,7 +18,7 @@ for (const width of [390, 1280]) test(`e2e:smoke — compact dashboard and lazy 
     reads.push(path + url.search);
     if (path === `work/${done.id}` || path === `work/${done.key}`) return route.fulfill({ json: done });
     if (path === 'work-snapshot') {
-      expect(route.request().headers()['x-graphyard-view']).toBe('dashboard');
+      expect(route.request().headers()['x-mainworks-view']).toBe('dashboard');
       const closed = url.searchParams.get('view') === 'closed', context = url.searchParams.get('view') === 'details';
       return route.fulfill({ json: { work: context ? work : closed ? work.filter(w => w.stage === 'done').map(dashboardWork) : work.filter(w => w.stage !== 'done').map(dashboardWork), counts: dashboardCounts(work, now, new Date(now).setHours(0, 0, 0, 0)), now: snapshotAt, cursor: snapshotAt, jobs: [], view: closed ? 'closed' : 'dashboard' } });
     }

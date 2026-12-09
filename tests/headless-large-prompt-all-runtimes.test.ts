@@ -21,8 +21,8 @@ import { until } from './helpers/until.js';
 // GY-3713: every built-in headless runtime, not only agy (GY-3696), takes a prompt past Linux's
 // 128 KiB MAX_ARG_STRLEN on stdin, so spawn never fails with E2BIG.
 
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
 const coordinatorToken = `${coordinator.id}-token-${'x'.repeat(32)}`;
 const reviewer = 'review-opencode-1';
 const now = () => new Date().toISOString();
@@ -49,8 +49,8 @@ else console.log(JSON.stringify(seen));
 useTestStore('headless-large-prompt-all-runtimes', { credentials: [{ ...coordinator, token: coordinatorToken }] }, async ctx => {
   ({ store, url } = ctx);
   ctx.engine.gitRunner = null;
-  await mkdir(join(process.cwd(), '.graphyard'), { recursive: true });
-  scratch = await temporaryDirectory('large-prompt-all', join(process.cwd(), '.graphyard'));
+  await mkdir(join(process.cwd(), '.mainworks'), { recursive: true });
+  scratch = await temporaryDirectory('large-prompt-all', join(process.cwd(), '.mainworks'));
   root = await temporaryDirectory('coordinator', scratch);
   bin = await temporaryDirectory('bin', scratch);
   credentials = await temporaryDirectory('credentials', scratch);
@@ -64,14 +64,14 @@ useTestStore('headless-large-prompt-all-runtimes', { credentials: [{ ...coordina
   await writeFile(join(bin, 'codex'), stub(`last === '-'`), { mode: 0o755 });
   const { git } = await gitRepo({ root });
   git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
-  const lines = Array.from({ length: 2400 }, (_, i) => `export const graphyardSymbol_${i} = "graphyard-value-${i}-${'a'.repeat(40)}";`).join('\n') + '\n';
+  const lines = Array.from({ length: 2400 }, (_, i) => `export const previousSymbol_${i} = "previous-value-${i}-${'a'.repeat(40)}";`).join('\n') + '\n';
   await writeFile(join(root, 'README.md'), 'Named spec file.\n');
   await writeFile(join(root, 'sweep.ts'), lines);
   git('add', '.'); git('commit', '-qm', 'base');
   base = git('rev-parse', 'HEAD');
   git('update-ref', 'refs/remotes/origin/main', base);
   await writeFile(join(root, 'a-marker.ts'), 'export const marker = "large-diff-marker";\n');
-  await writeFile(join(root, 'sweep.ts'), lines.replaceAll('graphyard', 'mainworks'));
+  await writeFile(join(root, 'sweep.ts'), lines.replaceAll('previous', 'mainworks'));
   git('add', 'a-marker.ts', 'sweep.ts'); git('commit', '-qm', 'rename sweep');
   head = git('rev-parse', 'HEAD');
   git('checkout', '-q', base);
@@ -124,11 +124,11 @@ test('e2e:headless-large-prompt-all-runtimes — a review of a change with a ver
   await new AgentRegistry(store).observe(coordinator, { host: config.hostId, observations: [{ account: 'reviewer-opencode', quota: { loggedIn: true, state: 'available' }, smoke: { result: 'pass', reason: null } }] }, randomUUID());
   await saveReviewerProfile(root, { name: 'reviewer-opencode', agentName: reviewer, kind: 'opencode', agentArgs: [] });
 
-  const candidate = { sha: head, baseSha: base, pr: 94, branch: 'graphyard/gy-3594-1', author: 'graphyard-claude-1' };
+  const candidate = { sha: head, baseSha: base, pr: 94, branch: 'mainworks/gy-3594-1', author: 'mainworks-claude-1' };
   const work = await insert(workFixture({ id: randomUUID(), key: 'GY-9713', title: 'Large rename sweep', priority: 1, systemDriven: undefined,
     criteria: [{ id: 'AC-1', text: `Rename sweep criterion: ${'every reference in module group updated cleanly without regression; '.repeat(1100)}`, proofs: ['unit:works'] }],
-    stage: 'review', revision: 3, createdAt: now(), updatedAt: now(), stageEnteredAt: now(), epoch: 1, workspaces: [{ host: 'h', path: '/w', branch: candidate.branch, epoch: 1, owner: 'graphyard-claude-1' }],
-    candidate, submission: { epoch: 1, pr: 94 }, gates: [], implementers: ['graphyard-claude-1'],
+    stage: 'review', revision: 3, createdAt: now(), updatedAt: now(), stageEnteredAt: now(), epoch: 1, workspaces: [{ host: 'h', path: '/w', branch: candidate.branch, epoch: 1, owner: 'mainworks-claude-1' }],
+    candidate, submission: { epoch: 1, pr: 94 }, gates: [], implementers: ['mainworks-claude-1'],
     observation: { source: 'control-plane', at: now(), candidate, checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: false,
       files: ['sweep.ts'], scopeFiles: [{ path: 'sweep.ts', status: 'modified', sha: head, additions: 2401, deletions: 2400, binary: false }], baseTip: base, baseTipContained: true },
   } as never));

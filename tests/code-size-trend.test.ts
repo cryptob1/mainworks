@@ -25,7 +25,7 @@ const unreachable = async () => { throw new TypeError('fetch failed'); };
 async function makeInstall(label: string) {
   const { root } = await gitRepo({ label: `${label}-root` });
   const { config } = await loopConfigWithToken(`${label}-credentials`, {
-    url: 'http://127.0.0.1:5', repository, hostId: 'coord-a', masterAgentName: 'graphyard-master-code-size',
+    url: 'http://127.0.0.1:5', repository, hostId: 'coord-a', masterAgentName: 'mainworks-master-code-size',
     run: { worktreeRoot: await temporaryDirectory(`${label}-wt-root`) },
   });
   return { root, config };

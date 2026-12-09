@@ -48,7 +48,7 @@ setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocki
 const repository = 'owner/yard-repair';
 const operator: Principal = { id: 'human-operator', role: 'admin', sessionKind: 'human' };
 const coordinator: Principal = { id: 'master-loop', role: 'coordinator', sessionKind: 'ai' };
-const loopId = 'graphyard-master-yard-operator';
+const loopId = 'mainworks-master-yard-operator';
 const credentials = [operator, coordinator].map(principal => ({ ...principal, token: `yard-${principal.id}-${'x'.repeat(32)}` }));
 const agentToken = `yard-agent-${randomUUID()}`;
 let url: string;
@@ -73,7 +73,7 @@ test('unit:yard-repair-route releaseBacklog releases a yard repair past a full p
 
   const profile = { name: 'one', principal: 'worker-a', agentName: 'agent-one', mode: 'launch', kind: 'claude', credentialFile: '/srv/one.token', agentArgs: [], approvals: 'auto', environment: {} } as WorkerProfile;
   // Concurrency 1, and one item is already ready: the cap is full.
-  const config = loopConfig({ url, cliPath: '/outside/bin/graphyard.mjs', repository, hostId: 'loop-host', masterAgentName: 'graphyard-master-yard', operatorAgent: { id: loopId, credentialFile: '/outside/operator-agent.token' }, workers: [profile], githubAppId: undefined });
+  const config = loopConfig({ url, cliPath: '/outside/bin/mainworks.mjs', repository, hostId: 'loop-host', masterAgentName: 'mainworks-master-yard', operatorAgent: { id: loopId, credentialFile: '/outside/operator-agent.token' }, workers: [profile], githubAppId: undefined });
   const released: string[] = [], reasons: string[] = [];
   const effects = loopEffects({
     credentials: async () => ({ one: { available: true, reason: null } }),

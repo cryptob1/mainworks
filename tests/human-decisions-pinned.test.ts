@@ -7,7 +7,7 @@ test('unit:test-browser-tests-human-decisions-spec-ts-pinned — answering survi
   // Reuse the prebuilt dashboard bundle and the parent runner's shared Postgres cluster (GY-3818)
   // instead of running three sequential Vite builds and three fresh Postgres startups.
   await ensureDashboardBuilt(process.cwd());
-  const environment = { ...process.env, GRAPHYARD_BROWSER_DIST: resolve('dist') };
+  const environment = { ...process.env, MAINWORKS_BROWSER_DIST: resolve('dist') };
   const [suite, regressions] = await Promise.all([
     runTests({ browser: true, args: ['browser-tests/human-decisions.spec.ts', '--workers=2'], environment, stdio: 'pipe' }),
     // GY-3364 (stale poll) and GY-4088 (install-name read vs sign-in redemption) share tests/browser/playwright.config.ts.

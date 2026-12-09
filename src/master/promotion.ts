@@ -56,7 +56,7 @@ export interface PromotionDependencies { fetcher?: typeof fetch; operatorLogin?:
 /**
  * `mainworks master promote --admin-token-stdin`: the operator's one audited transition from
  * supervised to autonomous. It refuses, naming each missing step, until the reviewer preconditions
- * hold; then appends an audit entry under .graphyard/master-actions,
+ * hold; then appends an audit entry under .mainworks/master-actions,
  * and only once that is durable provisions the operator-agent and approver identities through the
  * existing autonomy apply, which sets `supervision: autonomous` in master.json. An audit that cannot
  * be written changes nothing, so the install is never autonomous without its entry; a failed apply

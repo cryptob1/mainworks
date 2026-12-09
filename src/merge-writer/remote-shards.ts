@@ -1,5 +1,6 @@
+import { legacyName } from '../../bin/legacy-names.mjs';
 import { readConfig } from '../model/repository-policy.js';
-// Concern: GY-3412 — a trial's test shards fanned out across hosts over SSH via graphyard-host-shim
+// Concern: GY-3412 — a trial's test shards fanned out across hosts over SSH via mainworks-host-shim
 // (src/host-shim.ts). A host that drops or turns away a shard has it re-queued elsewhere: capacity, never a fault.
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
@@ -195,7 +196,7 @@ export function remoteShardSession(input: { withHostStep?: HostStep; root: strin
   const warmByVersion = new Map<'v1' | 'v2', Promise<string>>(), markers: string[] = [];
   const warmImage = (version: 'v1' | 'v2') => warmByVersion.get(version) ?? warmByVersion.set(version, (input.warm ? input.warm(version) : warmBase(input, version)).then(async tag => {
     await mkdir(warmInUseDirectory(), { recursive: true });
-    const path = join(warmInUseDirectory(), `${tag.slice('graphyard-warm:'.length)}.${process.pid}.${randomUUID().slice(0, 8)}`);
+    const path = join(warmInUseDirectory(), `${tag.slice('mainworks-warm:'.length)}.${process.pid}.${randomUUID().slice(0, 8)}`);
     markers.push(path); await writeFile(path, ''); return tag;
   })).get(version)!;
   const prepare = async (target: string) => {
@@ -241,7 +242,7 @@ export function remoteShardSession(input: { withHostStep?: HostStep; root: strin
     } finally { watcher?.stop(); }
     if (!end.ok && end.out.includes(yieldedShareLine)) throw new HostBusyError(target);
     const fault = trialContainerFault(end.out);
-    const said = /Cannot find (?:package|module) '[^'\n]+'[^\n]*/.exec(end.out)?.[0] ?? end.out.replace(/^(?:graphyard|mainworks) trial container: (waiting|starting).*\n/gm, '').slice(-500).trim();
+    const said = /Cannot find (?:package|module) '[^'\n]+'[^\n]*/.exec(end.out)?.[0] ?? end.out.replace(new RegExp("^(?:" + legacyName + "|mainworks) trial container: (waiting|starting).*\\n", "gm"), '').slice(-500).trim();
     const drop = async (reason: string): Promise<never> => { if (withRecords) await noteMissingImage(target, end.out); throw new HostDroppedError(target, reason); };
     const closed = (code: number | null) => `the SSH connection to ${target} closed mid-${kind} (exit ${code ?? 'signal'})`;
     // Older helpers (no verdict nonce) leave records behind for `fetch-records`; newer ones return them in the verdict.
@@ -250,7 +251,7 @@ export function remoteShardSession(input: { withHostStep?: HostStep; root: strin
     if (nonce === null) return { ...end, records: fetched };
     const parsed = parseTrialVerdict<{ status?: unknown; records?: unknown }>(end.out, nonce);
     if (!parsed.ok || typeof parsed.value !== 'object' || parsed.value === null) {
-      if (!end.ok && /graphyard-host-shim refuses:/i.test(end.out)) throw new HostDroppedError(target, said);
+      if (!end.ok && /mainworks-host-shim refuses:/i.test(end.out)) throw new HostDroppedError(target, said);
       return { ok: false, out: `${parsed.stripped ? `${parsed.stripped}\n` : ''}${trialVerdictMissingNonce}`, status: end.status || 1, records: '', verdictError: trialVerdictMissingNonce };
     }
     const records = typeof parsed.value.records === 'string' ? parsed.value.records : '', status = typeof parsed.value.status === 'number' ? parsed.value.status : end.status, ok = end.ok && status === 0;
@@ -313,9 +314,9 @@ async function checkServiceImages(root: string, sha: string, file: string, servi
 }
 
 export function remoteCheckEnd(target: string, out: string): RemoteCheckEnd {
-  const exit = /\n(?:graphyard|mainworks)-check exit (\d+)\n?$/.exec(out), fault = trialContainerFault(out);
+  const exit = new RegExp("\\n(?:" + legacyName + "|mainworks)-check exit (\\d+)\\n?$").exec(out), fault = trialContainerFault(out);
   if (!exit || fault) throw new HostDroppedError(target, fault ?? (out.slice(-300).trim() || 'the check ended without an exit code'));
-  return { out: out.replace(/\n(?:(?:graphyard|mainworks)-check .*\n?)+$/, '\n'), status: Number(exit[1]), steps: [...out.matchAll(/^(?:graphyard|mainworks)-check (services|command|teardown) (\d+)$/gm)].map(match => ({ step: match[1]!, ms: Number(match[2]) })) };
+  return { out: out.replace(new RegExp("\\n(?:(?:" + legacyName + "|mainworks)-check .*\\n?)+$"), '\n'), status: Number(exit[1]), steps: [...out.matchAll(new RegExp("^(?:" + legacyName + "|mainworks)-check (services|command|teardown) (\\d+)$", "gm"))].map(match => ({ step: match[1]!, ms: Number(match[2]) })) };
 }
 
 const readStateArray = <T>(root: string, file: string): T[] => { try { const items = JSON.parse(readFileSync(join(stateDirectory(root), file), 'utf8')); return Array.isArray(items) ? items : []; } catch { return []; } };
@@ -366,7 +367,7 @@ export const outdatedShimAttention = (probes: readonly Pick<HostProbe, 'host' | 
     const isListed = listed?.has(key) ?? false, subject = `host ${probe.host}`, add = hostAddCommand(probe.host, probe.login);
     if (!probe.away && typeof probe.sliceCpuWeight === 'number' && probe.sliceCpuWeight > 20) return [{ subject, text: `${key}: build work lacks the low CPU slice weight; run ${add} --prepare`, next: `Run ${add} --prepare` }];
     const notes = (prefix = '') => [probe.perInstallPool ? `${prefix}per-install trial-slots pool` : '', probe.memoryCapped ? 'still memory-capped' : ''].filter(Boolean).join(', ');
-    if (probe.away && probe.update) return [{ subject, text: `${probe.host} takes no trial shards: its graphyard-host-shim is older than this release`, next: isListed ? `Update the helper on ${key}` : `Run ${add}` }];
+    if (probe.away && probe.update) return [{ subject, text: `${probe.host} takes no trial shards: its mainworks-host-shim is older than this release`, next: isListed ? `Update the helper on ${key}` : `Run ${add}` }];
     if (!probe.away && probe.updateError) return [{ subject, text: `${probe.host} keeps taking shards${notes('with the old ') ? ` (${notes('with the old ')})` : ''} but did not take this release's helper: ${probe.updateError}`, next: isMissingSignersUpdateError(probe.updateError) ? `Run mainworks host add ${hostLoginTarget(probe.host, probe.login)} once (sudo asked once)` : isListed ? `Fix the helper update error on ${key}; the loop retries hourly` : `Run ${add}` }];
     const detail = `${probe.host} runs an older helper${notes() ? ` (${notes()})` : ''}${probe.e2eLocal ? ', so its e2e cases run on this machine' : ''}`;
     if (!probe.away && (probe.older || probe.perInstallPool || probe.memoryCapped)) return [{ subject, text: isListed ? detail : `${detail}: run ${add} to update it`, next: isListed ? `The loop updates the helper on ${key} automatically when supported` : `Run ${add}` }];
@@ -390,7 +391,7 @@ export function zeroRemoteShareAttention(runs: readonly RemoteShardRun[], probes
 }
 
 
-const catalogHarness = `\${GRAPHYARD_WARM_DIR:-${warmDirectory}}/harness`;
+const catalogHarness = `\${MAINWORKS_WARM_DIR:-${warmDirectory}}/harness`;
 export async function catalogHosts(input: { withHostStep?: HostStep; root: string; commit: string; baseTip?: string; run: ChildRun; deadline: number; screenshots?: boolean; keepGoing?: boolean; image?: string; hosts?: readonly string[]; read?: ReadHosts; heatRereadMs?: number; heatSleep?: (ms: number) => Promise<void>; signal?: AbortSignal; onLog?: (line: string) => void }) {
   const targets = input.hosts ?? await shardHosts(), transport = shardSshSession(input.run), image = input.image ?? trialImage();
   const read = (named: readonly string[]) => readRemoteHosts(named, input.run, transport, input.read);
@@ -427,15 +428,15 @@ export const servedApplication = (declared: ReturnType<typeof declaredServeFromT
   declared.applications.find(entry => entry.id === declared.bindings[name]) ?? (declared.serve ? null : declared.applications.length === 1 ? declared.applications[0]! : null);
 export const hostableTrialCase = async (worktree: string, name: string, read?: (path: string) => Promise<string>): Promise<boolean> => (await localOnlyTrialCaseReason(worktree, name, read)) === null;
 
-/** GY-5449: where a trial's local e2e lane (no build machine named, GY-4880) runs its cases: here (`[]`) while this machine is under its core count or
- *  no build machine is ready; over its core count, the ready build machines. `read` answers this machine's reading first. */
-export async function busyLeadLaneHosts(input: { run: ChildRun; cores: number; read?: ReadHosts; transport?: ShardSshSession; hostsFile?: string }): Promise<string[]> {
-  const targets = await shardHosts();
+/** GY-5449, GY-5542: the ready build machines among `hosts` (default: the recorded ones) while this machine's one-minute load is at or over its cores; `[]` while
+ *  it is under them or no build machine is ready, so its e2e cases stay here. `read` answers this machine's reading first. */
+export async function busyLeadLaneHosts(input: { run: ChildRun; cores: number; hosts?: readonly string[]; read?: ReadHosts; transport?: ShardSshSession; hostsFile?: string }): Promise<string[]> {
+  const targets = input.hosts ?? await shardHosts();
   if (!targets.length) return [];
   const transport = input.transport ?? shardSshSession(input.run);
   try {
-    const readings = await (input.read ?? ((named, shared) => readShardHosts(named, input.run, input.cores, shared, input.hostsFile)))(targets, transport);
-    return isOverloadedHost(readings[0]!) ? readings.slice(1).filter(readyHost).map(reading => reading.name) : [];
+    const readings = await (input.read ?? ((named, shared) => readShardHosts(named, input.run, input.cores, shared, input.hostsFile)))(targets, transport), lead = readings[0]!;
+    return !lead.away && lead.cores > 0 && lead.busy >= lead.cores ? readings.slice(1).filter(readyHost).map(reading => reading.name) : [];
   } finally { if (!input.transport) await transport.close(); }
 }
 

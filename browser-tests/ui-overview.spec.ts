@@ -50,7 +50,7 @@ test('e2e:ui-overview — full workload, operator and viewer controls, failure a
     const workload = await overviewWorkload(plane.engine);
     const verification = await verifyOverviewDelivery(plane.engine, workload.recent);
     expect((await verification.observe(false)).verification.status).not.toBe('verified');
-    const snapshot = await apiOk(plane.url, 'test-human-operator', 'work-snapshot', { headers: { 'X-Graphyard-View': 'dashboard' } });
+    const snapshot = await apiOk(plane.url, 'test-human-operator', 'work-snapshot', { headers: { 'X-Mainworks-View': 'dashboard' } });
     expect(snapshot.counts.delivered).toBe(4000);
     for (const token of ['test-human-operator', 'test-viewer']) {
       await workload.heartbeat();
@@ -506,7 +506,7 @@ test('e2e:ui-overview — mid-desktop widths fit without clipping, omit Age unkn
   test.setTimeout(120_000);
   page.setDefaultTimeout(15_000);
   const plane = await openLivePlane(context, 'overview-mid-desktop', {
-    repository: 'cryptob1/graphyard',
+    repository: 'cryptob1/mainworks',
     principals: [
       { ...operator, token: 'test-human-operator' },
       { id: 'loop', role: 'coordinator', token: 'test-loop' },

@@ -84,18 +84,18 @@ export async function createItems(context:RunContext) {
 export async function execute(configInput:unknown,fixture?: (context:RunContext)=>Promise<void>):Promise<Receipt> {
   const config=configSchema.parse(configInput),directory=resolve(config.runDirectory),install=resolve(config.credentialDirectory);
   assertUsageMeasurement(config);
-  const frozen=await frozenInputs(),graphyardCommit=await git(codeRoot,'rev-parse','HEAD');
-  const graphyardVersion=JSON.parse(await readFile(join(codeRoot,'package.json'),'utf8')).version;
+  const frozen=await frozenInputs(),mainworksCommit=await git(codeRoot,'rev-parse','HEAD');
+  const mainworksVersion=JSON.parse(await readFile(join(codeRoot,'package.json'),'utf8')).version;
   if(!fixture) {
-    const base=join(homedir(),'.config/graphyard');
-    if(relative(base,install).startsWith('..') || install===base) throw new Error('Real installation credentials belong under ~/.config/graphyard/<install>/');
+    const base=join(homedir(),'.config/mainworks');
+    if(relative(base,install).startsWith('..') || install===base) throw new Error('Real installation credentials belong under ~/.config/mainworks/<install>/');
     if(!config.budget.authorization) throw new Error('Existing authorized usage cap required');
   }
   // Never overwrite an earlier run or its failed receipt.
   await mkdir(directory,{recursive:false});
   const started=Date.now();
   let context:RunContext|undefined,plane:Plane|undefined,oracleSession:OracleSession|undefined,master:MasterConfig|undefined,effects:any,state:DaemonState|undefined,launcher:{idle():Promise<unknown>}|undefined;
-  const receipt:Receipt={version:1,id:config.id,kind:fixture?'controlled-fixture':'real-agent',mode:config.mode,configDigest:digest(JSON.stringify(config)),graphyardCommit,graphyardVersion,profileVersion:'v1',profileDigest:frozen.profileDigest,generatorDigest:frozen.generatorDigest,contractDigest:frozen.contractDigest,seed:config.seed,startingCommit:'0'.repeat(40),oracleDigest:frozen.oracleDigest,startedAt:new Date(started).toISOString(),endedAt:null,outcome:'RUNNING',reason:'Starting isolated repository and control plane',budget:config.budget,eligibleModels:config.eligibleModels,accountLimits:[],sourceCapacity:[],runtimeReceipts:[],cleanup:{complete:false,errors:[]},wallClockLimitSeconds:config.wallClockSeconds,work:[],sessions:[],overlaps:[],failures:[],artifact:null,usage:[],usageComplete:false,cost:null,costReason:'Monetary usage unavailable on these accounts; equal agent-second and wall limits do not establish monetary parity.',costBudgetProven:false,agentSeconds:0,wallClockMs:0,comparativeSelection:'untested',speedupClaim:false};
+  const receipt:Receipt={version:1,id:config.id,kind:fixture?'controlled-fixture':'real-agent',mode:config.mode,configDigest:digest(JSON.stringify(config)),mainworksCommit,mainworksVersion,profileVersion:'v1',profileDigest:frozen.profileDigest,generatorDigest:frozen.generatorDigest,contractDigest:frozen.contractDigest,seed:config.seed,startingCommit:'0'.repeat(40),oracleDigest:frozen.oracleDigest,startedAt:new Date(started).toISOString(),endedAt:null,outcome:'RUNNING',reason:'Starting isolated repository and control plane',budget:config.budget,eligibleModels:config.eligibleModels,accountLimits:[],sourceCapacity:[],runtimeReceipts:[],cleanup:{complete:false,errors:[]},wallClockLimitSeconds:config.wallClockSeconds,work:[],sessions:[],overlaps:[],failures:[],artifact:null,usage:[],usageComplete:false,cost:null,costReason:'Monetary usage unavailable on these accounts; equal agent-second and wall limits do not establish monetary parity.',costBudgetProven:false,agentSeconds:0,wallClockMs:0,comparativeSelection:'untested',speedupClaim:false};
   const checkpoint=async()=>{receipt.wallClockMs=Date.now()-started;await atomicPrivateWrite(join(directory,'receipt.json'),receipt);};
   await checkpoint();await writeFile(join(directory,'config.json'),JSON.stringify(config,null,2)+'\n',{mode:0o600});
   const abort=new AbortController(),deadline=started+config.wallClockSeconds*1000;
@@ -121,7 +121,7 @@ export async function execute(configInput:unknown,fixture?: (context:RunContext)
   try {
     if(!fixture) {
       const [{ loadStoredMasterConfig },{ sourceCapacity }]=await Promise.all([import('../../src/master/config.js'),import('./capacity.js')]);
-      source=await loadStoredMasterConfig(config.sourceRoot);await realPrerequisites(source,graphyardCommit);
+      source=await loadStoredMasterConfig(config.sourceRoot);await realPrerequisites(source,mainworksCommit);
       const status=await sourceCall(source,'status'),registry=await sourceCall(source,'agent-registry/document');
       try {receipt.sourceCapacity.push(sourceCapacity(status,registry,config.eligibleModels));} catch(error:any) {if(error.capacity) receipt.sourceCapacity.push(error.capacity);throw error;}
     }
@@ -144,15 +144,15 @@ export async function execute(configInput:unknown,fixture?: (context:RunContext)
     const workers=Array.from({length:config.mode==='team'?3:1},(_,i)=>credential(`benchmark-worker-${i+1}`,'worker'));
     const producers=(source?.producers??[]).map((_,i)=>credential(`benchmark-proof-${i}`,'producer',['unit:*','integration:*']));
     const tokensWritten=Promise.all([coordinator,producer,...workers,...producers].map(c=>atomicPrivateText(join(install,`${c.id}.token`),c.token)));
-    const [repository,startedPlane]=process.env.GRAPHYARD_TEST_DATABASE_URL
+    const [repository,startedPlane]=process.env.MAINWORKS_TEST_DATABASE_URL
       ? await Promise.all([
           isolatedRepository(directory,abort.signal),
-          startPlane(install,repositoryRoot,[admin,coordinator,producer,...workers,...producers],graphyardCommit),
+          startPlane(install,repositoryRoot,[admin,coordinator,producer,...workers,...producers],mainworksCommit),
           tokensWritten,
         ])
       : await (async()=>{
           const repo=await isolatedRepository(directory,abort.signal);
-          const [started]=await Promise.all([startPlane(install,repo.root,[admin,coordinator,producer,...workers,...producers],graphyardCommit),tokensWritten]);
+          const [started]=await Promise.all([startPlane(install,repo.root,[admin,coordinator,producer,...workers,...producers],mainworksCommit),tokensWritten]);
           return [repo,started] as const;
         })();
     receipt.startingCommit=repository.startingCommit;
@@ -208,7 +208,7 @@ export async function execute(configInput:unknown,fixture?: (context:RunContext)
       const target=join(directory,`certify-${binding}`),scratch=join(directory,`scratch-${binding}`);
       await git(repository.root,'worktree','add','--detach','-q',target,head);
       let passed=false,reason='';
-      try {certified.set(head,await verifyArtifact({root:target,sha:head,seed:config.seed,python:config.oraclePython,oracleSource:join(oracleDirectory,'verify.py'),oracleDigest:receipt.oracleDigest,scratch,hidden:[install,repository.root,oracleDirectory,join(config.sourceRoot,'.graphyard')],signal:abort.signal,oracle:oracleSession,warmBrowser:certifyOptions?.warmBrowser}));passed=true;}
+      try {certified.set(head,await verifyArtifact({root:target,sha:head,seed:config.seed,python:config.oraclePython,oracleSource:join(oracleDirectory,'verify.py'),oracleDigest:receipt.oracleDigest,scratch,hidden:[install,repository.root,oracleDirectory,join(config.sourceRoot,'.mainworks')],signal:abort.signal,oracle:oracleSession,warmBrowser:certifyOptions?.warmBrowser}));passed=true;}
       catch(error){reason=String(error);receipt.failures.push({at:new Date().toISOString(),component:'integration',head,reason,stack:failureStack(error)});}
       await plane!.call(`work/${item.id}/evidence`,producer.token,{proof:'manual:certified-artifact',sha:head,baseSha:item.candidate.baseSha,policyRevision:item.policyRevision,result:passed?'pass':'fail',executed:generate(config.seed).length,skipped:0,exercise:{behaviour:'Empty-root starter solver, independently rejected before implementation',result:'fail',executed:1}});
       await checkpoint();return passed;
@@ -265,7 +265,7 @@ export async function execute(configInput:unknown,fixture?: (context:RunContext)
     if(tip!==final.merge) throw new Error('Final artifact is not origin/main delivery');
     const delivered=join(directory,'delivered');
     if(!certified.has(tip)) await git(repository.root,'worktree','add','--detach','-q',delivered,tip);
-    receipt.artifact=certified.get(tip)??await verifyArtifact({root:delivered,sha:tip,seed:config.seed,python:config.oraclePython,oracleSource:context.oracleFile,oracleDigest:receipt.oracleDigest,scratch:join(directory,'artifact-scratch'),hidden:[install,repository.root,config.oracleDirectory,join(config.sourceRoot,'.graphyard')],signal:abort.signal,oracle:oracleSession});
+    receipt.artifact=certified.get(tip)??await verifyArtifact({root:delivered,sha:tip,seed:config.seed,python:config.oraclePython,oracleSource:context.oracleFile,oracleDigest:receipt.oracleDigest,scratch:join(directory,'artifact-scratch'),hidden:[install,repository.root,config.oracleDirectory,join(config.sourceRoot,'.mainworks')],signal:abort.signal,oracle:oracleSession});
     enforce();receipt.outcome='PASS';receipt.reason=fixture?'Controlled executor fixture passed isolated delivery and certification; this is not a real-agent rebuild.':'Independently verified CLI/API/UI built from the pushed final merge.';
     receipt.endedAt=new Date().toISOString();
   } catch(error) {
@@ -280,7 +280,7 @@ export async function execute(configInput:unknown,fixture?: (context:RunContext)
       try {await context.snapshot();}
       catch(error) {receipt.failures.push({at:new Date().toISOString(),component:'final-snapshot',head:null,reason:String(error),stack:failureStack(error)});receipt.outcome='FAIL';receipt.reason=String(error);}
       for(const file of ['reviews.json','producers.json']) {
-        try {receipt.runtimeReceipts.push({file,record:JSON.parse(await readFile(join(context.root,'.graphyard',file),'utf8'))});} catch(error:any) {if(error.code!=='ENOENT') receipt.runtimeReceipts.push({file,error:String(error)});}
+        try {receipt.runtimeReceipts.push({file,record:JSON.parse(await readFile(join(context.root,'.mainworks',file),'utf8'))});} catch(error:any) {if(error.code!=='ENOENT') receipt.runtimeReceipts.push({file,error:String(error)});}
       }
       if(master) {
         const {readEnvironmentLog}=await import('../../src/master/environments.js');
@@ -316,8 +316,8 @@ async function configureMaster(c:RunContext,source:MasterConfig,producers:{id:st
     environments:source.environments,operatorAgent:{id:'benchmark-master',credentialFile:join(c.install,'operator.token')},confinement:{maskPaths:[c.install,c.config.oracleDirectory,dirname(dirname(resolve(c.config.oraclePython))),c.config.sourceRoot,...(source.confinement?.maskPaths??[])]},
     run:{...source.run,intervalSeconds:5,worktreeRoot:join(c.directory,'worktrees'),launchConcurrency:c.config.mode==='team'?3:1,mergeWriter:{deployKeyFile:join(c.install,'unused-local-remote-key'),retrials:0}},
   });
-  await mkdir(join(c.root,'.graphyard'),{recursive:true});await mkdir(join(c.directory,'worktrees'),{recursive:true});
-  await atomicPrivateWrite(join(c.root,'.graphyard/master.json'),master);
+  await mkdir(join(c.root,'.mainworks'),{recursive:true});await mkdir(join(c.directory,'worktrees'),{recursive:true});
+  await atomicPrivateWrite(join(c.root,'.mainworks/master.json'),master);
   await writeFile(join(c.root,'BENCHMARK.md'),`Run ${c.config.id}: ${c.config.mode}. Do not alter CONTRACT.md or benchmark criteria.\n${c.config.mode==='single'?'Exactly one implementation session, no delegation.':'Use the eight existing component items; preserve at least three concurrent independent workers. Master coordinates and resolves integration failures, never implements.'}\nStop after two repairs per component. Frozen oracle outside implementation repositories.\n`);
   return master;
 }

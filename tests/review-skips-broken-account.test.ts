@@ -23,7 +23,7 @@ const fx = useProductReviewFixture('review-skips-broken', {
   headFiles: { 'feature.ts': 'export const flag = "held";\n' },
   browserTool: false,
   registry: false,
-  worktreeRoot: 'graphyard',
+  worktreeRoot: 'mainworks',
   criterionText: 'The flag reads held',
   proof: 'unit:works',
   file: 'feature.ts',

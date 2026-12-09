@@ -34,11 +34,11 @@ import { useTestStore } from './helpers/test-store.js';
 
 const repository = 'owner/seams';
 const admin: Principal = { id: 'human-operator', role: 'admin', sessionKind: 'human' };
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
-const master: Principal = { id: 'graphyard-master-seams-operator', role: 'operator-agent', scope: { repositories: [repository], workItems: ['*'] } };
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
+const master: Principal = { id: 'mainworks-master-seams-operator', role: 'operator-agent', scope: { repositories: [repository], workItems: ['*'] } };
 const credentials = [admin, coordinator].map(principal => ({ ...principal, token: `${principal.id}-token-${'s'.repeat(32)}` }));
 const tokenOf = (principal: Principal) => credentials.find(credential => credential.id === principal.id)!.token;
-const launcher = new URL('../bin/graphyard.mjs', import.meta.url).pathname;
+const launcher = new URL('../bin/mainworks.mjs', import.meta.url).pathname;
 const reviewer = 'review-claude-1';
 
 let store: Store, engine: Engine, url: string;
@@ -53,7 +53,7 @@ const seam = 'Code goes in src/merge-writer/trial-cache.ts.\nReuse src/child-run
 const create = (body: Record<string, unknown>) => apiOk(url, tokenOf(admin), 'work', { body: { reason: 'fixture', type: 'feature', criteria: [{ id: 'AC-1', text: 'Works', proofs: ['e2e:goal-seam-spec'] }], ...body } }) as Promise<Work>;
 const snapshot = async (view: string) => ((await apiOk(url, tokenOf(coordinator), `work-snapshot?view=${view}`)) as { work: Work[] }).work;
 const stored = async (id: string) => (await store.pool.query('SELECT document FROM work_items WHERE id=$1', [id])).rows[0].document as Work;
-const builderPrompt = (work: Work) => workerPrompt({ cliPath: launcher }, work, { principal: 'graphyard-claude-1' }, 1);
+const builderPrompt = (work: Work) => workerPrompt({ cliPath: launcher }, work, { principal: 'mainworks-claude-1' }, 1);
 const plane = (work: Work, head: string, base: string) => ({ head, baseTip: base, ...(work.goalSeam ? { seam: work.goalSeam } : {}) });
 const codeReview = (work: Work, head: string, base: string) => reviewPrompt({ repository, cliPath: launcher }, { key: work.key, pr: 1, sha: head, baseSha: base, policyRevision: work.policyRevision }, undefined, undefined, work.criteria, undefined, ['src/a.ts'], null, null, null, plane(work, head, base));
 const productReview = (work: Work, head: string, base: string) => reviewPrompt({ repository, cliPath: launcher }, { key: work.key, pr: 1, sha: head, baseSha: base, policyRevision: work.policyRevision }, undefined, undefined, work.criteria, undefined, ['web/a.tsx'], null, null, null, { ...plane(work, head, base), product: true, noApp: true });
@@ -66,7 +66,7 @@ test('e2e:goal-seam-spec — a goal\'s seam spec reaches the builder and reviewe
   assert.equal((await stored(first.id)).seam, seam, 'the seam is stored on the goal\'s first item');
 
   // Revising the seam on the goal's first item reaches every item of the goal on the next read.
-  const spec = `${seam}\nKeep the cache under .graphyard/trial-cache/.`;
+  const spec = `${seam}\nKeep the cache under .mainworks/trial-cache/.`;
   const current = await stored(first.id);
   await apiOk(url, tokenOf(admin), `work/${first.id}/requirements`, { body: { reason: 'tighten the seam', expectedPolicyRevision: current.policyRevision, criteria: current.criteria, dependencies: [], exclusiveResources: [], producerProofs: [], seam: spec } });
   assert.deepEqual((await snapshot('coordination')).filter(item => item.goal === goal).map(item => item.goalSeam), [spec, spec]);
@@ -116,13 +116,13 @@ test('e2e:goal-seam-spec — a goal\'s seam spec reaches the builder and reviewe
 
   // The loop's own launchers, over a master on a real repository bound to this control plane: the
   // launch registers on it and the verdict posts to it through the real routes.
-  await mkdir(join(process.cwd(), '.graphyard'), { recursive: true });
+  await mkdir(join(process.cwd(), '.mainworks'), { recursive: true });
   const checkout = await gitRepo({ label: 'goal-seam-master', files: { 'README.md': 'Seam spec.\n' } });
   checkout.git('remote', 'add', 'origin', `https://github.com/${repository}.git`);
   const { root, git, token } = await installedMaster('goal-seam-master', {
     root: checkout.root,
     fetcher: (async () => new Response(JSON.stringify({ actor: coordinator, repository, baseBranch: 'main', githubAppId: 1234 }))) as typeof fetch,
-    input: { url, token: tokenOf(coordinator), herdrWorkspace: 'wE', run: { worktreeRoot: await temporaryDirectory('goal-seam-checkouts', join(process.cwd(), '.graphyard')) } },
+    input: { url, token: tokenOf(coordinator), herdrWorkspace: 'wE', run: { worktreeRoot: await temporaryDirectory('goal-seam-checkouts', join(process.cwd(), '.mainworks')) } },
   });
   await saveReviewerProfile(root, { name: 'reviewer-claude', agentName: reviewer, kind: 'claude', agentArgs: ['--setting-sources', 'user'] });
   const fleet = (role: 'worker' | 'reviewer', runtime: string) => registryFixture(hostname(), [runtime], [role]).probe;
@@ -137,7 +137,7 @@ test('e2e:goal-seam-spec — a goal\'s seam spec reaches the builder and reviewe
   const requests: string[] = [];
   for (const created of [first, plain]) {
     const item = await itemOf(created), worker = recordedRuns();
-    const profile: WorkerProfile = { name: 'builder', principal: 'graphyard-claude-1', agentName: `builder-${item.key.toLowerCase()}`, mode: 'launch', kind: 'opencode', credentialFile: await token('worker'), agentArgs: [], approvals: 'auto', environment: {} };
+    const profile: WorkerProfile = { name: 'builder', principal: 'mainworks-claude-1', agentName: `builder-${item.key.toLowerCase()}`, mode: 'launch', kind: 'opencode', credentialFile: await token('worker'), agentArgs: [], approvals: 'auto', environment: {} };
     await dispatchWork(root, item, profile, { allWork: await snapshot('coordination'), prepare: async () => ({ epoch: 4, path: join(root, 'assigned'), base: 'c'.repeat(40) }), release: async () => {}, headless: worker.exec, probe: fleet('worker', 'opencode') });
     requests.push(worker.runs[0]!.request);
   }
@@ -154,10 +154,10 @@ test('e2e:goal-seam-spec — a goal\'s seam spec reaches the builder and reviewe
   git('add', '-A'); git('commit', '-qm', 'head'); const head = git('rev-parse', 'HEAD'); git('checkout', '-q', base);
   git('update-ref', 'refs/remotes/origin/main', base);
   const submitted = async (item: Work, pr: number) => {
-    const candidate = { sha: head, baseSha: base, pr, branch: `graphyard/${item.key.toLowerCase()}-1`, author: 'graphyard-claude-1' };
+    const candidate = { sha: head, baseSha: base, pr, branch: `mainworks/${item.key.toLowerCase()}-1`, author: 'mainworks-claude-1' };
     await store.pool.query('UPDATE work_items SET document = document || $2::jsonb WHERE id=$1', [item.id, JSON.stringify({
-      stage: 'review', ready: true, epoch: 1, candidate, submission: { epoch: 1, pr }, implementers: ['graphyard-claude-1'],
-      workspaces: [{ host: 'h', path: '/w', branch: candidate.branch, epoch: 1, owner: 'graphyard-claude-1' }],
+      stage: 'review', ready: true, epoch: 1, candidate, submission: { epoch: 1, pr }, implementers: ['mainworks-claude-1'],
+      workspaces: [{ host: 'h', path: '/w', branch: candidate.branch, epoch: 1, owner: 'mainworks-claude-1' }],
       observation: observationFixture(candidate, { source: 'control-plane', protected: false, files: ['src/store/pools.ts'], scopeFiles: [{ path: 'src/store/pools.ts', status: 'added', sha: head, additions: 1, deletions: 0, binary: false }] }) })]);
     return itemOf(item);
   };

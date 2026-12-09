@@ -21,7 +21,7 @@ function busy(agentName: string) {
 }
 
 function loop() {
-  const config = dispatchMasterConfig({ credentialFile: '/srv/graphyard/coordinator.token', cliPath: '/srv/graphyard/bin/graphyard.mjs', hostId: 'host', workers: profiles });
+  const config = dispatchMasterConfig({ credentialFile: '/srv/mainworks/coordinator.token', cliPath: '/srv/mainworks/bin/mainworks.mjs', hostId: 'host', workers: profiles });
   const state = emptyDaemonState(config), dispatched: string[] = [];
   const effects = daemonEffectsFixture({
     herdr: () => ({ agents: [], available: true }),

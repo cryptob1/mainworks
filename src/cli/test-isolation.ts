@@ -1,3 +1,4 @@
+import { legacyPrefix } from '../../bin/legacy-names.mjs';
 
 import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readlinkSync, realpathSync } from 'node:fs';
@@ -13,14 +14,14 @@ import { bwrapOnPath } from '../master/confinement.js';
  * session that runs it (GY-174). A worker, producer or master session carries its own Mainworks
  * and Herdr credentials in its environment; the project's own tests must never see them, or the CLI
  * credential tests read the session's token instead of the one they set. Each runner owns one
- * Postgres on `GRAPHYARD_TEST_PORT`, so two runs on one host must not share a base.
+ * Postgres on `MAINWORKS_TEST_PORT`, so two runs on one host must not share a base.
  *
  * `npm test` (tests/helpers/run-tests.ts), `mainworks verify` and the proof runners all start the
  * suite through `isolatedTestEnvironment` with a port window `reserveTestPorts` holds for the run.
  */
 
-/** Harness controls a caller sets on purpose for the suite; every other GRAPHYARD_* and HERDR_* variable is withheld. */
-const passedTestControls = ['GRAPHYARD_TIMING_RECORD', 'GRAPHYARD_TIMING_BASELINE_RECORDING'] as const;
+/** Harness controls a caller sets on purpose for the suite; every other MAINWORKS_* and HERDR_* variable is withheld. */
+const passedTestControls = ['MAINWORKS_TIMING_RECORD', 'MAINWORKS_TIMING_BASELINE_RECORDING'] as const;
 /** The first base tried when nothing is reserved; the historical fixed base, so a lone run keeps its ports. */
 const defaultTestPortBase = 15438;
 /** One shared Postgres port and the sentinel that reserves it. */
@@ -30,20 +31,20 @@ const highestBase = 60_000;
 /**
  * The environment the project's tests run under: the caller's, without NODE_TEST_CONTEXT (which a
  * surrounding test runner sets and which turns a child's TAP stream off) and without any
- * GRAPHYARD_* or HERDR_* variable the runner did not set itself — `set` is what it does set.
+ * MAINWORKS_* or HERDR_* variable the runner did not set itself — `set` is what it does set.
  */
 export function isolatedTestEnvironment(environment: NodeJS.ProcessEnv = process.env, set: Record<string, string> = {}): Record<string, string> {
   const kept = Object.entries(environment).filter((entry): entry is [string, string] => {
     const [name, value] = entry;
     if (value === undefined || name === 'NODE_TEST_CONTEXT') return false;
-    return !/^(GRAPHYARD_|MAINWORKS_|HERDR_)/.test(name) || (passedTestControls as readonly string[]).includes(name.replace(/^MAINWORKS_/, 'GRAPHYARD_'));
+    return !new RegExp(`^(${legacyPrefix}_|MAINWORKS_|HERDR_)`).test(name) || (passedTestControls as readonly string[]).includes(name.replace(new RegExp(`^${legacyPrefix}_`), 'MAINWORKS_'));
   });
   return { ...Object.fromEntries(kept), ...set };
 }
 
 /** The base port of the runner's shared temporary Postgres cluster. */
 export function testPortEnvironment(base: number): Record<string, string> {
-  return { GRAPHYARD_TEST_PORT: String(base) };
+  return { MAINWORKS_TEST_PORT: String(base) };
 }
 
 /** The port one run's shared Postgres cluster sits on: the Node run's own base, or one window above the browser run's port. */
@@ -51,7 +52,7 @@ export const sharedClusterPort = (base: number, browser?: boolean) => browser ? 
 
 /**
  * The variables one suite run hands its children (GY-3356): both suites name the run's one shared
- * Postgres cluster through GRAPHYARD_TEST_DATABASE_URL. The Node suite always did; the browser
+ * Postgres cluster through MAINWORKS_TEST_DATABASE_URL. The Node suite always did; the browser
  * suite booted one cluster per worker process instead, so every database-backed browser spec — 24
  * of them, headless-workers among it — spent its own test budget copying the template and starting
  * Postgres, the part of its boot that scales worst on a loaded host. On 15 November 2026 that blew
@@ -63,9 +64,9 @@ export const sharedClusterPort = (base: number, browser?: boolean) => browser ? 
 export function suiteRunEnvironment(input: { browser?: boolean; browserPort: number; clusterPort: number; clusterUrl: string; dataHome: string; tmpRoot?: string | null }): Record<string, string> {
   return {
     ...(input.browser
-      ? { GRAPHYARD_BROWSER_PORT: String(input.browserPort), GRAPHYARD_TEST_DATABASE_URL: input.clusterUrl }
-      : { ...testPortEnvironment(input.clusterPort), GRAPHYARD_TEST_DATABASE_URL: input.clusterUrl, [hostMemoryVariable]: 'unreadable' }),
-    GRAPHYARD_DATA_HOME: input.dataHome,
+      ? { MAINWORKS_BROWSER_PORT: String(input.browserPort), MAINWORKS_TEST_DATABASE_URL: input.clusterUrl }
+      : { ...testPortEnvironment(input.clusterPort), MAINWORKS_TEST_DATABASE_URL: input.clusterUrl, [hostMemoryVariable]: 'unreadable' }),
+    MAINWORKS_DATA_HOME: input.dataHome,
     ...(input.tmpRoot ? { TMPDIR: input.tmpRoot, TMP: input.tmpRoot, TEMP: input.tmpRoot } : {}),
   };
 }
@@ -181,10 +182,10 @@ export function npmCiEnvironment(env: NodeJS.ProcessEnv = process.env): NodeJS.P
 /**
  * The install runs the checkout's lifecycle scripts and its dependencies' outside any agent
  * sandbox, before a session starts, so it inherits none of the launcher's authority: no Mainworks
- * or Herdr variable (GRAPHYARD_TOKEN_FILE and every other credential or control among them) and no
+ * or Herdr variable (MAINWORKS_TOKEN_FILE and every other credential or control among them) and no
  * GitHub token. npm's own registry settings stay: they are what the install needs.
  */
-const withheldFromInstall = /^(GRAPHYARD_|MAINWORKS_|HERDR_|GH_TOKEN$|GITHUB_TOKEN$|GH_ENTERPRISE_TOKEN$|GITHUB_ENTERPRISE_TOKEN$)/;
+const withheldFromInstall = new RegExp(`^(${legacyPrefix}_|MAINWORKS_|HERDR_|GH_TOKEN$|GITHUB_TOKEN$|GH_ENTERPRISE_TOKEN$|GITHUB_ENTERPRISE_TOKEN$)`);
 
 /** Whether `path` is `parent` or lies inside it. */
 const within = (path: string, parent: string) => { const from = relative(parent, path); return from !== '..' && !from.startsWith('../') && !isAbsolute(from); };
@@ -208,7 +209,7 @@ export interface ContainedInstall { command: string; args: string[] }
  * The install `argv` (npm ci, or pnpm's frozen install) for a checkout whose lifecycle scripts must not reach this host's authority. The
  * install runs the checkout's scripts and its dependencies' as the caller's user, outside any agent
  * sandbox, and an environment without the launcher's variables is not enough: the scripts could
- * open ~/.config/graphyard/<install>/tokens/*.token, a GitHub CLI login or an SSH key by path,
+ * open ~/.config/mainworks/<install>/tokens/*.token, a GitHub CLI login or an SSH key by path,
  * rewrite the coordinator checkout (or the trusted harness) that later runs with credentials, read
  * another process's credentials through /proc/<pid>/root or /proc/<pid>/environ, or leave a process
  * behind that changes files after the install was judged. So npm runs under bubblewrap with:

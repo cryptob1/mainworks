@@ -31,10 +31,10 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 const HOST = 'machine-a';
 const clock = Date.parse('2026-10-24T07:00:00Z'); // 00:00 in America/Los_Angeles (PDT, UTC-7)
 const iso = (at: number) => new Date(at).toISOString();
-const MASTER = 'graphyard-master-project';
+const MASTER = 'mainworks-master-project';
 const limitScreen = `✻ You've hit your session limit · resets 1:30am (America/Los_Angeles)`;
 
-const config = async () => (await loopConfigWithToken('master-limit-pinned', { cliPath: '/bin/graphyard' })).config;
+const config = async () => (await loopConfigWithToken('master-limit-pinned', { cliPath: '/bin/mainworks' })).config;
 
 // The fixture of tests/master-session-limit.test.ts, as that file's failover tests drive it.
 /** The control plane's registry, in memory: a master role on claude-c and codex, concurrency 1, with the live session the spent pane runs under. */
@@ -90,7 +90,7 @@ test('unit:master-session-limit-pinned — a failed live check that another shar
   const preload = fileURLToPath(new URL('./helpers/file-host-accounts.cjs', import.meta.url)), load = createRequire(import.meta.url);
   // What the runner hands a test file: the run's one host-accounts directory, not yet the file's own.
   const suite = join(await temporaryDirectory('master-limit-pinned-host'), 'host-accounts');
-  const restore = patchEnv({ NODE_TEST_CONTEXT: 'child-v8', [hostAccountsVariable]: suite, GRAPHYARD_HOST_ACCOUNTS_FILE: undefined }, t);
+  const restore = patchEnv({ NODE_TEST_CONTEXT: 'child-v8', [hostAccountsVariable]: suite, MAINWORKS_HOST_ACCOUNTS_FILE: undefined }, t);
   const isolated = () => { delete load.cache[load.resolve(preload)]; load(preload); return process.env[hostAccountsVariable]!; };
   const { client } = registryFixture(), document = await client.document();
   const codex = document.accounts.find(account => account.name === 'codex')!, codexHome = localLoginHome('codex', codex.credential.home, homedir())!;
@@ -101,7 +101,7 @@ test('unit:master-session-limit-pinned — a failed live check that another shar
     assert.equal(failed.state, 'exhausted');
     assert.ok(hostAccountCheck(codexHome), 'the other file left its failed check in its directory');
     // tests/master-session-limit.test.ts then runs in its own container, with the same pid.
-    patchEnv({ [hostAccountsVariable]: suite, GRAPHYARD_HOST_ACCOUNTS_FILE: undefined });
+    patchEnv({ [hostAccountsVariable]: suite, MAINWORKS_HOST_ACCOUNTS_FILE: undefined });
     const own = isolated();
     assert.notEqual(own, other, 'a file of another container with the same pid keeps a different directory');
     assert.equal(hostAccountCheck(codexHome), null, 'the other file\'s failed check is not in this file\'s directory');

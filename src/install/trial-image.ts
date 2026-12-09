@@ -4,9 +4,10 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { publishedSourceImages, type AdapterContext } from './adapters.js';
 import type { PlanAction } from './types.js';
-import { legacyTrialContainerImage, pulledTrialImageFile, trialContainerImage, trialImage } from '../merge-writer/trial-container.js';
+import { pulledTrialImageFile, trialContainerImage, trialImage } from '../merge-writer/trial-container.js';
 import { localTransport, shellQuote, type Transport } from './transport.js';
-import { appArmorEnabled, trialAppArmorLoadCommand, trialAppArmorProfile, trialAppArmorProfilePath, trialAppArmorProfileText } from '../merge-writer/trial-apparmor.js';
+import { appArmorEnabled, formerTrialAppArmorProfile, trialAppArmorLoadCommand, trialAppArmorProfile, trialAppArmorProfilePath, trialAppArmorProfileText, trialAppArmorProfileFile } from '../merge-writer/trial-apparmor.js';
+import { migrateTrialImage } from './old-name-migration.js';
 import { setting } from '../setting.js';
 import { timedPull } from './image-pulls.js';
 import { retryImagePipe } from './image-build.js';
@@ -130,6 +131,8 @@ export const provisionTrialImage = async (ctx: Pick<AdapterContext, 'transport' 
       await ctx.transport.exec('docker', ['image', 'rm', '-f', trialContainerImage], { allowFailure: true });
     }
   }
+  // GY-5025: a host from before the rename holds this image under its former name; where the new one is absent, it is moved to the new name with the new trial paths, not built again. An image built from other inputs is built again, as before.
+  if (!await trialImageUsable(ctx.transport, trialContainerImage) && await migrateTrialImage(ctx.transport, []) && await trialImageUsable(ctx.transport, trialContainerImage)) return;
   if ((await ctx.transport.exec('docker', ['buildx', 'inspect', trialBuilder], { allowFailure: true })).code !== 0) await ctx.transport.exec('docker', trialBuilderCreateArgs);
   // GY-4117: --load streams an OCI export straight into Docker's containerd importer.
   // An importer/ingest failure closes that pipe and hides its diagnostic behind BuildKit's
@@ -153,10 +156,17 @@ export const provisionTrialImage = async (ctx: Pick<AdapterContext, 'transport' 
 }, { holder: 'a trial image build', beside: besideWarmImageSend });
 /** GY-3339/GY-4521: on an AppArmor host, the profile trial containers run under (merge-writer/trial-apparmor.ts); none elsewhere or when already installed with the same content. */
 const installedTrialAppArmor = () => {
-  try { return readFileSync(setting('APPARMOR_PROFILE_FILE') || trialAppArmorProfilePath, 'utf8'); } catch { return null; }
+  // GY-5025: this release's profile file, else the one an install under the former name loaded: the same rules, which trial containers there run under.
+  for (const file of [trialAppArmorProfileFile(), trialAppArmorProfileFile(formerTrialAppArmorProfile)]) {
+    try { return readFileSync(file, 'utf8'); } catch { /* not installed under this name */ }
+  }
+  return null;
 };
+/** What a profile lets trial containers do, apart from its own name and comments: the former release's profile holds the same. */
+const profileRules = (text: string) => text.replace(/^\s*#.*$/gm, '').replace(/^profile \S+/m, 'profile').replace(/\s+/g, ' ').trim();
+const upToDate = (installed: string | null) => installed !== null && profileRules(installed) === profileRules(trialAppArmorProfileText);
 export const trialAppArmorPlan = (enabled = appArmorEnabled(), installed: () => string | null = installedTrialAppArmor): PlanAction[] =>
-  enabled && installed() !== trialAppArmorProfileText ? [{
+  enabled && !upToDate(installed()) ? [{
     id: 'provider.trial-apparmor', target: 'provider', state: 'update', command: trialAppArmorLoadCommand,
     title: `Load the AppArmor profile ${trialAppArmorProfile} (flags=(unconfined) with userns) at ${trialAppArmorProfilePath}, loaded again on boot, so merge-trial tests can start nested sandboxes; other containers keep docker-default`,
   }] : [];
@@ -164,7 +174,7 @@ export const provisionTrialAppArmor = async (ctx: AdapterContext, enabled = appA
   if (!enabled) return;
   // Already written (and, with -W, loaded again on every boot) by an earlier install: a non-root
   // install, which has no sudo, finds it in place and has nothing to do.
-  if (installed() === trialAppArmorProfileText) return;
+  if (upToDate(installed())) return;
   try {
     await ctx.transport.exec('sudo', ['-n', 'tee', trialAppArmorProfilePath], { input: trialAppArmorProfileText });
     await ctx.transport.exec('sudo', ['-n', 'apparmor_parser', '-r', '-W', trialAppArmorProfilePath]);
@@ -189,10 +199,8 @@ export function ensureTrialImage(root = fileURLToPath(new URL('../..', import.me
       if (await trialImageUsable(transport, image)) return;
       // GY-4160: a tag that inspects but cannot start a container is untagged, so it is provisioned again.
       await transport.exec('docker', ['image', 'rm', '-f', image], { allowFailure: true });
-      // GY-3594: a host from before the rename holds the same image under its old name.
-      if (image === trialContainerImage
-        && await trialImageUsable(transport, legacyTrialContainerImage)
-        && (await transport.exec('docker', ['tag', legacyTrialContainerImage, image], { allowFailure: true })).code === 0) return;
+      // GY-5025: a host from before the rename holds this image under its former name: it takes the new name and the new trial paths there, and nothing is built.
+      if (image === trialContainerImage && await migrateTrialImage(transport, []) && await trialImageUsable(transport, image)) return;
       try { await provisionTrialImage({ sourceRoot: root, transport }, publishedSourceImages(root)?.trial ?? null); }
       catch (error) { throw new Error(`${trialImageMissingPrefix}${image} is missing on this host and could not be provisioned: ${error instanceof Error ? error.message : String(error)}`); }
     }, { holder: 'a trial image build', beside: besideWarmImageSend });

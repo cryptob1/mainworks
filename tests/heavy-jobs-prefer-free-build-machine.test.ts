@@ -34,7 +34,7 @@ const held: { release: () => void }[] = [];
 before(async () => {
   slots = join(await temporaryDirectory('heavy-jobs-prefer-free-build-machine'), 'heavy-jobs');
   mkdirSync(slots, { recursive: true });
-  restore = patchEnv({ [slotsDirectoryVariable]: slots, GRAPHYARD_VERIFICATION_POLL_MS: '15' });
+  restore = patchEnv({ [slotsDirectoryVariable]: slots, MAINWORKS_VERIFICATION_POLL_MS: '15' });
   writeMachines(slots, machines(65));
   // The 04:08Z holders on omarchypc-compute: GY-4652, GY-4763 and GY-4789 merge trials and two builder trial checks.
   for (const label of [testMergeLabel('GY-4652'), testMergeLabel('GY-4763'), testMergeLabel('GY-4789'), 'builder trial check GY-4945', 'builder trial check GY-4944']) {
@@ -111,7 +111,7 @@ test('integration:heavy-jobs-prefer-free-build-machine — a base reproduction o
   writeMachines(reproduceSlots, [{ name: 'lead-box', local: true, away: false, cores: 6, busy: 12, celsius: 50 }, { name: 'gy-compute@host-a', away: false, cores: 6, busy: 0, celsius: 50 }]);
   const files = ['tests/a.test.ts', 'tests/local-docker.test.ts'];
   const repo = await shardRepository('heavy-jobs-reproduce', [], {
-    'graphyard.json': JSON.stringify({ delivery: { mergeGate: { perCandidate: [], preMerge: [{ check: 'test', command: 'sh scripts/tests.mjs', source: 'script', reason: 'fixture', selection: { command: 'sh scripts/select.mjs', pattern: '^tests/[\\w./-]+\\.test\\.ts$' } }] } } }),
+    'mainworks.json': JSON.stringify({ delivery: { mergeGate: { perCandidate: [], preMerge: [{ check: 'test', command: 'sh scripts/tests.mjs', source: 'script', reason: 'fixture', selection: { command: 'sh scripts/select.mjs', pattern: '^tests/[\\w./-]+\\.test\\.ts$' } }] } } }),
     'scripts/select.mjs': `printf ${JSON.stringify(`${files.join('\\n')}\\n`)}\n`,
     'scripts/tests.mjs': `#!/bin/sh
 files_from=; durations=
@@ -135,7 +135,7 @@ done < "$files_from"
   });
   const head = await commitFile(repo.root, 'tests/a.test.ts', '// head\ntest("a", () => equal(2, 2));\n');
   const run: ChildRun = async (command, args, options) => {
-    const env = { ...process.env, ...options?.env, PATH: `${fixture.bin}:${process.env.PATH}`, ...(command === 'sh' ? { GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' } : {}) };
+    const env = { ...process.env, ...options?.env, PATH: `${fixture.bin}:${process.env.PATH}`, ...(command === 'sh' ? { MAINWORKS_PROBE_SAMPLE_SECONDS: '0' } : {}) };
     if (command === 'npm') return '';
     if ((command === 'node' || command === 'sh') && args[0] === 'scripts/select.mjs') return files.join('\n');
     if ((command === 'node' || command === 'sh') && args[0] === 'scripts/tests.mjs') return defaultChildRun('sh', args, { ...options, env, wrapper: undefined });
@@ -144,7 +144,7 @@ done < "$files_from"
   const read = async (named: readonly string[]) => (await readShardHosts(['gy-compute@host-a', ...named.filter(name => name !== 'gy-compute@host-a')], run, 6))
     .map(reading => ({ ...reading, cores: 6, busy: 0, steal: 0, celsius: 50, away: false }));
   const base = await temporaryDirectory('heavy-jobs-reproduce-base');
-  const restoreImage = patchEnv({ GRAPHYARD_TRIAL_IMAGE: image });
+  const restoreImage = patchEnv({ MAINWORKS_TRIAL_IMAGE: image });
   try {
     const verdict = await runTrial(trialOptionsFixture({
       root: repo.root, base, mergeSha: repo.sha, key: 'GY-4763', run, cores: 6, secretScan: false, rerun: true,

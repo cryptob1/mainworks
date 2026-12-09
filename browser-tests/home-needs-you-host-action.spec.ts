@@ -10,7 +10,7 @@ const at = (ago: number) => new Date(Date.now() - ago).toISOString();
 const work = [{ dependencies: [], scenarioRequirements: [], id: 'fixture-GY-1', key: 'GY-1', title: 'Earlier change', description: 'Earlier change', type: 'feature', priority: 2,
   stage: 'done', stageEnteredAt: at(hour), createdAt: at(2 * hour), ready: true, policy: { review: true, checks: ['test'] }, policyRevision: 1, revision: 1, violations: [], workspaces: [], criteria: [], evidence: [], gates: [], sessions: [], lease: null,
   delivery: { mergedAt: at(hour), mergeSha: 'a'.repeat(40) } }];
-const old = (host: string) => ({ host, away: true, update: true, since: at(hour), at: at(60_000), reason: `${host}'s graphyard-host-shim is older than this release` });
+const old = (host: string) => ({ host, away: true, update: true, since: at(hour), at: at(60_000), reason: `${host}'s mainworks-host-shim is older than this release` });
 let hosts: unknown[] = [];
 
 const noSideScroll = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);

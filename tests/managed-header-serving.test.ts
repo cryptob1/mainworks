@@ -31,17 +31,17 @@ const commit = async (what: string) => {
   return git(root, 'rev-parse', 'HEAD');
 };
 const writeDeploy = async (record: Record<string, unknown>) => {
-  await mkdir(join(root, '.graphyard'), { recursive: true });
+  await mkdir(join(root, '.mainworks'), { recursive: true });
   await writeFile(deployRecordPath(root), JSON.stringify({ failed: null, reason: null, ...record }));
 };
 
 // The control plane's own build identity, which is never the managed repository's serving commit.
-useTestStore('managed-header-serving', { repository: game, credentials: [{ ...operator, token: tokens.get(operator.id)! }], serverOptions: { env: { GRAPHYARD_BUILD_SHA: plane } } }, async ctx => {
+useTestStore('managed-header-serving', { repository: game, credentials: [{ ...operator, token: tokens.get(operator.id)! }], serverOptions: { env: { MAINWORKS_BUILD_SHA: plane } } }, async ctx => {
   // The shared checkout the header reads main's tip and the deploy record from.
   ({ root } = await gitRepo({ label: 'managed-header-root', files: { 'game.txt': 'the game\n' }, message: 'the game' }));
   tipB = await commit('second');
   main = await commit('third');
-  restoreEnv = patchEnv({ GRAPHYARD_REPOSITORY_ROOT: root });
+  restoreEnv = patchEnv({ MAINWORKS_REPOSITORY_ROOT: root });
   ({ url } = ctx);
 });
 after(() => restoreEnv?.());
@@ -66,7 +66,7 @@ test('unit:managed-header-names-repository-serving — a managed install\'s head
   assert.ok(!serving.includes(plane.slice(0, 8)), 'the control plane\'s own commit is never named');
 
   // A record naming the control plane's own repository is not this repository's deploy (GY-2955).
-  await writeDeploy({ tip: plane, at: new Date().toISOString(), repository: 'cryptob1/graphyard' });
+  await writeDeploy({ tip: plane, at: new Date().toISOString(), repository: 'cryptob1/mainworks' });
   const foreign = await api('status');
   assert.equal(foreign.deploy.configured, false);
   assert.ok(!line(foreign).includes(plane.slice(0, 8)), 'the control plane\'s deploy record never serves the managed repository\'s header');

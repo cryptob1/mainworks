@@ -49,7 +49,7 @@ useTestStore('soak-control-plane-observation', {}, async ctx => {
 /** An item claimed by the worker on its own linked worktree, with one commit there. */
 async function claimed(n: number, file = `src/item-${n}.ts`) {
   let w = await lifecycle(engine, operator, { type: 'chore',  title: `Observed ${n}`, criteria: [{ id: 'AC-1', text: 'Behaves', proofs: ['integration:claim-safety', 'e2e:fixture'] }] }, { claim: worker, pull: true });
-  const branch = `graphyard/gy-${n}-1`, worktree = join(checkout, '.graphyard', 'worktrees', `GY-${n}-1`);
+  const branch = `mainworks/gy-${n}-1`, worktree = join(checkout, '.mainworks', 'worktrees', `GY-${n}-1`);
   git(checkout, 'worktree', 'add', '-q', '-b', branch, worktree, 'refs/remotes/origin/main');
   const head = await commit(worktree, file, `export const item = ${n};\n`, `item ${n}`);
   w = await engine.execute(worker, 'workspace', w.id, { epoch: 1, host: 'test', path: worktree, branch }, randomUUID());
@@ -136,7 +136,7 @@ test('soak:control-plane-observation — the App-less observation job, run acros
 
   // The claim race: a submission between the pre-claim fleet read and the claim creates the candidate and wakes the job claimed.
   // The claimed item is judged as it stands after the claim, so that job is observed, never dropped on the stale snapshot.
-  const racedHead = git(join(checkout, '.graphyard', 'worktrees', 'GY-4-1'), 'rev-parse', 'HEAD');
+  const racedHead = git(join(checkout, '.mainworks', 'worktrees', 'GY-4-1'), 'rev-parse', 'HEAD');
   await store.pool.query('UPDATE jobs SET available_at=now() - interval \'1 hour\' WHERE work_id=$1', [pending.w.id]);
   await store.pool.query(`UPDATE jobs SET available_at=now() + interval '1 hour' WHERE work_id<>$1`, [pending.w.id]);
   const observationWork = store.observationWork.bind(store);

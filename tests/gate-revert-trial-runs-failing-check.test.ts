@@ -22,7 +22,7 @@ import { workFixture } from './helpers/work-fixture.js';
 // revert trial now runs only the build and the failing check; the next batch run verifies the
 // reverted tip in full.
 
-const smoke = 'e2e:smoke', featureMap = 'e2e:graphyard-feature-map';
+const smoke = 'e2e:smoke', featureMap = 'e2e:mainworks-feature-map';
 const smokeCase = JSON.stringify({
   id: 'smoke', title: 'Home responds', target: 'any', required: true,
   steps: [{ kind: 'http', method: 'GET', path: '/', status: 200 }],
@@ -79,7 +79,7 @@ interface GateRun { commit: string; proofs: string[] }
 async function revertWorld(t: TestContext, label: string, options: WorldOptions = {}) {
   const baseFiles: Record<string, string> = {
     'package.json': JSON.stringify({ name: label, type: 'module', scripts: { build: 'node -e 0', test: 'node -e 0', 'test:browser': 'node -e 0' } }),
-    'graphyard.json': policy(options.addsSmokeCase ? [] : ['smoke'], options.plainTestCheck),
+    'mainworks.json': policy(options.addsSmokeCase ? [] : ['smoke'], options.plainTestCheck),
     'web/app.ts': 'export const app = 1;\n',
     'src/core.ts': 'export const core = 1;\n',
     'browser-tests/home.spec.ts': '// home.spec.ts\n',
@@ -97,7 +97,7 @@ async function revertWorld(t: TestContext, label: string, options: WorldOptions 
   await put('src/core.ts', 'export const core = 2;\n');
   for (const file of manyTestFiles) await put(file, `// ${file} v2\n`);
   if (options.addsTestFile) await put(options.addsTestFile, `// ${options.addsTestFile}\n`);
-  if (options.addsSmokeCase) { await put('e2e/cases/smoke.json', smokeCase); await put('graphyard.json', policy(['smoke'], options.plainTestCheck)); }
+  if (options.addsSmokeCase) { await put('e2e/cases/smoke.json', smokeCase); await put('mainworks.json', policy(['smoke'], options.plainTestCheck)); }
   git(yard.pusher, 'add', '.');
   git(yard.pusher, 'commit', '-q', '-m', 'GY-2: large change');
   git(yard.pusher, 'checkout', '-q', 'main');
@@ -107,7 +107,7 @@ async function revertWorld(t: TestContext, label: string, options: WorldOptions 
   git(yard.coordinator, 'fetch', '-q', 'origin', 'main');
 
   const work: Work[] = ['GY-1', 'GY-2'].map(key => workFixture({ key, title: key, criteria: [{ id: 'AC-1', text: 'works', proofs: [`unit:${key.toLowerCase()}`] }], mergeLedger: null }));
-  const state = daemonStateSchema.parse({ version: 1, url: 'https://graphyard.example', repository: yard.repository });
+  const state = daemonStateSchema.parse({ version: 1, url: 'https://mainworks.example', repository: yard.repository });
   const revertObs: RevertObservation = { items: [], builds: 0, selectorCalls: [], testRuns: [], browserRuns: 0, e2eRuns: [] };
   const gateRuns: GateRun[] = [];
   /** The trial a child belongs to: the gate's own or the revert's. */

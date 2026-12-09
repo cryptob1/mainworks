@@ -19,7 +19,7 @@ async function write(root: string, files: Record<string, string>) {
 async function repository(label: string, base: Record<string, string>, change: Record<string, string>) {
   const { root } = await gitRepo({ root: join(await temporaryDirectory(label), 'work'), files: base });
   git(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
-  git(root, 'checkout', '-q', '-b', 'graphyard/gy-1-1');
+  git(root, 'checkout', '-q', '-b', 'mainworks/gy-1-1');
   await write(root, change);
   git(root, 'add', '.'); git(root, 'commit', '-q', '-m', 'change');
   return root;
@@ -34,8 +34,8 @@ test('unit:verify-base-exercise-followups — the base tree lives in the worktre
   const root = await guard();
   const record = await verifyWorkingTree({ key: 'GY-1', criteria: [{ id: 'AC-1', proofs: ['unit:sum-preserved'] }] }, root);
   assert.equal(record.ran[0].exercise?.result, 'pass', 'the base run was made');
-  // The scratch tree was under .graphyard/verify and is gone; only the record remains.
-  assert.deepEqual(readdirSync(join(root, '.graphyard', 'verify')), ['GY-1.json']);
+  // The scratch tree was under .mainworks/verify and is gone; only the record remains.
+  assert.deepEqual(readdirSync(join(root, '.mainworks', 'verify')), ['GY-1.json']);
 
   // No base to measure from: recorded, not dropped.
   const unresolved = await verifyWorkingTree({ key: 'GY-1', criteria: [{ id: 'AC-1', proofs: ['unit:sum-preserved'] }] }, root, undefined, { baseBranch: 'absent' });
@@ -48,7 +48,7 @@ test('unit:verify-base-exercise-followups — the base tree lives in the worktre
   // A base tree with nowhere to go yields its reason, not null.
   const blocked = await guard();
   const base = git(blocked, 'rev-parse', 'refs/remotes/origin/main');
-  await writeFile(join(blocked, '.graphyard'), 'not a directory');
+  await writeFile(join(blocked, '.mainworks'), 'not a directory');
   const broken = await baseTree(blocked, base);
   assert.equal(broken?.tree, null);
   assert.match(broken?.reason ?? '', /no scratch directory for the base tree/);
@@ -83,7 +83,7 @@ test('unit:verify-base-exercise-followups — an abnormal base run is recorded a
   assert.equal(failing.ran[1].result, 'fail');
   assert.equal(failing.ran[0].exercise?.result, 'indeterminate');
   assert.match(failing.ran[0].exercise?.reason ?? '', /unit:always-fails failed on HEAD/);
-  assert.ok(!existsSync(join(root, '.graphyard', 'verify', 'tree')));
+  assert.ok(!existsSync(join(root, '.mainworks', 'verify', 'tree')));
 });
 
 test('unit:verify-base-exercise-followups — nested tests and fixtures are test-side, sources are not', () => {

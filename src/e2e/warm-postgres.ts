@@ -2,7 +2,7 @@
 // trial's E2E serve. Measured cold, a cluster on a disk-backed tmpdir spent 4–8 s in initdb and
 // 3–7 s in its shutdown checkpoint, both fsync, beside about 0.1 s migrating the schema. So one
 // template cluster is built per schema generation, digest and Postgres build under the tmpdir — fsync off, its
-// `graphyard_template` database migrated — and each disposable cluster is a copy of that directory.
+// `mainworks_template` database migrated — and each disposable cluster is a copy of that directory.
 // A DDL change is a new digest, so the next copy builds its template afresh; a template another
 // digest left is removed once it is an hour old. Only throwaway clusters use it: fsync off loses
 // nothing a process crash can lose, only what an operating-system crash would.
@@ -21,9 +21,9 @@ import { setting } from '../setting.js';
 import { currentSchemaCode, runStartupMigration, schemaGenerationDigest, type SchemaCode } from '../store/migration-locks.js';
 
 /** The role and password every warm cluster carries, as the suite's clusters always have. */
-export const warmUser = 'graphyard', warmPassword = 'testing-only';
+export const warmUser = 'mainworks', warmPassword = 'testing-only';
 /** The migrated database each warm cluster holds, for `CREATE DATABASE ... TEMPLATE`. */
-export const templateDatabase = 'graphyard_template';
+export const templateDatabase = 'mainworks_template';
 const prefix = 'mainworks-postgres-template-';
 const staleMs = 3_600_000;
 // GY-4175: throwaway clusters already disable fsync; also disable synchronous_commit and

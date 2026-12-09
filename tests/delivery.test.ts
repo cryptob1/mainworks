@@ -46,7 +46,7 @@ let serial = 0;
 useTestStore('delivery', {
   repository: 'test/repository',
   credentials: principals.map(p => ({ ...p, token: `${p.id}-token-${'x'.repeat(32)}` })),
-  serverOptions: { env: { ...process.env, GRAPHYARD_MAX_REVIEWERS: '5' } },
+  serverOptions: { env: { ...process.env, MAINWORKS_MAX_REVIEWERS: '5' } },
 }, ctx => {
   ({ store, engine, url } = ctx);
   validation = new Validation(engine, principals, 'test/repository');
@@ -60,7 +60,7 @@ async function events(kind: string, workId?: string) { return (await store.event
 
 /** Delivered work the way production reaches it: an authorized, verified, independently observed merge. */
 async function delivered(mergeSha = 'e'.repeat(40)) {
-  let w = await lifecycle(engine, operator, { type: 'chore',  title: `Delivered change ${++serial}`, criteria: [{ id: 'AC-1', text: 'Behaves', proofs: ['integration:claim-safety', 'e2e:fixture'] }] }, { claim: worker, workspace: { host: 'test', path: `/tmp/delivery-${serial}`, branch: `graphyard/delivery-${serial}` }, submit: { pr: serial } });
+  let w = await lifecycle(engine, operator, { type: 'chore',  title: `Delivered change ${++serial}`, criteria: [{ id: 'AC-1', text: 'Behaves', proofs: ['integration:claim-safety', 'e2e:fixture'] }] }, { claim: worker, workspace: { host: 'test', path: `/tmp/delivery-${serial}`, branch: `mainworks/delivery-${serial}` }, submit: { pr: serial } });
   w = await engine.observe(w.id, w.revision, itemObservation(w, head, base, { reviews: [{ reviewer: 'reviewer', sha: head, state: 'APPROVED' }], files: [] }));
   w = await engine.execute(ci, 'evidence', w.id, { proof: 'integration:claim-safety', sha: head, baseSha: base, policyRevision: 1, result: 'pass', executed: 5, skipped: 0, exercise: { behaviour: 'the change under test', result: 'fail', executed: 1 } }, id());
   w = await engine.observe(w.id, (await reload(w)).revision, itemObservation(w, head, base, { reviews: [{ reviewer: 'reviewer', sha: head, state: 'APPROVED' }], files: [] }));
@@ -367,7 +367,7 @@ test('deployment identity registrations are service-scoped and carry no executio
 test('HTTP delivery routes derive authority from the credential', async () => {
   const f = await environment(); const r = await release(f); await select(f, r);
   const call = (path: string, actor: Principal, data?: unknown) => api(url, `${actor.id}-token-${'x'.repeat(32)}`, path, { body: data });
-  assert.equal((await localRequest(url, '/api/delivery', { headers: { Host: 'graphyard.example' } })).status, 401);
+  assert.equal((await localRequest(url, '/api/delivery', { headers: { Host: 'mainworks.example' } })).status, 401);
   const status = await call('delivery', reader); assert.equal(status.status, 200); assert.ok(status.body.environments.some((e: EnvironmentDelivery) => e.environmentId === f.env.id)); assert.ok(status.body.releases.some((x: Release) => x.id === r.id));
   assert.equal((await call('delivery/release', worker, {})).status, 400);
   assert.equal((await call('delivery/select', worker, { environment: f.env, release: { id: r.id, revision: 1 }, expectedGeneration: 1 })).status, 403);

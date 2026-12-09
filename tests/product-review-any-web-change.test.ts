@@ -21,7 +21,7 @@ const H = 'a'.repeat(40), B = 'b'.repeat(40), at = '2026-12-03T12:00:00.000Z';
 
 /** A submitted head the control plane observed, changing exactly `files`. */
 function item(key: string, type: Work['type'], files: string[], criteria: Work['criteria'] = [{ id: 'AC-1', text: 'Works end to end', proofs: ['unit:works'] }]): Work {
-  const candidate = { sha: H, baseSha: B, pr: 0, branch: `graphyard/${key.toLowerCase()}-1`, author: 'worker-1' };
+  const candidate = { sha: H, baseSha: B, pr: 0, branch: `mainworks/${key.toLowerCase()}-1`, author: 'worker-1' };
   return workFixture({
     id: randomUUID(), key, title: `Item ${key}`, type, priority: 1, criteria, stage: 'review', revision: 3,
     createdAt: at, updatedAt: at, stageEnteredAt: at, epoch: 1, workspaces: [{ host: 'h', path: `/w/${key}`, branch: candidate.branch, epoch: 1, owner: 'worker-1' }],
@@ -74,7 +74,7 @@ test('unit:product-review-any-web-change — the dashboard pages a diff touches 
 });
 
 test('unit:product-review-any-web-change — the product review request carries the four page rules, and a change that breaks one is changes-requested', () => {
-  const prompt = reviewPrompt({ repository: 'owner/project', cliPath: '/bin/graphyard' }, { key: 'GY-8', pr: 0, sha: H, baseSha: B, policyRevision: 1 },
+  const prompt = reviewPrompt({ repository: 'owner/project', cliPath: '/bin/mainworks' }, { key: 'GY-8', pr: 0, sha: H, baseSha: B, policyRevision: 1 },
     undefined, undefined, [], undefined, undefined, undefined, undefined, undefined, { product: true, head: H, baseTip: B, noApp: true });
   assert.ok(prompt.includes(uxPageRules), 'the request carries the page rules verbatim');
   assert.equal(reviewStandards({ key: 'GY-8' }).pages, uxPageRules);
@@ -84,7 +84,7 @@ test('unit:product-review-any-web-change — the product review request carries 
   assert.match(prompt, /no fact appears twice on a page/);
   assert.match(prompt, /A change that breaks one is changes-requested/);
   // The code review and the worker brief keep the UX standard alone: the page rules are the product reviewer's to check.
-  const code = reviewPrompt({ repository: 'owner/project', cliPath: '/bin/graphyard' }, { key: 'GY-8', pr: 0, sha: H, baseSha: B, policyRevision: 1 },
+  const code = reviewPrompt({ repository: 'owner/project', cliPath: '/bin/mainworks' }, { key: 'GY-8', pr: 0, sha: H, baseSha: B, policyRevision: 1 },
     undefined, undefined, [], undefined, ['web/pages/work.tsx'], undefined, undefined, undefined, { head: H, baseTip: B });
   assert.ok(!code.includes(uxPageRules));
   assert.match(code, /UX standard: write for the owner first/);

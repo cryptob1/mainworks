@@ -16,7 +16,7 @@ test('unit:legacy-repair-field — stored repair fields load and evaluate withou
   assert.equal(createSchema.safeParse({ title: 't', criteria: [{ id: 'AC-1', text: 'x', proofs: ['unit:x'] }], repair: 'merge-path' }).success, false);
 
   // An item stored before the removal — its document as work_items holds it — loads and evaluates.
-  const candidate = { sha: head, baseSha: base, pr: 206, branch: 'graphyard/gy-9-1', author: 'worker' };
+  const candidate = { sha: head, baseSha: base, pr: 206, branch: 'mainworks/gy-9-1', author: 'worker' };
   const stored = JSON.stringify(workFixture({ id: 'work-9', key: 'GY-9', title: 'Fix the merge path', type: 'bug', priority: 0, criteria: [{ id: 'AC-1', text: 'Merges', proofs: ['unit:merges'] }],
     systemDriven: undefined, repair: 'merge-path', stage: 'build', revision: 9, epoch: 1, candidate, submission: { epoch: 1, pr: 206 }, gates: [],
     createdAt: '2026-09-25T00:00:00.000Z', updatedAt: '2026-09-25T00:00:00.000Z', stageEnteredAt: '2026-09-25T00:00:00.000Z',

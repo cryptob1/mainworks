@@ -16,7 +16,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { until } from './helpers/until.js';
 import { dockerCreates, git, killTrees, shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';
 
-// GY-3405 AC-1: an agent session on an added host. The host runs the real graphyard-host-shim in its
+// GY-3405 AC-1: an agent session on an added host. The host runs the real mainworks-host-shim in its
 // own home; only Docker is the fixture's stand-in, here in its read-only-root form, where a
 // container's --tmpfs is a real in-memory mount (bubblewrap) and nothing else it writes outside the
 // mounted checkout reaches a disk. The runtime is a stand-in `codex` committed in the repository: it
@@ -25,7 +25,7 @@ import { dockerCreates, git, killTrees, shardHosts, shardRepository, type ShardH
 // relay still runs here.
 
 const proof = 'integration:remote-session-login';
-const image = 'graphyard-trial:remote-session';
+const image = 'mainworks-trial:remote-session';
 const target = 'gy-compute@sessionhost';
 const runtime = `#!/bin/sh
 set -e
@@ -37,7 +37,7 @@ while [ ! -e .go ]; do sleep 0.02; done
 git add work.txt && git commit -qm "work done on the host"
 printf '{"token":"refreshed-by-the-provider"}' > "$CODEX_HOME/auth.json"
 printf 'half a line, no newline yet' >&2
-node "$GRAPHYARD_CLI" complete GY-1 1 --head
+node "$MAINWORKS_CLI" complete GY-1 1 --head
 echo "the runtime finished"
 `;
 let hosts: ShardHostsFixture, worktree: string, account: string, cli: string, calls: string, token: string, restoreEnv: (() => void) | undefined;
@@ -50,12 +50,12 @@ before(async () => {
   git(repository.root, 'update-index', '--chmod=+x', 'bin/codex'); git(repository.root, 'commit', '-qm', 'runtime executable');
   git(repository.root, 'config', 'user.name', 'Worker'); git(repository.root, 'config', 'user.email', 'worker@example.com');
   worktree = join(await temporaryDirectory('remote-session-worktrees'), 'GY-1-1');
-  git(repository.root, 'worktree', 'add', '-q', '-b', 'graphyard/gy-1-1', worktree);
+  git(repository.root, 'worktree', 'add', '-q', '-b', 'mainworks/gy-1-1', worktree);
   account = await temporaryDirectory('remote-session-account');
   token = `secret-${randomUUID()}`;
   await writeFile(join(account, 'auth.json'), JSON.stringify({ token }), { mode: 0o600 });
   const tools = await temporaryDirectory('remote-session-cli');
-  cli = join(tools, 'bin', 'graphyard.mjs'); calls = join(tools, 'calls.jsonl');
+  cli = join(tools, 'bin', 'mainworks.mjs'); calls = join(tools, 'calls.jsonl');
   await mkdir(join(tools, 'bin'));
   await writeFile(cli, `import { appendFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -87,7 +87,7 @@ async function mirrored(checkout: string, file: string) {
 }
 /** The checkout of the session running on the host now: the one whose runtime has started. */
 async function runningCheckout(said: () => string = () => '') {
-  const runs = join(hosts.home('sessionhost'), '.graphyard', 'runs');
+  const runs = join(hosts.home('sessionhost'), '.mainworks', 'runs');
   return until(() => existsSync(runs) ? readdirSync(runs).map(name => join(runs, name, 'repo')).find(repo => existsSync(join(repo, '.waiting')) && !existsSync(join(repo, '.go'))) : undefined, `the session starts on the host: ${said()}`, 60_000, 25);
 }
 
@@ -131,7 +131,7 @@ test(`${proof} — a host that drops ends the session, and its supervisor releas
   const renew = async () => ({ lease: { epoch: 1, expiresAt: new Date(Date.now() + 120_000).toISOString() }, updatedAt: new Date().toISOString() });
   const forwarded = env();
   const words = [...Object.keys(forwarded).flatMap(name => ['--env', name]), '--home', account, '--cli', cli, '--', join(worktree, 'bin', 'codex')];
-  patchEnv({ ...forwarded, GRAPHYARD_TRIAL_IMAGE: image }, t);
+  patchEnv({ ...forwarded, MAINWORKS_TRIAL_IMAGE: image }, t);
   const cwd = process.cwd();
   process.chdir(worktree);
   try {

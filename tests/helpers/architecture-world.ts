@@ -16,7 +16,7 @@ import { pointRepositoryRoot } from './repository-root.js';
 import { servingFixture } from './architecture-serve.js';
 
 // GY-4981: the Architecture world's fixture repository replayed into a real control plane: every revision
-// extracted through the real launcher (`bin/graphyard.mjs architecture`) with the previous revision's
+// extracted through the real launcher (`bin/mainworks.mjs architecture`) with the previous revision's
 // document and posted as the loop posts it, what serves moved through the real serve pass, the map read
 // from GET /api/architecture, and the answered graph laid out through `architecture layout` with the
 // anchors carried from one served revision to the next, as the map keeps them.
@@ -25,7 +25,7 @@ export const repository = 'fixture/factory';
 export const loop: Principal = { id: 'loop', role: 'coordinator' };
 export const owner: Principal = { id: 'owner', role: 'admin' };
 export const token = (principal: Principal) => `${principal.id}-${'w'.repeat(32)}`;
-const cli = fileURLToPath(new URL('../../bin/graphyard.mjs', import.meta.url));
+const cli = fileURLToPath(new URL('../../bin/mainworks.mjs', import.meta.url));
 const run = promisify(execFile);
 
 export type World = ReturnType<typeof makeRevisions>;

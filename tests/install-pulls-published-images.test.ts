@@ -11,14 +11,14 @@ import { gitRepo } from './helpers/git-repo.js';
 // building them, and builds them here as before when that commit is not published.
 
 async function sourceCheckout() {
-  const { root, head } = await gitRepo({ label: 'install-pulls', files: { Dockerfile: 'FROM scratch\n', '.gitignore': '.graphyard/\n' }, message: 'release' });
+  const { root, head } = await gitRepo({ label: 'install-pulls', files: { Dockerfile: 'FROM scratch\n', '.gitignore': '.mainworks/\n' }, message: 'release' });
   return { root, commit: head };
 }
 const context = (sourceRoot: string, transport: ReturnType<typeof fakeTransport>) => ({ sourceRoot, image: 'mainworks-local:owner-project', transport }) as unknown as AdapterContext;
 
 test('unit:tests/install-pulls-published-images.test.ts — a published commit is pulled: the control plane under the install\'s own tag, the trial image named for the release tree\'s trials; nothing is built', async () => {
   const { root, commit } = await sourceCheckout(), transport = fakeTransport();
-  const server = `ghcr.io/cryptob1/graphyard:${commit}`, trial = `ghcr.io/cryptob1/graphyard-trial:${commit}`;
+  const server = `ghcr.io/cryptob1/mainworks:${commit}`, trial = `ghcr.io/cryptob1/mainworks-trial:${commit}`;
   await composeAdapter.provision(context(root, transport), {} as never);
   assert.deepEqual(transport.commands.map((_, index) => transport.line(index)),
     [`docker image pull ${trial}`, `docker image pull ${server}`, `docker tag ${server} mainworks-local:owner-project`, `docker image rm ${server}`]);
@@ -29,7 +29,7 @@ test('unit:tests/install-pulls-published-images.test.ts — a published commit i
 
   // Trials run the image the release tree names, and the one built on this host otherwise.
   assert.equal(trialImage(root), trialContainerImage);
-  await mkdir(join(root, '.graphyard'));
+  await mkdir(join(root, '.mainworks'));
   await writeFile(pulledTrialImageFile(root), `${trial}\n`);
   assert.equal(trialImage(root), trial);
 });

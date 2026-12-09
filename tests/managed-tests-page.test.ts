@@ -12,10 +12,11 @@ import { caseDirectory, loadCases, syncCases } from '../src/e2e/case.js';
 import { ensureShippedScenarios } from '../src/scenarios.js';
 import { TestsView } from '../web/pages/tests.js';
 import { api } from './helpers/api.js';
+import { mainworksRepository } from '../src/release.js';
 
 // GY-2964: a managed repository's Tests page lists that repository's own end-to-end cases, never
 // Mainworks's seeded built-in scenarios. The built-in scenario revisions ship in code and are
-// materialized only for an install managing Mainworks's own repository (cryptob1/graphyard); an
+// materialized only for an install managing Mainworks's own repository (cryptob1/mainworks); an
 // install managing another repository registers exactly the cases synced from its e2e/cases/, and
 // with none the page shows the empty state that says how to add one.
 
@@ -28,7 +29,7 @@ const credentials = [{ ...operator, token: tokens.get(operator.id)! }];
 // The managed install: a fixture repository that is not Mainworks's own.
 useTestStore('managed-tests-page', { repository: game, credentials }, ctx => { ({ store: gameStore, url: gameUrl } = ctx); });
 // The control plane for Mainworks's own repository.
-useTestStore('managed-tests-page', { repository: 'cryptob1/graphyard', credentials }, ctx => { ({ url: gyUrl } = ctx); });
+useTestStore('managed-tests-page', { repository: mainworksRepository, credentials }, ctx => { ({ url: gyUrl } = ctx); });
 
 /** The CLI's authenticated request helper, against one control plane. */
 const apiFor = (url: string) => async (path: string, data?: unknown, key?: string) => {

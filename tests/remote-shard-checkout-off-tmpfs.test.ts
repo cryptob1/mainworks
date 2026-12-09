@@ -21,7 +21,7 @@ import { shardHosts, shardRepository, type ShardHostsFixture } from './helpers/s
 const image = 'mainworks-trial:off-tmpfs';
 const tmpfsHost = 'gy-compute@tmpfs', plainHost = 'gy-compute@plain';
 const run: ChildRun = (command, args, options) => defaultChildRun(command, args, command === 'sh'
-  ? { ...options, env: { ...process.env, ...options?.env, GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' } } : options);
+  ? { ...options, env: { ...process.env, ...options?.env, MAINWORKS_PROBE_SAMPLE_SECONDS: '0' } } : options);
 let hosts: ShardHostsFixture, restoreEnv: (() => void) | undefined;
 
 before(async () => {
@@ -38,7 +38,7 @@ before(async () => {
   const config = await temporaryDirectory('remote-shard-off-tmpfs-config');
   await mkdir(join(config, 'machine'), { recursive: true });
   await writeFile(join(config, 'machine', 'hosts.json'), JSON.stringify([tmpfsHost, plainHost].map(target => ({ target, addedAt: '2026-11-27T00:00:00.000Z' }))));
-  restoreEnv = patchEnv({ PATH: `${hosts.bin}:${process.env.PATH}`, GRAPHYARD_CONFIG_HOME: config, GRAPHYARD_TRIAL_IMAGE: image });
+  restoreEnv = patchEnv({ PATH: `${hosts.bin}:${process.env.PATH}`, MAINWORKS_CONFIG_HOME: config, MAINWORKS_TRIAL_IMAGE: image });
 });
 after(() => restoreEnv?.());
 
@@ -61,7 +61,7 @@ const diagnostics = (sha: string, readings: readonly HostReading[], local: strin
 test('integration:remote-shard-checkout-off-tmpfs — a remote catalog shard checks out on the host\'s disk, not its tmpfs /tmp, and a case needing the sandbox runs only on a host whose probe says it works there, else on this machine', { timeout: 300_000 }, async () => {
   const { root, sha } = await shardRepository('remote-shard-off-tmpfs-project', [], {
     'package.json': JSON.stringify({ name: 'fixture', type: 'module' }),
-    'graphyard.json': JSON.stringify({ delivery: { mode: 'local', applications: [{ id: 'site', kind: 'static', directory: 'site' }], cases: { 'on-disk': 'site' } } }),
+    'mainworks.json': JSON.stringify({ delivery: { mode: 'local', applications: [{ id: 'site', kind: 'static', directory: 'site' }], cases: { 'on-disk': 'site' } } }),
     'site/index.html': '<h1>fixture</h1>\n',
     // The GY-88 check refuses a managed root on a tmpfs; this case refuses a checkout on one the same way.
     'e2e/cases/on-disk.json': JSON.stringify({ id: 'on-disk', title: 'The shard checks out on durable storage', tags: ['api'], target: 'any', required: false,

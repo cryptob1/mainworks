@@ -16,7 +16,7 @@ const buildersWait = 'claude-a, claude-b: login in use on vishrog, not lent to b
 const returnedWork = (n: number, title: string) => {
   const template = boardWork().find(item => item.key === 'GY-13')!, head = 'c'.repeat(40), base = 'b'.repeat(40);
   return { ...template, id: `00000000-0000-4000-8000-${String(500 + n).padStart(12, '0')}`, key: `GY-${500 + n}`, title, description: `${title}.`, stage: 'build', stageEnteredAt: iso(-(155 + n) * minute), updatedAt: iso(-(155 + n) * minute),
-    ready: true, epoch: 2, lease: null, sessions: [], blocker: null, hold: false, reworkRequested: true, candidate: { sha: head, baseSha: base, pr: 500 + n, branch: `graphyard/gy-${500 + n}-1`, author: 'worker', createdAt: iso(-4 * 60 * minute) }, submission: { epoch: 1, pr: 500 + n },
+    ready: true, epoch: 2, lease: null, sessions: [], blocker: null, hold: false, reworkRequested: true, candidate: { sha: head, baseSha: base, pr: 500 + n, branch: `mainworks/gy-${500 + n}-1`, author: 'worker', createdAt: iso(-4 * 60 * minute) }, submission: { epoch: 1, pr: 500 + n },
     mergeLedger: { key: `GY-${500 + n}`, state: 'refused', head, baseTip: base, mergeSha: null, risk: 'normal', intentAt: iso(-3 * 60 * minute), pushedAt: null, observedTip: null, refusal: { kind: 'merge', cause: 'trial-failed', reason: 'unit test failed' }, events: 2 },
     gates: ['ready', 'build', 'review', 'test', 'acceptance', 'merge'].map(name => ({ name, passed: name !== 'build', reasons: name === 'build' ? ['Worker has not submitted implementation for this attempt'] : [] })) };
 };

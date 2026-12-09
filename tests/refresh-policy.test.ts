@@ -25,8 +25,8 @@ type Ledger = 'intent' | 'reconciled' | 'refused' | null;
 function work(key: string, head: string, overrides: Partial<Observation> = {}, ledger: Ledger = 'intent'): Work {
   const item = workFixture({ id: key.toLowerCase(), key, criteria: [{ id: 'AC-1', text: 'Proven', proofs: ['unit:policy'] }],
     stage: 'review', revision: 4, createdAt: now.toISOString(), updatedAt: now.toISOString(), stageEnteredAt: now.toISOString(), epoch: 1,
-    workspaces: [{ host: 'machine', path: `/tmp/${key}`, branch: `graphyard/${key}`, epoch: 1, owner: 'agent' }],
-    candidate: { sha: head, baseSha: main, pr: 1, branch: `graphyard/${key}`, author: 'agent' }, submission: { epoch: 1, pr: 1 }, gates: [] });
+    workspaces: [{ host: 'machine', path: `/tmp/${key}`, branch: `mainworks/${key}`, epoch: 1, owner: 'agent' }],
+    candidate: { sha: head, baseSha: main, pr: 1, branch: `mainworks/${key}`, author: 'agent' }, submission: { epoch: 1, pr: 1 }, gates: [] });
   item.observation = observationFixture(item.candidate!, { checks: [{ name: 'test', result: 'success', appId: 15368 }], reviews: [{ reviewer: 'reviewer', sha: head, state: 'APPROVED' }],
     files: ['src/engine.ts'], at: now.toISOString(), ...overrides });
   item.evidence = [evidence(item)];

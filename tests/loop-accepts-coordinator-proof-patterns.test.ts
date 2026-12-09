@@ -24,7 +24,7 @@ setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocki
  * on it; evidence submission still refuses the coordinator whatever its patterns.
  */
 const exec = promisify(execFile);
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const operator: Principal = { id: 'human-operator', role: 'admin', sessionKind: 'human' };
 const coordinator: Principal = { id: 'master', role: 'coordinator', proofs: ['manual:*'] };
 let engine: Engine;
@@ -44,9 +44,9 @@ test('unit:loop-accepts-coordinator-proof-patterns — master run --once runs a 
   try {
     (await gitRepo({ root })).git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
     await writeFile(credentialFile, 'coordinator-token-'.padEnd(40, 'x'), { mode: 0o600 });
-    await mkdir(join(root, '.graphyard'));
-    await writeFile(join(root, '.graphyard/master.json'), JSON.stringify({ version: 1, url, credentialFile, cliPath: launcher, repository: 'owner/project', baseBranch: 'main', githubAppId: 1234, hostId: 'machine-a', masterAgentName: 'graphyard-master-project', autoMerge: true, mergeMethod: 'merge', workers: [], run: { intervalSeconds: 5, deploymentShaField: 'commit' } }), { mode: 0o600 });
-    const env = { ...process.env, GRAPHYARD_URL: url, GRAPHYARD_TOKEN: undefined, GRAPHYARD_TOKEN_FILE: undefined };
+    await mkdir(join(root, '.mainworks'));
+    await writeFile(join(root, '.mainworks/master.json'), JSON.stringify({ version: 1, url, credentialFile, cliPath: launcher, repository: 'owner/project', baseBranch: 'main', githubAppId: 1234, hostId: 'machine-a', masterAgentName: 'mainworks-master-project', autoMerge: true, mergeMethod: 'merge', workers: [], run: { intervalSeconds: 5, deploymentShaField: 'commit' } }), { mode: 0o600 });
+    const env = { ...process.env, MAINWORKS_URL: url, MAINWORKS_TOKEN: undefined, MAINWORKS_TOKEN_FILE: undefined };
     const run = JSON.parse((await exec(process.execPath, [launcher, 'master', 'run', '--once'], { cwd: root, env })).stdout);
     assert.equal(run.coordinator, 'master');
     assert.equal(run.cycles, 1, 'the cycle ran');

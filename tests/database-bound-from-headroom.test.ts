@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -48,16 +49,17 @@ test('integration:database-bound-from-headroom — install plans a database boun
   t.after(() => compose.cleanup());
   const session = await prepareInstall(compose.root, { repository: 'owner/project', provider: 'compose' }, compose.deps, 'plan');
   const { planned, written } = await coreValues(session);
-  assert.equal(planned.GRAPHYARD_DATABASE_MAX_BYTES, '25500000000', 'the bound is half of the 51 GB free on the database volume');
-  assert.equal(planned.GRAPHYARD_DATABASE_MAX_BYTES_REASON, `half of the 51 GB free on ${volume} at install`, 'the plan says how the bound was chosen');
-  assert.deepEqual([written.GRAPHYARD_DATABASE_MAX_BYTES, written.GRAPHYARD_DATABASE_MAX_BYTES_REASON], [planned.GRAPHYARD_DATABASE_MAX_BYTES, planned.GRAPHYARD_DATABASE_MAX_BYTES_REASON], 'the deploy writes the planned bound');
+  assert.equal(planned.MAINWORKS_DATABASE_MAX_BYTES, '25500000000', 'the bound is half of the 51 GB free on the database volume');
+  assert.equal(planned.MAINWORKS_DATABASE_MAX_BYTES_REASON, `half of the 51 GB free on ${volume} at install`, 'the plan says how the bound was chosen');
+  assert.deepEqual([written.MAINWORKS_DATABASE_MAX_BYTES, written.MAINWORKS_DATABASE_MAX_BYTES_REASON], [planned.MAINWORKS_DATABASE_MAX_BYTES, planned.MAINWORKS_DATABASE_MAX_BYTES_REASON], 'the deploy writes the planned bound');
   assert.ok(compose.commandLines().some(dfRead(volume)), 'the installer read the free space of Docker\'s data root');
 
   // Lead status shows the bound and how it was chosen, from the variables the deploy writes.
   const store = await withDatabase('database-bound-from-headroom');
   t.after(() => store.close());
   await store.init();
-  const deployed = { GRAPHYARD_DATABASE_MAX_BYTES: planned.GRAPHYARD_DATABASE_MAX_BYTES!, GRAPHYARD_DATABASE_MAX_BYTES_REASON: planned.GRAPHYARD_DATABASE_MAX_BYTES_REASON! };
+  // An install deployed under the old names keeps its installer-written bound under the old prefix.
+  const deployed = { [legacyPrefix + "_DATABASE_MAX_BYTES"]: planned.MAINWORKS_DATABASE_MAX_BYTES!, [legacyPrefix + "_DATABASE_MAX_BYTES_REASON"]: planned.MAINWORKS_DATABASE_MAX_BYTES_REASON! };
   const reading = await withEnv(deployed, () => readDatabaseCapacity(store.pool));
   const line = databaseSizeLine(reading)!;
   assert.match(line, /^[\d.]+ GB of 25\.5 GB \(\d+%\)/, `lead status shows the sized bound: ${line}`);
@@ -75,8 +77,8 @@ test('integration:database-bound-from-headroom — install plans a database boun
   t.after(() => capped.cleanup());
   const local = await prepareInstall(capped.root, { repository: 'owner/project', provider: 'local', port: await freePort() }, { ...capped.deps, fetch, localSupervisor: foreground() }, 'plan');
   const { planned: plannedLocal } = await coreValues(local);
-  assert.equal(plannedLocal.GRAPHYARD_DATABASE_MAX_BYTES, String(databaseBoundMaxBytes), 'the bound never exceeds the stated maximum');
-  assert.equal(plannedLocal.GRAPHYARD_DATABASE_MAX_BYTES_REASON, `the ${databaseBoundMaxBytes / 1e9} GB maximum; 409 GB free on ${cluster} at install`);
+  assert.equal(plannedLocal.MAINWORKS_DATABASE_MAX_BYTES, String(databaseBoundMaxBytes), 'the bound never exceeds the stated maximum');
+  assert.equal(plannedLocal.MAINWORKS_DATABASE_MAX_BYTES_REASON, `the ${databaseBoundMaxBytes / 1e9} GB maximum; 409 GB free on ${cluster} at install`);
   assert.ok(capped.commandLines().some(dfRead(cluster)), 'the local provider reads the free space where its cluster will live');
 });
 

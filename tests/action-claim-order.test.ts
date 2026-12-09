@@ -26,7 +26,7 @@ function item(options: { priority: number; stage: Work['stage']; kind: NextActio
   const row: ActionRow = {
     id: actionId(options.kind, id, `${options.kind}:0`), kind: options.kind, work: id, key, inputs: {} as ActionRow['inputs'],
     gate: null, refusal: null, reason: `${key} needs ${options.kind}`, binding: `${options.kind}:0`,
-    requestedBy: 'graphyard', requestedAt: options.requestedAt.toISOString(), state: 'pending', claim: null, attempts: 0, history: [],
+    requestedBy: 'mainworks', requestedAt: options.requestedAt.toISOString(), state: 'pending', claim: null, attempts: 0, history: [],
   };
   return { id, key, title: key, priority: options.priority, stage: options.stage, actionQueue: { actions: [row], history: [] } } as unknown as Work;
 }

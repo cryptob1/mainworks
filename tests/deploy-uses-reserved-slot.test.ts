@@ -27,14 +27,14 @@ test('integration:deploy-uses-reserved-slot — with both ordinary slots held by
   const base = await temporaryDirectory('deploy-reserved-slot');
   const slots = join(base, 'heavy-jobs'), home = join(base, 'config'), cli = join(base, 'cli');
   await mkdir(slots, { recursive: true }); await writeFile(join(slots, 'limit'), '2\n');
-  patchEnv({ [slotsDirectoryVariable]: slots, GRAPHYARD_CONFIG_HOME: home, DATABASE_URL: undefined }, t);
+  patchEnv({ [slotsDirectoryVariable]: slots, MAINWORKS_CONFIG_HOME: home, DATABASE_URL: undefined }, t);
   await mkdir(join(home, 'owner-project'), { recursive: true });
   await writeFile(join(home, 'owner-project', 'install.json'), JSON.stringify({ version: 1, installId: 'owner-project', repository: 'owner/project', provider: 'compose', baseBranch: 'main', createdAt: 'now', updatedAt: 'now' }));
-  const { head: commit } = await gitRepo({ root: cli, message: 'verified', files: { 'package.json': '{}', '.gitignore': 'node_modules/\n.graphyard/\n' } });
+  const { head: commit } = await gitRepo({ root: cli, message: 'verified', files: { 'package.json': '{}', '.gitignore': 'node_modules/\n.mainworks/\n' } });
 
   const trial = await acquireVerificationSlot({ directory: slots, label: 'test merge GY-3448' });
   const verification = await acquireVerificationSlot({ directory: slots, label: 'worker verification GY-3447' });
-  requestHeavyDrain(slots, 'quiet window', 'graphyard-master');
+  requestHeavyDrain(slots, 'quiet window', 'mainworks-master');
 
   // Who held which slot while each deploy step ran.
   const seen: { step: string; reserved: string | undefined }[] = [];

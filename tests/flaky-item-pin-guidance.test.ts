@@ -11,7 +11,7 @@ setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocki
 // GY-3821: a Flaky check on main item the loop files tells its Builder how to pin the race
 // through a test seam; Known red and Diagnostic failure items keep the existing AC-1 text.
 
-const repository = 'cryptob1/graphyard';
+const repository = 'cryptob1/mainworks';
 const operator: Principal = { id: 'human-operator', role: 'admin', sessionKind: 'human' };
 const credentials = [{ ...operator, token: `flaky-pin-${operator.id}-${'x'.repeat(32)}` }];
 const token = credentials[0]!.token;

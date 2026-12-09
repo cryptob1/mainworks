@@ -20,7 +20,7 @@ async function write(root: string, files: Record<string, string>) {
 async function repository(label: string, base: Record<string, string>, change: Record<string, string>) {
   const { root } = await gitRepo({ root: join(await temporaryDirectory(label), 'work'), files: base });
   git(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
-  git(root, 'checkout', '-q', '-b', 'graphyard/gy-1-1');
+  git(root, 'checkout', '-q', '-b', 'mainworks/gy-1-1');
   await write(root, change);
   git(root, 'add', '.'); git(root, 'commit', '-q', '-m', 'change');
   return root;

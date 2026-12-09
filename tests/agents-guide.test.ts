@@ -21,7 +21,7 @@ const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
 // The rule sentences the AGENTS.md block carried before GY-2972, taken verbatim from the item's
 // base commit (b9b6a4d571). Whitespace is normalized before matching, nothing else.
 const baseBlockSentences = [
-  'This repository uses Mainworks for ownership and delivery gates; ignored `.graphyard/connection.json` names the control plane and the machine-specific CLI and connection settings.',
+  'This repository uses Mainworks for ownership and delivery gates; ignored `.mainworks/connection.json` names the control plane and the machine-specific CLI and connection settings.',
   'Never put credentials in AGENTS.md or Git.',
   'Before editing, claim an authorized work item and use its assigned worktree.',
   'Check dependencies, blockers, current owner, and lease epoch.',
@@ -83,15 +83,15 @@ test('unit:agents-block-short-and-rules-reachable-by-guide — the AGENTS.md blo
 
 // The role briefs, rendered with the same fixed inputs used to measure the base commit
 // (b9b6a4d571): every interpolated value below is one word, so the word counts are comparable.
-const cli = '/bin/graphyard.mjs';
+const cli = '/bin/mainworks.mjs';
 const head = 'a'.repeat(40), base = 'b'.repeat(40);
 const briefs = () => ({
-  worker: workerPrompt({ cliPath: cli }, { key: 'GY-1', title: 'Example' }, { principal: 'graphyard-worker-1' }, 1),
+  worker: workerPrompt({ cliPath: cli }, { key: 'GY-1', title: 'Example' }, { principal: 'mainworks-worker-1' }, 1),
   reviewer: reviewPrompt({ repository: 'owner/project', cliPath: cli }, { key: 'GY-1', pr: 1, sha: head, baseSha: base, policyRevision: 1 }),
-  producer: producerPrompt({ repository: 'owner/project', cliPath: cli }, { key: 'GY-1', pr: 1, sha: head, baseSha: base, policyRevision: 1, proofs: ['unit:works'], group: 'unit', requestId: 'request1' }, { principal: 'graphyard-producer-1' }),
+  producer: producerPrompt({ repository: 'owner/project', cliPath: cli }, { key: 'GY-1', pr: 1, sha: head, baseSha: base, policyRevision: 1, proofs: ['unit:works'], group: 'unit', requestId: 'request1' }, { principal: 'mainworks-producer-1' }),
   master: masterPrompt({
-    repository: 'owner/project', cliPath: cli, url: 'https://graphyard.example', credentialFile: '/credentials/master.token',
-    hostId: 'host', baseBranch: 'main', githubAppId: 1, masterAgentName: 'graphyard-master-project',
+    repository: 'owner/project', cliPath: cli, url: 'https://mainworks.example', credentialFile: '/credentials/master.token',
+    hostId: 'host', baseBranch: 'main', githubAppId: 1, masterAgentName: 'mainworks-master-project',
     workers: [], reviewers: [], producers: [], run: {},
   } as unknown as MasterConfig),
 });

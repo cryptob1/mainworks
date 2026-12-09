@@ -58,7 +58,7 @@ test('integration:dispatch-keeps-fresh-lease — a released item builds on its r
       await session(epoch, { state: 'finished', outcome: 'the pi worker exited at once: No API key found for zai.' });
     }
     item = (await store.list())[0];
-    item.workspaces = [1, 2].map(epoch => ({ host: 'fresh-host', path: `/worktrees/fresh-${epoch}`, epoch, owner: worker.id, branch: `graphyard/fresh-${epoch}` }));
+    item.workspaces = [1, 2].map(epoch => ({ host: 'fresh-host', path: `/worktrees/fresh-${epoch}`, epoch, owner: worker.id, branch: `mainworks/fresh-${epoch}` }));
     await store.transaction((db, now) => save(db, item, operator.id, 'fixture', now));
     const first = await runCycle(config, state, effects, Date.now, undefined, () => {});
     await new Promise(resolve => setTimeout(resolve, 200));

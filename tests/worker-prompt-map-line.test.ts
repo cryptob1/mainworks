@@ -75,7 +75,7 @@ test(`${proof} — the Lead reads the knowledge base with the Builder's credenti
   const credentials = await temporaryDirectory('credentials', scratch), clusterHome = await temporaryDirectory('cluster', scratch);
   const workerCredential = await setupDispatchMaster(root, credentials, url);
   // The fixture repository is the checkout the control plane reads what serves from.
-  t.after(patchEnv({ GRAPHYARD_REPOSITORY_ROOT: root }));
+  t.after(patchEnv({ MAINWORKS_REPOSITORY_ROOT: root }));
   await apiOk(url, dispatchTokens.coordinator, 'architecture/graphs', { body: { repository, revision: head, document } });
 
   // What the Builder's own `map` reads; the Lead's read is answered the same way.

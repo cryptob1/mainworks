@@ -1,4 +1,4 @@
-// The head's control plane for the merge trial's E2E cases (GY-2969), as graphyard.json's
+// The head's control plane for the merge trial's E2E cases (GY-2969), as mainworks.json's
 // e2e.serve declares it:
 //
 //   node --import tsx scripts/e2e-serve.mjs
@@ -6,16 +6,16 @@
 // It starts the local runtime (src/install/local-runtime.ts: embedded Postgres, migrations, the
 // control plane) against a fresh database under TMPDIR — its cluster a copy of the warm template
 // cluster and its database a clone of the migrated template (src/e2e/warm-postgres.ts) — serving
-// 127.0.0.1:4391 (or GRAPHYARD_E2E_SERVE_PORT, which every worker session carries (GY-3584), so a run beside another serve on the host keeps its own
-// port, GY-3195) with one admin principal whose token is GRAPHYARD_E2E_TOKEN (the token the trial's cases authenticate with; one
+// 127.0.0.1:4391 (or MAINWORKS_E2E_SERVE_PORT, which every worker session carries (GY-3584), so a run beside another serve on the host keeps its own
+// port, GY-3195) with one admin principal whose token is MAINWORKS_E2E_TOKEN (the token the trial's cases authenticate with; one
 // is made and printed when unset). On SIGTERM or SIGINT it stops the server and the database and
 // removes the database directory. No credential is read. A case that seeds its own records
-// (scripts/e2e-seed-plain-status.mjs) reads the database URL from .graphyard/e2e-serve-PORT.json, its own
+// (scripts/e2e-seed-plain-status.mjs) reads the database URL from .mainworks/e2e-serve-PORT.json, its own
 // serve's port: two serves in one checkout (a trial's, a worker's) never overwrite or remove each other's (GY-3666).
 // The loop's item-preview step runs beside it (GY-3193), so a preview case's items gain their previews.
-// GY-5103: a product review's head is served on the install's own data instead: GRAPHYARD_E2E_SNAPSHOT names a
+// GY-5103: a product review's head is served on the install's own data instead: MAINWORKS_E2E_SNAPSHOT names a
 // stopped cluster holding a snapshot of the install's database (src/review-snapshot.ts), copied in place of the
-// warm template's, and GRAPHYARD_E2E_REPOSITORY_ROOT the install's own repository checkout in place of the
+// warm template's, and MAINWORKS_E2E_REPOSITORY_ROOT the install's own repository checkout in place of the
 // scratch delivery's. Nothing is previewed there: a review only reads.
 import { randomBytes } from 'node:crypto';
 import { chmod, cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -24,6 +24,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { localPaths, serveControlPlane, startLocalRuntime } from '../src/install/local-runtime.ts';
+import { mainworksRepository } from '../src/release.ts';
 import { copyTemplateCluster, templateDatabase, warmPassword } from '../src/e2e/warm-postgres.ts';
 import { deliveryFixture } from './e2e-delivery-fixture.mjs';
 import { startPreviewLoop } from './e2e-preview-loop.mjs';
@@ -33,18 +34,18 @@ const freePort = () => new Promise((accept, reject) => {
 });
 
 export async function startE2eServe({
-  port = Number(process.env.GRAPHYARD_E2E_SERVE_PORT) || 4391,
-  token = process.env.GRAPHYARD_E2E_TOKEN || randomBytes(24).toString('hex'),
+  port = Number(process.env.MAINWORKS_E2E_SERVE_PORT) || 4391,
+  token = process.env.MAINWORKS_E2E_TOKEN || randomBytes(24).toString('hex'),
   cwd = process.cwd(),
   startRuntime = startLocalRuntime,
   serve = serveControlPlane,
   startPreviews = startPreviewLoop,
   copyCluster = copyTemplateCluster,
-  snapshot = process.env.GRAPHYARD_E2E_SNAPSHOT || null,
-  repositoryRoot = process.env.GRAPHYARD_E2E_REPOSITORY_ROOT || null,
+  snapshot = process.env.MAINWORKS_E2E_SNAPSHOT || null,
+  repositoryRoot = process.env.MAINWORKS_E2E_REPOSITORY_ROOT || null,
 } = {}) {
-  const directory = await mkdtemp(join(tmpdir(), 'graphyard-e2e-serve-'));
-  const seedFile = join(cwd, '.graphyard', `e2e-serve-${port}.json`);
+  const directory = await mkdtemp(join(tmpdir(), 'mainworks-e2e-serve-'));
+  const seedFile = join(cwd, '.mainworks', `e2e-serve-${port}.json`);
   let wroteSeed = false;
   const removeDirectory = () => Promise.all([rm(directory, { recursive: true, force: true }), ...(wroteSeed ? [rm(seedFile, { force: true })] : [])]);
   const paths = localPaths(directory);
@@ -60,16 +61,16 @@ export async function startE2eServe({
     await writeFile(paths.portFile, String(databasePort));
     await writeFile(paths.environment, JSON.stringify({
       PORT: String(port), HOST: '127.0.0.1',
-      GITHUB_REPOSITORY: 'cryptob1/graphyard',
-      GRAPHYARD_REPOSITORY_ROOT: repositoryRoot ?? delivery.root,
-      GRAPHYARD_PRINCIPALS: JSON.stringify([
+      GITHUB_REPOSITORY: mainworksRepository,
+      MAINWORKS_REPOSITORY_ROOT: repositoryRoot ?? delivery.root,
+      MAINWORKS_PRINCIPALS: JSON.stringify([
         { id: 'e2e-operator', role: 'admin', sessionKind: 'human', token },
         { id: 'e2e-worker', role: 'worker', token: workerToken },
         { id: 'e2e-coordinator', role: 'coordinator', token: coordinatorToken },
       ]),
     }), { mode: 0o600 });
     // GY-4109: write the port seed file before the control plane binds its port, so any case that
-    // runs as soon as /healthz?ready answers 200 always finds .graphyard/e2e-serve-PORT.json on disk.
+    // runs as soon as /healthz?ready answers 200 always finds .mainworks/e2e-serve-PORT.json on disk.
     runtime = await startRuntime(directory, {
       template: templateDatabase,
       serve: async environment => {
@@ -96,8 +97,8 @@ async function copySnapshotCluster(snapshot, data) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const token = process.env.GRAPHYARD_E2E_TOKEN || randomBytes(24).toString('hex');
-  if (!process.env.GRAPHYARD_E2E_TOKEN) console.log(`GRAPHYARD_E2E_TOKEN unset; the admin token is ${token}`);
+  const token = process.env.MAINWORKS_E2E_TOKEN || randomBytes(24).toString('hex');
+  if (!process.env.MAINWORKS_E2E_TOKEN) console.log(`MAINWORKS_E2E_TOKEN unset; the admin token is ${token}`);
   try {
     const started = await startE2eServe({ token });
     // The trial waits for /healthz?ready to answer 200: mutations are refused until startup validation completes.

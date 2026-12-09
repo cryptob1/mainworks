@@ -18,7 +18,7 @@ import type { Principal } from '../src/model.js';
 // coordinator; with no knowledge base stored, the request is what it was.
 
 const exec = promisify(execFile);
-const cli = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const cli = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const repository = 'owner/project';
 const operator: Principal = { id: 'operator', role: 'admin', sessionKind: 'human' };
 const master: Principal = { id: 'master', role: 'operator-agent', sessionKind: 'ai', scope: { repositories: [repository], workItems: ['*'] } } as Principal;
@@ -51,8 +51,8 @@ test('integration:ask-knowledge-digest — an ask starts with the digest mainwor
   const item = await apiOk(url, tokens.operator, 'work', { body: { title: 'Ask with the digest', type: 'chore', priority: 3, why: 'w', simplest: 's', criteria: [{ id: 'AC-1', text: 'Asked', proofs: ['e2e:create-work-item'] }] } });
   await apiOk(url, tokens.operator, `work/${item.id}/ready`, { body: { reason: 'Ready' } });
   const claimed = await apiOk(url, tokens.worker, `work/${item.id}/claim`, { body: {} });
-  git('checkout', '-qb', `graphyard/${item.key.toLowerCase()}-${claimed.epoch}`); git('checkout', '-q', 'main');
-  await apiOk(url, tokens.worker, `work/${item.id}/workspace`, { body: { epoch: claimed.epoch, host: 'test-host', path: '/tmp/ask-knowledge-digest-worktree', branch: `graphyard/${item.key.toLowerCase()}-${claimed.epoch}` } });
+  git('checkout', '-qb', `mainworks/${item.key.toLowerCase()}-${claimed.epoch}`); git('checkout', '-q', 'main');
+  await apiOk(url, tokens.worker, `work/${item.id}/workspace`, { body: { epoch: claimed.epoch, host: 'test-host', path: '/tmp/ask-knowledge-digest-worktree', branch: `mainworks/${item.key.toLowerCase()}-${claimed.epoch}` } });
 
   const bin = await temporaryDirectory('ask-knowledge-digest-bin'), scratch = await temporaryDirectory('ask-knowledge-digest-tmp');
   writeFileSync(join(bin, 'claude'), standIn, { mode: 0o755 });
@@ -64,9 +64,9 @@ test('integration:ask-knowledge-digest — an ask starts with the digest mainwor
   const ask = async (note: { summary: string; evidence: string[] }) => {
     let job: any = null;
     const env: NodeJS.ProcessEnv = { ...process.env, PATH: [bin, '/usr/bin', '/bin'].join(':'), TMPDIR: scratch, NODE_COMPILE_CACHE: join(bin, 'compile-cache'), FAKE_RECORD: record,
-      GRAPHYARD_URL: url, GRAPHYARD_TOKEN: tokens.worker, GRAPHYARD_HOST_ID: 'test-host' };
-    const kept = ['GRAPHYARD_URL', 'GRAPHYARD_TOKEN', 'GRAPHYARD_HOST_ID'];
-    for (const key of Object.keys(env)) if (/^(GRAPHYARD|MAINWORKS)_(URL|TOKEN|TOKEN_FILE|HOST_ID|REQUEST_ID|.*CLI_MARK|REPOSITORY_ROOT|ASK_.*)$/.test(key) && !kept.includes(key)) delete env[key];
+      MAINWORKS_URL: url, MAINWORKS_TOKEN: tokens.worker, MAINWORKS_HOST_ID: 'test-host' };
+    const kept = ['MAINWORKS_URL', 'MAINWORKS_TOKEN', 'MAINWORKS_HOST_ID'];
+    for (const key of Object.keys(env)) if (/^MAINWORKS_(URL|TOKEN|TOKEN_FILE|HOST_ID|REQUEST_ID|.*CLI_MARK|REPOSITORY_ROOT|ASK_.*)$/.test(key) && !kept.includes(key)) delete env[key];
     const taking = (async () => {
       for (let waits = 0; coordinating && !job && waits < 400; waits++) {
         job = (await apiOk(url, tokens.coordinator, 'investigator-asks/take', { body: { host: 'test-host' } }))[0] ?? null;

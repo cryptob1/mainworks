@@ -20,7 +20,7 @@ const fx = useProductReviewFixture('review-login-not-lent', {
   files: { 'README.md': 'Spec.\n' },
   headFiles: { 'feature.ts': 'export const ok = true;\n' },
   browserTool: false,
-  worktreeRoot: 'graphyard',
+  worktreeRoot: 'mainworks',
   proof,
   criterionText: 'Review runs when the login is not lent',
   file: 'feature.ts',
@@ -31,7 +31,7 @@ const fx = useProductReviewFixture('review-login-not-lent', {
 async function enableLoginHomeHandover() {
   const tokenFile = join(await temporaryDirectory('review-login-not-lent-token'), 'login-home.token');
   await writeFile(tokenFile, `${'t'.repeat(64)}\n`, { mode: 0o600 });
-  const path = join(fx.root, '.graphyard', 'master.json');
+  const path = join(fx.root, '.mainworks', 'master.json');
   const config = JSON.parse(await readFile(path, 'utf8'));
   config.loginHome = { url: 'http://127.0.0.1:9', tokenFile };
   await writeFile(path, JSON.stringify(config, null, 2), { mode: 0o600 });

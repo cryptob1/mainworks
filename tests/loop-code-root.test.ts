@@ -24,9 +24,9 @@ const now = 1_790_000_000_000;
 const at = new Date(now).toISOString();
 /** The real child runner the production wiring gets: every git command runs for real, in a fixture. */
 const run = (command: string, args: string[]) => execFileSync(command, args, { encoding: 'utf8' });
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 
-const config = (cliPath: string): MasterConfig => loopConfig({ cliPath, repository: 'owner/managed', hostId: 'host-a', masterAgentName: 'graphyard-master-managed', autoMerge: true, mergeMethod: 'merge' });
+const config = (cliPath: string): MasterConfig => loopConfig({ cliPath, repository: 'owner/managed', hostId: 'host-a', masterAgentName: 'mainworks-master-managed', autoMerge: true, mergeMethod: 'merge' });
 
 /**
  * A separate Mainworks checkout with an origin of its own: `main` holds `tip` (one loaded-code
@@ -54,14 +54,14 @@ async function managedCloneOf(origin: string, commit: string): Promise<{ root: s
   git(root, 'fetch', '-q', '--no-tags', 'origin', '+refs/heads/main:refs/remotes/origin/main');
   git(root, 'checkout', '-q', '--detach', commit);
   // The control-plane configuration a managed repository carries in production, untracked like the real one.
-  await mkdir(join(root, '.graphyard'), { recursive: true });
-  await writeFile(join(root, '.graphyard', 'master.json'), '{}\n');
+  await mkdir(join(root, '.mainworks'), { recursive: true });
+  await writeFile(join(root, '.mainworks', 'master.json'), '{}\n');
   return { root, head: git(root, 'rev-parse', 'HEAD') };
 }
 
 test('unit:loop-reports-cli-checkout-commit — loopCodeRoot names the launcher\u2019s checkout, and the suite\u2019s own checkout never becomes a test\u2019s code root', async () => {
   const cli = await cliCheckout();
-  assert.equal(loopCodeRoot(join(cli.checkout, 'bin', 'graphyard.mjs'), '/srv/repo'), cli.checkout);
+  assert.equal(loopCodeRoot(join(cli.checkout, 'bin', 'mainworks.mjs'), '/srv/repo'), cli.checkout);
   assert.equal(loopCodeRoot(undefined, '/srv/repo'), '/srv/repo');
   assert.equal(loopCodeRoot(null, '/srv/repo'), '/srv/repo');
   // Under the test runner only a checkout under the temporary directories is judged (the guard's own
@@ -77,13 +77,13 @@ test('unit:checkout-guard-never-judges-the-suite-checkout — a suite standing u
   // loop-self-upgrade and executor-supervision failed on the base tip itself. A trial-shaped
   // checkout held to the rule through the seam the fix carries fails there and passes here.
   const trialCheckout = await temporaryDirectory('gy-2018-trial');
-  assert.equal(loopCodeRoot(join(trialCheckout, 'bin', 'graphyard.mjs'), '/srv/repo', trialCheckout), '/srv/repo', 'the suite checkout standing under a temporary directory is its own, never a judged one');
+  assert.equal(loopCodeRoot(join(trialCheckout, 'bin', 'mainworks.mjs'), '/srv/repo', trialCheckout), '/srv/repo', 'the suite checkout standing under a temporary directory is its own, never a judged one');
   // The process's own working directory is what a bare launcher name resolves to; under the trial
   // that is the trial checkout, and the default seam names it so it is refused here too.
-  assert.equal(loopCodeRoot('graphyard', '/srv/repo'), '/srv/repo');
+  assert.equal(loopCodeRoot('mainworks', '/srv/repo'), '/srv/repo');
   // The exclusion is the suite's checkout alone: a fixture under a temporary directory is still judged.
   const fixtureCheckout = await temporaryDirectory('gy-2018-fixture');
-  assert.equal(loopCodeRoot(join(fixtureCheckout, 'bin', 'graphyard.mjs'), '/srv/repo', trialCheckout), fixtureCheckout);
+  assert.equal(loopCodeRoot(join(fixtureCheckout, 'bin', 'mainworks.mjs'), '/srv/repo', trialCheckout), fixtureCheckout);
 });
 
 /** The production startup reading, as run.ts records it at process start: the wiring's own read (`daemonEffects(...).loadedRelease`). */
@@ -98,11 +98,11 @@ test('unit:loop-reports-cli-checkout-commit — the production startup wiring re
   // test missed: reconciliation's cat-file answers for it, so the false reading used to stand.
   const managed = await managedCloneOf(cli.origin, cli.tip);
   git(cli.checkout, 'cat-file', '-e', managed.head);
-  const master = config(join(cli.checkout, 'bin', 'graphyard.mjs'));
+  const master = config(join(cli.checkout, 'bin', 'mainworks.mjs'));
   // Through the production wiring, as run.ts records it at startup (run.ts:276-289): the checkout
   // the CLI runs from is read, and the managed repository's HEAD is never taken for it.
   assert.deepEqual(startupRelease(managed.root, master), readRelease(runningCheckoutRoot()));
   // Even when the configured CLI and managed repository coincide, neither overrides the running module.
   const own = await managedCloneOf(cli.origin, cli.loaded);
-  assert.deepEqual(startupRelease(own.root, config(join(own.root, 'bin', 'graphyard.mjs'))), readRelease(runningCheckoutRoot()));
+  assert.deepEqual(startupRelease(own.root, config(join(own.root, 'bin', 'mainworks.mjs'))), readRelease(runningCheckoutRoot()));
 });

@@ -8,7 +8,7 @@ import { builtEntry } from '../bin/built-entry.mjs';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 /**
- * GY-3611: bin/graphyard.mjs runs dist/cli.mjs while it is at least as new as every file under src/,
+ * GY-3611: bin/mainworks.mjs runs dist/cli.mjs while it is at least as new as every file under src/,
  * and the sources through tsx otherwise. Proof: unit:cli-runs-from-the-built-file-when-fresh.
  */
 const source = fileURLToPath(new URL('..', import.meta.url));
@@ -21,7 +21,7 @@ test('unit:cli-runs-from-the-built-file-when-fresh — the launcher runs dist/cl
   await mkdir(join(checkout, 'src', 'nested'), { recursive: true });
   await writeFile(join(checkout, 'src', 'cli.ts'), "const from: string = 'source'; console.log(from, process.argv.slice(2).join(' '));\n");
   await writeFile(join(checkout, 'src', 'nested', 'deep.ts'), 'export {};\n');
-  const launch = () => execFileSync(process.execPath, [join(checkout, 'bin', 'graphyard.mjs'), 'a', 'b'], { encoding: 'utf8', cwd: checkout }).trim();
+  const launch = () => execFileSync(process.execPath, [join(checkout, 'bin', 'mainworks.mjs'), 'a', 'b'], { encoding: 'utf8', cwd: checkout }).trim();
   const at = (seconds: number) => new Date(1_700_000_000_000 + seconds * 1000);
 
   assert.equal(builtEntry(checkout, 'cli'), null, 'a checkout never built has no built entry');
@@ -41,9 +41,9 @@ test('unit:cli-runs-from-the-built-file-when-fresh — the launcher runs dist/cl
   assert.equal(launch(), 'source a b', 'a stale build is passed over for the source');
 });
 
-test('unit:cli-runs-from-the-built-file-when-fresh — bin/graphyard.mjs --help from the built file prints the same text as from source', () => {
+test('unit:cli-runs-from-the-built-file-when-fresh — bin/mainworks.mjs --help from the built file prints the same text as from source', () => {
   assert.ok(builtEntry(source, 'cli'), 'the test runner built dist/cli.mjs before the first file');
-  const built = execFileSync(process.execPath, [join(source, 'bin', 'graphyard.mjs'), '--help'], { encoding: 'utf8', cwd: source });
+  const built = execFileSync(process.execPath, [join(source, 'bin', 'mainworks.mjs'), '--help'], { encoding: 'utf8', cwd: source });
   const fromSource = execFileSync(process.execPath, ['--import', 'tsx', join(source, 'src', 'cli.ts'), '--help'], { encoding: 'utf8', cwd: source });
   assert.match(built, /^Usage: /m);
   assert.equal(built, fromSource);

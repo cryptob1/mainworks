@@ -32,12 +32,12 @@ test('unit:trial-finds-host-toolchain — mise directories follow host HOME/XDG 
   assert.equal(defaults.XDG_CONFIG_HOME, '/fresh/.config');
   assert.equal(defaults.npm_config_cache, '/fresh/.npm');
   assert.equal(defaults.PLAYWRIGHT_BROWSERS_PATH, '/fresh/.cache/ms-playwright');
-  assert.equal(trialHomeVariables('/fresh', { HOME: '/host' }, true).PLAYWRIGHT_BROWSERS_PATH, '/opt/graphyard-browsers');
+  assert.equal(trialHomeVariables('/fresh', { HOME: '/host' }, true).PLAYWRIGHT_BROWSERS_PATH, '/opt/mainworks-browsers');
 });
 
 test('unit:trial-finds-host-toolchain — private container toolchain builds with host shims and credentials absent', async () => {
   const host = await temporaryDirectory('toolchain-host');
-  const config = join(host, '.config', 'graphyard'), key = join(host, 'key', 'deploy-key'), runtime = join(host, 'runtime');
+  const config = join(host, '.config', 'mainworks'), key = join(host, 'key', 'deploy-key'), runtime = join(host, 'runtime');
   for (const directory of [config, join(host, 'key'), runtime]) mkdirSync(directory, { recursive: true });
   const secrets = [join(config, 'credential'), key, join(runtime, 'socket-token')];
   for (const file of secrets) writeFileSync(file, 'private');
@@ -58,7 +58,7 @@ exec ${target} "$@"
 `);
     chmodSync(join(shims, name), 0o755);
   }
-  const environment = { HOME: host, PATH: `${shims}:${process.env.PATH}`, GRAPHYARD_CONFIG_HOME: config, XDG_RUNTIME_DIR: runtime };
+  const environment = { HOME: host, PATH: `${shims}:${process.env.PATH}`, MAINWORKS_CONFIG_HOME: config, XDG_RUNTIME_DIR: runtime };
   const homes = trialHomeVariables('/unused', environment);
   for (const name of ['MISE_CONFIG_DIR', 'MISE_DATA_DIR', 'MISE_STATE_DIR', 'MISE_CACHE_DIR']) {
     mkdirSync(homes[name]!, { recursive: true }); writeFileSync(join(homes[name]!, 'host-marker'), 'present');

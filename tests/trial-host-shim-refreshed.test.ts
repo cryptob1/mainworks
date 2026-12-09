@@ -11,10 +11,10 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { trialE2eHosts } from './helpers/trial-e2e-hosts.js';
 
 // GY-4812 AC-1, AC-2: before a merge trial's first shard on a build machine, the machine runs the serving
-// commit's graphyard-host-shim. Its probe names another digest, so the trial sends this release's helper
+// commit's mainworks-host-shim. Its probe names another digest, so the trial sends this release's helper
 // over the key it already reaches the machine with, as it sends the image the machine lacks; no sudo, no
 // Lead action. On 12-04 omarchypc still ran the helper `host add` installed, from before GY-4685's short
-// e2e root: its e2e shards sat under the long ~/.graphyard/runs/trial-X/e2e-shard-Y path and their sockets
+// e2e root: its e2e shards sat under the long ~/.mainworks/runs/trial-X/e2e-shard-Y path and their sockets
 // failed EINVAL. A machine already on this release's helper is sent nothing, and one that refuses the
 // helper keeps its shard: an older helper is capacity, never a fault.
 
@@ -41,7 +41,7 @@ interface ShardRecord { checkout: string }
 let fixture: Awaited<ReturnType<typeof trialE2eHosts>>, restoreConfig: () => void, recordFile: string;
 before(async () => {
   // The machine's own directory (hosts.json and the helper signing key) is this test's alone.
-  restoreConfig = patchEnv({ GRAPHYARD_CONFIG_HOME: await temporaryDirectory('gy-4812-config') });
+  restoreConfig = patchEnv({ MAINWORKS_CONFIG_HOME: await temporaryDirectory('gy-4812-config') });
   recordFile = join(await temporaryDirectory('gy-4812-shards'), 'shards.jsonl');
   fixture = await trialE2eHosts('gy-4812-shim', { older: beforeGy4685.join(' '), current: null, refusing: beforeGy4685.join(' ') }, () => ({
     // The shard records its checkout: GY-4685's helper puts it under a short root, an older one under the long run directory.
@@ -90,13 +90,13 @@ test(`${proof} — a recorded host on an older helper takes this release's helpe
 
   // Inverse: a host already on this release's helper is left alone.
   await record(current);
-  assert.ok(!existsSync(join(fixture.hosts.home(current), '.graphyard', 'shims', 'graphyard-host-shim-')), 'nothing sits beside the installed helper');
+  assert.ok(!existsSync(join(fixture.hosts.home(current), '.mainworks', 'shims', 'mainworks-host-shim-')), 'nothing sits beside the installed helper');
   const left = await fixture.trial(undefined, ['e2e:alpha']);
   const kept = left.result.e2e?.find(entry => entry.case === 'alpha');
   assert.deepEqual([kept?.executed, kept?.failed, kept?.host], [1, 0, current], left.result.logTail);
   assert.match((await shards()).at(-1)?.checkout ?? '', shortRoot, 'its shard runs from the short root as before');
   assert.deepEqual(await helperUpdates(current), [], `a host already current is sent no helper: ${JSON.stringify(await fixture.commands(current))}`);
-  assert.equal(existsSync(join(fixture.hosts.home(current), '.graphyard', 'shims', 'graphyard-host-shim-')), false, 'nothing was written beside its installed helper');
+  assert.equal(existsSync(join(fixture.hosts.home(current), '.mainworks', 'shims', 'mainworks-host-shim-')), false, 'nothing was written beside its installed helper');
 
   // A host whose helper cannot take the update keeps its shard under the older helper: never a trial fault.
   await record(refusing);
@@ -106,7 +106,7 @@ test(`${proof} — a recorded host on an older helper takes this release's helpe
   const offers = await fixture.commands(refusing), offered = offers.filter(command => command.startsWith('update-shim ')).length, shardsRun = offers.filter(command => /^run-(?:e2e|shard) /.test(command)).length;
   assert.deepEqual([offered, shardsRun], [2, 2], `the helper was offered before its e2e shard and again before its test shard: ${JSON.stringify(offers)}`);
   const olderShard = (await shards()).at(-1)!;
-  assert.match(olderShard.checkout, /\/hosts\/refusing\/home\/\.graphyard\/runs\/trial-[A-Za-z0-9_]{6,40}\/s-[A-Za-z0-9_]{6}\/c$/, `the shard ran under the older helper, from the long run directory: ${JSON.stringify(olderShard)}`);
+  assert.match(olderShard.checkout, /\/hosts\/refusing\/home\/\.mainworks\/runs\/trial-[A-Za-z0-9_]{6,40}\/s-[A-Za-z0-9_]{6}\/c$/, `the shard ran under the older helper, from the long run directory: ${JSON.stringify(olderShard)}`);
   assert.ok(Buffer.byteLength(socketUnder(olderShard.checkout)) > 107, `its sockets no longer fit: ${socketUnder(olderShard.checkout)}`);
   const stillOlder = await probeHost(refusing);
   assert.ok(stillOlder.ok && stillOlder.shim === olderDigest, `the refusing host keeps its helper: ${JSON.stringify(stillOlder)}`);

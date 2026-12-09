@@ -24,7 +24,7 @@ import { loopConfigWithToken, loopEffects, loopState } from './helpers/loop-fixt
 import { memoryRegistry } from './helpers/registry-fixture.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
-const HOST = 'machine-a', MASTER = 'graphyard-master-project';
+const HOST = 'machine-a', MASTER = 'mainworks-master-project';
 const clock = Date.parse('2026-10-24T07:00:00Z'), minute = 60_000; // clock: the moment the Lead session refuses its login
 const refusal = 'Login expired · Please run /login';
 const iso = (at: number) => new Date(at).toISOString();
@@ -37,7 +37,7 @@ const iso = (at: number) => new Date(at).toISOString();
 async function world(t: TestContext) {
   const home = await temporaryDirectory('expired-login-pinned-home');
   patchEnv({ HOME: home, [hostAccountsVariable]: join(home, 'accounts') }, t);
-  const { config } = await loopConfigWithToken('master-limit', { cliPath: '/bin/graphyard' });
+  const { config } = await loopConfigWithToken('master-limit', { cliPath: '/bin/mainworks' });
   const accounts = [{ name: 'claude-c', runtime: 'claude' }, { name: 'codex', runtime: 'codex' }];
   let now = clock - 2 * minute;
   const mem = memoryRegistry(undefined, { now: () => now, sessionId: (account, seq) => `session-${account}${seq === 1 ? '' : `-${seq}`}` });

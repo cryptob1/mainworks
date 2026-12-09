@@ -28,7 +28,7 @@ const proof = 'human:receipt-prints';
 const text = 'A receipt prints on the shop printer';
 const human: Principal = { id: 'human-operator', role: 'admin', sessionKind: 'human' };
 const agentAdmin: Principal = { id: 'agent-admin', role: 'admin', sessionKind: 'ai' };
-const loop: Principal = { id: 'graphyard-master', role: 'coordinator' };
+const loop: Principal = { id: 'mainworks-master', role: 'coordinator' };
 const credentials = [human, agentAdmin, loop].map(principal => ({ ...principal, token: `${principal.id}-token-${'x'.repeat(32)}` }));
 const tokenOf = (principal: Principal) => credentials.find(credential => credential.id === principal.id)!.token;
 
@@ -41,7 +41,7 @@ const stored = async (id: string) => {
   const work = (await store.pool.query('SELECT document FROM work_items WHERE id=$1', [id])).rows[0].document as Work;
   return work;
 };
-const head = (sha: string) => ({ sha, baseSha: B, pr: 0, branch: 'graphyard/gy-1-1', author: 'worker-1' });
+const head = (sha: string) => ({ sha, baseSha: B, pr: 0, branch: 'mainworks/gy-1-1', author: 'worker-1' });
 const observation = (sha: string) => observationFixture(head(sha), { source: 'control-plane', protected: false, mergeBase: B,
   files: ['docs/notes.md'], scopeFiles: [{ path: 'docs/notes.md', status: 'modified', sha: 'e'.repeat(40), additions: 1, deletions: 0, binary: false }] });
 /** A submitted, observed head whose only owed thing is the person's check. */
@@ -49,7 +49,7 @@ async function submitted(key: string): Promise<Work> {
   const now = new Date().toISOString();
   const work = workFixture({ id: randomUUID(), key, title: `Item ${key}`, description: 'No user-facing change: a test item.', type: 'chore', priority: 1,
     criteria: [{ id: 'AC-1', text, proofs: [proof] }], stage: 'review', revision: 3, createdAt: now, updatedAt: now, stageEnteredAt: now, epoch: 1,
-    workspaces: [{ host: 'h', path: '/w', branch: 'graphyard/gy-1-1', epoch: 1, owner: 'worker-1' }], candidate: head(H), submission: { epoch: 1, pr: 0 },
+    workspaces: [{ host: 'h', path: '/w', branch: 'mainworks/gy-1-1', epoch: 1, owner: 'worker-1' }], candidate: head(H), submission: { epoch: 1, pr: 0 },
     gates: [], implementers: ['worker-1'], observation: observation(H) as Work['observation'] });
   Object.assign(work, evaluate(work, [work], new Date()));
   await store.pool.query('INSERT INTO work_items(id, document) VALUES ($1,$2)', [work.id, JSON.stringify(work)]);
@@ -99,7 +99,7 @@ test('unit:human-proof-request-and-answer — the head waits at its gate with on
   assert.deepEqual(await rows(work.id), [], 'the request is answered');
 
   // Another item merges: the same head is observed against the new base tip, and the pass still stands.
-  const moved = { sha: H, baseSha: B2, pr: 0, branch: 'graphyard/gy-1-1', author: 'worker-1' };
+  const moved = { sha: H, baseSha: B2, pr: 0, branch: 'mainworks/gy-1-1', author: 'worker-1' };
   await store.pool.query('UPDATE work_items SET document=$2 WHERE id=$1', [work.id, JSON.stringify({ ...proven, candidate: moved, observation: { ...proven.observation, candidate: moved, baseTip: B2, mergeBase: B2 } })]);
   const locked = (await store.transaction(db => lockedWork(db, [work.id]))).find(item => item.id === work.id)!;
   const snapshot = (await store.coordinationSnapshot()).work.find((item: Work) => item.id === work.id)!;

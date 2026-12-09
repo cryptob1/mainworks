@@ -60,7 +60,7 @@ async function within<T>(ms: number, run: Promise<T>, what: string): Promise<T> 
   finally { clearTimeout(timer); }
 }
 /** Make the next init migrate again, as a release with a new migration does. */
-const pendingMigration = (store: Store) => store.pool.query('COMMENT ON TABLE graphyard_schema IS NULL');
+const pendingMigration = (store: Store) => store.pool.query('COMMENT ON TABLE mainworks_schema IS NULL');
 
 test('integration:migration-backup-locks-separate — a migration and a backup proceed while the coordination lock is held, and two migrations still serialize on the migration lock', async () => {
   const ids = Object.values(advisoryLocks);
@@ -256,7 +256,7 @@ test('integration:index-matches-documents — the index equals the documents aft
   await settleFixture(store, executor, claimed.action!.id, { result: 'failed', reason: 'no worker free' }); await check('action failed');
   w = await engine.execute(worker, 'claim', w.id, {}, randomUUID()); await check('leased');
   assert.equal((await reload(w)).lease?.owner, worker.id);
-  w = await engine.execute(worker, 'workspace', w.id, { epoch: 1, host: 'test', path: '/tmp/indexed', branch: 'graphyard/indexed' }, randomUUID());
+  w = await engine.execute(worker, 'workspace', w.id, { epoch: 1, host: 'test', path: '/tmp/indexed', branch: 'mainworks/indexed' }, randomUUID());
   w = await engine.execute(worker, 'submit', w.id, { epoch: 1, pr: 901 }, randomUUID()); await check('submitted');
   w = await engine.observe(w.id, w.revision, itemObservation(w, head, base, { reviews: [{ reviewer: 'reviewer', sha: head, state: 'APPROVED' }], files: [] })); await check('observed');
   w = await engine.execute(ci, 'evidence', w.id, { proof: 'integration:claim-safety', sha: head, baseSha: base, policyRevision: 1, result: 'pass', executed: 5, skipped: 0, exercise: { behaviour: 'the change under test', result: 'fail', executed: 1 } }, randomUUID());
@@ -355,7 +355,7 @@ function boardItem(index: number, now: Date, kind: 'settled' | 'active' | 'fresh
     revision: 3, createdAt: at, updatedAt: at, stageEnteredAt: at, implementers: [], observation: undefined,
     gates: ['ready', 'build', 'review', 'test', 'acceptance', 'merge'].map(name => ({ name, passed: name === 'ready', reasons: name === 'ready' ? [] : [`${name} is still owed`] })),
     nextAction: { kind: 'dispatch', work: id, key, gate: 'build', refusal: null, reason: `${key} is ready and unassigned`, inputs: { kind: 'dispatch', epoch: 0, target: 'implementation', priority: index % 3 }, llmRole: 'implement', binding: 'dispatch:0' },
-    actionQueue: { actions: [{ id: `${key}-dispatch`, kind: 'dispatch', work: id, key, gate: 'build', refusal: null, reason: `${key} is ready and unassigned`, binding: 'dispatch:0', inputs: { kind: 'dispatch', epoch: 0, target: 'implementation', priority: index % 3 }, requestedBy: 'graphyard', requestedAt: at, state: 'pending', claim: null, attempts: 0, history: [{ at, event: 'requested', requester: 'graphyard', executor: null, result: null, reason: 'released' }] }], history: [] },
+    actionQueue: { actions: [{ id: `${key}-dispatch`, kind: 'dispatch', work: id, key, gate: 'build', refusal: null, reason: `${key} is ready and unassigned`, binding: 'dispatch:0', inputs: { kind: 'dispatch', epoch: 0, target: 'implementation', priority: index % 3 }, requestedBy: 'mainworks', requestedAt: at, state: 'pending', claim: null, attempts: 0, history: [{ at, event: 'requested', requester: 'mainworks', executor: null, result: null, reason: 'released' }] }], history: [] },
     autoDispatch: { review: null, producers: [], history: [] },
   } as never);
   const evidence: Evidence[] = [];
@@ -364,7 +364,7 @@ function boardItem(index: number, now: Date, kind: 'settled' | 'active' | 'fresh
     environment: 'node 24 on the proof runner', url: `https://ci.example/runs/${index}-${h}`, scopeFiles: Array.from({ length: 30 }, (_, file) => `src/module-${file}/component-${index}.ts`),
     artifacts: Array.from({ length: 4 }, (_, n) => ({ kind: 'report', label: `report ${n}`, mediaType: 'application/json', size: 20_000, digest: `sha256:${'d'.repeat(64)}`, availability: 'available', reference: { requestId: randomUUID(), artifactId: randomUUID() } })),
   } as unknown as Evidence);
-  const record = (n: number) => ({ at, event: 'failed', requester: 'graphyard', executor: 'executor-a', result: 'failed', reason: `attempt ${n} refused: ${'the condition it names still stands. '.repeat(4)}` });
+  const record = (n: number) => ({ at, event: 'failed', requester: 'mainworks', executor: 'executor-a', result: 'failed', reason: `attempt ${n} refused: ${'the condition it names still stands. '.repeat(4)}` });
   const resolvedRows = Array.from({ length: 40 }, (_, n) => ({ id: `${key}-row-${n}`, kind: 'dispatch', work: id, key, state: 'done', result: 'failed', resolvedAt: at, requestedAt: at, attempts: 5, claim: null, history: Array.from({ length: 8 }, (_, r) => record(r)) }));
   const requests = Array.from({ length: 44 }, (_, n) => ({ id: randomUUID(), kind: n % 2 ? 'producer' : 'review', sha: sha(index, (n % (HEADS - 1)) + 1), baseSha: base, policyRevision: 1, pr: index + 1, requestedAt: at, reason: 'submitted head', state: 'cancelled', resolvedAt: at, resolution: 'head changed' }));
   const sessions = Array.from({ length: 30 }, (_, n) => ({ id: `${key}-session-${n}`, kind: 'review', role: 'review', state: 'finished', agentName: `review-${n}`, host: 'host-1', runtime: 'claude', startedAt: at, updatedAt: at, endedAt: at, outcome: `vanished: the runtime has not reported pane ${n} for 61s after its last observed activity`, subject: `${key}: review` }));
@@ -373,7 +373,7 @@ function boardItem(index: number, now: Date, kind: 'settled' | 'active' | 'fresh
     id, key, title: `Board item ${key}`, description: 'An item with the history a long-lived ledger accumulates. '.repeat(10), priority: index % 3,
     criteria: proofs.map((proof, n) => ({ id: `AC-${n + 1}`, text: `Criterion ${n + 1} of ${key}`, proofs: [proof] })), policy: { checks: ['test', 'typecheck'], review: true },
     stage, revision: 400, createdAt: at, updatedAt: at, stageEnteredAt: at, epoch: 2, implementers: ['worker-a'], submission: { epoch: 2, pr: index + 1 },
-    candidate: { sha: current, baseSha: base, pr: index + 1, branch: `graphyard/gy-${index + 1}-2`, author: 'worker-a' }, evidence,
+    candidate: { sha: current, baseSha: base, pr: index + 1, branch: `mainworks/gy-${index + 1}-2`, author: 'worker-a' }, evidence,
     observation: { at, candidate: { sha: current, baseSha: base, pr: index + 1 }, files: ['src/server/index.ts'], checks: [], reviews: [], prState: delivered ? 'closed' : 'open', merged: delivered, mergeSha: delivered ? 'f'.repeat(40) : null, mergeable: true, protected: true,
       scopeFiles: Array.from({ length: 200 }, (_, file) => ({ path: `src/generated/file-${file}.ts`, sha: 'e'.repeat(40), status: 'unchanged' })) },
     gates: ['ready', 'build', 'review', 'test', 'acceptance', 'merge'].map(name => ({ name, passed: delivered, reasons: delivered ? [] : [`${name} is still owed`] })),

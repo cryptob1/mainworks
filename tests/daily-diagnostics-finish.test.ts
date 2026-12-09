@@ -30,7 +30,7 @@ test('integration:daily-diagnostics-finish — a trial whose compute host never 
   };
   const reading = (name: string, cores: number): HostReading => ({ name, cores, busy: 0, steal: 0, celsius: 60, limit: 92, away: false });
   const timings: string[] = [], timeoutMs = remoteCleanMs + 120_000;
-  await withEnv({ GRAPHYARD_TRIAL_IMAGE: image }, async () => {
+  await withEnv({ MAINWORKS_TRIAL_IMAGE: image }, async () => {
     const started = Date.now();
     const result = await runTrial(trialOptionsFixture({
       root, base: await temporaryDirectory('daily-diagnostics-finish-base'), mergeSha: sha, changedFiles: files, timeoutMs, cores: 1, run,

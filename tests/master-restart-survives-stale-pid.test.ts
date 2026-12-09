@@ -99,10 +99,10 @@ function fileBackedSystemd(unitPath: string, unit: string, options: {
 async function releaseTree(base: string, sha: string) {
   const tree = join(base, 'cli-releases', sha);
   await mkdir(join(tree, 'bin'), { recursive: true });
-  await mkdir(join(tree, '.graphyard'), { recursive: true });
-  await writeFile(join(tree, 'bin', 'graphyard.mjs'), '#!/usr/bin/env node\n');
-  await writeFile(join(tree, '.graphyard', 'cli-ready'), `${sha}\n`);
-  return { root: tree, launcher: join(tree, 'bin', 'graphyard.mjs') };
+  await mkdir(join(tree, '.mainworks'), { recursive: true });
+  await writeFile(join(tree, 'bin', 'mainworks.mjs'), '#!/usr/bin/env node\n');
+  await writeFile(join(tree, '.mainworks', 'cli-ready'), `${sha}\n`);
+  return { root: tree, launcher: join(tree, 'bin', 'mainworks.mjs') };
 }
 
 test('integration:master-restart-survives-stale-pid — master restart survives ESRCH from a stale PID, rewrites the unit ExecStart to the target release, leaves the old unit active if the new one cannot start, and upgrade health confirms the loop CLI commit equals the server', async () => {
@@ -110,19 +110,19 @@ test('integration:master-restart-survives-stale-pid — master restart survives 
   const root = await temporaryDirectory('restart-stale-repo');
   const releases = await temporaryDirectory('restart-stale-releases');
   await gitRepo({ root });
-  await mkdir(join(root, '.graphyard'), { recursive: true });
+  await mkdir(join(root, '.mainworks'), { recursive: true });
 
   const oldSha = '9'.repeat(40);
   const targetSha = '1'.repeat(40);
   const oldRelease = await releaseTree(releases, oldSha);
   const targetRelease = await releaseTree(releases, targetSha);
 
-  const unit = 'graphyard-master-owner-project.service';
+  const unit = 'mainworks-master-owner-project.service';
   const unitDir = join(home, '.config', 'systemd', 'user');
   const unitPath = join(unitDir, unit);
   await mkdir(unitDir, { recursive: true });
-  await writeFile(join(root, '.graphyard', 'units.json'), JSON.stringify({ version: 1, slug: 'owner-project', master: unit, alias: false }));
-  await writeFile(join(root, '.graphyard', 'master.json'), JSON.stringify({ repository: 'owner/project' }));
+  await writeFile(join(root, '.mainworks', 'units.json'), JSON.stringify({ version: 1, slug: 'owner-project', master: unit, alias: false }));
+  await writeFile(join(root, '.mainworks', 'master.json'), JSON.stringify({ repository: 'owner/project' }));
 
   const oldUnitText = [
     '[Unit]',
@@ -264,7 +264,7 @@ test('integration:master-restart-survives-stale-pid — master restart survives 
   await healthVerdict(await serverHealthy(), upgradeInputs.target.version, targetSha);
   await assert.rejects(healthVerdict(await serverHealthy(), upgradeInputs.target.version, oldSha), new RegExp(oldSha.slice(0, 12)));
 
-  // 4. Real CLI entrypoint: `node bin/graphyard.mjs master restart` with a stale PID in daemon state
+  // 4. Real CLI entrypoint: `node bin/mainworks.mjs master restart` with a stale PID in daemon state
   //    and a fake systemctl on PATH rewrites the unit's ExecStart to this checkout's CLI and starts it.
   const cliHome = await temporaryDirectory('restart-cli-home');
   const cliRepo = await temporaryDirectory('restart-cli-repo');
@@ -272,10 +272,10 @@ test('integration:master-restart-survives-stale-pid — master restart survives 
   const cliUnitDir = join(cliHome, '.config', 'systemd', 'user');
   await mkdir(fakeBin, { recursive: true });
   await mkdir(cliUnitDir, { recursive: true });
-  await mkdir(join(cliRepo, '.graphyard'), { recursive: true });
+  await mkdir(join(cliRepo, '.mainworks'), { recursive: true });
   await gitRepo({ root: cliRepo });
 
-  const cliUnit = 'graphyard-master-owner-cli.service';
+  const cliUnit = 'mainworks-master-owner-cli.service';
   const cliUnitPath = join(cliUnitDir, cliUnit);
   const credFile = join(cliHome, 'coordinator.token');
   const daemonStateFile = join(cliHome, 'coordinator.daemon.json');
@@ -296,8 +296,8 @@ test('integration:master-restart-survives-stale-pid — master restart survives 
     hosts: [],
     master: { pane: null },
   }), { mode: 0o600 });
-  await writeFile(join(cliRepo, '.graphyard', 'units.json'), JSON.stringify({ version: 1, slug: 'owner-cli', master: cliUnit, alias: false }));
-  await writeFile(join(cliRepo, '.graphyard', 'master.json'), JSON.stringify({
+  await writeFile(join(cliRepo, '.mainworks', 'units.json'), JSON.stringify({ version: 1, slug: 'owner-cli', master: cliUnit, alias: false }));
+  await writeFile(join(cliRepo, '.mainworks', 'master.json'), JSON.stringify({
     version: 1,
     url: statusServer.url,
     credentialFile: credFile,
@@ -352,7 +352,7 @@ process.exit(0);
 `);
   await chmod(systemctlShim, 0o755);
 
-  const { stdout: cliOut } = await execFileAsync(process.execPath, [join(repositoryRoot, 'bin', 'graphyard.mjs'), 'master', 'restart'], {
+  const { stdout: cliOut } = await execFileAsync(process.execPath, [join(repositoryRoot, 'bin', 'mainworks.mjs'), 'master', 'restart'], {
     cwd: cliRepo,
     encoding: 'utf8',
     env: {
@@ -366,7 +366,7 @@ process.exit(0);
   assert.equal(parsed.supervisor, cliUnit);
   assert.equal(parsed.started, 7777);
   const cliUnitAfter = await readFile(cliUnitPath, 'utf8');
-  assert.ok(cliUnitAfter.includes(join(repositoryRoot, 'bin', 'graphyard.mjs')), `real CLI master restart rewrote unit ExecStart to target CLI: ${cliUnitAfter}`);
+  assert.ok(cliUnitAfter.includes(join(repositoryRoot, 'bin', 'mainworks.mjs')), `real CLI master restart rewrote unit ExecStart to target CLI: ${cliUnitAfter}`);
   } finally {
     await statusServer.close();
   }

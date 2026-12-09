@@ -38,14 +38,14 @@ useTestStore('merge-waits-on-reverted-dependency', { repository, principals: [op
 test('integration:merge-waits-on-reverted-dependency — with B depending on A, approved B is not pushed while the batch gate\'s revert of A stands and names A; once A merges again through its re-land, B is pushed in the next pass', { timeout: 120_000 }, async () => {
   const directory = await temporaryDirectory('reverted-dependency');
   const { root: checkout, origin, head: baseTip } = await gitRepo({ root: join(directory, 'checkout'), origin: true, files: {
-    'graphyard.json': JSON.stringify({ featureMap: [], gate: { core: [] } }), 'e2e/cases/case-a.json': '{}', 'e2e/cases/case-b.json': '{}', 'src/shared.ts': 'export const value = 1;\n',
+    'mainworks.json': JSON.stringify({ featureMap: [], gate: { core: [] } }), 'e2e/cases/case-a.json': '{}', 'e2e/cases/case-b.json': '{}', 'src/shared.ts': 'export const value = 1;\n',
   } });
   engine.gitRunner = gitRunnerFor(checkout);
 
   /** Commits `files` on `from` and observes the result as `id`'s approved, control-plane head. */
   const observeHead = async (id: string, from: string, files: Record<string, string>) => {
     const created = (await store.workItem(id))!;
-    git(checkout, 'checkout', '-qb', `graphyard/${created.key.toLowerCase()}-${created.epoch}`, from);
+    git(checkout, 'checkout', '-qb', `mainworks/${created.key.toLowerCase()}-${created.epoch}`, from);
     for (const [path, text] of Object.entries(files)) { await mkdir(dirname(join(checkout, path)), { recursive: true }); await writeFile(join(checkout, path), text); }
     git(checkout, 'add', '.'); git(checkout, 'commit', '-qm', `${created.key} change`);
     const head = git(checkout, 'rev-parse', 'HEAD'), base = git(origin, 'rev-parse', 'main');

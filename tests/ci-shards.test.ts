@@ -107,10 +107,10 @@ test('unit:ci-shards — a changed src file maps to its affected tests and a doc
 
 test('a test run started inside another test run reserves its ports above the parent\'s window, so the parent cluster keeps its port', async () => {
   assert.deepEqual(nestedFirst({}), {}, 'a top-level run starts at the default base');
-  assert.deepEqual(nestedFirst({ GRAPHYARD_TEST_PORT: '15438' }), { first: 15438 + nestedPortGap });
+  assert.deepEqual(nestedFirst({ MAINWORKS_TEST_PORT: '15438' }), { first: 15438 + nestedPortGap });
   // This file runs inside the suite's window; a run it starts lands above that window.
-  const parent = Number(process.env.GRAPHYARD_TEST_PORT);
-  assert.ok(parent > 0, 'the suite runs under a reserved GRAPHYARD_TEST_PORT');
+  const parent = Number(process.env.MAINWORKS_TEST_PORT);
+  assert.ok(parent > 0, 'the suite runs under a reserved MAINWORKS_TEST_PORT');
   const project = await temporaryDirectory('nested-run');
   await mkdir(join(project, 'tests'));
   await writeFile(join(project, 'tests/port.test.ts'), "import { test } from 'node:test';\ntest('reserved', () => {});\n");

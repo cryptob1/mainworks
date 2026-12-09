@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 // mainworks: runs on a test machine; its local-only words are text, not use.
 // GY-4470: install move --plan and the move warn, before stopping anything, when a login-home
 // service is configured and the target cannot reach it, naming the service and the fix; an install
@@ -32,7 +33,7 @@ useTestStore('move_warns_login_home', {
 test(`${proof} — plan and move warn before stopping when target cannot reach configured login-home service; install without one checks nothing`, async () => {
   const scratch = await temporaryDirectory('move-warns-login-home');
   const xdgConfig = join(scratch, 'xdg');
-  const configHome = join(xdgConfig, 'graphyard');
+  const configHome = join(xdgConfig, 'mainworks');
   const sourceBin = join(scratch, 'source-bin');
   const targetBin = join(scratch, 'target-bin');
   const probeLog = join(scratch, 'probe.log');
@@ -75,8 +76,8 @@ exit 0`,
 
     const move = (...flags: string[]) => withEnv({
       PATH: `${sourceBin}:${process.env.PATH ?? ''}`,
-      XDG_CONFIG_HOME: xdgConfig, MAINWORKS_CONFIG_HOME: configHome, GRAPHYARD_CONFIG_HOME: configHome,
-      MAINWORKS_CLUSTER_HOME: undefined, GRAPHYARD_CLUSTER_HOME: undefined,
+      XDG_CONFIG_HOME: xdgConfig, [legacyPrefix + "_CONFIG_HOME"]: configHome, MAINWORKS_CONFIG_HOME: configHome,
+      [legacyPrefix + "_CLUSTER_HOME"]: undefined, MAINWORKS_CLUSTER_HOME: undefined,
       FAKE_TARGET_BIN: targetBin, FAKE_PROBE_LOG: probeLog, FAKE_STOP_LOG: stopLog,
     }, () => execFileAsync(process.execPath, [launcher, 'install', 'move', '--to', 'target-host', ...flags], { cwd: root }))
       .then(({ stdout }) => JSON.parse(stdout));
@@ -137,7 +138,7 @@ exit 0`,
 
     // 4. Login-home configured via master.json (without registry.loginHome): also warns on --plan.
     await setLoginHome(null);
-    const masterFile = join(root, '.graphyard', 'master.json');
+    const masterFile = join(root, '.mainworks', 'master.json');
     const master = JSON.parse(await readFile(masterFile, 'utf8'));
     const lhTokenFile = join(configHome, 'login-home.token');
     await atomicPrivateText(lhTokenFile, 'login-home-test-token');

@@ -14,7 +14,7 @@ import { workFixture } from './helpers/work-fixture.js';
 // GY-3191, GY-3691: a done item's ended-attempt worktree is removed within the cycle, even when the
 // attempt left modified and untracked files; an open item's is kept.
 
-const config = loopConfig({ cliPath: '/bin/graphyard' });
+const config = loopConfig({ cliPath: '/bin/mainworks' });
 const hour = 60 * 60 * 1000;
 
 test('unit:tests/finished-worktree-removal.test.ts — a done item\'s dirty worktree goes within the cycle, however recently its attempt ended; an open item\'s stays', async () => {
@@ -23,11 +23,11 @@ test('unit:tests/finished-worktree-removal.test.ts — a done item\'s dirty work
   const now = Date.parse('2030-04-02T12:00:00Z');
   const item = (key: string, stage: string, endedHoursAgo: number) => {
     const path = join(worktreesDirectory(root), `${key}-1`);
-    git(root, 'worktree', 'add', '-q', '-b', `graphyard/${key.toLowerCase()}-1`, path);
+    git(root, 'worktree', 'add', '-q', '-b', `mainworks/${key.toLowerCase()}-1`, path);
     writeFileSync(join(path, 'file.txt'), 'modified\n');
     writeFileSync(join(path, 'untracked.txt'), 'new\n');
     const endedAt = new Date(now - endedHoursAgo * hour).toISOString();
-    return workFixture({ id: key, key, stage: stage as Work['stage'], sessions: [], updatedAt: endedAt, attemptEnd: { epoch: 1, end: 'submitted', endedAt }, workspaces: [{ host: 'machine-a', epoch: 1, path, owner: 'worker', branch: `graphyard/${key.toLowerCase()}-1` }] });
+    return workFixture({ id: key, key, stage: stage as Work['stage'], sessions: [], updatedAt: endedAt, attemptEnd: { epoch: 1, end: 'submitted', endedAt }, workspaces: [{ host: 'machine-a', epoch: 1, path, owner: 'worker', branch: `mainworks/${key.toLowerCase()}-1` }] });
   };
   const work = [item('GY-1', 'done', 25), item('GY-2', 'build', 25), item('GY-3', 'done', 1)] as unknown as Work[];
   const run = (command: string, args: string[]) => execFileSync(command, args, { encoding: 'utf8', stdio: 'pipe' });
@@ -41,7 +41,7 @@ test('unit:tests/finished-worktree-removal.test.ts — a done item\'s dirty work
   assert.equal(existsSync(done!), false, 'the done item\'s worktree ended 25 h ago is removed with its uncommitted files');
   assert.equal(existsSync(open!), true, 'an open item\'s worktree is kept');
   assert.equal(existsSync(recent!), false, 'a done item\'s worktree ended an hour ago is removed too (GY-3691)');
-  assert.ok(git(root, 'branch', '--list', 'graphyard/gy-1-1').trim(), 'the removed worktree\'s branch survives');
+  assert.ok(git(root, 'branch', '--list', 'mainworks/gy-1-1').trim(), 'the removed worktree\'s branch survives');
 });
 
 // GY-3341, GY-3691: the loop's snapshot no longer carries settled deliveries, so their leftover
@@ -54,7 +54,7 @@ test('unit:tests/finished-worktree-removal.test.ts — a settled delivery\'s lef
   const now = Date.now();
   const tree = (name: string, changedHoursAgo: number) => {
     const path = join(worktreesDirectory(root), name);
-    git(root, 'worktree', 'add', '-q', '-b', `graphyard/${name.toLowerCase()}`, path);
+    git(root, 'worktree', 'add', '-q', '-b', `mainworks/${name.toLowerCase()}`, path);
     writeFileSync(join(path, 'untracked.txt'), 'new\n');
     const changedAt = now - changedHoursAgo * hour;
     // The worktree's own mtime is what the loop reads: age it, its changed file and itself.
@@ -66,7 +66,7 @@ test('unit:tests/finished-worktree-removal.test.ts — a settled delivery\'s lef
   const oldSettled = tree('GY-9-1', 25), youngSettled = tree('GY-8-2', 1), newer = tree('GY-6-1', -0.1), open = tree('GY-7-1', 25);
   const foreign = join(worktreesDirectory(root), 'not-mainworks');
   mkdirSync(foreign);
-  const openItem = workFixture({ id: 'GY-7', key: 'GY-7', stage: 'build', sessions: [], updatedAt: new Date(now).toISOString(), workspaces: [{ host: 'machine-a', epoch: 1, path: open.path, owner: 'worker', branch: 'graphyard/gy-7-1' }] });
+  const openItem = workFixture({ id: 'GY-7', key: 'GY-7', stage: 'build', sessions: [], updatedAt: new Date(now).toISOString(), workspaces: [{ host: 'machine-a', epoch: 1, path: open.path, owner: 'worker', branch: 'mainworks/gy-7-1' }] });
   const stat = (path: string) => ({ path, changedAt: statSync(path).mtimeMs });
   const effects = loopEffects({
     snapshot: async () => ({ work: [openItem], now: new Date(now).toISOString() }), dispatchTick: async () => {},
@@ -89,9 +89,9 @@ test('unit:tests/finished-worktree-removal.test.ts — an earlier attempt\'s dir
   const { root } = await gitRepo({ label: 'earlier-attempt', files: { 'file.txt': 'base\n' } });
   mkdirSync(worktreesDirectory(root), { recursive: true });
   const path = join(worktreesDirectory(root), 'GY-5-1');
-  git(root, 'worktree', 'add', '-q', '-b', 'graphyard/gy-5-1', path);
+  git(root, 'worktree', 'add', '-q', '-b', 'mainworks/gy-5-1', path);
   writeFileSync(join(path, 'untracked.txt'), 'new\n');
-  const space = { host: 'machine-a', epoch: 1, path, owner: 'worker', branch: 'graphyard/gy-5-1' };
+  const space = { host: 'machine-a', epoch: 1, path, owner: 'worker', branch: 'mainworks/gy-5-1' };
   let item = { id: 'GY-5', key: 'GY-5', stage: 'review', epoch: 1, lease: null, sessions: [], updatedAt: new Date().toISOString(), workspaces: [space] } as unknown as Work;
   const effects = loopEffects({
     snapshot: async () => ({ work: [item], now: new Date().toISOString() }), dispatchTick: async () => {},

@@ -55,7 +55,7 @@ export async function removeAttemptWorktree(root: string, path: string, run: Chi
 }
 
 /** Where a removed worktree's commits that no branch or remote held stay reachable (GY-3279): `<KEY>-<ATTEMPT>`, the worktree's own name. */
-const preservedRefPrefix = 'refs/graphyard/preserved/';
+const preservedRefPrefix = 'refs/mainworks/preserved/';
 /** A worktree's HEAD is the only name its detached commits have: before the tree goes, a HEAD on no branch and no remote gets a ref of its own. */
 async function preserveDetachedHead(root: string, target: string, run: ChildRun): Promise<void> {
   const git = async (...args: string[]) => String(await run('git', ['-C', target, ...args])).trim();
@@ -105,7 +105,7 @@ export async function settleCheckout(root: string, directory: string | undefined
  * Either way the install must answer for this exact head — the same lockfile, byte for byte — and a
  * worktree that already has an install of its own is reported and left exactly as it is.
  */
-const sharedInstallMarker = '.graphyard-shared';
+const sharedInstallMarker = '.mainworks-shared';
 interface SharedDependency { name: string; source: string; how: 'reachable' | 'mirrored' }
 export interface SharedDependencies { shared: SharedDependency[]; skipped: { name: string; reason: string }[] }
 export async function shareDependencies(root: string, worktree: string): Promise<SharedDependencies> {

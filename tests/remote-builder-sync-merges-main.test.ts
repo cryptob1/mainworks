@@ -17,7 +17,7 @@ import { git, gitRepo } from './helpers/git-repo.js';
 // resolves the conflict, reruns `sync`, and completes with the merge commit.
 
 const proof = 'integration:remote-builder-sync-merges-main';
-const image = 'graphyard-trial:remote-sync';
+const image = 'mainworks-trial:remote-sync';
 const target = 'gy-compute@synchost';
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const tsxLoader = createRequire(join(repoRoot, 'package.json')).resolve('tsx');
@@ -35,7 +35,7 @@ if git fetch origin main >/dev/null 2>&1; then
   echo "expected mirror fetch to be denied inside the remote session" >&2
   exit 1
 fi
-if node "$GRAPHYARD_CLI" sync GY-4168; then
+if node "$MAINWORKS_CLI" sync GY-4168; then
   echo "expected first sync to report a conflict" >&2
   exit 1
 fi
@@ -47,13 +47,13 @@ test "$merge_head" = "$EXPECTED_BASE_TIP"
 grep -q '^<<<<<<<' shared.txt
 printf 'from builder + from main\\n' > shared.txt
 git add shared.txt
-node "$GRAPHYARD_CLI" sync GY-4168
+node "$MAINWORKS_CLI" sync GY-4168
 if git rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1; then
   echo "expected MERGE_HEAD to be cleared after resolved sync" >&2
   exit 1
 fi
 test "$(git rev-parse HEAD^2)" = "$EXPECTED_BASE_TIP"
-node "$GRAPHYARD_CLI" complete GY-4168 1 --head
+node "$MAINWORKS_CLI" complete GY-4168 1 --head
 `;
 
   await gitRepo({ root: mainRepo, files: { 'shared.txt': 'base\n', 'bin/codex': runtime } });
@@ -65,11 +65,11 @@ node "$GRAPHYARD_CLI" complete GY-4168 1 --head
 
   // Worktree on the coordinator, on the attempt branch at startSha.
   worktree = join(dir, 'worktrees', 'GY-4168-1');
-  git(mainRepo, 'worktree', 'add', '-q', '-b', 'graphyard/gy-4168-1', worktree, startSha);
+  git(mainRepo, 'worktree', 'add', '-q', '-b', 'mainworks/gy-4168-1', worktree, startSha);
 
   // Remote host checkout: bare mirror cloned with --local --no-hardlinks --no-checkout + detached HEAD
-  // (matching graphyard-host-shim's prepare-run), then mirror made unreadable (matching the container
-  // not having access to /home/gy-compute/.graphyard/mirrors/...).
+  // (matching mainworks-host-shim's prepare-run), then mirror made unreadable (matching the container
+  // not having access to /home/gy-compute/.mainworks/mirrors/...).
   mirror = join(dir, 'mirror.git');
   git(dir, 'clone', '-q', '--bare', mainRepo, mirror);
   remoteCheckout = join(dir, 'remote-run', 'repo');
@@ -86,7 +86,7 @@ node "$GRAPHYARD_CLI" complete GY-4168 1 --head
 
   // Coordinator CLI that runs the real syncWork for `sync` and records `complete`.
   const tools = join(dir, 'tools');
-  cli = join(tools, 'bin', 'graphyard.mjs');
+  cli = join(tools, 'bin', 'mainworks.mjs');
   calls = join(tools, 'calls.jsonl');
   await mkdir(join(tools, 'bin'), { recursive: true });
   const syncModule = join(repoRoot, 'src', 'cli', 'workspace.ts');
@@ -102,7 +102,7 @@ if (args[0] === 'sync') {
     const work = {
       id: 'work-4168',
       key: 'GY-4168',
-      workspaces: [{ epoch: 1, branch: 'graphyard/gy-4168-1', path: \${JSON.stringify(${JSON.stringify(worktree)})} }],
+      workspaces: [{ epoch: 1, branch: 'mainworks/gy-4168-1', path: \${JSON.stringify(${JSON.stringify(worktree)})} }],
       criteria: [],
       messages: [],
     };
@@ -126,7 +126,7 @@ if (args[0] === 'sync') {
 
   // Stand-in ssh that executes `run-session` inside remoteCheckout with a separate relay CLI path
   // (acting like the container's tmpfs overlay so the coordinator's CLI on disk is untouched).
-  const remoteCli = join(dir, 'remote-cli', 'graphyard.mjs');
+  const remoteCli = join(dir, 'remote-cli', 'mainworks.mjs');
   const remoteHome = join(dir, 'remote-home');
   fakeBin = join(dir, 'bin');
   await mkdir(fakeBin, { recursive: true });
@@ -158,7 +158,7 @@ rl.on('line', line => {
       handover.files[remCli] = Buffer.from(Buffer.from(handover.files[coordCli], 'base64').toString().replaceAll('/tmp/mainworks-session', sessionDir)).toString('base64');
       delete handover.files[coordCli];
     }
-    const env = { ...process.env, ...req.env, HOME: ${JSON.stringify(remoteHome)}, GRAPHYARD_CLI: remCli };
+    const env = { ...process.env, ...req.env, HOME: ${JSON.stringify(remoteHome)}, MAINWORKS_CLI: remCli };
     child = spawn(req.argv[0], req.argv.slice(1), { cwd: ${JSON.stringify(remoteCheckout)}, env, stdio: ['pipe', 'inherit', 'inherit'] });
     child.stdin.write(JSON.stringify(handover) + '\\n');
     child.on('close', code => process.exit(code ?? 1));

@@ -27,7 +27,7 @@ const minute = 60_000;
 const start = Date.parse('2030-06-01T00:00:00Z');
 const iso = (at: number) => new Date(at).toISOString();
 const sha = (seed: string) => createHash('sha1').update(seed).digest('hex');
-const config = loopConfig({ cliPath: '/bin/graphyard', run: { mergeWriter: { deployKeyFile: '/keys/deploy' } } });
+const config = loopConfig({ cliPath: '/bin/mainworks', run: { mergeWriter: { deployKeyFile: '/keys/deploy' } } });
 const reused = 'Idempotency key reused with different input';
 
 /** The day's script, by item ordinal and cycle. */
@@ -70,7 +70,7 @@ class World {
     const now = this.now();
     return [...this.submittedAt].filter(([, at]) => at <= now).map(([n, at]) => {
       const ledger = this.ledger(n), head = this.head(n), delivered = ledger?.state === 'reconciled' && ledger.head === head;
-      const candidate = { sha: head, baseSha: sha('base'), pr: n, branch: `graphyard/gy-${n}-1`, author: 'worker' };
+      const candidate = { sha: head, baseSha: sha('base'), pr: n, branch: `mainworks/gy-${n}-1`, author: 'worker' };
       return workFixture({ id: `w${n}`, key: `GY-${n}`, title: undefined, priority: 1, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:item-works'] }],
         createdAt: iso(start), updatedAt: iso(start), stageEnteredAt: iso(at), epoch: 1, submission: { epoch: 1, pr: n }, candidate, mergeLedger: ledger,
         observation: { source: 'control-plane', candidate, files: ['src/app.ts'], checks: [], reviews: [], merged: delivered, mergeSha: delivered ? ledger!.mergeSha : null, mergeable: true, protected: false, baseTip: this.tip(), baseTipContained: true, at: iso(now) } as never,

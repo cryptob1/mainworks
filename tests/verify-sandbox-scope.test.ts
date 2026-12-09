@@ -89,12 +89,12 @@ after(() => { throw new Error('nested-sandbox probe crashes the run around the p
 });
 
 test('unit:worker-submits-sandbox-failures-to-ci — every worker runtime\'s launch prompt carries the submission policy', () => {
-  const config = { cliPath: '/graphyard/bin/graphyard.mjs' };
+  const config = { cliPath: '/mainworks/bin/mainworks.mjs' };
   const work = { key: 'GY-853', title: 'Workers submit when their own criteria pass; sandbox-only suite failures outside their files go to CI, not a self-block' };
   // One prompt builder serves every runtime the launcher configures, so the rule is asserted on the
   // prompt each of them receives.
   for (const kind of environmentKinds) {
-    const prompt = workerPrompt(config, work, { principal: `graphyard-${kind}-worker` }, 6);
+    const prompt = workerPrompt(config, work, { principal: `mainworks-${kind}-worker` }, 6);
     assert.match(prompt, /full test suite is CI's gate/, `${kind}: the prompt states the full suite is CI's gate`);
     assert.match(prompt, /run the build and npm run test:affected -- BOUND_PROOF_TEST_FILES, not npm test/, `${kind}: the prompt names what the worker runs`);
     assert.match(prompt, /[Ss]ubmit with complete/, `${kind}: the prompt says to submit when its own criteria pass`);
@@ -109,7 +109,7 @@ test('unit:worker-submits-sandbox-failures-to-ci — every worker runtime\'s lau
 
 
 test('unit:worker-request-trial-only-tests — trial-environment failures permit submission without excusing implementation failures', () => {
-  const prompt = workerPrompt({ cliPath: '/graphyard/bin/graphyard.mjs' }, { key: 'GY-3078', title: 'Trial-only tests' }, { principal: 'worker' }, 1);
+  const prompt = workerPrompt({ cliPath: '/mainworks/bin/mainworks.mjs' }, { key: 'GY-3078', title: 'Trial-only tests' }, { principal: 'worker' }, 1);
   assert.match(prompt, /including required criteria tests lacking Docker, unnested bubblewrap or a trial-image fixture/);
   assert.match(prompt, /record command and environment error in the commit message, submit with complete instead of recording a blocker; the merge trial runs the test and decides/);
   assert.match(prompt, /For sandbox-only test failures, including required criteria tests/);

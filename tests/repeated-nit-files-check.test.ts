@@ -33,7 +33,7 @@ const deliveredWork = (key: string, sha: string, verdictBody: string, at: string
   reviewLaunch: {
     id: `launch-${key}`,
     reviewer: 'review-claude-1',
-    requester: 'graphyard-master',
+    requester: 'mainworks-master',
     head: sha,
     baseTip: '0'.repeat(40),
     tokenHash: 'h'.repeat(64),
@@ -67,7 +67,7 @@ test('e2e:repeated-nit-files-check — same nit on three items files one check i
   const root = await temporaryDirectory('repeated-nit-files-check');
   const clock = { at: Date.parse('2026-12-07T10:00:00Z') };
   const isoNow = () => new Date(clock.at).toISOString();
-  const config = loopConfig({ cliPath: '/bin/graphyard', repository, masterAgentName: 'graphyard-master-project', url });
+  const config = loopConfig({ cliPath: '/bin/mainworks', repository, masterAgentName: 'mainworks-master-project', url });
   const dispatch = dispatchEffects(root, config, {
     snapshot: async () => ({ work: [], now: isoNow() }),
     mutate: async () => ({}),

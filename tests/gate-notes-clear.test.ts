@@ -29,14 +29,14 @@ test('integration:gate-notes-clear — a failed verified-ref push leaves a note,
   const unrelated = 'diagnostic:e2e:board: the control plane is down';
   let shouldFail = true;
   const world = await gateWorld('gate-notes-clear-integration', async (sha, _origin, coordinator) => {
-    if (shouldFail) throw new Error('Command failed: git push origin refs/graphyard/verified');
-    git(coordinator, 'push', '-q', 'origin', `${sha}:refs/graphyard/verified`);
+    if (shouldFail) throw new Error('Command failed: git push origin refs/mainworks/verified');
+    git(coordinator, 'push', '-q', 'origin', `${sha}:refs/mainworks/verified`);
   });
   const seed = readGateRecord(world.file)!;
   seed.notes = [unrelated];
   await writeGateRecord(world.file, seed);
 
-  // Batch 1 verifies, but publishing refs/graphyard/verified fails -> verified-ref note is recorded beside the unrelated note.
+  // Batch 1 verifies, but publishing refs/mainworks/verified fails -> verified-ref note is recorded beside the unrelated note.
   const tip1 = await world.commit('f1.ts', 'one\n', 'change 1');
   await world.step();
   const afterFail = readGateRecord(world.file)!;
@@ -49,7 +49,7 @@ test('integration:gate-notes-clear — a failed verified-ref push leaves a note,
   await world.step();
   const afterHeal = readGateRecord(world.file)!;
   assert.equal(afterHeal.published, tip1);
-  assert.equal(git(world.origin, 'rev-parse', 'refs/graphyard/verified'), tip1);
+  assert.equal(git(world.origin, 'rev-parse', 'refs/mainworks/verified'), tip1);
   assert.ok(!afterHeal.notes?.some(note => note.startsWith('verified-ref: ')), 'successful catch-up push removes verified-ref note');
   assert.ok(afterHeal.notes?.includes(unrelated), 'unrelated note stays after catch-up push');
 
@@ -88,8 +88,8 @@ test('integration:gate-notes-clear — a failed verified-ref push leaves a note,
 test('e2e:gate-notes-clear — on a running test install a verified commit with a successful verified-ref push shows no verified-ref note in master status', { timeout: 60_000 }, async () => {
   let shouldFail = true;
   const world = await gateWorld('gate-notes-clear-e2e', async (sha, _origin, coordinator) => {
-    if (shouldFail) throw new Error('Command failed: git push origin refs/graphyard/verified');
-    git(coordinator, 'push', '-q', 'origin', `${sha}:refs/graphyard/verified`);
+    if (shouldFail) throw new Error('Command failed: git push origin refs/mainworks/verified');
+    git(coordinator, 'push', '-q', 'origin', `${sha}:refs/mainworks/verified`);
   });
   const { config: master } = await loopConfigWithToken('gate-notes-clear-credentials', { url: 'http://127.0.0.1:1', repository: mainworksRepository, hostId: 'yard-box', run: { intervalSeconds: 30 } });
   await writeFile(daemonStatePath(master), JSON.stringify({ version: 1, url: master.url, repository: master.repository }));
@@ -103,7 +103,7 @@ test('e2e:gate-notes-clear — on a running test install a verified commit with 
 
   shouldFail = false;
   await world.step();
-  assert.equal(git(world.origin, 'rev-parse', 'refs/graphyard/verified'), tip, 'refs/graphyard/verified points at the verified commit');
+  assert.equal(git(world.origin, 'rev-parse', 'refs/mainworks/verified'), tip, 'refs/mainworks/verified points at the verified commit');
   const afterPush = await status();
   assert.equal(afterPush.batchGate?.verified, tip.slice(0, 12));
   assert.ok(!afterPush.batchGate?.notes.some(note => note.startsWith('verified-ref: ')), 'master status shows no verified-ref note once the push succeeds');

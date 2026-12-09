@@ -1,6 +1,7 @@
 // Concern: reclaim host leftovers during the cycle's close step — ended/leftover worktrees, idle panes, orphaned processes and trials, job leftovers and CLI release copies.
 import { existsSync } from 'node:fs';
 import { basename, resolve, sep } from 'node:path';
+import { legacyName } from '../../bin/legacy-names.mjs';
 import { dataDirectory } from '../install/worktree-root.js';
 import { endedRuntimeStates } from '../model/sessions.js';
 import type { Work } from '../model/work.js';
@@ -87,7 +88,7 @@ export async function reclaimHostLeftovers(
   if (cycle.herdr.available) for (const agent of cycle.herdr.agents) {
     const cwd = (agent.cwd ?? '').replace(/ \(deleted\)$/, ''), pane = agent.pane_id;
     if (!pane || attemptedPanes.has(pane) || masters.has(pane) || live.has(pane) || agent.agent_status === 'working') continue;
-    if (!/\/\.(graphyard|mainworks)\/worktrees\//.test(cwd) && !managedRoots.some(root => cwd.startsWith(root + sep))) continue;
+    if (!new RegExp("\\/\\.(" + legacyName + "|mainworks)\\/worktrees\\/").test(cwd) && !managedRoots.some(root => cwd.startsWith(root + sep))) continue;
     const gone = !existsSync(cwd), exited = !agent.agent || endedRuntimeStates.includes(agent.agent_status ?? '');
     const due = () => ended.has(pane) || (gone && exited && launched.has(pane));
     if (!due() && !planeUnreachable() && effects.sessionHistory) {

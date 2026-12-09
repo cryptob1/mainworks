@@ -32,7 +32,7 @@ const machine = 'vish-msi-compute';
 const oldDigest = '4'.repeat(64);
 const keyErrorStderr = "Traceback (most recent call last):\n  File \"<stdin>\", line 1, in <module>\nKeyError: 'MAINWORKS_SIGNERS'\n";
 
-const config = loopConfig({ cliPath: '/bin/graphyard', repository: 'fixture/helpers', hostId: 'vishrog', masterAgentName: 'graphyard-master-helpers', run: {} });
+const config = loopConfig({ cliPath: '/bin/mainworks', repository: 'fixture/helpers', hostId: 'vishrog', masterAgentName: 'mainworks-master-helpers', run: {} });
 
 const baseEffects = (now: () => number) => loopEffects({
   snapshot: async () => ({ work: [], now: new Date(now()).toISOString() }),
@@ -79,7 +79,7 @@ function createHostRun(host: HostStandIn): ChildRun {
     if (command === 'ssh') {
       const remoteCmd = args.at(-1) ?? '';
       if (remoteCmd === 'probe') return probeOutput(host.digest, host.verbs);
-      throw Object.assign(new Error('ssh refused'), { status: 1, stderr: `graphyard-host-shim refuses: ${remoteCmd}\n` });
+      throw Object.assign(new Error('ssh refused'), { status: 1, stderr: `mainworks-host-shim refuses: ${remoteCmd}\n` });
     }
     throw new Error(`Unexpected child command in test: ${command} ${args.join(' ')}`);
   };
@@ -92,7 +92,7 @@ const mergedWorkFixture = [workFixture({
 })];
 
 test(`${proof} — missing MAINWORKS_SIGNERS raises one Needs-you entry with host add command, stops hourly retries, updates status line, and clears once current`, async t => {
-  patchEnv({ GRAPHYARD_CONFIG_HOME: await temporaryDirectory('old-helper-owner-once-config') }, t);
+  patchEnv({ MAINWORKS_CONFIG_HOME: await temporaryDirectory('old-helper-owner-once-config') }, t);
   const root = await temporaryDirectory('old-helper-owner-once');
   const hostsJson = join(root, 'hosts.json');
   const knownHosts = join(root, 'known_hosts');
@@ -192,7 +192,7 @@ test(`${proof} — missing MAINWORKS_SIGNERS raises one Needs-you entry with hos
 });
 
 test(`${proof} — readHostReadings missing-verb path also stops retrying on missing MAINWORKS_SIGNERS, while other errors still retry hourly`, async t => {
-  patchEnv({ GRAPHYARD_CONFIG_HOME: await temporaryDirectory('old-helper-owner-once-verbs-config') }, t);
+  patchEnv({ MAINWORKS_CONFIG_HOME: await temporaryDirectory('old-helper-owner-once-verbs-config') }, t);
   const root = await temporaryDirectory('old-helper-owner-once-verbs');
   const hostsJson = join(root, 'hosts.json');
   const knownHosts = join(root, 'known_hosts');

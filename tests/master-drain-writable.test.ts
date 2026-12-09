@@ -21,7 +21,7 @@ const checkout = join(import.meta.dirname, '..');
 async function coordinator(base: string) {
   const root = join(base, 'coordinator');
   await gitRepo({ root, message: 'coordinator', files: {} });
-  writeFileSync(join(root, '.gitignore'), '.graphyard/\n');
+  writeFileSync(join(root, '.gitignore'), '.mainworks/\n');
   return root;
 }
 
@@ -30,7 +30,7 @@ function masterCommandScript(base: string) {
   const script = join(base, 'master-command.mts');
   writeFileSync(script, `const { operationsCommand } = await import(${JSON.stringify(pathToFileURL(join(checkout, 'src', 'cli', 'master', 'operations.ts')).href)});
 const [id, ...args] = process.argv.slice(2);
-await operationsCommand({ id, args, print: (value) => console.log(JSON.stringify(value)), master: { masterAgentName: 'graphyard-master-project' }, coordinator: null });
+await operationsCommand({ id, args, print: (value) => console.log(JSON.stringify(value)), master: { masterAgentName: 'mainworks-master-project' }, coordinator: null });
 `);
   return script;
 }
@@ -65,7 +65,7 @@ test('integration:master-drain-writable — a confined master session runs maste
   assert.ok(await sessionMountNamespaceWorks(), 'mount namespaces work on this host');
   const base = await temporaryDirectory('master-drain');
   const root = await coordinator(base);
-  patchEnv({ GRAPHYARD_DATA_HOME: join(base, 'data'), [slotsDirectoryVariable]: undefined }, t);
+  patchEnv({ MAINWORKS_DATA_HOME: join(base, 'data'), [slotsDirectoryVariable]: undefined }, t);
   const heavyJobs = hostHeavyJobsDirectory(), record = heavyDrainFile(heavyJobs), script = masterCommandScript(base);
   const master = await masterSession(root, base);
   const inMaster = (...args: string[]) => spawnSync(master.wrapper[0], [...master.wrapper.slice(1), process.execPath, '--import', 'tsx', script, ...args], { cwd: checkout, encoding: 'utf8' });
@@ -94,7 +94,7 @@ test('integration:master-drain-writable — a confined master session runs maste
 test('e2e:master-drain-from-session — master drain from one install\'s confined master session is recorded host-wide, another install\'s session sees it, and master resume lifts it', { timeout: 120_000 }, async t => {
   assert.ok(await sessionMountNamespaceWorks(), 'mount namespaces work on this host');
   const base = await temporaryDirectory('master-drain-host');
-  patchEnv({ GRAPHYARD_DATA_HOME: join(base, 'data'), [slotsDirectoryVariable]: undefined }, t);
+  patchEnv({ MAINWORKS_DATA_HOME: join(base, 'data'), [slotsDirectoryVariable]: undefined }, t);
   const record = heavyDrainFile(hostHeavyJobsDirectory()), script = masterCommandScript(base);
     // Two installs on one host: each its own checkout and confined master session, one data home.
     const [core, huck] = await Promise.all(['core', 'huck'].map(async name => masterSession(await coordinator(join(base, name)), base)));

@@ -51,7 +51,7 @@ test('unit:automatic-reviews-run-in-parallel — with run.reviewerProfile set an
   const { profile } = selectReviewerProfile(config);
   assert.equal(profileConcurrency(profile!), automaticReviewerConcurrency);
   assert.equal(profileConcurrency(withReviewerDefaults(config).reviewers.find(entry => entry.name === 'spare-reviewer')!), 1);
-  assert.equal(JSON.parse(await readFile(join(host.root, '.graphyard/master.json'), 'utf8')).reviewers[0].concurrency, undefined, 'the default is read, never written into master.json');
+  assert.equal(JSON.parse(await readFile(join(host.root, '.mainworks/master.json'), 'utf8')).reviewers[0].concurrency, undefined, 'the default is read, never written into master.json');
 
   const items = [requested(1), requested(2), requested(3)];
   const tick = await runDispatchTick(config, emptyDispatchCursor(config), host.effects(() => items, () => config), Date.now);
@@ -94,7 +94,7 @@ test('unit:settled-reviewer-releases-name — a reviewer whose request settled b
 
   // The verdict is posted; Herdr fails to close the pane, so the settled reviewer stays idle in it.
   host.refuseClose.set(pane, Infinity);
-  const verdict = { state: 'APPROVED', reviewer: 'graphyard-reviewer[bot]', reviewId: 501, submittedAt: new Date().toISOString() };
+  const verdict = { state: 'APPROVED', reviewer: 'mainworks-reviewer[bot]', reviewId: 501, submittedAt: new Date().toISOString() };
   await reconcileReviews(host.root, config, { run: host.run, work: [first], agents: [...host.agents], observe: record => record.key === 'GY-501' ? verdict : null });
   const settled = (await readReviewLedger(host.root)).reviews.find(record => record.key === 'GY-501')!;
   assert.equal(settled.state, 'completed', 'the request is settled');
@@ -141,7 +141,7 @@ test('unit:settled-reviewer-releases-name — a settled reviewer\'s pane Herdr k
   await runDispatchTick(config, emptyDispatchCursor(config), host.effects(() => [first], () => config), Date.now);
   const pane = host.agents[0].pane_id!;
   host.refuseClose.set(pane, Infinity);
-  const verdict = { state: 'APPROVED', reviewer: 'graphyard-reviewer[bot]', reviewId: 501, submittedAt: new Date().toISOString() };
+  const verdict = { state: 'APPROVED', reviewer: 'mainworks-reviewer[bot]', reviewId: 501, submittedAt: new Date().toISOString() };
   await reconcileReviews(host.root, config, { run: host.run, work: [first], agents: [...host.agents], observe: record => record.key === 'GY-501' ? verdict : null });
   const passes: { changed: number; ledger: string }[] = [];
   for (let pass = 0; pass < settledCloseAttempts + 4; pass++) {
@@ -166,7 +166,7 @@ test('unit:settled-reviewer-releases-name — a settled reviewer\'s pane Herdr k
 // GY-1075: the reviewer defaults are applied once, at load, rather than by each reader.
 test('unit:automatic-reviews-run-in-parallel — loadMasterConfig applies the automatic reviewer default once at load, the loop\'s reload carries it, and a writer never stores it in master.json', async () => {
   const host = await fleet({ name: 'claude-reviewer', agentName: 'claude-reviewer', kind: 'claude' }, 'claude-reviewer');
-  const file = join(host.root, '.graphyard/master.json');
+  const file = join(host.root, '.mainworks/master.json');
   const loaded = await loadMasterConfig(host.root);
   // A reader that never calls withReviewerDefaults itself still counts the default.
   assert.equal(loaded.reviewers.find(entry => entry.name === 'claude-reviewer')!.concurrency, automaticReviewerConcurrency);
@@ -194,7 +194,7 @@ test('unit:settled-reviewer-releases-name — a credential directory a forced se
     // Herdr refuses the settlement's close and the credential directory cannot be removed.
     host.refuseClose.set(pane, 1);
     locked = dirname(directory); await chmod(locked, 0o500);
-    const verdict = { state: 'APPROVED', reviewer: 'graphyard-reviewer[bot]', reviewId: 501, submittedAt: new Date().toISOString() };
+    const verdict = { state: 'APPROVED', reviewer: 'mainworks-reviewer[bot]', reviewId: 501, submittedAt: new Date().toISOString() };
     await reconcileReviews(host.root, config, { run: host.run, work: [first], agents: [...host.agents], observe: record => record.key === 'GY-501' ? verdict : null });
     const record = () => readReviewLedger(host.root).then(ledger => ledger.reviews.find(entry => entry.key === 'GY-501')!);
     assert.match((await record()).closeFailure ?? '', new RegExp(`could not close pane ${pane}.*credential directory .* could not be removed`));
@@ -220,7 +220,7 @@ test('unit:settled-reviewer-releases-name — a running session handle recorded 
   await runDispatchTick(config, emptyDispatchCursor(config), host.effects(() => [first], () => config), Date.now);
   const pane = host.agents[0].pane_id!;
   host.refuseClose.set(pane, Infinity);
-  const verdict = { state: 'APPROVED', reviewer: 'graphyard-reviewer[bot]', reviewId: 501, submittedAt: new Date().toISOString() };
+  const verdict = { state: 'APPROVED', reviewer: 'mainworks-reviewer[bot]', reviewId: 501, submittedAt: new Date().toISOString() };
   await reconcileReviews(host.root, config, { run: host.run, work: [first], agents: [...host.agents], observe: record => record.key === 'GY-501' ? verdict : null });
   // The reviewer sits at its prompt: the runtime still lists an agent in the pane, so the session
   // report reads the handle as idle, not ended, and nothing but the release frees its slot.

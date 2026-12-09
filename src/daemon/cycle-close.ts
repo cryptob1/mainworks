@@ -79,7 +79,7 @@ export async function closeStep(cycle: Cycle) {
  * GY-5484: the close step's control-plane calls — a session record for each live Builder whose worktree changed, the registry
  * document, registry-session ends, lease reclaims, unblocks and closures — queue on the plane's coordination lock, and under load
  * each answers slowly, so the unreachable short-circuit (GY-4968) never fired and the step ran past its timeout
- * (cryptob1/graphyard, cycles 117278, 117280 and 117293, 2026-12-09). The calls now share one wait per cycle: those still
+ * (cryptob1/mainworks, cycles 117278, 117280 and 117293, 2026-12-09). The calls now share one wait per cycle: those still
  * waiting at its end finish beside the cycle and record their outcomes, the rest wait for the next cycle, and no new round
  * starts while one is still waiting; the round it leaves waiting is in planeRounds for closeStep to report.
  */

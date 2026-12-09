@@ -12,7 +12,7 @@ import { freePort } from '../src/cli/test-isolation.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 
-// GY-3208: onboarding's placeholder e2e.serve answers with graphyard.json, so a case run against it
+// GY-3208: onboarding's placeholder e2e.serve answers with mainworks.json, so a case run against it
 // exercises nothing. The merge trial fails such a case naming the placeholder, and master status
 // says the placeholder is in force; a declared real serve runs the same case, and it passes.
 
@@ -22,7 +22,7 @@ test('e2e:placeholder-serve-fails — a case against the placeholder serve fails
   const { root } = await gitRepo({ label: 'placeholder-serve' });
   const policy = { mode: 'local' as const, mergeGate: { preMerge: [], perCandidate: [] }, candidateSchedule: null, deploy: { adapter: 'command' as const, project: null, uat: null, production: null } };
   assert.equal((await applyDelivery(root, policy, 'node')).wroteServe, true);
-  assert.deepEqual(JSON.parse(await readFile(join(root, 'graphyard.json'), 'utf8')).e2e.serve, onboardingServe);
+  assert.deepEqual(JSON.parse(await readFile(join(root, 'mainworks.json'), 'utf8')).e2e.serve, onboardingServe);
   // The application's own HTTP case: on the placeholder its 200 would pass without running the app.
   await mkdir(join(root, 'e2e/cases'), { recursive: true });
   await writeFile(join(root, 'e2e/cases/app-home.json'), JSON.stringify({ id: 'app-home', title: 'The app home answers', target: 'any', required: false,
@@ -42,10 +42,10 @@ test('e2e:placeholder-serve-fails — a case against the placeholder serve fails
 
   // The repository declares the serve that runs its application.
   const port = await freePort();
-  const config = JSON.parse(await readFile(join(root, 'graphyard.json'), 'utf8'));
+  const config = JSON.parse(await readFile(join(root, 'mainworks.json'), 'utf8'));
   config.featureMap = [{ name: 'Home', url: '/', traps: [] }];
   config.e2e.serve = { command: `node -e "require('http').createServer((q,r)=>r.end('the app')).listen(${port},'127.0.0.1')"`, url: `http://127.0.0.1:${port}/`, readySeconds: 30 };
-  await writeFile(join(root, 'graphyard.json'), JSON.stringify(config));
+  await writeFile(join(root, 'mainworks.json'), JSON.stringify(config));
   git(root, 'commit', '-q', '-am', 'declare the serve');
   const declared = await run();
   assert.deepEqual(declared.map(entry => ({ executed: entry.executed, failed: entry.failed })), [{ executed: 1, failed: 0 }], JSON.stringify(declared));

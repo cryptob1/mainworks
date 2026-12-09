@@ -20,7 +20,7 @@ import { Store } from '../store.js';
 import { templateCluster, templateDatabase, warmPassword, warmUser } from './warm-postgres.js';
 
 /** The seeded database each seeded cluster holds, for `CREATE DATABASE … TEMPLATE`. */
-const seedDatabase = 'graphyard_realistic_seed';
+const seedDatabase = 'mainworks_realistic_seed';
 
 /** What a seeded cluster is built from: the seed's sources, which key its template, and how it fills a migrated database at a URL. */
 export interface SeedTemplate { source: string; fill(url: string): Promise<void> }
@@ -77,7 +77,7 @@ export async function startSeededPostgres(seed: SeedTemplate) {
   const port = reservation.base;
   // Named as the suite's own temporary directories are (tests/helpers/temp-dirs.ts), so its sweep knows it.
   const label = 'seed';
-  const parent = await mkdtemp(join(tmpdir(), `graphyard-${label}-`));
+  const parent = await mkdtemp(join(tmpdir(), `mainworks-${label}-`));
   await writeTempOwner(parent);
   const data = join(parent, 'data');
   const remove = async () => { await rm(parent, { recursive: true, force: true }); await rm(tempOwnerMarker(parent), { force: true }); reservation.release(); };
@@ -88,7 +88,7 @@ export async function startSeededPostgres(seed: SeedTemplate) {
     const cluster = await startCluster({ data } as LocalPaths, port, await postgresBinaries());
     const url = (database: string) => `postgres://${warmUser}:${warmPassword}@127.0.0.1:${port}/${database}`;
     return {
-      /** The cluster's URL for `database`: the seed, or the migrated empty `graphyard_template` beside it. */
+      /** The cluster's URL for `database`: the seed, or the migrated empty `mainworks_template` beside it. */
       url,
       /** A copy of the seed as a new database `name`, and its URL: a file copy, in well under a second. */
       async restore(name: string) {

@@ -30,7 +30,7 @@ const token = (id: string) => credentials.find(credential => credential.id === i
 
 let store: Store, url: string;
 const ok = (bearer: string, path: string, body: unknown = {}) => apiOk(url, bearer, path, { body });
-const snapshot = () => api(url, token(coordinator.id), 'work-snapshot', { headers: { 'X-Graphyard-View': 'coordination' } }).then(result => result.body as { work: Work[]; now: string });
+const snapshot = () => api(url, token(coordinator.id), 'work-snapshot', { headers: { 'X-Mainworks-View': 'coordination' } }).then(result => result.body as { work: Work[]; now: string });
 const reload = async (id: string) => (await snapshot()).work.find(item => item.id === id)!;
 const unblockLines = async (id: string) => (await store.pool.query("SELECT payload FROM events WHERE work_id=$1 AND kind='unblock' ORDER BY seq", [id])).rows.map(row => String(row.payload?.reason ?? JSON.stringify(row.payload)));
 
@@ -47,7 +47,7 @@ async function blocked(title: string, reason: string) {
 useTestStore('loop-clears-environment-blockers', { leaseSeconds: 7200, repository: repository, credentials: credentials }, ctx => { ({ store, url } = ctx); });
 
 const profile = { name: 'w1', principal: workerA.id, agentName: 'agent-w1', mode: 'launch', kind: 'claude', credentialFile: '/outside/w1.token', agentArgs: [], environment: {} } as unknown as WorkerProfile;
-const makeConfig = async (): Promise<MasterConfig> => loopConfig({ url, credentialFile: join(await temporaryDirectory('env-blockers-credentials'), 'coordinator.token'), cliPath: '/bin/graphyard', repository, hostId: 'env-host', masterAgentName: 'graphyard-master-env', workers: [profile] });
+const makeConfig = async (): Promise<MasterConfig> => loopConfig({ url, credentialFile: join(await temporaryDirectory('env-blockers-credentials'), 'coordinator.token'), cliPath: '/bin/mainworks', repository, hostId: 'env-host', masterAgentName: 'mainworks-master-env', workers: [profile] });
 
 /** The loop's effects over this control plane, with the host readings a test controls and every launch counted. */
 function world(host: { slotsFree: boolean; celsius: number | null; cliCommit: string; serverCommit: string; writable: Set<string> }) {
@@ -104,7 +104,7 @@ test(`${proof} — a served CLI release whose commit stamp names another commit 
   await mkdir(join(release, '..'), { recursive: true });
   execFileSync('git', ['-C', source, 'worktree', 'add', '-q', '--detach', release, commit]);
   await symlink(release, currentCliPath(directory));
-  await mkdir(join(release, '.graphyard'), { recursive: true });
+  await mkdir(join(release, '.mainworks'), { recursive: true });
   await writeFile(releaseIdentityPath(release), 'c'.repeat(40));
   assert.equal(recordedCommit(release), 'c'.repeat(40), 'the stale stamp names another commit');
 

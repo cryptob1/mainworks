@@ -442,11 +442,14 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
       </div>
       {/* GY-4958: decisions, the latest update and the composer first; held and not-moving work one line each. */}
       {activeTab === 'conversation' && <section className="lead-conversation" aria-label="Conversation with the Lead">
-        <p className="lead-status" role="status" data-lead-state={line.state}><span className="lead-dot" aria-hidden="true"/>{line.words}{line.age && <> · {line.age}</>}</p>
-        {/* GY-5425: goal velocity from the flow's last 24 hours beside the reactive-fix share; a failed read keeps the last value with its age. */}
-        <p className="lead-velocity" data-goal-velocity>
-          {velocity === 'loading' ? 'Reading milestone merges…' : velocity === 'unmeasured' ? 'Milestone merges not measured yet' : velocity === 'failed' ? 'Milestone merges could not be read; retrying.' : goalVelocityWords(velocity.day, velocity.failed ? durationMinutes(velocity.at, now) : null)}
-        </p>
+        {/* GY-5534: the status and goal-velocity lines share one row where they fit, so the feed keeps its height; a phone wraps them. */}
+        <div className="lead-status-row">
+          <p className="lead-status" role="status" data-lead-state={line.state}><span className="lead-dot" aria-hidden="true"/>{line.words}{line.age && <> · {line.age}</>}</p>
+          {/* GY-5425: goal velocity from the flow's last 24 hours beside the reactive-fix share; a failed read keeps the last value with its age. */}
+          <p className="lead-velocity" data-goal-velocity>
+            {velocity === 'loading' ? 'Reading milestone merges…' : velocity === 'unmeasured' ? 'Milestone merges not measured yet' : velocity === 'failed' ? 'Milestone merges could not be read; retrying.' : goalVelocityWords(velocity.day, velocity.failed ? durationMinutes(velocity.at, now) : null)}
+          </p>
+        </div>
         {approvals.length > 0 && <details className="lead-summary" data-decisions aria-label="Decisions">
           <summary>Decisions ({approvals.length})</summary>
           <ol className="lead-decision-cards">{approvals.map(entry => <li key={entry.row.id + entry.row.request.at} className="lead-entry" data-kind="approval">{card(entry)}</li>)}</ol>

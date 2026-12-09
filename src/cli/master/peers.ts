@@ -67,10 +67,10 @@ export async function peerCommand(session: MasterSession): Promise<unknown> {
       if (peerRoot === resolve(root)) throw new Error('That is this install\'s own checkout; master peer issue peers another install on this host');
       let stored: { url?: unknown; repository?: unknown; credentialFile?: unknown };
       try { stored = JSON.parse(await readFile(resolve(stateDirectory(peerRoot), 'master.json'), 'utf8')); }
-      catch { throw new Error(`${peerRoot} holds no readable .graphyard/master.json; name another install's coordinator checkout on this host`); }
+      catch { throw new Error(`${peerRoot} holds no readable .mainworks/master.json; name another install's coordinator checkout on this host`); }
       const peerName = typeof stored.repository === 'string' ? basename(stored.repository) : '';
       if (typeof stored.url !== 'string' || !/^https?:\/\//.test(stored.url) || !/^[\w.-]{1,60}$/.test(peerName) || typeof stored.credentialFile !== 'string' || !isAbsolute(stored.credentialFile))
-        throw new Error(`${peerRoot}/.graphyard/master.json does not name another install's control plane URL, repository and credential file`);
+        throw new Error(`${peerRoot}/.mainworks/master.json does not name another install's control plane URL, repository and credential file`);
       const myName = basename(master.repository), mine = installDirectoryOf(master.credentialFile), theirs = installDirectoryOf(stored.credentialFile);
       // The entry is recorded before anything is minted or placed: its configDirectory is what a
       // later launch of this session grants writable, so a first run from a session launched

@@ -33,7 +33,7 @@ import { registryApplyFixture } from './helpers/registry-fixture.js';
 const HOST = 'build-host-1';
 const operator = { id: 'operator', role: 'admin' as const }, coordinator = { id: 'master', role: 'coordinator' as const };
 const tokens = new Map([operator, coordinator].map(principal => [principal.id, `${principal.id}-${'t'.repeat(40)}`]));
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const hour = 3_600_000;
 
 let harness: { db: Store; url: string; close: () => Promise<void> }, scratch: string;
@@ -72,7 +72,7 @@ test('unit:no-account-dispatch-refusal-does-not-wake — a no-eligible-account r
   await mkdir(join(credentialDirectory, 'workers'), { recursive: true, mode: 0o700 });
   const credentialFile = join(credentialDirectory, 'workers', 'worker.token');
   await writeFile(credentialFile, 'worker-token-'.padEnd(40, 'x'), { mode: 0o600 });
-  await atomicPrivateWrite(join(root, '.graphyard/master.json'), { ...await loadMasterConfig(root), workers: [{ name: 'worker', principal: 'implementer', agentName: 'worker', mode: 'launch', kind: 'claude', credentialFile, agentArgs: [], approvals: 'auto', environment: {} }] });
+  await atomicPrivateWrite(join(root, '.mainworks/master.json'), { ...await loadMasterConfig(root), workers: [{ name: 'worker', principal: 'implementer', agentName: 'worker', mode: 'launch', kind: 'claude', credentialFile, agentArgs: [], approvals: 'auto', environment: {} }] });
   const config = await loadMasterConfig(root);
 
   const item = workFixture({ id: 'work-GY-9101', key: 'GY-9101', title: 'No account', priority: 1, gates: [], systemDriven: undefined });

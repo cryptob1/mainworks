@@ -10,11 +10,11 @@ import { gateWorld, iso } from './helpers/gate-world.js';
 // filed once as known-red, the batch verifies, and Builders are not held. A tip-only feature-map
 // regression is still bisected; with nothing left to revert the gate holds for main to move.
 
-const featureMap = 'e2e:graphyard-feature-map';
+const featureMap = 'e2e:mainworks-feature-map';
 
-test('integration:master-fault-hold-reruns-on-new-graphyard — a feature-map check red on tip and verified tip verifies as a base break; a tip-only regression with nothing to revert still holds for main to move', async () => {
+test('integration:master-fault-hold-reruns-on-new-mainworks — a feature-map check red on tip and verified tip verifies as a base break; a tip-only regression with nothing to revert still holds for main to move', async () => {
   const yard = await gateWorld('master-fault-hold', {
-    files: { 'graphyard.json': JSON.stringify({ featureMap: [] }), 'e2e/cases/smoke.json': '{}' },
+    files: { 'mainworks.json': JSON.stringify({ featureMap: [] }), 'e2e/cases/smoke.json': '{}' },
   });
   let projectFault = false;
   const filed: string[] = [];

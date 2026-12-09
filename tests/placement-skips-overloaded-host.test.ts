@@ -35,8 +35,8 @@ test(`${proof} — skips a stand-in machine reporting load 74 on 32 cores (even 
   await seedHostLoad(hosts.root, 'overloaded', 32, '74.00');
   await seedHostLoad(hosts.root, 'healthy', 16, '2.00');
   // Shared host with per-install shares.json (the exact production shape that handed shards to an overloaded machine).
-  await mkdir(join(hosts.home('overloaded'), '.graphyard'), { recursive: true });
-  await writeFile(join(hosts.home('overloaded'), '.graphyard', 'shares.json'), JSON.stringify({
+  await mkdir(join(hosts.home('overloaded'), '.mainworks'), { recursive: true });
+  await writeFile(join(hosts.home('overloaded'), '.mainworks', 'shares.json'), JSON.stringify({
     host: 'overloaded',
     totals: { shards: 8, containers: 8, sessions: 4 },
     owner: { shards: 4, containers: 4, sessions: 2 },
@@ -53,7 +53,7 @@ test(`${proof} — skips a stand-in machine reporting load 74 on 32 cores (even 
   };
 
   const timings: string[] = [];
-  await withEnv({ GRAPHYARD_TRIAL_IMAGE: image }, async () => {
+  await withEnv({ MAINWORKS_TRIAL_IMAGE: image }, async () => {
     const result = await runTrial({
       root,
       base: await temporaryDirectory('placement-overloaded-base'),
@@ -93,8 +93,8 @@ test(`${proof} — when every build machine is over its cores, shards run on the
   await seedHostLoad(hosts.root, 'busy-a', 32, '74.00');
   await seedHostLoad(hosts.root, 'busy-b', 16, '20.50');
   for (const name of ['busy-a', 'busy-b']) {
-    await mkdir(join(hosts.home(name), '.graphyard'), { recursive: true });
-    await writeFile(join(hosts.home(name), '.graphyard', 'shares.json'), JSON.stringify({
+    await mkdir(join(hosts.home(name), '.mainworks'), { recursive: true });
+    await writeFile(join(hosts.home(name), '.mainworks', 'shares.json'), JSON.stringify({
       host: name,
       totals: { shards: 8, containers: 8, sessions: 4 },
       owner: { shards: 4, containers: 4, sessions: 2 },
@@ -112,7 +112,7 @@ test(`${proof} — when every build machine is over its cores, shards run on the
   };
 
   const timings: string[] = [];
-  await withEnv({ GRAPHYARD_TRIAL_IMAGE: image }, async () => {
+  await withEnv({ MAINWORKS_TRIAL_IMAGE: image }, async () => {
     const result = await runTrial({
       root,
       base: await temporaryDirectory('placement-all-overloaded-base'),

@@ -17,7 +17,7 @@ export interface LessonDependencies {
 }
 
 /**
- * Records, removes and lists the master's own lessons in `.graphyard/project-memory.json`. The
+ * Records, removes and lists the master's own lessons in `.mainworks/project-memory.json`. The
  * lessons are the master's alone: an environment carrying a worker's credential is refused, so a
  * worker session can never write the memory its own prompt reads.
  */

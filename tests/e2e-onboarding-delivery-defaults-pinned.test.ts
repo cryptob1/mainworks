@@ -14,6 +14,7 @@ import { runCases, summarize } from '../src/e2e/runner.js';
 import { useTestStore } from './helpers/test-store.js';
 import { ensureDashboardBuilt } from './helpers/run-tests.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { mainworksRepository } from '../src/release.js';
 
 // GY-5136: the scheduled full run failed e2e:onboarding-delivery-defaults at step 7, "open the delivery view":
 // locator.click: Timeout 30000ms exceeded. Since GY-4959 Settings is one page with five tabs: Delivery is a tab
@@ -50,14 +51,14 @@ test('unit:e2e-onboarding-delivery-defaults-pinned — the case opens the Delive
 });
 
 // The case's served steps as a catalog shard's runner runs them: the built dashboard this server serves, the
-// delivery defaults /api/status reads from this checkout's graphyard.json (a local delivery), and Chromium. A
+// delivery defaults /api/status reads from this checkout's mainworks.json (a local delivery), and Chromium. A
 // render of the Settings page alone sees neither the shell and the sign-in nor the runner, so this is what fails
 // when the case and the served dashboard drift apart (GY-5094).
 
 const operator: Principal = { id: 'e2e-operator', role: 'admin', sessionKind: 'human' };
 const token = `trial-${randomUUID()}`;
 let url = '';
-useTestStore('e2e_onboarding_delivery_defaults_pinned', { repository: 'cryptob1/graphyard', principals: [operator], credentials: [{ ...operator, token }] }, ctx => { url = ctx.url; });
+useTestStore('e2e_onboarding_delivery_defaults_pinned', { repository: mainworksRepository, principals: [operator], credentials: [{ ...operator, token }] }, ctx => { url = ctx.url; });
 
 test('unit:e2e-onboarding-delivery-defaults-pinned — the shipped case passes against the served dashboard: its sign-in, the Delivery tab, the Environments row, and in Chromium the defaults read once the row is open', { timeout: 180_000 }, async () => {
   await ensureDashboardBuilt(process.cwd());

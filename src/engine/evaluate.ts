@@ -57,8 +57,8 @@ export function evaluateWork(work: Work, all: Work[], now: Date): number | null 
 export async function recordDispatch(db: { query: (text: string, values: unknown[]) => Promise<unknown> }, work: Work, now: Date) {
   const transitions = dispatchTransitions.get(work) ?? [];
   dispatchTransitions.delete(work);
-  for (const transition of transitions) await record(db, work, 'graphyard', transition.event, { details: { ...transition.request, at: now.toISOString() } });
+  for (const transition of transitions) await record(db, work, 'mainworks', transition.event, { details: { ...transition.request, at: now.toISOString() } });
   const conflicts = conflictTransitions.get(work) ?? [];
   conflictTransitions.delete(work);
-  for (const transition of conflicts) await record(db, work, 'graphyard', transition.event, { details: { ...transition.conflict, at: now.toISOString() } });
+  for (const transition of conflicts) await record(db, work, 'mainworks', transition.event, { details: { ...transition.conflict, at: now.toISOString() } });
 }

@@ -26,7 +26,7 @@ import type { Store } from '../src/store.js';
 // in for, each answering as the real one does.
 
 const admin: Principal = { id: 'human-operator', role: 'admin', sessionKind: 'human' };
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
 const operatorToken = `symptom-operator-agent-${'z'.repeat(32)}`;
 const credentials = [admin, coordinator].map(principal => ({ ...principal, token: `${principal.id}-token-${'x'.repeat(32)}` }));
 const tokenOf = (principal: Principal) => credentials.find(credential => credential.id === principal.id)!.token;
@@ -69,8 +69,8 @@ async function walk(input: { sha: string; pages: string[]; seen?: Seen; answer?:
   const root = await temporaryDirectory('qa-walk-symptoms');
   const credentialFile = join(root, 'coordinator.token');
   await writeFile(credentialFile, tokenOf(coordinator), { mode: 0o600 });
-  const config = loopConfig({ url, credentialFile, cliPath: '/bin/graphyard' });
-  const board = await (await fetch(`${url}/api/work-snapshot`, { headers: { Authorization: `Bearer ${tokenOf(coordinator)}`, 'X-Graphyard-View': 'coordination' } })).json() as { work: Work[] };
+  const config = loopConfig({ url, credentialFile, cliPath: '/bin/mainworks' });
+  const board = await (await fetch(`${url}/api/work-snapshot`, { headers: { Authorization: `Bearer ${tokenOf(coordinator)}`, 'X-Mainworks-View': 'coordination' } })).json() as { work: Work[] };
   const prompts: string[] = [];
   const headless: HeadlessExec = async (_command, args, options) => {
     prompts.push(options.stdin ?? args.find(arg => arg.includes('You are the QA walker')) ?? '');

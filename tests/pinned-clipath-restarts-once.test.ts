@@ -42,13 +42,13 @@ test('integration:pinned-clipath-restarts-once — actual loaded code wins over 
   const root = await temporaryDirectory('pinned-cli');
   await gitRepo({ root });
   const credentials = await temporaryDirectory('pinned-cli-credentials');
-  const old = await gitRepo({ root: join(root, 'old'), files: { 'bin/graphyard.mjs': '// old' } });
-  const served = await gitRepo({ root: join(root, 'served'), files: { 'bin/graphyard.mjs': '// served' } });
-  await mkdir(join(old.root, '.graphyard'));
-  await symlink(served.root, join(old.root, '.graphyard/cli-current'));
-  await mkdir(join(root, '.graphyard'));
-  await writeFile(join(root, '.graphyard/deploy.json'), JSON.stringify({ tip: served.head, failed: null, reason: null, at: new Date().toISOString() }));
-  const { config, effects } = loopFixture({ config: { url: baseUrl, cliPath: join(old.root, 'bin/graphyard.mjs'), credentialFile: join(credentials, 'coordinator.token'), run: { handoverMinutes: 0 } } });
+  const old = await gitRepo({ root: join(root, 'old'), files: { 'bin/mainworks.mjs': '// old' } });
+  const served = await gitRepo({ root: join(root, 'served'), files: { 'bin/mainworks.mjs': '// served' } });
+  await mkdir(join(old.root, '.mainworks'));
+  await symlink(served.root, join(old.root, '.mainworks/cli-current'));
+  await mkdir(join(root, '.mainworks'));
+  await writeFile(join(root, '.mainworks/deploy.json'), JSON.stringify({ tip: served.head, failed: null, reason: null, at: new Date().toISOString() }));
+  const { config, effects } = loopFixture({ config: { url: baseUrl, cliPath: join(old.root, 'bin/mainworks.mjs'), credentialFile: join(credentials, 'coordinator.token'), run: { handoverMinutes: 0 } } });
   const production = daemonEffects(root, config, { snapshot: async () => ({ work: [], now: new Date().toISOString() }), mutate: async () => ({}) });
   assert.equal(production.loadedRelease?.commit, readRelease(process.cwd()).commit, 'loaded identity comes from running code, not the pinned config');
   const construct = () => daemonEffects(root, config, { snapshot: async () => ({ work: [], now: new Date().toISOString() }), mutate: async () => ({}) });
@@ -62,7 +62,7 @@ test('integration:pinned-clipath-restarts-once — actual loaded code wins over 
       snapshot: () => {
         const line = daemonSummary(state, Date.now(), 20_000).pinnedCli;
         return api('work-snapshot?view=coordination', {
-          [loopPresenceHeader]: '20', 'X-Graphyard-Loop-Pinned-Cli': line ? encodeLoopCheckoutTrust(line) : 'off',
+          [loopPresenceHeader]: '20', 'X-Mainworks-Loop-Pinned-Cli': line ? encodeLoopCheckoutTrust(line) : 'off',
         });
       } },
       { once: fail, intervalMs: 20_000, identity: { pid: process.pid, host: 'machine-a' }, process: host, signals: ['SIGUSR2'],

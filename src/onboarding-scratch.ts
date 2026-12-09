@@ -81,7 +81,7 @@ export async function measureOnboarding(store: Store, input: { scratch: string; 
 
   let pushedAt: number | undefined;
   let task: { id: string; key: string; revision: number } | null = null, epoch = 0;
-  const branch = () => `graphyard/${task!.key.toLowerCase()}-1`;
+  const branch = () => `mainworks/${task!.key.toLowerCase()}-1`;
   const steps: [string, () => Promise<unknown>][] = [
     ['connect the repository', async () => {
       await api('work-snapshot', tokens.loop, undefined, { [loopPresenceHeader]: '5' });

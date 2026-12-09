@@ -40,7 +40,7 @@ test('unit:worker-verification-long-wait — verify survives six minutes before 
     assert.deepEqual(JSON.parse(body), { epoch: 1, head });
     submitted = true; res.end('{"submitted":true}');
   });
-  const restoreEnv = patchEnv({ GRAPHYARD_URL: url, GRAPHYARD_TOKEN: 'test-token', GRAPHYARD_TOKEN_FILE: undefined });
+  const restoreEnv = patchEnv({ MAINWORKS_URL: url, MAINWORKS_TOKEN: 'test-token', MAINWORKS_TOKEN_FILE: undefined });
   const complete = async () => {
     const context = await createContext('complete', 'GY-1', ['1', '--head', head], false);
     context.repositoryRoot = () => root;
@@ -51,7 +51,7 @@ test('unit:worker-verification-long-wait — verify survives six minutes before 
     await complete();
     assert.equal(submitted, false);
     // Verification records are local-only, as in an assigned repository.
-    await import('node:fs/promises').then(fs => fs.writeFile(`${root}/.git/info/exclude`, '.graphyard/\n'));
+    await import('node:fs/promises').then(fs => fs.writeFile(`${root}/.git/info/exclude`, '.mainworks/\n'));
     // 2026-12-05: a redeploy dropped a host trial 18 minutes in, and the CLI gave up without resending it.
     mode = 'drop-once';
     const dropped = verificationCalls;

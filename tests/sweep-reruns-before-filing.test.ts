@@ -70,7 +70,7 @@ test('unit:sweep-reruns-before-filing — a sweep case that passes its rerun fil
 
 test('unit:sweep-reruns-before-filing — production batchGateStep persists sweep flakes to main-gate.json across gate checkpoints, and detached reruns never adopt the first run lane', async () => {
   const { root: checkout, head: before } = await gitRepo({ label: 'sweep-detached-rerun', origin: true, files: {
-    'graphyard.json': JSON.stringify({ gate: { core: [] } }),
+    'mainworks.json': JSON.stringify({ gate: { core: [] } }),
     'e2e/cases/flaky.json': JSON.stringify({ id: 'flaky', steps: [] }),
     'tests/flaky.test.ts': 'export const ok = true;\n',
   } });
@@ -105,7 +105,7 @@ test('unit:sweep-reruns-before-filing — production batchGateStep persists swee
     now: () => now, fetch: async () => head, holds: async () => true, gate: { root: checkout, repository },
     git: async (args, extra) => execFileSync('git', ['-C', checkout, ...args], { env: { ...env, ...extra }, encoding: 'utf8' }),
     launchTrialRun: request => {
-      const index = ++dirIndex, directory = join(checkout, '.graphyard', 'trial-runs', `run-${index}`);
+      const index = ++dirIndex, directory = join(checkout, '.mainworks', 'trial-runs', `run-${index}`);
       launches.push(request);
       const result = runFor(request);
       finished.set(directory, result);

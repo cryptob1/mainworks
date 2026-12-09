@@ -14,7 +14,7 @@ import { workFixture } from './helpers/work-fixture.js';
 const head = 'a'.repeat(40), base = 'b'.repeat(40), at = '2026-09-26T07:00:00.000Z';
 const PROOF = 'manual:reproduction-passes';
 function item(evidence: Partial<Evidence>[] = [], extra: Partial<Work> = {}): Work {
-  const candidate = { sha: head, baseSha: base, pr: 393, branch: 'graphyard/gy-393-1', author: 'worker' };
+  const candidate = { sha: head, baseSha: base, pr: 393, branch: 'mainworks/gy-393-1', author: 'worker' };
   return workFixture({ id: 'gy-393', key: 'GY-393', title: 'Attested item', type: 'bug', priority: 0,
     criteria: [{ id: 'AC-1', text: 'The reproduction passes', proofs: [PROOF] }], stage: 'acceptance', revision: 4,
     createdAt: at, updatedAt: at, stageEnteredAt: at, epoch: 1, candidate, submission: { epoch: 1, pr: 393 }, gates: [],

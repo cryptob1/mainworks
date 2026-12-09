@@ -54,7 +54,7 @@ test('e2e:wrong-model-is-caught — a live check on another model marks the acco
     ...mem.client,
     select: async request => { const result = await mem.client.select(request); offered = result.account?.name ?? null; return result; },
   };
-  const config = { hostId: 'host', url: 'https://graphyard.example', credentialFile: join(scratch, 'credential'), repository: 'owner/project' } as MasterConfig;
+  const config = { hostId: 'host', url: 'https://mainworks.example', credentialFile: join(scratch, 'credential'), repository: 'owner/project' } as MasterConfig;
   await assert.rejects(selectFleetSession(config, 'worker', { name: 'worker' }, { registry: client, quota: false, opencodeAuth: null, opencodeModels: null }), /opencode-a is broken: it ran on big-pickle, not zai-coding-plan\/glm-5\.3/);
   assert.equal(offered, null);
 });

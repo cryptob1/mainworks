@@ -9,7 +9,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 const execFileAsync = promisify(execFile);
 const checkout = fileURLToPath(new URL('..', import.meta.url));
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 
 // GY-5066: tests/launch-waits-for-handover.test.ts failed about one run in three at host load 65-80:
 // its release switch raced the CLI's startup, so a CLI that took over 5 s to start met the matching
