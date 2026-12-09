@@ -82,6 +82,8 @@ export async function launchReview(root: string, work: Work, profileName: string
   loginHomeCheck?: LoginHomeCheck;
   /** GY-5200: runs the hand-off to the runtime — the dispatcher's launch bound — once the head is served and captured. */
   handoff?: <T>(start: () => Promise<T>) => Promise<T>;
+  /** GY-5505: how long the page capture may run; default pageShotsLimitMs. */
+  pageShotsLimitMs?: number;
 } = {}) {
   dependencies = { ...dependencies, coordinatorRoot: sessionCoordinatorRoot(root, dependencies) };
   const now = dependencies.now ?? (() => new Date()), run = dependencies.run ?? defaultChildRun;
@@ -325,7 +327,7 @@ export async function launchReview(root: string, work: Work, profileName: string
         const pages = product && observed ? touchedPages(observed.files) : null;
         if (pages) {
           try {
-            if (serving?.snapshot) pageShots = await servedPageShotsFor({ run, cwd: root, pages, out: join(headlessContext.screenshots!, 'pages'), url: serving.url, head: binding.sha, snapshotAt: serving.snapshot.takenAt });
+            if (serving?.snapshot) pageShots = await servedPageShotsFor({ run, cwd: root, pages, out: join(headlessContext.screenshots!, 'pages'), url: serving.url, head: binding.sha, snapshotAt: serving.snapshot.takenAt, limitMs: dependencies.pageShotsLimitMs });
             else {
               const after = (await buildHead()).dist;
               const baseTip = observed!.baseTip ?? binding.baseSha;
@@ -334,7 +336,7 @@ export async function launchReview(root: string, work: Work, profileName: string
                 await run('git', ['-C', root, 'worktree', 'add', '--detach', base.worktree, baseTip]);
                 const before = (await buildDashboard(base.worktree, base.directory)).dist;
                 if (!after || !before) throw new Error(`neither the base tip ${baseTip.slice(0, 12)} nor the head ${binding.sha.slice(0, 12)} declares a build command, so the dashboard pages cannot be captured`);
-                pageShots = await pageShotsFor({ run, cwd: root, pages, out: join(headlessContext.screenshots!, 'pages'), before, after, baseTip, head: binding.sha });
+                pageShots = await pageShotsFor({ run, cwd: root, pages, out: join(headlessContext.screenshots!, 'pages'), before, after, baseTip, head: binding.sha, limitMs: dependencies.pageShotsLimitMs });
               } finally { await removeSessionCheckout(root, dirname(base.directory), base.directory, run).catch(() => {}); }
             }
           } catch (error) {
