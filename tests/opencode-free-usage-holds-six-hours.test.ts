@@ -4,7 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { checkAccountLive, nextLiveCheck, probeRegistryAccount, selectFleetSession, type FleetProbe } from '../src/fleet.js';
+import { capacityWaitHint, checkAccountLive, nextLiveCheck, probeRegistryAccount, selectFleetSession, type FleetProbe } from '../src/fleet.js';
 import { hostAccountCheck, hostAccountsVariable } from '../src/host-accounts.js';
 import { recordObservedExhaustion } from '../src/master/environments.js';
 import type { MasterConfig } from '../src/master/profiles.js';
@@ -87,6 +87,9 @@ test('unit:opencode-free-usage-holds-six-hours — a Builder ending on the free-
   assert.equal(shown.ineligible, `opencode-b is broken: its live request failed (${unusedReason('opencode-b')}); checked again at 2026-12-09 18:00 UTC`);
   assert.equal(shown.evidence, null, 'no allowance reads as spent');
   assert.equal(accountStatus(shown, fleet, now).chip, 'unavailable');
+  // A dispatch refused for want of an account waits out the hold: lead status names its time, not the 30-minute recheck.
+  assert.equal(capacityWaitHint(`no eligible account for worker: ${shown.ineligible}`), 'earliest reset 2026-12-09T18:00:00.000Z');
+  assert.equal(capacityWaitHint(`no eligible account for reviewer: opencode-c is broken: its live request failed (The live request failed); checked again within 30 minutes; ${shown.ineligible}`), 'earliest reset 2026-12-09T18:00:00.000Z; broken accounts are checked again within 30 minutes');
   const page = renderToStaticMarkup(createElement(AccountCard, { account: shown, now }));
   assert.match(page, /Quota: broken/);
   assert.match(page, /checked again at 2026-12-09 18:00 UTC/);
@@ -144,6 +147,8 @@ test('unit:opencode-free-usage-holds-six-hours — a live check answered with th
     assert.match(accountIneligibility(registry, account, at, 'host') ?? '', brokenReason);
   }
   assert.equal(counted.liveChecks, 0, 'no live request ran inside the hold');
+  // Past its hold and not yet rechecked, it is still broken and due a check within the interval.
+  assert.match(accountIneligibility(registry, account, now + sixHours, 'host') ?? '', /^opencode-b is broken: .*; checked again within 30 minutes$/);
   assert.equal((await checkAccountLive(account, runtime, { now: () => now + sixHours, smoke: passing }, modelId)).state, 'available', 'at the hold\'s end the check runs, and a pass frees the account');
   assert.equal(counted.liveChecks, 1);
 });
