@@ -37,7 +37,7 @@ export async function seededPlane() {
     },
     release: async () => { await holder?.query('ROLLBACK').catch(() => {}); await holder?.end().catch(() => {}); holder = null; },
     close: async () => {
-      await new Promise<void>(resolve => { http.close(resolve); http.closeAllConnections(); });
+      await new Promise<void>(resolve => { http.close(() => resolve()); http.closeAllConnections(); });
       await store.close();
       await postgres.stop();
     },

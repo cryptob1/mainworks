@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import type pg from 'pg';
+import pg from 'pg';
 import { startSeededPostgres } from '../src/e2e/realistic-seed.js';
 import { Store } from '../src/store.js';
 import { Engine } from '../src/engine.js';

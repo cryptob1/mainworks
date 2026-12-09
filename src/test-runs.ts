@@ -162,8 +162,11 @@ export async function testSummary(db: Queryable, proofs?: ProofIndex): Promise<{
   const index = new Map<string, RunIndexRow>((await db.query('SELECT scenario, runs, failures, last_failure_seq, last_trial_seq, last_served_seq FROM scenario_run_index')).rows.map(row => [row.scenario, row]));
   // A case work links to is listed even before its definition is synced or it has run (GY-3194).
   const ids = [...new Set([...definitions.keys(), ...index.keys(), ...proofs.links.map(row => row.scenario)])].sort();
+  // The window comes without its steps' output (the page lists steps without it, GY-5366; a run's output is read when it is opened):
+  // a tenth of the bytes, since the output is most of a run document.
   const history = new Map<string, RunRow[]>();
-  for (const row of (await db.query(`SELECT r.seq, r.scenario, r.document FROM unnest($1::text[]) AS c(id) CROSS JOIN LATERAL (SELECT seq, scenario, document FROM scenario_runs WHERE scenario = c.id ORDER BY seq DESC LIMIT $2) r`, [ids, historyWindow])).rows as RunRow[])
+  for (const row of (await db.query(`SELECT r.seq, r.scenario, CASE WHEN jsonb_typeof(r.document->'steps') = 'array' THEN r.document - 'steps' || jsonb_build_object('steps', COALESCE((SELECT jsonb_agg(step - 'output') FROM jsonb_array_elements(r.document->'steps') step), '[]'::jsonb)) ELSE r.document END AS document
+    FROM unnest($1::text[]) AS c(id) CROSS JOIN LATERAL (SELECT seq, scenario, document FROM scenario_runs WHERE scenario = c.id ORDER BY seq DESC LIMIT $2) r`, [ids, historyWindow])).rows as RunRow[])
     history.set(row.scenario, [...(history.get(row.scenario) ?? []), row]);
   // The runs the index names, each by its sequence: every case's newest failure, trial and served run.
   const newest = [...new Set([...index.values()].flatMap(row => [row.last_failure_seq, row.last_trial_seq, row.last_served_seq]).filter((seq): seq is string => seq !== null))];
