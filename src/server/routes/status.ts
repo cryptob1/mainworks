@@ -155,7 +155,7 @@ export const statusRoutes = defineRoutes('status', [
         // GY-3601, GY-4934, GY-5250, GY-5388: since when the release check on main has tried without passing, any bisect-ended notice,
         // the in-flight check's slot-wait timing, live step and failing checks, and a hold's reason, for Home to name the cause.
         releaseCheck: ((since, note, flight) => since || note ? { ...(since ? { since } : {}), ...(note ? { note } : {}),
-          ...(flight ? { startedAt: flight.startedAt, waitedMs: flight.waitedMs ?? 0, step: gateInFlightSummary(flight)?.step ?? null, failing: [...new Set(Object.values(flight.results ?? {}).flat())].sort() } : {}),
+          ...(flight ? { tip: flight.tip, startedAt: flight.startedAt, waitedMs: flight.waitedMs ?? 0, step: gateInFlightSummary(flight)?.step ?? null, failing: [...new Set(Object.values(flight.results ?? {}).flat())].sort() } : {}),
           ...(gate?.held ? { held: gate.held.reason } : {}) } : null)(
           releaseCheckSince(gate, visibleWork),
           releaseCheckNotice(gate),
