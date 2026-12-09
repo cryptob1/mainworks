@@ -30,7 +30,7 @@ test(`${proof} — no environment variable, origin remote or package.json change
   execFileSync('git', ['init', '-q', checkout]);
   const expected = 'cryptob1/mainworks https://github.com/cryptob1/mainworks';
   assert.equal(read(checkout, process.env), expected, 'a checkout with no origin and no package.json');
-  assert.equal(read(checkout, { ...process.env, MAINWORKS_UPSTREAM_REPOSITORY: 'Owner/Stamped', GRAPHYARD_UPSTREAM_REPOSITORY: 'Owner/Stamped' }), expected, 'a stamped environment');
+  assert.equal(read(checkout, { ...process.env, MAINWORKS_UPSTREAM_REPOSITORY: 'Owner/Stamped' }), expected, 'a stamped environment');
   execFileSync('git', ['-C', checkout, 'remote', 'add', 'origin', 'git@github.com:Some-Owner/Some.Repo.git']);
   assert.equal(read(checkout, process.env), expected, 'another origin remote');
 });
