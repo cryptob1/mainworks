@@ -40,3 +40,23 @@ test('unit:e2e-pages-seeded-review-pinned — the 3D Map comes after the browser
   assert.equal(suite.code, 0, output);
   assert.match(suite.stdout, /\b1 passed\b/, output);
 });
+
+// GY-5480: the batch gate's e2e:pages-seeded-review failed on 991ef453ed0d at GY-5348's first-load check (`every page read the
+// snapshot on its first load`: Work was missing from the set) and passed on its re-run. The spec filed each snapshot read under the
+// page open when its body had been read back — response.text is a round trip to the browser, which on a loaded host answers after
+// the page went idle, the condition the loop waits on — so a read landed under the next page's name, or after the last page's check.
+// It now files each read under the page open when its response arrived and holds each page until its reads are recorded. The injected
+// condition, through a seam in the spec: every snapshot's body is read back only once its page went idle. Neither the host nor any
+// wait bound changes.
+test('unit:e2e-pages-seeded-review-pinned — each page\'s snapshot read is filed under that page when its body is read back after the page went idle', async () => {
+  const suite = await runTests({
+    browser: true,
+    args: ['browser-tests/seeded/GY-5348.spec.ts', '--grep', 'GY-5348', '--reporter=line'],
+    environment: { ...process.env, PAGES_SEEDED_REVIEW_BODY_AFTER_IDLE: '1' },
+    stdio: 'pipe',
+  });
+  const output = `${suite.stdout}\n${suite.stderr}`;
+  assert.match(output, /a snapshot's body was read back after its page went idle/, `seam must be active:\n${output}`);
+  assert.equal(suite.code, 0, output);
+  assert.match(suite.stdout, /\b1 passed\b/, output);
+});

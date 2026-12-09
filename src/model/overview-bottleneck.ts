@@ -21,6 +21,8 @@ export interface Bottleneck {
   list: 'Awaiting release' | 'Held' | 'Queued' | 'Work';
   item: { id: string; key: string; title: string } | null;
   next: string;
+  /** GY-5503: a release that only waits or runs wakes the Lead once per this key (the tip under check), whatever the banner's wording. */
+  wakeKey?: string;
 }
 
 /** The Lead is woken once a bottleneck has stood this long. */
@@ -28,7 +30,7 @@ const bottleneckWakeMs = 30 * 60_000;
 
 const incidentNames = { 'release-check': 'Release delayed', 'not-pushed': 'Push delayed', accounts: 'Builder accounts held', 'machine-away': 'Test machine offline', 'machine-benched': 'Test machine benched', 'no-merge': 'Merges delayed', 'repeated-failure': 'Repeated failure', 'loop-failing': 'Loop stopped', login: 'Account signed out' } as const;
 
-type Status = StatusSnapshot & { setup?: { stallAlarm?: string | null; cycleFailure?: string | null; builderWaits?: readonly string[] } | null; releaseCheck?: { since?: string; note?: string; startedAt?: string; waitedMs?: number; step?: string | null; failing?: string[]; held?: string } | null };
+type Status = StatusSnapshot & { setup?: { stallAlarm?: string | null; cycleFailure?: string | null; builderWaits?: readonly string[] } | null; releaseCheck?: { since?: string; note?: string; startedAt?: string; waitedMs?: number; step?: string | null; failing?: string[]; held?: string; tip?: string } | null };
 
 /** GY-5250: an in-flight release check that spent most of its run waiting for test slots names that wait, never a fix for main. */
 export function releaseSlotWaitLine(releaseCheck: Status['releaseCheck'], now: number): string | null {
@@ -42,7 +44,7 @@ export function releaseSlotWaitLine(releaseCheck: Status['releaseCheck'], now: n
 }
 
 /** GY-5388: what delays the release, from the release check's live step, failing checks, hold or slot wait: the banner's title suffix and the next action. */
-export function releaseDelayCause(releaseCheck: Status['releaseCheck'], now: number): { cause: string; next: string } {
+export function releaseDelayCause(releaseCheck: Status['releaseCheck'], now: number): { cause: string; next: string; waiting?: true } {
   const step = releaseCheck?.step ?? '', failing = releaseCheck?.failing ?? [];
   const revert = /^reverting (\S+)(?: for|, which added) (\S+?)(?:: |$)/.exec(step);
   if (revert) return { cause: `reverting ${revert[1]} for ${revert[2]}`, next: `${revert[2]} fails on main; the release check reverts ${revert[1]} so finished work can go live` };
@@ -51,8 +53,8 @@ export function releaseDelayCause(releaseCheck: Status['releaseCheck'], now: num
   if (failing.length) return { cause: `${failing.join(', ')} failing on main`, next: `Fix ${failing.join(', ')} on main so finished work can go live` };
   if (releaseCheck?.held) return { cause: 'release check held', next: releaseCheck.held };
   const slots = releaseSlotWaitLine(releaseCheck, now);
-  if (slots) return { cause: 'waiting on test slots', next: slots };
-  return { cause: 'release check still running', next: 'The release check is still running; finished work goes live once it passes' };
+  if (slots) return { cause: 'waiting on test slots', next: slots, waiting: true };
+  return { cause: 'release check still running', waiting: true, next: 'The release check is still running; finished work goes live once it passes' };
 }
 
 /**
@@ -66,7 +68,8 @@ export function overviewBottleneck(status: Status, work: readonly Work[], now: n
   const incident = incidentsFromStatus(status, list, now)[0];
   if (incident?.kind === 'release-check' && status.releaseCheck?.since) {
     const delay = deployWait ? null : releaseDelayCause(status.releaseCheck, now);
-    return { title: delay ? `Release delayed: ${delay.cause}` : 'Release delayed', at: status.releaseCheck.since, owner: 'Lead', worker: null, count: Array.isArray(status.live?.waiting) ? status.live.waiting.length : 0, list: 'Awaiting release', item: null, next: deployWait ?? delay!.next };
+    return { title: delay ? `Release delayed: ${delay.cause}` : 'Release delayed', at: status.releaseCheck.since, owner: 'Lead', worker: null, count: Array.isArray(status.live?.waiting) ? status.live.waiting.length : 0, list: 'Awaiting release', item: null, next: deployWait ?? delay!.next,
+      ...(delay?.waiting && status.releaseCheck.tip ? { wakeKey: `Release delayed:${status.releaseCheck.tip}` } : {}) };
   }
   // A Lead's hold is deliberate: only a real blocker on an unheld item raises the banner, aged by the oldest one.
   const groups = classify(list, now).byGroup;

@@ -59,7 +59,8 @@ async function reviseRequirements(engine: Engine, db: PoolClient, actor: Princip
   work.criteria = revised;
   if (descriptionChanged) work.description = data.description;
   // GY-3382: the item's two lead sentences are revised here, as its description is.
-  if (data.why !== undefined) work.why = data.why;
+  // GY-5427: when the why changes, so does the goal's outcome an anchor carries: a goal review before this stands for none.
+  if (data.why !== undefined && data.why !== work.why) { work.why = data.why; work.whyAt = now.toISOString(); }
   if (data.simplest !== undefined) work.simplest = data.simplest;
   if (data.seam !== undefined) work.seam = data.seam;
   if (data.plannedFiles !== undefined) work.plannedFiles = data.plannedFiles;

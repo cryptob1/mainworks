@@ -31,7 +31,7 @@ export const applicationSchema = z.preprocess(
   value => value && typeof value === 'object' && !Array.isArray(value) && !('kind' in value) ? { ...value, kind: 'external' } : value,
   z.discriminatedUnion('kind', [staticApplicationSchema, composeApplicationSchema, nodeApplicationSchema, externalApplicationSchema]));
 
-const integrationBranchName = z.string().trim().min(1).max(200)
+export const integrationBranchName = z.string().trim().min(1).max(200)
   .refine(name => !name.startsWith('/') && !name.endsWith('/') && !name.startsWith('-') && !name.includes('..') && !name.includes('@{') && !/[\s~^:?*[\]\\\u0000-\u001f]/.test(name), 'An integration branch is a valid git branch name');
 
 /** The fields `delivery` gains for the rapid path; every one optional, so a policy committed before them still parses. */
