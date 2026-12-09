@@ -202,6 +202,19 @@ export async function rendererRefusedOnce(context: BrowserContext) {
 }
 
 /**
+ * GY-5508: the 3D scene's code fails to load once, as a fetch dropped on a loaded host does; every later fetch is the
+ * server's own answer.
+ */
+export async function sceneChunkFailsOnce(context: BrowserContext) {
+  let failed = false;
+  await context.route(/\/assets\/map-3d-[^/]*\.js(\?.*)?$/, route => {
+    if (failed) return route.fallback();
+    failed = true;
+    return route.abort('connectionreset');
+  });
+}
+
+/**
  * GY-5405: the browser's GPU process crashes three times, as a starved one on a loaded host is killed by its watchdog;
  * after each crash the page asks for WebGL so the browser starts a new GPU process. Chromium's defaults then refuse
  * WebGL to the page for the rest of the browser's life; every later ask is the browser's own answer.

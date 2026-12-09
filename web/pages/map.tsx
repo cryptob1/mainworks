@@ -237,6 +237,14 @@ export interface MapViewProps {
   onPause?(): void;
 }
 
+/**
+ * GY-5508: the 3D scene's code, a chunk of the dashboard's own bundle. A browser keeps a failed load of a module for the
+ * page's life, so once one failed the scene is fetched afresh from the address that failed.
+ */
+let sceneFailedAt = '', sceneRetries = 0;
+const loadScene = (): Promise<{ default: ComponentType<Scene3DProps> }> =>
+  sceneFailedAt ? import(/* @vite-ignore */ `${sceneFailedAt}?retry=${++sceneRetries}`) : import('./map-3d');
+
 /** The side card's width on a wide screen, which the scene keeps the base clear of. */
 export const CARD_WIDTH = 356;
 
@@ -271,7 +279,7 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
   // Every change of zoom or selection — a click, a link, the Whole base button — is one more place for the view to fly to.
   useEffect(() => { setFocus(count => count + 1); }, [zoom, selection]);
 
-  const [webgl, setWebgl] = useState<'available' | 'pending' | 'failed'>(() => webglAvailable() ? 'available' : 'pending');
+  const [webgl, setWebgl] = useState<'available' | 'pending'>(() => webglAvailable() ? 'available' : 'pending');
   // The view as this browser can draw it: without WebGL every choice is seen from above.
   const view: MapView = webgl === 'available' && chosen === '3d' ? '3d' : '2d';
   const [Scene3D, setScene3D] = useState<ComponentType<Scene3DProps> | null>(null);
@@ -285,9 +293,13 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
   useEffect(() => {
     if (webgl !== 'available') { setNote(current => current || 'This browser cannot draw 3D, so the map is shown from above.'); return; }
     let alive = true;
-    import('./map-3d').then(
+    loadScene().then(
       module => { if (alive) setScene3D(() => module.default); },
-      () => { if (alive) { setWebgl('failed'); setNote('The 3D view could not load, so the map is shown from above. Reload the page to try again.'); } });
+      // GY-5508: code that failed to load (a fetch dropped on a loaded host) is asked for again with the next ask, as a refused WebGL is.
+      (error: unknown) => {
+        sceneFailedAt = /https?:\/\/\S+?\.js/.exec(String(error))?.[0] ?? sceneFailedAt;
+        if (alive) { setWebgl('pending'); setNote('The 3D view could not load yet, so the map is shown from above.'); }
+      });
     return () => { alive = false; };
   }, [webgl]);
   // GY-5293: the browser is asked for WebGL the moment the Map opens, while the page is at its busiest. A browser whose 3D
