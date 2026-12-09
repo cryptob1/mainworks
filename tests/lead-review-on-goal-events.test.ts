@@ -53,9 +53,9 @@ test('e2e:lead-review-on-goal-events — a goal done, a stalled goal and a react
       await cycleUntil(merge, `${item.key} merged`, async () => (await world.work()).find(entry => entry.id === item.id)?.stage === 'done');
       return item;
     };
-    const goalDone = /Goal "Readable map" is done: its last item GY-\d+ merged\. Review the plan/;
+    const goalDone = /Milestone "Readable map" is done: its last item GY-\d+ merged\. Review the plan/;
     const reactive = /Reactive fixes are 1 of 2 merges in the last 24 hours \(50%, over 30%\)\. Review the plan/;
-    const stalled = /Goal "Quiet alerts" has 2 open item\(s\) and none could move since .*Review the plan/;
+    const stalled = /Milestone "Quiet alerts" has 2 open item\(s\) and none could move since .*Review the plan/;
 
     // 1. Finishing the goal's last item wakes the Lead once.
     const last = await deliver('Map columns fit 390 px', 'site/map.txt', { goal: 'Readable map', type: 'chore' });
