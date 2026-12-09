@@ -53,6 +53,8 @@ export interface WorkState {
   blocked: boolean;
   /** The one plain label for the Work table and Task page badge. */
   label: string;
+  /** GY-5459: the reverted delivery the item waits for; a page shows `relandHoldText(key)` for it. */
+  held?: string;
 }
 
 /**
@@ -64,7 +66,7 @@ export function workState(
   item: Work,
   group: Group | null,
   now: number,
-  options: { live?: boolean; queued?: boolean } = {},
+  options: { live?: boolean; queued?: boolean; held?: string } = {},
 ): WorkState {
   if (isClosed(item)) return { blocked: false, label: 'Closed' };
   if (group === 'shipped' || item.stage === 'done') return { blocked: false, label: options.live ? 'Shipped' : 'Merged' };
@@ -76,6 +78,8 @@ export function workState(
     return { blocked: true, label: 'Blocked' };
   }
   // A Lead's hold is deliberate, not a fault: it names what it waits for and reads as a normal wait.
+  // GY-5459: so is a reverted dependency keeping a head out of the merge queue — Held, never Blocked or overdue.
+  if (options.held) return { blocked: false, label: 'Held', held: options.held };
   if (item.hold) return { blocked: false, label: holdLabel(item.holdUntil, now) };
 
   const handedIn = Boolean(item.submission) && !item.reworkRequested;

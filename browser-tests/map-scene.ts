@@ -124,8 +124,8 @@ export async function expectHolds(check: () => Promise<unknown>, what: string): 
   await expect.poll(async () => { try { await check(); return 'holds'; } catch (error) { return String(error); } }, { timeout: 10_000, message: what }).toBe('holds');
 }
 
-/** The factory's board is legible: its six station counts each render at 10 px or more, lie apart from each other and inside the board (AC-3). */
-export async function expectStationsLegible(page: Page, what: string) {
+/** The factory's board is legible: its six station counts (seven with GY-5459's held count) each render at 10 px or more, lie apart from each other and inside the board (AC-3). */
+export async function expectStationsLegible(page: Page, what: string, count = 6) {
   const board = page.locator('[data-map-canvas] [data-factory="true"]');
   const [frame, chips] = await Promise.all([
     board.evaluate(node => { const rect = node.getBoundingClientRect(); return { x: rect.x, y: rect.y, right: rect.right, bottom: rect.bottom }; }),
@@ -134,7 +134,7 @@ export async function expectStationsLegible(page: Page, what: string) {
       return { text: node.textContent ?? '', size: parseFloat(getComputedStyle(node).fontSize) * (ctm ? Math.max(Math.abs(ctm.a), Math.abs(ctm.d)) : 1), x: rect.x, y: rect.y, right: rect.right, bottom: rect.bottom };
     })),
   ]);
-  expect(chips.map(chip => chip.text), `${what}: the board carries the six stations`).toHaveLength(6);
+  expect(chips.map(chip => chip.text), `${what}: the board carries its ${count} station counts`).toHaveLength(count);
   for (const chip of chips) {
     expect(chip.size, `${what}: "${chip.text}" renders at 10 px or more`).toBeGreaterThanOrEqual(9.9);
     expect(chip.x, `${what}: "${chip.text}" starts inside the board`).toBeGreaterThanOrEqual(frame.x);
@@ -198,6 +198,19 @@ export async function rendererRefusedOnce(context: BrowserContext) {
       refused = true;
       return null;
     } as typeof HTMLCanvasElement.prototype.getContext;
+  });
+}
+
+/**
+ * GY-5508: the 3D scene's code fails to load once, as a fetch dropped on a loaded host does; every later fetch is the
+ * server's own answer.
+ */
+export async function sceneChunkFailsOnce(context: BrowserContext) {
+  let failed = false;
+  await context.route(/\/assets\/map-3d-[^/]*\.js(\?.*)?$/, route => {
+    if (failed) return route.fallback();
+    failed = true;
+    return route.abort('connectionreset');
   });
 }
 
