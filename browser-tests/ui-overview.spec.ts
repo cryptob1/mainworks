@@ -644,8 +644,8 @@ test('e2e:ui-overview — GY-5456: on the realistic seed GET /api/flow answers i
     await hold();
     const first = await read();
     quick(first);
-    expect(first.body).toEqual({ measured: false });
-    for (const answer of await Promise.all(Array.from({ length: 10 }, read))) { quick(answer); expect(answer.body).toEqual({ measured: false }); }
+    expect(first.body).toEqual({ measured: false, error: null });
+    for (const answer of await Promise.all(Array.from({ length: 10 }, read))) { quick(answer); expect(answer.body).toEqual({ measured: false, error: null }); }
     await lock.query('ROLLBACK');
     // The computation lands: the report says when it was computed and how old it is.
     const report = await measuredFlow(plane.url, plane.ownerToken);
