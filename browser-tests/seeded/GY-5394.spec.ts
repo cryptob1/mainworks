@@ -5,10 +5,12 @@ import { openSignedIn } from '../signed-in';
 
 // GY-5394 AC-1: #features' Graph mode over the realistic seed (browser-tests/ui-board.ts featureMapSeed). At 1280 and 390 px
 // it draws a left-to-right tree — All features, then its pillars, then their features, then a feature's capabilities — joined by
-// SVG Bezier edges that never cross; +/− opens and folds a node's children; zoom in, zoom out, Fit view and dragging move it;
+// SVG Bezier edges that never cross; +/− opens and folds a node's children, five at most until its '+N more' node is pressed,
+// so Fit view on an opened group stays readable; zoom in, zoom out, Fit view and dragging move it;
 // the status chips, search and inspector are the Story Map's own; every card is one short line; the page never scrolls
 // sideways; and a live update lands in the open inspector while the graph keeps its folds and its place.
 const seed = featureMapSeed();
+const listRows = 5;
 const features = seed.pillars.flatMap(pillar => pillar.features);
 const liveItem = { ...realDeliveredWork()[0], id: '00000000-0000-4000-8000-000000009997', key: 'GY-9997', title: 'Feature Map 3/3: Show live changes in the graph', goal: 'Ship checkout', slice: 'product',
   updatedAt: new Date(NOW).toISOString(), delivery: { ...realDeliveredWork()[0].delivery, mergedAt: new Date(NOW).toISOString() } };
@@ -89,32 +91,49 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
 
     // The frame never scrolls, so a node out of view is reached the way a reader does: Fit view, then its button.
     const press = async (name: string) => { await graph.getByRole('button', { name: 'Fit view' }).click(); await graph.getByRole('button', { name, exact: true }).click(); };
-    // + opens a pillar's features, − folds them, and the product's − folds every pillar.
+    // + opens a pillar's first five features and a '+N more' node, as a Story Map column shows five; Fit view stays readable.
+    const few = (pillar: { features: unknown[] }) => Math.min(listRows, pillar.features.length);
     const [first, second] = seed.pillars;
+    expect(first!.features.length, 'the seed has a group larger than five').toBeGreaterThan(listRows);
     await press(`Expand ${first!.name}`);
+    await expect(featureNodes).toHaveCount(listRows);
+    const more = graph.getByRole('button', { name: `Show ${first!.features.length - listRows} more in ${first!.name}` });
+    await expect(more).toHaveText(`+${first!.features.length - listRows} more`);
+    await graph.getByRole('button', { name: 'Fit view' }).click();
+    expect(await allInside(graph), 'Fit view shows the opened group').toBe(true);
+    expect(await scale(canvas), 'Fit view keeps an opened group readable').toBeGreaterThanOrEqual(viewport.width > 600 ? 1 : 0.45);
+    // '+N more' shows the rest and keeps its pillar in place; 'Show fewer' folds back to five.
+    await more.click();
     await expect(featureNodes).toHaveCount(first!.features.length);
+    await expectTree(page, viewport.width, 'with a whole group shown');
+    await press(`Show fewer in ${first!.name}`);
+    await expect(featureNodes).toHaveCount(listRows);
+    // − folds a pillar, and the product's − folds every pillar.
     await graph.getByRole('button', { name: 'Fit view' }).click();
     const pillarNode = graph.locator('[data-graph-node="pillar"]', { hasText: second!.name });
     const still = (await pillarNode.boundingBox())!;
     await graph.getByRole('button', { name: `Expand ${second!.name}` }).click();
     const opened = (await pillarNode.boundingBox())!;
     expect([Math.round(opened.x - still.x), Math.round(opened.y - still.y)], 'a pillar stays put on screen as it opens').toEqual([0, 0]);
-    await expect(featureNodes).toHaveCount(first!.features.length + second!.features.length);
+    await expect(featureNodes).toHaveCount(few(first!) + few(second!));
     await expectTree(page, viewport.width, 'with two pillars open');
     await press(`Collapse ${second!.name}`);
-    await expect(featureNodes).toHaveCount(first!.features.length);
+    await expect(featureNodes).toHaveCount(few(first!));
     await press('Collapse All features');
     await expect(nodes).toHaveCount(1);
     await press('Expand All features');
-    await expect(featureNodes).toHaveCount(first!.features.length);
+    await expect(featureNodes).toHaveCount(few(first!));
     for (const pillar of seed.pillars.slice(1)) await press(`Expand ${pillar.name}`);
+    await expect(featureNodes).toHaveCount(seed.pillars.reduce((sum, pillar) => sum + few(pillar), 0));
+    for (const pillar of seed.pillars.filter(pillar => pillar.features.length > listRows)) await press(`Show ${pillar.features.length - listRows} more in ${pillar.name}`);
     await expect(featureNodes).toHaveCount(features.length);
 
     // A feature's + opens its capabilities.
     const checkout = features.find(feature => feature.name === 'Ship checkout')!;
     await press('Expand Ship checkout');
     await expect(graph.locator('[data-graph-node="capability"]')).toHaveCount(checkout.capabilities.length);
-    expect(await expectTree(page, viewport.width, 'with every pillar and a feature open')).toBe(1 + seed.pillars.length + features.length + checkout.capabilities.length);
+    const moreNodes = seed.pillars.filter(pillar => pillar.features.length > listRows).length;
+    expect(await expectTree(page, viewport.width, 'with every pillar and a feature open')).toBe(1 + seed.pillars.length + features.length + moreNodes + checkout.capabilities.length);
 
     // Fit view shows the whole open tree; zoom in and out change the scale; dragging pans.
     await graph.getByRole('button', { name: 'Fit view' }).click();

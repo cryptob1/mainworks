@@ -13,8 +13,9 @@ const toggle = (set: Set<string>, name: string) => { const next = new Set(set); 
 
 /** Graph geometry: one column per depth, one row per leaf, so a parent sits mid-way along its children and no edge crosses another. */
 const nodeWidth = 200, nodeHeight = 32, columnWidth = 260, rowHeight = 40, margin = 16, controlsBand = 52;
-type GraphKind = 'product' | 'pillar' | 'feature' | 'capability';
-interface GraphNode { id: string; kind: GraphKind; label: string; feature?: Feature; count?: number; open?: boolean; children: GraphNode[]; x: number; y: number }
+type GraphKind = 'product' | 'pillar' | 'feature' | 'capability' | 'more';
+/** A 'more' node stands for the children of `parent` past the first five; pressing it shows them all, or folds them back. */
+interface GraphNode { id: string; kind: GraphKind; label: string; feature?: Feature; count?: number; open?: boolean; parent?: string; children: GraphNode[]; x: number; y: number }
 type View = { x: number; y: number; k: number };
 
 /** Places a tree left to right: leaves stack down in order, and each parent centres on its first and last child. */
@@ -45,7 +46,7 @@ function layout(root: GraphNode) {
  * Directory lists every feature as a row, likewise five until asked for more. GY-5394: the Graph draws the same features as a
  * left-to-right tree to fold, zoom and pan. Status chips and search narrow all three, and a card opens the inspector on the right.
  */
-function FeatureGraph({ root, picked, onPick, onFold }: { root: GraphNode; picked: string | null; onPick: (name: string) => void; onFold: (node: GraphNode) => void }) {
+function FeatureGraph({ root, picked, onPick, onFold, onMore }: { root: GraphNode; picked: string | null; onPick: (name: string) => void; onFold: (node: GraphNode) => void; onMore: (parent: string) => void }) {
   const tree = useMemo(() => layout(root), [root]);
   const frame = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; y: number } | null>(null);
@@ -78,7 +79,9 @@ function FeatureGraph({ root, picked, onPick, onFold }: { root: GraphNode; picke
       <svg width={tree.width} height={tree.height} aria-hidden="true">{tree.edges.map(d => <path key={d} d={d}/>)}</svg>
       {tree.nodes.map(node => <div key={node.id} data-graph-node={node.kind} className={`fm-node ${node.kind}${node.feature && picked === node.feature.name ? ' picked' : ''}`}
         style={{ left: node.x, top: node.y, width: nodeWidth, height: nodeHeight }}>
-        {node.feature ? <button type="button" className="fm-node-open" onClick={() => onPick(node.feature!.name)} aria-label={`${node.label}, ${statusLabel[node.feature.status]}`} title={node.feature.name}>
+        {node.kind === 'more' ? <button type="button" className="fm-node-open fm-node-more" aria-label={`${node.label === 'Show fewer' ? 'Show fewer' : `Show ${node.label.slice(1)}`} in ${tree.nodes.find(other => other.id === node.parent)!.label}`}
+          onClick={() => { anchor.current = { ...tree.nodes.find(other => other.id === node.parent)! }; onMore(node.parent!); }}>{node.label}</button>
+        : node.feature ? <button type="button" className="fm-node-open" onClick={() => onPick(node.feature!.name)} aria-label={`${node.label}, ${statusLabel[node.feature.status]}`} title={node.feature.name}>
           <span className={`fm-dot ${node.feature.status}`} aria-hidden="true"/><span className="fm-node-name">{node.label}</span>
         </button> : <span className="fm-node-name" title={node.label}>{node.label}</span>}
         {node.count !== undefined && <span className="count">{node.count}</span>}
@@ -98,6 +101,8 @@ export default function FeatureMapPage({ api, work, status, setSelected, setCrea
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [view, setView] = useState<'story' | 'graph' | 'directory'>('story');
+  // An opened Graph node shows its first five children and a '+N more' node, as a Story Map column does; `graphLong` holds the ones shown whole.
+  const [graphLong, setGraphLong] = useState<Set<string>>(new Set());
   // The Graph opens on the product and its pillars; a pillar's + opens its features, a feature's + its capabilities (shared with the Story Map).
   const [branches, setBranches] = useState<Set<string>>(new Set(['product']));
   const [filter, setFilter] = useState<Filter>('all');
@@ -163,16 +168,19 @@ export default function FeatureMapPage({ api, work, status, setSelected, setCrea
   </div>;
   else if (view === 'graph') {
     const product = branches.has('product');
+    const few = (parent: string, children: GraphNode[]): GraphNode[] => children.length <= listRows ? children : graphLong.has(parent)
+      ? [...children, { id: `more:${parent}`, kind: 'more', label: 'Show fewer', parent, children: [], x: 0, y: 0 }]
+      : [...children.slice(0, listRows), { id: `more:${parent}`, kind: 'more', label: `+${children.length - listRows} more`, parent, children: [], x: 0, y: 0 }];
     const root: GraphNode = { id: 'product', kind: 'product', label: 'All features', open: product, x: 0, y: 0,
-      children: !product ? [] : map.pillars.flatMap(pillar => {
+      children: !product ? [] : few('product', map.pillars.flatMap(pillar => {
         const shown = pillar.features.filter(shows), opened = branches.has(`pillar:${pillar.name}`);
         return shown.length ? [{ id: `pillar:${pillar.name}`, kind: 'pillar' as const, label: pillar.name, count: shown.length, open: opened, x: 0, y: 0,
-          children: !opened ? [] : shown.map(feature => ({ id: `feature:${feature.name}`, kind: 'feature' as const, label: feature.name, feature, x: 0, y: 0,
+          children: !opened ? [] : few(`pillar:${pillar.name}`, shown.map(feature => ({ id: `feature:${feature.name}`, kind: 'feature' as const, label: feature.name, feature, x: 0, y: 0,
             open: feature.capabilities.length ? open.has(feature.name) : undefined,
-            children: !open.has(feature.name) ? [] : feature.capabilities.map(capability => ({ id: `capability:${feature.name}:${capability.key ?? capability.label}`, kind: 'capability' as const, label: capability.label, children: [], x: 0, y: 0 })) }))
+            children: !open.has(feature.name) ? [] : few(`feature:${feature.name}`, feature.capabilities.map(capability => ({ id: `capability:${feature.name}:${capability.key ?? capability.label}`, kind: 'capability' as const, label: capability.label, children: [], x: 0, y: 0 }))) })))
         }] : [];
-      }) };
-    body = <FeatureGraph root={root} picked={picked} onPick={setPicked}
+      })) };
+    body = <FeatureGraph root={root} picked={picked} onPick={setPicked} onMore={parent => setGraphLong(toggle(graphLong, parent))}
       onFold={node => node.feature ? setOpen(toggle(open, node.feature.name)) : setBranches(toggle(branches, node.id))}/>;
   }
   else {

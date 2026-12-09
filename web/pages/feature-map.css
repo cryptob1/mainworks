@@ -42,6 +42,7 @@
 .fm-node.picked,.fm-node:hover{border-color:var(--text-2)}
 .fm-node button{background:none;border:0;color:var(--text);padding:0}
 .fm-node-open{flex:1;min-width:0;display:flex;align-items:center;gap:var(--space-2);text-align:left;font-weight:450}
+.fm-node-more{color:var(--text-2)!important;font-weight:400}
 .fm-node-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fm-node .count{flex-shrink:0;color:var(--text-2);font-weight:400}
 .fm-node-fold{flex-shrink:0;width:24px;height:24px;border-radius:50%!important;color:var(--text-2)!important;font-size:16px;line-height:1}
