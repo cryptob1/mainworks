@@ -8,7 +8,7 @@ import type { ChildRun } from './child-runner.js';
  * Every dashboard page, by the `#id` it opens at: the `views` registry of web/pages/index.tsx, in
  * its order (tests/product-review-any-web-change.test.ts holds the two lists together).
  */
-export const dashboardPages = ['home', 'work', 'needs-you', 'goals', 'releases', 'tests', 'scenarios', 'map', 'lead', 'product', 'settings'] as const;
+export const dashboardPages = ['home', 'work', 'needs-you', 'milestones', 'releases', 'tests', 'scenarios', 'map', 'lead', 'product', 'settings'] as const;
 /** The widths each page is captured at, full page; the viewport is 800 px high. */
 export const pageShotWidths = [1280, 1140, 390] as const;
 
@@ -22,7 +22,7 @@ export function touchedPages(files: readonly string[]): string[] | null {
   const web = files.filter(file => file.startsWith('web/'));
   if (!web.length) return null;
   const own = web.flatMap(file => { const match = /^web\/pages\/([a-z-]+)\.tsx$/.exec(file); return match ? [match[1]!] : []; })
-    .map(id => (id === 'work-details' ? 'work' : id))
+    .map(id => (id === 'work-details' ? 'work' : id === 'goals' ? 'milestones' : id))
     .filter(id => (dashboardPages as readonly string[]).includes(id));
   return own.length === web.length ? [...new Set(own)] : [...dashboardPages];
 }

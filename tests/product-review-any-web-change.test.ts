@@ -66,7 +66,7 @@ test('unit:product-review-any-web-change — the dashboard pages a diff touches 
   assert.deepEqual([...dashboardPages], [...views.matchAll(/\{ id: '([a-z-]+)'/g)].map(([, id]) => id), 'the capture list is the dashboard registry, in its order');
   assert.deepEqual(touchedPages(['web/pages/home.tsx', 'src/model/home.ts']), ['home']);
   assert.deepEqual(touchedPages(['web/pages/work-details.tsx']), ['work'], 'the item page is the Work page\'s');
-  assert.deepEqual(touchedPages(['web/pages/home.tsx', 'web/pages/goals.tsx']), ['home', 'goals']);
+  assert.deepEqual(touchedPages(['web/pages/home.tsx', 'web/pages/goals.tsx']), ['home', 'milestones']);
   assert.deepEqual(touchedPages(['web/pages/home.tsx', 'web/components/top-bar.tsx']), [...dashboardPages], 'the shell is on every page');
   assert.deepEqual(touchedPages(['web/style.css']), [...dashboardPages]);
   assert.equal(touchedPages(['src/a.ts', 'tests/a.test.ts']), null, 'a change outside web/ captures no page');
