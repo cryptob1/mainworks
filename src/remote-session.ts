@@ -18,6 +18,7 @@ import { checkHostAccountReadiness, defaultRemoteStartupTimeoutMs, recordHostAcc
 import { setting } from './setting.js';
 import { noSessionSlotExit, yieldedShareLine } from './host-shim.js';
 import { expandLoginHome } from './model/login-homes.js';
+import { accountHomeEnvironment } from './master/runtimes.js';
 import { detectLoggedOut } from './master/runtime-prompt.js';
 import { machineSlots } from './master/verification-slots.js';
 import { markRemoteTest } from './master/local-jobs.js';
@@ -30,7 +31,7 @@ export interface RemoteSession {
   target: string; worktree: string; hostsFile?: string; account?: string; startupTimeoutMs?: number;
   localArgv?: string[]; noLocal?: boolean; onLocal?: () => void;
   homes?: string[];
-  loginHome?: { client: LoginHomeClient; account: string; home: string; sessionId: string; holder: string; factory?: string; homeVariable?: string | null; conversation?: string };
+  loginHome?: { client: LoginHomeClient; account: string; home: string; sessionId: string; holder: string; factory?: string; homeVariable?: string | null; kind?: string | null; conversation?: string };
   cli: string; argv: string[]; env: Record<string, string>; confine?: string[];
   /** GY-5185: branches or commits of the coordinator repository the session receives under refs/graphyard/source/*. */
   sources?: string[];
@@ -49,13 +50,14 @@ export async function sourceCommit(run: ChildRun, directory: string, source: str
 }
 
 /** GY-5004: a borrowed login home as a build machine reads it: a `~/` home lent from the login-home host becomes this
- * user's absolute home path, its lent files and every variable naming it moved there, since the host only binds absolute homes. */
-export function borrowedSessionHome(lent: string, borrowed: { files: Record<string, string> }, env: Record<string, string>) {
+ * user's absolute home path, its lent files and every variable naming it moved there, since the host only binds absolute homes.
+ * GY-5496: the runtime's home variable, and cursor's XDG_CONFIG_HOME, name that home whatever path the launch gave them. */
+export function borrowedSessionHome(lent: string, borrowed: { files: Record<string, string> }, env: Record<string, string>, runtime: { kind?: string | null; homeVariable?: string | null } = {}) {
   const home = expandLoginHome(lent, homedir());
   return {
     home,
     entries: Object.entries(borrowed.files).map(([path, data]): [string, string] => [path.startsWith(`${lent}/`) ? home + path.slice(lent.length) : path, data]),
-    env: borrowedEnvironment(env, lent, home),
+    env: { ...borrowedEnvironment(env, lent, home), ...(runtime.homeVariable ? { [runtime.homeVariable]: home } : {}), ...accountHomeEnvironment(runtime.kind, home) },
   };
 }
 /** GY-4131: exit code when `noLocal` is set and host preparation failed (distinct from 75 release handover). */
@@ -144,7 +146,7 @@ async function runOnHost(input: RemoteSession): Promise<number> {
         throw new LoginUnavailableError(`no usable login files for ${lh.account} from login home ${lh.client.host}`);
       }
       if (borrowed.conversationSkipped) errors.write(conversationSkippedLine(lh.account, borrowed.conversationSkipped));
-      ({ entries: loginEntries, home: containerHome, env: sessionEnv } = borrowedSessionHome(lh.home, borrowed, input.env));
+      ({ entries: loginEntries, home: containerHome, env: sessionEnv } = borrowedSessionHome(lh.home, borrowed, input.env, lh));
       login = loginEntries.map(([path]) => path);
       leaseId = borrowed.canRefresh ? borrowed.leaseId : null;
       tokens = loginEntries.filter(([path]) => tokenFiles.includes(path.slice(containerHome.length + 1)));
