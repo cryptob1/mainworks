@@ -22,6 +22,7 @@ import { servedReleaseWorld } from '../tests/helpers/served-release';
 import { observedServing } from '../src/deploy-watch';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { runGoalReview } from '../src/goal-review';
+import { goalReviewStep } from '../src/daemon/goal-review';
 import { goalReviewViewports, goalShotName } from '../src/model/goal-review';
 
 // e2e:ui-goals — GY-4956 (Factory UI 4/7): Goals lets the owner delegate an outcome with a success
@@ -1207,6 +1208,28 @@ test('e2e:ui-goals — GY-5430: a goal review names the reading it judged on or 
         await expect(facts.locator('[data-fact="outcome-evidence"]')).toHaveCount(0);
         await noSideScroll(page, `${goal} at ${viewport.width} px`);
       }
+    }
+    // The loop owes each of those a review again, also the goals a deploy made live before readings were kept
+    // (its cursor holds none of them): an hour on, its own step launches one at a time until each reads Met on a fresh reading.
+    const all = async () => (await store.pool.query('SELECT document FROM work_items')).rows.map(row => row.document as Work);
+    const state = { cycle: 1, goalReview: { served: serving, pending: [] as string[] } }, launched: string[] = [];
+    const cycle = async () => goalReviewStep({
+      config: { forPerson: false }, state, snapshot: { work: await all() }, clock: Date.now() + hour + minute, log: () => {},
+      effects: {
+        persist: async () => {}, mergeWriter: { git: async () => '', serveRecord: async () => ({ commit: serving }) },
+        goalReview: async (input: { goal: string; anchor: Work }) => { launched.push(input.goal); await review(input.anchor, `{"reading": "Read again: ${input.goal}", "shortfalls": []}`); },
+      },
+    } as never);
+    for (let round = 0; round < 6; round++) await Promise.all(await cycle());
+    expect(launched.sort()).toEqual([unread, stale].sort());
+    expect(state.goalReview.pending).toEqual([]);
+    await page.reload();
+    await expect(header(page)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
+    await goalsNav(page).click();
+    for (const goal of [unread, stale]) {
+      await page.locator(`.goal-row[data-goal="${goal}"]`).click();
+      await expect(page.getByRole('region', { name: 'Milestone', exact: true }).locator('[data-fact="outcome"]'), `${goal} after its review again`).toHaveText('Met', { timeout: 15_000 });
+      await page.getByRole('button', { name: '← All milestones' }).click();
     }
   } finally {
     await page.close();

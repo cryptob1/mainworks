@@ -21,7 +21,7 @@ import type { GoalReviewInput, GoalReviewPorts } from '../src/goal-review.js';
 import { runGoalReview } from '../src/goal-review.js';
 import type { selectAccount } from '../src/master/environments.js';
 import { goalReviewOnInstall } from '../src/master/goal-review.js';
-import { goalAnchor, goalDelivered, goalItems, goalPages, goalReviewLine, goalReviewViewports, goalReviewsOwed, goalShotName, goalShortfallItem, itemAlreadyFiled, parseGoalReviewAnswer, type GoalReview } from '../src/model/goal-review.js';
+import { goalAnchor, goalDelivered, goalItems, goalPages, goalReviewLine, goalReviewViewports, goalReviewsOwed, goalsUnread, goalShotName, goalShortfallItem, itemAlreadyFiled, parseGoalReviewAnswer, type GoalReview } from '../src/model/goal-review.js';
 import { noRelease } from '../src/model/release.js';
 import type { Principal, Work } from '../src/model.js';
 import type { Store } from '../src/store.js';
@@ -438,6 +438,15 @@ test('unit:goal-review-on-live-install — a review stands while it walked every
   const read = (work: Work[], pending = ['Readable map']) => [goalDelivered(work, 'Readable map'), goalReviewLine(work, 'Readable map'), goalReviewsOwed(work, pending, Date.parse(at(60)))] as const;
   const first = under('GY-1', { goalReview: review('delivered', ['GY-1', 'GY-2']) }), second = under('GY-2'), third = under('GY-3');
   assert.deepEqual(read([first, second]), [true, 'Delivered', { due: [], settled: ['Readable map'] }], 'a review that walked every item delivers the goal');
+  // GY-5430: a passing review with no reading, or one read before an item went live, is owed again once the hour a review is retried after has passed.
+  const bare = under('GY-1', { goalReview: { ...review('delivered', ['GY-1', 'GY-2']), evidence: undefined } });
+  const early = under('GY-1', { goalReview: { ...review('delivered', ['GY-1', 'GY-2']), evidence: { reading: 'Read too early', at: at(0) } } }), later = under('GY-2', { delivery: { ...merged, mergedAt: at(10) } });
+  for (const [board, why] of [[[bare, second], 'with no reading'], [[early, later], 'read before an item went live']] as const) {
+    assert.deepEqual(read([...board]).slice(0, 2), [false, 'Not yet reviewed'], `a passing review ${why} does not deliver the goal`);
+    assert.deepEqual(goalReviewsOwed(board, ['Readable map'], Date.parse(at(81))), { due: [{ goal: 'Readable map', anchor: board[0], items: [...board] }], settled: [] }, `a passing review ${why} is owed again`);
+    assert.deepEqual(goalsUnread(board), ['Readable map'], `the loop finds a goal passed ${why} on the board, not only on the deploy that made it live`);
+  }
+  assert.deepEqual(goalsUnread([first, second]), [], 'a goal passed on a standing reading owes nothing');
   // The owner closes the second item afterwards: the delivered goal stays delivered.
   assert.deepEqual(read([first, { ...second, closure: closed }]), [true, 'Delivered', { due: [], settled: ['Readable map'] }], 'a closed item takes nothing from a delivered goal');
   // The item that keeps the review, closed since it ran: the goal stays delivered all the same.

@@ -128,7 +128,7 @@ export function goalsMadeLive(work: readonly Work[], newlyServed: ReadonlySet<st
 /**
  * The goals a deploy made live (`pending`, kept on the loop's cursor) and what each owes: `due` when every
  * item is merged and no review that walked each of them is running or settled — or one could not run, or was
- * lost while running, an hour ago — and `settled` once such a review stands, or an item reopened the goal.
+ * lost while running, an hour ago — and `settled` once such a review stands (a passing one on a reading, GY-5430), or an item reopened the goal.
  */
 export function goalReviewsOwed(work: readonly Work[], pending: readonly string[], now: number): { due: { goal: string; anchor: Work; items: Work[] }[]; settled: string[] } {
   const due: { goal: string; anchor: Work; items: Work[] }[] = [], settled: string[] = [];
@@ -137,11 +137,17 @@ export function goalReviewsOwed(work: readonly Work[], pending: readonly string[
     if (!anchor || items.some(item => item.stage !== 'done')) { settled.push(goal); continue; }
     const standing = goalReviewOn(work, goal)?.goalReview;
     const review = standing && covers(standing, items) ? standing : null;
-    if (review?.state === 'delivered' || review?.state === 'shortfalls') settled.push(goal);
+    // GY-5430: a passing review settles the goal only on a reading taken after its last item went live; one without is owed again.
+    if ((review?.state === 'delivered' && goalEvidence(work, goal)) || review?.state === 'shortfalls') settled.push(goal);
     else if (!review || now - Date.parse(review.at) >= goalReviewRetryMs) due.push({ goal, anchor, items });
   }
   return { due, settled };
 }
+
+/** GY-5430: the goals whose latest review passed every item without a reading that stands (none, or one taken before an item went live): each owes a review again. */
+export const goalsUnread = (work: readonly Work[]) =>
+  [...new Set(work.flatMap(item => item.goalReview?.state === 'delivered' ? [item.goalReview.goal] : []))]
+    .filter(goal => goalReviewOn(work, goal)?.goalReview?.state === 'delivered' && goalReviewStands(work, goal) && !goalEvidence(work, goal));
 
 /** The dashboard pages a goal review opens: the goal on the Goals page, and each page its outcome or items name. */
 const namedPages: Record<string, RegExp> = { map: /\bmap\b/i, work: /\bwork page\b/i, home: /\bhome\b/i, releases: /\breleases?\b/i, tests: /\btests? page\b/i, product: /\bproduct page\b/i, settings: /\bsettings\b/i, lead: /\blead\b/i, 'needs-you': /\bneeds you\b/i, scenarios: /\bscenarios?\b/i };
