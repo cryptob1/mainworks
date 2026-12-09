@@ -50,13 +50,13 @@ export const openItems = (work: readonly Work[]) => work.filter(item => !isClose
 /** The goal's first item: the one Delegate goal filed, titled as the goal, else the oldest. It carries the outcome (its why) and the review. */
 export const goalAnchor = (items: readonly Work[]): Work | undefined => items.find(item => item.goal && item.title.trim().toLowerCase() === goalName(item.goal).toLowerCase()) ?? items[0];
 /** GY-5427: when the goal's outcome, its anchor's why, last changed. */
-export const outcomeChangedAt = (anchor: Pick<Work, 'createdAt' | 'whyAt'>) => anchor.whyAt ?? anchor.createdAt;
+const outcomeChangedAt = (anchor: Pick<Work, 'createdAt' | 'whyAt'>) => anchor.whyAt ?? anchor.createdAt;
 /**
  * Whether a review stands for a goal's items: it walked every one of them, and ran after the goal's outcome last
  * changed (GY-5427), so a review of an earlier outcome counts for none. An item closed since it ran takes nothing
  * from it; an item added since is not one it judged.
  */
-export const covers = (review: GoalReview, items: readonly Work[]) => {
+const covers = (review: GoalReview, items: readonly Work[]) => {
   const anchor = goalAnchor(items);
   return items.every(item => review.items.includes(item.key)) && (!anchor || !(Date.parse(review.at) <= Date.parse(outcomeChangedAt(anchor))));
 };
