@@ -52,7 +52,7 @@ import { plannerBufferStatus, plannerDraftAttention } from '../daemon/planner.js
 import { starvedShare } from '../daemon/supply-history.js';
 import { stoppedRoles, type StoppedRole } from '../master/stopped-roles.js';
 import { deliverySpeed, reviewTimes, type MergedItem, type SpeedEvent } from '../pipeline-speed.js';
-import type { FlowReport } from '../server/flow.js';
+import type { FlowAnswer, FlowReport } from '../server/flow.js';
 import { type FleetView } from '../model/registry.js';
 import { observeApplications } from '../production-watch.js';
 import { appRelease } from '../app-url.js';
@@ -167,9 +167,9 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
   // An unreachable control plane (GY-2966) is reported, not thrown: since when, the server's last exit and the free disk space, as the loop recorded them.
   let unreachable: string | null = null;
   // GY-3699: the flow numbers come from their own route, read beside the other reads so a slow or failed read delays nothing; a failure carries its reason.
-  // GY-5456: a server that has not measured the flow yet answers so (src/server/flow.ts); master status names it rather than printing empty windows.
-  const flowRead: Promise<FlowReport | { error: string }> = Promise.resolve().then(() => masterApi('flow')).then((body: FlowReport | { measured: false }): FlowReport | { error: string } => 'measured' in body
-    ? { error: 'The flow numbers are not measured yet: the server measures them within a minute of its start; read status again' } : body)
+  // GY-5456: a read never waits for the computation (src/server/flow.ts): until the server has a report it answers that the flow is not measured, and why when a computation failed.
+  const flowRead: Promise<FlowReport | { error: string }> = Promise.resolve().then(() => masterApi('flow')).then((body: FlowAnswer): FlowReport | { error: string } => 'measured' in body
+    ? { error: body.error ? `The flow numbers could not be measured: ${body.error}; the server measures them again within a minute` : 'The flow numbers are not measured yet: the server measures them within a minute of its start; read status again' } : body)
     .catch(error => ({ error: `The flow numbers could not be read: ${error instanceof Error ? error.message : String(error)}` }));
   const notMovingRead = Promise.resolve().then(() => masterApi('not-moving')).then(body => ({
     notMoving: Array.isArray(body?.notMoving) ? body.notMoving as NotMovingItem[] : [],

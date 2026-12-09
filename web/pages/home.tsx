@@ -24,8 +24,11 @@ import type { FlowReport } from '../../src/server/flow';
 import { plainDuration } from '../../src/pipeline-speed';
 import { flowReport } from '../flow';
 
-// GY-5456: the strip reads the flow again each minute (a merge that lands shows without a reload), and again this soon after a read fails or answers a report this old.
-const pollMs = 60_000, retryMs = 5_000, oldReportSeconds = 180;
+// GY-5456: the strip reads the flow again each minute (a merge that lands shows without a reload), and again this soon after a read fails or answers a report a
+// minute old, which is when the server starts its next computation.
+const pollMs = 60_000, retryMs = 5_000, minuteSeconds = 60;
+/** GY-5456: a report older than this shows its age. The server measures the flow each minute, so one three minutes old has been stuck, or its reads have failed. */
+const oldReportSeconds = 180;
 /** GY-5456: a report's age as the owner reads it: just now, 3 min ago, 2 h ago. */
 const ago = (ageSeconds: number) => { const minutes = Math.floor(ageSeconds / 60); return minutes < 1 ? 'just now' : minutes < 60 ? `${minutes} min ago` : `${Math.round(minutes / 60)} h ago`; };
 const states = ['Building', 'In review', 'Queued', 'Held', 'Awaiting release'] as const;
@@ -43,8 +46,8 @@ export default function HomePage(dashboard: Dashboard) {
   const [detail, setDetail] = useState<string | null>(() => checklistShown() && ((dashboard.counts?.delivered ?? 0) > 0 || hasMergedWork(work)) ? 'Guide' : null);
   const [closed, setClosed] = useState<Work[]>([]);
   const [loading, setLoading] = useState(false), [failed, setFailed] = useState(false);
-  // GY-5456: the flow report the strip shows, with when this page read it. The last report stands through a failed read, with its age; before the first one the strip says the flow is not measured yet.
-  const [flow, setFlow] = useState<{ report: FlowReport; readAt: number; failed: boolean } | { report: null; failed: boolean } | 'loading'>('loading');
+  // GY-5456: the flow report the strip shows, with when this page read it: the last one stands through a failed read, marked so it shows its age; before the first one the strip says the flow is not measured yet.
+  const [flow, setFlow] = useState<{ report: FlowReport; readAt: number; failed: boolean } | null | 'loading'>('loading');
   const [moreOpen, setMoreOpen] = useState(false);
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   const age = (at: string) => formatDuration(Math.max(0, now - Date.parse(at)) / 60000);
@@ -103,11 +106,11 @@ export default function HomePage(dashboard: Dashboard) {
         clearTimeout(timeout);
         if (!active) return;
         setFlow({ report: value, readAt: Date.now(), failed: false });
-        later(value.ageSeconds > oldReportSeconds ? retryMs : pollMs);
+        later(value.ageSeconds >= minuteSeconds ? retryMs : pollMs);
       }, () => {
         clearTimeout(timeout);
         if (!active) return;
-        setFlow(current => current !== 'loading' && current.report ? { ...current, failed: true } : { report: null, failed: true });
+        setFlow(current => current && current !== 'loading' ? { ...current, failed: true } : null);
         later(retryMs);
       });
     };
@@ -116,7 +119,7 @@ export default function HomePage(dashboard: Dashboard) {
   }, [api, dashboard.connected]);
   // GY-5303: goal velocity is Overview's headline: goal-linked, non-reactive merges in the last day, against the 7-day average.
   // GY-5355: live speed, every merge of the last 6 hours an hour, sits beside it from the same read.
-  const held = flow === 'loading' ? null : flow.report ? flow : null, read = held?.report, speed = read?.['6h'], day = read?.['24h'], week = read?.['7d'];
+  const held = flow === 'loading' ? null : flow, read = held?.report, speed = read?.['6h'], day = read?.['24h'], week = read?.['7d'];
   // GY-5456: the report's age now, from the age the server named when this page read it. It shows once a read fails or the report is three minutes old: the server measures it each minute.
   const ageSeconds = held ? held.report.ageSeconds + (Date.now() - held.readAt) / 1000 : 0;
   const aged = !!held && (held.failed || ageSeconds > oldReportSeconds);

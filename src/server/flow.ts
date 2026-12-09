@@ -240,7 +240,7 @@ export async function readNotMoving(pool: Queryable, work: readonly Flowed[], no
 type StallReport = { notMoving: NotMovingItem[]; waitingOnPerson: NotMovingItem[]; held: HeldItem[] };
 /** What one flow computation stores: when it ran, the fleet it read, and each item's history beside the numbers. */
 export type FlowStored = { at: number; work: readonly (Flowed & { reportedBy?: string })[]; flow: Flow & { items: FlowItem[] } };
-type Job<T> = { last?: T; running?: Promise<T> };
+type Job<T> = { last?: T; running?: Promise<T>; error?: string };
 const jobs = new WeakMap<object, Job<FlowStored>>(), stallJobs = new WeakMap<object, Job<StoredStall>>();
 type StoredStall = { at: number; work: readonly { id: string; key: string }[]; stall: StallReport };
 /** Drops the stored flow so the next reader computes it again: a test that changes the ledger and reads again within the minute. */
@@ -260,18 +260,24 @@ function sharedJob<T extends { at: number }>(jobs: WeakMap<object, Job<T>>, key:
   }
   return job;
 }
-/** What GET /api/flow answers while no report is stored: the server's first read starts the computation and the next read, within a minute, has it. */
-export const flowUnmeasured = { measured: false as const };
-export type FlowAnswer = FlowReport | typeof flowUnmeasured;
-const logged = (compute: (now: number) => Promise<FlowStored>) => async (now: number) => compute(now).catch(error => {
-  console.error(`flow report failed: ${error instanceof Error ? error.message : String(error)}`);
+/** What GET /api/flow answers while no report is stored: the server's first read starts the computation and the next read, within a minute, has it — or, when a computation has failed, why. */
+export type FlowUnmeasured = { measured: false; error: string | null };
+export type FlowAnswer = FlowReport | FlowUnmeasured;
+const logged = (key: object, compute: (now: number) => Promise<FlowStored>) => async (now: number) => compute(now).then(result => {
+  const job = jobs.get(key);
+  if (job) delete job.error;
+  return result;
+}, error => {
+  const job = jobs.get(key), reason = error instanceof Error ? error.message : String(error);
+  if (job) job.error = reason;
+  console.error(`flow report failed: ${reason}`);
   throw error;
 });
 /**
  * GY-5456: starts the server's flow computation with nothing to answer, for a server that has just started
  * (src/server/main.ts), so its first read finds a report sooner. A read starts one itself when none is stored.
  */
-export const startFlow = (key: object, compute: (now: number) => Promise<FlowStored>) => { sharedJob(jobs, key, Date.now(), logged(compute)); };
+export const startFlow = (key: object, compute: (now: number) => Promise<FlowStored>) => { sharedJob(jobs, key, Date.now(), logged(key, compute)); };
 /**
  * GY-3763: one computation per server at most once a minute, shared by every reader, each answered from
  * the stored result with its age.
@@ -282,8 +288,8 @@ export const startFlow = (key: object, compute: (now: number) => Promise<FlowSto
  */
 export async function sharedFlow(key: object, now: number, compute: (now: number) => Promise<FlowStored>,
   visible: <T extends { id: string; key: string }>(items: T[]) => T[] = items => items): Promise<FlowAnswer> {
-  const job = sharedJob(jobs, key, now, logged(compute));
-  if (!job.last) return flowUnmeasured;
+  const job = sharedJob(jobs, key, now, logged(key, compute));
+  if (!job.last) return { measured: false, error: job.error ?? null };
   const stored = job.last;
   // A reporter sees only its own items: its numbers come from the stored histories, not a new read.
   const keys = new Set(visible([...stored.work]).map(item => item.key));
