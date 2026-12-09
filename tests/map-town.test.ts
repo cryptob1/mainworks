@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { knowledgeAt, type Knowledge } from '../src/architecture/knowledge.js';
 import { extractArchitecture, type Component, type Edge } from '../src/architecture/extract.js';
 import { spiralCoord } from '../src/architecture/layout.js';
-import { OWN_BUILDINGS, SLOT, buildTown, buildingSize, largestModuleLines, placeLabels, shapeOf, frameBounds, freeRegion, type Box, type Shape, type TagLabel } from '../web/pages/map-town.js';
+import { OWN_BUILDINGS, SLOT, buildTown, buildingSize, largestModuleLines, placeLabels, roadShown, selectedKey, shapeOf, frameBounds, freeRegion, type Box, type Shape, type TagLabel } from '../web/pages/map-town.js';
 
 /** The shapes design/map/README.md gives the roles. */
 const shapes: readonly Shape[] = ['tower', 'warehouse', 'tanks', 'plant', 'depot', 'office', 'hut'];
@@ -151,6 +151,12 @@ test('unit:map-town — links are roads: one road per pair of buildings, carryin
   assert.deepEqual([...big.blocks[0]!.ids].sort(), bySize.slice(0, parts.length - OWN_BUILDINGS).map(entry => entry.id).sort(), 'the block holds the smallest of the district');
   // Every link to a grouped building ends at the block, on one road; two grouped buildings share the block, so no road runs inside it.
   assert.deepEqual(big.roads.map(entry => [entry.from, entry.to, entry.toBlock ?? entry.fromBlock, entry.links, entry.confidence]).sort(), [[a.id, largestPart.id, null, 1, 'observed'], ['block:packages', a.id, 'packages', 3, 'inferred']].sort());
+  // GY-5390: no road shows with nothing hovered or selected; a district, hovered or zoomed to with nothing selected, shows the roads of its buildings and block.
+  assert.deepEqual(big.roads.filter(road => roadShown(road, [selectedKey(null), null])), []);
+  assert.equal(selectedKey(null, { kind: 'district', id: 'packages' }), 'district:packages');
+  assert.equal(selectedKey({ kind: 'building', id: a.id }, { kind: 'district', id: 'packages' }), a.id, 'a selected building, not its district, names the roads');
+  assert.equal(big.roads.filter(road => roadShown(road, ['district:packages'])).length, 2);
+  assert.equal(big.roads.filter(road => roadShown(road, ['district:elsewhere'])).length, 0, 'another district shows none of them');
 });
 
 test('unit:map-town — the base takes the larger of the room beside the minimap and the room above it, and fits whole inside it', () => {
