@@ -4,18 +4,23 @@
 //   - docs/media/lead.png   (1600x900, Lead page with plain-language status and one Needs you item)
 //   - docs/media/hero.gif + docs/media/hero.mp4 (1600x900, ~18s lifecycle recording, < 4 MB)
 //   - docs/media/setup-connect.png and docs/media/setup-first-goal.png (1600x900, the getting-started steps 3 and 4)
+//   - docs/media/map-3d.png, map-2d.png, feature-coverage.png, overview.png (1440x900, GY-5431): the Map in 3D and in
+//     2D on the Highlands theme, drawn from this repository's own architecture at HEAD (`mainworks architecture --repo .`);
+//     the Tests page's Feature coverage tiles over graphyard.json's featureMap and e2e/cases; the Overview's delivery numbers.
 //
 // Usage: npm run docs:media
 // Serves the built dist/ dashboard on a local loopback port with seeded demo data only.
-// Nothing leaves the machine and no real project, person, token, host or internal id is used.
+// Nothing leaves the machine and no real project, person, token, host or internal id is used; the Map and
+// Tests captures read this repository's own files only.
 
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { demoPage, launchBrowser, startDemoServer } from './demo-server.mjs';
+import { NOW, buildDemoState } from './docs-media-demo.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const dist = join(root, 'dist');
@@ -27,7 +32,8 @@ async function main() {
   }
   await mkdir(outDir, { recursive: true });
 
-  const { server, setPhase } = startDemoServer(dist);
+  const reads = await repositoryReads();
+  const { server, setPhase } = startDemoServer(dist, reads);
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
   const origin = `http://127.0.0.1:${server.address().port}`;
   const browser = await launchBrowser();
@@ -80,7 +86,40 @@ async function main() {
   console.log('wrote docs/media/setup-first-goal.png');
   setPhase('static');
 
-  // 6. hero.gif + hero.mp4 — ~18s recording: type goal -> appears on Work -> review -> testing -> Merged -> Live.
+  // 6. map-3d.png, map-2d.png, feature-coverage.png, overview.png at 1440 px wide.
+  // The Map and Tests captures are this repository's own, so the header names it.
+  reads.status = { ...buildDemoState('static').status, repository: 'cryptob1/mainworks' };
+  await page.setViewportSize({ width: 1440, height: 900 });
+  for (const [view, theme, file] of [['3d', 'frontier', 'map-3d.png'], ['2d', 'highlands', 'map-2d.png']]) {
+    mapPreference = { theme, view };
+    await page.goto(`${origin}/#map`);
+    await page.reload();
+    await page.locator(`[data-map-view="${view}"][aria-pressed="true"]`).waitFor();
+    await page.getByText(/\d+ districts · \d+ buildings/).waitFor();
+    await page.waitForTimeout(1500);
+    await page.screenshot({ path: join(outDir, file), fullPage: false });
+    console.log(`wrote docs/media/${file}`);
+  }
+
+  await page.goto(`${origin}/#tests`);
+  await page.reload();
+  await page.getByText('Latest test runs').click();
+  await page.getByRole('region', { name: 'Feature coverage' }).waitFor();
+  await page.waitForTimeout(400);
+  const coverage = await page.getByRole('region', { name: 'Coverage overview' }).boundingBox();
+  await page.screenshot({ path: join(outDir, 'feature-coverage.png'), fullPage: true, clip: { x: 0, y: coverage.y + 10, width: 1440, height: coverage.height + 2 } });
+  console.log('wrote docs/media/feature-coverage.png');
+
+  delete reads.status;
+  await page.goto(`${origin}/#home`);
+  await page.reload();
+  await page.getByText('merges/hr').waitFor();
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: join(outDir, 'overview.png'), fullPage: false });
+  await page.setViewportSize({ width: 1600, height: 900 });
+  console.log('wrote docs/media/overview.png');
+
+  // 7. hero.gif + hero.mp4 — ~18s recording: type goal -> appears on Work -> review -> testing -> Merged -> Live.
   const framesDir = await mkdtemp(join(tmpdir(), 'mainworks-hero-'));
   const fps = 4;
   let frameIndex = 0;
@@ -173,6 +212,31 @@ async function main() {
     await browser.close();
     server.close();
   }
+}
+
+/** The Map's look for the next capture, answered on GET /api/map-preferences. */
+let mapPreference = { theme: 'frontier', view: '3d' };
+
+/**
+ * GY-5431: the Map and Tests reads from this repository itself: its architecture at HEAD as the knowledge
+ * base the Map draws, and graphyard.json's featureMap over e2e/cases, each case's last run on main a pass.
+ */
+async function repositoryReads() {
+  const { register } = await import('tsx/esm/api');
+  register();
+  const { knowledgeAt } = await import('../src/architecture/knowledge.ts');
+  const { computeTestCoverage } = await import('../src/test-coverage.ts');
+  const document = JSON.parse(execFileSync('node', [join(root, 'bin/mainworks.mjs'), 'architecture', '--repo', root], { cwd: root, maxBuffer: 1 << 30, encoding: 'utf8' }));
+  const revision = document.revision;
+  const ranAt = new Date(NOW - 3 * 3_600_000).toISOString();
+  const cases = (await readdir(join(root, 'e2e', 'cases'))).filter((name) => name.endsWith('.json'))
+    .map((name) => ({ id: name.slice(0, -'.json'.length), onMain: true, runs: 1, matrix: { main: { result: 'pass', at: ranAt } } }));
+  return {
+    architecture: { repository: 'cryptob1/mainworks', main: revision, served: revision, shown: revision, pending: null, rolledBackFrom: null, sameAs: null, knowledge: knowledgeAt(document, [], []), progress: null, readError: null, nextRetryAt: null, emptyReason: null },
+    'architecture/overlays': { revision, buildings: [], figures: [], lobby: [], changed: [] },
+    get 'map-preferences'() { return mapPreference; },
+    tests: { window: 20, cases: [], manual: [], environments: [], coverage: await computeTestCoverage(root, cases, NOW) },
+  };
 }
 
 await main();
