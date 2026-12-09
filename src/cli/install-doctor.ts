@@ -19,7 +19,7 @@ import { loadStoredMasterConfig } from '../master/config.js';
 export async function runDoctor(context: CliContext) {
   const { base } = context;
   const root = context.repositoryRoot();
-  // With no GRAPHYARD_TOKEN(_FILE), doctor reads as the master identity install --apply recorded (GY-1412).
+  // With no MAINWORKS_TOKEN(_FILE), doctor reads as the master identity install --apply recorded (GY-1412).
   const master = await masterCredential(root, base);
   const api = master ? planeRequest(base, master.token) : context.api;
   const discovered = await discover(root);

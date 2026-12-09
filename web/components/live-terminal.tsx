@@ -136,7 +136,7 @@ export default function LiveTerminal({ token, label, onSession, handle }: { toke
         let opened = false, established = false, refused = false;
         const query = new URLSearchParams({ cols: String(terminal.cols), rows: String(terminal.rows) });
         // With no stored token the server names this browser itself (GY-5349: the owner here, a Tailscale login on the tailnet).
-        const attempt = socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/terminal?${query}`, token ? ['graphyard', token] : ['graphyard']);
+        const attempt = socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/terminal?${query}`, token ? ['mainworks', token] : ['mainworks']);
         socket.binaryType = 'arraybuffer';
         // GY-4404: an attempt whose upgrade is never answered is closed and retried, never waited on for
         // good: nothing else ever closes it, so the terminal sat at 'reconnecting' after a drop.

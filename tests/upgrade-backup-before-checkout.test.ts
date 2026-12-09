@@ -32,7 +32,7 @@ before(() => {
 });
 
 const cliRun = async (root: string, dbUrl: string, args: string[], extraEnv: NodeJS.ProcessEnv = {}) =>
-  (await execFileAsync(process.execPath, root === repositoryRoot ? [join(root, 'bin/graphyard.mjs'), ...args] : ['--import', 'tsx', 'src/cli.ts', ...args],
+  (await execFileAsync(process.execPath, root === repositoryRoot ? [join(root, 'bin/mainworks.mjs'), ...args] : ['--import', 'tsx', 'src/cli.ts', ...args],
     { cwd: root, encoding: 'utf8', maxBuffer: 64_000_000, env: { ...process.env, DATABASE_URL: dbUrl, ...extraEnv } })).stdout;
 
 const inputsFor = (cliRoot: string, target: string, dbUrl: string, backupFile: string, schema: number, url = 'http://127.0.0.1:4999'): UpgradeInputs => ({
@@ -70,7 +70,7 @@ describe('upgrade-backup-before-checkout', { concurrency: 2 }, () => {
 
         // A failed backup: nothing after it runs, the checkout stays put, and the message is one line naming the cause.
         await execFileAsync('git', ['-C', root, 'checkout', '--quiet', '--detach', previous]);
-        const dead = inputsFor(root, newer, 'postgres://graphyard:testing-only@127.0.0.1:1/graphyard', join(directory, 'backups', 'never.json'), currentSchema);
+        const dead = inputsFor(root, newer, 'postgres://mainworks:testing-only@127.0.0.1:1/mainworks', join(directory, 'backups', 'never.json'), currentSchema);
         const deadLive = liveEffects(dead, join(directory, 'upgrade.json'));
         const ran: string[] = [];
         const failed = await runUpgrade(upgradePlan(dead), { record: deadLive.record, async run(step) { ran.push(step.id); if (step.id === 'backup' || step.id === 'checkout') await deadLive.run(step); } });

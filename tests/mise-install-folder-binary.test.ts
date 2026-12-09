@@ -9,7 +9,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 // pi 1.8.0 installs as <version>/pi/pi: the <version>/pi folder passes an X_OK check but cannot be executed (GY-5245).
 for (const which of ['fails', 'names the folder'] as const) test(`unit:mise-install-folder-binary — a runtime installed as a folder holding its binary resolves to that binary when mise which ${which}`, async () => {
   // Under the suite's data home: a host's tmpdir may be mounted noexec.
-  const dataHome = process.env.MAINWORKS_DATA_HOME ?? process.env.GRAPHYARD_DATA_HOME!;
+  const dataHome = process.env.MAINWORKS_DATA_HOME!;
   mkdirSync(dataHome, { recursive: true });
   const base = await temporaryDirectory('mise-install-folder', dataHome);
   const mise = join(base, 'mise'), shims = join(mise, 'shims'), version = join(mise, 'installs', 'pi', '1.8.0');

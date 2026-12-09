@@ -129,7 +129,7 @@ for (const width of [390, 1140, 1280, 1440]) {
       await measuredFlow(url, coordinatorToken); // GY-5456: the first read after it starts the computation; this one has its report
 
       // lead status: the flow's every window starts with goal velocity, before merges an hour.
-      const { config } = await loopConfigWithToken(`goal-velocity-${width}`, { url, repository: 'fixture/shop', cliPath: '/bin/graphyard', hostId: 'test-host', masterAgentName: 'master', run: { masterHeartbeatMinutes: 240 } }, coordinatorToken);
+      const { config } = await loopConfigWithToken(`goal-velocity-${width}`, { url, repository: 'fixture/shop', cliPath: '/bin/mainworks', hostId: 'test-host', masterAgentName: 'master', run: { masterHeartbeatMinutes: 240 } }, coordinatorToken);
       const { root } = await gitRepo({ label: `goal-velocity-root-${width}` });
       const status = await masterStatusReport(root, config, path => apiOk(url, coordinatorToken, path, { signal: AbortSignal.timeout(30_000) }),
         async (command, args) => isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [] }) : '') : `${'b'.repeat(40)}\n`);

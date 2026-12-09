@@ -1,3 +1,4 @@
+import { legacyPrefix } from '../bin/legacy-names.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -35,7 +36,7 @@ test('e2e:loop-herdr-environment — loop unit resolves herdr and socket under b
   const runtimeDir = join(home, 'runtime');
   const socketDir = join(home, '.config', 'herdr');
   const socketPath = join(socketDir, 'herdr.sock');
-  await mkdir(join(root, '.graphyard'), { recursive: true });
+  await mkdir(join(root, '.mainworks'), { recursive: true });
   execFileSync('git', ['init', '-q'], { cwd: root });
   await mkdir(interactiveBin, { recursive: true });
   await mkdir(runtimeDir, { recursive: true });
@@ -54,7 +55,7 @@ if [ -z "$HERDR_SOCKET_PATH" ]; then
   exit 2
 fi
 if [ "$1" = "workspace" ] && [ "$2" = "list" ]; then
-  echo '{"result":{"workspaces":[{"workspace_id":"w-loop-1","label":"graphyard-owner-repo"}]}}'
+  echo '{"result":{"workspaces":[{"workspace_id":"w-loop-1","label":"mainworks-owner-repo"}]}}'
   exit 0
 fi
 if [ "$1" = "agent" ] && [ "$2" = "list" ]; then
@@ -72,12 +73,12 @@ exit 3
     HERDR_SOCKET_PATH: socketPath,
     XDG_RUNTIME_DIR: runtimeDir,
     MAINWORKS_HERDR_BIN: undefined,
-    GRAPHYARD_HERDR_BIN: undefined,
+    [`${legacyPrefix}_HERDR_BIN`]: undefined,
     MAINWORKS_HERDR_CONFIG_HOME: undefined,
-    GRAPHYARD_HERDR_CONFIG_HOME: undefined,
+    [`${legacyPrefix}_HERDR_CONFIG_HOME`]: undefined,
   }, () => loopUnitText({
     root,
-    cliPath: join(root, 'bin/graphyard.mjs'),
+    cliPath: join(root, 'bin/mainworks.mjs'),
     repository: 'owner/repo',
     intervalSeconds: 20,
     installDir: join(home, 'install'),
@@ -90,9 +91,9 @@ exit 3
     HERDR_SOCKET_PATH: undefined,
     XDG_RUNTIME_DIR: undefined,
     MAINWORKS_HERDR_BIN: undefined,
-    GRAPHYARD_HERDR_BIN: undefined,
+    [`${legacyPrefix}_HERDR_BIN`]: undefined,
     MAINWORKS_HERDR_CONFIG_HOME: undefined,
-    GRAPHYARD_HERDR_CONFIG_HOME: undefined,
+    [`${legacyPrefix}_HERDR_CONFIG_HOME`]: undefined,
     ...parseUnitEnv(unitText),
   };
 
@@ -123,7 +124,7 @@ exit 3
       repository: 'owner/repo',
       hostId: 'test-host',
       credentialFile,
-      cliPath: join(root, 'bin/graphyard.mjs'),
+      cliPath: join(root, 'bin/mainworks.mjs'),
     },
   });
 

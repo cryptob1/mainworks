@@ -21,10 +21,10 @@ const declaredPort = 4419, declaredUrl = `http://127.0.0.1:${declaredPort}/healt
 const fx = useProductReviewFixture('review-serve-survives-loop-restart', {
   files: { 'README.md': 'project\n' },
   headFiles: {
-    'graphyard.json': JSON.stringify({ e2e: { serve: { command: 'node serve-it.mjs', url: declaredUrl, readySeconds: 30 } } }, null, 2),
+    'mainworks.json': JSON.stringify({ e2e: { serve: { command: 'node serve-it.mjs', url: declaredUrl, readySeconds: 30 } } }, null, 2),
     // Real app servers log each request to stdout; a serve tied to the loop's pipe dies on EPIPE once the loop exits.
     'serve-it.mjs': `import { createServer } from 'node:http';
-const port = Number(process.env.GRAPHYARD_E2E_SERVE_PORT) || ${declaredPort};
+const port = Number(process.env.MAINWORKS_E2E_SERVE_PORT) || ${declaredPort};
 const srv = createServer((request, response) => {
   console.log('served', request.method, request.url);
   response.writeHead(200, { 'content-type': 'text/html' });
@@ -193,7 +193,7 @@ test('integration:review-serve-survives-loop-restart — under systemd containme
   );
   assert.equal(spawned.length, 1);
   assert.equal(spawned[0]!.file, 'systemd-run');
-  assert.deepEqual(spawned[0]!.args.slice(0, 5), ['--user', '--scope', '--quiet', '--collect', '--unit=graphyard-run-review-serve-scope-check.scope']);
+  assert.deepEqual(spawned[0]!.args.slice(0, 5), ['--user', '--scope', '--quiet', '--collect', '--unit=mainworks-run-review-serve-scope-check.scope']);
   assert.equal(spawned[0]!.detached, true);
   assert.deepEqual(spawned[0]!.stdio, ['ignore', 'ignore', 'ignore']);
 });

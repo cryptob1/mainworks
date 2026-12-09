@@ -22,7 +22,7 @@ test('integration:product-review-cause-fixed-at-source — the static rule compl
   await mkdir(join(root, 'src/guide'), { recursive: true });
   await writeFile(join(root, 'web/pages/guide.tsx'), `const faq = [\n${faqAppUrl}\n];\n`);
   // GY-3994's finding: the Setup Reference fold said "a Master fault … The Master implements"; command and unit names stay.
-  await writeFile(join(root, 'src/guide/setup.ts'), 'export default `Run \\`mainworks master status\\`; graphyard-master-OWNER-NAME.service is the loop. A Master fault names it. The Master implements the serve.`;\n');
+  await writeFile(join(root, 'src/guide/setup.ts'), 'export default `Run \\`mainworks master status\\`; mainworks-master-OWNER-NAME.service is the loop. A Master fault names it. The Master implements the serve.`;\n');
   git('add', '-A');
   assert.deepEqual(oldPlannerNameLines(root), [
     'src/guide/setup.ts:1: A Master', 'src/guide/setup.ts:1: The Master',

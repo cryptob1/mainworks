@@ -10,7 +10,7 @@ export interface AppFeature { name: string; url?: string; command?: string }
 
 const pillarNames = { product: 'Product', infrastructure: 'Infrastructure', 'docs-experience': 'Docs and experience' } as const;
 /** The case that reaches every declared application feature (app-feature-check.ts `featureMapCaseId`). */
-const appCase = 'graphyard-feature-map';
+const appCase = 'mainworks-feature-map';
 const number = (key: string) => Number(/\d+$/.exec(key)?.[0] ?? 0);
 /** `Feature Map 2/3: Draw the map` is a capability called `Draw the map`. */
 const capabilityName = (title: string) => title.replace(/^[^:]*\b\d+\s*\/\s*\d+\s*:\s*/, '');

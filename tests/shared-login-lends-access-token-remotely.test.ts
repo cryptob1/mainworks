@@ -116,7 +116,7 @@ os.execvpe(request['argv'][0], request['argv'], request['env'])
 `;
 const dockerStandIn = `#!/bin/sh
 case "$1" in
-  images) echo 'graphyard-warm:abababababab-none' ;;
+  images) echo 'mainworks-warm:abababababab-none' ;;
   image) echo 'sha256:${'ab'.repeat(32)}' ;;
 esac
 exit 0
@@ -133,12 +133,12 @@ before(async () => {
   ownerHome = join(dir, 'login-user', '.claude');
   await mkdir(ownerHome, { recursive: true, mode: 0o700 });
   credentials = join(ownerHome, '.credentials.json');
-  cli = join(dir, 'cli', 'graphyard.mjs');
+  cli = join(dir, 'cli', 'mainworks.mjs');
   await mkdir(dirname(cli));
   await writeFile(cli, '');
   const repository = await gitRepo({ label: 'shared-login-repo', root: join(dir, 'coordinator'), files: { 'README.md': 'fixture\n' } });
   worktree = join(dir, 'GY-5485-1');
-  repository.git('worktree', 'add', '-q', '-b', 'graphyard/gy-5485-1', worktree);
+  repository.git('worktree', 'add', '-q', '-b', 'mainworks/gy-5485-1', worktree);
   repository.git('update-ref', 'refs/remotes/origin/main', repository.head);
   // The build machine's user: the container stand-in reads the lent copy under its own home, never the owner's.
   restore = patchEnv({ HOME: join(dir, 'build-user'), PATH: `${bin}:${dirname(process.execPath)}:${process.env.PATH}`, MAINWORKS_SESSION_SYNC_SECONDS: '0.2' });

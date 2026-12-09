@@ -1,0 +1,6 @@
+{
+  "kind": "command",
+  "name": "at 1280x800 Work shows its table header and 10+ single-line rows under one toolbar row, Back from an opened item keeps the active filter, and at 390 px it keeps stacked cards with no sideways scroll (GY-5361)",
+  "run": "npm run test:browser -- browser-tests/seeded/GY-5361.spec.ts",
+  "timeoutSeconds": 300
+}

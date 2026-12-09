@@ -35,14 +35,14 @@ const fakeMuse = [
 
 test('e2e:muse-writable-session-state — a confined Muse worker and reviewer lock and persist their session under the account\'s XDG data directory (default, explicit, account home), while unrelated host directories stay unwritable and another account unreadable', async t => {
   const checkout = dirname(dirname(fileURLToPath(import.meta.url)));
-  mkdirSync(join(checkout, '.graphyard'), { recursive: true });
+  mkdirSync(join(checkout, '.mainworks'), { recursive: true });
   // The fixture HOME lives in this checkout, not the host's tmpdir, which the sandbox replaces.
-  const home = await temporaryDirectory('muse-session-home', join(checkout, '.graphyard'));
+  const home = await temporaryDirectory('muse-session-home', join(checkout, '.mainworks'));
   patchEnv({ HOME: home, XDG_DATA_HOME: undefined, XDG_CONFIG_HOME: undefined }, t);
-  const { root, git } = await gitRepo({ root: join(home, 'code', 'project'), files: { '.gitignore': '.graphyard/\n' }, message: 'seed' });
-  const worktree = join(root, '.graphyard', 'worktrees', 'gy-1-1'), reviewCheckout = join(home, 'managed', 'review-gy-1');
+  const { root, git } = await gitRepo({ root: join(home, 'code', 'project'), files: { '.gitignore': '.mainworks/\n' }, message: 'seed' });
+  const worktree = join(root, '.mainworks', 'worktrees', 'gy-1-1'), reviewCheckout = join(home, 'managed', 'review-gy-1');
   mkdirSync(dirname(worktree), { recursive: true });
-  git('worktree', 'add', '-q', '-b', 'graphyard/gy-1-1', worktree, 'main');
+  git('worktree', 'add', '-q', '-b', 'mainworks/gy-1-1', worktree, 'main');
   mkdirSync(reviewCheckout, { recursive: true });
   const muse = join(home, 'bin', 'muse');
   mkdirSync(dirname(muse), { recursive: true });

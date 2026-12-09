@@ -18,7 +18,7 @@ const fx = useProductReviewFixture('parallel-product-reviews-own-ports', {
   proof: 'integration:parallel-product-reviews-serve-address',
   async setup({ root, commit }) {
     // Two heads declaring one serve address: the first binds it, the second serves on the port it is given.
-    await writeFile(join(root, 'graphyard.json'), JSON.stringify({ e2e: { serve: { command: 'node serve-it.mjs', url: serveUrl, readySeconds: 30 } } }, null, 2));
+    await writeFile(join(root, 'mainworks.json'), JSON.stringify({ e2e: { serve: { command: 'node serve-it.mjs', url: serveUrl, readySeconds: 30 } } }, null, 2));
     const serveIt = (marker: string, port: string) => `import { createServer } from 'node:http';
 createServer((request, response) => { response.writeHead(200, { 'content-type': 'text/html' }); response.end('<h1>candidate-marker: ${marker}</h1>'); }).listen(${port}, '127.0.0.1');
 `;

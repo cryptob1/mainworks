@@ -34,7 +34,7 @@ const keys = ['GY-9101', 'GY-9102', 'GY-9103'];
 const requestIdOf = (key: string) => postMergeRequestId(key, M);
 
 function deliveredPrLess(key: string, iso: string): Work {
-  const candidate = { sha: H, baseSha: B, branch: `graphyard/${key.toLowerCase()}-1`, author: 'graphyard-opencode-1' };
+  const candidate = { sha: H, baseSha: B, branch: `mainworks/${key.toLowerCase()}-1`, author: 'mainworks-opencode-1' };
   return workFixture({
     id: randomUUID(), key, title: `Item ${key}`, priority: 1, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:works'] }],
     stage: 'done', revision: 9, createdAt: iso, updatedAt: iso, stageEnteredAt: iso, epoch: 1, candidate: candidate as never, submission: { epoch: 1 } as never,
@@ -57,10 +57,10 @@ test('unit:soak-probe-clock-pinned — a stalled real clock during a simulated h
   const at = (offsetMs = 0) => new Date(instantMs + offsetMs).toISOString();
 
   const worktrees = await temporaryDirectory('soak-clock-pin-worktrees');
-  const coordinatorStatus = async () => new Response(JSON.stringify({ actor: { id: 'graphyard-master', role: 'coordinator' }, repository: 'owner/project', baseBranch: 'main', githubAppId: 1234 }));
+  const coordinatorStatus = async () => new Response(JSON.stringify({ actor: { id: 'mainworks-master', role: 'coordinator' }, repository: 'owner/project', baseBranch: 'main', githubAppId: 1234 }));
   const { root } = await installedMaster('soak-clock-pin-master', { input: { token: 'x'.repeat(32), herdrWorkspace: 'workspace-mainworks' }, fetcher: coordinatorStatus as typeof fetch });
   await saveReviewerProfile(root, { name: 'reviewer-claude', agentName: 'review-claude-1', kind: 'claude', concurrency: 4 });
-  const file = join(root, '.graphyard/master.json');
+  const file = join(root, '.mainworks/master.json');
   const storedConfig = JSON.parse(await readFile(file, 'utf8')) as Record<string, any>;
   storedConfig.run = { ...(storedConfig.run ?? {}), worktreeRoot: worktrees };
   await writeFile(file, JSON.stringify(storedConfig, null, 2));

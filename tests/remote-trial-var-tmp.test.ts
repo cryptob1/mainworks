@@ -37,7 +37,7 @@ for (const confined of [false, true]) test(`integration:remote-trial-var-tmp —
       assert.ok(mount, 'remote e2e must mount writable private /var/tmp before launching the smoke command');
       assert.ok(!mount.endsWith(',readonly'));
       const source = /src=([^,]+)/.exec(mount)![1]!;
-      assert.ok(source.includes('/.graphyard/runs/trial-'), 'scratch belongs to the disposable remote run');
+      assert.ok(source.includes('/.mainworks/runs/trial-'), 'scratch belongs to the disposable remote run');
       assert.equal((await stat(source)).mode & 0o7777, 0o1777);
       assert.ok(!scratch.includes(source), 'each container has its own scratch');
       scratch.push(source);

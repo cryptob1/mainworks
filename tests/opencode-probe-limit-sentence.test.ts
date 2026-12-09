@@ -17,7 +17,7 @@ import { proposedRuntimes } from '../src/model/registry.js';
 import { smokeRegistryAccount } from '../src/runner/roles.js';
 import { apiOk } from './helpers/api.js';
 const exec = promisify(execFile);
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const ocOperator: Principal = { id: 'oc-operator', role: 'admin', sessionKind: 'human' };
 const ocCoordinator: Principal = { id: 'oc-loop', role: 'coordinator', sessionKind: 'ai' };
 const ocCredentials = [ocOperator, ocCoordinator].map(principal => ({ ...principal, token: `oc-${principal.id}-${'x'.repeat(32)}` }));
@@ -70,7 +70,7 @@ test('e2e:opencode-probe-limit-sentence — caretaker registry account probe rec
   const credDir = await temporaryDirectory('opencode-caretaker-creds');
   const credentialFile = join(credDir, 'coordinator.token');
   await writeFile(credentialFile, `${token(coordinator)}\n`, { mode: 0o600 });
-  const cfg: MasterConfig = loopConfig({ url, credentialFile, cliPath: launcher, repository: 'owner/opencode-probe', hostId: 'oc-host', masterAgentName: 'graphyard-master-oc' });
+  const cfg: MasterConfig = loopConfig({ url, credentialFile, cliPath: launcher, repository: 'owner/opencode-probe', hostId: 'oc-host', masterAgentName: 'mainworks-master-oc' });
   const homesRoot = await temporaryDirectory('opencode-caretaker-homes');
   const caretakerHome = join(homesRoot, 'claude-care');
   const { home: spentHome, stub, env } = await opencodeFixture('opencode-a', { parent: homesRoot });
@@ -139,7 +139,7 @@ process.exit(0);
     headless: async (_command, _args, options) => {
       const cli = async (...args: string[]) => JSON.parse((await exec(process.execPath, [launcher, ...args], {
         cwd: workDir,
-        env: { ...process.env, ...options.env, GRAPHYARD_TOKEN: undefined, GRAPHYARD_REQUEST_ID: undefined },
+        env: { ...process.env, ...options.env, MAINWORKS_TOKEN: undefined, MAINWORKS_REQUEST_ID: undefined },
       })).stdout);
       spentProbe = await cli('caretaker', 'registry', 'account', 'probe', 'opencode-a');
       missingProbe = await cli('caretaker', 'registry', 'account', 'probe', 'opencode-missing');

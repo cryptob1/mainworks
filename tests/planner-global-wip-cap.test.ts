@@ -59,12 +59,12 @@ test(`${proof} — the planner runs with any number of open items and passes eve
 test(`${proof} — an older master.json carrying the retired plannerWipCap loads and drops it`, async () => {
   const scratch = await temporaryDirectory('planner-wip-cap-retired');
   const repo = join(scratch, 'repo');
-  await mkdir(join(repo, '.graphyard'), { recursive: true });
+  await mkdir(join(repo, '.mainworks'), { recursive: true });
   await gitRepo({ root: repo });
   const credentialFile = join(scratch, 'coordinator.token');
   await writeFile(credentialFile, 'coordinator-token-'.padEnd(40, 'x'), { mode: 0o600 });
-  const config = plannerMasterConfig(repo, { repository: 'owner/planner-wip-cap-retired', workers: 4, credentialFile, cliPath: resolve('bin/graphyard.mjs') });
-  await writeFile(join(repo, '.graphyard', 'master.json'), JSON.stringify({ ...config, run: { ...config.run, plannerWipCap: 5 } }, null, 2));
+  const config = plannerMasterConfig(repo, { repository: 'owner/planner-wip-cap-retired', workers: 4, credentialFile, cliPath: resolve('bin/mainworks.mjs') });
+  await writeFile(join(repo, '.mainworks', 'master.json'), JSON.stringify({ ...config, run: { ...config.run, plannerWipCap: 5 } }, null, 2));
   const loaded = await loadMasterConfig(repo);
   assert.equal((loaded.run as Record<string, unknown>).plannerWipCap, undefined, 'the retired cap is dropped on load');
   assert.throws(() => masterSettingsFromArgs(['plannerWipCap=5']), /never plannerWipCap/, 'the cap can no longer be set');

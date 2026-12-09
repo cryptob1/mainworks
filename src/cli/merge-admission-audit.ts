@@ -19,7 +19,7 @@ export const admissionAuditCommands = defineCommands([{
     if (context.id) configured = JSON.parse(await readFile(context.id, 'utf8'));
     else {
       let installs: Record<string, { url: string }> = {};
-      try { installs = JSON.parse(await readFile(join(homedir(), '.config/herdr/plugins/config/graphyard/config.json'), 'utf8')).installs ?? {}; } catch { discoveryGap = 'Configured install list unavailable; only the current connection could be discovered. Supply an installs.json inventory to audit other installs.'; }
+      try { installs = JSON.parse(await readFile(join(homedir(), '.config/herdr/plugins/config/mainworks/config.json'), 'utf8')).installs ?? {}; } catch { discoveryGap = 'Configured install list unavailable; only the current connection could be discovered. Supply an installs.json inventory to audit other installs.'; }
       configured = Object.entries(installs).map(([name, install]) => ({ name, url: install.url }));
       if (!configured.some(i => i.url === context.base)) configured.unshift({ name: 'current', url: context.base });
     }

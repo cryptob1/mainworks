@@ -38,8 +38,8 @@ import { until } from './helpers/until.js';
 // Headless reviews: one child run of the reviewer's runtime, no Herdr pane, its
 // JSON answer posted through review post's own route under the launch's token and reviewer identity.
 
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
 const coordinatorToken = `${coordinator.id}-token-${'x'.repeat(32)}`;
 const reviewer = 'review-claude-1';
 const now = () => new Date().toISOString();
@@ -54,7 +54,7 @@ before(async () => {
     import('../src/server.js'),
     gitRepo({ label: 'headless-review-root', files: { 'README.md': 'Named spec file.\n' } }),
     temporaryDirectory('headless-review-credentials'),
-    mkdir(join(process.cwd(), '.graphyard'), { recursive: true }).then(() => temporaryDirectory('headless-review-checkouts', join(process.cwd(), '.graphyard'))),
+    mkdir(join(process.cwd(), '.mainworks'), { recursive: true }).then(() => temporaryDirectory('headless-review-checkouts', join(process.cwd(), '.mainworks'))),
   ]);
   store = db;
   const engine = new Engine(store, 120, 'owner/project');
@@ -93,11 +93,11 @@ const test: typeof nodeTest = ((...args: any[]) => {
 const stored = async (id: string) => (await store.pool.query('SELECT document FROM work_items WHERE id=$1', [id])).rows[0].document as Work;
 const insert = async (work: Work) => { await store.pool.query('INSERT INTO work_items(id, document) VALUES ($1,$2)', [work.id, JSON.stringify(work)]); return work; };
 function reviewItem(key: string): Work {
-  const candidate = { sha: head, baseSha: base, pr: 7, branch: 'graphyard/gy-7-1', author: 'graphyard-claude-1' };
+  const candidate = { sha: head, baseSha: base, pr: 7, branch: 'mainworks/gy-7-1', author: 'mainworks-claude-1' };
   return workFixture({ id: randomUUID(), key, title: `Item ${key}`, priority: 1, stage: 'review', revision: 3, epoch: 1,
     criteria: [{ id: 'AC-1', text: 'The flag reads headless', proofs: ['unit:works'] }], createdAt: now(), updatedAt: now(), stageEnteredAt: now(),
-    workspaces: [{ host: 'h', path: '/w', branch: candidate.branch, epoch: 1, owner: 'graphyard-claude-1' }], candidate, submission: { epoch: 1, pr: 7 },
-    gates: [], implementers: ['graphyard-claude-1'],
+    workspaces: [{ host: 'h', path: '/w', branch: candidate.branch, epoch: 1, owner: 'mainworks-claude-1' }], candidate, submission: { epoch: 1, pr: 7 },
+    gates: [], implementers: ['mainworks-claude-1'],
     observation: { source: 'control-plane', at: now(), candidate, checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: false,
       files: ['feature.ts'], scopeFiles: [{ path: 'feature.ts', status: 'added', sha: head, additions: 1, deletions: 0, binary: false }], baseTip: base, baseTipContained: true } as never });
 }
@@ -153,7 +153,7 @@ test('integration:headless-review — a review request is one headless run whose
   assert.ok(prompt.includes(`git grep -n -e <symbol> ${head}`));
   assert.equal(execFileSync('git', ['show', head + ':feature.ts'], { cwd: child!.cwd, encoding: 'utf8' }), 'export const flag = "headless-diff-marker";\n');
   assert.ok(!JSON.stringify(child).includes(token), 'the child never holds the verdict token');
-  assert.equal(child!.env.GRAPHYARD_REVIEW, undefined);
+  assert.equal(child!.env.MAINWORKS_REVIEW, undefined);
   open();
 
   const record = await settled(launched.review);
@@ -211,7 +211,7 @@ test('integration:headless-review — each runtime runs its one-shot form, and t
   assert.deepEqual(headlessArgs('muse', [], 'REQUEST'), ['exec', 'REQUEST']);
   assert.throws(() => headlessArgs('gemini', [], 'REQUEST'), /headlessArgs/);
   assert.deepEqual(headlessArgs('gemini', ['--tools', 'read'], 'REQUEST', { args: [], headlessArgs: ['once', '--prompt', '{request}'] }), ['once', '--tools', 'read', '--prompt', 'REQUEST']);
-  const options = () => ({ cwd: root, env: { PATH: process.env.PATH ?? '' }, timeoutMs: 10_000, signal: new AbortController().signal, run: join(root, '.graphyard', 'exec-probe', randomUUID()), detached: new AbortController().signal });
+  const options = () => ({ cwd: root, env: { PATH: process.env.PATH ?? '' }, timeoutMs: 10_000, signal: new AbortController().signal, run: join(root, '.mainworks', 'exec-probe', randomUUID()), detached: new AbortController().signal });
   const [closedStdin] = await Promise.all([
     spawnHeadless(process.execPath, ['-e', 'process.stdin.on("data", () => process.exit(3)); process.stdin.on("end", () => console.log("{}"))'], options()),
     assert.rejects(spawnHeadless(process.execPath, ['-e', 'console.error("limit reached"); process.exit(2)'], options()), /exited with code 2: limit reached/),

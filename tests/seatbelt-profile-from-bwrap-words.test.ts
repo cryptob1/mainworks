@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 // mainworks: runs on a test machine; its local-only words are text, not use.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -25,7 +26,7 @@ function gitFixture(base: string) {
   git(root, 'add', 'README.md');
   git(root, 'commit', '-m', 'init');
   const worktree = join(base, 'worktree');
-  git(root, 'worktree', 'add', '-b', 'graphyard/gy-4523-test', worktree, 'HEAD');
+  git(root, 'worktree', 'add', '-b', 'mainworks/gy-4523-test', worktree, 'HEAD');
   return { root: realpathSync(root), worktree: realpathSync(worktree) };
 }
 
@@ -150,7 +151,7 @@ test('unit:seatbelt-profile-from-bwrap-words — Seatbelt profile translates bwr
   assert.equal(linuxConfinement.wrapper[0], '/usr/bin/bwrap');
 
   // 3. No setting turns session confinement off.
-  await withEnv({ MAINWORKS_SANDBOX: 'off', GRAPHYARD_SANDBOX: 'off', MAINWORKS_HOST_LOGINS: 'on' }, async () => {
+  await withEnv({ [legacyPrefix + "_SANDBOX"]: 'off', MAINWORKS_SANDBOX: 'off', [legacyPrefix + "_HOST_LOGINS"]: 'on' }, async () => {
     assert.ok(await coordinatorConfinementRefusal({ kind: 'claude', args: [], coordinatorRoot: repoRoot, sessionDirectory: worktree, platform: 'win32', bwrap: 'bwrap' }), 'unsupported platform is still refused even with MAINWORKS_SANDBOX=off');
     assert.ok(await coordinatorConfinementRefusal({ kind: 'claude', args: [], coordinatorRoot: repoRoot, sessionDirectory: worktree, platform: 'linux', bwrap: null }), 'missing bwrap is still refused even with MAINWORKS_SANDBOX=off');
     const stillConfined = await coordinatorConfinement({

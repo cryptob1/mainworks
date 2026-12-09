@@ -16,7 +16,7 @@ const sha = (seed: string) => createHash('sha1').update(seed).digest('hex');
 const head = sha('head'), mergeBase = sha('merge-base'), tip = sha('tip');
 
 const reviewed = (): Work => {
-  const candidate = { sha: head, baseSha: tip, pr: 7, branch: 'graphyard/gy-7-1', author: 'worker' };
+  const candidate = { sha: head, baseSha: tip, pr: 7, branch: 'mainworks/gy-7-1', author: 'worker' };
   return workFixture({
     id: 'w7', key: 'GY-7', stage: 'build', epoch: 1, policyRevision: 3, submission: { epoch: 1, pr: 7 }, candidate, criteria: [],
     observation: { source: 'control-plane', candidate, files: ['src/app.ts'], checks: [], merged: false, mergeSha: null, mergeable: true, protected: false,

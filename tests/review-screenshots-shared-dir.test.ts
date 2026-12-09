@@ -19,7 +19,7 @@ const fx = useProductReviewFixture('review-screenshots-shared-dir', {
   criterionText: 'The settings page shows its title',
   file: 'page.html',
   fileStatus: 'added',
-  worktreeRoot: 'graphyard',
+  worktreeRoot: 'mainworks',
 });
 
 /**

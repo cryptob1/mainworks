@@ -35,7 +35,7 @@ const schema = async (at: number, name: string) => ({
   columns: await query(at, name, "SELECT table_name, column_name, data_type, column_default, is_nullable FROM information_schema.columns WHERE table_schema = 'public' ORDER BY 1, 2"),
   indexes: await query(at, name, "SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' ORDER BY 1"),
   triggers: await query(at, name, "SELECT tgname, tgrelid::regclass::text AS relation FROM pg_trigger WHERE NOT tgisinternal ORDER BY 1, 2"),
-  recorded: await query(at, name, "SELECT MAX(version) AS version, obj_description(to_regclass('graphyard_schema'), 'pg_class') AS digest FROM graphyard_schema"),
+  recorded: await query(at, name, "SELECT MAX(version) AS version, obj_description(to_regclass('mainworks_schema'), 'pg_class') AS digest FROM mainworks_schema"),
 });
 
 test('integration:warm-test-database — two databases from the warm path are isolated from each other and carry the current schema, exactly what a cold migration builds', async () => {
@@ -53,9 +53,9 @@ test('integration:warm-test-database — two databases from the warm path are is
   }
   // What one database writes the other never sees.
   await query(port, 'first', 'CREATE TABLE isolation_probe(id int); INSERT INTO isolation_probe VALUES (1)');
-  await query(port, 'first', 'INSERT INTO graphyard_schema(version, graphyard_version) VALUES (100000, \'probe\')');
+  await query(port, 'first', 'INSERT INTO mainworks_schema(version, mainworks_version) VALUES (100000, \'probe\')');
   assert.equal((await query(port, 'second', "SELECT to_regclass('isolation_probe') AS oid"))[0].oid, null);
-  assert.equal(Number((await query(port, 'second', 'SELECT MAX(version) AS version FROM graphyard_schema'))[0].version), schemaVersion);
+  assert.equal(Number((await query(port, 'second', 'SELECT MAX(version) AS version FROM mainworks_schema'))[0].version), schemaVersion);
   // Nor does a database cloned after it: the template is untouched.
   await migrated('third');
   assert.equal((await query(port, 'third', "SELECT to_regclass('isolation_probe') AS oid"))[0].oid, null);
@@ -79,7 +79,7 @@ test('integration:warm-test-database — the template is rebuilt when the schema
     try {
       await createMigratedDatabase(reservation.base, 'next');
       assert.notEqual((await query(reservation.base, 'next', "SELECT to_regclass('warm_probe') AS oid"))[0].oid, null);
-      assert.equal(Number((await query(reservation.base, 'next', 'SELECT MAX(version) AS version FROM graphyard_schema'))[0].version), schemaVersion + 1);
+      assert.equal(Number((await query(reservation.base, 'next', 'SELECT MAX(version) AS version FROM mainworks_schema'))[0].version), schemaVersion + 1);
     } finally { await cluster.stop(); }
   } finally { reservation.release(); }
 });

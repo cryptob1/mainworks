@@ -102,17 +102,17 @@ test('unit:healthz-select-bounded — while a probe is still queued behind the s
   assert.equal(connects, 1, 'one acquisition waits in the pool queue, however many requests asked');
 });
 
-test('unit:healthz-unreadable-repository-root — a GRAPHYARD_REPOSITORY_ROOT that is missing or not a readable Git work tree is a /healthz cause naming the path and the plane is not healthy; a readable one adds none (GY-2054)', async () => {
+test('unit:healthz-unreadable-repository-root — a MAINWORKS_REPOSITORY_ROOT that is missing or not a readable Git work tree is a /healthz cause naming the path and the plane is not healthy; a readable one adds none (GY-2054)', async () => {
   const scratch = await temporaryDirectory('healthz-repository-root');
-  // Set and restore GRAPHYARD_REPOSITORY_ROOT synchronously around each route call (repositoryRootCause reads it before the first await), so concurrent cases never observe it.
+  // Set and restore MAINWORKS_REPOSITORY_ROOT synchronously around each route call (repositoryRootCause reads it before the first await), so concurrent cases never observe it.
   const withRoot = <T>(root: string, fn: () => T): T => {
-    const restore = patchEnv({ GRAPHYARD_REPOSITORY_ROOT: root });
+    const restore = patchEnv({ MAINWORKS_REPOSITORY_ROOT: root });
     try { return fn(); } finally { restore(); }
   };
   const missing = join(scratch, 'reclaimed-worktree'), plain = join(scratch, 'plain'), checkout = join(scratch, 'checkout');
     await Promise.all([mkdir(plain), gitRepo({ root: checkout })]);
-    assert.equal(await repositoryRootCause(missing), `repository root ${missing} (GRAPHYARD_REPOSITORY_ROOT) is missing; submitted heads cannot be observed`);
-    assert.equal(await repositoryRootCause(plain), `repository root ${plain} (GRAPHYARD_REPOSITORY_ROOT) is not a readable Git work tree; submitted heads cannot be observed`);
+    assert.equal(await repositoryRootCause(missing), `repository root ${missing} (MAINWORKS_REPOSITORY_ROOT) is missing; submitted heads cannot be observed`);
+    assert.equal(await repositoryRootCause(plain), `repository root ${plain} (MAINWORKS_REPOSITORY_ROOT) is not a readable Git work tree; submitted heads cannot be observed`);
     assert.equal(await repositoryRootCause(checkout), null);
     assert.equal(await repositoryRootCause(''), null, 'a server given no repository root reports nothing about one');
     // The route itself: the cause joins the others and the plane is unhealthy; a readable root leaves the verdict alone.
@@ -145,7 +145,7 @@ test('unit:healthz-unreadable-repository-root — a GRAPHYARD_REPOSITORY_ROOT th
     assert.equal(notReady.status, 503);
     assert.equal(notReady.body.healthy, false);
     assert.equal(notReady.body.ok, false);
-    assert.deepEqual(notReady.body.causes, ['startup validation has not completed', `repository root ${missing} (GRAPHYARD_REPOSITORY_ROOT) is missing; submitted heads cannot be observed`]);
+    assert.deepEqual(notReady.body.causes, ['startup validation has not completed', `repository root ${missing} (MAINWORKS_REPOSITORY_ROOT) is missing; submitted heads cannot be observed`]);
     const readyFine = await ready(checkout);
     assert.equal(readyFine.status, 503);
     assert.equal(readyFine.body.healthy, true);

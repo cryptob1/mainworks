@@ -56,10 +56,10 @@ const stubCursorAgent = (bin: string) => {
 };
 
 async function fixture(home: string) {
-  const { root } = await gitRepo({ root: join(home, 'code', 'project'), files: { '.gitignore': '.graphyard/\n', 'test.js': 'console.log(\'the fixture test passes\');\n' }, message: 'seed' });
-  const worktree = join(root, '.graphyard', 'worktrees', 'gy-3329-1');
+  const { root } = await gitRepo({ root: join(home, 'code', 'project'), files: { '.gitignore': '.mainworks/\n', 'test.js': 'console.log(\'the fixture test passes\');\n' }, message: 'seed' });
+  const worktree = join(root, '.mainworks', 'worktrees', 'gy-3329-1');
   mkdirSync(dirname(worktree), { recursive: true });
-  git(root, 'worktree', 'add', '-q', '-b', 'graphyard/gy-3329-1', worktree, 'main');
+  git(root, 'worktree', 'add', '-q', '-b', 'mainworks/gy-3329-1', worktree, 'main');
   for (const [key, value] of [['user.email', 'w@t'], ['user.name', 'Worker']]) git(worktree, 'config', key, value);
   writeFileSync(join(root, 'advance.md'), 'advanced on main\n');
   git(root, 'add', '.');
@@ -84,7 +84,7 @@ async function fixture(home: string) {
   mkdirSync(dirname(operatorSignIn), { recursive: true });
   writeFileSync(operatorSignIn, `${JSON.stringify({ accessToken: 'the-operator-sign-in' }, null, 2)}\n`, { mode: 0o600 });
 
-  const configHome = join(home, '.config', 'graphyard');
+  const configHome = join(home, '.config', 'mainworks');
   const masterToken = join(configHome, 'install', 'master.token'), workerToken = join(configHome, 'install', 'workers', 'worker.token');
   for (const file of [masterToken, workerToken]) { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, 'a-credential\n', { mode: 0o600 }); }
   const config = { credentialFile: masterToken, environments: [{ home: cursorA }, { home: cursorB }, { home: cursorC }] };
@@ -125,8 +125,8 @@ test('e2e:cursor-confined-sign-in — a confined cursor worker authenticates on 
   // The fixture HOME lives in this checkout, not the host's tmpdir: the sandbox replaces /tmp with
   // its own scratch, which would hide the fixture's accounts whatever the mask did.
   const checkout = dirname(dirname(fileURLToPath(import.meta.url)));
-  mkdirSync(join(checkout, '.graphyard'), { recursive: true });
-  const home = await temporaryDirectory('cursor-confined-sign-in', join(checkout, '.graphyard'));
+  mkdirSync(join(checkout, '.mainworks'), { recursive: true });
+  const home = await temporaryDirectory('cursor-confined-sign-in', join(checkout, '.mainworks'));
   const bin = await temporaryDirectory('cursor-agent-bin', home);
   const stub = stubCursorAgent(bin);
   const restoreEnv = patchEnv({ HOME: home, PATH: `${bin}:${process.env.PATH ?? ''}` });

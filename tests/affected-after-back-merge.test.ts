@@ -97,12 +97,12 @@ const commit = async (root: string, files: Record<string, string>, message: stri
 
 test('integration:affected-after-back-merge — a candidate changing only pm that back-merged a main commit touching sites builds pm and its dependent console, never sites, and the log names each selected package and why', async () => {
   const { root } = await gitRepo({ root: await temporaryDirectory('affected-after-back-merge', tmpdir()), files: workspace });
-  git(root, 'checkout', '-q', '-b', 'graphyard/gy-1-1');
+  git(root, 'checkout', '-q', '-b', 'mainworks/gy-1-1');
   await commit(root, { 'packages/pm/build.mjs': `// pm change\n${build('pm')}` }, 'pm change');
   git(root, 'checkout', '-q', 'main');
   // main moves on with a sites change; the candidate back-merges it.
   const baseTip = await commit(root, { 'packages/sites/build.mjs': `// sites change\n${build('sites')}` }, 'sites change');
-  git(root, 'checkout', '-q', 'graphyard/gy-1-1');
+  git(root, 'checkout', '-q', 'mainworks/gy-1-1');
   git(root, 'merge', '-q', '--no-ff', '--no-edit', 'main');
   const head = git(root, 'rev-parse', 'HEAD');
   git(root, 'checkout', '-q', '--detach', baseTip);

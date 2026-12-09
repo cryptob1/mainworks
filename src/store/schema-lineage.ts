@@ -136,6 +136,8 @@ export const schemaGenerations: readonly (string | null)[] = [
   // GY-5427 and GY-5504: the work index's board form of a done item keeps when its why last changed (whyAt), and its
   // coordination view carries each attempt's recorded ending (attemptCauses).
   'sha256:6874dbc2094c0ad5c8f6bf23645acbfcd90233e94682f1cc8ab69ff43407dbfa',
+  // GY-5025: the schema history table and its version column take the Mainworks names; an older release reads them through a view.
+  'sha256:102573a37186951d7731d0d2d3405ddfd69306bc149c1fdbe2567927a19510b7',
 ];
 /** The schema generation the code in this process expects: its table definitions' place in the lineage. */
 export const schemaVersion = schemaGenerations.length - 1;

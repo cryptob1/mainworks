@@ -12,11 +12,14 @@ import {
   capacityLimitRedispatchRevision,
   capacityLimitRedispatchScenario,
   ensureShippedScenarios,
+  mainworksRepository,
   recordCaseRun,
   resolveScenario,
   scenarios,
   shippedScenario,
+  trackedCases,
 } from '../src/scenarios.js';
+import { legacyName } from '../bin/legacy-names.mjs';
 
 import { defaultRepositoryPolicy } from '../src/model/repository-policy.js';
 import { setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
@@ -35,7 +38,7 @@ let store: Store, url: string;
 
 // The shipped scenarios are Mainworks's own repository's cases (GY-2964): this install manages
 // that repository, which is the one whose fresh install materializes them.
-useTestStore('scenario-capacity-limit-redispatch-registered', { repository: 'cryptob1/graphyard', credentials: [{ ...operator, token: tokens.get(operator.id)! }] }, ctx => { ({ store, url } = ctx); });
+useTestStore('scenario-capacity-limit-redispatch-registered', { repository: mainworksRepository, credentials: [{ ...operator, token: tokens.get(operator.id)! }] }, ctx => { ({ store, url } = ctx); });
 
 const api = (path: string, data?: unknown, key?: string) => apiOk(url, tokens.get(operator.id)!, path, { body: data, key });
 
@@ -45,7 +48,7 @@ test('unit:scenario-capacity-limit-redispatch-registered — revision 1 ships in
   const shipped = shippedScenario(id);
   assert.ok(shipped, 'src/scenarios.ts ships revision 1');
   assert.equal(shipped.revision, 1);
-  assert.equal(shipped.runner, 'graphyard-e2e');
+  assert.equal(shipped.runner, 'mainworks-e2e');
   assert.equal(shipped.testPath, `e2e/cases/${id}.json`);
   assert.equal(capacityLimitRedispatchRevision().hash, shipped.hash);
 
@@ -204,4 +207,15 @@ test('unit:scenario-capacity-limit-redispatch-registered — listing materialize
     "SELECT count(*)::int AS n FROM events WHERE kind='scenario.defined' AND payload->'scenario'->>'id'=$1",
     [id],
   )).rows[0].n, 1);
+});
+
+let formerActorStore: Store;
+useTestStore('scenario-capacity-limit-redispatch-registered', {}, ctx => { formerActorStore = ctx.store; });
+test('unit:scenario-capacity-limit-redispatch-registered — a shipped case a release before GY-5025\'s rename seeded is still Mainworks\'s own seeding: another repository leaves it out of its tracked cases until it runs', async () => {
+  const id = capacityLimitRedispatchScenario;
+  // Seeded by the system actor id of that release, the former name, and never run.
+  await formerActorStore.transaction(db => ensureShippedScenarios(db, undefined, legacyName));
+  const ids = async (repository: string) => (await trackedCases(formerActorStore.pool, repository)).cases.map(entry => entry.id);
+  assert.ok((await ids(mainworksRepository)).includes(id), 'Mainworks\'s own repository lists its seeded case');
+  assert.ok(!(await ids('owner/other')).includes(id), 'another repository lists no case that was only seeded, never run');
 });

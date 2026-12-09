@@ -27,7 +27,7 @@ export const repositoryConfigSchema = z.object({
   ...repositoryPolicySchema.shape,
 }).strict();
 
-/** The policy a committed `graphyard.json` declares; refuses a file that does not parse. */
+/** The policy a committed `mainworks.json` declares; refuses a file that does not parse. */
 export function parseRepositoryConfig(text: string): RepositoryConfig {
   let value: unknown;
   try { value = JSON.parse(text); } catch (error: any) { throw new Error(`${repositoryConfigFile} is not JSON: ${error.message}`); }

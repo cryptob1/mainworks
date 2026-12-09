@@ -10,7 +10,7 @@ import { outdatedShimAttention, readRemoteShardRuns, readShardHosts, recordRemot
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { fixtureShim, shardHosts, type ShardHostsFixture } from './helpers/shard-hosts.js';
 
-// GY-3517: a release that changes graphyard-host-shim must not silently take every compute host
+// GY-3517: a release that changes mainworks-host-shim must not silently take every compute host
 // offline. A host whose older shim still speaks every verb a trial uses stays ready; one lacking a
 // verb (or a verb's current revision) reads away with the reason and an attention line. Host state
 // in master status is the latest probe with when it was read, never the last trial's away reason.
@@ -24,7 +24,7 @@ before(async () => {
   file = join(hosts.root, 'hosts.json');
   await writeFile(file, JSON.stringify([{ target, addedAt: '2026-11-19T00:00:00.000Z' }]));
 });
-const run: ChildRun = (command, args, options) => defaultChildRun(command, args, { ...options, env: { ...process.env, ...options?.env, PATH: `${hosts.bin}:${process.env.PATH}`, GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' } });
+const run: ChildRun = (command, args, options) => defaultChildRun(command, args, { ...options, env: { ...process.env, ...options?.env, PATH: `${hosts.bin}:${process.env.PATH}`, MAINWORKS_PROBE_SAMPLE_SECONDS: '0' } });
 const verbsLine = `verbs ${hostShimVerbs.join(' ')}`;
 const install = (script: string) => writeFile(hosts.shim, script);
 const probe = async () => (await readHostReadings([], { file, run, local: 'here' })).find(reading => reading.host === target)!;

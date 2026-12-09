@@ -23,14 +23,14 @@ const worker = { name: 'w1', principal: 'w1-principal', agentName: 'agent-w1', m
 // Built lazily, and the headroom module imported in each test, so a base without them fails each case rather than the file.
 const headroom = () => import('../src/daemon/disk-headroom.js');
 const diskHeadroomKey = 'disk-headroom';
-const makeConfig = () => loopConfig({ cliPath: '/bin/graphyard', workers: [worker], run: { diskFloorGb: 30, mergeWriter: { deployKeyFile: '/keys/deploy', retrials: 3 } } });
+const makeConfig = () => loopConfig({ cliPath: '/bin/mainworks', workers: [worker], run: { diskFloorGb: 30, mergeWriter: { deployKeyFile: '/keys/deploy', retrials: 3 } } });
 const gates = (passed: string[]) => ['ready', 'build', 'review', 'test', 'merge'].map(name => ({ name, passed: passed.includes(name), reasons: passed.includes(name) ? [] : [`${name} refused`] }));
 const item = (fields: Record<string, unknown>) => workFixture({ priority: 1, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:item-works'] }],
   createdAt: iso(start), updatedAt: iso(start), stageEnteredAt: iso(start - 60_000), sessions: [], gates: gates(['ready']), ...fields });
 
 /** A claimable item and a submitted head: a cycle with room dispatches the one and trials the other. */
 function fixture(free: number[], reclaimed: string[] = []) {
-  const candidate = { sha: sha('head2'), baseSha: tip, pr: 2, branch: 'graphyard/gy-2-1', author: 'worker' };
+  const candidate = { sha: sha('head2'), baseSha: tip, pr: 2, branch: 'mainworks/gy-2-1', author: 'worker' };
   const work = [
     item({ id: 'w1', key: 'GY-1', title: 'Claimable' }),
     item({ id: 'w2', key: 'GY-2', title: 'Submitted', stage: 'build', epoch: 1, submission: { epoch: 1, pr: 2 }, candidate, gates: gates(['ready', 'build', 'review', 'test']),

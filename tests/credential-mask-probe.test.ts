@@ -25,9 +25,9 @@ async function fixture(base: string) {
   const root = join(base, 'coordinator'), home = join(base, 'home');
   const { git } = await gitRepo({ root, files: {} });
   git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
-  const worktree = join(root, '.graphyard', 'worktrees', 'GY-1-1');
+  const worktree = join(root, '.mainworks', 'worktrees', 'GY-1-1');
   mkdirSync(dirname(worktree), { recursive: true });
-  git('worktree', 'add', '-q', '-b', 'graphyard/gy-1-1', worktree);
+  git('worktree', 'add', '-q', '-b', 'mainworks/gy-1-1', worktree);
   prepareConfinedGitPaths(root);
   const secret = (path: string) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, 'secret\n', { mode: 0o600 }); return path; };
   return { root, home, worktree, git, secret };
@@ -46,15 +46,15 @@ test('unit:tests/credential-mask-probe.test.ts — a sandbox that can still read
   try {
     f.secret(join(f.home, '.ssh', 'id_ed25519'));
     const netrc = f.secret(join(f.home, '.netrc'));
-    const own = f.secret(join(f.home, '.config', 'graphyard', 'install', 'workers', 'own.token'));
+    const own = f.secret(join(f.home, '.config', 'mainworks', 'install', 'workers', 'own.token'));
     const otherAccount = join(f.home, '.coding_agents', 'claude-b'), ownAccount = join(f.home, '.coding_agents', 'claude-a');
     f.secret(join(otherAccount, '.credentials.json')); f.secret(join(ownAccount, '.credentials.json'));
     const extra = f.secret(join(base, 'extra', 'secrets.env'));
-    const mask = credentialMaskFor({ confinement: { maskPaths: [extra] }, environments: [{ home: ownAccount }, { home: otherAccount }] }, { credentialFile: own, runtimeHomes: [ownAccount] }, join(f.home, '.config', 'graphyard'));
+    const mask = credentialMaskFor({ confinement: { maskPaths: [extra] }, environments: [{ home: ownAccount }, { home: otherAccount }] }, { credentialFile: own, runtimeHomes: [ownAccount] }, join(f.home, '.config', 'mainworks'));
     const session = { coordinatorRoot: f.root, sessionDirectory: f.worktree, credentialMask: mask };
 
     // The words: a masked directory becomes an empty unreadable one, a masked file an unreadable empty file.
-    const words = readOnlyMountWrapper({ ...session, bwrap: 'bwrap', secretsBus: null }), blank = join(f.worktree, '.graphyard', 'masked');
+    const words = readOnlyMountWrapper({ ...session, bwrap: 'bwrap', secretsBus: null }), blank = join(f.worktree, '.mainworks', 'masked');
     const after = (flag: string, path: string) => words.some((word, index) => word === path && words[index - 1] === flag);
     assert.ok(words.some((word, index) => word === join(f.home, '.ssh') && words[index - 1] === '--tmpfs' && words[index - 2] === '0111' && words[index - 3] === '--perms'), 'the SSH directory is an unreadable empty directory');
     assert.ok(after('--tmpfs', otherAccount) && !after('--tmpfs', ownAccount), 'another account\'s home is masked, the session\'s own is not');
@@ -73,11 +73,11 @@ test('unit:tests/credential-mask-probe.test.ts — a sandbox that can still read
     await assert.rejects(assertCredentialsMasked(words, { ...session, maskProbe: probeReading([netrc]) }), (error: unknown) => error instanceof CredentialMaskError && error instanceof WorkerSandboxError && error.path === netrc && error.message.includes(netrc) && /Host, not the item/.test(error.message));
 
     // The master's mask keeps its own install directory and hides another install's.
-    const masterToken = f.secret(join(f.home, '.config', 'graphyard', 'install', 'tokens', 'master.token'));
-    const otherInstall = join(f.home, '.config', 'graphyard', 'other-install');
+    const masterToken = f.secret(join(f.home, '.config', 'mainworks', 'install', 'tokens', 'master.token'));
+    const otherInstall = join(f.home, '.config', 'mainworks', 'other-install');
     f.secret(join(otherInstall, 'tokens', 'other.token'));
-    const sharedCli = join(otherInstall, 'deploy', 'build', 'bin', 'graphyard.mjs');
-    const master = masterCredentialMask({ credentialFile: masterToken, cliPath: sharedCli, environments: [{ home: ownAccount }, { home: otherAccount }] }, [ownAccount], join(f.home, '.config', 'graphyard'));
+    const sharedCli = join(otherInstall, 'deploy', 'build', 'bin', 'mainworks.mjs');
+    const master = masterCredentialMask({ credentialFile: masterToken, cliPath: sharedCli, environments: [{ home: ownAccount }, { home: otherAccount }] }, [ownAccount], join(f.home, '.config', 'mainworks'));
     assert.ok(master.hostPaths!.includes(otherInstall) && master.hostPaths!.includes(otherAccount) && master.hostPaths!.includes(join(f.home, '.ssh')), 'another install, another account and the personal credentials are masked');
     assert.ok(!master.hostPaths!.includes(dirname(dirname(masterToken))) && !master.hostPaths!.includes(ownAccount), 'its own install directory and account are kept');
     assert.deepEqual(master.cli, [join(otherInstall, 'deploy', 'build')], 'a CLI run from another install keeps only its checkout');
@@ -97,21 +97,21 @@ test('unit:tests/credential-mask-probe.test.ts — a worker dispatch whose sandb
     const leaked = f.secret(join(base, 'collector', 'collector.env'));
     const credentials = join(base, 'credentials');
     mkdirSync(credentials);
-    writeFileSync(join(base, 'graphyard.mjs'), 'console.log("{}");\n');
-    await installedMaster('credential-mask-probe', { root: f.root, input: { cliPath: join(base, 'graphyard.mjs'), credentialDirectory: credentials }, fetcher: (async () => new Response(JSON.stringify({ actor: { id: 'master', role: 'coordinator' }, repository: 'owner/project', baseBranch: 'main' }))) as typeof fetch });
+    writeFileSync(join(base, 'mainworks.mjs'), 'console.log("{}");\n');
+    await installedMaster('credential-mask-probe', { root: f.root, input: { cliPath: join(base, 'mainworks.mjs'), credentialDirectory: credentials }, fetcher: (async () => new Response(JSON.stringify({ actor: { id: 'master', role: 'coordinator' }, repository: 'owner/project', baseBranch: 'main' }))) as typeof fetch });
     const config = await loadMasterConfig(f.root), credentialFile = join(credentials, 'worker.token');
     writeFileSync(credentialFile, 'worker-token-'.padEnd(40, 'x'), { mode: 0o600 });
     const profile = { name: 'worker', principal: 'worker', agentName: 'worker', mode: 'launch' as const, kind: 'claude' as const, credentialFile, agentArgs: [], approvals: 'auto' as const, environment: {} };
     config.workers = [profile];
     config.confinement = { maskPaths: [leaked] };
-    writeFileSync(join(f.root, '.graphyard/master.json'), JSON.stringify(config));
+    writeFileSync(join(f.root, '.mainworks/master.json'), JSON.stringify(config));
     const now = new Date().toISOString();
     await cycleBaseTip(f.root, config.baseBranch, now, async () => f.git('rev-parse', 'HEAD'));
     const item = workFixture({ id: 'work-1', key: 'GY-1', title: 'Bootstrap', type: 'bug', priority: 1, criteria: [{ id: 'AC-1', text: 'Specified work', proofs: ['e2e:fixture'] }], policy: { checks: [], review: true } });
     const registry = registryFixture(config.hostId!, ['claude']);
     const released: (string | undefined)[] = [];
     await assert.rejects(dispatchWork(f.root, item, profile, { allWork: [item], observedAt: now, headless: async () => { throw new Error('No runtime should start'); },
-      prepare: async () => ({ epoch: 1, path: f.worktree, base: f.git('rev-parse', 'HEAD'), branch: 'graphyard/gy-1-1' }),
+      prepare: async () => ({ epoch: 1, path: f.worktree, base: f.git('rev-parse', 'HEAD'), branch: 'mainworks/gy-1-1' }),
       release: async (_root, _key, _epoch, _profile, blocker) => { released.push(blocker); },
       probe: registry.probe, maskProbe: probeReading([leaked]), coordinatorRoot: f.root }),
     (error: unknown) => error instanceof CredentialMaskError && error.path === leaked);

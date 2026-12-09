@@ -15,7 +15,7 @@ import { runCycle } from '../src/daemon/cycle.js';
 import type { ArchitectureEffects, GraphPost } from '../src/daemon/architecture-step.js';
 import { loopConfig, loopEffects, loopState } from './helpers/loop-fixture.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
-import { mapEmptyMessage, mapHeaderLabel, mapReadErrorDetail } from '../web/pages/map.js';
+import { mapEmptyMessage, mapHeaderLabel, mapReadErrorDetail } from '../web/pages/map-labels.js';
 import type { Principal } from '../src/model.js';
 
 // GY-5057:
@@ -54,10 +54,10 @@ useTestStore('map-serves-repository-revision', { repository: repoA }, async ctx 
     'package.json': '{"name":"other-app"}\n',
     'src/server/index.ts': '/** HTTP server. */\nexport const start = () => 1;\n',
   } }));
-  restoreEnv = patchEnv({ GRAPHYARD_REPOSITORY_ROOT: rootA });
+  restoreEnv = patchEnv({ MAINWORKS_REPOSITORY_ROOT: rootA });
   const production = new ProductionWatch(ctx.store, {
     provider: null,
-    build: buildIdentity({ GRAPHYARD_BUILD_SHA: mainworksSha }),
+    build: buildIdentity({ MAINWORKS_BUILD_SHA: mainworksSha }),
     baseBranch: 'main',
   });
   await production.tick(true);

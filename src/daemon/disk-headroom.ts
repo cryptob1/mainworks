@@ -1,3 +1,4 @@
+import { legacyName } from '../../bin/legacy-names.mjs';
 // Concern: disk headroom (GY-3122) — the close step measures the volumes Mainworks writes; below the
 // floor it reclaims its leftovers and unused build cache, and while still below it no new merge trial or worker starts.
 import { existsSync } from 'node:fs';
@@ -70,11 +71,11 @@ export interface Volume { path: string; freeBytes: number | null; totalBytes?: n
 
 const gb = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
 const short = (volumes: Volume[], floor: number) => volumes.filter((volume): volume is Volume & { freeBytes: number } => volume.freeBytes !== null && volume.freeBytes < floor);
-const mainworksImageRepo = (repository: string) => /^(mainworks|graphyard)-/.test(repository.split('/').at(-1) ?? repository);
+const mainworksImageRepo = (repository: string) => new RegExp("^(" + legacyName + "|mainworks)-").test(repository.split('/').at(-1) ?? repository);
 
 /**
  * GY-3743: Mainworks's disk use by kind — Docker images grouped by repository (`mainworks-local`,
- * `mainworks-trial`, `graphyard-*`), Docker build cache, worktrees, trial runs and CLI releases —
+ * `mainworks-trial`, `mainworks-*`), Docker build cache, worktrees, trial runs and CLI releases —
  * sorted largest first, omitting empty or unreadable kinds.
  */
 export async function measureDiskUseByKind(paths: { worktrees: string[]; trialRuns: string[]; cliReleases: string[] }, run: ChildRun): Promise<DiskKind[]> {
@@ -253,7 +254,7 @@ export async function mainworksVolumes(paths: string[], run?: ChildRun): Promise
   return volumes;
 }
 
-/** The networks of trials' Compose projects (check services and E2E groups): `graphyard-preview-trial-…`. */
+/** The networks of trials' Compose projects (check services and E2E groups): `mainworks-preview-trial-…`. */
 const trialNetworkPrefix = `${composeProjectPrefix}trial-`;
 
 /**
@@ -349,11 +350,11 @@ export async function pruneWarmImages(run: ChildRun, inUseDirectory = warmInUseD
         const id = (await docker(['image', 'inspect', '--format', '{{.Id}}', base]).catch(() => []))[0];
         if (id?.startsWith('sha256:')) baseDigests.add(id.slice('sha256:'.length, 'sha256:'.length + 12));
       }
-      const images = (await docker(['images', 'graphyard-warm', '--format', '{{.CreatedAt}}\t{{.Repository}}:{{.Tag}}']))
-        .map(line => line.split('\t')).filter(([, image]) => image?.startsWith('graphyard-warm:') && !image.endsWith(':<none>'))
+      const images = (await docker(['images', 'mainworks-warm', '--format', '{{.CreatedAt}}\t{{.Repository}}:{{.Tag}}']))
+        .map(line => line.split('\t')).filter(([, image]) => image?.startsWith('mainworks-warm:') && !image.endsWith(':<none>'))
         .sort(([a = ''], [b = '']) => b.localeCompare(a)).map(([, image]) => image!);
       for (const image of images.slice(2)) {
-        if ([...baseDigests].some(digest => image.startsWith(`graphyard-warm:${digest}-`)) || inUse.has(image)) continue;
+        if ([...baseDigests].some(digest => image.startsWith(`mainworks-warm:${digest}-`)) || inUse.has(image)) continue;
         try { await docker(['image', 'rm', image]); removed.push(`image ${image}`); } catch { /* in use, or already gone */ }
       }
     } catch { /* no Docker on this host */ }
@@ -407,16 +408,16 @@ async function unusedImages(run: ChildRun, warmInUse?: string, protectedImages?:
       return size ? dockerBytes(size) : null;
     };
     let before: number | null = null;
-    for (const repository of [...(warmOnly ? [] : ['mainworks-trial', 'graphyard-trial']), 'graphyard-warm', 'graphyard-warm-check']) {
-      if (repository === 'graphyard-warm') before = await imageBytes();
+    for (const repository of [...(warmOnly ? [] : ['mainworks-trial', `${legacyName}-trial`, `${legacyName}-warm`]), 'mainworks-warm', 'mainworks-warm-check']) {
+      if (repository === 'mainworks-warm') before = await imageBytes();
       const images = (await docker(['images', repository, '--format', '{{.CreatedAt}}\t{{.Repository}}:{{.Tag}}']))
         .sort().map(line => line.split('\t').at(-1)!).filter(image => image.startsWith(`${repository}:`) && !image.endsWith(':<none>'));
       for (const image of images) {
         if (protectedBaseNames.has(image) || inUse.has(image)) continue;
-        if (repository === 'graphyard-warm' && protectedImages === undefined && [...protectedDigests].some(digest => image.startsWith(`graphyard-warm:${digest}-`))) continue;
+        if (repository === 'mainworks-warm' && protectedImages === undefined && [...protectedDigests].some(digest => image.startsWith(`mainworks-warm:${digest}-`))) continue;
         let id: string | undefined;
         try { id = (await docker(['image', 'inspect', '--format', '{{.Id}}', image]))[0]; } catch { continue; }
-        if (id && (usedIds.has(id) || protectedIds.has(id) || [...inUse].some(warm => warm.startsWith(`graphyard-warm:${id.replace(/^sha256:/, '').slice(0, 12)}-`)))) continue;
+        if (id && (usedIds.has(id) || protectedIds.has(id) || [...inUse].some(warm => warm.startsWith(`mainworks-warm:${id.replace(/^sha256:/, '').slice(0, 12)}-`)))) continue;
         try { await docker(['image', 'rm', image]); removed.push(`image ${image}`); } catch { /* in use, or already gone */ }
       }
     }

@@ -39,7 +39,7 @@ async function setupConflictFixture(label: string) {
     criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:item-works', 'e2e:smoke'] }],
   }, { claim: worker, submit: {} });
 
-  git(checkout, 'checkout', '-qb', `graphyard/${created.key.toLowerCase()}-1`);
+  git(checkout, 'checkout', '-qb', `mainworks/${created.key.toLowerCase()}-1`);
   await writeFile(join(checkout, 'src/shared.ts'), 'export const value = 2;\n');
   git(checkout, 'add', '.');
   git(checkout, 'commit', '-qm', `${created.key} change`);

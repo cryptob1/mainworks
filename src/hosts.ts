@@ -1,3 +1,4 @@
+import { legacyName } from '../bin/legacy-names.mjs';
 // Compute hosts Mainworks watches for test shards and agent sessions (GY-3407..GY-4348).
 import { existsSync, linkSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
@@ -19,7 +20,7 @@ import { shellQuote } from './install/transport.js';
 import { dockerNotAnswering, machineName, mergeFactories } from './model/machine-load.js';
 import { isMissingSignersUpdateError } from './model/loop-presence.js';
 
-/** GY-4010: this install's share on a shared compute host, reported by its helper when ~/.graphyard/shares.json exists. */
+/** GY-4010: this install's share on a shared compute host, reported by its helper when ~/.mainworks/shares.json exists. */
 export interface HostShareProbe { install: string; shards: number; shardsTotal: number; shardsUsed: number; shardsOthers: number; containers: number; containersTotal: number; containersUsed: number; sessions: number; sessionsTotal: number; sessionsUsed: number; sessionsOthers: number }
 /** `sessions` (GY-3405): how many agent sessions the host takes at once; absent or 0, it takes test shards only. `login` (GY-3836): the owner's USER@HOST login the host was added with. `factories` (GY-4245): factories using this build machine. `hotCelsius` (GY-4255): optional per-host heat limit override in °C. */
 export interface HostRecord { target: string; addedAt: string; sessions?: number; login?: string; factory?: string; factories?: string[]; hotCelsius?: number }
@@ -158,7 +159,7 @@ function parseHostShare(text: string): HostShareProbe | null {
     ? { install: pairs.install, ...Object.fromEntries(shareFields.map(k => [k.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase()), Number(pairs[k])])) } as HostShareProbe : null;
 }
 export function parseHostProbe(text: string) {
-  if (/^(?:graphyard|mainworks)-no-docker$/m.test(text)) return null;
+  if (new RegExp("^(?:" + legacyName + "|mainworks)-no-docker$", "m").test(text)) return null;
   const number = (pattern: RegExp) => { const value = Number(pattern.exec(text)?.[1]); return Number.isFinite(value) ? value : null; };
   const tempMedian = number(/^temp-median (\d+)$/m), tempLimit = /^temp-limit (\d+)(?: (.+))?$/m.exec(text);
   const temps = [...text.matchAll(/^temp (\S+) (\d+)$/gm)].filter(m => cpuSensorNames.includes(m[1]!)).map(m => Math.floor(Number(m[2]) / 1000));
@@ -182,7 +183,7 @@ export const hostLoginTarget = (target: string, login?: string) => {
   return loginTargetFromSsh(target, result.status === 0 ? result.stdout : '');
 };
 export const hostAddCommand = (target: string, login?: string) => `mainworks host add ${hostLoginTarget(target, login)}`;
-const outdatedShimReason = (target: string, missing: readonly string[] = [], login?: string) => `${target}'s graphyard-host-shim is older than this release: run ${hostAddCommand(target, login)}${missing.length ? ` (it lacks ${missing.join(', ')})` : ''}`;
+const outdatedShimReason = (target: string, missing: readonly string[] = [], login?: string) => `${target}'s mainworks-host-shim is older than this release: run ${hostAddCommand(target, login)}${missing.length ? ` (it lacks ${missing.join(', ')})` : ''}`;
 const lastLine = (text: string) => text.trim().split('\n').filter(Boolean).at(-1) ?? '';
 export const sshTarget = (target: string) => { const port = /^(.+@.+):(\d+)$/.exec(target); return port ? ['-p', port[2]!, port[1]!] : [target]; };
 const knownHostsFor = (options: { file?: string; knownHosts?: string }) => options.knownHosts ?? (options.file ? join(dirname(options.file), 'known_hosts') : hostKnownHostsFile());
@@ -194,7 +195,7 @@ const sshPipe = async (target: string, verb: string, input: string, run: ChildRu
   (await ensureParent(knownHosts).catch(() => {}), run('sh', ['-c', `printf %s ${shellQuote(input)} | ${['ssh', ...sshArgs(target, verb, knownHosts, extraArgs)].map(shellQuote).join(' ')}`], { timeoutMs: 15_000 }));
 export const sshSessionEnv = (env: Record<string, string>, { cli, gitName, gitEmail }: { cli: string; gitName?: string; gitEmail?: string }): Record<string, string> => ({
   ...(gitName ? { GIT_AUTHOR_NAME: gitName, GIT_COMMITTER_NAME: gitName } : {}), ...(gitEmail ? { GIT_AUTHOR_EMAIL: gitEmail, GIT_COMMITTER_EMAIL: gitEmail } : {}),
-  ...env, HOME: '/tmp/mainworks-home', GRAPHYARD_CLI: cli, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'safe.directory', GIT_CONFIG_VALUE_0: '*',
+  ...env, HOME: '/tmp/mainworks-home', MAINWORKS_CLI: cli, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'safe.directory', GIT_CONFIG_VALUE_0: '*',
 });
 /** GY-5249: cap any single SSH stderr line so an oversized remote frame or output never hits V8's string limit (RangeError: Invalid string length). */
 export const defaultMaxStderrLineBytes = 64 * 1024 * 1024;
@@ -261,7 +262,7 @@ const sshFailure = (target: string, error: any, knownHosts: string) => hostKeyCh
     : `${target} is unreachable over SSH: ${lastLine(String(error?.stderr ?? '')) || (error?.timedOut ? 'no answer within 15 seconds' : String(error?.message ?? error))}`;
 const sshShare = (target: string, verb: string, input: string, action: string, label: string, run: ChildRun, knownHosts: string) =>
   sshPipe(target, verb, input, run, knownHosts).then(() => label, (error: any) => {
-    throw new Error(`${target} was not ${action}: ${isSshTransportError(error) ? sshFailure(target, error, knownHosts) : lastLine(String(error?.stderr ?? '')).replace(/^graphyard-host-shim refuses(?: the key)?: /, '') || `exit ${error?.status}`}`);
+    throw new Error(`${target} was not ${action}: ${isSshTransportError(error) ? sshFailure(target, error, knownHosts) : lastLine(String(error?.stderr ?? '')).replace(/^mainworks-host-shim refuses(?: the key)?: /, '') || `exit ${error?.status}`}`);
   });
 const shimUpdateForm = (verbs?: readonly string[] | null): 'v2' | 'v1' | null => verbs?.includes('update-shim:2') ? 'v2' : verbs?.includes('update-shim:1') ? 'v1' : null;
 function noDockerReason(name: string, output: string, login?: string) {
@@ -275,7 +276,7 @@ function noDockerReason(name: string, output: string, login?: string) {
 export async function probeHost(target: string | null, run: ChildRun = defaultChildRun, knownHosts = hostKnownHostsFile(), login?: string) {
   let output: string;
   try { output = String(await (target ? ssh(target, 'probe', run, knownHosts) : run('sh', ['-c', hostProbeScript], { timeoutMs: 15_000 }))); }
-  catch (error: any) { return { ok: false as const, reason: !target ? `this machine could not be read: ${lastLine(String(error?.stderr ?? '')) || String(error?.message ?? error)}` : isSshTransportError(error) ? sshFailure(target, error, knownHosts) : `${target} does not answer graphyard-host-shim's probe: run ${hostAddCommand(target, login)}` }; }
+  catch (error: any) { return { ok: false as const, reason: !target ? `this machine could not be read: ${lastLine(String(error?.stderr ?? '')) || String(error?.message ?? error)}` : isSshTransportError(error) ? sshFailure(target, error, knownHosts) : `${target} does not answer mainworks-host-shim's probe: run ${hostAddCommand(target, login)}` }; }
   const reading = parseHostProbe(output);
   if (!reading) return { ok: false as const, reason: noDockerReason(target ?? 'this machine', output, login) };
   const missing = target ? missingTrialVerbs(reading) : [];
@@ -289,7 +290,7 @@ async function updateHostShim(target: string, run: ChildRun, knownHosts: string,
   let payload: string, body: string;
   try { payload = hostShimScriptWithSigner(helperSigner()); body = form === 'v2' ? signHelper(payload) + payload : payload; }
   catch (error: any) { return `this machine could not sign the helper: ${String(error?.message ?? error).split('\n')[0]}`; }
-  return sshPipe(target, `update-shim ${sha256(payload)}`, body, run, knownHosts, form === 'v2' ? ['-o', 'SetEnv=MAINWORKS_SIGNERS=/etc/ssh/graphyard_helper_signers'] : []).then(() => null, (error: any) =>
+  return sshPipe(target, `update-shim ${sha256(payload)}`, body, run, knownHosts, form === 'v2' ? ['-o', 'SetEnv=MAINWORKS_SIGNERS=/etc/ssh/mainworks_helper_signers'] : []).then(() => null, (error: any) =>
     lastLine(String(error?.stderr ?? '')) || (error?.timedOut ? 'no answer within 15 seconds' : error?.status !== undefined ? `exit ${error.status}` : lastLine(String(error?.message ?? '')) || 'exit signal'));
 }
 const lacksHelperVerbs = (probe: Awaited<ReturnType<typeof probeHost>>) => probe.shim !== undefined && missingHelperVerbs({ shim: probe.shim, verbs: probe.verbs ?? null }).length > 0;

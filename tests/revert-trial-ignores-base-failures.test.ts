@@ -25,7 +25,7 @@ const failingTrial = (files: string[], logTail: string) =>
 async function world(label: string, revertTrial: MergeTrialRun) {
   const yard = await gateWorld(label, { change: land => land.merge('gy-2', 'a.ts', 'broken\n', 'GY-2: change', 'Merge GY-2: change') });
   const { tip, verified, coordinator } = yard;
-  const state = daemonStateSchema.parse({ version: 1, url: 'https://graphyard.example', repository: yard.repository });
+  const state = daemonStateSchema.parse({ version: 1, url: 'https://mainworks.example', repository: yard.repository });
   const filed: { key: string; title: string; description: string }[] = [];
   const pushes: string[] = [];
   const probed: { commit: string; checks: readonly string[] }[] = [];

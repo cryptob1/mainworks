@@ -52,7 +52,7 @@ useTestStore('hold-lifts-when-named-fix-served', { leaseSeconds: 300, repository
   await mkdir(secrets, { recursive: true }); await writeFile(credentialFile, agentToken); await chmod(credentialFile, 0o600);
   const profile = { name: 'one', principal: 'worker-one', agentName: 'agent-one', mode: 'launch', kind: 'claude', credentialFile: '/srv/one.token', agentArgs: [], approvals: 'auto', environment: {} } as WorkerProfile;
   ({ url, close } = await listen(server(engine, credentials)));
-  config = loopConfig({ url, credentialFile: '/outside/c.token', cliPath: '/outside/graphyard.mjs', repository, hostId: 'h', masterAgentName: 'm', autoMerge: true, mergeMethod: 'merge',
+  config = loopConfig({ url, credentialFile: '/outside/c.token', cliPath: '/outside/mainworks.mjs', repository, hostId: 'h', masterAgentName: 'm', autoMerge: true, mergeMethod: 'merge',
     operatorAgent: { id: loopId, credentialFile }, workers: [profile] });
   await call(token(operator.id), 'POST', 'operator-agents', { id: loopId, displayName: 'Loop', capabilities: [], scope: { repositories: [repository], workItems: ['*'] }, token: agentToken, reason: 'the loop applies its decisions' });
 });
@@ -63,7 +63,7 @@ test('integration:hold-lifts-when-named-fix-served e2e:hold-lifts-when-named-fix
   const file = (title: string) => call(token(operator.id), 'POST', 'work', { why: 'w', simplest: 's', title, type: 'chore', description: 'A fixture item', criteria, policy: { checks: ['test'], review: true } }) as Promise<Work>;
   // The fix, built and submitted by a worker; the test items that wait on it.
   const fix = await lifecycle(engine, operator, { type: 'bug', title: 'Hotfix: the trial step stays open', criteria },
-    { claim: worker, workspace: { host: 'test', path: '/tmp/named-fix-hold', branch: 'graphyard/named-fix-1' }, submit: { pr: 1 } });
+    { claim: worker, workspace: { host: 'test', path: '/tmp/named-fix-hold', branch: 'mainworks/named-fix-1' }, submit: { pr: 1 } });
   const waiters = [await file('Test item one'), await file('Test item two')];
   for (const item of waiters) await lead('release', item.key, 'Ready to build');
 
@@ -92,9 +92,9 @@ test('integration:hold-lifts-when-named-fix-served e2e:hold-lifts-when-named-fix
   assert.deepEqual(await heldKeys(), waiters.map(item => item.key));
 
   // The fix merges on main through the merge writer's ledger, but production still serves the base.
-  git(checkout, 'checkout', '-q', '-b', 'graphyard/named-fix-1');
+  git(checkout, 'checkout', '-q', '-b', 'mainworks/named-fix-1');
   await writeFile(join(checkout, 'fix.txt'), 'fix\n'); git(checkout, 'add', '-A'); git(checkout, 'commit', '-q', '-m', 'the fix');
-  git(checkout, 'checkout', '-q', 'main'); git(checkout, 'merge', '-q', '--no-ff', '-m', `Merge ${fix.key}`, 'graphyard/named-fix-1');
+  git(checkout, 'checkout', '-q', 'main'); git(checkout, 'merge', '-q', '--no-ff', '-m', `Merge ${fix.key}`, 'mainworks/named-fix-1');
   const mergeSha = git(checkout, 'rev-parse', 'HEAD');
   const head = 'a'.repeat(40), approvedBase = 'b'.repeat(40);
   let delivered = await engine.observe(fix.id, (await engine.store.workItem(fix.id))!.revision,

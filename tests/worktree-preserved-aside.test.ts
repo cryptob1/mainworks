@@ -16,7 +16,7 @@ async function host() {
   return (await gitRepo({ label: 'preserved-aside', files: { 'source.ts': 'export const value = 1;\n' } })).root;
 }
 function attemptWorktree(root: string, key: string, epoch: number) {
-  const path = join(root, '.graphyard', 'worktrees', `${key}-${epoch}`), branch = `graphyard/${key.toLowerCase()}-${epoch}`;
+  const path = join(root, '.mainworks', 'worktrees', `${key}-${epoch}`), branch = `mainworks/${key.toLowerCase()}-${epoch}`;
   git(root, 'worktree', 'add', '-q', '-b', branch, path, 'main');
   return { path, branch };
 }
@@ -64,13 +64,13 @@ test('unit:worktree-preserved-aside — untracked files are kept when the tracke
   await writeFile(join(clean.path, 'leftover.txt'), 'from a failed hook\n');
   const recorded = await releaseHeldBranch(root, clean.branch, clean.path, runChild);
   assert.equal(keptUnder(recorded!.preserved.diff), undefined, 'a record that holds everything names no directory');
-  assert.equal(existsSync(join(git(clean.path, 'rev-parse', '--path-format=absolute', '--git-common-dir'), 'graphyard-preserved', 'GY-892-1')), false);
+  assert.equal(existsSync(join(git(clean.path, 'rev-parse', '--path-format=absolute', '--git-common-dir'), 'mainworks-preserved', 'GY-892-1')), false);
   assert.equal(git(clean.path, 'status', '--porcelain'), '');
 
   // A holder at another path is detached, never cleaned: its files stay where they are.
   const old = attemptWorktree(root, 'GY-893', 1);
   await writeFile(join(old.path, 'image.png'), Buffer.from([0, 1, 2]));
-  const detached = await releaseHeldBranch(root, old.branch, join(root, '.graphyard', 'worktrees', 'GY-893-2'), runChild);
+  const detached = await releaseHeldBranch(root, old.branch, join(root, '.mainworks', 'worktrees', 'GY-893-2'), runChild);
   assert.equal(detached?.reused, false);
   assert.equal(keptUnder(detached!.preserved.diff), undefined);
   assert.equal(existsSync(join(old.path, 'image.png')), true);
@@ -84,7 +84,7 @@ test('unit:worktree-preserved-aside — kept files outlive the worktree, a file 
   const own = attemptWorktree(root, 'GY-894', 1);
   const common = git(own.path, 'rev-parse', '--path-format=absolute', '--git-common-dir');
   // Sized from a timestamp taken here, not in the release: an ISO timestamp has a fixed length, so the note's length matches.
-  const keptNote = `\n-- untracked files not recorded in full are kept under ${join(common, 'graphyard-preserved', 'GY-894-1', new Date().toISOString().replace(/[:.]/g, '-'))} --`;
+  const keptNote = `\n-- untracked files not recorded in full are kept under ${join(common, 'mainworks-preserved', 'GY-894-1', new Date().toISOString().replace(/[:.]/g, '-'))} --`;
   const heading = '-- untracked files --\n', header = '-- untracked file a-edge.txt --\n';
   const edge = 'e'.repeat(100_000 - keptNote.length - 10 - heading.length - header.length);
   await writeFile(join(own.path, 'a-edge.txt'), edge);
@@ -92,7 +92,7 @@ test('unit:worktree-preserved-aside — kept files outlive the worktree, a file 
   const released = await releaseHeldBranch(root, own.branch, own.path, runChild);
   const diff = released!.preserved.diff, aside = keptUnder(diff)!;
   assert.ok(diff.length <= 100_000);
-  assert.ok(aside.startsWith(join(common, 'graphyard-preserved', 'GY-894-1')), 'kept under the common git dir');
+  assert.ok(aside.startsWith(join(common, 'mainworks-preserved', 'GY-894-1')), 'kept under the common git dir');
   const kept = existsSync(join(aside, 'a-edge.txt')) ? await readFile(join(aside, 'a-edge.txt'), 'utf8') : null;
   assert.ok(kept === edge || diff.includes(`${header}${edge}\n`), 'the edge file is either recorded whole or kept whole');
   assert.equal(kept, edge, 'a file the suffix would cut is not counted as recorded in full');

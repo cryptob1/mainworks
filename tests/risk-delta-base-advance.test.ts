@@ -31,14 +31,14 @@ async function fixture(own: Record<string, string>) {
     return git(repo, 'rev-parse', branch);
   };
   await commit('main', { 'src/model/lane.ts': 'export const lane = 0;\n', 'src/install/index.ts': 'export const install = 0;\n' }, 'base');
-  git(repo, 'checkout', '-q', '-b', 'graphyard/gy-2082-1', 'main');
-  const head = await commit('graphyard/gy-2082-1', own, "the head's own change");
+  git(repo, 'checkout', '-q', '-b', 'mainworks/gy-2082-1', 'main');
+  const head = await commit('mainworks/gy-2082-1', own, "the head's own change");
   git(repo, 'checkout', '-q', 'main');
   await commit('main', { 'src/install/adapters.ts': 'export const adapter = 1;\n', 'src/server/routes/health.ts': 'export const health = 1;\n' }, 'the base tip gains an installation change of its own');
   const baseTip = git(repo, 'rev-parse', 'main');
-  const observation = await observeHead(gitRunnerFor(repo), { head, base: 'main', branch: 'graphyard/gy-2082-1', author: 'graphyard-cursor-2' });
+  const observation = await observeHead(gitRunnerFor(repo), { head, base: 'main', branch: 'mainworks/gy-2082-1', author: 'mainworks-cursor-2' });
   const work = {
-    candidate: { sha: head, baseSha: baseTip, pr: 0, branch: 'graphyard/gy-2082-1', author: 'graphyard-cursor-2' },
+    candidate: { sha: head, baseSha: baseTip, pr: 0, branch: 'mainworks/gy-2082-1', author: 'mainworks-cursor-2' },
     observation,
   } as unknown as Pick<Work, 'candidate' | 'observation'>;
   return { repo, baseTip, head, observation, work };

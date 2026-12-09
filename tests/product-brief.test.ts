@@ -41,9 +41,9 @@ The master's own brief, kept current and read at every launch, beats a stale wik
 Which signal moves first when the brief is wrong?
 ${problem}`;
 
-const config = { repository: 'owner/project', cliPath: '/bin/graphyard.mjs', url: 'https://graphyard.example', credentialFile: '/credentials/master.token', hostId: 'host', baseBranch: 'main', masterAgentName: 'graphyard-master-project', workers: [], reviewers: [], producers: [], run: {} } as unknown as MasterConfig;
+const config = { repository: 'owner/project', cliPath: '/bin/mainworks.mjs', url: 'https://mainworks.example', credentialFile: '/credentials/master.token', hostId: 'host', baseBranch: 'main', masterAgentName: 'mainworks-master-project', workers: [], reviewers: [], producers: [], run: {} } as unknown as MasterConfig;
 const briefDeps = (publishes: unknown[], actors: Record<string, { id: string; role: string }> = {}) => ({
-  status: async (credential: string) => ({ actor: actors[credential] ?? { id: 'graphyard-master', role: 'coordinator' } }),
+  status: async (credential: string) => ({ actor: actors[credential] ?? { id: 'mainworks-master', role: 'coordinator' } }),
   publish: async (brief: unknown) => { publishes.push(brief); },
 });
 
@@ -53,19 +53,19 @@ test('e2e:product-brief — brief set keeps one brief per install in project mem
   const deps = briefDeps(publishes);
   const first = join(root, 'brief-1.md');
   await writeFile(first, briefMarkdown(''));
-  const set = await runBriefCommand(root, 'graphyard-master', ['set', first, 'first', 'brief'], deps) as { set: { by: string; why: string; words: number }; history: number };
-  assert.equal(set.set.by, 'graphyard-master');
+  const set = await runBriefCommand(root, 'mainworks-master', ['set', first, 'first', 'brief'], deps) as { set: { by: string; why: string; words: number }; history: number };
+  assert.equal(set.set.by, 'mainworks-master');
   assert.equal(set.set.why, 'first brief');
   assert.ok(set.set.words > 0 && set.set.words <= 800);
 
   let memory = await readProjectMemory(root);
-  assert.equal(memory.brief!.by, 'graphyard-master');
+  assert.equal(memory.brief!.by, 'mainworks-master');
   assert.match(memory.brief!.markdown, /^## Problem$/m);
   assert.equal(memory.brief!.history.length, 1);
 
   const second = join(root, 'brief-2.md');
   await writeFile(second, briefMarkdown('\nA second revision tightens the problem.'));
-  await runBriefCommand(root, 'graphyard-master', ['set', second, 'sharper', 'problem'], deps);
+  await runBriefCommand(root, 'mainworks-master', ['set', second, 'sharper', 'problem'], deps);
   memory = await readProjectMemory(root);
   assert.equal(memory.brief!.history.length, 2, 'each change is kept in history');
   assert.match(memory.brief!.history[0].why, /sharper problem/);
@@ -75,20 +75,20 @@ test('e2e:product-brief — brief set keeps one brief per install in project mem
   // The loop adopts the file's brief, so its next write of project memory keeps it.
   assert.deepEqual(reconcileMasterMemory(emptyProjectMemory('2026-11-13T00:00:00Z'), await recordedMasterMemory(root)).brief, memory.brief);
 
-  const shown = await runBriefCommand(root, 'graphyard-master', ['show'], deps) as { markdown: string };
+  const shown = await runBriefCommand(root, 'mainworks-master', ['show'], deps) as { markdown: string };
   assert.equal(shown.markdown, memory.brief!.markdown);
 
   // The brief's shape is enforced: a missing section, an over-long brief and a missing reason are refused.
   const missing = join(root, 'missing.md');
   await writeFile(missing, '## Problem\nx\n## Users\ny\n## What success looks like\nz\n## Open questions\nw\n');
-  await assert.rejects(runBriefCommand(root, 'graphyard-master', ['set', missing, 'no', 'bets'], deps), /The product brief needs a ## Current bets section/);
+  await assert.rejects(runBriefCommand(root, 'mainworks-master', ['set', missing, 'no', 'bets'], deps), /The product brief needs a ## Current bets section/);
   const long = join(root, 'long.md');
   await writeFile(long, briefMarkdown(`${'\n' + 'filler word '.repeat(400)}`));
-  await assert.rejects(runBriefCommand(root, 'graphyard-master', ['set', long, 'too', 'long'], deps), new RegExp(`over the 800-word limit`));
-  await assert.rejects(runBriefCommand(root, 'graphyard-master', ['set', second], deps), /Use master brief set FILE REASON/);
+  await assert.rejects(runBriefCommand(root, 'mainworks-master', ['set', long, 'too', 'long'], deps), new RegExp(`over the 800-word limit`));
+  await assert.rejects(runBriefCommand(root, 'mainworks-master', ['set', second], deps), /Use master brief set FILE REASON/);
   // A worker identity is refused, as for lessons.
   const workerDeps = briefDeps([], { 'worker-token': { id: 'implementer-1', role: 'worker' } });
-  await assert.rejects(runBriefCommand(root, 'graphyard-master', ['set', second, 'a', 'worker'], { ...workerDeps, callerCredential: async () => 'worker-token' }),
+  await assert.rejects(runBriefCommand(root, 'mainworks-master', ['set', second, 'a', 'worker'], { ...workerDeps, callerCredential: async () => 'worker-token' }),
     /A worker identity \(implementer-1\) cannot write the product brief/);
 });
 
@@ -97,35 +97,35 @@ test('e2e:product-brief — every master launch prompt includes the brief before
   const deps = briefDeps([]);
   const file = join(root, 'brief.md');
   await writeFile(file, briefMarkdown(''));
-  await runBriefCommand(root, 'graphyard-master', ['set', file, 'the', 'standing', 'brief'], deps);
+  await runBriefCommand(root, 'mainworks-master', ['set', file, 'the', 'standing', 'brief'], deps);
   const memory = await readProjectMemory(root);
-  recordMasterLesson(memory, { id: randomUUID(), text: 'Read the gate record before filing a batch item', by: 'graphyard-master', at: new Date().toISOString(), forWorkers: true });
+  recordMasterLesson(memory, { id: randomUUID(), text: 'Read the gate record before filing a batch item', by: 'mainworks-master', at: new Date().toISOString(), forWorkers: true });
 
   const request = masterRequest(config, 'Handover: continue from master status.', memory);
-  assert.match(request, /Product brief for this install \(updated [^)]+ by graphyard-master\): ## Problem/, 'the launch prompt carries the whole brief');
+  assert.match(request, /Product brief for this install \(updated [^)]+ by mainworks-master\): ## Problem/, 'the launch prompt carries the whole brief');
   assert.ok(request.indexOf('Product brief for this install') < request.indexOf('Master lessons, your own recorded experience'), 'the brief comes before the lessons');
   assert.ok(request.indexOf('Master lessons') < request.indexOf('Handover: continue'), 'the lessons still come before the task handover');
   assert.ok(request.indexOf('Product brief') < request.indexOf('Handover: continue'), 'the brief comes before the task handover');
 
-  const worker = workerPrompt({ cliPath: '/bin/graphyard.mjs' }, { key: 'GY-9', title: 'Any item' }, { principal: 'graphyard-worker-1' }, 1, null, memory);
+  const worker = workerPrompt({ cliPath: '/bin/mainworks.mjs' }, { key: 'GY-9', title: 'Any item' }, { principal: 'mainworks-worker-1' }, 1, null, memory);
   assert.match(worker, /Product brief — Problem: /);
   assert.match(worker, /Users: /);
   assert.match(worker, /What success looks like: /);
   assert.ok(!worker.includes('Current bets'), 'a worker judges for the user; the bets stay with the master');
   assert.ok(!worker.includes('Which signal moves first'), 'nor the open questions');
 
-  const reviewer = reviewPrompt({ repository: 'owner/project', cliPath: '/bin/graphyard.mjs' }, { key: 'GY-9', pr: 9, sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), policyRevision: 1 }, undefined, undefined, undefined, undefined, undefined, null, memory);
+  const reviewer = reviewPrompt({ repository: 'owner/project', cliPath: '/bin/mainworks.mjs' }, { key: 'GY-9', pr: 9, sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), policyRevision: 1 }, undefined, undefined, undefined, undefined, undefined, null, memory);
   assert.match(reviewer, /Product brief — Problem: /, 'a reviewer judges the work against the same product');
   assert.ok(!reviewer.includes('Current bets'), 'the bets stay with the master');
 
-  const producer = workerPrompt({ cliPath: '/bin/graphyard.mjs' }, { key: 'GY-9', title: 'Any item' }, { principal: 'graphyard-worker-1' }, 1, null, { ...memory, brief: null });
+  const producer = workerPrompt({ cliPath: '/bin/mainworks.mjs' }, { key: 'GY-9', title: 'Any item' }, { principal: 'mainworks-worker-1' }, 1, null, { ...memory, brief: null });
   assert.ok(!producer.includes('Product brief —'), 'a memory without a brief changes no prompt');
 });
 
 let url: string;
 const admin: Principal = { id: 'operator', role: 'admin', sessionKind: 'human' };
 const worker: Principal = { id: 'implementer', role: 'worker', sessionKind: 'ai' };
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator', sessionKind: 'ai' };
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator', sessionKind: 'ai' };
 const principals = [admin, worker, coordinator];
 const tokens = new Map(principals.map(p => [p.id, `${p.id}-${'t'.repeat(32)}`]));
 
@@ -135,7 +135,7 @@ test('e2e:product-brief — the control plane serves the mirrored brief and the 
   const call = (actor: Principal, method: string, body?: unknown) => api(url, tokens.get(actor.id)!, 'product-brief', { method, body });
   assert.deepEqual(await call(admin, 'GET'), { status: 200, body: { brief: null } }, 'no brief yet is an honest empty page');
 
-  const brief = { markdown: briefMarkdown(''), updatedAt: '2026-11-13T08:00:00Z', by: 'graphyard-master', why: 'the standing brief', history: [{ at: '2026-11-13T08:00:00Z', by: 'graphyard-master', why: 'the standing brief', words: 80 }] };
+  const brief = { markdown: briefMarkdown(''), updatedAt: '2026-11-13T08:00:00Z', by: 'mainworks-master', why: 'the standing brief', history: [{ at: '2026-11-13T08:00:00Z', by: 'mainworks-master', why: 'the standing brief', words: 80 }] };
   const published = await call(coordinator, 'POST', brief);
   assert.equal(published.status, 200, JSON.stringify(published.body));
   const read = await call(admin, 'GET');
@@ -160,8 +160,8 @@ test('e2e:product-brief — the CLI publishes through the control-plane route th
   const root = await temporaryDirectory('product-brief-publish');
   const file = join(root, 'brief.md');
   await writeFile(file, briefMarkdown(''));
-  await runBriefCommand(root, 'graphyard-master', ['set', file, 'through', 'the', 'route'], {
-    status: async () => ({ actor: { id: 'graphyard-master', role: 'coordinator' } }),
+  await runBriefCommand(root, 'mainworks-master', ['set', file, 'through', 'the', 'route'], {
+    status: async () => ({ actor: { id: 'mainworks-master', role: 'coordinator' } }),
     publish: async (published: unknown) => { assert.equal((await api(url, tokens.get(coordinator.id)!, 'product-brief', { body: published })).status, 200); },
   });
   const read = (await api(url, tokens.get(admin.id)!, 'product-brief')).body as { brief: { markdown: string } };

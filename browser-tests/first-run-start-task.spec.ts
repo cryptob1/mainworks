@@ -131,7 +131,7 @@ test('e2e:first-run-start-task — step 3 starts the first task from a small iss
 
     // The Builder is dispatched: the stub Builder claims it, as the loop's dispatch does, and its session runs.
     const claimed = await api(`work/${task.id}/claim`, workerToken, {});
-    const branch = `graphyard/${task.key.toLowerCase()}-1`;
+    const branch = `mainworks/${task.key.toLowerCase()}-1`;
     await api(`work/${task.id}/workspace`, workerToken, { epoch: claimed.epoch, host: 'build-host', path: `/tmp/${task.key}`, branch });
     await api(`work/${task.id}/session`, workerToken, { id: `builder-stub:${claimed.epoch}`, kind: 'implementation', epoch: claimed.epoch, runtime: 'claude', host: 'build-host', transcript: `run:${randomUUID()}`, subject: task.key, state: 'running' });
 

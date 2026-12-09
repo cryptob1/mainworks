@@ -109,7 +109,7 @@ export function testArgv(manager: PackageManager, packages: readonly string[] | 
 }
 
 /**
- * GY-4247: the build command graphyard.json declares in `delivery.mergeGate.preMerge` (a check named
+ * GY-4247: the build command mainworks.json declares in `delivery.mergeGate.preMerge` (a check named
  * `build` or `compile`), or null when none is declared. In a pnpm checkout, a leading `pnpm` runs
  * through `pnpm(manager.version, ...)` so no global pnpm binary is required.
  */

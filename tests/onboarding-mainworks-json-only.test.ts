@@ -1,3 +1,4 @@
+import { oldRepositoryConfigName } from '../bin/legacy-names.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -11,7 +12,7 @@ import { runTrialE2eCases } from '../src/merge-writer/e2e-trial.js';
 import { withEnv } from './helpers/env.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
-async function onboardingFixture(label: string, initialDeclaration: 'mainworks.json' | 'graphyard.json') {
+async function onboardingFixture(label: string, initialDeclaration: string) {
   const root = await temporaryDirectory(`onboarding-${label}`);
   const origin = await temporaryDirectory(`onboarding-${label}-origin`);
   const home = await temporaryDirectory(`onboarding-${label}-home`);
@@ -32,8 +33,8 @@ async function onboardingFixture(label: string, initialDeclaration: 'mainworks.j
   return { root, origin, configHome, git, run };
 }
 
-async function runOnboardingFlow(declaration: 'mainworks.json' | 'graphyard.json') {
-  const other = declaration === 'mainworks.json' ? 'graphyard.json' : 'mainworks.json';
+async function runOnboardingFlow(declaration: string) {
+  const other = declaration === 'mainworks.json' ? oldRepositoryConfigName : 'mainworks.json';
   const { root, origin, configHome, git, run } = await onboardingFixture(declaration.replace('.json', ''), declaration);
 
   // 1. init --scan --apply (scanProposal + applyProposal)
@@ -51,7 +52,7 @@ async function runOnboardingFlow(declaration: 'mainworks.json' | 'graphyard.json
   assert.equal(isPlaceholderServe(parsed.e2e?.serve), true);
 
   // 2. mainworks up's publishOnboarding
-  const published = await withEnv({ GRAPHYARD_CONFIG_HOME: configHome }, () =>
+  const published = await withEnv({ MAINWORKS_CONFIG_HOME: configHome }, () =>
     publishOnboarding(root, `owner/fixture-${declaration.replace('.json', '')}`, run));
   assert.ok(published?.commit, 'publishOnboarding created an onboarding commit');
   assert.match(git('ls-remote', origin, `refs/heads/${onboardingBranch}`), new RegExp(published.commit));
@@ -83,11 +84,11 @@ async function runOnboardingFlow(declaration: 'mainworks.json' | 'graphyard.json
   assert.ok(request.criteria[0]!.text.includes(declaration), `AC-1 names ${declaration}`);
 }
 
-test('unit:onboarding-mainworks-json-only — onboarding works end to end with only mainworks.json and with only graphyard.json', async () => {
+test('unit:onboarding-mainworks-json-only — onboarding works end to end with only mainworks.json and with only the earlier declaration name', async () => {
   await runOnboardingFlow('mainworks.json');
-  await runOnboardingFlow('graphyard.json');
+  await runOnboardingFlow(oldRepositoryConfigName);
 
   // Legacy placeholder serve command already committed in existing repositories is still recognized.
-  const legacyCommand = `node -e "require('http').createServer((request,response)=>{response.setHeader('content-type','application/json');response.end(require('fs').readFileSync('graphyard.json'))}).listen(43911,'127.0.0.1')"`;
+  const legacyCommand = `node -e "require('http').createServer((request,response)=>{response.setHeader('content-type','application/json');response.end(require('fs').readFileSync('${oldRepositoryConfigName}'))}).listen(43911,'127.0.0.1')"`;
   assert.equal(isPlaceholderServe({ command: legacyCommand }), true, 'legacy placeholder serve remains recognized');
 });

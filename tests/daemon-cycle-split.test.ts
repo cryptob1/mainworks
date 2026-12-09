@@ -54,7 +54,7 @@ const steps = ['snapshot', 'close', 'dispatch', 'merge writer', 'persist'];
 const done = (state: DaemonState, kind: DaemonAction['kind']) => Object.values(state.actions).filter(action => action.kind === kind && action.state === 'done').map(action => action.detail);
 
 test('unit:daemon-cycle-split — one cycle closes the ended session, dispatches the claimable item and launches the absent Lead through the extracted steps; the next wakes the visible Lead on its heartbeat; a failed launch is recorded and retried, never thrown', async () => {
-  const config = loopConfig({ cliPath: '/bin/graphyard', workers: [worker] });
+  const config = loopConfig({ cliPath: '/bin/mainworks', workers: [worker] });
   const work: Work[] = [item({ key: 'GY-1', title: 'Claimable' }), delivered()];
   const closed: string[] = [], dispatched: string[] = [], recorded: { key: string; id: string; state: string | undefined }[] = [], handovers: string[] = [], wakes: { target: string; text: string }[] = [], lines: string[] = [];
   let visible: { name: string; pane_id: string; agent_status: string }[] = [], launchError: Error | null = null, now = start, persisted: DaemonState | null = null;
@@ -129,7 +129,7 @@ test('unit:daemon-cycle-split — one cycle closes the ended session, dispatches
 });
 
 test('unit:daemon-cycle-split — each person\'s dispatch scope runs the extracted dispatch and Lead-session steps under its own master key and state', async () => {
-  const config = loopConfig({ cliPath: '/bin/graphyard', workers: [worker], people: ['alice'] });
+  const config = loopConfig({ cliPath: '/bin/mainworks', workers: [worker], people: ['alice'] });
   const work: Work[] = [item({ key: 'GY-7', title: 'Alice\'s item', owner: 'alice' })];
   const handovers = new Map<string, string>(), woken: string[] = [], dispatched: string[] = [];
   let now = start;

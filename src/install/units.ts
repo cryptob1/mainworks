@@ -1,14 +1,15 @@
+import { oldLoopUnit, oldExecutorUnit, installedMasterUnit, installedUnitPrefix } from "../../bin/legacy-names.mjs";
 import { underTestRunner } from '../runtime-environment.js';
 // Concern: the systemd unit names one installation owns on a host (GY-1441).
 //
 // A host may run several installations side by side — a production coordinator and a pilot from a
-// fresh clone. A fixed unit name (`graphyard-master.service`, `graphyard-executor@.service`) made
+// fresh clone. A fixed unit name (`mainworks-master.service`, `mainworks-executor@.service`) made
 // the second install's setup rewrite and restart the first's loop and executors. Every unit an
 // install writes is therefore named for that install (its repository slug), and the names it chose
 // are recorded beside its master configuration, so every reader — the loop's self-upgrade, the
 // host-supervision step, status, the master's harness — names the same units. A host whose single
 // install predates this keeps its legacy names through a recorded alias: the record says the
-// install owns `graphyard-master.service`, so nothing about a working host changes.
+// install owns `mainworks-master.service`, so nothing about a working host changes.
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
@@ -18,11 +19,11 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { stateDirectory, unitPrefix, type UnitPrefix } from './layout.js';
 
-export const legacyLoopUnit = 'graphyard-master.service';
+export const legacyLoopUnit = oldLoopUnit;
 /** The legacy executor unit's file name, read from the host to tell whose the legacy alias is (GY-1452); no unit is templated from it. */
-export const legacyExecutorUnit = 'graphyard-executor@.service';
-/** Where an install records the units it owns; local and ignored, like every file under `.graphyard/`. */
-export const installUnitsFile = '.graphyard/units.json';
+export const legacyExecutorUnit = oldExecutorUnit;
+/** Where an install records the units it owns; local and ignored, like every file under `.mainworks/`. */
+export const installUnitsFile = '.mainworks/units.json';
 /** GY-3711: the record's path in ROOT's own state directory (`.mainworks` for a fresh install). */
 export const installUnitsPath = (root: string) => resolve(stateDirectory(root), 'units.json');
 
@@ -32,7 +33,7 @@ const recordSchema = z.object({
   version: z.literal(1),
   /** The install slug the names derive from; null for the legacy alias. */
   slug: z.string().regex(/^[a-z0-9][a-z0-9-]*$/).max(80).nullable(),
-  master: z.string().regex(/^(?:graphyard|mainworks)-master[A-Za-z0-9@._-]*\.service$/),
+  master: z.string().regex(installedMasterUnit),
   /** True when the install kept the pre-GY-1441 names because its units already ran this checkout. */
   alias: z.boolean(),
 });
@@ -53,14 +54,14 @@ export function installSlug(repository: string) {
   return `${plain.slice(0, 71).replace(/-+$/, '')}-${hash}`;
 }
 /** The names a new install of REPOSITORY writes: `PREFIX-master-OWNER-NAME.service`; PREFIX is `mainworks` for a fresh install (GY-3711). */
-export function perInstallUnits(repository: string, prefix: UnitPrefix = 'graphyard'): InstallUnits {
+export function perInstallUnits(repository: string, prefix: UnitPrefix = 'mainworks'): InstallUnits {
   const slug = installSlug(repository);
   return { version: 1, slug, master: `${prefix}-master-${slug}.service`, alias: false };
 }
 export const legacyInstallUnits: InstallUnits = { version: 1, slug: null, master: legacyLoopUnit, alias: true };
 
-/** The install's deploy unit (GY-2877), named beside its loop unit: `graphyard-deploy.service` for the legacy alias, `graphyard-deploy-OWNER-NAME.service` otherwise. */
-export const deployUnitOf = (units: Pick<InstallUnits, 'master'>) => units.master.replace(/^(graphyard|mainworks)-master/, '$1-deploy');
+/** The install's deploy unit (GY-2877), named beside its loop unit: `mainworks-deploy.service` for the legacy alias, `mainworks-deploy-OWNER-NAME.service` otherwise. */
+export const deployUnitOf = (units: Pick<InstallUnits, 'master'>) => units.master.replace(installedUnitPrefix, '$1-deploy');
 
 /** The command that records an install's own units in its checkout: `master init` resolves and writes them. */
 export const initialiseUnitsCommand = 'mainworks master init';
@@ -84,7 +85,7 @@ export function legacyUnitFiles(unitDirectory = userUnitDirectory()): LegacyUnit
 }
 
 /**
- * GY-3519: every install checkout registered as a master loop unit on this host (`graphyard-master*.service`).
+ * GY-3519: every install checkout registered as a master loop unit on this host (`mainworks-master*.service`).
  * Under the test runner only a directory under the system temporary directory is read, so tests never touch the operator's units.
  */
 export function hostInstallCheckouts(unitDirectory = userUnitDirectory(), home = homedir()): string[] {
@@ -94,7 +95,7 @@ export function hostInstallCheckouts(unitDirectory = userUnitDirectory(), home =
   try { entries = readdirSync(unitDirectory); } catch { return []; }
   const seen = new Set<string>(), checkouts: string[] = [];
   for (const name of entries) {
-    if (!/^(?:graphyard|mainworks)-master[A-Za-z0-9@._-]*\.service$/.test(name)) continue;
+    if (!installedMasterUnit.test(name)) continue;
     let text: string;
     try { text = readFileSync(join(unitDirectory, name), 'utf8'); } catch { continue; }
     const directory = unitCheckout(text, home).workingDirectory;
@@ -195,7 +196,7 @@ export function unitCheckout(text: string, home = homedir()) {
 }
 
 /** This package's own executor script, which a unit for a repository without one runs. */
-const packageExecutorScript = fileURLToPath(new URL('../../scripts/graphyard-executor.mjs', import.meta.url));
+const packageExecutorScript = fileURLToPath(new URL('../../scripts/mainworks-executor.mjs', import.meta.url));
 /**
  * Whether the unit TEXT (read from this machine or a host) belongs to the checkout ROOT: its
  * WorkingDirectory is ROOT, and its ExecStart names no script outside ROOT's own `scripts/` or `bin/`.
@@ -208,7 +209,7 @@ export function foreignUnitText(text: string, root: string, home = homedir()): s
   // GY-1880: the line is worded by systemd's quoting rules, so a script path holding whitespace that
   // a unit spells quoted reads back as exactly its checkout instead of dissolving into fragments no
   // reader can name (the old bare split read such a unit as this checkout's own).
-  const script = execStart ? systemdCommandLineWords(execStart).find(part => /\/scripts\/graphyard-executor\.mjs$/.test(part)) : undefined;
+  const script = execStart ? systemdCommandLineWords(execStart).find(part => /\/scripts\/mainworks-executor\.mjs$/.test(part)) : undefined;
   // A unit an older install wrote to run this package's executor script, working in ROOT, is ROOT's.
   const packaged = workingDirectory && script && canonical(script) === canonical(packageExecutorScript);
   if (script && !packaged && canonical(dirname(dirname(script))) !== own) return dirname(dirname(script));

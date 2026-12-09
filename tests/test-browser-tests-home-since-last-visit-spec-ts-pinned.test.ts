@@ -27,7 +27,7 @@ test('unit:test-browser-tests-home-since-last-visit-spec-ts-pinned — home-sinc
 // from status.live.waiting (['GY-5']). Run the real browser spec to pin the fix.
 test('unit:test-browser-tests-home-since-last-visit-spec-ts-pinned — home-since-last-visit passes with serving-release live-verified count', async () => {
   await ensureDashboardBuilt(process.cwd());
-  const environment = { ...process.env, GRAPHYARD_BROWSER_DIST: resolve('dist') };
+  const environment = { ...process.env, MAINWORKS_BROWSER_DIST: resolve('dist') };
   const suite = await runTests({
     browser: true,
     args: ['browser-tests/home-since-last-visit.spec.ts', '--workers=1', '--reporter=line'],

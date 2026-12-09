@@ -31,7 +31,7 @@ function createSampleMemory(): ProjectMemory {
     key: 'GY-1001',
     kind: 'scope',
     text: 'Widen scope for auth helpers in src/auth.ts',
-    by: 'graphyard-approver',
+    by: 'mainworks-approver',
     at: '2026-10-02T10:00:00Z',
   });
   recordNoteInMemory(memory, {
@@ -47,7 +47,7 @@ function createSampleMemory(): ProjectMemory {
     key: 'GY-1003',
     kind: 'attest',
     text: 'Attest mechanical proof criteria pass',
-    by: 'graphyard-approver',
+    by: 'mainworks-approver',
     at: '2026-10-02T11:30:00Z',
   });
 
@@ -83,14 +83,14 @@ test('unit:session-request-carries-project-memory — worker request carries rol
   const digest = projectMemoryDigest(memory, 'worker', { baseSha });
 
   assert.ok(digest.includes('Shared project memory:'));
-  assert.ok(digest.includes('GY-1001 (scope): Widen scope for auth helpers in src/auth.ts [by graphyard-approver]'));
+  assert.ok(digest.includes('GY-1001 (scope): Widen scope for auth helpers in src/auth.ts [by mainworks-approver]'));
   assert.ok(digest.includes('GY-1000 (1111111111): src/auth.ts, tests/auth.test.ts'));
   assert.ok(docsWords(digest) <= projectMemoryWordBudget);
 
   const request = workerPrompt(
-    { cliPath: '/bin/graphyard.mjs' },
+    { cliPath: '/bin/mainworks.mjs' },
     { key: 'GY-1125', title: 'Project memory' },
-    { principal: 'graphyard-claude-2' },
+    { principal: 'mainworks-claude-2' },
     1,
     null,
     memory,
@@ -157,13 +157,13 @@ test('unit:session-request-carries-project-memory — producer request carries r
   const digest = projectMemoryDigest(memory, 'producer', { baseSha });
 
   assert.ok(digest.includes('Shared project memory:'));
-  assert.ok(digest.includes('GY-1003 (attest): Attest mechanical proof criteria pass [by graphyard-approver]'));
+  assert.ok(digest.includes('GY-1003 (attest): Attest mechanical proof criteria pass [by mainworks-approver]'));
   assert.ok(docsWords(digest) <= projectMemoryWordBudget);
 
   const request = producerPrompt(
-    { repository: 'owner/project', cliPath: '/bin/graphyard.mjs' },
+    { repository: 'owner/project', cliPath: '/bin/mainworks.mjs' },
     { key: 'GY-1125', pr: 1125, sha: 'abcdef1234567890abcdef1234567890abcdef12', baseSha, policyRevision: 1, group: 'unit', proofs: ['unit:session-request-carries-project-memory'] },
-    { principal: 'graphyard-producer' },
+    { principal: 'mainworks-producer' },
     undefined,
     memory
   );
@@ -265,7 +265,7 @@ test('unit:session-request-carries-project-memory — an unanswered human reques
   assert.equal(memory.changes.length, 0, 'Unmerged items must not be recorded');
 });
 
-test('unit:session-request-carries-project-memory — file persistence round-trips to .graphyard/project-memory.json', async () => {
+test('unit:session-request-carries-project-memory — file persistence round-trips to .mainworks/project-memory.json', async () => {
   const dir = await temporaryDirectory('persistence');
   const memory = createSampleMemory();
   await writeProjectMemory(dir, memory);

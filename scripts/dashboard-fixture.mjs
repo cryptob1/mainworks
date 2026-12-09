@@ -25,7 +25,7 @@ function gates(reasons, criteria) {
   });
 }
 function observation(pr, headSha, when, { reviews = [], merged = false, opened = when - 2 * hour } = {}) {
-  return { candidate: { sha: headSha, baseSha: base, pr, branch: `graphyard/pr-${pr}`, author: 'worker', createdAt: at(opened) },
+  return { candidate: { sha: headSha, baseSha: base, pr, branch: `mainworks/pr-${pr}`, author: 'worker', createdAt: at(opened) },
     checks: [{ name: 'test', result: 'success', appId: 1 }, { name: 'typecheck', result: 'success', appId: 1 }], reviews, protected: true, mergeable: true,
     merged, mergeSha: merged ? sha(String(pr % 10)) : null, mergedAt: merged ? at(when) : null, files: ['src/app.ts'], scopeFiles: [], at: at(Math.min(when, -minute)) };
 }
@@ -41,7 +41,7 @@ function item(n, title, fields) {
 }
 const passedEvidence = (proof, headSha, when) => ({ id: `evidence-${proof}`, proof, sha: headSha, baseSha: base, policyRevision: 1, producer: 'ci', trusted: true, result: 'pass', executed: 8, skipped: 0, at: at(when) });
 const assigned = (owner, displayName, epoch, expires) => ({ lease: { owner, epoch, expiresAt: at(expires) }, lastAssignment: { owner, epoch, displayName, runtime: 'Claude', claimedAt: at(expires - 30 * minute) }, epoch });
-const workspace = (owner, epoch, n) => [{ host: 'build-1', path: `/work/gy-${n}-${epoch}`, branch: `graphyard/gy-${n}-${epoch}`, epoch, owner }];
+const workspace = (owner, epoch, n) => [{ host: 'build-1', path: `/work/gy-${n}-${epoch}`, branch: `mainworks/gy-${n}-${epoch}`, epoch, owner }];
 
 function shipped(n, title, pr, when) {
   const headSha = sha(String.fromCharCode(96 + (n % 26)));
@@ -147,7 +147,7 @@ export const unexplainedWords = html => readableWords(html).filter(entry => !ent
 
 async function main() {
   const [{ createServer }, { readFile }, { extname, join, resolve }, { mkdir }, { chromium }] = await Promise.all([import('node:http'), import('node:fs/promises'), import('node:path'), import('node:fs/promises'), import('@playwright/test')]);
-  const out = resolve(process.argv[2] ?? '.graphyard/screenshots/dashboard-fixture');
+  const out = resolve(process.argv[2] ?? '.mainworks/screenshots/dashboard-fixture');
   const dist = resolve('dist');
   const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png' };
   const server = createServer(async (request, response) => {

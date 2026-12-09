@@ -72,7 +72,7 @@ test('unit:forced-update-counts-from-last-update — updateWait measures the 4-h
     null,
     'hotfix still applies at once while busy',
   );
-  await mkdir(join(root, '.graphyard'), { recursive: true });
+  await mkdir(join(root, '.mainworks'), { recursive: true });
   await writeFile(nowFile, new Date().toISOString());
   assert.equal(
     await updateWait(sha('6'), sha('0'), { busy: async () => 'a review is running', hotfix: async () => false }, baseControl(), nowFile),
@@ -147,7 +147,7 @@ test('unit:forced-update-counts-from-last-update — two failed restarts keep up
     url: 'http://127.0.0.1:5', repository: 'owner/consumer', credentialFile: join(root, 'coordinator.token'),
     hostId: 'test-host', baseBranch: 'main', workers: [], run: { intervalSeconds: 30 },
   } as unknown as MasterConfig;
-  await mkdir(join(root, '.graphyard'), { recursive: true });
+  await mkdir(join(root, '.mainworks'), { recursive: true });
   await writeFile(daemonStatePath(config), JSON.stringify(emptyDaemonState(config)));
   const status = () => masterStatusReport(root, config, async () => ({ work: [], now: new Date().toISOString() }), async () => `${sha('1')}\n`);
 

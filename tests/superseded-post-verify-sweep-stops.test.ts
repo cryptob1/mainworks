@@ -36,7 +36,7 @@ function world(checkout: string, answer: (request: TrialRunRequest) => MergeTria
     fetch: async () => { git(checkout, 'fetch', '-q', 'origin', 'main'); return git(checkout, 'rev-parse', 'origin/main'); },
     git: async (args, extra) => execFileSync('git', ['-C', checkout, ...args], { env: { ...env, ...extra }, encoding: 'utf8' }),
     launchTrialRun: request => {
-      const launch: (typeof launches)[number] = { request, directory: join(checkout, '.graphyard', 'trial-runs', `run-${launches.length + 1}`), cancelled: false };
+      const launch: (typeof launches)[number] = { request, directory: join(checkout, '.mainworks', 'trial-runs', `run-${launches.length + 1}`), cancelled: false };
       launches.push(launch);
       const answered = answer(request);
       if (answered) results.set(launch.directory, answered);
@@ -63,7 +63,7 @@ function world(checkout: string, answer: (request: TrialRunRequest) => MergeTria
 
 async function repo(label: string) {
   const { root: checkout, head: swept } = await gitRepo({ label, origin: true, files: {
-    'graphyard.json': JSON.stringify({ gate: { core: [] } }),
+    'mainworks.json': JSON.stringify({ gate: { core: [] } }),
     'e2e/cases/smoke.json': JSON.stringify({ id: 'smoke', steps: [] }),
     'tests/a.test.ts': 'export const ok = true;\n',
   } });

@@ -11,7 +11,7 @@ import { gitRepo } from './helpers/git-repo.js';
 
 async function fixture(insideCheckout = false) {
   // Outside /tmp, which the production wrapper replaces with private scratch.
-  const parent = resolve('.graphyard');
+  const parent = resolve('.mainworks');
   mkdirSync(parent, { recursive: true });
   const base = realpathSync(await temporaryDirectory('symlinked-agent-home', parent));
   const { root } = await gitRepo({ root: join(base, 'repo'), files: { 'tracked': 'protected' } });

@@ -10,7 +10,7 @@ import { flowReport } from '../flow';
 import { evidenceProves } from '../../src/model/mechanical-proofs';
 import { postDeployProof, postDeployProofPrefix } from '../../src/model/post-merge-proofs';
 import { releaseView, verifiedLive, type ReleaseView } from '../../src/model/release';
-import { goalAnchor, goalItems, goalReviewLine, goalReviewOn } from '../../src/model/goal-review';
+import { goalAnchor, goalEvidence, goalItems, goalReviewLine, goalReviewOn, goalReviewStands } from '../../src/model/goal-review';
 import { seamLines } from '../../src/model/goal-seam';
 import { EmptyState, MoreDetails, PageHeader } from '../components/page-layout';
 import StatusBadge from '../components/status-badge';
@@ -75,7 +75,8 @@ const namedChecks = 3;
  * on the current head, else pending. Every other goal is read by its items' delivery (`deliveryCheck`),
  * so Met means the same for each: every item is live and each post-deploy check passed. Verified live is
  * the separate delivery fact. GY-5427: and Met only once a passing goal review ran after the outcome last
- * changed (`line`, the goal's review line, reads Delivered); else Failing on its shortfalls, or Not yet reviewed.
+ * changed and named a reading taken after the last item went live (GY-5430; `line`, the goal's review line, reads
+ * Delivered); else Failing on its shortfalls, or Not yet reviewed.
  */
 export function outcomeCheck(items: Work[], target: string | null, release: ReleaseView, line: string | null): string {
   const wanted = target?.trim().toLowerCase();
@@ -214,6 +215,7 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
     return () => { active = false; clearTimeout(again); };
   }, [api]);
   const line = goalReviewLine(work, goal, release), reviewed = goalReviewOn(work, goal);
+  const evidence = goalEvidence(work, goal);
   // GY-5538: a flow outcome renders its own verdict and what sent work back; every other target is read by its items' delivery.
   const measured = flowOutcome(target, flow);
   const outcome = outcomeCheck(items, target, release, line);
@@ -230,11 +232,12 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
         <dt>Target</dt><dd>{target ?? 'Not set'}</dd>
         <dt>Verified live</dt><dd data-fact="verified">{tally.verifiedLive ?? 0} of {tally.total} changes</dd>
         {measured ? <FlowOutcomeCheck outcome={measured}/> : <><dt>Outcome check</dt><dd data-fact="outcome">{outcome}</dd></>}
+        {evidence && <dd className="goal-evidence muted" data-fact="outcome-evidence" title={evidence.reading}>Read {formatAge(evidence.at, now)} ago: {evidence.reading}</dd>}
       </dl>
     </section>
     {seam && <GoalSeam seam={seam}/>}
     {reference && <ReferencePanel goal={goal} reference={reference} admin={status?.actor?.role === 'admin'} now={now} api={api} onDecided={setReference}/>}
-    {(reviewed ?? first) && (reviewed?.goalReview || line) && <GoalReviewPanel dashboard={{ ...dashboard, work }} carrier={(reviewed ?? first)!} line={line}/>}
+    {(reviewed ?? first) && (reviewed?.goalReview || line) && <GoalReviewPanel dashboard={{ ...dashboard, work }} carrier={(reviewed ?? first)!} line={line} stands={goalReviewStands(work, goal)}/>}
     <section className="panel goal-rows" aria-label="Milestone items"><ul>{listed.map(w => {
       const since = Date.parse(w.stageEnteredAt ?? w.updatedAt);
       return <li key={w.id}><button type="button" className="goal-row" data-item={w.key} onClick={() => setSelected(w.id)}>
@@ -244,7 +247,10 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
       {ordered.length > preview && <button type="button" className="text-button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Show fewer' : `Show ${ordered.length - preview} more`}</button>}
       <button type="button" className="text-button" onClick={openInWork}>Open in Work ›</button>
     </section>
-    <MoreDetails summary="Details"><p>{first && `Filed as ${first.key} · `}{listed.length} of {tally.total} items listed</p></MoreDetails>
+    <MoreDetails summary="Details">
+      <p>{first && `Filed as ${first.key} · `}{listed.length} of {tally.total} items listed</p>
+      {evidence && <p data-fact="outcome-reading">Outcome reading, taken {evidence.at}{evidence.served && ` on build ${evidence.served.slice(0, 12)}`}: {evidence.reading}</p>}
+    </MoreDetails>
   </>;
 }
 
@@ -289,12 +295,13 @@ function ReferencePanel({ goal, reference, admin, now, api, onDecided }: { goal:
 }
 
 /** GY-5104: the goal review on the live install — its verdict, the screenshots it took and each shortfall with the item it filed; `carrier` is the item keeping it. */
-function GoalReviewPanel({ dashboard, carrier, line }: { dashboard: Dashboard; carrier: Work; line: string | null }) {
+function GoalReviewPanel({ dashboard, carrier, line, stands }: { dashboard: Dashboard; carrier: Work; line: string | null; stands: boolean }) {
   const { token, work, setSelected, observedAt, status } = dashboard;
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   const review = carrier.goalReview;
   const found = review?.shortfalls.length ?? 0;
-  const earlier = line === 'Not yet reviewed';
+  // GY-5427: a review of an earlier outcome; GY-5430: or one that named no reading taken since the last item went live.
+  const earlier = line === 'Not yet reviewed' && !stands, unread = line === 'Not yet reviewed' && stands;
   const findings = <>
     {review && found > 0 && <ul className="goal-shortfalls">{review.shortfalls.map((shortfall, index) => { const filed = shortfall.key ? work.find(w => w.key === shortfall.key) : undefined;
       return <li key={`${index}:${shortfall.text}`}>
@@ -307,7 +314,7 @@ function GoalReviewPanel({ dashboard, carrier, line }: { dashboard: Dashboard; c
   // GY-5427: a review of an earlier outcome stands for none; its findings fold into Details.
   return <section className="panel goal-review" aria-label="Milestone review">
     <h2>Milestone review</h2>
-    <p data-fact="goal-review">{line === 'Milestone review could not run' ? 'Milestone review could not run · it runs again within the hour' : earlier ? 'Its last review judged an earlier outcome' : line ?? (!found ? 'Reviewed again once every item is live' : `${found} shortfall${found === 1 ? '' : 's'} found; ${found === 1 ? 'its item is' : 'their items are'} open`)}</p>
+    <p data-fact="goal-review">{line === 'Milestone review could not run' ? 'Milestone review could not run · it runs again within the hour' : earlier ? 'Its last review judged an earlier outcome' : unread ? 'Its last review named no reading taken since the last change went live' : line ?? (!found ? 'Reviewed again once every item is live' : `${found} shortfall${found === 1 ? '' : 's'} found; ${found === 1 ? 'its item is' : 'their items are'} open`)}</p>
     {review?.state === 'could-not-run' && review.reason && <MoreDetails summary="Why it could not run"><p className="mono">{review.reason}</p></MoreDetails>}
     {earlier ? (found > 0 || !!review?.screenshots.length) && <MoreDetails summary="Review of the earlier outcome">{findings}</MoreDetails> : findings}
   </section>;

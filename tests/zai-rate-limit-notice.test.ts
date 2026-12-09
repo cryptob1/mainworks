@@ -49,7 +49,7 @@ test('unit:zai-rate-limit-is-a-limit-notice — Z.AI\'s 429 "Rate limit reached"
   // selection fails over to the healthy account and refuses the held one outright.
   const { directory: root, credentialFile } = await loopConfigWithToken('zai-rate-limit', {}, 't'.repeat(40));
   const worker = { name: 'builder', principal: 'worker-a', agentName: 'agent-builder', mode: 'launch', kind: 'claude', credentialFile: join(root, 'builder.token') } as unknown as WorkerProfile;
-  const config = loopConfig({ credentialFile, cliPath: 'graphyard', githubAppId: 1, masterAgentName: 'gy-master', workers: [worker] });
+  const config = loopConfig({ credentialFile, cliPath: 'mainworks', githubAppId: 1, masterAgentName: 'gy-master', workers: [worker] });
   let clock = now;
   const fleet = await zaiRegistry('machine-a', ['pi-a', 'pi-b'], join(root, 'fleet-logins'), () => clock);
   const probe = (client: FleetClient) => ({ registry: client, quota: false, cacheMs: 0, now: () => clock, work: 'GY-31', smoke: async () => ({ ok: true, error: null }) });

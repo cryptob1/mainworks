@@ -13,7 +13,7 @@ const close = (server: Server) => new Promise<void>(done => server.close(() => d
 
 test('unit:keyring-probe-backoff — while the user manager stays unreachable, confined launches probe it once per doubling window, not once per launch (GY-1206)', async () => {
   const base = await temporaryDirectory('keyring-probe-backoff');
-  const endpoint = join(base, 'graphyard-secrets-bus');
+  const endpoint = join(base, 'mainworks-secrets-bus');
   let server = await listen(endpoint);
   try {
     let clock = 0, probes = 0;
@@ -82,7 +82,7 @@ test('unit:keyring-probe-backoff — while the user manager stays unreachable, c
 });
 
 test('unit:secrets-bus-filter-part-of-socket — stopping the endpoint socket stops the filtering proxy with it (GY-1206)', () => {
-  const filter = readFileSync(join(root, 'deploy/systemd/graphyard-secrets-bus-filter.service'), 'utf8');
+  const filter = readFileSync(join(root, 'deploy/systemd/mainworks-secrets-bus-filter.service'), 'utf8');
   const unit = filter.slice(filter.indexOf('[Unit]'), filter.indexOf('[Service]'));
-  assert.match(unit, /^PartOf=graphyard-secrets-bus\.socket$/m, 'the filter unit is part of the socket unit');
+  assert.match(unit, /^PartOf=mainworks-secrets-bus\.socket$/m, 'the filter unit is part of the socket unit');
 });

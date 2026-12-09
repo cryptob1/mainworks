@@ -29,7 +29,7 @@ export function regenerateGenerated(cwd: string, manifest: GeneratedManifest) {
 /**
  * Mainworks's own repository renders the AGENTS.md worker block with the templates the merged
  * tree carries, so the result matches what its drift test expects; any other repository, and a
- * tree whose sources will not load, use the templates this CLI ships. A graphyard-master block an
+ * tree whose sources will not load, use the templates this CLI ships. A mainworks-master block an
  * earlier master init wrote is dropped, not rendered: the master reads it from master guide.
  */
 export const agentsTemplateSources = ['src/repository-setup.ts', 'src/master.ts'];

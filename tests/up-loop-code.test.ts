@@ -27,11 +27,11 @@ const readinessModule = () => import('../src/readiness.js');
 
 const SERVER = 'http://127.0.0.1:4310';
 /** This CLI's checkout and commit — the code the units are rewritten onto. */
-const CLI_ROOT = '/install/graphyard', COMMIT = 'a'.repeat(40);
+const CLI_ROOT = '/install/mainworks', COMMIT = 'a'.repeat(40);
 /** The earlier checkout and the commit its loop still runs: what the step replaces. */
-const OLD_CHECKOUT = '/install/graphyard-pilot', OLD_COMMIT = 'b'.repeat(40);
+const OLD_CHECKOUT = '/install/mainworks-pilot', OLD_COMMIT = 'b'.repeat(40);
 const REPOSITORY_ROOT = '/repo/acme-shop';
-const MASTER_UNIT = 'graphyard-master-acme-shop.service';
+const MASTER_UNIT = 'mainworks-master-acme-shop.service';
 const MASTER_UNIT_PATH = `/units/${MASTER_UNIT}`;
 const TOKEN = 'm'.repeat(40);
 const quote = (path: string) => path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -98,10 +98,10 @@ const request = (): UpRequest => ({ repository: 'acme/shop', provider: 'compose'
 /** A root whose up state records every step but the master loop done, so a run reaches that step alone. */
 async function resumedRoot(label: string) {
   const root = await temporaryDirectory(label);
-  await mkdir(join(root, '.graphyard'), { recursive: true });
+  await mkdir(join(root, '.mainworks'), { recursive: true });
   // GY-4123: master init's real result, which the host-supervisor step reads.
-  await writeFile(join(root, '.graphyard', 'master.json'), JSON.stringify({ url: SERVER }));
-  await writeFile(join(root, '.graphyard', 'up.json'), JSON.stringify({
+  await writeFile(join(root, '.mainworks', 'master.json'), JSON.stringify({ url: SERVER }));
+  await writeFile(join(root, '.mainworks', 'up.json'), JSON.stringify({
     version: 1, repository: 'acme/shop', provider: 'compose', merger: 'control-plane', noHerdr: false, goal: null,
     completed: ['preflight', 'control-plane', 'host-supervisor', 'deploy-key', 'merger-setting', 'master-autonomy', 'onboarding', 'accounts', 'harness'],
   }));
@@ -111,10 +111,10 @@ async function resumedRoot(label: string) {
 /** A root whose up state records every step done — the install an earlier run finished, whose loop this item is about. */
 async function recordedRoot(label: string) {
   const root = await temporaryDirectory(label);
-  await mkdir(join(root, '.graphyard'), { recursive: true });
+  await mkdir(join(root, '.mainworks'), { recursive: true });
   // GY-4123: master init's real result, which the host-supervisor step reads.
-  await writeFile(join(root, '.graphyard', 'master.json'), JSON.stringify({ url: SERVER }));
-  await writeFile(join(root, '.graphyard', 'up.json'), JSON.stringify({
+  await writeFile(join(root, '.mainworks', 'master.json'), JSON.stringify({ url: SERVER }));
+  await writeFile(join(root, '.mainworks', 'up.json'), JSON.stringify({
     version: 1, repository: 'acme/shop', provider: 'compose', merger: 'control-plane', noHerdr: false, goal: null,
     completed: ['preflight', 'control-plane', 'host-supervisor', 'deploy-key', 'merger-setting', 'master-autonomy', 'onboarding', 'accounts', 'harness', 'master-loop', 'goal'],
   }));
@@ -223,11 +223,11 @@ async function pinnedReplacement() {
   const attempt = async (lift: boolean) => {
     const base = await temporaryDirectory(`mainworks-up-loop-pinned-${lift ? 'lifted' : 'kept'}`);
     const root = await resumedRoot(`mainworks-up-loop-pinned-root-${lift}`), installDir = join(base, 'install'), unitDirectory = join(base, 'units'), home = join(base, 'home');
-    const cliPath = join(base, 'cli', 'bin', 'graphyard.mjs'), snapshot = join(root, '.graphyard', 'held-cli', OLD_COMMIT.slice(0, 12));
-    for (const directory of [join(installDir, 'coordinator'), unitDirectory, home, join(snapshot, 'src'), join(root, '.graphyard')]) await mkdir(directory, { recursive: true });
+    const cliPath = join(base, 'cli', 'bin', 'mainworks.mjs'), snapshot = join(root, '.mainworks', 'held-cli', OLD_COMMIT.slice(0, 12));
+    for (const directory of [join(installDir, 'coordinator'), unitDirectory, home, join(snapshot, 'src'), join(root, '.mainworks')]) await mkdir(directory, { recursive: true });
     await writeFile(join(installDir, 'coordinator', 'state.json'), JSON.stringify({ sha: OLD_COMMIT, pinnedAt: 'an earlier promotion', previous: null }));
     await writeFile(join(snapshot, 'src', 'cli.ts'), '// the held snapshot\n');
-    await writeFile(join(root, '.graphyard', 'held-cli.json'), JSON.stringify({ commit: OLD_COMMIT, root: snapshot }));
+    await writeFile(join(root, '.mainworks', 'held-cli.json'), JSON.stringify({ commit: OLD_COMMIT, root: snapshot }));
     // What `master init --replace-supervisor` writes: the real renderer after any lift.
     const render = () => loopUnitText({ root, cliPath, repository: 'acme/shop', intervalSeconds: 30, installDir });
     const unitFile = join(unitDirectory, units.master);
@@ -260,7 +260,7 @@ async function pinnedReplacement() {
   assert.doesNotMatch(lifted.unit, /coordinator\/current|held-cli/, 'neither the pin nor the held snapshot is started');
   assert.equal(knownGoodState(lifted.installDir), null, 'the pin is lifted');
   assert.ok(JSON.parse(await readFile(join(lifted.installDir, 'coordinator', 'lifted.json'), 'utf8')).sha === OLD_COMMIT, 'and its record is kept beside it');
-  await assert.rejects(() => access(join(lifted.root, '.graphyard', 'held-cli.json')), 'the stale held-cli pin is removed');
+  await assert.rejects(() => access(join(lifted.root, '.mainworks', 'held-cli.json')), 'the stale held-cli pin is removed');
   const note = lifted.events.find(event => event.kind === 'note' && event.text.startsWith('master-loop: lifted')) as { text: string } | undefined;
   assert.match(note?.text ?? '', new RegExp(`known-good pin at ${OLD_COMMIT.slice(0, 12)}`), 'the step names what it lifted');
   assert.ok(lifted.events.some(event => event.kind === 'note' && event.text.includes(`at ${COMMIT.slice(0, 12)}`)), 'and the commit the loop now reports');
@@ -274,7 +274,7 @@ test('unit:up-rewrites-self-managed-loop-on-the-managed-checkout — when Mainwo
   const base = await temporaryDirectory('mainworks-up-loop-self-managed');
   // The managed checkout B (this repository, at the older commit) and this CLI's checkout A at COMMIT.
   const root = await resumedRoot('mainworks-up-loop-self-managed-root'), unitDirectory = join(base, 'units'), home = join(base, 'home'), installDir = join(base, 'install');
-  const cliPath = join(base, 'cli', 'bin', 'graphyard.mjs'), managedPath = join(root, 'bin', 'graphyard.mjs');
+  const cliPath = join(base, 'cli', 'bin', 'mainworks.mjs'), managedPath = join(root, 'bin', 'mainworks.mjs');
   for (const directory of [unitDirectory, home, installDir]) await mkdir(directory, { recursive: true });
   const unitFile = join(unitDirectory, units.master);
   await writeFile(unitFile, loopUnitText({ root, cliPath: managedPath, repository: 'acme/shop', intervalSeconds: 30, installDir }));
@@ -324,7 +324,7 @@ test('unit:up-reopens-a-recorded-master-loop-step — a rerun whose up.json alre
   const stepState = (event: UpEvent) => (event.kind === 'step' && event.step === 'master-loop' ? (event as { state?: string }).state : null);
   assert.ok(!recordedEvents.some(event => stepState(event) === 'skipped'), 'the step is never printed as done by an earlier run');
   assert.match((recordedEvents.find(event => stepState(event) === 'done') as { detail?: string } | undefined)?.detail ?? '', /^replaced: /, 'the re-opened step ends with the replacement it made');
-  const recorded = JSON.parse(await readFile(join(recordedStaleRoot, '.graphyard', 'up.json'), 'utf8'));
+  const recorded = JSON.parse(await readFile(join(recordedStaleRoot, '.mainworks', 'up.json'), 'utf8'));
   assert.ok(recorded.completed.includes('master-loop'), 'the re-opened step is recorded done again once it is green');
 
   // The same recorded run with the units on this checkout: the step stands recorded and nothing runs.
@@ -343,7 +343,7 @@ test('unit:up-reopens-a-recorded-master-loop-step — a rerun whose up.json alre
   assert.equal(unreadableRun.exitCode, 1, unreadableRun.next);
   assert.match(unreadableRun.next, /^master-loop: .*could not be read: units\.json is corrupt/);
   assert.deepEqual(loopCalls(unreadable), [], 'a failed reading rewrites and restarts nothing');
-  const reopened = JSON.parse(await readFile(join(unreadableRoot, '.graphyard', 'up.json'), 'utf8'));
+  const reopened = JSON.parse(await readFile(join(unreadableRoot, '.mainworks', 'up.json'), 'utf8'));
   assert.ok(!reopened.completed.includes('master-loop'), 'the step a failed reading re-opened is not recorded done');
 
   // An unfinished step whose first reading failed fails the same way instead of restarting past it.
@@ -388,16 +388,16 @@ test('unit:doctor-flags-loop-on-other-code — the reading judges the units agai
   // A simulated host: the managed checkout, its master configuration, a unit directory whose loop
   // unit still names the pilot checkout, and the pilot commit on the cursor.
   const base = await temporaryDirectory('mainworks-doctor-loop-code');
-  await withEnv({ GRAPHYARD_CONFIG_HOME: join(base, 'config') }, async () => {
+  await withEnv({ MAINWORKS_CONFIG_HOME: join(base, 'config') }, async () => {
     const root = join(base, 'repo'), unitDirectory = join(base, 'units'), home = join(base, 'home'), cliCheckout = join(base, 'cli'), pilot = join(base, 'pilot');
-    for (const directory of [join(root, '.graphyard'), unitDirectory, home, join(cliCheckout, 'bin'), join(pilot, 'bin'), join(base, 'config', 'acme-shop', 'coordinator')]) await mkdir(directory, { recursive: true });
+    for (const directory of [join(root, '.mainworks'), unitDirectory, home, join(cliCheckout, 'bin'), join(pilot, 'bin'), join(base, 'config', 'acme-shop', 'coordinator')]) await mkdir(directory, { recursive: true });
     await gitRepo({ root, files: { 'file.txt': 'x\n' }, message: 'one' });
-    await writeFile(join(root, '.graphyard', 'master.json'), JSON.stringify({ repository: 'acme/shop', credentialFile: join(home, 'master.token') }));
+    await writeFile(join(root, '.mainworks', 'master.json'), JSON.stringify({ repository: 'acme/shop', credentialFile: join(home, 'master.token') }));
     const run = (_command: string, args: string[]) => args[2] === 'rev-parse' ? `${COMMIT}\n` : '';
-    await writeFile(join(unitDirectory, units.master), `[Service]\nWorkingDirectory=${root}\nExecStart=/usr/bin/node ${join(pilot, 'bin', 'graphyard.mjs')} master run\n`);
+    await writeFile(join(unitDirectory, units.master), `[Service]\nWorkingDirectory=${root}\nExecStart=/usr/bin/node ${join(pilot, 'bin', 'mainworks.mjs')} master run\n`);
     await writeFile(join(home, 'master.daemon.json'), JSON.stringify({ release: { commit: OLD_COMMIT } }));
 
-    const foreign = await readLoopCode(root, { cliPath: join(cliCheckout, 'bin', 'graphyard.mjs'), run, units, unitDirectory, home });
+    const foreign = await readLoopCode(root, { cliPath: join(cliCheckout, 'bin', 'mainworks.mjs'), run, units, unitDirectory, home });
     assert.equal(foreign.loop?.checkout, pilot, 'the loop unit reads as running the pilot checkout');
     assert.equal(foreign.loopCommit, OLD_COMMIT, 'the cursor records the commit the running loop loaded');
     assert.match(foreign.loopStale ?? '', new RegExp(`${quote(MASTER_UNIT)} starts the CLI in ${quote(pilot)} at ${OLD_COMMIT.slice(0, 12)}, not this checkout \\(${quote(cliCheckout)}\\) at ${COMMIT.slice(0, 12)}`), 'the loop on another checkout is named with both paths and both commits');
@@ -405,32 +405,32 @@ test('unit:doctor-flags-loop-on-other-code — the reading judges the units agai
     // A unit that exists but cannot be read judges nothing: the reading carries the error, never an absent unit.
     const blockedDirectory = join(base, 'units-blocked');
     await mkdir(join(blockedDirectory, units.master), { recursive: true });
-    const blocked = await readLoopCode(root, { cliPath: join(cliCheckout, 'bin', 'graphyard.mjs'), run, units, unitDirectory: blockedDirectory, home });
+    const blocked = await readLoopCode(root, { cliPath: join(cliCheckout, 'bin', 'mainworks.mjs'), run, units, unitDirectory: blockedDirectory, home });
     assert.match(blocked.error ?? '', new RegExp(`${quote(MASTER_UNIT)} could not be read: EISDIR`), 'a unit read failure other than a missing file is the reading\'s error');
 
     // Another commit on this checkout's own unit is other code too, and so is the commit of the
     // known-good pin or the held snapshot a restart pinned: this command asks for this CLI's commit,
     // so a loop on either is restarted onto it rather than accepted. A cursor that records no
     // commit is no proof the loop runs this code, and neither is a release it loaded dirty.
-    await writeFile(join(unitDirectory, units.master), `[Service]\nWorkingDirectory=${root}\nExecStart=/usr/bin/node ${join(cliCheckout, 'bin', 'graphyard.mjs')} master run\n`);
-    const staleCommit = await readLoopCode(root, { cliPath: join(cliCheckout, 'bin', 'graphyard.mjs'), run, units, unitDirectory, home });
+    await writeFile(join(unitDirectory, units.master), `[Service]\nWorkingDirectory=${root}\nExecStart=/usr/bin/node ${join(cliCheckout, 'bin', 'mainworks.mjs')} master run\n`);
+    const staleCommit = await readLoopCode(root, { cliPath: join(cliCheckout, 'bin', 'mainworks.mjs'), run, units, unitDirectory, home });
     assert.match(staleCommit.loopStale ?? '', new RegExp(`runs ${OLD_COMMIT.slice(0, 12)}, not this checkout's ${COMMIT.slice(0, 12)}`), 'an old commit on the cursor is other code');
     assert.equal(staleCommit.loopReplace, 'restart', 'a unit on this checkout running another commit is restarted, not rewritten');
     assert.equal(foreign.loopReplace, 'unit', 'a unit on another checkout is rewritten');
     await writeFile(join(base, 'config', 'acme-shop', 'coordinator', 'state.json'), JSON.stringify({ sha: OLD_COMMIT, pinnedAt: 'an earlier promotion', previous: null }));
-    await writeFile(join(root, '.graphyard', 'held-cli.json'), JSON.stringify({ commit: OLD_COMMIT, root: pilot }));
-    const pinned = await readLoopCode(root, { cliPath: join(cliCheckout, 'bin', 'graphyard.mjs'), run, units, unitDirectory, home, cursor: JSON.stringify({ release: { commit: OLD_COMMIT, dirty: false } }) });
+    await writeFile(join(root, '.mainworks', 'held-cli.json'), JSON.stringify({ commit: OLD_COMMIT, root: pilot }));
+    const pinned = await readLoopCode(root, { cliPath: join(cliCheckout, 'bin', 'mainworks.mjs'), run, units, unitDirectory, home, cursor: JSON.stringify({ release: { commit: OLD_COMMIT, dirty: false } }) });
     assert.match(pinned.loopStale ?? '', new RegExp(`runs ${OLD_COMMIT.slice(0, 12)}, not this checkout's ${COMMIT.slice(0, 12)}`), 'a loop on the pin\'s or held snapshot\'s older commit is not this CLI\'s commit');
-    const current = await readLoopCode(root, { cliPath: join(cliCheckout, 'bin', 'graphyard.mjs'), run, units, unitDirectory, home, cursor: JSON.stringify({ release: { commit: COMMIT, dirty: false } }) });
+    const current = await readLoopCode(root, { cliPath: join(cliCheckout, 'bin', 'mainworks.mjs'), run, units, unitDirectory, home, cursor: JSON.stringify({ release: { commit: COMMIT, dirty: false } }) });
     assert.equal(current.loopStale, null, 'a loop reporting this CLI\'s commit, clean, runs this code');
     for (const [cursor, label] of [[null, 'no cursor'], ['{not json', 'a malformed cursor'], [JSON.stringify({ release: null }), 'a cursor with no release']] as const) {
-      const silent = await readLoopCode(root, { cliPath: join(cliCheckout, 'bin', 'graphyard.mjs'), run, units, unitDirectory, home, cursor });
+      const silent = await readLoopCode(root, { cliPath: join(cliCheckout, 'bin', 'mainworks.mjs'), run, units, unitDirectory, home, cursor });
       assert.match(silent.loopStale ?? '', /cursor records no commit it loaded/, `${label} is no proof the loop runs this code`);
       assert.equal(silent.loopReplace, 'restart');
     }
-    const dirty = await readLoopCode(root, { cliPath: join(cliCheckout, 'bin', 'graphyard.mjs'), run, units, unitDirectory, home, cursor: JSON.stringify({ release: { commit: COMMIT, dirty: true } }) });
+    const dirty = await readLoopCode(root, { cliPath: join(cliCheckout, 'bin', 'mainworks.mjs'), run, units, unitDirectory, home, cursor: JSON.stringify({ release: { commit: COMMIT, dirty: true } }) });
     assert.match(dirty.loopStale ?? '', /with uncommitted changes it loaded/, 'a loop that loaded a dirty tree runs code no commit names');
-    const headless = await readLoopCode(root, { cliPath: join(cliCheckout, 'bin', 'graphyard.mjs'), run: () => { throw new Error('git is gone'); }, units, unitDirectory, home, cursor: JSON.stringify({ release: { commit: COMMIT, dirty: false } }) });
+    const headless = await readLoopCode(root, { cliPath: join(cliCheckout, 'bin', 'mainworks.mjs'), run: () => { throw new Error('git is gone'); }, units, unitDirectory, home, cursor: JSON.stringify({ release: { commit: COMMIT, dirty: false } }) });
     assert.match(headless.error ?? '', /could not be read, so no unit is judged/, 'without this CLI\'s commit nothing is judged ready');
 
     // The doctor line: one FAIL naming both paths and the rerun, ready once the loop runs this checkout.
@@ -470,15 +470,15 @@ test('unit:doctor-loop-code-pinned-snapshot — a loop unit starting the install
   // coordinator snapshot under the install directory (the deploy unit pins it), not this CLI's
   // checkout — the healthy shape every install now runs, which the path check used to call foreign.
   const base = await temporaryDirectory('mainworks-doctor-loop-pinned-snapshot');
-  await withEnv({ GRAPHYARD_CONFIG_HOME: join(base, 'config') }, async () => {
+  await withEnv({ MAINWORKS_CONFIG_HOME: join(base, 'config') }, async () => {
     const root = join(base, 'repo'), unitDirectory = join(base, 'units'), home = join(base, 'home'), cliCheckout = join(base, 'cli'), stranger = join(base, 'stranger');
     const installDir = join(base, 'config', 'acme-shop'), snapshot = join(installDir, 'coordinator', COMMIT.slice(0, 12)), current = join(installDir, 'coordinator', 'current');
-    for (const directory of [join(root, '.graphyard'), unitDirectory, home, join(cliCheckout, 'bin'), join(stranger, 'bin'), join(snapshot, 'dist')]) await mkdir(directory, { recursive: true });
+    for (const directory of [join(root, '.mainworks'), unitDirectory, home, join(cliCheckout, 'bin'), join(stranger, 'bin'), join(snapshot, 'dist')]) await mkdir(directory, { recursive: true });
     await symlink(snapshot, current);
-    await writeFile(join(root, '.graphyard', 'master.json'), JSON.stringify({ repository: 'acme/shop', credentialFile: join(home, 'master.token') }));
+    await writeFile(join(root, '.mainworks', 'master.json'), JSON.stringify({ repository: 'acme/shop', credentialFile: join(home, 'master.token') }));
     const run = (_command: string, args: string[]) => args[2] === 'rev-parse' ? `${COMMIT}\n` : '';
     const read = (cursor?: string) => readLoopCode(root, {
-      cliPath: join(cliCheckout, 'bin', 'graphyard.mjs'), run, units, unitDirectory, home,
+      cliPath: join(cliCheckout, 'bin', 'mainworks.mjs'), run, units, unitDirectory, home,
       ...(cursor !== undefined ? { cursor } : {}),
     });
 
@@ -514,7 +514,7 @@ test('unit:doctor-loop-code-pinned-snapshot — a loop unit starting the install
     assert.match(staleLine.detail, new RegExp(`${OLD_COMMIT.slice(0, 12)}, not this checkout's ${COMMIT.slice(0, 12)}`));
 
     // A unit starting some other checkout is still foreign, exactly as before.
-    await writeFile(join(unitDirectory, units.master), `[Service]\nWorkingDirectory=${root}\nExecStart=/usr/bin/node ${join(stranger, 'bin', 'graphyard.mjs')} master run\n`);
+    await writeFile(join(unitDirectory, units.master), `[Service]\nWorkingDirectory=${root}\nExecStart=/usr/bin/node ${join(stranger, 'bin', 'mainworks.mjs')} master run\n`);
     const foreign = await read(JSON.stringify({ release: { commit: OLD_COMMIT, dirty: false } }));
     assert.match(foreign.loopStale ?? '', new RegExp(`starts the CLI in ${quote(stranger)} at ${OLD_COMMIT.slice(0, 12)}, not this checkout \\(${quote(cliCheckout)}\\) at ${COMMIT.slice(0, 12)}`), 'an unrelated checkout is named with both paths and both commits');
     assert.equal(foreign.loopReplace, 'unit', 'a unit on another checkout is rewritten');
@@ -558,7 +558,7 @@ test('unit:up-rejected-reading-never-green — a loop-code reading that was reje
     assert.equal(run.exitCode, 1, `${label}: ${run.next}`);
     assert.match(run.next, /^master-loop: what the install's loop unit runs could not be read: ssh: connect to host acme-host port 22: Connection refused/, label);
     assert.deepEqual(loopCalls(w), [], `${label}: a rejected reading rewrites and restarts nothing`);
-    const state = JSON.parse(await readFile(join(root, '.graphyard', 'up.json'), 'utf8'));
+    const state = JSON.parse(await readFile(join(root, '.mainworks', 'up.json'), 'utf8'));
     assert.ok(!state.completed.includes('master-loop'), `${label}: the step is not recorded done on a rejected reading`);
   }
   // An empty answer judged nothing either.
@@ -578,14 +578,14 @@ test('unit:up-rejected-reading-never-green — a loop-code reading that was reje
 test('unit:up-validates-the-checkout-it-installs — the clean-checkout preflight judges this CLI\'s checkout, the one the loop is rewritten onto, never the obsolete checkout master.json still records', async () => {
   const { upDependencies } = await up();
   const base = await temporaryDirectory('mainworks-up-cli-checkout');
-  const checkout = async (name: string) => (await gitRepo({ root: join(base, name), files: { 'bin/graphyard.mjs': '// cli\n' }, message: 'cli' })).root;
+  const checkout = async (name: string) => (await gitRepo({ root: join(base, name), files: { 'bin/mainworks.mjs': '// cli\n' }, message: 'cli' })).root;
   const a = await checkout('mainworks-a'), b = await checkout('mainworks-b');
-  const dirty = (root: string) => writeFile(join(root, 'bin', 'graphyard.mjs'), '// uncommitted\n');
+  const dirty = (root: string) => writeFile(join(root, 'bin', 'mainworks.mjs'), '// uncommitted\n');
   const repository = join(base, 'repository');
-  await mkdir(join(repository, '.graphyard'), { recursive: true });
+  await mkdir(join(repository, '.mainworks'), { recursive: true });
   // master.json still records the obsolete checkout A; this run is CLI B.
-  await writeFile(join(repository, '.graphyard', 'master.json'), JSON.stringify({ url: SERVER, cliPath: join(a, 'bin', 'graphyard.mjs') }));
-  const read = () => upDependencies(repository, join(b, 'bin', 'graphyard.mjs'), request(), () => {}).cliCheckout!();
+  await writeFile(join(repository, '.mainworks', 'master.json'), JSON.stringify({ url: SERVER, cliPath: join(a, 'bin', 'mainworks.mjs') }));
+  const read = () => upDependencies(repository, join(b, 'bin', 'mainworks.mjs'), request(), () => {}).cliCheckout!();
 
   // Clean B, dirty obsolete A: the migration is not refused for A's work.
   await dirty(a);
@@ -593,14 +593,14 @@ test('unit:up-validates-the-checkout-it-installs — the clean-checkout prefligh
   // Dirty B, clean A: B is what is installed, so its work stops the run.
   git(a, 'checkout', '--', '.');
   await dirty(b);
-  assert.deepEqual(await read(), { root: b, dirty: ['bin/graphyard.mjs'] }, 'dirty work in this CLI\'s own checkout is found');
+  assert.deepEqual(await read(), { root: b, dirty: ['bin/mainworks.mjs'] }, 'dirty work in this CLI\'s own checkout is found');
 });
 
 test('unit:launcher-runs-checkout — up removes a stale launcher pointer even when the loop step is already complete', async () => {
   const { runUp } = await up();
   const { removeHeldCliPin } = await repositorySetup();
   const root = await recordedRoot('up-current-stale-launcher');
-  const pin = join(root, '.graphyard', 'held-cli.json');
+  const pin = join(root, '.mainworks', 'held-cli.json');
   await writeFile(pin, JSON.stringify({ root: '/obsolete-snapshot' }));
   const w = world([cleanReading()]);
   const outcome = await runUp(request(), { ...dependencies(root, [], w), removeHeldCliPin: () => removeHeldCliPin(root) });

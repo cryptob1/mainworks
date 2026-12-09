@@ -35,7 +35,7 @@ const array = (path: string) => `(CASE WHEN jsonb_typeof(${path}) = 'array' THEN
 const compactPipeline = (p: string) => `jsonb_build_object('submittedAt', ${p}->'submittedAt', 'reworkRounds', ${p}->'reworkRounds', 'interventions', ${p}->'interventions', 'backfill', ${p}->'backfill',
   'attempts', (SELECT COALESCE(jsonb_agg(jsonb_build_object('claimedAt', a.entry->'claimedAt', 'endedAt', a.entry->'endedAt', 'end', a.entry->'end') ORDER BY a.position), '[]'::jsonb) FROM jsonb_array_elements(${array(`${p}->'attempts'`)}) WITH ORDINALITY AS a(entry, position)))`;
 const recentSessions = (sessions: string) => `(SELECT COALESCE(jsonb_agg(s.entry ORDER BY s.position), '[]'::jsonb) FROM jsonb_array_elements(${array(sessions)}) WITH ORDINALITY AS s(entry, position)
-  WHERE graphyard_timestamptz(COALESCE(s.entry->>'endedAt', s.entry->>'updatedAt', s.entry->>'startedAt')) >= statement_timestamp() - interval '${summarySessionWindowMs} milliseconds')`;
+  WHERE mainworks_timestamptz(COALESCE(s.entry->>'endedAt', s.entry->>'updatedAt', s.entry->>'startedAt')) >= statement_timestamp() - interval '${summarySessionWindowMs} milliseconds')`;
 /** GY-4353: the finished review sessions of `sessions`, each with its dispatch request's time from `dispatch` (pipeline-speed.ts reviewTimes). */
 const reviewTimes = (sessions: string, dispatch: string) => `(SELECT COALESCE(jsonb_agg(jsonb_build_object('requestedAt', (SELECT r.request->'requestedAt' FROM jsonb_array_elements(${array(`${dispatch}->'history'`)} || jsonb_build_array(${dispatch}->'review', ${dispatch}->'product')) AS r(request)
     WHERE r.request->>'id' = s.entry->>'id' LIMIT 1), 'startedAt', s.entry->'startedAt', 'endedAt', s.entry->'endedAt', 'runtime', s.entry->'runtime') ORDER BY s.position), '[]'::jsonb)

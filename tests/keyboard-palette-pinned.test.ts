@@ -9,8 +9,8 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 // injected first board response is late on base and head alike; no host load or wait
 // bounds change, and navigation, inverse actions and strip assertions all still run.
 test('unit:keyboard-palette-pinned — every keyboard workload waits for the initial board response', async () => {
-  await mkdir(resolve('.graphyard'), { recursive: true });
-  const directory = await temporaryDirectory('keyboard-palette-pin', resolve('.graphyard'));
+  await mkdir(resolve('.mainworks'), { recursive: true });
+  const directory = await temporaryDirectory('keyboard-palette-pin', resolve('.mainworks'));
   const signedIn = resolve('browser-tests/signed-in.ts');
   await writeFile(join(directory, 'signed-in.ts'), `
     export * from ${JSON.stringify(signedIn)};

@@ -15,13 +15,13 @@ import { gitRepo } from './helpers/git-repo.js';
 
 /**
  * GY-2938: `mainworks up`'s onboarding apply publishes the files `init --scan --apply` wrote as one
- * commit on `graphyard/onboarding` and submits that commit as a work item by head sha, exactly as a
+ * commit on `mainworks/onboarding` and submits that commit as a work item by head sha, exactly as a
  * worker's `complete --head` submits (GY-1523) — no pull request is opened, and the build gate reads
  * the submitted head as its candidate. Against a control-plane merger the old filing submitted
  * `{epoch, pr}` for a pull request nothing ever reads, so GY-1 stalled in build forever.
  */
 const repository = 'owner/project';
-const operator = { id: 'graphyard-operator', role: 'admin' as const, sessionKind: 'human' as const };
+const operator = { id: 'mainworks-operator', role: 'admin' as const, sessionKind: 'human' as const };
 const token = 'o'.repeat(40);
 const git = (args: readonly string[], cwd?: string) => execFileSync('git', cwd ? ['-C', cwd, ...args] : [...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 
@@ -37,8 +37,8 @@ useTestStore('onboarding-submits-head-sha', { repository, principals: [operator]
   ({ root: checkout, head: baseTip } = await gitRepo({ root: join(fixtureRoot, 'checkout'), files: { 'README.md': '# Fixture\n' } }));
   git(['init', '-q', '--bare', '-b', 'main', origin]); git(['remote', 'add', 'origin', origin], checkout); git(['push', '-q', '-u', 'origin', 'main'], checkout);
   await writeFile(join(checkout, 'AGENTS.md'), '# Coordination\n');
-  await writeFile(join(checkout, '.gitignore'), '.graphyard/\n');
-  await writeFile(join(checkout, 'graphyard.json'), '{}\n');
+  await writeFile(join(checkout, '.gitignore'), '.mainworks/\n');
+  await writeFile(join(checkout, 'mainworks.json'), '{}\n');
 
   // The control plane is the merge writer: it observes submitted heads from this checkout's own object store.
   engine.gitRunner = gitRunnerFor(checkout); engine.baseBranch = 'main';
@@ -50,9 +50,9 @@ const run = (program: string, args: string[], env?: Record<string, string>): str
   if (program === 'gh') { ghCalls.push(args); if (args[0] === 'repo' && args[1] === 'view') return 'main'; throw new Error(`gh ${args.join(' ')} ran`); }
   return execFileSync(program, args, { cwd: checkout, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...(env ? { env: { ...process.env, ...env } } : {}) });
 };
-const filing = (commit: string, requestId: string) => ({ server: url, token, commit, checks: null, caseId: 'served-head', host: 'test-host', path: join(checkout, '.graphyard', 'onboarding'), requestId });
+const filing = (commit: string, requestId: string) => ({ server: url, token, commit, checks: null, caseId: 'served-head', host: 'test-host', path: join(checkout, '.mainworks', 'onboarding'), requestId });
 
-test('unit:onboarding-submits-head-sha — the onboarding apply publishes one commit on graphyard/onboarding, opens no pull request, and its item is submitted with that head and epoch, so the build gate reads the head as its candidate', async () => {
+test('unit:onboarding-submits-head-sha — the onboarding apply publishes one commit on mainworks/onboarding, opens no pull request, and its item is submitted with that head and epoch, so the build gate reads the head as its candidate', async () => {
   // The publish commits the onboarding files above the base tip and pushes the branch; it opens no
   // pull request and names none: the only gh it runs is the default-branch read.
   const published = await publishOnboarding(checkout, repository, run);

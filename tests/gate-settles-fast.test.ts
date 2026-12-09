@@ -107,7 +107,7 @@ test('integration:gate-known-flaky-no-rerun — a failing check with an open fla
 // The e2e case: real git, the loop's own gate ports, eight landings.
 test('e2e:gate-settles-fast — a gate with three failing checks, two with open flaky items and one broken by one of eight landings, reverts that landing and settles without timing out', { timeout: 120_000 }, async () => {
   const yard = await gateWorld('gate-settles-fast', { repository, start: Date.parse('2026-11-22T00:00:00Z'), files: {
-    'graphyard.json': JSON.stringify({ gate: { core: ['create-work-item', 'smoke', 'flaky-a', 'flaky-b'] } }),
+    'mainworks.json': JSON.stringify({ gate: { core: ['create-work-item', 'smoke', 'flaky-a', 'flaky-b'] } }),
     ...Object.fromEntries(['create-work-item', 'smoke', 'flaky-a', 'flaky-b'].map(id => [`e2e/cases/${id}.json`, '{}'])),
   }, change: async land => {
     for (let n = 1; n <= 8; n++) await land.merge(`item-${n}`, `src/f${n}.ts`, n === 6 ? 'broken\n' : 'ok\n', `change ${n}`, `Merge GY-${n}: change ${n}`);

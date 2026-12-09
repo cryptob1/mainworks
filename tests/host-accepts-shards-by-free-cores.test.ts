@@ -71,11 +71,11 @@ test('unit:host-accepts-shards-by-free-cores — with idle hosts of 24 and 32 co
 
 test('unit:host-accepts-shards-by-free-cores — master status shows each host\'s shards beside its busy cores, and one attention line once this machine is overloaded while a host sits half free for 5 minutes', { timeout: 60_000 }, async () => {
   const { root } = await gitRepo({ label: 'shards-by-free-cores-status' }), directory = await heavyDirectory('shards-by-free-cores-status-data');
-  mkdirSync(join(root, '.graphyard'));
+  mkdirSync(join(root, '.mainworks'));
   const credentialFile = join(root, 'token');
   writeFileSync(credentialFile, 'fixture-token', { mode: 0o600 });
-  const master = loopConfig({ cliPath: process.execPath, repository: 'acme/app', hostId: 'loop-host', masterAgentName: 'graphyard-master-app', credentialFile, run: {} });
-  writeFileSync(join(root, '.graphyard/master.json'), JSON.stringify(master), { mode: 0o600 });
+  const master = loopConfig({ cliPath: process.execPath, repository: 'acme/app', hostId: 'loop-host', masterAgentName: 'mainworks-master-app', credentialFile, run: {} });
+  writeFileSync(join(root, '.mainworks/master.json'), JSON.stringify(master), { mode: 0o600 });
   const status = (now: Date) => masterStatusReport(root, master, async () => ({ work: [], now: now.toISOString() }), async () => { throw new Error('no git in the fixture'); });
   const imbalance = (attention: { subject: string; text: string }[]) => attention.filter(line => line.subject === 'shard placement');
   await withEnv({ [slotsDirectoryVariable]: directory }, async () => {

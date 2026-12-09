@@ -24,7 +24,7 @@ setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocki
 const repository = 'owner/test-queue-release';
 const operator: Principal = { id: 'human-operator', role: 'admin', sessionKind: 'human' };
 const coordinator: Principal = { id: 'master-loop', role: 'coordinator', sessionKind: 'ai' };
-const loopId = 'graphyard-master-queue-operator';
+const loopId = 'mainworks-master-queue-operator';
 const credentials = [operator, coordinator].map(principal => ({ ...principal, token: `queue-${principal.id}-${'x'.repeat(32)}` }));
 const agentToken = `queue-agent-${randomUUID()}`;
 let store: Store, url: string;
@@ -42,7 +42,7 @@ const makeProfiles = (count: number): WorkerProfile[] => Array.from({ length: co
   mode: 'launch', kind: 'claude', credentialFile: `/srv/w${index + 1}.token`, agentArgs: [], approvals: 'auto', environment: {},
 }) as WorkerProfile);
 
-const makeConfig = (workers: number) => loopConfig({ url, cliPath: '/outside/bin/graphyard.mjs', repository, hostId: 'loop-host', masterAgentName: 'graphyard-master-queue', operatorAgent: { id: loopId, credentialFile: '/outside/operator-agent.token' }, workers: makeProfiles(workers), githubAppId: undefined });
+const makeConfig = (workers: number) => loopConfig({ url, cliPath: '/outside/bin/mainworks.mjs', repository, hostId: 'loop-host', masterAgentName: 'mainworks-master-queue', operatorAgent: { id: loopId, credentialFile: '/outside/operator-agent.token' }, workers: makeProfiles(workers), githubAppId: undefined });
 
 const queuedEntry = (index: number) => ({
   key: `GY-Q${index}`, id: randomUUID(), head: `${index}`.padStart(40, 'a'),

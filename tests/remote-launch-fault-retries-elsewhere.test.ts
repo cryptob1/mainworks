@@ -38,7 +38,7 @@ function hostFromArgv(argv: readonly string[]): string | null {
 }
 
 async function appendRunLog(options: { run?: string; env?: NodeJS.ProcessEnv }, text: string, stream: 'stdout' | 'stderr' = 'stderr') {
-  const path = options.env?.GRAPHYARD_RUN_LOG ?? (options.run ? join(options.run, 'log.jsonl') : null);
+  const path = options.env?.MAINWORKS_RUN_LOG ?? (options.run ? join(options.run, 'log.jsonl') : null);
   if (!path) return;
   for (const line of text.split('\n')) {
     await appendFile(path, `${JSON.stringify({ at: new Date().toISOString(), stream, text: line })}\n`);

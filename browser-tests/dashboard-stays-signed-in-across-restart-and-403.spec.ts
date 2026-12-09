@@ -23,7 +23,7 @@ test('e2e:dashboard-stays-signed-in-across-restart-and-403 — a restart and a 4
     // GY-4762: Sign out sits in the top bar's menu, there while the session holds.
     const signOut = page.locator('.account-menu').getByRole('button', { name: 'Sign out', exact: true, includeHidden: true });
     await expect(signOut).toBeAttached(settled);
-    const token = await page.evaluate(() => localStorage.getItem('graphyard-token'));
+    const token = await page.evaluate(() => localStorage.getItem('mainworks-token'));
     expect(token).toMatch(/^gyh_/);
 
     // A restart: the open dashboard says Reconnecting…, keeps its session, and recovers on its own.
@@ -35,13 +35,13 @@ test('e2e:dashboard-stays-signed-in-across-restart-and-403 — a restart and a 4
     await expect(signOut).toBeAttached();
     await page.reload();
     await expect(signOut).toBeAttached(settled);
-    expect(await page.evaluate(() => localStorage.getItem('graphyard-token'))).toBe(token);
+    expect(await page.evaluate(() => localStorage.getItem('mainworks-token'))).toBe(token);
 
     // A 403 shows its refusal and keeps the session.
     refuse = true;
     await expect(page.getByText('Operator permission required')).toBeVisible(settled);
     await expect(signOut).toBeAttached();
-    expect(await page.evaluate(() => localStorage.getItem('graphyard-token'))).toBe(token);
+    expect(await page.evaluate(() => localStorage.getItem('mainworks-token'))).toBe(token);
     await expect(page.getByText('Operator permission required')).toBeHidden(settled);
     await expect(signOut).toBeAttached();
 
@@ -49,6 +49,6 @@ test('e2e:dashboard-stays-signed-in-across-restart-and-403 — a restart and a 4
     await database.store.pool.query('DELETE FROM human_sign_in_sessions');
     await expect(page.getByText('Your sign-in has ended. Open a new sign-in link.')).toBeVisible(settled);
     await expect(signOut).toBeHidden();
-    expect(await page.evaluate(() => localStorage.getItem('graphyard-token'))).toBeNull();
+    expect(await page.evaluate(() => localStorage.getItem('mainworks-token'))).toBeNull();
   } finally { await http?.close(); await database.close(); }
 });

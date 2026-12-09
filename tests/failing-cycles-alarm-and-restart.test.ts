@@ -42,7 +42,7 @@ test('integration:failing-cycles-alarm-and-restart — failing persist raises Ho
   const credentialFile = join(dir, 'coordinator.token');
   await writeFile(credentialFile, 'loop-coord-token\n', { mode: 0o600 });
   const root = join(dir, 'repo');
-  await mkdir(join(root, '.graphyard'), { recursive: true });
+  await mkdir(join(root, '.mainworks'), { recursive: true });
 
   const errorLine1 = 'Invalid daemon state: host reason exceeded 1000 chars';
   const multiLineError = `${errorLine1}\nsecond line of details\nthird line`;
@@ -52,7 +52,7 @@ test('integration:failing-cycles-alarm-and-restart — failing persist raises Ho
   const environment = { NOTIFY_SOCKET: '/run/systemd/notify', WATCHDOG_USEC: String(watchdogWindowMs * 1000) };
 
   const { config, state, effects: baseEffects } = loopFixture({
-    config: { url: baseUrl, repository: 'owner/repo', hostId: 'test-host', credentialFile, cliPath: join(root, 'bin/graphyard.mjs') },
+    config: { url: baseUrl, repository: 'owner/repo', hostId: 'test-host', credentialFile, cliPath: join(root, 'bin/mainworks.mjs') },
   });
 
   // Real coordination snapshot hitting the real control plane with the loop's headers.

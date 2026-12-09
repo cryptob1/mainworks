@@ -30,7 +30,7 @@ useTestStore('test-case-library-reads-repository', { repository, credentials: [{
   checkout = await gitRepo({ label: 'library-checkout', files: files('echo alpha'), message: 'cases' });
   checkout.git('update-ref', 'refs/remotes/origin/main', 'HEAD');
   engine.gitRunner = gitRunnerFor(checkout.root);
-  restoreEnv = patchEnv({ GRAPHYARD_REPOSITORY_ROOT: checkout.root });
+  restoreEnv = patchEnv({ MAINWORKS_REPOSITORY_ROOT: checkout.root });
 });
 after(() => restoreEnv?.());
 

@@ -14,7 +14,7 @@ import { gitRepo } from './helpers/git-repo.js';
 import { until } from './helpers/until.js';
 
 // GY-3337: the loop systemd unit always runs the current release, and master restart goes through
-// it. The unit's ExecStart names the install's one stable launcher (`<installDir>/bin/graphyard.mjs`,
+// it. The unit's ExecStart names the install's one stable launcher (`<installDir>/bin/mainworks.mjs`,
 // a symlink to the published release's own launcher), written by the install and by every
 // publication — so an upgrade moves what the unit runs and no hand rewrite is ever needed. Master
 // restart restarts the unit whenever it is this install's supervisor, runs detached only where no
@@ -24,21 +24,21 @@ import { until } from './helpers/until.js';
 // the master lock.
 
 const repository = 'owner/project';
-const releasePath = (installDir: string, sha: string) => join(installDir, 'deploy', 'build', '.graphyard', 'cli-releases', sha);
+const releasePath = (installDir: string, sha: string) => join(installDir, 'deploy', 'build', '.mainworks', 'cli-releases', sha);
 const releaseTree = async (installDir: string, sha: string) => {
   const tree = releasePath(installDir, sha);
   await mkdir(join(tree, 'bin'), { recursive: true });
-  await mkdir(join(tree, '.graphyard'), { recursive: true });
-  await writeFile(join(tree, 'bin', 'graphyard.mjs'), '#!/usr/bin/env node\n');
+  await mkdir(join(tree, '.mainworks'), { recursive: true });
+  await writeFile(join(tree, 'bin', 'mainworks.mjs'), '#!/usr/bin/env node\n');
   return tree;
 };
 const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 test('unit:loop-unit-runs-current-release — the unit names the install\'s stable launcher and an upgrade moves what it runs without rewriting the unit; master restart goes through the unit, stops a unit it passes over, runs detached with no user manager; doctor names the unit and its fix', async () => {
   const home = await temporaryDirectory('loop-unit-release-home'), { root } = await gitRepo({ label: 'loop-unit-release-checkout' });
-  const configHome = join(home, 'graphyard'), installDir = join(configHome, 'owner-project');
-  await mkdir(join(root, '.graphyard'), { recursive: true });
-  await writeFile(join(root, '.graphyard', 'master.json'), JSON.stringify({ repository }));
+  const configHome = join(home, 'mainworks'), installDir = join(configHome, 'owner-project');
+  await mkdir(join(root, '.mainworks'), { recursive: true });
+  await writeFile(join(root, '.mainworks', 'master.json'), JSON.stringify({ repository }));
   const launched = join(root, 'launched.txt'), cliPath = join(root, 'cli.mjs');
   await writeFile(cliPath, `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(launched)}, process.argv.slice(2).join(' '));\n`);
   const config = { hostId: 'this-host', cliPath, repository, installDir, run: { intervalSeconds: 20 } } as unknown as MasterConfig;
@@ -47,14 +47,14 @@ test('unit:loop-unit-runs-current-release — the unit names the install\'s stab
   const source = join(home, 'watch-checkout');
   for (const directory of [source, join(installDir, 'deploy', 'build')]) {
     await mkdir(join(directory, 'bin'), { recursive: true });
-    await writeFile(join(directory, 'bin', 'graphyard.mjs'), '#!/usr/bin/env node\n');
+    await writeFile(join(directory, 'bin', 'mainworks.mjs'), '#!/usr/bin/env node\n');
   }
   const a = await releaseTree(installDir, 'a'.repeat(40)), b = await releaseTree(installDir, 'b'.repeat(40));
 
   // The first publication: the install's stable launcher comes to exist with it.
   await publishCliRelease(installDir, source, 'a'.repeat(40));
   assert.ok(existsSync(installLauncherPath(installDir)), 'every publication writes the install\'s stable launcher');
-  assert.equal(resolvedLauncher(installLauncherPath(installDir)), join(a, 'bin', 'graphyard.mjs'));
+  assert.equal(resolvedLauncher(installLauncherPath(installDir)), join(a, 'bin', 'mainworks.mjs'));
 
   // master init installs the unit naming that launcher, never the CLI that happened to run it.
   const calls: string[][] = [];
@@ -62,7 +62,7 @@ test('unit:loop-unit-runs-current-release — the unit names the install\'s stab
   const input = { root, cliPath, repository, intervalSeconds: 20, execPath: '/usr/bin/node', installDir };
   const installed = await installLoopSupervisor(input, host);
   assert.equal(installed.wrote, 'created');
-  const unit = JSON.parse(await readFile(join(root, '.graphyard', 'units.json'), 'utf8')).master as string;
+  const unit = JSON.parse(await readFile(join(root, '.mainworks', 'units.json'), 'utf8')).master as string;
   const unitPath = join(home, '.config', 'systemd', 'user', unit);
   const unitText = await readFile(unitPath, 'utf8');
   assert.match(unitText, new RegExp(`^ExecStart=/usr/bin/node ${escape(installLauncherPath(installDir))} master run$`, 'm'), 'the unit names the install\'s one stable launcher');
@@ -72,7 +72,7 @@ test('unit:loop-unit-runs-current-release — the unit names the install\'s stab
   // resolves to the new release.
   await publishCliRelease(installDir, source, 'b'.repeat(40));
   assert.equal(await readFile(unitPath, 'utf8'), unitText, 'the unit file is untouched by the publication');
-  assert.equal(resolvedLauncher(unitLauncher()), join(b, 'bin', 'graphyard.mjs'), 'the unrewritten ExecStart resolves to the new release');
+  assert.equal(resolvedLauncher(unitLauncher()), join(b, 'bin', 'mainworks.mjs'), 'the unrewritten ExecStart resolves to the new release');
 
   // Master restart with the unit present restarts the unit and starts no detached loop.
   const manager = (spec: { directory?: string; launcher?: string; reachable?: boolean } = {}) => {
@@ -96,8 +96,8 @@ test('unit:loop-unit-runs-current-release — the unit names the install\'s stab
 
   // With no systemd user manager at all there is no unit to go through: the detached loop stands.
   const { root: bare } = await gitRepo({ label: 'loop-unit-release-bare' });
-  await mkdir(join(bare, '.graphyard'), { recursive: true });
-  await writeFile(join(bare, '.graphyard', 'master.json'), JSON.stringify({ repository }));
+  await mkdir(join(bare, '.mainworks'), { recursive: true });
+  await writeFile(join(bare, '.mainworks', 'master.json'), JSON.stringify({ repository }));
   const detachedCli = join(bare, 'cli.mjs'), detachedLaunched = join(bare, 'launched.txt');
   await writeFile(detachedCli, `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(detachedLaunched)}, process.argv.slice(2).join(' '));\n`);
   const none = manager({ reachable: false });
@@ -112,7 +112,7 @@ test('unit:loop-unit-runs-current-release — the unit names the install\'s stab
   const other = join(configHome, 'other-project');
   const c = await releaseTree(other, 'c'.repeat(40));
   await publishCliRelease(other, source, 'c'.repeat(40));
-  const foreign = manager({ launcher: join(c, 'bin', 'graphyard.mjs') });
+  const foreign = manager({ launcher: join(c, 'bin', 'mainworks.mjs') });
   const mismatched = await restartMasterLoop(root, config, null, { systemctl: foreign.systemctl, host: { home }, platform: 'linux' });
   assert.equal(mismatched.supervisor, null);
   assert.ok(!foreign.given.some(args => args[0] === 'restart'), 'the unit running another install\'s CLI is never restarted');
@@ -126,13 +126,13 @@ test('unit:loop-unit-runs-current-release — the unit names the install\'s stab
   // install's, reports nothing against the launcher the install wrote, and names a loop
   // crash-looping on the master lock.
   const doctor = async (lockRefusal?: LockRefusal | null) => {
-    const lines = await setupFromZeroChecks({ root, env: { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, '.config'), GRAPHYARD_CONFIG_HOME: configHome }, status: null, reachable: true,
+    const lines = await setupFromZeroChecks({ root, env: { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, '.config'), MAINWORKS_CONFIG_HOME: configHome }, status: null, reachable: true,
       environments: join(home, 'agents'), sandbox: () => null, trialSandbox: () => null, systemctl: async () => '',
       ...(lockRefusal === undefined ? {} : { lockRefusal }) });
     return lines.filter(line => line.id === 'loop-unit-release' || line.id === 'loop-lock');
   };
   const writeUnit = async (launcher: string) => { await writeFile(unitPath, unitText.replace(/^ExecStart=.+$/m, `ExecStart=/usr/bin/node ${launcher} master run`)); };
-  await writeUnit(join(c, 'bin', 'graphyard.mjs'));
+  await writeUnit(join(c, 'bin', 'mainworks.mjs'));
   let lines = await doctor();
   assert.equal(lines.length, 1);
   assert.equal(lines[0]!.status, 'fail');
@@ -140,7 +140,7 @@ test('unit:loop-unit-runs-current-release — the unit names the install\'s stab
   assert.match(lines[0]!.detail, /another install/);
   assert.match(lines[0]!.step, /master init --token-stdin --replace-supervisor/);
 
-  await writeUnit(join(a, 'bin', 'graphyard.mjs'));
+  await writeUnit(join(a, 'bin', 'mainworks.mjs'));
   lines = await doctor();
   assert.equal(lines.length, 1);
   assert.equal(lines[0]!.status, 'fail');
@@ -167,14 +167,14 @@ test('unit:loop-unit-runs-current-release — the unit names the install\'s stab
 
 test('unit:install-launcher-written-by-install — the launcher is written beside the unit whenever a release is published, and only then', async () => {
   const home = await temporaryDirectory('loop-unit-launcher-home');
-  const installDir = join(home, 'graphyard', 'owner-project');
+  const installDir = join(home, 'mainworks', 'owner-project');
   assert.equal(await writeInstallLauncher(installDir), null, 'nothing is written while no release is published');
   assert.equal(existsSync(installLauncherPath(installDir)), false);
   const source = join(home, 'watch-checkout');
   await mkdir(join(source, 'bin'), { recursive: true });
-  await writeFile(join(source, 'bin', 'graphyard.mjs'), '#!/usr/bin/env node\n');
+  await writeFile(join(source, 'bin', 'mainworks.mjs'), '#!/usr/bin/env node\n');
   await releaseTree(installDir, 'a'.repeat(40));
   await publishCliRelease(installDir, source, 'a'.repeat(40));
   assert.equal(await writeInstallLauncher(installDir), installLauncherPath(installDir), 'the install writes the same launcher the publication did');
-  assert.equal(readlinkSync(installLauncherPath(installDir)), join('..', 'deploy', 'build', '.graphyard', 'cli-published', 'bin', 'graphyard.mjs'));
+  assert.equal(readlinkSync(installLauncherPath(installDir)), join('..', 'deploy', 'build', '.mainworks', 'cli-published', 'bin', 'mainworks.mjs'));
 });

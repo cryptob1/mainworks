@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { installedMaster } from './helpers/installed-master.js';
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -26,8 +27,8 @@ import { piRunner } from '../src/runner/pi.js';
 import { activeContainedFailures, type ContainedStepFailure } from '../src/model/contained-step.js';
 
 const repository = 'owner/project';
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
-const worker: Principal = { id: 'graphyard-claude-1', role: 'worker' };
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
+const worker: Principal = { id: 'mainworks-claude-1', role: 'worker' };
 const producer: Principal = { id: 'prover-1', role: 'producer', proofs: ['unit:*'] };
 const credentials = [coordinator, worker, producer].map(principal => ({ ...principal, token: `${principal.id}-token-${'x'.repeat(32)}` }));
 const tokenOf = (principal: Principal) => credentials.find(credential => credential.id === principal.id)!.token;
@@ -125,7 +126,7 @@ process.exit(res.status ?? 1);
   const config = await loadMasterConfig(root);
 
   // ---- Part 1: Failed contained proof run ----
-  const candidate = { sha: headSha, baseSha, pr: 21, branch: 'graphyard/gy-4158-1', author: worker.id };
+  const candidate = { sha: headSha, baseSha, pr: 21, branch: 'mainworks/gy-4158-1', author: worker.id };
   const proofWork = workFixture({
     id: randomUUID(),
     key: 'GY-4158',
@@ -194,8 +195,8 @@ process.exit(res.status ?? 1);
 
   // Verify `mainworks repro proof GY-4158` reruns the exact confined command and prints where its output went.
   const proofReproOut = await withEnv({
-    MAINWORKS_URL: url, MAINWORKS_TOKEN: tokenOf(coordinator), GRAPHYARD_URL: url, GRAPHYARD_TOKEN: tokenOf(coordinator),
-    GRAPHYARD_TOKEN_FILE: undefined, MAINWORKS_TOKEN_FILE: undefined,
+    [legacyPrefix + "_URL"]: url, [legacyPrefix + "_TOKEN"]: tokenOf(coordinator), MAINWORKS_URL: url, MAINWORKS_TOKEN: tokenOf(coordinator),
+    MAINWORKS_TOKEN_FILE: undefined, [legacyPrefix + "_TOKEN_FILE"]: undefined,
   }, () => captureStdout(() => runCli(['repro', 'proof', proofWork.key])));
   const proofOutMatch = /Output:\s*(\S+)/.exec(proofReproOut);
   assert.ok(proofOutMatch, `Expected repro proof to print Output: <path>, got:\n${proofReproOut}`);
@@ -239,7 +240,7 @@ process.exit(res.status ?? 1);
         headless: spawnHeadless,
         startupMs: 5_000,
         probe: workerRegistry.probe,
-        prepare: async () => ({ path: worktreeDir, base: baseSha, branch: 'graphyard/gy-4159-1', epoch: 1 }),
+        prepare: async () => ({ path: worktreeDir, base: baseSha, branch: 'mainworks/gy-4159-1', epoch: 1 }),
         release: async () => {},
       }),
       /exited at once/i,
@@ -268,8 +269,8 @@ process.exit(res.status ?? 1);
 
   // Verify `mainworks repro worker GY-4159` reruns the exact confined command and prints where its output went.
   const workerReproOut = await withEnv({
-    MAINWORKS_URL: url, MAINWORKS_TOKEN: tokenOf(coordinator), GRAPHYARD_URL: url, GRAPHYARD_TOKEN: tokenOf(coordinator),
-    GRAPHYARD_TOKEN_FILE: undefined, MAINWORKS_TOKEN_FILE: undefined,
+    [legacyPrefix + "_URL"]: url, [legacyPrefix + "_TOKEN"]: tokenOf(coordinator), MAINWORKS_URL: url, MAINWORKS_TOKEN: tokenOf(coordinator),
+    MAINWORKS_TOKEN_FILE: undefined, [legacyPrefix + "_TOKEN_FILE"]: undefined,
   }, () => captureStdout(() => runCli(['repro', 'worker', workerWork.key])));
   const workerOutMatch = /Output:\s*(\S+)/.exec(workerReproOut);
   assert.ok(workerOutMatch, `Expected repro worker to print Output: <path>, got:\n${workerReproOut}`);
@@ -294,7 +295,7 @@ process.exit(res.status ?? 1);
       headless: async () => { await workerLifetime; return ''; },
       startupMs: 40,
       probe: workerRegistry.probe,
-      prepare: async () => ({ path: worktreeDir, base: baseSha, branch: 'graphyard/gy-4159-2', epoch: 2 }),
+      prepare: async () => ({ path: worktreeDir, base: baseSha, branch: 'mainworks/gy-4159-2', epoch: 2 }),
       release: async () => {},
     });
   });
@@ -315,7 +316,7 @@ process.exit(res.status ?? 1);
     confine: () => [fakeBwrap, '--ro-bind', '/', '/', '--'],
     spawn: (() => { throw new Error('systemd-run unavailable in test'); }) as unknown as typeof import('node:child_process').spawn,
   });
-  const run = runner.start('prove AC-1', { cwd: binDir, env: { PROOF_TOKEN: 'secret-val' }, tool: 'graphyard_submit_evidence', validate: x => x, timeoutMs: 5_000, runs: systemdRunDir });
+  const run = runner.start('prove AC-1', { cwd: binDir, env: { PROOF_TOKEN: 'secret-val' }, tool: 'mainworks_submit_evidence', validate: x => x, timeoutMs: 5_000, runs: systemdRunDir });
   const result = await run.result();
   assert.equal(result.ok, false);
   assert.ok(run.containedStep, 'Expected piRunner to expose containedStep');

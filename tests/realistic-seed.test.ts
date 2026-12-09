@@ -102,7 +102,7 @@ test('e2e:realistic-seed — the shared seed restores in under 2 s with the live
     } finally { await plane.close(); }
     // Without an install to read, the script says what to set; on an install with no work, that there is nothing to measure.
     const script = join(root, 'scripts/realistic-seed-profile.mjs');
-    const measure = (env: NodeJS.ProcessEnv) => run(process.execPath, [script], { env: { ...process.env, MAINWORKS_URL: '', MAINWORKS_TOKEN: '', GRAPHYARD_URL: '', GRAPHYARD_TOKEN: '', ...env }, timeoutMs: 300_000 }).then(() => '', (error: Error) => error.message);
+    const measure = (env: NodeJS.ProcessEnv) => run(process.execPath, [script], { env: { ...process.env, MAINWORKS_URL: '', MAINWORKS_TOKEN: '', ...env }, timeoutMs: 300_000 }).then(() => '', (error: Error) => error.message);
     assert.match(await measure({}), /Set MAINWORKS_URL and MAINWORKS_TOKEN/);
     const empty = await serveSeeded(postgres.url(templateDatabase), dist);
     try {

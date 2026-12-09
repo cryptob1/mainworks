@@ -127,7 +127,7 @@ const layoutFaults = () => {
 /** A served control plane's pages as a person on that machine first sees them: the local viewer, at the real clock, in the light theme, without ambient motion. The seeded plane is read the same way. One browser context serves every page at a width, so the dashboard's own files are fetched once. */
 const servedContext = (browser, viewport) => (async () => {
   const context = await browser.newContext({ viewport, colorScheme: 'light', reducedMotion: 'reduce' });
-  await context.addInitScript(() => localStorage.setItem('graphyard.theme', 'daylight'));
+  await context.addInitScript(() => localStorage.setItem('mainworks.theme', 'daylight'));
   return context;
 })();
 

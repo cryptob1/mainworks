@@ -1,10 +1,11 @@
+import { installedComposeNames } from "../../bin/legacy-names.mjs";
 import { execFileSync } from 'node:child_process';
 import { controlPlaneWeight } from '../session-share.js';
 import { besideWarmImageSend, imageLock, withHostLock } from '../host-lock.js';
 import { fingerprint, Vault } from './secrets.js';
 import { SERVER_CONTAINER_UID, shellQuote, type Transport } from './transport.js';
 import { SERVER_PORT, type EnvValue, type PlanAction, type PreflightItem, type Provider } from './types.js';
-import { checkoutRelease, publishedImages } from '../release.js';
+import { checkoutRelease, mainworksRepository, publishedImages } from '../release.js';
 import { localAdapter } from './local.js';
 import { provisionTrialAppArmor, provisionTrialImage, trialAppArmorPlan, trialImagePlan } from './trial-image.js';
 import { setting } from '../setting.js';
@@ -22,6 +23,7 @@ export interface AdapterContext {
   domain: string | null;
   image: string;
   workdir: string;
+  composeNames?: ReturnType<typeof installedComposeNames>;
   sourceRoot: string;
   repoCheckout?: string | null;
   /** The common Git directory a linked-worktree checkout points at, mounted at its own host path so `/repo/.git` resolves inside the container (GY-1675). */
@@ -101,15 +103,16 @@ export interface BundleFile { path: string; content: string; mode: number; /** T
 
 /** The GitHub private key is multi-line, and an env file cannot carry it: these move it into a mounted file. */
 const PRIVATE_KEY_FILE_VARIABLE = 'GITHUB_PRIVATE_KEY_FILE';
-const PRIVATE_KEY_CONTAINER_PATH = '/run/graphyard/github-private-key.pem';
+const PRIVATE_KEY_CONTAINER_PATH = '/run/mainworks/github-private-key.pem';
 const PRIVATE_KEY_BUNDLE_NAME = 'github-private-key.pem';
 /** The main guard's revert approver App key (GY-1352), mounted the same way as the control-plane App's. */
-const REVERT_APPROVER_KEY_CONTAINER_PATH = '/run/graphyard/revert-approver-private-key.pem';
+const REVERT_APPROVER_KEY_CONTAINER_PATH = '/run/mainworks/revert-approver-private-key.pem';
 const mountedKeys = [
   { variable: 'GITHUB_PRIVATE_KEY', file: PRIVATE_KEY_FILE_VARIABLE, bundle: PRIVATE_KEY_BUNDLE_NAME, container: PRIVATE_KEY_CONTAINER_PATH },
-  { variable: 'GRAPHYARD_REVERT_APPROVER_PRIVATE_KEY', file: 'GRAPHYARD_REVERT_APPROVER_PRIVATE_KEY_FILE', bundle: 'revert-approver-private-key.pem', container: REVERT_APPROVER_KEY_CONTAINER_PATH },
+  { variable: 'MAINWORKS_REVERT_APPROVER_PRIVATE_KEY', file: 'MAINWORKS_REVERT_APPROVER_PRIVATE_KEY_FILE', bundle: 'revert-approver-private-key.pem', container: REVERT_APPROVER_KEY_CONTAINER_PATH },
 ];
 export function composeBundle(ctx: AdapterContext, values: EnvValue[]): BundleFile[] {
+  const names = ctx.composeNames ?? installedComposeNames('', ctx.installId);
   // `GITHUB_PRIVATE_KEY` is a PEM that spans many lines, and docker compose reads an env file
   // as one `NAME=value` per line: every continuation line of a raw key would be refused as a
   // malformed variable name and the deploy would fail. The key is therefore written to its own
@@ -133,23 +136,23 @@ export function composeBundle(ctx: AdapterContext, values: EnvValue[]): BundleFi
     ...(ctx.repoCheckout ? [`"${ctx.repoCheckout}:/repo"`] : []),
     ...(ctx.repoGitDir ? [`"${ctx.repoGitDir}:${ctx.repoGitDir}"`] : []),
     // GY-3486: the serve socket tailscaled proxies the tailnet to (up.ts), the one place Tailscale's identity header is trusted.
-    `"./serve:/run/graphyard"`,
+    `"./serve:/run/mainworks"`,
   ];
   const files: BundleFile[] = [
-    { path: `${ctx.workdir}/db.env`, mode: 0o600, content: `POSTGRES_USER=graphyard\nPOSTGRES_DB=graphyard\nPOSTGRES_PASSWORD=${ctx.databasePassword}\n` },
+    { path: `${ctx.workdir}/db.env`, mode: 0o600, content: `POSTGRES_USER=${names.user}\nPOSTGRES_DB=${names.database}\nPOSTGRES_PASSWORD=${ctx.databasePassword}\n` },
     { path: `${ctx.workdir}/server.env`, mode: 0o600, content: `${environment.join('\n')}\n` },
     // Made by the installer before Docker would make it root's, so the server (uid 1000) can create its serve socket there.
     { path: `${ctx.workdir}/serve/.keep`, mode: 0o600, content: '' },
-    { path: `${ctx.workdir}/compose.yaml`, mode: 0o644, content: `name: graphyard-${ctx.installId}
+    { path: `${ctx.workdir}/compose.yaml`, mode: 0o644, content: `name: ${names.project}
 services:
   db:
     image: postgres:17-alpine
     restart: unless-stopped
     cpu_shares: ${composeCpuShares}
     env_file: [db.env]
-    volumes: ["graphyard-data:/var/lib/postgresql/data"]
+    volumes: ["${names.volume}:/var/lib/postgresql/data"]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U graphyard"]
+      test: ["CMD-SHELL", "pg_isready -U ${names.user}"]
       interval: 5s
       timeout: 3s
       retries: 40
@@ -159,14 +162,14 @@ services:
     cpu_shares: ${composeCpuShares}
     env_file: [server.env]
     environment:
-      GRAPHYARD_LOCAL_VIEW_PORT: "${ctx.port}"
-      GRAPHYARD_SERVE_SOCKET: /run/graphyard/serve.sock
+      MAINWORKS_LOCAL_VIEW_PORT: "${ctx.port}"
+      MAINWORKS_SERVE_SOCKET: /run/mainworks/serve.sock
     volumes: [${serverVolumes.join(', ')}]
     depends_on:
       db: { condition: service_healthy }
     ports: ["127.0.0.1:${ctx.port}:${SERVER_PORT}"]
 volumes:
-  graphyard-data: {}
+  ${names.volume}: {}
 ` },
   ];
   for (const key of keys) {
@@ -201,7 +204,7 @@ async function composeUp(ctx: AdapterContext, transport: Transport, pull: boolea
   catch (error) {
     // A stale endpoint is cleared and compose up retried once; every other failure, and a
     // second failure, is reported as compose gave it.
-    const stale = staleComposeEndpoints(error instanceof Error ? error.message : String(error), `graphyard-${ctx.installId}`);
+    const stale = staleComposeEndpoints(error instanceof Error ? error.message : String(error), (ctx.composeNames ?? installedComposeNames('', ctx.installId)).project);
     if (!stale.length) throw error;
     for (const { network, endpoint } of stale) await transport.exec('docker', ['network', 'disconnect', '-f', network, endpoint], { allowFailure: true, timeout: 120_000 });
     await up();
@@ -295,14 +298,18 @@ function sourceTreeDirty(root: string, run: (command: string, args: string[]) =>
  * A checkout with changes HEAD does not hold gets no stamp: its bytes are not HEAD's release.
  */
 function imageBuildArgs(sourceRoot: string, dirty = sourceTreeDirty) {
+  return ['--build-arg', `MAINWORKS_UPSTREAM_REPOSITORY=${mainworksRepository}`, ...releaseBuildArgs(sourceRoot, dirty)];
+}
+
+function releaseBuildArgs(sourceRoot: string, dirty: (root: string) => boolean) {
   // A deploy that names both stamp values vouches the commit it moved onto (GY-2167): they are the
   // build args verbatim, so the tree's untracked files or a failed git read under load cannot
   // leave the image unstamped and /healthz reporting `unreleased unknown` instead of the commit.
   const named = setting('VERSION')?.trim(), revision = setting('BUILD_REVISION')?.trim();
-  if (named && revision) return ['--build-arg', `GRAPHYARD_VERSION=${named}`, '--build-arg', `GRAPHYARD_BUILD_REVISION=${revision}`];
+  if (named && revision) return ['--build-arg', `MAINWORKS_VERSION=${named}`, '--build-arg', `MAINWORKS_BUILD_REVISION=${revision}`];
   if (dirty(sourceRoot)) return [];
   const release = checkoutRelease(sourceRoot, revision || 'unknown');
-  return ['--build-arg', `GRAPHYARD_VERSION=${release.version}`, '--build-arg', `GRAPHYARD_BUILD_REVISION=${release.revision}`];
+  return ['--build-arg', `MAINWORKS_VERSION=${release.version}`, '--build-arg', `MAINWORKS_BUILD_REVISION=${release.revision}`];
 }
 
 /**
@@ -402,7 +409,7 @@ export const composeAdapter: ProviderAdapter = {
  * Variables whose values are credentials: never echoed, only compared by fingerprint. `DATABASE_URL`
  * is a connection string with a password, and a password must never reach the plan.
  */
-const secretVariableNames = new Set(['GRAPHYARD_PRINCIPALS', 'GITHUB_PRIVATE_KEY', 'GITHUB_WEBHOOK_SECRET', 'GRAPHYARD_REVERT_APPROVER_PRIVATE_KEY', 'DATABASE_URL']);
+const secretVariableNames = new Set(['MAINWORKS_PRINCIPALS', 'GITHUB_PRIVATE_KEY', 'GITHUB_WEBHOOK_SECRET', 'MAINWORKS_REVERT_APPROVER_PRIVATE_KEY', 'DATABASE_URL']);
 export const carriesCredential = (name: string) => secretVariableNames.has(name);
 export const variableMarker = (name: string, value: string) => carriesCredential(name) ? `sha:${fingerprint(value)}` : value;
 

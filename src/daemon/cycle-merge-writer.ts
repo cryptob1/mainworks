@@ -182,7 +182,7 @@ export function mergeWriterReads(config: Pick<MasterConfig, 'baseBranch' | 'run'
       try { await run('git', ['-C', root, ...pushArgs(landing, baseTip, mergeSha, remote)], { env: pushEnvironment(settings, options.environment) }); return 'pushed'; }
       catch (error) { if (staleLeaseRejection(output(error))) return 'rejected'; throw pushFailureWithStderr(error); }
     },
-    // GY-3199: the batch gate's own publication, the verified commit at refs/graphyard/verified.
+    // GY-3199: the batch gate's own publication, the verified commit at refs/mainworks/verified.
     pushVerified: commit => publish(`${commit}:${mainworksVerifiedRef}`),
     ...(hasIntegration ? {
       fastForwardBase: async (commit: string) => {

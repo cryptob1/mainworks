@@ -34,7 +34,7 @@ async function managedRepo(files: Record<string, string>) {
   return { root, base, write };
 }
 
-test('unit:trial-runs-repository-test-check — a fixture with an unrelated scripts/ci-tests.mjs whose graphyard.json preMerge names npm run test fails the trial when that script fails, and passes with checks recorded when it passes', async () => {
+test('unit:trial-runs-repository-test-check — a fixture with an unrelated scripts/ci-tests.mjs whose mainworks.json preMerge names npm run test fails the trial when that script fails, and passes with checks recorded when it passes', async () => {
   assert.deepEqual(
     repositoryTrialChecks({
       preMerge: [gateCheck('build', 'npm run build'), gateCheck('test', 'npm run test')],
@@ -52,7 +52,7 @@ test('unit:trial-runs-repository-test-check — a fixture with an unrelated scri
   };
   const repo = await managedRepo({
     'package.json': JSON.stringify({ name: 'fixture', scripts: { build: 'true', test: 'node test.js' } }),
-    'graphyard.json': JSON.stringify({ delivery: policy }),
+    'mainworks.json': JSON.stringify({ delivery: policy }),
     'test.js': 'process.exit(1);\n',
     'scripts/ci-tests.mjs': 'throw new Error("unrelated script must never select the trial strategy");\n',
   });
@@ -200,7 +200,7 @@ test('unit:repository-check-refusal-names-failing-tests — a repository test ch
   };
   const repo = await managedRepo({
     'package.json': JSON.stringify({ name: 'fixture', scripts: { build: 'true', test: 'node test.js' } }),
-    'graphyard.json': JSON.stringify({ delivery: policy }),
+    'mainworks.json': JSON.stringify({ delivery: policy }),
     'test.js': 'process.exit(1);\n',
   });
   const head = (() => {
@@ -327,7 +327,7 @@ test('unit:trial-declared-selection — a non-Node repository selects and shards
     { ...gateCheck('ui', 'check-ui'), paths: ['frontend/'] },
     { ...gateCheck('specs', 'check-specs'), selection: { command: 'select-specs', pattern: '^spec/.*[.]spec[.]js$' } },
   ];
-  const repo = await managedRepo({ 'graphyard.json': JSON.stringify({ delivery: { mergeGate: { preMerge } } }) });
+  const repo = await managedRepo({ 'mainworks.json': JSON.stringify({ delivery: { mergeGate: { preMerge } } }) });
   assert.deepEqual(trialTestGateStatus(repo.root), { configured: true, via: 'checks', checks: ['ui', 'specs'] });
   const commands: string[] = [], selected: string[] = [];
   const run: typeof defaultChildRun = async (command, args, options) => {

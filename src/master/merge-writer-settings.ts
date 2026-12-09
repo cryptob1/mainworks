@@ -21,7 +21,7 @@ export const defaultDeployKeyFile = (installId: string, home?: string) => join(r
 export const defaultMergeTokenFile = (installId: string, home?: string) => join(resolveInstallDirectory(installId, { home }), 'merge-writer.token');
 
 /**
- * `run.mergeWriter` in .graphyard/master.json: the control-plane merge executor's credential — the
+ * `run.mergeWriter` in .mainworks/master.json: the control-plane merge executor's credential — the
  * deploy key, the fine-grained token, or the operator's gh login — and how many heads it trials at
  * once. Unset, the key is the install's default and the trials `defaultMergeWriterParallel`.
  */

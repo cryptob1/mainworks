@@ -43,7 +43,7 @@ function fixture(): Work[] {
   const item = (key: string) => work.find(w => w.key === key)!;
   item('GY-14').sessions = [
     // The worker on GY-14 for an hour and a half, seen two minutes ago: live, and the longest-running row.
-    handle({ id: 'graphyard-codex-1:1', kind: 'implementation', principal: 'graphyard-codex-1', agentName: 'worker-gy-14', epoch: 1, workspace: 'w1V', pane: 'w1V:pJD',
+    handle({ id: 'mainworks-codex-1:1', kind: 'implementation', principal: 'mainworks-codex-1', agentName: 'worker-gy-14', epoch: 1, workspace: 'w1V', pane: 'w1V:pJD',
       attach: 'herdr pane attach w1V:pJD --workspace w1V', subject: 'Implement GY-14', startedAt: at(-90 * minute), updatedAt: at(-2 * minute) }),
     // A reviewer on the same head, twenty minutes in.
     handle({ id: 'review-gy-14', kind: 'review', role: 'review', principal: 'reviewer-a', agentName: 'reviewer-gy-14', head: 'a'.repeat(40), pane: 'w1V:pR1', workspace: 'w1V',
@@ -52,13 +52,13 @@ function fixture(): Work[] {
   item('GY-15').sessions = [
     // A producer that finished an hour ago after running for an hour: fixed duration, transcript offered.
     handle({ id: 'proof-gy-15', kind: 'proof', role: 'proof:integration', principal: 'herdr-worker-1', agentName: 'producer-gy-15', head: 'b'.repeat(40), state: 'finished',
-      attach: 'herdr pane attach w1V:pP1 --workspace w1V', transcript: '/home/agent/.graphyard/transcripts/proof-gy-15.md', subject: 'Produce integration:gy-15', startedAt: at(-2 * hour), updatedAt: at(-hour), endedAt: at(-hour), outcome: 'evidence submitted' }),
+      attach: 'herdr pane attach w1V:pP1 --workspace w1V', transcript: '/home/agent/.mainworks/transcripts/proof-gy-15.md', subject: 'Produce integration:gy-15', startedAt: at(-2 * hour), updatedAt: at(-hour), endedAt: at(-hour), outcome: 'evidence submitted' }),
     // An approver session five minutes in: a coordination handle, in the table but not the seat summary.
     handle({ id: 'approver-gy-15', kind: 'coordination', role: 'approver', principal: 'approver-1', agentName: 'approver-gy-15', pane: 'w1V:pA1',
       attach: 'herdr pane attach w1V:pA1', subject: 'Approve the merge decision on GY-15', startedAt: at(-5 * minute), updatedAt: at(-minute) }),
     // The same worker principal, on GY-15 thirty hours ago: outside the last 24 hours.
-    handle({ id: 'graphyard-codex-1:old', kind: 'implementation', principal: 'graphyard-codex-1', epoch: 1, state: 'finished', subject: 'Implement GY-15',
-      startedAt: at(-32 * hour), updatedAt: at(-30 * hour), endedAt: at(-30 * hour), transcript: '/home/agent/.graphyard/transcripts/gy-15.md', outcome: 'submitted PR #44' }),
+    handle({ id: 'mainworks-codex-1:old', kind: 'implementation', principal: 'mainworks-codex-1', epoch: 1, state: 'finished', subject: 'Implement GY-15',
+      startedAt: at(-32 * hour), updatedAt: at(-30 * hour), endedAt: at(-30 * hour), transcript: '/home/agent/.mainworks/transcripts/gy-15.md', outcome: 'submitted PR #44' }),
   ];
   item('GY-13').sessions = [
     // Recorded running, not seen for forty minutes: stale.
@@ -66,11 +66,11 @@ function fixture(): Work[] {
       subject: 'Implement GY-13', startedAt: at(-hour), updatedAt: at(-40 * minute) }),
     // Ended by the liveness sweep, with the outcome the sweep wrote.
     handle({ id: 'review-gy-13', kind: 'review', role: 'review', principal: 'reviewer-a', state: 'finished', head: 'c'.repeat(40), pane: 'w1V:p9', subject: 'Review PR #40',
-      startedAt: at(-3 * hour), updatedAt: at(-2 * hour), endedAt: at(-2 * hour), transcript: '/home/agent/.graphyard/transcripts/review-gy-13.md',
+      startedAt: at(-3 * hour), updatedAt: at(-2 * hour), endedAt: at(-2 * hour), transcript: '/home/agent/.mainworks/transcripts/review-gy-13.md',
       outcome: `vanished: the herdr runtime on vishrog has not reported pane w1V:p9 for 95s, 130s after its last observed activity at ${at(-2 * hour - 130_000)}` }),
     // A master session that finished, and the same worker principal finished on GY-13 three hours ago: inside the last 24 hours.
-    handle({ id: 'master-1', kind: 'coordination', role: 'master', principal: 'master-1', state: 'finished', subject: 'Coordinate the cycle', startedAt: at(-6 * hour), updatedAt: at(-4 * hour), endedAt: at(-4 * hour), transcript: '/home/agent/.graphyard/transcripts/master.md' }),
-    handle({ id: 'graphyard-codex-1:gy-13', kind: 'implementation', principal: 'graphyard-codex-1', epoch: 1, state: 'finished', subject: 'Implement GY-13 (first attempt)',
+    handle({ id: 'master-1', kind: 'coordination', role: 'master', principal: 'master-1', state: 'finished', subject: 'Coordinate the cycle', startedAt: at(-6 * hour), updatedAt: at(-4 * hour), endedAt: at(-4 * hour), transcript: '/home/agent/.mainworks/transcripts/master.md' }),
+    handle({ id: 'mainworks-codex-1:gy-13', kind: 'implementation', principal: 'mainworks-codex-1', epoch: 1, state: 'finished', subject: 'Implement GY-13 (first attempt)',
       startedAt: at(-4 * hour), updatedAt: at(-3 * hour), endedAt: at(-3 * hour), outcome: 'lease lapsed' }),
   ];
   return work;
@@ -131,7 +131,7 @@ test('integration:workers-tab-lists-every-session — a top-level Workers tab li
   }
   // The state words by role (GY-3314): a builder builds, a reviewer is in review, the master runs the loop, a stale session is not seen.
   const words = (id: string, key: string) => sessionState(rowInView(id), work.find(item => item.key === key)!, NOW).words;
-  assert.equal(words('graphyard-codex-1:1', 'GY-14'), 'Building');
+  assert.equal(words('mainworks-codex-1:1', 'GY-14'), 'Building');
   assert.equal(words('review-gy-14', 'GY-14'), 'In review');
   assert.equal(words('approver-gy-15', 'GY-15'), 'Runs the loop');
   assert.equal(words('worker-b:2', 'GY-13'), 'Not seen');
@@ -140,7 +140,7 @@ test('integration:workers-tab-lists-every-session — a top-level Workers tab li
   const rework = fixture();
   const sent = rework.find(item => item.key === 'GY-14')!;
   Object.assign(sent, { reworkRequested: true, pipeline: { attempts: [], submittedAt: at(-3 * hour), resubmittedAt: null, reworkRounds: 3, interventions: { blocked: 0, requirements: 0 } } });
-  const round = sessionState(rowInView('graphyard-codex-1:1'), sent, NOW);
+  const round = sessionState(rowInView('mainworks-codex-1:1'), sent, NOW);
   assert.deepEqual([round.words, round.since], ['Rework 3', at(90_000 - 30 * minute)], 'the third round, since the claim that took it');
   // The page ticks without a reload: the clock hook adds the seconds since the last poll on a one-second interval.
   const page = await read('web/pages/workers.tsx');
@@ -168,7 +168,7 @@ test('unit:attach-command-remote-form — a session in a pane offers its local a
   assert.equal(remoteAttachCommand({ ...running, attach: null }), null);
 
   const work = fixture();
-  const workerPanel = panelOf(work, 'graphyard-codex-1:1');
+  const workerPanel = panelOf(work, 'mainworks-codex-1:1');
   // The worker's panel: exactly the two commands, in that order, and nothing else to copy.
   assert.deepEqual([...workerPanel.matchAll(/data-copy="([^"]*)"/g)].map(match => unescape(match[1])), ['herdr agent attach w1V:pJD', remote]);
   assert.ok(workerPanel.includes('data-copy="herdr --machine vishrog agent focus w1V:pJD &amp;&amp; herdr --remote vishrog"'), 'the escaped attribute is the command');
@@ -179,20 +179,20 @@ test('unit:attach-command-remote-form — a session in a pane offers its local a
   assert.match(page, /data-copy=\{text\}/);
   // A finished handle offers its transcript path, not an attach command.
   const endedPanel = panelOf(work, 'proof-gy-15');
-  assert.deepEqual([...endedPanel.matchAll(/data-copy="([^"]*)"/g)].map(match => unescape(match[1])), ['/home/agent/.graphyard/transcripts/proof-gy-15.md']);
+  assert.deepEqual([...endedPanel.matchAll(/data-copy="([^"]*)"/g)].map(match => unescape(match[1])), ['/home/agent/.mainworks/transcripts/proof-gy-15.md']);
   assert.match(endedPanel, />Copy transcript path<\/button>/);
   assert.doesNotMatch(endedPanel, /Copy local|Copy remote/);
   assert.match(endedPanel, /evidence submitted/);
   // A running handle without an attach command, and a finished one without a transcript, say so.
-  assert.match(panelOf(work, 'graphyard-codex-1:gy-13'), /no transcript recorded/);
+  assert.match(panelOf(work, 'mainworks-codex-1:gy-13'), /no transcript recorded/);
   const bare = fixture(); bare.find(w => w.key === 'GY-15')!.sessions!.find(h => h.id === 'approver-gy-15')!.attach = null;
   assert.match(panelOf(bare, 'approver-gy-15'), /no attach command recorded/);
   assert.deepEqual([...panelOf(bare, 'approver-gy-15').matchAll(/data-copy="([^"]*)"/g)].map(match => unescape(match[1])), []);
   // A headless run (transcript `run:<uuid>`) is its log, read live, and no attach command is offered beside it (GY-3314).
   const headless = fixture();
   const run = '0f0e0d0c-1111-4222-8333-444455556666';
-  headless.find(w => w.key === 'GY-14')!.sessions!.find(h => h.id === 'graphyard-codex-1:1')!.transcript = `run:${run}`;
-  const logPanel = panelOf(headless, 'graphyard-codex-1:1');
+  headless.find(w => w.key === 'GY-14')!.sessions!.find(h => h.id === 'mainworks-codex-1:1')!.transcript = `run:${run}`;
+  const logPanel = panelOf(headless, 'mainworks-codex-1:1');
   assert.match(logPanel, new RegExp(`data-run="${run}"`));
   assert.doesNotMatch(logPanel, /Copy local|Copy remote|no attach command/);
   // The compact row carries no attach buttons at all: everything to copy sits in the opened panel.
@@ -203,9 +203,9 @@ test('unit:attach-command-remote-form — a session in a pane offers its local a
 test('integration:workers-tab-per-principal-summary — running rows first by time spent descending, finished rows collapsed with a count, and one line per principal naming its current item and epoch, how long, and its sessions in the last 24 hours', () => {
   const work = fixture();
   const view = workersView(work, new Date(NOW));
-  assert.deepEqual(view.running.map(row => row.id), ['graphyard-codex-1:1', 'worker-b:2', 'review-gy-14', 'approver-gy-15']);
+  assert.deepEqual(view.running.map(row => row.id), ['mainworks-codex-1:1', 'worker-b:2', 'review-gy-14', 'approver-gy-15']);
   assert.ok(view.running.every((row, i) => i === 0 || row.spentMs <= view.running[i - 1].spentMs), 'time spent descending');
-  assert.deepEqual(view.finished.map(row => row.id), ['proof-gy-15', 'review-gy-13', 'graphyard-codex-1:gy-13', 'master-1', 'graphyard-codex-1:old']);
+  assert.deepEqual(view.finished.map(row => row.id), ['proof-gy-15', 'review-gy-13', 'mainworks-codex-1:gy-13', 'master-1', 'mainworks-codex-1:old']);
   const html = render(work);
   // Drawn in that order: open rows in the one sessions table, ended rows inside a collapsed <details> with the count.
   const order = [...view.running, ...view.finished].map(row => html.indexOf(`data-session="${row.id}"`));
@@ -217,10 +217,10 @@ test('integration:workers-tab-per-principal-summary — running rows first by ti
   assert.ok(html.indexOf('aria-label="Agent sessions"') < html.indexOf('<details class="panel finished-sessions accounts">') && html.indexOf('<details class="panel finished-sessions accounts">') < html.indexOf('aria-label="Principals"'), 'the summary is folded below');
   // One line per worker, reviewer or producer principal: the one with two finished sessions and one running is on the running one.
   const byName = Object.fromEntries(view.principals.map(entry => [entry.principal, entry]));
-  assert.deepEqual(Object.keys(byName).sort(), ['graphyard-codex-1', 'herdr-worker-1', 'reviewer-a', 'worker-b']);
-  assert.deepEqual(byName['graphyard-codex-1'].current, { key: 'GY-14', workId: work.find(w => w.key === 'GY-14')!.id, epoch: 1, sinceMs: 90 * minute });
-  assert.equal(byName['graphyard-codex-1'].sessionsLast24h, 2, 'the running one and the one that ended three hours ago; the one thirty hours old is out');
-  assert.equal(byName['graphyard-codex-1'].roleKind, 'worker');
+  assert.deepEqual(Object.keys(byName).sort(), ['herdr-worker-1', 'mainworks-codex-1', 'reviewer-a', 'worker-b']);
+  assert.deepEqual(byName['mainworks-codex-1'].current, { key: 'GY-14', workId: work.find(w => w.key === 'GY-14')!.id, epoch: 1, sinceMs: 90 * minute });
+  assert.equal(byName['mainworks-codex-1'].sessionsLast24h, 2, 'the running one and the one that ended three hours ago; the one thirty hours old is out');
+  assert.equal(byName['mainworks-codex-1'].roleKind, 'worker');
   assert.deepEqual(byName['reviewer-a'].current, { key: 'GY-14', workId: work.find(w => w.key === 'GY-14')!.id, epoch: null, sinceMs: 20 * minute });
   assert.equal(byName['reviewer-a'].sessionsLast24h, 2);
   assert.equal(byName['herdr-worker-1'].current, null, 'a producer with only finished sessions is idle');
@@ -228,9 +228,9 @@ test('integration:workers-tab-per-principal-summary — running rows first by ti
   assert.equal(byName['worker-b'].current, null, 'its only open record is not seen lately, so it is on nothing — the same reading as its row (GY-172)');
   assert.ok(!('approver-1' in byName) && !('master-1' in byName), 'approver and master sessions are not seats');
   // Busy principals first, longest first, then idle.
-  assert.deepEqual(view.principals.map(entry => entry.principal), ['graphyard-codex-1', 'reviewer-a', 'herdr-worker-1', 'worker-b']);
+  assert.deepEqual(view.principals.map(entry => entry.principal), ['mainworks-codex-1', 'reviewer-a', 'herdr-worker-1', 'worker-b']);
   const summary = html.slice(html.indexOf('aria-label="Principals"'));
-  assert.match(summary, /data-principal="graphyard-codex-1" data-current="GY-14:1"/);
+  assert.match(summary, /data-principal="mainworks-codex-1" data-current="GY-14:1"/);
   assert.match(summary, />GY-14<\/button><\/td><td data-label="For">1h 30m 00s<\/td><td data-label="Sessions today">2<\/td>/);
   assert.match(summary, /data-principal="herdr-worker-1" data-current="idle"/);
   assert.match(summary, /idle<\/span><\/td><td data-label="For">—<\/td><td data-label="Sessions today">1<\/td>/);
@@ -253,7 +253,7 @@ test('unit:stale-session-marked — a running handle not seen inside the thresho
   assert.match(stale, /data-state="Not seen"/);
   assert.ok(stale.includes('>40m 00s<'), 'its age is how long it has not been seen');
   assert.doesNotMatch(stale, /data-health="live"|>Building<|running|Active/i);
-  const fresh = rowOf(html, 'graphyard-codex-1:1');
+  const fresh = rowOf(html, 'mainworks-codex-1:1');
   assert.doesNotMatch(fresh, /data-stale/);
   assert.match(fresh, /<span class="health live" data-health="live"[^>]*title="Seen 2m 00s ago"[^>]*><span class="health-dot" aria-hidden="true"><\/span><\/span>/);
   assert.match(html, /1 not seen recently/);

@@ -9,24 +9,24 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';
 
 // GY-5185 AC-1: an item names source refs — branches or commits of the coordinator repository — and a Builder
-// session on a build machine holds their commits under refs/graphyard/source/*, with no network fetch. The host
-// (the fixture's, with the real graphyard-host-shim) receives only the item's base commit through its mirror;
+// session on a build machine holds their commits under refs/mainworks/source/*, with no network fetch. The host
+// (the fixture's, with the real mainworks-host-shim) receives only the item's base commit through its mirror;
 // the session, started by the real `mainworks host session` command, gets the owner's branch in its handover,
 // lands it with one fast-forward merge, and the commit comes back to the coordinator's worktree.
 
 const proof = 'integration:remote-session-receives-source-refs';
-const image = 'graphyard-trial:source-refs';
+const image = 'mainworks-trial:source-refs';
 const target = 'gy-compute@ownerhost';
 const repo = fileURLToPath(new URL('..', import.meta.url));
-const launcher = join(repo, 'bin', 'graphyard.mjs');
+const launcher = join(repo, 'bin', 'mainworks.mjs');
 const runtimeName = 'land-owner-branch';
 const runtime = `#!/bin/sh
 set -e
-# Each source the item names is under refs/graphyard/source/, without its refs/heads/ or refs/remotes/ prefix.
-test "$(git rev-parse refs/graphyard/source/feat/android-bubble-feedback)" = "$SOURCE_TIP"
-test "$(git rev-parse refs/graphyard/source/owner/android-cb0aa89)" = "$SOURCE_TIP"
-test "$(git rev-parse "refs/graphyard/source/$SOURCE_TIP")" = "$SOURCE_TIP"
-test "$(git rev-parse refs/graphyard/source/main)" = "$BASE_TIP"
+# Each source the item names is under refs/mainworks/source/, without its refs/heads/ or refs/remotes/ prefix.
+test "$(git rev-parse refs/mainworks/source/feat/android-bubble-feedback)" = "$SOURCE_TIP"
+test "$(git rev-parse refs/mainworks/source/owner/android-cb0aa89)" = "$SOURCE_TIP"
+test "$(git rev-parse "refs/mainworks/source/$SOURCE_TIP")" = "$SOURCE_TIP"
+test "$(git rev-parse refs/mainworks/source/main)" = "$BASE_TIP"
 test "$(git cat-file -t "$SOURCE_TIP")" = commit
 # Nothing else came: no branch or remote-tracking ref of the coordinator's.
 if git rev-parse -q --verify refs/heads/feat/android-bubble-feedback >/dev/null; then echo "a branch was copied" >&2; exit 1; fi
@@ -34,7 +34,7 @@ if git rev-parse -q --verify refs/remotes/owner/android-cb0aa89 >/dev/null; then
 # The host's own mirror, this checkout's only remote, lacks the owner's commit: the handover brought it.
 if git --git-dir="$(git remote get-url origin)" cat-file -e "$SOURCE_TIP" 2>/dev/null; then echo "the host's mirror holds the owner's commit" >&2; exit 1; fi
 # The item lands the existing owner branch.
-git merge -q --ff-only refs/graphyard/source/owner/android-cb0aa89
+git merge -q --ff-only refs/mainworks/source/owner/android-cb0aa89
 test "$(git rev-parse HEAD)" = "$SOURCE_TIP"
 `;
 /** What Docker's `run-session` start does, as a direct process in the run's checkout: a session sandbox cannot nest bubblewrap, as the fixture's container would. */
@@ -43,7 +43,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 const args = process.argv.slice(2), run = /^run-session (trial-[\\w-]+)$/.exec(args.at(-1) ?? '');
 if (!run) process.exit(spawnSync(${JSON.stringify(fixtureSsh)}, args, { stdio: 'inherit' }).status ?? 1);
-const checkout = join(${JSON.stringify(hostHome)}, '.graphyard', 'runs', run[1], 'repo');
+const checkout = join(${JSON.stringify(hostHome)}, '.mainworks', 'runs', run[1], 'repo');
 let buffered = Buffer.alloc(0), child = null;
 process.stdin.on('data', chunk => {
   buffered = Buffer.concat([buffered, chunk]);
@@ -95,14 +95,14 @@ before(async () => {
   git(repository, 'update-ref', 'refs/remotes/owner/android-cb0aa89', sourceTip);
 
   worktree = join(await temporaryDirectory('source-refs-worktrees'), 'GY-20-1');
-  git(repository, 'worktree', 'add', '-q', '-b', 'graphyard/gy-20-1', worktree, baseTip);
+  git(repository, 'worktree', 'add', '-q', '-b', 'mainworks/gy-20-1', worktree, baseTip);
 
   const tools = await temporaryDirectory('source-refs-cli');
-  cli = join(tools, 'bin', 'graphyard.mjs');
+  cli = join(tools, 'bin', 'mainworks.mjs');
   await mkdir(join(tools, 'bin'), { recursive: true });
   await writeFile(cli, 'console.log("ok");\n');
 
-  restoreEnv = patchEnv({ PATH: `${sessionBin}:${hosts.bin}:${join(process.execPath, '..')}:${process.env.PATH}`, MAINWORKS_CLUSTER_HOME: clusterHome, GRAPHYARD_TRIAL_IMAGE: image });
+  restoreEnv = patchEnv({ PATH: `${sessionBin}:${hosts.bin}:${join(process.execPath, '..')}:${process.env.PATH}`, MAINWORKS_CLUSTER_HOME: clusterHome, MAINWORKS_TRIAL_IMAGE: image });
 });
 
 after(() => { restoreEnv?.(); });
@@ -119,7 +119,7 @@ const session = (sources: readonly string[], env: Record<string, string> = {}) =
 });
 const holds = (directory: string, commit: string) => { try { git(directory, 'cat-file', '-e', commit); return true; } catch { return false; } };
 
-test(`${proof} — the session holds the owner's branch and commits under refs/graphyard/source/*, lands them, and neither origin nor the host's mirror ever got them`, { timeout: 300_000 }, async () => {
+test(`${proof} — the session holds the owner's branch and commits under refs/mainworks/source/*, lands them, and neither origin nor the host's mirror ever got them`, { timeout: 300_000 }, async () => {
   assert.equal(holds(origin, sourceTip), false, 'the owner pushed the branch nowhere');
   const { code, output } = await session(['feat/android-bubble-feedback', 'refs/remotes/owner/android-cb0aa89', sourceTip, 'main'], { SOURCE_TIP: sourceTip, BASE_TIP: baseTip, PATH: process.env.PATH! });
   assert.equal(code, 0, output);
@@ -127,8 +127,8 @@ test(`${proof} — the session holds the owner's branch and commits under refs/g
   assert.deepEqual(git(worktree, 'log', '--format=%s', '-3').split('\n'), ['follow-up on the bubble feedback', 'android bubble feedback', git(repository, 'log', '-1', '--format=%s', baseTip)], "the owner's own commits landed");
   assert.equal(await readFile(join(worktree, 'app', 'bubble.txt'), 'utf8'), 'bubble feedback\n');
   assert.equal(await readFile(join(worktree, 'app', 'bubble-followup.txt'), 'utf8'), 'bubble feedback, followed up\n');
-  const [mirror] = await readdir(join(hosts.home('ownerhost'), '.graphyard', 'mirrors'));
-  assert.equal(holds(join(hosts.home('ownerhost'), '.graphyard', 'mirrors', mirror!), sourceTip), false, "the host's mirror holds only the base: the session got the owner's commits from its handover, not from a fetch");
+  const [mirror] = await readdir(join(hosts.home('ownerhost'), '.mainworks', 'mirrors'));
+  assert.equal(holds(join(hosts.home('ownerhost'), '.mainworks', 'mirrors', mirror!), sourceTip), false, "the host's mirror holds only the base: the session got the owner's commits from its handover, not from a fetch");
   assert.equal(holds(origin, sourceTip), false, 'origin still lacks the branch');
 });
 

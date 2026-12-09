@@ -63,7 +63,7 @@ export function unsealToHost(privateKey: KeyObject, sealed: { ephemeral: string;
   const ephemeral = createPublicKey({ key: Buffer.from(sealed.ephemeral, 'base64'), format: 'der', type: 'spki' });
   const shared = diffieHellman({ privateKey, publicKey: ephemeral });
   const salt = createHash('sha256').update(createPublicKey(privateKey).export({ format: 'der', type: 'spki' })).digest();
-  const key = Buffer.from(hkdfSync('sha256', shared, salt, 'graphyard connect-account v1', 32));
+  const key = Buffer.from(hkdfSync('sha256', shared, salt, 'mainworks connect-account v1', 32));
   const data = Buffer.from(sealed.ciphertext, 'base64');
   const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(sealed.iv, 'base64'), { authTagLength: 16 });
   decipher.setAuthTag(data.subarray(data.length - 16));

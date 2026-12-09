@@ -20,9 +20,9 @@ import { git, gitRepo } from './helpers/git-repo.js';
 /** A coordinator checkout whose every ref is packed, with a linked assignment worktree and a saved commit that conflicts with the assignment branch's own change, exactly as the bug found them. */
 async function fixture(base: string) {
   const { root, git: run } = await gitRepo({ root: join(base, 'coordinator'), files: { 'src/loop.ts': 'export const loop = 1;\n', 'shared.txt': 'base\n' }, message: 'coordinator' });
-  const worktree = join(root, '.graphyard', 'worktrees', 'gy-2950-1');
+  const worktree = join(root, '.mainworks', 'worktrees', 'gy-2950-1');
   mkdirSync(dirname(worktree), { recursive: true });
-  run('worktree', 'add', '-b', 'graphyard/gy-2950-1', worktree, 'main');
+  run('worktree', 'add', '-b', 'mainworks/gy-2950-1', worktree, 'main');
   const inWorktree = (...args: string[]) => git(worktree, ...args);
   // The preserved attempt's saved work, twice over: each conflicts with what the branch holds.
   inWorktree('checkout', '-q', '-b', 'saved');
@@ -33,7 +33,7 @@ async function fixture(base: string) {
   writeFileSync(join(worktree, 'shared.txt'), 'saved twice\n');
   inWorktree('commit', '-am', 'saved twice');
   const savedTwo = inWorktree('rev-parse', 'HEAD');
-  inWorktree('checkout', '-q', 'graphyard/gy-2950-1');
+  inWorktree('checkout', '-q', 'mainworks/gy-2950-1');
   writeFileSync(join(worktree, 'shared.txt'), 'workspace\n');
   inWorktree('commit', '-am', 'the branch own change');
   // The base tip the supported sync merges, as the merge writer advances it: nothing is fetched.
@@ -47,7 +47,7 @@ async function fixture(base: string) {
   run('pack-refs', '--all');
   const packed = readFileSync(join(root, '.git', 'packed-refs'), 'utf8');
   assert.match(packed, /refs\/heads\/main/, 'refs/heads/main is packed');
-  assert.match(packed, /refs\/heads\/graphyard\/gy-2950-1/, 'the assignment branch is packed');
+  assert.match(packed, /refs\/heads\/mainworks\/gy-2950-1/, 'the assignment branch is packed');
   assert.match(packed, /refs\/remotes\/origin\/main/, 'the base tip is packed');
   prepareConfinedGitPaths(root);
   return { root, worktree, saved, savedTwo, admin: join(root, '.git', 'worktrees', 'gy-2950-1') };

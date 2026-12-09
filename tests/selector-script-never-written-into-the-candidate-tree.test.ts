@@ -21,7 +21,7 @@ after(async () => {
 
 const baseFixtureFiles = {
   'package.json': JSON.stringify({ name: 'fixture', type: 'module', scripts: {} }, null, 2) + '\n',
-  'graphyard.json': mergeGateConfigFixture([{ check: 'test', command: 'node tests/helpers/run-tests.mjs', reason: 'Run selected tests', selection: { command: 'node scripts/ci-tests.mjs affected', pattern: '^tests/[\\w./-]+\\.test\\.mjs$' } }]),
+  'mainworks.json': mergeGateConfigFixture([{ check: 'test', command: 'node tests/helpers/run-tests.mjs', reason: 'Run selected tests', selection: { command: 'node scripts/ci-tests.mjs affected', pattern: '^tests/[\\w./-]+\\.test\\.mjs$' } }]),
   'tests/helpers/run-tests.mjs': String.raw`import { readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 const args = process.argv.slice(2);

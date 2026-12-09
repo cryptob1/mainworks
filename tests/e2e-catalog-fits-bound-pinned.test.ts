@@ -14,7 +14,7 @@ const repo = fileURLToPath(new URL('..', import.meta.url));
 
 test('unit:e2e-catalog-fits-bound-pinned — a shard runs its cases while another shard is half way through making its checkout in the same clone', { timeout: 120_000 }, async () => {
   const { root } = await gitRepo({ label: 'e2e-shard-concurrent-checkout', files: {
-    'graphyard.json': JSON.stringify({ delivery: { mode: 'local', applications: [{ id: 'site', kind: 'static', directory: 'site' }], cases: { 'own-checkout': 'site' } } }),
+    'mainworks.json': JSON.stringify({ delivery: { mode: 'local', applications: [{ id: 'site', kind: 'static', directory: 'site' }], cases: { 'own-checkout': 'site' } } }),
     'site/index.html': '<h1>fixture</h1>\n',
     'e2e/cases/own-checkout.json': JSON.stringify({ id: 'own-checkout', title: 'The shard has its checkout', tags: ['api'], target: 'any', required: false,
       steps: [{ kind: 'command', name: 'the commit is checked out', run: 'test -f site/index.html', timeoutSeconds: 30 }] }),

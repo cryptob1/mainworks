@@ -35,7 +35,7 @@ function readProcesses(proc: string): Map<string, Process> {
 function classify(cwd: string, command: string): Omit<LocalJob, 'cores'> {
   const builder = /\/worktrees\/([A-Z][A-Z0-9]*-\d+)-\d+(?:\/|$)/.exec(cwd);
   if (builder) return { item: builder[1]!, kind: testRun.test(command) ? 'builder test run' : 'builder session' };
-  const checkout = /\/graphyard-(review|trial|proof|approval)-([a-z0-9-]+?)-[0-9a-f]{7}-[0-9a-f]{8}(?:\/|$)/.exec(cwd);
+  const checkout = /\/mainworks-(review|trial|proof|approval)-([a-z0-9-]+?)-[0-9a-f]{7}-[0-9a-f]{8}(?:\/|$)/.exec(cwd);
   if (checkout?.[2] === gateTrialKey) return { item: null, kind: 'batch gate' };
   if (checkout) return { item: checkout[2]!.toUpperCase(), kind: checkout[1] === 'review' ? 'review' : checkout[1] === 'trial' ? 'merge trial' : 'other' };
   return { item: null, kind: 'other', name: basename(command.split(' ')[0] ?? '') || 'unknown' };

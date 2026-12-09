@@ -32,7 +32,7 @@ test('e2e:master-large-transcript-wake — live native process receives incident
     await largeTranscript(transcript, [user('launch', 'Original launch')], [user('person', 'Keep this exact pending question')]);
     await appendFile(transcript, '\n');
     await assert.rejects(readFile(transcript), { code: 'ERR_FS_FILE_TOO_LARGE' });
-    const config = loopConfig({ hostId: 'test', masterAgentName: 'master', credentialFile: join(root, 'coordinator.token'), cliPath: '/bin/graphyard' });
+    const config = loopConfig({ hostId: 'test', masterAgentName: 'master', credentialFile: join(root, 'coordinator.token'), cliPath: '/bin/mainworks' });
     let now = Date.now(), broken = true, deliveries = 0, retries = 0;
     let state = loopState(config);
     const work = [workFixture({ id: 'item', key: 'GY-1', title: 'Repair incident', stage: 'build', ready: false, type: 'bug', criteria: [{ id: 'AC-1', text: 'Specified work', proofs: ['e2e:fixture'] }], gates: [], blocker: 'Deployment incident', createdAt: new Date(now).toISOString() })];
@@ -76,7 +76,7 @@ test('e2e:master-large-transcript-wake — live native process receives incident
 
 for (const initialized of [false, true]) test(`integration:master-large-transcript-wake — absent master launches once after actual native read failure (continuity ${initialized})`, async t => {
   const root = await temporaryDirectory('absent-unreadable-master'), home = await temporaryDirectory('absent-master-login');
-  const config = loopConfig({ hostId: 'test', masterAgentName: 'master', credentialFile: join(root, 'coordinator.token'), cliPath: '/bin/graphyard' });
+  const config = loopConfig({ hostId: 'test', masterAgentName: 'master', credentialFile: join(root, 'coordinator.token'), cliPath: '/bin/mainworks' });
   const folder = join(home, 'projects', root.replace(/[^A-Za-z0-9]/g, '-'));
   await mkdir(folder, { recursive: true });
   const original = join(root, 'original.jsonl'), transcript = join(folder, 'old.jsonl');
@@ -84,12 +84,12 @@ for (const initialized of [false, true]) test(`integration:master-large-transcri
   await writeFile(original, bytes);
   await symlink(original, transcript);
   const origins = masterInputs(root, 'master');
-  await mkdir(join(root, '.graphyard/launch'), { recursive: true });
+  await mkdir(join(root, '.mainworks/launch'), { recursive: true });
   await writeFile(origins, JSON.stringify({ origin: 'launch', event: 'launch' }) + '\n');
   const adopt = () => adoptConversation(root, { runtime: 'claude', account: 'old-account', environment: { CLAUDE_CONFIG_DIR: home }, origins, prompts: [] });
   let state = loopState(config);
   state.master = { ...state.master, agentName: 'master', account: 'old-account', runtime: 'claude', session: 'old-session', startedAt: new Date().toISOString(), continuity: initialized ? await adopt() : null };
-  const requestFile = join(root, '.graphyard/launch/master.request');
+  const requestFile = join(root, '.mainworks/launch/master.request');
   await writeFile(requestFile, 'Original operator goal');
   await writeFile(config.credentialFile, 'fixture-only-token'.repeat(3), { mode: 0o600 });
   const { url, close } = await listen((_request, response) => response.end(JSON.stringify({ accounts: [{ name: 'old-account', runtime: 'claude', credential: { home } }],

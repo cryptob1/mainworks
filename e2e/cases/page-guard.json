@@ -9,7 +9,7 @@
     {
       "kind": "command",
       "name": "walk every dashboard route on the realistic seed across widths, disclosures and merge events in under 60 s",
-      "run": "GRAPHYARD_PLAYWRIGHT_NO_WEBSERVER=1 npm run test:browser -- browser-tests/page-guard.spec.ts",
+      "run": "MAINWORKS_PLAYWRIGHT_NO_WEBSERVER=1 npm run test:browser -- browser-tests/page-guard.spec.ts",
       "timeoutSeconds": 180
     },
     {

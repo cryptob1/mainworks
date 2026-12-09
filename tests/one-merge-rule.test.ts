@@ -19,10 +19,10 @@ import { workFixture } from './helpers/work-fixture.js';
 const H = 'a'.repeat(40), B = 'b'.repeat(40), at = '2031-01-01T00:00:00.000Z', now = new Date(at);
 
 function head(key: string, path: string, review = true): Work {
-  const candidate = { sha: H, baseSha: B, pr: 1, branch: `graphyard/${key.toLowerCase()}-1`, author: 'graphyard-claude-1' };
+  const candidate = { sha: H, baseSha: B, pr: 1, branch: `mainworks/${key.toLowerCase()}-1`, author: 'mainworks-claude-1' };
   return workFixture({ key, title: `Change ${path}`, priority: 1, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:works'] }], policy: { checks: ['test'], review },
     stage: 'review', createdAt: at, updatedAt: at, stageEnteredAt: at, epoch: 1, candidate, submission: { epoch: 1, pr: 1 }, gates: [],
-    workspaces: [{ host: 'h', path: `/w/${key}-1`, branch: `graphyard/${key.toLowerCase()}-1`, epoch: 1, owner: 'graphyard-claude-1' }],
+    workspaces: [{ host: 'h', path: `/w/${key}-1`, branch: `mainworks/${key.toLowerCase()}-1`, epoch: 1, owner: 'mainworks-claude-1' }],
     observation: { source: 'control-plane', at, candidate, checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: false,
       files: [path], scopeFiles: [{ path, status: 'modified' }], baseTip: B, baseTipContained: true } as never });
 }
@@ -87,7 +87,7 @@ test('unit:one-merge-rule — a sensitive head waits for one reviewer approval b
   assert.equal(sensitive.mergeLedger, undefined);
 
   // One reviewer verdict approving the exact head releases the sensitive one to the same writer.
-  sensitive.observation!.reviews = [{ reviewer: 'graphyard-reviewer[bot]', sha: H, state: 'APPROVED', submittedAt: at, source: 'control-plane', id: 7 }] as NonNullable<Work['observation']>['reviews'];
+  sensitive.observation!.reviews = [{ reviewer: 'mainworks-reviewer[bot]', sha: H, state: 'APPROVED', submittedAt: at, source: 'control-plane', id: 7 }] as NonNullable<Work['observation']>['reviews'];
   judged(sensitive);
   assert.equal(passed(sensitive, 'review'), true);
   assert.deepEqual(await turn(), { key: 'GY-1', outcome: 'merged' });

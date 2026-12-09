@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { installedMaster } from './helpers/installed-master.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -26,8 +27,8 @@ import { startReviewServe } from '../src/review-serve.js';
 import { activeContainedFailures, containedStepOf, stripSystemdUnit, unwrappedLaunchArgv } from '../src/model/contained-step.js';
 
 const repository = 'owner/project';
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
-const worker: Principal = { id: 'graphyard-claude-1', role: 'worker' };
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
+const worker: Principal = { id: 'mainworks-claude-1', role: 'worker' };
 const reader: Principal = { id: 'viewer-1', role: 'reader' };
 const producer: Principal = { id: 'prover-1', role: 'producer' };
 const operatorAgent: Principal = { id: 'master-agent', role: 'operator-agent' };
@@ -76,7 +77,7 @@ exit 1
     files: {
       'package.json': JSON.stringify({ name: 'demo', version: '1.0.0', scripts: { build: 'true' } }),
       'package-lock.json': JSON.stringify({ name: 'demo', lockfileVersion: 3, packages: {} }),
-      'graphyard.json': JSON.stringify({ e2e: { serve: { command: 'node -e "setTimeout(()=>{},1000)"', url: 'http://127.0.0.1:49999/healthz', readySeconds: 2 } } }),
+      'mainworks.json': JSON.stringify({ e2e: { serve: { command: 'node -e "setTimeout(()=>{},1000)"', url: 'http://127.0.0.1:49999/healthz', readySeconds: 2 } } }),
     },
   });
   git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
@@ -96,7 +97,7 @@ exit 1
   await saveReviewerProfile(root, { name: 'reviewer-1', agentName: 'review-claude-1', kind: 'claude', concurrency: 4 });
   const config = await loadMasterConfig(root);
 
-  const candidate = { sha: headSha, baseSha, pr: 11, branch: 'graphyard/gy-4120-1', author: worker.id };
+  const candidate = { sha: headSha, baseSha, pr: 11, branch: 'mainworks/gy-4120-1', author: worker.id };
   const work = workFixture({
     id: randomUUID(),
     key: 'GY-4120',
@@ -167,7 +168,7 @@ exit 1
   assert.ok(status.attention.some(entry => entry.subject === work.key && entry.next.includes(`mainworks repro review ${work.key}`)), 'Expected master status attention to name the repro command');
 
   // 3. Rerun through `mainworks repro review GY-4120` and verify it prints the command first, runs it, and prints where its output went.
-  const reproOut = await withEnv({ MAINWORKS_URL: url, MAINWORKS_TOKEN: tokenOf(coordinator), GRAPHYARD_URL: url, GRAPHYARD_TOKEN: tokenOf(coordinator), GRAPHYARD_TOKEN_FILE: undefined, MAINWORKS_TOKEN_FILE: undefined }, () =>
+  const reproOut = await withEnv({ [legacyPrefix + "_URL"]: url, [legacyPrefix + "_TOKEN"]: tokenOf(coordinator), MAINWORKS_URL: url, MAINWORKS_TOKEN: tokenOf(coordinator), MAINWORKS_TOKEN_FILE: undefined, [legacyPrefix + "_TOKEN_FILE"]: undefined }, () =>
     captureStdout(() => runCli(['repro', 'review', work.key])),
   );
   assert.ok(reproOut.indexOf('Command:') >= 0 && reproOut.indexOf('Command:') < reproOut.indexOf('Repro '), `Expected Command: printed before execution, got:\n${reproOut}`);
@@ -238,7 +239,7 @@ test('integration:contained-step-repro — enforces coordinator/admin auth, reje
     updatedAt: new Date().toISOString(),
     stageEnteredAt: new Date().toISOString(),
     epoch: 1,
-    candidate: { sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), pr: 12, branch: 'graphyard/gy-4121-1', author: worker.id },
+    candidate: { sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), pr: 12, branch: 'mainworks/gy-4121-1', author: worker.id },
     submission: { epoch: 1, pr: 12 },
     workspaces: [],
     gates: [],
@@ -297,7 +298,7 @@ test('integration:contained-step-repro — enforces coordinator/admin auth, reje
     'Expected master status attention for review failure');
 
   // Verify repro restores MY_TOKEN from host env, omits MISSING_API_SECRET and reports it in one line, and never leaks restored secrets to stdout/log.
-  const out = await withEnv({ MAINWORKS_URL: url, MAINWORKS_TOKEN: tokenOf(coordinator), GRAPHYARD_URL: url, GRAPHYARD_TOKEN: tokenOf(coordinator), GRAPHYARD_TOKEN_FILE: undefined, MAINWORKS_TOKEN_FILE: undefined, MY_TOKEN: restoredTokenValue, MISSING_API_SECRET: undefined }, () =>
+  const out = await withEnv({ [legacyPrefix + "_URL"]: url, [legacyPrefix + "_TOKEN"]: tokenOf(coordinator), MAINWORKS_URL: url, MAINWORKS_TOKEN: tokenOf(coordinator), MAINWORKS_TOKEN_FILE: undefined, [legacyPrefix + "_TOKEN_FILE"]: undefined, MY_TOKEN: restoredTokenValue, MISSING_API_SECRET: undefined }, () =>
     captureStdout(() => runCli(['repro', 'review', work.key])),
   );
   assert.ok(!out.includes(restoredTokenValue), 'Restored secret must not be printed to stdout');
@@ -326,7 +327,7 @@ test('integration:contained-step-repro — enforces coordinator/admin auth, reje
   assert.ok(!attached.argv.includes('/bin/sh'), `Expected unwrapped command without /bin/sh wrapper, got: ${attached.argv.join(' ')}`);
   assert.ok(!attached.argv.some(word => word.includes(runDir)), `Expected no deleted runDir reference in argv, got: ${attached.argv.join(' ')}`);
   assert.ok(attached.argv.includes(fakeConfined) && attached.argv.includes('--ro-bind'), `Expected exact confined command in argv, got: ${attached.argv.join(' ')}`);
-  assert.deepEqual(stripSystemdUnit(['systemd-run', '--user', '--scope', '--unit=graphyard-run-123.scope', '--', '/bin/sh', '-c', 'true']), ['systemd-run', '--user', '--scope', '--', '/bin/sh', '-c', 'true']);
+  assert.deepEqual(stripSystemdUnit(['systemd-run', '--user', '--scope', '--unit=mainworks-run-123.scope', '--', '/bin/sh', '-c', 'true']), ['systemd-run', '--user', '--scope', '--', '/bin/sh', '-c', 'true']);
   // Remove runDir as session settlement does, record on the item, and rerun via `mainworks repro review`.
   await rm(runDir, { recursive: true, force: true });
   const recHeadless = await api(url, tokenOf(coordinator), `work/${work.key}/contained-failure`, {
@@ -334,7 +335,7 @@ test('integration:contained-step-repro — enforces coordinator/admin auth, reje
     body: { step: 'review', label: 'headless-review', argv: attached.argv, cwd: attached.cwd, env: attached.env, error: attached.error },
   });
   assert.equal(recHeadless.status, 200);
-  const headlessReproOut = await withEnv({ MAINWORKS_URL: url, MAINWORKS_TOKEN: tokenOf(coordinator), GRAPHYARD_URL: url, GRAPHYARD_TOKEN: tokenOf(coordinator), GRAPHYARD_TOKEN_FILE: undefined, MAINWORKS_TOKEN_FILE: undefined }, () =>
+  const headlessReproOut = await withEnv({ [legacyPrefix + "_URL"]: url, [legacyPrefix + "_TOKEN"]: tokenOf(coordinator), MAINWORKS_URL: url, MAINWORKS_TOKEN: tokenOf(coordinator), MAINWORKS_TOKEN_FILE: undefined, [legacyPrefix + "_TOKEN_FILE"]: undefined }, () =>
     captureStdout(() => runCli(['repro', 'review', work.key])),
   );
   const headlessOutMatch = /Output:\s*(\S+)/.exec(headlessReproOut);
@@ -357,7 +358,7 @@ test('integration:contained-step-repro — enforces coordinator/admin auth, reje
   } catch (error) { serveErr = error; }
   const serveAttached = containedStepOf(serveErr);
   assert.ok(serveAttached, 'Expected startReviewServe failure to attach contained step');
-  assert.ok(!existsSync(join(root, '.graphyard', 'review-serves', serveId)), 'Expected review-serve directory to be cleaned up on failure');
+  assert.ok(!existsSync(join(root, '.mainworks', 'review-serves', serveId)), 'Expected review-serve directory to be cleaned up on failure');
   assert.ok(!serveAttached.argv.includes('/bin/sh'), `Expected unwrapped serve command without /bin/sh launch wrapper, got: ${serveAttached.argv.join(' ')}`);
   assert.ok(!serveAttached.argv.some(word => word.includes(serveId)), `Expected no deleted serve directory reference in argv, got: ${serveAttached.argv.join(' ')}`);
   const recServe = await api(url, tokenOf(coordinator), `work/${work.key}/contained-failure`, {
@@ -365,7 +366,7 @@ test('integration:contained-step-repro — enforces coordinator/admin auth, reje
     body: { step: 'review', label: 'review-serve', argv: serveAttached.argv, cwd: serveAttached.cwd, env: serveAttached.env, error: serveAttached.error },
   });
   assert.equal(recServe.status, 200);
-  const serveReproOut = await withEnv({ MAINWORKS_URL: url, MAINWORKS_TOKEN: tokenOf(coordinator), GRAPHYARD_URL: url, GRAPHYARD_TOKEN: tokenOf(coordinator), GRAPHYARD_TOKEN_FILE: undefined, MAINWORKS_TOKEN_FILE: undefined }, () =>
+  const serveReproOut = await withEnv({ [legacyPrefix + "_URL"]: url, [legacyPrefix + "_TOKEN"]: tokenOf(coordinator), MAINWORKS_URL: url, MAINWORKS_TOKEN: tokenOf(coordinator), MAINWORKS_TOKEN_FILE: undefined, [legacyPrefix + "_TOKEN_FILE"]: undefined }, () =>
     captureStdout(() => runCli(['repro', 'review', work.key])),
   );
   const serveOutMatch = /Output:\s*(\S+)/.exec(serveReproOut);
@@ -374,6 +375,6 @@ test('integration:contained-step-repro — enforces coordinator/admin auth, reje
   assert.match(serveLog, /review-serve boom on stderr/);
 
   // A review serve records its command under its scope, without the redirects into the run directory it removes.
-  assert.deepEqual(unwrappedLaunchArgv(['systemd-run', '--user', '--scope', '--unit=graphyard-run-x.scope', '--', 'taskset', '-c', '2', '/bin/sh', '-c', 'trap : TERM; "$0" "$@" >/gone/stdout', 'sh', '-c', 'npm run serve'], 'sh', ['-c', 'npm run serve']),
+  assert.deepEqual(unwrappedLaunchArgv(['systemd-run', '--user', '--scope', '--unit=mainworks-run-x.scope', '--', 'taskset', '-c', '2', '/bin/sh', '-c', 'trap : TERM; "$0" "$@" >/gone/stdout', 'sh', '-c', 'npm run serve'], 'sh', ['-c', 'npm run serve']),
     ['systemd-run', '--user', '--scope', '--', 'taskset', '-c', '2', 'sh', '-c', 'npm run serve']);
 });

@@ -13,12 +13,12 @@ const [database] = process.argv.slice(2);
 const cases = 600, runs = 20;
 const store = new Store(database!); await store.init();
 const engine = new Engine(store, 120, 'owner/project');
-const owner = { id: 'operator', role: 'admin' as const }, gate = { id: 'graphyard-merge-writer', role: 'coordinator' as const };
+const owner = { id: 'operator', role: 'admin' as const }, gate = { id: 'mainworks-merge-writer', role: 'coordinator' as const };
 const sha = (seed: string) => createHash('sha1').update(seed).digest('hex');
 const line = (id: string, n: number) => `  ✓  ${n} [chromium] › browser-tests/${id}.spec.ts:${40 + n}:3 › e2e:${id} — the page reads its seeded items and fits at 390 px (${(n % 9) + 1}.${n % 10}s)`;
 const ids = Array.from({ length: cases }, (_, i) => `ledger-case-${String(i).padStart(3, '0')}`);
 await Promise.all(ids.map(id => defineScenario(store, owner, { id, title: `Ledger case ${id.slice(-3)} reads its page`, purpose: 'A seeded repository case.', setup: [], steps: ['open the page'], expected: ['the page reads'],
-  environment: 'any', runner: 'graphyard-e2e', testPath: `e2e/cases/${id}.json`, tags: ['dashboard'], required: false, expectedRevision: 0 }, `ledger-${id}`)));
+  environment: 'any', runner: 'mainworks-e2e', testPath: `e2e/cases/${id}.json`, tags: ['dashboard'], required: false, expectedRevision: 0 }, `ledger-${id}`)));
 for (let run = 0; run < runs; run++) {
   await Promise.all(ids.map((id, index) => {
     const failed = (index + run) % 17 === 0;

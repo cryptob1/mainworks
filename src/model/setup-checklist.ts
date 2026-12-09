@@ -48,7 +48,7 @@ export function setupAddress(server: string, signIn?: string | null) {
 export function requestedView(hash: string, pages: readonly string[]): { view: string | null; hash: string } {
   const signIn = /^(#(?:sign-in|claim)=[A-Za-z0-9_-]{16,200})&([a-z-]+)(?:\/[a-z-]+)?$/.exec(hash);
   if (signIn && pages.includes(signIn[2])) return { view: signIn[2], hash: signIn[1] };
-  const page = hash.slice(1).split('/')[0] ?? '';
+  const page = hash.slice(1).split(/[/?]/)[0] ?? '';
   return { view: pages.includes(page) ? page : null, hash };
 }
 

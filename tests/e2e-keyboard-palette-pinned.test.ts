@@ -9,8 +9,8 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 // g-prefix jump expired, so g m never opened Lead. The checked-in spec runs whole here, with every
 // press of g followed by a 2.5 s pause — a slow host's gap — before the next key.
 test('unit:e2e-keyboard-palette-pinned — g m, g w and g s jump however long the host takes to deliver the second key', async () => {
-  await mkdir(resolve('.graphyard'), { recursive: true });
-  const directory = await temporaryDirectory('keyboard-palette-slow-chord', resolve('.graphyard'));
+  await mkdir(resolve('.mainworks'), { recursive: true });
+  const directory = await temporaryDirectory('keyboard-palette-slow-chord', resolve('.mainworks'));
   const signedIn = resolve('browser-tests/signed-in.ts');
   await writeFile(join(directory, 'signed-in.ts'), `
     export * from ${JSON.stringify(signedIn)};

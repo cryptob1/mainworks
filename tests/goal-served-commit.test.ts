@@ -44,7 +44,7 @@ test('e2e:ui-goals — GY-5428: a goal\'s Verified live and Outcome check read t
       await store.transaction(async (db, now) => {
         const second = (await store.workItem(items[1]!.id))!;
         second.releaseDeliveries = [{ environment: 'production', policyRevision: second.policyRevision, releaseId: 'rel-1', releaseRevision: 1, generation: 1, verifiedAt: now.toISOString(), interval: { from: now.toISOString(), to: now.toISOString() } }];
-        await save(db, second, 'graphyard', 'delivery.verified', now, { delivery: second.releaseDeliveries[0], mergeSha: world.second });
+        await save(db, second, 'mainworks', 'delivery.verified', now, { delivery: second.releaseDeliveries[0], mergeSha: world.second });
         items[1] = second;
       });
       const sorted = (keys: string[]) => [...keys].sort();

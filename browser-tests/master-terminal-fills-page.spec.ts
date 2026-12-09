@@ -15,18 +15,18 @@ const settled = { timeout: 15_000 };
 
 async function fixture() {
   const site = await temporaryDirectory('master-fills');
-  await symlink(process.env.GRAPHYARD_BROWSER_DIST!, join(site, 'dist'));
+  await symlink(process.env.MAINWORKS_BROWSER_DIST!, join(site, 'dist'));
   const database = await withDatabase('master_fills'); await database.init();
   const child = fork(resolve('tests/helpers/terminal-server.ts'), [(database.pool.options as { connectionString: string }).connectionString, site], {
     execArgv: ['--import', 'tsx'], stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-    env: { ...process.env, PATH: join(site, 'empty'), HOME: site, GRAPHYARD_HERDR_CONFIG_HOME: '', GRAPHYARD_HERDR_SESSION: '' },
+    env: { ...process.env, PATH: join(site, 'empty'), HOME: site, MAINWORKS_HERDR_CONFIG_HOME: '', MAINWORKS_HERDR_SESSION: '' },
   });
   const [{ url }] = await once(child, 'message') as [{ url: string }];
   const original = { ...process.env };
   process.env.PATH = `${resolve('fixtures/herdr-terminal-stub')}${delimiter}${process.env.PATH}`;
   process.env.HERDR_STUB_LOG = join(site, 'herdr.log');
   process.env.HERDR_STUB_STATE = join(site, 'master.daemon.json');
-  process.env.GRAPHYARD_HERDR_CONFIG_HOME = ''; process.env.GRAPHYARD_HERDR_SESSION = '';
+  process.env.MAINWORKS_HERDR_CONFIG_HOME = ''; process.env.MAINWORKS_HERDR_SESSION = '';
   // The pane Herdr laid out at 70 columns, as in the owner's report.
   await writeFile(join(site, 'master.daemon.json'), JSON.stringify({
     master: { agentName: 'master', pane: 'w1:master', account: 'test-account', runtime: 'codex' }, status: 'idle', pane: { cols: 70, rows: 20 },
@@ -56,7 +56,7 @@ async function open(browser: Browser, url: string, width: 1280 | 390, viewer: 't
     await page.goto(`${url}/#sign-in=${code}&master`);
     await openLiveSession(page);
   } else {
-    await page.addInitScript(() => sessionStorage.setItem('graphyard-token', 'test-reader'));
+    await page.addInitScript(() => sessionStorage.setItem('mainworks-token', 'test-reader'));
     await page.goto(`${url}/#master/live`);
   }
   await expect(page.getByRole('status')).toContainText(viewer === 'typing' ? 'You can type here' : 'View only', settled);

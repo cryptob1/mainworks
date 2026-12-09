@@ -12,7 +12,7 @@ import { listen } from './helpers/http-server.js';
 import { useTestStore } from './helpers/test-store.js';
 import { workFixture } from './helpers/work-fixture.js';
 
-const baseBranch = `${'graphyard-'}main`;
+const baseBranch = `${'mainworks-'}main`;
 const operator: Principal = { id: 'admin-1', role: 'admin', sessionKind: 'human' };
 const worker: Principal = { id: 'worker-1', role: 'worker' };
 const adminToken = `base-branch-admin-${'a'.repeat(32)}`;
@@ -46,7 +46,7 @@ test('integration:complete-preflight-uses-base-branch — complete runs merge-tr
   const { root } = await preflightRepo({
     label: 'complete-base-branch',
     baseFiles: {
-      '.gitignore': '.graphyard/\n.mainworks/\n',
+      '.gitignore': '.mainworks/\n.mainworks/\n',
       'src/app.ts': 'export const value = 0;\n',
       'tests/existing.test.ts': "import assert from 'node:assert/strict';\nassert.equal(1, 1);\n",
     },
@@ -87,7 +87,7 @@ test('integration:complete-preflight-uses-base-branch — complete runs merge-tr
   // even though baseBranch is ahead of stale origin/main by a foreign-authored assertion change.
   {
     const item = await claimWork('Accept clean head on non-main base branch');
-    const branch = `graphyard/${item.key.toLowerCase()}-1`;
+    const branch = `mainworks/${item.key.toLowerCase()}-1`;
     git(root, 'checkout', '--quiet', '-b', branch, baseBranchTip);
     await writeFiles(root, {
       'src/app.ts': 'export const value = 1;\n',
@@ -109,7 +109,7 @@ test('integration:complete-preflight-uses-base-branch — complete runs merge-tr
   // not stale origin/main (which would falsely pick up the old AC-1 ruling on baseBranchTip).
   {
     const item = await claimWork('Enforce criteria rulings and authors against base branch');
-    const branch = `graphyard/${item.key.toLowerCase()}-1`;
+    const branch = `mainworks/${item.key.toLowerCase()}-1`;
     git(root, 'checkout', '--quiet', '-b', branch, baseBranchTip);
     await writeFiles(root, {
       'tests/proof.test.ts': "import { test } from 'node:test';\ntest('unit:base-branch-proof — works', () => {});\n",
@@ -131,7 +131,7 @@ test('integration:complete-preflight-uses-base-branch — complete runs merge-tr
   // 3. Merge-tree conflict is checked against refs/remotes/origin/<baseBranch>, even when origin/main has no conflict.
   {
     const item = await claimWork('Enforce merge-tree conflict against base branch');
-    const branch = `graphyard/${item.key.toLowerCase()}-1`;
+    const branch = `mainworks/${item.key.toLowerCase()}-1`;
     git(root, 'checkout', '--quiet', '-b', branch, baseBranchTip);
     await writeFiles(root, {
       'src/conflict.ts': 'export const side = "worker";\n',
@@ -160,10 +160,10 @@ test('integration:complete-preflight-uses-base-branch — complete runs merge-tr
     const { root: fallbackRoot } = await preflightRepo({
       label: 'complete-base-branch-fallback',
       baseFiles: {
-        '.gitignore': '.graphyard/\n.mainworks/\n',
+        '.gitignore': '.mainworks/\n.mainworks/\n',
         'tests/existing.test.ts': "import assert from 'node:assert/strict';\nassert.equal(1, 1);\n",
       },
-      branch: 'graphyard/gy-4-1',
+      branch: 'mainworks/gy-4-1',
     });
     await writeFiles(fallbackRoot, {
       'tests/existing.test.ts': "import assert from 'node:assert/strict';\nassert.equal(9, 9);\n",

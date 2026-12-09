@@ -22,7 +22,7 @@ const fields = ['id', 'key', 'revision', 'type', 'priority', 'dependencies', 'ex
  * stored list by its own clock and loses nothing.
  */
 export const recentSessionsSql = (sessions: string) => `(SELECT COALESCE(jsonb_agg(s.value ORDER BY s.position), '[]'::jsonb) FROM jsonb_array_elements(${sessions}) WITH ORDINALITY AS s(value, position)
-  WHERE graphyard_timestamptz(COALESCE(s.value->>'endedAt', s.value->>'updatedAt', s.value->>'startedAt')) >= statement_timestamp() - interval '24 hours')`;
+  WHERE mainworks_timestamptz(COALESCE(s.value->>'endedAt', s.value->>'updatedAt', s.value->>'startedAt')) >= statement_timestamp() - interval '24 hours')`;
 
 /** The item's `manual:post-deploy/*` records with the fields `dashboardWork` keeps of an open item's evidence, in the document's order. */
 const postDeployEvidence = (d: string) => `(SELECT COALESCE(jsonb_agg(jsonb_build_object('id', e.entry->'id', 'proof', e.entry->'proof', 'result', e.entry->'result', 'sha', e.entry->'sha', 'baseSha', e.entry->'baseSha',

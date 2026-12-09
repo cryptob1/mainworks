@@ -39,7 +39,7 @@ const fleet = (): FleetClient => ({
 
 /** A head with a standing code review request and a standing product review request. */
 function reviewed(): Work {
-  const at = new Date().toISOString(), candidate = { sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), pr: 64, branch: 'graphyard/gy-64-1', author: 'implementer' };
+  const at = new Date().toISOString(), candidate = { sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), pr: 64, branch: 'mainworks/gy-64-1', author: 'implementer' };
   const item = workFixture({ id: 'work-64', key: 'GY-64', type: 'feature', title: 'Skips', priority: 0, criteria: [{ id: 'AC-1', text: 'Unit', proofs: ['unit:skips'] }],
     policy: { checks: ['test'], review: true, reviewProvider: 'github' }, stage: 'review', revision: 7, createdAt: at, updatedAt: at, stageEnteredAt: at, epoch: 1, candidate, submission: { epoch: 1, pr: 64 },
     evidence: [], observation: observationFixture(candidate, { at }),
@@ -50,7 +50,7 @@ function reviewed(): Work {
 }
 
 test('unit:review-launch-skips-exhausted — code and product review launches go to the eligible reviewer account; with none eligible both wait, naming each account and why', async () => {
-  const { config } = await loopConfigWithToken('review-skip', { url: 'https://unused.example', hostId: HOST, cliPath: join(root, 'graphyard.mjs'), masterAgentName: 'master', githubAppId: undefined,
+  const { config } = await loopConfigWithToken('review-skip', { url: 'https://unused.example', hostId: HOST, cliPath: join(root, 'mainworks.mjs'), masterAgentName: 'master', githubAppId: undefined,
     reviewers: [{ name: 'reviewer', agentName: 'review-1', kind: 'codex' }] }, 'fixture-token');
   const client = fleet();
   await registry.mutate(actor, 'apply', {

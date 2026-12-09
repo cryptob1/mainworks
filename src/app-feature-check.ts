@@ -7,7 +7,7 @@ import type { ServeCheck } from './serve-app.js';
 import { configName } from './model/repository-policy.js';
 
 /** Run by the batch gate when the repository declares a serve or feature map, even with no case catalog. */
-export const featureMapCaseId = 'graphyard-feature-map';
+export const featureMapCaseId = 'mainworks-feature-map';
 export function readAppOnboarding(root: string) {
   const file = configName({ existsSync }, { join }, root);
   try { return appOnboarding(JSON.parse(readFileSync(join(root, file), 'utf8')), file); }

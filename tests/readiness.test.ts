@@ -6,8 +6,8 @@ import { reportFormats } from '../src/report-adapters.js';
 import { buildProposal } from '../src/onboarding.js';
 
 const example = JSON.parse(await readFile('examples/setup-proposal.json', 'utf8'));
-const connected = { url: 'https://graphyard.example.test', reachable: true, role: 'admin' };
-const applied = { proposal: '.graphyard/setup-proposal.json', appliedAt: '2026-09-18T10:00:00.000Z', githubApp: { appId: 1, slug: 'mainworks-orders' }, drift: [], unreadable: [] };
+const connected = { url: 'https://mainworks.example.test', reachable: true, role: 'admin' };
+const applied = { proposal: '.mainworks/setup-proposal.json', appliedAt: '2026-09-18T10:00:00.000Z', githubApp: { appId: 1, slug: 'mainworks-orders' }, drift: [], unreadable: [] };
 
 test('a fully configured through-merge repository is ready, and every missing item names its recovery', () => {
   const ready = readinessChecklist('through-merge', { repository: 'owner/orders-api', server: connected, setup: applied, proposal: example });
@@ -21,7 +21,7 @@ test('a fully configured through-merge repository is ready, and every missing it
   const unreachable = readinessChecklist('through-merge', { repository: null, server: { url: 'http://127.0.0.1:4310', reachable: false, failure: 'fetch failed' }, setup: { proposal: null, appliedAt: null, githubApp: null, drift: [], unreadable: [] }, proposal: null });
   const byId = Object.fromEntries(unreachable.items.map(i => [i.id, i]));
   assert.equal(byId.repository.status, 'missing'); assert.match(byId.repository.recovery!, /git remote add origin/);
-  assert.equal(byId.server.status, 'missing'); assert.match(byId.server.recovery!, /GRAPHYARD_URL and GRAPHYARD_TOKEN/); assert.match(byId.server.detail, /fetch failed/);
+  assert.equal(byId.server.status, 'missing'); assert.match(byId.server.recovery!, /MAINWORKS_URL and MAINWORKS_TOKEN/); assert.match(byId.server.detail, /fetch failed/);
   assert.equal(byId['setup-proposal'].status, 'missing'); assert.match(byId['setup-proposal'].recovery!, /init --scan/);
   assert.equal(byId['github-app'], undefined, 'no GitHub App item: the deploy key is the install\'s only remote credential (GY-2010)');
   assert.equal(unreachable.next, byId.repository.recovery);
@@ -33,7 +33,7 @@ test('a missing credential role is reported with direct recovery', () => {
   assert.equal(role.status, 'missing'); assert.match(role.recovery!, /operator \(admin\) credential/);
   const drifted = readinessChecklist('through-merge', { repository: 'owner/orders-api', server: connected, setup: { ...applied, drift: ['stack changed'] }, proposal: example });
   assert.match(drifted.items.find(i => i.id === 'setup-proposal')!.recovery!, /Rerun `mainworks init --scan`/);
-  const unreadable = readinessChecklist('through-merge', { repository: 'owner/orders-api', server: connected, setup: { ...applied, unreadable: ['.graphyard/setup-proposal.json invalid'] }, proposal: example });
+  const unreadable = readinessChecklist('through-merge', { repository: 'owner/orders-api', server: connected, setup: { ...applied, unreadable: ['.mainworks/setup-proposal.json invalid'] }, proposal: example });
   assert.equal(unreadable.items.find(i => i.id === 'setup-proposal')!.status, 'missing');
 });
 

@@ -127,7 +127,7 @@ test('unit:observation-saved-on-revision-change — a save that moved nothing th
     ['candidate', work => { work.candidate = { ...work.candidate!, sha: 'f'.repeat(40) }; }],
     ['observation', work => { work.observation = { ...work.observation!, at: new Date(Date.parse(work.observation!.at) + 1).toISOString() }; }],
     ['policy', work => { work.policyRevision += 1; }],
-    ['workspace', work => { work.workspaces = [...work.workspaces, { ...work.workspaces.at(-1)!, branch: 'graphyard/other' }]; }],
+    ['workspace', work => { work.workspaces = [...work.workspaces, { ...work.workspaces.at(-1)!, branch: 'mainworks/other' }]; }],
   ];
   for (const [name, change] of inputs) { const next = structuredClone(after); change(next); assert.ok(!sameObservationInputs(after, next), `a moved ${name} refuses the observation`); }
   const unrelated = structuredClone(after); unrelated.title = 'retitled again'; unrelated.priority = 3; unrelated.sessions = [];

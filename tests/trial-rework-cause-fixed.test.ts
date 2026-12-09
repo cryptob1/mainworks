@@ -9,7 +9,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 // GY-3949: of the three merge-trial reworks in the 6 hours to 2026-11-27T00:20Z, only GY-3945's reproduces on
 // main: browser-tests/host-shim-compat.spec.ts failed on `Command failed: ssh-keygen -q -t ed25519 -N  -C
-// mainworks-helper -f <fresh home>/.config/graphyard/machine/helper-signing-key`. A trial's home is fresh and the
+// mainworks-helper -f <fresh home>/.config/mainworks/machine/helper-signing-key`. A trial's home is fresh and the
 // browser suite runs fullyParallel, so two workers each saw no key and ran ssh-keygen on the final path; the second
 // found the first's key there, asked to overwrite it, read EOF and exited 1.
 
@@ -18,7 +18,7 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 function read(config: string, bin: string, landed: string) {
   return new Promise<{ status: number | null; stdout: string; stderr: string }>(done => {
     const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', "const { helperSigner } = await import('./src/hosts.ts'); process.stdout.write(helperSigner());"],
-      { cwd: root, env: { ...process.env, GRAPHYARD_CONFIG_HOME: config, SIGNING_KEY_LANDED: landed, PATH: `${bin}:${process.env.PATH}` } });
+      { cwd: root, env: { ...process.env, MAINWORKS_CONFIG_HOME: config, SIGNING_KEY_LANDED: landed, PATH: `${bin}:${process.env.PATH}` } });
     let stdout = '', stderr = '';
     child.stdout.on('data', chunk => { stdout += chunk; });
     child.stderr.on('data', chunk => { stderr += chunk; });
@@ -31,7 +31,7 @@ test('integration:trial-rework-cause-fixed — a helper signing key another proc
   await mkdir(bin);
   // The trial's race made deterministic: between this process's look and its own ssh-keygen call, another worker's key lands.
   await writeFile(join(bin, 'ssh-keygen'), `#!/bin/sh
-key="$GRAPHYARD_CONFIG_HOME/machine/helper-signing-key"
+key="$MAINWORKS_CONFIG_HOME/machine/helper-signing-key"
 [ -e "$key" ] || { mkdir -p "$(dirname "$key")"; /usr/bin/ssh-keygen -q -t ed25519 -N '' -C other-worker -f "$key" && cp "$key" "$SIGNING_KEY_LANDED"; }
 exec /usr/bin/ssh-keygen "$@" </dev/null
 `, { mode: 0o755 });

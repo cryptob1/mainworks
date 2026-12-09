@@ -33,7 +33,7 @@ const at = '2026-12-07T09:00:00.000Z';
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 function owesProductReview(key: string): Work {
-  const candidate = { sha: H, baseSha: B, pr: 0, branch: `graphyard/${key.toLowerCase()}-1`, author: 'worker-1' };
+  const candidate = { sha: H, baseSha: B, pr: 0, branch: `mainworks/${key.toLowerCase()}-1`, author: 'worker-1' };
   const item = workFixture({
     id: randomUUID(), key, title: `Feature ${key}`, priority: 1, stage: 'review', revision: 3, epoch: 1,
     criteria: [{ id: 'AC-1', text: 'Works end to end', proofs: ['e2e:smoke'] }],
@@ -103,7 +103,7 @@ const fx = useProductReviewFixture('product-review-preparation-outside-launch-bo
     await writeFile(join(root, 'serve-it.mjs'), `import { createServer } from 'node:http';
 createServer((request, response) => { response.writeHead(200, { 'content-type': 'text/html' }); response.end('<h1>served</h1>'); }).listen(${servePort}, '127.0.0.1');
 `);
-    await writeFile(join(root, 'graphyard.json'), JSON.stringify({ e2e: { serve: { command: 'node serve-it.mjs', url: `http://127.0.0.1:${servePort}/healthz`, readySeconds: 30 } } }, null, 2));
+    await writeFile(join(root, 'mainworks.json'), JSON.stringify({ e2e: { serve: { command: 'node serve-it.mjs', url: `http://127.0.0.1:${servePort}/healthz`, readySeconds: 30 } } }, null, 2));
     await writeFile(join(root, 'build.mjs'), `import { mkdirSync, writeFileSync } from 'node:fs';\nmkdirSync('dist', { recursive: true });\nwriteFileSync('dist/index.html', 'base');\n`);
     const base = commit('base');
     // The head's build takes well past the launch bound, as a build at load 110 does.

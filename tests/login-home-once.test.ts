@@ -23,7 +23,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 test('e2e:login-home-once — one sign-in into a runtime login home starts Builders on the Lead, a build machine and another Lead without further sign-in', async () => {
   const dir = await temporaryDirectory('login-home-once'), ownerHome = join(dir, 'owner'), signIns = join(dir, 'sign-ins');
   // The stand-in runs from the suite's data home: a host's tmpdir may be mounted noexec.
-  const dataHome = process.env.MAINWORKS_DATA_HOME ?? process.env.GRAPHYARD_DATA_HOME!;
+  const dataHome = process.env.MAINWORKS_DATA_HOME!;
   await mkdir(ownerHome, { recursive: true }); await mkdir(dataHome, { recursive: true });
   const bin = await temporaryDirectory('login-home-once-bin', dataHome);
   // A stand-in `codex login`: it writes the provider login where CODEX_HOME points and counts each sign-in.

@@ -13,7 +13,7 @@ import { fakeHosts } from './helpers/fake-hosts.js';
 
 const proof = 'integration:host-prepare-rootless-extras';
 const arch = execFileSync('uname', ['-m'], { encoding: 'utf8' }).trim();
-const extras = (fixture: Awaited<ReturnType<typeof fakeHosts>>) => join(fixture.home('bare'), '.graphyard', 'rootless', 'docker-rootless-extras');
+const extras = (fixture: Awaited<ReturnType<typeof fakeHosts>>) => join(fixture.home('bare'), '.mainworks', 'rootless', 'docker-rootless-extras');
 const logLines = async (fixture: Awaited<ReturnType<typeof fakeHosts>>) => (await readFile(join(fixture.host('bare'), 'log'), 'utf8')).split('\n').filter(Boolean);
 
 test(`${proof} — on a host without dockerd-rootless-setuptool.sh and slirp4netns, the printed script fetches the static rootless extras for the reported Docker version and a static slirp4netns into gy-compute's home, verifies them, and uses them`, async () => {
@@ -34,7 +34,7 @@ test(`${proof} — on a host without dockerd-rootless-setuptool.sh and slirp4net
   }
   // And it uses them: the install ran through the fetched setuptool with its directory on PATH, so
   // the daemon it writes runs the fetched rootlesskit and slirp4netns.
-  assert.match(lines.find(line => line.startsWith('sudo -u gy-compute XDG_RUNTIME_DIR='))!, new RegExp(`sudo -u gy-compute XDG_RUNTIME_DIR=/run/user/1001 [^\\n]*PATH=[^\\n]*docker-rootless-extras:[^\\n]*gy-compute/\\.graphyard/rootless/docker-rootless-extras/dockerd-rootless-setuptool\\.sh install`));
+  assert.match(lines.find(line => line.startsWith('sudo -u gy-compute XDG_RUNTIME_DIR='))!, new RegExp(`sudo -u gy-compute XDG_RUNTIME_DIR=/run/user/1001 [^\\n]*PATH=[^\\n]*docker-rootless-extras:[^\\n]*gy-compute/\\.mainworks/rootless/docker-rootless-extras/dockerd-rootless-setuptool\\.sh install`));
   assert.match(lines.join('\n'), /dockerd-rootless-setuptool\.sh install for gy-compute at \/run\/user\/1001\/docker\.sock/, 'the fetched setuptool ran the install');
   await stat(join(fixture.host('bare'), 'run', 'user', '1001', 'docker.sock'));
   assert.match(fixture.prepareOutput('bare'), /Ready\. On the Mainworks machine run: mainworks host add gy-compute@bare\s*$/);

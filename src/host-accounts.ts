@@ -8,8 +8,8 @@ import { ChildProcessError, runChild } from './child-runner.js';
 import { setting } from './setting.js';
 import { flockCommand } from './flock.js';
 
-/** Where the host's account records live; `GRAPHYARD_HOST_ACCOUNTS` moves it (the test runner isolates it from the real home). */
-export const hostAccountsVariable = 'GRAPHYARD_HOST_ACCOUNTS';
+/** Where the host's account records live; `MAINWORKS_HOST_ACCOUNTS` moves it (the test runner isolates it from the real home). */
+export const hostAccountsVariable = 'MAINWORKS_HOST_ACCOUNTS';
 const hostAccountsRoot = (environment: NodeJS.ProcessEnv = process.env) => setting(hostAccountsVariable, environment) ?? join(homedir(), '.gy', 'accounts');
 
 /** One account's records are keyed by its login home: the path itself, made safe for a file name. */

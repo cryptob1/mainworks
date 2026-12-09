@@ -68,8 +68,8 @@ useTestStore('unblock-stale-revision', { repository, credentials }, async ctx =>
   await call(token(operator), 'operator-agents', { id: master.id, displayName: master.id, capabilities: master.capabilities, scope: { repositories: [repository], workItems: ['*'] }, token: master.token, reason: 'Onboarding provisions agent identities' });
   masterRoot = await temporaryDirectory('unblock-root');
   await gitRepo({ root: masterRoot });
-  await writeFile(join(masterRoot, '.gitignore'), '.graphyard/\n');
-  ({ directory: credentialDirectory, config } = await loopConfigWithToken('unblock-credentials', { url, repository, hostId: 'unblock-host', masterAgentName: 'graphyard-master-unblock' }, token(coordinator)));
+  await writeFile(join(masterRoot, '.gitignore'), '.mainworks/\n');
+  ({ directory: credentialDirectory, config } = await loopConfigWithToken('unblock-credentials', { url, repository, hostId: 'unblock-host', masterAgentName: 'mainworks-master-unblock' }, token(coordinator)));
   const operatorToken = join(credentialDirectory, 'master-operator.token');
   await writeFile(operatorToken, master.token, { mode: 0o600 });
   config = { ...config, operatorAgent: { id: master.id, credentialFile: operatorToken } };

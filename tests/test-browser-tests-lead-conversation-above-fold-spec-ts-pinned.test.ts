@@ -73,7 +73,7 @@ test('unit:test-browser-tests-lead-conversation-above-fold-spec-ts-pinned', asyn
     assert.equal((afterClaim.work_index ?? 0) - (before.work_index ?? 0), 0, `create/ready/claim at 4,000 rows triggered ${(afterClaim.work_index ?? 0) - (before.work_index ?? 0)} work_index seq scans`);
     assert.equal((afterClaim.work_items ?? 0) - (before.work_items ?? 0), 0, `create/ready/claim at 4,000 rows triggered ${(afterClaim.work_items ?? 0) - (before.work_items ?? 0)} work_items seq scans`);
 
-    created = await engine.execute(worker, 'workspace', created.id, { epoch: created.epoch, host: 'machine-a', path: `/tmp/gy/${created.id}`, branch: `graphyard/${created.key.toLowerCase()}-${created.epoch}` }, randomUUID());
+    created = await engine.execute(worker, 'workspace', created.id, { epoch: created.epoch, host: 'machine-a', path: `/tmp/gy/${created.id}`, branch: `mainworks/${created.key.toLowerCase()}-${created.epoch}` }, randomUUID());
 
     // Submit, observe and mergeDelivered: zero seq scans.
     const beforeSubmit = await seqScans();
