@@ -69,6 +69,18 @@ test('unit:lead-feed — a registry pause reads its previous concurrency and its
   assert.equal(pausesFrom([{ seq: '4', at: iso(start + 3 * minute), actor: 'a', kind: 'role.set', change: { role: { name: 'reviewer', concurrency: 3 }, reason: 'r' } }]).length, 0);
 });
 
+test('unit:lead-feed — a line stored with its bracketed-paste markers reads as its words alone; markers alone are no message (GY-5478)', () => {
+  const feed = leadFeed({
+    typed: [
+      { who: 'operator', at: iso(start), text: '[200~Ship the checkout goal first, then the reports[201~' },
+      { who: 'operator', at: iso(start + minute), text: '\x1b[200~and the reports\x1b[201~' },
+      { who: 'operator', at: iso(start + 2 * minute), text: '[200~[201~' },
+    ],
+    requests: [], ledger: [], work: [],
+  });
+  assert.deepEqual(feed.map(entry => (entry as { text: string }).text), ['Ship the checkout goal first, then the reports', 'and the reports']);
+});
+
 test('unit:lead-feed — the side rail: goal order by priority', () => {
   const work = [item('a', 'GY-1', 2), item('b', 'GY-2', 1), item('c', 'GY-3', 1, start + minute), item('d', 'GY-4', 0), item('e', 'GY-5', 0, start + 5 * minute)];
   assert.deepEqual(goalOrder(work).map(goal => goal.key), ['GY-4', 'GY-5', 'GY-2']);
