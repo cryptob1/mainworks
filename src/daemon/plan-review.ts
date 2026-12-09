@@ -27,14 +27,14 @@ export function planReviewCauses(work: readonly Work[], master: MasterSessionSta
     if (!open.length) {
       const last = items.reduce((a, b) => doneAt(b) > doneAt(a) ? b : a);
       if (now - doneAt(last) < dayMs)
-        causes.push({ key: goalKey('goal-done', goal), digest: last.key, detail: `Goal "${goal}" is done: its last item ${last.key} merged. Review the plan: check what shipped against the goal's outcome, close stale items, and file what the goal still needs or set the next goal.` });
+        causes.push({ key: goalKey('goal-done', goal), digest: last.key, detail: `Milestone "${goal}" is done: its last item ${last.key} merged. Review the plan: check what shipped against the milestone's outcome, close stale items, and file what the milestone still needs or set the next milestone.` });
       continue;
     }
     if (open.some(item => movable(item) && !item.blocker)) continue;
     const since = master.planStalls[goal] ?? new Date(now).toISOString();
     stalls[goal] = since;
     if (now - Date.parse(since) >= goalStallMs)
-      causes.push({ key: goalKey('goal-stalled', goal), digest: since.slice(0, 40), detail: `Goal "${goal}" has ${open.length} open item(s) and none could move since ${since}: each is held, blocked or waits on an unfinished item. Review the plan: unblock, split, reorder or drop items so the goal moves.` });
+      causes.push({ key: goalKey('goal-stalled', goal), digest: since.slice(0, 40), detail: `Milestone "${goal}" has ${open.length} open item(s) and none could move since ${since}: each is held, blocked or waits on an unfinished item. Review the plan: unblock, split, reorder or drop items so the milestone moves.` });
   }
   master.planStalls = stalls;
   // GY-5381: yard repairs and host faults (a trial-host disk-floor cleanup) fix the host, not the plan; they stay out of the ratio.

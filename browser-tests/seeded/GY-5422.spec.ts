@@ -11,8 +11,8 @@ const newerDecision = { seq: '42', work_id: itemId('Cut the documentation to a s
 // two more causes, a line too long for 390 px, cut at 'stalled (6 …' — as the loop joins its causes' prompts. It reads whole with its
 // count, and still does when a newer review reaches the status poll and when a Lead decision arrives mid-view and it steps below the composer.
 const stalledReview = (open: number, at: string) => ({ at, cause: [
-  `Goal "Shrink hot files" has ${open} open item(s) and none could move since ${iso(-50 * 60_000)}: each is held, blocked or waits on an unfinished item. Review the plan: unblock, split, reorder or drop items so the goal moves.`,
-  `Goal "Ship checkout" is done: its last item GY-13 merged. Review the plan: check what shipped against the goal's outcome, close stale items, and file what the goal still needs or set the next goal.`,
+  `Milestone "Shrink hot files" has ${open} open item(s) and none could move since ${iso(-50 * 60_000)}: each is held, blocked or waits on an unfinished item. Review the plan: unblock, split, reorder or drop items so the milestone moves.`,
+  `Milestone "Ship checkout" is done: its last item GY-13 merged. Review the plan: check what shipped against the milestone's outcome, close stale items, and file what the milestone still needs or set the next milestone.`,
   'Reactive fixes are 5 of 12 merges in the last 24 hours (42%, over 30%). Review the plan: find what keeps breaking and file its root fix ahead of new features.',
 ].join('\n') });
 
@@ -27,12 +27,12 @@ test('e2e:pages-seeded-review — GY-5422: the Lead page at 390 px reads a live-
   await openSignedIn(page, { board: true, hash: '#lead', status: () => ({ ...bar.status(), setup: { lastReview: review } }),
     onRoute: (route, path, url, fallback) => path === 'events' && url.searchParams.has('kind') ? route.fulfill({ json: ledger }) : bar.onRoute(route, path, url, fallback) });
   const planReview = page.locator('[data-plan-review]'), summary = planReview.locator('summary'), composerBox = () => page.locator('#lead-message').boundingBox();
-  await expect(summary, 'the Lead page shows the plan review at 390 px').toHaveText('Plan review · 45m ago · Goal "Shrink hot files" stalled (6 open) (+2 more)', { timeout: 15_000 });
+  await expect(summary, 'the Lead page shows the plan review at 390 px').toHaveText('Plan review · 45m ago · Milestone "Shrink hot files" stalled (6 open) (+2 more)', { timeout: 15_000 });
   await expect(planReview, 'the plan review is the latest update').toHaveAttribute('data-latest-update', '');
   await expectSummaryWhole(planReview, viewport, 'stalled (6 open) (+2 more)', 'the plan review on load at 390 px');
   // A newer review reaches the status poll: the stalled chain grew to nine items, and the line follows in place, whole.
   review = stalledReview(9, iso(-2 * 60_000));
-  await expect(summary, 'the plan review follows a newer review from the status poll').toHaveText('Plan review · 2m ago · Goal "Shrink hot files" stalled (9 open) (+2 more)', { timeout: 20_000 });
+  await expect(summary, 'the plan review follows a newer review from the status poll').toHaveText('Plan review · 2m ago · Milestone "Shrink hot files" stalled (9 open) (+2 more)', { timeout: 20_000 });
   await expectSummaryWhole(planReview, viewport, 'stalled (9 open) (+2 more)', 'the plan review after a newer review at 390 px');
   const above = (await planReview.boundingBox())!, composer = (await composerBox())!;
   expect(above.y + above.height, 'the newer plan review is still the latest update, above the composer').toBeLessThanOrEqual(composer.y + 1);
