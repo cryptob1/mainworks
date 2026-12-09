@@ -50,7 +50,7 @@ type GoalPace = { day: Partial<Pick<FlowNumbers, 'goalMergesPerDay' | 'merges' |
 export function goalPaceWords(pace: Exclude<GoalPace, 'loading'>, now: number): string {
   if (pace === 'failed') return 'Milestone merges unavailable';
   const merges = pace.day?.merges ?? 0, reactive = pace.day?.reactiveMerges ?? 0, perDay = Math.round(pace.day?.goalMergesPerDay ?? 0);
-  const share = merges > 0 ? ` · ${Math.round(100 * reactive / merges)}% reactive` : '';
+  const share = merges > 0 ? ` · ${Math.round(100 * reactive / merges)}% fixes` : '';
   const minutes = Math.max(0, Math.floor((now - pace.at) / 60_000));
   const age = pace.failed ? ` · ${minutes < 1 ? 'just now' : `${formatDuration(minutes)} ago`}` : '';
   return `${perDay ? `${perDay} milestone ${perDay === 1 ? 'merge' : 'merges'}/day` : 'No milestone merges yet'}${share}${age}`;
