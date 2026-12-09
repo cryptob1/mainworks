@@ -53,6 +53,6 @@ export default function CreateWork({ work, error, busy, setCreating, setBusy, se
     <p className="muted">Created as not started. Someone else must approve the code before it merges. More dependencies can be added through the CLI.</p>
     </details>
     {error && <p role="alert" className="amber">{error}</p>}
-    <button disabled={busy}>{busy ? 'Creating…' : 'Create work item'}</button>
+    <button disabled={busy} aria-busy={busy}>{busy ? 'Creating…' : 'Create work item'}</button>
   </form></section></Dialog>;
 }
