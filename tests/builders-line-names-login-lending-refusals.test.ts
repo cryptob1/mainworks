@@ -33,18 +33,18 @@ import { masterStatusReport } from '../src/cli/master-status.js';
 const proof = 'unit:builders-line-names-login-lending-refusals';
 const busy = 'gy-compute@busy-host', idle = 'gy-compute@idle-host', lead = 'vishrog';
 const added = '2026-12-01T00:00:00.000Z';
-const probeLines = (cores: number, load: number) => [`shim ${hostShimDigest}`, `verbs ${hostShimVerbs.join(' ')}`, 'user 1001 gy-compute', `cores ${cores}`, `load ${load.toFixed(2)}`, 'temp-median 50', 'cpu 100 0 100 800 0 0 0 0 0 0', 'runs 0', 'launch-check claude pass'].join('\n');
+const probeLines = (cores: number, load: number, launchChecks = ['launch-check claude pass']) => [`shim ${hostShimDigest}`, `verbs ${hostShimVerbs.join(' ')}`, 'user 1001 gy-compute', `cores ${cores}`, `load ${load.toFixed(2)}`, 'temp-median 50', 'cpu 100 0 100 800 0 0 0 0 0 0', 'runs 0', ...launchChecks].join('\n');
 const inUse = (account: string) => `${account} has a live session outside the lease on ${lead} (pid 4242); its login is not lent to another host until that session ends`;
 const exhausted = "quota is exhausted until 2030-01-01T05:00:00.000Z (You've hit your usage limit)";
 
-async function fixture(claude: string[], registrySkipped: { account: string; reason: string }[] = []) {
+async function fixture(claude: string[], registrySkipped: { account: string; reason: string }[] = [], hosts: { launchChecks?: string[]; lent?: string[] } = {}) {
   const root = await temporaryDirectory('builders-line-refusals');
   const machine = join(root, 'config', 'graphyard', 'machine'), file = join(machine, 'hosts.json');
   await mkdir(machine, { recursive: true });
   await writeFile(file, JSON.stringify([busy, idle].map(target => ({ target, sessions: 3, addedAt: added }))));
   const bin = join(root, 'bin'), log = join(root, 'ssh.log'), loads = join(root, 'loads');
   await mkdir(bin, { recursive: true }); await mkdir(loads, { recursive: true });
-  for (const target of [busy, idle]) await writeFile(join(loads, target), probeLines(8, 1));
+  for (const target of [busy, idle]) await writeFile(join(loads, target), probeLines(8, 1, hosts.launchChecks));
   await writeFile(join(bin, 'ssh'), `#!/bin/sh
 echo "$*" >> ${JSON.stringify(log)}
 for arg; do case "$arg" in gy-compute@*) target="$arg";; esac; done
@@ -54,7 +54,7 @@ exit 1
   await writeFile(join(bin, 'claude'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   await writeFile(join(bin, 'agy'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   // The login home, as the real service answers a build machine's ask for an account a session reads outside the lease.
-  const refused = new Set(claude);
+  const refused = new Set(claude.filter(name => !hosts.lent?.includes(name)));
   const loginHome = createServer((request, response) => {
     let body = '';
     request.on('data', chunk => { body += chunk; });
@@ -207,6 +207,18 @@ test(`${proof} — many distinct refusals stay one entry of at most 300 characte
     assert.equal(wait, `claude-a, claude-b: login in use on ${lead}, not lent to build machines; claude-c: exhausted until 2030-01-01T05:00:00.000Z (You've hit your usage limit); claude-d: at its session limit (2 of 2 live)…`);
     for (const account of ['claude-a', 'claude-b', 'claude-c', 'claude-d']) assert.equal(line.text.split(account).length - 1, 1, `${account} is named once: ${line.text}`);
     for (const account of ['claude-e', 'claude-f', 'claude-g', 'agy-a']) assert.equal(line.text.includes(account), false, `${account} is cut whole, never named in half: ${line.text}`);
+  } finally { await yard.close(); }
+});
+
+test(`${proof} — a Claude runtime refused on load alone, after the login home passed an earlier account over, names that account with it`, async () => {
+  // claude-b is unready on both build machines, so the Claude runtime itself ends in a load wait; claude-a's 409 was collected before it.
+  const yard = await fixture(['claude-a', 'claude-b'], [], { launchChecks: ['launch-check claude-a pass', 'launch-check claude-b fail its home is not writable'], lent: ['claude-b'] });
+  try {
+    const run = await yard.launch({ load: 24, cores: 24 });
+    assert.equal(run.claims, 0, 'no account reaches the claim');
+    assert.equal(loadRefusal(run.error), `claude-a: login in use on ${lead}, not lent to build machines; ${busy} unready (claude-b); ${idle} unready (claude-b); ${lead} load 24 on 24 cores`, String(run.error));
+    const { line } = await throughLoop(run.error);
+    assert.equal(line?.text, `No machine has load headroom for a new Builder: ${loadRefusal(run.error)}`);
   } finally { await yard.close(); }
 });
 
