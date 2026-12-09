@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { deflateSync } from 'node:zlib';
 import { checkBuilderList } from './builder-ui-preflight';
-import { holdStatus, openLivePlane, signIn, signInWithLink } from './signed-in';
+import { answered, holdStatus, openLivePlane, signIn, signInWithLink } from './signed-in';
 import { serveXterm } from './xterm';
 import { deployRecordPath } from '../src/deploy-watch';
 import { flowNumbers, reworkCauses, type FlowItem } from '../src/flow-numbers';
@@ -41,6 +41,26 @@ const principals = [
 const shots = 'test-results/screenshots/ui-goals';
 const header = (page: Page) => page.locator('header.main-top-bar');
 const goalsNav = (page: Page) => page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Milestones/ });
+
+/**
+ * GY-5593: the seam behind GY-5220 and GY-5430. BROWSER_BURST_LATE_LOAD_MS holds each page load, a sign-in link's code exchange and an
+ * opened goal's done-items read (work-snapshot?goal=) that long before the real plane answers, as a loaded trial host does: while a
+ * reload's page is held, the page it leaves keeps running. A test's own routes, registered after this one, answer first, so a fixture
+ * that holds its reads itself (GY-5569) keeps doing so.
+ */
+test.beforeEach(async ({ page }) => {
+  const late = Number(process.env.BROWSER_BURST_LATE_LOAD_MS ?? 0);
+  if (!late) return;
+  await page.route(url => url.pathname === '/' || url.pathname === '/api/sign-in' || (url.pathname === '/api/work-snapshot' && url.searchParams.has('goal')), async route => {
+    const request = route.request(), path = new URL(request.url()).pathname;
+    const kind = path === '/api/sign-in' ? (request.method() === 'POST' ? 'sign-in exchange' : null) : path === '/' ? (request.resourceType() === 'document' ? 'page load' : null) : 'goal read';
+    if (kind) {
+      console.log(`ui-goals: late ${kind} ${late} ms`);
+      await new Promise(resolve => setTimeout(resolve, late));
+    }
+    await route.fallback().catch(() => {});
+  });
+});
 
 async function noSideScroll(page: Page, label: string) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${label} scrolls sideways`).toBeLessThanOrEqual(0);
@@ -922,7 +942,13 @@ test('e2e:ui-goals — GY-5220: a goal whose target names no flow number reads M
     await signInWithLink(page, url, 'goals');
     await expect(header(page)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
     const facts = page.getByRole('region', { name: 'Milestone', exact: true });
-    const open = async (goal: string) => { await page.locator(`.goal-row[data-goal="${goal}"]`).click(); await expect(page.locator('main.main h1')).toHaveText(goal); };
+    // GY-5593: the goal's facts render once its done items are read; that read is answered before a 5 s check starts.
+    const open = async (goal: string) => {
+      const read = answered(page, 'work-snapshot', query => query.get('view') === 'closed' && query.get('goal') === goal);
+      await page.locator(`.goal-row[data-goal="${goal}"]`).click();
+      await expect(page.locator('main.main h1')).toHaveText(goal);
+      await read;
+    };
     const reload = async () => { await page.reload(); await expect(header(page)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS }); await goalsNav(page).click(); };
     // Fully delivered: every item live and its post-deploy check passed.
     await open(upstream);
@@ -1191,6 +1217,8 @@ test('e2e:ui-goals — GY-5430: a goal review names the reading it judged on or 
 
     await page.setViewportSize({ width: 1280, height: 800 });
     await signInWithLink(page, url, 'goals');
+    // GY-5593: the link's code leaves the address bar at once, so a reload before its exchange answers lands on the sign-in form.
+    await expect(header(page)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
     for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
       await page.setViewportSize(viewport);
       await page.reload();
