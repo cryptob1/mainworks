@@ -42,6 +42,8 @@ export const tickWaitMs = 10_000;
 export const writeWaitMs = 10_000;
 /** GY-5191: how long the dispatch step waits the Lead session's upkeep out; a slower one runs on beside the cycle. */
 export const masterWaitMs = 10_000;
+/** GY-5457: how long the dispatch step waits the agent-registry read out; a slower one ends beside the cycle, and this cycle goes on without the registry. */
+export const registryWaitMs = 10_000;
 
 /** The cursor key of the standing checkout-trust attention line (GY-3225). */
 export const checkoutTrustKey = 'checkout-trust';
@@ -64,7 +66,7 @@ export async function dispatchStep(cycle: Cycle) {
 }
 async function dispatchScope(cycle: Cycle) {
   const { config, state, effects, snapshot, clock, herdr, credentials, launcher } = cycle;
-  const registry = effects.registry ? await effects.registry().catch(() => null) : null;
+  const registry = await readRegistry(cycle);
   const allowed = workersAllowed(config, registry);
   const runningWorkers = () => snapshot.work.flatMap(item => item.sessions ?? []).filter(session => session.kind === 'implementation' && session.state === 'running').length;
   const identity = config.operatorAgent ? { id: config.operatorAgent.id, role: 'operator-agent' as const } : undefined;
@@ -276,6 +278,20 @@ async function dispatchScope(cycle: Cycle) {
 }
 const ticking = new WeakSet<DaemonState>();
 const tending = new WeakMap<DaemonState['actions'], Map<string, number>>();
+
+/**
+ * GY-5457: the registry read gets registryWaitMs, not the request's own 30 s bound (fleetRequestTimeoutMs):
+ * behind it the writes, the tick and the Lead upkeep each take their 10 s wait, and together they took
+ * the step past its timeout. A slower read ends beside the cycle unwaited; the step goes on with null,
+ * as after a failed read.
+ */
+async function readRegistry(cycle: Cycle) {
+  if (!cycle.effects.registry) return null;
+  let timer: NodeJS.Timeout | undefined;
+  const read = cycle.effects.registry().catch(() => null);
+  try { return await Promise.race([read, new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), registryWaitMs); })]); }
+  finally { clearTimeout(timer); }
+}
 
 /** GY-5191: the Lead session's upkeep gets masterWaitMs; a slower one finishes beside the cycle, one per scope at a time. GY-5304: it judges the Lead's account against `registry`, the document this scope already read. */
 async function tendMaster(cycle: Cycle, open: Work[], registry: Parameters<typeof masterSession>[2]) {

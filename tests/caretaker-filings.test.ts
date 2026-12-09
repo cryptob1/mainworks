@@ -88,11 +88,11 @@ test('unit:caretaker-filings-list — the Caretaker count always opens the list:
   assert.match(markup(undefined), /No faults filed in 24 h/);
   assert.match(markup(null), /No faults filed in 24 h/);
   assert.doesNotMatch(quiet, /<h3/, 'with nothing at all the one line needs no heading');
-  // Under open faults with none reported, each part has its own heading and the empty line never says there are no faults.
+  // Under open faults with none filed, the empty part is left out: the open faults stand under their own heading alone.
   const open = renderToStaticMarkup(createElement(MainTopBar, { view: 'work', setView: () => {}, status: { repository: 'owner/project', caretakerFilings: [], caretaker: { faults: [{ summary: 'Builder stalled', view: 'lead' }] } },
     selected: null, features: {}, work: [], observedAt: 0, connected: true } as unknown as Parameters<typeof MainTopBar>[0]));
-  assert.match(open, /<h3 class="caretaker-panel-heading">Faults reported · 24 h<\/h3><p class="caretaker-filings-none">None reported in 24 h<\/p><h3 class="caretaker-panel-heading">Open here<\/h3><ul aria-label="Caretaker faults">/);
-  assert.doesNotMatch(open, /No faults filed/);
+  assert.match(open, /<div class="caretaker-faults-panel"><h3 class="caretaker-panel-heading">Open here<\/h3><ul aria-label="Caretaker faults">/);
+  assert.doesNotMatch(open, /No faults filed|None reported|Faults reported/, 'no empty part above the open faults contradicts the count');
 
   const seven = [
     { faultKey: 'f7', title: 'Seventh fault', key: null, href: null, reason: '403 Operator permission required', at: '2026-12-08T20:00:00.000Z' },

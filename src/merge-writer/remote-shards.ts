@@ -427,6 +427,18 @@ export const servedApplication = (declared: ReturnType<typeof declaredServeFromT
   declared.applications.find(entry => entry.id === declared.bindings[name]) ?? (declared.serve ? null : declared.applications.length === 1 ? declared.applications[0]! : null);
 export const hostableTrialCase = async (worktree: string, name: string, read?: (path: string) => Promise<string>): Promise<boolean> => (await localOnlyTrialCaseReason(worktree, name, read)) === null;
 
+/** GY-5449: where a trial's local e2e lane (no build machine named, GY-4880) runs its cases: here (`[]`) while this machine is under its core count or
+ *  no build machine is ready; over its core count, the ready build machines. `read` answers this machine's reading first. */
+export async function busyLeadLaneHosts(input: { run: ChildRun; cores: number; read?: ReadHosts; transport?: ShardSshSession; hostsFile?: string }): Promise<string[]> {
+  const targets = await shardHosts();
+  if (!targets.length) return [];
+  const transport = input.transport ?? shardSshSession(input.run);
+  try {
+    const readings = await (input.read ?? ((named, shared) => readShardHosts(named, input.run, input.cores, shared, input.hostsFile)))(targets, transport);
+    return isOverloadedHost(readings[0]!) ? readings.slice(1).filter(readyHost).map(reading => reading.name) : [];
+  } finally { if (!input.transport) await transport.close(); }
+}
+
 /** Run hostable e2e proofs spread round-robin over the ready catalog hosts (most free cores first); host faults come back in `here` to run on this machine. */
 export async function trialE2eOnHosts(input: Parameters<typeof catalogHosts>[0] & { proofs: readonly string[]; hosts: readonly string[] }) {
   const here: string[] = [], faults: string[] = [], cases: TrialE2eCase[] = [], remote = await catalogHosts({ ...input, screenshots: true });

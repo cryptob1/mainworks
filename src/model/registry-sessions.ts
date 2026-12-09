@@ -3,7 +3,6 @@ import type { Work } from './work.js';
 import { fleetRoles, remoteRuntimeKinds, rolePolicy, roleRuntimeRefusal } from './registry.js';
 import { allowanceHold, exhaustionEvidence, foldObservation, runtimeLaunchBroken, shellBroken, utcClock } from './account-quota.js';
 import type { AccountSmoke, AgentRegistry, AvailableLogin, FleetAccount, FleetModel, FleetRefusal, FleetRoleName, FleetRuntime, FleetSession, LoginHome, ObservedQuota, RolePolicy, RunOutcome, SelectionRequest, SessionSkip } from './registry.js';
-import { accountProvider, busyDifferentProvider, sameProviderFallback, sharedProviderSkip, type ReviewDiversity } from './review-diversity.js';
 import { workerOrder, planSpreadOrder, fleetOrder, roleUnsupported } from './worker-preference.js';
 import { deriveAccountPlan, groupAccountsByPlan, type FleetPlanView } from './provider-usage.js';
 import { allowanceSentence } from './allowance.js';
@@ -303,6 +302,16 @@ interface RoleFailover { role: FleetRoleName; account: string; reason: string }
 export interface SessionChoice { account: FleetAccount; runtime: FleetRuntime; model: FleetModel; policy: RolePolicy; reason: string; skipped: SessionSkip[]; failover: RoleFailover | null }
 export interface SessionRefusal { account: null; reason: string; skipped: SessionSkip[] }
 /**
+ * The account whose worker session built an item, so its review runs on another account (GY-5465):
+ * the newest worker session for it that the registry retains, else the newest one the ledger's
+ * `agent-registry.selected` events record; null when none did. A session counts after it ended.
+ */
+export function implementerAccount(registry: Pick<AgentRegistry, 'sessions'>, key: string, ledger: readonly Pick<FleetSession, 'role' | 'work' | 'account' | 'selectedAt'>[] = []): string | null {
+  const newest = (sessions: readonly Pick<FleetSession, 'role' | 'work' | 'account' | 'selectedAt'>[]) => sessions
+    .filter(session => session.role === 'worker' && session.work === key).sort((a, b) => Date.parse(b.selectedAt) - Date.parse(a.selectedAt))[0];
+  return (newest(registry.sessions) ?? newest(ledger))?.account ?? null;
+}
+/**
  * How many live sessions a role runs at once (GY-3285): the worker role's concurrency is per
  * account, so its accounts times its concurrency (an account's own cap is its maxSessions); every
  * other role's concurrency is its total.
@@ -312,15 +321,14 @@ export const roleLimit = (role: { name: string; accounts: readonly string[]; con
  * The session an action runs on: the first account of the role, in the role's own order, whose runtime the role can run, that is
  * placed on the asking host, logged in, within quota and under its session limit, provided the
  * role itself is under its concurrency limit. Concurrent launches spread across provider plans
- * before any plan takes a second live session (GY-2943). For role reviewer with a known
- * implementer provider (GY-1496) the first such account on another provider is chosen; one only at
- * its session limit is waited for, and with none the first same-provider account serves with the
- * fallback recorded. Pure: the registry passed in already carries the executor's fresh
- * observations and only live sessions. With none of the role's own accounts usable, any other
- * registry account the role can run on serves, the choice naming the failover (GY-3092); the role
- * is refused only when no account in the registry can serve it.
+ * before any plan takes a second live session (GY-2943). A review runs in a new session, so it
+ * needs no other provider than its implementer's (GY-5465); the one account it passes over is
+ * `builder`, the account whose session built the item. Pure: the registry passed in already carries
+ * the executor's fresh observations and only live sessions. With none of the role's own accounts
+ * usable, any other registry account the role can run on serves, the choice naming the failover
+ * (GY-3092); the role is refused only when no account in the registry can serve it.
  */
-export function chooseSession(registry: AgentRegistry, request: Pick<SelectionRequest, 'role' | 'host'> & Partial<Pick<SelectionRequest, 'prefer' | 'exclude' | 'group' | 'work' | 'hostSessions'>>, now: number, diversity: ReviewDiversity | null = null): SessionChoice | SessionRefusal {
+export function chooseSession(registry: AgentRegistry, request: Pick<SelectionRequest, 'role' | 'host'> & Partial<Pick<SelectionRequest, 'prefer' | 'exclude' | 'group' | 'work' | 'hostSessions'>>, now: number, builder: string | null = null): SessionChoice | SessionRefusal {
   const role = registry.roles.find(entry => entry.name === request.role && fleetRoles.includes(entry.name));
   if (!role) return { account: null, reason: `role ${request.role} is not configured in the agent registry`, skipped: [] };
   if (!role.accounts.length) return { account: null, reason: `role ${request.role} names no account`, skipped: [] };
@@ -331,8 +339,7 @@ export function chooseSession(registry: AgentRegistry, request: Pick<SelectionRe
   const occupied = running.find(session => request.work && session.work === request.work
     && (request.role !== 'producer' && request.role !== 'reviewer' || (session.group ?? null) === (request.group ?? null)));
   if (occupied) return { account: null, skipped: [], reason: `role ${role.name} already reserved for ${occupied.work ?? occupied.principal}` };
-  const skipped: SessionSkip[] = [], diverse = role.name === 'reviewer' ? diversity : null, others: SessionSkip[] = [], busy: SessionSkip[] = [], order = workerOrder(registry, role, request.prefer ?? null);
-  let fallback: { account: FleetAccount; index: number; skip: SessionSkip } | null = null; const shared = new Set<SessionSkip>();
+  const skipped: SessionSkip[] = [], order = workerOrder(registry, role, request.prefer ?? null);
   const chosen = (account: FleetAccount, index: number, passed: SessionSkip[], note: string): SessionChoice => {
     // The role's policy names the model its sessions run, where it names one; else the account's own.
     const policy = rolePolicy(role), runtime = registry.runtimes.find(entry => entry.name === account.runtime)!;
@@ -340,13 +347,13 @@ export function chooseSession(registry: AgentRegistry, request: Pick<SelectionRe
     const own = role.accounts.includes(account.name), passedOwn = passed.filter(entry => role.accounts.includes(entry.account));
     const failover = own ? null : { role: role.name, account: account.name, reason: passedOwn.map(entry => entry.reason).join('; ') || `role ${role.name}'s own accounts cannot serve it` };
     return { account, runtime, model, policy, skipped: passed, failover, reason: `${account.name} is the first eligible account for ${role.name} (${own ? `preference ${index + 1} of ${order.length}` : `failing over: none of the role's own ${role.accounts.length} accounts can serve it`}; ${running.length + 1} of ${limit} concurrent)${note}${passed.length ? ` — passed over ${passed.map(entry => entry.reason).join('; ')}` : ''}` };
-  }; // the spread trails plans already holding a live session (GY-2943); a diverse reviewer's trial keeps GY-1496's order, which records its shared-provider passes itself; past the role's own accounts the fleet's fallback takes any account the preference leaves standing (GY-3092)
+  }; // the spread trails plans already holding a live session (GY-2943); past the role's own accounts the fleet's fallback takes any account the preference leaves standing (GY-3092)
   // A role's own account whose window is about to reset with quota unused goes first, so that quota is spent before it is wasted (GY-3197).
   const expiring = new Map(order.flatMap(name => { const account = registry.accounts.find(entry => entry.name === name), window = account && expiringWindow(account, now); return window ? [[name, window] as const] : []; }));
   // Eligible accounts near their allowance trail those with room left, each group keeping the plan spread and the role's order (GY-3498).
   const near = new Map(order.flatMap(name => { const account = registry.accounts.find(entry => entry.name === name), peak = account && highestWindow(account, now);
     return account && peak != null && peak >= nearAllowance && !accountIneligibility(registry, account, now, request.host, { hostSessions: request.hostSessions?.filter(entry => entry.account === name) }) ? [[name, peak] as const] : []; }));
-  const spread = diverse ? order : planSpreadOrder(registry, order, request.hostSessions), own = [...spread.filter(name => !near.has(name)), ...spread.filter(name => near.has(name))], trial = [...own.filter(name => expiring.has(name)), ...own.filter(name => !expiring.has(name))];
+  const spread = planSpreadOrder(registry, order, request.hostSessions), own = [...spread.filter(name => !near.has(name)), ...spread.filter(name => near.has(name))], trial = [...own.filter(name => expiring.has(name)), ...own.filter(name => !expiring.has(name))];
   const roleAccountRefusal = (account: FleetAccount) => {
     if (role.name !== 'worker') return null;
     const roleRunning = running.filter(session => session.account === account.name).length;
@@ -364,35 +371,20 @@ export function chooseSession(registry: AgentRegistry, request: Pick<SelectionRe
       // GY-3333: the live sessions other installs on this host hold on the account count toward its limit.
       const foreign = request.hostSessions?.filter(entry => entry.account === name) ?? [];
       // An unsupported runtime stored before the refusal existed is passed over with its reason, never launched.
-      const isBuilder = !!diverse?.account && name === diverse.account;
       const excluded = !!request.exclude?.includes(name);
       const refusal = excluded ? `${name} already failed to start a session under this dispatch`
-        : isBuilder && !diverse?.provider ? `${name} built ${diverse!.work}`
-        : account ? accountIneligibility(registry, account, now, request.host, { hostSessions: foreign }) ?? roleAccountRefusal(account) ?? roleIneligibility(account, role.name, now) ?? roleRuntimeRefusal(registry, account, role.name) ?? roleUnsupported(registry, role, name) : `${name} is not a registered account`;
-      const differs = !!diverse?.provider && !!account && accountProvider(registry, account) !== diverse.provider;
+        : account ? accountIneligibility(registry, account, now, request.host, { hostSessions: foreign }) ?? roleAccountRefusal(account) ?? roleIneligibility(account, role.name, now) ?? roleRuntimeRefusal(registry, account, role.name) ?? roleUnsupported(registry, role, name) ?? (name === builder ? `${name} built ${request.work}` : null) : `${name} is not a registered account`;
       if (refusal) {
         if (isOwn && excluded) ownExcluded = true;
         skipped.push({ account: name, reason: refusal });
-        if (differs) others.push({ account: name, reason: refusal });
-        if (differs && account!.maxSessions !== null && !accountIneligibility(registry, { ...account!, maxSessions: null }, now, request.host) && !roleIneligibility(account!, role.name, now) && !roleRuntimeRefusal(registry, account!, role.name)) busy.push({ account: name, reason: refusal });
         continue;
       }
-      if (diverse?.provider && !differs) {
-        const skip = sharedProviderSkip(name, diverse);
-        skipped.push(skip);
-        shared.add(skip);
-        if (!isBuilder) fallback ??= { account: account!, index: order.indexOf(name), skip };
-        continue;
-      }
-      if (isBuilder) { skipped.push({ account: name, reason: `${name} built ${diverse!.work}` }); continue; }
       const window = expiring.get(name), soon = window && order.indexOf(name) > 0 ? `; chosen first: its ${window.window} window resets at ${window.resetsAt} with ${100 - window.percent}% unused` : '';
       const room = near.size && !near.has(name) ? `; chosen for room left: ${[...near].map(([other, peak]) => `${other} at ${peak}%`).join(', ')} of its allowance trail${near.size === 1 ? 's' : ''}` : '';
-      return chosen(account!, order.indexOf(name), skipped, `${soon}${room}${diverse?.provider ? ` on provider ${accountProvider(registry, account!)}, not the implementer's ${diverse.provider}` : ''}`);
+      return chosen(account!, order.indexOf(name), skipped, `${soon}${room}`);
     }
   }
-  if (diverse?.provider && busy.length) return { account: null, skipped, reason: busyDifferentProvider(role.name, diverse, busy) };
-  for (const list of [skipped, others, busy]) list.sort((first, second) => { const a = order.indexOf(first.account), b = order.indexOf(second.account); return (a < 0 ? 1 : 0) - (b < 0 ? 1 : 0) || a - b; }); // the skips read in the role's own preference order, whatever the plan spread made of the trial, a fleet account that served no role trailing (GY-2943, GY-3092)
-  if (fallback) return chosen(fallback.account, fallback.index, skipped.filter((entry, at) => at < skipped.indexOf(fallback!.skip) || !shared.has(entry)), `; ${sameProviderFallback(diverse!, others)}`);
+  skipped.sort((first, second) => { const a = order.indexOf(first.account), b = order.indexOf(second.account); return (a < 0 ? 1 : 0) - (b < 0 ? 1 : 0) || a - b; }); // the skips read in the role's own preference order, whatever the plan spread made of the trial, a fleet account that served no role trailing (GY-2943, GY-3092)
   return { account: null, skipped, reason: `no eligible account for ${role.name}: ${skipped.map(entry => entry.reason).join('; ')}` };
 }
 

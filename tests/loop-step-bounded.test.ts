@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { gateRecordPath, readGateRecord, writeGateRecord } from '../src/batch-gate.js';
 import { batchGateStep, verifiedPushWaitMs } from '../src/daemon/cycle-batch-gate.js';
 import { itemPreviewWaitMs, mergeLandingWaitMs, mergeWriterIdle } from '../src/daemon/cycle-merge-writer.js';
-import { Launcher, runCycle } from '../src/daemon/cycle.js';
-import { masterWaitMs, tickWaitMs, writeWaitMs } from '../src/daemon/cycle-dispatch.js';
+import { Launcher, runCycle, stepTimeoutMs } from '../src/daemon/cycle.js';
+import { masterWaitMs, registryWaitMs, tickWaitMs, writeWaitMs } from '../src/daemon/cycle-dispatch.js';
+import { fleetRequestTimeoutMs } from '../src/fleet.js';
 import { diskHeadroomKey, reclaimWaitMs } from '../src/daemon/disk-headroom.js';
 import { daemonEffects } from '../src/daemon/effects.js';
 import { mainworksRepository } from '../src/scenarios.js';
@@ -140,6 +141,52 @@ test('unit:loop-step-bounded — a slow Lead session upkeep runs beside the cycl
   await settle();
   await third;
   assert.equal(reads, 2, 'once the slow upkeep ended, the next cycle tends the Lead session again');
+});
+
+// GY-5457: the dispatch step waited the agent-registry read out under the request's own 30 s bound
+// (fleetRequestTimeoutMs), and behind it the control-plane writes, the dispatcher tick and the Lead
+// session upkeep each take their 10 s wait, so a control plane that did not answer took the step to
+// its 60 s timeout (cycle 116714 on cryptob1/graphyard, 2026-12-08 09:24 PST). The read now gets
+// registryWaitMs; a slower one ends beside the cycle, and this cycle goes on without the registry,
+// as after a failed read.
+test('unit:loop-step-bounded — an unanswering agent registry costs the dispatch step registryWaitMs, not its 30 s request bound: with slow writes, tick and Lead upkeep behind it, the step still settles inside its timeout', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const now = Date.parse('2030-04-02T12:00:00Z');
+  const held = workFixture({ key: 'GY-7', ready: false, stage: 'build', hold: true, holdUntil: { kind: 'time', at: '2030-04-02T11:00:00.000Z' } });
+  let reads = 0, releases = 0, ticks = 0, upkeeps = 0;
+  const effects = loopEffects({
+    snapshot: async () => ({ work: [held], now: new Date(now).toISOString() }),
+    persist: async () => {},
+    // The registry read under its request bound: it ends in an abort well after the step's wait.
+    registry: () => { reads++; return new Promise((_, reject) => { setTimeout(() => reject(new Error('The operation was aborted due to timeout')), fleetRequestTimeoutMs); }); },
+    release: () => { releases++; return new Promise(() => {}); },
+    dispatchTick: () => { ticks++; return new Promise(() => {}); },
+    masterMessages: () => { upkeeps++; return new Promise(() => {}); },
+    masterSession: { wake: async () => {}, launch: async () => ({ pane: 'p', agentName: 'lead' }) } as never,
+  });
+  const lines: string[] = [];
+  let done = false;
+  const cycle = runCycle(config, loopState(config), effects, () => now, undefined, line => lines.push(line)).finally(() => { done = true; });
+  const settle = async () => { for (let turn = 0; turn < 50; turn++) await new Promise(resolve => setImmediate(resolve)); };
+  await settle();
+  assert.equal(reads, 1, 'the registry read started');
+  assert.equal(releases, 0, 'the step waits the registry read before its writes');
+  t.mock.timers.tick(registryWaitMs);
+  await settle();
+  assert.equal(releases, 1, 'once the registry wait expired, the writes start without the registry');
+  assert.equal(done, false, 'a slow write holds the step for its own wait');
+  t.mock.timers.tick(writeWaitMs);
+  await settle();
+  assert.equal(ticks, 1, 'the tick starts after the writes\' wait');
+  t.mock.timers.tick(tickWaitMs);
+  await settle();
+  assert.equal(upkeeps, 1, 'the Lead upkeep starts after the tick\'s wait');
+  t.mock.timers.tick(masterWaitMs);
+  await settle();
+  assert.ok(done, `the step settled after its four waits, ${(registryWaitMs + writeWaitMs + tickWaitMs + masterWaitMs) / 1_000} s in, inside its ${stepTimeoutMs(config) / 1_000} s timeout`);
+  await cycle;
+  assert.ok(!lines.some(line => line.includes('the dispatch step failed')), lines.join('\n'));
+  assert.ok(registryWaitMs + writeWaitMs + tickWaitMs + masterWaitMs < stepTimeoutMs(config), 'the four waits leave the step room under its timeout');
 });
 
 // GY-3957: the release tag push was awaited inside the merge writer step, bounded only by the 90 s
