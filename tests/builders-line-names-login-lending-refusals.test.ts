@@ -6,12 +6,16 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { hostShimDigest, hostShimVerbs } from '../src/host-shim.js';
 import { dispatchWork } from '../src/master/dispatch.js';
-import { loadRefusal } from '../src/remote-session.js';
+import { loadRefusal, loadWaitDetailOf, loadWaitPhrase } from '../src/remote-session.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { withEnv } from './helpers/env.js';
 import { workFixture } from './helpers/work-fixture.js';
-import { loopConfig, loopConfigWithToken, loopEffects } from './helpers/loop-fixture.js';
+import { daemonActionFixture, loopConfig, loopConfigWithToken, loopEffects } from './helpers/loop-fixture.js';
+import { useTestStore } from './helpers/test-store.js';
+import { api as callApi } from './helpers/api.js';
+import { encodeLoopCheckoutTrust, loopBuildersWaitHeader, loopPresenceHeader } from '../src/model/loop-presence.js';
+import { latestLoadWait } from '../src/daemon/cycle-dispatch.js';
 import { Launcher, runCycle } from '../src/daemon/cycle.js';
 import { dispatchKey } from '../src/daemon/reconcile.js';
 import { emptyDaemonState, writeDaemonState } from '../src/daemon/state.js';
@@ -23,7 +27,8 @@ import { masterStatusReport } from '../src/cli/master-status.js';
 // collected — the registry's skipped reasons, the login home's 409s and the Lead-only runtime — grouped by reason, each
 // account once, in one attention entry of at most 300 characters. Runs the real dispatchWork with a stub ssh answering
 // each build machine's probe and a stub login home answering 409 as the real one does for a live session outside the
-// lease; the Lead's own reading is the one the loop passes in. No new probe: the ssh log shows probes only.
+// lease; the Lead's own reading is the one the loop passes in. No new probe: the ssh log shows probes only. The loop's
+// poll then carries the wait's refusals to /api/status over a live control plane, for the Overview.
 
 const proof = 'unit:builders-line-names-login-lending-refusals';
 const busy = 'gy-compute@busy-host', idle = 'gy-compute@idle-host', lead = 'vishrog';
@@ -203,4 +208,30 @@ test(`${proof} — many distinct refusals stay one entry of at most 300 characte
     for (const account of ['claude-a', 'claude-b', 'claude-c', 'claude-d']) assert.equal(line.text.split(account).length - 1, 1, `${account} is named once: ${line.text}`);
     for (const account of ['claude-e', 'claude-f', 'claude-g', 'agy-a']) assert.equal(line.text.includes(account), false, `${account} is cut whole, never named in half: ${line.text}`);
   } finally { await yard.close(); }
+});
+
+// A live control plane, as the loop's coordination poll and the owner's status read reach it.
+let planeUrl = '';
+useTestStore('builders-line-refusals', { credentials: [{ id: 'admin-1', role: 'admin', token: 'admin-1-token' }, { id: 'loop', role: 'coordinator', token: 'loop-token' }] }, ctx => { planeUrl = ctx.url; });
+
+test(`${proof} — the loop's poll carries the newest load wait to /api/status for the Overview, and it clears once no launch waits`, async () => {
+  const detail = `claude-a, claude-b: login in use on ${lead}, not lent to build machines; agy-a (agy runs on Lead only); ${lead} load 24 on 24 cores`;
+  // The loop's own records: the newest dispatch waiting for load headroom is the one its poll names, never a slot wait or a newer failure.
+  const actions = {
+    older: daemonActionFixture({ kind: 'dispatch', work: 'GY-7', state: 'waiting', detail: `Dispatch of GY-7 ${loadWaitPhrase}: busy load 8 on 8 cores; ${lead} load 24 on 24 cores`, at: '2030-01-01T11:00:00.000Z' }),
+    newer: daemonActionFixture({ kind: 'dispatch', work: 'GY-1', state: 'waiting', detail: `Dispatch of GY-1 ${loadWaitPhrase}: ${detail}`, at: '2030-01-01T12:00:00.000Z' }),
+    slot: daemonActionFixture({ kind: 'dispatch', work: 'GY-2', state: 'waiting', detail: 'Dispatch of GY-2 waits for a worker slot (claude-c at its session limit), retried on the first cycle one frees: claude-c is at its session limit (2 of 2 live)', at: '2030-01-01T13:00:00.000Z' }),
+    failed: daemonActionFixture({ kind: 'dispatch', work: 'GY-3', state: 'failed', detail: `Dispatch of GY-3 ${loadWaitPhrase}: ${lead} load 24 on 24 cores`, at: '2030-01-01T14:00:00.000Z' }),
+  };
+  assert.equal(loadWaitDetailOf(latestLoadWait(actions)!.detail), detail);
+  assert.equal(latestLoadWait({ slot: actions.slot, failed: actions.failed }), undefined, 'a slot wait or a failed launch is no Builders line');
+  // The loop's poll, with the header loop.ts sends, then the owner's status read.
+  const poll = async (buildersWait: string) => {
+    const response = await fetch(`${planeUrl}/api/work-snapshot?view=coordination`, { headers: { Authorization: 'Bearer loop-token', [loopPresenceHeader]: '20', [loopBuildersWaitHeader]: buildersWait } });
+    assert.equal(response.status, 200, `the loop's poll answered ${response.status}`);
+  };
+  await poll(encodeLoopCheckoutTrust(detail));
+  assert.equal((await callApi(planeUrl, 'admin-1-token', 'status')).body.buildersWait, detail, '/api/status serves the Builders line\'s refusals from the loop\'s poll');
+  await poll('off');
+  assert.equal((await callApi(planeUrl, 'admin-1-token', 'status')).body.buildersWait, null, 'once no launch waits, the Overview has no Builders wait to show');
 });

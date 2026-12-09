@@ -314,7 +314,7 @@ export function accountRefusalLines(passedOver: readonly { account: string; reas
     const rest = reason.startsWith(`${environment}: `) ? reason.slice(environment.length + 2) : reason.startsWith(`${environment} `) ? reason.slice(environment.length + 1) : reason;
     add(environment, rest.replace(/^(?:is |quota is )/, ''));
   }
-  return [...groups].map(([reason, accounts]) => `${accounts.join(', ')}: ${reason}`).concat(leadOnly.map(({ account, kind }) => `${account} (${kind} runs on Lead only)`));
+  return [...groups].map(([reason, accounts]) => `${accounts.join(', ')}: ${reason}`).concat(leadOnly.filter(({ account }) => !named.has(account)).map(({ account, kind }) => `${account} (${kind} runs on Lead only)`));
 }
 /** One refusal reason keeps this many characters; the Builders line's whole detail keeps `loadWaitDetailMax`, so with the line's 47-character opening it stays within 300 (GY-5434 AC-2). */
 export const refusalReasonMax = 120, loadWaitDetailMax = 250;
