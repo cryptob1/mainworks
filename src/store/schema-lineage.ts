@@ -131,6 +131,8 @@ export const schemaGenerations: readonly (string | null)[] = [
   'sha256:ab019ce3764219f709c791f45e5035f6c6e59e4db45e6f928a14bcde02942943',
   // GY-5118: each signed-in viewer's own Map theme and view (viewer_preferences).
   'sha256:3e0db9de94e83d04699b99dc053ed8bd96f47f296fe7d04f185e896144d82620',
+  // GY-5439: the work index carries what the Tests page reads of an item (criteria, judged proofs, withdrawn evidence), and the run index counts each case's runs.
+  'sha256:6100860edbfd92315be1359e31def070fdb06948a4a244ff216fce776f3a0ad1',
 ];
 /** The schema generation the code in this process expects: its table definitions' place in the lineage. */
 export const schemaVersion = schemaGenerations.length - 1;

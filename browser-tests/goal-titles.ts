@@ -21,7 +21,7 @@ export function longGoalBoard() {
  * and (GY-5438) every line clear of its row's border.
  */
 export async function expectGoalTitlesRead(page: Page, width: number, when: string) {
-  const items = page.getByRole('region', { name: 'Goal items' });
+  const items = page.getByRole('region', { name: 'Milestone items' });
   if (!await items.isVisible()) await page.locator(`.goal-row[data-goal="${LONG_GOAL}"]`).click({ timeout: 15_000 });
   await checkBuilderList(items, '.goal-name', longGoalTitles.length, 15_000);
   for (const title of longGoalTitles) {
