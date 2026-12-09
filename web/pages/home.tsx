@@ -11,6 +11,7 @@ import { bottleneckLine, type Bottleneck } from '../../src/model/overview-bottle
 import { formatDuration } from '../../src/model/duration';
 import { classify } from '../groups';
 import { workState } from '../../src/model/work-state';
+import { relandHolds } from '../../src/model/board';
 import HomeBrief from '../components/home-brief';
 import { HomeStatus } from '../components/home';
 import { hasMergedWork } from '../../src/model/first-run';
@@ -52,7 +53,9 @@ export default function HomePage(dashboard: Dashboard) {
   const groups = classify(work, now).byGroup;
   const grouped = new Map(Object.entries(groups).flatMap(([group, items]) => items.map(item => [item.id, group] as const)));
   const queues = new Set(Object.values(dashboard.board?.groups ?? {}).flat().filter(item => item.queue).map(item => item.id));
-  const label = (item: Work) => workState(item, grouped.get(item.id) as Parameters<typeof workState>[1] ?? null, now, { queued: queues.has(item.id) });
+  // GY-5459: a head a reverted dependency keeps out of the merge queue is held, as the Work page and the Map's line read it.
+  const holds = relandHolds(dashboard.board);
+  const label = (item: Work) => workState(item, grouped.get(item.id) as Parameters<typeof workState>[1] ?? null, now, { queued: queues.has(item.id), held: holds.get(item.id) });
   const open = work.filter(item => item.stage !== 'done' && !isClosed(item));
   const waiting = Array.isArray(status?.live?.waiting) ? new Set<string>(status.live.waiting) : null;
   const release = releaseView(status);
@@ -63,7 +66,7 @@ export default function HomePage(dashboard: Dashboard) {
   const lists: Record<State, Work[]> = { Building: [], 'In review': [], Queued: [], Held: [], 'Awaiting release': all.filter(awaitsRelease) };
   for (const item of open) {
     const state = label(item);
-    if (state.blocked || item.hold) lists.Held.push(item);
+    if (state.blocked || item.hold || state.held) lists.Held.push(item);
     else if (state.label === 'Needs you') continue;
     else if (state.label === 'Building') lists.Building.push(item);
     else if (['In review', 'Waiting for review'].includes(state.label)) lists['In review'].push(item);
