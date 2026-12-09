@@ -6,7 +6,6 @@ import { installIdFor } from '../install/types.js';
 import { repositoryFromRemote } from '../onboarding.js';
 import { parseEnvValue } from '../env-file.js';
 import type { E2eStep } from './case.js';
-import { upstreamRepositoryVariable } from '../release.js';
 
 /**
  * The general E2E steps (GY-1536), run by src/e2e/runner.ts beside its http and browser steps:
@@ -24,7 +23,7 @@ import { upstreamRepositoryVariable } from '../release.js';
  */
 const keptOutputLines = 50;
 /** Host variables a step's process keeps: what a command needs to run at all, never a credential. GY-5559: the repository this code ships from is one, handed down by the trial: the checkout a step runs in can have no origin to read it from. */
-export const hostPassthrough = ['PATH', 'HOME', 'USER', 'SHELL', 'LANG', 'LC_ALL', 'TERM', 'TMPDIR', 'TZ', 'DISPLAY', 'XDG_RUNTIME_DIR', 'PLAYWRIGHT_BROWSERS_PATH', 'NODE_COMPILE_CACHE', 'CI', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0', upstreamRepositoryVariable] as const;
+export const hostPassthrough = ['PATH', 'HOME', 'USER', 'SHELL', 'LANG', 'LC_ALL', 'TERM', 'TMPDIR', 'TZ', 'DISPLAY', 'XDG_RUNTIME_DIR', 'PLAYWRIGHT_BROWSERS_PATH', 'NODE_COMPILE_CACHE', 'CI', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0'] as const;
 
 /** The environment a step's process gets: the host basics, the target, what was live when one serves (GY-2985), and the case's secrets — none of the three overridable by a secret. */
 export function stepEnvironment(url: string, secrets: Record<string, string>, host: NodeJS.ProcessEnv = process.env, baselineUrl?: string): Record<string, string> {

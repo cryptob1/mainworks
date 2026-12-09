@@ -740,6 +740,11 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
     const statusCard = statusCardOf(surface);
     if (statusCard) observer.observe(statusCard);
     resize();
+    // GY-5585: the page's records of the scene — where the camera looks, each thing's box, the labels — are placed as soon as the
+    // scene stands, before a frame is drawn. Drawing the first frame compiles the scene's shaders, which holds the page for
+    // seconds where WebGL runs in software (a loaded machine, a browser without a GPU), and nothing on the page waits for it.
+    camera.updateMatrixWorld();
+    layout();
     const tick = () => {
       frame = requestAnimationFrame(tick);
       const now = performance.now();
@@ -772,7 +777,8 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
     setMotion(latest.current.motion);
     drawPeople(figures, waiting, stuck);
     highlight(latest.current.selection);
-    tick();
+    // GY-5585: the first frame is drawn in its own animation frame, after the page has placed the scene's records.
+    frame = requestAnimationFrame(tick);
 
     world.current = { fly, layout, highlight, drawPeople, reframe, setMotion };
     return () => {
