@@ -600,7 +600,8 @@ test('e2e:ui-overview — mid-desktop widths fit without clipping, omit Age unkn
     failFlow = false;
     await page.unroute('**/api/status');
     await expect(pill).not.toContainText('Reconnecting', { timeout: 20_000 });
-    await expect(page.locator('[data-velocity]')).toContainText('No milestone merges in the last 24 hours', { timeout: 20_000 });
+    // GY-5426: with no milestone merge the strip shows live speed alone; the day's milestone figure is the header pill's.
+    await expect(page.locator('[data-velocity]')).toContainText('0.0 merges/hr', { timeout: 20_000 });
     await expect(page.locator('[data-velocity]')).not.toContainText('Reading milestone merges');
   } finally { await plane.close(); }
 });
