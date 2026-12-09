@@ -8,6 +8,7 @@ import { isolatedTestEnvironment } from '../src/cli/test-isolation.js';
 import { stepEnvironment } from '../src/e2e/steps.js';
 import { trialEnvironment } from '../src/merge-writer/trial-environment.js';
 import { imageRepository, mainworksRepository, mainworksUpstreamUrl } from '../src/release.js';
+import { shippedScenarioRevisions } from '../src/scenarios.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 // GY-5582: Mainworks's own repository is one constant beside imageRepository, so no environment,
@@ -22,6 +23,8 @@ test(`${proof} — the repository is cryptob1/mainworks, the image repository's 
   assert.equal(mainworksRepository, 'cryptob1/mainworks');
   assert.equal(`ghcr.io/${mainworksRepository}`, imageRepository);
   assert.equal(mainworksUpstreamUrl, 'https://github.com/cryptob1/mainworks');
+  assert.ok(shippedScenarioRevisions('Cryptob1/Mainworks').length > 0, 'the install managing it seeds the shipped scenarios');
+  assert.equal(shippedScenarioRevisions('owner/other').length, 0, 'another repository seeds none');
 });
 
 test(`${proof} — no environment variable, origin remote or package.json changes it`, { timeout: 60_000 }, async () => {
