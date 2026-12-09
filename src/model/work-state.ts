@@ -73,7 +73,8 @@ export function workState(
   if (group === 'needs-you' || parkedOnHuman(item)) return { blocked: false, label: 'Needs you' };
 
   // GY-4949: an item held at the rework cap waits on the Lead, so it is Blocked too.
-  if (item.blocker || reworkCapHeld(item) || (hasRefusedHead(item) && !builderWorking(item, now))) {
+  // GY-5434: a refused head blocks only while the Lead still owes the rework decision; once returned for rework it waits for a Builder like any unleased build item.
+  if (item.blocker || reworkCapHeld(item) || (hasRefusedHead(item) && !item.reworkRequested && !builderWorking(item, now))) {
     return { blocked: true, label: 'Blocked' };
   }
   // A Lead's hold is deliberate, not a fault: it names what it waits for and reads as a normal wait.

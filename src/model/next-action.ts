@@ -113,7 +113,14 @@ export function computeAccount(work: Work, all: Work[], now: Date): Computed {
   if (work.stage === 'done') return waits({ kind: 'settled', on: null, detail: `${key} is delivered; its gates are history and no gate refuses it` });
 
   // GY-3298 / GY-4134: a held item is out of dispatch and retries; a live worker keeps its lease, and release resumes it.
-  if (work.hold) return waits({ kind: 'human', on: work.heldBy ?? 'operator', detail: holdNotice(work)! }, 'ready', 'Held');
+  // GY-5507: a hold until another item merges waits on that item, and once it is done on the master — never on a human.
+  if (work.hold) {
+    const named = work.holdUntil?.kind === 'item' ? work.holdUntil.key : null;
+    const wait: ActionWait = !named ? { kind: 'human', on: work.heldBy ?? 'operator', detail: holdNotice(work)! }
+      : all.some(item => item.key === named && item.stage === 'done') ? { kind: 'session', on: 'master', detail: `${named} is done, so the hold has served its purpose; ${holdNotice(work)}` }
+      : { kind: 'dependency', on: named, detail: holdNotice(work)! };
+    return waits(wait, 'ready', 'Held');
+  }
 
   const liveLease = !!work.lease && Date.parse(work.lease.expiresAt) > now.getTime();
   // An assignment whose lease has lapsed without a submission is held by a session that cannot

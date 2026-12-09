@@ -1,4 +1,5 @@
 import { deliveryStatus } from '../../model/delivery-status.js';
+import { readBranchDeploys } from '../../deploy-commands.js';
 import { shippedCounts } from '../../model/board.js';
 import { noRelease } from '../../model/release.js';
 import { dashboardSnapshot, dashboardWork } from '../../store/dashboard-snapshot.js';
@@ -10,7 +11,7 @@ import { demand, type Work } from '../../model.js';
 import type { IntegrationJob } from '../../coordination.js';
 import { parseEventHistoryQuery, readEventHistory } from '../../events-history.js';
 import { delegationSnapshot } from '../../delegation.js';
-import { loopAlerts, loopAlertsHeader, loopCheckoutTrust, loopCheckoutTrustHeader, loopCpu, loopCpuHeader, loopCycleFailureHeader, loopLastReview, loopLastReviewHeader, loopPinnedCliHeader, loopHosts, loopHostsHeader, loopSessions, loopSessionsHeader, loopFetchRefusalHeader, loopStallAlarmHeader, loopStepFailureHeader, loopSupervision, loopSupervisionHeader, loopWorkerGrowthHeader, loopPresenceHeader, loopPresenceInterval, loopPanes, loopPanesHeader, loopPanesRegistry, loopRegistry, reportedLoopMerger } from '../../model/loop-presence.js';
+import { loopAlerts, loopAlertsHeader, loopBuildersWaitHeader, loopCheckoutTrust, loopCheckoutTrustHeader, loopCpu, loopCpuHeader, loopCycleFailureHeader, loopLastReview, loopLastReviewHeader, loopPinnedCliHeader, loopHosts, loopHostsHeader, loopSessions, loopSessionsHeader, loopFetchRefusalHeader, loopStallAlarmHeader, loopStepFailureHeader, loopSupervision, loopSupervisionHeader, loopWorkerGrowthHeader, loopPresenceHeader, loopPresenceInterval, loopPanes, loopPanesHeader, loopPanesRegistry, loopRegistry, reportedLoopMerger } from '../../model/loop-presence.js';
 import { loopWhere, loopWhereHeader, loopWhereRegistry } from '../../model/where-things-run.js';
 import { releaseInfo, schemaVersion } from '../../release.js';
 import { databaseBoundWarning, databaseSizeLine, readDatabaseCapacity } from '../plane-health.js';
@@ -143,7 +144,7 @@ export const statusRoutes = defineRoutes('status', [
       const released = new Map<string, number>((await engine.store.pool.query("SELECT work_id, min(created_at) AS at FROM events WHERE kind='ready' AND work_id = ANY($1::uuid[]) GROUP BY work_id", [timed.map(item => item.id)])).rows.map(row => [row.work_id, (row.at as Date).getTime()]));
       const status = { workerVerifications: pendingWorkerVerifications(services, actor, visibleWork), actor, humanOnly, app, delegation: delegationSnapshot(principals.map(p => p.actor), visibleWork, observedAt.getTime(), limits), repository: repository || null,
         baseBranch: engine.baseBranch, starvedJobs, jobs, deploy, serving,
-        deliveryStatus: actor.role === 'operator-agent' ? null : deliveryStatus(deliveryMain, observed, gate?.repository?.toLowerCase() === repository?.toLowerCase() ? gate : null), live: live && { ...live, weeklyWaiting: shippedCounts(visibleWork, live, observedAt.getTime()).waiting.length }, pipelineTime: pipelineTime(timed, released, observedAt.getTime()),
+        deliveryStatus: actor.role === 'operator-agent' ? null : deliveryStatus(deliveryMain, observed, gate?.repository?.toLowerCase() === repository?.toLowerCase() ? gate : null, servingRoot ? readBranchDeploys(servingRoot) : null), live: live && { ...live, weeklyWaiting: shippedCounts(visibleWork, live, observedAt.getTime()).waiting.length }, pipelineTime: pipelineTime(timed, released, observedAt.getTime()),
         // GY-3399: the week's batch-gate reverts beside the week's gates removed, each naming its items, for the header.
         thisWeek: servingRoot && actor.role !== 'operator-agent' ? await thisWeekReport(servingRoot, observedAt.getTime()) : null,
         // GY-3833: non-blank lines in src/ and tests/ at the latest verified commit, with the seven-day change, for Home's status line.
@@ -223,7 +224,8 @@ export const statusRoutes = defineRoutes('status', [
       // GY-5123: the Overview's bottleneck, the same one the loop wakes the Lead with once it has stood 30 minutes.
       // GY-5148: a verified deploy the watch still holds is what the release line names, unless the release check itself is held on a failed batch: that red check is the thing to fix.
       const deployWait = servingRoot && !gate?.held ? deployWaitLine(readControlPlaneRecord(controlPlaneRecordPath(servingRoot)), observedAt.getTime()) : null;
-      return { ...status, bottleneck: overviewBottleneck(status, visibleWork, observedAt.getTime(), deployWait) };
+      // GY-5434: the Builders line's account refusals as the loop last recorded a load wait, so an item waiting for a Builder reads why on the Overview.
+      return { ...status, buildersWait: loopRegistry(engine).live(observedAt)?.buildersWait ?? null, bottleneck: overviewBottleneck(status, visibleWork, observedAt.getTime(), deployWait) };
     },
   },
   {
@@ -252,7 +254,7 @@ export const statusRoutes = defineRoutes('status', [
       const view = z.enum(['bounded', 'full', 'coordination', 'dashboard', 'closed', 'details']).parse(Array.isArray(requested) ? requested[0] : requested ?? 'bounded');
       // The loop's own read is its presence (GY-916): it merges while it lives, however long nothing is mergeable.
       const loopInterval = actor.role === 'coordinator' ? loopPresenceInterval(req.headers[loopPresenceHeader.toLowerCase()]) : null;
-      if (loopInterval !== null) loopRegistry(services.engine).observe({ principal: actor.id, intervalSeconds: loopInterval, supervision: loopSupervision(req.headers[loopSupervisionHeader.toLowerCase()]), alerts: loopAlerts(req.headers[loopAlertsHeader.toLowerCase()]), checkoutTrust: loopCheckoutTrust(req.headers[loopCheckoutTrustHeader.toLowerCase()]) ?? undefined, workerGrowth: loopCheckoutTrust(req.headers[loopWorkerGrowthHeader.toLowerCase()]), stepFailure: loopCheckoutTrust(req.headers[loopStepFailureHeader.toLowerCase()]), fetchRefusal: loopCheckoutTrust(req.headers[loopFetchRefusalHeader.toLowerCase()]), stallAlarm: loopCheckoutTrust(req.headers[loopStallAlarmHeader.toLowerCase()]), cycleFailure: loopCheckoutTrust(req.headers[loopCycleFailureHeader.toLowerCase()]), pinnedCli: loopCheckoutTrust(req.headers[loopPinnedCliHeader.toLowerCase()]), lastReview: loopLastReview(req.headers[loopLastReviewHeader.toLowerCase()]), cpu: loopCpu(req.headers[loopCpuHeader.toLowerCase()]), hosts: loopHosts(req.headers[loopHostsHeader.toLowerCase()]), sessions: loopSessions(req.headers[loopSessionsHeader.toLowerCase()]) }, new Date());
+      if (loopInterval !== null) loopRegistry(services.engine).observe({ principal: actor.id, intervalSeconds: loopInterval, supervision: loopSupervision(req.headers[loopSupervisionHeader.toLowerCase()]), alerts: loopAlerts(req.headers[loopAlertsHeader.toLowerCase()]), checkoutTrust: loopCheckoutTrust(req.headers[loopCheckoutTrustHeader.toLowerCase()]) ?? undefined, workerGrowth: loopCheckoutTrust(req.headers[loopWorkerGrowthHeader.toLowerCase()]), stepFailure: loopCheckoutTrust(req.headers[loopStepFailureHeader.toLowerCase()]), fetchRefusal: loopCheckoutTrust(req.headers[loopFetchRefusalHeader.toLowerCase()]), stallAlarm: loopCheckoutTrust(req.headers[loopStallAlarmHeader.toLowerCase()]), cycleFailure: loopCheckoutTrust(req.headers[loopCycleFailureHeader.toLowerCase()]), pinnedCli: loopCheckoutTrust(req.headers[loopPinnedCliHeader.toLowerCase()]), lastReview: loopLastReview(req.headers[loopLastReviewHeader.toLowerCase()]), cpu: loopCpu(req.headers[loopCpuHeader.toLowerCase()]), hosts: loopHosts(req.headers[loopHostsHeader.toLowerCase()]), sessions: loopSessions(req.headers[loopSessionsHeader.toLowerCase()]), buildersWait: loopCheckoutTrust(req.headers[loopBuildersWaitHeader.toLowerCase()]) }, new Date());
       if (loopInterval !== null) loopPanesRegistry(services.engine).observe(loopPanes(req.headers[loopPanesHeader.toLowerCase()]), new Date());
       if (loopInterval !== null) loopWhereRegistry(services.engine).observe(loopWhere(req.headers[loopWhereHeader.toLowerCase()]));
       // GY-5234: each item carries its goal's seam spec, so the builder and reviewer the loop launches quote it.

@@ -341,3 +341,30 @@ test(`${proof} — an agy live check that answers 429 RESOURCE_EXHAUSTED reads e
     }
   });
 });
+
+test(`${proof} — a master hold until a named item merges waits on that item, then on the master once it is done, never on a human`, async () => {
+  const { evaluateWork } = await import('../src/engine/evaluate.js');
+  const now = new Date('2026-12-09T05:16:00.000Z');
+  const gates = [{ name: 'ready', passed: true, reasons: [] }, { name: 'build', passed: false, reasons: ['Worker has not submitted implementation for this attempt'] }];
+  const criteria = [{ id: 'AC-1', text: 'Works', proofs: ['unit:x'] }];
+  const submission = { epoch: 1, pr: 5335, sha: 'b'.repeat(40), at: '2026-12-09T03:00:00.000Z', by: 'worker-1' };
+  const blocker = workFixture({ key: 'GY-5471', stage: 'build', ready: true, criteria, gates });
+  const held = (key: string, extra: Partial<Work> = {}) => workFixture({ key, id: `id-${key}`, stage: 'build', ready: true, lease: null, criteria, submission, gates,
+    hold: true, holdReason: 'Held until GY-5471 merges', heldBy: 'graphyard-master-graphyard-operator', heldAt: '2026-12-09T03:30:00.000Z', holdUntil: { kind: 'item', key: 'GY-5471' }, ...extra });
+  const waitOf = (item: Work) => item.nextAction?.inputs.kind === 'wait' ? `${item.nextAction.inputs.wait}:${item.nextAction.inputs.on}` : String(item.nextAction?.kind);
+
+  const before = held('GY-5390');
+  evaluateWork(before, [before, blocker], now);
+  assert.equal(waitOf(before), 'dependency:GY-5471');
+
+  const merged = workFixture({ ...blocker, stage: 'done', delivery: { mergeSha: 'a'.repeat(40), mergedAt: '2026-12-09T04:45:00.000Z', authorizationRevision: 1 } as Work['delivery'] });
+  const after = held('GY-5335');
+  evaluateWork(after, [after, merged], now);
+  assert.equal(waitOf(after), 'session:master');
+  assert.match(after.nextAction!.reason, /GY-5471 is done.*mainworks master release GY-5335/);
+
+  // A hold with no named item stays the holder's call.
+  const plain = held('GY-1', { holdReason: 'Paused for an outage', holdUntil: undefined });
+  evaluateWork(plain, [plain], now);
+  assert.equal(waitOf(plain), 'human:graphyard-master-graphyard-operator');
+});
