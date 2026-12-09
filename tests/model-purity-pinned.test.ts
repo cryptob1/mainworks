@@ -15,6 +15,7 @@ test(`${proof} — tests/model-purity.test.ts passes on this tree: the model's M
   const output = `${result.stdout}\n${result.stderr}`;
   assert.equal(result.code, 0, output);
   assert.match(output, /unit:model-purity — model runtime dependencies stay inside the model and clocks are explicit/, output);
-  assert.match(output, /\bpass 2\b/, output);
+  // No fixed count of cases: a test added to the rule's file later must not fail this pin.
   assert.match(output, /\bfail 0\b/, output);
+  assert.match(output, /\bskipped 0\b/, output);
 });
