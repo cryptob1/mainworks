@@ -1,7 +1,8 @@
 import type pg from 'pg';
 import type { Work } from '../model.js';
 import { dashboardCounts } from '../model/dashboard-snapshot.js';
-import { noRelease, type LiveReleaseView, type ReleaseView } from '../model/release.js';
+import { noRelease, verifiedLive, type LiveReleaseView, type ReleaseView } from '../model/release.js';
+import { isClosed } from '../model/closure.js';
 import { recentSessionsSql } from './closed-sql.js';
 import { goalName } from '../model/project-memory.js';
 
@@ -25,7 +26,7 @@ export function dashboardWork(work: Work): Work {
 const closedSql = (sessions: boolean, paged: boolean) => `SELECT i.number, ${sessions ? `i.closed || jsonb_build_object('sessions', ${recentSessionsSql(`COALESCE(i.sessions, '[]'::jsonb)`)})` : 'i.closed'} AS document FROM work_index i
   WHERE i.stage = 'done' AND ($1::text[] IS NULL OR i.id::text = ANY($1) OR i.key = ANY($1))${paged ? ' AND i.number > $2 ORDER BY i.number LIMIT $3' : ' ORDER BY i.number'}`;
 
-export async function dashboardSnapshot(pool: pg.Pool, options: { closed?: boolean; goal?: string | null; sessions?: boolean; after?: string | null; cursor?: number; pageSize?: number; dayStart?: number; visible?: readonly string[]; release?: ReleaseView; liveFor?: (done: readonly Work[]) => Promise<LiveReleaseView | null> } = {}) {
+export async function dashboardSnapshot(pool: pg.Pool, options: { closed?: boolean; unreleased?: boolean; goal?: string | null; sessions?: boolean; after?: string | null; cursor?: number; pageSize?: number; dayStart?: number; visible?: readonly string[]; release?: ReleaseView; liveFor?: (done: readonly Work[]) => Promise<LiveReleaseView | null> } = {}) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
@@ -55,7 +56,9 @@ export async function dashboardSnapshot(pool: pg.Pool, options: { closed?: boole
     const baseRelease = options.release ?? noRelease;
     const release = live ? { ...baseRelease, live } : baseRelease;
     const after = options.after ? Date.parse(options.after) : Number.NaN;
-    return { work: options.closed ? closed.filter(w => kept(w) && (!Number.isFinite(after) || Date.parse(w.delivery?.mergedAt ?? w.closure?.at ?? w.updatedAt) >= after)) : open.map(dashboardWork),
+    // GY-5510: Overview's Awaiting release reads only the merges the served release does not hold yet.
+    const unreleased = (w: Work) => !options.unreleased || (w.stage === 'done' && !isClosed(w) && (release.live ? release.live.waiting.has(w.key) : !verifiedLive(w, release.environment, release)));
+    return { work: options.closed ? closed.filter(w => kept(w) && unreleased(w) && (!Number.isFinite(after) || Date.parse(w.delivery?.mergedAt ?? w.closure?.at ?? w.updatedAt) >= after)) : open.map(dashboardWork),
       counts: dashboardCounts([...open, ...closed], now.getTime(), options.dayStart ?? new Date(now).setUTCHours(0, 0, 0, 0), release),
       now: now.toISOString(), jobs, cursor: now.toISOString(), view: options.closed ? 'closed' : 'dashboard' };
     // Each poll is an authoritative open set. An old/unknown since cursor safely resets it,
