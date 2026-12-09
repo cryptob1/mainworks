@@ -132,6 +132,7 @@ export default function HomePage(dashboard: Dashboard) {
   const aged = !!held && (held.failed || ageSeconds > oldReportSeconds);
   // Judged on the rounded change, so no arrow reads "0.0".
   const change = day && week ? Math.round((day.goalMergesPerDay - week.goalMergesPerDay) * 10) / 10 : 0;
+  const trend = !!day?.goalMergesPerDay && !!week?.goalMergesPerDay, lead = day?.goalChainLeadMinutes ?? null;
   const needsClosed = detail === 'Awaiting release';
   const rows = detail?.startsWith('goal:') ? open.filter(item => item.goal && goalName(item.goal) === detail.slice(5)) : lists[detail as State];
   const itemRows = (items: Work[]) => <OverviewItems key={detail} items={items} renderItem={item => <li key={item.id}><button type="button" className="overview-row" onClick={() => setSelected(item.id)}><span>{item.title}</span><span>{label(item).label} · {age(item.stageEnteredAt)} ›</span></button></li>}/>;
@@ -142,11 +143,11 @@ export default function HomePage(dashboard: Dashboard) {
           <span className="overview-velocity-headline"><strong>{speed.mergesPerHour.toFixed(1)}</strong> merges/hr</span>
           <span>last 6 hours</span>
         </span>}
-        <span className="overview-velocity-figure" data-velocity-planned>
-          {day?.goalMergesPerDay ? <span className="overview-velocity-headline"><strong data-velocity-figure>{day.goalMergesPerDay.toFixed(1)}</strong> planned/day</span> : <span className="overview-velocity-headline">No milestone merges in the last 24 hours; {week?.goalMergesPerDay ? `the 7-day average is ${week.goalMergesPerDay.toFixed(1)} a day` : 'merges for a milestone show here'}.</span>}
-          {day?.goalMergesPerDay && week?.goalMergesPerDay ? <span data-velocity-trend>{change > 0 ? `↑ ${change.toFixed(1)} above` : change < 0 ? `↓ ${(-change).toFixed(1)} below` : '→ level with'} the 7-day average of {week.goalMergesPerDay.toFixed(1)}</span> : null}
-          {day && day.goalChainLeadMinutes !== null && <span data-velocity-lead>Milestone chains take {plainDuration(day.goalChainLeadMinutes)}</span>}
-        </span>
+        {/* GY-5426: the milestone merges a day sit in the header pill alone; the strip keeps their trend and chain lead time. */}
+        {(trend || lead !== null) && <span className="overview-velocity-figure" data-velocity-planned>
+          {trend && <span data-velocity-trend>Milestone merges {change > 0 ? `↑ ${change.toFixed(1)} a day above` : change < 0 ? `↓ ${(-change).toFixed(1)} a day below` : '→ level with'} the 7-day average of {week!.goalMergesPerDay.toFixed(1)}</span>}
+          {lead !== null && <span data-velocity-lead>Milestone chains take {plainDuration(lead)}</span>}
+        </span>}
         {aged && <span data-velocity-age>as of {ago(ageSeconds)}</span>}
       </>}
     </button>

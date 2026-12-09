@@ -18,7 +18,7 @@ test('e2e:pages-seeded-review — a busier day keeps the whole fault status at 3
   const pill = page.locator('header.main-top-bar .caretaker-pill');
   await expect(pill.locator('.caretaker-count')).toContainText('120 faults · 1200 min ago');
   await expect(pill.locator('.activity-strip'), 'the live figures reach the pill').toHaveAttribute('data-shipped-tonight', '137', { timeout: 15_000 });
-  await expect(pill.locator('.goal-pace-line')).toHaveText('3 goal merges/day · 22% reactive');
+  await expect(pill.locator('.goal-pace-line')).toHaveText('3 milestone merges/day · 22% fixes');
   await pillFits(page, 'lead', 390, false);
   // The day is busier than the row holds, so goal velocity did give way (GY-5426); the count, which shrinks no share, did not.
   const pace = await pill.locator('.goal-pace-line').evaluate(node => ({ scroll: node.scrollWidth, client: node.clientWidth }));

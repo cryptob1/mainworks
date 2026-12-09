@@ -711,8 +711,9 @@ for (const width of [1280, 390]) test(`e2e:ui-overview — GY-5456: Overview say
     await expect(strip).not.toContainText('Could not read milestone merges');
     // The computation ends: the next read, within a minute, shows the figures.
     held = false; release();
-    await expect(planned, 'the strip reads again within a minute').toContainText('No milestone merges in the last 24 hours; merges for a milestone show here.', { timeout: 60_000 });
-    await expect(speed).toContainText('0.0 merges/hr');
+    await expect(speed, 'the strip reads again within a minute').toContainText('0.0 merges/hr', { timeout: 60_000 });
+    // GY-5426: with no milestone merge the strip has no trend; the day's figure is the header pill's alone.
+    await expect(planned).toHaveCount(0);
     await page.evaluate(() => { (window as unknown as { opened: boolean }).opened = true; });
     // The page clock runs with real time, so a minute may already have passed since the strip's last read: each pass fires the read that is due, or waits for the next.
     const pollStrip = async () => { for (let pass = 0; pass < 4; pass++) { await page.clock.fastForward(60_000); await page.waitForTimeout(1_500); } };
@@ -730,20 +731,20 @@ for (const width of [1280, 390]) test(`e2e:ui-overview — GY-5456: Overview say
       await new Promise(resolve => setTimeout(resolve, 1_000));
     }
     await pollStrip();
-    await expect(planned, 'a merge that lands while the page is open shows without a reload').toContainText('1.0 planned/day', { timeout: 20_000 });
+    await expect(planned, 'a merge that lands while the page is open shows without a reload').toContainText('Milestone merges ↑ 0.9 a day above the 7-day average of 0.1', { timeout: 20_000 });
     expect(await page.evaluate(() => (window as unknown as { opened?: boolean }).opened), 'the page was not reloaded').toBe(true);
 
     // A failed read keeps the figures with their age, never the bare error; the read that follows restores the strip.
     fail = true;
     await pollStrip();
     await expect(strip.locator('[data-velocity-age]')).toHaveText(/as of (?:just now|\d+ min ago)/, { timeout: 20_000 });
-    await expect(planned).toContainText('1.0 planned/day');
+    await expect(planned).toContainText('Milestone merges ↑ 0.9 a day above the 7-day average of 0.1');
     await expect(strip).not.toContainText('Could not read milestone merges');
     await expect(strip).not.toContainText('not measured yet');
     fail = false;
     await pollStrip();
     await expect(strip.locator('[data-velocity-age]')).toHaveCount(0, { timeout: 20_000 });
-    await expect(planned).toContainText('1.0 planned/day');
+    await expect(planned).toContainText('Milestone merges ↑ 0.9 a day above the 7-day average of 0.1');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `the strip fits at ${width} px`).toBe(true);
   } finally { await plane.close(); }
 });

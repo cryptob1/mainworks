@@ -28,7 +28,7 @@ for (const width of [1280, 390]) for (const first of ['a fresh report', 'a faile
       await expect(strip).not.toContainText('merges/hr');
       failing = false;
     } else {
-      await expect(planned).toContainText('3.0 planned/day');
+      await expect(planned).toContainText('Milestone merges ↑ 0.6 a day above the 7-day average of 2.4');
       if (old) {
         // Three minutes old, as the server's report is after a quiet minute: the figures show with their age, and the page reads again at once.
         await expect(age).toHaveText('as of 3 min ago');
@@ -39,8 +39,7 @@ for (const width of [1280, 390]) for (const first of ['a fresh report', 'a faile
         failing = true;
         await page.clock.fastForward(60_000);
         // The figures the owner saw stay, now with their age.
-        await expect(strip).toHaveText(/0\.8 merges\/hr[\s\S]*3\.0 planned\/day[\s\S]*as of 2 min ago$/);
-        await expect(page.locator('[data-velocity-trend]')).toHaveText('↑ 0.6 above the 7-day average of 2.4');
+        await expect(strip).toHaveText(/0\.8 merges\/hr[\s\S]*Milestone merges ↑ 0\.6 a day above[\s\S]*as of 2 min ago$/);
         failing = false;
       }
       await expect(page.locator('[data-velocity-speed]')).toContainText('0.8 merges/hr');
@@ -50,7 +49,7 @@ for (const width of [1280, 390]) for (const first of ['a fresh report', 'a faile
     await expect(strip).not.toContainText('Could not read milestone merges');
     // The read that follows, within a minute, keeps the figures and leaves no age line.
     await page.clock.fastForward(60_000);
-    await expect(planned).toContainText('3.0 planned/day', { timeout: 15_000 });
+    await expect(planned).toContainText('Milestone merges ↑ 0.6 a day above the 7-day average of 2.4', { timeout: 15_000 });
     await expect(age).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `the strip never scrolls sideways at ${width} px`).toBeLessThanOrEqual(0);
   });

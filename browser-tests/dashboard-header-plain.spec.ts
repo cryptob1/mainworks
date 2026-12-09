@@ -129,7 +129,7 @@ for (const width of [1280, 390]) {
       await expect(strip, `${width}px: the snapshot's figures stand in the headline's place`).toBeVisible();
       releaseFlow();
       // The read answers: goal velocity takes the headline's place and the figures move into the fold, with no reload.
-      await expect(pace, `${width}px: goal velocity takes the headline once the flow answers`).toHaveText('No goal merges yet', { timeout: 15_000 });
+      await expect(pace, `${width}px: goal velocity takes the headline once the flow answers`).toHaveText('No milestone merges yet', { timeout: 15_000 });
       await expect(page.locator('.top-bar .goal-pace-panel')).toBeHidden();
       // No deploy: no release line. No reverts or gates removed: no week line.
       await expect(page.locator('.top-bar .release-line')).toHaveCount(0);
@@ -146,7 +146,7 @@ for (const width of [1280, 390]) {
         await expect(page.locator('.top-bar .activity-strip')).toContainText('1 check');
         if (label !== 'Work') await expect(page.locator('.top-bar .activity-strip')).toContainText('0 merged');
         // GY-5426: the pill leads with goal velocity from the real flow, never the raw merge count; that count sits in the closed fold.
-        await expect(pace, `${label} at ${width}px: the pill leads with goal velocity`).toHaveText('No goal merges yet', { timeout: 15_000 });
+        await expect(pace, `${label} at ${width}px: the pill leads with goal velocity`).toHaveText('No milestone merges yet', { timeout: 15_000 });
         await expect(page.locator('.top-bar .goal-pace-panel')).toBeHidden();
       }
 
@@ -164,7 +164,7 @@ for (const width of [1280, 390]) {
       await expect(page.locator('.top-bar .goal-pace-panel')).toBeHidden();
       // GY-5426 AC-2: a real goal merge mid-view reaches the pill without a reload: one goal merge a day, none of the day's merges reactive.
       await mergeNow(engine, { goal: 'Faster trials' });
-      await expect(pace, `${width}px: the pill updates on a merge mid-view`).toHaveText('1 goal merge/day · 0% reactive', { timeout: 20_000 });
+      await expect(pace, `${width}px: the pill updates on a merge mid-view`).toHaveText('1 milestone merge/day · 0% fixes', { timeout: 20_000 });
       await expect(page.locator('.top-bar .activity-strip')).toHaveAttribute('data-shipped-tonight', '1');
       // The pill stays one line at 1280 px; at 390 px the fault-count section below checks it.
       if (width === 1280) await pillFits(page, 'lead after a goal merge', 1280);
@@ -172,14 +172,14 @@ for (const width of [1280, 390]) {
       flowDown = true;
       await mergeNow(engine, { goal: 'Faster trials', faultKey: 'trial-host-fault' });
       await expect(page.locator('.top-bar .activity-strip')).toHaveAttribute('data-shipped-tonight', '2', { timeout: 20_000 });
-      await expect(pace, `${width}px: a failed flow read keeps the last value with its age`).toHaveText(/^1 goal merge\/day · 0% reactive · (just now|\d+ ?m(in)? ago)$/, { timeout: 20_000 });
+      await expect(pace, `${width}px: a failed flow read keeps the last value with its age`).toHaveText(/^1 milestone merge\/day · 0% fixes · (just now|\d+ ?m(in)? ago)$/, { timeout: 20_000 });
       await expect(pace).not.toContainText('NaN');
       // The dashboard reports the failed read to the Caretaker (GY-5269): one fault.
       await expect(page.locator('header.main-top-bar .caretaker-pill')).toHaveAttribute('data-caretaker-faults', '1', { timeout: 20_000 });
       // The read recovers on the next merge: the reactive fix now counts.
       flowDown = false;
       await mergeNow(engine, { goal: 'Faster trials' });
-      await expect(pace, `${width}px: the pill recovers once the flow reads again`).toHaveText('2 goal merges/day · 33% reactive', { timeout: 20_000 });
+      await expect(pace, `${width}px: the pill recovers once the flow reads again`).toHaveText('2 milestone merges/day · 33% fixes', { timeout: 20_000 });
 
       // GY-5437: the dashboard reports real faults to the control plane — 12, then 128, one per page — and a phone's pill
       // still reads 'Caretaker: N faults · 0 min ago' whole on one line.

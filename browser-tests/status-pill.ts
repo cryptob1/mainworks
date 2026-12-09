@@ -59,7 +59,7 @@ export async function pillFits(page: Page, id: string, width: number, stripWhole
     expect(label.width, `${id}: the 'Caretaker:' label shows on the pill's line at 390 px`).toBeGreaterThan(30);
   }
   // GY-5426: the pill leads with goal velocity; agents, checks and today's merges sit in its closed fold.
-  await expect(pill.locator('.goal-pace-line'), `${id}: the status pill leads with goal velocity at ${width} px`).toHaveText(/^(\d+ goal merges?\/day|No goal merges yet|Goal merges unavailable)/);
+  await expect(pill.locator('.goal-pace-line'), `${id}: the status pill leads with goal velocity at ${width} px`).toHaveText(/^(\d+ milestone merges?\/day|No milestone merges yet|Milestone merges unavailable)/);
   // The pill itself is listed explicitly alongside its count and (whole) goal-velocity line, so its own scrollWidth is always checked.
   for (const part of [pill, count, ...(stripWhole ? await pill.locator('.goal-pace-line').all() : [])]) {
     const fit = await part.evaluate(node => {

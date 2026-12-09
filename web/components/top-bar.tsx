@@ -43,17 +43,17 @@ function ActivityStrip({ work, counts, observedAt, status, onWork }: { counts?: 
 type GoalPace = { day: Partial<Pick<FlowNumbers, 'goalMergesPerDay' | 'merges' | 'reactiveMerges'>> | null; at: number; failed: boolean } | 'loading' | 'failed';
 
 /**
- * GY-5426: the pill's headline is goal velocity — goal merges a day over the flow's last 24 hours — and the share of the
- * day's merges that were reactive fixes, never the raw merge count. A failed read keeps the last value with its age. While the
+ * GY-5426: the pill's headline is goal velocity — milestone merges a day over the flow's last 24 hours — and the share of the
+ * day's merges that were fixes, never the raw merge count. It is the one place the app shows these two figures. A failed read keeps the last value with its age. While the
  * first read is on its way there are no words: the pill shows the snapshot's figures in their place (MainTopBar).
  */
 export function goalPaceWords(pace: Exclude<GoalPace, 'loading'>, now: number): string {
-  if (pace === 'failed') return 'Goal merges unavailable';
+  if (pace === 'failed') return 'Milestone merges unavailable';
   const merges = pace.day?.merges ?? 0, reactive = pace.day?.reactiveMerges ?? 0, perDay = Math.round(pace.day?.goalMergesPerDay ?? 0);
   const share = merges > 0 ? ` · ${Math.round(100 * reactive / merges)}% reactive` : '';
   const minutes = Math.max(0, Math.floor((now - pace.at) / 60_000));
   const age = pace.failed ? ` · ${minutes < 1 ? 'just now' : `${formatDuration(minutes)} ago`}` : '';
-  return `${perDay ? `${perDay} goal ${perDay === 1 ? 'merge' : 'merges'}/day` : 'No goal merges yet'}${share}${age}`;
+  return `${perDay ? `${perDay} milestone ${perDay === 1 ? 'merge' : 'merges'}/day` : 'No milestone merges yet'}${share}${age}`;
 }
 
 const pacePollMs = 60_000, paceRetryMs = 5_000;
