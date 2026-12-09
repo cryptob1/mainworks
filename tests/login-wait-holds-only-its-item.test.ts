@@ -11,7 +11,6 @@ import { dispatchKey } from '../src/daemon/reconcile.js';
 import { emptyDaemonState } from '../src/daemon/state.js';
 import { isSlotWait } from '../src/daemon/master-stalled-delivery.js';
 import { LoginHomeRefusedError } from '../src/login-home.js';
-import { loadWaitText } from '../src/remote-session.js';
 import { clearRuns } from '../src/runner/registry.js';
 import { runLogLines, watchAssignment } from '../src/session-watch.js';
 import type { HeadlessExec } from '../src/headless-session.js';
@@ -143,7 +142,7 @@ test(`${proof} — a priority-0 item whose every account has no usable login wai
 // worker slot holds the items behind it (GY-3149, which freed-slot-priority.test.ts pins as well).
 for (const [wait, refusal, holds] of [
   ['a refused login home', () => new LoginHomeRefusedError('/outside/refused-home', 'login home lead-a answered 403: home /outside/refused-home is outside allowed login homes'), false],
-  ['machine load headroom', () => Object.assign(new Error(`${loadWaitText}: lead-host load 9 on 8 cores`), { loadWait: 'lead-host load 9 on 8 cores' }), false],
+  ['machine load headroom', () => Object.assign(new Error(`no machine has load headroom for a new Builder: lead-host load 9 on 8 cores`), { loadWait: 'lead-host load 9 on 8 cores' }), false],
   ['a worker slot', () => Object.assign(new Error('role worker is at its concurrency limit (5 of 5 live)'), { roleAtCapacity: 'role worker is at its concurrency limit (5 of 5 live)' }), true],
 ] as const) {
   test(`${proof} — a priority-0 item waiting for ${wait} ${holds ? 'holds' : 'does not hold'} the priority-1 item back`, async () => {
