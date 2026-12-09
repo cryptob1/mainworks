@@ -80,7 +80,7 @@ test(`${proof} — a host opened to sessions takes a worker of a runtime its ima
   await setHostSessions(target, 1, { file: hostsFile });
   assert.equal(await remoteSessionHost('codex', () => [], idle, hostsFile), target);
   assert.equal(await remoteSessionHost('codex', () => [target], idle, hostsFile), null, 'a host with its one session running takes no second');
-  assert.equal(await remoteSessionHost('agy', () => [], idle, hostsFile), null, 'a runtime the image lacks stays on this machine');
+  assert.equal(await remoteSessionHost('muse', () => [], idle, hostsFile), null, 'a runtime the image lacks stays on this machine');
 });
 
 test(`${proof} — the worker session runs on the added host and completes its item; its run names where it ran`, { timeout: 300_000 }, async () => {

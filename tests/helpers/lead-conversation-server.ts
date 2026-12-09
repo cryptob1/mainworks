@@ -54,9 +54,10 @@ await engine.execute(worker, 'claim', watchItem.id, {}, randomUUID());
 // operator, the open deployment incident, then (by their own instants) the filed items, the spend
 // approval, the priority decision, the pause, the Lead's message to a builder, and a second typed
 // message from the operator.
+// GY-5478: the first typed line is stored as rows recorded before GY-3602 hold it, with the bracketed paste's markers' text.
 const insert = async (actor: string, kind: string, payload: unknown, at: number, workId: string | null = null) =>
   store.pool.query('INSERT INTO events(work_id,actor,kind,payload,created_at) VALUES($1,$2,$3,$4,$5)', [workId, actor, kind, JSON.stringify(payload), iso(at)]);
-await insert('operator', terminalInputEvent, { pane: 'w1:master', line: 'Why has nothing gone live since this afternoon?' }, start - 90_000);
+await insert('operator', terminalInputEvent, { pane: 'w1:master', line: '[200~Why has nothing gone live since this afternoon?[201~' }, start - 90_000);
 await insert('mainworks', INCIDENT_EVENT, { incident: { id: randomUUID(), workId: fixItem.id, key: fixItem.key, mergeSha: 'f'.repeat(40), status: 'missing', provider: null, deploymentId: null, serving: 'leadconversationbuild', reason: `merged 2h ago and still not served: ${fixItem.key}'s change waits at Deploy`, since: iso(start - 60_000), at: iso(start - 60_000) } }, start - 60_000, fixItem.id);
 await requestHumanDecision(services, worker, watchItem.id, {
   epoch: 1, kind: 'money-or-accounts',

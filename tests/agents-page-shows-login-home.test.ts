@@ -21,9 +21,9 @@ function buildRegistry(): AgentRegistry {
   let doc = registryDocFixture({
     runtimes: ['claude', 'codex', 'pi', 'muse', { name: 'agy', launch: { kind: 'agy', args: [], environment: {}, homeVariable: 'AGY_HOME', modelFlag: '--model', toolsFlag: null, login: null, loginFile: null } }],
     models: [{ name: 'opus', id: 'claude-opus-4-6' }, { name: 'gpt', id: 'gpt-5.4' }, { name: 'glm', id: 'zai/glm-5.1' }],
-    accounts: [['claude-a', 'claude', 'opus', LOGIN_HOME], ['codex-a', 'codex', 'gpt', OTHER_HOST], ['pi-a', 'pi', 'glm', LOGIN_HOME], ['pi-b', 'pi', 'glm', OTHER_HOST], ['muse-a', 'muse', 'opus', LOGIN_HOME], ['agy-a', 'agy', 'opus', LOGIN_HOME]]
+    accounts: [['claude-a', 'claude', 'opus', LOGIN_HOME], ['codex-a', 'codex', 'gpt', OTHER_HOST], ['pi-a', 'pi', 'glm', LOGIN_HOME], ['muse-b', 'muse', 'opus', OTHER_HOST], ['muse-a', 'muse', 'opus', LOGIN_HOME], ['agy-a', 'agy', 'opus', LOGIN_HOME]]
       .map(([name, runtime, model, host]) => ({ name, runtime, model, credential: { host, home: `/home/owner/.coding_agents/${name}` } })),
-    roles: [{ name: 'worker', accounts: ['claude-a', 'codex-a', 'pi-a', 'pi-b', 'muse-a', 'agy-a'], concurrency: 4 }, { name: 'master', accounts: ['claude-a'], concurrency: 1 }],
+    roles: [{ name: 'worker', accounts: ['claude-a', 'codex-a', 'pi-a', 'muse-b', 'muse-a', 'agy-a'], concurrency: 4 }, { name: 'master', accounts: ['claude-a'], concurrency: 1 }],
     reason: 'login home UI fixture', at: iso(-60_000),
   });
 
@@ -74,15 +74,17 @@ test('e2e:agents-page-shows-login-home — Settings → Agents shows login home 
   assert.match(rowMarkup(tableHtml, 'claude-a'), /Login home/i, 'claude-a points to Login home');
   assert.ok(rowMarkup(tableHtml, 'codex-a').includes(OTHER_HOST), 'codex-a names its differing host');
 
-  // Pi, muse and agy list where they can run (not build machines), without repeating another host's name.
-  for (const name of ['pi-a', 'muse-a', 'agy-a']) {
+  // GY-5493: pi and agy run on Lead and build machines, with no Lead-only badge; a Lead-only kind (muse) still says so.
+  for (const name of ['pi-a', 'agy-a']) {
     const row = rowMarkup(tableHtml, name);
-    assert.ok(row.includes('Lead machines only (not build machines)'), `${name} states where it can run: ${row}`);
+    assert.equal(row.includes('not build machines'), false, `${name} has no Lead-only badge: ${row}`);
+    assert.equal(view.accounts.find(account => account.name === name)?.runsOn, 'Lead and build machines', `${name} runs on Lead and build machines`);
   }
-  const piBRow = rowMarkup(tableHtml, 'pi-b');
-  assert.ok(piBRow.includes(`<span class="account-host">${OTHER_HOST}</span>`), `pi-b names its host: ${piBRow}`);
-  assert.ok(piBRow.includes('This machine only (not build machines)</small>'), `pi-b says This machine only without repeating host: ${piBRow}`);
-  assert.equal(piBRow.includes(`${OTHER_HOST} only (not build machines)</small>`), false, `pi-b does not repeat host in visible text: ${piBRow}`);
+  assert.ok(rowMarkup(tableHtml, 'muse-a').includes('Lead machines only (not build machines)'), 'muse-a states where it can run');
+  const museBRow = rowMarkup(tableHtml, 'muse-b');
+  assert.ok(museBRow.includes(`<span class="account-host">${OTHER_HOST}</span>`), `muse-b names its host: ${museBRow}`);
+  assert.ok(museBRow.includes('This machine only (not build machines)</small>'), `muse-b says This machine only without repeating host: ${museBRow}`);
+  assert.equal(museBRow.includes(`${OTHER_HOST} only (not build machines)</small>`), false, `muse-b does not repeat host in visible text: ${museBRow}`);
 
   // Unreachable login home: host named once in the alert, includes a plain next step, row Why omits host, no false "not logged in".
   foldObservations(doc, {

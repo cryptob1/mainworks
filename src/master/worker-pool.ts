@@ -7,7 +7,7 @@ import { sessionNameLimit } from '../session-name.js';
 import { saveWorkerProfile } from './config.js';
 import { MAX_WORKER_PROFILES, type MasterConfig, type WorkerProfile } from './profiles.js';
 
-type WorkerFleet = { runtimes: readonly { name: string; launch: { kind: string; headlessArgs?: string[] } }[]; accounts: readonly { name: string; runtime: string }[]; roles: readonly { name: string; accounts: readonly string[]; concurrency: number }[] };
+type WorkerFleet = { runtimes: readonly { name: string; launch: { kind: string; headlessArgs?: string[] } }[]; accounts: readonly { name: string; runtime: string; maxSessions?: number | null }[]; roles: readonly { name: string; accounts: readonly string[]; concurrency: number }[] };
 /**
  * GY-3730: the worker role's accounts a worker launch can start — a registered account whose
  * runtime has a one-task launcher — and, for each it cannot, the account and why.
@@ -28,13 +28,13 @@ export const unlaunchableLine = (unlaunchable: readonly string[]) => unlaunchabl
 export const unlaunchableNext = 'Give the runtime a one-task form with master registry runtime set NAME --headless-arg=ARG --reason REASON';
 
 /**
- * How many worker sessions the install runs at once: the registry worker role's launchable accounts
- * times its concurrency, set with `master workers N`. An install whose registry names no worker
+ * How many worker sessions the install runs at once: over the registry worker role's launchable accounts,
+ * each one's own maxSessions or the role's concurrency, set with `master workers N`. An install whose registry names no worker
  * role runs one per configured worker profile, as before.
  */
 export function workersAllowed(config: Pick<MasterConfig, 'workers'>, registry: WorkerFleet | null | undefined) {
   const role = registry?.roles.find(entry => entry.name === 'worker');
-  return role ? roleLimit({ ...role, accounts: workerAccounts(registry!).launchable }) : config.workers.length;
+  return role ? roleLimit({ ...role, accounts: workerAccounts(registry!).launchable }, registry!.accounts) : config.workers.length;
 }
 
 /**

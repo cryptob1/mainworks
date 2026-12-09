@@ -49,6 +49,13 @@ RUN npm install --global agent-browser@0.43.0
 RUN arch=$(dpkg --print-architecture | sed 's/amd64/x64/') && mkdir -p /opt/cursor-agent \
     && curl -fsSL "https://downloads.cursor.com/lab/2026.11.22-e9042b2/linux/${arch}/agent-cli-package.tar.gz" | tar --strip-components=1 -xzf - -C /opt/cursor-agent \
     && ln -s /opt/cursor-agent/cursor-agent /usr/local/bin/cursor-agent && ln -s /opt/cursor-agent/cursor-agent /usr/local/bin/agent
+# GY-5493: pi and Antigravity CLI (agy) run on build machines too; their logins are lent per session like the others.
+RUN npm install --global @mariozechner/pi-coding-agent@0.73.1
+RUN curl -fsSL "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.27-6126849739325440/linux-x64/cli_linux_x64.tar.gz" -o /tmp/agy.tar.gz \
+    && echo "10e4b681c388e020d56f25e07c1838d5dee2a23a57b2cd36bc354c02a58d212b6cbc3b0b7e713c8acd697ac1e74317abbd60aeebb6351ae21c3a158c7ecef8be  /tmp/agy.tar.gz" | sha512sum -c - \
+    && tar -xzf /tmp/agy.tar.gz -C /usr/local/bin antigravity \
+    && mv /usr/local/bin/antigravity /usr/local/bin/agy && chmod 0755 /usr/local/bin/agy \
+    && rm -f /tmp/agy.tar.gz
 # GY-4176: pinned gitleaks for merge-trial secret scans on build machines (matches src/merge-writer/secret-scan.ts).
 RUN curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz" -o /tmp/gitleaks.tar.gz \
     && echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  /tmp/gitleaks.tar.gz" | sha256sum -c - \

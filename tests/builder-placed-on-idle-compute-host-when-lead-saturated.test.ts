@@ -260,7 +260,7 @@ test(`${proofPlaced} — when the Lead machine is over its core count, the Build
   assert.equal(full.launched, false);
 });
 
-test(`${proofPlaced} — when Lead is saturated and a Lead-only runtime (agy) is selected first, dispatch falls back to a remote-capable account on the idle compute host`, async () => {
+test(`${proofPlaced} — when Lead is saturated and the first account (agy) is not ready on any compute host, dispatch falls back to an account that is ready on the idle compute host`, async () => {
   const msi = 'gy-compute@vish-msi-compute';
   const yard = await fixture(
     [{ target: msi, addedAt: added, factories: ['cryptob1/mainworks'], probe: { cores: 24, load: 1.6, runs: 0 } }],
@@ -269,7 +269,7 @@ test(`${proofPlaced} — when Lead is saturated and a Lead-only runtime (agy) is
 
   const run = await yard.launch({ load: 61, cores: 24 });
   assert.equal(run.error, null, String(run.error));
-  assert.equal(run.host, msi, 'dispatch moves past Lead-only agy and launches claude-b on the idle compute host');
+  assert.equal(run.host, msi, 'dispatch moves past agy, unready on the host, and launches claude-b on the idle compute host');
   assert.equal(run.claims, 1);
 });
 

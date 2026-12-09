@@ -76,8 +76,8 @@ export interface FleetSession {
 /** One refusal of a request; identical refusals of it after this one are counted in registry_refusal_repeats (GY-3095). */
 export interface FleetRefusal { at: string; role: string; host: string; work: string | null; by: string; reason: string; skipped: SessionSkip[] }
 
-/** Runtimes whose sessions can run on remote build machines (GY-3405, GY-4086); pi, muse and agy run on their Lead machine only today. */
-export const remoteRuntimeKinds: readonly string[] = ['claude', 'codex', 'opencode', 'cursor'];
+/** Runtimes whose sessions can run on remote build machines (GY-3405, GY-4086, GY-5493); any other kind runs on its Lead machine only. */
+export const remoteRuntimeKinds: readonly string[] = ['claude', 'codex', 'opencode', 'cursor', 'pi', 'agy'];
 /** GY-4086: the one machine that holds agent logins; other Lead machines borrow them per session over the tailnet. */
 export interface LoginHome {
   host: string;

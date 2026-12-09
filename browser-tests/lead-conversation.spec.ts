@@ -78,7 +78,9 @@ test('e2e:lead-conversation — the Lead is a conversation of messages and cards
     expect(await feedEntries.evaluateAll(nodes => nodes.map(node => (node as HTMLElement).dataset.kind))).toEqual(
       ['message', 'incident', 'task', 'task', 'decision', 'decision', 'decision', 'message']);
     await expect(feedEntries.nth(0)).toHaveAttribute('data-who', 'operator');
-    await expect(feedEntries.nth(0).locator('.lead-message')).toContainText(firstTyped);
+    // GY-5478: the row holds its paste markers, as rows recorded before GY-3602 do; the feed reads the words alone.
+    await expect(feedEntries.nth(0).locator('.lead-message p')).toHaveText(firstTyped, settled);
+    await expect(page.locator('body')).not.toContainText(/\[(?:200|201)~/, settled);
     await expect(feedEntries.nth(0).locator('.lead-name')).toHaveText('operator');
     await expect(feedEntries.nth(7)).toHaveAttribute('data-who', 'operator');
     await expect(feedEntries.nth(7).locator('.lead-message')).toContainText(secondTyped);
@@ -113,6 +115,7 @@ test('e2e:lead-conversation — the Lead is a conversation of messages and cards
     await tablist.getByRole('tab', { name: 'History' }).click();
     await page.getByText(/^Typed into the Lead \(\d+\)$/).click();
     await expect(page.locator('.typed-input')).toContainText(firstTyped, settled);
+    await expect(page.locator('.typed-input code').filter({ hasText: 'nothing gone live' })).toHaveText(firstTyped, settled);
     await tablist.getByRole('tab', { name: 'Messages' }).click();
     await expect(page.getByRole('article', { name: 'Thread with install-a' })).toContainText(crossInstall, settled);
     await tablist.getByRole('tab', { name: 'Conversation' }).click();
