@@ -22,7 +22,6 @@ import { knowledgeAt } from '../src/architecture/knowledge';
 import { PRIMARY_ROADS } from '../web/pages/map-town';
 import { knowledgeOf, tangledRepository } from './map-world';
 import { testsLedger } from './tests-ledger';
-import { qaViewports } from '../src/model/qa-walk';
 import { expectDistrictSignsPlaced, expectHolds, expectLabelsPlaced, expectedRoads, mainBuildings, noSideScroll, sceneState, shownRoads, rendererRefusedOnce, gpuProcessCrashes } from './map-scene';
 
 // GY-3714: the pages an owner reads, opened over the seed fixture (browser-tests/ui-board.ts: work in
