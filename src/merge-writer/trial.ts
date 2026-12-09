@@ -385,12 +385,14 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       };
       const runE2e = () => withRestoredOverlay(overlay, needsExclusive && !proofOverlay.length, async () => {
         const named = overlay.length ? [] : remoteTrial ? [remoteTrial.host] : (input.remote?.hosts ?? await shardHosts());
-        // GY-5449: a local lane (no build machine named) stays on this machine only while it is under its core count; over it, its cases go to the ready build machines.
-        const hosts = [...(named.length || overlay.length ? named : await busyLeadLaneHosts({ run, cores: cpu.cores(), read: input.remote?.read, transport: input.remote?.transport, hostsFile: input.remote?.hostsFile })
-          .catch(error => { log.push(`[remote] e2e cases stay on this machine: ${errorMessage(error)}`); return []; }))];
+        // GY-5449: a local lane (no build machine named) stays on this machine only while it is under its core count; over it, every case with no local-only reason goes to the ready build machines.
+        const busy = !named.length && !overlay.length ? await busyLeadLaneHosts({ run, cores: cpu.cores(), read: input.remote?.read, transport: input.remote?.transport, hostsFile: input.remote?.hostsFile })
+          .catch(error => { log.push(`[remote] e2e cases stay on this machine: ${errorMessage(error)}`); return []; }) : [];
+        const hosts = [...(named.length || overlay.length ? named : busy)];
         const hostable: string[] = [], stay: string[] = [];
         for (const proof of hosts.length ? input.e2eProofs! : []) (await hostableTrialCase(worktree, proof.slice(4), localPrepared ? undefined : gitShow) ? hostable : stay).push(proof);
-        const laned = !remoteTrial && hostable.includes(smokeProof) ? hostable.splice(hostable.indexOf(smokeProof), 1) : [];
+        // A busy Lead's lane sends smoke to a build machine like any other case; elsewhere smoke runs here over its step lanes (GY-4951).
+        const laned = !remoteTrial && !busy.length && hostable.includes(smokeProof) ? hostable.splice(hostable.indexOf(smokeProof), 1) : [];
         if (!hostable.length && !laned.length) return await here(input.e2eProofs!);
         const [remote, local] = await Promise.all([
           !hostable.length ? Promise.resolve({ cases: [], here: [], faults: [] }) : trialE2eOnHosts({ root: input.root, commit: input.mergeSha, baseTip: input.baseTip, proofs: hostable, withHostStep: (target, body) => hostSteps.run(target, `tests: e2e on ${machineName(target)}`, body), run, deadline, image: runImage, hosts, keepGoing: input.keepGoing, read: input.remote?.read, heatRereadMs: input.remote?.heatRereadMs, heatSleep: input.remote?.heatSleep, signal, onLog: onRemoteLog })
