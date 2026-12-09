@@ -19,7 +19,7 @@ const flow = (hours: number): FlowNumbers => ({
     { check: 'tests/red.test.ts', count: 3, lastFailedAt: ago(90), assertion: 'boom', newest: { key: 'GY-1', head: 'h1', base: 'b1' } } as unknown as FlowNumbers['trialFailures'][number],
     { check: 'tests/only.test.ts', count: 1, lastFailedAt: ago(5) } as unknown as FlowNumbers['trialFailures'][number],
   ],
-  flaky: 2, flakyRate: 0.25, reverts: 1, revertRate: 0.125,
+  trials: 8, flaky: 2, flakyRate: 0.25, reverts: 1, revertRate: 0.125,
 });
 const main = bootstrapGate('owner/repo', 'a'.repeat(40));
 main.diagnosticsAt = ago(180);
