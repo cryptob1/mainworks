@@ -162,8 +162,10 @@ export async function recordMergeEvent(services: Services, actor: Principal, id:
   demand(key && key.length <= 200, 'An Idempotency-Key is required', 400);
   const receiptInput = mergeRecordInput(id, data);
   const engine = services.engine;
-  const needsGit = (data.kind === 'serve-revert' && data.outcome === 'reverted') || data.kind === 'pushed' || data.kind === 'reconciled';
-  const base = needsGit ? await resolveLandingBranch(gitRunner(engine), engine.baseBranch) : await resolveLandingBranch(engine.gitRunner, engine.baseBranch);
+  // A push reads the checkout only for first-parent recovery, which answers "not held" without one (GY-5519); a revert and a reconciliation need it.
+  const needsGit = (data.kind === 'serve-revert' && data.outcome === 'reverted') || data.kind === 'reconciled';
+  if (data.kind === 'pushed' && engine.gitRunner === undefined) engine.gitRunner = gitRunnerFor(checkoutRoot());
+  const base = await resolveLandingBranch(needsGit ? gitRunner(engine) : engine.gitRunner, engine.baseBranch);
   // Whether the base branch holds the merge commit is read from the checkout before the transaction, as every provider read is.
   let held: boolean | null = null, recoveryHeld: boolean | null = null;
   if (data.kind === 'serve-revert' && data.outcome === 'reverted') {
