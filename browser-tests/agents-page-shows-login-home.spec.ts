@@ -24,12 +24,12 @@ function buildRegistry(reachable: boolean): AgentRegistry {
       { name: 'claude-a', runtime: 'claude', model: 'opus', credential: { host: LOGIN_HOME, home: '/home/owner/.coding_agents/claude-a' } },
       { name: 'codex-a', runtime: 'codex', model: 'gpt', credential: { host: OTHER_HOST, home: '/home/owner/.coding_agents/codex-a' } },
       { name: 'pi-a', runtime: 'pi', model: 'glm', credential: { host: LOGIN_HOME, home: '/home/owner/.coding_agents/pi-a' } },
-      { name: 'pi-b', runtime: 'pi', model: 'glm', credential: { host: OTHER_HOST, home: '/home/owner/.coding_agents/pi-b' } },
+      { name: 'muse-b', runtime: 'muse', model: 'opus', credential: { host: OTHER_HOST, home: '/home/owner/.coding_agents/muse-b' } },
       { name: 'muse-a', runtime: 'muse', model: 'opus', credential: { host: LOGIN_HOME, home: '/home/owner/.coding_agents/muse-a' } },
       { name: 'agy-a', runtime: 'agy', model: 'opus', credential: { host: LOGIN_HOME, home: '/home/owner/.coding_agents/agy-a' } },
     ],
     roles: [
-      { name: 'worker', accounts: ['claude-a', 'codex-a', 'pi-a', 'pi-b', 'muse-a', 'agy-a'], concurrency: 4 },
+      { name: 'worker', accounts: ['claude-a', 'codex-a', 'pi-a', 'muse-b', 'muse-a', 'agy-a'], concurrency: 4 },
       { name: 'master', accounts: ['claude-a'], concurrency: 1 },
     ],
     reason: 'login home browser fixture',
@@ -122,14 +122,14 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     await expect(table.locator('[data-account-row="claude-a"]')).not.toContainText(LOGIN_HOME);
     await expect(table.locator('[data-account-row="codex-a"]')).toContainText(OTHER_HOST);
 
-    // Pi, muse and agy list where they can run, without repeating another host's name in Runs.
-    for (const name of ['pi-a', 'muse-a', 'agy-a']) {
-      await expect(table.locator(`[data-account-row="${name}"]`)).toContainText('Lead machines only (not build machines)');
-    }
-    const piBRow = table.locator('[data-account-row="pi-b"]');
-    await expect(piBRow).toContainText('This machine only (not build machines)');
-    const piBText = await piBRow.innerText();
-    expect(piBText.split(OTHER_HOST).length - 1, `pi-b names ${OTHER_HOST} once (Login only): ${piBText}`).toBe(1);
+    // GY-5493: pi and agy run on Lead and build machines, with no Lead-only badge; a Lead-only kind (muse) still says where it
+    // can run, without repeating another host's name in Runs.
+    for (const name of ['pi-a', 'agy-a']) await expect(table.locator(`[data-account-row="${name}"]`)).not.toContainText('not build machines');
+    await expect(table.locator('[data-account-row="muse-a"]')).toContainText('Lead machines only (not build machines)');
+    const museBRow = table.locator('[data-account-row="muse-b"]');
+    await expect(museBRow).toContainText('This machine only (not build machines)');
+    const museBText = await museBRow.innerText();
+    expect(museBText.split(OTHER_HOST).length - 1, `muse-b names ${OTHER_HOST} once (Login only): ${museBText}`).toBe(1);
 
     // Connect an account signs in at the login home by default.
     await main.locator('[data-connect-account]').click();
