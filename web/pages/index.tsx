@@ -104,11 +104,11 @@ export const viewFor = (id: string) => views.find(view => view.id === (oldRouteR
  * absorb input and lose it when the item arrives.
  */
 /**
- * GY-5423: the page opens on the first snapshot, before the first status answers. Overview, Work and Goals read
+ * GY-5423: the page opens on the first snapshot, before the first status answers. Overview, Work and Milestones read
  * true without it; every other page (and an opened item) states facts only the status knows, such as who is
  * signed in, what is live or which settings apply, so until it answers it shows its heading and 'Loading…'.
  */
-const readsWithoutStatus = new Set(['home', 'work', 'goals']);
+const readsWithoutStatus = new Set(['home', 'work', 'milestones']);
 
 export function MainPage({ dashboard, item }: { dashboard: Dashboard; item: Work | undefined }) {
   if (!dashboard.status && (dashboard.selected || !readsWithoutStatus.has(viewFor(dashboard.view).id))) {
