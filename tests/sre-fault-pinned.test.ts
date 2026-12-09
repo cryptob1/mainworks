@@ -478,3 +478,32 @@ test(`${proof} — a release check still in its first run shows no case results 
     assert.deepEqual(running.cases, {}, `a first run has no verdict yet, so none is shown under its commit: ${JSON.stringify(running.cases)}`);
   } finally { first(); release(); await flight; }
 });
+
+// GY-5584: from 11:06Z on 12-09 every release check failed create-work-item, pages-seeded-review, ui-goals,
+// ui-architecture and page-guard on its batch run, then ran past its 90-minute bound and started again on
+// newest main. Each settled 'timeout' with those cases failing, yet Delivery read red: false, so for eight
+// hours main never read red, no alarm rang and the served build fell 67 merges behind.
+test(`${proof} — a release check that times out after its own runs failed cases reads main red until a later run verifies`, { timeout: 30_000 }, async () => {
+  const served = sha('65a4cc1f52ee'), tip = sha('98723e57f5a3');
+  let clock = Date.parse('2026-12-09T16:35:00.000Z');
+  const failing = ['e2e:create-work-item', 'e2e:ui-goals'];
+  const gate = gateRecord(served);
+  const outcome = await runGate(gatePortsFixture({
+    now: () => clock, fetch: async () => tip,
+    landings: async () => [{ sha: tip, before: served, subject: 'Merge GY-5575: repository fallback', item: workFixture({ key: 'GY-5575', criteria: [{ id: 'AC-1', text: 'Done', proofs: ['e2e:create-work-item'] }] }) }],
+    catalog: async () => ['create-work-item', 'ui-goals'], core: async () => ['smoke', 'ui-goals'],
+    // The batch run fails two cases; their re-run runs past the bound.
+    run: async (_commit, checks) => { if (checks.includes('e2e:smoke')) { clock += 40 * 60_000; return failing; } clock += 2 * 60 * 60_000; return failing; },
+  }), gate);
+  assert.equal(outcome.outcome, 'timeout');
+  assert.deepEqual(gate.lastOutcome?.cases, { 'create-work-item': 'fail', smoke: 'pass', 'ui-goals': 'fail' }, 'the timed-out run recorded the cases it failed');
+  const serving = { main: tip, pending: 67 }, observed = { commit: served, at: '2026-12-09T10:30:45.897Z', stale: false };
+  const timedOut = deliveryStatus(serving, observed, gate).check;
+  assert.equal(timedOut.state, 'Timed out');
+  assert.equal(timedOut.red, true, `a check whose own runs failed cases before it timed out reads main red: ${JSON.stringify(timedOut)}`);
+  gate.inFlight = { tip, startedAt: '2026-12-09T18:05:40.609Z' };
+  assert.equal(deliveryStatus(serving, observed, gate).check.red, true, 'the next run in flight keeps the last verdict (GY-5119)');
+  gate.inFlight = null;
+  gate.lastOutcome = { tip, outcome: 'timeout', reason: 'past 90 minutes', finishedAt: '2026-12-09T18:05:40.000Z', cases: { 'create-work-item': 'pass', smoke: 'pass' } };
+  assert.equal(deliveryStatus(serving, observed, gate).check.red, false, 'a timeout whose cases all passed is the host, not a red main');
+});
