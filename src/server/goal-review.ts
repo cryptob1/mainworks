@@ -20,6 +20,7 @@ const goalReviewBodySchema = z.object({
   items: z.array(z.string().min(1).max(40)).max(500),
   shortfalls: z.array(z.object({ text: z.string().trim().min(1).max(1000), screenshot: z.string().min(1).max(200), key: z.string().max(40).optional() }).strict()).max(50).default([]),
   reason: z.string().trim().min(1).max(1000).optional(),
+  evidence: z.object({ reading: z.string().trim().min(1).max(300), at: z.string().datetime(), served: z.string().max(64).nullable().optional() }).strict().optional(),
   screenshots: z.array(screenshotUpload.extend({ name: z.string().regex(/^goal-review-[a-z-]+-\d+\.png$/) })).max(goalScreenshotsMax).default([]),
 }).strict();
 
@@ -50,7 +51,7 @@ export async function recordGoalReview(services: Services, actor: Principal, id:
     const kept = data.screenshots.length ? data.screenshots.map(shot => shot.name) : work!.goalReview?.goal === data.goal ? work!.goalReview.screenshots : [];
     // The items are read once, as the review starts: its verdict covers those, not one merged while the judge ran.
     const prior = work!.goalReview?.goal === data.goal && data.state !== 'running' ? work!.goalReview.items : await deliveredItems(db, data.goal);
-    const review: GoalReview = { goal: data.goal, state: data.state, at: now.toISOString(), items: [...new Set([...data.items, ...prior])], screenshots: kept, shortfalls: data.shortfalls, ...(data.reason ? { reason: data.reason } : {}) };
+    const review: GoalReview = { goal: data.goal, state: data.state, at: now.toISOString(), items: [...new Set([...data.items, ...prior])], screenshots: kept, shortfalls: data.shortfalls, ...(data.reason ? { reason: data.reason } : {}), ...(data.evidence ? { evidence: data.evidence } : {}) };
     work!.goalReview = review;
     await save(db, work!, actor.id, 'goal-review.recorded', now, { goal: data.goal, state: data.state, shortfalls: data.shortfalls.length });
     return { recorded: true, key: work!.key, goal: data.goal, state: data.state, screenshots: kept };

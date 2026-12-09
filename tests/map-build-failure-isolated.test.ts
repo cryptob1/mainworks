@@ -7,7 +7,7 @@ import { runCycle } from '../src/daemon/cycle.js';
 import type { ArchitectureEffects, GraphPost } from '../src/daemon/architecture-step.js';
 import { knowledgeAt } from '../src/architecture/knowledge.js';
 import type { Principal } from '../src/model.js';
-import { mapEmptyMessage, mapReadErrorDetail, mapRetryLabel } from '../web/pages/map.js';
+import { mapEmptyMessage, mapReadErrorDetail, mapRetryLabel } from '../web/pages/map-labels.js';
 import { apiOk } from './helpers/api.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { loopConfig, loopEffects, loopState } from './helpers/loop-fixture.js';
