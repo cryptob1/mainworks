@@ -75,9 +75,9 @@ test('integration:flow-numbers-computed-once-a-minute — one job reads the 7-da
   (store.pool as any).query = (...args: any[]) => { if (args[0] === flowLedgerSql) computations++; return (original as any)(...args); };
   try {
     const first = await Promise.all(Array.from({ length: 10 }, () => get('flow')));
-    assert.equal(computations, 1);
     assert.deepEqual([...new Set(first.map(answer => answer.measured))], [false], 'no read waited for the computation');
     await measuredFlow(url, adminToken);
+    assert.equal(computations, 1, 'ten readers started one computation');
     const answers = await Promise.all(Array.from({ length: 10 }, () => get('flow')));
     assert.equal(computations, 1);
     assert.equal(new Set(answers.map(answer => answer.asOf)).size, 1);
