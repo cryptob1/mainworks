@@ -488,9 +488,9 @@ for (const late of ['answers', 'fails'] as const) {
     const status = await holdStatus(page);
     try {
       await signInWithLink(page, url, 'goals');
-      const rows = page.getByRole('region', { name: 'Open goals' }).locator('.goal-row');
+      const rows = page.getByRole('region', { name: 'Open milestones' }).locator('.goal-row');
       const standing = async () => {
-        await expect(page.locator('main.main h1')).toHaveText('Goals');
+        await expect(page.locator('main.main h1')).toHaveText('Milestones');
         await expect(rows).toHaveCount(5);
         await expect(page.locator('.login')).toHaveCount(0);
         expect(faults, 'the page raised no fault').toEqual([]);
