@@ -46,6 +46,8 @@ export interface DispatchTick { at: string; launched: DispatchLaunch[]; refused:
   woken?: string[] }
 
 /** One tick: settle the sessions the ledgers hold against the snapshot, then launch a session for every open request that has none. */
+/** GY-5553: the least time the tick waits for a product review launch preparing its head before going on without it. */
+const preparingHoldMs = 5_000;
 export async function runDispatchTick(config: MasterConfig, cursor: DispatchCursor, effects: DispatchEffects, now: () => number = Date.now, readTimeoutMs = now === Date.now ? dispatchReadTimeoutMs : Infinity, launchBound = now === Date.now ? launchBoundMs(config) : Infinity, held?: string): Promise<DispatchTick> {
   const snapshot = await boundedRead(() => effects.snapshot(Number.isFinite(readTimeoutMs) ? readTimeoutMs : dispatchReadTimeoutMs), readTimeoutMs);
   const observedAt = snapshot.now;
@@ -396,6 +398,7 @@ export async function runDispatchTick(config: MasterConfig, cursor: DispatchCurs
   // GY-5512: a product review's launch builds and captures its head before its session starts — minutes on a loaded
   // host — and no next tick starts while this one runs. The tick waits for it up to the launch bound; past that the
   // launch goes on beside the loop (it reads as a live session meanwhile) and every other request is launched on time.
+  // GY-5553: never less than preparingHoldMs, so a preparation of seconds still launches in its own tick under a short bound.
   const preparedWithinBound = (item: Work, request: DispatchRequest, launch: Promise<void>): Promise<void> => {
     if (!Number.isFinite(launchBound)) return launch;
     let timer: NodeJS.Timeout | undefined;
@@ -403,7 +406,7 @@ export async function runDispatchTick(config: MasterConfig, cursor: DispatchCurs
       wait('review', item, request, `the product review of ${item.key} is preparing its head (build and page capture); its session starts when they finish`);
       launch.catch(() => { /* its refusal is recorded by dispatchReview */ });
       resolve();
-    }, launchBound); });
+    }, Math.max(launchBound, preparingHoldMs)); });
     return Promise.race([launch.finally(() => clearTimeout(timer)), preparing]);
   };
   const launches: Promise<{ error: unknown } | null>[] = [];
