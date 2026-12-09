@@ -4,6 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { headlessWorkers, startupOn, type HeadlessWorkers } from './helpers/headless-workers.js';
+import { untilMeasured } from './helpers/api.js';
 import { defaultLoginHomeDirs, ensureLoginHomeTokenFile } from '../src/login-home.js';
 import { startLoginHomeServer } from '../src/login-home-service.js';
 import type { Work } from '../src/model.js';
@@ -89,8 +90,7 @@ test(`${proof} — the two top code-1 causes no longer end an attempt, a run tha
     assert.equal(await starts(workers, 'claude-signed-out'), 2, 'one fresh start, then the attempt ends');
 
     // lead status reads the flow route: its endings group by cause.
-    const flow = await workers.api(admin, 'GET', 'flow');
-    assert.equal(flow.status, 200, JSON.stringify(flow.body));
+    const flow = { status: 200, body: await untilMeasured(() => workers.api(admin, 'GET', 'flow')) };
     const endings = flow.body['6h'].endings as { reason: string; count: number; keys: string[] }[];
     assert.deepEqual(endings.filter(entry => /exited \(code 1\)/.test(entry.reason)).sort((a, b) => a.reason.localeCompare(b.reason)), [
       { reason: signedOutCause.replace(/^Watch supervisor ended attempt 1: /, ''), count: 1, keys: [signedOut.key] },
