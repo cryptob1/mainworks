@@ -16,6 +16,7 @@ import { detectHeadlessExhaustion } from './master/runtime-prompt.js';
 import { runtimeAdapter } from './master/runtimes.js';
 import { detectLoggedOut } from './master/logged-out.js';
 import type { ExhaustionSignal } from './model/capacity.js';
+import { roleSessionMaximumMs } from './model/sessions.js';
 import type { CredentialMask } from './master/confinement.js';
 import { endRun, liveRun, registerRun, sessionTestBudget, type AdoptedRun } from './runner/registry.js';
 import { sessionLaunch, processIdentity, readRunMeta, runAlive, runContainment, runEnvironment, runFiles, signalRun, type RunMeta } from './runner/pi.js';
@@ -137,6 +138,8 @@ export function jsonAnswer<T>(output: string, schema: z.ZodType<T>): T {
 
 export const headlessAttempts = 2;
 export const headlessRunMs = 25 * 60_000;
+/** GY-5547: a review run (product reviews build, serve and judge pages) may last as long as a reviewer session is allowed; the 25-minute bound killed them before their verdict. */
+export const headlessReviewRunMs = roleSessionMaximumMs.review;
 
 export interface HeadlessSession<T> {
   name: string; work: string; subject: string;
@@ -267,7 +270,7 @@ export async function startHeadlessSession<T>(input: HeadlessSession<T>): Promis
       persist(host);
       let output: string | null = null, startup: NodeJS.Timeout | undefined, startupActive = true;
       try {
-        const running = input.exec(argv[0]!, argv.slice(1), { cwd: input.directory, env, timeoutMs: headlessRunMs, signal: controller.signal, run: runDirectory, detached: detached.signal, ...(delivery.stdin !== undefined ? { stdin: delivery.stdin } : {}), transcript });
+        const running = input.exec(argv[0]!, argv.slice(1), { cwd: input.directory, env, timeoutMs: headlessReviewRunMs, signal: controller.signal, run: runDirectory, detached: detached.signal, ...(delivery.stdin !== undefined ? { stdin: delivery.stdin } : {}), transcript });
         const startupWait = typeof input.startupMs === 'function' ? input.startupMs({ account: launch.account, kind: launch.kind }) : (input.startupMs ?? headlessStartupMs);
         if (typeof startupWait === 'number') startup = setTimeout(ready, startupWait);
         else void startupWait.then(() => { if (startupActive) ready(); });
