@@ -1,4 +1,4 @@
-/** Where the review snapshot lives: `<root>/.graphyard/database-snapshot`. */
+/** Where the review snapshot lives: `<root>/.mainworks/database-snapshot`. */
 export function reviewSnapshotDirectory(root: string): string;
 export interface ReviewSnapshot { directory: string; takenAt: string }
 /**

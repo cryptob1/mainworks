@@ -29,10 +29,10 @@ async function install(label: string) {
   const credentials = await temporaryDirectory(`${label}-credentials`);
   const token = (name: string, value: string) => { const file = join(credentials, name); writeFileSync(file, value, { mode: 0o600 }); chmodSync(file, 0o600); return file; };
   const coordinatorFile = token('coordinator.token', coordinatorToken), operatorFile = token('operator-agent.token', `${label}-operator-${'z'.repeat(32)}`);
-  mkdirSync(join(world.checkout, '.graphyard'), { recursive: true });
-  const file = join(world.checkout, '.graphyard', 'master.json');
+  mkdirSync(join(world.checkout, '.mainworks'), { recursive: true });
+  const file = join(world.checkout, '.mainworks', 'master.json');
   // One worker slot, so a board with no ready work makes the planner due.
-  writeFileSync(file, JSON.stringify(loopConfig({ ...world.config, credentialFile: coordinatorFile, cliPath: resolve('bin/graphyard.mjs'), workers: workerProfiles(1), operatorAgent: { id: operator, credentialFile: operatorFile } }), null, 2), { mode: 0o600 });
+  writeFileSync(file, JSON.stringify(loopConfig({ ...world.config, credentialFile: coordinatorFile, cliPath: resolve('bin/mainworks.mjs'), workers: workerProfiles(1), operatorAgent: { id: operator, credentialFile: operatorFile } }), null, 2), { mode: 0o600 });
   let config: MasterConfig = await loadStoredMasterConfig(world.checkout);
   let offset = 0;
   const now = () => Date.now() + offset;
@@ -44,7 +44,7 @@ async function install(label: string) {
   const gate = () => readGateRecord(gateFile)!;
   /** The real `mainworks lead config`, then the loop reads the config as it reloads it. */
   const leadConfig = async (args: string[]) => {
-    await fleetCommand({ id: 'config', args, root: world.checkout, master: config, print: (value: unknown) => value, coordinator: { actor: { id: 'graphyard-master-app' } } } as never);
+    await fleetCommand({ id: 'config', args, root: world.checkout, master: config, print: (value: unknown) => value, coordinator: { actor: { id: 'mainworks-master-app' } } } as never);
     config = await loadStoredMasterConfig(world.checkout);
   };
   const status = async () => await masterStatusReport(world.checkout, config, path => apiOk(world.url, coordinatorToken, path), async (command: string, args: string[]) =>

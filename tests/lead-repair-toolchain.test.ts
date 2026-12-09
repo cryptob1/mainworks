@@ -104,7 +104,7 @@ test('e2e:lead-repair-toolchain — AC-1: parses main tool versions, installs vi
       title: 'Product review fails on missing node',
       stage: 'review',
       ready: true,
-      candidate: { sha: headSha, baseSha: 'b'.repeat(40), branch: 'graphyard/gy-42-1', submittedAt: new Date().toISOString() },
+      candidate: { sha: headSha, baseSha: 'b'.repeat(40), branch: 'mainworks/gy-42-1', submittedAt: new Date().toISOString() },
     } as never) as Work;
     await engine.store.pool.query('INSERT INTO work_items(id, document) VALUES ($1,$2)', [seededWork.id, JSON.stringify(seededWork)]);
 

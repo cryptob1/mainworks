@@ -13,16 +13,16 @@ import { execFileSync } from 'node:child_process';
 import { mkdtemp } from 'node:fs/promises';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { e2eCpuShares, trialAdmission, trialContainerWaiting, trialCpuShares, trialFaultLine, type TrialLoad } from './trial-load.js';
-import { appArmorEnabled, trialAppArmorProfile } from './trial-apparmor.js';
+import { appArmorEnabled, trialAppArmorProfileOnHost } from './trial-apparmor.js';
 import { setting } from '../setting.js';
 import { timedDocker } from '../helper-docker.js';
 import { allowedCpus } from '../reserved-cpus.js';
 import { stateDirectory } from '../install/layout.js';
 
-export const trialContainerImage = 'mainworks-trial:local', legacyTrialContainerImage = 'graphyard-trial:local';
+export const trialContainerImage = 'mainworks-trial:local';
 /** GY-3214: where an install names the published trial image it pulled for the release tree at `root`. */
 export const pulledTrialImageFile = (root: string) => join(stateDirectory(root), 'trial-image');
-/** The image trials run: GRAPHYARD_TRIAL_IMAGE, else the published image the install pulled for this release, else the one built on this host. */
+/** The image trials run: MAINWORKS_TRIAL_IMAGE, else the published image the install pulled for this release, else the one built on this host. */
 export function trialImage(root = fileURLToPath(new URL('../..', import.meta.url))): string {
   if (setting('TRIAL_IMAGE')) return setting('TRIAL_IMAGE')!;
   try { return readFileSync(pulledTrialImageFile(root), 'utf8').trim() || trialContainerImage; } catch { return trialContainerImage; }
@@ -139,7 +139,7 @@ finally:
 
 /** The Docker launcher's words: commands run after them in a fresh `mainworks-trial-` container, stopped at `deadline` (epoch ms) when one is given, started once `load` admits it (GY-3189), under the trial AppArmor profile on an AppArmor host (GY-3339). */
 export const trialContainerLaunch = (spec: { image: string; mounts: [string, string, boolean][]; network: string; deadline?: number; load?: TrialLoad }) =>
-  ['/usr/bin/python3', '-I', '-S', '-c', trialLauncher, JSON.stringify({ ...spec, allowedCpus: allowedCpus(), apparmor: appArmorEnabled() ? trialAppArmorProfile : null })];
+  ['/usr/bin/python3', '-I', '-S', '-c', trialLauncher, JSON.stringify({ ...spec, allowedCpus: allowedCpus(), apparmor: appArmorEnabled() ? trialAppArmorProfileOnHost() : null })];
 
 /** The first writable directory is the disposable allocation that owns boundary scratch; `deadline` (epoch ms) is when the trial's container stops. */
 export function trialContainerWords(writable: readonly (string | null)[], dependencies: readonly string[] = [], image = trialImage(), network = 'bridge', deadline?: number, load?: TrialLoad, overlays: readonly [string, string][] = []): string[] {
@@ -181,7 +181,7 @@ export function trialContainerWords(writable: readonly (string | null)[], depend
   add(join(sourceRoot, 'bin'), true, join(trialHarness, 'bin'));
   add(harnessModules, true, join(trialHarness, 'node_modules'));
   add(join(sourceRoot, 'package.json'), true, join(trialHarness, 'package.json'));
-  if (existsSync('/etc/graphyard-trial')) {
+  if (existsSync('/etc/mainworks-trial')) {
     // Nested trial tests have no Docker socket. Reconstruct a private root from
     // the container's toolchain and explicit allocations. No host-root bind or
     // filesystem Landlock domain is inherited, so further sandbox mounts work.
@@ -195,8 +195,8 @@ export function trialContainerWords(writable: readonly (string | null)[], depend
         realpathSync(join(parentSource, target.slice(parentTarget.length))) === source));
     return ['bwrap', '--die-with-parent', '--unshare-user', '--unshare-pid', '--unshare-net',
       '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc',
-      '--ro-bind', '/opt/graphyard-browsers', '/opt/graphyard-browsers',
-      ...(existsSync('/opt/graphyard-hard-math-oracle') ? ['--ro-bind', '/opt/graphyard-hard-math-oracle', '/opt/graphyard-hard-math-oracle'] : []),
+      '--ro-bind', '/opt/mainworks-browsers', '/opt/mainworks-browsers',
+      ...(existsSync('/opt/mainworks-hard-math-oracle') ? ['--ro-bind', '/opt/mainworks-hard-math-oracle', '/opt/mainworks-hard-math-oracle'] : []),
       '--symlink', 'usr/bin', '/bin', '--symlink', 'usr/sbin', '/sbin',
       '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64',
       '--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp', '--tmpfs', '/run',

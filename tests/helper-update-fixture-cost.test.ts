@@ -12,7 +12,7 @@ test('smoke — helper update and registry tests retain their compiled launch pa
   }
   const source = await readFile(new URL('./helper-update-without-env.test.ts', import.meta.url), 'utf8');
   assert.match(source, /storeOptions: \{ migrated: true \}/);
-  assert.match(source, /GRAPHYARD_PROBE_SAMPLE_SECONDS: '0'/);
-  assert.match(source, /GRAPHYARD_PROBE_SAMPLE_SECONDS=0/);
+  assert.match(source, /MAINWORKS_PROBE_SAMPLE_SECONDS: '0'/);
+  assert.match(source, /MAINWORKS_PROBE_SAMPLE_SECONDS=0/);
   assert.match(source, /if \(command === 'tailscale'\) throw/);
 });

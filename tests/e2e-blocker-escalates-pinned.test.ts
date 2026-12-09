@@ -21,6 +21,7 @@ import { databaseUrl } from './helpers/postgres.js';
 import { ensureDashboardBuilt } from './helpers/run-tests.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { listen } from './helpers/http-server.js';
+import { mainworksRepository } from '../src/release.js';
 
 // GY-3967: the daily catalog failed e2e:blocker-escalates at step 8, filling "Access token". A remote
 // catalog shard runs scripts/e2e-shard.mjs over a bare checkout of the commit, which has no dist/, so the
@@ -40,7 +41,7 @@ async function shard(files: Record<string, string>) {
 
 const fixture = (check: string, scripts?: Record<string, string>) => ({
   'package.json': JSON.stringify({ name: 'fixture', ...(scripts ? { scripts } : {}) }),
-  'graphyard.json': JSON.stringify({ delivery: { mode: 'local', applications: [{ id: 'site', kind: 'static', directory: 'site' }], cases: { 'sign-in': 'site' } } }),
+  'mainworks.json': JSON.stringify({ delivery: { mode: 'local', applications: [{ id: 'site', kind: 'static', directory: 'site' }], cases: { 'sign-in': 'site' } } }),
   'site/index.html': '<h1>fixture</h1>\n',
   'e2e/cases/sign-in.json': JSON.stringify({ id: 'sign-in', title: 'The served dashboard has its sign-in page', tags: ['api'], target: 'any', required: false,
     steps: [{ kind: 'command', name: 'the sign-in page is there', run: check, timeoutSeconds: 30 }] }),
@@ -114,9 +115,9 @@ test('unit:e2e-blocker-escalates-pinned — the shipped case passes against the 
   const file = 'e2e/cases/blocker-escalates.json', definition = parseCase(file, readFileSync(file, 'utf8'));
   let close: (() => Promise<void>) | undefined, seed = '';
   try {
-    const serving = await listen(server(new Engine(store, 120, 'cryptob1/graphyard'), [{ ...operator, token }], {})); close = serving.close;
+    const serving = await listen(server(new Engine(store, 120, mainworksRepository), [{ ...operator, token }], {})); close = serving.close;
     // The seed step reads the database the serve records under its own port (GY-3666), as that serve writes it.
-    seed = join('.graphyard', `e2e-serve-${serving.port}.json`);
+    seed = join('.mainworks', `e2e-serve-${serving.port}.json`);
     await mkdir(dirname(seed), { recursive: true });
     await writeFile(seed, JSON.stringify({ databaseUrl: connection }), { mode: 0o600 });
     assert.equal(definition.steps[0]?.kind, 'command', 'the case opens with the loop-side proof\'s own test run');

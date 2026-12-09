@@ -19,7 +19,7 @@ test('unit:pi-dispatch-launch-uses-the-account-home — a Pi launch claimed by a
   const account = { name: 'pi-b', kind: 'pi', home, key: null,
     fleet: { runtime: 'pi', contract: pi.launch, model: 'pi-glm-5.4', modelId: 'zai/glm-5.4', session: 'session-1', reason: 'worker', role: 'worker' } } as const;
   const config = { credentialFile: join(root, 'config', 'master.token'), environments: [{ name: 'opencode-b', kind: 'opencode' as const, home: opencode }] };
-  const profile = { name: 'claude-primary', kind: 'claude' as const, principal: 'graphyard-claude-2', approvals: 'auto' as const, agentArgs: [], environment: {}, credentialFile: join(root, 'workers', 'graphyard-claude-2.token') };
+  const profile = { name: 'claude-primary', kind: 'claude' as const, principal: 'mainworks-claude-2', approvals: 'auto' as const, agentArgs: [], environment: {}, credentialFile: join(root, 'workers', 'mainworks-claude-2.token') };
 
   const launch = await workerSessionLaunch(config, profile, account as never, { repositoryRoot: root });
   assert.equal(launch.kind, 'pi', 'the account decides the runtime, not the claiming worker identity');

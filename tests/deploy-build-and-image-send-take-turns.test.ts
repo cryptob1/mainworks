@@ -41,7 +41,7 @@ test('integration:deploy-build-and-image-send-take-turns — a deploy build and 
     const waits: string[] = [];
     const session = remoteShardSession({
       root, sha, image: 'trial', run, deadline: Date.now() + 60_000, transport,
-      warm: async () => 'graphyard-warm:x',
+      warm: async () => 'mainworks-warm:x',
       onWait: reason => { waits.push(String(reason)); },
     });
     const send = session.ready('vish-msi');
@@ -56,7 +56,7 @@ test('integration:deploy-build-and-image-send-take-turns — a deploy build and 
     const saveGate = gate();
     holdSave = saveGate.hold;
     sent = false;
-    const again = remoteShardSession({ root, sha, image: 'trial', run, deadline: Date.now() + 60_000, transport, warm: async () => 'graphyard-warm:x' });
+    const again = remoteShardSession({ root, sha, image: 'trial', run, deadline: Date.now() + 60_000, transport, warm: async () => 'mainworks-warm:x' });
     const sending = again.ready('vish-msi');
     await saveGate.entered;
     let serving = a;

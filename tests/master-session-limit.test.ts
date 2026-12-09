@@ -26,12 +26,12 @@ import { memoryRegistry } from './helpers/registry-fixture.js';
 const HOST = 'machine-a';
 const clock = Date.parse('2026-10-24T07:00:00Z'); // 00:00 in America/Los_Angeles (PDT, UTC-7)
 const iso = (at: number) => new Date(at).toISOString();
-const MASTER = 'graphyard-master-project';
+const MASTER = 'mainworks-master-project';
 const limitScreen = `✻ You've hit your session limit · resets 1:30am (America/Los_Angeles)`;
 // The next 1:30am in the zone the notice names, read the way the notice's reader reads it.
 const nextHalfOneLA = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' });
 
-const config = async () => (await loopConfigWithToken('master-limit', { cliPath: '/bin/graphyard' })).config;
+const config = async () => (await loopConfigWithToken('master-limit', { cliPath: '/bin/mainworks' })).config;
 
 /** The control plane's registry, in memory: a master role on claude-c and codex, concurrency 1, with the live session the spent pane runs under. */
 function registryFixture() {
@@ -98,7 +98,7 @@ test('unit:master-session-limit-fails-over — a master pane showing its provide
   assert.deepEqual(observed.closed, ['pM'], 'the pane is closed');
   assert.deepEqual(observed.ended, [{ session: 'session-claude-c', reason: "the master session's pane pM is absent from Herdr's inventory; the loop launches its replacement" }], 'the registry session the pane ran under is ended, freeing the role\'s one slot');
   assert.equal(observed.launched.length, 1, 'the master launches in the same cycle');
-  assert.match(observed.launched[0]!.handover, /continue from node \/bin\/graphyard master status/, 'the launch carries the handover');
+  assert.match(observed.launched[0]!.handover, /continue from node \/bin\/mainworks master status/, 'the launch carries the handover');
   assert.deepEqual(registry.live(), ['codex'], 'the registry now counts only the next account\'s session');
   assert.equal(state.master.account, 'codex', 'the launch took the role\'s next account: the spent one was held');
   assert.equal(state.master.session, 'session-codex');

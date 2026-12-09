@@ -37,9 +37,9 @@ const fx = useProductReviewFixture('product-review-environment', {
   file: 'feature-a-head.ts',
   fileStatus: 'added',
   async worktreeRoot() {
-    // A fresh checkout (the private trial's) has no .graphyard directory yet.
-    await mkdir(join(process.cwd(), '.graphyard'), { recursive: true });
-    return temporaryDirectory('product-review-environment-checkouts', join(process.cwd(), '.graphyard'));
+    // A fresh checkout (the private trial's) has no .mainworks directory yet.
+    await mkdir(join(process.cwd(), '.mainworks'), { recursive: true });
+    return temporaryDirectory('product-review-environment-checkouts', join(process.cwd(), '.mainworks'));
   },
   async setup({ root, commit }) {
     // Head A: nothing served and nothing declared — no walkthrough is owed.
@@ -52,7 +52,7 @@ createServer((request, response) => {
   response.writeHead(200, { 'content-type': 'text/html' }); response.end('<html><body><h1>Feature B served</h1></body></html>');
 }).listen(${servePort}, '127.0.0.1');
 `);
-    await writeFile(join(root, 'graphyard.json'), JSON.stringify({ e2e: { serve: { command: 'node serve-it.mjs', url: `http://127.0.0.1:${servePort}/healthz`, readySeconds: 30 } } }, null, 2));
+    await writeFile(join(root, 'mainworks.json'), JSON.stringify({ e2e: { serve: { command: 'node serve-it.mjs', url: `http://127.0.0.1:${servePort}/healthz`, readySeconds: 30 } } }, null, 2));
     await writeFile(join(root, 'feature-b.ts'), 'export const b = 2;\n');
     const headB = commit('head B');
     return { headA, headB };
@@ -76,7 +76,7 @@ const settledRecord = async (id: string) => {
   return (await readReviewLedger(fx.root)).reviews.find(record => record.id === id)!;
 };
 
-test('e2e:product-review-environment — the product-review session receives GRAPHYARD_URL, the CLI path and a browser tool on PATH, on codex and on claude', async () => {
+test('e2e:product-review-environment — the product-review session receives MAINWORKS_URL, the CLI path and a browser tool on PATH, on codex and on claude', async () => {
   for (const [profile, kind, command] of [['product-claude', 'claude', 'claude'], ['product-codex', 'codex', 'codex']] as const) {
     const work = await fx.insert(`GY-${kind === 'claude' ? 9501 : 9502}`, fx.commits.headA);
     const fake = runtime(approve(fx.commits.headA));
@@ -84,8 +84,8 @@ test('e2e:product-review-environment — the product-review session receives GRA
     await until(() => fake.runs.length === 1, 'the run to start', 10_000, 25);
     const [child] = fake.runs;
     assert.equal(child!.command, command, `${kind} launches its own runtime program`);
-    assert.equal(child!.env.GRAPHYARD_URL, fx.url, `${kind} session reaches the control plane its prompt names`);
-    assert.equal(child!.env.GRAPHYARD_CLI, productReviewLauncher, `${kind} session holds the CLI path, as a worker's session does`);
+    assert.equal(child!.env.MAINWORKS_URL, fx.url, `${kind} session reaches the control plane its prompt names`);
+    assert.equal(child!.env.MAINWORKS_CLI, productReviewLauncher, `${kind} session holds the CLI path, as a worker's session does`);
     assert.ok(child!.env.PATH!.split(':').includes(fx.browserBin), `${kind} session PATH carries the browser tool's directory`);
     const record = await settledRecord(launched.review);
     assert.equal(record.verdict?.state, 'APPROVED');

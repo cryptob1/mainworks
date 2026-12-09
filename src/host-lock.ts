@@ -26,7 +26,7 @@ export async function takeLock(lock: string, holder = ''): Promise<boolean> {
 }
 
 /** GY-3718: the host-wide lock every install's image provisioning and old-image removal take, so no image is removed during a build. */
-export const imageLock = 'graphyard-local-images';
+export const imageLock = 'mainworks-local-images';
 
 /** GY-4030: a child process runs under the host locks its parent holds, named in this variable. */
 export const heldLocksVariable = 'MAINWORKS_HELD_LOCKS';

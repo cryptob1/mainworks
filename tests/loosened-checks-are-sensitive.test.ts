@@ -10,12 +10,12 @@ import { workFixture } from './helpers/work-fixture.js';
 const baseWork = (scopeFiles: NonNullable<NonNullable<Work['observation']>['scopeFiles']>): Work => workFixture({ id: 'work-1', key: 'GY-9999', title: 'Test change', type: 'bug', stage: 'build',
   createdAt: '2026-11-22T00:00:00.000Z', updatedAt: '2026-11-22T00:00:00.000Z', stageEnteredAt: '2026-11-22T00:00:00.000Z', criteria: [{ id: 'AC-1', text: 'works', proofs: [] }],
   plannedFiles: [], policy: { checks: [], review: true }, gates: [], submission: { sha: 'a'.repeat(40), pr: 1, by: 'worker-1', at: '2026-11-22T00:00:00.000Z' } as never,
-  candidate: { sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), pr: 1, branch: 'graphyard/gy-9999-1', author: 'worker-1' },
-  observation: observationFixture({ sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), pr: 1, branch: 'graphyard/gy-9999-1', author: 'worker-1' },
+  candidate: { sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), pr: 1, branch: 'mainworks/gy-9999-1', author: 'worker-1' },
+  observation: observationFixture({ sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), pr: 1, branch: 'mainworks/gy-9999-1', author: 'worker-1' },
     { source: 'control-plane', mergeBase: 'b'.repeat(40), protected: false, files: scopeFiles.map(f => f.path), scopeFiles, at: '2026-11-22T00:00:00.000Z' }),
 });
 
-test('unit:weakened-checks-are-sensitive — modifying or removing existing tests, e2e cases, scripts/ci-tests.mjs, tests/helpers/**, or graphyard.json checks is sensitive; add-only stays normal; renamed test file is sensitive', () => {
+test('unit:weakened-checks-are-sensitive — modifying or removing existing tests, e2e cases, scripts/ci-tests.mjs, tests/helpers/**, or mainworks.json checks is sensitive; add-only stays normal; renamed test file is sensitive', () => {
   // 1. Existing test file modified or removed -> sensitive naming path
   for (const status of ['modified', 'removed'] as const) {
     const verdict = classifyRisk([{ path: 'tests/example.test.ts', status, deletions: 1 }]);
@@ -43,11 +43,11 @@ test('unit:weakened-checks-are-sensitive — modifying or removing existing test
   assert.equal(timing.risk, 'sensitive');
   assert.ok(timing.reasons.some(r => r.includes('tests/helpers/timing-baseline.json')), `reason names path: ${timing.reasons}`);
 
-  // 5. graphyard.json checks section -> sensitive naming path; non-checks section stays normal
-  const checksMod = classifyRisk([{ path: 'graphyard.json', status: 'modified', checksChanged: true }]);
+  // 5. mainworks.json checks section -> sensitive naming path; non-checks section stays normal
+  const checksMod = classifyRisk([{ path: 'mainworks.json', status: 'modified', checksChanged: true }]);
   assert.equal(checksMod.risk, 'sensitive');
-  assert.ok(checksMod.reasons.some(r => r.includes('graphyard.json')), `reason names path: ${checksMod.reasons}`);
-  const nonChecks = classifyRisk([{ path: 'graphyard.json', status: 'modified', checksChanged: false }]);
+  assert.ok(checksMod.reasons.some(r => r.includes('mainworks.json')), `reason names path: ${checksMod.reasons}`);
+  const nonChecks = classifyRisk([{ path: 'mainworks.json', status: 'modified', checksChanged: false }]);
   assert.equal(nonChecks.risk, 'normal');
   assert.equal(
     mainworksChecksChanged(

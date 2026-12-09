@@ -33,12 +33,12 @@ function evidence(proof: string, entry: Partial<Evidence>): Evidence {
 }
 /** A submitted, approved item whose criteria name the manual proof and a unit proof, graded by the real evaluator. */
 function item(evidenceEntries: Partial<Evidence>[] = [], extra: Partial<Work> = {}): Work {
-  const candidate = { sha: head, baseSha: base, pr: 895, branch: 'graphyard/gy-895-1', author: 'implementer' };
+  const candidate = { sha: head, baseSha: base, pr: 895, branch: 'mainworks/gy-895-1', author: 'implementer' };
   const work = workFixture({
     id: '11111111-2222-4333-8444-555555555555', key: 'GY-895', title: 'Manual proof scoring', type: 'bug',
     criteria: [{ id: 'AC-1', text: 'Review follow-ups are triaged', proofs: [MANUAL] }, { id: 'AC-2', text: 'The suite passes', proofs: [UNIT] }],
     policy: { checks: ['test', 'typecheck'], review: true }, producerProofs: [MANUAL], stage: 'acceptance', revision: 5, createdAt: at, updatedAt: at, stageEnteredAt: at,
-    epoch: 1, workspaces: [{ host: 'machine-a', path: '/tmp/gy-895', branch: 'graphyard/gy-895-1', epoch: 1, owner: 'agent-a' }],
+    epoch: 1, workspaces: [{ host: 'machine-a', path: '/tmp/gy-895', branch: 'mainworks/gy-895-1', epoch: 1, owner: 'agent-a' }],
     implementers: ['agent-a'], lastAssignment: { owner: 'agent-a', epoch: 1 }, candidate, submission: { epoch: 1, pr: 895 },
     evidence: evidenceEntries.map(entry => evidence((entry.proof as string) ?? MANUAL, entry)),
     // GY-883: a public API path keeps the item in the high lane, which still demands the manual proof this test scores.

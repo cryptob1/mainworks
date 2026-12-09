@@ -59,7 +59,7 @@ export async function ensureHerdrBinary(deps: HerdrHostDeps): Promise<{ binary: 
 }
 
 /** The user unit that keeps an instance's server running across reboots: the default's, or one per install for its own. */
-export const herdrServerUnit = (installId: string | null) => installId ? `graphyard-herdr-${installId}.service` : 'graphyard-herdr.service';
+export const herdrServerUnit = (installId: string | null) => installId ? `mainworks-herdr-${installId}.service` : 'mainworks-herdr.service';
 const unitWord = (value: string) => /^[\w@%+=:,./-]+$/.test(value) ? value : `"${value.replace(/["\\]/g, '\\$&')}"`;
 export function herdrServerUnitText(binary: string, instance: HerdrInstance | null, path: string) {
   const call = herdrInvocation(['server'], instance);

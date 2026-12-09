@@ -13,7 +13,7 @@ const branchDeploys = [
   { branch: 'main', commit: '2'.repeat(40), url: 'https://production.example.com', startedAt: iso(-35 * minute), endedAt: iso(-30 * minute), exitCode: 0, tail: [], problem: null, state: 'Live' },
   { branch: 'uat', commit: '3'.repeat(40), url: null, startedAt: iso(-50 * minute), endedAt: iso(-49 * minute), exitCode: 4, tail: ['health check timed out'], problem: null, state: 'Failed' },
   // The line an operator acts on, long enough to wrap on a phone.
-  { branch: 'preview', commit: '4'.repeat(40), url: 'https://preview.example.com/app', startedAt: iso(-20 * minute), endedAt: iso(-20 * minute), exitCode: null, tail: [], problem: 'Run chmod 600 /home/vish/.config/graphyard/shopfloor/deploy.env: the deploy env file holds secrets.', state: 'Failed' },
+  { branch: 'preview', commit: '4'.repeat(40), url: 'https://preview.example.com/app', startedAt: iso(-20 * minute), endedAt: iso(-20 * minute), exitCode: null, tail: [], problem: 'Run chmod 600 /home/vish/.config/mainworks/shopfloor/deploy.env: the deploy env file holds secrets.', state: 'Failed' },
 ];
 /** The widths the rows are read at: the criterion's two, and the laptop width every page must fit. */
 const viewports = [{ width: 1440, height: 900 }, { width: 1280, height: 800 }, { width: 390, height: 844 }];

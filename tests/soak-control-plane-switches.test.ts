@@ -24,7 +24,7 @@ const minute = 60_000;
 const start = Date.parse('2030-05-01T00:00:00Z');
 const iso = (at: number) => new Date(at).toISOString();
 const sha = (seed: string) => createHash('sha1').update(seed).digest('hex');
-const config = loopConfig({ cliPath: '/bin/graphyard', run: { mergeWriter: { deployKeyFile: '/keys/deploy' } } });
+const config = loopConfig({ cliPath: '/bin/mainworks', run: { mergeWriter: { deployKeyFile: '/keys/deploy' } } });
 const githubDouble = new Proxy({}, { get: (_, name) => { throw new Error(`a control-plane cycle called GitHub (${String(name)})`); } });
 
 /** The day's script, by item ordinal and cycle. */
@@ -51,7 +51,7 @@ class World {
         else if (event.kind === 'reconciled' && ledger) ledger = { ...ledger, state: 'reconciled', observedTip: event.observedTip, events: ledger.events + 1 };
       }
       const delivered = ledger?.state === 'reconciled';
-      const candidate = { sha: this.head(n), baseSha: sha('base'), pr: n, branch: `graphyard/gy-${n}-1`, author: 'worker' };
+      const candidate = { sha: this.head(n), baseSha: sha('base'), pr: n, branch: `mainworks/gy-${n}-1`, author: 'worker' };
       return workFixture({ id: `w${n}`, key: `GY-${n}`, title: undefined, priority: 1, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:item-works'] }],
         createdAt: iso(start), updatedAt: iso(start), stageEnteredAt: iso(submittedAt), epoch: 1, submission: { epoch: 1, pr: n }, candidate, mergeLedger: ledger,
         observation: { source: 'control-plane', candidate, files: ['src/app.ts', 'src/other.ts'], checks: [], reviews: [], merged: delivered, mergeSha: delivered ? ledger!.mergeSha : null, mergeable: true, protected: false, baseTip: this.main[0], baseTipContained: true, at: iso(now) },

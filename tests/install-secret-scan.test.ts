@@ -36,12 +36,12 @@ test('no generated credential reaches stdout, a log line, plan output, a process
         for (const secret of secrets) assert.ok(!text.includes(secret), `${provider}: a credential appeared in ${where}`);
       }
 
-      // Nothing Git could commit contains a credential, and .graphyard stays ignored.
+      // Nothing Git could commit contains a credential, and .mainworks stays ignored.
       for (const relative of committableFiles(fixture.root)) {
         const content = await readFile(join(fixture.root, relative), 'utf8').catch(() => '');
         for (const secret of secrets) assert.ok(!content.includes(secret), `${provider}: ${relative} contains a credential`);
       }
-      assert.ok(!committableFiles(fixture.root).some(relative => relative.startsWith('.graphyard/')));
+      assert.ok(!committableFiles(fixture.root).some(relative => relative.startsWith('.mainworks/')));
 
       // The credentials that exist live only in the installation directory, mode 0600.
       const tokenDirectory = join(session.directory, 'tokens');
@@ -56,15 +56,15 @@ test('a secret is redacted even when a provider echoes it back in its logs', asy
   const leak = { value: 'nothing-yet' };
   try {
     const transport = fakeTransport({ responses: [
-      { match: 'logs --tail', result: () => `2026-09-18 server started\nGRAPHYARD_PRINCIPALS=${leak.value}\n` },
-      ...providerResponses('compose', { installed: false, workdir: `${fixture.configHome}/owner-project/compose`, service: 'graphyard-owner-project' }),
+      { match: 'logs --tail', result: () => `2026-09-18 server started\nMAINWORKS_PRINCIPALS=${leak.value}\n` },
+      ...providerResponses('compose', { installed: false, workdir: `${fixture.configHome}/owner-project/compose`, service: 'mainworks-owner-project' }),
       ...githubResponses(fixture.state),
     ] });
     const session = await materializeInstall(await prepareInstall(fixture.root, inputsFor('compose'), { ...fixture.deps, transport: transport as Transport }));
     leak.value = session.tokens.values().next().value!;
     const logs = await session.adapter.logs(session.context);
     assert.ok(!logs.includes(leak.value), 'provider logs must be scrubbed before they are shown');
-    assert.match(logs, /GRAPHYARD_PRINCIPALS=\[redacted\]/);
+    assert.match(logs, /MAINWORKS_PRINCIPALS=\[redacted\]/);
     assert.match(logs, /server started/);
   } finally { await fixture.cleanup(); }
 });
@@ -97,7 +97,7 @@ test('a worker never receives an admin, coordinator, or producer credential', as
     assert.deepEqual(producer.proofs, ['integration:install-apply-adapters']);
     const producerToken = session.tokens.get(producer.id)!;
     for (const principal of session.principals) if (principal.id !== producer.id) assert.notEqual(session.tokens.get(principal.id), producerToken);
-    // It reaches the server inside GRAPHYARD_PRINCIPALS and nowhere else a person can read.
+    // It reaches the server inside MAINWORKS_PRINCIPALS and nowhere else a person can read.
     assert.ok(!fixture.allCommandLines().join('\n').includes(producerToken));
     assert.ok(!JSON.stringify(summary).includes(producerToken));
     assert.ok(allText(fixture).includes(producerToken), 'the producer credential must still reach the server configuration');

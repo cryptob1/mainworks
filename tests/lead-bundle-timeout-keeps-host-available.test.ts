@@ -31,10 +31,10 @@ const readyProbe: ChildRun = async () =>
 /** A second attempt's worktree: the first attempt's branch holds a commit the session must be handed as a bundle made here. */
 async function secondAttempt(directory: string) {
   const { root, git } = await gitRepo({ root: join(directory, 'repo'), files: { 'base.txt': 'base' } });
-  git('checkout', '-q', '-b', 'graphyard/gy-1-1');
+  git('checkout', '-q', '-b', 'mainworks/gy-1-1');
   await writeFile(join(root, 'earlier.txt'), 'earlier attempt');
   git('add', 'earlier.txt'); git('commit', '-q', '-m', 'earlier attempt');
-  git('checkout', '-q', 'main'); git('checkout', '-q', '-b', 'graphyard/gy-1-2');
+  git('checkout', '-q', 'main'); git('checkout', '-q', '-b', 'mainworks/gy-1-2');
   return root;
 }
 
@@ -79,7 +79,7 @@ test(`${proof} — a commit bundle that times out on the Lead starts the attempt
   const { code, printed, local, cooldown } = await session('lead-bundle');
   assert.equal(local, true, printed);
   assert.equal(code, 1, 'the local command decides the exit');
-  assert.match(printed, /could not bundle the commits of refs\/heads\/graphyard\/gy-1-1 for this session: .*did not finish within 90000ms/);
+  assert.match(printed, /could not bundle the commits of refs\/heads\/mainworks\/gy-1-1 for this session: .*did not finish within 90000ms/);
   assert.doesNotMatch(printed, /Sessions paused/, 'nothing says the build machine is paused');
   assert.equal(cooldown, null, 'a step on the Lead does not pause the build machine');
 });
@@ -93,7 +93,7 @@ test(`${proof} — a launch failure in a step that runs on the build machine sti
 });
 
 async function appendRunLog(options: { run?: string; env?: NodeJS.ProcessEnv }, text: string) {
-  const path = options.env?.GRAPHYARD_RUN_LOG ?? (options.run ? join(options.run, 'log.jsonl') : null);
+  const path = options.env?.MAINWORKS_RUN_LOG ?? (options.run ? join(options.run, 'log.jsonl') : null);
   if (!path) return;
   for (const line of text.split('\n')) await appendFile(path, `${JSON.stringify({ at: new Date().toISOString(), stream: 'stderr', text: line })}\n`);
 }

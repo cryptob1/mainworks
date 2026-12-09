@@ -18,7 +18,7 @@ useTestStore('benched_host_overview', { credentials: [{ id: 'loop', role: 'coord
 
 test('integration:benched-host-overview — a benched machine reads benched until its return time with its reason; an unreachable one has not answered (GY-5237)', async t => {
   const fixture = await fakeHosts('benched-host-overview', [{ name: 'bench' }, { name: 'gone' }]);
-  patchEnv({ PATH: `${fixture.bin}:${process.env.PATH}`, GRAPHYARD_CONFIG_HOME: `${fixture.root}/config`, GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' }, t);
+  patchEnv({ PATH: `${fixture.bin}:${process.env.PATH}`, MAINWORKS_CONFIG_HOME: `${fixture.root}/config`, MAINWORKS_PROBE_SAMPLE_SECONDS: '0' }, t);
   await main(['host', 'add', 'gy-compute@bench']);
   await main(['host', 'add', 'gy-compute@gone']);
   const report = async (hosts: Awaited<ReturnType<typeof readHostReadings>>) => apiOk(url, token, 'work-snapshot', { headers: {

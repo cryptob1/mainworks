@@ -25,14 +25,12 @@ import { gitRepo } from './helpers/git-repo.js';
 // complete refuses a new bound *-pinned.test.ts that still passes on the base tip (GY-5053's shape),
 // and review self states the sibling-path rule before complete.
 
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const siblingOpening = 'Before complete, for each criterion make every sibling caller, fallback and inverse/abort path';
 const stubEnv = (port: number) => ({
   ...process.env,
   MAINWORKS_URL: `http://127.0.0.1:${port}`,
-  GRAPHYARD_URL: `http://127.0.0.1:${port}`,
   MAINWORKS_TOKEN: 'g'.repeat(40),
-  GRAPHYARD_TOKEN: 'g'.repeat(40),
 });
 
 test('unit:criterion-miss-caught-before-submit — complete refuses a GY-5053-shaped pin that passes on the base tip, leaves the base tip unrefused, and accepts a pin that fails without the fix', async () => {
@@ -54,7 +52,7 @@ test('unit:criterion-miss-caught-before-submit — complete refuses a GY-5053-sh
   });
   git('update-ref', 'refs/remotes/origin/main', 'HEAD');
   const baseTip = git('rev-parse', 'HEAD').trim();
-  git('checkout', '-qb', 'graphyard/gy-5073-1');
+  git('checkout', '-qb', 'mainworks/gy-5073-1');
 
   const work = {
     key: 'GY-5073',
@@ -134,7 +132,7 @@ test('unit:criterion-miss-caught-before-submit — review self states the siblin
     files: { 'README.md': 'base\n', 'src/feature.ts': 'base\n' },
   });
   git('update-ref', 'refs/remotes/origin/main', base);
-  git('checkout', '-q', '-b', 'graphyard/gy-5073-1');
+  git('checkout', '-q', '-b', 'mainworks/gy-5073-1');
   mkdirSync(dirname(join(workRoot, 'src/feature.ts')), { recursive: true });
   writeFileSync(join(workRoot, 'src/feature.ts'), 'changed\n');
   git('add', '--', 'src/feature.ts');

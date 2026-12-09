@@ -22,7 +22,7 @@ const target = 'gy-compute@box', stderr = 'gy-compute@box: Permission denied (pu
 
 test('unit:check-fallback-reason-is-recorded — a host whose SSH fails leaves its reason in steps.jsonl and in master status beside its load line', { timeout: 240_000 }, async () => {
   const repository = await shardRepository('fallback-reason-repo', [], {
-    'graphyard.json': mergeGateConfigFixture([{ check: 'db', command: 'node scripts/db.mjs', services: [{ file: 'compose.json', service: 'postgres', port: 5432 }] }]),
+    'mainworks.json': mergeGateConfigFixture([{ check: 'db', command: 'node scripts/db.mjs', services: [{ file: 'compose.json', service: 'postgres', port: 5432 }] }]),
     'compose.json': JSON.stringify({ services: { postgres: { image: 'postgres:16' } } }),
     'scripts/db.mjs': 'process.exit(0)\n',
   });

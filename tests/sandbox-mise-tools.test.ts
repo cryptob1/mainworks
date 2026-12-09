@@ -19,7 +19,7 @@ async function hostWithMise() {
   mkdirSync(join(node, '..'), { recursive: true });
   writeFileSync(node, '#!/bin/sh\necho host-node\n');
   chmodSync(node, 0o755);
-  const root = join(base, 'checkout'), session = join(root, '.graphyard', 'worktrees', 'GY-4115-1');
+  const root = join(base, 'checkout'), session = join(root, '.mainworks', 'worktrees', 'GY-4115-1');
   mkdirSync(session, { recursive: true });
   await gitRepo({ root });
   return { root, session, operatorHome, mise, node };

@@ -16,7 +16,7 @@ import { directoryBytes } from '../src/daemon/leftovers.js';
 
 // Imported in the test, so a base without the sweep fails the case rather than the file.
 const release = () => import('../src/install/cli-release.js') as Promise<{ sweepCliReleases: (directory: string, run: (command: string, args: string[]) => string) => Promise<{ removed: string[]; bytes: number; left: string[] }> }>;
-const config = loopConfig({ cliPath: '/bin/graphyard', run: { diskFloorGb: 30 } });
+const config = loopConfig({ cliPath: '/bin/mainworks', run: { diskFloorGb: 30 } });
 const run = (command: string, args: string[]) => execFileSync(command, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 
 test('e2e:cli-release-cleanup — of six release copies the served, the previous and the one a live session runs stay; the other three go with their worktree entries, another install\'s copy of the same checkout keeps working, and the leftovers report counts the copies and bytes', async () => {
@@ -31,21 +31,21 @@ test('e2e:cli-release-cleanup — of six release copies the served, the previous
     git(source, 'commit', '--quiet', '-m', `release ${index}`);
     commits.push(git(source, 'rev-parse', 'HEAD'));
   }
-  const store = (install: string) => join(root, install, 'deploy', 'build', '.graphyard', 'cli-releases');
+  const store = (install: string) => join(root, install, 'deploy', 'build', '.mainworks', 'cli-releases');
   const copy = (install: string, commit: string, readyAt: number) => {
     const path = join(store(install), commit);
     mkdirSync(store(install), { recursive: true });
     git(source, 'worktree', 'add', '--detach', '--quiet', path, commit);
-    mkdirSync(join(path, '.graphyard'));
+    mkdirSync(join(path, '.mainworks'));
     mkdirSync(join(path, 'node_modules', 'dependency'), { recursive: true });
     writeFileSync(join(path, 'node_modules', 'dependency', 'index.js'), 'x'.repeat(10_000));
-    writeFileSync(join(path, '.graphyard', 'cli-ready'), commit);
-    utimesSync(join(path, '.graphyard', 'cli-ready'), readyAt, readyAt);
+    writeFileSync(join(path, '.mainworks', 'cli-ready'), commit);
+    utimesSync(join(path, '.mainworks', 'cli-ready'), readyAt, readyAt);
     return path;
   };
   // Readied in commit order; the newest is served, the one before it is the previous release.
   const copies = commits.map((commit, index) => copy('install-a', commit, 1_700_000_000 + index * 3_600));
-  symlinkSync(copies[5]!, join(root, 'install-a', 'deploy', 'build', '.graphyard', 'cli-published'));
+  symlinkSync(copies[5]!, join(root, 'install-a', 'deploy', 'build', '.mainworks', 'cli-published'));
   // A second install on the host whose release copy is a worktree of the same checkout, at a commit the first install removes.
   const other = copy('install-b', commits[0]!, 1_700_000_000);
   const session = spawn('sleep', ['300'], { cwd: copies[1]!, stdio: 'ignore' });

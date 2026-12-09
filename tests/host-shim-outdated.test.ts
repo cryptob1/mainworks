@@ -13,7 +13,7 @@ import { trialOptionsFixture } from './helpers/merge-writer-cycle.js';
 import { dockerCreates, shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';
 import { patchEnv } from './helpers/env.js';
 
-// GY-3476 AC-1: a merge trial with one added host whose installed graphyard-host-shim is older than this
+// GY-3476 AC-1: a merge trial with one added host whose installed mainworks-host-shim is older than this
 // release (its probe prints another digest and, GY-3517, lacks a verb the trial uses). That host gets no shard, every shard runs here with the
 // one-host verdict, and master status names the host away — "older than this release: run mainworks
 // host prepare" — with an attention line. With this release's shim the same host takes shards again.
@@ -29,7 +29,7 @@ before(async () => {
   answers = join(hosts.root, 'answers.jsonl');
   const runner = `import { readFileSync, appendFileSync } from 'node:fs';
 const at = name => process.argv[process.argv.indexOf(name) + 1];
-const remote = process.cwd().includes('/.graphyard/runs/');
+const remote = process.cwd().includes('/.mainworks/runs/');
 for (const file of readFileSync(at('--files-from'), 'utf8').split('\\n').filter(Boolean)) {
   console.log('ok ' + file + (remote ? ' on the second host' : ' here'));
   appendFileSync(${JSON.stringify(answers)}, JSON.stringify({ file, remote }) + '\\n');
@@ -38,7 +38,7 @@ for (const file of readFileSync(at('--files-from'), 'utf8').split('\\n').filter(
 `;
   repository = await shardRepository('host-shim-outdated-repo', [], { 'scripts/tests.mjs': runner, ...Object.fromEntries(files.map(file => [file, 'test("adds", () => equal(1 + 1, 2))\n'])) });
   // GY-4333: every host read samples heat once, not 5 times over ~2 s.
-  restoreEnv = patchEnv({ GRAPHYARD_TRIAL_IMAGE: image, GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' });
+  restoreEnv = patchEnv({ MAINWORKS_TRIAL_IMAGE: image, MAINWORKS_PROBE_SAMPLE_SECONDS: '0' });
 });
 after(() => restoreEnv?.());
 

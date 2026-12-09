@@ -14,10 +14,10 @@ import { git, gitRepo } from './helpers/git-repo.js';
 const identity = { GIT_AUTHOR_NAME: 'Someone', GIT_AUTHOR_EMAIL: 'someone@example.com', GIT_COMMITTER_NAME: 'Someone', GIT_COMMITTER_EMAIL: 'someone@example.com', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
 
 test('unit:trial-runs-browser-suite — a trial of a change touching web/ runs npm run test:browser and a failing browser test refuses the merge; a change touching only src/daemon/ never runs it', async () => {
-  const policy = JSON.parse(readFileSync(new URL('../graphyard.json', import.meta.url), 'utf8')).delivery;
+  const policy = JSON.parse(readFileSync(new URL('../mainworks.json', import.meta.url), 'utf8')).delivery;
   policy.mergeGate.preMerge = policy.mergeGate.preMerge.filter((check: { paths?: string[] }) => check.paths);
   const { root, head: base } = await gitRepo({ root: await temporaryDirectory('trial-browser-repo', tmpdir()), files: { 'package.json': JSON.stringify({ name: 'fixture', scripts: { build: 'true', 'test:browser': 'playwright test' } }),
-    'graphyard.json': JSON.stringify({ delivery: policy }), 'web/app.tsx': 'one\n', 'src/daemon/cycle.ts': 'one\n' } });
+    'mainworks.json': JSON.stringify({ delivery: policy }), 'web/app.tsx': 'one\n', 'src/daemon/cycle.ts': 'one\n' } });
   const trialOf = async (path: string, browserFails: boolean, chromiumFails = false) => {
     git(root, 'checkout', '-q', '--detach', base); writeFileSync(join(root, path), 'two\n'); git(root, 'commit', '-q', '-am', `edit ${path}`);
     const head = git(root, 'rev-parse', 'HEAD'); git(root, 'checkout', '-q', 'main');

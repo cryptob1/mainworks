@@ -59,8 +59,8 @@ test('unit:repeated-failure-is-one-incident — removes item keys, hashes, temp 
     normaliseFailureLine('GY-9999 failed at /tmp/mainworks-trial-d4e5f6/src/foo.ts:98 (exit 2)\nother trace'),
   );
   assert.equal(
-    normaliseFailureLine('Error in /home/vish/code/.graphyard/worktrees/GY-10-1/src/a.ts:12'),
-    normaliseFailureLine('Error in /home/vish/code/.graphyard/worktrees/GY-20-3/src/a.ts:88'),
+    normaliseFailureLine('Error in /home/vish/code/.mainworks/worktrees/GY-10-1/src/a.ts:12'),
+    normaliseFailureLine('Error in /home/vish/code/.mainworks/worktrees/GY-20-3/src/a.ts:88'),
   );
 
   // Spaced-out failures (0, 12, 24 min) stay open at 31 min because the newest is only 7 min old,
@@ -170,7 +170,7 @@ test('e2e:repeated-failure-incident — three ended sessions with the same error
   }
 
   const directory = await temporaryDirectory('repeated-failure-incident');
-  const config = loopConfig({ url, repository: 'owner/game', credentialFile: join(directory, 'coordinator.token'), cliPath: '/bin/graphyard', hostId: 'test-host', masterAgentName: 'master', run: { masterHeartbeatMinutes: 240 } });
+  const config = loopConfig({ url, repository: 'owner/game', credentialFile: join(directory, 'coordinator.token'), cliPath: '/bin/mainworks', hostId: 'test-host', masterAgentName: 'master', run: { masterHeartbeatMinutes: 240 } });
   const { root } = await gitRepo({ label: 'repeated-failure-incident-root' });
   const run = async (command: string, args: string[]) =>
     isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [] }) : '') : `${'b'.repeat(40)}\n`;

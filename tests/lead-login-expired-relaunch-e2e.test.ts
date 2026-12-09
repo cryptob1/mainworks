@@ -36,7 +36,7 @@ import type { Work } from '../src/model.js';
 const HOST = 'lead-host-1';
 const operator = { id: 'operator', role: 'admin' as const }, coordinator = { id: 'master', role: 'coordinator' as const };
 const tokens = new Map([operator, coordinator].map(principal => [principal.id, `${principal.id}-${'t'.repeat(40)}`]));
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const hour = 3_600_000, minute = 60_000;
 // Claude Code's pane as the wake left it: the prompt, the refusal, the input box and the footer.
 const loginScreen = (prompt: string) => [`> ${prompt}`, '  ⎿  Login expired · Please run /login', '', '╭────────────────────────────╮', '│ >                          │', '╰────────────────────────────╯', '  ⏵⏵ bypass permissions on (shift+tab to cycle)'].join('\n');

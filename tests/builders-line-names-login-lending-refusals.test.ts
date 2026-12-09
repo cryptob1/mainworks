@@ -39,7 +39,7 @@ const exhausted = "quota is exhausted until 2030-01-01T05:00:00.000Z (You've hit
 
 async function fixture(claude: string[], registrySkipped: { account: string; reason: string }[] = [], hosts: { launchChecks?: string[]; lent?: string[] } = {}) {
   const root = await temporaryDirectory('builders-line-refusals');
-  const machine = join(root, 'config', 'graphyard', 'machine'), file = join(machine, 'hosts.json');
+  const machine = join(root, 'config', 'mainworks', 'machine'), file = join(machine, 'hosts.json');
   await mkdir(machine, { recursive: true });
   await writeFile(file, JSON.stringify([busy, idle].map(target => ({ target, sessions: 3, addedAt: added }))));
   const bin = join(root, 'bin'), log = join(root, 'ssh.log'), loads = join(root, 'loads');
@@ -75,13 +75,13 @@ exit 1
   }
   const repo = await gitRepo({ root: join(root, 'repo'), files: { 'README.md': '# repo\n' } });
   const base = execFileSync('git', ['-C', repo.root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-  const workerToken = join(root, 'worker.token'), cli = join(root, 'graphyard.mjs');
+  const workerToken = join(root, 'worker.token'), cli = join(root, 'mainworks.mjs');
   await writeFile(workerToken, `${'a'.repeat(40)}\n`, { mode: 0o600 });
   await writeFile(cli, '#!/usr/bin/env node\n', { mode: 0o755 });
   const path = `${bin}:${process.env.PATH}`;
   const profile = { name: 'worker-claude', mode: 'launch' as const, agentName: 'worker-claude', principal: 'worker-claude', credentialFile: workerToken, kind: 'claude' as const, args: ['claude', '-p', '{prompt}'], environment: { PATH: path } };
-  await mkdir(join(repo.root, '.graphyard'), { recursive: true });
-  await writeFile(join(repo.root, '.graphyard', 'master.json'), JSON.stringify({ version: 1, url: 'http://127.0.0.1:1', hostId: lead, masterAgentName: 'lead', repository: 'owner/project', baseBranch: 'main',
+  await mkdir(join(repo.root, '.mainworks'), { recursive: true });
+  await writeFile(join(repo.root, '.mainworks', 'master.json'), JSON.stringify({ version: 1, url: 'http://127.0.0.1:1', hostId: lead, masterAgentName: 'lead', repository: 'owner/project', baseBranch: 'main',
     credentialFile: workerToken, cliPath: cli, workers: [profile], reviewers: [], producers: [], run: { intervalSeconds: 20, producerTimeoutMinutes: 120 }, loginHome: { url: `http://127.0.0.1:${port}`, tokenFile } }), { mode: 0o600 });
   const model = { name: 'opus', id: 'claude-opus', tier: 'strong' as const };
   const quota = { loggedIn: true, state: 'available' as const, usage: [], resetsAt: null, reason: null, since: added }, smoke = { result: 'pass' as const, reason: null };
@@ -112,7 +112,7 @@ exit 1
     const error = await withEnv({ MAINWORKS_CLUSTER_HOME: machine, PATH: path }, () => dispatchWork(repo.root, work, profile as any, {
       probe, allWork: [work], observedAt: new Date().toISOString(), verificationMaps: async () => [], startupMs: 0,
       leadLoad: () => ({ host: lead, ...load }),
-      prepare: async () => { claims++; return { epoch: 1, path: repo.root, branch: 'graphyard/gy-5434-1', base }; },
+      prepare: async () => { claims++; return { epoch: 1, path: repo.root, branch: 'mainworks/gy-5434-1', base }; },
       release: async () => { assert.fail('no claim is made before a refusal, so none is released'); },
       // As the loop's own dispatch: no stand-in, so the login home's answer is final before any claim.
       ...(options.session ? { headless: async (_command: string, args: string[]) => { launched = args; return 'done'; } } : {}),

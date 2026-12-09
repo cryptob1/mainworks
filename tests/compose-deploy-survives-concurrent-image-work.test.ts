@@ -27,19 +27,19 @@ test('integration:compose-deploy-survives-concurrent-image-work — concurrent p
     temporaryDirectory('gy4151-warm'),
     temporaryDirectory('gy4151-scratch'),
   ]);
-  const lockFile = join(locks, 'graphyard-local-images.lock');
+  const lockFile = join(locks, 'mainworks-local-images.lock');
 
   await withEnv({
     MAINWORKS_LOCK_ROOT: locks,
     [slotsDirectoryVariable]: slots,
-    GRAPHYARD_VERSION: '2026.11.28',
-    GRAPHYARD_BUILD_REVISION: next,
+    MAINWORKS_VERSION: '2026.11.28',
+    MAINWORKS_BUILD_REVISION: next,
   }, async () => {
     const images = new Set<string>([
       'mainworks-trial:latest',
-      'graphyard-warm:111111111111-aaa',
-      'graphyard-warm:222222222222-bbb',
-      'graphyard-warm:333333333333-ccc',
+      'mainworks-warm:111111111111-aaa',
+      'mainworks-warm:222222222222-bbb',
+      'mainworks-warm:333333333333-ccc',
     ]);
     const overlaps: string[] = [];
     const unlocked: string[] = [];
@@ -100,7 +100,7 @@ test('integration:compose-deploy-survives-concurrent-image-work — concurrent p
     const dockerRun: ChildRun = async (command, args) => {
       if (command === 'git') {
         if (args.includes('cat-file')) return '';
-        if (args.includes('show')) return 'ARG GRAPHYARD_TRIAL_IMAGE\nFROM ${GRAPHYARD_TRIAL_IMAGE}\nRUN true\n';
+        if (args.includes('show')) return 'ARG MAINWORKS_TRIAL_IMAGE\nFROM ${MAINWORKS_TRIAL_IMAGE}\nRUN true\n';
         return '';
       }
       if (command === 'docker') {
@@ -113,7 +113,7 @@ test('integration:compose-deploy-survives-concurrent-image-work — concurrent p
           if (!images.has(target)) throw new Error(`No such image: ${target}`);
           return `sha256:${'f'.repeat(64)}`;
         }
-        if (args[0] === 'images' && args[1] === 'graphyard-warm') {
+        if (args[0] === 'images' && args[1] === 'mainworks-warm') {
           const repo = args[1];
           return [
             `2026-11-28 03:00:00 +0000 UTC\t${repo}:333333333333-ccc`,

@@ -50,8 +50,8 @@ test('integration:db-speed-tests-assert-plans — the two database speed tests a
   const burners = Array.from({ length: 2 }, () =>
     spawn(process.execPath, ['-e', 'let x = 1; while (true) { x = Math.sqrt(x * x + 1); }'], { stdio: 'ignore' }));
   try {
-    const owned = process.env.GRAPHYARD_TEST_DATABASE_URL ? null : await startPostgres();
-    const env: NodeJS.ProcessEnv = { ...baseEnv, GRAPHYARD_TEST_DATABASE_URL: process.env.GRAPHYARD_TEST_DATABASE_URL ?? owned!.url };
+    const owned = process.env.MAINWORKS_TEST_DATABASE_URL ? null : await startPostgres();
+    const env: NodeJS.ProcessEnv = { ...baseEnv, MAINWORKS_TEST_DATABASE_URL: process.env.MAINWORKS_TEST_DATABASE_URL ?? owned!.url };
     try {
       // Both files side by side, each on its own isolated database.
       const runs: string[] = [];

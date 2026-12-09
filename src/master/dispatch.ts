@@ -1,3 +1,4 @@
+import { legacyName, legacyPrefix } from '../../bin/legacy-names.mjs';
 // Concern: dispatching a worker — dispatchability, the worker launch, its prompt and environment.
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -419,7 +420,7 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
     const activeWork = { ...prepared.work ?? work, goalSeam: work.goalSeam };
     const knowledge = activeWork.plannedFiles?.length ? await readWorkerKnowledge(config, profile).catch(() => null) : null;
     const prompt = workerPrompt({ ...config, fastGates: workerFastGatesPresent(root), kind: launch.kind }, activeWork, profile, prepared.epoch, prepared.dependencies ?? null, memory, prepared.base, maps, rework, diagnosis + await preservedWorkNote(root, work.key, defaultChildRun), knowledge);
-    const sessionHarness = await prepareSessionHarness(root, config, { role: 'worker', kind: launch.kind, profile: profile.name, branch: prepared.branch ?? `graphyard/${work.key.toLowerCase()}-${prepared.epoch}`, credentialFiles: [profile.credentialFile!] });
+    const sessionHarness = await prepareSessionHarness(root, config, { role: 'worker', kind: launch.kind, profile: profile.name, branch: prepared.branch ?? `mainworks/${work.key.toLowerCase()}-${prepared.epoch}`, credentialFiles: [profile.credentialFile!] });
     let sandbox: ReturnType<typeof verifyWorkerSandbox> | null = null;
     try {
       if (sandboxProbe || maskProbe) {
@@ -430,8 +431,8 @@ async function launchWorker(root: string, config: MasterConfig, work: Work, prof
       const sameTree = !!continuing && resolve(continuing.path) === resolve(prepared.path);
       let resume = continuing && rework && sameTree && continuable(launch.kind, launch.contract) ? continuing : null;
       let fresh = continuing && !resume ? (sameTree ? `the ${launch.kind} launch contract has no continue form` : `the worktree moved from ${continuing.path} to ${prepared.path}`) : null;
-      const environment = { ...(host ? loopAuthorEnvironment() : sessionAuthorEnvironment()), ...workerCommitterEnvironment(profile.principal), GRAPHYARD_URL: config.url, GRAPHYARD_TOKEN_FILE: profile.credentialFile!, GRAPHYARD_HOST_ID: config.hostId, GRAPHYARD_HERDR_AGENT_KIND: launch.kind!, ...(process.env.XDG_RUNTIME_DIR ? { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR } : {}), ...(process.env.DBUS_SESSION_BUS_ADDRESS ? { DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS } : {}), ...withVerificationPath(sessionHarness.environment, launch.environment) };
-      const forwarded = [...Object.keys(environment), 'VITEST_MAX_WORKERS', 'PLAYWRIGHT_WORKERS'].filter(name => !['GRAPHYARD_TOKEN_FILE', 'GRAPHYARD_TOKEN', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'PATH'].includes(name));
+      const environment = { ...(host ? loopAuthorEnvironment() : sessionAuthorEnvironment()), ...workerCommitterEnvironment(profile.principal), MAINWORKS_URL: config.url, MAINWORKS_TOKEN_FILE: profile.credentialFile!, MAINWORKS_HOST_ID: config.hostId, MAINWORKS_HERDR_AGENT_KIND: launch.kind!, ...(process.env.XDG_RUNTIME_DIR ? { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR } : {}), ...(process.env.DBUS_SESSION_BUS_ADDRESS ? { DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS } : {}), ...withVerificationPath(sessionHarness.environment, launch.environment) };
+      const forwarded = [...Object.keys(environment), 'VITEST_MAX_WORKERS', 'PLAYWRIGHT_WORKERS'].filter(name => !['MAINWORKS_TOKEN_FILE', 'MAINWORKS_TOKEN', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'PATH'].includes(name));
       // GY-4086, GY-5056: build-machine sessions borrow in memory via --login-home-* only; never copy --home.
       const loginFlags = host && launch.loginHome ? remoteLoginFlags(launch.loginHome, launch.kind, continuable(launch.kind, launch.contract) ? `${launch.loginHome.factory ?? launch.loginHome.holder}:${work.key}` : undefined) : [];
       const remote = host ? { host, words: [process.execPath, config.cliPath, 'host', 'session', host, ...(launch.account ? ['--account', launch.account] : []), ...loginFlags, ...forwarded.flatMap(name => ['--env', name]), ...(work.sourceRefs ?? []).flatMap(source => ['--source', source]), '--cli', config.cliPath, '--'] } : undefined;
@@ -538,7 +539,7 @@ const runtimeToken = (name: string) => {
 };
 /**
  * GY-5432: the session name a worker launch runs under. When a launch profile's configured
- * `agentName` names another runtime (e.g. `graphyard-cursor-1` launching on `opencode`), deriving
+ * `agentName` names another runtime (e.g. `mainworks-cursor-1` launching on `opencode`), deriving
  * the session name from the chosen runtime/account and attempt keeps session names, runtime
  * attribution and profile occupancy in agreement.
  */
@@ -594,8 +595,8 @@ export function workerPrompt(
     + `Write the bound proof first and see it fail without the change. Trace every caller, sibling path, consumer and fallback of what you change; test the real entrypoint. Prove real writes, failures, inverse actions and full workloads—never hand-seeded or happy-path-only fixtures. `
     + attemptBoundSection(config.run, work, epoch)
     + installed
-    // GY-5185: the branches or commits an item lands are in its checkout on the coordinator by their own names, and on a build machine also under refs/graphyard/source/*.
-    + (work.sourceRefs?.length ? `This item lands existing work. Its source refs ${work.sourceRefs.join(', ')} are in your checkout with their commits; a build machine also holds each under refs/graphyard/source/ plus its name without the refs/heads/ or refs/remotes/ prefix. Land them with git merge or git cherry-pick. ` : '')
+    // GY-5185: the branches or commits an item lands are in its checkout on the coordinator by their own names, and on a build machine also under refs/mainworks/source/*.
+    + (work.sourceRefs?.length ? `This item lands existing work. Its source refs ${work.sourceRefs.join(', ')} are in your checkout with their commits; a build machine also holds each under refs/mainworks/source/ plus its name without the refs/heads/ or refs/remotes/ prefix. Land them with git merge or git cherry-pick. ` : '')
     + (memoryDigest || '')
     + verificationMapDigest(verificationMaps, [...new Set([work.description ?? '', ...(work.criteria ?? []).map(criterion => criterion.text)].flatMap(namedPaths))], 'worker')
     + plannedComponentsDigest(knowledge, work.plannedFiles)
@@ -646,9 +647,9 @@ function resumedAttempt(work: Partial<Pick<Work, 'capacity' | 'humanRequests'>>)
 }
 
 function workerEnvironment(config: MasterConfig, profile: WorkerProfile) {
-  const env: NodeJS.ProcessEnv = { ...process.env, GRAPHYARD_URL: config.url, GRAPHYARD_TOKEN_FILE: profile.credentialFile, GRAPHYARD_HOST_ID: config.hostId };
-  delete env.GRAPHYARD_TOKEN; delete env.GRAPHYARD_MASTER_TOKEN; delete env.GRAPHYARD_REQUEST_ID;
-  for (const name of ['TOKEN', 'MASTER_TOKEN', 'REQUEST_ID', 'URL', 'TOKEN_FILE', 'HOST_ID']) delete env[`MAINWORKS_${name}`];
+  const env: NodeJS.ProcessEnv = { ...process.env, MAINWORKS_URL: config.url, MAINWORKS_TOKEN_FILE: profile.credentialFile, MAINWORKS_HOST_ID: config.hostId };
+  delete env.MAINWORKS_TOKEN; delete env.MAINWORKS_MASTER_TOKEN; delete env.MAINWORKS_REQUEST_ID;
+  for (const name of ['TOKEN', 'MASTER_TOKEN', 'REQUEST_ID', 'URL', 'TOKEN_FILE', 'HOST_ID']) delete env[`${legacyPrefix}_${name}`];
   return env;
 }
 export const workerLaunchTimeoutMs = 600_000;
@@ -661,7 +662,7 @@ export const workerCommand: WorkerCommand = async (command, args, options = {}) 
 export class CliServerSkewError extends Error { readonly name = 'CliServerSkewError'; }
 /** The launcher the install's cli-current pointer serves now, for a CLI path pinned to one release; any other path reloads the pointer itself. */
 export function reloadedCli(cliPath: string) {
-  const checkout = /^(.*)\/(?:\.graphyard|\.mainworks)\/cli-releases\/[0-9a-f]{6,40}\/bin\/[^/]+$/.exec(cliPath)?.[1];
+  const checkout = new RegExp(`^(.*)/(?:\\.${legacyName}|\\.mainworks)/cli-releases/[0-9a-f]{6,40}/bin/[^/]+$`).exec(cliPath)?.[1];
   return checkout ? join(activeCliRoot(checkout), 'bin', basename(cliPath)) : cliPath;
 }
 

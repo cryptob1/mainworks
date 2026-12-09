@@ -31,8 +31,8 @@ setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocki
 const repository = 'owner/project';
 type Credential = Principal & { token: string };
 const operator: Credential = { id: 'human-operator', role: 'admin', sessionKind: 'human', token: `op-token-${'x'.repeat(32)}` };
-const coordinator: Credential = { id: 'graphyard-master', role: 'coordinator', token: `coord-token-${'x'.repeat(32)}` };
-const worker: Credential = { id: 'graphyard-claude-1', role: 'worker', sessionKind: 'ai', token: `worker-token-${'x'.repeat(32)}` };
+const coordinator: Credential = { id: 'mainworks-master', role: 'coordinator', token: `coord-token-${'x'.repeat(32)}` };
+const worker: Credential = { id: 'mainworks-claude-1', role: 'worker', sessionKind: 'ai', token: `worker-token-${'x'.repeat(32)}` };
 const credentials = [operator, coordinator, worker];
 
 const directories: string[] = [];
@@ -127,7 +127,7 @@ if (mode === 'submit') {
     const res = await fetch(process.env.TEST_SUBMIT_URL, {
       method: 'POST',
       headers: {
-        Authorization: 'Bearer ' + process.env.GRAPHYARD_TOKEN,
+        Authorization: 'Bearer ' + process.env.MAINWORKS_TOKEN,
         'Content-Type': 'application/json',
         'Idempotency-Key': randomUUID(),
       },
@@ -175,7 +175,7 @@ setTimeout(() => {}, 30_000);
         probe: workerRegistry.probe,
         prepare: async () => {
           const claimed = await engine.execute(worker, 'claim', submittedWork.id, {}, randomUUID());
-          const branch = `graphyard/${submittedWork.key.toLowerCase()}-${claimed.epoch}`;
+          const branch = `mainworks/${submittedWork.key.toLowerCase()}-${claimed.epoch}`;
           await engine.execute(worker, 'workspace', submittedWork.id, { epoch: claimed.epoch, host: hostId, path: submittedWt, branch }, randomUUID());
           return { path: submittedWt, base: baseSha, branch, epoch: claimed.epoch };
         },
@@ -235,7 +235,7 @@ setTimeout(() => {}, 30_000);
         probe: workerRegistry.probe,
         prepare: async () => {
           const claimed = await engine.execute(worker, 'claim', refusedWork.id, {}, randomUUID());
-          const branch = `graphyard/${refusedWork.key.toLowerCase()}-${claimed.epoch}`;
+          const branch = `mainworks/${refusedWork.key.toLowerCase()}-${claimed.epoch}`;
           await engine.execute(worker, 'workspace', refusedWork.id, { epoch: claimed.epoch, host: hostId, path: refusedWt, branch }, randomUUID());
           return { path: refusedWt, base: baseSha, branch, epoch: claimed.epoch };
         },

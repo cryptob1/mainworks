@@ -31,7 +31,7 @@ const banner = (html: string) => /data-overview-alert[^>]*>(.*?)<\/button>/s.exe
 const refusedRework = (key: string, extra: Partial<Work> = {}) => workFixture({
   key, title: 'Show goal progress', stage: 'build', stageEnteredAt: iso(-5 * 60 * minute), createdAt: iso(-8 * 60 * minute), updatedAt: iso(-5 * 60 * minute),
   epoch: 3, reworkRequested: true, sessions: [],
-  candidate: { sha: sha('f'), baseSha: sha('b'), pr: 900, branch: `graphyard/${key.toLowerCase()}-3`, author: 'worker', createdAt: iso(-6 * 60 * minute) },
+  candidate: { sha: sha('f'), baseSha: sha('b'), pr: 900, branch: `mainworks/${key.toLowerCase()}-3`, author: 'worker', createdAt: iso(-6 * 60 * minute) },
   submission: { epoch: 3, pr: 900 },
   mergeLedger: { key, state: 'refused', head: sha('f'), baseTip: sha('b'), mergeSha: null, risk: 'normal', intentAt: iso(-6 * 60 * minute), pushedAt: null, observedTip: null,
     refusal: { kind: 'merge', cause: 'trial-failed', reason: 'trial failed: tests/goal-progress.test.ts' }, events: 2 },

@@ -80,11 +80,11 @@ test('e2e:upgrade-builds-map — upgraded fixture install builds knowledge base 
   const nameC = 'acme/gamma-app';
 
   const prevRepo = process.env.GITHUB_REPOSITORY;
-  const prevRoot = process.env.GRAPHYARD_REPOSITORY_ROOT;
+  const prevRoot = process.env.MAINWORKS_REPOSITORY_ROOT;
   const prevHome = process.env.HOME;
   const prevXdg = process.env.XDG_CONFIG_HOME;
   process.env.GITHUB_REPOSITORY = nameA;
-  process.env.GRAPHYARD_REPOSITORY_ROOT = repoA.root;
+  process.env.MAINWORKS_REPOSITORY_ROOT = repoA.root;
   process.env.HOME = directory;
   process.env.XDG_CONFIG_HOME = join(directory, 'config');
 
@@ -253,7 +253,7 @@ test('e2e:upgrade-builds-map — upgraded fixture install builds knowledge base 
     await context.unrouteAll();
     await stop();
     if (prevRepo === undefined) delete process.env.GITHUB_REPOSITORY; else process.env.GITHUB_REPOSITORY = prevRepo;
-    if (prevRoot === undefined) delete process.env.GRAPHYARD_REPOSITORY_ROOT; else process.env.GRAPHYARD_REPOSITORY_ROOT = prevRoot;
+    if (prevRoot === undefined) delete process.env.MAINWORKS_REPOSITORY_ROOT; else process.env.MAINWORKS_REPOSITORY_ROOT = prevRoot;
     if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
     if (prevXdg === undefined) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = prevXdg;
   }

@@ -12,7 +12,7 @@ import { workFixture } from './helpers/work-fixture.js';
 const start = Date.parse('2030-04-01T00:00:00Z');
 const minute = 60_000;
 const iso = (at: number) => new Date(at).toISOString();
-const candidate = (n: number, at: number) => ({ sha: `${n}`.padStart(40, 'a'), baseSha: 'b'.repeat(40), pr: n, branch: `graphyard/gy-${n}-1`, author: 'worker', createdAt: iso(at) });
+const candidate = (n: number, at: number) => ({ sha: `${n}`.padStart(40, 'a'), baseSha: 'b'.repeat(40), pr: n, branch: `mainworks/gy-${n}-1`, author: 'worker', createdAt: iso(at) });
 const head = (n: number, priority: number, submittedAt: number, title = `Feature ${n}`): Work => workFixture({ id: `w${n}`, key: `GY-${n}`, title, priority, stage: 'build', createdAt: iso(submittedAt), stageEnteredAt: iso(submittedAt), updatedAt: iso(submittedAt),
   submission: { epoch: 1, pr: n }, candidate: candidate(n, submittedAt), observation: { source: 'control-plane', candidate: candidate(n, submittedAt), merged: false } as any, gates: [{ name: 'build', passed: true, reasons: [] }, { name: 'review', passed: true, reasons: [] }] });
 const order = (work: Work[], now = start) => mergeQueue(work, {}, now).queue.map(entry => entry.key);

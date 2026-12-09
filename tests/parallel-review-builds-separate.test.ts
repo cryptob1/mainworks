@@ -23,10 +23,10 @@ import { until } from './helpers/until.js';
 // GY-3999: two product reviews building different heads at once on one machine build with their
 // own temporary and cache directories, so neither build reads or overwrites the other's.
 
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
 const coordinatorToken = `${coordinator.id}-token-${'x'.repeat(32)}`;
 const now = () => new Date().toISOString();
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 let store: Store, url: string;
 let root: string, credentials: string, rendezvous: string, base: string, first: string, second: string;
 
@@ -52,7 +52,7 @@ createServer((request, response) => {
   catch { response.writeHead(500); response.end('dist/index.html is missing'); }
 }).listen(Number(process.env.PORT), '127.0.0.1');
 `);
-  await writeFile(join(root, 'graphyard.json'), JSON.stringify({ e2e: { serve: { command: 'node serve-it.mjs', url: 'http://127.0.0.1:4999/healthz', readySeconds: 30 } } }, null, 2));
+  await writeFile(join(root, 'mainworks.json'), JSON.stringify({ e2e: { serve: { command: 'node serve-it.mjs', url: 'http://127.0.0.1:4999/healthz', readySeconds: 30 } } }, null, 2));
   // Each head's build leaves its mark in its temporary directory and caches, waits until the other
   // head's build is running, and fails when its mark was overwritten: a cache the two builds share.
   rendezvous = await temporaryDirectory('parallel-review-build-rendezvous');
@@ -83,7 +83,7 @@ writeFileSync('dist/index.html', '<h1>dashboard-marker: ' + label + '</h1>');
   await writeFile(join(root, 'build.mjs'), build('second-head'));
   second = commit('the second head');
   git('checkout', '-q', base);
-  await mkdir(join(process.cwd(), '.graphyard'), { recursive: true });
+  await mkdir(join(process.cwd(), '.mainworks'), { recursive: true });
   // The repository's install is current (nothing to install); the managed checkouts live outside it.
   await mkdir(join(root, 'node_modules'), { recursive: true });
   await setupMaster(root, { url, token: coordinatorToken, cliPath: launcher, credentialDirectory: credentials, herdrWorkspace: 'w',
@@ -98,10 +98,10 @@ writeFileSync('dist/index.html', '<h1>dashboard-marker: ' + label + '</h1>');
 });
 
 function productItem(key: string, head: string): Work {
-  const candidate = { sha: head, baseSha: base, pr: 7, branch: 'graphyard/gy-7-1', author: 'graphyard-claude-1' };
+  const candidate = { sha: head, baseSha: base, pr: 7, branch: 'mainworks/gy-7-1', author: 'mainworks-claude-1' };
   return workFixture({ id: randomUUID(), key, title: `Item ${key}`, priority: 1,
     criteria: [{ id: 'AC-1', text: 'The dashboard answers', proofs: ['integration:parallel-review-builds-separate'] }], stage: 'review', revision: 3, createdAt: now(), updatedAt: now(), stageEnteredAt: now(), epoch: 1,
-    workspaces: [{ host: 'h', path: '/w', branch: candidate.branch, epoch: 1, owner: 'graphyard-claude-1' }], candidate, submission: { epoch: 1, pr: 7 }, gates: [], implementers: ['graphyard-claude-1'], pipeline: { attempts: [], submittedAt: null, resubmittedAt: null, reworkRounds: 0, interventions: { blocked: 0, requirements: 0 } },
+    workspaces: [{ host: 'h', path: '/w', branch: candidate.branch, epoch: 1, owner: 'mainworks-claude-1' }], candidate, submission: { epoch: 1, pr: 7 }, gates: [], implementers: ['mainworks-claude-1'], pipeline: { attempts: [], submittedAt: null, resubmittedAt: null, reworkRounds: 0, interventions: { blocked: 0, requirements: 0 } },
     observation: { source: 'control-plane', at: now(), candidate, checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: false,
       files: ['build.mjs'], scopeFiles: [{ path: 'build.mjs', status: 'modified', sha: head, additions: 1, deletions: 1, binary: false }], baseTip: base, baseTipContained: true } });
 }

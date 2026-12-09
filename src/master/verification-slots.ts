@@ -26,7 +26,7 @@ export {
  * plus `gateSlot` (GY-3450), atomic `slot-N` dirs with flock-locked `owner.json` and fair `queue/` (GY-3460).
  */
 
-export const heldVariable = 'GRAPHYARD_VERIFICATION_SLOT_HELD', verificationHostVariable = 'GRAPHYARD_VERIFICATION_HOST';
+export const heldVariable = 'MAINWORKS_VERIFICATION_SLOT_HELD', verificationHostVariable = 'MAINWORKS_VERIFICATION_HOST';
 /** Slot numbers from here up are declarations (a trial's shard files), never part of the limit. */
 export const declarationSlot = 1000;
 /** GY-3450: the deploy path's reserved slot, beside the limit. */
@@ -733,7 +733,7 @@ export const pathWithout = (path: string | undefined, directory: string) => (pat
 export const onPathOf = (name: string, path: string) =>
   path.split(delimiter).map(dir => dir && join(dir, name)).find(file => !!file && existsSync(file)) ?? null;
 
-/** The wrapper directory a session's PATH starts with: `npm` and `pnpm` scripts running bin/graphyard-verify.mjs. */
+/** The wrapper directory a session's PATH starts with: `npm` and `pnpm` scripts running bin/mainworks-verify.mjs. */
 export const verificationBin = fileURLToPath(new URL('../../bin/verification', import.meta.url));
 const prependVerificationBin = (path: string | undefined) => [verificationBin, pathWithout(path, verificationBin)].filter(Boolean).join(delimiter);
 

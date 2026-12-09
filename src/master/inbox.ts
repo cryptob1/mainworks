@@ -6,7 +6,7 @@ import { stateDirectory } from '../install/layout.js';
 export const maxUploadBytes = 20 * 1024 * 1024;
 const keepMs = 7 * 24 * 60 * 60 * 1000;
 
-/** Saves DATA as ROOT/.graphyard/master-inbox/TIMESTAMP-NAME (readable by the master session), prunes files older than 7 days, and returns its absolute path. */
+/** Saves DATA as ROOT/.mainworks/master-inbox/TIMESTAMP-NAME (readable by the master session), prunes files older than 7 days, and returns its absolute path. */
 export function saveInboxFile(root: string, name: string, data: Buffer): string {
   const dir = resolve(stateDirectory(root), 'master-inbox');
   mkdirSync(dir, { recursive: true, mode: 0o755 });

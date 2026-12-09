@@ -147,7 +147,7 @@ export async function observe(engine: Engine, id: string, expectedRevision: numb
     if (refreshed && carrying) {
       const replaced = carrying.approval as CarriedApproval;
       carrying.approval = refreshed;
-      await record(db, work, 'graphyard', 'review.carry-refreshed', { details: { reviewer: refreshed.reviewer, reviewId: refreshed.reviewId, sha: refreshed.originalSha, replaced: { reviewId: replaced.reviewId ?? null, sha: replaced.originalSha }, candidate: work.candidate!.sha } });
+      await record(db, work, 'mainworks', 'review.carry-refreshed', { details: { reviewer: refreshed.reviewer, reviewId: refreshed.reviewId, sha: refreshed.originalSha, replaced: { reviewId: replaced.reviewId ?? null, sha: replaced.originalSha }, candidate: work.candidate!.sha } });
     }
     engine.evaluate(work, all, now);
     await recordDispatch(db, work, now);

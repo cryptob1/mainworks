@@ -13,7 +13,7 @@ const guideDir = join(root, 'src', 'guide');
 const guideIndex = join(root, 'src', 'guide.ts');
 
 const runGuide = (...args: string[]): Buffer =>
-  execFileSync(process.execPath, ['bin/graphyard.mjs', 'guide', ...args], { cwd: root });
+  execFileSync(process.execPath, ['bin/mainworks.mjs', 'guide', ...args], { cwd: root });
 
 test('unit:guide-one-file-per-topic — each topic lives in its own file under src/guide/, src/guide.ts only maps topic names to them, and guide TOPIC prints each topic byte for byte', async () => {
   assert.ok(existsSync(guideDir), 'src/guide/ directory must exist');

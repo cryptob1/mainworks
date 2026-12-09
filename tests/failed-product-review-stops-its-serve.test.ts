@@ -27,7 +27,7 @@ const marker = 'fake-postgres-of-gy-5515';
 const postgresChild = (who: string) => `require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', '${marker}-${who}'], { stdio: 'ignore' })`;
 
 const serve = `const postgres = ${postgresChild('serve')};
-const server = require('node:http').createServer((request, response) => response.end('ok')).listen(Number(process.env.GRAPHYARD_E2E_SERVE_PORT), '127.0.0.1');
+const server = require('node:http').createServer((request, response) => response.end('ok')).listen(Number(process.env.MAINWORKS_E2E_SERVE_PORT), '127.0.0.1');
 const stop = () => { server.close(); postgres.kill('SIGINT'); setTimeout(() => process.exit(0), 200); };
 process.once('SIGTERM', stop); process.once('SIGINT', stop);
 `;
@@ -38,9 +38,9 @@ const fx = useProductReviewFixture('failed-product-review-stops-its-serve', {
   proof: 'unit:failed-product-review-stops-its-serve',
   file: 'web/pages/home.tsx',
   fileStatus: 'added',
-  worktreeRoot: 'graphyard',
+  worktreeRoot: 'mainworks',
   headFiles: {
-    'graphyard.json': JSON.stringify({ e2e: { serve: { command: 'node serve.cjs', url: 'http://127.0.0.1:{port}/', readySeconds: 30 } } }, null, 2),
+    'mainworks.json': JSON.stringify({ e2e: { serve: { command: 'node serve.cjs', url: 'http://127.0.0.1:{port}/', readySeconds: 30 } } }, null, 2),
     'serve.cjs': serve,
     'web/pages/home.tsx': 'export const home = true;\n',
     'src/server/routes/work.ts': 'export const work = true;\n',

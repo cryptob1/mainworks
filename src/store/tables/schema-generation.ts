@@ -8,9 +8,9 @@ import { defineTable } from '../tables.js';
  * backup — the migration that precedes a restore records the target's own generation.
  */
 const mainworksSchema = defineTable({
-  name: 'graphyard_schema', orderBy: 'version',
-  ddl: `CREATE TABLE IF NOT EXISTS graphyard_schema (
-  version int PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT clock_timestamp(), graphyard_version text NOT NULL
+  name: 'mainworks_schema', orderBy: 'version',
+  ddl: `CREATE TABLE IF NOT EXISTS mainworks_schema (
+  version int PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT clock_timestamp(), mainworks_version text NOT NULL
 );`,
 });
 

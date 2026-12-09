@@ -1,6 +1,6 @@
 /**
  * The onboarding change as a work item the loop owns (GY-1478). `mainworks up` publishes the files
- * `init --scan --apply` wrote as one commit on `graphyard/onboarding` and submits that commit as a
+ * `init --scan --apply` wrote as one commit on `mainworks/onboarding` and submits that commit as a
  * work item exactly as a worker's `complete --head` does, so the loop's reviewer reviews it and the
  * control plane merges it under the normal gates; no pull request is opened and no person merges it
  * by hand. While the item is open, `up` and the dashboard's Setup page show it as the current setup
@@ -10,7 +10,7 @@ import { COMMAND_NAME, PRODUCT_NAME } from './product.js';
 import { configFile, configFiles } from './repository-policy.js';
 
 /** The branch `mainworks up` publishes the onboarding files on, and the workspace its work item registers. */
-export const onboardingBranch = 'graphyard/onboarding';
+export const onboardingBranch = 'mainworks/onboarding';
 /** The work item's title: what the Setup page and `up` find it by, with its branch. */
 const onboardingWorkTitle = `Add ${PRODUCT_NAME} onboarding`;
 /** The title installs onboarded before the rename filed it under. */
@@ -18,7 +18,7 @@ const formerOnboardingWorkTitle = 'Add Mainworks onboarding';
 /**
  * GY-3037: every item owes an e2e proof, so onboarding leaves every repository able to carry one:
  * the first case `init --scan --apply` writes when the repository has none (e2e.serve it writes
- * beside it, when no application serves a head, lives in the applied graphyard.json). The item
+ * beside it, when no application serves a head, lives in the applied mainworks.json). The item
  * names the repository's first case, this one when it was just written.
  */
 export const onboardingCaseId = 'served-head';
@@ -26,20 +26,24 @@ export const onboardingCasePath = `e2e/cases/${onboardingCaseId}.json`;
 
 /**
  * The serve declaration onboarding writes when nothing previewable serves a head: a server that
- * needs nothing but Node answering on a loopback port with graphyard.json. It is a placeholder
+ * needs nothing but Node answering on a loopback port with mainworks.json. It is a placeholder
  * (GY-3208): no case run against it exercises the application, so the merge trial fails every case
  * but onboarding's own first one against it, and master status names it, until the repository
  * declares the serve that runs its application.
  */
-const legacyPlaceholderServeCommand = `node -e "require('http').createServer((request,response)=>{response.setHeader('content-type','application/json');response.end(require('fs').readFileSync('${configFile}'))}).listen(43911,'127.0.0.1')"`;
+/** The placeholder serve command, answering with `file`; onboarding writes it for the declaration file. */
+const placeholderServeCommand = (file: string) => `node -e "require('http').createServer((request,response)=>{response.setHeader('content-type','application/json');response.end(require('fs').readFileSync('${file}'))}).listen(43911,'127.0.0.1')"`;
+/** The form written while a repository could hold either declaration name. */
+const eitherNamePlaceholderCommand = (current: string, earlier: string) => `node -e "const fs=require('fs');require('http').createServer((request,response)=>{response.setHeader('content-type','application/json');response.end(fs.readFileSync(fs.existsSync('${current}')?'${current}':'${earlier}'))}).listen(43911,'127.0.0.1')"`;
 export const onboardingServe = {
-  command: `node -e "const fs=require('fs');require('http').createServer((request,response)=>{response.setHeader('content-type','application/json');response.end(fs.readFileSync(fs.existsSync('${configFiles[0]}')?'${configFiles[0]}':'${configFile}'))}).listen(43911,'127.0.0.1')"`,
+  /** Reads whichever declaration the repository holds when an earlier name is still accepted. */
+  get command() { return configFiles[1] ? eitherNamePlaceholderCommand(configFile, configFiles[1]) : placeholderServeCommand(configFile); },
   url: 'http://127.0.0.1:43911/',
   readySeconds: 60,
 };
-/** Whether `serve` is the placeholder onboarding wrote, unchanged (or its legacy graphyard.json form). */
+/** Whether `serve` is the placeholder onboarding wrote, unchanged, under any declaration name. */
 export const isPlaceholderServe = (serve: { command?: string } | null | undefined) =>
-  serve?.command === onboardingServe.command || serve?.command === legacyPlaceholderServeCommand;
+  !!serve?.command && configFiles.some(file => serve.command === placeholderServeCommand(file) || serve.command === eitherNamePlaceholderCommand(configFile, file));
 /** Why a case cannot run against the placeholder, and what to declare instead. */
 export const placeholderServeRefusalFor = (file: string = configFile) =>
   `e2e.serve is onboarding's placeholder serve, which answers with ${file} and runs none of the application: declare the command that serves the application in ${file} "e2e": { "serve": { "command", "url", "readySeconds" } }, or a previewable application in delivery.applications`;
@@ -62,7 +66,7 @@ export function appOnboarding(config: any, file: string = configFile): AppOnboar
 }
 
 /**
- * The work item that carries the onboarding commit on `graphyard/onboarding` through the normal
+ * The work item that carries the onboarding commit on `mainworks/onboarding` through the normal
  * gates: a chore that requires independent review and CHECKS (the repository's own, else the
  * control plane's default), so once the loop runs its reviewer reviews the head and the control
  * plane merges it. Its e2e proof names `caseId` — the repository's first case, the one this commit

@@ -27,11 +27,11 @@ import { apiOk } from './helpers/api.js';
 // "cannot write the repository .git". GY-3224 fixed the same for workers only.
 
 const repository = 'owner/project';
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
-const worker: Principal = { id: 'graphyard-claude-1', role: 'worker' };
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
+const worker: Principal = { id: 'mainworks-claude-1', role: 'worker' };
 const credentials = [coordinator, worker].map(principal => ({ ...principal, token: `${principal.id}-token-${'x'.repeat(32)}` }));
 // The CLI release lives in this checkout; the served repository is a separate fixture repository.
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 let store: Store, url: string;
 useTestStore('codex-reviewer-git-write', { repository, credentials }, ctx => { ({ store, url } = ctx); });
 
@@ -48,7 +48,7 @@ test(`e2e:codex-reviewer-git-write — ${layout}: a codex reviewer launched for 
   if (layout === 'linked-worktree') git(repo, 'worktree', 'add', '-q', '--detach', root);
   await setupMaster(root, { url, token: credentials[0].token, cliPath: launcher, credentialDirectory, herdrWorkspace: 'workspace-mainworks', run: { worktreeRoot: join(base, 'sessions') } });
   await saveReviewerProfile(root, { name: 'reviewer-codex', agentName: 'review-codex-1', kind: 'codex' });
-  const now = new Date().toISOString(), candidate = { sha: head, baseSha, pr: 7, branch: 'graphyard/gy-7-1', author: worker.id };
+  const now = new Date().toISOString(), candidate = { sha: head, baseSha, pr: 7, branch: 'mainworks/gy-7-1', author: worker.id };
   const work = workFixture({ id: randomUUID(), key: 'GY-7', title: 'Fixture', priority: 1, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:works'] }], systemDriven: undefined,
     stage: 'review', revision: 3, createdAt: now, updatedAt: now, stageEnteredAt: now, epoch: 1, candidate, submission: { epoch: 1, pr: 7 }, gates: [], implementers: [worker.id],
     observation: { source: 'control-plane', at: now, candidate, checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: false, files: ['src/a.ts'],

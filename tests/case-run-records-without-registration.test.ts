@@ -74,10 +74,10 @@ test('unit:case-run-records-without-registration — all run recorders store com
   await writeFile(join(repo.root, 'e2e/cases/fresh.json'), '{ invalid checkout');
   const reportFile = join(repo.root, 'old-report.json');
   await writeFile(reportFile, JSON.stringify({ ...report, runId: 'imported-old-report' }));
-  const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(MAINWORKS_|GRAPHYARD_)/.test(name)));
-  const cli = new URL('../bin/graphyard.mjs', import.meta.url).pathname;
+  const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^MAINWORKS_/.test(name)));
+  const cli = new URL('../bin/mainworks.mjs', import.meta.url).pathname;
   const imported = await promisify(execFile)(process.execPath, [cli, 'e2e', 'record', reportFile], {
-    cwd: repo.root, env: { ...inherited, GRAPHYARD_URL: url, GRAPHYARD_TOKEN: token, GRAPHYARD_REPOSITORY_ROOT: repo.root }, timeout: 120_000,
+    cwd: repo.root, env: { ...inherited, MAINWORKS_URL: url, MAINWORKS_TOKEN: token, MAINWORKS_REPOSITORY_ROOT: repo.root }, timeout: 120_000,
   });
   assert.equal(JSON.parse(imported.stdout).recorded[0].recorded.revision, 1);
   assert.equal((await library()).runs.count, 5);

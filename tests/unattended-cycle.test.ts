@@ -31,7 +31,7 @@ const hex = (seed: string) => createHash('sha1').update(seed).digest('hex');
 const minute = 60_000;
 
 function config(overrides: Partial<Omit<MasterConfig, 'run'>> & { run?: Partial<MasterRun> } = {}): MasterConfig {
-  return loopConfig({ mergeMethod: 'merge', operatorAgent: { id: 'graphyard-master-operator', credentialFile: '/outside/coordinator-operator.token' }, ...overrides, run: { proofWorkflow: 'acceptance.yml', ...overrides.run } });
+  return loopConfig({ mergeMethod: 'merge', operatorAgent: { id: 'mainworks-master-operator', credentialFile: '/outside/coordinator-operator.token' }, ...overrides, run: { proofWorkflow: 'acceptance.yml', ...overrides.run } });
 }
 const profile = (name: string, overrides: Partial<WorkerProfile> = {}): WorkerProfile =>
   ({ name, principal: `${name}-principal`, agentName: `agent-${name}`, mode: 'launch', kind: 'claude', credentialFile: `/outside/${name}.token`, agentArgs: [], environment: {}, ...overrides }) as WorkerProfile;
@@ -60,10 +60,10 @@ function plane(scripts: Script[], options: { hostId?: string; delivered?: number
   // every gate passing — which is exactly what an open, approved, mergeable candidate looks like.
   for (let index = 0; index < (options.delivered ?? 0); index++) {
     const key = `GY-${index + 1}`, sha = hex(`${key}-1`), baseSha = hex(`base-${key}`), mergedAt = iso(now - (index + 1) * 60 * minute);
-    const candidate = { sha, baseSha, pr: index + 1, branch: `graphyard/${key.toLowerCase()}-1`, author: 'worker', createdAt: mergedAt };
+    const candidate = { sha, baseSha, pr: index + 1, branch: `mainworks/${key.toLowerCase()}-1`, author: 'worker', createdAt: mergedAt };
     work.push({ ...work[0], id: `id-${key}`, key, title: `Deliver ${key}`, stage: 'done', stageEnteredAt: mergedAt, epoch: 1,
-      candidate, submission: { epoch: 1, pr: index + 1 }, lastAssignment: { owner: 'graphyard-claude-0', epoch: 1, claimedAt: mergedAt },
-      observation: { candidate, checks: [], reviews: [{ reviewer: 'graphyard-reviewer[bot]', sha, state: 'APPROVED', submittedAt: mergedAt }], merged: true, mergeSha: hex(`merge-${key}`), mergedAt,
+      candidate, submission: { epoch: 1, pr: index + 1 }, lastAssignment: { owner: 'mainworks-claude-0', epoch: 1, claimedAt: mergedAt },
+      observation: { candidate, checks: [], reviews: [{ reviewer: 'mainworks-reviewer[bot]', sha, state: 'APPROVED', submittedAt: mergedAt }], merged: true, mergeSha: hex(`merge-${key}`), mergedAt,
         mergeable: true, protected: true, files: [], at: mergedAt, baseTip: baseSha, baseTipContained: true, prState: 'closed', draft: false },
       delivery: { mergedAt, mergedAtRepository: mergedAt, mergeSha: hex(`merge-${key}`), authorizationRevision: 1 }, pr: index + 1 } as unknown as Work);
   }
@@ -113,7 +113,7 @@ function plane(scripts: Script[], options: { hostId?: string; delivered?: number
   const push = (item: Work) => {
     const sha = hex(`${item.key}-${item.epoch}`), baseSha = hex(`base-${item.key}`);
     const pr = (item as unknown as { pr: number }).pr;
-    item.candidate = { sha, baseSha, pr, branch: `graphyard/${item.key.toLowerCase()}-${item.epoch}`, author: 'worker', createdAt: iso() };
+    item.candidate = { sha, baseSha, pr, branch: `mainworks/${item.key.toLowerCase()}-${item.epoch}`, author: 'worker', createdAt: iso() };
     item.submission = { epoch: item.epoch, pr };
     item.reworkRequested = false;
     item.observation = { candidate: item.candidate, checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: true,
@@ -127,7 +127,7 @@ function plane(scripts: Script[], options: { hostId?: string; delivered?: number
     const candidate = item.candidate!, step = (judged.get(item.key) ?? 0) + 1;
     judged.set(item.key, step);
     item.observation = { ...item.observation!, at: iso() };
-    const verdict = (state: string) => { item.observation!.reviews = [{ reviewer: 'graphyard-reviewer[bot]', sha: candidate.sha, state, submittedAt: iso() }]; };
+    const verdict = (state: string) => { item.observation!.reviews = [{ reviewer: 'mainworks-reviewer[bot]', sha: candidate.sha, state, submittedAt: iso() }]; };
     if (round(item) === 'changes') verdict('CHANGES_REQUESTED');
     else if (round(item) === 'conflict') {
       item.baseRefresh = { from: { sha: candidate.sha, baseSha: candidate.baseSha }, base: item.observation!.baseTip!, baseTree: hex(`tree-${item.key}`),
@@ -169,7 +169,7 @@ function plane(scripts: Script[], options: { hostId?: string; delivered?: number
       target.epoch += 1;
       target.lease = { owner: worker.principal, epoch: target.epoch, expiresAt: iso(now + 30 * minute) };
       target.lastAssignment = { owner: worker.principal, epoch: target.epoch, claimedAt: iso() };
-      target.workspaces = [{ host: hostId, path: `/tmp/graphyard/${target.key.toLowerCase()}-${target.epoch}`, branch: `graphyard/${target.key.toLowerCase()}-${target.epoch}`, epoch: target.epoch, owner: worker.principal }];
+      target.workspaces = [{ host: hostId, path: `/tmp/mainworks/${target.key.toLowerCase()}-${target.epoch}`, branch: `mainworks/${target.key.toLowerCase()}-${target.epoch}`, epoch: target.epoch, owner: worker.principal }];
       target.implementers = [...new Set([...(target.implementers ?? []), worker.principal])];
       // A claim leaves `reworkRequested` standing, as the engine does: only the round's own
       // submission clears it, so a round whose worker dies before pushing is still a requested round.
@@ -217,7 +217,7 @@ test('integration:unattended-full-cycle — with no master session and no human 
   // Exactly the routine reworks the criteria name, each applied by the loop itself.
   const applied = simulation.reworks.get(item.id)!;
   assert.equal(applied.length, 2, 'one rework for the verdict, one for the base conflict');
-  assert.match(applied[0].reason, /graphyard-reviewer\[bot\] requested changes on [0-9a-f]{12}/);
+  assert.match(applied[0].reason, /mainworks-reviewer\[bot\] requested changes on [0-9a-f]{12}/);
   assert.match(applied[1].reason, /merge conflict with the base branch/);
 
   const kinds = steps(performed);
@@ -231,9 +231,9 @@ test('integration:unattended-full-cycle — with no master session and no human 
 
   // The rework behind each of those rounds, read from the item alone: a verdict standing against the exact head.
   const reviewed = { ...simulation.work[0], stage: 'review' as const, reworkRequested: false, submission: { epoch: 4, pr: 100 },
-    observation: { ...item.observation!, merged: false, reviews: [{ reviewer: 'graphyard-reviewer[bot]', sha: item.candidate!.sha, state: 'CHANGES_REQUESTED', submittedAt: '2031-03-01T09:20:00Z' }] } } as Work;
-  assert.deepEqual(standingVerdict(reviewed), { reviewer: 'graphyard-reviewer[bot]', at: '2031-03-01T09:20:00Z', reason: `graphyard-reviewer[bot] requested changes on ${item.candidate!.sha.slice(0, 12)}` });
-  assert.equal(neededRework(reviewed)?.binding, `${item.candidate!.sha}:verdict:graphyard-reviewer[bot]`);
+    observation: { ...item.observation!, merged: false, reviews: [{ reviewer: 'mainworks-reviewer[bot]', sha: item.candidate!.sha, state: 'CHANGES_REQUESTED', submittedAt: '2031-03-01T09:20:00Z' }] } } as Work;
+  assert.deepEqual(standingVerdict(reviewed), { reviewer: 'mainworks-reviewer[bot]', at: '2031-03-01T09:20:00Z', reason: `mainworks-reviewer[bot] requested changes on ${item.candidate!.sha.slice(0, 12)}` });
+  assert.equal(neededRework(reviewed)?.binding, `${item.candidate!.sha}:verdict:mainworks-reviewer[bot]`);
 });
 
 test('integration:loop-liveness — an absent or stalled loop is the top attention item with the command that restarts it, the loop keeps its supervisor\'s watchdog fed per cycle, and the packaged unit restarts it without a person', async () => {
@@ -247,7 +247,7 @@ test('integration:loop-liveness — an absent or stalled loop is the top attenti
   assert.equal(absent.state, 'absent');
   assert.match(absent.detail, /No master loop holds this repository and none has ever cycled/);
   assert.match(absent.restart, /^mainworks master restart/);
-  assert.match(absent.restart, /systemctl --user restart graphyard-master/);
+  assert.match(absent.restart, /systemctl --user restart mainworks-master/);
 
   // A lock whose process is gone on this host is an absence, not a stall.
   state.lock = { id: 'lock', pid: 2 ** 22 - 1, host: master.hostId, startedAt: new Date(clockStart).toISOString(), heartbeatAt: new Date(now - minute).toISOString() };
@@ -286,7 +286,7 @@ test('integration:loop-liveness — an absent or stalled loop is the top attenti
   assert.match(tight.refusal!, /watchdog window \(30s\) is not longer than two cycle intervals \(40s\)/);
 
   // And the packaged deployment restarts the loop on its own, however it stopped.
-  const unit = await readFile(new URL('../examples/master/graphyard-master.service', import.meta.url), 'utf8');
+  const unit = await readFile(new URL('../examples/master/mainworks-master.service', import.meta.url), 'utf8');
   assert.match(unit, /^Restart=always$/m);
   assert.match(unit, /^RestartSec=\d+$/m);
   // In [Unit]: in [Service] systemd ignores it, and a crash loop would be left dead.
@@ -309,7 +309,7 @@ test('a rework the server refuses is applied again on a later cycle, and automat
   for (let pass = 0; pass < 12 && !item.reworkRequested && item.epoch === 1; pass++) performed.push(...(await cycle(state, master, simulation, effects)).actions);
   assert.ok(performed.some(action => action.kind === 'judgement' && action.state === 'failed' && /Could not return GY-701 to a worker: .*503/.test(action.detail)), performed.map(action => action.detail).join('\n'));
   assert.equal(simulation.reworks.get(item.id)!.length, 1, 'applied once the server accepts it');
-  assert.match(simulation.reworks.get(item.id)![0].reason, /graphyard-reviewer\[bot\] requested changes/);
+  assert.match(simulation.reworks.get(item.id)![0].reason, /mainworks-reviewer\[bot\] requested changes/);
 
   // Automatic merging off asks for no merge since GY-1235: GitHub merges the green candidate of the
   // second attempt on its own branch protection.

@@ -15,7 +15,7 @@ const repository = 'owner/project';
 
 test('unit:gate-sweep-files-not-reverts — a batch whose build and smoke pass is verified at once; a test its post-verify sweep finds failing is filed, never reverted', async () => {
   const { root: checkout, head: before } = await gitRepo({ label: 'gate-sweep-files-not-reverts', origin: true, files: {
-    'graphyard.json': JSON.stringify({ gate: { core: ['smoke'] } }), 'e2e/cases/smoke.json': JSON.stringify({ id: 'smoke', steps: [] }) } });
+    'mainworks.json': JSON.stringify({ gate: { core: ['smoke'] } }), 'e2e/cases/smoke.json': JSON.stringify({ id: 'smoke', steps: [] }) } });
   await writeFile(join(checkout, 'app.ts'), 'export const broken = true;\n');
   git(checkout, 'add', '.'); git(checkout, 'commit', '-qm', 'break a test'); git(checkout, 'push', '-q', 'origin', 'HEAD:main');
   const head = git(checkout, 'rev-parse', 'HEAD'), file = gateRecordPath(checkout), now = Date.now();

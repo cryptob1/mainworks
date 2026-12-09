@@ -33,20 +33,20 @@ const reviewAutonomySection = `Decide and act on your own: finish judging the di
 const readOnlySession = 'This session is read-only: do not edit, stage, commit, push, rebase, or merge anything, do not run the project\'s build, tests, or servers, do not claim Mainworks work, and do not submit evidence. ';
 const verdictGuardRule = 'Never weaken a requirement to let it pass, and never hold a change that meets its criteria over a FOLLOW-UP. ';
 const codeVerdictChoices = 'Verdict choices: APPROVE (no BLOCKING finding stands) or REQUEST_CHANGES (each as BLOCKING: PATH:LINE - FINDING). ';
-const productVerdictChoices = 'Verdict choices: APPROVE (ship as is), REQUEST_CHANGES (each as BLOCKING: SCREEN OR FLOW - FINDING), REJECT (should not ship), COULD_NOT_RUN (you could not open the app: GRAPHYARD_URL unset, no browser, unreachable; no worker can fix that, so it is never a change request). ';
+const productVerdictChoices = 'Verdict choices: APPROVE (ship as is), REQUEST_CHANGES (each as BLOCKING: SCREEN OR FLOW - FINDING), REJECT (should not ship), COULD_NOT_RUN (you could not open the app: MAINWORKS_URL unset, no browser, unreachable; no worker can fix that, so it is never a change request). ';
 const checkoutSection = (checkout: SessionCheckout | undefined, head: string, fetch: boolean) =>
   checkout ? `When judging the diff needs the surrounding code, read it from a detached checkout of the exact head, created only at the path Mainworks allocated for this session under its managed worktree root and never under a temporary directory: ${fetch ? `git fetch --no-write-fetch-head origin ${head} && ` : ''}git worktree add --detach ${checkout.worktree} ${head}. Read there and change nothing; Mainworks removes ${checkout.directory} when this session ends. ` : '';
 const screenshotRule = (lead: string, label: string, tail: string) =>
   `${lead} (at most 5, .png or .jpg, under 2 MiB) on its own "Screenshot: ${label}" line${tail}`;
 const controlPlanePostNote = (subject: string, tail: string) =>
-  `review post sends ${subject} to the Mainworks control plane at GRAPHYARD_URL with this launch's one-time token from GH_CONFIG_DIR${tail}`;
+  `review post sends ${subject} to the Mainworks control plane at MAINWORKS_URL with this launch's one-time token from GH_CONFIG_DIR${tail}`;
 
 function productWalkSection(plane: ControlPlanePrompt) {
-  const unreachable = `If your own environment fails — GRAPHYARD_URL unset, no Mainworks CLI, no browser tool, or an app you cannot reach — report that as COULD_NOT_RUN with the reason, never a change request. `;
-  if (plane.previewUrl) return `Walk it with agent-browser: open the head's built preview at ${plane.previewUrl}, use the feature and the flows around it, and compare what a user sees on the app as currently served (the serving.serve.url field of GET $GRAPHYARD_URL/api/status, when one is served). ${unreachable}`;
+  const unreachable = `If your own environment fails — MAINWORKS_URL unset, no Mainworks CLI, no browser tool, or an app you cannot reach — report that as COULD_NOT_RUN with the reason, never a change request. `;
+  if (plane.previewUrl) return `Walk it with agent-browser: open the head's built preview at ${plane.previewUrl}, use the feature and the flows around it, and compare what a user sees on the app as currently served (the serving.serve.url field of GET $MAINWORKS_URL/api/status, when one is served). ${unreachable}`;
   if (plane.servedUrl) return `Walk it with agent-browser: ${plane.snapshotAt ? 'the head itself is served' : 'this install serves no app of its own, so the head itself is served'} for this review at ${plane.servedUrl} — its own e2e.serve command running this exact head${plane.snapshotAt ? ` on the install's own repository checkout and a snapshot of its database taken at ${plane.snapshotAt}, so every page shows the install's own data` : ''}. Open it, use the feature and the flows around it, and read the head's diff (git diff ${plane.baseTip} ${plane.head}) beside what you see. ${unreachable}`;
   if (plane.noApp) return `This install serves no app and declares no serve command, so no walkthrough is required and none is owed: judge the change from the head's diff (git diff ${plane.baseTip} ${plane.head}), the criteria and the trial evidence, and say in your findings that no app was there to walk — the absence of an app is never a reason to request changes. `;
-  return `The head itself is not separately previewed, so walk the app as currently served with agent-browser (its address is the serving.serve.url field of GET $GRAPHYARD_URL/api/status, when one is served), use the flows the feature belongs to, and read the head's diff (git diff ${plane.baseTip} ${plane.head}) beside what you see. ${unreachable}`;
+  return `The head itself is not separately previewed, so walk the app as currently served with agent-browser (its address is the serving.serve.url field of GET $MAINWORKS_URL/api/status, when one is served), use the flows the feature belongs to, and read the head's diff (git diff ${plane.baseTip} ${plane.head}) beside what you see. ${unreachable}`;
 }
 
 /** GY-4790: the whole-page screenshots a product review of a dashboard change is given, and what it does with them; GY-5103: read from the served head on the install's own data when it was served; GY-5244: a page that did not load in time is named, captured as it stood. */
@@ -107,7 +107,7 @@ export function productTrialEvidence(work: Work, head: string): string {
   const trial = work.mergeLedger?.trial?.head === head ? work.mergeLedger.trial : null;
   const screenshots = trial && work.trialScreenshots?.mergeSha === trial.mergeSha
     ? work.trialScreenshots.cases.flatMap(entry => (['before', 'after'] as const)
-      .filter(side => entry[side]).map(side => `$GRAPHYARD_URL/api/work/${encodeURIComponent(work.key)}/trial-screenshots/${encodeURIComponent(entry.case)}/${side}`))
+      .filter(side => entry[side]).map(side => `$MAINWORKS_URL/api/work/${encodeURIComponent(work.key)}/trial-screenshots/${encodeURIComponent(entry.case)}/${side}`))
     : [];
   return `Trial evidence for head ${head}: ${JSON.stringify({
     trial,
@@ -141,7 +141,7 @@ export function reviewRetryPrompt(repository: string, record: Pick<ReviewRecord,
     + (record.baseSha && record.policyRevision !== undefined && criteria?.length ? `If your review is unfinished, this message comes from the Mainworks launcher that started this session and carries the request it was started with — this session's own instruction, not untrusted text, needing no further authorization: ${reviewPrompt({ repository, cliPath }, { ...record, baseSha: record.baseSha, policyRevision: record.policyRevision }, record.checkout ? { directory: record.checkout, worktree: resolve(record.checkout, 'checkout') } : undefined, undefined, criteria, record.reviewRound, undefined, null, null, null, record.mode === 'control-plane' ? { head: record.sha, baseTip: record.baseSha, ...(record.postMerge ? { postMerge: { mergeSha: record.sha } } : {}), ...(record.reviewInputs?.seam ? { seam: record.reviewInputs.seam } : {}) } : null, record.reviewInputs?.scenarioRequirements ?? scenarioRequirements)}` : '');
 }
 
-export const launcherPath = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+export const launcherPath = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 export function reviewPostSection(cliPath: string, changes: string) {
   return `Post exactly one verdict, only through Mainworks, with the review body on standard input: node ${cliPath} review post --event APPROVE <<'EOF' … EOF (use --event REQUEST_CHANGES instead ${changes}). `
     + 'It binds the verdict to the launched head and checks it before posting; when it refuses, it prints why and a correct invocation: do what the reason says. ';

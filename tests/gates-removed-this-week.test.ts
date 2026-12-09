@@ -28,7 +28,7 @@ setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocki
 
 useTestStore('gates-removed-this-week', { repository: 'owner/game', credentials: [{ ...operator, token }] }, async ctx => {
   root = await temporaryDirectory('gates-removed-root');
-  restoreEnv = patchEnv({ GRAPHYARD_REPOSITORY_ROOT: root });
+  restoreEnv = patchEnv({ MAINWORKS_REPOSITORY_ROOT: root });
   ({ url } = ctx);
 });
 after(() => restoreEnv?.());
@@ -45,8 +45,8 @@ test('e2e:gates-removed-this-week — a delivered lesson-to-code item removes it
   assert.ok(!header(status, []).includes('week-line'), 'no week line while both counts are zero');
 
   // The master marks a lesson enforceable; the loop's pass files its item through the real control plane.
-  const deps = { status: async () => ({ actor: { id: 'graphyard-master', role: 'coordinator' } }) };
-  const lesson = (await lessonCommand(root, 'graphyard-master', ['add', 'Never import from src/server inside src/model', '--enforceable'], deps) as { recorded: { id: string } }).recorded;
+  const deps = { status: async () => ({ actor: { id: 'mainworks-master', role: 'coordinator' } }) };
+  const lesson = (await lessonCommand(root, 'mainworks-master', ['add', 'Never import from src/server inside src/model', '--enforceable'], deps) as { recorded: { id: string } }).recorded;
   const memory = await readProjectMemory(root);
   await lessonsToCode(memory, [], Date.now(), async (input, key) => (await api(url, token, 'work', { body: input, key })).body as { key?: string }, () => {});
   const filed = masterLessons(memory).find(entry => entry.id === lesson.id)!.filedAs!;

@@ -51,7 +51,7 @@ export async function setupAutonomy(root: string, input: { adminToken?: string; 
   const changes: string[] = [];
   for (const identity of identities) {
     const current = existing.find(document => document.id === identity.id);
-    if (current?.revokedAt) throw new Error(`${identity.id} was revoked; choose another identity in .graphyard/master.json or restore it through the operator-agent API`);
+    if (current?.revokedAt) throw new Error(`${identity.id} was revoked; choose another identity in .mainworks/master.json or restore it through the operator-agent API`);
     const body = { capabilities: identity.capabilities, scope: identity.scope, reason: autonomyReason };
     // Compared as sets: the server stores these in jsonb, which keeps neither key nor entry order.
     const same = (left: string[] = [], right: string[] = []) => JSON.stringify([...left].sort()) === JSON.stringify([...right].sort());

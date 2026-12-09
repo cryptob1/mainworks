@@ -31,7 +31,7 @@ test(`${proof} — the Claude, Codex and OpenCode adapters produce their continu
 
 async function scenario(label: string) {
   const yard = await builderFixture(label);
-  const path = join(yard.root, '.graphyard', 'worktrees', 'GY-1-1');
+  const path = join(yard.root, '.mainworks', 'worktrees', 'GY-1-1');
   await mkdir(path, { recursive: true });
   let claims = 0;
   // The worktree command gives a rework its branch's last path (reworkWorktreePath); a moved worktree is a fresh path.
@@ -40,7 +40,7 @@ async function scenario(label: string) {
     criteria: [{ id: 'AC-1', text: 'Two widgets', proofs: [proof] }], createdAt: '', updatedAt: '', stageEnteredAt: '' } as never) as any;
   const dispatch = (work: any, moved = false) => dispatchWork(yard.root, work, yard.profile, { allWork: [work], prepare: prepare(moved), release: async () => {}, headless: yard.exec, probe: yard.probe(), startupMs: 2_000 });
   const first = await dispatch(item);
-  const sentBack = () => ({ ...item, epoch: claims, stage: 'build', reworkRequested: true, submission: { epoch: claims, head: 'a'.repeat(40) }, candidate: { sha: 'a'.repeat(40), branch: 'graphyard/gy-1-1' },
+  const sentBack = () => ({ ...item, epoch: claims, stage: 'build', reworkRequested: true, submission: { epoch: claims, head: 'a'.repeat(40) }, candidate: { sha: 'a'.repeat(40), branch: 'mainworks/gy-1-1' },
     pipeline: { reworkRounds: 1, attempts: [], submittedAt: new Date(Date.now() - 60_000).toISOString() }, lastRework: { reason, binding: null, at: new Date().toISOString() } });
   return { yard, path, first, dispatch, sentBack };
 }

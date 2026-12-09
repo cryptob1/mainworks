@@ -29,7 +29,7 @@ test('integration:owner-attribution-setting — install records the owner from g
   try {
     const args = ['--provider', 'compose', '--repo', 'owner/project'];
     const planned = await buildPlan(await prepareInstall(fixture.root, installRequestFromArgs(args).request, fixture.deps, 'plan'));
-    const action = planned.actions.find(entry => entry.id === 'graphyard.owner')!;
+    const action = planned.actions.find(entry => entry.id === 'mainworks.owner')!;
     assert.equal(action.state, 'create');
     assert.equal(action.title, `Author every commit as 'Ada Lovelace (Mainworks) <ada@example.com>'; change it with mainworks config owner "NAME" EMAIL`);
     assert.deepEqual(action.values?.map(value => [value.name, value.value]), [['owner name', 'Ada Lovelace'], ['owner email', 'ada@example.com']]);
@@ -41,7 +41,7 @@ test('integration:owner-attribution-setting — install records the owner from g
     // A re-run or upgrade of the existing install sets nothing by guessing.
     const again = await prepareInstall(fixture.root, installRequestFromArgs([...args, '--apply']).request, fixture.deps, 'apply');
     const rerun = await buildPlan(again);
-    assert.equal(rerun.actions.find(entry => entry.id === 'graphyard.owner')!.state, 'satisfied');
+    assert.equal(rerun.actions.find(entry => entry.id === 'mainworks.owner')!.state, 'satisfied');
     await applyInstall(again, rerun);
     assert.equal(posted.length, 1, 'an existing install records no owner by guessing');
   } finally { await fixture.cleanup(); }

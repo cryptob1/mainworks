@@ -66,8 +66,8 @@ test(`${own} — master status shows each case's last run and verdict, and a fai
 });
 
 test(`${own} — the served run checks the commit out and hands each case to its own e2e.serve; a commit it cannot serve is not covered`, async () => {
-  const { root, head: served, git } = await gitRepo({ label: 'preview-cases', files: { 'graphyard.json': JSON.stringify({ e2e: { serve: { command: 'node serve.mjs', url: 'http://127.0.0.1:4391', readySeconds: 1 } } }) }, message: 'served' });
-  await writeFile(join(root, 'graphyard.json'), '{}');
+  const { root, head: served, git } = await gitRepo({ label: 'preview-cases', files: { 'mainworks.json': JSON.stringify({ e2e: { serve: { command: 'node serve.mjs', url: 'http://127.0.0.1:4391', readySeconds: 1 } } }) }, message: 'served' });
+  await writeFile(join(root, 'mainworks.json'), '{}');
   git('add', '.'); git('commit', '-q', '-m', 'no serve');
   const bare = git('rev-parse', 'HEAD');
   const handed: string[][] = [];

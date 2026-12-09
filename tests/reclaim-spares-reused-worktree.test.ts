@@ -16,7 +16,7 @@ import { workFixture } from './helpers/work-fixture.js';
 // reclaims ended attempts' worktrees runs before, and beside, that launch, so it must leave the path
 // the rework will start in; an ended attempt whose path nothing reuses is still removed.
 
-const config = loopConfig({ cliPath: '/bin/graphyard', githubAppId: undefined });
+const config = loopConfig({ cliPath: '/bin/mainworks', githubAppId: undefined });
 const run = (command: string, args: string[]) => execFileSync(command, args, { encoding: 'utf8', stdio: 'pipe' });
 
 async function yard(name: string) {
@@ -25,7 +25,7 @@ async function yard(name: string) {
   const now = Date.now();
   // An item whose epoch-1 attempt just ended: submitted (a rework will reuse its path) or not.
   const item = (key: string, submitted: boolean) => {
-    const branch = `graphyard/${key.toLowerCase()}-1`, path = join(worktreesDirectory(root), `${key}-1`);
+    const branch = `mainworks/${key.toLowerCase()}-1`, path = join(worktreesDirectory(root), `${key}-1`);
     git(root, 'worktree', 'add', '-q', '-b', branch, path);
     const endedAt = new Date(now - 60_000).toISOString();
     return workFixture({ id: key, key, stage: 'build', epoch: 1, sessions: [], updatedAt: endedAt,

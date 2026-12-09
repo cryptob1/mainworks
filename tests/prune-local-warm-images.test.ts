@@ -35,7 +35,7 @@ const warmImages = [
 async function stubDocker() {
   const directory = await temporaryDirectory('warm-images-docker', tmpdir()), state = join(directory, 'state.json');
   writeFileSync(state, JSON.stringify({ images: [
-    ...warmImages.map(image => ({ repository: 'graphyard-warm', tag: image.tag, created: image.created, size: '5GB' })),
+    ...warmImages.map(image => ({ repository: 'mainworks-warm', tag: image.tag, created: image.created, size: '5GB' })),
     { repository: 'postgres', tag: '17', created: '2026-11-01 10:00:00 +0000 UTC', size: '1GB' },
   ] }));
   writeFileSync(join(directory, 'docker'), `#!${process.execPath}
@@ -58,7 +58,7 @@ process.exit(0);
 `);
   chmodSync(join(directory, 'docker'), 0o755);
   const run: ChildRun = (command, args, options = {}) => defaultChildRun(command, args, { ...options, env: { ...process.env, PATH: `${directory}:${process.env.PATH}` } });
-  const warm = () => (JSON.parse(readFileSync(state, 'utf8')).images as { repository: string; tag: string }[]).filter(i => i.repository === 'graphyard-warm').map(i => i.tag).sort();
+  const warm = () => (JSON.parse(readFileSync(state, 'utf8')).images as { repository: string; tag: string }[]).filter(i => i.repository === 'mainworks-warm').map(i => i.tag).sort();
   return { run, warm };
 }
 
@@ -72,20 +72,20 @@ test('integration:prune-local-warm-images — the leftovers sweep keeps the curr
   const roots = { temporary: [], checkouts: [], verification: [], warmInUse };
   const removed = await reclaimJobLeftovers(docker.run, roots);
   assert.deepEqual(docker.warm(), [`${old[0]}-${lock(1)}`, `${old[1]}-${lock(2)}`, running, `${current}-${lock(3)}`].sort(), 'only the kept warm images stay');
-  assert.deepEqual([...removed].sort(), [`image graphyard-warm:${old[2]}-${lock(4)}`, `image graphyard-warm:${old[4]}-${lock(5)}`].sort());
+  assert.deepEqual([...removed].sort(), [`image mainworks-warm:${old[2]}-${lock(4)}`, `image mainworks-warm:${old[4]}-${lock(5)}`].sort());
   assert.deepEqual(readdirSync(warmInUse), [`${running}.${process.pid}.a1b2c3d4`], 'the gone process\'s marker is dropped');
   // A second sweep, the trial ended: its warm image goes too; nothing else does.
   rmSync(join(warmInUse, `${running}.${process.pid}.a1b2c3d4`));
-  assert.deepEqual([...await reclaimJobLeftovers(docker.run, roots)], [`image graphyard-warm:${running}`]);
+  assert.deepEqual([...await reclaimJobLeftovers(docker.run, roots)], [`image mainworks-warm:${running}`]);
   assert.deepEqual(docker.warm(), [`${old[0]}-${lock(1)}`, `${old[1]}-${lock(2)}`, `${current}-${lock(3)}`].sort());
 });
 
-test('e2e:prune-local-warm-images — one loop reclaim leaves only the kept warm images and master status diskHeadroom shows the graphyard-warm total drop', async () => {
+test('e2e:prune-local-warm-images — one loop reclaim leaves only the kept warm images and master status diskHeadroom shows the mainworks-warm total drop', async () => {
   const docker = await stubDocker();
   const { root } = await gitRepo({ label: 'warm-images-root' });
   const credentialFile = join(await temporaryDirectory('warm-images-credentials'), 'coordinator.token');
   writeFileSync(credentialFile, 'coordinator-token-'.padEnd(40, 'x'), { mode: 0o600 });
-  const config = loopConfig({ url: 'http://127.0.0.1:5', credentialFile, cliPath: fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url)), repository: 'owner/warm-images', hostId: 'coord-a', masterAgentName: 'graphyard-master-warm-images', run: { diskFloorGb: 30, worktreeRoot: await temporaryDirectory('warm-images-wt-root') }, githubAppId: undefined }) as MasterConfig;
+  const config = loopConfig({ url: 'http://127.0.0.1:5', credentialFile, cliPath: fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url)), repository: 'owner/warm-images', hostId: 'coord-a', masterAgentName: 'mainworks-master-warm-images', run: { diskFloorGb: 30, worktreeRoot: await temporaryDirectory('warm-images-wt-root') }, githubAppId: undefined }) as MasterConfig;
   const warmInUse = await temporaryDirectory('warm-images-in-use');
   let clock = Date.parse('2030-05-01T00:00:00Z'), sweep = false;
   const effects = loopEffects({
@@ -98,7 +98,7 @@ test('e2e:prune-local-warm-images — one loop reclaim leaves only the kept warm
     reclaimJobLeftovers: async () => sweep ? reclaimJobLeftovers(docker.run, { temporary: [], checkouts: [], verification: [], warmInUse }) : [],
   });
   const warmTotal = async () => ((await masterStatusReport(root, config, async () => { throw new TypeError('fetch failed'); }, async () => '')).diskHeadroom as { top: { kind: string; bytes: number }[] })
-    .top.find(entry => entry.kind === 'images: graphyard-warm')?.bytes ?? 0;
+    .top.find(entry => entry.kind === 'images: mainworks-warm')?.bytes ?? 0;
 
   const state = emptyDaemonState(config);
   await runCycle(config, state, effects, () => clock);
@@ -108,5 +108,5 @@ test('e2e:prune-local-warm-images — one loop reclaim leaves only the kept warm
   sweep = true;
   await runCycle(config, state, effects, () => clock);
   assert.deepEqual(docker.warm(), [`${old[0]}-${lock(1)}`, `${old[1]}-${lock(2)}`, `${current}-${lock(3)}`].sort(), 'one reclaim leaves only the kept warm images');
-  assert.equal(await warmTotal(), 15 * GB, 'master status shows the graphyard-warm total drop');
+  assert.equal(await warmTotal(), 15 * GB, 'master status shows the mainworks-warm total drop');
 });

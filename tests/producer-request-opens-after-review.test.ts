@@ -16,7 +16,7 @@ const sha40 = (label: string) => label.replace(/[^a-f0-9]/g, '0').padEnd(40, 'a'
 const H = sha40('42434f58bcea'), B = sha40('297b4fb502c3');
 
 const operator: Principal = { id: 'operator', role: 'admin', sessionKind: 'human' };
-const worker: Principal = { id: 'graphyard-claude-2', role: 'worker' };
+const worker: Principal = { id: 'mainworks-claude-2', role: 'worker' };
 
 let store: Store, engine: Engine;
 let pr = 5155;

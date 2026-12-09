@@ -35,9 +35,9 @@ useTestStore('release_stage_pointers', { credentials: principals.map(principal =
 test('integration:release-stage-pointers — off it deploys as today; on, verified commits reach test only, live takes the approved test commit, moves are the control plane\'s alone, forward on main, and a mismatch is one fault', async () => {
   const stages = await temporaryDirectory('release-stage-app');
   // Each deploy command records what it deployed, and the stage's app then answers that commit at /version.
-  const command = (stage: string) => `echo "${stage} $GRAPHYARD_CANDIDATE_SHA" >> "$STAGES/log"; [ -f "$STAGES/freeze-${stage}" ] || echo "$GRAPHYARD_CANDIDATE_SHA" > "$STAGES/${stage}"`;
+  const command = (stage: string) => `echo "${stage} $MAINWORKS_CANDIDATE_SHA" >> "$STAGES/log"; [ -f "$STAGES/freeze-${stage}" ] || echo "$MAINWORKS_CANDIDATE_SHA" > "$STAGES/${stage}"`;
   const repo = await gitRepo({ label: 'release-stage-repo', origin: true,
-    files: { 'graphyard.json': JSON.stringify({ delivery: { deploy: { adapter: 'command', uat: command('uat'), production: command('production') } } }) } });
+    files: { 'mainworks.json': JSON.stringify({ delivery: { deploy: { adapter: 'command', uat: command('uat'), production: command('production') } } }) } });
   const install = await temporaryDirectory('release-stage-install');
   await writeFile(deployEnvFile(install), `STAGES=${stages}\n`); await chmod(deployEnvFile(install), 0o600);
   engine.gitRunner = gitRunnerFor(repo.root);

@@ -19,7 +19,7 @@ import type { Work } from '../src/model.js';
 // Every ending read the same, so none of this showed in the flow. The replays below run each fixed cause through
 // the real dispatch, `watch` supervisor and control plane on a real temporary Postgres.
 const proof = 'e2e:attempt-ending-names-cause';
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const expired = 'Failed to authenticate: OAuth session expired and could not be refreshed';
 const admin = { id: 'fixture-admin', role: 'admin' as const };
 

@@ -34,12 +34,12 @@ const claimed = () => lifecycle(engine, operator, { type: 'chore', title: `Recei
 test('unit:receipt-replay-within-window — a replayed command inside the window answers the result it accepted, and a reused key with different input still refuses', async () => {
   const w = await claimed();
   const key = randomUUID();
-  const first = await engine.execute(worker, 'workspace', w.id, { epoch: 1, host: 'test', path: `/tmp/receipts-${serial}`, branch: `graphyard/receipts-${serial}` }, key);
+  const first = await engine.execute(worker, 'workspace', w.id, { epoch: 1, host: 'test', path: `/tmp/receipts-${serial}`, branch: `mainworks/receipts-${serial}` }, key);
   await age(worker.id, key, receiptReplayWindowMs - 60_000);
   assert.equal(await pruneReceipts(store.pool), 0, 'nothing inside the window is pruned');
-  const replayed = await engine.execute(worker, 'workspace', w.id, { epoch: 1, host: 'test', path: `/tmp/receipts-${serial}`, branch: `graphyard/receipts-${serial}` }, key);
+  const replayed = await engine.execute(worker, 'workspace', w.id, { epoch: 1, host: 'test', path: `/tmp/receipts-${serial}`, branch: `mainworks/receipts-${serial}` }, key);
   assert.deepEqual(replayed, JSON.parse(JSON.stringify(first)), 'the replay is the accepted result');
-  await assert.rejects(engine.execute(worker, 'workspace', w.id, { epoch: 1, host: 'test', path: '/tmp/elsewhere', branch: 'graphyard/elsewhere' }, key), /Idempotency key reused with different input/);
+  await assert.rejects(engine.execute(worker, 'workspace', w.id, { epoch: 1, host: 'test', path: '/tmp/elsewhere', branch: 'mainworks/elsewhere' }, key), /Idempotency key reused with different input/);
 });
 
 test('unit:heartbeat-receipt-compact — a renewal answers the whole document once, stores only the lease, and its replay satisfies the supervisor', async () => {
@@ -93,7 +93,7 @@ test('unit:receipts-pruned-after-one-day — receipts are kept one day: the serv
   assert.match(main, /receiptPruneIntervalMs\) \{[^\n]*pruneReceipts\(store\.pool\)/);
   const w = await claimed();
   const inside = randomUUID(), past = randomUUID();
-  const input = { epoch: 1, host: 'test', path: `/tmp/receipts-${serial}`, branch: `graphyard/receipts-${serial}` };
+  const input = { epoch: 1, host: 'test', path: `/tmp/receipts-${serial}`, branch: `mainworks/receipts-${serial}` };
   const first = await engine.execute(worker, 'workspace', w.id, input, inside);
   await engine.execute(worker, 'heartbeat', w.id, { epoch: 1 }, past);
   await age(worker.id, inside, receiptReplayWindowMs - 5 * 60_000);

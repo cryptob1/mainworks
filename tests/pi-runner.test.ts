@@ -13,7 +13,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { piHome, writePiScenarioStub } from './helpers/pi-fixture.js';
 
 // A tool and payload of the test's own: the runner validates whatever schema its caller hands it.
-const testTool = 'graphyard_decompose';
+const testTool = 'mainworks_decompose';
 const testPayloadSchema = z.object({ reason: z.string().min(1), children: z.array(z.unknown()) }).strict();
 // Time-bomb allowance (GY-1694): the 2030-01-01 strings only stamp a session line and a runRecord's startedAt/endedAt, which nothing compares with a clock; Date.now() measures how long the hung process took to stop.
 
@@ -21,7 +21,7 @@ const testPayloadSchema = z.object({ reason: z.string().min(1), children: z.arra
 // process that prints recorded Pi JSONL (the records `pi --mode json` emits) and then exits,
 // hangs, or exits non-zero, and records the command line and environment it was started with.
 
-const decompose = (details: unknown, isError = false) => ({ line: { type: 'tool_execution_end', toolCallId: 'call-1', toolName: testTool, result: { content: [{ type: 'text', text: isError ? 'graphyard_decompose was not recorded: input.children is required' : 'recorded' }], details }, isError } });
+const decompose = (details: unknown, isError = false) => ({ line: { type: 'tool_execution_end', toolCallId: 'call-1', toolName: testTool, result: { content: [{ type: 'text', text: isError ? 'mainworks_decompose was not recorded: input.children is required' : 'recorded' }], details }, isError } });
 const recorded = [
   { line: { type: 'session', version: 3, id: 'session-1', timestamp: '2030-01-01T00:00:00Z', cwd: '/w' } },
   { line: { type: 'agent_start' } },
@@ -36,7 +36,7 @@ async function fixture() {
   const script = await writePiScenarioStub(directory);
   let count = 0;
   const scenario = async (steps: unknown[]) => { const file = join(directory, `scenario-${++count}.json`), argsFile = join(directory, `args-${count}.json`); await writeFile(file, JSON.stringify({ steps, argsFile })); return { file, argsFile }; };
-  const runner = (file: string, exitGraceMs = 2_000) => piRunner({ command: process.execPath, commandArgs: [script, file], model: 'zai/glm-5.3-flash', extension: '/extensions/graphyard.ts', exitGraceMs });
+  const runner = (file: string, exitGraceMs = 2_000) => piRunner({ command: process.execPath, commandArgs: [script, file], model: 'zai/glm-5.3-flash', extension: '/extensions/mainworks.ts', exitGraceMs });
   const options = { cwd: directory, tool: testTool, validate: (payload: unknown) => testPayloadSchema.parse(payload), timeoutMs: 5_000 };
   return { directory, scenario, runner, options };
 }
@@ -62,7 +62,7 @@ test('unit:runner-pi-events a Pi run streams typed events and resolves to the va
   // The launch: pi in JSON mode in the given worktree, the given model and extension, the
   // environment wrapper's own variables passed through, stdin not a terminal.
   const launched = JSON.parse(await readFile(argsFile, 'utf8'));
-  assert.deepEqual(launched.args, piArgs('Judge decision-1', { model: 'zai/glm-5.3-flash', extension: '/extensions/graphyard.ts' }));
+  assert.deepEqual(launched.args, piArgs('Judge decision-1', { model: 'zai/glm-5.3-flash', extension: '/extensions/mainworks.ts' }));
   assert.deepEqual(launched.args.slice(0, 2), ['--mode', 'json']);
   assert.equal(launched.cwd, directory);
   assert.equal(launched.stdinTTY, false);
@@ -129,8 +129,8 @@ test('unit:runner-pi-events cancel stops the run and resolves it as cancelled; t
   const result = await run.result();
   assert.deepEqual(!result.ok && result.failure, { reason: 'cancelled', detail: 'the request was withdrawn' });
   const launched = JSON.parse(await readFile(argsFile, 'utf8'));
-  assert.deepEqual(launched.env.filter((name: string) => /^(GRAPHYARD_|HERDR_)/.test(name)), [], 'no inherited Mainworks or Herdr variable');
-  assert.deepEqual(Object.keys(runEnvironment({ GRAPHYARD_TOKEN_FILE: '/x', HERDR_PANE: 'p', PATH: '/bin' }, { GRAPHYARD_URL: 'u' })).sort(), ['GRAPHYARD_URL', 'PATH']);
+  assert.deepEqual(launched.env.filter((name: string) => /^(MAINWORKS_|HERDR_)/.test(name)), [], 'no inherited Mainworks or Herdr variable');
+  assert.deepEqual(Object.keys(runEnvironment({ MAINWORKS_TOKEN_FILE: '/x', HERDR_PANE: 'p', PATH: '/bin' }, { MAINWORKS_URL: 'u' })).sort(), ['MAINWORKS_URL', 'PATH']);
 });
 
 // GY-3034 AC-1, proof unit:pi-runner: pi launches and reports usage through its runtime

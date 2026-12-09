@@ -125,7 +125,7 @@ test(`${proof} — host B dispatches local and build-machine sessions borrowing 
     const fakeCli = join(dir, 'fake-cli.mjs');
     await writeFile(fakeCli, '#!/usr/bin/env node\n', { mode: 0o755 });
 
-    await mkdir(join(repo.root, '.graphyard'), { recursive: true, mode: 0o700 });
+    await mkdir(join(repo.root, '.mainworks'), { recursive: true, mode: 0o700 });
     const workerProfile: WorkerProfile = {
       name: 'worker-1',
       agentName: 'worker-1',
@@ -136,7 +136,7 @@ test(`${proof} — host B dispatches local and build-machine sessions borrowing 
       agentArgs: [],
       environment: {},
     };
-    await writeFile(join(repo.root, '.graphyard', 'master.json'), JSON.stringify({
+    await writeFile(join(repo.root, '.mainworks', 'master.json'), JSON.stringify({
       version: 1,
       url: plane.url,
       hostId: 'host-b',
@@ -159,7 +159,7 @@ test(`${proof} — host B dispatches local and build-machine sessions borrowing 
     await dispatchWork(repo.root, work, workerProfile, {
       probe: { cacheMs: 0 },
       remoteHost: async () => null,
-      prepare: async () => ({ epoch: 1, path: repo.root, branch: 'graphyard/gy-9901-1', base: baseHead }),
+      prepare: async () => ({ epoch: 1, path: repo.root, branch: 'mainworks/gy-9901-1', base: baseHead }),
       release: async () => {},
       headless: async (_command, args) => {
         capturedLocalArgs = args;
@@ -203,7 +203,7 @@ test(`${proof} — host B dispatches local and build-machine sessions borrowing 
     await dispatchWork(repo.root, work, workerProfile, {
       probe: { cacheMs: 0 },
       remoteHost: async () => 'gy-compute@builder-1',
-      prepare: async () => ({ epoch: 2, path: repo.root, branch: 'graphyard/gy-9901-2', base: baseHead }),
+      prepare: async () => ({ epoch: 2, path: repo.root, branch: 'mainworks/gy-9901-2', base: baseHead }),
       release: async () => {},
       headless: async (_command, args) => {
         capturedRemoteArgs = args;
@@ -227,7 +227,7 @@ test(`${proof} — host B dispatches local and build-machine sessions borrowing 
     await dispatchWork(repo.root, work, workerProfile, {
       probe: { cacheMs: 0 },
       remoteHost: async () => 'gy-compute@builder-1',
-      prepare: async () => ({ epoch: 3, path: repo.root, branch: 'graphyard/gy-9901-3', base: baseHead }),
+      prepare: async () => ({ epoch: 3, path: repo.root, branch: 'mainworks/gy-9901-3', base: baseHead }),
       release: async () => {},
       headless: async (_command, args) => { capturedRemoteArgs = args; return 'done'; },
     });
@@ -385,7 +385,7 @@ writeFileSync(join(home, '.credentials.json'), ${JSON.stringify(v2)});
       directory: dir, root: dir, prompt: 'resume work', session: 'gone', freshPrompt: 'start work',
       supervisor: [], timeoutMs: 30_000, startupMs: 30_000,
       loginHome: { url: loginHome.url, host: 'host-a', tokenFile, account: 'claude-a', home,
-        homeVariable: 'CLAUDE_CONFIG_DIR', sessionId: 'rework', holder: 'host-b', cliPath: resolve('bin/graphyard.mjs') },
+        homeVariable: 'CLAUDE_CONFIG_DIR', sessionId: 'rework', holder: 'host-b', cliPath: resolve('bin/mainworks.mjs') },
       exec: async (command, args, options) => {
         try {
           const execute = promisify(execFile);

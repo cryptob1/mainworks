@@ -133,7 +133,7 @@ const defaultPlannerOutput = (pass: number) =>
 export async function plannerCycleFixture(options: PlannerCycleOptions = {}) {
   const label = options.label ?? 'planner-fixture';
   const directory = options.directory ?? (await temporaryDirectory(label));
-  await mkdir(join(directory, '.graphyard'), { recursive: true });
+  await mkdir(join(directory, '.mainworks'), { recursive: true });
   const start = options.start ?? DEFAULT_START;
   const hostId = options.hostId ?? 'planner-host';
   const config =

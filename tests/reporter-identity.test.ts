@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
@@ -23,11 +24,11 @@ import { apiOk } from './helpers/api.js';
 // GY-3344: a reporter identity lets another install's Master file items and message this install's
 // Master, and nothing else. The real control plane on a temporary Postgres, driven by the real CLI
 // from a directory that is not a checkout, holding only a URL and a token file.
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
 const operator: Principal = { id: 'operator', role: 'admin', sessionKind: 'human' };
 const reporter: Principal = { id: 'huck-master', role: 'reporter' };
 const token = (principal: Principal) => `${principal.id}-token-${'x'.repeat(32)}`;
-const cli = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const cli = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const exec = promisify(execFile);
 const criteria = [{ id: 'AC-1', text: 'Huck reports a Mainworks fault', proofs: ['e2e:reporter-filed'] }];
 let store: Store, url = '';
@@ -39,8 +40,8 @@ test('e2e:reporter-identity — a reporter files an item and messages the Master
   // This install's coordinator checkout, for master status — set up concurrently with the reporter's
   // first real CLI call since `create` only needs the server URL and the reporter's own directory.
   const coordinatorReady = (async () => {
-    await mkdir(join(process.cwd(), '.graphyard'), { recursive: true });
-    const scratch = await temporaryDirectory('reporter-identity', join(process.cwd(), '.graphyard'));
+    await mkdir(join(process.cwd(), '.mainworks'), { recursive: true });
+    const scratch = await temporaryDirectory('reporter-identity', join(process.cwd(), '.mainworks'));
     const [root, credentialDirectory, worktreeRoot] = await Promise.all([
       temporaryDirectory('coordinator', scratch),
       temporaryDirectory('credentials', scratch),
@@ -69,7 +70,7 @@ test('e2e:reporter-identity — a reporter files an item and messages the Master
   assert.throws(() => execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: home, stdio: 'ignore', env: { PATH: process.env.PATH, GIT_CEILING_DIRECTORIES: dirname(home) } }), 'the reporter directory is not a checkout');
   // GY-3649: the host's git trust (GIT_CONFIG_* on a shard) rides along; it is the host's own
   // configuration, not anything of this install, and without it the CLI cannot read its release.
-  const env = { PATH: process.env.PATH, HOME: home, TMPDIR: process.env.TMPDIR ?? '/tmp', NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE ?? join(tmpdir(), 'node-compile-cache'), GIT_CEILING_DIRECTORIES: dirname(home), GRAPHYARD_URL: url, GRAPHYARD_TOKEN_FILE: tokenFile, ...hostGitTrust() };
+  const env = { PATH: process.env.PATH, HOME: home, TMPDIR: process.env.TMPDIR ?? '/tmp', NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE ?? join(tmpdir(), 'node-compile-cache'), GIT_CEILING_DIRECTORIES: dirname(home), MAINWORKS_URL: url, MAINWORKS_TOKEN_FILE: tokenFile, ...hostGitTrust() };
   const mainworksSubprocess = async (...args: string[]) => JSON.parse((await exec(process.execPath, [cli, ...args], { cwd: home, env })).stdout);
   // Keep one real CLI subprocess path above (`create`), and run the remaining reporter commands and
   // refusal checks through the real CLI entrypoint in-process from the same non-checkout directory.
@@ -82,9 +83,9 @@ test('e2e:reporter-identity — a reporter files an item and messages the Master
     try {
       await withEnv({
         GIT_CEILING_DIRECTORIES: dirname(home),
-        GRAPHYARD_URL: url, GRAPHYARD_TOKEN_FILE: tokenFile,
-        GRAPHYARD_TOKEN: undefined, GRAPHYARD_REPOSITORY_ROOT: undefined,
-        MAINWORKS_URL: undefined, MAINWORKS_TOKEN: undefined, MAINWORKS_TOKEN_FILE: undefined, MAINWORKS_REPOSITORY_ROOT: undefined,
+        MAINWORKS_URL: url, MAINWORKS_TOKEN_FILE: tokenFile,
+        MAINWORKS_TOKEN: undefined, MAINWORKS_REPOSITORY_ROOT: undefined,
+        [legacyPrefix + "_URL"]: undefined, [legacyPrefix + "_TOKEN"]: undefined, [legacyPrefix + "_TOKEN_FILE"]: undefined, [legacyPrefix + "_REPOSITORY_ROOT"]: undefined,
       }, () => cliMain(args));
       return lines.join('\n');
     } finally {
@@ -125,7 +126,7 @@ test('e2e:reporter-identity — a reporter files an item and messages the Master
   assert.equal((await mainworks('status', created.key)).stage, 'backlog');
   const [message] = (await mainworks('messages')).messages;
   assert.equal(message.text, `Please look at ${created.key} soon`);
-  assert.equal(message.replies[0].by, 'graphyard-master');
+  assert.equal(message.replies[0].by, 'mainworks-master');
   assert.equal(message.replies[0].text, 'Queued; the loop releases it next');
 
   // An unanswered message no exchange can push out of the window: one hundred answered messages
@@ -133,7 +134,7 @@ test('e2e:reporter-identity — a reporter files an item and messages the Master
   // the list and come back), and the reporter still reads it back, first.
   const later = await mainworks('message', 'Anything new on the image?');
   await store.pool.query(`INSERT INTO events(work_id,actor,kind,payload) SELECT NULL,'huck-master','master.message', json_build_object('text','filled '||n,'thread','filled'||n) FROM generate_series(1,100) n`);
-  await store.pool.query(`INSERT INTO events(work_id,actor,kind,payload) SELECT NULL,'graphyard-master','master.reply', json_build_object('message', m.seq, 'text','done') FROM events m WHERE m.kind='master.message' AND m.payload->>'thread' LIKE 'filled%'`);
+  await store.pool.query(`INSERT INTO events(work_id,actor,kind,payload) SELECT NULL,'mainworks-master','master.reply', json_build_object('message', m.seq, 'text','done') FROM events m WHERE m.kind='master.message' AND m.payload->>'thread' LIKE 'filled%'`);
   const stillRaised = (await masterStatus()).filter(line => line.subject.includes('huck-master'));
   assert.equal(stillRaised.length, 1, JSON.stringify(stillRaised));
   assert.equal(stillRaised[0].subject, `message ${later.id} from huck-master`);

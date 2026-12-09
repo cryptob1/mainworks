@@ -46,7 +46,7 @@ function blockedItem(fields: Partial<Work> = {}): Work {
 
 async function fixture(visible = true) {
   const directory = await temporaryDirectory('blocker-escalates');
-  const config = loopConfig({ credentialFile: join(directory, 'coordinator.token'), cliPath: '/bin/graphyard', hostId: 'test-host', masterAgentName: 'master', run: { masterHeartbeatMinutes: 240 } });
+  const config = loopConfig({ credentialFile: join(directory, 'coordinator.token'), cliPath: '/bin/mainworks', hostId: 'test-host', masterAgentName: 'master', run: { masterHeartbeatMinutes: 240 } });
   const prompts: string[] = [];
   let work = [blockedItem()], now = start;
   const effects = loopEffects({ herdr: undefined,

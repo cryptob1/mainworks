@@ -53,12 +53,12 @@ useTestStore('submit-head', { repository }, async ctx => {
   git(checkout, 'push', '-q', 'origin', 'main');
   baseTip = git(checkout, 'rev-parse', 'refs/remotes/origin/main');
   // The worker's branch is a linked worktree of the checkout: its commits land in the shared object store, nothing is pushed.
-  const worktree = join(checkout, '.graphyard', 'worktrees', 'GY-1-1');
-  git(checkout, 'worktree', 'add', '-q', '-b', 'graphyard/gy-1-1', worktree);
+  const worktree = join(checkout, '.mainworks', 'worktrees', 'GY-1-1');
+  git(checkout, 'worktree', 'add', '-q', '-b', 'mainworks/gy-1-1', worktree);
   head = await commit(worktree, 'src/app.ts', 'export const app = 2;\n', 'change');
   // A head branched before the base tip moved: it does not contain the tip.
-  const stale = join(checkout, '.graphyard', 'worktrees', 'GY-2-1');
-  git(checkout, 'worktree', 'add', '-q', '-b', 'graphyard/gy-2-1', stale, first);
+  const stale = join(checkout, '.mainworks', 'worktrees', 'GY-2-1');
+  git(checkout, 'worktree', 'add', '-q', '-b', 'mainworks/gy-2-1', stale, first);
   staleHead = await commit(stale, 'src/other.ts', 'export const other = 1;\n', 'stale');
 
   ({ store, engine } = ctx);
@@ -66,7 +66,7 @@ useTestStore('submit-head', { repository }, async ctx => {
 });
 
 /** An item claimed by the worker with its workspace registered on `branch`, ready to submit. */
-const assigned = (n: number, branch = `graphyard/gy-${n}-1`) => lifecycle(engine, operator, { type: 'chore',  title: `Head submission ${n}`, criteria: [{ id: 'AC-1', text: 'Behaves', proofs: ['integration:claim-safety', 'e2e:fixture'] }] }, { claim: worker, pull: true, workspace: { host: 'test', path: `/tmp/head-${n}`, branch } });
+const assigned = (n: number, branch = `mainworks/gy-${n}-1`) => lifecycle(engine, operator, { type: 'chore',  title: `Head submission ${n}`, criteria: [{ id: 'AC-1', text: 'Behaves', proofs: ['integration:claim-safety', 'e2e:fixture'] }] }, { claim: worker, pull: true, workspace: { host: 'test', path: `/tmp/head-${n}`, branch } });
 const numbers = async () => (await store.pool.query('SELECT number::int AS number, work_id, head FROM change_numbers ORDER BY number')).rows as { number: number; work_id: string; head: string }[];
 
 test('unit:submit-head — submit takes exactly one of pr or head; the merger is the control plane whatever old `github` history the ledger holds, nothing can set it, and a head is submitted, ending the lease', async () => {
@@ -75,7 +75,7 @@ test('unit:submit-head — submit takes exactly one of pr or head; the merger is
   assert.ok(!operatorAgentRoutes.routes.some(route => matchRoute(route, 'POST', '/api/merger')), 'no route can set a merger');
   const read = operatorAgentRoutes.routes.find(route => matchRoute(route, 'GET', '/api/merger'))!;
   assert.equal((await read.handle({} as never, []) as { mode: string }).mode, 'control-plane', 'GET /api/merger reads the control plane whatever the ledger holds');
-  const w = await assigned(1, 'graphyard/gy-1-1');
+  const w = await assigned(1, 'mainworks/gy-1-1');
   await assert.rejects(engine.execute(worker, 'submit', w.id, { epoch: 1 }, randomUUID()), /exactly one of pr \(a pull request number\) or head \(a 40-hex commit\)/);
   await assert.rejects(engine.execute(worker, 'submit', w.id, { epoch: 1, pr: 7, head }, randomUUID()), /exactly one of pr/);
   await assert.rejects(engine.execute(worker, 'submit', w.id, { epoch: 1, head: 'not-a-sha' }, randomUUID()), /head/);
@@ -103,11 +103,11 @@ test('unit:submit-head — a recorded renewal fault lets complete observe and su
 });
 
 test('integration:change-number-allocated-once — a head submission allocates one change number per (work, head), sets candidate and submission from it, ends the lease in the same transaction, replays from its receipt and refuses a head the object store lacks naming the branch ref', async () => {
-  const w = await assigned(3, 'graphyard/gy-3-1');
+  const w = await assigned(3, 'mainworks/gy-3-1');
   const before = (await numbers()).length;
   await assert.rejects(engine.execute(worker, 'submit', w.id, { epoch: 1, head: 'f'.repeat(40) }, randomUUID()), (error: any) => {
-    assert.equal(error.message, absentHeadRefusal('f'.repeat(40), 'graphyard/gy-3-1'));
-    assert.match(error.message, /refs\/heads\/graphyard\/gy-3-1 should hold it/); assert.equal(error.status, 422); return true;
+    assert.equal(error.message, absentHeadRefusal('f'.repeat(40), 'mainworks/gy-3-1'));
+    assert.match(error.message, /refs\/heads\/mainworks\/gy-3-1 should hold it/); assert.equal(error.status, 422); return true;
   });
   assert.equal((await numbers()).length, before, 'an absent head allocates nothing');
   const key = randomUUID();
@@ -117,7 +117,7 @@ test('integration:change-number-allocated-once — a head submission allocates o
   assert.equal(own.length, 1); assert.equal(own[0].head, head);
   const number = own[0].number;
   assert.ok(number > 0 && rows.every(row => row.work_id === w.id || row.number !== number), 'the number is the item\'s own, from the shared sequence');
-  assert.deepEqual(submitted.candidate, { sha: head, baseSha: baseTip, pr: number, branch: 'graphyard/gy-3-1', author: worker.id });
+  assert.deepEqual(submitted.candidate, { sha: head, baseSha: baseTip, pr: number, branch: 'mainworks/gy-3-1', author: worker.id });
   assert.deepEqual(submitted.submission, { epoch: 1, pr: number });
   assert.equal(submitted.lease, null, 'the lease ends in the submit transaction');
   assert.equal(submitted.epoch, 1);
@@ -137,9 +137,9 @@ test('integration:change-number-allocated-once — a head submission allocates o
 test('unit:local-observation-fields — observeHead builds the control-plane observation from git alone: source, candidate, files and scopeFiles from the raw and numstat diffs against refs/remotes/origin/BASE, baseTip and its containment, and the inert GitHub fields; an absent head refuses naming the branch ref', async () => {
   const runner = gitRunnerFor(checkout);
   const at = new Date('2026-10-08T12:00:00.000Z');
-  const observation = await observeHead(runner, { head, base: 'main', branch: 'graphyard/gy-1-1', author: 'implementer', at });
+  const observation = await observeHead(runner, { head, base: 'main', branch: 'mainworks/gy-1-1', author: 'implementer', at });
   assert.equal(observation.source, 'control-plane');
-  assert.deepEqual(observation.candidate, { sha: head, baseSha: baseTip, pr: 0, branch: 'graphyard/gy-1-1', author: 'implementer' });
+  assert.deepEqual(observation.candidate, { sha: head, baseSha: baseTip, pr: 0, branch: 'mainworks/gy-1-1', author: 'implementer' });
   assert.deepEqual(observation.files, ['src/app.ts']);
   assert.equal(observation.scopeFiles!.length, 1);
   const file = observation.scopeFiles![0];
@@ -148,25 +148,25 @@ test('unit:local-observation-fields — observeHead builds the control-plane obs
   assert.equal(observation.baseTip, baseTip); assert.equal(observation.baseTipContained, true);
   assert.deepEqual([observation.protected, observation.checks, observation.reviews, observation.merged, observation.mergeSha, observation.mergeable, observation.at], [false, [], [], false, null, true, at.toISOString()]);
   assert.equal(observation.prState, undefined); assert.equal(observation.draft, undefined);
-  const stale = await observeHead(runner, { head: staleHead, base: 'main', branch: 'graphyard/gy-2-1', author: 'implementer' });
+  const stale = await observeHead(runner, { head: staleHead, base: 'main', branch: 'mainworks/gy-2-1', author: 'implementer' });
   assert.equal(stale.baseTipContained, false, 'a head branched before the tip moved does not contain it');
   assert.equal(stale.candidate.baseSha, baseTip, 'the candidate is still bound to the base tip the diff was taken against');
   assert.ok(stale.files.includes('src/other.ts'));
-  await assert.rejects(observeHead(runner, { head: 'a'.repeat(40), base: 'main', branch: 'graphyard/gy-9-1', author: 'implementer' }), (error: any) => {
-    assert.equal(error.message, absentHeadRefusal('a'.repeat(40), 'graphyard/gy-9-1')); assert.match(error.message, /refs\/heads\/graphyard\/gy-9-1/); assert.equal(error.status, 422); return true;
+  await assert.rejects(observeHead(runner, { head: 'a'.repeat(40), base: 'main', branch: 'mainworks/gy-9-1', author: 'implementer' }), (error: any) => {
+    assert.equal(error.message, absentHeadRefusal('a'.repeat(40), 'mainworks/gy-9-1')); assert.match(error.message, /refs\/heads\/mainworks\/gy-9-1/); assert.equal(error.status, 422); return true;
   });
   // A runner whose git answers nothing useful refuses the same way, never with a raw git error.
   const silent: GitRunner = async () => ({ status: 128, stdout: '', stderr: 'fatal: not a git repository' });
-  await assert.rejects(observeHead(silent, { head, base: 'main', branch: 'graphyard/gy-1-1', author: 'implementer' }), new RegExp(absentHeadRefusal(head, 'graphyard/gy-1-1').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  await assert.rejects(observeHead(silent, { head, base: 'main', branch: 'mainworks/gy-1-1', author: 'implementer' }), new RegExp(absentHeadRefusal(head, 'mainworks/gy-1-1').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   const noBase: GitRunner = async args => args[0] === 'rev-parse' && args[3] === `${head}^{commit}` ? { status: 0, stdout: `${head}\n`, stderr: '' } : { status: 128, stdout: '', stderr: '' };
-  await assert.rejects(observeHead(noBase, { head, base: 'main', branch: 'graphyard/gy-1-1', author: 'implementer' }), /holds no refs\/remotes\/origin\/main/);
+  await assert.rejects(observeHead(noBase, { head, base: 'main', branch: 'mainworks/gy-1-1', author: 'implementer' }), /holds no refs\/remotes\/origin\/main/);
   // The checkout's own HEAD is never the base: with neither base ref present, a resolvable HEAD still refuses (GY-1675).
   const onlyHead: GitRunner = async args => args[0] === 'rev-parse' && (args[3] === `${head}^{commit}` || args[3] === 'HEAD') ? { status: 0, stdout: `${head}\n`, stderr: '' } : { status: 128, stdout: '', stderr: '' };
-  await assert.rejects(observeHead(onlyHead, { head, base: 'main', branch: 'graphyard/gy-1-1', author: 'implementer' }), (error: any) => /holds no refs\/remotes\/origin\/main or refs\/heads\/main/.test(error.message) && error.status === 503);
+  await assert.rejects(observeHead(onlyHead, { head, base: 'main', branch: 'mainworks/gy-1-1', author: 'implementer' }), (error: any) => /holds no refs\/remotes\/origin\/main or refs\/heads\/main/.test(error.message) && error.status === 503);
 });
 
 test('integration:submit-head-observed-locally — the submit transaction stores the control-plane observation as the candidate\'s, bound to the allocated number; the gates then wait on the merge writer, and a GitHub reading of the pull request bearing that number never replaces it', async () => {
-  const w = await assigned(4, 'graphyard/gy-4-1');
+  const w = await assigned(4, 'mainworks/gy-4-1');
   const submitted = await engine.execute(worker, 'submit', w.id, { epoch: 1, head }, randomUUID());
   const observation = submitted.observation!;
   assert.equal(observation.source, 'control-plane');
@@ -190,7 +190,7 @@ test('integration:submit-head-observed-locally — the submit transaction stores
 /** A submitted item as the gates read it, with the observation's `source` deciding which writer's facts they want. */
 function submittedWork(source: 'control-plane' | undefined, ledger: Work['mergeLedger'] = undefined, overrides: Partial<Observation> = {}): Work {
   const sha = 'a'.repeat(40), base = 'b'.repeat(40), at = '2026-10-08T12:00:00.000Z';
-  const candidate = { sha, baseSha: base, pr: 41, branch: 'graphyard/gy-41-1', author: 'implementer' };
+  const candidate = { sha, baseSha: base, pr: 41, branch: 'mainworks/gy-41-1', author: 'implementer' };
   const observation: Observation = { ...(source ? { source } : {}), candidate, checks: [], reviews: [], protected: source ? false : true, mergeable: source ? true : false, merged: false, mergeSha: null, baseTip: base, baseTipContained: true, files: ['src/a.ts'],
     scopeFiles: [{ path: 'src/a.ts', status: 'modified', sha: 'd'.repeat(40), baseSha: 'e'.repeat(40), additions: 1, deletions: 1, binary: false }], at, ...overrides };
   return workFixture({ key: 'GY-41', title: 'Gates', criteria: [{ id: 'AC-1', text: 'Behaves', proofs: ['unit:gates'] }], stage: 'test', revision: 3, createdAt: at, updatedAt: at, stageEnteredAt: at, epoch: 1,
@@ -251,7 +251,7 @@ test('unit:complete-head-cli — complete GY-N EPOCH --head [SHA] sends {epoch, 
   assert.throws(() => completionBody(['2', '123', '--bogus'], headOf), /bogus/);
   // The command: the worktree's HEAD is read from the repository root, the body is posted to submit, and the answer carries selfVerification.
   const calls: { path: string; body: unknown }[] = [], printed: any[] = [];
-  const worktree = join(checkout, '.graphyard', 'worktrees', 'GY-1-1');
+  const worktree = join(checkout, '.mainworks', 'worktrees', 'GY-1-1');
   const context = { args: ['1', '--head'], api: async (path: string, body: unknown) => {
     if (path !== 'status') calls.push({ path, body }); return { key: 'GY-1', submission: { epoch: 1, pr: 5 } };
   }, print: (value: unknown) => printed.push(value), repositoryRoot: () => worktree } as unknown as CliContext;
@@ -267,16 +267,16 @@ test('unit:sync-control-plane-no-fetch — sync reads mergeWriter from /api/stat
     const clone = join(root, 'clone'), other = join(root, 'other');
     const { origin } = await gitRepo({ root: clone, origin: true, files: { 'README.md': '# Fixture\n' } });
     const sharedTip = git(clone, 'rev-parse', 'refs/remotes/origin/main');
-    git(clone, 'checkout', '-q', '-b', 'graphyard/gy-9-1');
+    git(clone, 'checkout', '-q', '-b', 'mainworks/gy-9-1');
     await commit(clone, 'src/x.ts', 'export const x = 1;\n', 'work');
     await commit(clone, 'README.md', '# Fixture\n\nOut of scope.\n', 'stray');
     // Origin moves on; the clone's refs/remotes/origin/main (the shared ref) still names the old tip.
     git(root, 'clone', '-q', origin, other);
     const moved = await commit(other, 'docs/new.md', 'new\n', 'advance'); git(other, 'push', '-q', 'origin', 'main');
-    const work = { id: 'id-9', key: 'GY-9', workspaces: [{ epoch: 1, branch: 'graphyard/gy-9-1', host: 'h', path: clone, owner: 'implementer' }], lease: null };
+    const work = { id: 'id-9', key: 'GY-9', workspaces: [{ epoch: 1, branch: 'mainworks/gy-9-1', host: 'h', path: clone, owner: 'implementer' }], lease: null };
     const run = async (status: Record<string, unknown>, args: string[] = []) => {
       const printed: any[] = [];
-      await syncWork({ api: async (path: string) => { assert.equal(path, 'status'); return status; }, print: (value: unknown) => printed.push(value), base: 'http://graphyard.test', args } as unknown as CliContext, work);
+      await syncWork({ api: async (path: string) => { assert.equal(path, 'status'); return status; }, print: (value: unknown) => printed.push(value), base: 'http://mainworks.test', args } as unknown as CliContext, work);
       return printed[0];
     };
     process.chdir(clone);

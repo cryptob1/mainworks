@@ -9,7 +9,7 @@ export const MERGE_TOKEN_FILE = 'merge-writer.token';
 const askpass = `#!/bin/sh
 case "$1" in
   Username*) echo x-access-token ;;
-  *) cat "$GRAPHYARD_MERGE_TOKEN_FILE" ;;
+  *) cat "$MAINWORKS_MERGE_TOKEN_FILE" ;;
 esac
 `;
 

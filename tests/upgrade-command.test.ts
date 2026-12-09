@@ -13,21 +13,21 @@ const order = ['checks', 'backup', 'checkout', 'npm-ci', 'redeploy', 'restart', 
 const releaseSource = (generations: string[]) => `export const schemaGenerations: readonly (string | null)[] = [\n  ${generations.join(', ')},\n];\n`;
 type Entry = InstallRecord['principals'][number];
 const principal = (id: string, role: Entry['role'], extra: Partial<Entry> = {}): Entry => ({ id: `acme-app-${id}`, role, fingerprint: 'f'.repeat(12), ...extra });
-const record = { installId: 'acme-app', repository: 'acme/app', provider: 'compose', selfContained: false, baseBranch: 'main', service: 'graphyard', domain: null, deployment: null,
+const record = { installId: 'acme-app', repository: 'acme/app', provider: 'compose', selfContained: false, baseBranch: 'main', service: 'mainworks', domain: null, deployment: null,
   reviewPolicy: 'github', noGithubApp: false, principals: [principal('operator', 'admin'), principal('master', 'coordinator'), principal('worker-1', 'worker'), principal('dashboard', 'reader')] } as unknown as InstallRecord;
 
 function inputs(overrides: Partial<UpgradeInputs> = {}): UpgradeInputs {
-  return { cliRoot: '/opt/graphyard', repoRoot: '/work/app', current: { version: '2026.10.16', revision: 'a'.repeat(40), released: true },
+  return { cliRoot: '/opt/mainworks', repoRoot: '/work/app', current: { version: '2026.10.16', revision: 'a'.repeat(40), released: true },
     target: { version: '2026.10.17', revision: 'b'.repeat(40), schema: 4 }, databaseSchema: 4, install: record, url: 'https://gy.example',
-    backupFile: '/home/op/.config/graphyard/acme-app/backups/before-2026.10.17.json', cliChanges: [], ...overrides };
+    backupFile: '/home/op/.config/mainworks/acme-app/backups/before-2026.10.17.json', cliChanges: [], ...overrides };
 }
 
 test('unit:upgrade-command-plan — the plan lists the ordered steps without acting, and refuses a target older than the database\'s schema', async () => {
   const plan = upgradePlan(inputs());
   assert.deepEqual(plan.steps.map(step => step.id), order);
-  assert.match(plan.steps[2].command, /git -C "\/opt\/graphyard" checkout --detach b{40}/);
+  assert.match(plan.steps[2].command, /git -C "\/opt\/mainworks" checkout --detach b{40}/);
   assert.match(plan.steps[3].command, /^npm ci/);
-  assert.match(plan.steps[4].command, /install --repo acme\/app --provider compose --base-branch main --server-name graphyard --review-policy agent --workers 1 --image ghcr\.io\/cryptob1\/graphyard:2026\.10\.17 --source-root \/opt\/graphyard --plan && .*install --repo acme\/app .* --source-root \/opt\/graphyard --apply$/, 'the install preview runs before the apply, both building from the checkout the upgrade checked out (GY-2168)');
+  assert.match(plan.steps[4].command, /install --repo acme\/app --provider compose --base-branch main --server-name mainworks --review-policy agent --workers 1 --image ghcr\.io\/cryptob1\/mainworks:2026\.10\.17 --source-root \/opt\/mainworks --plan && .*install --repo acme\/app .* --source-root \/opt\/mainworks --apply$/, 'the install preview runs before the apply, both building from the checkout the upgrade checked out (GY-2168)');
   assert.match(plan.steps[5].command, /master restart$/);
   assert.match(plan.steps[6].command, /init --scan --url https:\/\/gy\.example && .*init --scan --apply --url https:\/\/gy\.example$/, 'the scan refreshes the stored proposal before it is applied');
   assert.equal(plan.rollback, 'mainworks upgrade --to 2026.10.16');

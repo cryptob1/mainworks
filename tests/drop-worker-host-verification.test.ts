@@ -34,14 +34,14 @@ for (const proof of ['integration:drop-worker-host-verification', 'e2e:drop-work
     const slots = join(root, 'slots');
     const port = await freePort();
     const { root: checkout } = await gitRepo({ root: join(root, 'checkout'), origin: true, files: {
-      '.gitignore': '.graphyard/\n',
+      '.gitignore': '.mainworks/\n',
       'package.json': JSON.stringify({ scripts: { build: 'node --eval 0', test: 'node --test --test-reporter=tap proof.cjs' } }),
       'proof.cjs': "const { test } = require('node:test'); test('unit:fixture', () => {});\n",
       'serve.cjs': `require('node:http').createServer((q, r) => r.end('ok')).listen(${port}, '127.0.0.1');`,
-      'graphyard.json': JSON.stringify({ e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'node serve.cjs', url: `http://127.0.0.1:${port}`, readySeconds: 1 } } }),
+      'mainworks.json': JSON.stringify({ e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'node serve.cjs', url: `http://127.0.0.1:${port}`, readySeconds: 1 } } }),
       'e2e/cases/fixture.json': JSON.stringify({ id: 'fixture', title: 'Fixture', target: 'any', required: false, steps: [{ kind: 'command', name: 'fixture', run: 'true' }] }),
     } });
-    const branch = 'graphyard/gy-1-1', worktree = join(root, 'worktree');
+    const branch = 'mainworks/gy-1-1', worktree = join(root, 'worktree');
     git(checkout, 'worktree', 'add', '-qb', branch, worktree);
     await mkdir(join(worktree, 'src', 'store'), { recursive: true });
     await writeFile(join(worktree, 'src', 'store', 'change.ts'), 'export const changed = true;\n');

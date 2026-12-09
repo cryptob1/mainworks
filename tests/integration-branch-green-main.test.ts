@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { legacyPrefix } from '../bin/legacy-names.mjs';
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { bootstrapGate, runGate } from '../src/batch-gate.js';
@@ -43,12 +44,12 @@ function baseFiles(integrationBranch?: string, deploy?: Record<string, unknown>)
     ...(deploy ? { mode: 'local', deploy } : {}),
   };
   return {
-    'graphyard.json': JSON.stringify({
+    'mainworks.json': JSON.stringify({
       featureMap: [],
       gate: { core: [] },
       ...(Object.keys(delivery).length ? { delivery } : {}),
     }),
-    '.gitignore': '.graphyard/\n',
+    '.gitignore': '.mainworks/\n',
     'e2e/cases/case-a.json': '{}',
     'e2e/cases/case-b.json': '{}',
     'src/shared.ts': 'export const value = 1;\n',
@@ -71,7 +72,7 @@ async function world(label: string, integrationBranch?: string, deploy?: Record<
       { type: 'bug', title: `Change ${name} (${label})`, criteria: [{ id: 'AC-1', text: `${name} works`, proofs: [`e2e:case-${name}`] }] },
       { claim: worker, submit: {} },
     );
-    git(checkout, 'checkout', '-qb', `graphyard/${created.key.toLowerCase()}-1`, fromSha);
+    git(checkout, 'checkout', '-qb', `mainworks/${created.key.toLowerCase()}-1`, fromSha);
     for (const [path, text] of Object.entries(files)) {
       await mkdir(dirname(join(checkout, path)), { recursive: true });
       await writeFile(join(checkout, path), text);
@@ -235,11 +236,11 @@ test('e2e:integration-branch-green-main — per-branch deploy targets run when i
     adapter: 'command',
     branches: {
       integration: {
-        command: 'echo "integration $MAINWORKS_CANDIDATE_SHA $GRAPHYARD_CANDIDATE_SHA $MAINWORKS_DEPLOY_BRANCH" >> ../branch-deploys.log',
+        command: `echo "integration $MAINWORKS_CANDIDATE_SHA $${legacyPrefix}_CANDIDATE_SHA $MAINWORKS_DEPLOY_BRANCH" >> ../branch-deploys.log`,
         url: 'https://staging.example.com',
       },
       main: {
-        command: 'echo "main $MAINWORKS_CANDIDATE_SHA $GRAPHYARD_CANDIDATE_SHA $MAINWORKS_DEPLOY_BRANCH" >> ../branch-deploys.log',
+        command: `echo "main $MAINWORKS_CANDIDATE_SHA $${legacyPrefix}_CANDIDATE_SHA $MAINWORKS_DEPLOY_BRANCH" >> ../branch-deploys.log`,
         url: 'https://app.example.com',
       },
     },
@@ -321,12 +322,12 @@ test('e2e:integration-branch-green-main — per-branch deploy targets run when i
   const compatRoot = await temporaryDirectory('deploy-compat-root');
   const compatInstall = await temporaryDirectory('deploy-compat-install');
   const sha = 'b'.repeat(40);
-  await writeFile(join(compatRoot, 'graphyard.json'), JSON.stringify({
+  await writeFile(join(compatRoot, 'mainworks.json'), JSON.stringify({
     delivery: {
       deploy: {
         adapter: 'command',
-        uat: 'echo "uat $GRAPHYARD_CANDIDATE_SHA $MAINWORKS_CANDIDATE_SHA" >> legacy.log',
-        production: 'echo "prod $GRAPHYARD_CANDIDATE_SHA" >> legacy.log',
+        uat: `echo "uat $${legacyPrefix}_CANDIDATE_SHA $MAINWORKS_CANDIDATE_SHA" >> legacy.log`,
+        production: `echo "prod $${legacyPrefix}_CANDIDATE_SHA" >> legacy.log`,
         branches: { integration: { command: 'echo "integration"', url: 'https://staging.example.com' } },
       },
     },

@@ -10,7 +10,7 @@ import { gitRepo } from './helpers/git-repo.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 const exec = promisify(execFile);
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 
 test('e2e:review-browser-tool — doctor names the missing review tool and its working install step', async () => {
   const root = await temporaryDirectory('review-browser-tool');
@@ -25,8 +25,8 @@ chmod 755 "$prefix/node_modules/.bin/agent-browser"
 `, { mode: 0o755 });
   const env = { ...process.env, HOME: root, XDG_DATA_HOME: join(root, 'data'), XDG_CONFIG_HOME: join(root, 'config'),
     PATH: [bin, ...(process.env.PATH ?? '').split(delimiter).filter(path => path && !existsSync(join(path, 'agent-browser')))].join(delimiter) };
-  for (const key of Object.keys(env)) if (key.startsWith('GRAPHYARD_')) delete env[key as keyof typeof env];
-  Object.assign(env, { GRAPHYARD_URL: 'http://127.0.0.1:9' });
+  for (const key of Object.keys(env)) if (key.startsWith('MAINWORKS_')) delete env[key as keyof typeof env];
+  Object.assign(env, { MAINWORKS_URL: 'http://127.0.0.1:9' });
   (await gitRepo({ root })).git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
   const doctor = async () => JSON.parse((await exec(process.execPath, [launcher, 'doctor'], { cwd: root, env })).stdout);
   const before = await doctor();
@@ -37,6 +37,6 @@ chmod 755 "$prefix/node_modules/.bin/agent-browser"
   await exec('sh', ['-c', before.browserTool.install], { cwd: root, env });
   const after = await doctor();
   assert.deepEqual(after.setupFromZero.lines.filter((line: string) => /^(PASS|FAIL) agent-browser:/.test(line)),
-    [`PASS agent-browser: product reviews use ${join(env.XDG_DATA_HOME, 'graphyard/tools/node_modules/.bin/agent-browser')}`]);
+    [`PASS agent-browser: product reviews use ${join(env.XDG_DATA_HOME, 'mainworks/tools/node_modules/.bin/agent-browser')}`]);
   assert.equal(after.browserTool.present, true);
 });

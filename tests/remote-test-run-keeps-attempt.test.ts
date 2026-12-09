@@ -72,12 +72,12 @@ while [ ! -e ${JSON.stringify(done)} ]; do sleep 0.05; done
   git(mainRepo, 'update-ref', 'refs/remotes/origin/main', head);
   // The attempt's worktree on the Lead, which the loop reads, and the build machine's own checkout, where the session runs.
   const worktree = join(dir, 'worktrees', 'GY-91-1');
-  git(mainRepo, 'worktree', 'add', '-q', '-b', 'graphyard/gy-91-1', worktree, head);
+  git(mainRepo, 'worktree', 'add', '-q', '-b', 'mainworks/gy-91-1', worktree, head);
   const remoteCheckout = join(dir, 'remote-run', 'repo');
   git(dir, 'clone', '-q', '--local', '--no-hardlinks', '--no-checkout', mainRepo, remoteCheckout);
   git(remoteCheckout, '-c', 'advice.detachedHead=false', 'checkout', '-q', '--detach', head);
 
-  const target = 'gy-compute@testhost', hostsFile = join(dir, 'hosts.json'), cli = join(dir, 'tools', 'graphyard.mjs');
+  const target = 'gy-compute@testhost', hostsFile = join(dir, 'hosts.json'), cli = join(dir, 'tools', 'mainworks.mjs');
   await mkdir(join(dir, 'tools'), { recursive: true });
   await writeFile(cli, 'process.exit(0);\n');
   await writeFile(hostsFile, JSON.stringify([{ target, sessions: 1, addedAt: new Date().toISOString() }]));
@@ -112,7 +112,7 @@ rl.on('close', () => { if (child) child.stdin.end(); });
   const filed = await ok(operator, 'POST', 'work', { why: 'w', simplest: 's', title: 'GY-91', type: 'chore', criteria: [{ id: 'AC-1', text: 'Works', proofs: ['e2e:fixture'] }] }) as Work;
   await ok(operator, 'POST', `work/${filed.id}/ready`, {});
   const claimed = await ok(worker, 'POST', `work/${filed.id}/claim`, {}) as Work;
-  await ok(worker, 'POST', `work/${filed.id}/workspace`, { epoch: claimed.epoch, host: 'loop-host', path: worktree, branch: 'graphyard/gy-91-1' });
+  await ok(worker, 'POST', `work/${filed.id}/workspace`, { epoch: claimed.epoch, host: 'loop-host', path: worktree, branch: 'mainworks/gy-91-1' });
   await ok(worker, 'POST', `work/${filed.id}/session`, { id: `${worker.id}:${claimed.epoch}`, kind: 'implementation', principal: worker.id, epoch: claimed.epoch, runtime: 'codex', host: 'loop-host', pane: 'pane-remote', subject: 'GY-91', state: 'running', initialHead: head });
   const now = Date.now(), minute = 60_000;
 
@@ -121,15 +121,15 @@ rl.on('close', () => { if (child) child.stdin.end(); });
     if (command === 'ssh' && args.includes('-G')) return 'hostname 127.0.0.1\nuser gy-compute\n';
     return defaultChildRun(command, args, options);
   };
-  const { options, output } = remoteSessionFixture({ target, worktree, hostsFile, cli, argv: [join(remoteCheckout, 'bin', 'codex')], env: { PATH: process.env.PATH! }, image: 'graphyard-trial:remote-test', run: runChild, syncSeconds: 0.2 });
+  const { options, output } = remoteSessionFixture({ target, worktree, hostsFile, cli, argv: [join(remoteCheckout, 'bin', 'codex')], env: { PATH: process.env.PATH! }, image: 'mainworks-trial:remote-test', run: runChild, syncSeconds: 0.2 });
   const session = runRemoteSession(options);
   try {
-    const config = loopConfig({ cliPath: '/bin/graphyard', repository, hostId: 'loop-host', masterAgentName: 'graphyard-master-remote-test', run: { attemptCeilingMinutes: 150 } });
+    const config = loopConfig({ cliPath: '/bin/mainworks', repository, hostId: 'loop-host', masterAgentName: 'mainworks-master-remote-test', run: { attemptCeilingMinutes: 150 } });
     const herdr = [{ name: 'worker-a', pane_id: 'pane-remote', agent_status: 'working' }];
     const stops: { at: number; why: string }[] = [];
     let clockNow = now;
     const effects = loopEffects({
-      snapshot: async () => ({ ...(await apiOk(url, token(coordinator), 'work-snapshot', { headers: { 'X-Graphyard-View': 'coordination' } }) as { work: Work[] }), now: new Date(clockNow).toISOString() }),
+      snapshot: async () => ({ ...(await apiOk(url, token(coordinator), 'work-snapshot', { headers: { 'X-Mainworks-View': 'coordination' } }) as { work: Work[] }), now: new Date(clockNow).toISOString() }),
       agents: () => herdr as any, herdr: () => ({ agents: herdr as any[], available: true }),
       dispatch: async () => { throw new Error('the fixture launches nothing'); },
       recordSession: async (item, handle) => { await ok(coordinator, 'POST', `work/${item.id}/session`, handle); },

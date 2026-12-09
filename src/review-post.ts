@@ -135,7 +135,7 @@ export const verdictStateOf = (event: ReviewEvent) => event === 'APPROVE' ? 'APP
 
 /**
  * Check, then post exactly one review. `environment` is the session's own: GH_CONFIG_DIR names the
- * binding and the credential, GRAPHYARD_REVIEW the KEY@SHA the launch was for. Every refusal is a
+ * binding and the credential, MAINWORKS_REVIEW the KEY@SHA the launch was for. Every refusal is a
  * `ReviewPostRefusal` whose message ends with a correct invocation for this session.
  */
 export async function postReview(input: { event: string | undefined; body: string; cliPath: string; environment: NodeJS.ProcessEnv; screenshotDirectory?: string }, dependencies: ReviewPostDependencies) {
@@ -147,7 +147,7 @@ export async function postReview(input: { event: string | undefined; body: strin
   try { binding = await readReviewBinding(directory!); } catch (error) { refuse((error as Error).message); }
   if (!event) refuse(`--event must be one of ${reviewEvents.join(', ')}`);
   const bound = binding!;
-  if (setting('REVIEW', input.environment) !== `${bound.key}@${bound.sha}`) refuse(`GRAPHYARD_REVIEW is ${setting('REVIEW', input.environment) ? `"${setting('REVIEW', input.environment)}"` : 'unset'}, not this launch's ${bound.key}@${bound.sha}`);
+  if (setting('REVIEW', input.environment) !== `${bound.key}@${bound.sha}`) refuse(`MAINWORKS_REVIEW is ${setting('REVIEW', input.environment) ? `"${setting('REVIEW', input.environment)}"` : 'unset'}, not this launch's ${bound.key}@${bound.sha}`);
   const body = input.body.trim();
   if (!body) refuse('the review body is empty');
   // Control-plane mode (GY-1525): the verdict goes to the API as the launch's one-time token, bound
@@ -166,7 +166,7 @@ export async function postReview(input: { event: string | undefined; body: strin
       if (assertionRefusal) refuse(assertionRefusal);
     }
     const base = setting('URL', input.environment);
-    if (!base) refuse('GRAPHYARD_URL is unset; a control-plane reviewer session is launched with the control plane\'s address');
+    if (!base) refuse('MAINWORKS_URL is unset; a control-plane reviewer session is launched with the control plane\'s address');
     const post = dependencies.fetch ?? fetch;
     let screenshots: Awaited<ReturnType<typeof screenshotUploads>> = [];
     try { screenshots = await screenshotUploads(body, readFile, input.screenshotDirectory); } catch (error) { refuse((error as Error).message); }

@@ -19,7 +19,7 @@ const storeInitTest = fileURLToPath(new URL('./store-init.test.ts', import.meta.
  * (`deadline`, `statements`, `watchdog`) exceed their 2,300 ms wall-clock ceiling
  * under concurrent Postgres load.
  *
- * When those subtests run on the shard's shared Postgres cluster (`GRAPHYARD_TEST_DATABASE_URL`),
+ * When those subtests run on the shard's shared Postgres cluster (`MAINWORKS_TEST_DATABASE_URL`),
  * this seam stalls their migration queries on the shared port by 900 ms (pushing a 1,500 ms
  * deadline past 2,300 ms). It also tracks whether any two deadline databases run migration DDL
  * concurrently on the same Postgres port. Once the deadline subtests run sequentially on their
@@ -41,7 +41,7 @@ pg.Client.prototype.query = function (...args) {
   const database = String(this.database ?? this.connectionParameters?.database ?? '');
   const sql = typeof args[0] === 'string' ? args[0] : args[0]?.text;
   const isDeadlineDb = deadlineDb.test(database);
-  const isMigrationProbe = typeof sql === 'string' && sql.includes("to_regclass('graphyard_schema')");
+  const isMigrationProbe = typeof sql === 'string' && sql.includes("to_regclass('mainworks_schema')");
   const isDedicatedDdl = port !== sharedPort && isDeadlineDb && typeof sql === 'string' && /\\b(CREATE|ALTER|DROP|COMMENT)\\b/i.test(sql);
   if (isDedicatedDdl) {
     const active = activeDedicatedByPort.get(port) ?? new Set();
@@ -78,7 +78,7 @@ async function runStoreInitUnderSharedSeam(sharedUrl: string) {
     const { stdout, stderr } = await execFileAsync(
       process.execPath,
       ['--import', pathToFileURL(seamPath).href, '--import', 'tsx', '--test', storeInitTest],
-      { cwd: repoRoot, env: { ...childEnv, GRAPHYARD_TEST_DATABASE_URL: sharedUrl }, maxBuffer: 10 * 1024 * 1024 },
+      { cwd: repoRoot, env: { ...childEnv, MAINWORKS_TEST_DATABASE_URL: sharedUrl }, maxBuffer: 10 * 1024 * 1024 },
     );
     return { ok: true as const, output: stdout + stderr };
   } catch (error) {
@@ -97,7 +97,7 @@ test('unit:store-init-deadline-pinned — store-init deadline subtests run witho
     assert.match(
       result.output,
       /\[store-init-seam\] sharedDeadlineQueries=0 stalled=false overlappingDedicatedDdl=false/,
-      `deadline subtests must not share GRAPHYARD_TEST_DATABASE_URL or overlap DDL on their dedicated cluster:\n${result.output}`,
+      `deadline subtests must not share MAINWORKS_TEST_DATABASE_URL or overlap DDL on their dedicated cluster:\n${result.output}`,
     );
   } finally {
     await shared.stop();

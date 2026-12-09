@@ -38,7 +38,7 @@ before(async () => {
   };
   // GY-4769: the three shared-deadline subtests assert a tight 2,300 ms bound around a 1,500 ms
   // lock-wait deadline, so they run sequentially on their own dedicated warm Postgres cluster
-  // rather than sharing GRAPHYARD_TEST_DATABASE_URL with concurrent DDL from sibling tests or
+  // rather than sharing MAINWORKS_TEST_DATABASE_URL with concurrent DDL from sibling tests or
   // other files in the shard.
   const prepareDeadline = async () => {
     deadlineCluster = await startPostgres();
@@ -108,7 +108,7 @@ test('integration:init-does-not-wait-on-live-replica a release whose migration d
   const store = new Store(url('changed'));
   try {
     // A release that changed the DDL without bumping the generation: the recorded digest differs.
-    await store.pool.query("COMMENT ON TABLE graphyard_schema IS 'migration sha256:older'");
+    await store.pool.query("COMMENT ON TABLE mainworks_schema IS 'migration sha256:older'");
     await store.pool.query('ALTER TABLE jobs DROP COLUMN generation');
     await store.init();
     const { rows } = await store.pool.query("SELECT 1 FROM information_schema.columns WHERE table_name='jobs' AND column_name='generation'");
@@ -122,7 +122,7 @@ test('integration:migration-lock-bounded a release that must migrate fails withi
   // Nothing records this release's migration yet, and another release is migrating: it holds the
   // migration lock (GY-203: a migration no longer takes the coordination lock, so the live
   // replica's coordination work does not hold it up).
-  await deployed.pool.query('COMMENT ON TABLE graphyard_schema IS NULL');
+  await deployed.pool.query('COMMENT ON TABLE mainworks_schema IS NULL');
   const release = await liveReplica('pending', async db => { await db.query('SELECT pg_advisory_xact_lock($1)', [advisoryLocks.migration]); });
   const next = new Store(url('pending'));
   try {
@@ -141,7 +141,7 @@ test('integration:migration-lock-bounded a release that must migrate fails withi
 
 test('integration:migration-lock-bounded a migration blocked on a table lock names the table it waited on', async () => {
   const deployed = new Store(url('tables'));
-  await deployed.pool.query('COMMENT ON TABLE graphyard_schema IS NULL');
+  await deployed.pool.query('COMMENT ON TABLE mainworks_schema IS NULL');
   // No coordination lock: a long read on jobs, whose migration alters the table.
   const release = await liveReplica('tables', async db => { await db.query('SELECT count(*) FROM jobs'); });
   const next = new Store(url('tables'));
@@ -157,7 +157,7 @@ test('integration:migration-lock-bounded a migration blocked on a table lock nam
 describe('store-init deadline', { concurrency: false }, () => {
 test('integration:migration-lock-bounded lock waits share one deadline: a lock released just before its timeout does not restart the budget for the next', async () => {
   const deployed = new Store(url('deadline'));
-  await deployed.pool.query('COMMENT ON TABLE graphyard_schema IS NULL');
+  await deployed.pool.query('COMMENT ON TABLE mainworks_schema IS NULL');
   // Another migrating release holds the migration lock for most of the budget, while a session
   // keeps a read open on jobs that outlasts it: a per-lock budget would wait on each in turn.
   const coordination = await liveReplica('deadline', async db => { await db.query('SELECT pg_advisory_xact_lock($1)', [advisoryLocks.migration]); });
@@ -175,7 +175,7 @@ test('integration:migration-lock-bounded lock waits share one deadline: a lock r
 
 test('integration:migration-lock-bounded lock waits inside one table\'s DDL share the deadline: the next statement\'s wait does not start a fresh lock_timeout', async () => {
   const deployed = new Store(url('statements'));
-  await deployed.pool.query('COMMENT ON TABLE graphyard_schema IS NULL');
+  await deployed.pool.query('COMMENT ON TABLE mainworks_schema IS NULL');
   await deployed.pool.query('COMMENT ON TABLE work_index IS NULL');
   // The index DDL alters work_index, then locks work_items to rebuild the projection.
   const observations = await liveReplica('statements', async db => { await db.query('SELECT count(*) FROM work_index'); });
@@ -193,7 +193,7 @@ test('integration:migration-lock-bounded lock waits inside one table\'s DDL shar
 
 test('integration:migration-lock-bounded a migration whose watchdog loses its connection fails at the deadline instead of waiting without one', async () => {
   const deployed = new Store(url('watchdog'));
-  await deployed.pool.query('COMMENT ON TABLE graphyard_schema IS NULL');
+  await deployed.pool.query('COMMENT ON TABLE mainworks_schema IS NULL');
   await deployed.pool.query('COMMENT ON TABLE work_index IS NULL');
   // As above, lock_timeout alone lets the second statement's wait outlast the deadline; this
   // time the watchdog that would cancel it has lost its connection before the deadline.
@@ -243,7 +243,7 @@ test('integration:migration-lock-bounded a migration that cannot reserve its wat
   const store = new Store(connection.href);
   try {
     await store.init();
-    await store.pool.query('COMMENT ON TABLE graphyard_schema IS NULL');
+    await store.pool.query('COMMENT ON TABLE mainworks_schema IS NULL');
     await admin.query(`ALTER ROLE "${role}" CONNECTION LIMIT 1`);
     const boot = await timed(() => store.init({ lockTimeoutMs: 500 }));
     assert.ok(boot.error, 'a migration without a watchdog must not start');
@@ -274,8 +274,8 @@ test('integration:migration-deadlock-retried a live writer queued behind the mig
   // append-only trigger) and Postgres refused it as a deadlock. Every deploy under live traffic failed.
   const deployed = new Store(url('deadlock'));
   await deployed.pool.query('DROP INDEX events_work_whole');
-  await deployed.pool.query('COMMENT ON TABLE graphyard_schema IS NULL');
-  const definition = (await deployed.pool.query("SELECT pg_get_functiondef('graphyard_event_work'::regproc) AS sql")).rows[0].sql;
+  await deployed.pool.query('COMMENT ON TABLE mainworks_schema IS NULL');
+  const definition = (await deployed.pool.query("SELECT pg_get_functiondef('mainworks_event_work'::regproc) AS sql")).rows[0].sql;
   const [blocker, live] = [new pg.Client({ connectionString: url('deadlock') }), new pg.Client({ connectionString: url('deadlock') })];
   await blocker.connect(); await live.connect();
   const next = new Store(url('deadlock'));
@@ -317,9 +317,9 @@ test('unit:store-init — a previous-generation database retires unused job and 
         '{"id":"00000000-0000-0000-0000-000000000002","key":"GY-1","stage":"build","priority":3,"revision":1}');
       INSERT INTO jobs(work_id, held_until, held_reason) VALUES ('00000000-0000-0000-0000-000000000002', now()+interval '1 day', 'retired hold');
       COMMENT ON TABLE work_index IS NULL;
-      COMMENT ON TABLE graphyard_schema IS NULL;
+      COMMENT ON TABLE mainworks_schema IS NULL;
     `);
-    await store.pool.query('UPDATE graphyard_schema SET version=$1', [schemaVersion - 1]);
+    await store.pool.query('UPDATE mainworks_schema SET version=$1', [schemaVersion - 1]);
     await store.init();
     assert.equal(await store.schema(), schemaVersion);
     const columns = (await store.pool.query("SELECT table_name || '.' || column_name AS name FROM information_schema.columns WHERE table_schema='public'")).rows.map(row => row.name);

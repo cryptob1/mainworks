@@ -19,7 +19,7 @@ import { git, gitRepo } from './helpers/git-repo.js';
 const proof = 'unit:compose-preview-keeps-its-layers';
 const file = { services: { web: { build: { context: '.', labels: { team: 'site' } }, labels: { tier: 'web' } }, db: { image: 'postgres:16' } } };
 const configured = (run: string, pid: number) => composePreviewConfig(file, { project: composeProjectName('GY-1', run), service: 'web', port: 8080, bounds: composeBounds(),
-  variables: { GRAPHYARD_PREVIEW_SHA: 'a'.repeat(40) }, owner: { pid, startedAt: String(pid), at: new Date(pid).toISOString() } as never });
+  variables: { MAINWORKS_PREVIEW_SHA: 'a'.repeat(40) }, owner: { pid, startedAt: String(pid), at: new Date(pid).toISOString() } as never });
 
 test(`${proof} — two runs of one preview build with the same labels: the file's own and one constant`, () => {
   const first = configured('11111111-run', 100), second = configured('22222222-run', 200);

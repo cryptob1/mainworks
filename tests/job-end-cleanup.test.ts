@@ -22,7 +22,7 @@ const clock = Date.parse('2030-01-01T00:00:00Z');
 
 test('unit:tests/job-end-cleanup.test.ts — the sweep closes a Mainworks pane whose session has ended and leaves a live session\'s pane alone', async () => {
   const { directory, config } = await loopConfigWithToken('job-end-panes');
-  const worktree = (name: string) => { const path = join(directory, '.graphyard/worktrees', name); mkdirSync(path, { recursive: true }); return path; };
+  const worktree = (name: string) => { const path = join(directory, '.mainworks/worktrees', name); mkdirSync(path, { recursive: true }); return path; };
   const state = emptyDaemonState(config);
   const handle = (id: string, pane: string, extra: Record<string, unknown> = {}) => ({ id, kind: 'implementation', principal: 'worker', epoch: 1, runtime: 'claude', host: 'other-host', pane, subject: 'x', state: 'running', ...extra });
   const work = [

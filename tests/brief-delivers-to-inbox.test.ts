@@ -22,7 +22,7 @@ import { listen } from './helpers/http-server.js';
 import { apiOk } from './helpers/api.js';
 
 const exec = promisify(execFile);
-const cli = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const cli = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const runCli = (args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }) =>
   exec(process.execPath, [cli, ...args], { cwd: options.cwd, env: options.env, encoding: 'utf8' })
     .then(({ stdout, stderr }) => ({ status: 0, stdout, stderr }), (error: any) => ({ status: error.code ?? 1, stdout: String(error.stdout ?? ''), stderr: String(error.stderr ?? '') }));
@@ -32,8 +32,8 @@ let engine: Engine;
 useTestStore('brief_delivers_to_inbox', { repository: 'owner/factory' }, ctx => { engine = ctx.engine; });
 
 test('integration:brief-delivers-to-inbox — install creates inbox readable by Lead and caretaker, mainworks brief copies file (refusing > 1 MB) and sends one Lead input naming it', async () => {
-  await mkdir(join(process.cwd(), '.graphyard'), { recursive: true });
-  const scratch = await temporaryDirectory('brief-inbox', join(process.cwd(), '.graphyard'));
+  await mkdir(join(process.cwd(), '.mainworks'), { recursive: true });
+  const scratch = await temporaryDirectory('brief-inbox', join(process.cwd(), '.mainworks'));
   const root = await temporaryDirectory('repo', scratch);
   const configHome = await temporaryDirectory('config', scratch);
   (await gitRepo({ root, files: { 'README.md': 'Fixture.\n' } })).git('remote', 'add', 'origin', 'https://github.com/owner/factory.git');

@@ -17,8 +17,8 @@ import { gitRepo } from './helpers/git-repo.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { workFixture } from './helpers/work-fixture.js';
 
-// GY-5432: when a launch profile whose agentName names one runtime (e.g. graphyard-cursor-1 or
-// graphyard-opencode-3) is dispatched onto another runtime/account from the registry (e.g. opencode
+// GY-5432: when a launch profile whose agentName names one runtime (e.g. mainworks-cursor-1 or
+// mainworks-opencode-3) is dispatched onto another runtime/account from the registry (e.g. opencode
 // or agy), the session name must match the chosen runtime/account rather than reusing the profile's
 // mismatched name, while profile occupancy and refusal diagnostics stay consistent.
 
@@ -32,7 +32,7 @@ test('unit:sre-fault-pinned — worker session names match the chosen runtime an
   await mkdir(credentials, { mode: 0o700 });
   (await gitRepo({ root })).git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
   const coordinatorStatus = (async () => new Response(JSON.stringify({ actor: { id: 'master', role: 'coordinator' }, repository: 'owner/project', baseBranch: 'main', githubAppId: 1234 }))) as typeof fetch;
-  await setupMaster(root, { url: 'https://graphyard.example', token: 'coordinator-token-'.padEnd(40, 'x'), cliPath: fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url)), credentialDirectory: credentials, herdrWorkspace: 'w1V' }, coordinatorStatus);
+  await setupMaster(root, { url: 'https://mainworks.example', token: 'coordinator-token-'.padEnd(40, 'x'), cliPath: fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url)), credentialDirectory: credentials, herdrWorkspace: 'w1V' }, coordinatorStatus);
   const master = await loadMasterConfig(root), hostId = master.hostId ?? 'unknown-host';
   const workerDir = join(holder, 'worker-credentials');
   await mkdir(workerDir, { mode: 0o700 });
@@ -47,9 +47,9 @@ test('unit:sre-fault-pinned — worker session names match the chosen runtime an
     return profile;
   };
 
-  const cursorPrimary = await makeProfile('cursor-primary', 'graphyard-cursor-1', 'graphyard-cursor-1', 'cursor');
-  const cursorSecondary = await makeProfile('cursor-secondary', 'graphyard-cursor-2', 'graphyard-cursor-2', 'cursor');
-  const opencodeMatching = await makeProfile('opencode-3', 'graphyard-opencode-3', 'graphyard-opencode-3', 'opencode');
+  const cursorPrimary = await makeProfile('cursor-primary', 'mainworks-cursor-1', 'mainworks-cursor-1', 'cursor');
+  const cursorSecondary = await makeProfile('cursor-secondary', 'mainworks-cursor-2', 'mainworks-cursor-2', 'cursor');
+  const opencodeMatching = await makeProfile('opencode-3', 'mainworks-opencode-3', 'mainworks-opencode-3', 'opencode');
   const allProfiles = [cursorPrimary, cursorSecondary, opencodeMatching];
 
   // Registry has opencode and agy in the worker role; cursor has no role and 0 live sessions.
@@ -89,9 +89,9 @@ test('unit:sre-fault-pinned — worker session names match the chosen runtime an
 
   assert.equal(first.runtime, 'opencode');
   assert.equal(first.account?.environment, 'opencode');
-  assert.notEqual(first.agentName, 'graphyard-cursor-1', 'session name must not reuse mismatched cursor profile name on opencode');
+  assert.notEqual(first.agentName, 'mainworks-cursor-1', 'session name must not reuse mismatched cursor profile name on opencode');
   assert.match(first.agentName, /^opencode-gy-5361-1$/, 'session name reflects chosen runtime/account and attempt');
-  assert.equal(liveRun('graphyard-cursor-1'), null, 'mismatched profile agentName is not registered as a live run');
+  assert.equal(liveRun('mainworks-cursor-1'), null, 'mismatched profile agentName is not registered as a live run');
   assert.equal(liveRun(first.agentName)?.agent, 'opencode', 'live run is registered under the runtime-matching session name');
 
   // Recorded session handle and session-liveness outcome attribute the runtime-matching session name.
@@ -106,7 +106,7 @@ test('unit:sre-fault-pinned — worker session names match the chosen runtime an
     { hostId },
   );
   assert.match(endedReport.entries[0]?.outcome ?? '', /opencode runtime .* no longer reports session opencode-gy-5361-1/);
-  assert.doesNotMatch(endedReport.entries[0]?.outcome ?? '', /graphyard-cursor-1/);
+  assert.doesNotMatch(endedReport.entries[0]?.outcome ?? '', /mainworks-cursor-1/);
 
   // 2. Profile health sees cursor-primary busy (naming its real session/runtime) and cursor-secondary free.
   const state = emptyDaemonState(await loadMasterConfig(root));
@@ -142,7 +142,7 @@ test('unit:sre-fault-pinned — worker session names match the chosen runtime an
     remoteHost: async () => null, verificationMaps: async () => [], exclude: ['opencode'], probe,
   });
   assert.equal(second.runtime, 'agy');
-  assert.equal(second.agentName, 'agy-gy-5362-1', 'second profile on agy also names the chosen runtime, not graphyard-cursor-2');
+  assert.equal(second.agentName, 'agy-gy-5362-1', 'second profile on agy also names the chosen runtime, not mainworks-cursor-2');
 
   // 5. A profile whose agentName already matches the chosen runtime keeps its configured agentName.
   const item3 = makeWork('GY-5363');
@@ -151,7 +151,7 @@ test('unit:sre-fault-pinned — worker session names match the chosen runtime an
     remoteHost: async () => null, verificationMaps: async () => [], probe,
   });
   assert.equal(third.runtime, 'opencode');
-  assert.equal(third.agentName, 'graphyard-opencode-3', 'matching runtime profile keeps its configured agentName');
+  assert.equal(third.agentName, 'mainworks-opencode-3', 'matching runtime profile keeps its configured agentName');
 
   // 6. Inverse action: finishing the first run frees cursor-primary so it is healthy and dispatchable again.
   finishers[0]!();

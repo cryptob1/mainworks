@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import { spawn, type SpawnOptions } from 'node:child_process';
 import { withEnv } from './helpers/env.js';
@@ -19,7 +20,7 @@ import { until } from './helpers/until.js';
 // container: its verdict is its own pass, reached in its own process, beside the loop's life.
 
 
-/** A repository with no package.json, no graphyard.json and no checks: its trial passes in its own process without a container. */
+/** A repository with no package.json, no mainworks.json and no checks: its trial passes in its own process without a container. */
 async function repository(label: string) {
   const { root, head } = await gitRepo({ label, files: { file: 'content\n' } });
   return { root, base: await temporaryDirectory(`${label}-base`), mergeSha: head };
@@ -98,8 +99,8 @@ test('unit:trial-run-detached — a run whose process is gone without a verdict 
 
 test('unit:trial-run-detached — the detached trial keeps the selected image while dropping the Lead identity', { timeout: 120_000 }, async () => {
   const fixture = await repository('trial-run-image');
-  for (const name of ['MAINWORKS_TRIAL_IMAGE', 'GRAPHYARD_TRIAL_IMAGE']) {
-    await withEnv({ MAINWORKS_TRIAL_IMAGE: undefined, GRAPHYARD_TRIAL_IMAGE: undefined,
+  for (const name of [(legacyPrefix + "_TRIAL_IMAGE"), 'MAINWORKS_TRIAL_IMAGE']) {
+    await withEnv({ [legacyPrefix + "_TRIAL_IMAGE"]: undefined, MAINWORKS_TRIAL_IMAGE: undefined,
       [name]: 'mainworks-trial:installed-release', MAINWORKS_TOKEN: 'lead-only' }, async () => {
       let environment: NodeJS.ProcessEnv | undefined;
       const handle = launchTrialRun({ runsRoot: trialRunsDirectory(fixture.root), spec: specOf(fixture), pollMs: 100,

@@ -17,7 +17,7 @@ const commandCase = (id: string, run: string) => JSON.stringify({ id, title: id,
 
 async function fixture(config: object) {
   const yard = await gateWorld('feature-map-fault', { files: {
-    'graphyard.json': JSON.stringify({ gate: { core: ['write', 'remove'] }, ...config }),
+    'mainworks.json': JSON.stringify({ gate: { core: ['write', 'remove'] }, ...config }),
     'app/app.cjs': "require('http').createServer((q,r)=>r.end('ok')).listen(Number(process.env.PORT),'127.0.0.1')",
     'e2e/cases/write.json': commandCase('write', 'echo executed >> written'),
     'e2e/cases/remove.json': commandCase('remove', 'echo executed >> removed; touch temporary; rm temporary; test ! -e temporary'),
@@ -57,11 +57,11 @@ test('integration:feature-map-fault-fails-only-its-case — a command repository
   const base = placeholder.bootstrap();
   const outcome = await runGate(placeholder.ports, base);
   assert.equal(outcome.outcome, 'verified', JSON.stringify(outcome));
-  assert.ok(outcome.outcome === 'verified' && outcome.knownRed.includes('e2e:graphyard-feature-map'), JSON.stringify(outcome));
+  assert.ok(outcome.outcome === 'verified' && outcome.knownRed.includes('e2e:mainworks-feature-map'), JSON.stringify(outcome));
   assert.equal(base.held, null);
   assert.equal(base.verified, placeholder.tip);
-  assert.ok(base.filed?.['known-red:e2e:graphyard-feature-map']?.item, JSON.stringify(base.filed));
-  const fault = placeholder.results.flat().find(entry => entry.case === 'graphyard-feature-map');
+  assert.ok(base.filed?.['known-red:e2e:mainworks-feature-map']?.item, JSON.stringify(base.filed));
+  const fault = placeholder.results.flat().find(entry => entry.case === 'mainworks-feature-map');
   assert.equal(fault?.failed, 1);
   assert.match(fault?.failingStep ?? '', /Placeholder serve/);
 });
@@ -74,9 +74,9 @@ test('integration:feature-map-fault-fails-only-its-case — missing feature map 
   git(yard.coordinator, 'add', '.');
   git(yard.coordinator, 'commit', '-qm', 'Serve app with a failing command and no map');
   const head = git(yard.coordinator, 'rev-parse', 'HEAD');
-  const cases = await yard.run(head, ['e2e:graphyard-feature-map', 'e2e:write', 'e2e:remove', 'e2e:missing']);
+  const cases = await yard.run(head, ['e2e:mainworks-feature-map', 'e2e:write', 'e2e:remove', 'e2e:missing']);
   assert.deepEqual(cases.find(entry => entry.case === 'missing'), { proof: 'e2e:missing', case: 'missing', executed: 0, failed: 1, missing: true });
-  assert.match(cases.find(entry => entry.case === 'graphyard-feature-map')?.failingStep ?? '', /nonempty featureMap/);
+  assert.match(cases.find(entry => entry.case === 'mainworks-feature-map')?.failingStep ?? '', /nonempty featureMap/);
   assert.equal(cases.find(entry => entry.case === 'write')?.executed, 1);
   assert.equal(cases.find(entry => entry.case === 'write')?.failed, 0);
   assert.equal(cases.find(entry => entry.case === 'remove')?.executed, 1);
@@ -86,8 +86,8 @@ test('integration:feature-map-fault-fails-only-its-case — missing feature map 
   assert.match(await readFile(join(yard.coordinator, 'failed'), 'utf8'), /attempted/);
 
   // A feature map alone still opts the gate into checking onboarding.
-  await writeFile(join(yard.coordinator, 'graphyard.json'), JSON.stringify({ featureMap: [] }));
-  git(yard.coordinator, 'add', 'graphyard.json');
+  await writeFile(join(yard.coordinator, 'mainworks.json'), JSON.stringify({ featureMap: [] }));
+  git(yard.coordinator, 'add', 'mainworks.json');
   git(yard.coordinator, 'commit', '-qm', 'Declare map without serve');
-  assert.deepEqual(await yard.ports.core(git(yard.coordinator, 'rev-parse', 'HEAD')), ['graphyard-feature-map']);
+  assert.deepEqual(await yard.ports.core(git(yard.coordinator, 'rev-parse', 'HEAD')), ['mainworks-feature-map']);
 });

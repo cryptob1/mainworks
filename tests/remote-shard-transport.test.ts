@@ -7,7 +7,7 @@ import { HostDroppedError, mirrorName, remoteShardSession } from '../src/merge-w
 import { runnerRecords } from '../src/merge-writer/trial-log.js';
 import { commitFile, dockerCalls, dockerCount, dockerCreates, git, shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';
 
-// GY-3412: a shard reaches a host only through graphyard-host-shim. The commit goes into the host's
+// GY-3412: a shard reaches a host only through mainworks-host-shim. The commit goes into the host's
 // per-repo mirror as a pack of what it lacks and is cloned (with history) into a run directory; the
 // warm image — the trial image with the locked dependencies installed, built once on this machine —
 // is loaded there once per tag; the shard runs through the trial launcher there; output and records come back.
@@ -27,20 +27,20 @@ const objects = (mirror: string) => { const lines = Object.fromEntries(git(mirro
 
 test('integration:remote-shard-transport — the commit reaches the host\'s per-repo mirror as a delta, the warm image loads once per tag and is reused for the same image digest and lockfile hash, the checkout has its history, and output and records come back', { timeout: 120_000 }, async () => {
   const { root, sha: first } = await shardRepository('remote-transport-repo', files);
-  const mirror = join(hosts.home('box'), '.graphyard', 'mirrors', `${mirrorName(root)}.git`);
+  const mirror = join(hosts.home('box'), '.mainworks', 'mirrors', `${mirrorName(root)}.git`);
   const session = (sha: string) => remoteShardSession({ root, sha, image, run: defaultChildRun, deadline: Date.now() + 60_000 });
 
   const one = session(first);
   const ran = await one.run(box, 0, files.slice(0, 2), argv, 2);
   assert.equal(ran.ok, true, ran.out);
-  assert.match(ran.out, /ok tests\/file-0\.test\.ts in .*\/\.graphyard\/runs\/trial-\w+\/repo/, 'the output comes back from the run directory on the host');
+  assert.match(ran.out, /ok tests\/file-0\.test\.ts in .*\/\.mainworks\/runs\/trial-\w+\/repo/, 'the output comes back from the run directory on the host');
   assert.match(ran.out, /^history 1$/m, 'the checkout is a git clone with the commit\'s history');
   assert.deepEqual(runnerRecords(ran.records), [{ file: files[0], passed: true }, { file: files[1], passed: true }], 'the per-file records come back');
   assert.equal(git(mirror, 'cat-file', '-t', first), 'commit', 'the commit is in the host\'s mirror');
   assert.deepEqual([dockerCount(hosts.localState, 'install'), dockerCount(hosts.localState, 'commit'), dockerCount(hosts.state('box'), 'load')], [1, 1, 1], dockerCalls(hosts.state('box')).join(' '));
   assert.deepEqual(dockerCalls(hosts.state('box')).filter(call => call === 'install'), [], 'the host installs nothing: it has no network to install with');
   const [create] = await dockerCreates(hosts.state('box'));
-  assert.match(create![create!.indexOf('--entrypoint') + 2]!, /^graphyard-warm:ab12ab12ab12-[0-9a-f]{12}-[0-9a-f]{12}$/, 'the shard ran in the warm image');
+  assert.match(create![create!.indexOf('--entrypoint') + 2]!, /^mainworks-warm:ab12ab12ab12-[0-9a-f]{12}-[0-9a-f]{12}$/, 'the shard ran in the warm image');
   assert.ok(create!.includes('--network=none') && create!.includes('--cpus=2'), create!.join(' '));
 
   // A second shard of the same trial reuses the prepared host; a failing file is the shard's verdict.
@@ -48,7 +48,7 @@ test('integration:remote-shard-transport — the commit reaches the host\'s per-
   assert.deepEqual([failing.ok, failing.status], [false, 1]);
   assert.deepEqual(runnerRecords(failing.records), [{ file: 'tests/fails.test.ts', passed: false }]);
   await one.close();
-  assert.deepEqual(readdirSync(join(hosts.home('box'), '.graphyard', 'runs')), [], 'the run directory is removed');
+  assert.deepEqual(readdirSync(join(hosts.home('box'), '.mainworks', 'runs')), [], 'the run directory is removed');
 
   // The next commit sends only the objects the mirror lacks; same image digest and lockfile: no install, no load.
   const second = await commitFile(root, 'tests/file-0.test.ts', 'changed\n');

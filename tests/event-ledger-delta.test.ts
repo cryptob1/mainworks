@@ -40,7 +40,7 @@ async function seeded(): Promise<Work> {
 async function saveAs(work: Work, kind: string, details?: unknown) {
   work.revision++; work.updatedAt = new Date().toISOString();
   const db = await store.pool.connect();
-  try { await appendSave(db, work, 'graphyard', kind, details); } finally { db.release(); }
+  try { await appendSave(db, work, 'mainworks', kind, details); } finally { db.release(); }
   return plain(work);
 }
 
@@ -86,9 +86,9 @@ test('unit:delta-diff-roundtrip — the diff and its application agree for arbit
   for (let round = 0; round < 200; round++) {
     const a = { id: 'x', body: random(0) } as unknown as Work, b = { id: 'x', body: random(0), extra: random(1) } as unknown as Work;
     assert.deepEqual(workDiff(a, structuredClone(a)), []);
-    const base = (await store.pool.query('INSERT INTO events(work_id,actor,kind,payload) VALUES($1,$2,$3,$4) RETURNING seq', [item.id, 'graphyard', 'fixture', JSON.stringify({ work: a })])).rows[0].seq;
+    const base = (await store.pool.query('INSERT INTO events(work_id,actor,kind,payload) VALUES($1,$2,$3,$4) RETURNING seq', [item.id, 'mainworks', 'fixture', JSON.stringify({ work: a })])).rows[0].seq;
     const delta = { base: Number(base), revision: 1, updatedAt: '', lease: null, submission: null, ops: workDiff(a, b) };
-    const sql = (await store.pool.query('SELECT graphyard_event_work($1, $2::jsonb) AS work', [item.id, JSON.stringify({ delta })])).rows[0].work;
+    const sql = (await store.pool.query('SELECT mainworks_event_work($1, $2::jsonb) AS work', [item.id, JSON.stringify({ delta })])).rows[0].work;
     assert.deepEqual(sql, b, `SQL applies ${JSON.stringify(delta.ops)}`);
   }
 });
@@ -122,7 +122,7 @@ test('unit:delta-chain-bounded — a full snapshot recurs at least every snapsho
   assert.deepEqual(rows.slice(-4).map(row => !!row.payload.work), [true, true, true, false], 'stage change, delivery change and first delivery observation are full; a later observation is a delta');
   // A cited revision stored as a delta is still found by revision.
   const target = rows.find(row => row.payload.delta)!;
-  const cited = (await store.pool.query('SELECT graphyard_work_at_revision($1,$2) AS work', [work.id, String(target.payload.delta.revision)])).rows[0].work;
+  const cited = (await store.pool.query('SELECT mainworks_work_at_revision($1,$2) AS work', [work.id, String(target.payload.delta.revision)])).rows[0].work;
   assert.equal(cited.revision, target.payload.delta.revision);
   assert.deepEqual(cited, (await resolved(work.id)).find(row => row.seq === target.seq)!.payload.work);
 });
@@ -133,7 +133,7 @@ test('integration:delta-readers — events history, store.events and the timelin
   const records: Work[] = [plain(w)];
   const run = async (actor: Principal, command: Parameters<Engine["execute"]>[1], data: Record<string, unknown>) => { w = await engine.execute(actor, command, w.id, data, randomUUID()); records.push(plain(w)); };
   await run(operator, 'ready', {}); await run(worker, 'claim', {});
-  await run(worker, 'workspace', { epoch: 1, host: 'test', path: `/tmp/readers-${n}`, branch: `graphyard/readers-${n}` });
+  await run(worker, 'workspace', { epoch: 1, host: 'test', path: `/tmp/readers-${n}`, branch: `mainworks/readers-${n}` });
   for (let beat = 0; beat < 3; beat++) await run(worker, 'heartbeat', { epoch: 1 });
   // A blocker ends the attempt (GY-1008): nothing heartbeats after it.
   await run(worker, 'blocked', { epoch: 1, reason: 'Waiting on a credential' });

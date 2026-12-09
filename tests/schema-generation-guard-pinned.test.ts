@@ -27,8 +27,8 @@ const snapshot = async (store: Store): Promise<Snapshot> => (await store.pool.qu
   'columns', (SELECT json_agg(table_name || '.' || column_name || ':' || data_type ORDER BY table_name, column_name) FROM information_schema.columns WHERE table_schema='public'),
   'functions', (SELECT json_agg(p.oid::text || ':' || p.proname || ':' || p.xmin::text ORDER BY p.proname) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public'),
   'triggers', (SELECT json_agg(t.oid::text || ':' || t.tgname || ':' || t.xmin::text ORDER BY t.tgname) FROM pg_trigger t WHERE NOT t.tgisinternal),
-  'generations', (SELECT json_agg(version || ':' || graphyard_version ORDER BY version) FROM graphyard_schema),
-  'digest', obj_description(to_regclass('graphyard_schema'),'pg_class')) AS state`)).rows[0].state;
+  'generations', (SELECT json_agg(version || ':' || mainworks_version ORDER BY version) FROM mainworks_schema),
+  'digest', obj_description(to_regclass('mainworks_schema'),'pg_class')) AS state`)).rows[0].state;
 const objects = ({ tables, columns, functions, triggers }: Snapshot) => ({ tables, columns, functions, triggers });
 
 test('unit:schema-generation-guard-pinned — GY-5427\'s and GY-5504\'s work index definition is the generation after GY-5439\'s: a release starts over a database their definitions migrated under the older number without re-running any DDL, and that older release then refuses it', async () => {

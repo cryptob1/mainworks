@@ -8,6 +8,6 @@ export function productionEnvironmentFromEnv(env: NodeJS.ProcessEnv = process.en
   const raw = setting('PRODUCTION_ENVIRONMENT', env);
   if (raw === undefined) return defaultProductionEnvironment;
   const value = raw.trim();
-  if (!value || value.length > 100) throw new Error('GRAPHYARD_PRODUCTION_ENVIRONMENT must name a deployment-provider environment (1-100 characters)');
+  if (!value || value.length > 100) throw new Error('MAINWORKS_PRODUCTION_ENVIRONMENT must name a deployment-provider environment (1-100 characters)');
   return value;
 }

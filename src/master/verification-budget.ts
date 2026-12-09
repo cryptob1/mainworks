@@ -8,7 +8,7 @@ import { budgetLine, machineName, mergeFactories } from '../model/machine-load.j
 import { setting } from '../setting.js';
 import { busiestLocalJobs, forgetLocalJobs, localJobsText, type LocalJob } from './local-jobs.js';
 
-export const slotsDirectoryVariable = 'GRAPHYARD_VERIFICATION_SLOTS_DIR', projectVariable = 'GRAPHYARD_HEAVY_JOB_PROJECT';
+export const slotsDirectoryVariable = 'MAINWORKS_VERIFICATION_SLOTS_DIR', projectVariable = 'MAINWORKS_HEAVY_JOB_PROJECT';
 /** How many heavy jobs a host runs at once unless its `limit` file says otherwise. */
 export const defaultHeavyJobs = 2;
 /** The one lock directory every Mainworks project of this user shares: under the data directory, outside every repository. */

@@ -26,7 +26,7 @@ const repository = 'owner/docs-attestation-follows-content';
 const DOCS = 'manual:docs-updated/guide', OTHER = 'manual:onboarding-files', E2E = 'e2e:fixture';
 const admin: Principal = { id: 'human-operator', role: 'admin', sessionKind: 'human' };
 const worker: Principal = { id: 'implementer', role: 'worker', sessionKind: 'ai' };
-const master = { id: 'graphyard-master-docs-operator', role: 'operator-agent', sessionKind: 'ai', capabilities: [],
+const master = { id: 'mainworks-master-docs-operator', role: 'operator-agent', sessionKind: 'ai', capabilities: [],
   scope: { repositories: [repository], workItems: ['*'] } } as unknown as Principal;
 
 const id = () => randomUUID();
@@ -75,8 +75,8 @@ const acceptance = (work: Work) => landabilityRefusals(evaluateLandability(work,
 const owes = (work: Work, proof: string) => acceptance(work).some(reason => reason.includes(`${proof} needs trusted passing evidence`));
 
 test('unit:docs-attestation-follows-content — a docs attestation stores the digest of the candidate\'s documentation files; a later head of the same item with identical docs inherits it, one changed character does not, another item never does; other manual proofs bind the exact head', { timeout: 300_000 }, async () => {
-  const { worktree, head } = await branch('graphyard/gy-1-1', '# Guide\n\nThe feature is on.\n');
-  let work = await submitted('graphyard/gy-1-1', head, [DOCS, OTHER]);
+  const { worktree, head } = await branch('mainworks/gy-1-1', '# Guide\n\nThe feature is on.\n');
+  let work = await submitted('mainworks/gy-1-1', head, [DOCS, OTHER]);
   const attestation = work.evidence.find(entry => entry.proof === DOCS)!;
   assert.match(attestation.docsDigest ?? '', /^[0-9a-f]{64}$/, 'the attestation records the docs digest');
   assert.equal(attestation.docsDigest, work.observation!.docsDigest);
@@ -98,15 +98,15 @@ test('unit:docs-attestation-follows-content — a docs attestation stores the di
   assert.equal(owes(work, DOCS), true, 'a docs byte changed: the sign-off no longer stands');
 
   // Another item with byte-identical docs never inherits the first item's sign-off.
-  const other = await branch('graphyard/gy-2-1', '# Guide\n\nThe feature is on.\n');
-  const second = await submitted('graphyard/gy-2-1', other.head, []);
+  const other = await branch('mainworks/gy-2-1', '# Guide\n\nThe feature is on.\n');
+  const second = await submitted('mainworks/gy-2-1', other.head, []);
   assert.equal(second.observation!.docsDigest, attestation.docsDigest, 'the same docs content');
   assert.equal(owes(second, DOCS), true, 'another item never inherits');
 });
 
 test('e2e:docs-signoff-survives-rebase — the master attests a docs proof, main moves with an unrelated change, the merged head is resubmitted and the acceptance gate passes without a second attestation', { timeout: 300_000 }, async () => {
-  const { worktree, head } = await branch('graphyard/gy-3-1', '# Guide\n\nRebased docs.\n');
-  let work = await lifecycle(engine, admin, { type: 'bug', title: 'Docs survive a rebase', criteria: [{ id: 'AC-1', text: 'The guide says what changed', proofs: [DOCS] }, { id: 'AC-2', text: 'The fixture case passes', proofs: [E2E] }] }, { claim: worker, pull: true, workspace: { host: 'test', branch: 'graphyard/gy-3-1' }, submit: { head } });
+  const { worktree, head } = await branch('mainworks/gy-3-1', '# Guide\n\nRebased docs.\n');
+  let work = await lifecycle(engine, admin, { type: 'bug', title: 'Docs survive a rebase', criteria: [{ id: 'AC-1', text: 'The guide says what changed', proofs: [DOCS] }, { id: 'AC-2', text: 'The fixture case passes', proofs: [E2E] }] }, { claim: worker, pull: true, workspace: { host: 'test', branch: 'mainworks/gy-3-1' }, submit: { head } });
   work = await engine.execute(master, 'evidence', work.id, { proof: DOCS, sha: head, baseSha: work.candidate!.baseSha, policyRevision: work.policyRevision, result: 'pass', executed: 1, skipped: 0, reason: 'the guide matches the change', ...attestationExercise(work, DOCS) }, id());
   assert.deepEqual(acceptance(tried(work)), []);
 

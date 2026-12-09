@@ -25,7 +25,7 @@ import { composeImageLabel } from '../src/compose-preview.js';
 test('unit:host-clean-keeps-usable-images — the hourly clean removes exactly the old and unused images and cache, never forcing one in use', async t => {
   const home = await temporaryDirectory('host-clean');
   const slots = await temporaryDirectory('host-clean-slots');
-  patchEnv({ HOME: home, XDG_CONFIG_HOME: home, MAINWORKS_LOCK_ROOT: home, GRAPHYARD_VERIFICATION_SLOTS_DIR: slots, MAINWORKS_CONFIG_HOME: home }, t);
+  patchEnv({ HOME: home, XDG_CONFIG_HOME: home, MAINWORKS_LOCK_ROOT: home, MAINWORKS_VERIFICATION_SLOTS_DIR: slots, MAINWORKS_CONFIG_HOME: home }, t);
   const GB = 1e9;
   // A Docker that keeps its inventory: removals succeed unless forced or a container uses the image.
   // A warm or warm-check image is a commit of a trial-image container: its size includes the trial image's layers.
@@ -74,7 +74,7 @@ test('unit:host-clean-keeps-usable-images — the hourly clean removes exactly t
     return '';
   };
   const run: ChildRun = (command, args, options) => command === 'docker' ? runDocker(args) : defaultChildRun(command, args, options);
-  const add = (name: string, size: number, label?: string, ageHours?: number) => { images[name] = { id: `sha256:${createHash('sha256').update(name).digest('hex')}`, size, ...(name.startsWith('graphyard-warm') ? { parent: trialImage() } : {}), ...(label ? { label, ageHours } : {}) }; };
+  const add = (name: string, size: number, label?: string, ageHours?: number) => { images[name] = { id: `sha256:${createHash('sha256').update(name).digest('hex')}`, size, ...(name.startsWith('mainworks-warm') ? { parent: trialImage() } : {}), ...(label ? { label, ageHours } : {}) }; };
 
   const repo = await gitRepo({ label: 'host-clean', files: { 'package-lock.json': '{}' }, origin: true });
   add(trialImage(), 5 * GB);
@@ -93,13 +93,13 @@ test('unit:host-clean-keeps-usable-images — the hourly clean removes exactly t
   for (const image of old) add(image, 7 * GB);
   for (const image of Object.values(kept)) add(image, 6 * GB);
   await mkdir(warmInUseDirectory(), { recursive: true });
-  await writeFile(join(warmInUseDirectory(), `${running.slice('graphyard-warm:'.length)}.${process.pid}.trial`), '');
-  add('graphyard-warm-check:leftover0001', 6 * GB);
-  add('graphyard-warm-check:checking0001', 6 * GB);
-  containers['warm-check-run'] = 'graphyard-warm-check:checking0001';
-  add('graphyard-preview-moved-web:latest', 2 * GB, composeImageLabel, 2);
-  add('graphyard-preview-live-web:latest', 2 * GB, composeImageLabel, 2);
-  containers['preview-live'] = 'graphyard-preview-live-web:latest';
+  await writeFile(join(warmInUseDirectory(), `${running.slice('mainworks-warm:'.length)}.${process.pid}.trial`), '');
+  add('mainworks-warm-check:leftover0001', 6 * GB);
+  add('mainworks-warm-check:checking0001', 6 * GB);
+  containers['warm-check-run'] = 'mainworks-warm-check:checking0001';
+  add('mainworks-preview-moved-web:latest', 2 * GB, composeImageLabel, 2);
+  add('mainworks-preview-live-web:latest', 2 * GB, composeImageLabel, 2);
+  containers['preview-live'] = 'mainworks-preview-live-web:latest';
   cache.push({ id: 'idle', size: 16 * GB, ageHours: 13 }, { id: 'recent', size: GB, ageHours: 6 });
 
   const fs = await statfs(home), capacity = Number(fs.blocks) * Number(fs.bsize);
@@ -112,7 +112,7 @@ test('unit:host-clean-keeps-usable-images — the hourly clean removes exactly t
     diskVolumes: async () => [{ path: home, freeBytes: capacity * 10 - used(), totalBytes: capacity * 10, docker: true }],
   }));
 
-  assert.deepEqual(Object.keys(images).sort(), [trialImage(), ...Object.values(kept), 'graphyard-warm-check:checking0001', 'graphyard-preview-live-web:latest'].sort(),
+  assert.deepEqual(Object.keys(images).sort(), [trialImage(), ...Object.values(kept), 'mainworks-warm-check:checking0001', 'mainworks-preview-live-web:latest'].sort(),
     'exactly the old warm tips, the unused warm-check and the unused preview image are removed');
   assert.deepEqual(cache.map(entry => entry.id), ['recent'], 'build cache older than 12 hours is pruned; newer cache stays');
   assert.ok(!calls.some(a => a[0] === 'image' && a[1] === 'rm' && (a.includes('--force') || a.includes('-f'))), 'an image in use is never forced');

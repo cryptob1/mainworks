@@ -14,9 +14,9 @@ const H = 'a'.repeat(40), B = 'b'.repeat(40), at = '2026-11-09T12:00:00.000Z';
 const sha = (seed: string) => createHash('sha1').update(seed).digest('hex');
 /** A head the merge writer observed with `files` as its delta, built and unapproved. */
 const planeHead = (files: string[]): Work => {
-  const candidate = { sha: H, baseSha: B, pr: 7, branch: 'graphyard/gy-7-1', author: 'graphyard-claude-1' };
+  const candidate = { sha: H, baseSha: B, pr: 7, branch: 'mainworks/gy-7-1', author: 'mainworks-claude-1' };
   return workFixture({ id: randomUUID(), key: 'GY-7', title: 'Item', priority: 1, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:works'] }], systemDriven: undefined,
-    stage: 'review', revision: 9, createdAt: at, updatedAt: at, stageEnteredAt: at, epoch: 1, candidate, submission: { epoch: 1, pr: 7 }, gates: [], implementers: ['graphyard-claude-1'],
+    stage: 'review', revision: 9, createdAt: at, updatedAt: at, stageEnteredAt: at, epoch: 1, candidate, submission: { epoch: 1, pr: 7 }, gates: [], implementers: ['mainworks-claude-1'],
     observation: { source: 'control-plane', at, candidate, checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: false, files,
       scopeFiles: files.map(path => ({ path, status: 'modified', sha: sha(path), additions: 1, deletions: 0, binary: false })), baseTip: B, baseTipContained: true } as never });
 };

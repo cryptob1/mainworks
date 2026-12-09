@@ -1,4 +1,5 @@
-import { z } from 'zod';
+import type { z } from 'zod';
+import type { mapPreferenceSchema } from '../model-boundary/map-preferences.js';
 
 /**
  * GY-5118: how a viewer likes the Map — one of the three themes of design/map and one of its two
@@ -10,8 +11,7 @@ export type MapTheme = (typeof MAP_THEMES)[number];
 export const MAP_VIEWS = ['2d', '3d'] as const;
 export type MapView = (typeof MAP_VIEWS)[number];
 
-/** A choice names both: anything else, or less, is refused. */
-export const mapPreferenceSchema = z.object({ theme: z.enum(MAP_THEMES), view: z.enum(MAP_VIEWS) }).strict();
+/** A choice names both: anything else, or less, is refused (model-boundary/map-preferences.ts). */
 export type MapPreference = z.infer<typeof mapPreferenceSchema>;
 
 /** What a viewer who has not chosen sees: Frontier, in 3D. */

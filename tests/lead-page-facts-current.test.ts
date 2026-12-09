@@ -47,18 +47,18 @@ const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '
 
 /** One merge on main, as the merge writer lands a change: a branch with one commit, merged with --no-ff and pushed. */
 function mergeIntoMain(root: string, name: string, message: string) {
-  git(root, 'checkout', '-q', '-b', `graphyard/${name}`);
+  git(root, 'checkout', '-q', '-b', `mainworks/${name}`);
   writeFileSync(join(root, `${name}.txt`), `${name}\n`);
   git(root, 'add', '-A'); git(root, 'commit', '-q', '-m', `${name} change`);
   git(root, 'checkout', '-q', 'main');
-  git(root, 'merge', '-q', '--no-ff', '-m', message, `graphyard/${name}`);
+  git(root, 'merge', '-q', '--no-ff', '-m', message, `mainworks/${name}`);
   git(root, 'push', '-q', 'origin', 'main');
   return git(root, 'rev-parse', 'HEAD');
 }
 
 test('integration:lead-page-facts-current — the Lead page lists only open goals in priority order, and counts as not live exactly the merges on main after the live commit', { timeout: 120_000 }, async () => {
   const { root } = await gitRepo({ label: 'lead-page-facts', files: { 'README.md': 'the repository\n' }, message: 'base', origin: true });
-  const restoreEnv = patchEnv({ GRAPHYARD_REPOSITORY_ROOT: root });
+  const restoreEnv = patchEnv({ MAINWORKS_REPOSITORY_ROOT: root });
   try {
     // Three hotfixes are delivered, each a merge on main. The page is read with main's tip live,
     // then with the first merge live: what main holds since it is what is not live yet.
@@ -73,7 +73,7 @@ test('integration:lead-page-facts-current — the Lead page lists only open goal
     /** Delivered the way production delivers: submitted, independently approved, then the merge writer's ledger records the merge main holds. */
     const delivered = async (title: string, priority: number, mergeSha: string) => {
       const n = ++serial;
-      let item = await lifecycle(engine, operator, { type: 'bug', title, priority, criteria }, { claim: worker, workspace: { host: 'test', path: `/tmp/lead-page-facts-${n}`, branch: `graphyard/gy-facts-${n}` }, submit: { pr: n } });
+      let item = await lifecycle(engine, operator, { type: 'bug', title, priority, criteria }, { claim: worker, workspace: { host: 'test', path: `/tmp/lead-page-facts-${n}`, branch: `mainworks/gy-facts-${n}` }, submit: { pr: n } });
       item = await engine.observe(item.id, item.revision, itemObservation(item, head, base, { reviews: [{ reviewer: 'independent', sha: head, state: 'APPROVED', body: 'Approved.' }] }));
       item = await deliverThroughLedger(engine, item.id, mergeSha);
       assert.equal(item.stage, 'done', `${title} is delivered`);
@@ -90,7 +90,7 @@ test('integration:lead-page-facts-current — the Lead page lists only open goal
 
     /** The Lead page as the dashboard renders it: the open and closed snapshots, /api/status, the page and its release line, under the build `live`. */
     const leadPage = async (live: string) => {
-      const watch = new ProductionWatch(engine.store, { provider: null, build: buildIdentity({ GRAPHYARD_BUILD_SHA: live }), baseBranch: 'main' });
+      const watch = new ProductionWatch(engine.store, { provider: null, build: buildIdentity({ MAINWORKS_BUILD_SHA: live }), baseBranch: 'main' });
       await watch.load(); await watch.tick(true);
       const { url, close } = await listen(server(engine, credentials, { production: watch }));
       try {

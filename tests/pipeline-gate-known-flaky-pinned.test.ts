@@ -28,10 +28,10 @@ test('unit:pipeline-gate-known-flaky-pinned — batchGateStep serializes its fet
     root: checkout,
     label: 'pipeline-gate-known-flaky-pinned',
     origin: true,
-    files: { '.gitignore': '.graphyard/\n', 'graphyard.json': '{}' },
+    files: { '.gitignore': '.mainworks/\n', 'mainworks.json': '{}' },
   });
   const base = git(origin, 'rev-parse', 'main');
-  git(checkout, 'checkout', '-qb', 'graphyard/gy-2-1', 'origin/main');
+  git(checkout, 'checkout', '-qb', 'mainworks/gy-2-1', 'origin/main');
   writeFileSync(join(checkout, 'change.txt'), 'ok\n');
   git(checkout, 'add', 'change.txt');
   git(checkout, 'commit', '-qm', 'GY-2: change');
@@ -92,8 +92,8 @@ test('unit:pipeline-gate-known-flaky-pinned — batchGateStep serializes its fet
   const item = workFixture({
     id: 'w2', key: 'GY-2', type: 'chore', stage: 'test', priority: 1, epoch: 1, risk: 'routine',
     submission: { pr: 1, epoch: 1 },
-    observation: { source: 'control-plane', merged: false, candidate: { sha: head, pr: 1, branch: 'graphyard/gy-2-1', baseSha: base, author: 'worker' }, reviews: [] },
-    candidate: { sha: head, branch: 'graphyard/gy-2-1', baseSha: base, author: 'worker' },
+    observation: { source: 'control-plane', merged: false, candidate: { sha: head, pr: 1, branch: 'mainworks/gy-2-1', baseSha: base, author: 'worker' }, reviews: [] },
+    candidate: { sha: head, branch: 'mainworks/gy-2-1', baseSha: base, author: 'worker' },
     gates: [...['ready', 'build', 'review', 'acceptance'].map(name => ({ name, passed: true, reasons: [] })), ...['test', 'merge'].map(name => ({ name, passed: false, reasons: ['waiting for the merge'] }))],
     criteria: [{ id: 'AC-1', text: 'Works', proofs: [] }], mergeLedger: null,
   } as never);

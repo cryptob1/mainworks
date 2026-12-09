@@ -18,7 +18,7 @@ const hostOnly = (() => { try { execFileSync('systemctl', ['--user', 'show-envir
 /** Starts a session scope running `script` the way a session launch does, and stops it on `close`. */
 async function liveSession(name: string, script: string) {
   const base = await temporaryDirectory(`session-fair-share-${name}`);
-  const id = `fair-${name}-${process.pid}-${Date.now()}`, unit = `graphyard-run-${id}.scope`, cgroup = join(sessionSlice(), unit);
+  const id = `fair-${name}-${process.pid}-${Date.now()}`, unit = `mainworks-run-${id}.scope`, cgroup = join(sessionSlice(), unit);
   const launch = sessionLaunch(base, id, '/bin/sh', ['-c', script], 'systemd');
   const child: ChildProcess = spawn(launch.file, launch.args, { stdio: ['ignore', 'ignore', 'pipe'], detached: true });
   let refused = '';

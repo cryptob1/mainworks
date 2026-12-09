@@ -144,7 +144,7 @@ test('unit:quota-refusal-marks-shared-accounts — a Builder that exits on the r
     await workers.configure([{ name: 'opencode-a', kind: 'opencode', printed: event, smokePass: true }, { name: 'pi-a', kind: 'pi' }, { name: 'next', kind: 'codex' }]);
     const home = (name: string) => workers.homes.get(name)!;
     // The account works with glm-5.4; its smoke is asked for glm-5.4 and answers on glm-5.3-flash, saying nothing of it — OpenCode's json run.
-    await workers.registry.mutate({ id: 'graphyard-master', role: 'coordinator' }, 'model.set', { model: { name: 'fixture', id: 'zai-coding-plan/glm-5.4' }, reason: 'GY-5124: the account works with glm-5.4' }, randomUUID());
+    await workers.registry.mutate({ id: 'mainworks-master', role: 'coordinator' }, 'model.set', { model: { name: 'fixture', id: 'zai-coding-plan/glm-5.4' }, reason: 'GY-5124: the account works with glm-5.4' }, randomUUID());
     const stub = join(home('opencode-a'), 'bin', 'opencode');
     await writeFile(stub, (await readFile(stub, 'utf8')).replace("console.log('OK'); process.exit(0); }",
       "fs.appendFileSync(home + '/served', `${args[args.indexOf('--model') + 1]} asked, glm-5.3-flash served\\n`); console.log('OK'); process.exit(0); }"));
@@ -194,7 +194,7 @@ test('unit:quota-refusal-marks-shared-accounts — a Builder that exits on the r
     assert.deepEqual(state.launchBackoff, {});
 
     // GY-5124 AC-4: the account's live check passes, on glm-5.3-flash; the glm-5.4 limit stays in force until its reset.
-    const document = await workers.registry.document({ id: 'graphyard-master', role: 'coordinator' });
+    const document = await workers.registry.document({ id: 'mainworks-master', role: 'coordinator' });
     const opencodeA = document.accounts.find(entry => entry.name === 'opencode-a')!, runtime = document.runtimes.find(entry => entry.name === opencodeA.runtime)!;
     const smoke = (target: Parameters<typeof smokeRegistryAccount>[0]) => smokeRegistryAccount(target, { command: stub, timeoutMs: 10_000 });
     const before = await checkAccountLive(opencodeA, runtime, { smoke }, 'zai-coding-plan/glm-5.4');
@@ -202,13 +202,13 @@ test('unit:quota-refusal-marks-shared-accounts — a Builder that exits on the r
     assert.equal(before.resetsAt, resetAt);
     assert.match(before.reason ?? '', /Usage limit reached for 5 hour/);
     assert.match(await readFile(join(home('opencode-a'), 'served'), 'utf8'), /zai-coding-plan\/glm-5\.4 asked, glm-5\.3-flash served/, 'the check passed on the flash model');
-    await workers.registry.observe({ id: 'graphyard-master', role: 'coordinator' }, { host: workers.hostId, observations: [{ account: 'opencode-a', quota: before }] }, randomUUID());
+    await workers.registry.observe({ id: 'mainworks-master', role: 'coordinator' }, { host: workers.hostId, observations: [{ account: 'opencode-a', quota: before }] }, randomUUID());
     const kept = (await workers.registry.snapshot(workers.hostId)).accounts.find(entry => entry.name === 'opencode-a')!;
     assert.equal(kept.quota, 'exhausted');
     assert.equal(kept.eligible, false);
     assert.equal(kept.resetsAt, resetAt, 'held until the reset it stated');
     // At the reset, the same passing check ends the hold.
-    const heldAccount = (await workers.registry.document({ id: 'graphyard-master', role: 'coordinator' })).accounts.find(entry => entry.name === 'opencode-a')!;
+    const heldAccount = (await workers.registry.document({ id: 'mainworks-master', role: 'coordinator' })).accounts.find(entry => entry.name === 'opencode-a')!;
     const atReset = await checkAccountLive(heldAccount, runtime, { now: () => Date.parse(resetAt) + 1000, smoke }, 'zai-coding-plan/glm-5.4');
     assert.equal(atReset.state, 'available');
     assert.equal(atReset.resetsAt, null);
@@ -225,12 +225,12 @@ test('unit:quota-refusal-marks-shared-accounts — a Builder that exits on the r
 
 async function reworkScenario(label: string) {
   const yard = await builderFixture(label);
-  const path = join(yard.root, '.graphyard', 'worktrees', 'GY-1-1');
+  const path = join(yard.root, '.mainworks', 'worktrees', 'GY-1-1');
   await mkdir(path, { recursive: true });
   let claims = 0;
   const dispatch = (item: unknown) => dispatchWork(yard.root, item as Work, yard.profile, { allWork: [item as Work], prepare: async () => ({ epoch: ++claims, path, base: 'c'.repeat(40) }), release: async () => {}, headless: yard.exec, probe: yard.probe(), startupMs: 2_000 });
   const item = workFixture({ id: 'work-1', key: 'GY-1', title: 'Widgets', priority: 1, lane: 'low', pipeline: { reworkRounds: 0, attempts: [] }, criteria: [{ id: 'AC-1', text: 'Two widgets', proofs: ['unit:rework-continues-the-builders-session'] }], createdAt: '', updatedAt: '', stageEnteredAt: '' } as never) as never as Work;
-  const sentBack = () => ({ ...item, epoch: claims, stage: 'build', reworkRequested: true, submission: { epoch: claims, head: 'a'.repeat(40) }, candidate: { sha: 'a'.repeat(40), branch: 'graphyard/gy-1-1' },
+  const sentBack = () => ({ ...item, epoch: claims, stage: 'build', reworkRequested: true, submission: { epoch: claims, head: 'a'.repeat(40) }, candidate: { sha: 'a'.repeat(40), branch: 'mainworks/gy-1-1' },
     pipeline: { reworkRounds: 1, attempts: [], submittedAt: new Date(Date.now() - 60_000).toISOString() }, lastRework: { reason: 'trial failed: tests/widget.test.ts expected 2 widgets, got 1', binding: null, at: new Date().toISOString() } }) as unknown as Work;
   await dispatch(item);
   const resumed = await dispatch(sentBack());
@@ -265,7 +265,7 @@ test('unit:quota-refusal-marks-shared-accounts — no dispatch path launches out
       { name: 'opencode-b', kind: 'opencode' }, { name: 'opencode-c', kind: 'opencode' }, { name: 'next', kind: 'codex' }, { name: 'outsider', kind: 'claude' },
     ]);
     const home = (name: string) => workers.homes.get(name)!;
-    const coordinator = { id: 'graphyard-master', role: 'coordinator' as const };
+    const coordinator = { id: 'mainworks-master', role: 'coordinator' as const };
     const started = async (name: string) => existsSync(join(home(name), 'starts')) ? (await readFile(join(home(name), 'starts'), 'utf8')).length : 0;
     // opencode-b leaves the worker role; the outsider is in none. The other accounts of the role stay.
     const role = (await workers.registry.document(coordinator)).roles.find(entry => entry.name === 'worker')!;

@@ -34,7 +34,7 @@ before(() => { if (!existsSync('dist/index.html')) execFileSync(process.execPath
 /** An earlier case's delivery: merged moments ago, of another commit than the one served. */
 function earlierMerge(n: number) {
   const at = new Date().toISOString(), other = 'abcdefabcdefabcdefabcdefabcdefabcdefabcd';
-  const candidate = { sha: other, baseSha: other, pr: n, branch: `graphyard/gy-earlier-${n}`, author: 'w', createdAt: at };
+  const candidate = { sha: other, baseSha: other, pr: n, branch: `mainworks/gy-earlier-${n}`, author: 'w', createdAt: at };
   return workFixture({ id: randomUUID(), key: `GY-EARLIER-${n}`, title: 'An earlier case merged this', description: 'Merged by an earlier case.', type: 'chore',
     criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:works'] }], systemDriven: undefined, stageEnteredAt: at, createdAt: at, updatedAt: at, epoch: 1, stage: 'done', candidate, submission: { epoch: 1, pr: n },
     observation: { candidate, checks: [], reviews: [], protected: true, mergeable: true, merged: true, mergeSha: other, mergedAt: at, files: [], scopeFiles: [], at },
@@ -48,7 +48,7 @@ async function runCase(runs: number) {
   const operator: Principal = { id: 'e2e-operator', role: 'admin' }, token = `trial-${randomUUID()}`;
   const { root } = await gitRepo({ label: 'plain-status-words-root', message: 'fixture', files: { 'README.md': 'plain status words\n' } });
   let close: (() => Promise<void>) | undefined, store: Store | null = null;
-  const restoreEnv = patchEnv({ GRAPHYARD_REPOSITORY_ROOT: root });
+  const restoreEnv = patchEnv({ MAINWORKS_REPOSITORY_ROOT: root });
   try {
     // One database, migrated by the store the case's seed step then writes to, as the trial's
     // e2e-serve runtime hands the case a clone of the migrated template.
@@ -58,8 +58,8 @@ async function runCase(runs: number) {
     const { url: origin, close: stop } = await listen(server(engine, [{ ...operator, token }], {})); close = stop;
 
     // The case seeds its own items through the database URL scripts/e2e-serve.mjs records, as in the trial.
-    await mkdir(join(root, '.graphyard'), { recursive: true });
-    await writeFile(join(root, '.graphyard', `e2e-serve-${new URL(origin).port}.json`), JSON.stringify({ databaseUrl: connection }));
+    await mkdir(join(root, '.mainworks'), { recursive: true });
+    await writeFile(join(root, '.mainworks', `e2e-serve-${new URL(origin).port}.json`), JSON.stringify({ databaseUrl: connection }));
     await symlink(join(process.cwd(), 'scripts'), join(root, 'scripts'));
 
     const file = 'e2e/cases/plain-status-words.json';

@@ -25,8 +25,8 @@ import { loggedOutAttention } from '../src/cli/master-status.js';
 const HOST = 'machine-a';
 const clock = Date.parse('2026-10-24T07:00:00Z'); // 00:00 in America/Los_Angeles (PDT, UTC-7)
 const iso = (at: number) => new Date(at).toISOString();
-const MASTER = 'graphyard-master-project';
-const config = async () => (await loopConfigWithToken('master-limit', { cliPath: '/bin/graphyard' })).config;
+const MASTER = 'mainworks-master-project';
+const config = async () => (await loopConfigWithToken('master-limit', { cliPath: '/bin/mainworks' })).config;
 /** GY-5133: a home, and host account records, of the test's own. The fixture's accounts name no home, so each reads its runtime's default home under HOME, and the host records every check on it: under one shared home, the first test's renewed login reached the next test as a newer pass on its refused account. */
 const ownHome = async (t: TestContext) => { const home = await temporaryDirectory('expired-login-home'); return patchEnv({ HOME: home, [hostAccountsVariable]: join(home, 'accounts') }, t); };
 

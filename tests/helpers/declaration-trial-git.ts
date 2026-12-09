@@ -3,7 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 // GY-5310: the fake git for a declaration-reading merge trial. Its checkout holds this repository's own
-// graphyard.json, and `git cat-file -e <sha>:<path>` answers from that checkout, so the trial's
+// mainworks.json, and `git cat-file -e <sha>:<path>` answers from that checkout, so the trial's
 // mainworks.json-first lookup (GY-5075) finds what the commit really holds instead of every name.
 export function declarationTrialGit() {
   let worktree: string | null = null;
@@ -12,7 +12,7 @@ export function declarationTrialGit() {
     if (args.includes('worktree') && args.includes('add')) {
       worktree = args[args.indexOf('--detach') + 1]!;
       await mkdir(join(worktree, 'scripts'), { recursive: true });
-      await writeFile(join(worktree, 'graphyard.json'), readFileSync(new URL('../../graphyard.json', import.meta.url), 'utf8'));
+      await writeFile(join(worktree, 'mainworks.json'), readFileSync(new URL('../../mainworks.json', import.meta.url), 'utf8'));
     }
     const probe = args.indexOf('cat-file');
     if (probe >= 0 && args[probe + 1] === '-e') {
