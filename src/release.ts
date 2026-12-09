@@ -26,6 +26,12 @@ export const mainworksRepository = (setting('UPSTREAM_REPOSITORY')?.trim()
   || /[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(spawnSync('git', ['-C', installationRoot, 'config', '--get', 'remote.origin.url'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5_000 }).stdout?.trim() ?? '')?.[1]
   || '').toLowerCase();
 /**
+ * GY-5559: the name `mainworksRepository` is handed down under. A trial's checkout may have no
+ * origin remote (a build machine's clone), so each trial container receives the host's own
+ * value under it: the name the image build stamps (Dockerfile) already uses.
+ */
+export const upstreamRepositoryVariable = 'MAINWORKS_UPSTREAM_REPOSITORY';
+/**
  * GY-3199: Mainworks's canonical upstream — the URL every install's deploy watch fetches the
  * latest batch-gate-verified commit from: the repository this code ships from, never an install's
  * own origin (which may be a fork or a mirror), over the host's existing git access.

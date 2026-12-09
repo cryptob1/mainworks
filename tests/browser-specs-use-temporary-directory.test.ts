@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 // GY-4454: every browser spec takes its temporary directories from tests/helpers/temp-dirs.ts, so
 // they share its cleanup and quota handling; none calls mkdtemp itself. GY-5471: specs nested in a
 // directory (browser-tests/seeded/) are read too.
-test('no browser-tests spec calls mkdtemp directly', () => {
+test('unit:no-browser-tests-spec-calls-mkdtemp-directly — no browser-tests spec calls mkdtemp directly', () => {
   const dir = resolve(import.meta.dirname, '../browser-tests');
   const offenders = readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter(name => name.endsWith('.ts') && /\bmkdtemp(Sync)?\b/.test(readFileSync(join(dir, name), 'utf8')));
   assert.deepEqual(offenders, []);

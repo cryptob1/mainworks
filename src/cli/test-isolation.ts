@@ -7,6 +7,7 @@ import { hostMemoryVariable } from '../master/host-memory.js';
 import { homedir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { setting } from '../setting.js';
+import { upstreamRepositoryVariable } from '../release.js';
 import { bwrapOnPath } from '../master/confinement.js';
 
 /**
@@ -22,6 +23,8 @@ import { bwrapOnPath } from '../master/confinement.js';
 
 /** Harness controls a caller sets on purpose for the suite; every other MAINWORKS_* and HERDR_* variable is withheld. */
 const passedTestControls = ['MAINWORKS_TIMING_RECORD', 'MAINWORKS_TIMING_BASELINE_RECORDING'] as const;
+/** GY-5559: the repository this code ships from, as the host hands it down: no control and no credential, and the code under test names its own repository by it when its checkout has no origin. */
+const passedRepository = [upstreamRepositoryVariable] as const;
 /** The first base tried when nothing is reserved; the historical fixed base, so a lone run keeps its ports. */
 const defaultTestPortBase = 15438;
 /** One shared Postgres port and the sentinel that reserves it. */
@@ -37,7 +40,7 @@ export function isolatedTestEnvironment(environment: NodeJS.ProcessEnv = process
   const kept = Object.entries(environment).filter((entry): entry is [string, string] => {
     const [name, value] = entry;
     if (value === undefined || name === 'NODE_TEST_CONTEXT') return false;
-    return !new RegExp(`^(${legacyPrefix}_|MAINWORKS_|HERDR_)`).test(name) || (passedTestControls as readonly string[]).includes(name.replace(new RegExp(`^${legacyPrefix}_`), 'MAINWORKS_'));
+    return !new RegExp(`^(${legacyPrefix}_|MAINWORKS_|HERDR_)`).test(name) || ([...passedTestControls, ...passedRepository] as readonly string[]).includes(name.replace(new RegExp(`^${legacyPrefix}_`), 'MAINWORKS_'));
   });
   return { ...Object.fromEntries(kept), ...set };
 }
