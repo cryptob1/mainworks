@@ -153,6 +153,8 @@ export interface GatePorts {
   fetch(): Promise<string>;
   landings(from: string, to: string): Promise<ServeLanding[]>;
   files(from: string, to: string): Promise<string[]>;
+  /** GY-5583: the files the dependency map links to `test` at `commit` (scripts/ci-tests.mjs edges, followed transitively), the test itself included. */
+  testScope?(commit: string, test: string): Promise<ReadonlySet<string>>;
   catalog(commit: string): Promise<string[]>;
   core(commit: string): Promise<string[]>;
   run(commit: string, checks: readonly string[], files: readonly string[], timeoutMs: number, signal?: AbortSignal, onStep?: (step: string) => void, rerun?: boolean): Promise<string[]>;
@@ -518,7 +520,21 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
       };
       const pendingReverts: OwnedLanding[] = [];
       // GY-5284: the kept culprit is reverted as the bisect named it; without one the bisect finds it here.
-      let remaining = introduced ? owned.slice(owned.indexOf(introduced)) : owned, culprit = (named && owned.find(landing => landing.sha === named.sha)) || await bisect(remaining, alreadyReverted, tip, false);
+      let remaining = introduced ? owned.slice(owned.indexOf(introduced)) : owned, mapped: OwnedLanding | undefined;
+      // GY-5583: a failing test whose dependency map links exactly one landing names it without a bisect; a failing e2e case bisects over the landings touching web/ or browser-tests/ when any do.
+      const touching = async (match: (file: string) => boolean) => {
+        const found: OwnedLanding[] = [];
+        for (const landing of remaining) if ((await ports.files(landing.before, landing.sha)).some(match)) found.push(landing);
+        return found;
+      };
+      if (!named && check.startsWith('test:') && ports.testScope) {
+        const scope = await ports.testScope(tip, check.slice(5)), linked = await touching(file => scope.has(file));
+        if (linked.length === 1) mapped = linked[0];
+      } else if (!named && id) {
+        const web = await touching(file => file.startsWith('web/') || file.startsWith('browser-tests/'));
+        if (web.length) remaining = web;
+      }
+      let culprit = (named && owned.find(landing => landing.sha === named.sha)) || mapped || await bisect(remaining, alreadyReverted, tip, false);
       // GY-5058: a check the revert's trial fails that also fails on the verified commit never holds the revert; it is filed once as known red.
       const reportKnownRed = async (failing: readonly string[], output: string) => {
         await probe(failing);
