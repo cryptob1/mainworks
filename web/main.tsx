@@ -98,10 +98,23 @@ function App() {
     sessionEpoch.current++; snapshotCursor.current = ''; setSigningIn(true); setBusy(false); sessionStorage.removeItem(HUMAN_SESSION_KEY); localStorage.removeItem(HUMAN_SESSION_KEY); setToken(''); setDraftToken(''); setStatus(null); setBoard(null); setCounts(undefined); setWork([]); setJobs([]); setView(route(location.hash, location.search).view ?? 'map'); setEditingRequirements(false); setObservedAt(Number.NaN); setSelected(null); setEvents([]); setCreating(false); setDelegating(false); setConnected(false); setLastUpdated(null); setError('');
   }
   /**
-   * GY-5444: once status accepts the token the owner is signed in, so the dashboard opens; its poll reads the snapshot and board.
-   * Waiting for the snapshot here kept a signed-in owner on the sign-in splash while the control plane started after a deploy.
+   * The dashboard's first snapshot and board, read together as soon as the token is held, beside the status
+   * read that verifies it (web/pages/login.tsx): on a loaded install each read takes seconds, and the owner
+   * waits for the slower one, not for both (GY-5443). Answers `open`, which shows them with the status.
+   * GY-5444: a snapshot the server cannot answer yet (503 while the control plane starts after a deploy) still
+   * opens the dashboard on the accepted status; its poll reads the snapshot once startup completes.
    */
-  async function firstLoad(system: any, signal: AbortSignal) { if (!signal.aborted) setStatus(system); }
+  async function firstLoad(signal: AbortSignal) {
+    const epoch = sessionEpoch.current, headers = { ...(token ? { Authorization: `Bearer ${token}` } : {}), 'X-Graphyard-View': 'dashboard', 'X-Graphyard-Day-Start': String(new Date().setHours(0, 0, 0, 0)) };
+    const [response, served] = await Promise.all([
+      fetch('/api/work-snapshot', { headers, signal }),
+      fetch('/api/board', { headers, signal }).then(r => r.ok ? r.json() : null, () => null),
+    ]);
+    if (await endedSession(response)) throw Object.assign(new Error(SESSION_ENDED), { unauthorized: true });
+    if (!response.ok) return (system: any) => { if (epoch === sessionEpoch.current) setStatus(system); };
+    const items = await response.json(); if (signal.aborted || epoch !== sessionEpoch.current) throw new Error('Superseded');
+    return (system: any) => { keepSnapshot(items); keepBoard(served); setJobs(items.jobs ?? []); setObservedAt(Date.parse(items.now)); setStatus(system); setConnected(true); setLastUpdated(new Date().toLocaleTimeString()); setError(''); };
+  }
   async function refresh(epoch: number) { const version = ++refreshVersion.current; const [items, system, served] = await Promise.all([api('work-snapshot'), api('status'), api('board').catch(() => null)]); if (epoch !== sessionEpoch.current || version !== refreshVersion.current) return; keepSnapshot(items); keepBoard(served); setJobs(items.jobs ?? []); setObservedAt(Date.parse(items.now)); setStatus(system); setConnected(true); setLastUpdated(new Date().toLocaleTimeString()); setError(''); }
   // The sign-in page verifies the token first (web/pages/login.tsx); polling starts once it is accepted.
   const live = !!status;

@@ -4,22 +4,34 @@
 // own sign-in and the login home answered 409 to every remote worker launch for the duration.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { checkAccountLive } from '../src/fleet.js';
+import { fileURLToPath } from 'node:url';
+import type { HeadlessExec } from '../src/headless-session.js';
+import type { MasterConfig } from '../src/master/profiles.js';
+import { checkAccountLive, type FleetLaunchAccount } from '../src/fleet.js';
 import { hostAccountsVariable } from '../src/host-accounts.js';
 import { createLoginHomeClient, ensureLoginHomeTokenFile, sessionsOutsideLease } from '../src/login-home.js';
 import { startLoginHomeServer } from '../src/login-home-service.js';
+import { loopStateContext, type LoopStateKind } from '../src/loop-state.js';
 import { proposedRuntimes, type FleetAccount, type FleetRuntime } from '../src/model/registry.js';
+import { launchReview, saveReviewerProfile } from '../src/reviewer.js';
+import { endRun } from '../src/runner/registry.js';
 import { smokeRegistryAccount } from '../src/runner/roles.js';
-import { withEnv } from './helpers/env.js';
+import { patchEnv, withEnv } from './helpers/env.js';
+import { gitRepo } from './helpers/git-repo.js';
+import { observationFixture } from './helpers/observation-fixture.js';
+import { piHome, piRegistryApply, writePiStub } from './helpers/pi-fixture.js';
+import { memoryRegistry } from './helpers/registry-fixture.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { workFixture } from './helpers/work-fixture.js';
 
 const proof = 'unit:sre-fault-pinned';
 
 test(`${proof} — a live account check borrows through the login-home lease so a remote lend is not refused for a session outside the lease`, { timeout: 120_000 }, async () => {
-  const dir = await temporaryDirectory('gy-5435-live-check-lease');
+  const dir = await temporaryDirectory('gy-5435-live-check-lease', join(process.cwd(), '.graphyard'));
   const accountHome = join(dir, 'claude-a');
   const bin = join(dir, 'bin');
   const tokenFile = join(dir, 'login-home.token');
@@ -95,5 +107,132 @@ process.stdout.write('OK\\n');
   } finally {
     await writeFile(doneFile, '1', { mode: 0o600 }).catch(() => {});
     await loginHome.close();
+  }
+});
+
+// GY-5446: the caretaker brief listed `diagnose` with no argument, and the CLI then failed with
+// "Unknown work item undefined". The brief names the argument and the CLI says how to call it.
+test(`${proof} — diagnose with no work item prints its usage, and the caretaker brief names the item it needs`, async () => {
+  const { main } = await import('../src/cli/index.js');
+  const { caretakerPrompt } = await import('../src/master/caretaker-prompt.js');
+  await assert.rejects(main(['diagnose']), { message: 'Usage: mainworks diagnose GY-N' });
+  assert.match(caretakerPrompt('mainworks'), /mainworks diagnose GY-N/);
+});
+
+// GY-5464: the live probe resolves a Pi auth.json `!` key command into ZAI_API_KEY on the host, but
+// reviewer prepareAccountLaunch used plain accountLaunch and started the confined session keyless —
+// Pi then exits "No API key found for zai" while `caretaker registry account probe pi-a` still passes.
+test(`${proof} — a reviewer launch on Pi resolves the auth.json ! key command into ZAI_API_KEY the same way the live probe does`, { timeout: 120_000 }, async () => {
+  // Stubs must live on an executable filesystem; the sandbox's /tmp is noexec.
+  const scratch = await temporaryDirectory('gy-5464-scratch', join(process.cwd(), '.graphyard'));
+  const dir = await temporaryDirectory('gy-5464-reviewer-pi-key', scratch);
+  const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+  const hostId = (await import('node:os')).hostname();
+  const opencode = join(dir, 'opencode-a');
+  await mkdir(opencode, { recursive: true, mode: 0o700 });
+  await writeFile(join(opencode, 'key'), 'fixture-zai-key\n', { mode: 0o600 });
+  const home = await piHome({ dir: join(dir, 'pi-a'), authKey: `!cat ${join(opencode, 'key')}` });
+  const { binDir: bin, restore: restorePath } = await writePiStub({
+    binDir: join(dir, 'bin'), expectedKey: 'fixture-zai-key', providerModel: ['zai', 'glm-5.4'], model: 'glm-5.4', record: true, emitSession: true, patchPath: true,
+  });
+  const repository = await gitRepo({ label: 'gy-5464-repo', root: join(dir, 'coordinator'), files: { 'README.md': 'spec\n' } });
+  repository.git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
+  await writeFile(join(repository.root, 'feature.ts'), 'export const ok = true;\n');
+  repository.git('add', 'feature.ts');
+  repository.git('commit', '-qm', 'head');
+  const head = repository.git('rev-parse', 'HEAD'), base = repository.git('rev-parse', 'HEAD~1');
+  repository.git('update-ref', 'refs/remotes/origin/main', base);
+  const token = join(dir, 'coordinator.token');
+  await writeFile(token, `coordinator-${'t'.repeat(32)}\n`, { mode: 0o600 });
+  await mkdir(join(repository.root, '.graphyard'), { recursive: true, mode: 0o700 });
+  const worktreeRoot = await temporaryDirectory('gy-5464-checkouts', scratch);
+  const master = {
+    version: 1, url: 'http://127.0.0.1:1', hostId, masterAgentName: 'master-a', repository: 'owner/project', baseBranch: 'main',
+    credentialFile: token, cliPath: launcher, workers: [], reviewers: [], producers: [],
+    run: { intervalSeconds: 20, producerTimeoutMinutes: 120, worktreeRoot },
+  } as unknown as MasterConfig;
+  await writeFile(join(repository.root, '.graphyard', 'master.json'), JSON.stringify(master), { mode: 0o600 });
+  const model = { name: 'glm', id: 'zai/glm-5.4' };
+  const registry = memoryRegistry();
+  registry.mutate('apply', piRegistryApply({
+    host: hostId, binDir: bin, pathEnv: `${bin}:/usr/bin:/bin`, model,
+    accounts: [{ name: 'pi-a', home }], role: 'reviewer', concurrency: 2, reason: 'GY-5464 fixture',
+  }));
+  await registry.client.observe!({
+    host: hostId,
+    observations: [{ account: 'pi-a', quota: { loggedIn: true, state: 'available', usage: [], resetsAt: null, reason: null } }],
+  });
+  // Mark the live check as already passed so select does not re-smoke before the launch under test.
+  const held = registry.current().accounts.find(entry => entry.name === 'pi-a')!;
+  held.smoke = { result: 'pass', reason: null, at: new Date().toISOString(), by: 'test' };
+  const runtime = registry.current().runtimes.find(entry => entry.name === 'pi')!;
+  const account = registry.current().accounts.find(entry => entry.name === 'pi-a')!;
+  const launchAccount: FleetLaunchAccount = {
+    name: 'pi-a', kind: 'pi', home,
+    fleet: { runtime: 'pi', contract: runtime.launch, model: model.name, modelId: model.id, session: 'smoke', reason: 'live account check', role: 'reviewer' },
+  };
+  await saveReviewerProfile(repository.root, { name: 'reviewer-pi', agentName: 'review-pi-1', kind: 'pi', agentArgs: [] });
+  const restore = patchEnv({ ZAI_API_KEY: undefined, PATH: `${bin}:${process.env.PATH ?? ''}` });
+  const ledger: Record<LoopStateKind, Record<string, unknown>[]> = { reviews: [], producers: [], dispatch: [] };
+  try {
+    await loopStateContext.run(() => ({
+      read: async kind => ledger[kind].map(record => ({ ...record })),
+      write: async (kind, records, removed = []) => {
+        const drop = new Set(removed);
+        const byId = new Map(ledger[kind].filter(record => !drop.has(String(record.id))).map(record => [String(record.id), record]));
+        for (const record of records) byId.set(String(record.id), { ...record });
+        ledger[kind] = [...byId.values()];
+      },
+    }), async () => {
+      // Real probe entrypoint: caretaker registry account probe / checkAccountLive default smoke.
+      const smoke = await smokeRegistryAccount(launchAccount, { command: join(bin, 'pi') });
+      assert.equal(smoke.ok, true, `live probe should pass with the resolved key: ${smoke.error}`);
+      const quota = await checkAccountLive(account as FleetAccount, runtime as FleetRuntime, {
+        smoke: (target, options) => smokeRegistryAccount(target, { command: join(bin, 'pi'), ...options }),
+        smokeTimeoutMs: 30_000,
+      }, model.id);
+      assert.equal(quota.state, 'available', `live check should pass: ${quota.reason}`);
+
+      const candidate = { sha: head, baseSha: base, pr: 5464, branch: 'graphyard/gy-5464-1', author: 'graphyard-claude-1' };
+      const at = new Date().toISOString();
+      const work = workFixture({
+        id: 'w-5464', key: 'GY-5464', title: 'Reviewer Pi key', stage: 'review', revision: 1, createdAt: at, updatedAt: at, stageEnteredAt: at, epoch: 1,
+        criteria: [{ id: 'AC-1', text: 'The reviewer session has the Z.AI key', proofs: ['unit:sre-fault-pinned'] }],
+        candidate, submission: { epoch: 1, pr: 5464 }, implementers: ['graphyard-claude-1'],
+        workspaces: [{ host: hostId, path: '/w', branch: candidate.branch, epoch: 1, owner: 'graphyard-claude-1' }],
+        observation: observationFixture(candidate, { source: 'control-plane', at, protected: false, files: ['feature.ts'] }),
+        autoDispatch: { producers: [], history: [], review: { id: 'req-5464', kind: 'review', provider: 'github', pr: 5464, sha: head, baseSha: base, policyRevision: 1, state: 'requested', requestedAt: at, reason: 'review required' } },
+      } as never);
+
+      let launchKey: string | undefined;
+      let launchHome: string | undefined;
+      // Hang after capturing env: throwing "No API key found for zai" would move accounts before launch returns.
+      const headless: HeadlessExec = async (_command, _args, options) => {
+        launchKey = options.env.ZAI_API_KEY;
+        launchHome = options.env.PI_CODING_AGENT_DIR;
+        return new Promise(() => {});
+      };
+      const launched = await launchReview(repository.root, work, 'reviewer-pi', [], at, {
+        run: (command, args, options) => {
+          if (command === 'git') return execFileSync(command, args, { encoding: 'utf8', cwd: options?.cwd });
+          throw new Error(`no ${command} here`);
+        },
+        headless, registerLaunch: async () => ({ launch: 'launch-5464' }), requestId: 'req-5464',
+        // Selection must not re-smoke during the launch; the probe assertion above already ran the live entrypoint.
+        probe: { registry: registry.client, quota: false, cacheMs: 0, smoke: async () => ({ ok: true, error: null }) },
+        sessionHost: async () => null,
+        headlessStartupMs: 50,
+      });
+      const deadline = Date.now() + 5_000;
+      while (launchKey === undefined && launchHome === undefined && Date.now() < deadline) await new Promise(r => setTimeout(r, 20));
+      assert.equal(launched.account?.environment, 'pi-a');
+      assert.equal(launchHome, home, 'the reviewer session runs on the Pi account home');
+      // Without the fix, prepareAccountLaunch never resolves the ! command and this is undefined while the probe passed.
+      assert.equal(launchKey, 'fixture-zai-key', 'reviewer prepareAccountLaunch must resolve the ! key command into ZAI_API_KEY before confinement');
+      endRun(launched.agentName, { ok: false, reason: 'exit', detail: 'fixture done', startedAt: at, endedAt: at } as never);
+    });
+  } finally {
+    restore();
+    restorePath();
   }
 });

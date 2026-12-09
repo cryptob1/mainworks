@@ -6,7 +6,7 @@ import { NOW, boardApi } from './ui-board';
 // status pill with real-sized figures (137 merged today, 12 checks running, three caretaker faults checked 12 min ago)
 // that arrive by the live poll after the first read showed smaller ones — reads whole at 1280 px.
 // GY-5376: the same figures on a phone (390 px), where the pill keeps one compact line and still reads its whole
-// fault status with the age's 'ago'.
+// fault status with the age's 'ago'; GY-5437: and its 'Caretaker:' label.
 const iso = (offset: number) => new Date(NOW + offset).toISOString();
 
 /** Seeds the owner's top bar over `snapshot` (the seeded board by default); spread `status()` into the fixture's status and pass `onRoute` to it. */
@@ -46,12 +46,18 @@ export async function liveFigures(page: Page, id: string) {
 /**
  * The status pill's text is whole and on one compact line at `width` px: fails on any clipped height or width, a word folded
  * away, or a box taller than its line, and when it overlaps or pushes off screen another top-bar control. At 390 px (GY-5376)
- * the fault status ends with the age's 'ago' ('Caretaker:' alone stays for readers); `stripWhole` is false where the
+ * the fault status reads 'Caretaker: N faults · M min ago' (GY-5437); `stripWhole` is false where the
  * activity figures give way.
  */
 export async function pillFits(page: Page, id: string, width: number, stripWhole = true) {
   const bar = page.locator('header.main-top-bar'), pill = bar.locator('.caretaker-pill'), count = pill.locator('.caretaker-count');
-  if (width === 390) await expect(count, `${id}: the fault status ends with its age's 'ago' at 390 px`).toHaveText(/min ago$/);
+  if (width === 390) {
+    await expect(count, `${id}: the fault status ends with its age's 'ago' at 390 px`).toHaveText(/min ago$/);
+    // GY-5437: the phone's pill reads 'Caretaker: N faults' — the label is on the line, not left only for readers.
+    await expect(pill, `${id}: the status pill names the Caretaker at 390 px`).toContainText('Caretaker:');
+    const label = (await count.locator('.caretaker-label').boundingBox())!;
+    expect(label.width, `${id}: the 'Caretaker:' label shows on the pill's line at 390 px`).toBeGreaterThan(30);
+  }
   // The pill itself is listed explicitly alongside its count and (whole) strip, so its own scrollWidth is always checked.
   for (const part of [pill, count, ...(stripWhole ? await pill.locator('.activity-strip').all() : [])]) {
     const fit = await part.evaluate(node => {
@@ -83,8 +89,11 @@ export async function pillFits(page: Page, id: string, width: number, stripWhole
   }
 }
 
-/** Fails when the status pill truncates its text, wraps, or overlaps or pushes off screen another top-bar control, at `width` px. */
+/**
+ * Fails when the status pill truncates its text, wraps, or overlaps or pushes off screen another top-bar control, at `width` px.
+ * GY-5437: at 390 px 'Caretaker: 12 faults · 12 min ago' and the live figures together outgrow the row, so the figures trim there.
+ */
 export async function pillWhole(page: Page, id: string, width = 1280) {
   await liveFigures(page, id);
-  await pillFits(page, id, width);
+  await pillFits(page, id, width, width !== 390);
 }
