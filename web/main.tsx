@@ -20,6 +20,7 @@ import { requestedView } from '../src/model/setup-checklist';
 const itemLink = (hash: string) => /^#([A-Z][A-Z0-9]*-[A-Z0-9]+)$/.exec(hash)?.[1] ?? null;
 import { idempotencyKey } from './idempotency-key';
 import { poll } from './poll';
+import { PRODUCT_NAME } from '../src/model/product';
 import { ShippedToast, finishedGoal } from './fun';
 import { applyTheme } from './theme';
 import { boot } from './boot';
@@ -58,6 +59,9 @@ function App() {
   const [status, setStatus] = useState<any>(null);
   // GY-5423: the first snapshot answered, so the page is open. /api/status is read beside it and fills the header in whenever it answers.
   const [opened, setOpened] = useState(false);
+  // GY-5444: the first snapshot read failed (the control plane is starting); the page opens once the status read accepts the token.
+  const [awaitingStatus, setAwaitingStatus] = useState(false);
+  useEffect(() => { if (awaitingStatus && status) { setAwaitingStatus(false); setOpened(true); } }, [awaitingStatus, status]);
   const [board, setBoard] = useState<Board | null>(null), keepBoard = (value: unknown) => { if (isBoard(value)) setBoard(value); }; // GET /api/board (GY-200): the Work page's groups; the last one read stands through a failed read
   const [error, setError] = useState('');
   const [connected, setConnected] = useState(false);
@@ -96,9 +100,13 @@ function App() {
   }
   /** Drop this browser's stored session and return to the sign-in page, without asking the server. */
   function forget() {
-    sessionEpoch.current++; snapshotCursor.current = ''; setSigningIn(true); setBusy(false); sessionStorage.removeItem(HUMAN_SESSION_KEY); localStorage.removeItem(HUMAN_SESSION_KEY); setToken(''); setDraftToken(''); setStatus(null); setOpened(false); setBoard(null); setCounts(undefined); setWork([]); setJobs([]); setView(route(location.hash, location.search).view ?? 'map'); setEditingRequirements(false); setObservedAt(Number.NaN); setSelected(null); setEvents([]); setCreating(false); setDelegating(false); setConnected(false); setLastUpdated(null); setError('');
+    sessionEpoch.current++; snapshotCursor.current = ''; setSigningIn(true); setBusy(false); sessionStorage.removeItem(HUMAN_SESSION_KEY); localStorage.removeItem(HUMAN_SESSION_KEY); setToken(''); setDraftToken(''); setStatus(null); setOpened(false); setAwaitingStatus(false); setBoard(null); setCounts(undefined); setWork([]); setJobs([]); setView(route(location.hash, location.search).view ?? 'map'); setEditingRequirements(false); setObservedAt(Number.NaN); setSelected(null); setEvents([]); setCreating(false); setDelegating(false); setConnected(false); setLastUpdated(null); setError('');
   }
-  /** The dashboard's first read: the open snapshot and the board together, whose answer opens the page (GY-5423). */
+  /**
+   * The dashboard's first read: the open snapshot and the board together, whose answer opens the page (GY-5423).
+   * GY-5444: a snapshot the server cannot answer yet (503 while the control plane starts after a deploy) opens the
+   * page once the status read accepts the token instead; its poll reads the snapshot once startup completes.
+   */
   async function firstLoad(signal: AbortSignal) {
     const epoch = sessionEpoch.current, headers = { ...(token ? { Authorization: `Bearer ${token}` } : {}), 'X-Graphyard-View': 'dashboard', 'X-Graphyard-Day-Start': String(new Date().setHours(0, 0, 0, 0)) };
     const [response, served] = await Promise.all([
@@ -107,7 +115,7 @@ function App() {
     ]);
     // GY-5423: the same verdict as the sign-in page's status read (web/pages/login.tsx), whichever answers first.
     if (await endedSession(response) || (!token && response.status === 401)) throw Object.assign(new Error(SESSION_ENDED), { unauthorized: true });
-    if (!response.ok) throw new Error((await response.json().catch(() => null))?.error ?? `Unable to load dashboard (${response.status}).`);
+    if (!response.ok) { if (epoch === sessionEpoch.current) setAwaitingStatus(true); return; }
     const items = await response.json(); if (signal.aborted || epoch !== sessionEpoch.current) throw new Error('Superseded');
     keepSnapshot(items); keepBoard(served); setJobs(items.jobs ?? []); setObservedAt(Date.parse(items.now)); setOpened(true); setConnected(true); setLastUpdated(new Date().toLocaleTimeString()); setError('');
   }
@@ -295,7 +303,7 @@ function App() {
   return <div className="shell"><MainTopBar {...dashboard} onPalette={() => setPalette(true)}/>
     <div className="shell-body"><MainNav {...dashboard}/>
     <main className="main">{error && error !== RECONNECTING && <div role="alert" className="notice danger">{error}{error === SIGN_IN_NEEDED && <> <button type="button" onClick={signOut}>Sign in</button></>}</div>}
-      <PageHeader {...dashboard}/><MainPage dashboard={dashboard} item={item}/></main></div>
+      {lastUpdated ? <><PageHeader {...dashboard}/><MainPage dashboard={dashboard} item={item}/></> : !error ? <p role="status" className="page-fact">Reading work…</p> : error === RECONNECTING && <p role="status" className="page-fact">{PRODUCT_NAME} is not answering yet; retrying every 5 s.</p>}</main></div>
     {creating && <CreateWork {...dashboard}/>}
     {delegating && <DelegateGoal {...dashboard}/>}
     {shipped && <ShippedToast key={shipped.item.id} item={shipped.item} goal={shipped.goal} onClose={() => setShipped(null)}/>}

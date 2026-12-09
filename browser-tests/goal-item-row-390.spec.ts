@@ -49,7 +49,7 @@ test('GY-5199: a goal item row with a long real title reads at 390 px', async ({
     await signInWithLink(page, url, 'goals');
     await expect(page.locator('header.main-top-bar')).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
     await page.locator(`.goal-row[data-goal="${goal}"]`).click();
-    const items = page.getByRole('region', { name: 'Goal items' });
+    const items = page.getByRole('region', { name: 'Milestone items' });
     const row = items.locator(`[data-item="${created.key}"]`);
     const name = row.locator('.goal-name'), stage = row.locator('.muted');
     await expect(stage).toContainText(/Merged, not live yet · \d/, { timeout: 15_000 });

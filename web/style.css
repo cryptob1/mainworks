@@ -324,8 +324,8 @@ html:not([data-theme='daylight']) .task-row.glitch{animation:gy-glitch 2.2s infi
 .delegate-goal{min-height:32px;padding:0 12px;font-size:var(--type-small);flex-shrink:0;white-space:nowrap}
 @media(max-width:575px){
   .shell-body{display:block}
-  .shell-body>.main-nav{position:fixed;top:auto;bottom:0;left:0;right:0;z-index:30;height:auto;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:0;padding:0;border-right:0;border-top:1px solid var(--border);background:var(--bg)}
-  .shell-body .nav-link{min-height:52px;padding:0 2px;justify-content:center;border-radius:0;font-size:11px}
+  .shell-body>.main-nav{position:fixed;top:auto;bottom:0;left:0;right:0;z-index:30;height:auto;display:flex;flex-direction:row;flex-wrap:nowrap;justify-content:space-around;gap:0;padding:0;border-right:0;border-top:1px solid var(--border);background:var(--bg)}
+  .shell-body .nav-link{min-height:52px;padding:0 4px;justify-content:center;border-radius:0;font-size:11px}
   .shell-body .nav-badge{padding:0 4px;font-size:10px}
   /* GY-5168: on every page the content ends, and anything the browser scrolls to stops, above the fixed bar and the version label. */
   .main{padding-bottom:76px}
