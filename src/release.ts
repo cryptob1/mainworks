@@ -18,20 +18,8 @@ export const mainworksBaseBranch = 'main';
 export const imageRepository = 'ghcr.io/cryptob1/mainworks';
 /** The Mainworks installation this code runs from. */
 export const installationRoot = fileURLToPath(new URL('..', import.meta.url));
-/**
- * The GitHub repository this code ships from (GY-5025): the image build stamps it as
- * MAINWORKS_UPSTREAM_REPOSITORY, and a checkout reads its own origin remote, else (GY-5575) package.json's homepage.
- */
-export const mainworksRepository = (setting('UPSTREAM_REPOSITORY')?.trim()
-  || /[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(spawnSync('git', ['-C', installationRoot, 'config', '--get', 'remote.origin.url'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5_000 }).stdout?.trim() ?? '')?.[1]
-  || /github\.com\/([\w.-]+\/[\w.-]+?)(?:\.git)?(?:[/#?]|$)/.exec((() => { try { return JSON.parse(readFileSync(join(installationRoot, 'package.json'), 'utf8')).homepage ?? ''; } catch { return ''; } })())?.[1]
-  || '').toLowerCase();
-/**
- * GY-5559: the name `mainworksRepository` is handed down under. A trial's checkout may have no
- * origin remote (a build machine's clone), so each trial container receives the host's own
- * value under it: the name the image build stamps (Dockerfile) already uses.
- */
-export const upstreamRepositoryVariable = 'MAINWORKS_UPSTREAM_REPOSITORY';
+/** The GitHub repository this code ships from: the image repository's owner/name (GY-5582). */
+export const mainworksRepository = imageRepository.slice(imageRepository.indexOf('/') + 1);
 /**
  * GY-3199: Mainworks's canonical upstream — the URL every install's deploy watch fetches the
  * latest batch-gate-verified commit from: the repository this code ships from, never an install's

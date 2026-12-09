@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defaultChildRun, type ChildRun } from './child-runner.js';
 import { pathToFileURL } from 'node:url';
-import { mainworksRepository, mainworksUpstreamUrl, publishedImages, publishedVersion } from './release.js';
+import { mainworksUpstreamUrl, publishedImages, publishedVersion } from './release.js';
 import { setting } from './setting.js';
 
 ;
@@ -37,7 +37,7 @@ export async function publishVerified(commit: string, ports: { root: string; run
     const registry = images.server.split('/')[0]!, owner = images.server.split('/')[1]!;
     // Docker receives the Actions token on stdin, never as a command argument.
     await run('sh', ['-c', 'printf %s "$GITHUB_TOKEN" | docker login "$0" --username "$1" --password-stdin', registry, env.GITHUB_ACTOR || owner]);
-    const stamp = ['--build-arg', `MAINWORKS_VERSION=unreleased ${commit.slice(0, 12)}`, '--build-arg', `MAINWORKS_BUILD_REVISION=${commit}`, '--build-arg', `MAINWORKS_BUILD_SHA=${commit}`, '--build-arg', `MAINWORKS_UPSTREAM_REPOSITORY=${mainworksRepository}`];
+    const stamp = ['--build-arg', `MAINWORKS_VERSION=unreleased ${commit.slice(0, 12)}`, '--build-arg', `MAINWORKS_BUILD_REVISION=${commit}`, '--build-arg', `MAINWORKS_BUILD_SHA=${commit}`];
     await run('docker', ['build', ...stamp, ...tags(images.server).flatMap(tag => ['--tag', tag]), tree]);
     for (const tag of tags(images.server)) await run('docker', ['image', 'push', tag]);
     // Pushed, the image needs no name on this host: none piles up here, one per verified commit.
