@@ -328,6 +328,48 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
   });
 }
 
+// GY-5456 AC-3: a flow read that fails once on Overview leaves the figures it showed, with their age, or says none is measured yet when none was
+// ever read: never the bare error. The strip reads again each minute and 5 s after a failed read, so the page clock fires those reads.
+for (const width of [1280, 390]) for (const readFirst of [true, false]) {
+  test(`e2e:pages-seeded-review — GY-5456: a failed flow read leaves Overview its last goal merges with their age${readFirst ? '' : ', or the not-measured line before its first report'} at ${width} px`, async ({ page }) => {
+    await page.clock.install();
+    await page.clock.setFixedTime(new Date(NOW));
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 800 });
+    // The report was measured two minutes before the page opened.
+    const measured = { ...flow, asOf: iso(-150_000), ageSeconds: 150 };
+    let failNext = !readFirst;
+    await openSignedIn(page, { board: true, hash: '#overview', routes: { flow: measured }, onRoute: (route, path, url, fallback) => {
+      if (path !== 'flow' || !failNext) return fallback();
+      failNext = false;
+      return route.fulfill({ status: 503, json: { error: 'Flow unavailable' } });
+    } });
+    const strip = page.locator('[data-velocity]'), planned = page.locator('[data-velocity-planned]');
+    await expect(page.getByRole('heading', { name: 'Overview', level: 1 })).toBeVisible({ timeout: 15_000 });
+    if (readFirst) {
+      await expect(planned).toContainText('3.0 planned/day');
+      await expect(strip.locator('[data-velocity-age]')).toHaveCount(0);
+      failNext = true;
+      await page.clock.fastForward(60_000);
+      // The figures the owner saw stay, now with their age.
+      await expect(strip).toHaveText(/0\.8 merges\/hr[\s\S]*3\.0 planned\/day[\s\S]*as of 2 min ago$/);
+      await expect(strip.locator('[data-velocity-age]')).toHaveText('as of 2 min ago');
+      await expect(page.locator('[data-velocity-speed]')).toContainText('0.8 merges/hr');
+      await expect(page.locator('[data-velocity-trend]')).toHaveText('↑ 0.6 above the 7-day average of 2.4');
+      await expectStripFits(page, width);
+    } else {
+      await expect(strip).toHaveText('Goal merges not measured yet');
+      await expect(strip.locator('[data-velocity-age]')).toHaveCount(0);
+      await expect(strip).not.toContainText('merges/hr');
+    }
+    await expect(strip).not.toContainText('Could not read goal merges');
+    // The read that follows, within a minute, brings the figures and the age line goes.
+    await page.clock.fastForward(60_000);
+    await expect(planned).toContainText('3.0 planned/day', { timeout: 15_000 });
+    await expect(strip.locator('[data-velocity-age]')).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `the strip never scrolls sideways at ${width} px`).toBeLessThanOrEqual(0);
+  });
+}
+
 // GY-5376 AC-1: a stalled day — 120 faults, the last health pass 1200 min ago and 120 checks, more than the phone's row holds —
 // still reads the whole fault status at 390 px; the activity figures alone trim, once the live poll has grown them too.
 // GY-5437 AC-2: with this three-digit count the pill still reads 'Caretaker:' (pillFits) on one line.

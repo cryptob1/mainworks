@@ -37,7 +37,7 @@ import { boundedSnapshot, workDocument } from '../../store/bounded-snapshot.js';
 import { snapshotPage } from '../../store/paged-snapshot.js';
 import { pipelineItems, pipelineTime } from '../../pipeline-speed.js';
 import { releaseCheckSince } from '../../model/incidents.js';
-import { readFlow, readNotMoving, sharedFlow, sharedNotMoving } from '../flow.js';
+import { readFlow, readNotMoving, sharedFlow, sharedNotMoving, startFlow, type FlowStored } from '../flow.js';
 import { boundedHistoryRead } from '../history-reads.js';
 import { longestLockHold, slowestQuery } from '../../store/slow-queries.js';
 import { checkInOwner } from '../../store/check-in-owner.js';
@@ -47,6 +47,18 @@ import { servingCheckout } from '../serving-checkout.js';
 import { goalSeamsSql, withGoalSeams } from '../../model/goal-seam.js';
 
 /** Control-plane status and the work reads every client polls. */
+
+/** GY-3624: the flow's computation: the fleet's attempts, stages, reworks and trials over the last 7 days' ledger, each merge's first serving deploy, and the onboarding times. */
+async function computeFlow(services: any, now: number): Promise<FlowStored> {
+  const { engine, repository } = services;
+  const { servingRoot, read } = servingCheckout(engine);
+  const deploys = servingRoot ? readDeployHistory(servingRoot, repository ?? null) : [];
+  const work = await engine.store.fleet();
+  return { at: now, work, flow: await readFlow(engine.store.pool, work, now, { repository, deploys, git: read, releaseFlakes: servingRoot ? readGateRecord(gateRecordPath(servingRoot))?.flakes : [] }) };
+}
+/** GY-5456: the flow's first computation starts with the server (src/server/main.ts), so the first read after a restart finds a report sooner; a read never waits for it. */
+export const measureFlowAtStart = (services: any) => startFlow(services.engine.store, now => computeFlow(services, now));
+
 
 // GY-5113: `servingCheckout` lives in ../serving-checkout.ts, a leaf outside this module's import cycle, so readers inside it re-export it.
 export { servingCheckout };
@@ -59,21 +71,13 @@ export const statusRoutes = defineRoutes('status', [
     return { ...replay, items: operatorVisible(replay.items) };
   } },
   // GY-3624: the flow numbers, for master status and the Work page; /api/status does not carry them (GY-3677).
-  // GY-3763: computed at most once a minute and served from memory with its age.
-  ...((computeFlow) => [
-    { method: 'GET' as const, path: '/api/flow', handle: ({ services, operatorVisible }: any) => sharedFlow(services.engine.store, Date.now(), now => computeFlow(services, now), operatorVisible) },
-    // GY-5329: its own read, of only the items the alarm judges, not the flow's whole 7-day ledger.
-    { method: 'GET' as const, path: '/api/not-moving', handle: ({ services, operatorVisible }: any) => sharedNotMoving(services.engine.store, Date.now(), async now => {
-      const work = await services.engine.store.fleet();
-      return { at: now, work, stall: await readNotMoving(services.engine.store.pool, work, now) };
-    }, operatorVisible) },
-  ])(async (services: any, now: number) => {
-    const { engine, repository } = services;
-    const { servingRoot, read } = servingCheckout(engine);
-    const deploys = servingRoot ? readDeployHistory(servingRoot, repository ?? null) : [];
-    const work = await engine.store.fleet();
-    return { at: now, work, flow: await readFlow(engine.store.pool, work, now, { repository, deploys, git: read, releaseFlakes: servingRoot ? readGateRecord(gateRecordPath(servingRoot))?.flakes : [] }) };
-  }),
+  // GY-3763: computed at most once a minute and served from memory with its age. GY-5456: never in the read (src/server/flow.ts).
+  { method: 'GET' as const, path: '/api/flow', handle: ({ services, operatorVisible }: any) => sharedFlow(services.engine.store, Date.now(), now => computeFlow(services, now), operatorVisible) },
+  // GY-5329: its own read, of only the items the alarm judges, not the flow's whole 7-day ledger.
+  { method: 'GET' as const, path: '/api/not-moving', handle: ({ services, operatorVisible }: any) => sharedNotMoving(services.engine.store, Date.now(), async now => {
+    const work = await services.engine.store.fleet();
+    return { at: now, work, stall: await readNotMoving(services.engine.store.pool, work, now) };
+  }, operatorVisible) },
   // GY-3757: the slowest database query of the last 10 minutes when it ran past 3 s, for master status; `name` keeps the queries whose name starts with it.
   // GY-3799: with the longest coordination-lock hold of the last 10 minutes, 1 s or more.
   // GY-4005: the line /healthz shows once the database passes 80% of its bound, for master status. GY-4080: and the last compaction run. GY-4408: and the database size with the five largest event kinds.

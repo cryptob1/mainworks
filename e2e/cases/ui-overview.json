@@ -1,7 +1,7 @@
 {
   "id": "ui-overview",
   "title": "Overview exposes recovery, state lists and human decisions",
-  "description": "Exercise Overview against the control plane as operator and viewer, including long delivery history, failure, stale reads, details, onboarding and a verified deploy's wait at desktop and phone sizes.",
+  "description": "Exercise Overview against the control plane as operator and viewer, including long delivery history, failure, stale reads, details, onboarding and a verified deploy's wait at desktop and phone sizes. GY-5456: GET /api/flow never computes in a read: on the realistic seed, with the computation held as a loaded host held it on 12-08, every read answers in under 2 s: measured: false until the first report, then the stored report with asOf and ageSeconds, a minute old while the next one is computed. Overview says 'Goal merges not measured yet' while the server computes them and reads again within a minute, shows a merge that lands while it is open without a reload, and keeps its last figures with their age ('as of 2 min ago') through a failed read, never the bare error.",
   "tags": ["dashboard"],
   "target": "any",
   "required": false,

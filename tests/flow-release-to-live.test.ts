@@ -13,7 +13,7 @@ import { deployOnce, deployRecordPath } from '../src/deploy-watch.js';
 import type { Principal } from '../src/model.js';
 import { deployPorts } from './helpers/deploy-ports.js';
 import { repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
-import { apiOk } from './helpers/api.js';
+import { apiOk, measuredFlow } from './helpers/api.js';
 import { patchEnv } from './helpers/env.js';
 // The repositories these tests seed carry an e2e proof, so the policy in force says how a head is served
 // for them; it is read once per process, and nothing reads it ahead of this line.
@@ -88,7 +88,7 @@ test('integration:flow-release-to-live — live station reports median, p90, sam
   await writeFile(deployRecordPath(repoRoot), JSON.stringify({ tip: m2, failed: m3, reason: 'build failed', at: ago(10), repository }));
 
   forgetFlow(store);
-  const flow = await call(adminToken, 'flow');
+  const flow = await measuredFlow(url, adminToken);
   const live = flow['24h'].stations.live;
   assert.ok(live, '24h flow carries a live station');
   assert.equal(live.samples, 3);
@@ -101,7 +101,7 @@ test('integration:flow-release-to-live — live station reports median, p90, sam
   // A failed deploy of M3 via deployOnce rolls back to M2 and does not mark M3 as live.
   assert.equal(await deployOnce(deployRecordPath(repoRoot), deployPorts(m3, m2, { build: async () => { throw new Error('build broke'); } }), () => {}, repository), 'rolled-back');
   forgetFlow(store);
-  const afterRollback = (await call(adminToken, 'flow'))['24h'].stations.live;
+  const afterRollback = (await measuredFlow(url, adminToken))['24h'].stations.live;
   assert.equal(afterRollback.oldest.key, third.key);
   assert.equal(afterRollback.oldest.waiting, true);
 });
