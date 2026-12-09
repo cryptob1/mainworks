@@ -488,9 +488,9 @@ for (const late of ['answers', 'fails'] as const) {
     const status = await holdStatus(page);
     try {
       await signInWithLink(page, url, 'goals');
-      const rows = page.getByRole('region', { name: 'Open goals' }).locator('.goal-row');
+      const rows = page.getByRole('region', { name: 'Open milestones' }).locator('.goal-row');
       const standing = async () => {
-        await expect(page.locator('main.main h1')).toHaveText('Goals');
+        await expect(page.locator('main.main h1')).toHaveText('Milestones');
         await expect(rows).toHaveCount(5);
         await expect(page.locator('.login')).toHaveCount(0);
         expect(faults, 'the page raised no fault').toEqual([]);
@@ -890,6 +890,11 @@ test('e2e:ui-goals — GY-5220: a goal whose target names no flow number reads M
   await deliver(peer, serving, ago);
   await deliver(backlog, serving, ago);
   await deliver(row, later, ago);
+  // GY-5427: a goal's Outcome check reads Met only from a passing goal review taken after its outcome last changed.
+  const reviewed = await call('test-loop', `work/${fault.id}/goal-review`, {
+    goal: upstream, state: 'delivered', items: [fault.key, peer.key], shortfalls: [], screenshots: [],
+  });
+  expect(reviewed.status, await reviewed.clone().text()).toBe(200);
 
   writeDeploy(serving);
   const restore = pointRepositoryRoot(repo.root);
@@ -988,5 +993,114 @@ test('e2e:ui-goals — GY-5348: on a ledger of 540 delivered and 30 open items w
   } finally {
     await page.close();
     await close();
+  }
+});
+
+// ── GY-5427: Target shows the goal's own outcome; Outcome check reads Met only from a review taken after that outcome last changed ──
+test('e2e:ui-goals — GY-5427: goal page Target shows its own recorded outcome and Outcome check reads Met only from a passing goal review newer than that outcome', async ({ page, context }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const repo = await gitRepo({ label: 'ui-goals-outcome-review', files: { 'README.md': 'base\n' } });
+  const commit = (message: string) => { repo.git('commit', '-q', '--allow-empty', '-m', message); return repo.git('rev-parse', 'HEAD'); };
+  const merge1 = commit('Merge GY-1: Queued to Test merge trial status');
+  const serving = commit('Merge GY-2: Statuses tell the truth');
+  const writeDeploy = (tip: string) => {
+    const file = deployRecordPath(repo.root);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify({ tip, failed: null, reason: null, at: new Date().toISOString(), repository: 'fixture/shop' }));
+  };
+  writeDeploy(serving);
+  const restore = pointRepositoryRoot(repo.root);
+  const { url, store, close } = await openLivePlane(context, `ui_goals_outcome_${Date.now()}`, {
+    repository: 'fixture/shop',
+    principals: principals as never,
+    gitRunner: gitRunnerFor(repo.root),
+  });
+  await serveXterm(context);
+  const call = (token: string, path: string, body?: unknown) => fetch(`${url}/api/${path}`, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'Idempotency-Key': `ui-goals-outcome-${path}-${Math.random()}` },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const goal = 'Statuses tell the truth';
+  const olderWhy = 'Queued → Test merge shows per-item trial status';
+  const firstOutcome = 'Statuses on every page match live state';
+  const updatedOutcome = 'Goal velocity and statuses on every page tell the truth';
+  const file = async (title: string, why: string) => {
+    const response = await call('test-human-operator', 'work', {
+      title, goal, why, simplest: 'Show the goal outcome truthfully',
+      criteria: [],
+      dependencies: [], policy: { review: true, checks: ['test'] },
+    });
+    expect(response.status, await response.clone().text()).toBe(200);
+    return await response.json() as { id: string; key: string };
+  };
+  const deliver = async (item: { id: string }, mergeSha: string, mergedAt: string) => {
+    const { rows } = await store.pool.query('SELECT document FROM work_items WHERE id = $1', [item.id]);
+    const merged = { ...rows[0].document, stage: 'done', stageEnteredAt: mergedAt, updatedAt: mergedAt, delivery: { mergeSha, mergedAt, authorizationRevision: 1 } };
+    await store.pool.query('UPDATE work_items SET document = $2 WHERE id = $1', [item.id, JSON.stringify(merged)]);
+  };
+  // A passing verdict through the loop's own route, in the form every stored review has: no outcome of its own, only its time.
+  const recordReview = async (anchor: { id: string }, items: string[]) => {
+    const response = await call('test-loop', `work/${anchor.id}/goal-review`, { goal, state: 'delivered', items, shortfalls: [], screenshots: [] });
+    expect(response.status, await response.clone().text()).toBe(200);
+  };
+  try {
+    const earlier = new Date(Date.now() - 2 * hour).toISOString();
+    const ago = new Date(Date.now() - hour).toISOString();
+    // An older item under the same goal has a different why; the goal's own anchor item carries the recorded outcome.
+    const older = await file('Show Queued → Test merge per-item trials', olderWhy);
+    const anchor = await file(goal, firstOutcome);
+    await deliver(older, merge1, earlier);
+    // A goal review is recorded, then the anchor's outcome is revised through the requirements route (a delivered item
+    // is immutable, so it is revised before its merge), then the anchor merges: the review predates the outcome.
+    await recordReview(anchor, [older.key, anchor.key]);
+    const document = await (await call('test-human-operator', `work/${anchor.key}`)).json() as { policyRevision: number };
+    const revised = await call('test-human-operator', `work/${anchor.id}/requirements`, { why: updatedOutcome, criteria: [{ id: 'AC-1', text: 'Every page reads the goal velocity it states', proofs: ['e2e:ui-goals'] }], expectedPolicyRevision: document.policyRevision, dependencies: [], exclusiveResources: [], reason: 'The goal is about velocity' });
+    expect(revised.status, await revised.clone().text()).toBe(200);
+    await deliver(anchor, serving, ago);
+
+    const openGoal = async () => {
+      await page.reload();
+      await expect(header(page)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
+      await goalsNav(page).click();
+      await page.locator(`.goal-row[data-goal="${goal}"]`).click();
+      await expect(page.locator('main.main h1')).toHaveText(goal, { timeout: 15_000 });
+    };
+    const facts = page.getByRole('region', { name: 'Milestone', exact: true });
+    // The Goals list gives the same answer as the goal page.
+    const listedUnder = async (section: 'Open milestones' | 'Delivered milestones') => {
+      await page.reload();
+      await expect(header(page)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
+      await goalsNav(page).click();
+      await expect(page.getByRole('region', { name: section, exact: true }).locator(`.goal-row[data-goal="${goal}"]`)).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByRole('region', { name: section === 'Open milestones' ? 'Delivered milestones' : 'Open milestones', exact: true }).locator(`.goal-row[data-goal="${goal}"]`)).toHaveCount(0);
+    };
+
+    // The outcome changed after its review: Target is the goal's own new outcome (not the older item's why, nor the
+    // outcome the review judged), and Outcome check reads Not yet reviewed.
+    await signInWithLink(page, url, 'goals');
+    await expect(header(page)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
+    await page.locator(`.goal-row[data-goal="${goal}"]`).click();
+    await expect(page.locator('main.main h1')).toHaveText(goal, { timeout: 15_000 });
+    await expect(facts).toContainText(updatedOutcome);
+    await expect(facts).not.toContainText(olderWhy);
+    await expect(facts).not.toContainText(firstOutcome);
+    await expect(facts.locator('[data-fact="verified"]')).toHaveText('2 of 2 changes', { timeout: 15_000 });
+    await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Not yet reviewed');
+    await expect(page.locator('[data-fact="goal-review"]')).toHaveText('Its last review judged an earlier outcome');
+    await expect(page.getByText('Not yet reviewed', { exact: true })).toHaveCount(1);
+    await listedUnder('Open milestones');
+
+    // The next goal review, taken after the outcome changed: Outcome check reads Met, and the goal is delivered.
+    await recordReview(anchor, [older.key, anchor.key]);
+    await openGoal();
+    await expect(facts).toContainText(updatedOutcome);
+    await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Met');
+    await listedUnder('Delivered milestones');
+  } finally {
+    await page.close();
+    await close();
+    restore();
   }
 });
