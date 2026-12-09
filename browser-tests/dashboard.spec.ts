@@ -82,7 +82,7 @@ const workHeading = (page: Page) => page.getByRole('heading', { name: 'Work', ex
 async function sidebarEntry(page: Page, entry: string) {
   const mainNav = page.getByRole('navigation', { name: 'Main' });
   const tabs = page.getByRole('navigation', { name: 'Pages in this section' });
-  if (['Overview', 'Work', 'Goals', 'Delivery', 'Lead', 'Settings'].includes(entry)) {
+  if (['Overview', 'Work', 'Milestones', 'Delivery', 'Lead', 'Settings'].includes(entry)) {
     await mainNav.getByRole('link', { name: new RegExp(`^${entry}(\\s+\\d+)?$`) }).click();
   } else if (entry === 'Master') {
     await mainNav.getByRole('link', { name: /^Lead/ }).click();

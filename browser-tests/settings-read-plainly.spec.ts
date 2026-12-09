@@ -17,7 +17,8 @@ async function open(page: Page) {
     status: { app, project: { delivery }, setup: { ...(boardApi('status') as any).setup, loop: true } },
     routes: { 'product-brief': { brief } },
   });
-  await expect(page.getByRole('heading', { name: 'Work', level: 1 })).toBeVisible();
+  // GY-5444: the dashboard's top bar; a heading named Work matched the sign-in screen's 'Keep the work moving forward.'
+  await expect(page.locator('header.main-top-bar')).toBeVisible({ timeout: 15_000 });
 }
 
 const tabs = (page: Page) => page.getByRole('navigation', { name: 'Pages in this section' });
