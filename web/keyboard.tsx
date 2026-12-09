@@ -19,7 +19,7 @@ const shortcuts: [keys: string, does: string][] = [
   ['Enter', 'Open the row under the cursor'],
   ['g o', 'Go to Overview'],
   ['g w', 'Go to Work'],
-  ['g g', 'Go to Goals'],
+  ['g g', 'Go to Milestones'],
   ['g d', 'Go to Delivery'],
   ['g p', 'Go to Map'],
   ['g m', 'Go to Lead'],
@@ -38,14 +38,14 @@ function commandsOf(dashboard: Dashboard, theme: string): Command[] {
   return [
     { key: 'g o', title: 'Overview', hint: 'Go', run: () => go('home') },
     { key: 'g w', title: 'Work', hint: 'Go', run: () => go('work') },
-    { key: 'g g', title: 'Goals', hint: 'Go', run: () => go('goals') },
+    { key: 'g g', title: 'Milestones', hint: 'Go', run: () => go('milestones') },
     { key: 'g d', title: 'Delivery', hint: 'Go', run: () => go('releases') },
     { key: 'g p', title: 'Map', hint: 'Go', run: () => go('map') },
     { key: 'g m', title: 'Lead', hint: 'Go', run: () => go('lead') },
     { key: 'g ,', title: 'Settings', hint: 'Go', run: () => go('settings') },
     ...(admin ? [{ key: 'g s', title: 'Setup', hint: 'Go', run: () => go('setup') }] : []),
-    ...(admin ? [{ key: '', title: 'Delegate goal', hint: 'New goal', run: () => dashboard.setDelegating(true) }] : []),
-    ...(admin ? [{ key: '', title: 'File a goal', hint: 'New work item', run: () => dashboard.setCreating(true) }] : []),
+    ...(admin ? [{ key: '', title: 'Delegate milestone', hint: 'New milestone', run: () => dashboard.setDelegating(true) }] : []),
+    ...(admin ? [{ key: '', title: 'File a milestone', hint: 'New work item', run: () => dashboard.setCreating(true) }] : []),
     { key: '', title: theme === 'night' ? 'Switch to Daylight' : 'Switch to Night Yard', hint: 'Theme', run: toggleTheme },
     ...dashboard.work.map(item => ({ key: item.key, title: item.title, hint: 'Open item', run: () => dashboard.setSelected(item.id) })),
   ];
@@ -122,7 +122,7 @@ if (typeof document !== 'undefined') document.addEventListener('keydown', (event
   if (chord) {
     if (event.key === 'o') { event.preventDefault(); go('home'); return; }
     if (event.key === 'w') { event.preventDefault(); go('work'); return; }
-    if (event.key === 'g') { event.preventDefault(); go('goals'); return; }
+    if (event.key === 'g') { event.preventDefault(); go('milestones'); return; }
     if (event.key === 'd') { event.preventDefault(); go('releases'); return; }
     if (event.key === 'p') { event.preventDefault(); go('map'); return; }
     if (event.key === 'm' || event.key === 'l') { event.preventDefault(); go('lead'); return; }
