@@ -44,7 +44,7 @@ export interface PageShots { directory: string; pages: string[]; widths: number[
  */
 export const pageShotsTool = fileURLToPath(new URL('../scripts/product-review-pages.mjs', import.meta.url));
 
-/** How long the tool may run before it is killed. GY-5505: it is told to stop starting shots at three quarters of it, so a busy machine still gets the shots it took. */
+/** How long the tool may run before it is killed — with its whole process group (GY-5515), so the embedded Postgres and browser it started end with it. GY-5505: it is told to stop starting shots at three quarters of it, so a busy machine still gets the shots it took. */
 export const pageShotsLimitMs = 10 * 60_000;
 
 /** GY-5500: a capture that fails is named by how the script ended and the last lines of its stderr, on one line; never by its command line. */
@@ -58,7 +58,7 @@ function captureFailure(error: unknown) {
 /** One run of the tool: each shot it names is there or listed as not captured, or the capture failed — the reviewer's environment's fault, never the head's. */
 async function capture(input: { run: ChildRun; cwd: string; pages: readonly string[]; out: string; widths?: readonly number[]; baseTip?: string; head: string; served?: PageShots['served']; limitMs?: number }, args: string[]) {
   const widths = [...(input.widths ?? pageShotWidths)], limitMs = input.limitMs ?? pageShotsLimitMs;
-  const stdout = String(await Promise.resolve().then(() => input.run(process.execPath, [pageShotsTool, ...args, '--pages', input.pages.join(','), '--out', input.out, '--widths', widths.join(','), '--deadline-ms', String(Math.round(limitMs * 0.75))], { cwd: input.cwd, timeoutMs: limitMs })).catch(error => { throw captureFailure(error); }));
+  const stdout = String(await Promise.resolve().then(() => input.run(process.execPath, [pageShotsTool, ...args, '--pages', input.pages.join(','), '--out', input.out, '--widths', widths.join(','), '--deadline-ms', String(Math.round(limitMs * 0.75))], { cwd: input.cwd, timeoutMs: limitMs, group: true })).catch(error => { throw captureFailure(error); }));
   const last = stdout.trim().split('\n').at(-1) ?? '';
   const report = z.object({ shots: z.array(z.string()), sideways: z.array(z.string()).default([]), notLoaded: z.array(z.string()).default([]) }).safeParse(last ? JSON.parse(last) : {});
   const expected = input.served ? servedPageShotNames(input.pages, widths) : pageShotNames(input.pages, widths);
