@@ -1,4 +1,5 @@
-import { DEFAULT_MAP_PREFERENCE, mapPreferenceSchema } from '../../model/map-preferences.js';
+import { DEFAULT_MAP_PREFERENCE } from '../../model/map-preferences.js';
+import { mapPreferenceSchema } from '../../model-boundary/map-preferences.js';
 import { defineRoutes, parseJson } from '../routes.js';
 
 /**

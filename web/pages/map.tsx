@@ -8,7 +8,8 @@ import type { Overlays } from '../../src/architecture/overlays';
 import { relandHolds, shippedCounts } from '../../src/model/board';
 import HoldReason from '../components/hold-reason';
 import { poll } from '../poll';
-import { DEFAULT_MAP_PREFERENCE, MAP_THEMES, keepsMapLook, mapPreferenceSchema, type MapPreference, type MapTheme, type MapView } from '../../src/model/map-preferences';
+import { DEFAULT_MAP_PREFERENCE, MAP_THEMES, keepsMapLook, type MapPreference, type MapTheme, type MapView } from '../../src/model/map-preferences';
+import { mapPreferenceSchema } from '../../src/model-boundary/map-preferences';
 import type { Dashboard } from './dashboard';
 import { EmptyState, MoreDetails, PageHeader } from '../components/page-layout';
 import {
