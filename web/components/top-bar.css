@@ -121,14 +121,15 @@ header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);c
 }
 @media(max-width:1180px){header.main-top-bar .brand-name{display:none}}
 @media(max-width:650px){
-  header.main-top-bar{height:auto;min-height:48px;flex-wrap:wrap;padding:8px 14px;gap:8px}
+  header.main-top-bar{height:auto;min-height:48px;flex-wrap:wrap;padding:8px 10px;gap:8px}
   /* GY-5376: the pill hugs its one line of text — no min-height around it — and tightens its spacing and the activity figures' size,
      so the whole fault status ('Caretaker:', the count and the age's 'ago') fits the phone's row. */
-  header.main-top-bar .caretaker-pill{margin-left:0;flex-shrink:1;min-width:0;height:auto;min-height:0;line-height:18px;padding:3px 6px}
+  header.main-top-bar .caretaker-pill{margin-left:0;flex-shrink:1;min-width:0;height:auto;min-height:0;line-height:18px;padding:3px 4px}
   header.main-top-bar .account-menu{margin-left:auto}
-  header.main-top-bar .pill-sep{margin:0 3px}
-  header.main-top-bar .caretaker-pill .goal-pace,header.main-top-bar .caretaker-pill>.activity-strip{font-size:11px}
-  /* A busier day than the row holds: goal velocity alone trims (they shrink 1000 parts), never a subpixel share of the fault status. */
+  header.main-top-bar .pill-sep{margin:0 2px}
+  /* GY-5426: goal velocity, the share of fixes and the whole fault status share the phone's one line, all at 11 px; even a stalled
+     day ('Caretaker: 120 faults · 1200 min ago') leaves room for both figures. Only a failed read's age trims, never a subpixel share of the fault status. */
+  header.main-top-bar .caretaker-pill .goal-pace,header.main-top-bar .caretaker-pill>.activity-strip,header.main-top-bar .caretaker-faults{font-size:11px}
   header.main-top-bar .caretaker-faults{flex-shrink:0}
   .repo-pill{flex:1 1 calc(100% - 48px);max-width:none}
   /* GY-5335: the account menu stands at the end of the brand's row, so the actions row ('＋ Delegate milestone' included) never wraps
@@ -138,7 +139,7 @@ header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);c
   header.main-top-bar .repo-pill{flex-basis:calc(100% - 88px)}
   header.main-top-bar .caretaker-pill{flex:1 1 auto}
   /* GY-5437: a phone keeps the whole fault status, 'Caretaker:' included, on one line; a wider day trims goal velocity with an ellipsis rather than wrapping. */
-  header.main-top-bar .caretaker-dot{margin-right:4px}
+  header.main-top-bar .caretaker-dot{margin-right:3px}
 }
 
 @media(max-width:575px){

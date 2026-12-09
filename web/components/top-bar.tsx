@@ -44,7 +44,8 @@ type GoalPace = { day: Partial<Pick<FlowNumbers, 'goalMergesPerDay' | 'merges' |
 
 /**
  * GY-5426: the pill's headline is goal velocity — milestone merges a day over the flow's last 24 hours — and the share of the
- * day's merges that were fixes, never the raw merge count. It is the one place the app shows these two figures. A failed read keeps the last value with its age. While the
+ * day's merges that were fixes, never the raw merge count. It is the one place the app shows these two figures, worded short ('Milestones 3/day · 22% fixes')
+ * so both fit the phone's row beside the whole fault status. A failed read keeps the last value with its age, which trims first. While the
  * first read is on its way there are no words: the pill shows the snapshot's figures in their place (MainTopBar).
  */
 export function goalPaceWords(pace: Exclude<GoalPace, 'loading'>, now: number): string {
@@ -53,7 +54,7 @@ export function goalPaceWords(pace: Exclude<GoalPace, 'loading'>, now: number): 
   const share = merges > 0 ? ` · ${Math.round(100 * reactive / merges)}% fixes` : '';
   const minutes = Math.max(0, Math.floor((now - pace.at) / 60_000));
   const age = pace.failed ? ` · ${minutes < 1 ? 'just now' : `${formatDuration(minutes)} ago`}` : '';
-  return `${perDay ? `${perDay} milestone ${perDay === 1 ? 'merge' : 'merges'}/day` : 'No milestone merges yet'}${share}${age}`;
+  return `${perDay ? `Milestones ${perDay}/day` : 'No milestone merges yet'}${share}${age}`;
 }
 
 const pacePollMs = 60_000, paceRetryMs = 5_000;
@@ -478,7 +479,7 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
         : <>
           {view !== 'home' || selected
             ? <details className="goal-pace" data-goal-pace ref={goalPace}>
-              <summary className="goal-pace-line">{paceWords}</summary>
+              <summary className="goal-pace-line" title="Merges a day toward milestones · share of today's merges that were fixes">{paceWords}</summary>
               <div className="goal-pace-panel"><ActivityStrip counts={dashboard.counts} work={work} observedAt={observedAt} status={status} onWork={view === 'work' && !selected}/></div>
             </details>
             : <span className="goal-pace goal-pace-line" data-goal-pace>{paceWords}</span>}

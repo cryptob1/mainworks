@@ -46,10 +46,9 @@ export async function liveFigures(page: Page, id: string) {
 /**
  * The status pill's text is whole and on one compact line at `width` px: fails on any clipped height or width, a word folded
  * away, or a box taller than its line, and when it overlaps or pushes off screen another top-bar control. At 390 px (GY-5376)
- * the fault status reads 'Caretaker: N faults · M min ago' (GY-5437); `stripWhole` is false where the
- * goal-velocity line gives way (GY-5426).
+ * the fault status reads 'Caretaker: N faults · M min ago' (GY-5437) beside the whole goal-velocity line, both figures included (GY-5426).
  */
-export async function pillFits(page: Page, id: string, width: number, stripWhole = true) {
+export async function pillFits(page: Page, id: string, width: number) {
   const bar = page.locator('header.main-top-bar'), pill = bar.locator('.caretaker-pill'), count = pill.locator('.caretaker-count');
   if (width === 390) {
     await expect(count, `${id}: the fault status ends with its age's 'ago' at 390 px`).toHaveText(/min ago$/);
@@ -59,9 +58,9 @@ export async function pillFits(page: Page, id: string, width: number, stripWhole
     expect(label.width, `${id}: the 'Caretaker:' label shows on the pill's line at 390 px`).toBeGreaterThan(30);
   }
   // GY-5426: the pill leads with goal velocity; agents, checks and today's merges sit in its closed fold.
-  await expect(pill.locator('.goal-pace-line'), `${id}: the status pill leads with goal velocity at ${width} px`).toHaveText(/^(\d+ milestone merges?\/day|No milestone merges yet|Milestone merges unavailable)/);
+  await expect(pill.locator('.goal-pace-line'), `${id}: the status pill leads with goal velocity at ${width} px`).toHaveText(/^(Milestones \d+\/day|No milestone merges yet|Milestone merges unavailable)/);
   // The pill itself is listed explicitly alongside its count and (whole) goal-velocity line, so its own scrollWidth is always checked.
-  for (const part of [pill, count, ...(stripWhole ? await pill.locator('.goal-pace-line').all() : [])]) {
+  for (const part of [pill, count, ...await pill.locator('.goal-pace-line').all()]) {
     const fit = await part.evaluate(node => {
       const range = document.createRange();
       range.selectNodeContents(node);
@@ -93,11 +92,11 @@ export async function pillFits(page: Page, id: string, width: number, stripWhole
 
 /**
  * Fails when the status pill truncates its text, wraps, or overlaps or pushes off screen another top-bar control, at `width` px.
- * GY-5437: at 390 px 'Caretaker: 12 faults · 12 min ago' and goal velocity together outgrow the row, so goal velocity trims there.
+ * GY-5426: at 390 px 'Caretaker: 12 faults · 12 min ago' and goal velocity with the share of fixes both read whole on the row.
  */
 export async function pillWhole(page: Page, id: string, width = 1280) {
   await liveFigures(page, id);
-  await pillFits(page, id, width, width !== 390);
+  await pillFits(page, id, width);
 }
 
 /**

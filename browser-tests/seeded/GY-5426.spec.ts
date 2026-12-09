@@ -20,13 +20,16 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
     const pill = page.locator('header.main-top-bar .caretaker-pill'), pace = pill.locator('.goal-pace-line');
     for (const [id] of pages) {
       await open(page, id);
-      await expect(pace, `${id}: the header pill names goal velocity at ${viewport.width} px`).toHaveText('3 milestone merges/day · 22% fixes', { timeout: 15_000 });
+      await expect(pace, `${id}: the header pill names goal velocity at ${viewport.width} px`).toHaveText('Milestones 3/day · 22% fixes', { timeout: 15_000 });
       await expect(pace, `${id}: the header pill leads with no raw merge count at ${viewport.width} px`).not.toContainText('merged');
+      // Both figures read whole on the pill's one line, the phone's included: the line is never cut to an ellipsis.
+      const cut = await pace.evaluate(node => node.scrollWidth > node.clientWidth);
+      expect(cut, `${id}: goal velocity and the share of fixes read whole at ${viewport.width} px`).toBe(false);
       // AC-4: the pill is the one place these figures show. Lead and Overview, which once had their own velocity line, show each exactly once.
       if (id === 'lead' || id === 'home') {
         const shown = await page.evaluate(() => document.body.innerText);
-        expect(shown.match(/milestone merges?\/day/gi), `${id}: milestone merges a day shows once at ${viewport.width} px`).toHaveLength(1);
-        expect(shown.match(/\b3(\.0)? (milestone|goal|planned)/gi), `${id}: the figure 3 a day shows once at ${viewport.width} px`).toHaveLength(1);
+        expect(shown.match(/milestones \d+\/day/gi), `${id}: milestone merges a day shows once at ${viewport.width} px`).toHaveLength(1);
+        expect(shown.match(/milestones 3\/day|\b3(\.0)? (milestone|goal|planned)/gi), `${id}: the figure 3 a day shows once at ${viewport.width} px`).toHaveLength(1);
         expect(shown.match(/22%/g), `${id}: the share of fixes shows once at ${viewport.width} px`).toHaveLength(1);
         expect(shown, `${id}: no 'goal merges', 'reactive' or 'planned/day' at ${viewport.width} px`).not.toMatch(/goal merges|reactive|planned\/day|Goal work/i);
       }
@@ -69,7 +72,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     }
     // The server has its report: goal velocity takes the headline's place on the open page, with no reload, and the figures move into the fold.
     measured = true;
-    await expect(pill.locator('.goal-pace-line'), `${viewport.width} px: goal velocity takes the headline once the flow answers`).toHaveText('3 milestone merges/day · 22% fixes', { timeout: 15_000 });
+    await expect(pill.locator('.goal-pace-line'), `${viewport.width} px: goal velocity takes the headline once the flow answers`).toHaveText('Milestones 3/day · 22% fixes', { timeout: 15_000 });
     await expect(pill.locator('.goal-pace-panel')).toBeHidden();
   });
 }

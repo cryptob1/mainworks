@@ -164,22 +164,22 @@ for (const width of [1280, 390]) {
       await expect(page.locator('.top-bar .goal-pace-panel')).toBeHidden();
       // GY-5426 AC-2: a real goal merge mid-view reaches the pill without a reload: one goal merge a day, none of the day's merges reactive.
       await mergeNow(engine, { goal: 'Faster trials' });
-      await expect(pace, `${width}px: the pill updates on a merge mid-view`).toHaveText('1 milestone merge/day · 0% fixes', { timeout: 20_000 });
+      await expect(pace, `${width}px: the pill updates on a merge mid-view`).toHaveText('Milestones 1/day · 0% fixes', { timeout: 20_000 });
       await expect(page.locator('.top-bar .activity-strip')).toHaveAttribute('data-shipped-tonight', '1');
-      // The pill stays one line at 1280 px; at 390 px the fault-count section below checks it.
+      // The pill stays one line at 1280 px; at 390 px the fault-count section below checks it, both figures whole.
       if (width === 1280) await pillFits(page, 'lead after a goal merge', 1280);
       // Then the flow read fails; a reactive fix merges, and the pill keeps the last value with its age — never NaN, never empty.
       flowDown = true;
       await mergeNow(engine, { goal: 'Faster trials', faultKey: 'trial-host-fault' });
       await expect(page.locator('.top-bar .activity-strip')).toHaveAttribute('data-shipped-tonight', '2', { timeout: 20_000 });
-      await expect(pace, `${width}px: a failed flow read keeps the last value with its age`).toHaveText(/^1 milestone merge\/day · 0% fixes · (just now|\d+ ?m(in)? ago)$/, { timeout: 20_000 });
+      await expect(pace, `${width}px: a failed flow read keeps the last value with its age`).toHaveText(/^Milestones 1\/day · 0% fixes · (just now|\d+ ?m(in)? ago)$/, { timeout: 20_000 });
       await expect(pace).not.toContainText('NaN');
       // The dashboard reports the failed read to the Caretaker (GY-5269): one fault.
       await expect(page.locator('header.main-top-bar .caretaker-pill')).toHaveAttribute('data-caretaker-faults', '1', { timeout: 20_000 });
       // The read recovers on the next merge: the reactive fix now counts.
       flowDown = false;
       await mergeNow(engine, { goal: 'Faster trials' });
-      await expect(pace, `${width}px: the pill recovers once the flow reads again`).toHaveText('2 milestone merges/day · 33% fixes', { timeout: 20_000 });
+      await expect(pace, `${width}px: the pill recovers once the flow reads again`).toHaveText('Milestones 2/day · 33% fixes', { timeout: 20_000 });
 
       // GY-5437: the dashboard reports real faults to the control plane — 12, then 128, one per page — and a phone's pill
       // still reads 'Caretaker: N faults · 0 min ago' whole on one line.
@@ -195,7 +195,7 @@ for (const width of [1280, 390]) {
           await go(page, 'Work');
           const count = page.locator('header.main-top-bar .caretaker-count');
           await expect(count).toHaveText(`Caretaker: ${total} faults · 0 min ago`, { timeout: 15_000 });
-          await pillFits(page, `work with ${total} faults`, 390, false); // GY-5426: goal velocity trims first where the row is full
+          await pillFits(page, `work with ${total} faults`, 390); // GY-5426: goal velocity and the share of fixes read whole beside the faults
         }
       }
 
