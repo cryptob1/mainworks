@@ -167,7 +167,8 @@ test('unit:deploy-prunes-old-images — one upgrade --watch pass whose health ch
 });
 
 test('unit:deploy-unit — src/install/loop-unit.ts writes mainworks-deploy.service running upgrade --watch on the install\'s deploy checkout, restarting always', async () => {
-  const { deployUnitText, deployCheckoutOf } = await import('../src/install/loop-unit.js');
+  const { deployCheckoutOf } = await import('../src/install/loop-unit.js');
+  const { deployUnitText } = await import('../src/install/loop-unit-files.js');
   const text = deployUnitText({ root: '/home/op/repo', cliPath: '/home/op/repo/bin/mainworks.mjs', repository: 'owner/repo', execPath: '/usr/bin/node', installDir: '/home/op/.config/mainworks/owner-repo' });
   assert.match(text, /^WorkingDirectory=\/home\/op\/repo$/m);
   assert.ok(text.includes(`ExecStart=/usr/bin/node /home/op/repo/bin/mainworks.mjs upgrade --watch --checkout ${deployCheckoutOf('/home/op/.config/mainworks/owner-repo')}`));
