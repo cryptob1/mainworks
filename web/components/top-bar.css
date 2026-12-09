@@ -131,6 +131,10 @@ header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);c
      day ('Caretaker: 120 faults · 1200 min ago') leaves room for both figures. Only a failed read's age trims, never a subpixel share of the fault status. */
   header.main-top-bar .caretaker-pill .goal-pace,header.main-top-bar .caretaker-pill>.activity-strip,header.main-top-bar .caretaker-faults{font-size:11px}
   header.main-top-bar .caretaker-faults{flex-shrink:0}
+  /* On a phone the pill's lists hang under the whole header, inside its padding, so a pill that starts mid-row never pushes them off screen. */
+  header.main-top-bar{position:relative}
+  header.main-top-bar .caretaker-pill{position:static}
+  header.main-top-bar .caretaker-faults-panel,header.main-top-bar .goal-pace-panel{top:calc(100% - 2px);left:10px;right:10px;min-width:0}
   .repo-pill{flex:1 1 calc(100% - 48px);max-width:none}
   /* GY-5335: the account menu stands at the end of the brand's row, so the actions row ('＋ Delegate milestone' included) never wraps
      onto a fifth row that pushes every page, the Map's line board included, 40 px down. */
