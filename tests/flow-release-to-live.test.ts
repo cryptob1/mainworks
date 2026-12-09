@@ -13,7 +13,7 @@ import { deployOnce, deployRecordPath } from '../src/deploy-watch.js';
 import type { Principal } from '../src/model.js';
 import { deployPorts } from './helpers/deploy-ports.js';
 import { repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/repository-policy.js';
-import { apiOk, measuredFlow, measuredFlow } from './helpers/api.js';
+import { apiOk, measuredFlow } from './helpers/api.js';
 import { patchEnv } from './helpers/env.js';
 // The repositories these tests seed carry an e2e proof, so the policy in force says how a head is served
 // for them; it is read once per process, and nothing reads it ahead of this line.

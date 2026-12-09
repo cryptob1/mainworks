@@ -168,7 +168,7 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
   let unreachable: string | null = null;
   // GY-3699: the flow numbers come from their own route, read beside the other reads so a slow or failed read delays nothing; a failure carries its reason.
   // GY-5456: a server that has not measured the flow yet answers so (src/server/flow.ts); master status names it rather than printing empty windows.
-  const flowRead: Promise<FlowReport | { error: string }> = Promise.resolve().then(() => masterApi('flow')).then((body: FlowReport | { measured: false }) => body && 'measured' in body && body.measured === false
+  const flowRead: Promise<FlowReport | { error: string }> = Promise.resolve().then(() => masterApi('flow')).then((body: FlowReport | { measured: false }): FlowReport | { error: string } => 'measured' in body
     ? { error: 'The flow numbers are not measured yet: the server measures them within a minute of its start; read status again' } : body)
     .catch(error => ({ error: `The flow numbers could not be read: ${error instanceof Error ? error.message : String(error)}` }));
   const notMovingRead = Promise.resolve().then(() => masterApi('not-moving')).then(body => ({

@@ -695,7 +695,7 @@ for (const width of [1280, 390]) test(`e2e:ui-overview — GY-5456: Overview say
   // The flow's computation waits on its ledger read for as long as a loaded host held it on 12-08.
   let held = true, release!: () => void;
   const gate = new Promise<void>(done => { release = done; });
-  const query = plane.engine.store.pool.query.bind(plane.engine.store.pool);
+  const query = plane.engine.store.pool.query.bind(plane.engine.store.pool) as (...args: any[]) => Promise<unknown>;
   (plane.engine.store.pool as unknown as { query: (...args: any[]) => Promise<unknown> }).query = (...args: any[]) => args[0] === flowLedgerSql && held ? gate.then(() => query(...args)) : query(...args);
   let fail = false;
   await page.route('**/api/flow', async route => {
