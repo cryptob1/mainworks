@@ -178,7 +178,7 @@ export async function closeStep(cycle: Cycle) {
       }, `Could not release ${session.id}'s agent-registry session`, session.principal ?? null, true);
     }
   }
-  const reclaimDone = await reclaimHostLeftovers(cycle, {
+  const { reclaimDone } = await reclaimHostLeftovers(cycle, {
     attemptedPanes,
     planeUnreachable: () => planeUnreachable,
     trackPlane,
