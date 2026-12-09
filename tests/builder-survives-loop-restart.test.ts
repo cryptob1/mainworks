@@ -6,7 +6,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loopUnitText } from '../src/install/loop-unit.js';
+import { loopUnitText } from '../src/install/loop-unit-files.js';
 import { cancelWorkerRun, startHeadlessWorker, spawnHeadless } from '../src/headless-session.js';
 import { clearRuns, liveRun } from '../src/runner/registry.js';
 import { readRunMeta, runAlive } from '../src/runner/pi.js';
