@@ -4,7 +4,7 @@ import { emptyRegistry, fleetView, foldObservation, proposedRuntimes } from '../
 import { costSummary } from '../src/model/token-costs';
 import { overviewBottleneck } from '../src/model/overview-bottleneck';
 import { flowAttention, flowNumbers, flowWindows, type FlowItem } from '../src/flow-numbers';
-import { NOW, boardApi, boardWork, realDeliveredWork } from './ui-board';
+import { LONG_GOAL, NOW, boardApi, boardWork, realDeliveredWork } from './ui-board';
 import { ownerBar, pillFits, pillWhole } from './status-pill';
 import { dashboardWork } from '../src/store/dashboard-snapshot';
 import { dashboardCounts } from '../src/model/dashboard-snapshot';
@@ -14,15 +14,16 @@ import { liveRelease, readMainAndPending } from '../src/deploy-watch';
 import { servedReleaseWorld } from '../tests/helpers/served-release';
 import { goalName } from '../src/model/project-memory';
 import { expectGoalTitlesRead, longGoalBoard } from './goal-titles';
-import { FIXTURE_TOKEN, installApiFixture, openSignedIn, signIn } from './signed-in';
+import { FIXTURE_TOKEN, holdStatus, installApiFixture, openSignedIn, signIn } from './signed-in';
+import { qaRotation, qaViewports } from '../src/model/qa-walk';
 import { expectStripFits } from './overview-strip';
 import { serveXterm } from './xterm';
 import { knowledgeAt } from '../src/architecture/knowledge';
 import { PRIMARY_ROADS } from '../web/pages/map-town';
 import { knowledgeOf, tangledRepository } from './map-world';
 import { testsLedger } from './tests-ledger';
-import { qaViewports } from '../src/model/qa-walk';
 import { expectDistrictSignsPlaced, expectHolds, expectLabelsPlaced, expectedRoads, mainBuildings, noSideScroll, sceneState, shownRoads, rendererRefusedOnce, gpuProcessCrashes } from './map-scene';
+import { seededPlane } from './seeded-plane';
 
 // GY-3714: the pages an owner reads, opened over the seed fixture (browser-tests/ui-board.ts: work in
 // every stage, a human-only request, agent sessions) plus a connected agent account, a week of usage
@@ -155,12 +156,13 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
     const map = await seededMap();
     const bar = ownerBar(seededSnapshot);
     const ledger: unknown[] = [olderDecision];
-    await openSignedIn(page, { board: true, hash: '', status: () => ({ ...bar.status(), project: { delivery }, setup: { lastReview: seededPlanReview }, ...releaseDelay }),
+    await openSignedIn(page, { board: true, status: () => ({ ...bar.status(), project: { delivery }, setup: { lastReview: seededPlanReview }, ...releaseDelay }),
       // GY-5455: an opened goal's own read (view=closed) answers the seeded goal's changes too.
       onRoute: (route, path, url, fallback) => path === 'events' && url.searchParams.has('kind') ? route.fulfill({ json: ledger })
         : path === 'work-snapshot' && url.searchParams.has('view') ? route.fulfill({ json: seededSnapshot() }) : bar.onRoute(route, path, url, fallback),
       routes: { flow, 'agent-registry': fleetView(registry, NOW), costs, 'browser-access': { requireBrowserToken: false, envLocked: false, invitedTailnetUsers: ['alex@example.com'] }, architecture: map.architecture, 'architecture/overlays': map.overlays, 'typed-input': leadTyped } });
-    await expect(page.getByRole('heading', { name: 'Work', level: 1 })).toBeVisible({ timeout: 15_000 });
+    // GY-5444: the dashboard's own top bar, not a heading named Work, which the sign-in screen's 'Keep the work moving forward.' matched.
+    await expect(page.locator('header.main-top-bar')).toBeVisible({ timeout: 15_000 });
     const found: string[] = [];
     const targetPages = viewport.width === 1024 ? pages.filter(([id]) => id === 'home') : pages;
     for (const [id, seeded] of targetPages) {
@@ -169,18 +171,18 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
       if (id === 'goals') {
         // GY-5455: the goal whose every change is served never says it waits for the deploy, in its row or on its page: a review starts within the hour.
         const servedRow = page.locator(`.goal-row[data-goal="${servedGoal}"]`);
-        await expect(servedRow, `${id}: the served goal's row names the review it is owed`).toContainText('Goal review starts within the hour ›');
-        expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${id}: the Goals list never scrolls sideways`).toBeLessThanOrEqual(0);
+        await expect(servedRow, `${id}: the served goal's row names the review it is owed`).toContainText('Milestone review starts within the hour ›');
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${id}: the Milestones list never scrolls sideways`).toBeLessThanOrEqual(0);
         await servedRow.click();
-        const review = page.getByRole('region', { name: 'Goal review' });
-        await expect(review.locator('[data-fact="goal-review"]'), `${id}: the served goal's page says a review starts within the hour`).toHaveText('Goal review starts within the hour');
+        const review = page.getByRole('region', { name: 'Milestone review' });
+        await expect(review.locator('[data-fact="goal-review"]'), `${id}: the served goal's page says a review starts within the hour`).toHaveText('Milestone review starts within the hour');
         await expect(page.locator('main'), `${id}: a served goal never waits for the deploy`).not.toContainText('waits for the deploy');
       }
       // GY-5369: at 1280 px and GY-5376: at 390 px the owner's real-sized figures reach the pill mid-view and it reads whole.
       if (viewport.width === 1280 || viewport.width === 390) await pillWhole(page, id, viewport.width);
       await expect(page.locator('main .empty'), `${id} is not in its empty state`).toHaveCount(0);
       if (id === 'home') {
-        await expect(page.locator('[data-velocity]'), `home finishes reading goal merges at ${viewport.width} px`).not.toContainText('Reading goal merges…', { timeout: 15_000 });
+        await expect(page.locator('[data-velocity]'), `home finishes reading milestone merges at ${viewport.width} px`).not.toContainText('Reading milestone merges…', { timeout: 15_000 });
         for (const control of await page.locator('header.main-top-bar > *').all()) {
           if (!await control.isVisible()) continue;
           const box = (await control.boundingBox())!;
@@ -290,11 +292,24 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
       expect(read.sideways, `${id} never scrolls sideways at ${viewport.width} px`).toBeLessThanOrEqual(0);
       if (id === 'home') {
         expect(read.text, `home never shows Age unknown at ${viewport.width} px`).not.toContain('Age unknown');
-        expect(read.text, `home never shows stuck Reading goal merges at ${viewport.width} px`).not.toContain('Reading goal merges…');
+        expect(read.text, `home never shows stuck Reading milestone merges at ${viewport.width} px`).not.toContain('Reading milestone merges…');
       }
       for (const line of read.text.split('\n')) if (internal.test(line)) found.push(`${id}: ${line.trim()}`);
     }
     expect(found, `internal words outside Details at ${viewport.width} px`).toEqual([]);
+
+    // GY-5356 AC-2: the Milestones nav tab and page render cleanly at 1440px and 390px.
+    if (viewport.width !== 1024) {
+      const milestonesTab = page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Milestones', exact: true });
+      await expect(milestonesTab, `Milestones nav tab shows at ${viewport.width} px`).toBeVisible();
+      await milestonesTab.click();
+      await expect(page.getByRole('heading', { name: 'Milestones', level: 1 }), `Milestones heading shows at ${viewport.width} px`).toBeVisible({ timeout: 15_000 });
+      await expect(page.locator('main .page-fact').first()).not.toHaveText(/…$/, { timeout: 15_000 });
+      const milestonesRead = await page.evaluate(() => ({ sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth, text: document.body.innerText }));
+      expect(milestonesRead.sideways, `milestones never scrolls sideways at ${viewport.width} px`).toBeLessThanOrEqual(0);
+      for (const line of milestonesRead.text.split('\n')) if (internal.test(line)) found.push(`milestones: ${line.trim()}`);
+      expect(found, `milestones internal words outside Details at ${viewport.width} px`).toEqual([]);
+    }
 
     // GY-5330 AC-2: the seeded Map at 1440 names every district and its largest buildings, and draws a bounded set of roads, not every linked pair.
     // GY-5332 AC-2: at 390 every district's sign shows, no two share a pixel of the page and each lies whole inside the viewport.
@@ -325,6 +340,34 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
     expect(roads.length, 'the Map draws roads').toBeGreaterThan(0);
     expect(roads.length, 'the Map draws a bounded set of roads').toBeLessThanOrEqual(PRIMARY_ROADS);
     await noSideScroll(page, 'the seeded Map at 1440');
+  });
+}
+
+// GY-5444: the QA walk opens each page afresh, signed in with a stored session, right after a deploy, while the control plane
+// is still starting and answers /api/work-snapshot 503 (src/server/main.ts). A signed-in owner sees the dashboard, never the
+// sign-in screen; once startup completes the page fills in.
+for (const viewport of qaViewports) {
+  test(`e2e:pages-seeded-review — a signed-in owner opening each page while the control plane starts sees the dashboard, not the sign-in screen, at ${viewport.width} px`, async ({ page }) => {
+    test.setTimeout(180_000);
+    await page.clock.setFixedTime(new Date(NOW));
+    await page.routeWebSocket(/\/api\/terminal/, () => {});
+    await serveXterm(page);
+    await page.setViewportSize(viewport);
+    let starting = true;
+    await installApiFixture(page, { board: true, status: { project: { delivery } }, routes: { 'agent-registry': fleetView(registry, NOW), costs }, onRoute: (route, path, _url, fallback) =>
+      path === 'work-snapshot' && starting ? route.fulfill({ status: 503, json: { error: 'Startup initialization has not completed; retry shortly', retryable: true, starting: true } }) : fallback() });
+    await page.addInitScript(token => localStorage.setItem('graphyard-token', token), FIXTURE_TOKEN);
+    for (const id of qaRotation) {
+      starting = true;
+      await page.goto(`/#${id}`);
+      await expect(page.locator('header.main-top-bar'), `${id} opens the dashboard while the control plane starts at ${viewport.width} px`).toBeVisible({ timeout: 15_000 });
+      await expect(page.locator('input[type="password"]'), `${id} shows no sign-in screen at ${viewport.width} px`).toHaveCount(0);
+      await expect(page.getByText('Verifying connection'), `${id} leaves the splash at ${viewport.width} px`).toHaveCount(0);
+      await expect(page.locator('main .empty'), `${id} claims no empty state before it has read its work at ${viewport.width} px`).toHaveCount(0);
+      starting = false;
+      if (id === 'releases') await expect(page.getByRole('group', { name: 'Merged on main' }).or(page.getByLabel('Merged on main')), `releases fills in once startup completes at ${viewport.width} px`).toBeVisible({ timeout: 15_000 });
+      else await expect(page.getByRole('main'), `${id} leaves no loading line once startup completes at ${viewport.width} px`).not.toHaveText(loadingLine, { timeout: 15_000 });
+    }
   });
 }
 
@@ -437,11 +480,11 @@ test('e2e:pages-seeded-review — GY-5428: with two of a goal\'s three merges pa
       return route.fulfill({ json: { work, counts, jobs: [], now: iso(0) } });
     } });
     await page.locator(`.goal-row[data-goal="${goal}"]`).click();
-    const facts = page.getByRole('region', { name: 'Goal', exact: true });
-    await expect(facts.locator('[data-fact="verified"]'), 'the Goal page counts the one merge the served commit holds').toHaveText('1 of 3 changes', { timeout: 15_000 });
+    const facts = page.getByRole('region', { name: 'Milestone', exact: true });
+    await expect(facts.locator('[data-fact="verified"]'), 'the Milestone page counts the one merge the served commit holds').toHaveText('1 of 3 changes', { timeout: 15_000 });
     await expect(facts.locator('[data-fact="outcome"]'), 'the Outcome check is not Met while two merges wait').toHaveText('1 of 3 live');
-    await expect(page.getByRole('region', { name: 'Goal items' }).locator(`[data-item="GY-300"]`)).toContainText(/Live · \d/);
-    await expect(page.getByRole('region', { name: 'Goal items' }).locator(`[data-item="GY-302"]`)).toContainText(/Merged, not live yet · \d/);
+    await expect(page.getByRole('region', { name: 'Milestone items' }).locator(`[data-item="GY-300"]`)).toContainText(/Live · \d/);
+    await expect(page.getByRole('region', { name: 'Milestone items' }).locator(`[data-item="GY-302"]`)).toContainText(/Merged, not live yet · \d/);
     const counted = /(\d+) of (\d+) changes/.exec((await facts.locator('[data-fact="verified"]').textContent()) ?? '')!;
     await page.evaluate(() => { location.hash = 'releases'; });
     const onMain = page.getByLabel('Merged on main', { exact: true });
@@ -508,6 +551,67 @@ for (const width of [1440, 390]) {
   });
 }
 
+// GY-5423: a slow /api/status does not hold the first load on 'Verifying connection…'. Over the seed and its
+// long-titled goal, with every status read held back, the dashboard opens on its snapshot — Goals lists the goal
+// under a top bar that does not yet know the repository, and every seeded page stands without its status — and
+// the header fills in when the status answers.
+test('e2e:pages-seeded-review — GY-5423: a slow /api/status does not keep the first load on Verifying connection…', async ({ page }) => {
+  await page.clock.setFixedTime(new Date(NOW));
+  await page.routeWebSocket(/\/api\/terminal/, () => {});
+  await serveXterm(page);
+  const goal = longGoalBoard();
+  await installApiFixture(page, { board: true, routes: goal.routes });
+  const status = await holdStatus(page);
+  const faults: string[] = [];
+  page.on('pageerror', error => faults.push(error.message));
+  await signIn(page, '#goals');
+  const fact = page.locator('main .page-fact').first();
+  // The status has not answered: the sign-in page is gone and Goals lists its goal on the snapshot alone, under a
+  // top bar that does not yet know the repository.
+  await expect(page.locator(`.goal-row[data-goal="${LONG_GOAL}"]`)).toBeVisible({ timeout: 15_000 });
+  await expect(fact).toHaveText('1 open · 0 delivered');
+  await expect(page.getByText('Verifying connection…')).toHaveCount(0);
+  await expect(page.locator('.repo-pill')).toHaveCount(0);
+  expect(status.held, 'the status read is still held').toBeGreaterThan(0);
+  // Every seeded page stands without its status: opened by its address, each shows its heading and none faults on the
+  // status's absence. Overview, Work and Goals read true without it; every other page, and an opened item, states facts only
+  // the status knows (who is signed in, what is live, which settings apply), so it reads 'Loading…' under its heading
+  // and never the refusal, 'You are watching', 'Not verified' or a settings count the status has not said.
+  const held = [...pages.map(([id]) => id), 'needs-you', 'releases', 'settings'];
+  for (const id of held) {
+    await page.evaluate(hash => { location.hash = hash; }, id === 'item' ? 'GY-21' : id);
+    await expect(page.locator('main.main h1').first(), `${id} shows its heading while the status is held`).toBeVisible({ timeout: 15_000 });
+    if (!['home', 'work', 'goals'].includes(id)) {
+      await expect(fact, `${id} says it is loading while the status is held`).toHaveText('Loading…');
+      await expect(page.getByRole('main'), `${id} states nothing the status has not said`).not.toContainText(/sign in as|You are watching|Not verified|reverts|answer/i);
+    }
+    await expect(page.locator('.caretaker-pill'), `${id}'s top bar shows no all-clear while the status is held`).toContainText('Caretaker: checking…');
+    await expect(page.locator('.caretaker-pill')).not.toContainText('✓');
+    expect(faults, `${id} raised no fault while the status was held`).toEqual([]);
+  }
+  // The loading pages fit the phone and the laptop with no horizontal scroll.
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(fact).toHaveText('Loading…');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), `no horizontal scroll at ${width} px`).toBe(true);
+  }
+  await expect(page.locator('.repo-pill')).toHaveCount(0);
+  // The status answers: the header fills in, and the page that was loading shows its facts.
+  status.release();
+  await expect(page.locator('.repo-pill')).toContainText('fixture/shop', { timeout: 15_000 });
+  await expect(page.locator('.caretaker-pill')).not.toContainText('checking…');
+  await expect(fact, 'Settings shows its facts once the status answers').not.toHaveText('Loading…', { timeout: 15_000 });
+  for (const id of ['lead', 'needs-you', 'releases', 'item']) {
+    await page.evaluate(hash => { location.hash = hash; }, id === 'item' ? 'GY-21' : id);
+    await expect(page.locator('main.main h1').first(), `${id} shows its heading once the status answers`).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('main .page-fact', { hasText: 'Loading…' }), `${id} shows its facts once the status answers`).toHaveCount(0, { timeout: 15_000 });
+  }
+  await open(page, 'goals');
+  await expect(page.locator(`.goal-row[data-goal="${LONG_GOAL}"]`)).toBeVisible();
+  await expect(fact).toHaveText('1 open · 0 delivered');
+  expect(faults).toEqual([]);
+});
+
 // GY-5375: on the Goal page every item title wraps between words and shows its whole text at 1280 and 390 px,
 // before and after a live poll moves the goal's items on.
 for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
@@ -520,7 +624,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     await openSignedIn(page, { board: true, hash: '#goals', routes: goal.routes });
     await expectGoalTitlesRead(page, viewport.width, 'on load');
     goal.moveOn();
-    await expect(page.getByRole('region', { name: 'Goal items' }).locator('.goal-row .muted').first()).toContainText('In review', { timeout: 15_000 });
+    await expect(page.getByRole('region', { name: 'Milestone items' }).locator('.goal-row .muted').first()).toContainText('In review', { timeout: 15_000 });
     await expectGoalTitlesRead(page, viewport.width, 'after a live update');
   });
 }
@@ -530,7 +634,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
 // reads answered about 8 s late, and the dashboard read its snapshot only after the status read, so the owner waited
 // for both. Here each first read answers 8 s late, at every width the walk opens.
 for (const { width, height } of qaViewports) {
-  test(`e2e:pages-seeded-review — a signed-in owner opening Goals at ${width} px on a live-paced install is past the sign-in screen within the walk's 15 s`, async ({ page }) => {
+  test(`e2e:pages-seeded-review — a signed-in owner opening Milestones at ${width} px on a live-paced install is past the sign-in screen within the walk's 15 s`, async ({ page }) => {
     test.setTimeout(60_000);
     await page.setViewportSize({ width, height });
     await installApiFixture(page, { board: true, routes: longGoalBoard().routes, onRoute: async (route, path, url, fallback) => {
@@ -539,7 +643,7 @@ for (const { width, height } of qaViewports) {
     } });
     await page.addInitScript(token => localStorage.setItem('graphyard-token', token), FIXTURE_TOKEN);
     await page.goto('/#goals');
-    await expect(page.getByRole('heading', { name: 'Goals', exact: true, level: 1 }), `Goals is past the sign-in screen within the walk's 15 s at ${width} px`).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('heading', { name: 'Milestones', exact: true, level: 1 }), `Milestones is past the sign-in screen within the walk's 15 s at ${width} px`).toBeVisible({ timeout: 15_000 });
     await open(page, 'goals');
   });
 }
@@ -563,7 +667,7 @@ test('e2e:pages-seeded-review — command palette click-to-run, open item preser
   // All 7 destinations rank ahead of matching task titles (seeded board has GY-22 "Show the delivery date…" and GY-15 "Add dark mode to settings").
   await page.keyboard.press('Control+k');
   await expect(palette).toBeVisible();
-  for (const destination of ['Overview', 'Work', 'Goals', 'Delivery', 'Map', 'Lead', 'Settings']) {
+  for (const destination of ['Overview', 'Work', 'Milestones', 'Delivery', 'Map', 'Lead', 'Settings']) {
     await search.fill(destination);
     await expect(options.first(), `${destination} ranks first in Command Palette`).toContainText(destination);
     await expect(options.first(), `${destination} is a navigation command`).toContainText('Go');
@@ -601,7 +705,7 @@ test('e2e:pages-seeded-review — command palette click-to-run, open item preser
   await expect(page.getByRole('region', { name: 'Changes by state' })).toBeVisible({ timeout: 15_000 });
   await page.keyboard.press('g');
   await page.keyboard.press('g');
-  await expect(page.getByRole('heading', { name: 'Goals', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('heading', { name: 'Milestones', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
   await page.keyboard.press('g');
   await page.keyboard.press('d');
   await expect(page.getByRole('heading', { name: 'Delivery', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
@@ -703,5 +807,33 @@ test('e2e:pages-seeded-review — GY-5331/GY-5389: the Map renders no OverviewBr
     expect((await alarm.boundingBox())!.height, 'the long gate alarm wraps over several lines').toBeGreaterThan(40);
     await expect.poll(async () => { try { await expectBaseClearOfBrief(page, `the seeded Map with main red at ${width}`); return 'clear'; } catch (error) { return String(error); } }, { timeout: 10_000 }).toBe('clear');
     await noSideScroll(page, `the seeded Map with main red at ${width}`);
+  }
+});
+
+// GY-5439: the reads behind "Loading test cases…" and "Loading tests…" — GET /api/scenarios/library and GET /api/tests — waited
+// for the coordination lock and opened every work document and every run document on a loaded install, so the QA walk found
+// Goals, Releases, Map, Settings, Needs-you and the Tests page on a loading line past its 15 s. On the realistic seed served
+// by the real control plane, both pages leave their loading line while another writer holds the coordination lock.
+test.describe('e2e:pages-seeded-review — the test-case reads on the realistic seed while the coordination lock is held', () => {
+  test.describe.configure({ mode: 'serial' });
+  let plane: Awaited<ReturnType<typeof seededPlane>>;
+  test.beforeAll(async () => { test.setTimeout(900_000); plane = await seededPlane(); });
+  test.afterAll(async () => { await plane?.close(); });
+  for (const width of [1280, 390]) {
+    test(`e2e:pages-seeded-review — GY-5439: the Test cases page and the Tests page leave their loading line at ${width} px while a coordination write holds the lock`, async ({ page }) => {
+      test.setTimeout(120_000);
+      await page.setViewportSize({ width, height: 900 });
+      await plane.hold();
+      try {
+        await openSignedIn(page, { board: true, hash: '#scenarios', onRoute: (route, path, url, fallback) => /^(scenarios|tests)/.test(path) ? plane.serve(route, path, url.search) : fallback() });
+        const main = page.getByRole('main');
+        await expect(main, `the Test cases page leaves no loading line at ${width} px while the coordination lock is held`).not.toHaveText(loadingLine, { timeout: 15_000 });
+        await expect(page.locator('main [data-scenario], main .empty').first(), 'the Test cases page shows its cases or its empty state').toBeVisible();
+        await page.evaluate(() => { location.hash = 'tests'; });
+        await expect(main, `the Tests page leaves no loading line at ${width} px while the coordination lock is held`).not.toHaveText(loadingLine, { timeout: 15_000 });
+        await expect(page.getByText('Latest test runs', { exact: true }), 'the Tests page shows its runs').toBeVisible();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${width} px never scrolls sideways`).toBeLessThanOrEqual(0);
+      } finally { await plane.release(); }
+    });
   }
 });

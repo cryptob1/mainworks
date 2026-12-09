@@ -19,7 +19,7 @@ export function longGoalBoard() {
  * whole text: not clipped sideways or below, every line break between words, and the page never scrolls sideways.
  */
 export async function expectGoalTitlesRead(page: Page, width: number, when: string) {
-  const items = page.getByRole('region', { name: 'Goal items' });
+  const items = page.getByRole('region', { name: 'Milestone items' });
   if (!await items.isVisible()) await page.locator(`.goal-row[data-goal="${LONG_GOAL}"]`).click({ timeout: 15_000 });
   await checkBuilderList(items, '.goal-name', longGoalTitles.length, 15_000);
   for (const title of longGoalTitles) {

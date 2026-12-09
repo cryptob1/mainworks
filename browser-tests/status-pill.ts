@@ -40,7 +40,7 @@ export async function liveFigures(page: Page, id: string) {
   // Work leaves today's merges to its Shipped today chip (GY-3987), and Home shows no activity strip.
   if (id !== 'home') await expect(pill.locator('.activity-strip'), `${id}: the live figures reach the pill`).toHaveAttribute('data-shipped-tonight', '137', { timeout: 15_000 });
   if (id !== 'home' && id !== 'work') await expect(pill.locator('.activity-strip')).toContainText('12 checks · 137 merged');
-  await expect(pill.locator('.caretaker-count'), `${id}: the live fault count reaches the pill`).toContainText('12 faults');
+  await expect(pill.locator('.caretaker-count'), `${id}: the live fault count reaches the pill`).toContainText('12 faults', { timeout: 15_000 });
 }
 
 /**

@@ -42,7 +42,7 @@ test('integration:work-snapshot-goal-summary — 540 delivered and 30 open items
   }
   // The Goals list: every goal's counts and list state, without one done item on the wire.
   assert.deepEqual(first.body.counts.goals['Fast dashboard'], { total: 70, shipped: 40, verifiedLive: 0, state: 'open', review: null });
-  assert.deepEqual(first.body.counts.goals['Archive goal'], { total: 500, shipped: 500, verifiedLive: 0, state: null, review: 'Goal review waits for the deploy' });
+  assert.deepEqual(first.body.counts.goals['Archive goal'], { total: 500, shipped: 500, verifiedLive: 0, state: null, review: 'Milestone review waits for the deploy' });
 
   // An opened goal reads its own 40 done items, not the 540.
   const goal = await read(`?view=closed&goal=${encodeURIComponent('Fast dashboard')}`);

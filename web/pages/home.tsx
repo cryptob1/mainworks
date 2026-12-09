@@ -104,16 +104,16 @@ export default function HomePage(dashboard: Dashboard) {
   const rows = detail?.startsWith('goal:') ? open.filter(item => item.goal && goalName(item.goal) === detail.slice(5)) : lists[detail as State];
   const itemRows = (items: Work[]) => <OverviewItems key={detail} items={items} renderItem={item => <li key={item.id}><button type="button" className="overview-row" onClick={() => setSelected(item.id)}><span>{item.title}</span><span>{label(item).label} · {age(item.stageEnteredAt)} ›</span></button></li>}/>;
   return <div className="overview-console">
-    <button type="button" className="overview-velocity" data-velocity onClick={() => setView('goals')}>
-      {flow === 'loading' || flow === 'failed' ? <span>{flow === 'failed' ? 'Could not read goal merges. Reload to retry.' : 'Reading goal merges…'}</span> : <>
+    <button type="button" className="overview-velocity" data-velocity onClick={() => setView('milestones')}>
+      {flow === 'loading' || flow === 'failed' ? <span>{flow === 'failed' ? 'Could not read milestone merges. Reload to retry.' : 'Reading milestone merges…'}</span> : <>
         {speed && <span className="overview-velocity-figure" data-velocity-speed>
           <span className="overview-velocity-headline"><strong>{speed.mergesPerHour.toFixed(1)}</strong> merges/hr</span>
           <span>last 6 hours</span>
         </span>}
         <span className="overview-velocity-figure" data-velocity-planned>
-          {day?.goalMergesPerDay ? <span className="overview-velocity-headline"><strong data-velocity-figure>{day.goalMergesPerDay.toFixed(1)}</strong> planned/day</span> : <span className="overview-velocity-headline">No goal merges in the last 24 hours; {week?.goalMergesPerDay ? `the 7-day average is ${week.goalMergesPerDay.toFixed(1)} a day` : 'merges for a goal show here'}.</span>}
+          {day?.goalMergesPerDay ? <span className="overview-velocity-headline"><strong data-velocity-figure>{day.goalMergesPerDay.toFixed(1)}</strong> planned/day</span> : <span className="overview-velocity-headline">No milestone merges in the last 24 hours; {week?.goalMergesPerDay ? `the 7-day average is ${week.goalMergesPerDay.toFixed(1)} a day` : 'merges for a milestone show here'}.</span>}
           {day?.goalMergesPerDay && week?.goalMergesPerDay ? <span data-velocity-trend>{change > 0 ? `↑ ${change.toFixed(1)} above` : change < 0 ? `↓ ${(-change).toFixed(1)} below` : '→ level with'} the 7-day average of {week.goalMergesPerDay.toFixed(1)}</span> : null}
-          {day && day.goalChainLeadMinutes !== null && <span data-velocity-lead>Goal chains take {plainDuration(day.goalChainLeadMinutes)}</span>}
+          {day && day.goalChainLeadMinutes !== null && <span data-velocity-lead>Milestone chains take {plainDuration(day.goalChainLeadMinutes)}</span>}
         </span>
       </>}
     </button>
@@ -123,7 +123,7 @@ export default function HomePage(dashboard: Dashboard) {
     <section aria-label="Human decisions" className="overview-decisions">
       {requests.length ? <>{requests.slice(0, 3).map(row => <button key={row.request.id} type="button" className="overview-row" onClick={() => setSelected(row.id)}><span>{humanAsk(row.request)}</span><span>Decision · {formatDuration(row.waitedMs / 60000)} ›</span></button>)}<button type="button" className="text-button" onClick={() => setView('needs-you')}>Open all requests ({requests.length})</button></> : <button type="button" className="overview-row" onClick={() => setView('needs-you')}><span>Human decisions</span><span>0 open ›</span></button>}
     </section>
-    <section aria-label="Active goals" className="overview-goals"><h2>Active goals</h2>{goals.length ? goals.slice(0, 3).map(({ goal, shipped, total, verifiedLive }) => <button type="button" className="overview-row" key={goal} data-goal={goal} onClick={() => setDetail(`goal:${goal}`)}><span>{goal}<span className="track" aria-hidden="true"><b style={{ width: `${total ? shipped / total * 100 : 0}%` }}/></span></span><span>{shipped} of {total} merged · {verifiedLive} live-verified ›</span></button>) : <p className="muted">No active goals; delegate a goal to start.</p>}{goals.length > 3 && <button type="button" className="text-button" onClick={() => setView('goals')}>Open all goals ({goals.length})</button>}</section>
+    <section aria-label="Active milestones" className="overview-goals"><h2>Active milestones</h2>{goals.length ? goals.slice(0, 3).map(({ goal, shipped, total, verifiedLive }) => <button type="button" className="overview-row" key={goal} data-goal={goal} onClick={() => setDetail(`goal:${goal}`)}><span>{goal}<span className="track" aria-hidden="true"><b style={{ width: `${total ? shipped / total * 100 : 0}%` }}/></span></span><span>{shipped} of {total} merged · {verifiedLive} live-verified ›</span></button>) : <p className="muted">No active milestones; delegate a milestone to start.</p>}{goals.length > 3 && <button type="button" className="text-button" onClick={() => setView('milestones')}>Open all milestones ({goals.length})</button>}</section>
     {/* One disclosure: its summary opens the links and the chosen detail beneath them, and closing it closes both. */}
     <details className="panel overview-more" open={moreOpen || Boolean(detail)} onToggle={event => { const open = event.currentTarget.open; setMoreOpen(open); if (!open) setDetail(null); }}><summary>Details</summary><div className="overview-detail-links">
       {['Diagnostics', 'Activity', 'Work'].map(name => <button type="button" key={name} aria-pressed={detail === name} onClick={() => setDetail(name)}>{name === 'Diagnostics' ? 'Incidents and health' : name === 'Activity' ? 'Activity since last visit' : 'Work lists'}</button>)}
