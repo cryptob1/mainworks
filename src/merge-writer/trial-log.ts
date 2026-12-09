@@ -243,7 +243,7 @@ const playwrightCounts = /^\s*\d+ (?:passed|failed|flaky|skipped|interrupted|did
  */
 interface PlaywrightFailure { file: string; line: number; title: string; error: string | null }
 /** Every failure a Playwright run's output names, in log order, deduplicated by file, line and title. */
-function playwrightFailures(log: string): PlaywrightFailure[] {
+export function playwrightFailures(log: string): PlaywrightFailure[] {
   const lines = log.split('\n').map(line => line.replace(ansiEscape, ''));
   const failures: PlaywrightFailure[] = [];
   for (let at = 0; at < lines.length; at++) {
