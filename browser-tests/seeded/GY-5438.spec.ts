@@ -28,7 +28,8 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       routes: { flow, 'agent-registry': fleetView(registry, NOW), costs, 'browser-access': { requireBrowserToken: false, envLocked: false, invitedTailnetUsers: ['alex@example.com'] },
         architecture: map.architecture, 'architecture/overlays': map.overlays, 'typed-input': leadTyped, board: () => boardFromStatus(longGoalWork() as never[], NOW, boardStatus()) } });
     await expect(page.locator('header.main-top-bar')).toBeVisible({ timeout: 15_000 });
-    for (const [id, seeded] of pages) {
+    // Milestones lists this seed's long-titled goal, not GY-3714's served one.
+    for (const [id, seeded] of pages.map(([id, seeded]) => [id, id === 'goals' ? new RegExp(LONG_GOAL) : seeded] as const)) {
       await open(page, id);
       if (seeded) await expect(page.getByRole('main'), `${id} shows its seeded items`).toContainText(seeded);
       await expectRowsHoldTheirText(page, `${id} at ${viewport.width} px`);
