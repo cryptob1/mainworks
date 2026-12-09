@@ -552,7 +552,7 @@
     "tests/review-survives-main-moving.test.ts": 598,
     "tests/review-verdict.test.ts": 10292,
     "tests/reviewer-credential-failure-holds.test.ts": 462,
-    "tests/reviewer-provider-diversity.test.ts": 318,
+    "tests/reviewer-ignores-implementer-provider.test.ts": 7600,
     "tests/reviewer-session-release.test.ts": 6265,
     "tests/reviewer-stage-order.test.ts": 531,
     "tests/reviewer-static-criteria.test.ts": 538,
