@@ -69,12 +69,16 @@ test('unit:role-fleet-failover-selection — every own account exhausted, logged
   assert.equal(own.account?.name, 'claude-b'); assert.equal(own.account && own.failover, null);
 });
 
-test('unit:role-fleet-failover-keeps-rules — reviewer provider diversity, role concurrency and the quota ceiling hold during failover; a role is refused only when nothing in the registry can serve it', () => {
-  // Provider diversity: the implementer ran on anthropic, so the failover takes the other-provider fleet account, not the same-provider one.
+test('unit:role-fleet-failover-keeps-rules — the account that built the item, role concurrency and the quota ceiling hold during failover; a role is refused only when nothing in the registry can serve it', () => {
+  // The builder: claude-b built GY-9, so a failover past the role's own claude-a passes over claude-b too, whatever its provider.
   const review = registry({ reviewer: ['claude-a'] }, [{ name: 'claude-a', quota: exhausted }]);
-  const diverse = chooseSession(review, { role: 'reviewer', host: HOST }, now, { work: 'GY-9', provider: 'anthropic' });
-  assert.equal(diverse.account?.name, 'codex-a');
-  assert.match(diverse.reason, /on provider openai, not the implementer's anthropic/);
+  const built = chooseSession(review, { role: 'reviewer', host: HOST, work: 'GY-9' }, now, 'claude-b');
+  assert.equal(built.account?.name, 'codex-a');
+  assert.match(built.reason, /^codex-a is the first eligible account for reviewer \(failing over: none of the role's own 1 accounts can serve it/);
+  assert.deepEqual(built.skipped.map(entry => entry.account), ['claude-a', 'claude-b'], 'the role\'s own account first, then the builder');
+  assert.equal(built.skipped[1]!.reason, 'claude-b built GY-9');
+  // With no builder to pass over, the failover takes the fleet's first account, on the implementer's provider or not.
+  assert.equal(chooseSession(review, { role: 'reviewer', host: HOST, work: 'GY-9' }, now).account?.name, 'claude-b');
 
   // Role concurrency: a role at its limit is refused before any failover is considered.
   const full = registry({ worker: ['claude-a'] }, [{ name: 'claude-a', quota: exhausted }], 1);
