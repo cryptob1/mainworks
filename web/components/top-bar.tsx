@@ -25,13 +25,14 @@ const shortSha = (sha: string) => <span className="mono" title={sha}>{sha.slice(
 function ActivityStrip({ work, counts, observedAt, status, onWork }: { counts?: DashboardCounts; work: Work[]; observedAt: number; status?: Dashboard['status']; onWork: boolean }) {
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   const agents = workersView(work, new Date(now)).running.filter(row => !row.stale && row.roleKind !== 'master').length + (status?.setup?.panes?.master ? 1 : 0);
-  const checks = typeof status?.checksRunning === 'number' ? status.checksRunning : 0;
+  // GY-5423: until the first status answers the checks running are unknown, so the strip leaves them out rather than read 0.
+  const checks = !status ? null : typeof status.checksRunning === 'number' ? status.checksRunning : 0;
   const today = new Date(now).setHours(0, 0, 0, 0);
   const merged = counts?.mergedToday ?? work.filter(item => item.stage === 'done' && !!(item.delivery?.mergedAt ?? item.observation?.mergedAt) && mergedAt(item) >= today).length;
   const plural = (n: number, word: string) => <><span className="mono">{n}</span> {word}{n === 1 ? '' : 's'}</>;
-  return <span className="activity-strip" aria-label="Activity" data-on-shift={agents} data-in-trial={checks} data-shipped-tonight={merged}>
+  return <span className="activity-strip" aria-label="Activity" data-on-shift={agents} data-in-trial={checks ?? undefined} data-shipped-tonight={merged}>
     <span className="beacon" aria-hidden="true"/>{plural(agents, 'agent')}
-    <span aria-hidden="true"> · </span>{plural(checks, 'check')}
+    {checks !== null && <><span aria-hidden="true"> · </span>{plural(checks, 'check')}</>}
     {/* GY-3987: on Work the Shipped today chip carries today's merges, so the strip leaves them out there. */}
     {!onWork && <><span aria-hidden="true"> · </span><span className="mono">{merged}</span> merged</>}
   </span>;
@@ -284,7 +285,8 @@ export function ThemeButton() {
  * the owner, and has no session to end, so nothing is offered.
  */
 export function SessionButton({ token, status, signOut }: Pick<Dashboard, 'token' | 'status' | 'signOut'>) {
-  const action = token ? 'Sign out' : status?.actor?.role === 'admin' ? null : 'Sign in';
+  // GY-5423: the page may open before the status names the viewer, and nothing is offered until it does.
+  const action = token ? 'Sign out' : !status || status.actor?.role === 'admin' ? null : 'Sign in';
   return action ? <button type="button" className="text-button" onClick={signOut}>{action}</button> : null;
 }
 
@@ -341,12 +343,14 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
   const live = liveCommit(status);
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   const { faults, minutesAgo } = caretakerSummary(status, work, now);
+  // GY-5423: the page opens before the first status answers; until it does the pill says it is checking, never ✓.
+  const checking = !status && dashboard.connected;
 
   const go = (section: Section) => goTo(dashboard, section);
 
   const faultWord = `${faults.length} ${faults.length === 1 ? 'fault' : 'faults'}`;
   // GY-5437: every width reads 'Caretaker: N faults · M min ago' on the pill's one line.
-  const caretakerText = <>
+  const caretakerText = checking ? <><span className="caretaker-label">Caretaker: </span>checking…</> : <>
     {!dashboard.connected && <>Reconnecting…{faults.length > 0 && ' · '}</>}
     {faults.length > 0 && <span className="caretaker-label">Caretaker: </span>}
     {faults.length > 0 ? faultWord : dashboard.connected ? 'Caretaker ✓' : null}
@@ -363,9 +367,9 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
     </div>}
     <OpenApp status={status}/>
     {/* GY-5223: under faults the Caretaker count is the pill's link: it opens the list of the faults it counts, each a link to the page that shows it. */}
-    <div key={view} className={faults.length > 0 || !dashboard.connected ? 'caretaker-pill faults' : 'caretaker-pill ok'} data-caretaker-faults={faults.length} title={[!dashboard.connected && 'Offline · retrying', faults[0]?.summary ?? 'Last health pass found no faults'].filter(Boolean).join(' · ')}>
+    <div key={view} className={checking ? 'caretaker-pill ok' : faults.length > 0 || !dashboard.connected ? 'caretaker-pill faults' : 'caretaker-pill ok'} data-caretaker-faults={checking ? undefined : faults.length} title={checking ? 'Waiting for the first health report' : [!dashboard.connected && 'Offline · retrying', faults[0]?.summary ?? 'Last health pass found no faults'].filter(Boolean).join(' · ')}>
       {(view !== 'home' || selected) && <><ActivityStrip counts={dashboard.counts} work={work} observedAt={observedAt} status={status} onWork={view === 'work' && !selected}/><span className="pill-sep" aria-hidden="true">·</span></>}
-      {faults.length > 0
+      {faults.length > 0 && !checking
         ? <details className="caretaker-faults">
           <summary className="caretaker-count"><span className="caretaker-dot" aria-hidden="true"/>{caretakerText}</summary>
           <div className="caretaker-faults-panel"><CaretakerFaultList faults={faults} open={target => openView(dashboard, target)}/></div>
