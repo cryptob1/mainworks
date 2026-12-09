@@ -7,9 +7,11 @@ import { fleetRequest, probeRegistryAccount, type FleetLaunchAccount } from '../
 import { defaultHeadlessExec, headlessRunMs, startHeadlessWorker, type HeadlessExec } from '../headless-session.js';
 import { installInboxDirectory } from '../install/secrets.js';
 import { loopRestartRequestPath } from '../daemon/state.js';
-import { redactUpstreamFault, sreFaultItem, upstreamFiler } from '../daemon/control-plane.js';
+import { redactUpstreamFault, sreFaultItem, UpstreamRefusal, upstreamFiler } from '../daemon/control-plane.js';
 import { mainworksRepository } from '../scenarios.js';
+import { serverOrigin } from '../repository-setup.js';
 import type { AgentRegistry } from '../model/registry.js';
+import type { CaretakerFilingInput } from '../server/routes/caretaker.js';
 import { atomicPrivateWrite } from '../private-file.js';
 import type { SmokeResult } from '../runner/pi.js';
 import { caretakerPrompt, caretakerRequestsFile, type CaretakerRequest } from './caretaker-prompt.js';
@@ -197,7 +199,10 @@ export async function serveCaretakerRequests(root: string, config: MasterConfig,
         continue;
       }
       if (request.command === 'fault') {
-        outcomes.push(await fileCaretakerFault(root, config, request));
+        const { filing, line } = await fileCaretakerFault(root, config, request);
+        // GY-5436: the control plane keeps where it went, for the Caretaker list; a record it could not keep is said here.
+        const kept = await fleetRequest(config, 'caretaker/filings', { body: filing }).then(() => '', (error: unknown) => `The Caretaker list could not be told: ${failureText(error)}`);
+        outcomes.push(kept ? `${line}. ${kept}` : line);
         continue;
       }
       const result = await executeCaretakerDispatch(root, config, request, dispatch);
@@ -207,25 +212,48 @@ export async function serveCaretakerRequests(root: string, config: MasterConfig,
   return outcomes.map(line => `${line}. `).join('');
 }
 
+/** A refused filing in the words its row shows: the status and the install's own message (each refused field it names), else the body it answered. */
+const refused = (status: number, body: unknown, text: string) => {
+  const answer = body && typeof body === 'object' ? body as { error?: unknown; message?: unknown; issues?: { message?: unknown }[] } : null;
+  const message = typeof answer?.error === 'string' ? answer.error : typeof answer?.message === 'string' ? answer.message : null;
+  const issues = Array.isArray(answer?.issues) ? answer.issues.map(issue => String(issue?.message ?? '')).filter(Boolean).join(', ') : '';
+  return `${status} ${message ? `${message}${issues ? `: ${issues}` : ''}` : text}`.trim().slice(0, 280);
+};
+
 /**
  * GY-5247: a fault the caretaker attributes to Mainworks goes where Mainworks faults go: to the
  * upstream install once (idempotent on its fault key), redacted; into this install only when it
- * manages Mainworks itself; never as an item in a managed project.
+ * manages Mainworks itself; never as an item in a managed project. GY-5436: what comes back is
+ * where it went — the record the Caretaker list shows, and the result line `master status` shows.
  */
-async function fileCaretakerFault(root: string, config: MasterConfig, request: { title: string; description: string }) {
+async function fileCaretakerFault(root: string, config: MasterConfig, request: { title: string; description: string }): Promise<{ filing: CaretakerFilingInput; line: string }> {
   const faultKey = `caretaker-fault:${createHash('sha256').update(`${request.title}\0${request.description}`).digest('hex').slice(0, 16)}`;
   const item = sreFaultItem({ ...request, faultKey, reason: 'Filed by the caretaker' });
+  const filing: CaretakerFilingInput = { faultKey, title: item.title, key: null, href: null, reason: null };
+  /** The fault was not filed: `reason` is what the row and the result line say. */
+  const notFiled = (reason: string, advice = '') => { filing.reason = reason.slice(0, 300); return { filing, line: `Mainworks fault not filed: ${filing.reason}${advice}` }; };
   if (config.upstream) {
     const [snapshot, status] = await Promise.all([fleetRequest(config, 'work-snapshot'), fleetRequest(config, 'status')]);
     const redact = (text: string) => redactUpstreamFault(text, config, snapshot.work, status.hosts ?? []);
-    const filed = await upstreamFiler(config.upstream)({ ...item, title: redact(item.title), description: redact(item.description) }, faultKey);
-    return `Filed ${filed.key ?? 'an item'} to the upstream install`;
+    try {
+      const filed = await upstreamFiler(config.upstream)({ ...item, title: redact(item.title), description: redact(item.description) }, faultKey);
+      if (filed.key) { filing.key = filed.key; filing.href = `${serverOrigin(config.upstream.url)}/#${filed.key}`; }
+      return { filing, line: `Filed ${filed.key ?? 'an item'} to the upstream install` };
+    } catch (error) {
+      return notFiled(error instanceof UpstreamRefusal ? refused(error.status, error.body, error.text) : `the Mainworks install could not be reached (${failureText(error)})`);
+    }
   }
   if (config.repository.toLowerCase() !== mainworksRepository)
-    return `Mainworks fault not filed: no upstream install is configured (upstream in master.json); report it to Mainworks, never as work in ${config.repository}`;
+    return notFiled('no upstream install is configured (upstream in master.json)', `; report it to Mainworks, never as work in ${config.repository}`);
   // GY-5404: creating work needs the operator-agent identity, as the loop's own fault filing uses.
   const response = await fetch(`${config.url}/api/work`, { method: 'POST', headers: { Authorization: `Bearer ${await agentToken(root, config)}`, 'Content-Type': 'application/json', 'Idempotency-Key': faultKey }, body: JSON.stringify(item), signal: AbortSignal.timeout(30_000) });
   const text = await response.text();
-  if (!response.ok) throw new Error(`Mainworks refused it (${response.status}): ${text.slice(0, 200)}`);
-  return `Filed ${(JSON.parse(text) as { key?: string }).key ?? 'an item'}`;
+  if (!response.ok) {
+    let body: unknown = null;
+    try { body = JSON.parse(text); } catch { /* not the control plane's answer */ }
+    return notFiled(refused(response.status, body, text));
+  }
+  const key = (JSON.parse(text) as { key?: string }).key;
+  if (key) { filing.key = key; filing.href = `#${key}`; }
+  return { filing, line: `Filed ${key ?? 'an item'}` };
 }

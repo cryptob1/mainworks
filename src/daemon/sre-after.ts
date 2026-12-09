@@ -10,7 +10,9 @@ export async function sreAfterStep({ effects, clock }: Pick<Cycle, 'effects' | '
   if (!sre) return;
   const due = (await sre.read()).actions.filter(action => action.kind === 'action' && action.after === null && action.metric && namedFlowNumber(action.metric) && clock - Date.parse(action.at) >= sreObservationMs);
   if (!due.length) return;
+  // GY-5456: a server that has not measured the flow yet answers `measured: false`; the after values wait for the next pass.
   const flow = (await sre.flow())['6h'];
+  if (!flow) return;
   for (const action of due) {
     const after = namedFlowNumber(action.metric!)!(flow) ?? null;
     if (after !== null) await sre.record(action.id, after);

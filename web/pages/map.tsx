@@ -5,14 +5,15 @@ import type { AskView } from '../../src/architecture/rulings';
 import { layoutArchitecture, type ArchitectureLayout } from '../../src/architecture/layout';
 import type { Work } from '../../src/model';
 import type { Overlays } from '../../src/architecture/overlays';
-import { shippedCounts } from '../../src/model/board';
+import { relandHolds, shippedCounts } from '../../src/model/board';
+import HoldReason from '../components/hold-reason';
 import { poll } from '../poll';
 import { DEFAULT_MAP_PREFERENCE, MAP_THEMES, keepsMapLook, mapPreferenceSchema, type MapPreference, type MapTheme, type MapView } from '../../src/model/map-preferences';
 import type { Dashboard } from './dashboard';
 import { EmptyState, MoreDetails, PageHeader } from '../components/page-layout';
 import {
   FACTORY_ID, LINE_STATIONS as lineStations, buildTown, knowledgeFingerprint, navigationFor, roadShown, selectedKey, webglAvailable,
-  type LineStation, type MapSelection, type MapZoom, type SceneProps, type Town,
+  type LineStation, type MapSelection, type MapZoom, type SceneProps, type StationCounts, type Town,
 } from './map-town';
 import { mapTheme, mapThemeStyle, type MapThemeTokens } from './map-themes';
 import MapScene2D from './map-2d';
@@ -82,14 +83,19 @@ export function buildingForItem(item: Work, knowledge: Knowledge | null): string
   return best?.id ?? null;
 }
 
+/** The line's stations, and GY-5459 the items held behind a reverted dependency: off the line at no station until that merge lands again. */
+export type LineCounts = Record<LineStation, Work[]> & { held: Work[] };
+const noHolds: ReadonlyMap<string, string> = new Map();
+
 /**
  * Items at each factory station, from the Work page's snapshot: open stages by stage; merged items
- * waiting to go live sit at Gate, and the week's merges the live commit carries are Live.
+ * waiting to go live sit at Gate, and the week's merges the live commit carries are Live. GY-5459:
+ * an item the board holds behind a reverted dependency (`held`, by item id) counts as held, at no station.
  */
-export function lineCounts(work: Work[], live: { commit?: unknown; waiting?: unknown } | null | undefined, now: number): Record<LineStation, Work[]> {
+export function lineCounts(work: Work[], live: { commit?: unknown; waiting?: unknown } | null | undefined, now: number, held: ReadonlyMap<string, string> = noHolds): LineCounts {
   const { shipped, waiting } = shippedCounts(work, live, now);
-  const at = (...stages: Work['stage'][]) => work.filter(item => stages.includes(item.stage));
-  return { Ready: at('ready'), Build: at('build'), Review: at('review'), Merge: at('test', 'acceptance', 'merge'), Gate: waiting, Live: shipped };
+  const at = (...stages: Work['stage'][]) => work.filter(item => stages.includes(item.stage) && !held.has(item.id));
+  return { Ready: at('ready'), Build: at('build'), Review: at('review'), Merge: at('test', 'acceptance', 'merge'), Gate: waiting, Live: shipped, held: work.filter(item => held.has(item.id)) };
 }
 
 function shortRev(sha: string) {
@@ -210,6 +216,8 @@ export interface MapViewProps {
   mergesKnown?: boolean;
   /** The batch gate's check on main, and the merges it judged, from GET /api/status. */
   gate?: GateCheck | null;
+  /** GY-5459: each item the board holds behind a reverted dependency, by item id, with that dependency's key. */
+  held?: ReadonlyMap<string, string>;
   gateMerges?: readonly { sha: string; item: string; reverted: boolean }[];
   /** For Trace: the item whole, with its histories (the snapshot keeps a summary of a settled one), and when it was released (GET /api/work/:id, /timings). */
   readTraced?(id: string): Promise<{ item: Work; releasedAt: string | null }>;
@@ -237,6 +245,14 @@ export interface MapViewProps {
   onPause?(): void;
 }
 
+/**
+ * GY-5508: the 3D scene's code, a chunk of the dashboard's own bundle. A browser keeps a failed load of a module for the
+ * page's life, so once one failed the scene is fetched afresh from the address that failed.
+ */
+let sceneFailedAt = '', sceneRetries = 0;
+const loadScene = (): Promise<{ default: ComponentType<Scene3DProps> }> =>
+  sceneFailedAt ? import(/* @vite-ignore */ `${sceneFailedAt}?retry=${++sceneRetries}`) : import('./map-3d');
+
 /** The side card's width on a wide screen, which the scene keeps the base clear of. */
 export const CARD_WIDTH = 356;
 
@@ -248,7 +264,7 @@ export const CARD_WIDTH = 356;
  * GY-5118: the top bar switches the theme and the view and pauses the base; the page carries the
  * theme's colours as CSS variables for the HUD and the 2D view, and the town carries its roofs.
  */
-export function MapView({ reply, error, waiting = false, overlays, overlaysError = '', zoom, selection, work, live, observedAt, notMoving = [], mergesKnown = true, gate = null, gateMerges = [], readTraced, canInvestigate, source, openAsk, investigating, investigateError, onNavigate, onSource, onInvestigate, onAsk, theme = DEFAULT_MAP_PREFERENCE.theme, view: chosen = '3d', motion = false, reduced = false, saveError = '', onPreference = () => {}, onPause = () => {} }: MapViewProps) {
+export function MapView({ reply, error, waiting = false, overlays, overlaysError = '', zoom, selection, work, live, observedAt, notMoving = [], mergesKnown = true, gate = null, gateMerges = [], held = noHolds, readTraced, canInvestigate, source, openAsk, investigating, investigateError, onNavigate, onSource, onInvestigate, onAsk, theme = DEFAULT_MAP_PREFERENCE.theme, view: chosen = '3d', motion = false, reduced = false, saveError = '', onPreference = () => {}, onPause = () => {} }: MapViewProps) {
   const knowledge = reply?.knowledge ?? null;
   const repository = reply?.repository || 'map';
   const fingerprint = knowledge ? knowledgeFingerprint(knowledge) : '';
@@ -271,7 +287,7 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
   // Every change of zoom or selection — a click, a link, the Whole base button — is one more place for the view to fly to.
   useEffect(() => { setFocus(count => count + 1); }, [zoom, selection]);
 
-  const [webgl, setWebgl] = useState<'available' | 'pending' | 'failed'>(() => webglAvailable() ? 'available' : 'pending');
+  const [webgl, setWebgl] = useState<'available' | 'pending'>(() => webglAvailable() ? 'available' : 'pending');
   // The view as this browser can draw it: without WebGL every choice is seen from above.
   const view: MapView = webgl === 'available' && chosen === '3d' ? '3d' : '2d';
   const [Scene3D, setScene3D] = useState<ComponentType<Scene3DProps> | null>(null);
@@ -285,9 +301,13 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
   useEffect(() => {
     if (webgl !== 'available') { setNote(current => current || 'This browser cannot draw 3D, so the map is shown from above.'); return; }
     let alive = true;
-    import('./map-3d').then(
+    loadScene().then(
       module => { if (alive) setScene3D(() => module.default); },
-      () => { if (alive) { setWebgl('failed'); setNote('The 3D view could not load, so the map is shown from above. Reload the page to try again.'); } });
+      // GY-5508: code that failed to load (a fetch dropped on a loaded host) is asked for again with the next ask, as a refused WebGL is.
+      (error: unknown) => {
+        sceneFailedAt = /https?:\/\/\S+?\.js/.exec(String(error))?.[0] ?? sceneFailedAt;
+        if (alive) { setWebgl('pending'); setNote('The 3D view could not load yet, so the map is shown from above.'); }
+      });
     return () => { alive = false; };
   }, [webgl]);
   // GY-5293: the browser is asked for WebGL the moment the Map opens, while the page is at its busiest. A browser whose 3D
@@ -337,9 +357,9 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
     const next = navigationFor(town, current.steps[index]!.place);
     onNavigate(next.zoom, next.selection);
   };
-  const line = useMemo(() => lineCounts(work, live, now), [work, live, now]);
-  const lineTotal = lineStations.reduce((sum, station) => sum + line[station].length, 0);
-  const stations = useMemo(() => Object.fromEntries(lineStations.map(station => [station, line[station].length])) as Record<LineStation, number>, [line]);
+  const line = useMemo(() => lineCounts(work, live, now, held), [work, live, now, held]);
+  const lineTotal = lineStations.reduce((sum, station) => sum + line[station].length, line.held.length);
+  const stations = useMemo(() => ({ ...Object.fromEntries(lineStations.map(station => [station, line[station].length])), Held: line.held.length }) as StationCounts, [line]);
   /** Released items with no files yet wait in the yard, and so does whoever holds one with nothing observed. */
   const waitingItems = useMemo(() => [
     ...(overlays?.lobby ?? []).map(entry => ({ key: entry.key, role: entry.role, name: entry.name, reason: entry.reason, lobby: true })),
@@ -364,6 +384,13 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
               <button type="button" className="text-button" onClick={() => { location.hash = `#${item.key}`; }}>{item.key} · {item.title}</button>
             </li>}</FirstFive>}
           </li>)}
+          {/* GY-5459: held behind a reverted dependency, at no station until that merge lands again; nothing shows when nothing is. */}
+          {line.held.length > 0 && <li data-station="Held"><strong>Held</strong> · <span data-count>{line.held.length}</span>
+            <FirstFive items={line.held}>{item => <li key={item.id} data-held-item={item.key}>
+              <button type="button" className="text-button" onClick={() => { location.hash = `#${item.key}`; }}>{item.key} · {item.title}</button><br/>
+              <small><HoldReason itemKey={held.get(item.id)!}/></small>
+            </li>}</FirstFive>
+          </li>}
         </ul>
       </aside>;
     }
@@ -576,7 +603,9 @@ function Minimap({ town, zoom, selection, cameraMark, minimap, onPick }: { town:
 
 /** The Map page: it reads the knowledge base every 5 seconds and draws it through {@link MapView}; nothing else reaches the drawing. GY-5118: the top bar switches the theme and the view (kept for the viewer by the control plane) and pauses the base. */
 export default function MapPage(dashboard: Dashboard) {
-  const { api, token, work, status, observedAt } = dashboard;
+  const { api, token, work, status, observedAt, board } = dashboard;
+  // GY-5459: the board names each head a reverted dependency keeps out of the merge queue; it is re-read on every poll.
+  const held = useMemo(() => relandHolds(board), [board]);
   const [reply, setReply] = useState<ArchitectureReply | null>(null);
   const [error, setError] = useState('');
   const initial = mapFocus();
@@ -715,6 +744,7 @@ export default function MapPage(dashboard: Dashboard) {
     work={line ?? work}
     mergesKnown={!!line}
     live={status?.live}
+    held={held}
     observedAt={observedAt}
     notMoving={notMoving}
     gate={status?.deliveryStatus?.check ?? null}

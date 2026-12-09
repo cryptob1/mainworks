@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { runCycle } from '../src/daemon/cycle.js';
 import { loopConfig, loopEffects, loopState } from './helpers/loop-fixture.js';
 import { useTestStore } from './helpers/test-store.js';
-import { apiOk } from './helpers/api.js';
+import { apiOk, measuredFlow } from './helpers/api.js';
 import { sreActionLine } from '../web/components/sre-actions.js';
 import type { Store } from '../src/store.js';
 import type { Principal } from '../src/model.js';
@@ -39,7 +39,7 @@ test('unit:sre-action-after-recorded — loop passes past the 6-hour window reco
   const config = loopConfig(), state = loopState(config);
   const effects = loopEffects({ sreActions: {
     read: () => apiOk(url, token('loop-a'), 'sre-actions'),
-    flow: () => apiOk(url, token('loop-a'), 'flow'),
+    flow: () => measuredFlow(url, token('loop-a')),
     record: (id, after) => apiOk(url, token('loop-a'), 'sre-actions/after', { body: { action: id, after } }),
   } });
   const pass = async (at: number) => {
@@ -55,7 +55,7 @@ test('unit:sre-action-after-recorded — loop passes past the 6-hour window reco
   assert.deepEqual(await afterRows(), []);
 
   // Past it, over several passes: one after value, the current 6-hour flow number, by the loop.
-  const current = (await apiOk(url, token('owner'), 'flow'))['6h'].mergesPerHour;
+  const current = (await measuredFlow(url, token('owner')))['6h'].mergesPerHour;
   assert.equal(current, 0.5);
   for (const at of [loggedAt + 6 * hour + 60_000, loggedAt + 7 * hour, loggedAt + 9 * hour]) assert.deepEqual((await pass(at)).filter(line => line.includes('SRE')), []);
   assert.deepEqual((await afterRows()).map(row => ({ action: Number(row.action), after: row.metric_after, by: row.by })), [{ action: logged.id, after: current, by: 'loop-a' }]);

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTestStore } from './helpers/test-store.js';
-import { apiOk } from './helpers/api.js';
+import { apiOk, measuredFlow } from './helpers/api.js';
 import { Store } from '../src/store.js';
 import type { Principal } from '../src/model.js';
 
@@ -13,6 +13,8 @@ let store: Store, url: string;
 useTestStore('status-without-flow', { repository: 'owner/game', credentials: [{ ...operator, token }] }, ctx => { ({ store, url } = ctx); });
 
 const get = (path: string) => apiOk(url, token, path);
+// GY-5456: the first flow read starts the computation and does not wait for it; this one has its report.
+const flowReport = () => measuredFlow(url, token);
 
 test('integration:status-without-flow — /api/status runs no flow query and carries no flow; /api/flow returns the numbers', async () => {
   // The flow read's own queries: the ledger rows by event kind and each item's attempts.
@@ -28,7 +30,7 @@ test('integration:status-without-flow — /api/status runs no flow query and car
     assert.equal('flow' in status, false);
     assert.deepEqual(seen.filter(flowSql), []);
     seen.length = 0;
-    const flow = await get('flow');
+    const flow = await flowReport();
     assert.deepEqual(Object.keys(flow).filter(key => !['attention', 'asOf', 'ageSeconds', 'onboarding'].includes(key)).sort(), ['24h', '6h', '7d']);
     assert.equal(typeof flow['24h'].attemptsPerHour, 'number');
     assert.ok(seen.some(flowSql), 'GET /api/flow reads the ledger');

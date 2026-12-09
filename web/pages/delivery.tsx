@@ -14,6 +14,7 @@ export default function DeliveryPage(dashboard: Dashboard) {
   const age = (at?: string | null) => at ? `${formatAge(at, now)} ago` : '—';
   const short = (sha?: string | null) => sha ? sha.slice(0, 8) : 'Unknown';
   const results = Object.entries(facts?.check?.cases ?? {});
+  const branches: Array<{ branch: string; commit: string; url: string | null; endedAt: string; exitCode: number | null; problem: string | null }> = Array.isArray(facts?.branches) ? facts.branches : [];
   const admin = status?.actor?.role === 'admin';
   const tests = <TestsPage compact api={api} token={token} canEdit={admin} setView={setView} openItem={setSelected}/>;
   return <section className="delivery-page" aria-label="Delivery">
@@ -24,6 +25,19 @@ export default function DeliveryPage(dashboard: Dashboard) {
         <div aria-label="Observed serving"><dt>Observed serving</dt><dd>{short(facts?.observed?.commit)} <small>{facts?.observed?.stale ? 'Stale · ' : ''}{age(facts?.observed?.at)}</small></dd></div>
         <div aria-label="Verified live"><dt>Verified live</dt><dd>{facts?.verified ? short(facts.verified.commit) : 'Not verified'} <small>{age(facts?.verified?.at)}</small></dd></div>
       </dl>
+      {branches.length > 0 && <section className="delivery-branches" aria-label="Branch deploys" data-branch-deploys>
+        {branches.map(entry => {
+          const ok = entry.exitCode === 0 && !entry.problem;
+          return <div className="delivery-branch-row" key={entry.branch} data-branch-deploy={entry.branch}>
+            <div className="delivery-branch-meta">
+              <strong>{entry.branch}</strong>
+              <span className="delivery-branch-status">{ok ? 'Live' : 'Failed'} · <code>{short(entry.commit)}</code> · {age(entry.endedAt)}</span>
+              {entry.problem && <small className="delivery-branch-problem">{entry.problem}</small>}
+            </div>
+            {entry.url && <a className="delivery-branch-link" href={entry.url} target="_blank" rel="noopener noreferrer">{entry.url}</a>}
+          </div>;
+        })}
+      </section>}
       <details className="delivery-row"><summary><strong>Release check</strong><span>{facts?.check?.state ?? 'Unknown'} · {age(facts?.check?.at)}</span></summary>
         <p>{facts?.check?.reason ?? 'The release check runs automatically.'}</p>
         {admin && <button type="button" onClick={() => setView('release')}>Release settings</button>}

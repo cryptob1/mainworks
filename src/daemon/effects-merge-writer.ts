@@ -12,7 +12,7 @@ import { worktreeRoot } from '../install/worktree-root.js';
 import { ensureTrialImage } from '../install/trial-image.js';
 import { installDirectory } from '../install/secrets.js';
 import { installIdFor } from '../install/types.js';
-import { deployProject } from '../deploy-commands.js';
+import { deployBranch, deployProject } from '../deploy-commands.js';
 import { intentInput } from '../master/autonomy.js';
 import { runOnboardingTime } from '../onboarding-time.js';
 import { readServeRecord, serveRecordPath } from '../serve-app.js';
@@ -54,7 +54,7 @@ export function mergeWriterPorts(deps: {
         serveRecord: async () => { const record = readServeRecord(serveRecordPath(root)); return record?.commit ? { commit: record.commit, check: record.check ?? null } : null; },
         ...(createWork ? { createWork,
           attest: (work: Work, proof: string, reason: string, idempotencyKey: string) => asOperatorAgent(`work/${work.id}/evidence`, intentInput('attest', work, { proof, reason }), idempotencyKey) } : {}),
-        gate: { root, repository: config.repository, previews: (commit: string) => runServedPreviewCases({ root, commit }), onboarding: (commit: string) => runOnboardingTime({ root, commit, builderRoot: root }), warmImage: (commit: string) => warmCommitOnHosts({ root, commit, run }), deploy: (commit: string) => deployProject(root, installDirectory(installIdFor(config.repository)), commit, (path, body) => mutate(path, body)), catalogHosts: (commit: string, deadline: number) => catalogHosts({ root, commit, run, deadline }) },
+        gate: { root, repository: config.repository, previews: (commit: string) => runServedPreviewCases({ root, commit }), onboarding: (commit: string) => runOnboardingTime({ root, commit, builderRoot: root }), warmImage: (commit: string) => warmCommitOnHosts({ root, commit, run }), deploy: (commit: string) => deployProject(root, installDirectory(installIdFor(config.repository)), commit, (path, body) => mutate(path, body)), deployBranch: (branch: string, commit: string) => deployBranch(root, installDirectory(installIdFor(config.repository)), branch, commit), catalogHosts: (commit: string, deadline: number) => catalogHosts({ root, commit, run, deadline }) },
       };
     },
   };

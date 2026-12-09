@@ -317,6 +317,8 @@ export function placeLabels(labels: readonly TagLabel[], view: { width: number; 
 /** The stations of the Mainworks line, as the factory's board lists them. */
 export const LINE_STATIONS = ['Ready', 'Build', 'Review', 'Merge', 'Gate', 'Live'] as const;
 export type LineStation = typeof LINE_STATIONS[number];
+/** The factory board's counts: the six stations, and GY-5459 the items held behind a reverted dependency, shown only while there are any. */
+export type StationCounts = Record<LineStation | 'Held', number>;
 export const FACTORY_ID = 'mainworks-line';
 
 /** How the Map can be placed: the whole base, or one district's lot. */
@@ -487,8 +489,8 @@ export interface SceneProps {
   selection: MapSelection;
   /** Items waiting in the yard: released or claimed with no files yet. */
   waiting: number;
-  /** The factory's board: the items at each station of the line. */
-  stations: Record<LineStation, number>;
+  /** The factory's board: the items at each station of the line, and those held behind a reverted dependency. */
+  stations: StationCounts;
   lineTotal: number;
   /** Each building's size class as the layout engine names it (shed, house, hall, tower). */
   sizeClasses: Readonly<Record<string, string>>;

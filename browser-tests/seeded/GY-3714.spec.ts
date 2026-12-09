@@ -6,7 +6,7 @@ import { ownerBar, pillWhole } from '../status-pill';
 import { openSignedIn } from '../signed-in';
 import { expectStripFits } from '../overview-strip';
 import { serveXterm } from '../xterm';
-import { expectDistrictSignsPlaced, expectHolds, expectLabelsPlaced, mainBuildings, noSideScroll, sceneState, rendererRefusedOnce, gpuProcessCrashes } from '../map-scene';
+import { expectDistrictSignsPlaced, expectHolds, expectLabelsPlaced, mainBuildings, noSideScroll, sceneState, rendererRefusedOnce, gpuProcessCrashes, sceneChunkFailsOnce } from '../map-scene';
 import { iso, minute, flow, registry, costs, delivery, operatorLine, leadTyped, itemId, seededPlanReview, open, pages, seededMap, expectSummaryWhole } from './seed';
 
 // GY-3714: the pages an owner reads, opened over the seed fixture (browser-tests/ui-board.ts: work in
@@ -46,6 +46,11 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
     if (process.env.PAGES_SEEDED_REVIEW_RENDERER_REFUSED && viewport.width === 1440) {
       await rendererRefusedOnce(page.context());
       console.log("pages-seeded-review: the browser refused the 3D Map's first renderer context");
+    }
+    // Proof seam (GY-5508): under PAGES_SEEDED_REVIEW_SCENE_CHUNK_FAILS the 3D Map's code fails to load once.
+    if (process.env.PAGES_SEEDED_REVIEW_SCENE_CHUNK_FAILS && viewport.width === 1440) {
+      await sceneChunkFailsOnce(page.context());
+      console.log("pages-seeded-review: the 3D Map's code failed to load once");
     }
     const map = await seededMap();
     const bar = ownerBar(seededSnapshot);
