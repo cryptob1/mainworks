@@ -81,8 +81,14 @@ export function goalEvidence(work: readonly Work[], goal: string): GoalEvidence 
 /** Delivered: every item merged and a goal review that walked each of them found no shortfall. */
 export function goalDelivered(work: readonly Work[], goal: string): boolean {
   const items = goalItems(work, goal), review = goalReviewOn(work, goal)?.goalReview;
-  return !!review && review.state === 'delivered' && items.length > 0 && items.every(item => item.stage === 'done') && covers(review, items);
+  return !!review && review.state === 'delivered' && items.length > 0 && items.every(item => item.stage === 'done') && covers(review, items) && !!goalEvidence(work, goal);
 }
+
+/** Whether the goal's latest review walked every item after the outcome last changed (`covers`), whatever its reading. */
+export const goalReviewStands = (work: readonly Work[], goal: string) => {
+  const review = goalReviewOn(work, goal)?.goalReview, items = goalItems(work, goal);
+  return !!review && covers(review, items);
+};
 
 /** GY-5104: open while an item is, and after the last merge until the goal review delivers it — unless it merged before the week the loop reviews. */
 export function goalOpen(work: readonly Work[], goal: string, now: number): boolean {
@@ -106,7 +112,8 @@ export function goalReviewLine(work: readonly Work[], goal: string, release: Rel
     if (review.state === 'running') return 'Milestone review running';
     if (review.state === 'could-not-run') return 'Milestone review could not run';
     if (review.state === 'shortfalls') return `${review.shortfalls.length} shortfall${review.shortfalls.length === 1 ? '' : 's'} found`;
-    return 'Delivered';
+    // GY-5430: a passing review stands only on a reading taken after the last item went live.
+    return goalEvidence(work, goal) ? 'Delivered' : 'Not yet reviewed';
   }
   if (review && items.every(item => review.items.includes(item.key))) return 'Not yet reviewed';
   return items.some(item => !verifiedLive(item, release.environment, release)) ? 'Milestone review waits for the deploy' : 'Milestone review starts within the hour';

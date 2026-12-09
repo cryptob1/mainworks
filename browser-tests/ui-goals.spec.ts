@@ -295,10 +295,10 @@ function crowdedProject() {
   const mapShortfall = item(502, 'Goal review: The Map is an unreadable 270 px column at 1280 px.', { goal: 'Readable map', stage: 'ready' });
   const shipped = item(503, 'Clear deploys', { goal: 'Clear deploys', stage: 'done', delivery: { mergedAt: at(-3 * hour), mergeSha: sha('7'), authorizationRevision: 1 },
     releaseDeliveries: [{ environment: 'production', policyRevision: 1, releaseId: 'r1', releaseRevision: 1, generation: 1, verifiedAt: at(-2 * hour), interval: { from: at(-3 * hour), to: at(0) } }],
-    goalReview: { goal: 'Clear deploys', state: 'delivered', at: at(-hour), items: ['GY-503'], screenshots: [], shortfalls: [] } });
+    goalReview: { goal: 'Clear deploys', state: 'delivered', at: at(-hour), items: ['GY-503'], screenshots: [], shortfalls: [], evidence: { reading: '0 failed deploys today', at: at(-hour) } } });
   // GY-5214: a review that says delivered while its item is not verified live leaves the goal open.
   const notLive = item(505, 'Quiet alerts', { goal: 'Quiet alerts', stage: 'done', delivery: { mergedAt: at(-3 * hour), mergeSha: sha('9'), authorizationRevision: 1 },
-    goalReview: { goal: 'Quiet alerts', state: 'delivered', at: at(-hour), items: ['GY-505'], screenshots: [], shortfalls: [] } });
+    goalReview: { goal: 'Quiet alerts', state: 'delivered', at: at(-hour), items: ['GY-505'], screenshots: [], shortfalls: [], evidence: { reading: '1 alert today', at: at(-hour) } } });
   // One whose items are all live but which no goal review has looked at yet: it waits, in the row.
   const waiting = item(504, 'Speedy setup', { goal: 'Speedy setup', stage: 'done', delivery: { mergedAt: at(-2 * hour), mergeSha: sha('8'), authorizationRevision: 1 } });
   return { open: [goalItem, ...stuck, ...held, ...extraGoals, failed, stale, mapShortfall], delivered: [...delivered, mapGoal, mapItem, shipped, waiting, notLive] };
@@ -767,7 +767,7 @@ test('e2e:ui-goals — GY-5455: a goal whose every change the served commit hold
   const change = (title: string, mergeSha: string) => filedAndDelivered(engine, operator, worker, { type: 'chore', title, goal, criteria: [{ id: 'AC-1', text: 'Behaves', proofs: ['unit:works', 'e2e:fixture'] }] }, mergeSha);
   // Two changes, both in the release users have; the loop's review names only the item its own read holds, as the live loop's does.
   const [first, second] = [await change('Keep a release serving', world.first), await change('Keep its checks green', world.first)];
-  const review = (state: string, items: string[]) => call('test-loop', `work/${first.id}/goal-review`, { goal, state, items });
+  const review = (state: string, items: string[]) => call('test-loop', `work/${first.id}/goal-review`, { goal, state, items, ...(state === 'delivered' ? { evidence: { reading: '1 release serving, its checks green', at: new Date().toISOString() } } : {}) });
   const goals = async () => { await goalsNav(page).click(); await expect(header(page)).toBeVisible(); };
   const open = async () => { await page.locator(`.goal-row[data-goal="${goal}"]`).click(); await expect(page.locator('main.main h1')).toHaveText(goal); };
   const row = () => page.locator(`.goal-row[data-goal="${goal}"]`), line = () => page.getByRole('region', { name: 'Milestone review' }).locator('[data-fact="goal-review"]');

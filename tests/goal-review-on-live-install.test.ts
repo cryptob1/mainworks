@@ -433,7 +433,7 @@ test('unit:goal-review-on-live-install — a review stands while it walked every
   const merged = { mergedAt: at(0), mergeSha: 'a'.repeat(40), authorizationRevision: 1 };
   const under = (key: string, extra: Partial<Work> = {}) => workFixture({ key, title: key, goal: 'Readable map', stage: 'done', delivery: merged, createdAt: at(Number(key.slice(3)) * 2), ...extra });
   const closed = { kind: 'obsolete' as const, reason: 'The owner set it aside', ref: null, by: 'human-operator', at: at(30), from: 'backlog' as const };
-  const review = (state: 'delivered' | 'shortfalls', items: string[], shortfalls: GoalReview['shortfalls'] = []): GoalReview => ({ goal: 'Readable map', state, at: at(20), items, screenshots: [], shortfalls });
+  const review = (state: 'delivered' | 'shortfalls', items: string[], shortfalls: GoalReview['shortfalls'] = []): GoalReview => ({ goal: 'Readable map', state, at: at(20), items, screenshots: [], shortfalls, evidence: { reading: 'The Map reads whole at 1280 px', at: at(20) } });
   /** What the Goals page and the loop read of a board: the goal's items, closed ones left out. */
   const read = (work: Work[], pending = ['Readable map']) => [goalDelivered(work, 'Readable map'), goalReviewLine(work, 'Readable map'), goalReviewsOwed(work, pending, Date.parse(at(60)))] as const;
   const first = under('GY-1', { goalReview: review('delivered', ['GY-1', 'GY-2']) }), second = under('GY-2'), third = under('GY-3');
