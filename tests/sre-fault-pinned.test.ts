@@ -424,8 +424,9 @@ test(`${proof} — a headless product review is not lost while a run named for i
 // GY-5543: at 10:19Z on 12-09 the caretaker read `status.releaseCheck` (Running on 65a4cc1f, step
 // "re-running e2e:pages-seeded-review", failing [pages-seeded-review]) beside `deliveryStatus.check.cases`
 // (pages-seeded-review: pass) and filed "the release check stalls re-running a passing case". The gate was
-// working: its first run had failed that case at 10:17Z and the rerun passed at 10:24Z. The pass it saw was
-// the previous settled run's verdict (on another commit), shown under the running check's commit and start.
+// working — its trial runs under .mainworks/trial-runs show the batch run failing that case at 10:17Z and
+// the rerun passing at 10:24Z, the batch verifying at 10:25Z — but the pass it saw was the previous settled
+// run's verdict (on another commit), shown under the running check's commit and start.
 const sha = (seed: string) => `${seed}${'0'.repeat(40 - seed.length)}`;
 
 /** Runs one gate over `gate` whose batch run on `tip` waits on `first` and then fails the seeded page case, whose rerun waits on `rerun` and then passes; answers with the flight once it is under way. */
