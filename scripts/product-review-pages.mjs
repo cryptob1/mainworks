@@ -5,7 +5,10 @@
 // faults, 200-character titles). The review launcher runs it (src/review-page-shots.ts) with the two
 // built dist/ directories and hands the reviewer the files:
 //
-//   node scripts/product-review-pages.mjs --before DIST --after DIST --pages home,work --out DIR [--root REPO] [--widths 1280,1140,390] [--height 800]
+//   node scripts/product-review-pages.mjs --before DIST --after DIST --pages home,work --out DIR [--root REPO] [--widths 1280,1140,390] [--height 800] [--deadline-ms MS]
+//
+// GY-5505: with --deadline-ms the capture starts no shot once that long has passed, and lists each
+// page-width it did not reach in notLoaded, so it ends before the runner that launched it kills it.
 //
 // GY-5103: a side may instead be a served control plane (--after-url URL): the head served by its own
 // e2e.serve command on the install's own repository and a snapshot of its database, read as the
@@ -45,6 +48,8 @@ const widths = (arg('--widths') ?? '1280,1140,390').split(',').map(Number).filte
 const height = Number(arg('--height') ?? 800);
 /** The layout guard's walk: measure each page and write no file. */
 const guard = process.argv.includes('--guard');
+const deadline = arg('--deadline-ms') ? Date.now() + Number(arg('--deadline-ms')) : Infinity;
+const pastDeadline = () => Date.now() > deadline;
 if (!Object.keys(sides).length || !pages.length) { console.error('usage: --before DIST --after DIST --pages a,b --out DIR [--after-url URL] [--widths 1280,1140,390] [--guard]'); process.exit(2); }
 if (!guard) await mkdir(out, { recursive: true });
 
@@ -130,6 +135,8 @@ const shots = [], sideways = [], notLoaded = [], clipped = [], offscreen = [], c
 const browser = await launchBrowser();
 try {
   for (const [side, { dist, url }] of Object.entries(sides)) {
+    const skip = (page, width) => notLoaded.push(`${side}-${page} at ${width} px was not captured: the capture ran out of time`);
+    if (pastDeadline()) { for (const width of widths) for (const page of pages) skip(page, width); continue; }
     const seeded = dist ? await serveSeed(dist) : null;
     const origin = seeded?.url ?? url;
     try {
@@ -139,6 +146,7 @@ try {
         const tab = guard ? await context.newPage() : null;
         try {
           for (const [index, page] of pages.entries()) {
+            if (pastDeadline()) { skip(page, width); continue; }
             const shot = guard ? tab : await context.newPage();
             const fresh = !guard || index === 0;
             const snapshot = fresh ? shot.waitForResponse(response => new URL(response.url()).pathname === '/api/work-snapshot' && response.ok(), { timeout: snapshotWaitMs }) : null;

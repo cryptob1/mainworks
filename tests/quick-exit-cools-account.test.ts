@@ -289,13 +289,14 @@ test('unit:quick-exit-cools-account — when a cooled account is excluded and ev
     assert.deepEqual(state.launchBackoff, {}, 'waiting on a cooled + busy pool must not back off the item');
     assert.deepEqual(masterCauses([latest], state.actions, state.failureRuns, Date.now()), [], 'nothing wakes the Lead');
 
-    // Inverse: when the non-cooled account is logged out (not a capacity wait), the same cooled exclusion still fails.
+    // GY-5497: when the non-cooled account is logged out, the refusal is still 'no eligible account for worker': it waits and wakes nobody.
     await workers.registry.endSession(coordinator, held.session!.id, { reason: 'fixture done' }, crypto.randomUUID());
     const busyBin = doc.runtimes.find(runtime => runtime.name === 'busy')!.launch.environment!.PATH!.split(':')[0]!;
     await writeFile(join(busyBin, 'cursor-agent'), '#!/bin/sh\necho "Not logged in" >&2\nexit 1\n', { mode: 0o755 });
     await workers.registry.observe(coordinator, { host: workers.hostId, observations: [{ account: 'busy', quota: { loggedIn: false, state: 'unknown', usage: [], resetsAt: null, reason: 'Not logged in' } }] }, crypto.randomUUID());
     await cycle(workers, config, state, work.id, { startup: startupOn() });
-    assert.equal(state.actions[dispatchKey(latest)]?.state, 'failed', `logged-out sibling must still fail: ${state.actions[dispatchKey(latest)]?.detail}`);
-    assert.match(state.actions[dispatchKey(latest)]?.detail ?? '', /busy is not logged in/);
+    assert.equal(state.actions[dispatchKey(latest)]?.state, 'waiting', `logged-out sibling waits: ${state.actions[dispatchKey(latest)]?.detail}`);
+    assert.match(state.actions[dispatchKey(latest)]?.detail ?? '', /no eligible account for worker: .*busy is not logged in/);
+    assert.deepEqual(masterCauses([latest], state.actions, state.failureRuns, Date.now()), [], 'nothing wakes the Lead');
   } finally { await workers.stop(); }
 });

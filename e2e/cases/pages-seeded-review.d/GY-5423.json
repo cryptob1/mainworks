@@ -1,6 +1,6 @@
 {
   "kind": "command",
   "name": "with every /api/status read held back, the first load opens Goals and every seeded page, the top bar reads 'Caretaker: checking…' with no ✓, and the header fills in once the status answers (GY-5423)",
-  "run": "npm run test:browser -- browser-tests/pages-seeded-review.spec.ts --grep GY-5423",
+  "run": "npm run test:browser -- browser-tests/seeded/GY-5423.spec.ts",
   "timeoutSeconds": 300
 }
