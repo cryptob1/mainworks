@@ -7,13 +7,17 @@ import { appendFileSync, closeSync, fstatSync, openSync, readdirSync, readFileSy
 import { basename, dirname, join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
-import { submittedEpochCode, unknownWorkCode } from './model/refusal.js';
 import { quotaExhaustedEnding } from './model/capacity.js';
 import { maskSecrets } from './redaction.js';
 import { reservedCpuPrefix, reservedCpuProperties } from './reserved-cpus.js';
 import { quotaTestConcurrency, sessionNice, sessionScopeProperties } from './session-share.js';
 import { setting } from './setting.js';
+import { captureTrackedRoot, darwinProcesses, linuxProcessRecord, procStatFields, processRecord, readProcTable, signalTrackedProcesses } from './session-process-table.js';
+import { errorText, retryWait, throughRestart, unreachableRenewalFailure, definiteRenewalRefusal, submittedRenewalRefusal, renewalGraceMs } from './renewal-errors.js';
 import { detectHeadlessExhaustion, detectLoggedOut, isLoginUnavailableMessage } from './master/runtime-prompt.js';
+
+export { captureTrackedRoot, linuxProcessRecord, psRows, signalTrackedProcesses, type ProcessRecord } from './session-process-table.js';
+export { definiteRenewalRefusal, renewalGraceMs, restartTolerantApi, submittedRenewalRefusal, throughRestart, transientControlPlaneFailure, unreachableRenewalFailure } from './renewal-errors.js';
 
 interface Renewal { lease: { epoch: number; expiresAt: string } | null; updatedAt: string }
 
@@ -51,78 +55,6 @@ export function systemdContainment(command: string, args: string[], run: typeof 
   };
 }
 
-export type ProcessRecord = { ppid: number; identity: string };
-
-export function captureTrackedRoot(rootPid: number, supervisedPids: Map<number, string>, root: ProcessRecord | null) {
-  if (root) supervisedPids.set(rootPid, root.identity);
-}
-
-function procStatFields(stat: string): string[] | null {
-  const end = stat.lastIndexOf(') ');
-  return end < 0 ? null : stat.slice(end + 2).trim().split(/\s+/);
-}
-
-export function linuxProcessRecord(stat: string): ProcessRecord | null {
-  const fields = procStatFields(stat);
-  if (!fields) return null;
-  const ppid = Number(fields[1]), starttime = fields[19];
-  return Number.isSafeInteger(ppid) && ppid >= 0 && /^\d+$/.test(starttime ?? '') ? { ppid, identity: starttime } : null;
-}
-
-/** macOS has no /proc: one `ps` read of every process's parent, cumulative CPU and start time (the identity). */
-export function psRows(text: string): Map<number, ProcessRecord & { cpuMs: number }> {
-  const rows = new Map<number, ProcessRecord & { cpuMs: number }>();
-  for (const line of text.split('\n')) {
-    const match = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.+?)\s*$/.exec(line);
-    if (!match) continue;
-    // cputime is [[dd-]hh:]mm:ss.cc
-    const [days, clock] = match[3]!.includes('-') ? match[3]!.split('-') : ['0', match[3]!];
-    const seconds = clock!.split(':').reduce((sum, part) => sum * 60 + Number(part), 0) + Number(days) * 86_400;
-    rows.set(Number(match[1]), { ppid: Number(match[2]), identity: match[4]!, cpuMs: Number.isFinite(seconds) ? seconds * 1000 : 0 });
-  }
-  return rows;
-}
-const darwinProcesses = () => { try { return psRows(execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,cputime=,lstart='], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000 })); } catch { return new Map<number, ProcessRecord & { cpuMs: number }>(); } };
-
-function readProcTable<T>(parse: (stat: string) => T | null): Map<number, T> {
-  const rows = new Map<number, T>();
-  if (process.platform !== 'linux') return rows;
-  try {
-    for (const name of readdirSync('/proc')) {
-      if (!/^\d+$/.test(name)) continue;
-      try {
-        const row = parse(readFileSync(`/proc/${name}/stat`, 'utf8'));
-        if (row) rows.set(Number(name), row);
-      } catch {}
-    }
-  } catch {}
-  return rows;
-}
-
-const processRecord = (pid: number): ProcessRecord | null => {
-  if (process.platform === 'darwin') return darwinProcesses().get(pid) ?? null;
-  try { return linuxProcessRecord(readFileSync(`/proc/${pid}/stat`, 'utf8')); }
-  catch { return null; }
-};
-
-export function signalTrackedProcesses(rootPid: number, supervisedPids: Map<number, string>, rows: Map<number, ProcessRecord>, signal: NodeJS.Signals, kill: (pid: number, signal: NodeJS.Signals) => void = process.kill) {
-  const pending = [...supervisedPids.keys()];
-  while (pending.length) {
-    const parent = pending.shift()!;
-    if (rows.get(parent)?.identity !== supervisedPids.get(parent)) {
-      supervisedPids.delete(parent);
-      continue;
-    }
-    for (const [pid, record] of rows) if (record.ppid === parent && !supervisedPids.has(pid)) {
-      supervisedPids.set(pid, record.identity); pending.push(pid);
-    }
-  }
-  for (const [pid, identity] of [...supervisedPids].reverse()) {
-    if (rows.get(pid)?.identity !== identity) { supervisedPids.delete(pid); continue; }
-    try { kill(pid, signal); } catch {}
-  }
-}
-
 export interface SupervisedSession {
   /** Records the cause on the assignment and releases the lease. */
   surrender?: (cause: string) => Promise<void>;
@@ -132,8 +64,6 @@ export interface SupervisedSession {
 
 const processAlive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (error) { return (error as { code?: string }).code === 'EPERM'; } };
 const fileSize = (file: string) => { try { return statSync(file).size; } catch { return 0; } };
-const errorText = (error: unknown, max = 300) => (error instanceof Error ? error.message : String(error)).slice(0, max);
-const retryWait = (attempt: number, remainingMs: number, retryMs = 1000, retryMaxMs = 10_000) => Math.min(retryMs * 2 ** attempt, retryMaxMs, remainingMs);
 
 async function postAssignment(url: string, token: string, path: string, body: unknown) {
   const response = await fetch(`${url.replace(/\/+$/, '')}/api/${path}`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID() }, body: JSON.stringify(body), signal: AbortSignal.timeout(15_000) });
@@ -244,82 +174,6 @@ export const renewalSafetyMarginMs = 15_000;
 export const renewalUnreachableRetryMs = 5 * 60_000;
 /** How long a supervisor retries startup control-plane calls through a restart (GY-1506). */
 export const controlPlaneRestartWindowMs = 90_000;
-
-function errorPayload(error: object): Record<string, unknown> | null {
-  const body = (error as { body?: unknown }).body;
-  if (body && typeof body === 'object') return body as Record<string, unknown>;
-  if (!(error instanceof Error)) return null;
-  try { const parsed = JSON.parse(error.message); return parsed && typeof parsed === 'object' ? parsed : null; } catch { return null; }
-}
-
-/** Whether a failed renewal is a connection error, timeout, unanswered race or 5xx (control plane unreachable or restarting). */
-export function unreachableRenewalFailure(error: unknown): boolean {
-  if (!error || typeof error !== 'object' || definiteRenewalRefusal(error)) return false;
-  const { status, unanswered, code, name } = error as { status?: unknown; unanswered?: unknown; code?: unknown; name?: unknown };
-  // GY-5083: hung renewals (AbortSignal timeout / attempt-bound unanswered) are the same outage as fetch failed.
-  if (unanswered === true) return true;
-  if (typeof status === 'number') return status >= 500;
-  if (typeof code === 'string' && /^ECONN(RESET|REFUSED|ABORTED)|^ETIMEDOUT$|^EPIPE$|^E(HOST|NET)UNREACH$|^EAI_AGAIN$/.test(code)) return true;
-  if (name === 'TimeoutError' || name === 'AbortError') return true;
-  if (error instanceof TypeError || error instanceof SyntaxError) return true;
-  return error instanceof Error && /Control plane unreachable|fetch failed|ECONNREFUSED|ECONNRESET|socket hang up|aborted due to timeout|operation was aborted/i.test(error.message);
-}
-
-/** Whether a failed renewal is a definite server refusal (409, unknown-work 404, or definite flag). */
-export function definiteRenewalRefusal(error: unknown) {
-  if (!error || typeof error !== 'object') return false;
-  const { confirmedRefusal, status, definite } = error as { confirmedRefusal?: unknown; status?: unknown; definite?: unknown };
-  if (definite === true) return true;
-  if (status === 404) return confirmedRefusal === true && errorPayload(error)?.code === unknownWorkCode;
-  if (typeof status === 'number') return status === 409;
-  return confirmedRefusal === true;
-}
-
-/** Whether a definite renewal refusal says this epoch's lease ended when its submission landed (GY-4532). */
-export function submittedRenewalRefusal(error: unknown): boolean {
-  if (!definiteRenewalRefusal(error)) return false;
-  const payload = errorPayload(error as object);
-  if (payload?.code === submittedEpochCode) return true;
-  const text = typeof payload?.error === 'string' ? payload.error : error instanceof Error ? error.message : '';
-  return text.includes('ended when') && text.includes('was submitted');
-}
-
-/** Remaining server-recorded renewal fault grace in ms, or null for any other failure (GY-558). */
-export function renewalGraceMs(error: unknown): number | null {
-  if (!error || typeof error !== 'object') return null;
-  const grace = ((error as { renewalFault?: { graceUntil?: string; now?: string } }).renewalFault ?? errorPayload(error)?.renewalFault) as { graceUntil?: string; now?: string } | undefined;
-  const ms = Date.parse(grace?.graceUntil ?? '') - Date.parse(grace?.now ?? '');
-  return Number.isFinite(ms) && ms > 0 ? ms : null;
-}
-
-/** Whether a failed control-plane call is transient and retried through a restart (GY-1506). */
-export function transientControlPlaneFailure(error: unknown) {
-  if (!error || typeof error !== 'object') return false;
-  const { confirmedRefusal, definite, status } = error as { confirmedRefusal?: unknown; definite?: unknown; status?: unknown };
-  if (definite === true || confirmedRefusal === true) return false;
-  if (typeof status === 'number') return status !== 409 && status >= 400;
-  return error instanceof TypeError || error instanceof SyntaxError || ['TimeoutError', 'AbortError'].includes((error as Error).name);
-}
-
-/** Retry one control-plane call with backoff until `until` passes on transient failures (GY-1506). */
-export async function throughRestart<T>(call: () => Promise<T>, until: number, options: { retryMs?: number; retryMaxMs?: number } = {}): Promise<T> {
-  for (let attempt = 0; ; attempt++) {
-    try { return await call(); }
-    catch (error) {
-      const wait = retryWait(attempt, until - performance.now(), options.retryMs, options.retryMaxMs);
-      if (!transientControlPlaneFailure(error) || wait <= 0) throw error;
-      console.error(`Mainworks control plane is unavailable (${errorText(error)}); retrying in ${Math.round(wait)} ms.`);
-      await delay(wait);
-    }
-  }
-}
-
-type ControlPlaneApi = (path: string, data?: unknown, requestId?: string) => Promise<any>;
-
-/** Wraps `api` so each call retries through a restart while keeping one idempotency key (GY-1506). */
-export function restartTolerantApi(api: ControlPlaneApi, until: () => number, options: { retryMs?: number; retryMaxMs?: number } = {}): ControlPlaneApi {
-  return (path, data, requestId = setting('REQUEST_ID') ?? randomUUID()) => throughRestart(() => api(path, data, requestId), until(), options);
-}
 
 /** The setup line `watch` prints before its first control-plane call (GY-1033). */
 export const setupLine = (subject: string, epoch: number) => `mainworks: starting supervision of ${subject} epoch ${epoch}`;

@@ -21,7 +21,8 @@ const releaseTree = async (installDir: string, sha: string) => {
 const launcherOf = (unit: string) => systemdCommandLineWords(/^ExecStart=(.+)$/m.exec(unit)![1]!).find(word => word.endsWith('/bin/mainworks.mjs'))!;
 
 test('unit:update-service-runs-the-served-release — the update service set up on release A runs B after the update to B, and a failed unit rewrite is reported without a restart loop', async () => {
-  const { deployUnitText, repointDeployUnit } = await import('../src/install/loop-unit.js');
+  const { repointDeployUnit } = await import('../src/install/loop-unit.js');
+  const { deployUnitText } = await import('../src/install/loop-unit-files.js');
   const { releaseHandover } = await import('../src/deploy-watch.js');
   const home = await temporaryDirectory('update-service-release');
   const installDir = join(home, 'mainworks', 'owner-project'), root = join(home, 'checkout'), source = join(home, 'source');
