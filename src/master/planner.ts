@@ -27,7 +27,7 @@ import type { ContainedStepInput } from '../model/contained-step.js';
 import { duplicateTitleCode, RefusedResponse } from '../model/refusal.js';
 import { runtimeReport } from '../model/token-costs.js';
 import type { Work } from '../model/work.js';
-import type { FlowReport } from '../server/flow.js';
+import type { FlowAnswer, FlowReport } from '../server/flow.js';
 import { credentialMaskFor } from './confinement.js';
 import { accountLaunch, onSelectedSession, selectAccount } from './environments.js';
 import { runtimeLoginHomes, type MasterConfig } from './profiles.js';
@@ -164,7 +164,7 @@ export async function runPlanner(
   const startedAt = new Date().toISOString();
   try {
     const brief = input.brief ?? await fleetRequest(config, 'product-brief').then(body => typeof body?.brief?.markdown === 'string' ? body.brief.markdown : null, () => null);
-    const flowReport = deps.flow ? await deps.flow().catch(() => null) : await fleetRequest(config, 'flow').then(body => body as FlowReport, () => null);
+    const flowReport = deps.flow ? await deps.flow().catch(() => null) : await fleetRequest(config, 'flow').then((body: FlowAnswer) => 'measured' in body ? null : body, () => null);
     const needSnap = !input.deliveredTitles?.length || !input.closedDrafts?.length || !input.closedItems?.length;
     const snap = needSnap
       ? await (deps.workSnapshot

@@ -11,7 +11,7 @@ import { herdrSubcommand, isHerdrCommand } from '../src/master/herdr.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
 import { onboardingBranch, onboardingWorkRequest } from '../src/model/onboarding-work.js';
 import type { Principal } from '../src/model.js';
-import { apiOk } from './helpers/api.js';
+import { apiOk, measuredFlow } from './helpers/api.js';
 import { FlowLine } from '../web/pages/work.js';
 
 // GY-4484: lead status shows each project's minutes from onboarding finishing to its first merged
@@ -33,7 +33,8 @@ const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOSt
 
 async function report() {
   const { config } = await loopConfigWithToken('first-real-item-cfg', { url, repository, hostId: 'test-host', masterAgentName: 'master', run: { masterHeartbeatMinutes: 240 } });
-  return masterStatusReport(repoRoot, config, (path: string) => call(coordinatorToken, path), async (command, args) => isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [] }) : '') : `${git(repoRoot, 'rev-parse', 'HEAD')}\n`);
+  // GY-5456: the first flow read starts the computation and does not wait for it; this one has its report.
+  return masterStatusReport(repoRoot, config, (path: string) => path === 'flow' ? measuredFlow(url, coordinatorToken) : call(coordinatorToken, path), async (command, args) => isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [] }) : '') : `${git(repoRoot, 'rev-parse', 'HEAD')}\n`);
 }
 
 async function markMerged(id: string, mergedAt: string, extra: Record<string, unknown> = {}) {
@@ -65,7 +66,7 @@ test('integration:status-shows-first-real-item-minutes — lead status shows min
   assert.equal(onlyOnboarding.firstRealMergeAt, null, 'no real item has merged yet');
   assert.equal(onlyOnboarding.firstRealMinutes, null, 'no real-item minutes before a real item merges');
 
-  const waitingRealHtml = renderToStaticMarkup(createElement(FlowLine, { flow: await call(adminToken, 'flow') }));
+  const waitingRealHtml = renderToStaticMarkup(createElement(FlowLine, { flow: await measuredFlow(url, adminToken) }));
   assert.match(waitingRealHtml, /owner\/first-real-project: 2 min from connection to first merge · no real item merged yet/);
 
   // A real item merges 80 minutes ago (8 minutes after onboarding finished at 88 minutes ago).
@@ -87,7 +88,7 @@ test('integration:status-shows-first-real-item-minutes — lead status shows min
   assert.ok(withReal.firstRealMinutes !== null && Math.abs(withReal.firstRealMinutes - 8) <= 1,
     `expected ~8 min from onboarding finishing to first real item, got ${withReal.firstRealMinutes}`);
 
-  const flow = await call(adminToken, 'flow');
+  const flow = await measuredFlow(url, adminToken);
   assert.deepEqual(afterReal.flow.onboarding, flow.onboarding, 'lead status flow matches /api/flow');
   const html = renderToStaticMarkup(createElement(FlowLine, { flow }));
   assert.match(html, /owner\/first-real-project: 2 min from connection to first merge · 8 min to first real item/);

@@ -18,3 +18,18 @@ export async function apiOk(url: string, bearer: string, path: string, options: 
   assert.equal(result.status, 200, `${options.method ?? ''} ${path}: ${JSON.stringify(result.body)}`.trim());
   return result.body;
 }
+
+/**
+ * GY-5456: GET flow once the server has measured it. A read never waits for the report (src/server/flow.ts): the
+ * first one only starts its computation, so this reads again until a report answers.
+ */
+export async function untilMeasured(read: () => Promise<{ status: number; body: any }>) {
+  for (let attempt = 0; ; attempt++) {
+    const { status, body } = await read();
+    if (status === 200 && body?.measured !== false) return body;
+    assert.ok(attempt < 600, `GET flow after ${attempt} reads: ${status} ${JSON.stringify(body)}`.slice(0, 400));
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+}
+/** {@link untilMeasured} of GET flow with `bearer`. */
+export const measuredFlow = (url: string, bearer: string) => untilMeasured(() => api(url, bearer, 'flow', { signal: AbortSignal.timeout(60_000) }));
