@@ -5,7 +5,8 @@ import { boardFromStatus } from '../src/model/board';
 import { costSummary } from '../src/model/token-costs';
 import { overviewBottleneck } from '../src/model/overview-bottleneck';
 import { flowAttention, flowNumbers, flowWindows, type FlowItem } from '../src/flow-numbers';
-import { NOW, boardApi, boardStatus, boardWork, longGoalWork, realDeliveredWork, LONG_GOAL } from './ui-board';
+import { LONG_GOAL, NOW, boardApi, boardWork, realDeliveredWork } from './ui-board';
+import { boardStatus, longGoalWork } from './ui-board';
 import { ownerBar, pillFits, pillWhole } from './status-pill';
 import { dashboardWork } from '../src/store/dashboard-snapshot';
 import { dashboardCounts } from '../src/model/dashboard-snapshot';
@@ -15,8 +16,8 @@ import { liveRelease, readMainAndPending } from '../src/deploy-watch';
 import { servedReleaseWorld } from '../tests/helpers/served-release';
 import { goalName } from '../src/model/project-memory';
 import { expectGoalTitlesRead, longGoalBoard } from './goal-titles';
+import { FIXTURE_TOKEN, holdStatus, installApiFixture, openSignedIn, signIn } from './signed-in';
 import { expectRowsHoldTheirText } from './rows';
-import { FIXTURE_TOKEN, installApiFixture, openSignedIn, signIn } from './signed-in';
 import { expectStripFits } from './overview-strip';
 import { serveXterm } from './xterm';
 import { knowledgeAt } from '../src/architecture/knowledge';
@@ -163,7 +164,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
     // GY-5438: the seed with its longest titles, the goal review's own items, on every page that lists work.
     const bar = ownerBar(seededSnapshot);
     const ledger: unknown[] = [olderDecision];
-    await openSignedIn(page, { board: true, hash: '', status: () => ({ ...bar.status(), project: { delivery }, setup: { lastReview: seededPlanReview }, ...releaseDelay }),
+    await openSignedIn(page, { board: true, status: () => ({ ...bar.status(), project: { delivery }, setup: { lastReview: seededPlanReview }, ...releaseDelay }),
       // GY-5455: an opened goal's own read (view=closed) answers the seeded goal's changes too.
       onRoute: (route, path, url, fallback) => path === 'events' && url.searchParams.has('kind') ? route.fulfill({ json: ledger })
         : path === 'work-snapshot' && url.searchParams.has('view') ? route.fulfill({ json: seededSnapshot() }) : bar.onRoute(route, path, url, fallback),
@@ -519,6 +520,67 @@ for (const width of [1440, 390]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   });
 }
+
+// GY-5423: a slow /api/status does not hold the first load on 'Verifying connection…'. Over the seed and its
+// long-titled goal, with every status read held back, the dashboard opens on its snapshot — Goals lists the goal
+// under a top bar that does not yet know the repository, and every seeded page stands without its status — and
+// the header fills in when the status answers.
+test('e2e:pages-seeded-review — GY-5423: a slow /api/status does not keep the first load on Verifying connection…', async ({ page }) => {
+  await page.clock.setFixedTime(new Date(NOW));
+  await page.routeWebSocket(/\/api\/terminal/, () => {});
+  await serveXterm(page);
+  const goal = longGoalBoard();
+  await installApiFixture(page, { board: true, routes: goal.routes });
+  const status = await holdStatus(page);
+  const faults: string[] = [];
+  page.on('pageerror', error => faults.push(error.message));
+  await signIn(page, '#goals');
+  const fact = page.locator('main .page-fact').first();
+  // The status has not answered: the sign-in page is gone and Goals lists its goal on the snapshot alone, under a
+  // top bar that does not yet know the repository.
+  await expect(page.locator(`.goal-row[data-goal="${LONG_GOAL}"]`)).toBeVisible({ timeout: 15_000 });
+  await expect(fact).toHaveText('1 open · 0 delivered');
+  await expect(page.getByText('Verifying connection…')).toHaveCount(0);
+  await expect(page.locator('.repo-pill')).toHaveCount(0);
+  expect(status.held, 'the status read is still held').toBeGreaterThan(0);
+  // Every seeded page stands without its status: opened by its address, each shows its heading and none faults on the
+  // status's absence. Overview, Work and Goals read true without it; every other page, and an opened item, states facts only
+  // the status knows (who is signed in, what is live, which settings apply), so it reads 'Loading…' under its heading
+  // and never the refusal, 'You are watching', 'Not verified' or a settings count the status has not said.
+  const held = [...pages.map(([id]) => id), 'needs-you', 'releases', 'settings'];
+  for (const id of held) {
+    await page.evaluate(hash => { location.hash = hash; }, id === 'item' ? 'GY-21' : id);
+    await expect(page.locator('main.main h1').first(), `${id} shows its heading while the status is held`).toBeVisible({ timeout: 15_000 });
+    if (!['home', 'work', 'goals'].includes(id)) {
+      await expect(fact, `${id} says it is loading while the status is held`).toHaveText('Loading…');
+      await expect(page.getByRole('main'), `${id} states nothing the status has not said`).not.toContainText(/sign in as|You are watching|Not verified|reverts|answer/i);
+    }
+    await expect(page.locator('.caretaker-pill'), `${id}'s top bar shows no all-clear while the status is held`).toContainText('Caretaker: checking…');
+    await expect(page.locator('.caretaker-pill')).not.toContainText('✓');
+    expect(faults, `${id} raised no fault while the status was held`).toEqual([]);
+  }
+  // The loading pages fit the phone and the laptop with no horizontal scroll.
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(fact).toHaveText('Loading…');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), `no horizontal scroll at ${width} px`).toBe(true);
+  }
+  await expect(page.locator('.repo-pill')).toHaveCount(0);
+  // The status answers: the header fills in, and the page that was loading shows its facts.
+  status.release();
+  await expect(page.locator('.repo-pill')).toContainText('fixture/shop', { timeout: 15_000 });
+  await expect(page.locator('.caretaker-pill')).not.toContainText('checking…');
+  await expect(fact, 'Settings shows its facts once the status answers').not.toHaveText('Loading…', { timeout: 15_000 });
+  for (const id of ['lead', 'needs-you', 'releases', 'item']) {
+    await page.evaluate(hash => { location.hash = hash; }, id === 'item' ? 'GY-21' : id);
+    await expect(page.locator('main.main h1').first(), `${id} shows its heading once the status answers`).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('main .page-fact', { hasText: 'Loading…' }), `${id} shows its facts once the status answers`).toHaveCount(0, { timeout: 15_000 });
+  }
+  await open(page, 'goals');
+  await expect(page.locator(`.goal-row[data-goal="${LONG_GOAL}"]`)).toBeVisible();
+  await expect(fact).toHaveText('1 open · 0 delivered');
+  expect(faults).toEqual([]);
+});
 
 // GY-5375: on the Goal page every item title wraps between words and shows its whole text at 1280 and 390 px,
 // before and after a live poll moves the goal's items on.
