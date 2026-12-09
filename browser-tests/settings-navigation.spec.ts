@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { firstDashboardLoad, openSignedIn } from './signed-in';
+import { firstDashboardLoad, openPlace, openSignedIn } from './signed-in';
 import { openSetting } from './settings-row';
 
 // GY-3598, GY-4959: the places. Settings holds the Workers, Costs, Accounts, Delivery and More tabs,
@@ -22,7 +22,8 @@ const primary = (page: Page) => page.getByRole('navigation', { name: 'Main' });
 const tabs = (page: Page) => page.getByRole('navigation', { name: 'Pages in this section' });
 const settingsTabs = (page: Page) => page.getByRole('tablist', { name: 'Settings view' });
 const rowLabels = (page: Page) => page.locator('details.settings-row summary .settings-label');
-async function entry(page: Page, name: string) { await primary(page).getByRole('link', { name: new RegExp(`^${name}(\\s+\\d+)?$`) }).click(); }
+// GY-5362: on a phone Delivery and Map open from the account menu.
+async function entry(page: Page, name: string) { await openPlace(page, name); }
 async function heading(page: Page, name: string | RegExp) { await expect(page.getByRole('main').getByRole('heading', { name, level: 1 })).toBeVisible(); }
 
 for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: 'phone', width: 390, height: 844 }]) {
@@ -92,7 +93,10 @@ test('e2e:settings-navigation — identities without the permission gain no conf
   await settingsTabs(page).getByRole('tab', { name: 'More' }).click();
   await expect(rowLabels(page)).toHaveText(['Access for people', 'Help', 'Pause team', 'Theme and account']);
   await settingsTabs(page).getByRole('tab', { name: 'Delivery' }).click();
-  await expect(rowLabels(page)).toHaveText(['Environments']);
+  // GY-5362: the reader's one Delivery setting shows at once, with no row to unfold and no Release settings.
+  await expect(rowLabels(page)).toHaveCount(0);
+  await expect(page.locator('.settings-body[data-setting="environments"]')).toBeVisible();
+  await expect(page.locator('[data-setting="release"]')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Open the first-run Setup checklist' })).toHaveCount(0);
   await openSetting(page, 'costs');
   await heading(page, 'Costs');
@@ -102,7 +106,10 @@ test('e2e:settings-navigation — a worker has no admin configuration controls',
   await open(page, 'worker');
   await heading(page, 'Work');
   await entry(page, 'Settings');
-  await expect(rowLabels(page)).toHaveText(['Agent sessions']);
+  // GY-5362: the worker's one Workers setting shows at once, with no row to unfold and no Fleet.
+  await expect(rowLabels(page)).toHaveCount(0);
+  await expect(page.locator('.settings-body[data-setting="workers"]')).toBeVisible();
+  await expect(page.locator('[data-setting="fleet"]')).toHaveCount(0);
   await settingsTabs(page).getByRole('tab', { name: 'More' }).click();
   await expect(rowLabels(page)).toHaveText(['Help', 'Pause team', 'Theme and account']);
   await entry(page, 'Delivery');

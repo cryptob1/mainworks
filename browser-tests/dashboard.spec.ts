@@ -1,7 +1,7 @@
 import { test, expect, type Locator, type Page, type Route } from '@playwright/test';
 import { boardFromStatus } from '../src/model/board';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
-import { FIXTURE_TOKEN, installApiFixture, signIn } from './signed-in';
+import { FIXTURE_TOKEN, installApiFixture, openPlace, signIn } from './signed-in';
 import { dashboardScenarioCases } from './dashboard-scenarios';
 import { openSetting } from './settings-row';
 
@@ -190,7 +190,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     expect(boxes.heading!.top).toBeGreaterThanOrEqual(boxes.bar!.bottom - 1);
     void overlap;
     // A destination with pages: its tab row sits in the same header, below the bar and above the heading.
-    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Delivery/ }).click();
+    await openPlace(page, 'Delivery');
     await expect(tabs).toBeVisible();
     expect(await tabs.getByRole('button').count()).toBeGreaterThanOrEqual(2);
     const settings = await page.evaluate(() => ({ top: document.querySelector('header.main-top-bar')!.getBoundingClientRect().bottom, tabs: document.querySelector('nav.tabs')!.getBoundingClientRect(), heading: document.querySelector('.main h1')!.getBoundingClientRect().top }));

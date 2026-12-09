@@ -379,7 +379,7 @@ export async function expectBaseClearOfBrief(page: Page, what: string): Promise<
 
 /**
  * GY-5335: on a phone the Map — its scene, the Production depot at the end of the railway and the lowest of the
- * factory's station badges shown on it — sits wholly above the fixed version label and bottom bar, not a pixel under either.
+ * factory's station badges shown on it — sits wholly above the fixed bottom bar, not a pixel under it (GY-5362: the version label sits in the account menu).
  * `stations: false` where the view has no room for the line's board (the 2D view of a phone), as on the base before GY-5335.
  */
 export async function expectMapClearOfBottomBars(page: Page, what: string, { stations = true } = {}): Promise<void> {
@@ -387,7 +387,7 @@ export async function expectMapClearOfBottomBars(page: Page, what: string, { sta
     const box = (node: Element) => { const r = node.getBoundingClientRect(); return { x: r.left, y: r.top, right: r.right, bottom: r.bottom }; };
     const scene = document.querySelector('[data-map-scene]');
     const depot = document.querySelector('[data-map-depot]');
-    const bars = ['.version-label', '.main-nav'].map(selector => ({ selector, box: box(document.querySelector(selector)!) }));
+    const bars = ['.main-nav'].map(selector => ({ selector, box: box(document.querySelector(selector)!) }));
     const sceneBox = scene && box(scene);
     const badges = sceneBox ? [...document.querySelectorAll('[data-map-canvas] .map-stations span')].map(box)
       .filter(b => b.right > b.x && b.y >= sceneBox.y && b.bottom <= sceneBox.bottom && b.x >= sceneBox.x && b.right <= sceneBox.right) : [];

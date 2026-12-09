@@ -43,7 +43,10 @@ test('e2e:one-mode-no-fun-toggle — no Fun control on any page, a stored Fun pr
   const tabs = page.getByRole('tablist', { name: 'Settings view' }).getByRole('tab');
   await expect(tabs.first()).toBeVisible(); // allInnerTexts does not wait: read the tab names once the bar has rendered.
   for (const name of await tabs.allInnerTexts()) {
-    await tabs.filter({ hasText: name }).first().click();
+    const tab = tabs.filter({ hasText: name }).first();
+    await tab.click();
+    // GY-5362: a tab of one setting shows its page at once, with no row; its rows are read once the chosen tab has rendered.
+    await expect(tab).toHaveAttribute('aria-selected', 'true');
     for (const summary of await page.locator('details.settings-row > summary').all()) {
       await summary.click();
       await noFun();

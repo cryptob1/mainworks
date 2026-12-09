@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { installApiFixture, signIn } from './signed-in';
+import { installApiFixture, openPlace, signIn } from './signed-in';
 
 // GY-3306: the browser tab names the project the dashboard serves, so an operator's tabs tell
 // installs apart. Two distinct configured identities each keep Mainworks · OWNER/REPO as the document
@@ -24,7 +24,7 @@ async function tabNamesTheProject(page: Page, repository: string) {
   await expect(page.locator('.top-bar .project-name')).toHaveText(repository, settled);
   await expect(page).toHaveTitle(title);
   for (const [place, heading] of [['Settings', 'Settings'], ['Work', 'Work']] as const) {
-    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: place, exact: true }).click();
+    await openPlace(page, place);
     await expect(page.getByRole('heading', { name: heading, level: 1 })).toBeVisible();
     await expect(page).toHaveTitle(title);
   }

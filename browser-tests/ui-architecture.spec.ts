@@ -10,7 +10,7 @@ import { extractArchitecture, type ArchitectureDocument } from '../src/architect
 import { layoutArchitecture } from '../src/architecture/layout';
 import { repositoryPolicyAssignment } from '../src/model-boundary/repository-policy';
 import { makeRevisions } from '../fixtures/architecture-world/make-revisions.mjs';
-import { openLivePlane, signIn, signInWithLink } from './signed-in';
+import { openLivePlane, openPlace, signIn, signInWithLink } from './signed-in';
 import { withoutWebGL } from './map-scene';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { mapFocus, mapHash } from '../web/pages/map-labels';
@@ -36,7 +36,8 @@ const principals = [
 ];
 
 const nav = (page: Page) => page.getByRole('navigation', { name: 'Main' });
-const destination = (page: Page, name: string) => nav(page).getByRole('link', { name: new RegExp(`^${name}(\\s+\\d+)?$`) });
+// GY-5362: a phone's bottom bar holds five; Delivery and Map sit in the account menu there.
+const destination = (page: Page, name: string) => nav(page).locator(`[data-nav="${name.toLowerCase()}"]`);
 const header = (page: Page) => page.locator('[data-map-header]');
 const short = (sha: string) => sha.slice(0, 12);
 
@@ -121,13 +122,14 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
 
       // Seven destinations, Map current; the existing ones still open.
       const links = nav(page).getByRole('link');
-      await expect(links).toHaveCount(7);
-      expect((await links.allTextContents()).map(text => text.replace(/\s+\d+$/, '').trim())).toEqual([...destinations]);
+      const shown = viewport.width <= 575 ? destinations.filter(name => name !== 'Delivery' && name !== 'Map') : [...destinations];
+      await expect(links).toHaveCount(shown.length);
+      expect((await links.allTextContents()).map(text => text.replace(/\s+\d+$/, '').trim())).toEqual(shown);
       await expect(destination(page, 'Map')).toHaveAttribute('aria-current', 'page');
       await shot('workshop');
       await noSideScroll(page, `workshop at ${viewport.width}`);
       for (const name of ['Overview', 'Work', 'Milestones', 'Delivery', 'Lead', 'Settings', 'Map']) {
-        await destination(page, name).click();
+        await openPlace(page, name);
         await expect(destination(page, name)).toHaveAttribute('aria-current', 'page');
       }
 
@@ -240,7 +242,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await expect(header(page)).toContainText('Rolled back · showing earlier revision', { timeout: VERIFY_TIMEOUT_MS });
       await expect(page.locator('[data-map-rev-shown]')).toHaveText(short(districts), { timeout: VERIFY_TIMEOUT_MS });
       await expect(page.locator('[data-map-rev-rolled-back]')).toHaveText(short(pending), { timeout: VERIFY_TIMEOUT_MS });
-      await expect(destination(page, 'Delivery')).toBeVisible();
+      await expect(destination(page, 'Delivery')).toHaveCount(1);
       await expect(destination(page, 'Map')).toHaveAttribute('aria-current', 'page');
     } finally {
       restoreEnv();

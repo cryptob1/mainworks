@@ -8,6 +8,7 @@ import { server } from '../src/server';
 import { bootstrapGate, gateRecordPath } from '../src/batch-gate';
 import { environmentStatePath } from '../src/app-environments';
 import { temporaryDirectory } from '../tests/helpers/temp-dirs';
+import { openPlace } from './signed-in';
 
 // e2e:app-test-environments — GY-3296: the existing Tests view shows a short Where tests run block
 // on the real control plane: one line per environment (local first, then each declared one) with
@@ -96,7 +97,7 @@ test('e2e:app-test-environments — the Tests view\'s Where tests run block show
     // The same block answers at phone width: every row still readable, nothing overflows, and it still adds no Settings page.
     await page.setViewportSize({ width: 390, height: 844 });
     const testsLoadedPhone = page.waitForResponse(response => new URL(response.url()).pathname === '/api/tests');
-    await mainNav.getByRole('link', { name: 'Delivery', exact: true }).click();
+    await openPlace(page, 'Delivery');
     await tabs.getByRole('button', { name: 'Tests', exact: true }).click();
     await testsLoadedPhone;
     await page.locator('summary').filter({ hasText: /^Where tests run/ }).click();

@@ -149,7 +149,9 @@ test('integration:dashboard-navigation — seven destinations (Overview, Work, G
   for (const page of ['Settings', 'Provider accounts', 'Agent sessions', 'Fleet and hosts', 'Spend and usage', 'Slack', 'Release settings', 'Setup', 'Environments', 'Access for people', 'Help', 'Operator automation']) assert.equal(sectionOf[page], 'settings', page);
 
   // The navigation renders exactly the seven destinations, outside the header; a destination's pages are sub-page links above the content.
-  assert.equal(markup(createElement(MainNav, dashboard())).match(/class="nav-link( active)?"/g)?.length, 7);
+  assert.equal(markup(createElement(MainNav, dashboard())).match(/class="nav-link( active)?( nav-phone-menu)?"/g)?.length, 7);
+  // GY-5362: a phone's bottom bar holds five; Delivery and Map move to the account menu there.
+  assert.equal(markup(createElement(MainNav, dashboard())).match(/nav-phone-menu/g)?.length, 2);
   assert.doesNotMatch(markup(createElement(MainTopBar, dashboard())), /class="nav-link/);
   const tabs = (d: Dashboard, view: string) => [...markup(createElement(TopBar, { ...d, view })).matchAll(/class="tab(?: active)?"[^>]*>(?:<abbr[^>]*>)?([^<]+)</g)].map(match => match[1]);
   assert.deepEqual(tabs(dashboard(), 'work'), [], 'Work alone draws no tab row');
@@ -163,7 +165,11 @@ test('integration:dashboard-navigation — seven destinations (Overview, Work, G
   const rows = (d: Dashboard, view: string) => [...markup(createElement(SettingsPage, { ...d, view })).matchAll(/class="settings-label">([^<]+)</g)].map(match => match[1]);
   assert.deepEqual(rows(dashboard({}, 'admin', configured), 'guide'), ['Setup', 'Access for people', 'Slack', 'Operator automation', 'Help', 'SRE actions', 'Pause team', 'Theme and account']);
   assert.deepEqual(rows(dashboard({}, 'reader', configured), 'guide'), ['Access for people', 'Help', 'Pause team', 'Theme and account'], 'a reader sees no Setup, Slack, automation or SRE switch');
-  assert.deepEqual(rows(dashboard({}, 'reader', configured), 'environments'), ['Environments'], 'a reader sees no Release settings');
+  // GY-5362: a tab of one setting shows that page at once, with no row to unfold.
+  const reader = markup(createElement(SettingsPage, { ...dashboard({}, 'reader', configured), view: 'environments' }));
+  assert.deepEqual(rows(dashboard({}, 'reader', configured), 'environments'), [], 'a reader sees no Release settings row, and no accordion');
+  assert.match(reader, /class="settings-body" data-setting="environments"/, 'the reader\'s one Delivery setting shows at once');
+  assert.doesNotMatch(reader, /Release settings/);
   for (const role of ['reader', 'worker']) assert.ok(!visibleViews(dashboard({}, role, configured)).some(view => view.adminOnly), role);
   // A feature with nothing configured is hidden, not rendered as an empty explainer; an unknown one stays.
   const probed = await probeFeatures(async path => path === 'operator-agents' ? [] : { environments: [], releases: [], requests: [], candidates: [] }, true, false);

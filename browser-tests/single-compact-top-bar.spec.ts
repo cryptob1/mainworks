@@ -8,7 +8,7 @@ import { gitRunnerFor } from '../src/merge-writer/local-observation';
 import { bootstrapGate, gateRecordPath, writeGateRecord } from '../src/batch-gate';
 import { deployRecordPath } from '../src/deploy-watch';
 import { stateDirectory } from '../src/install/layout';
-import { openLivePlane } from './signed-in';
+import { openLivePlane, openPlace } from './signed-in';
 
 // e2e:single-compact-top-bar — GY-4762: one global bar, at most 56 px tall on desktop, holds the
 // brand, the repository pill with the live commit, one status pill and Pause
@@ -69,7 +69,8 @@ async function oneRow(page: Page, where: string) {
   await page.setViewportSize(size);
 }
 
-const place = (page: Page, label: string) => page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: new RegExp(`^${label}(\\s+\\d+)?$`) });
+// GY-5362: on a phone Delivery and Map open from the account menu.
+const place = (page: Page, label: string) => page.getByRole('navigation', { name: 'Main' }).locator(`[data-nav="${label.toLowerCase()}"]`);
 
 for (const width of [1024, 1280, 390]) {
   test(`e2e:single-compact-top-bar — one compact bar with brand, repository and live commit, places, status and Pause team; every page within two clicks at ${width}px`, async ({ page, context }) => {
@@ -91,7 +92,8 @@ for (const width of [1024, 1280, 390]) {
       await expect(bar.locator('.brand-name')).toHaveText(/mainworks/i);
       await expect(bar.locator('.repo-pill .project-name')).toHaveText('fixture/shop');
       await expect(bar.locator('.repo-pill .repo-sha')).toHaveText(live.slice(0, 8), { timeout: 15_000 });
-      await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link')).toHaveCount(7);
+      // GY-5362: a phone's bottom bar holds five; Delivery and Map sit in the account menu there.
+      await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link')).toHaveCount(width <= 575 ? 5 : 7);
       await expect(bar.locator('.caretaker-pill')).toContainText(/Caretaker/);
       await expect(bar.locator('.caretaker-pill .activity-strip')).toHaveAttribute('data-on-shift', '0');
       await expect(bar.getByRole('button', { name: /Pause team|Resume team/ })).toBeVisible();
@@ -113,14 +115,14 @@ for (const width of [1024, 1280, 390]) {
       // Every page: a destination, then its tab — two clicks; Advanced pages are one click in the menu.
       const tabs = page.getByRole('navigation', { name: 'Pages in this section' });
       for (const label of ['Overview', 'Work', 'Milestones', 'Delivery', 'Map', 'Lead', 'Settings']) {
-        await place(page, label).click();
+        await openPlace(page, label);
         await expect(place(page, label)).toHaveAttribute('aria-current', 'page');
         await expect(page.locator('.week-line')).toHaveCount(label === 'Work' ? 1 : 0);
         await noSidewaysScroll(page, label);
         if (width >= 1024) await oneRow(page, label);
         const names = (await tabs.count()) ? await tabs.locator(':scope > button.tab').allTextContents() : [];
         for (const name of names) {
-          await place(page, label).click();
+          await openPlace(page, label);
           await tabs.getByRole('button', { name, exact: true }).click();
           await expect(tabs.getByRole('button', { name, exact: true })).toHaveAttribute('aria-current', 'page');
           await noSidewaysScroll(page, `${label} → ${name}`);

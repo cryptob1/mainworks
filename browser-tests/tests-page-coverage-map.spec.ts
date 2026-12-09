@@ -7,6 +7,7 @@ import { pointRepositoryRoot } from '../tests/helpers/repository-root';
 import { server } from '../src/server';
 import { bootstrapGate, gateRecordPath } from '../src/batch-gate';
 import { temporaryDirectory } from '../tests/helpers/temp-dirs';
+import { openPlace } from './signed-in';
 
 const FIXED_NOW = Date.parse('2026-12-03T12:00:00Z');
 const hour = 3_600_000;
@@ -99,7 +100,7 @@ test('e2e:tests-page-coverage-map — Coverage Overview renders Contract Outcome
     await page.goto(`${baseURL}/#sign-in=${code}&work`);
     await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
 
-    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Delivery', exact: true }).click();
+    await openPlace(page, 'Delivery');
     const tabs = page.getByRole('navigation', { name: 'Pages in this section' });
     const testsLoaded = page.waitForResponse(response => new URL(response.url()).pathname === '/api/tests');
     await tabs.getByRole('button', { name: 'Tests', exact: true }).click();

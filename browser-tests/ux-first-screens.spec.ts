@@ -6,7 +6,6 @@ import { judge, open, read, settle } from './ux-rules';
 for (const width of [390, 1280]) {
   test(`e2e:ux-rules-hold-at-390-and-1280 — the first-run step 2 says what it checks in plain words at ${width} px`, async ({ page }) => {
     await open(page, 'empty', width);
-    await page.locator('.overview-more summary').click();
     await page.getByRole('button', { name: 'Onboarding', exact: true }).click();
     await expect(page.getByRole('main')).toContainText(/\S/, { timeout: 15_000 });
     await settle(page);
