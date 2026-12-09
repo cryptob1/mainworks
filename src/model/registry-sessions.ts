@@ -158,7 +158,7 @@ export function accountIneligibility(registry: AgentRegistry, account: FleetAcco
   if (shellBroken(account.quota)) return `${account.name} is broken: its ${account.quota.reason}; checked again within 30 minutes`;
   // GY-5260: no live request was refused here — the confinement could not start the runtime's binary — so the hold names that.
   if (runtimeLaunchBroken(account.quota)) return `${account.name} is broken: its ${account.quota.reason}; checked again within 30 minutes`;
-  if (account.quota.state === 'broken') return `${account.name} is broken: its live request failed${account.quota.reason ? ` (${account.quota.reason})` : ''}; checked again ${account.quota.resetsAt ? `at ${utcClock(account.quota.resetsAt)}` : 'within 30 minutes'}`;
+  if (account.quota.state === 'broken') return `${account.name} is broken: its live request failed${account.quota.reason ? ` (${account.quota.reason})` : ''}; checked again within 30 minutes`;
   if (exhaustionEvidence(account.quota, now)) {
     // A limit-list window's sentence already names its window and reset: one plain sentence, nothing twice (GY-3497).
     if (allowanceHold.test(account.quota.reason ?? '')) return `${account.name} quota is exhausted: ${account.quota.reason}`;

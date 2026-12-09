@@ -1,5 +1,4 @@
 import { headlessArgv } from '../headless-argv.js';
-import { opencodeFreeUsageNotice } from '../model/capacity.js';
 import { launchPlan } from '../harness.js';
 import { ChildProcessError, defaultChildRun, runChild } from '../child-runner.js';
 import { randomUUID } from 'node:crypto';
@@ -226,7 +225,7 @@ const wrongModelBanner = /\b(?:build|plan) · (\S+)/;
 export function planModelUnused(output: string, modelId: string | null | undefined) {
   if (!modelId || !/^(?!opencode\/)[^/]+\//.test(modelId)) return false;
   const ran = wrongModelBanner.exec(output)?.[1];
-  return opencodeFreeUsageNotice.test(output) || !!ran && ran !== modelId && ran !== modelId.split('/').pop();
+  return /\bfree usage limit reached\b|\bFreeUsageLimitError\b/i.test(output) || !!ran && ran !== modelId && ran !== modelId.split('/').pop();
 }
 /**
  * GY-3819 / GY-3823: what a failed request reports. OpenCode ends a spent Z.AI account's run with

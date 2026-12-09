@@ -15,8 +15,7 @@ import { hostInstallCheckouts } from '../install/units.js';
 import { type CapacityRole, quotaRoles } from '../model/capacity.js';
 import type { FleetAccount, FleetRuntime, QuotaObservation } from '../model/registry.js';
 import { localLoginHome } from '../model/login-homes.js';
-import { planModelUnused } from '../runner/roles.js';
-import { type FleetClient, type FleetLaunchAccount, type FleetProbe, accountCheckIntervalMs, accountKeyDigest, checkAccountLive, nextLiveCheck, planModelUnusedReason, observeAccount, selectFleetSession, fleetRoleHealth, httpFleetClient } from '../fleet.js';
+import { type FleetClient, type FleetLaunchAccount, type FleetProbe, accountCheckIntervalMs, accountKeyDigest, checkAccountLive, nextLiveCheck, observeAccount, selectFleetSession, fleetRoleHealth, httpFleetClient } from '../fleet.js';
 import { recordHostAccountCheck } from '../host-accounts.js';
 import { type AgentEnvironment, agentEnvironmentSchema, type EnvironmentKind, environmentKinds, environmentVariable, type MasterConfig, masterConfigSchema, producerProfileSchema, reviewerProfileSchema, workerProfileSchema } from './profiles.js';
 import { externalCredential, loadStoredMasterConfig } from './config.js';
@@ -245,23 +244,19 @@ export async function recordObservedExhaustion(config: Pick<MasterConfig, 'crede
   // an OpenCode login, as pi-a read opencode-a's). A live master pane may only quote a notice (GY-5091), so its
   // account is still checked live below.
   if (observed.resetsAt && Date.parse(observed.resetsAt) > now && observed.role !== 'master') {
-    const since = new Date(now).toISOString(), reason = observed.reason.slice(0, 500);
+    const since = new Date(now).toISOString(), reason = observed.reason.slice(0, 500), nextCheck = new Date(Math.min(now + accountCheckIntervalMs, Date.parse(observed.resetsAt))).toISOString();
     const marked: [FleetAccount, FleetRuntime][] = [[account, runtime]];
     const digest = await accountKeyDigest(account, runtime);
     if (digest) for (const other of document!.accounts) {
       const runtimeOf = document!.runtimes.find(entry => entry.name === other.runtime);
       if (runtimeOf && other.enabled && other.name !== account.name && other.credential.host === config.hostId && await accountKeyDigest(other, runtimeOf) === digest) marked.push([other, runtimeOf]);
     }
-    // GY-5571: OpenCode's free-usage notice on a plan model says the plan's model never ran: the account is broken until the reset, never spent.
-    const model = document!.models.find(entry => entry.name === account.model)?.id ?? null;
-    const quota = (entry: FleetAccount): QuotaObservation => planModelUnused(observed.reason, model)
-      ? { loggedIn: true, state: 'broken', usage: entry.quota.usage, since, resetsAt: observed.resetsAt, reason: planModelUnusedReason(entry.name, model) }
-      : { loggedIn: true, state: 'exhausted', usage: entry.quota.usage, since, resetsAt: observed.resetsAt, reason, session: 'named' };
+    const quota = (entry: FleetAccount): QuotaObservation => ({ loggedIn: true, state: 'exhausted', usage: entry.quota.usage, since, resetsAt: observed.resetsAt, reason, session: 'named' });
     await registry.observe({ host: config.hostId, observations: marked.map(([entry]) => ({ account: entry.name, quota: quota(entry) })) });
     // Each is checked live again within the interval or at the reset; before that a passing check that names no model leaves the hold (fleet.ts checkAccountLive).
     for (const [entry, runtimeOf] of marked) {
       const home = localLoginHome(runtimeOf.launch.kind, entry.credential.home, homedir());
-      if (home) recordHostAccountCheck(home, { key: entry.credential.key ?? null, at: since, nextCheck: new Date(nextLiveCheck(quota(entry))).toISOString(), quota: quota(entry) });
+      if (home) recordHostAccountCheck(home, { key: entry.credential.key ?? null, at: since, nextCheck, quota: quota(entry) });
     }
     return { ...observed, available: false, at: since, reason, resetsAt: observed.resetsAt, until: observed.resetsAt };
   }
