@@ -323,6 +323,27 @@ test('e2e:map-3d-mainworks — on this repository\'s served revision every compo
     await expect(panel).toHaveCount(0);
     expect(await shownRoads(page), 'the 2D base draws no road with nothing selected').toEqual([]);
     await expect(page.locator('[data-map-minimap] .map-mini-road')).toHaveCount(0);
+    // GY-5390 AC-1: a district hovered or selected shows its buildings' roads alone, in 2D, in 3D and on the minimap; clearing hides them again.
+    const lotOf = new Map(home.buildings.map(entry => [entry.id, entry.district]));
+    const district = lotOf.get(store.id)!;
+    const districtRoads = roads.map(entry => entry.road).filter(road => road.split('->').some(end => lotOf.get(end) === district || end === `block:${district}`)).sort();
+    expect(districtRoads.length, `the ${district} district has links`).toBeGreaterThan(0);
+    await page.locator(`[data-map-canvas] .map-sign[data-tag="district"][data-tag-id="${district}"]`).hover();
+    await expect.poll(() => shownRoads(page), `hovering the ${district} district shows its roads alone in 2D`).toEqual(districtRoads);
+    await page.mouse.move(2, 2);
+    await expect.poll(() => shownRoads(page), 'moving off the district hides its roads again').toEqual([]);
+    await page.evaluate(id => { location.hash = `#map/district/${encodeURIComponent(id)}`; }, district);
+    await expect.poll(() => shownRoads(page), `selecting the ${district} district shows its roads alone in 2D`).toEqual(districtRoads);
+    await expect(page.locator('[data-map-minimap] .map-mini-road')).toHaveCount(districtRoads.length);
+    await page.locator('[data-map-view="3d"]').click();
+    await expect(page.locator('[data-map-canvas][data-view="3d"]')).toBeVisible();
+    await expect.poll(() => shownRoads(page), `the ${district} district's roads show in 3D too`).toEqual(districtRoads);
+    await expect(page.locator('[data-map-minimap] .map-mini-road')).toHaveCount(districtRoads.length);
+    await page.evaluate(() => { location.hash = '#map'; });
+    await expect.poll(() => shownRoads(page), 'clearing the district hides its roads in 3D').toEqual([]);
+    await expect(page.locator('[data-map-minimap] .map-mini-road')).toHaveCount(0);
+    await page.locator('[data-map-view="2d"]').click();
+    await expect(page.locator('[data-map-canvas][data-view="2d"]')).toBeVisible();
     await clickBuilding(page, tallest.id);
     await expect(panel).toHaveAttribute('data-building', tallest.id);
     await expect(page.locator('[data-map-view="2d"]')).toHaveAttribute('aria-pressed', 'true');

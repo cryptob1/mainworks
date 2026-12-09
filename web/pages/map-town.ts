@@ -123,6 +123,9 @@ export interface TownRoad {
   /** The district whose block an end is, when it is one. */
   fromBlock: string | null;
   toBlock: string | null;
+  /** The districts its ends stand in. */
+  fromDistrict: string;
+  toDistrict: string;
   x: { from: number; to: number };
   z: { from: number; to: number };
 }
@@ -217,7 +220,7 @@ export function buildTown(knowledge: Knowledge, layout: ArchitectureLayout = lay
     if (!from || !to || from.key === to.key) continue;
     const [a, b] = [from, to].sort((left, right) => left.key.localeCompare(right.key));
     const key = `${a.key}->${b.key}`;
-    const road = roads.get(key) ?? { from: a.key, to: b.key, links: 0, confidence: edge.confidence, fromBlock: a.block, toBlock: b.block, x: { from: a.x, to: b.x }, z: { from: a.z, to: b.z } };
+    const road = roads.get(key) ?? { from: a.key, to: b.key, links: 0, confidence: edge.confidence, fromBlock: a.block, toBlock: b.block, fromDistrict: a.district, toDistrict: b.district, x: { from: a.x, to: b.x }, z: { from: a.z, to: b.z } };
     road.links += 1;
     if (edge.confidence === 'inferred') road.confidence = 'inferred';
     roads.set(key, road);
@@ -241,11 +244,13 @@ export function buildTown(knowledge: Knowledge, layout: ArchitectureLayout = lay
   };
 }
 
-/** GY-5390: whether a road is drawn: only while one of its ends is hovered or selected (`ends`: building ids or `block:<district>`); none on the whole base. */
-export const roadShown = (road: Pick<TownRoad, 'from' | 'to'>, ends: readonly (string | null | undefined)[]) => ends.some(end => end && (road.from === end || road.to === end));
+/** GY-5390: whether a road is drawn: only while one of its ends is hovered or selected (`ends`: building ids, `block:<district>` or `district:<district>` for any building in it); none on the whole base. */
+export const roadShown = (road: Pick<TownRoad, 'from' | 'to' | 'fromDistrict' | 'toDistrict'>, ends: readonly (string | null | undefined)[]) => ends.some(end => end
+  && (road.from === end || road.to === end || `district:${road.fromDistrict}` === end || `district:${road.toDistrict}` === end));
 
-/** The building or block id a selection names, for its roads. */
-export const selectedKey = (selection: MapSelection) => selection?.kind === 'building' ? selection.id : selection?.kind === 'block' ? `block:${selection.id}` : null;
+/** The building or block a selection names, for its roads; with nothing selected, the district the Map is zoomed to. */
+export const selectedKey = (selection: MapSelection, zoom?: MapZoom) => selection?.kind === 'building' ? selection.id : selection?.kind === 'block' ? `block:${selection.id}`
+  : !selection && zoom?.kind === 'district' ? `district:${zoom.id}` : null;
 
 export type TagKind = 'district' | 'block' | 'selected' | 'hovered' | 'building';
 
