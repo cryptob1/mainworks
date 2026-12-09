@@ -369,7 +369,6 @@ async function runOnHost(input: RemoteSession): Promise<number> {
 /** GY-5074: no new Builder on a machine whose one-minute load is at or over its core count (added hosts keep their stricter shard-room rule); the wait names each machine and its load. */
 export const overCores = (load: number, cores: number) => load >= cores;
 export const hostLoadLine = (host: string, load: number, cores: number) => `${host} load ${Math.floor(load)} on ${cores} cores`;
-export const loadWaitText = 'no machine has load headroom for a new Builder';
 /** GY-5074: the loop's own phrase for a load wait, never a worker slot wait (src/daemon/master-stalled-delivery.ts isSlotWait). */
 export const loadWaitPhrase = 'waits for machine load headroom, retried next cycle';
 /** GY-5434: what a load wait's record names beyond its phrase — the machines and each account's refusal — as lead status's Builders line and the Overview's wait read it. */
