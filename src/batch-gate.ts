@@ -574,10 +574,13 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
         if ('retry' in revertedOut && revertedOut.retry === baseStillFails) {
           await checkNewestTip();
           if (check !== smokeProof && !(await verifiedPasses(check))) return hold(`${short(tip)} fails ${check} on the verified commit too and its revert proved nothing`);
-          // GY-5583: a guess whose own revert still fails the check is dropped, never kept to be reverted with the culprit found next.
-          if (guessed) {
+          // GY-5583: a guess whose own revert still fails the check is dropped, never kept to be reverted with the culprit found next;
+          // when the bisect over every landing names it too, its failed trial stands and it stays pending.
+          const shown = guessed ? await bisect(remaining, bisected.prior, bisected.tipCommit, bisected.testLast) : culprit;
+          guessed = false;
+          if (shown !== culprit) {
             ports.log?.(`Batch gate on ${short(tip)}: ${check} still fails with ${culprit.item.key} reverted; no run showed it the culprit, so the batch is bisected`);
-            culprit = await bisect(remaining, bisected.prior, bisected.tipCommit, bisected.testLast); guessed = false;
+            culprit = shown;
           } else {
             pendingReverts.push(culprit);
             remaining = remaining.filter(landing => landing.sha !== culprit!.sha);
