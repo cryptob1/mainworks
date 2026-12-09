@@ -5,7 +5,7 @@ import { boardFromStatus } from '../src/model/board';
 import { costSummary } from '../src/model/token-costs';
 import { overviewBottleneck } from '../src/model/overview-bottleneck';
 import { flowAttention, flowNumbers, flowWindows, type FlowItem } from '../src/flow-numbers';
-import { NOW, boardStatus, boardWork, longGoalWork, realDeliveredWork, LONG_GOAL } from './ui-board';
+import { NOW, boardApi, boardStatus, boardWork, longGoalWork, realDeliveredWork, LONG_GOAL } from './ui-board';
 import { ownerBar, pillFits, pillWhole } from './status-pill';
 import { dashboardWork } from '../src/store/dashboard-snapshot';
 import { dashboardCounts } from '../src/model/dashboard-snapshot';
@@ -85,6 +85,13 @@ const unavailableFleet = (() => {
 const costs = costSummary([{ id: 'w', work: 'GY-18', role: 'worker', account: 'claude-a', runtime: 'claude', model: 'claude-fable-5-2', reported: true, input: 1_000_000, output: 100_000, cacheRead: 0, cacheWrite: 0, at: iso(-3_600_000) }],
   registry, new Set(['GY-18']), NOW);
 const delivery = { mode: 'rapid', previews: 'local', candidateMaxChanges: 5, productionVerification: true, applications: [{ id: 'web', kind: 'static', directory: 'dist' }], cases: { 'checkout-pays': 'web' } };
+// GY-5421: the Lead's own history — an older decision under the plan review — and the operator's newest
+// line, long enough to wrap past a phone's feed, so the latest update is never a slice of the chat.
+const operatorLine = 'Before the checkout goal moves again, check the payment provider webhook signing keys, re-run the release check, and tell me which stalled items need code changes and which need configurations';
+const leadTyped = { typed: [{ who: 'operator', at: iso(-2 * 60_000), text: operatorLine }] };
+const itemId = (title: string) => (boardWork() as { id: string; title: string }[]).find(item => item.title === title)!.id;
+const olderDecision = { seq: '41', work_id: itemId('Move sessions to Postgres'), actor: 'lead', kind: 'hold', created_at: iso(-90 * 60_000), details: { reason: 'needs a second Postgres instance' } };
+const newerDecision = { seq: '42', work_id: itemId('Cut the documentation to a short set'), actor: 'lead', kind: 'priority', created_at: iso(-60_000), details: { priority: 0, oldPriority: 2, reason: 'the goal waits on it' } };
 const seededPlanReview = {
   at: iso(-45 * 60_000),
   cause: `Goal "Ship checkout" has 2 open item(s) and none could move since ${iso(-90 * 60_000)}: each is held, blocked or waits on an unfinished item. Review the plan: unblock, split, reorder or drop items so the goal moves.`,
@@ -94,10 +101,23 @@ const seededPlanReview = {
 const releaseCheck = { since: iso(-47 * 60_000), startedAt: iso(-47 * 60_000), waitedMs: 0, step: "bisecting e2e:smoke over the batch's prefixes", failing: ['e2e:smoke'] };
 const releaseDelay = { releaseCheck, bottleneck: overviewBottleneck({ releaseCheck }, [], NOW) };
 
+// GY-5455: a goal whose every change is served — each verified in production by an environment release, which stands
+// where no served commit is known — and which no review has looked at yet. Its row and its page never say it waits for
+// the deploy: a review of it starts within the hour.
+const servedGoal = 'Orders arrive calm';
+const servedChanges = [310, 311].map(n => {
+  const template = realDeliveredWork()[0];
+  return { ...template, id: `00000000-0000-4000-9000-${String(n).padStart(12, '0')}`, key: `GY-${n}`, title: `Served change ${n - 309}`, goal: servedGoal,
+    releaseDeliveries: [{ environment: 'production', policyRevision: 1, releaseId: 'r1', releaseRevision: 1, generation: 1, verifiedAt: iso(-30 * minute), interval: { from: iso(-120 * minute), to: iso(0) } }] };
+});
+/** The seeded board with the long-titled goal's items (GY-5438) and the goal's served changes, as `GET /api/work-snapshot` answers it. */
+const seededSnapshot = () => ({ ...boardApi('work-snapshot'), work: [...longGoalWork(), ...servedChanges] });
+
 // What each page shows from the seed; Setup and Help hold no list, so only their empty state is checked.
 // GY-5438: the goal page, whose items carry the seed's longest titles.
 const pages: [string, RegExp | null][] = [
   ['home', /Approve a spending cap/], ['work', /Cut the documentation to a short set/], ['item', /Cut the documentation to a short set/], ['lead', /Move sessions to Postgres/],
+  ['goals', /Orders arrive calm/],
   ['agents', /claude-a/], ['workers', /Export monthly reports as CSV/], ['costs', /\$\d/], ['setup', null], ['access', /Require browser token/], ['environments', /web · static site in dist/], ['guide', null],
   ['goal', /Report every crash the control plane catches/],
 ];
@@ -141,9 +161,13 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
     }
     const map = await seededMap();
     // GY-5438: the seed with its longest titles, the goal review's own items, on every page that lists work.
-    const bar = ownerBar(() => ({ work: longGoalWork(), jobs: [], now: new Date(NOW).toISOString() }));
+    const bar = ownerBar(seededSnapshot);
+    const ledger: unknown[] = [olderDecision];
     await openSignedIn(page, { board: true, hash: '', status: () => ({ ...bar.status(), project: { delivery }, setup: { lastReview: seededPlanReview }, ...releaseDelay }),
-      onRoute: bar.onRoute, routes: { flow, 'agent-registry': fleetView(registry, NOW), costs, 'browser-access': { requireBrowserToken: false, envLocked: false, invitedTailnetUsers: ['alex@example.com'] }, architecture: map.architecture, 'architecture/overlays': map.overlays,
+      // GY-5455: an opened goal's own read (view=closed) answers the seeded goal's changes too.
+      onRoute: (route, path, url, fallback) => path === 'events' && url.searchParams.has('kind') ? route.fulfill({ json: ledger })
+        : path === 'work-snapshot' && url.searchParams.has('view') ? route.fulfill({ json: seededSnapshot() }) : bar.onRoute(route, path, url, fallback),
+      routes: { flow, 'agent-registry': fleetView(registry, NOW), costs, 'browser-access': { requireBrowserToken: false, envLocked: false, invitedTailnetUsers: ['alex@example.com'] }, architecture: map.architecture, 'architecture/overlays': map.overlays, 'typed-input': leadTyped,
         board: () => boardFromStatus(longGoalWork() as never[], NOW, boardStatus()) } });
     await expect(page.getByRole('heading', { name: 'Work', level: 1 })).toBeVisible({ timeout: 15_000 });
     const found: string[] = [];
@@ -153,6 +177,17 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
       if (seeded) await expect(page.getByRole('main'), `${id} shows its seeded items`).toContainText(seeded);
       // GY-5438 AC-2: no list row's text sits on its row's border, on every page the walk opens, longest titles included.
       await expectRowsHoldTheirText(page, `${id} at ${viewport.width} px`);
+      if (id === 'goals') {
+        // GY-5455: the goal whose every change is served never says it waits for the deploy, in its row or on its page: a review starts within the hour.
+        const servedRow = page.locator(`.goal-row[data-goal="${servedGoal}"]`);
+        await expect(servedRow, `${id}: the served goal's row names the review it is owed`).toContainText('Goal review starts within the hour ›');
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${id}: the Goals list never scrolls sideways`).toBeLessThanOrEqual(0);
+        await servedRow.click();
+        const review = page.getByRole('region', { name: 'Goal review' });
+        await expect(review.locator('[data-fact="goal-review"]'), `${id}: the served goal's page says a review starts within the hour`).toHaveText('Goal review starts within the hour');
+        await expect(page.locator('main'), `${id}: a served goal never waits for the deploy`).not.toContainText('waits for the deploy');
+        await expectRowsHoldTheirText(page, `the served goal's page at ${viewport.width} px`);
+      }
       // GY-5369: at 1280 px and GY-5376: at 390 px the owner's real-sized figures reach the pill mid-view and it reads whole.
       if (viewport.width === 1280 || viewport.width === 390) await pillWhole(page, id, viewport.width);
       await expect(page.locator('main .empty'), `${id} is not in its empty state`).toHaveCount(0);
@@ -229,7 +264,17 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
         expect(box.x, `plan review starts on screen at ${viewport.width} px`).toBeGreaterThanOrEqual(0);
         expect(box.x + box.width, `plan review ends on screen at ${viewport.width} px`).toBeLessThanOrEqual(viewport.width);
         const composer = (await page.locator('#lead-message').boundingBox())!;
-        expect(box.y, `plan review does not overlap composer at ${viewport.width} px`).toBeGreaterThanOrEqual(composer.y + composer.height - 1);
+        // GY-5421: the plan review is newer than the Lead's last decision, so it is the latest update, above the composer, whole.
+        const latest = page.locator('[data-latest-update]');
+        await expect(latest, `lead shows one latest update at ${viewport.width} px`).toHaveCount(1);
+        await expect(latest).toHaveAttribute('data-plan-review');
+        await expect(latest).not.toContainText('configurations');
+        expect(box.y + box.height, `plan review does not overlap composer at ${viewport.width} px`).toBeLessThanOrEqual(composer.y + 1);
+        // The operator's newest line opens at its first words, never at a mid-word tail like 'ations'.
+        const feedBox = (await page.locator('.lead-feed').boundingBox())!;
+        const newest = page.locator('.lead-feed > .lead-entry').last();
+        await expect(newest).toContainText(operatorLine);
+        expect((await newest.boundingBox())!.y, `the newest message starts inside the feed at ${viewport.width} px`).toBeGreaterThanOrEqual(feedBox.y - 1);
         const cause = review.locator('.lead-plan-review-cause');
         await expect(cause, `plan review details start collapsed at ${viewport.width} px`).toBeHidden();
         await summary.click();
@@ -238,6 +283,20 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
         expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `lead expanded plan review never scrolls sideways at ${viewport.width} px`).toBeLessThanOrEqual(0);
         await summary.click();
         await expect(cause).toBeHidden();
+        // A newer decision arrives mid-view: the latest update becomes that decision in full, and the plan review steps below the composer.
+        if (viewport.width === 390 || viewport.width === 1440) {
+          ledger.push(newerDecision);
+          await expect(latest, `lead's latest update follows a live decision at ${viewport.width} px`).toContainText('Priority for “Cut the documentation to a short set” moved to P0', { timeout: 20_000 });
+          await expect(latest).toHaveCount(1);
+          await expect(latest).not.toHaveAttribute('data-plan-review');
+          // Shown once: the decision under Latest update leaves the feed, keeping its buttons where it stands.
+          await expect(page.getByText('Priority for “Cut the documentation to a short set” moved to P0', { exact: true })).toHaveCount(1);
+          await expect(latest.getByRole('button', { name: 'Undo' })).toBeVisible();
+          const line = (await latest.boundingBox())!;
+          expect(line.x + line.width, `latest decision ends on screen at ${viewport.width} px`).toBeLessThanOrEqual(viewport.width);
+          expect(line.y + line.height, `latest decision sits above the composer at ${viewport.width} px`).toBeLessThanOrEqual(composer.y + 1);
+          expect((await summary.boundingBox())!.y, `plan review moves below the composer at ${viewport.width} px`).toBeGreaterThanOrEqual(composer.y + composer.height - 1);
+        }
       }
       const read = await page.evaluate(() => ({ sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth, text: document.body.innerText }));
       expect(read.sideways, `${id} never scrolls sideways at ${viewport.width} px`).toBeLessThanOrEqual(0);
@@ -283,6 +342,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
 
 // GY-5376 AC-1: a stalled day — 120 faults, the last health pass 1200 min ago and 120 checks, more than the phone's row holds —
 // still reads the whole fault status at 390 px; the activity figures alone trim, once the live poll has grown them too.
+// GY-5437 AC-2: with this three-digit count the pill still reads 'Caretaker:' (pillFits) on one line.
 test('e2e:pages-seeded-review — a busier day keeps the whole fault status at 390 px, the activity figures trimming first', async ({ page }) => {
   await page.clock.setFixedTime(new Date(NOW));
   await page.routeWebSocket(/\/api\/terminal/, () => {});
@@ -583,6 +643,47 @@ test('e2e:pages-seeded-review — command palette click-to-run, open item preser
   await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
   await expect(workSearch).toBeFocused();
   await expect(workSearch).toHaveValue('');
+});
+
+// GY-5421: while the Lead's events load, the latest update says it is loading, never a false 'Nothing yet'; with no
+// decision and no plan review it says so in a sentence. A filing that arrives shows once, its title left-aligned under the heading.
+test('e2e:pages-seeded-review — GY-5421: the Lead page at 390 px loads, names an absent latest update, then shows a new filing once', async ({ page }) => {
+  await page.clock.setFixedTime(new Date(NOW));
+  await page.routeWebSocket(/\/api\/terminal/, () => {});
+  await serveXterm(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  let release!: () => void;
+  const held = new Promise<void>(done => { release = done; });
+  const ledger: unknown[] = [];
+  const title = 'Cut the documentation to a short set';
+  await openSignedIn(page, { board: true, hash: '#master', routes: { 'typed-input': leadTyped },
+    onRoute: async (route, path, url, fallback) => {
+      if (path !== 'events' || !url.searchParams.has('kind')) return fallback();
+      await held;
+      return route.fulfill({ json: ledger });
+    } });
+  await expect(page.getByRole('heading', { name: 'Lead', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('.lead-feed > .lead-entry').last()).toContainText(operatorLine, { timeout: 15_000 });
+  const latest = page.locator('[data-latest-update]');
+  await expect(latest).toHaveText("Loading the Lead's latest update…");
+  release();
+  await expect(latest).toHaveText("Nothing yet: the Lead's decisions and plan reviews show here.");
+  await expect(page.locator('[data-plan-review]')).toHaveCount(0);
+  ledger.push({ seq: '43', work_id: itemId(title), actor: 'lead', kind: 'create', created_at: iso(-3 * 60_000), details: {} });
+  const filed = latest.getByRole('button', { name: title });
+  await expect(filed).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText(title, { exact: true })).toHaveCount(1);
+  expect(await filed.evaluate(element => getComputedStyle(element).textAlign)).toBe('left');
+  // Older than the operator's long line, the filing is still what the feed opens at, its top on screen.
+  await expect(latest).toHaveAttribute('data-kind', 'task');
+  const heading = (await page.getByRole('heading', { name: 'Latest update' }).boundingBox())!;
+  const feedBox = (await page.locator('.lead-feed').boundingBox())!;
+  const card = (await latest.locator('.lead-card').boundingBox())!;
+  expect(card.y, 'the filed card opens at the top of the feed').toBeGreaterThanOrEqual(feedBox.y - 1);
+  expect(card.y, 'the filed card starts inside the feed').toBeLessThan(feedBox.y + feedBox.height);
+  expect(card.x, 'the filed card lines up with the Latest update heading').toBeLessThanOrEqual(heading.x + 1);
+  expect(card.x + card.width, 'the filed card ends on screen').toBeLessThanOrEqual(390);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 });
 
 // GY-5331 / GY-5389: on the seeded Map at 1440 no OverviewBrief floats over the scene. When main turns red with a
