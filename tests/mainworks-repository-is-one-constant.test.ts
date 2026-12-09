@@ -37,7 +37,8 @@ test(`${proof} — no environment variable, origin remote or package.json change
 
 test(`${proof} — trials, test runs and E2E steps hand no repository down`, () => {
   const planted = { PATH: '/usr/bin', MAINWORKS_UPSTREAM_REPOSITORY: 'another/install', MAINWORKS_TOKEN: 'secret' };
-  assert.ok(!('MAINWORKS_UPSTREAM_REPOSITORY' in trialEnvironment(planted)));
-  assert.ok(!('MAINWORKS_UPSTREAM_REPOSITORY' in isolatedTestEnvironment(planted)));
+  const trial = trialEnvironment(planted), tests = isolatedTestEnvironment(planted);
+  assert.ok(!('MAINWORKS_UPSTREAM_REPOSITORY' in trial) && !('MAINWORKS_TOKEN' in trial), 'the trial gets neither the repository nor a credential');
+  assert.ok(!('MAINWORKS_UPSTREAM_REPOSITORY' in tests) && !('MAINWORKS_TOKEN' in tests), 'nor do the tests');
   assert.deepEqual(stepEnvironment('http://target', {}, planted), { PATH: '/usr/bin', TARGET_URL: 'http://target' });
 });
