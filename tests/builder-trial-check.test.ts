@@ -16,9 +16,10 @@ import { acquireTrialSlot, acquireVerificationSlot, heavyJobLimit, heldSlots, re
 import { workerPrompt } from '../src/master/dispatch.js';
 import { lifecycle } from './helpers/work-lifecycle.js';
 import { useTestStore } from './helpers/test-store.js';
-import { apiOk } from './helpers/api.js';
+import { api, apiOk } from './helpers/api.js';
 import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
 import type { Engine } from '../src/engine.js';
+import type { Work } from '../src/model.js';
 
 // GY-4908: a Builder's `mainworks check trial` asks the loop to run its committed head as the merge
 // trial would — the trial's checkout, checks and bound e2e cases on a build machine — and prints every
@@ -89,8 +90,8 @@ test('integration:builder-trial-check — check trial runs the head on a free bu
   for (let slot = 0; slot < heavyJobLimit(slots); slot++) b.push(await acquireVerificationSlot({ directory: slots, label: testMergeLabel(`GY-B${slot}`), pollMs: 20 }));
   const c = acquireTrialSlot({ directory: slots, label: testMergeLabel('GY-C'), pollMs: 20 }).then(held => { order.push('merge trial C'); return held; });
 
-  const mutate = (path: string, data: unknown) => apiOk(url, 'host-test-token', path, { method: 'POST', body: data });
-  const pump = workerVerificationPump(coordinator, () => 'test', mutate, () => base, undefined, undefined,
+  const hostMutation = (path: string, data: unknown) => apiOk(url, 'host-test-token', path, { method: 'POST', body: data });
+  const pump = workerVerificationPump(coordinator, () => 'test', hostMutation, () => base, undefined, undefined,
     request => runBuilderTrial({ ...request, slots, pollMs: 20, trial: onBuildMachine }));
   const pumping = setInterval(() => { void pump().catch(() => {}); }, 50);
   t.after(() => clearInterval(pumping));
@@ -218,4 +219,98 @@ test('integration:builder-trial-check — the Builder brief names check trial in
   const brief = workerPrompt({ cliPath: '/bin/mainworks.mjs', kind: 'claude' }, { key: 'GY-4908', title: 'Example', type: 'feature' }, { principal: 'mainworks-worker-1' }, 1);
   assert.match(brief, /5\. Changed tests, fixtures or trial code\? Run node \/bin\/mainworks\.mjs check trial GY-4908\. /);
   assert.ok(brief.indexOf('check trial GY-4908') < brief.indexOf('You decide and act on your own; end with complete'));
+});
+
+// GY-5555: a Builder trial check for a closed item, or under a lease epoch that has ended, never starts
+// and takes no heavy-job slot; one already running stops on the loop's next cycle and frees its slots.
+
+const mutate = (path: string, body: unknown) => apiOk(url, 'host-test-token', path, { method: 'POST', body });
+const requestTrial = (work: Work, head: string, epoch: number) => api(url, 'worker-test-token', `work/${work.id}/worker-verification`, { body: { mode: 'trial', head, epoch } });
+const close = (work: Work) => mutate(`work/${work.id}/close`, { kind: 'obsolete', reason: 'No longer wanted' });
+const snapshot = () => engine.store.list();
+
+async function fixture(name: string, check: string) {
+  const root = await temporaryDirectory(name, process.cwd());
+  const slots = await temporaryDirectory('slots', root), base = await temporaryDirectory('trials', root);
+  writeMachines(slots, [{ name: 'lead', local: true, away: false, cores: 6, busy: 0, celsius: 40 }, { name: build, away: false, cores: 6, busy: 0, celsius: 40 }]);
+  const work = await lifecycle(engine, operator, { type: 'feature', title: name, criteria: [{ id: 'AC-1', text: 'Flow passes', proofs: ['e2e:flow'] }] }, { claim: worker });
+  const coordinatorRoot = await temporaryDirectory('coordinator', root), branch = `mainworks/${work.key.toLowerCase()}-1`, repository = join(root, 'worker');
+  await gitRepo({ root: coordinatorRoot, files: {} });
+  git(coordinatorRoot, 'worktree', 'add', '-qb', branch, repository);
+  writeFileSync(join(repository, '.gitignore'), '.mainworks/\n');
+  writeFileSync(join(repository, 'mainworks.json'), mergeGateConfigFixture([{ check: 'slow', command: check }]));
+  git(repository, 'add', '-A'); git(repository, 'commit', '-qm', 'a head with one slow check');
+  const head = git(repository, 'rev-parse', 'HEAD');
+  await engine.execute(worker, 'workspace', work.id, { epoch: 1, host: 'test', path: repository, branch }, randomUUID());
+  const placed: MergeTrialInput[] = [];
+  const run: ChildRun = (command, args, options = {}) => defaultChildRun(command, args, command === 'git' ? options : { ...options, wrapper: undefined });
+  // The stub build machine: the trial placed there runs here, as the merge trial's code runs it.
+  const onBuildMachine = (input: MergeTrialInput) => { placed.push(input); return runMergeTrial({ ...input, trialHost: undefined, run, environment: { PATH: process.env.PATH! }, remote: { hosts: [] }, e2eOrigins: { flow: 'http://127.0.0.1:1' } }); };
+  const pump = workerVerificationPump(coordinatorRoot, () => 'test', mutate, () => base, undefined, undefined,
+    request => runBuilderTrial({ ...request, slots, pollMs: 20, trial: onBuildMachine }));
+  return { root, slots, work, head, pump, placed };
+}
+
+test('unit:closed-item-trial-check-refused — a trial check for a closed item or an ended lease epoch is refused in one line naming the item and its state, and takes no slot', { timeout: 60_000 }, async () => {
+  // A closed item: refused at the request, before anything is queued for a host.
+  const closed = await fixture('closed-refused', 'node -e 0');
+  await close(closed.work);
+  const refusedClosed = await requestTrial(closed.work, closed.head, 1);
+  assert.equal(refusedClosed.status, 409);
+  assert.equal(refusedClosed.body.error, `${closed.work.key} is closed as obsolete: its trial check does not run`);
+  await closed.pump(await snapshot());
+  assert.deepEqual(heldSlots(closed.slots), [], 'no heavy-job slot was taken on any machine');
+  assert.equal(closed.placed.length, 0, 'no trial ran');
+
+  // An ended lease epoch: the Builder released epoch 1 and the item was claimed again under epoch 2.
+  const ended = await fixture('ended-refused', 'node -e 0');
+  await engine.execute(worker, 'release', ended.work.id, { epoch: 1 }, randomUUID());
+  assert.equal((await engine.execute(worker, 'claim', ended.work.id, {}, randomUUID())).lease?.epoch, 2);
+  const refusedEnded = await requestTrial(ended.work, ended.head, 1);
+  assert.equal(refusedEnded.status, 409);
+  assert.equal(refusedEnded.body.error, `${ended.work.key}'s lease epoch 1 has ended: its trial check does not run`);
+  await ended.pump(await snapshot());
+  assert.deepEqual(heldSlots(ended.slots), []);
+  assert.equal(ended.placed.length, 0);
+
+  // A request queued under a live lease, whose item closed before the host took it, is refused by the host without a slot.
+  const queued = await fixture('queued-refused', 'node -e 0');
+  const asking = requestTrial(queued.work, queued.head, 1);
+  await new Promise(done => setTimeout(done, 300));
+  await close(queued.work);
+  await queued.pump(await snapshot());
+  const refusedQueued = await asking;
+  assert.equal(refusedQueued.status, 422);
+  assert.equal(refusedQueued.body.error, `${queued.work.key} is closed as obsolete: its trial check does not run`);
+  assert.deepEqual(heldSlots(queued.slots), []);
+  assert.equal(queued.placed.length, 0);
+});
+
+test('integration:closed-item-trial-check-stops — an item closed while its trial check runs stops the check on the next loop cycle and frees its slots on every machine', { timeout: 120_000 }, async () => {
+  const marker = join(await temporaryDirectory('marker', process.cwd()), 'pid');
+  // The check records its pid and runs for longer than the test.
+  const check = `node -e require("fs").writeFileSync(${JSON.stringify(marker)},String(process.pid));setTimeout(()=>{},600000)`;
+  const { work, head, pump, slots, placed } = await fixture('closed-stops', check);
+  const asking = requestTrial(work, head, 1);
+  // The loop's cycles: each passes the pump the open work, as the loop's snapshot does.
+  const deadline = Date.now() + 60_000;
+  while (!existsSync(marker) || !readFileSync(marker, 'utf8')) {
+    assert.ok(Date.now() < deadline, 'the check started');
+    await pump(await snapshot());
+    await new Promise(done => setTimeout(done, 50));
+  }
+  const pid = Number(readFileSync(marker, 'utf8'));
+  assert.equal(placed.length, 1);
+  assert.ok(heldSlots(slots).some(entry => entry.owner?.label === `builder trial check ${work.key}` && entry.owner?.host === build), 'the check holds the build machine\'s slot');
+
+  await close(work);
+  // One cycle: the pump sees the item closed.
+  await pump(await snapshot());
+  const reply = await asking;
+  assert.equal(reply.status, 422);
+  assert.equal(reply.body.error, `${work.key} is closed as obsolete: its trial check does not run`);
+  assert.deepEqual(heldSlots(slots), [], 'every heavy-job slot on every machine is free');
+  const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  for (let wait = 0; alive() && wait < 100; wait++) await new Promise(done => setTimeout(done, 50));
+  assert.equal(alive(), false, 'the check\'s process stopped');
 });
