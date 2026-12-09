@@ -1,5 +1,5 @@
 import './work.css';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { isClosed, type Work } from '../../src/model';
 import { mergedAt, releasedAt, timedGroups, type BoardItem, type Group } from '../groups';
 import { releaseView } from '../../src/model/release';
@@ -108,21 +108,48 @@ function GoalChips({ goals, progress, activeGoal, onSelect }: {
   onSelect(goal: string | null): void;
 }) {
   const [showDone, setShowDone] = useState(false);
-  if (!goals.length) return null;
   // Goals still in progress come first; fully shipped ones wait behind one Done chip.
   const finished = (goal: string) => { const { shipped, total } = progress(goal); return total > 0 && shipped === total; };
-  const done = goals.filter(finished);
+  // Chips that do not fit the toolbar row hide behind one '+N' chip that opens them all.
+  const [open, setOpen] = useState(false);
+  const [hidden, setHidden] = useState(0);
+  const strip = useRef<HTMLDivElement>(null);
+  const expanded = showDone || goals.some(goal => goal === activeGoal && finished(goal));
+  useLayoutEffect(() => {
+    const element = strip.current;
+    if (!element || open) return;
+    const measure = () => {
+      // Widths, not positions: hidden chips sit after '+N' (CSS order), so only their widths are stable.
+      const chips = [...element.querySelectorAll<HTMLElement>(':scope > [data-goal-filter], :scope > [data-goal-done]')];
+      const fits = (room: number) => { let used = 0; return chips.findIndex(chip => (used += chip.offsetWidth + 4) - 4 > room); };
+      // On phones the strip wraps, so every chip shows.
+      let cut = getComputedStyle(element).flexWrap === 'wrap' ? -1 : fits(element.clientWidth);
+      if (cut >= 0) cut = fits(element.clientWidth - 52);
+      setHidden(cut < 0 ? 0 : chips.length - cut);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [open, goals.join('\n'), expanded]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!goals.length) return null;
+  const done = goals.filter(finished), moving = goals.filter(goal => !finished(goal));
+  // Strip order: goals in progress, the Done chip, then the finished goals it opens.
+  const slot = (goal: string) => finished(goal) ? moving.length + 1 + done.indexOf(goal) : moving.indexOf(goal);
+  const cut = open ? Infinity : moving.length + (done.length ? 1 : 0) + (expanded ? done.length : 0) - hidden;
   const chip = (goal: string) => {
     const { shipped, total } = progress(goal);
     const active = activeGoal === goal;
-    return <button type="button" key={goal} className={active ? 'chip goal-chip active' : 'chip goal-chip'} aria-pressed={active} data-goal-filter={goal} onClick={() => onSelect(active ? null : goal)}>
+    return <button type="button" key={goal} className={['chip goal-chip', active && 'active', slot(goal) >= cut && 'overflow'].filter(Boolean).join(' ')} aria-pressed={active} data-goal-filter={goal} onClick={() => onSelect(active ? null : goal)}>
       {goal} <span className="count">{shipped}/{total}</span>
     </button>;
   };
-  return <div role="group" aria-label="Filter by goal" className="goal-filters">
-    {goals.filter(goal => !finished(goal)).map(chip)}
-    {done.length > 0 && <button type="button" className="chip goal-chip" aria-expanded={showDone || done.includes(activeGoal ?? '')} data-goal-done onClick={() => setShowDone(!showDone)}>Done <span className="count">{done.length}</span></button>}
-    {(showDone || done.includes(activeGoal ?? '')) && done.map(chip)}
+  const activeHidden = activeGoal !== null && goals.includes(activeGoal) && slot(activeGoal) >= cut;
+  return <div role="group" aria-label="Filter by goal" className={open ? 'goal-filters open' : 'goal-filters'} ref={strip}>
+    {moving.map(chip)}
+    {done.length > 0 && <button type="button" className={moving.length >= cut ? 'chip goal-chip overflow' : 'chip goal-chip'} aria-expanded={expanded} data-goal-done onClick={() => setShowDone(!showDone)}>Done <span className="count">{done.length}</span></button>}
+    {expanded && done.map(chip)}
+    {(open || hidden > 0) && <button type="button" className={activeHidden ? 'chip goal-chip goal-more active' : 'chip goal-chip goal-more'} aria-expanded={open} data-goal-more onClick={() => setOpen(!open)}>{open ? 'Fewer' : `+${hidden}`}</button>}
   </div>;
 }
 

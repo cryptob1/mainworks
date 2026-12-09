@@ -342,7 +342,7 @@ test('e2e:pages-seeded-review — Work high-density desktop table, single toolba
     id: `00000000-0000-4000-8000-${String(100 + i).padStart(12, '0')}`,
     key: `GY-${100 + i}`,
     title: `Polish Work table row ${i + 1}`,
-    goal: i % 2 === 0 ? 'Ship checkout' : 'Faster trials',
+    goal: ['Ship checkout', 'Faster trials', 'Statuses tell the truth', 'Validation keeps up with features', 'Upgrades never strand a Builder', 'Wake every idle Builder within a minute'][i % 6],
     stage: 'build',
     stageEnteredAt: iso(-(i + 5) * minute),
     updatedAt: iso(-(i + 5) * minute),
@@ -380,6 +380,39 @@ test('e2e:pages-seeded-review — Work high-density desktop table, single toolba
   const centerY = (box: { y: number; height: number }) => box.y + box.height / 2;
   expect(Math.abs(centerY(filtersBox) - centerY(searchBox)), 'status chips and search share one toolbar row').toBeLessThanOrEqual(8);
   expect(Math.abs(centerY(filtersBox) - centerY(goalsBox)), 'status chips and goal filter share one toolbar row').toBeLessThanOrEqual(8);
+
+  // Every goal stays findable: no chip is cut at the strip's edge, and goals that do not fit sit behind a visible '+N'.
+  // The whole search placeholder fits its box.
+  const goalStrip = async () => page.locator('.goal-filters').evaluate(strip => {
+    const edge = strip.getBoundingClientRect().right;
+    const chips = [...strip.querySelectorAll<HTMLElement>('[data-goal-filter], [data-goal-done]')];
+    const shown = chips.filter(chip => getComputedStyle(chip).visibility !== 'hidden' && chip.getBoundingClientRect().width > 0);
+    const input = document.querySelector<HTMLInputElement>('.work-search input')!;
+    const style = getComputedStyle(input);
+    const context = document.createElement('canvas').getContext('2d')!;
+    context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    const room = input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    return {
+      clipped: shown.filter(chip => chip.getBoundingClientRect().right > edge + 1).map(chip => chip.textContent),
+      hidden: chips.length - shown.length,
+      more: strip.querySelector<HTMLElement>('[data-goal-more]')?.textContent ?? null,
+      placeholderFits: context.measureText(input.placeholder).width <= room,
+    };
+  });
+  for (const width of [1280, 1140]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect.poll(async () => (await goalStrip()).clipped, `no goal chip is cut off at ${width}px`).toEqual([]);
+    const strip = await goalStrip();
+    expect(strip.hidden, `goals overflow the toolbar at ${width}px with this fixture`).toBeGreaterThan(0);
+    expect(strip.more, `overflowing goals are counted in a visible +N at ${width}px`).toBe(`+${strip.hidden}`);
+    expect(strip.placeholderFits, `search placeholder fits at ${width}px`).toBe(true);
+    await page.locator('[data-goal-more]').click();
+    for (const goal of ['Faster trials', 'Ship checkout', 'Statuses tell the truth', 'Validation keeps up with features', 'Upgrades never strand a Builder', 'Wake every idle Builder within a minute'])
+      await expect(page.locator(`[data-goal-filter="${goal}"]`), `${goal} is reachable at ${width}px`).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `no horizontal scroll with all goals open at ${width}px`).toBeLessThanOrEqual(0);
+    await page.locator('[data-goal-more]').click();
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
 
   // Compact single-line rows (~36px) fitting 10+ items completely above the 800px fold.
   const rowMetrics = await page.locator('.work-table [data-row]').evaluateAll(rows => rows.map(row => {
