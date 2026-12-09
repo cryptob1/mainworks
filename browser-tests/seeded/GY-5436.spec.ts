@@ -14,6 +14,11 @@ const filedFaults = [
   { faultKey: 'caretaker-fault:refused', title: 'The Lead stops dispatching after a restart', key: null, href: null, reason: '403 Operator permission required', at: iso(-20 * minute) },
 ];
 const openHere = { view: 'setup', summary: 'The remote refused the fetch of main: Repository not found.' };
+/** The faults open here once the seed's live poll has grown them: twelve, more than the list shows at once. */
+const twelveOpen = () => {
+  const seeded = ownerBar().status().caretaker.faults;
+  return [...seeded, ...Array.from({ length: 12 - seeded.length }, (_, n) => ({ view: 'lead', summary: `Job ${n + 1} starved for an hour.` }))];
+};
 /** The owner's top bar with the given Caretaker faults, checked 12 min ago, and filings. */
 const caretaker = (faults: { view: string; summary: string }[], filings: unknown[]) => ({ caretaker: { checkedAt: iso(-12 * minute), faults }, caretakerFilings: filings });
 const filedPart = 'Filed to Mainworks · 24 h';
@@ -70,7 +75,8 @@ for (const width of [1280, 390]) {
     await page.clock.setFixedTime(new Date(NOW));
     await page.routeWebSocket(/\/api\/terminal/, () => {});
     await page.setViewportSize({ width, height: 900 });
-    const bar = ownerBar(), faults = bar.status().caretaker.faults;
+    const bar = ownerBar(), faults = twelveOpen();
+    expect(faults, 'the seed grows to twelve faults open here, more than the list shows at once').toHaveLength(12);
     await openSignedIn(page, { board: true, hash: '#work', onRoute: bar.onRoute, status: () => ({ ...bar.status(), ...caretaker(faults, []) }) });
     await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
     const pill = page.locator('header.main-top-bar .caretaker-pill'), panel = pill.locator('.caretaker-faults-panel');
@@ -86,7 +92,9 @@ for (const width of [1280, 390]) {
     await rowReadsWhole(none, width);
     await expect(panel.getByRole('list', { name: filedPart, exact: true })).toHaveCount(0);
     const open = panel.getByRole('list', { name: 'Caretaker faults', exact: true });
-    await checkBuilderList(open, 'li', faults.length);
+    await expect(open.getByRole('listitem')).toHaveCount(5);
+    // None was filed, so every row and the expanding count the panel holds belong to 'Open here': twelve faults, five shown.
+    await checkBuilderList(panel, 'li', faults.length);
     for (const row of await open.getByRole('listitem').all()) await rowReadsWhole(row, width);
     await expect(panel).not.toContainText(/No faults|Faults not read/);
     await expect(panel).toHaveText(new RegExp(`^${filedPart}\\s*None filed to Mainworks in 24 h\\s*Open here`));
