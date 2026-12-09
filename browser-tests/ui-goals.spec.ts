@@ -444,19 +444,20 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await page.getByRole('region', { name: 'Open milestones' }).getByRole('button', { name: 'Show 5 more', exact: true }).click();
       await page.locator(`.goal-row[data-goal="${flowGoal}"]`).click();
       await expect(facts).toContainText(flowTarget);
-      await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Failing · 2.4 over 6 h · 2.1 over 24 h');
+      // GY-5538: the same verdict and figures, now naming the measure and the target.
+      await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Failing Attempts per merge 2.4 over 6 h · 2.1 over 24 h · target under 1.5');
       // GY-5252: a goal whose target is small fix to live reads the median over fixes alone, not the features beside them.
       await page.getByRole('button', { name: '← All milestones' }).click();
       await page.getByRole('region', { name: 'Open milestones' }).getByRole('button', { name: 'Show 5 more', exact: true }).click();
       await page.locator('.goal-row[data-goal="Extra goal 2"]').click();
       await expect(facts).toContainText(smallFixTarget);
-      await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Met · 50 over 6 h · 50 over 24 h');
+      await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Met Small fix to live 50 min over 6 h · 50 min over 24 h · target under 60 min');
       // Under the target in both windows, it is met.
       await page.route('**/api/flow', route => route.fulfill({ json: { '6h': flowWindow(14, 10, 6), '24h': flowWindow(26, 20, 24), '7d': flowWindow(60, 50, 168), asOf: at(0), ageSeconds: 30 } }));
       await page.getByRole('button', { name: '← All milestones' }).click();
       await page.getByRole('region', { name: 'Open milestones' }).getByRole('button', { name: 'Show 5 more', exact: true }).click();
       await page.locator(`.goal-row[data-goal="${flowGoal}"]`).click();
-      await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Met · 1.4 over 6 h · 1.3 over 24 h');
+      await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Met Attempts per merge 1.4 over 6 h · 1.3 over 24 h · target under 1.5');
       await check(flowGoal);
       await page.screenshot({ path: `${shots}/goal-flow-${viewport.width}.png`, fullPage: true });
     } finally {
