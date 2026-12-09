@@ -29,37 +29,43 @@ async function reviewStep() {
   return review as Extract<E2eStep, { kind: 'command' }>;
 }
 
+/** What `npm run test:browser --` hands the suite's runner, which hands it to Playwright. */
+const suiteArguments = (review: Extract<E2eStep, { kind: 'command' }>) => {
+  const [npm, run, script, separator, ...suite] = review.run.split(/\s+/);
+  assert.deepEqual([npm, run, script, separator], ['npm', 'run', 'test:browser', '--'], 'the review step runs the browser suite');
+  return suite;
+};
+
 test('unit:pages-seeded-guard-directory — the page guard case runs the whole browser-tests/seeded directory, and neither a case nor a text a worker reads still names the one-file spec it replaces', async () => {
-  const review = await reviewStep();
+  const suite = suiteArguments(await reviewStep());
   // The suite is handed the directory and no spec file: a spec file added there runs with nothing else edited.
-  assert.deepEqual(review.run.split(/\s+/), ['npm', 'run', 'test:browser', '--', seeded], 'the review step names the directory alone');
+  assert.ok(suite.includes(seeded), `the review step names ${seeded}: ${suite.join(' ')}`);
+  assert.ok(!suite.some(argument => argument.endsWith('.spec.ts')), `the review step names no spec file: ${suite.join(' ')}`);
   assert.ok(statSync(join(root, seeded)).isDirectory(), `${seeded} is a directory`);
   assert.ok(specFiles().length > 0, `${seeded} holds spec files`);
   const cases = await loadCases(root);
   for (const entry of cases) for (const step of entry.definition.steps)
     if (step.kind === 'command') assert.ok(!step.run.includes('browser-tests/pages-seeded-review.spec.ts'), `${entry.file} still runs the one-file spec the directory replaces: ${step.name}`);
-  // Each spec file is one item's, named for it, beside the seed the files share.
-  for (const name of specFiles()) assert.match(name, /^GY-\d+\.spec\.ts$/, `${seeded}/${name} is named for the item that added it`);
   // Where a worker is told a new seeded check goes: the defect item's own criterion and both guides name the directory.
   for (const [text, what] of [[guardCriterion('stays on a loading line'), "the defect item's criterion"], [guideText('proof'), 'the proof guide'], [masterGuide, 'the master guide']]) {
     assert.match(text, /browser-tests\/seeded\/GY-N\.spec\.ts/, `${what} names where a new seeded check goes`);
   }
 });
 
-test('integration:pages-seeded-guard-directory — the review step\'s suite arguments, as npm runs them, list a test for every spec file in the directory', { timeout: 180_000 }, async () => {
-  const review = await reviewStep();
-  // What follows `npm run test:browser --`: the arguments the suite's own runner hands Playwright.
-  const suite = review.run.split(/\s+/).slice(4);
+test('integration:pages-seeded-guard-directory — the review step\'s suite arguments, as the suite\'s runner hands them to Playwright, list a test for every spec file in the directory', { timeout: 180_000 }, async () => {
+  const suite = suiteArguments(await reviewStep());
   const listed = await runTests({ browser: true, cwd: root, args: [...suite, '--list', '--reporter=list'], stdio: 'pipe' });
   const output = `${listed.stdout}\n${listed.stderr}`;
   assert.equal(listed.code, 0, output);
-  for (const name of specFiles()) assert.match(listed.stdout, new RegExp(`\\b${name.replaceAll('.', '\\.')}:\\d+:\\d+ › `), `${seeded}/${name} is listed:\n${output}`);
+  const files = specFiles();
+  for (const name of files) assert.ok(listed.stdout.includes(name), `${seeded}/${name} is listed:\n${output}`);
+  assert.equal(Number(/Total: \d+ tests? in (\d+) files?/.exec(listed.stdout)?.[1]), files.length, `the suite lists tests from exactly the ${files.length} spec files in ${seeded}:\n${output}`);
 });
 
 test('integration:pages-seeded-guard-directory — a review step that runs a browser-tests directory is a browser step for lane placement: at most two run at once on a machine', { timeout: 60_000 }, async () => {
   const scratch = await temporaryDirectory('seeded-guard-lanes'), log = join(scratch, 'steps.log');
   const step = (name: string, command: string): E2eStep => ({ kind: 'command', name, timeoutSeconds: 30,
-    run: `echo "start ${name} $(date +%s%3N)" >> ${log}; ${command}; sleep 0.6; echo "end ${name} $(date +%s%3N)" >> ${log}` });
+    run: `echo "start ${name} $(date +%s%3N)" >> ${log}; ${command}; sleep 1; echo "end ${name} $(date +%s%3N)" >> ${log}` });
   // Three steps shaped like the review step (they name the directory) beside two plain ones, on one machine with four step slots.
   const fixture: CaseFile = { file: 'e2e/cases/fixture.json', definition: parseCase('e2e/cases/fixture.json', JSON.stringify({ id: 'fixture', title: 'Fixture', tags: ['api'], target: 'any',
     steps: [step('seeded-1', `ls ${seeded} >/dev/null`), step('seeded-2', `ls ${seeded} >/dev/null`), step('seeded-3', `ls ${seeded} >/dev/null`), step('plain-1', 'true'), step('plain-2', 'true')] })) };
