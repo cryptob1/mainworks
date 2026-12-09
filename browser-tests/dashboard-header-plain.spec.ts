@@ -101,9 +101,15 @@ for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 900 });
     const root = await repository();
     const { url, engine, close } = await plane(context, root);
-    // The page's flow read goes to the real plane, or answers 500 while `flowDown`.
-    let flowDown = false;
-    await page.route('**/api/flow', route => flowDown ? route.fulfill({ status: 500, json: { error: 'down' } }) : route.fallback());
+    // The page's flow reads go to the real plane, or answer 500 while `flowDown`; the first waits at a gate (GY-5426), as it does over a cold real ledger.
+    let flowDown = false, firstRead = true;
+    let releaseFlow!: () => void;
+    const flowGate = new Promise<void>(resolve => { releaseFlow = resolve; });
+    await page.route('**/api/flow', async route => {
+      if (firstRead) { firstRead = false; await flowGate; }
+      if (flowDown) return route.fulfill({ status: 500, json: { error: 'down' } });
+      await route.fallback();
+    });
     try {
       await openWork(page, url);
 
@@ -115,6 +121,16 @@ for (const width of [1280, 390]) {
       // GY-3987: on Work the Shipped today chip carries today's merges, so the strip leaves them out there.
       await expect(strip).toHaveText(/0 agents · 1 check$/);
       await expect(page.locator('[data-filter="shipped-today"]')).toHaveText('Shipped today 0');
+      // GY-5426: the first flow read is still on its way, as over a cold real ledger. Once the status has answered, the pill keeps
+      // the snapshot's figures in the headline's place and shows no Reading line.
+      await expect(page.locator('header.main-top-bar .caretaker-count')).toContainText('min ago', { timeout: 15_000 });
+      await expect(page.locator('header.main-top-bar .caretaker-pill')).not.toHaveText(/Reading|Loading/);
+      await expect(pace, `${width}px: no goal-velocity text before the flow answers`).toHaveCount(0);
+      await expect(strip, `${width}px: the snapshot's figures stand in the headline's place`).toBeVisible();
+      releaseFlow();
+      // The read answers: goal velocity takes the headline's place and the figures move into the fold, with no reload.
+      await expect(pace, `${width}px: goal velocity takes the headline once the flow answers`).toHaveText('No goal merges yet', { timeout: 15_000 });
+      await expect(page.locator('.top-bar .goal-pace-panel')).toBeHidden();
       // No deploy: no release line. No reverts or gates removed: no week line.
       await expect(page.locator('.top-bar .release-line')).toHaveCount(0);
       await expect(page.locator('.top-bar .week-line')).toHaveCount(0);
