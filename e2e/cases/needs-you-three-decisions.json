@@ -147,6 +147,7 @@
       "kind": "browser",
       "name": "the Lead page shows the review escalation",
       "action": "expectText",
+      "role": "button",
       "text": "Review of the export change will not start",
       "exact": false
     }

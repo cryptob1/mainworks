@@ -8,7 +8,7 @@ import { checkBuilderList } from './builder-ui-preflight';
 import { holdStatus, openLivePlane, signIn, signInWithLink } from './signed-in';
 import { serveXterm } from './xterm';
 import { deployRecordPath } from '../src/deploy-watch';
-import { flowNumbers, type FlowItem } from '../src/flow-numbers';
+import { flowNumbers, reworkCauses, type FlowItem } from '../src/flow-numbers';
 import { gitRunnerFor } from '../src/merge-writer/local-observation';
 import { boardFromStatus } from '../src/model/board';
 import type { Principal, Work } from '../src/model';
@@ -263,7 +263,8 @@ const flowGoal = 'Red main never blocks Builders', flowTarget = 'Attempts per me
 const smallFixTarget = 'Small fix to live under 60 minutes';
 const liveItem = (key: string, reactive: boolean, filed: number): FlowItem => ({ key, title: key, stage: 'done', createdAt: at(-filed * minute), stageEnteredAt: at(-20 * minute), mergedAt: at(-20 * minute), deployedAt: at(-10 * minute), reactive, attempts: [], events: [] });
 const liveItems = [liveItem('GY-1', true, 40), liveItem('GY-2', true, 60), liveItem('GY-3', true, 90), liveItem('GY-4', false, 610), liveItem('GY-5', false, 660), liveItem('GY-6', false, 730)];
-const flowWindow = (attempts: number, merges: number, hours: number) => ({ goalMergesPerDay: merges / hours * 24, goalChainLeadMinutes: 120, hours, attempts, merges, attemptsPerHour: attempts / hours, mergesPerHour: merges / hours, firstPassYield: 0.4, smallFixToLive: flowNumbers(liveItems, hours, NOW).smallFixToLive });
+// GY-5538: nothing in this crowd was sent back, so each window carries the server's rework counts at zero.
+const flowWindow = (attempts: number, merges: number, hours: number) => ({ goalMergesPerDay: merges / hours * 24, goalChainLeadMinutes: 120, hours, attempts, merges, attemptsPerHour: attempts / hours, mergesPerHour: merges / hours, firstPassYield: 0.4, rework: Object.fromEntries(reworkCauses.map(cause => [cause, 0])) as Record<(typeof reworkCauses)[number], number>, smallFixToLive: flowNumbers(liveItems, hours, NOW).smallFixToLive });
 
 function crowdedProject() {
   const goalItem = item(99, 'Faster trials', { goal: 'Faster trials', createdAt: at(-40 * hour), stage: 'ready', stageEnteredAt: at(-40 * hour), why: trialsTarget });
@@ -448,19 +449,20 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await page.getByRole('region', { name: 'Open milestones' }).getByRole('button', { name: 'Show 5 more', exact: true }).click();
       await page.locator(`.goal-row[data-goal="${flowGoal}"]`).click();
       await expect(facts).toContainText(flowTarget);
-      await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Failing · 2.4 over 6 h · 2.1 over 24 h');
+      // GY-5538: the same verdict and figures, now naming the measure and the target.
+      await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Failing Attempts per merge 2.4 over 6 h · 2.1 over 24 h · target under 1.5');
       // GY-5252: a goal whose target is small fix to live reads the median over fixes alone, not the features beside them.
       await page.getByRole('button', { name: '← All milestones' }).click();
       await page.getByRole('region', { name: 'Open milestones' }).getByRole('button', { name: 'Show 5 more', exact: true }).click();
       await page.locator('.goal-row[data-goal="Extra goal 2"]').click();
       await expect(facts).toContainText(smallFixTarget);
-      await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Met · 50 over 6 h · 50 over 24 h');
+      await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Met Small fix to live 50 min over 6 h · 50 min over 24 h · target under 60 min');
       // Under the target in both windows, it is met.
       await page.route('**/api/flow', route => route.fulfill({ json: { '6h': flowWindow(14, 10, 6), '24h': flowWindow(26, 20, 24), '7d': flowWindow(60, 50, 168), asOf: at(0), ageSeconds: 30 } }));
       await page.getByRole('button', { name: '← All milestones' }).click();
       await page.getByRole('region', { name: 'Open milestones' }).getByRole('button', { name: 'Show 5 more', exact: true }).click();
       await page.locator(`.goal-row[data-goal="${flowGoal}"]`).click();
-      await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Met · 1.4 over 6 h · 1.3 over 24 h');
+      await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Met Attempts per merge 1.4 over 6 h · 1.3 over 24 h · target under 1.5');
       await check(flowGoal);
       await page.screenshot({ path: `${shots}/goal-flow-${viewport.width}.png`, fullPage: true });
     } finally {
