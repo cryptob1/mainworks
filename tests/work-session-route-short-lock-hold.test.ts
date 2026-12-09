@@ -30,7 +30,8 @@ test('unit:work-session-route-short-lock-hold — over the realistic seed, recor
     const engine = new Engine(store, 365 * day / 1000, 'shopfloor/storefront-platform');
     engine.gitRunner = null;
     const token = `loop-${randomUUID()}`;
-    const listening = await listen(server(engine, [{ ...loop, token }]));
+    const builder: Principal = { id: 'seed-stray-builder', role: 'worker' }, builderToken = `builder-${randomUUID()}`;
+    const listening = await listen(server(engine, [{ ...loop, token }, { ...builder, token: builderToken }]));
     close = listening.close;
     const served = listening.url;
     const item = (await store.pool.query("SELECT document FROM work_items w JOIN work_index i USING (id) WHERE i.stage = 'build' ORDER BY i.number LIMIT 1")).rows[0]?.document as Work;
@@ -74,6 +75,11 @@ test('unit:work-session-route-short-lock-hold — over the realistic seed, recor
       assert.equal(kept?.state, 'running', `${handle.kind}: the session is recorded on ${item.key}`);
       assert.equal(kept?.subject, handle.subject);
     }
+    // A worker that holds no lease on the item is still refused, and records nothing.
+    const stray = { id: `stray-${randomUUID()}`, kind: 'implementation', runtime: 'codex', host: 'build-2', subject: `Implement ${item.key}`, state: 'running' };
+    const refused = await api(served, builderToken, `work/${item.id}/session`, { body: stray });
+    assert.equal(refused.status, 409, JSON.stringify(refused.body).slice(0, 300));
+    assert.ok(!((await store.pool.query('SELECT document FROM work_items WHERE id = $1', [item.id])).rows[0].document as Work).sessions?.some(session => session.id === stray.id), 'a refused record leaves no handle');
     // Ending the handle goes through the same route and is recorded too.
     const ended = await api(served, token, `work/${item.id}/session`, { body: { ...handles[0], state: 'finished', outcome: 'Verdict posted' } });
     assert.equal(ended.status, 200, JSON.stringify(ended.body).slice(0, 300));
