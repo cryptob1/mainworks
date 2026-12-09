@@ -68,7 +68,7 @@ exit 1
   const ended: string[] = [];
   const probe = { cacheMs: 0, registry: {
     document: async () => ({ version: 1, revision: 1, runtimes: [runtime], accounts: [account], models: [model], sessions: [], roles: [{ name: 'worker', accounts: ['claude-a'], runtimes: ['claude'] }] }),
-    select: async () => ({ selected: true, account, runtime, model, session: { id: 'sess-5074', role: 'worker', account: 'claude-a', host: 'lead-host', startedAt: added }, reason: 'selected claude-a', skipped: [], revision: 1 }),
+    select: async (input: { exclude?: string[] }) => input.exclude?.includes('claude-a') ? { selected: false, reason: 'no eligible accounts', skipped: [], revision: 1 } : ({ selected: true, account, runtime, model, session: { id: 'sess-5074', role: 'worker', account: 'claude-a', host: 'lead-host', startedAt: added }, reason: 'selected claude-a', skipped: [], revision: 1 }),
     end: async (session: string) => { ended.push(session); },
   } as any };
 

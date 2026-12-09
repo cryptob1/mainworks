@@ -7,7 +7,8 @@
 .plan-box{cursor:pointer}.plan-box.lit rect{stroke:var(--text);stroke-width:3}.plan-box text{fill:var(--bg);font-size:13px}.plan-box .plan-box-key{font-family:var(--font-mono);font-size:12px}
 .plan-box.state-todo rect,.swatch.state-todo{fill:var(--text-2);background:var(--text-2)}.plan-box.state-doing rect,.swatch.state-doing{fill:var(--moving);background:var(--moving)}.plan-box.state-checking rect,.swatch.state-checking{fill:var(--needs-you);background:var(--needs-you)}.plan-box.state-done rect,.swatch.state-done{fill:var(--shipped);background:var(--shipped)}
 .goal-rows ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}
-.goal-row{display:flex;justify-content:space-between;align-items:center;gap:var(--space-3);width:100%;text-align:left;font-weight:500;background:var(--raised);color:var(--text);border:1px solid var(--border)}
+/* GY-5438: a row pads its text from its border, so a title that wraps grows its row instead of sitting on the border. */
+.goal-row{display:flex;justify-content:space-between;align-items:center;gap:var(--space-3);width:100%;text-align:left;font-weight:500;background:var(--raised);color:var(--text);border:1px solid var(--border);padding:var(--space-2) var(--space-4)}
 .goal-name{min-width:0;overflow-wrap:anywhere}.goal-row .muted{white-space:nowrap}
 /* GY-5199, GY-5375: on a phone a row stacks its title, wrapped in full, above its stage label. */
 @media (max-width:650px){.goal-row{flex-direction:column;align-items:flex-start;gap:var(--space-1)}.goal-name{line-height:1.4}.goal-row .muted{white-space:normal}}

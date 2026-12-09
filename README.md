@@ -35,6 +35,14 @@ Mainworks surrounds the agent:
 
 **Lead** summarizes progress and what needs you.
 
+![Map of the Mainworks codebase in 3D](docs/media/map-3d.png)
+
+![Map of the Mainworks codebase in 2D](docs/media/map-2d.png)
+
+![Tests page with tiles for each feature's coverage](docs/media/feature-coverage.png)
+
+![Overview with merges an hour and changes by state](docs/media/overview.png)
+
 ## How it works
 
 ![Pipeline from goal through build to watch](docs/media/pipeline.svg)

@@ -24,6 +24,9 @@ import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { runGoalReview } from '../src/goal-review';
 import { goalReviewStep } from '../src/daemon/goal-review';
 import { goalReviewViewports, goalShotName } from '../src/model/goal-review';
+import { expectGoalTitlesRead } from './goal-titles';
+import { expectRowsHoldTheirText } from './rows';
+import { LONG_GOAL, longGoalTitles } from './ui-board';
 
 // e2e:ui-goals — GY-4956 (Factory UI 4/7): Goals lets the owner delegate an outcome with a success
 // criterion and a priority, previews the plan, files it through the work route as the caller, and
@@ -1235,5 +1238,35 @@ test('e2e:ui-goals — GY-5430: a goal review names the reading it judged on or 
     await page.close();
     await close();
     restore();
+  }
+});
+
+// ── GY-5438 AC-1: a goal item's title that wraps grows its row; no line of it sits on the row's border ──
+test('e2e:ui-goals — GY-5438 AC-1: long item titles sit clear of their rows on the goal page at 1280 and 390 px', async ({ page, context }) => {
+  test.setTimeout(180_000);
+  const { url, close } = await openLivePlane(context, `ui_goals_titles_${Date.now()}`, { principals: principals as never });
+  await serveXterm(context);
+  await page.routeWebSocket(/\/api\/terminal/, () => {});
+  try {
+    // The goal review files its items through the work route, as on a live install: four items with its longest titles.
+    for (const title of longGoalTitles) {
+      const response = await fetch(`${url}/api/work`, { method: 'POST', headers: { Authorization: 'Bearer test-human-operator', 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID() },
+        body: JSON.stringify({ title, goal: LONG_GOAL, why: 'The owner reads what the goal changed at a glance', simplest: 'Show each item title in full inside its row', criteria: [], dependencies: [], policy: { review: true, checks: ['test'] } }) });
+      expect(response.status, await response.clone().text()).toBe(200);
+    }
+    await signInWithLink(page, url, 'goals');
+    await expect(header(page)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
+    for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+      await page.setViewportSize(viewport);
+      // The Goals list, then the goal's items: every list row on each holds its text.
+      const back = page.getByRole('button', { name: '← All milestones' });
+      if (await back.isVisible()) await back.click();
+      await expect(page.locator('.goal-row[data-goal]')).toHaveCount(1, { timeout: 15_000 });
+      await expectRowsHoldTheirText(page, `Goals at ${viewport.width} px`);
+      await expectGoalTitlesRead(page, viewport.width, 'on load');
+    }
+  } finally {
+    await page.close();
+    await close();
   }
 });

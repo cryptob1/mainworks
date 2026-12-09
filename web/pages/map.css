@@ -39,8 +39,8 @@
 /* The 2D view: the same town from above with SVG. */
 .map-flat{display:block;width:100%;height:100%;cursor:grab;touch-action:none;user-select:none}
 .map-ground{fill:var(--map-ground)}
-.map-road{stroke:var(--map-road);stroke-opacity:.82;stroke-linecap:round}
-.map-road-inferred{stroke:var(--map-road-inferred);stroke-dasharray:1.1 .9}
+.map-road{stroke:var(--map-accent);stroke-opacity:.82;stroke-linecap:round}
+.map-road-inferred{stroke-dasharray:1.1 .9}
 .map-zone{fill:var(--map-pad)}
 .map-kerb{fill:none;stroke:var(--lot);stroke-width:2px;vector-effect:non-scaling-stroke}
 .map-flat .map-building-label{fill:#fff;paint-order:stroke;stroke:rgba(10,18,26,.8);stroke-width:3px;vector-effect:non-scaling-stroke}
@@ -76,7 +76,7 @@
   background:var(--map-glass);border:1px solid var(--map-edge);backdrop-filter:blur(10px)}
 .map-mini-ground{fill:var(--map-ground)}
 .map-mini-lot{fill:none;stroke:var(--lot);stroke-width:1.6;vector-effect:non-scaling-stroke}
-.map-mini-road{stroke:var(--map-road);stroke-width:1;stroke-opacity:.5;vector-effect:non-scaling-stroke}
+.map-mini-road{stroke:var(--map-accent);stroke-width:1;stroke-opacity:.8;vector-effect:non-scaling-stroke}
 .map-mini-building{stroke:rgba(0,0,0,.3);stroke-width:.6;vector-effect:non-scaling-stroke}
 .map-mini-building.selected{stroke:var(--map-accent);stroke-width:2.5}
 .map-mini-dot{fill:#fff}
@@ -110,6 +110,13 @@
   .map-panel{position:static;width:auto;max-height:none;background:var(--surface);backdrop-filter:none}
   .map-panel::before{content:none}
   .map-minimap{width:170px}
+}
+/* GY-5335: on a phone the scene ends above the fixed version label and bottom bar (76 px, as .main's padding, and a 4 px gap):
+   it takes the screen left below where it starts (--scene-top, set by the page), so its bottom edge and the Production depot stay in view;
+   a smaller minimap leaves the base and the line's board their room. */
+@media(max-width:575px){
+  .map-scene{height:calc(100svh - var(--scene-top, 470px) - 80px);min-height:340px}
+  .map-minimap{width:130px}
 }
 /* GY-5112: the hover card also says what a building depends on and who is changing it and what changed lately; it shares the scene's dark card. */
 .map-tip-links{margin:4px 0 0;font-size:12px;color:#e3ecf0}

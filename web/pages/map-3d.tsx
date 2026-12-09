@@ -114,8 +114,8 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
   ], [town]);
   const thingOf = (id: string) => things.find(entry => entry.id === id);
   /** What the scene's own handlers need from the latest render. */
-  const latest = useRef({ selection, hovered, insetRight, waiting, pick, cameraMark, minimap, motion });
-  latest.current = { selection, hovered, insetRight, waiting, pick, cameraMark, minimap, motion };
+  const latest = useRef({ selection, zoom, hovered, insetRight, waiting, pick, cameraMark, minimap, motion });
+  latest.current = { selection, zoom, hovered, insetRight, waiting, pick, cameraMark, minimap, motion };
   const ref = (map: Map<string, HTMLElement>, id: string) => (element: HTMLElement | null) => { if (element) map.set(id, element); else map.delete(id); };
   const pinRef = (id: string) => ref(pins.current, id);
   const tagRef = (id: string) => ref(tags.current, id);
@@ -371,9 +371,9 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
       return box;
     }));
 
-    // Roads: one strip per linked pair, as wide as it carries links, lighter where a link is only inferred.
-    // GY-5330: only the primary roads stand until a building is hovered or selected; the rest are folded flat (`paintRoads`).
-    const roads = new THREE.InstancedMesh(geometry(new THREE.BoxGeometry(1, 0.06, 1)), material({ color: '#ffffff', roughness: 0.85 }), Math.max(1, town.roads.length));
+    // Roads: one strip per linked pair, as wide as it carries links.
+    // GY-5390: a road stands only while one of its ends is hovered or selected, in the accent; the rest are folded flat (`paintRoads`).
+    const roads = new THREE.InstancedMesh(geometry(new THREE.BoxGeometry(1, 0.06, 1)), material({ color: theme.hud.accent, roughness: 0.85 }), Math.max(1, town.roads.length));
     const matrix = new THREE.Matrix4(), quaternion = new THREE.Quaternion(), position = new THREE.Vector3(), scale = new THREE.Vector3(), colour = new THREE.Color(), up = new THREE.Vector3(0, 1, 0), tiltAxis = new THREE.Vector3(0, 0, 1);
     const paintRoads = (ends: readonly (string | null)[]) => {
       town.roads.forEach((road, index) => {
@@ -384,10 +384,8 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
         if (roadShown(road, ends)) scale.set(0.6 + 0.16 * Math.min(4, road.links), 1, length); else scale.set(0, 0, 0);
         matrix.compose(position, quaternion, scale);
         roads.setMatrixAt(index, matrix);
-        roads.setColorAt(index, colour.set(ends.some(end => end && (road.from === end || road.to === end)) ? theme.hud.accent : road.confidence === 'inferred' ? theme.roadInferred : theme.road));
       });
       roads.instanceMatrix.needsUpdate = true;
-      if (roads.instanceColor) roads.instanceColor.needsUpdate = true;
     };
     paintRoads([]);
     roads.count = town.roads.length;
@@ -650,7 +648,7 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
 
     // A selection lights the roads of what is selected, and its ring; a hovered building shows and lights its own roads too.
     const highlight = (current: MapSelection) => {
-      const key = selectedKey(current);
+      const key = selectedKey(current, latest.current.zoom);
       mark(selectedRing, key ? reachable.get(key) : current?.kind === 'factory' ? reachable.get(FACTORY_ID) : current?.kind === 'yard' ? reachable.get('yard') : undefined);
       paintRoads([key, latest.current.hovered]);
       requestRender();
@@ -797,7 +795,7 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
   // Bots and crates follow who is working and what waits, without rebuilding the town.
   useEffect(() => { world.current?.drawPeople(figures, waiting, stuck); }, [figures, waiting, stuck, town]); // eslint-disable-line react-hooks/exhaustive-deps
   // A selection's ring and roads.
-  useEffect(() => { world.current?.highlight(selection); }, [selection, hovered, town]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { world.current?.highlight(selection); }, [selection, zoom, hovered, town]); // eslint-disable-line react-hooks/exhaustive-deps
   // The side card covers the scene's right side on a wide screen: the base is kept clear of it.
   useEffect(() => { world.current?.reframe(); }, [insetRight]);
   // A click, a link or the Whole base button: the camera flies to the whole base, the selected thing, or the district's lot.
@@ -845,7 +843,7 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
         style={style(entry.district)} onClick={() => pick(`block:${entry.district}`)}>{`${entry.count} more`}</button>)}
       <FactoryBoard ref={tagRef(FACTORY_ID)} lineTotal={lineTotal} stations={stations} aria-pressed={isSelected(FACTORY_ID)} data-x={town.factory.x} data-z={town.factory.z} onClick={() => pick(FACTORY_ID)}/>
       {waiting > 0 && <button type="button" className="map-tag map-sign" ref={tagRef('yard')} data-tag="yard" data-tag-id="yard" tabIndex={-1} style={{ '--lot': town.line } as CSSProperties} onClick={() => pick('yard')}>{`Waiting · ${Math.min(waiting, 99)}`}</button>}
-      <span className="map-sr" aria-hidden="true">{town.roads.map(road => <span key={`${road.from}->${road.to}`} data-road={`${road.from}->${road.to}`} data-links={road.links} data-confidence={road.confidence} data-shown={roadShown(road, [selectedKey(selection), hovered])}/>)}</span>
+      <span className="map-sr" aria-hidden="true">{town.roads.map(road => <span key={`${road.from}->${road.to}`} data-road={`${road.from}->${road.to}`} data-links={road.links} data-confidence={road.confidence} data-shown={roadShown(road, [selectedKey(selection, zoom), hovered])}/>)}</span>
       {card && <div ref={tip} className="map-tip" data-map-tooltip data-map-hover-card={card.id} role="tooltip"><Hover card={card}/></div>}
     </div>
   </div>;

@@ -11,7 +11,13 @@ export type FeatureStatus = 'live' | 'building' | 'planned';
 /** One delivered (or, for an application feature, declared) thing the feature does; `e2e` names the case that proves it. */
 export interface FeatureCapability { label: string; key: string | null; e2e: string | null }
 export interface FeatureChange { key: string; title: string; at: string }
-export interface Feature { name: string; summary: string; status: FeatureStatus; updatedAt: string | null; capabilities: FeatureCapability[]; recentChanges: FeatureChange[] }
+export interface Feature {
+  /** The goal's name, or a declared application feature's own name, within the label budget. */
+  name: string;
+  /** Where work filed for this feature goes — the `goal` a new item is created with: the goal's whole name, or a declared application feature's own name. */
+  goal: string;
+  summary: string; status: FeatureStatus; updatedAt: string | null; capabilities: FeatureCapability[]; recentChanges: FeatureChange[]
+}
 export interface Pillar { name: string; features: Feature[] }
 export interface FeatureMapDocument {
   schema: typeof featureMapSchema; generatedAt: string; pillars: Pillar[];

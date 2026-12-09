@@ -313,10 +313,13 @@ export function implementerAccount(registry: Pick<AgentRegistry, 'sessions'>, ke
 }
 /**
  * How many live sessions a role runs at once (GY-3285): the worker role's concurrency is per
- * account, so its accounts times its concurrency (an account's own cap is its maxSessions); every
- * other role's concurrency is its total.
+ * account, so the sum over its accounts of each one's own maxSessions, or the concurrency where it
+ * names none (GY-5511); concurrency 0 pauses the role. Every other role's concurrency is its total.
  */
-export const roleLimit = (role: { name: string; accounts: readonly string[]; concurrency: number }) => role.name === 'worker' ? role.accounts.length * role.concurrency : role.concurrency;
+export const roleLimit = (role: { name: string; accounts: readonly string[]; concurrency: number }, accounts: readonly { name: string; maxSessions?: number | null }[] = []) =>
+  role.name === 'worker' && role.concurrency ? role.accounts.reduce((sum, name) => sum + workerCap(role, accounts.find(account => account.name === name)), 0) : role.concurrency;
+/** The worker sessions one account runs at once: its own maxSessions, else the worker role's concurrency (GY-5511). */
+export const workerCap = (role: { concurrency: number }, account: { maxSessions?: number | null } | undefined) => account?.maxSessions ?? role.concurrency;
 /**
  * The session an action runs on: the first account of the role, in the role's own order, whose runtime the role can run, that is
  * placed on the asking host, logged in, within quota and under its session limit, provided the
@@ -333,7 +336,7 @@ export function chooseSession(registry: AgentRegistry, request: Pick<SelectionRe
   if (!role) return { account: null, reason: `role ${request.role} is not configured in the agent registry`, skipped: [] };
   if (!role.accounts.length) return { account: null, reason: `role ${request.role} names no account`, skipped: [] };
   const running = liveSessions(registry).filter(session => session.role === role.name && (role.name !== 'master' || (session.group ?? null) === (request.group ?? null)));
-  const limit = roleLimit(role);
+  const limit = roleLimit(role, registry.accounts);
   if (running.length >= limit) return { account: null, skipped: [],
     reason: role.concurrency === 0 ? `role ${role.name} is paused (concurrency 0)` : `role ${role.name} is at its concurrency limit (${running.length} of ${limit} live: ${running.map(session => `${session.account}${session.work ? ` on ${session.work}` : ''}`).join(', ')})` };
   const occupied = running.find(session => request.work && session.work === request.work
@@ -356,8 +359,8 @@ export function chooseSession(registry: AgentRegistry, request: Pick<SelectionRe
   const spread = planSpreadOrder(registry, order, request.hostSessions), own = [...spread.filter(name => !near.has(name)), ...spread.filter(name => near.has(name))], trial = [...own.filter(name => expiring.has(name)), ...own.filter(name => !expiring.has(name))];
   const roleAccountRefusal = (account: FleetAccount) => {
     if (role.name !== 'worker') return null;
-    const roleRunning = running.filter(session => session.account === account.name).length;
-    return roleRunning >= role.concurrency ? `${account.name} is at its ${role.name} session limit (${roleRunning} of ${role.concurrency} live)` : null;
+    const roleRunning = running.filter(session => session.account === account.name).length, cap = workerCap(role, account);
+    return roleRunning >= cap ? `${account.name} is at its ${role.name} session limit (${roleRunning} of ${cap} live)` : null;
   };
   let ownExcluded = false;
   // GY-5124: a Builder never leaves the worker role — the owner issues worker credentials for the accounts the
@@ -502,9 +505,9 @@ export function fleetView(registry: AgentRegistry, now: number, host: string | n
     // Without an asking host, judge the stored accounts the way selection would, runtimes included.
     const servesHere = (name: string) => accounts.find(account => account.name === name)?.eligible && !roleRuntimeRefusal(registry, registry.accounts.find(account => account.name === name)!, role.name);
     const first = host ? choice?.account?.name ?? null : role.accounts.find(servesHere) ?? null;
-    const running = live.filter(session => session.role === role.name).length;
-    const blocked = host ? (choice!.account ? null : choice!.reason) : running >= roleLimit(role) ? `role ${role.name} is at its concurrency limit (${running} of ${roleLimit(role)} live)` : first ? null : `no eligible account for ${role.name}`;
-    return { role: role.name, accounts: role.accounts, concurrency: role.concurrency, limit: roleLimit(role), live: running, next: blocked ? null : first, blocked, policy: rolePolicy(role) };
+    const running = live.filter(session => session.role === role.name).length, limit = roleLimit(role, registry.accounts);
+    const blocked = host ? (choice!.account ? null : choice!.reason) : running >= limit ? `role ${role.name} is at its concurrency limit (${running} of ${limit} live)` : first ? null : `no eligible account for ${role.name}`;
+    return { role: role.name, accounts: role.accounts, concurrency: role.concurrency, limit, live: running, next: blocked ? null : first, blocked, policy: rolePolicy(role) };
   });
   const unassigned = accounts.filter(account => !account.roles.length).map(account => `${account.name} serves no role; name it in a role or remove it`);
   const missing = registry.accounts.length ? fleetRoles.filter(name => !registry.roles.some(role => role.name === name)).map(name => name === 'master' || name === 'caretaker'
@@ -526,7 +529,7 @@ export function fleetView(registry: AgentRegistry, now: number, host: string | n
  */
 function roleAttention(role: FleetRoleView, live: FleetSession[]): string[] {
   if (!role.blocked) return [];
-  const limit = roleLimit({ name: role.role, accounts: role.accounts, concurrency: role.concurrency });
+  const limit = role.limit!;
   if (!role.concurrency || role.live < limit) return [role.blocked];
   const idle = role.role === 'master' ? [] : live.filter(session => session.role === role.role && !session.work);
   return idle.length ? [`role ${role.role} is at its concurrency limit (${role.live} of ${limit} live) with ${idle.length} session${idle.length === 1 ? '' : 's'} carrying no work: ${idle.map(session => `${session.id} (${session.account})`).join(', ')}`] : [];

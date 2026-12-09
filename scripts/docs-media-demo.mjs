@@ -401,6 +401,8 @@ export function buildDemoState(heroPhase = 'static') {
 
   const flow = {
     ageSeconds: 12,
+    // Overview's live speed: the demo's 18 merges of the last 6 hours, 3 an hour.
+    '6h': { hours: 6, merges: 18, mergesPerHour: 3 },
     '24h': {
       goalMergesPerDay: 9,
       goalChainLeadMinutes: 190,

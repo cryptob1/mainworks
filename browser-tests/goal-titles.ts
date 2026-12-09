@@ -1,6 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 import { dashboardCounts } from '../src/model/dashboard-snapshot';
 import { checkBuilderList } from './builder-ui-preflight';
+import { expectRowsHoldTheirText } from './rows';
 import { LONG_GOAL, NOW, longGoalTitles, longGoalWork } from './ui-board';
 
 /**
@@ -16,7 +17,8 @@ export function longGoalBoard() {
 
 /**
  * Opens the long-titled goal from Goals (or reads it where it is open) and checks every item title shows its
- * whole text: not clipped sideways or below, every line break between words, and the page never scrolls sideways.
+ * whole text: not clipped sideways or below, every line break between words, the page never scrolls sideways,
+ * and (GY-5438) every line clear of its row's border.
  */
 export async function expectGoalTitlesRead(page: Page, width: number, when: string) {
   const items = page.getByRole('region', { name: 'Milestone items' });
@@ -46,4 +48,5 @@ export async function expectGoalTitlesRead(page: Page, width: number, when: stri
     expect(fit.cuts, `${title} wraps between words ${when} at ${width} px`).toEqual([]);
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `the Goal page scrolls sideways ${when} at ${width} px`).toBeLessThanOrEqual(0);
+  await expectRowsHoldTheirText(page, `the Goal page ${when} at ${width} px`);
 }

@@ -225,13 +225,13 @@ export default function MapScene2D({ town, knowledge, figures, stuck, zoom, sele
       onPointerDown={pointerDown} onClickCapture={swallow} onDoubleClickCapture={swallow}>
       <rect x={view.x} y={view.y} width={view.w} height={view.h} className="map-ground"/>
       <g className="map-roads">
-        {/* GY-5330: only the primary roads show until a building is hovered or selected. */}
-        {town.roads.map(road => { const shown = roadShown(road, [selectedKey(selection), hovered]); return <line key={`${road.from}->${road.to}`} className={road.confidence === 'inferred' ? 'map-road map-road-inferred' : 'map-road'}
+        {/* GY-5390: a road shows only while one of its ends is hovered or selected. */}
+        {town.roads.map(road => { const shown = roadShown(road, [selectedKey(selection, zoom), hovered]); return <line key={`${road.from}->${road.to}`} className={road.confidence === 'inferred' ? 'map-road map-road-inferred' : 'map-road'}
           data-road={`${road.from}->${road.to}`} data-links={road.links} data-confidence={road.confidence} data-shown={shown} display={shown ? undefined : 'none'}
           x1={road.x.from} y1={road.z.from} x2={road.x.to} y2={road.z.to} strokeWidth={0.45 + 0.14 * Math.min(4, road.links)}/>; })}
       </g>
       {town.districts.map(lot => <g key={lot.id} data-lot={lot.id} className="map-district" style={style(lot.colour)} role="button" tabIndex={-1} aria-label={`${lot.label} district`}
-        onClick={() => onNavigate({ kind: 'district', id: lot.id }, null)} onPointerEnter={() => setHovered(null)}>
+        onClick={() => onNavigate({ kind: 'district', id: lot.id }, null)} onPointerEnter={() => setHovered(`district:${lot.id}`)} onPointerLeave={() => setHovered(current => current === `district:${lot.id}` ? null : current)}>
         <rect className="map-zone" x={lot.x - lot.half} y={lot.z - lot.halfDepth} width={lot.half * 2} height={lot.halfDepth * 2} rx={1.6}/>
         <rect className="map-kerb" x={lot.x - lot.half} y={lot.z - lot.halfDepth} width={lot.half * 2} height={lot.halfDepth * 2} rx={1.6}/>
       </g>)}

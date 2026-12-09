@@ -8,7 +8,7 @@ const proofPattern = '(unit|integration|e2e|manual):[a-zA-Z0-9._/-]+';
 const split = (value: FormDataEntryValue | null) => String(value ?? '').split(',').map(s => s.trim()).filter(Boolean);
 
 /** File a goal; Advanced keeps explicit criteria and delivery rules available. */
-export default function CreateWork({ work, error, busy, setCreating, setBusy, setError, setSelected, api, refresh, sessionEpoch }: Dashboard) {
+export default function CreateWork({ work, error, busy, setCreating, setBusy, setError, setSelected, api, refresh, sessionEpoch, creatingGoal }: Dashboard) {
   const [advanced, setAdvanced] = useState(false);
   const [rows, setRows] = useState([0]);
   // Criteria stay optional inside Advanced (the master writes them otherwise); within a row,
@@ -25,11 +25,12 @@ export default function CreateWork({ work, error, busy, setCreating, setBusy, se
     try {
       const filled = rows.map(row => ({ text: String(f.get(`criterion-${row}`) ?? '').trim(), proofs: split(f.get(`proof-${row}`)) })).filter(row => row.text.length || row.proofs.length);
       const criteria = filled.map((row, i) => ({ id: `AC-${i + 1}`, ...row }));
-      const created = await api('work', { title: f.get('title'), why: f.get('why'), simplest: f.get('simplest'), description: f.get('description'), hold: f.get('hold') === 'on' || undefined, criteria, dependencies: f.get('dependency') ? [f.get('dependency')] : [], exclusiveResources: split(f.get('exclusiveResources')), policy: { review: true, checks: split(f.get('checks')) } });
+      const created = await api('work', { title: f.get('title'), why: f.get('why'), simplest: f.get('simplest'), description: f.get('description'), hold: f.get('hold') === 'on' || undefined, criteria, dependencies: f.get('dependency') ? [f.get('dependency')] : [], exclusiveResources: split(f.get('exclusiveResources')), policy: { review: true, checks: split(f.get('checks')) }, ...(creatingGoal ? { goal: creatingGoal } : {}) });
       // GY-3723: open the new item before the refresh, so a failed read never leaves it filed but unopened; the next poll brings it.
       if (epoch !== sessionEpoch.current) return; setCreating(false); setSelected(created.id); await refresh(epoch);
     } catch (e) { if (epoch === sessionEpoch.current) setError((e as Error).message); } finally { if (epoch === sessionEpoch.current) setBusy(false); }
   }}>
+    {creatingGoal && <p className="muted">Filed under the goal: <strong>{creatingGoal}</strong></p>}
     <label>Title<input name="title" required maxLength={200} placeholder="What needs to change?"/></label>
     <label>Why it helps users<input name="why" required maxLength={300} placeholder="One sentence: who gets what"/></label>
     <label>Why it is the simplest thing that works<input name="simplest" required maxLength={300} placeholder="One sentence: what it leaves out"/></label>

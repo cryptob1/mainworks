@@ -28,7 +28,7 @@ import { setting } from './setting.js';
 import { findingLocation } from './review-cap.js';
 import { postReview, writeReviewBinding } from './review-post.js';
 import { defaultHeadlessExec, liveSessionHosts, startHeadlessSession, type HeadlessExec, type HeadlessSession } from './headless-session.js';
-import { liveRun } from './runner/registry.js';
+import { liveRun, whilePreparing } from './runner/registry.js';
 import type { FleetProbe } from './fleet.js';
 import { implementerIdentities, type Work } from './model.js';
 import { removeSessionCheckout, type FilesystemProbe } from './install/worktree-root.js';
@@ -164,7 +164,8 @@ export async function launchReview(root: string, work: Work, profileName: string
   if (reservation.replacedSession) await (dependencies.probe?.registry ? dependencies.probe.registry.end(reservation.replacedSession, 'replaced by master review: the reviewer session was not live') : endRegistrySessionById(config, reservation.replacedSession, 'replaced by master review: the reviewer session was not live')).catch(() => {});
   const release = () => updateReviewLedger(root, ledger => { ledger.reviews = ledger.reviews.filter(entry => entry.id !== id); }).catch(() => {});
 
-  try {
+  // GY-5512: until its run starts, the launch reads as a live session under its name (a product review builds and captures its head first).
+  try { return await whilePreparing(agentName, profile.kind ?? 'claude', async () => {
     await holdRepeatedLimitAccount(config, work, now().getTime(), { registry: dependencies.probe?.registry }, 'reviewer').catch((error: unknown) => {
       throw new Error(`${work.key}'s last reviewer sessions each ended on one account's limit notice, and the hold that keeps the next launch off it could not be placed: ${errorMessage(error)}`.slice(0, 500), { cause: error });
     });
@@ -432,7 +433,7 @@ export async function launchReview(root: string, work: Work, profileName: string
         account: on.current.account ? { environment: on.current.account.name, kind: on.current.account.kind, quota: on.current.health?.quota ?? null, skipped: on.current.skipped } : null,
         recorded: 'the request is recorded; master status reconciles the verdict and closes the session' };
     });
-  } catch (error) { await release(); throw error; }
+  }); } catch (error) { await release(); throw error; }
 }
 
 export interface ControlPlaneLaunchInput { reviewer: string; head: string; baseTip: string; tokenHash: string; expiresAt: string; postMerge: boolean; product?: boolean; mainSha?: string; changedAssertions?: ChangedAssertion[] }
