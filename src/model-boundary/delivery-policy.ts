@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { deliveryModes, deploymentAdapters } from '../model/delivery-policy.js';
-import { projectDeliveryShape } from './project-applications.js';
+import { integrationBranchName, projectDeliveryShape } from './project-applications.js';
 import { applicationProblems } from '../model/project-applications.js';
 /** One classified check: its name, the command that runs it when one is known, and why it sits where it does. */
 export const gateCheckSchema = z.object({
@@ -31,6 +31,12 @@ export const mergeGateSchema = z.object({
 
 const cron = z.string().trim().regex(/^\S+(?: \S+){4}$/, 'candidateSchedule is a five-field cron expression, or null for on-demand candidates only');
 
+/** Per-branch deploy target (GY-5368): command run when that branch advances, with an optional live/preview URL. */
+export const branchDeployTargetSchema = z.object({
+  command: z.string().trim().min(1).max(1000),
+  url: z.string().trim().url().max(500).refine(url => /^https?:/.test(url), 'A branch deploy URL is an http or https URL').nullable().optional(),
+}).strict();
+
 export const deliveryPolicySchema = z.object({
   mode: z.enum(deliveryModes),
   mergeGate: mergeGateSchema,
@@ -43,10 +49,12 @@ export const deliveryPolicySchema = z.object({
     const { project: _, ...rest } = deploy as Record<string, unknown>;
     return rest.adapter === 'railway' ? { ...rest, adapter: 'command' } : rest;
   }, z.object({
-    adapter: z.enum(deploymentAdapters),
+    adapter: z.enum(deploymentAdapters).default('command'),
     /** Command adapter only: the command that deploys $GRAPHYARD_CANDIDATE_SHA to UAT, and to production. Never guessed. */
     uat: z.string().trim().min(1).max(1000).nullable().default(null),
     production: z.string().trim().min(1).max(1000).nullable().default(null),
+    /** GY-5368: per-branch deploy targets (branch name → { command, url? }), run when each branch advances. */
+    branches: z.record(integrationBranchName, branchDeployTargetSchema).optional(),
   }).strict()),
   ...projectDeliveryShape,
 }).strict().superRefine((policy, context) => {
