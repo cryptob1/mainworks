@@ -249,17 +249,17 @@ test('integration:gate-revert-trial-runs-failing-check — a revert whose trial 
 });
 
 test('integration:gate-revert-trial-runs-failing-check — two culprits for one check: the first revert\'s trial still fails the check, so nothing lands until the gate reverts both and their trial passes', { timeout: 120_000 }, async t => {
-  // Both landings break smoke: it fails everywhere but on verified's tree.
+  // Both landings break smoke: it fails everywhere but on verified's tree. GY-5583: the e2e bisect tries GY-2, which touches web/, before GY-1.
   const w = await revertWorld(t, 'revert-two-culprits', { smokeFailsAt: commit => treeOf(w, commit) === treeOf(w, w.verified) ? null : homeStep });
 
   const outcome = await runGate(w.ports, w.record);
   assert.equal(outcome.outcome, 'reverted', `both culprits are reverted: ${JSON.stringify(outcome)}`);
-  assert.equal(outcome.outcome === 'reverted' && outcome.culprit, 'GY-1, GY-2', 'the outcome names both');
+  assert.equal(outcome.outcome === 'reverted' && outcome.culprit, 'GY-2, GY-1', 'the outcome names both');
   const main = outcome.outcome === 'reverted' ? landedOn(w, outcome, 2) : '';
   assert.equal(treeOf(w, main), treeOf(w, w.verified), 'main is back at the verified tree');
-  assert.deepEqual(git(w.yard.origin, 'log', '--format=%s', `${w.tip}..main`).split('\n'), ['Revert "Merge GY-2: large change"', 'Revert "Merge GY-1: small"'], 'one revert commit per culprit, newest first');
-  assert.deepEqual(w.record.reverts?.map(entry => entry.item), ['GY-1', 'GY-2'], 'both are on the record');
-  assert.deepEqual(w.revertObs.items.map(entry => entry.key), ['GY-1', 'GY-2'], 'the first culprit, then both');
+  assert.deepEqual(git(w.yard.origin, 'log', '--format=%s', `${w.tip}..main`).split('\n'), ['Revert "Merge GY-1: small"', 'Revert "Merge GY-2: large change"'], 'one revert commit per culprit, in the order the gate named them');
+  assert.deepEqual(w.record.reverts?.map(entry => entry.item), ['GY-2', 'GY-1'], 'both are on the record');
+  assert.deepEqual(w.revertObs.items.map(entry => entry.key), ['GY-2', 'GY-1'], 'the web/ culprit first, then both');
   assert.ok(w.revertObs.items.every(entry => entry.type === 'chore' && entry.boundOnly && sameProofs(entry.proofs, [smoke])), `each trial ran the failing check alone: ${JSON.stringify(w.revertObs.items)}`);
   assert.deepEqual(w.revertObs.e2eRuns, [[smoke], [smoke]], 'each revert trial ran the failing check');
   assert.equal(w.revertObs.builds, 2, 'each revert trial ran the build');

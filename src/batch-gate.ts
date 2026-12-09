@@ -3,7 +3,7 @@
 // .mainworks/main-gate.json; failing checks are re-run once (passes file flakes; open flaky items
 // exempt without rerun, and spare smoke its rerun, GY-4950), every failing check is probed on the verified
 // commit (GY-5071: core and bound cases too — a fail there is a known-red / base break that never holds
-// Builders), and tip-only confirmed failures bisect by halving prefixes and revert the culprit
+// Builders), and tip-only confirmed failures bisect by halving prefixes (GY-5583: a failing test the dependency map links to one landing names it outright; an e2e case bisects over web/ or browser-tests/ landings when any) and revert the culprit
 // (preferring a forward fix on newest main, GY-4337; GY-4900: smoke is judged by its failing step against
 // the verified commit and never excused as flaky). A revert that times out keeps its culprit: the next run
 // on a tip that still holds that merge starts with the revert (GY-5284). A loop restart adopts the in-flight batch as cut (GY-3135).
@@ -521,20 +521,19 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
       const pendingReverts: OwnedLanding[] = [];
       // GY-5284: the kept culprit is reverted as the bisect named it; without one the bisect finds it here.
       let remaining = introduced ? owned.slice(owned.indexOf(introduced)) : owned, mapped: OwnedLanding | undefined;
-      // GY-5583: a failing test whose dependency map links exactly one landing names it without a bisect; a failing e2e case bisects over the landings touching web/ or browser-tests/ when any do.
+      // GY-5583: a failing test whose dependency map links exactly one landing names it without a bisect; a failing e2e case bisects over the landings touching web/ or browser-tests/ while any are left.
       const touching = async (match: (file: string) => boolean) => {
-        const found: OwnedLanding[] = [];
-        for (const landing of remaining) if ((await ports.files(landing.before, landing.sha)).some(match)) found.push(landing);
+        const found = new Set<string>();
+        for (const landing of remaining) if ((await ports.files(landing.before, landing.sha)).some(match)) found.add(landing.sha);
         return found;
       };
+      let web = new Set<string>();
       if (!named && check.startsWith('test:') && ports.testScope) {
         const scope = await ports.testScope(tip, check.slice(5)), linked = await touching(file => scope.has(file));
-        if (linked.length === 1) mapped = linked[0];
-      } else if (!named && id) {
-        const web = await touching(file => file.startsWith('web/') || file.startsWith('browser-tests/'));
-        if (web.length) remaining = web;
-      }
-      let culprit = (named && owned.find(landing => landing.sha === named.sha)) || mapped || await bisect(remaining, alreadyReverted, tip, false);
+        if (linked.size === 1) mapped = remaining.find(landing => linked.has(landing.sha));
+      } else if (!named && id) web = await touching(file => file.startsWith('web/') || file.startsWith('browser-tests/'));
+      const narrow = (candidates: readonly OwnedLanding[]) => { const touched = candidates.filter(landing => web.has(landing.sha)); return touched.length ? touched : candidates; };
+      let culprit = (named && owned.find(landing => landing.sha === named.sha)) || mapped || await bisect(narrow(remaining), alreadyReverted, tip, false);
       // GY-5058: a check the revert's trial fails that also fails on the verified commit never holds the revert; it is filed once as known red.
       const reportKnownRed = async (failing: readonly string[], output: string) => {
         await probe(failing);
@@ -570,7 +569,7 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
           if (check !== smokeProof && !(await verifiedPasses(check))) return hold(`${short(tip)} fails ${check} on the verified commit too and its revert proved nothing`);
           pendingReverts.push(culprit);
           remaining = remaining.filter(landing => landing.sha !== culprit!.sha);
-          culprit = await bisect(remaining, [...alreadyReverted, ...pendingReverts], revertedOut.revertSha ?? tip, true);
+          culprit = await bisect(narrow(remaining), [...alreadyReverted, ...pendingReverts], revertedOut.revertSha ?? tip, true);
           if (!culprit) {
             if (check === smokeProof) return smokeHold(' with every culprit reverted');
             await exemptFlaky(check, `The batch gate's check ${check} failed on ${short(tip)} and still failed with its culprit reverted, while no prefix of the reverted tip failed. The batch gate exempts it; make it deterministic.`);
