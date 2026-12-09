@@ -74,25 +74,40 @@ test('integration:caretaker-filings — the loop records where each caretaker fa
   assert.equal(after, 5, 'a refused record stores nothing: the four records and the backdated row are all');
 });
 
-test('unit:caretaker-filings-list — the Caretaker count always opens the list: each filed fault with its Mainworks item and no backlog line for a local item, a refused one with its reason and no key, five rows and Show N more, and one line with none', () => {
-  const markup = (filings: unknown) => renderToStaticMarkup(createElement(MainTopBar, { view: 'work', setView: () => {}, status: { repository: 'owner/project', caretakerFilings: filings },
-    selected: null, features: {}, work: [], observedAt: 0, connected: true } as unknown as Parameters<typeof MainTopBar>[0]));
+test('unit:caretaker-filings-list — the Caretaker count always opens the list in two labelled parts: each filed fault with its Mainworks item and no backlog line for a local item, a refused one with its reason and no key, five rows and Show N more; with none filed it says so; before the first status it says the faults were not read yet', () => {
+  const bar = (status: unknown, connected = true, work: unknown[] = []) => renderToStaticMarkup(createElement(MainTopBar, { view: 'work', setView: () => {}, status, selected: null, features: {}, work, observedAt: 0, connected } as unknown as Parameters<typeof MainTopBar>[0]));
+  const markup = (filings: unknown) => bar({ repository: 'owner/project', caretakerFilings: filings });
   const rows = (html: string) => html.match(/<li(?:\s[^>]*)?>[\s\S]*?<\/li>/g) ?? [];
+  /** What the opened list holds, alone. */
+  const panel = (html: string) => /<div class="caretaker-faults-panel">([\s\S]*?)<\/div><\/details>/.exec(html)![1]!;
 
-  // With no fault at all the quiet count is still the list's disclosure, and the list says so.
+  // With no fault at all the quiet count is still the list's disclosure: the filed part stands under its heading and says none was filed.
   const quiet = markup([]);
   assert.match(quiet, /<details class="caretaker-faults"><summary class="caretaker-count">Caretaker ✓ 0 min ago<\/summary>/);
-  assert.match(quiet, /<p class="caretaker-filings-none">No faults filed in 24 h<\/p>/);
-  assert.doesNotMatch(quiet, /<ul aria-label="Caretaker faults">/);
+  assert.equal(panel(quiet), '<h3 class="caretaker-panel-heading">Filed to Mainworks · 24 h</h3><p class="caretaker-panel-line">None filed to Mainworks in 24 h</p>');
+  assert.doesNotMatch(quiet, /<ul aria-label="Caretaker faults">/, 'with nothing open here there is no second part');
   // A status from before the record existed reads the same.
-  assert.match(markup(undefined), /No faults filed in 24 h/);
-  assert.match(markup(null), /No faults filed in 24 h/);
-  assert.doesNotMatch(quiet, /<h3/, 'with nothing at all the one line needs no heading');
-  // Under open faults with none filed, the empty part is left out: the open faults stand under their own heading alone.
-  const open = renderToStaticMarkup(createElement(MainTopBar, { view: 'work', setView: () => {}, status: { repository: 'owner/project', caretakerFilings: [], caretaker: { faults: [{ summary: 'Builder stalled', view: 'lead' }] } },
-    selected: null, features: {}, work: [], observedAt: 0, connected: true } as unknown as Parameters<typeof MainTopBar>[0]));
-  assert.match(open, /<div class="caretaker-faults-panel"><h3 class="caretaker-panel-heading">Open here<\/h3><ul aria-label="Caretaker faults">/);
-  assert.doesNotMatch(open, /No faults filed|None reported|Faults reported/, 'no empty part above the open faults contradicts the count');
+  assert.match(markup(undefined), /None filed to Mainworks in 24 h/);
+  assert.match(markup(null), /None filed to Mainworks in 24 h/);
+  // Under an open fault with none filed, both parts stand under their own headings, and the empty filed part says only what is true:
+  // none was filed to Mainworks — never that there are no faults over the fault listed below it.
+  const open = bar({ repository: 'owner/project', caretakerFilings: [], caretaker: { faults: [{ summary: 'Builder stalled', view: 'lead' }] } });
+  assert.match(panel(open), /^<h3 class="caretaker-panel-heading">Filed to Mainworks · 24 h<\/h3><p class="caretaker-panel-line">None filed to Mainworks in 24 h<\/p><h3 class="caretaker-panel-heading">Open here<\/h3><ul aria-label="Caretaker faults"><li><a href="#lead">Builder stalled/);
+  assert.doesNotMatch(open, /No faults/, 'no line above the open faults says there are none');
+
+  // Before the first status is read — offline, or still checking — nothing is known about the faults: the pill counts none, not even the
+  // Lead's blocked items the board already lists, carries no all-clear and no verdict in its title, and the list it opens says the faults
+  // were not read yet: no heading, no empty-state line.
+  for (const connected of [false, true]) {
+    const unread = bar(undefined, connected, [{ id: 'w1', key: 'GY-9', title: 'Stuck on a token', stage: 'build', blocker: 'The host is away' }]);
+    assert.match(unread, new RegExp(`<details class="caretaker-faults"><summary class="caretaker-count">${connected ? '<span class="caretaker-label">Caretaker: </span>checking…' : 'Reconnecting…'}</summary>`));
+    assert.equal(panel(unread), '<p class="caretaker-panel-line">Faults not read yet</p>');
+    assert.doesNotMatch(unread, /None filed|No faults|Caretaker ✓|\d+ faults|found no faults/, 'nothing about the faults is claimed before a status was read');
+    assert.match(unread, /title="Waiting for the first health report"/);
+  }
+  // Once the status answers, the Lead's blocked items are faults the pill counts, as before.
+  const read = bar({ repository: 'owner/project' }, true, [{ id: 'w1', key: 'GY-9', title: 'Stuck on a token', stage: 'build', blocker: 'The host is away' }]);
+  assert.match(read, /<summary class="caretaker-count"><span class="caretaker-dot" aria-hidden="true"><\/span><span class="caretaker-label">Caretaker: <\/span>1 fault · 0 min ago<\/summary>/);
 
   const seven = [
     { faultKey: 'f7', title: 'Seventh fault', key: null, href: null, reason: '403 Operator permission required', at: '2026-12-08T20:00:00.000Z' },
@@ -101,7 +116,7 @@ test('unit:caretaker-filings-list — the Caretaker count always opens the list:
   ];
   const html = markup(seven), shown = rows(html);
   assert.equal(shown.length, 5, 'five rows over five filings');
-  assert.match(html, /<h3 class="caretaker-panel-heading">Faults reported · 24 h<\/h3><ul class="caretaker-filings" aria-label="Faults reported · 24 h">/, 'the list is named for every row it holds: filed to Mainworks, filed here or refused');
+  assert.match(html, /<h3 class="caretaker-panel-heading">Filed to Mainworks · 24 h<\/h3><ul class="caretaker-filings" aria-label="Filed to Mainworks · 24 h">/, 'the filed part is named for what it holds: the faults the Caretaker filed to Mainworks');
   assert.doesNotMatch(html, /Fault 1</, 'the oldest filing waits behind the count');
   assert.match(html, /<button type="button" class="text-button" aria-expanded="false">Show 2 more<\/button>/);
   // A refused filing: its reason in one line, and no key at all — no link in its row.

@@ -22,8 +22,10 @@ import { pillFits, rowReadsWhole } from './status-pill';
 // zero week line; the sidebar foot reads Live and the signed-in name and role, never an id or an
 // update time; and Delivery is a Settings tab — at 1280 and 390 px. GY-5437: at 390 px, with 12 and then 128
 // real dashboard faults reported, the pill reads 'Caretaker: N faults · 0 min ago' whole on one line.
-// GY-5436: the Caretaker count opens the faults the Caretaker filed in the last 24 h — each the fault, the
-// Mainworks item it was filed as and that it is not in this project's backlog, or why it was not filed.
+// GY-5436: the Caretaker count opens its list in two labelled parts. 'Filed to Mainworks · 24 h' lists the faults the Caretaker
+// filed in the last 24 h — each the fault, the Mainworks item it was filed as and that it is not in this project's backlog, or
+// why it was not filed — and says 'None filed to Mainworks in 24 h' with none. Before the first status is read, the list says
+// 'Faults not read yet' and no empty-state line.
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } }).trim();
 const principalId = 'owner-principal-7';
@@ -135,8 +137,9 @@ for (const width of [1280, 390]) {
 // the control plane keeps where it went. The list names each fault, the Mainworks item it was filed as (a link to it) and
 // that it is not in this project's backlog, its key opening that item on Mainworks; over five rows it keeps five and an
 // expanding count; a filing Mainworks refused, or could not be reached for, says why in one line with no key; a filing that
-// lands while the list is open appears without a reload; with none, the list says so. On Mainworks's own install the item is
-// this project's: its row opens it here and the list folds away.
+// lands while the list is open appears without a reload; with none, the list says so; before the first status is read, with
+// every status read failing, the list says the faults were not read yet. On Mainworks's own install the item is this project's:
+// its row opens it here and the list folds away.
 /** One Mainworks fault as the caretaker's `caretaker fault` command leaves it. */
 type Fault = Extract<CaretakerRequest, { command: 'fault' }>;
 const fault = (n: number): Fault => ({ command: 'fault', title: `Claude launcher loops on the folder trust prompt ${n}`, description: `Every Builder run ${n} stops at the folder trust prompt.` });
@@ -159,7 +162,7 @@ async function serve(root: string, config: MasterConfig, ...requests: CaretakerR
 }
 
 for (const width of [1280, 390]) {
-  test(`e2e:dashboard-header-plain — GY-5436: the Caretaker count opens the faults the Caretaker filed in the last 24 h, filed or refused, without a reload at ${width}px`, async ({ page, context }) => {
+  test(`e2e:dashboard-header-plain — GY-5436: the Caretaker count opens the faults the Caretaker filed in the last 24 h under their heading, filed or refused, without a reload; says none was filed with none; and says the faults were not read before the first status, at ${width}px`, async ({ page, context }) => {
     test.setTimeout(120_000);
     await page.setViewportSize({ width, height: 900 });
     // The checkout's declaration says how a head is served for an e2e proof, as a real one does: a fault filed carries one.
@@ -175,18 +178,37 @@ for (const width of [1280, 390]) {
     type Filed = { key: string; reportedBy?: string; title: string };
     const items = (plane: string, token: string) => fetch(`${plane}/api/work`, { headers: { Authorization: `Bearer ${token}` } }).then(response => response.json() as Promise<Filed[]>);
     try {
+      // GY-5436 AC-2: before the first status is read — here offline, every status read failing — nothing is known about the faults.
+      // The pill reads no count and no all-clear, and the list it opens says the faults were not read yet: no heading, no empty-state line.
+      let statusUnread = true;
+      await page.route('**/api/status', route => statusUnread ? route.abort('connectionrefused') : route.fallback());
       await openWork(page, url);
       const pill = page.locator('header.main-top-bar .caretaker-pill'), count = pill.locator('summary.caretaker-count');
       const panel = pill.locator('.caretaker-faults-panel');
-      const list = page.getByRole('list', { name: 'Faults reported · 24 h', exact: true }), rows = list.getByRole('listitem');
-      await expect(count, 'with no fault the count is the quiet pill, and still opens its list').toHaveText(/Caretaker ✓ \d+ min ago/);
+      const filedPart = 'Filed to Mainworks · 24 h';
+      const list = page.getByRole('list', { name: filedPart, exact: true }), rows = list.getByRole('listitem');
+      await expect(count, 'offline before the first status, the pill reads no count and no all-clear').toHaveText('Reconnecting…', { timeout: 15_000 });
+      await count.click();
+      await expect(panel).toHaveText('Faults not read yet');
+      await expect(panel.getByRole('heading')).toHaveCount(0);
+      await expect(panel.getByRole('list')).toHaveCount(0);
+      await rowReadsWhole(panel.locator('.caretaker-panel-line'), width);
+      // The status answers on a later poll, the list still open: it fills in where it stands, under its heading, with no click and no reload.
+      await page.evaluate(() => { (window as unknown as { kept: boolean }).kept = true; });
+      statusUnread = false;
+      await expect(count, 'once the first status is read the pill reports it').toHaveText(/Caretaker ✓ \d+ min ago/, { timeout: 15_000 });
+      await expect(panel).toHaveText(new RegExp(`^${filedPart}\\s*None filed to Mainworks in 24 h$`));
+      await expect(panel.getByRole('heading')).toHaveText([filedPart]);
+      expect(await page.evaluate(() => (window as unknown as { kept?: boolean }).kept), 'the page was not reloaded').toBe(true);
+      await count.click();
+      await expect(panel).toBeHidden();
 
-      // No fault was filed in 24 h: the list opens, and says so.
+      // No fault was filed in 24 h and none is open here: the list opens, and the filed part says so under its heading.
       await count.click();
       await expect(panel).toBeVisible();
-      await expect(panel).toContainText('No faults filed in 24 h');
+      await expect(panel.locator('.caretaker-panel-line')).toHaveText('None filed to Mainworks in 24 h');
       await expect(rows).toHaveCount(0);
-      await expect(panel.getByRole('heading'), 'with nothing at all the one line stands alone').toHaveCount(0);
+      await expect(panel.getByRole('heading'), 'with nothing open here the filed part stands alone').toHaveText([filedPart]);
       await count.click();
       await expect(panel).toBeHidden();
 
@@ -201,8 +223,8 @@ for (const width of [1280, 390]) {
       // Open again: the list arrived by the live poll with five rows and the expanding count, over the six filings made.
       await count.click();
       await expect(rows, 'over five filings the list keeps five rows').toHaveCount(5, { timeout: 15_000 });
-      await expect(panel).not.toContainText('No faults filed in 24 h');
-      await expect(panel.getByRole('heading', { name: 'Faults reported · 24 h', exact: true }), 'the filings sit under their own plain heading').toBeVisible();
+      await expect(panel).not.toContainText('None filed to Mainworks in 24 h');
+      await expect(panel.getByRole('heading', { name: filedPart, exact: true }), 'the filings sit under their own plain heading').toBeVisible();
       await expect(rows.filter({ hasText: fault(1).title }), 'the oldest filing waits behind the count').toHaveCount(0);
       await expect(rows.first(), 'the newest filing leads').toContainText(fault(6).title);
       await checkBuilderList(panel, 'li', 6);
