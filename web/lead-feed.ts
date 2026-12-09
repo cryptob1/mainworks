@@ -42,6 +42,11 @@ const leadFeedLimit = 80;
 const iso = (value: string) => { const at = Date.parse(value); return Number.isFinite(at) ? at : null; };
 const text = (value: unknown) => typeof value === 'string' ? value : null;
 const number = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value : null;
+/**
+ * GY-5478: the words of a typed line. A bracketed paste frames the text the pane received; the server has kept the words
+ * alone since GY-3602, but rows recorded before that hold the markers' text, and they are not what the person said.
+ */
+export const typedWords = (line: string) => line.replace(/\x1b\[[0-9;?]*[A-Za-z~]/g, '').replace(/\[(?:200|201)~/g, '');
 
 /** The ledger kinds that read as the Lead's decisions; every other row is not a reply. */
 const decisionKinds = ['priority', 'hold', 'rework', 'unblock', 'requirements', 'message'] as const;
@@ -133,7 +138,7 @@ export function repairFrom(row: LedgerRow): FeedRepair | null {
  */
 export function leadFeed(input: { typed: readonly TypedLine[]; requests: readonly HumanRequestRow[]; ledger: readonly LedgerRow[]; registry?: readonly RegistryRow[]; incidents?: readonly FeedIncident[]; work: readonly Work[] }): LeadEntry[] {
   const entries: LeadEntry[] = [];
-  for (const line of input.typed) { const at = iso(line.at); if (at !== null && line.text.trim()) entries.push({ kind: 'message', at, who: line.who, text: line.text, ...(line.mark ? { mark: line.mark } : {}) }); }
+  for (const line of input.typed) { const at = iso(line.at), words = typedWords(line.text); if (at !== null && words.trim()) entries.push({ kind: 'message', at, who: line.who, text: words, ...(line.mark ? { mark: line.mark } : {}) }); }
   for (const row of input.ledger) {
     const decision = decisionFrom(row, input.work);
     if (decision) { entries.push(decision); continue; }

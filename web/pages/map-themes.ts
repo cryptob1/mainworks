@@ -114,7 +114,7 @@ export const mapTheme = (key: MapTheme): MapThemeTokens => mapThemes[key];
 export function mapThemeStyle(key: MapTheme): CSSProperties {
   const theme = mapTheme(key);
   return {
-    '--map-sky': theme.sky, '--map-ground': theme.ground, '--map-pad': theme.pad, '--map-road': theme.road, '--map-road-inferred': theme.roadInferred,
+    '--map-sky': theme.sky, '--map-ground': theme.ground, '--map-pad': theme.pad,
     '--map-wall': theme.walls[0], '--map-wall-side': theme.walls[1], '--map-footprint': theme.footprint, '--map-crate': sceneColours.crate[0], '--map-line': theme.line,
     '--map-glass': theme.hud.glass, '--map-edge': theme.hud.edge, '--map-accent': theme.hud.accent, '--map-on-accent': theme.hud.onAccent, '--map-ink': theme.hud.ink,
   } as CSSProperties;
