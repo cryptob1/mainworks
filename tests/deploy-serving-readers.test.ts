@@ -24,7 +24,7 @@ test('unit:deploy-serving-readers — every reader is declared in deploy-serving
     assert.match(moved, declaration(name), `deploy-serving.ts declares ${name}`);
     assert.doesNotMatch(watch, declaration(name), `deploy-watch.ts no longer declares ${name}`);
   }
-  for (const name of Object.keys(serving)) assert.equal(deployWatch[name], serving[name], `${name} is one function under both import paths, so its caches are shared`);
+  for (const name of Object.keys(serving)) assert.equal((deployWatch as Record<string, unknown>)[name], (serving as Record<string, unknown>)[name], `${name} is one function under both import paths, so its caches are shared`);
 });
 
 test('integration:deploy-serving-readers — a real deploy pass leaves the records the readers report through deploy-serving.ts: the served tip behind main, main\'s declaration, the toplevel, and the health endpoint while it answers', async () => {
@@ -87,6 +87,7 @@ test('integration:deploy-serving-readers — a real deploy pass leaves the recor
     assert.deepEqual(await serving.readMainAndPending(root, 'main', base, failing), { main: null, pending: null });
     assert.equal(await serving.liveRelease(root, base, main, [done(main)], failing), null);
     assert.deepEqual(await serving.managedDeploy(repository, 'main', root, failing), { repository, configured: true, tip: base, at, main: null, pending: null });
-    await assert.rejects(serving.configJsonAt(failing, main), /git died/);
+    assert.equal(await serving.configJsonAt(failing, main), declaration(), "a commit's declaration is read once, so a later git failure cannot change it");
+    await assert.rejects(serving.configJsonAt(failing, 'c'.repeat(40)), /git died/);
   } finally { await close(); }
 });

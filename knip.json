@@ -37,7 +37,8 @@
     "src/model/registry-sessions.ts": ["exports"], // supersededByRequest: the in-memory registry fakes in four tests rely on it.
     "src/runner/registry.ts": ["exports"], // clearRuns: resets the run registry between tests.
     "src/server/flow.ts": ["exports"], // forgetFlow: resets the once-a-minute flow cache between tests.
-    "src/store/locked-read.ts": ["exports"] // boundLockedCache: tests eviction without filling the real 20,000-entry cache.
+    "src/store/locked-read.ts": ["exports"], // boundLockedCache: tests eviction without filling the real 20,000-entry cache.
+    "src/deploy-watch.ts": ["types"] // GY-5416: ManagedDeploy and LiveRelease, the readers' return types, re-exported from deploy-serving.ts for callers that name them.
   },
   "ignoreBinaries": ["flock", "tailscale", "mise", "bwrap", "sha256sum", "rg", "opencode", "codex", "ffmpeg", "uv"],
   "ignoreDependencies": ["esbuild", "playwright", "@xterm/xterm"]
