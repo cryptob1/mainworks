@@ -1,5 +1,4 @@
 import type { GateRecord } from './batch-gate.js';
-import type { ScenarioRun } from './model/test-cases.js';
 
 type Queryable = { query: (text: string, values?: unknown[]) => Promise<{ rows: any[] }> };
 
@@ -8,7 +7,8 @@ type Queryable = { query: (text: string, values?: unknown[]) => Promise<{ rows: 
  * Trial is the merge trial's run of the candidate (and any other trusted run of a candidate), Main
  * the batch gate on main, Served a `mainworks e2e run` against the release this install serves, and
  * Nightly the daily full run of the catalog on the verified commit. Every cell comes from a record
- * the control plane already keeps: the run ledger, and the batch gate's record in the checkout.
+ * the control plane already keeps: the run ledger's index (test-runs.ts), and the batch gate's record
+ * in the checkout.
  */
 export const matrixColumns = ['trial', 'main', 'served', 'nightly'] as const;
 export type MatrixColumn = typeof matrixColumns[number];
@@ -23,22 +23,6 @@ export type CaseMatrix = Partial<Record<MatrixColumn, MatrixCell>>;
 
 /** The case's category: its first tag, 'other' when untagged. */
 export const caseCategory = (tags: readonly string[] | undefined) => tags?.[0] ?? 'other';
-
-/** The newest Trial and Served run of every case, withdrawn runs left out. A UAT run of a release candidate is neither. */
-export async function placedRuns(db: Queryable, withdrawn: string[]): Promise<Map<string, CaseMatrix>> {
-  const rows = (await db.query(`SELECT DISTINCT ON (scenario, place) scenario, place, document FROM (
-      SELECT seq, scenario, document, CASE WHEN document->'run'->>'kind' <> 'e2e' THEN 'trial' WHEN document->>'environment' NOT IN ('uat', 'batch-gate') THEN 'served' END AS place
-      FROM scenario_runs WHERE NOT (COALESCE(document->>'evidenceId', '') = ANY($1::text[]))) runs
-    WHERE place IS NOT NULL ORDER BY scenario, place, seq DESC`, [withdrawn])).rows as { scenario: string; place: 'trial' | 'served'; document: ScenarioRun & { e2e?: { failingStep: { name: string; reason: string } | null } } }[];
-  const matrix = new Map<string, CaseMatrix>();
-  for (const { scenario, place, document: run } of rows) {
-    const link = run.run.url ? { url: run.run.url } : run.workId ? { item: run.workId, key: run.workKey } : null;
-    const step = run.e2e?.failingStep;
-    (matrix.get(scenario) ?? matrix.set(scenario, {}).get(scenario)!)[place] = { result: run.result, at: run.at, link,
-      detail: step ? `${step.name}: ${step.reason}` : run.environment ? `on ${run.environment}` : null };
-  }
-  return matrix;
-}
 
 /** The Main and Nightly cells of one case, from the batch gate's record; none without a gate. */
 export function gateCells(gate: GateRecord | null, id: string, ranNightly: boolean, items: ReadonlyMap<string, string>): CaseMatrix {

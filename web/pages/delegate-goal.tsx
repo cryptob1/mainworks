@@ -23,10 +23,10 @@ export default function DelegateGoal({ busy, setBusy, setDelegating, setView, ap
       await api('work', { title: draft!.outcome, goal: draft!.outcome, priority: draft!.priority, why: draft!.criterion,
         simplest: 'The Lead plans the smallest change that meets the success criterion.',
         criteria: [], dependencies: [], policy: { review: true, checks: ['test', 'typecheck'] } });
-      if (epoch !== sessionEpoch.current) return; close(); setView('goals'); await refresh(epoch);
+      if (epoch !== sessionEpoch.current) return; close(); setView('milestones'); await refresh(epoch);
     } catch (e) { if (epoch === sessionEpoch.current) setError((e as Error).message); } finally { if (epoch === sessionEpoch.current) setBusy(false); }
   };
-  return <Dialog onClose={close}><section className="modal" role="dialog" aria-modal="true" aria-label="Delegate goal"><button className="close" aria-label="Close form" onClick={close}>×</button><h2>Delegate goal</h2>
+  return <Dialog onClose={close}><section className="modal" role="dialog" aria-modal="true" aria-label="Delegate milestone"><button className="close" aria-label="Close form" onClick={close}>×</button><h2>Delegate milestone</h2>
     {!preview || !draft ? <form onSubmit={e => { e.preventDefault(); const f = new FormData(e.currentTarget); setError(''); setDraft({ outcome: String(f.get('outcome')).trim(), criterion: String(f.get('criterion')).trim(), priority: Number(f.get('priority')) }); setPreview(true); }}>
       <label>Outcome<input name="outcome" required maxLength={120} defaultValue={draft?.outcome} placeholder="What should be true for users?"/></label>
       <label>Success criterion<textarea name="criterion" required maxLength={300} rows={3} defaultValue={draft?.criterion} placeholder="How we know it worked"/></label>
