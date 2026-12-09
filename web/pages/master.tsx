@@ -170,9 +170,9 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
   const refreshTyped = () => { void api('typed-input').then(body => setTyped(body.typed ?? []), () => {}); };
   const read = () => {
     refreshTyped();
-    // GY-5574: the Lead machine's load against its cores over 6 and 24 hours, from the flow numbers.
+    // GY-5574: the Lead machine's load against its cores over 6 and 24 hours, from the flow numbers. GY-5585: a report without a window reads as none (the page never faults on it).
     void flowReport(api).then(flow => {
-      setLoad({ '6h': flow['6h'].leadLoad, '24h': flow['24h'].leadLoad });
+      setLoad({ '6h': flow['6h']?.leadLoad, '24h': flow['24h']?.leadLoad });
       setFixes((['6h', '24h'] as const).flatMap(window => reactiveSplitText(flow[window]) ?? []));
     }, () => {});
     // `view=rows` answers with the bare event array (src/events-history.ts), not an envelope.
