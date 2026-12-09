@@ -242,6 +242,12 @@ export const sharedBuildStep = (detail: string | null | undefined): string | nul
   /^(the (?:(?:build|install) step .+?|node application's `[^`]+`)) failed(?:\s*\([^)]*\))?:/i.exec(detail?.trim() ?? '')?.[1]?.trim() ?? null;
 export const sharedBuildKey = (step: string) => `diagnostic:build:${createHash('sha256').update(step).digest('hex').slice(0, 12)}`;
 export const sharedAssertionKey = (assertion: string) => `diagnostic:assertion:${createHash('sha256').update(assertion).digest('hex').slice(0, 12)}`;
+/** GY-5594: the test a failing check is a copy of, whatever it reported: `test:tests/X-pinned-pinned.test.ts`, `test:tests/e2e-X-pinned.test.ts`, `test:tests/test-browser-tests-X-spec-ts-pinned.test.ts` and `e2e:X` are all `X`; null for any other check. */
+export const checkBase = (check: string): string | null => {
+  const name = check.startsWith('test:tests/') ? check.slice('test:tests/'.length).replace(/\.test\.ts$/, '').replace(/-spec-ts$/, '') : check.startsWith('e2e:') ? check.slice(4) : null;
+  return name?.replace(/^(?:e2e-|test-browser-tests-)/, '').replace(/(-pinned)+$/, '') || null;
+};
+export const sharedTestKey = (base: string) => `diagnostic:test:${base}`;
 
 /** Merges flakes of concurrent gate and diagnostics writers so neither drops the other's flakes (GY-5101). */
 export function mergeFlakes(latest: readonly ReleaseFlake[] | undefined, mine: readonly ReleaseFlake[] | undefined): ReleaseFlake[] | undefined {
@@ -657,7 +663,7 @@ export function gateSummary(record: GateRecord | null, gateSmoke?: { enabled: bo
     } : null,
     diagnosticFailures: Object.entries(record.diagnosticFailures ?? {}).map(([check, failure]) => {
       const cause = failure.detail ? hostCause(failure.detail) : null, step = sharedBuildStep(failure.detail);
-      return { check, ...failure, item: record.filed?.[`diagnostic:${check}`]?.item ?? (step ? record.filed?.[sharedBuildKey(step)]?.item ?? null : null) ?? (failure.detail ? record.filed?.[sharedAssertionKey(failure.detail)]?.item ?? null : null) ?? (cause ? record.filed?.[`host-cause:${cause.key}`]?.item ?? null : null) };
+      return { check, ...failure, item: (failure.filedKey ? record.filed?.[failure.filedKey]?.item ?? null : null) ?? record.filed?.[`diagnostic:${check}`]?.item ?? (step ? record.filed?.[sharedBuildKey(step)]?.item ?? null : null) ?? (failure.detail ? record.filed?.[sharedAssertionKey(failure.detail)]?.item ?? null : null) ?? (cause ? record.filed?.[`host-cause:${cause.key}`]?.item ?? null : null) };
     }),
     notes: record.notes ?? [],
     knownFlaky: Object.entries(record.flaky ?? {}).map(([item, failures]) => ({ item, check: failures.at(-1)!.check, failures: failures.length, lastTip: short(failures.at(-1)!.tip) })),
