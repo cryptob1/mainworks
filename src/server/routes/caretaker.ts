@@ -80,6 +80,45 @@ export async function caretakerFaults(db: { query: (text: string, values?: unkno
   return [...faults.values()];
 }
 
+/**
+ * GY-5436: a Mainworks fault the caretaker asked the loop to file (`caretaker fault TITLE DESCRIPTION`), and where it
+ * went — the item the upstream install (or this one, when it manages Mainworks) filed it as, with the address that opens
+ * it, or why it was not filed. The loop records each attempt through POST /api/caretaker/filings as one `caretaker.filing`
+ * row; `/api/status` carries the newest record of each fault for a day, for the Caretaker list.
+ */
+export const caretakerFilingKind = 'caretaker.filing';
+/** How long a filed fault stays on the Caretaker list. */
+export const caretakerFilingWindowMs = 24 * 60 * 60_000;
+export const caretakerFilingSchema = z.object({
+  faultKey: z.string().trim().min(1).max(200),
+  title: z.string().trim().min(1).max(200),
+  /** The item it was filed as; null when it was not filed. */
+  key: z.string().regex(/^[A-Z][A-Z0-9]*-[A-Z0-9]+$/).nullable(),
+  /** Where that item opens: its address on this install (`#GY-N`) or on the upstream one; null when there is none. */
+  href: z.string().trim().min(1).max(1000).nullable(),
+  /** Why it was not filed, in one line; null once it is. */
+  reason: z.string().trim().min(1).max(300).nullable(),
+}).strict();
+export type CaretakerFilingInput = z.infer<typeof caretakerFilingSchema>;
+/** One fault as `/api/status` lists it: the loop's record, and when it was last made. */
+export interface CaretakerFiling extends CaretakerFilingInput {
+  at: string;
+}
+
+/**
+ * Each fault the caretaker asked to file in the last day, newest record first and each fault once: `/api/status` carries
+ * it as `caretakerFilings`, for the Caretaker list.
+ */
+export async function caretakerFilings(db: { query: (text: string, values?: unknown[]) => Promise<{ rows: any[] }> }, now = Date.now()): Promise<CaretakerFiling[]> {
+  const rows = (await db.query(`SELECT payload, created_at FROM events WHERE kind = $1 AND created_at > $2 ORDER BY created_at DESC, seq DESC LIMIT 1000`, [caretakerFilingKind, new Date(now - caretakerFilingWindowMs)])).rows;
+  const filings = new Map<string, CaretakerFiling>();
+  for (const row of rows) {
+    const filing = row.payload as CaretakerFiling;
+    if (!filings.has(filing.faultKey)) filings.set(filing.faultKey, { ...filing, at: new Date(row.created_at).toISOString() });
+  }
+  return [...filings.values()];
+}
+
 // Each line says what kind it is: checked, fixed, filed or needs the owner.
 const report = z.object({ lines: z.array(z.string().trim().max(300).regex(/^(checked|fixed|filed|needs the owner):\s*\S/i, 'Start each line with checked:, fixed:, filed: or needs the owner:')).min(1).max(12) }).strict();
 const dispatchRefusal = z.object({ work: z.string().trim().min(1).max(200), profile: z.string().trim().min(1).max(200), reason: z.string().trim().min(1).max(1000) }).strict();
@@ -113,5 +152,14 @@ export const caretakerRoutes = defineRoutes('caretaker', [
     const row = (await context.services.engine.store.pool.query(`INSERT INTO events(work_id,actor,kind,payload) VALUES(NULL,$1,$2,$3) RETURNING seq, created_at`,
       [context.actor.id, caretakerFaultKind, JSON.stringify(payload)])).rows[0];
     return { id: Number(row.seq), faultKey: payload.faultKey, at: new Date(row.created_at).toISOString() };
+  } },
+  // GY-5436: the loop records where each caretaker fault went, for the Caretaker list. Only the loop and the operator write it.
+  { method: 'POST', path: '/api/caretaker/filings', async handle(context) {
+    const { actor, services } = context;
+    demand(actor.role === 'coordinator' || actor.role === 'admin', 'Only the loop records where a caretaker fault was filed', 403);
+    const filing = caretakerFilingSchema.parse(await parseJson(context, 4_000));
+    const row = (await services.engine.store.pool.query(`INSERT INTO events(work_id,actor,kind,payload) VALUES(NULL,$1,$2,$3) RETURNING seq, created_at`,
+      [actor.id, caretakerFilingKind, JSON.stringify(filing)])).rows[0];
+    return { id: Number(row.seq), at: new Date(row.created_at).toISOString() };
   } },
 ]);

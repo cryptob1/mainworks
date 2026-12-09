@@ -4,7 +4,7 @@ import { planAsRows } from './helpers/postgres.js';
 import { useTestStore } from './helpers/test-store.js';
 import type { Store } from '../src/store.js';
 import { flowAttemptsSql, flowLedgerSql, readFlow } from '../src/server/flow.js';
-import { api, apiOk } from './helpers/api.js';
+import { api, apiOk, measuredFlow } from './helpers/api.js';
 
 // GY-3763: the flow numbers were one of the heaviest reads on the install they measure. They are now
 // computed by one job at most once a minute over the last 7 days' rows, read by a range on insertion
@@ -69,11 +69,15 @@ test('integration:flow-numbers-computed-once-a-minute — one job reads the 7-da
   assert.ok(ms < 2000, `the flow computation took ${Math.round(ms)} ms`);
   assert.ok(flow['7d'].trials > 0);
 
-  // Readers: ten at once start one computation; the next read within the minute starts none and is served the same result with its age.
+  // Readers: ten at once start one computation and none of them waits for it (GY-5456); once it has landed, the reads within the minute start none and are served the same result with its age.
   const original = store.pool.query.bind(store.pool);
   let computations = 0;
   (store.pool as any).query = (...args: any[]) => { if (args[0] === flowLedgerSql) computations++; return (original as any)(...args); };
   try {
+    const first = await Promise.all(Array.from({ length: 10 }, () => get('flow')));
+    assert.deepEqual([...new Set(first.map(answer => answer.measured))], [false], 'no read waited for the computation');
+    await measuredFlow(url, adminToken);
+    assert.equal(computations, 1, 'ten readers started one computation');
     const answers = await Promise.all(Array.from({ length: 10 }, () => get('flow')));
     assert.equal(computations, 1);
     assert.equal(new Set(answers.map(answer => answer.asOf)).size, 1);

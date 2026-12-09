@@ -116,7 +116,7 @@ export async function startReviewServe(input: {
 
 /** GY-3580, GY-3963: the fixed declared addresses a product review's command binds now, each with the promise of its release. */
 const fixedServes = new Map<string, Promise<void>>();
-/** A product review whose head binds a fixed declared port another review is serving on: a wait, never a counted refusal. */
+/** A product review whose head binds a fixed declared port another review is serving on, or that finds every heavy-job slot taken (GY-5517): a wait, never a counted refusal. */
 export class ServeTurnTakenError extends Error {}
 /** Per declared serve URL, the run starting with the declared port also probed; a later start waits only for that, so it never mistakes that run's answer for its own. */
 const discovering = new Map<string, Promise<unknown>>();
