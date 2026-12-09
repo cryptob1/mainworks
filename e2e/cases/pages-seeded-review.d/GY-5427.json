@@ -1,0 +1,6 @@
+{
+  "kind": "command",
+  "name": "a seeded milestone whose review predates its outcome shows that outcome and never says Met; one reviewed after its outcome stays delivered (GY-5427)",
+  "run": "npm run test:browser -- browser-tests/seeded/GY-5427.spec.ts",
+  "timeoutSeconds": 300
+}
