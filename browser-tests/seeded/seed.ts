@@ -54,13 +54,13 @@ export const delivery = { mode: 'rapid', previews: 'local', candidateMaxChanges:
 
 // GY-5421: the Lead's own history — an older decision under the plan review — and the operator's newest
 // line, long enough to wrap past a phone's feed, so the latest update is never a slice of the chat.
-export const operatorLine = 'Before the checkout goal moves again, check the payment provider webhook signing keys, re-run the release check, and tell me which stalled items need code changes and which need configurations';
+export const operatorLine = 'Before the checkout milestone moves again, check the payment provider webhook signing keys, re-run the release check, and tell me which stalled items need code changes and which need configurations';
 export const leadTyped = { typed: [{ who: 'operator', at: iso(-2 * 60_000), text: operatorLine }] };
 export const itemId = (title: string) => (boardWork() as { id: string; title: string }[]).find(item => item.title === title)!.id;
 
 export const seededPlanReview = {
   at: iso(-45 * 60_000),
-  cause: `Goal "Ship checkout" has 2 open item(s) and none could move since ${iso(-90 * 60_000)}: each is held, blocked or waits on an unfinished item. Review the plan: unblock, split, reorder or drop items so the goal moves.`,
+  cause: `Milestone "Ship checkout" has 2 open item(s) and none could move since ${iso(-90 * 60_000)}: each is held, blocked or waits on an unfinished item. Review the plan: unblock, split, reorder or drop items so the milestone moves.`,
 };
 
 // GY-5422: where the plan review's summary lays out: its box and scroll size, the line boxes of its whole text, and those of its last
