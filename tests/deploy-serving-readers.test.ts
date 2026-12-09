@@ -44,6 +44,7 @@ test('integration:deploy-serving-readers — a real deploy pass leaves the recor
     const base = git(root, 'rev-parse', 'HEAD');
     writeFileSync(join(root, 'README.md'), 'one more\n');
     git(root, 'commit', '-qam', 'one more');
+    git(root, 'commit', '-q', '--allow-empty', '-m', 'and another');
     const main = git(root, 'rev-parse', 'HEAD');
     const runner = gitRunnerFor(root);
     const read = async (args: readonly string[]) => git(root, ...args);
@@ -64,9 +65,9 @@ test('integration:deploy-serving-readers — a real deploy pass leaves the recor
     // One real deploy pass writes this repository's deploy record at the base commit.
     assert.equal(await deployOnce(deployWatch.deployRecordPath(root), deployPorts(base, ''), () => {}, repository), 'deployed');
     const at = deployWatch.readDeployRecord(deployWatch.deployRecordPath(root))!.at;
-    assert.deepEqual(await serving.managedDeploy(repository, 'main', root, runner), { repository, configured: true, tip: base, at, main, pending: 1 });
+    assert.deepEqual(await serving.managedDeploy(repository, 'main', root, runner), { repository, configured: true, tip: base, at, main, pending: 2 });
     const after = await serving.servingReport(root, repository, 'main', read);
-    assert.deepEqual([after.unconfigured, after.commit, after.deployedAt, after.atMain, after.pending, after.failedDeploy, after.serve], [false, base, at, false, 1, null, null]);
+    assert.deepEqual([after.unconfigured, after.commit, after.deployedAt, after.atMain, after.pending, after.failedDeploy, after.serve], [false, base, at, false, 2, null, null]);
     assert.deepEqual(after.onboarding, onboarding);
     assert.deepEqual(await serving.liveRelease(root, base, main, [done(main)], read), { commit: base, waiting: ['GY-9'] }, 'the deploy record names the live commit while no endpoint does');
 
