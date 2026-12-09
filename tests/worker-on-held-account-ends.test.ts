@@ -33,16 +33,16 @@ useTestStore('worker-on-held-account-ends', { leaseSeconds: 40_000, repository, 
 
 test('unit:sre-fault-pinned — a Builder session whose account turns exhausted is ended at once and its lease released, while one on a healthy account runs on', async () => {
   const minute = 60_000;
-  const claim = async (worker: Principal, title: string, pane: string) => {
+  const claim = async (worker: Principal, title: string, pane: string, run: string) => {
     const filed = await ok(operator, 'POST', 'work', { why: 'w', simplest: 's', title, type: 'chore', criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:sre-fault-pinned', 'e2e:fixture'] }] }) as Work;
     await ok(operator, 'POST', `work/${filed.id}/ready`, {});
     const claimed = await ok(worker, 'POST', `work/${filed.id}/claim`, {}) as Work;
     await ok(worker, 'POST', `work/${filed.id}/workspace`, { epoch: claimed.epoch, host: 'loop-host', path: `/srv/worktrees/${filed.key.toLowerCase()}-1`, branch: `graphyard/${filed.key.toLowerCase()}-1` });
-    await ok(worker, 'POST', `work/${filed.id}/session`, { id: `${worker.id}:1`, kind: 'implementation', principal: worker.id, epoch: claimed.epoch, runtime: 'opencode', host: 'loop-host', pane, subject: `${filed.key}: ${title}`, state: 'running' });
+    await ok(worker, 'POST', `work/${filed.id}/session`, { id: `${worker.id}:1`, kind: 'implementation', principal: worker.id, epoch: claimed.epoch, runtime: 'opencode', host: 'loop-host', pane, subject: `${filed.key}: ${title}`, state: 'running', transcript: `run:${run}` });
     return reload(filed.id);
   };
-  const spent = await claim(workerA, 'Runs on an account that ran out of quota', 'pane-spent');
-  const healthy = await claim(workerB, 'Runs on a healthy account', 'pane-healthy');
+  const spent = await claim(workerA, 'Runs on an account that ran out of quota', 'pane-spent', '00000000-0000-4000-8000-00000000000a');
+  const healthy = await claim(workerB, 'Runs on a healthy account', 'pane-healthy', '00000000-0000-4000-8000-00000000000b');
   const startedAt = Date.parse(spent.sessions!.find(session => session.id === `${workerA.id}:1`)!.startedAt);
   const clockNow = startedAt + 3 * minute;
 
@@ -78,7 +78,7 @@ test('unit:sre-fault-pinned — a Builder session whose account turns exhausted 
     closeSession: pane => { closed.push(pane); },
     recordSession: async (target, handle) => { await ok(coordinator, 'POST', `work/${target.id}/session`, handle); },
     worktreeState: () => ({ head: '0000000', dirty: null }),
-    workerRunRecord: session => ({ account: session.principal === workerA.id ? 'opencode-a' : 'opencode-b', calledCli: true }),
+    workerRunRecord: session => ({ account: session.transcript?.endsWith('a') ? 'opencode-a' : 'opencode-b', calledCli: true }),
     endAttemptBound: async (target, session, why, stoppedBy) => {
       stops.push({ key: target.key, why });
       await ok(coordinator, 'POST', `work/${target.id}/capacity`, {
