@@ -5,6 +5,8 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { checkAccountLive, accountCheckIntervalMs, fleetRoleHealth, nextLiveCheck, selectFleetSession, type FleetProbe } from '../src/fleet.js';
 import { parseProbeFailure } from '../src/model/account-quota.js';
+import { parseResetTime } from '../src/model/capacity.js';
+import { detectRuntimeExhaustion } from '../src/master/runtime-prompt.js';
 import { proposedRuntimes } from '../src/model/registry.js';
 import { registryDocFixture, memoryRegistry } from './helpers/registry-fixture.js';
 import { loopConfig } from './helpers/loop-fixture.js';
@@ -72,6 +74,12 @@ test('unit:agy-quota-notice-holds-until-reset — agy\'s RESOURCE_EXHAUSTED enve
   const quota = () => current().accounts.find(account => account.name === 'agy')!.quota;
   // The probe's failure, read on its own: the envelope's sentence, and the wait it names from the check's clock.
   assert.deepEqual(parseProbeFailure(agyQuotaEnvelope, checkedAt), { reason: agyNotice, resetsAt, apiError: null });
+  // A wait reads the same compact or spaced, and a word that merely starts like a unit is no wait.
+  assert.equal(parseResetTime('Resets in 101h 10m 44s.', checkedAt), resetsAt);
+  assert.equal(parseResetTime('Your plan renews in 3months.', checkedAt), null);
+  // The status is a notice in agy's envelope alone: a session's own prose about it is still work.
+  for (const prose of ['RESOURCE_EXHAUSTED is now read as a limit notice; the probe parser and its tests are updated.', 'Done: handled the RESOURCE_EXHAUSTED (code 429) envelope in the probe parser.'])
+    assert.equal(detectRuntimeExhaustion(`● Update(src/model/account-quota.ts)\n  ⎿ ${prose}\n`, 'agy', checkedAt), null, prose);
   // The scheduled check's own path: agy's print-mode answer, read by its smoke test, through the probe seam.
   const spent = writeStubAgy(bin, 'agy-spent', agyQuotaEnvelope);
   let probes = 0;
