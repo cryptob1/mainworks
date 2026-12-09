@@ -29,7 +29,7 @@
     "src/daemon/cycle-merge-writer.ts": ["exports"], // mergeWriterIdle: the idle writer state about 48 test files start from.
     "src/install/transport.ts": ["exports"], // fakeTransport: the install tests' stand-in for SSH to a host.
     "src/master/runtimes.ts": ["exports"], // opencodeAuthList, opencodeModels: the real opencode probes tests inject in place of the runner's null probe.
-    "src/merge-writer/executor.ts": ["exports"], // clearBaseTipCheckCache: resets the module cache between tests reusing one base tip.
+    "src/merge-writer/executor.ts": ["exports"], // GY-5408: assertionsByFile, crashedProcessLine, firstFailingAssertion, supersededIntentReason and unmovedTipReason, re-exported from failure-reasons.ts, where the merge-writer tests import them through executor.ts; mergeCandidateHold and clearBaseTipCheckCache, tested directly.
     "src/merge-writer/failure-reasons.ts": ["exports"], // GY-5408: baseFailureReason, moved from executor.ts, where the merge and stall tests import it through executor.ts.
     "src/merge-writer/trial.ts": ["exports"], // recordedTests: the merge record's bound on failed files, tested directly.
     "src/merge-writer/trial-environment.ts": ["exports"], // trialConfinement: the trial sandbox wrapper, tested directly and used by the hard-math benchmark.
