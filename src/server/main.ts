@@ -15,6 +15,7 @@ import { pruneReceipts, receiptPruneIntervalMs } from '../store/receipts.js';
 import { compactLedger, configuredLedgerRetentionMs, ledgerCompactionIntervalMs, vacuumEvents } from '../store/compaction.js';
 import { largestEventKindsIntervalMs, measureLargestEventKinds } from '../store/event-kind-sizes.js';
 import { processControlPlaneJob } from './control-plane-observation.js';
+import { measureFlowAtStart } from './routes/status.js';
 import { setting } from '../setting.js';
 
 /** Overrides for tests that start the process entry in-process; the deployment reads PORT and HOST. */
@@ -97,6 +98,8 @@ export async function main(options: MainOptions = {}) {
     observing = startObservationWorkers(engine, capacity.concurrency);
     // GY-5346: the events vacuum and ledger compaction run beside the tick too; as tick steps they held it for a minute after a deploy.
     housekeeping = startLedgerHousekeeping(store.pool);
+    // GY-5456: the flow report's first computation starts with the server, so the first read after a restart finds it sooner; a read never waits for it (src/server/flow.ts).
+    measureFlowAtStart(services);
     console.log(`Observation workers: ${observing?.concurrency ?? 0} (database pool ${capacity.poolMax})`);
   };
   const [handle] = http.listeners('request') as ((req: IncomingMessage, res: ServerResponse) => void)[];
