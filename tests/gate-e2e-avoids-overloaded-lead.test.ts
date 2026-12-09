@@ -21,7 +21,7 @@ before(async () => {
   const home = await temporaryDirectory('gy-5542-config');
   await mkdir(dirname(hostsFile(home)), { recursive: true });
   await writeFile(hostsFile(home), JSON.stringify([{ target: 'gy-compute@a' }]));
-  restoreEnv = patchEnv({ MAINWORKS_CONFIG_HOME: home, GRAPHYARD_CONFIG_HOME: home });
+  restoreEnv = patchEnv({ MAINWORKS_CONFIG_HOME: home });
   // Each case's one step names a browser spec, as the repository's smoke and page cases do.
   fixture = await trialE2eHosts('gy-5542-gate-lead', { a: null }, (_port, ranLog) => Object.fromEntries(proofs.map(id => id.slice(4)).map(id =>
     [`e2e/cases/${id}.json`, recordingCase(id, ranLog, {}, `${recordWhere(id)} ${ranLog} browser-tests/seeded`)])));

@@ -44,7 +44,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     const reviewedGoal = 'Quiet releases', reviewedOutcome = 'A release that fails says so on the Releases page.';
     const reviewed = {
       ...anchor, id: '00000000-0000-4000-9500-000000000002', key: 'GY-9502', title: reviewedGoal, goal: reviewedGoal, why: reviewedOutcome, whyAt: undefined,
-      goalReview: { goal: reviewedGoal, state: 'delivered', at: iso(-2 * 60 * minute), items: ['GY-9502'], screenshots: [], shortfalls: [] },
+      goalReview: { goal: reviewedGoal, state: 'delivered', at: iso(-20 * minute), items: ['GY-9502'], screenshots: [], shortfalls: [], evidence: { reading: '0 failed releases unsaid', at: iso(-20 * minute) } },
     };
     const all = [...boardWork(), anchor, reviewed];
     const counts = dashboardCounts(all, NOW, new Date(NOW).setHours(0, 0, 0, 0));
