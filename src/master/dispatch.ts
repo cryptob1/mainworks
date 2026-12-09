@@ -28,7 +28,7 @@ import { launcherCoordinatorRoot, preservePartialWork, prepareConfinedGitPaths, 
 import { continuable, defaultHeadlessExec, HeadlessConfigurationError, liveSessionHosts, runSessionId, startHeadlessWorker, type HeadlessExec, type HeadlessWorker } from '../headless-session.js';
 import { clearContainedStepFailure, postContainedStepFailure } from '../contained-failure-client.js';
 import { attachContainedStep, containedStepOf, type ContainedStepInput } from '../model/contained-step.js';
-import { hostLoadLine, loadRefusal, loadWaitText, overCores, remoteRuntimes, remoteSessionHost, sourceCommit } from '../remote-session.js';
+import { hostLoadLine, loadRefusal, loadWaitText, overCores, remoteSessionHost, sourceCommit } from '../remote-session.js';
 import { coolSessionHost, remoteLaunchCooldownMs } from '../hosts.js';
 import { checkLoginHomeRemote, createLoginHomeClient, defaultLoginHomeUrl, extractRefusedLoginHome, isLoginHomeRefusalError, isLoginUnavailableError, isLoginUnavailableMessage, LoginHomeRefusedError, LoginUnavailableError } from '../login-home.js';
 import { setting } from '../setting.js';
@@ -231,10 +231,10 @@ export async function dispatchWork(root: string, work: Work, profile: WorkerProf
       const step = containedStepOf(error);
       if (step) lastContainedStep = step;
       await chosen.release?.(`worker launch for ${work.key} failed: ${failureText(error).slice(0, 300)}`);
-      if (loadRefusal(error) && chosen.account && !remoteRuntimes.includes(launch.kind ?? '') && !localOnlyAccounts.includes(chosen.account.name)) {
+      if (loadRefusal(error) && chosen.account && !localOnlyAccounts.includes(chosen.account.name)) {
         lastLoadError = error;
         localOnlyAccounts.push(chosen.account.name);
-        if (continuing) { fresh = `${continuing.account} runs on the Lead only while it has no load headroom`; continuing = null; }
+        if (continuing) { fresh = `${continuing.account} has no machine with load headroom`; continuing = null; }
         continue;
       }
       if (isLoginUnavailableError(error)) {
