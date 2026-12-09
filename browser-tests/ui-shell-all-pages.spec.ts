@@ -88,7 +88,8 @@ for (const data of ['seeded', 'empty'] as const) for (const viewport of [{ width
         await expect(facts.first(), `${route} shows its primary fact`).toBeVisible(settled);
         // Operator automation is listed only once it is configured, which this plane is not.
         if (route === 'automation') await expect(page.locator('main [data-setting="automation"]'), 'unconfigured automation is not listed').toHaveCount(0);
-        else if (settingRoutes.includes(route)) await expect(page.locator(`main [data-setting="${route}"][open] .settings-body`), `${route} unfolds its Settings row`).toBeVisible(settled);
+        // GY-5362: a tab of one setting (Costs, Accounts) shows its page at once, with no row to unfold.
+        else if (settingRoutes.includes(route)) await expect(page.locator(`main [data-setting="${route}"][open] .settings-body, main .settings-body[data-setting="${route}"]`), `${route} unfolds its Settings row, or shows its page at once`).toBeVisible(settled);
         // A Settings row's own page reads under the Settings fact: each finishes.
         for (const item of await facts.all()) await expect(item, `${route} finishes reading`).not.toHaveText(/…$/, settled);
         // GY-4958: #product is the Lead's Product tab; its brief reads under the Lead's fact.

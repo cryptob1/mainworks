@@ -52,7 +52,6 @@ async function visit(page: Page, first = false) {
     await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Overview(\s+\d+)?$/ }).click();
   } else await page.reload();
   await expect(page).toHaveURL(/#overview$/);
-  await page.locator('.overview-more summary').click();
   await page.getByRole('button', { name: 'Activity since last visit' }).click();
   await expect(page.getByRole('region', { name: 'Since you last looked' })).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
 }

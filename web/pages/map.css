@@ -113,7 +113,7 @@
   .map-panel::before{content:none}
   .map-minimap{width:170px}
 }
-/* GY-5335: on a phone the scene ends above the fixed version label and bottom bar (76 px, as .main's padding, and a 4 px gap):
+/* GY-5335: on a phone the scene ends above the bottom bar (76 px, as .main's padding, and a 4 px gap):
    it takes the screen left below where it starts (--scene-top, set by the page), so its bottom edge and the Production depot stay in view;
    a smaller minimap leaves the base and the line's board their room. GY-5554: the board wraps its stations into rows
    no wider than the room beside the minimap, so it always finds a place over the 3D base. GY-5568: not in the 2D view, whose

@@ -51,8 +51,6 @@ const marker: Record<string, { symbol: string; word: string; tone: string }> = {
 };
 /** A sentence without its pull request mention: the plate names no pull request (GY-3392). */
 const withoutPr = (sentence: string) => sentence.replace(/\s*(?:of|on|in)?\s*PR #\d+/g, '').replace(/\s+—/, ' —');
-/** The first sentence, capped: the plain meaning on one line; the whole text stays in the tooltip and in the details. */
-const oneLine = (text: string) => { const first = text.split(/(?<=[.;:])\s/)[0]; return first.length > 90 ? `${first.slice(0, 88).replace(/\s+\S*$/, '')}…` : first; };
 
 const previewWords: Record<ItemPreviewState, string> = { starting: 'Starting', running: 'Running', failed: 'Failed', cleaned: 'Cleaned up' };
 const productWords: Record<string, string> = { approved: 'Approved', 'changes-requested': 'Changes requested', rejected: 'Rejected', 'could-not-run': 'Could not run' };
@@ -390,7 +388,8 @@ export default function WorkDetails({ item, work, status, board, token, observed
         {(item.warnings ?? []).map(warning => <p className="amber" key={warning}>{warning}</p>)}
         {item.criteria.map(ac => { const own = proofs.filter(p => p.criterion === ac.id); const met = own.length > 0 && own.every(p => p.status === 'passed');
           return <div className={`criterion ${met ? 'criterion-met' : 'criterion-pending'}`} key={ac.id}>
-            <details className="criterion-full"><summary><span className="criterion-mark" title={met ? 'Met' : 'Pending'}>{met ? '✓' : '○'}</span> <span className="criterion-line"><span className="mono">{ac.id}</span> · <span className="criterion-text" title={ac.text}>{oneLine(ac.text)}</span></span></summary><p>{ac.text}</p></details>
+            {/* GY-5362: a flat checklist; each criterion reads whole, with no fold to open. */}
+            <p className="criterion-full"><span className="criterion-mark" title={met ? 'Met' : 'Pending'}>{met ? '✓' : '○'}</span> <span className="criterion-line"><span className="mono">{ac.id}</span> · <span className="criterion-text">{ac.text}</span></span></p>
             <ul className="proof-markers">{own.map(p => <li key={p.proof} className={`marker-${marker[p.status]?.tone ?? 'pending'}`}>{marker[p.status]?.symbol ?? '○'} <Term term="proof">{p.proof}</Term> {marker[p.status]?.word ?? p.status}{p.stands ? ` · ${p.stands}` : ''}</li>)}</ul></div>; })}</section>
     </section>
     <section className="panel" aria-label="Review and gates"><h2>Review and gates <small>{!item.policy.review ? 'review not required' : review}</small></h2>

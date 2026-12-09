@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { NOW, boardApi } from './ui-board';
-import { openSignedIn } from './signed-in';
+import { openPlace, openSignedIn } from './signed-in';
 import { openSetting, settingOf } from './settings-row';
 
 // GY-3560: Settings and the Product brief read plainly: no config instructions, no
@@ -23,7 +23,7 @@ async function open(page: Page) {
 
 const tabs = (page: Page) => page.getByRole('navigation', { name: 'Pages in this section' });
 async function openTab(page: Page, place: string, tab: string, heading: string) {
-  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: new RegExp(`^${place}(\\s+\\d+)?$`) }).click();
+  await openPlace(page, place);
   if (place === 'Settings') await openSetting(page, settingOf[tab]!);
   else await tabs(page).getByRole('button', { name: tab, exact: true }).click();
   await expect(page.getByRole('main').getByRole('heading', { name: heading, level: 1 })).toBeVisible();

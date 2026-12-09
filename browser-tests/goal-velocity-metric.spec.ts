@@ -59,7 +59,7 @@ async function seeder(engine: Engine, now: number) {
   };
 }
 
-/** Whether `selector` is the first thing in the main area: nothing laid out in the page flow starts above it. */
+/** Whether `selector` is the first thing in the main area under the page's heading (GY-5362: Overview opens on its heading): nothing else laid out in the page flow starts above it. */
 const firstInMain = (selector: string) => {
   const block = document.querySelector(selector);
   if (!block) return false;
@@ -67,7 +67,7 @@ const firstInMain = (selector: string) => {
   const fixed = (node: Element | null): boolean => !!node && (getComputedStyle(node).position === 'fixed' || fixed(node.parentElement));
   return [...document.querySelectorAll('main.main *')].every(element => {
     const box = element.getBoundingClientRect();
-    return element.contains(block) || block.contains(element) || !box.height || fixed(element) || box.top >= top - 0.5;
+    return element.contains(block) || block.contains(element) || !box.height || fixed(element) || box.top >= top - 0.5 || !!element.closest('.page-heading') || !!element.querySelector('.page-heading');
   });
 };
 /** The smallest font size of the figures `selector` matches, and the largest of any other visible text on the page. */
@@ -105,7 +105,7 @@ for (const width of [390, 1140, 1280, 1440]) {
       const figure = page.locator('header.main-top-bar .goal-pace-line');
       const noSideScroll = () => expect(page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).resolves.toBe(true);
 
-      // While the flow loads the block says so, first in the main area, instead of showing nothing.
+      // While the flow loads the block says so, first under the heading, instead of showing nothing.
       await expect(block).toHaveText('Reading milestone merges…', { timeout: 20_000 });
       expect(await page.evaluate(firstInMain, '[data-velocity]')).toBe(true);
       release(); flowRead = 'pass';
@@ -167,7 +167,6 @@ for (const width of [390, 1140, 1280, 1440]) {
       await noSideScroll();
       await expectStripFits(page, width);
       // Merges an hour sits further down, under Details.
-      await page.locator('.overview-more summary').click();
       await page.getByRole('button', { name: 'Incidents and health' }).click();
       const throughput = page.locator('[data-kpi="throughput"]');
       await expect(throughput).toContainText('merges an hour');

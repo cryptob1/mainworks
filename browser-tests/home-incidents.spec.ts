@@ -59,7 +59,6 @@ test('e2e:home-incidents — the status line and both incident cards at 1280 and
   await expect(page).toHaveURL(/#overview$/);
   await expect(page.getByRole('heading', { name: 'Overview', exact: true, level: 1 })).toBeVisible();
   await expect(page.locator('[data-status-line]')).toHaveCount(0);
-  await page.locator('.overview-more summary').click();
   await page.getByRole('button', { name: 'Incidents and health' }).click();
   for (const width of [1280, 390]) await homeAt(page, width);
 });

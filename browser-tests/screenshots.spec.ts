@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
 import { NOW } from './ui-board';
-import { openSignedIn, signIn } from './signed-in';
+import { openPlace, openSignedIn, signIn } from './signed-in';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { openSetting } from './settings-row';
 
@@ -36,7 +36,7 @@ async function open(page: Page) {
   return retiredReads;
 }
 async function nav(page: Page, entry: string, _phone: boolean) {
-  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: new RegExp(`^${entry}(\\s+\\d+)?$`) }).click();
+  await openPlace(page, entry);
 }
 
 for (const viewport of viewports) test(`every page is captured at ${viewport.name} width`, async ({ page }) => {
@@ -66,8 +66,10 @@ for (const viewport of viewports) test(`every page is captured at ${viewport.nam
   };
   // Every top-bar place this session may open, and every page under it, as the dashboard lists them.
   await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings', exact: true })).toBeVisible();
-  const entries = (await page.getByRole('navigation', { name: 'Main' }).getByRole('link').allTextContents()).map(t => t.replace(/\s+\d+$/, '').trim());
+  // GY-5362: a phone's bottom bar shows five; Delivery and Map open from the account menu there.
+  const entries = (await page.locator('nav.main-nav [data-nav]').allTextContents()).map(t => t.replace(/\s+\d+$/, '').trim());
   expect(entries).toEqual(['Overview', 'Work', 'Milestones', 'Delivery', 'Map', 'Lead', 'Settings']);
+  await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link')).toHaveCount(phone ? 5 : 7);
   for (const entry of entries) {
     await nav(page, entry, phone);
     // GY-4959: Settings shows each of its tabs.

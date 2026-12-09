@@ -106,7 +106,6 @@ test('e2e:first-time-panel-shows-for-new-manager — the checklist with its exac
   state.work = [];
   await page.goto('/#home');
   await page.reload();
-  await page.locator('.overview-more summary').click();
   await page.getByRole('button', { name: 'Onboarding', exact: true }).click();
   await expect(page.locator('[data-first-run-step]')).toBeVisible({ timeout: 15_000 });
   await expect(panel(page)).toHaveCount(0);

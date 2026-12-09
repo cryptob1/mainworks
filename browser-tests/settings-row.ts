@@ -11,7 +11,9 @@ export async function openSetting(page: Page, id: string) {
   const settings = page.getByRole('region', { name: 'Settings', exact: true });
   if (!await settings.count()) await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Settings$/ }).click();
   await settings.getByRole('tab', { name: tabOf[id], exact: true }).click();
+  // GY-5362: a tab of one setting shows its page at once, with no row to open.
   const row = settings.locator(`details.settings-row[data-setting="${id}"]`);
+  if (!await row.count()) { await expect(settings.locator(`[data-setting="${id}"]`)).toBeVisible(); return; }
   if (await row.getAttribute('open') === null) await row.locator('summary').click();
   await expect(row).toHaveAttribute('open', '');
 }
