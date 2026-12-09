@@ -27,6 +27,9 @@ import { formatAge, statusDuration } from '../../src/model/duration';
 import { historyLabel, overlapLine, whatIsLeft, type LeftGroup } from '../item-page';
 import { plainStatus, statusSince } from '../../src/model/plain-status';
 import { mergeQueuePositions, queuedSentence } from '../../src/model/actionless';
+import { relandHolds } from '../../src/model/board';
+import { relandHoldText } from '../../src/model/merge-queue';
+import HoldReason from '../components/hold-reason';
 import { stageLabel, serveView } from '../../src/model/plain-stage';
 import { groupWithin, nextActor, releasedAt, timedGroups, type Group } from '../groups';
 import { workState } from '../../src/model/work-state';
@@ -208,7 +211,7 @@ export function PreviewPanel({ preview }: { preview: ItemPreview }) {
  * provider, next action, agent requests, evidence — is in one collapsed "Technical details" section
  * under Details, and policy changes are in the admin Edit menu.
  */
-export default function WorkDetails({ item, work, status, token, observedAt, jobs, events, busy, editingRequirements, setEditingRequirements, action, api, refresh, setSelected, setView, sessionEpoch, signOut }: Dashboard & { item: Work }) {
+export default function WorkDetails({ item, work, status, board, token, observedAt, jobs, events, busy, editingRequirements, setEditingRequirements, action, api, refresh, setSelected, setView, sessionEpoch, signOut }: Dashboard & { item: Work }) {
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   const plain = plainStatus(item, now);
   // The recorded blocker is written once, under Blocker as recorded (GY-1739): any other line that
@@ -244,17 +247,20 @@ export default function WorkDetails({ item, work, status, token, observedAt, job
   const group = groupWithin(item, work, now, status?.humanOnly, release);
   const liveWaiting = typeof status?.live?.commit === 'string' && Array.isArray(status.live.waiting) ? new Set<string>(status.live.waiting) : null;
   const live = group === 'shipped' && (liveWaiting ? !liveWaiting.has(item.key) : releasedAt(item, release) !== null);
-  const state = workState(item, group, now, { live, queued: mergeQueuePositions(work, now).has(item.id) });
+  // GY-5459: the board names the reverted delivery this item waits for, when it holds it out of the merge queue.
+  const state = workState(item, group, now, { live, queued: mergeQueuePositions(work, now).has(item.id), held: relandHolds(board).get(item.id) });
   const badgeGroup: Group | null = state.blocked ? 'blocked' : group === 'blocked' ? 'moving' : group;
   const steps = prSteps(item, now, release, serve);
   const waitingInBlockedGroup = group === 'blocked' && !state.blocked && plain.tone !== 'stuck' && (state.label === 'Waiting for review' || state.label === 'Queued for testing');
-  const actor = nextActor(item, waitingInBlockedGroup ? 'moving' : group, now, release, work);
+  // A hold behind a reverted dependency is nobody's to clear: the re-land merges, and the loop does the rest.
+  const actor = state.held ? { who: 'Nobody yet', does: relandHoldText(state.held) } : nextActor(item, waitingInBlockedGroup ? 'moving' : group, now, release, work);
   // Work closed without merging has no state: no bar, nothing left, nobody acting (`prSteps`).
   const closed = isClosed(item);
   // The state sentence, in plain words and without the pull request: the plate names none (GY-3392).
   // A parked request says what it is about once; its card below carries the ask (GY-1408), so neither line restates it.
   const queued = group === 'moving' ? mergeQueuePositions(work, now).get(item.id) : undefined;
-  const stateSentence = group === 'needs-you' && item.humanRequest ? `Waiting on your decision about ${humanDecisionLabel[item.humanRequest.kind]}.`
+  const stateSentence = state.held ? relandHoldText(state.held)
+    : group === 'needs-you' && item.humanRequest ? `Waiting on your decision about ${humanDecisionLabel[item.humanRequest.kind]}.`
     : item.hold && item.ready && actor.who === 'Nobody yet' ? actor.does
     // GY-3987: moving work says what is happening; the state word sits beside the title already.
     : group === 'moving' ? `${(queued ? queuedSentence(queued) : steps.detail).replace(/^./, c => c.toUpperCase())}.`
@@ -303,14 +309,15 @@ export default function WorkDetails({ item, work, status, token, observedAt, job
       : item.blocker ? { label: 'Unblock task', run: () => action(item.id, 'unblock', { reason: 'Unblocked from the Task page', expectedRevision: item.revision }) }
         : { label: 'Hold task', run: () => action(item.id, 'hold', { reason: 'Held from the Task page', expectedRevision: item.revision }) };
   // Stuck or waiting: one sentence why, one on what happens next. Moving work reads the same two lines as where it is now.
-  const stuck = !closed && group !== 'shipped' && (badgeGroup !== 'moving' || held.overdue || trialFailed || plain.tone === 'stuck');
+  const stuck = !closed && group !== 'shipped' && (!!state.held || badgeGroup !== 'moving' || held.overdue || trialFailed || plain.tone === 'stuck');
   // A waiting or stuck task's why names a failed trial by its counts, also once the Lead has sent the task back on it — unless something else holds the task now; the output itself is under Checks, shown once.
   const failures = trial?.groups.filter(entry => entry.failed > 0).map(entry => `${entry.failed} of ${entry.total} ${entry.name === 'tests' ? 'test files' : 'e2e cases'} failed`).join(', ');
   const why = stuck && trialHasFailed && (trialFailed || plain.tone !== 'stuck') ? `Its merge trial failed${failures ? `: ${failures}` : ''}.` : stateSentence;
   // Time in state, one number everywhere (GY-108): what the task's Work row counts while the task moves or is blocked, overdue mark and all; since it entered its group's state in the groups that carry no clock; from the trial's end while a failed trial holds it.
   const entered = group === 'needs-you' ? item.humanRequest?.at ?? statusSince(item, now) : statusSince(item, now);
+  // A hold behind a reverted dependency is a deliberate wait, like a Lead's hold: never overdue.
   const inState = closed ? null : trialFailed ? statusDuration(trial?.finishedAt ?? item.stageEnteredAt, now)
-    : group && timedGroups.has(group) ? held : statusDuration(entered, now, true);
+    : group && timedGroups.has(group) ? state.held ? { ...held, overdue: false } : held : statusDuration(entered, now, true);
   const add = files?.reduce((sum, file) => sum + file.additions, 0), del = files?.reduce((sum, file) => sum + file.deletions, 0);
   // No per-head test stage exists to fail (193de141b6e6): what failed is the merge writer's attempt to land this head, in the strip's merge stage.
   const stepText = trialFailed ? 'Could not merge' : stageLabel(item, now, release, serve);
@@ -318,7 +325,7 @@ export default function WorkDetails({ item, work, status, token, observedAt, job
   const gateMerges: { sha: string; item: string; reverted: boolean }[] = status?.gateMerges ?? [];
   const gateVerdict = { verified: !!item.delivery && gateMerges.some(entry => entry.sha === item.delivery!.mergeSha && !entry.reverted),
     reverted: !item.delivery && ['backlog', 'ready', 'build'].includes(item.stage) && !!gateMerges.findLast(entry => entry.item === item.key)?.reverted };
-  const showStep = !badgeGroup || (stepText !== state.label
+  const showStep = !badgeGroup || (!state.held && stepText !== state.label
     && !(state.label === 'Waiting for review' && stepText === 'In review')
     && !(state.label === 'Queued for testing' && stepText === 'Testing'));
   const panel = (name: typeof tabs[number], content: React.ReactNode) => <div role="tabpanel" aria-label={name} className="task-panel" hidden={tab !== name}>{content}</div>;
@@ -346,7 +353,9 @@ export default function WorkDetails({ item, work, status, token, observedAt, job
     </div>
     <section className={`panel where-now group-${group ?? 'shipped'}`} aria-label="Where it is now">
       {item.reworkRequested && item.lastRework?.reason && <p className="notice" data-rework-reason>Sent back because: {item.lastRework.reason}</p>}
-      <p className="page-fact" {...(stuck ? { 'data-stuck-why': true } : {})}><span className="next-label">{stuck ? 'Why:' : 'Now:'}</span> <span className={`status-sentence tone-${plain.tone}`}><Explained sentence={why}/></span></p>
+      {state.held
+        ? <p className="page-fact" data-stuck-why><span className={`status-sentence tone-${plain.tone}`}><HoldReason itemKey={state.held} lead={text => <span className="next-label">{text}</span>}/></span></p>
+        : <p className="page-fact" {...(stuck ? { 'data-stuck-why': true } : {})}><span className="next-label">{stuck ? 'Why:' : 'Now:'}</span> <span className={`status-sentence tone-${plain.tone}`}><Explained sentence={why}/></span></p>}
       <p className="next-line" {...(stuck ? { 'data-stuck-next': true } : {})}><span className="next-label">Next:</span> {trialFailed ? 'It goes back to a Builder with this output, or is tried again if the main branch was at fault.'
         : actor.does && actor.does !== steps.label && actor.does !== why && !waitingOnYou.length ? <><strong>{actor.who}</strong> — {actor.does}</>
           : <><strong>{actor.who.replace(' (automatic)', '')}</strong>{nextAction[actor.who] ? ` ${nextAction[actor.who]}` : null}</>}</p>
