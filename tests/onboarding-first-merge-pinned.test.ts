@@ -11,9 +11,9 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 test('unit:onboarding-first-merge-pinned — a mount nested inside a writable mount gets its mount point made by the trial user, so the trial leaves nothing it cannot remove', async () => {
   const scratch = await temporaryDirectory('onboarding-first-merge');
-  const session = join(scratch, 'trial', 'graphyard-trial-gy-1-aaaaaaa-bbbbbbbb'), kept = join(scratch, 'kept'), state = join(scratch, 'state');
+  const session = join(scratch, 'trial', 'mainworks-trial-gy-1-aaaaaaa-bbbbbbbb'), kept = join(scratch, 'kept'), state = join(scratch, 'state');
   await mkdir(session, { recursive: true }); await mkdir(kept); await mkdir(state);
-  const point = join(kept, 'deep', '.graphyard');
+  const point = join(kept, 'deep', '.mainworks');
   trialContainerWords([session, kept], [], 'mainworks-trial:test', 'bridge', undefined, undefined, [[state, point]]);
   const info = await stat(point).catch(() => null);
   assert.ok(info?.isDirectory(), `${point} is made before Docker mounts onto it`);
