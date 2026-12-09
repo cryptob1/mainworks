@@ -102,7 +102,7 @@ async function closeWork(cycle: Cycle, attemptedPanes: Set<string>): Promise<voi
     return Promise.resolve().then(call).catch(error => { if (isControlPlaneUnreachable(error)) planeUnreachable = true; throw error; });
   };
   for (const item of snapshot.work) if (item.stage === 'done') delete state.actions[earlyExitKey(item)];
-  const registryRead = sharedRegistryRead(cycle);
+  const registryRead = priorRound ? null : sharedRegistryRead(cycle);
   const registry = registryRead ? trackPlane(() => registryRead).catch(() => null) : Promise.resolve(null);
   // Close ended, failed-launch, or attempt-bound sessions and record worktree progress on live ones (GY-2961).
   const round = priorRound ? null : Promise.all(snapshot.work.flatMap(item => (item.sessions ?? []).map(async session => {
