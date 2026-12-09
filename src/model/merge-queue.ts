@@ -112,6 +112,24 @@ export function revertedDependency(item: Pick<Work, 'key' | 'dependencies'>, wor
   return null;
 }
 
+/** GY-5459: what a page says for an item held behind a reverted delivery: its state, the reason, and what lifts it. */
+export const relandHoldText = (key: string) => `Held: ${key} was reverted; merges after ${key} lands again`;
+
+/**
+ * GY-5459: the item `item` waits for because its delivered merge was reverted and has not landed again, or null.
+ * Either the merge queue keeps `item` — a head otherwise owed a merge — behind a dependency a revert took off
+ * main (the queue's own hold, lifted when the re-land merges), or a Lead's `--until-item` hold names such an
+ * item (lifted by daemon/hold-release.ts once it is done and served).
+ */
+export function relandHold(item: Work, work: readonly Work[], ledger: Readonly<Record<string, MergeLedgerState>>): string | null {
+  const until = item.holdUntil;
+  if (item.hold && until?.kind === 'item') {
+    const named = work.find(entry => entry.key === until.key);
+    return named ? revertedDependency({ key: item.key, dependencies: [named.id] }, work) : null;
+  }
+  return awaitsMerge(item, ledger) ? revertedDependency(item, work) : null;
+}
+
 /**
  * The control-plane candidates owed a merge, base-failure, gate and yard repairs first, then by effective priority (0 first, GY-3098; aged per hour waited down to 0, GY-3695 / GY-4985), then longest-waiting submission (`submittedAt`) first, breaking equal waits by item creation time (`createdAt`) then key (GY-4186).
  * An item whose ledger holds an open intent or an unreconciled push blocks the whole queue:
