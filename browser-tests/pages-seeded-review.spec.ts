@@ -178,6 +178,10 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
       }
       // GY-5369: at 1280 px and GY-5376: at 390 px the owner's real-sized figures reach the pill mid-view and it reads whole.
       if (viewport.width === 1280 || viewport.width === 390) await pillWhole(page, id, viewport.width);
+      // GY-5426: on every page the header pill leads with goal velocity and the reactive share over the seed's flow — three goal merges a day, two of nine merges repairs — never the raw merge count.
+      const pace = page.locator('header.main-top-bar .caretaker-pill .goal-pace-line');
+      await expect(pace, `${id}: the header pill names goal velocity at ${viewport.width} px`).toHaveText('3 goal merges/day · 22% reactive', { timeout: 15_000 });
+      await expect(pace, `${id}: the header pill leads with no raw merge count at ${viewport.width} px`).not.toContainText('merged');
       await expect(page.locator('main .empty'), `${id} is not in its empty state`).toHaveCount(0);
       if (id === 'home') {
         await expect(page.locator('[data-velocity]'), `home finishes reading goal merges at ${viewport.width} px`).not.toContainText('Reading goal merges…', { timeout: 15_000 });
@@ -329,23 +333,24 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
 }
 
 // GY-5376 AC-1: a stalled day — 120 faults, the last health pass 1200 min ago and 120 checks, more than the phone's row holds —
-// still reads the whole fault status at 390 px; the activity figures alone trim, once the live poll has grown them too.
+// still reads the whole fault status at 390 px; goal velocity alone trims (GY-5426), once the live poll has grown the figures too.
 // GY-5437 AC-2: with this three-digit count the pill still reads 'Caretaker:' (pillFits) on one line.
 test('e2e:pages-seeded-review — a busier day keeps the whole fault status at 390 px, the activity figures trimming first', async ({ page }) => {
   await page.clock.setFixedTime(new Date(NOW));
   await page.routeWebSocket(/\/api\/terminal/, () => {});
   await page.setViewportSize({ width: 390, height: 844 });
   const bar = ownerBar(), seeded = bar.status().caretaker.faults.slice(0, 3);
-  await openSignedIn(page, { board: true, hash: '#lead', onRoute: bar.onRoute, status: () => ({ ...bar.status(), checksRunning: 120,
+  await openSignedIn(page, { board: true, hash: '#lead', onRoute: bar.onRoute, routes: { flow }, status: () => ({ ...bar.status(), checksRunning: 120,
     caretaker: { checkedAt: iso(-1200 * minute), faults: [...seeded, ...Array.from({ length: 117 }, (_, n) => ({ view: 'lead', summary: `Job ${n + 1} starved for an hour.` }))] } }) });
   await expect(page.locator('#lead-message')).toBeVisible({ timeout: 15_000 });
   const pill = page.locator('header.main-top-bar .caretaker-pill');
   await expect(pill.locator('.caretaker-count')).toContainText('120 faults · 1200 min ago');
   await expect(pill.locator('.activity-strip'), 'the live figures reach the pill').toHaveAttribute('data-shipped-tonight', '137', { timeout: 15_000 });
+  await expect(pill.locator('.goal-pace-line')).toHaveText('3 goal merges/day · 22% reactive');
   await pillFits(page, 'lead', 390, false);
-  // The day is busier than the row holds, so the strip did give way; the count, which shrinks no share, did not.
-  const strip = await pill.locator('.activity-strip').evaluate(node => ({ scroll: node.scrollWidth, client: node.clientWidth }));
-  expect(strip.scroll, 'the activity figures trim on a busier day').toBeGreaterThan(strip.client);
+  // The day is busier than the row holds, so goal velocity did give way (GY-5426); the count, which shrinks no share, did not.
+  const pace = await pill.locator('.goal-pace-line').evaluate(node => ({ scroll: node.scrollWidth, client: node.clientWidth }));
+  expect(pace.scroll, 'goal velocity trims on a busier day').toBeGreaterThan(pace.client);
 });
 
 // GY-5348: every work snapshot the owner's pages read stays within a per-item budget, and the first

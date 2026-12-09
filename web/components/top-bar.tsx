@@ -1,6 +1,6 @@
 import type { DashboardCounts } from '../../src/model/dashboard-snapshot';
 import { COMMAND_NAME, PRODUCT_NAME } from '../../src/model/product';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { glossary, type GlossaryTerm } from '../glossary';
 import Term from './term';
 import { firstViewOfSection, resolveViewId, sections, viewFor, visibleViews, type Section, type View } from '../pages';
@@ -9,7 +9,8 @@ import { mergedAt, shippedCounts } from '../groups';
 import { workersView } from '../workers-view';
 import type { Work } from '../../src/model';
 import { OpenApp } from './where-it-runs';
-import { formatAge } from '../../src/model/duration';
+import { formatAge, formatDuration } from '../../src/model/duration';
+import type { FlowNumbers } from '../../src/flow-numbers';
 import { masterOwes } from '../pages/master';
 import { setTheme, useTheme } from '../theme';
 
@@ -35,6 +36,39 @@ function ActivityStrip({ work, counts, observedAt, status, onWork }: { counts?: 
     {/* GY-3987: on Work the Shipped today chip carries today's merges, so the strip leaves them out there. */}
     {!onWork && <><span aria-hidden="true"> · </span><span className="mono">{merged}</span> merged</>}
   </span>;
+}
+
+type GoalPace = { day: Partial<Pick<FlowNumbers, 'goalMergesPerDay' | 'merges' | 'reactiveMerges'>> | null; at: number; failed: boolean } | 'loading' | 'failed';
+
+/**
+ * GY-5426: the pill's headline is goal velocity — goal merges a day over the flow's last 24 hours — and the share of the
+ * day's merges that were reactive fixes, never the raw merge count. A failed read keeps the last value with its age.
+ */
+export function goalPaceWords(pace: GoalPace, now: number): string {
+  if (pace === 'loading') return 'Reading goal merges…';
+  if (pace === 'failed') return 'Goal merges unavailable';
+  const merges = pace.day?.merges ?? 0, reactive = pace.day?.reactiveMerges ?? 0, perDay = Math.round(pace.day?.goalMergesPerDay ?? 0);
+  const share = merges > 0 ? ` · ${Math.round(100 * reactive / merges)}% reactive` : '';
+  const minutes = Math.max(0, Math.floor((now - pace.at) / 60_000));
+  const age = pace.failed ? ` · ${minutes < 1 ? 'just now' : `${formatDuration(minutes)} ago`}` : '';
+  return `${perDay ? `${perDay} goal ${perDay === 1 ? 'merge' : 'merges'}/day` : 'No goal merges yet'}${share}${age}`;
+}
+
+/** GY-5426: reads /api/flow on mount, on every merge the snapshot counts, and each minute; a failed read keeps the last value. */
+function useGoalPace(api: Dashboard['api'], counts?: DashboardCounts): GoalPace {
+  const [pace, setPace] = useState<GoalPace>('loading');
+  const merges = `${counts?.delivered}:${counts?.mergedToday}`;
+  useEffect(() => {
+    let active = true;
+    const read = () => void api('flow').then(body => {
+      const day = body?.['24h'], asOf = Date.parse(body?.asOf);
+      if (active) setPace({ day: day && typeof day === 'object' ? day : null, at: Number.isFinite(asOf) ? asOf : Date.now(), failed: false });
+    }, () => { if (active) setPace(current => typeof current === 'string' ? 'failed' : { ...current, failed: true }); });
+    read();
+    const timer = setInterval(read, 60_000);
+    return () => { active = false; clearInterval(timer); };
+  }, [api, merges]);
+  return pace;
 }
 
 /**
@@ -341,6 +375,7 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
   const live = liveCommit(status);
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   const { faults, minutesAgo } = caretakerSummary(status, work, now);
+  const paceWords = goalPaceWords(useGoalPace(dashboard.api, dashboard.counts), now);
 
   const go = (section: Section) => goTo(dashboard, section);
 
@@ -364,7 +399,14 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
     <OpenApp status={status}/>
     {/* GY-5223: under faults the Caretaker count is the pill's link: it opens the list of the faults it counts, each a link to the page that shows it. */}
     <div key={view} className={faults.length > 0 || !dashboard.connected ? 'caretaker-pill faults' : 'caretaker-pill ok'} data-caretaker-faults={faults.length} title={[!dashboard.connected && 'Offline · retrying', faults[0]?.summary ?? 'Last health pass found no faults'].filter(Boolean).join(' · ')}>
-      {(view !== 'home' || selected) && <><ActivityStrip counts={dashboard.counts} work={work} observedAt={observedAt} status={status} onWork={view === 'work' && !selected}/><span className="pill-sep" aria-hidden="true">·</span></>}
+      {/* GY-5426: the pill leads with goal velocity and the reactive share; agents, checks and today's merges open beneath it. Home's own strip carries those. */}
+      {view !== 'home' || selected
+        ? <details className="goal-pace" data-goal-pace>
+          <summary className="goal-pace-line">{paceWords}</summary>
+          <div className="goal-pace-panel"><ActivityStrip counts={dashboard.counts} work={work} observedAt={observedAt} status={status} onWork={view === 'work' && !selected}/></div>
+        </details>
+        : <span className="goal-pace goal-pace-line" data-goal-pace>{paceWords}</span>}
+      <span className="pill-sep" aria-hidden="true">·</span>
       {faults.length > 0
         ? <details className="caretaker-faults">
           <summary className="caretaker-count"><span className="caretaker-dot" aria-hidden="true"/>{caretakerText}</summary>

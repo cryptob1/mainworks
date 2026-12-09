@@ -64,8 +64,13 @@ header.main-top-bar .open-app{min-height:30px;flex-shrink:0;white-space:nowrap}
 header.main-top-bar .caretaker-pill{flex:0 1 auto;min-width:0;height:30px;min-height:0;line-height:28px}
 header.main-top-bar .caretaker-dot{display:inline-block;margin-right:8px;vertical-align:1px}
 header.main-top-bar .pill-sep{margin:0 6px}
-.caretaker-pill .activity-strip{display:inline;flex-shrink:1000;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:inherit;color:inherit}
-.caretaker-pill .activity-strip .beacon{margin-right:6px}
+/* GY-5426: goal velocity leads the pill and is the part that trims first; its fold holds agents, checks and today's merges. */
+.caretaker-pill .goal-pace{display:block;flex-shrink:1000;min-width:0;overflow:hidden;text-overflow:ellipsis;color:inherit}
+.goal-pace>summary{display:block;overflow:hidden;text-overflow:ellipsis;list-style:none;cursor:pointer}
+.goal-pace>summary::-webkit-details-marker{display:none}
+.goal-pace-panel{position:absolute;top:calc(100% + 6px);left:0;z-index:40;padding:8px 12px;border:1px solid var(--border);border-radius:var(--radius);background:var(--raised);color:var(--text-2);font-weight:400}
+.goal-pace-panel .activity-strip{display:inline;font-size:inherit}
+.goal-pace-panel .activity-strip .beacon{margin-right:6px}
 /* GY-5223: the Caretaker count is the pill's link. Under faults it opens the list of the faults it counts, each leading to its page, hanging under the pill. Where the bar is narrow the activity figures give way first;
    GY-5263: then the count trims to an ellipsis inside the pill, so its text never paints over Pause team or ⌘K. */
 .caretaker-faults{min-width:0}
@@ -110,12 +115,12 @@ header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);c
      so the whole fault status ('Caretaker:', the count and the age's 'ago') fits the phone's row. */
   header.main-top-bar .caretaker-pill{margin-left:0;flex-shrink:1;min-width:0;height:auto;min-height:0;line-height:18px;padding:3px 6px}
   header.main-top-bar .pill-sep{margin:0 3px}
-  header.main-top-bar .caretaker-pill .activity-strip{font-size:11px}
-  /* A busier day than the row holds: the activity figures alone trim (they shrink 1000 parts), never a subpixel share of the fault status. */
+  header.main-top-bar .caretaker-pill .goal-pace{font-size:11px}
+  /* A busier day than the row holds: goal velocity alone trims (they shrink 1000 parts), never a subpixel share of the fault status. */
   header.main-top-bar .caretaker-faults,header.main-top-bar .caretaker-pill>.caretaker-count{flex-shrink:0}
   .repo-pill{flex:1 1 calc(100% - 48px);max-width:none}
   header.main-top-bar .caretaker-pill{flex:1 1 auto}
-  /* GY-5437: a phone keeps the whole fault status, 'Caretaker:' included, on one line; a wider day trims the activity figures with an ellipsis rather than wrapping. */
+  /* GY-5437: a phone keeps the whole fault status, 'Caretaker:' included, on one line; a wider day trims goal velocity with an ellipsis rather than wrapping. */
   header.main-top-bar .caretaker-dot{margin-right:4px}
 }
 

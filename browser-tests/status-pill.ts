@@ -47,7 +47,7 @@ export async function liveFigures(page: Page, id: string) {
  * The status pill's text is whole and on one compact line at `width` px: fails on any clipped height or width, a word folded
  * away, or a box taller than its line, and when it overlaps or pushes off screen another top-bar control. At 390 px (GY-5376)
  * the fault status reads 'Caretaker: N faults · M min ago' (GY-5437); `stripWhole` is false where the
- * activity figures give way.
+ * goal-velocity line gives way (GY-5426).
  */
 export async function pillFits(page: Page, id: string, width: number, stripWhole = true) {
   const bar = page.locator('header.main-top-bar'), pill = bar.locator('.caretaker-pill'), count = pill.locator('.caretaker-count');
@@ -58,8 +58,10 @@ export async function pillFits(page: Page, id: string, width: number, stripWhole
     const label = (await count.locator('.caretaker-label').boundingBox())!;
     expect(label.width, `${id}: the 'Caretaker:' label shows on the pill's line at 390 px`).toBeGreaterThan(30);
   }
-  // The pill itself is listed explicitly alongside its count and (whole) strip, so its own scrollWidth is always checked.
-  for (const part of [pill, count, ...(stripWhole ? await pill.locator('.activity-strip').all() : [])]) {
+  // GY-5426: the pill leads with goal velocity; agents, checks and today's merges sit in its closed fold.
+  await expect(pill.locator('.goal-pace-line'), `${id}: the status pill leads with goal velocity at ${width} px`).toHaveText(/^(\d+ goal merges?\/day|No goal merges yet|Goal merges unavailable)/);
+  // The pill itself is listed explicitly alongside its count and (whole) goal-velocity line, so its own scrollWidth is always checked.
+  for (const part of [pill, count, ...(stripWhole ? await pill.locator('.goal-pace-line').all() : [])]) {
     const fit = await part.evaluate(node => {
       const range = document.createRange();
       range.selectNodeContents(node);
@@ -69,7 +71,7 @@ export async function pillFits(page: Page, id: string, width: number, stripWhole
     });
     expect(fit.scroll, `${id}: the status pill's ${fit.name} shows its whole text at ${width} px`).toBeLessThanOrEqual(fit.client);
     expect(fit.scrollH, `${id}: the status pill's ${fit.name} shows its whole height at ${width} px`).toBeLessThanOrEqual(fit.clientH);
-    // The pill's own range spans its closed fault list; its strip and count hold all its text. A word folded away
+    // The pill's own range spans its closed fault list and fold; its goal-velocity line and count hold all its text. A word folded away
     // (' ago' on a phone) or a subpixel share of a shrink still lays out past its box, so the range names it where
     // the rounded scrollWidth would not.
     if (part !== pill) expect(fit.text, `${id}: the status pill's ${fit.name} text fits its box to the subpixel at ${width} px`).toBeLessThanOrEqual(fit.inner + 0.01);
@@ -91,7 +93,7 @@ export async function pillFits(page: Page, id: string, width: number, stripWhole
 
 /**
  * Fails when the status pill truncates its text, wraps, or overlaps or pushes off screen another top-bar control, at `width` px.
- * GY-5437: at 390 px 'Caretaker: 12 faults · 12 min ago' and the live figures together outgrow the row, so the figures trim there.
+ * GY-5437: at 390 px 'Caretaker: 12 faults · 12 min ago' and goal velocity together outgrow the row, so goal velocity trims there.
  */
 export async function pillWhole(page: Page, id: string, width = 1280) {
   await liveFigures(page, id);
