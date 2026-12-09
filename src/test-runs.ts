@@ -111,18 +111,18 @@ export async function proofIndex(db: Queryable): Promise<ProofIndex> {
   const items = (await db.query('SELECT id::text AS id, key, stage, criteria FROM work_index WHERE criteria IS NOT NULL ORDER BY number')).rows as { id: string; key: string; stage: string | null; criteria: IndexedCriteria }[];
   const links: LinkRow[] = [], manual = new Map<string, JudgedProof>(), withdrawn = new Map<string, string>();
   for (const item of items) {
-    const indexed = item.criteria;
+    const indexed = item.criteria, criteria = indexed.criteria ?? [], closed = indexed.closed ?? [];
     for (const entry of indexed.withdrawn ?? []) withdrawn.set(entry.id, entry.scenario);
     const judged = new Map<string, JudgedProof>();
-    for (const criterion of indexed.criteria) for (const proof of criterion.proofs ?? []) {
+    for (const criterion of criteria) for (const proof of criterion.proofs ?? []) {
       if (proof.startsWith('e2e:')) links.push({ proof, scenario: proof.slice(4), id: item.id, key: item.key, title: indexed.title, stage: item.stage, criterion: criterion.id, text: criterion.text });
-      if (!proof.startsWith('manual:') && !indexed.closed.includes(proof)) continue;
+      if (!proof.startsWith('manual:') && !closed.includes(proof)) continue;
       const existing = judged.get(proof);
       if (existing) existing.link.criteria.push({ id: criterion.id, text: criterion.text });
       else judged.set(proof, { proof, link: { id: item.id, key: item.key, title: indexed.title ?? '', stage: item.stage ?? '', criteria: [{ id: criterion.id, text: criterion.text }] }, record: null });
     }
     for (const entry of judged.values()) {
-      const last = indexed.judged.findLast(record => record.proof === entry.proof);
+      const last = (indexed.judged ?? []).findLast(record => record.proof === entry.proof);
       entry.record = last ? { result: last.result, producer: last.producer, at: last.at } : null;
       manual.set(`${item.key} ${entry.proof}`, entry);
     }

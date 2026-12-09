@@ -101,7 +101,7 @@ SELECT p_id, p_number, d.document->>'key', d.document->>'stage', ${number("d.doc
     'goalSeam', CASE WHEN jsonb_typeof(d.document->'seam') = 'string' AND jsonb_typeof(d.document->'goal') = 'string' THEN jsonb_build_object('goal', d.document->'goal', 'seam', d.document->'seam') END),
   t.attempts, GREATEST(graphyard_timestamptz(d.document->>'stageEnteredAt'), t.touched_at),
   y.closed, y.sessions,
-  CASE WHEN ${openItem} OR z.withdrawn <> '[]'::jsonb THEN z.proofs || jsonb_build_object('withdrawn', z.withdrawn) END
+  CASE WHEN ${openItem} OR z.withdrawn <> '[]'::jsonb THEN COALESCE(z.proofs, '{}'::jsonb) || jsonb_build_object('withdrawn', z.withdrawn) END
 FROM (SELECT ${detoasted('p_document')} AS document OFFSET 0) d
 CROSS JOIN LATERAL (${attempts}) t
 CROSS JOIN LATERAL (SELECT ${settledSql} AS settled) s

@@ -103,6 +103,9 @@ test('integration:tests-read-indexed — over the realistic seed and a live-size
     await planAsRows(store.pool, 'scenario_runs', 1_000_000);
     const served = await listen(server(engine, [owner, loop, producer, builder].map(principal => ({ ...principal, token: tokens[principal.id] ?? (tokens[principal.id] = `${principal.id}-${randomUUID()}`) }))));
     close = served.close;
+    // The item is then closed as obsolete: a closed item links no case, but its revoked records still withdraw their runs.
+    const closed = await api(served.url, ownerToken, `work/${revoked.id}/close`, { body: { kind: 'obsolete', reason: 'The judged page ships the change instead' } });
+    assert.equal(closed.status, 200, JSON.stringify(closed.body).slice(0, 300));
 
     // Every statement the read runs, as the route ran it, is explained afterwards.
     const recorded: { text: string; values: unknown[] }[] = [], wrapped = new WeakSet<pg.PoolClient>();
@@ -160,8 +163,8 @@ test('integration:tests-read-indexed — over the realistic seed and a live-size
     }
     const revokedEntry = byId.get(revokedCase);
     assert.deepEqual([revokedEntry.runs, revokedEntry.failures, revokedEntry.latest, revokedEntry.lastFailure], [2, 0, null, null], 'a withdrawn failure is no failure and decides no result');
-    assert.ok(revokedEntry.history.every((run: any) => run.withdrawn));
-    assert.deepEqual(revokedEntry.links.map((link: any) => link.key), [revoked.key]);
+    assert.ok(revokedEntry.history.every((run: any) => run.withdrawn), 'closed or not, the item\'s revoked records withdraw their runs');
+    assert.deepEqual(revokedEntry.links, [], 'a closed item links no case');
     assert.deepEqual(tests.body.manual, [{ proof: manualProof, link: { id: manual.id, key: manual.key, title: manual.title, stage: manual.stage, criteria: [{ id: 'AC-2', text: 'The live page leaves its loading line' }] }, record: { result: 'pass', producer: producer.id, at: manual.evidence.at(-1)!.at } }], 'the manual proof is judged on its record');
     assert.deepEqual([...judged.values()], tests.body.manual, 'the ledger holds exactly the judged proofs the read answers');
     assert.deepEqual(byId.get('realistic-seed').links.map((link: any) => link.key), ledgerLinks.get('realistic-seed')!.map((row: any) => row.key), "the seed's delivered items link their case");
