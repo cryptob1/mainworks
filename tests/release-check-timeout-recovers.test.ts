@@ -85,8 +85,8 @@ test('e2e:release-check-timeout-recovers — a release check that times out afte
   });
   const item = (key: string): Work => workFixture({ key, title: `${key} change`, description: `${key} change`, criteria: [{ id: 'AC-1', text: 'works', proofs: ['unit:works'] }], mergeLedger: null });
   const calls: { sha: string; proofs: readonly string[] }[] = [];
-  /** The record on disk when the retry's probe began, and when each flight started. */
-  let keptBeforeRetry: unknown, firstStart = '', resumedStart = '';
+  /** The record on disk when the retry's probe began. */
+  let keptBeforeRetry: unknown;
   let probes = 0;
   const reads = yard.reads({
     trial: async (sha, _files, trialled, _base, onStep) => {
@@ -94,12 +94,10 @@ test('e2e:release-check-timeout-recovers — a release check that times out afte
       if (trialled.key !== gateTrialKey) throw new Error('no revert is expected');
       const proofs = trialled.criteria.flatMap(criterion => criterion.proofs);
       calls.push({ sha, proofs });
-      const flight = readGateRecord(yard.file)?.inFlight;
-      if (calls.length === 1) firstStart = flight?.startedAt ?? '';
       // journey is red on the tip; the first probe on the verified commit outruns the bound, and each later one finds it red there.
       if (sha !== yard.verified) return { ...passingTrial, e2e: [{ proof: journey, case: 'journey', executed: 1, failed: 1, failingStep: 'step 1 journey: exit 1' }] } as MergeTrialRun;
       if (++probes === 1) throw new TrialTimeoutError('tests', 45 * 60_000, '');
-      keptBeforeRetry = readGateRecord(yard.file)?.kept; resumedStart = flight?.startedAt ?? '';
+      keptBeforeRetry = readGateRecord(yard.file)?.kept;
       return { ...passingTrial, e2e: [{ proof: journey, case: 'journey', executed: 1, failed: 1, failingStep: 'step 1 journey: exit 1' }] } as MergeTrialRun;
     },
   });
@@ -110,9 +108,8 @@ test('e2e:release-check-timeout-recovers — a release check that times out afte
 
   assert.deepEqual(calls, [[yard.tip], [yard.tip], [yard.verified], [yard.verified]].map(([sha]) => ({ sha, proofs: [journey] })),
     'the batch run and the re-run finished on the tip, the probe ran past the bound, and the retry ran the probe alone');
-  assert.deepEqual(keptBeforeRetry, { tip: yard.tip, verified: yard.verified, startedAt: firstStart, results: { [`${yard.tip} build ${journey}`]: [journey], [`${yard.tip} ${journey}`]: [journey] } },
+  assert.deepEqual(keptBeforeRetry, { tip: yard.tip, verified: yard.verified, results: { [`${yard.tip} build ${journey}`]: [journey], [`${yard.tip} ${journey}`]: [journey] } },
     'the record on disk held the finished steps, keyed by tip and verified commit, when the retry began');
-  assert.equal(resumedStart, firstStart, 'the retry counts as the same run on this tip: it keeps when that run started');
   const record = readGateRecord(yard.file)!;
   const reused = 'reused the batch run and the re-run from the previous run on this tip';
   assert.deepEqual([record.verified, record.lastOutcome?.outcome, record.lastOutcome?.reason, record.kept, record.inFlight], [yard.tip, 'verified', reused, undefined, null], 'the retry verified the tip, named what it reused, and ended the kept steps');

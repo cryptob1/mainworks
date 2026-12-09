@@ -18,7 +18,7 @@ const [verified, prefix, tip, later] = ['a', 'b', 'c', 'd'].map(letter => letter
 const checks = ['build', 'e2e:journey'];
 const landing = (sha: string, before: string, key: string): ServeLanding => ({ sha, before, subject: `Merge ${key}`, item: workFixture({ id: key, key, title: key }) });
 const batchKey = `${tip} ${[...checks].sort().join(' ')}`, rerunKey = `${tip} e2e:journey`;
-const keptSteps = { tip, verified, startedAt: new Date(start).toISOString(), results: { [batchKey]: ['e2e:journey'], [rerunKey]: ['e2e:journey'] } };
+const keptSteps = { tip, verified, results: { [batchKey]: ['e2e:journey'], [rerunKey]: ['e2e:journey'] } };
 
 /**
  * The gate over main past `verified` holding GY-1 and GY-2, its case `e2e:journey` red on the tip
