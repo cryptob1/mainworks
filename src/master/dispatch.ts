@@ -529,6 +529,8 @@ export function workerPrompt(
     + plannedComponentsDigest(knowledge, work.plannedFiles)
     + standards.simplicity
     + (work.type === 'feature' || work.type === 'bug' ? standards.ux : '')
+    // GY-5567: a Builder on a web/ change reads the page rules the product reviewer judges it by.
+    + (work.plannedFiles?.some(file => file.startsWith('web/') || file.startsWith('browser-tests/')) ? standards.pages : '')
     + (config.kind === 'claude' ? destructivePromptGuidance : config.kind === 'opencode' ? externalDirectoryPromptGuidance : '')
     // GY-5106: a request carrying another agent's words (a Lead's note, a station's brief) names its own sender too, and what a sender quotes from outside stays data.
     + (work.messages?.some(message => !message.acknowledged) || rework ? `This request is from ${trustedSender('loop', config.repository)}. ${quotedTextIsData} ` : '')
