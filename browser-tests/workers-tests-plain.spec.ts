@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { boardStatus } from './ui-board';
-import { openSignedIn } from './signed-in';
+import { openPlace, openSignedIn } from './signed-in';
 import { costSummary, type UsageRow } from '../src/model/token-costs';
 import { emptyRegistry, type AgentRegistry } from '../src/model/registry';
 import { openSetting } from './settings-row';
@@ -39,7 +39,7 @@ async function open(page: Page, role = 'admin') {
 // Workers and Costs sit under Settings, Tests and Test cases under Delivery (GY-4953).
 async function go(page: Page, tab: 'Workers' | 'Costs' | 'Tests' | 'Test cases') {
   const place = tab === 'Workers' || tab === 'Costs' ? 'Settings' : 'Delivery';
-  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: new RegExp(`^${place}(\\s+\\d+)?$`) }).click();
+  await openPlace(page, place);
   const tabs = page.getByRole('navigation', { name: 'Pages in this section' });
   // Workers and Costs are Settings rows (GY-4959); Tests and Test cases are Delivery tabs (GY-4957).
   if (place === 'Settings') await openSetting(page, tab === 'Workers' ? 'workers' : 'costs');

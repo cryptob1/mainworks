@@ -4,7 +4,7 @@ import { coordinationViewHeader } from '../src/server/work-view';
 import { serveXterm } from './xterm';
 import { proposedRuntimes } from '../src/model/registry';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
-import { openLivePlane } from './signed-in';
+import { openLivePlane, openPlace } from './signed-in';
 
 const plane = (context: BrowserContext, label: string) => openLivePlane(context, label, {
   principals: [{ id: 'operator', displayName: 'Avery', role: 'admin', sessionKind: 'human', token: 'test-human-operator' }, { id: 'loop', role: 'coordinator', sessionKind: 'ai', token: 'test-loop' }],
@@ -36,10 +36,12 @@ async function assertTopBar(page: Page, expectedActive: 'Overview' | 'Work' | 'M
   const nav = page.getByRole('navigation', { name: 'Main' });
   await expect(nav).toHaveCount(1);
   const links = nav.getByRole('link');
-  await expect(links).toHaveCount(7);
+  // GY-5362: a phone's bottom bar holds five; Delivery and Map sit in the account menu there.
+  const phone = width <= 575;
+  await expect(links).toHaveCount(phone ? 5 : 7);
   const labels = (await links.allTextContents()).map(t => t.replace(/\s+\d+$/, '').trim());
-  expect(labels).toEqual(['Overview', 'Work', 'Milestones', 'Delivery', 'Map', 'Lead', 'Settings']);
-  await expect(nav.getByRole('link', { name: new RegExp(`^${expectedActive}(\\s+\\d+)?$`) })).toHaveAttribute('aria-current', 'page');
+  expect(labels).toEqual(phone ? ['Overview', 'Work', 'Milestones', 'Lead', 'Settings'] : ['Overview', 'Work', 'Milestones', 'Delivery', 'Map', 'Lead', 'Settings']);
+  await expect(nav.locator(`[data-nav="${expectedActive.toLowerCase()}"]`)).toHaveAttribute('aria-current', 'page');
 
   // No horizontal scroll.
   const sideways = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
@@ -78,7 +80,7 @@ for (const width of [1280, 390]) {
       // Open each destination via the navigation links.
       const nav = page.getByRole('navigation', { name: 'Main' });
       for (const place of ['Overview', 'Work', 'Milestones', 'Delivery', 'Lead', 'Settings'] as const) {
-        await nav.getByRole('link', { name: new RegExp(`^${place}(\\s+\\d+)?$`) }).click();
+        await openPlace(page, place);
         await assertTopBar(page, place, width);
       }
 
@@ -99,7 +101,7 @@ for (const width of [1280, 390]) {
         }),
       });
       expect(scenario.status, await scenario.clone().text()).toBe(200);
-      await nav.getByRole('link', { name: /^Delivery(\s+\d+)?$/ }).click();
+      await openPlace(page, 'Delivery');
       const sectionTabs = page.getByRole('navigation', { name: 'Pages in this section' });
       await sectionTabs.getByRole('button', { name: 'Test cases', exact: true }).click();
       // The library also lists every case file on the served main; the search narrows it to this one, opened.

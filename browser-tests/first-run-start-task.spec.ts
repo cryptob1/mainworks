@@ -101,7 +101,6 @@ test('e2e:first-run-start-task — step 3 starts the first task from a small iss
 
     await page.setViewportSize({ width: 1280, height: 900 });
     await signIn(page, '#overview', adminToken);
-    await page.locator('.overview-more summary').click();
     await page.getByRole('button', { name: 'Onboarding', exact: true }).click();
 
     // Step 3: the small-labelled issue, then the two shortest bodies; three in all, and a free-text box.

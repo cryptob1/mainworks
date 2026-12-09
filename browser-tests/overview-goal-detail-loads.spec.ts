@@ -155,7 +155,7 @@ test('e2e:overview-goal-detail-loads — opening a goal lists open items within 
 
     // 3. Awaiting release when the closed-work read hangs: shows failure text within 15 seconds,
     // and no 'Loading…' status lasts longer than 15 seconds.
-    await page.locator('.overview-more summary').click();
+    await page.getByRole('region', { name: 'Details', exact: true }).getByRole('button', { name: 'Close', exact: true }).click(); // GY-5362: Close shuts the open list.
     closedFetchMode = 'hang';
     const hangStart = Date.now();
     await page.getByRole('button', { name: /^\d+ Awaiting release$/ }).click();
@@ -167,7 +167,7 @@ test('e2e:overview-goal-detail-loads — opening a goal lists open items within 
     // 4. Recovery: unhang and reopen Awaiting release against the real 5,000-item DB -> lists items within 15 seconds.
     for (const route of pendingRoutes.splice(0)) await route.abort('failed').catch(() => {});
     closedFetchMode = 'normal';
-    await page.locator('.overview-more summary').click();
+    await page.getByRole('region', { name: 'Details', exact: true }).getByRole('button', { name: 'Close', exact: true }).click(); // GY-5362: Close shuts the open list.
     const realStart = Date.now();
     await page.getByRole('button', { name: /^\d+ Awaiting release$/ }).click();
     await expect(details).toContainText('Delivered architecture change', { timeout: 15_000 });

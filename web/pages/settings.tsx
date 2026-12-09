@@ -98,16 +98,22 @@ export default function SettingsPage(dashboard: Dashboard) {
   const [tab, setTab] = useState<SettingTab>(() => settingRows.find(entry => entry.id === view)?.tab ?? 'Workers');
   useEffect(() => { const asked = settingRows.find(entry => entry.id === view); if (asked) setTab(asked.tab); }, [view]);
   const show = (id: string) => { setView(id); address(id); };
-  const shown = rows.filter(entry => entry.tab === tab);
+  // The tab in view is the opened row's own, at once (before the chosen tab above follows the address), else the chosen tab.
+  const shownTab = opened?.tab ?? tab;
+  const shown = rows.filter(entry => entry.tab === shownTab);
+  // GY-5362: a tab of one setting is that setting's page, shown at once under its own heading: no row to unfold.
+  const single = shown.length === 1 && !shown[0]!.bare ? shown[0]! : null;
+  const alone = (name: SettingTab) => { const entries = rows.filter(entry => entry.tab === name); return entries.length === 1 && !entries[0]!.bare ? entries[0]! : null; };
   return <section className="settings-page" aria-label="Settings">
     {/* The shared heading; an unfolded page brings its own fact, so Settings states one only when none is open. */}
-    <div className="page-heading"><div><h1>Settings</h1>{(!opened || opened.bare) && <p className="page-fact">{`${rows.length} settings in ${settingTabs.length} tabs`}</p>}</div></div>
+    <div className="page-heading"><div><h1>Settings</h1>{!single && (!opened || opened.bare) && <p className="page-fact">{`${rows.length} settings in ${settingTabs.length} tabs`}</p>}</div></div>
     <div className="tabs settings-tabs" role="tablist" aria-label="Settings view">
-      {settingTabs.map(name => <button key={name} type="button" role="tab" aria-selected={name === tab} className={name === tab ? 'tab active' : 'tab'}
-        onClick={() => { setTab(name); if (opened && opened.tab !== name) show('settings'); }}>{name}</button>)}
+      {settingTabs.map(name => <button key={name} type="button" role="tab" aria-selected={name === shownTab} className={name === shownTab ? 'tab active' : 'tab'}
+        onClick={() => { const one = alone(name); if (one) return show(one.id); setTab(name); if (opened && opened.tab !== name) show('settings'); }}>{name}</button>)}
     </div>
-    <div role="tabpanel" aria-label={tab} className="settings-rows">
-      {shown.map(entry => <details key={entry.id} className="panel settings-row" data-setting={entry.id} open={opened?.id === entry.id}
+    <div role="tabpanel" aria-label={shownTab} className="settings-rows">
+      {single && <div className="settings-body" data-setting={single.id}>{single.render(dashboard)}</div>}
+      {!single && shown.map(entry => <details key={entry.id} className="panel settings-row" data-setting={entry.id} open={opened?.id === entry.id}
         onToggle={event => { const open = event.currentTarget.open; if (open && opened?.id !== entry.id) show(entry.id); else if (!open && opened?.id === entry.id) show('settings'); }}>
         <summary><span className="settings-label">{entry.label}</span><span className="settings-status">{entry.status?.(dashboard)}</span></summary>
         {opened?.id === entry.id && <div className="settings-body">{entry.render(dashboard)}</div>}

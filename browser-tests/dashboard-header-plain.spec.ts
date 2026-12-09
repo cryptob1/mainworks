@@ -11,7 +11,7 @@ import { serveCaretakerRequests } from '../src/master/caretaker';
 import { caretakerRequestsFile, type CaretakerRequest } from '../src/master/caretaker-prompt';
 import type { MasterConfig } from '../src/master/profiles';
 import { loopConfig } from '../tests/helpers/loop-fixture';
-import { openLivePlane, startPlane } from './signed-in';
+import { openLivePlane, startPlane, openPlace } from './signed-in';
 import { openSetting } from './settings-row';
 import { checkBuilderList } from './builder-ui-preflight';
 import { pillFits, rowReadsWhole } from './status-pill';
@@ -84,7 +84,7 @@ async function mergeNow(engine: Engine, input: Record<string, unknown>) {
 
 /** Opens a sidebar entry, through the menu on a phone. */
 async function go(page: Page, label: string) {
-  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: new RegExp(`^${label}(\\s+\\d+)?$`) }).click();
+  await openPlace(page, label);
 }
 
 /** The header's whole text. */

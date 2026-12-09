@@ -1,6 +1,6 @@
 import { expect as baseExpect, type Page, type Request, type Route } from '@playwright/test';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login.js';
-import { installApiFixture, signIn } from './signed-in.js';
+import { installApiFixture, openPlace, signIn } from './signed-in.js';
 
 export interface DashboardScenarioOptions {
   fixture?: (page: Page) => Promise<unknown>;
@@ -45,12 +45,11 @@ async function defaultLogin(page: Page) {
 }
 
 async function defaultSidebarEntry(page: Page, entry: string) {
-  const mainNav = page.getByRole('navigation', { name: 'Main' });
   const tabs = page.getByRole('navigation', { name: 'Pages in this section' });
   if (['Overview', 'Work', 'Milestones', 'Delivery', 'Lead', 'Settings'].includes(entry)) {
-    await mainNav.getByRole('link', { name: new RegExp(`^${entry}(\\s+\\d+)?$`) }).click();
+    await openPlace(page, entry);
   } else if (entry === 'Tests') {
-    await mainNav.getByRole('link', { name: 'Delivery', exact: true }).click();
+    await openPlace(page, 'Delivery');
     await tabs.getByRole('button', { name: 'Tests', exact: true }).click();
   }
 }

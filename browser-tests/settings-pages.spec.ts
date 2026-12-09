@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { applyRegistryMutation } from '../src/model-boundary/registry.js';
 import { emptyRegistry, fleetView, foldObservation, proposedRuntimes, type AgentRegistry } from '../src/model/registry';
 import { NOW } from './ui-board';
-import { openSignedIn } from './signed-in';
+import { openPlace, openSignedIn } from './signed-in';
 import { openSetting } from './settings-row';
 
 // GY-978 AC-3: the Agents, Settings and Operator automation pages are built from the shared layout
@@ -50,7 +50,7 @@ async function open(page: Page, errors: string[]) {
 }
 
 async function openSettings(page: Page, tab: string, _phone: boolean, section = 'Settings') {
-  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: section, exact: true }).click();
+  await openPlace(page, section);
   // GY-4959: Settings rows unfold their page; Test cases is a Delivery tab (GY-4953).
   if (section === 'Settings') return openSetting(page, ({ Accounts: 'agents', Fleet: 'fleet', 'Operator automation': 'automation' } as Record<string, string>)[tab]!);
   await page.getByRole('navigation', { name: 'Pages in this section' }).getByRole('button', { name: tab, exact: true }).click();

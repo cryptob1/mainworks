@@ -411,6 +411,9 @@ function openView(dashboard: Dashboard, view: string) {
   if (typeof history !== 'undefined' && typeof location !== 'undefined') history.replaceState(null, '', `${location.pathname}${location.search}#${hash}`);
 }
 
+/** GY-5362: the destinations a phone's bottom bar leaves to the account menu, so the bar holds five. */
+const phoneMenuPlaces: readonly Section[] = ['delivery', 'map'];
+
 /**
  * GY-4953 + GY-4978: the seven destinations (Overview, Work, Goals, Delivery, Map, Lead, Settings),
  * the current one marked. CSS lays it out as a left sidebar on desktop and a fixed bottom bar under 575 px.
@@ -423,7 +426,7 @@ export function MainNav(dashboard: Dashboard) {
   return <nav className="main-nav" aria-label="Main">
     {sections.map(place => {
       const active = current === place.id;
-      return <a key={place.id} href={`#${place.id}`} data-nav={place.id} className={active ? 'nav-link active' : 'nav-link'} aria-current={active ? 'page' : undefined} onClick={event => { event.preventDefault(); goTo(dashboard, place.id); }}>
+      return <a key={place.id} href={`#${place.id}`} data-nav={place.id} className={`nav-link${active ? ' active' : ''}${phoneMenuPlaces.includes(place.id) ? ' nav-phone-menu' : ''}`} aria-current={active ? 'page' : undefined} onClick={event => { event.preventDefault(); goTo(dashboard, place.id); }}>
         {place.label}{place.id === 'lead' && owesCount > 0 && <> <span className="nav-badge">{owesCount}</span></>}
       </a>;
     })}
@@ -449,6 +452,8 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
   const pace = useGoalPace(dashboard.api, dashboard.counts), paceWords = pace === 'loading' ? null : goalPaceWords(pace, now);
 
   const go = (section: Section) => goTo(dashboard, section);
+  // The place in view, marked in the menu's places as MainNav marks its links.
+  const current: Section = dashboard.selected ? 'work' : viewFor(dashboard.view).section ?? 'work';
   // GY-5468: a tap anywhere outside an open fold of the pill — the fault list, or goal velocity's (GY-5426) — closes it, so it never stays over the page.
   const faultList = useRef<HTMLDetailsElement>(null), goalPace = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
@@ -515,6 +520,10 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
         {actor && <span className="signed-in" title="Signed in as">{[actor.displayName, roleName(actor.role)].filter(Boolean).join(' · ')}</span>}
         <ThemeButton/>
         <SessionButton token={dashboard.token} status={status} signOut={signOut}/>
+        {/* GY-5362: on a phone the destinations the bottom bar leaves out, and the version line, sit here rather than over the page. */}
+        <nav className="menu-places" aria-label="More places">{sections.filter(place => phoneMenuPlaces.includes(place.id)).map(place =>
+          <a key={place.id} href={`#${place.id}`} aria-current={current === place.id ? 'page' : undefined} onClick={event => { event.preventDefault(); event.currentTarget.closest('details')!.open = false; go(place.id); }}>{place.label}</a>)}</nav>
+        {status && <VersionLabel status={status}/>}
       </div>
     </details>
   </header>;
@@ -560,6 +569,5 @@ export default function PageHeader(dashboard: Dashboard) {
     {onWork && <ShippedStrip counts={dashboard.counts} work={work} observedAt={observedAt} live={status?.live}/>}
     {status && onWork && <WeekLine status={status} work={work} open={dashboard.setSelected}/>}
     {!selected && pages.length >= 2 && <nav className="tabs" aria-label="Pages in this section">{pages.map(tab)}</nav>}
-    {status && <VersionLabel status={status}/>}
   </div>;
 }

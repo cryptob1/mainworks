@@ -36,7 +36,11 @@ const routes: [hash: string, tab: Tab, row: string | null][] = [
 const shots = 'test-results/screenshots/ui-settings';
 const settings = (page: Page) => page.getByRole('region', { name: 'Settings', exact: true });
 const tabList = (page: Page) => settings(page).getByRole('tablist', { name: 'Settings view' });
-const row = (page: Page, label: string) => settings(page).locator('details.settings-row').filter({ has: page.locator(`summary .settings-label:text-is("${label}")`) });
+/** GY-5362: a tab of one setting (Costs, Accounts; Delivery for a viewer) shows that setting's page at once, with no row to unfold. */
+const idOf: Record<string, string> = { 'Spend and usage': 'costs', 'Provider accounts': 'agents', Environments: 'environments' };
+const shownRows = (tab: Tab, owner: boolean) => rows[tab].filter(entry => owner || !entry.owner).map(entry => entry.label);
+const direct = (page: Page, label: string) => settings(page).locator(`.settings-body[data-setting="${idOf[label]}"]`);
+const row = (page: Page, label: string) => settings(page).locator('details.settings-row').filter({ has: page.locator(`summary .settings-label:text-is("${label}")`) }).or(direct(page, label));
 const destination = (page: Page) => page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Settings$/ });
 
 async function noSideScroll(page: Page, label: string) {
@@ -50,6 +54,7 @@ async function openTab(page: Page, tab: Tab) {
 
 /** Unfold a row (once) and return it. */
 async function openRow(page: Page, label: string) {
+  if (idOf[label] && await direct(page, label).count()) { await expect(direct(page, label)).toBeVisible(); return direct(page, label); }
   const target = row(page, label);
   if (await target.getAttribute('open') === null) await target.locator('summary').click();
   await expect(target).toHaveAttribute('open', '');
@@ -58,7 +63,8 @@ async function openRow(page: Page, label: string) {
 
 /** The tab shows exactly ROWS, in order, each a label with a short status (a few words, never a sentence). */
 async function assertRows(page: Page, tab: Tab, owner: boolean) {
-  const expected = rows[tab].filter(entry => owner || !entry.owner).map(entry => entry.label);
+  const expected = shownRows(tab, owner);
+  if (expected.length === 1) { await expect(settings(page).locator('details.settings-row')).toHaveCount(0); await expect(direct(page, expected[0]!)).toBeVisible(); return; }
   await expect(settings(page).locator('details.settings-row summary .settings-label')).toHaveText(expected);
   for (const status of await settings(page).locator('details.settings-row summary .settings-status').allTextContents()) {
     expect(status.trim().split(/\s+/).filter(Boolean).length, `"${status}" is a short status`).toBeLessThanOrEqual(5);
@@ -111,6 +117,7 @@ for (const width of [1280, 390]) {
         if (!label) { await page.evaluate(() => { location.hash = '#work'; }); await expect(settings(page)).toHaveCount(0); }
         await page.evaluate(h => { location.hash = h; }, hash);
         await expect(tabList(page).getByRole('tab', { name: tab, exact: true }), hash).toHaveAttribute('aria-selected', 'true');
+        if (label && shownRows(tab, true).length === 1) { await expect(direct(page, label), hash).toBeVisible(); continue; }
         await expect(settings(page).locator('details.settings-row[open]'), hash).toHaveCount(label ? 1 : 0);
         if (label) await expect(settings(page).locator('details.settings-row[open] summary .settings-label'), hash).toHaveText(label);
       }
@@ -317,15 +324,17 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         await assertRows(page, tab, true);
         // Short by default: no row is unfolded, every row sits above the fold, one alert at most.
         await expect(settings(page).locator('details.settings-row[open]')).toHaveCount(0);
+        if (shownRows(tab, true).length > 1) {
         const last = (await settings(page).locator('details.settings-row').last().boundingBox())!;
         expect(last.y + last.height, `${tab} rows above the fold`).toBeLessThanOrEqual(viewport.height);
+        }
         expect(await page.locator('[role="alert"]:visible').count(), `${tab} shows at most one alert`).toBeLessThanOrEqual(1);
         await noSideScroll(page, `${tab} at ${viewport.width}px`);
         await page.screenshot({ path: `${shots}/${tab.toLowerCase()}-${viewport.width}.png`, fullPage: true });
       }
-      // The failed sign-in is due on Accounts, and the row says so in a few words.
+      // The failed sign-in is due on Accounts, and the page's fact says so in a few words.
       await openTab(page, 'Accounts');
-      await expect(row(page, 'Provider accounts').locator('.settings-status')).toHaveText('1 sign-in due · 2h');
+      await expect(row(page, 'Provider accounts').locator('.page-fact').first()).toContainText('1 sign-in due');
       // Diagnostics sit behind the row: unfolded, the stale host and the failed sign-in show without sideways scroll.
       const accounts = await openRow(page, 'Provider accounts');
       await expect(accounts.locator('[data-connect-error]')).toHaveText('Sign-in timed out: connect it again');

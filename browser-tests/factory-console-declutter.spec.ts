@@ -264,7 +264,6 @@ test('e2e:factory-console-declutter — AC-4: Home at 1280x800 with 40 held and 
     const box = (await region.boundingBox())!;
     expect(box.y + box.height, `${name} ends above the 800 px fold`).toBeLessThanOrEqual(800);
   }
-  await page.locator('.overview-more summary').click();
   await page.getByRole('button', { name: 'Activity since last visit' }).click();
   await expect(since.locator('[data-since-counts]')).toContainText('went live', { timeout: 15_000 });
   // 500 shipped changes read as a count, never one bullet naming each.
@@ -344,7 +343,6 @@ test('e2e:factory-console-declutter — AC-1 inverse: Overview shows zero human 
   await openConsole(page, '#home', { withOwnerAsk: false, viewport: { width: 1440, height: 900 } });
   await expect(page.getByRole('heading', { name: 'Overview', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole('region', { name: 'Human decisions' })).toContainText('0 open');
-  await page.locator('.overview-more summary').click();
   await page.getByRole('button', { name: 'Incidents and health' }).click();
   await expect(page.locator('[data-kpi="throughput"]')).toBeVisible();
   await noSideScroll(page);
@@ -356,7 +354,6 @@ test('e2e:factory-console-declutter — AC-1 over the open-only snapshot (GY-478
   await expect(page.getByRole('heading', { name: 'Overview', exact: true, level: 1 })).toBeVisible({ timeout: 15_000 });
   // The snapshot carries no shipped row, so only the counts can carry today's three merges into the tile.
   expect(counts?.mergedToday).toBe(3);
-  await page.locator('.overview-more summary').click();
   await page.getByRole('button', { name: 'Incidents and health' }).click();
   await expect(page.locator('[data-kpi="throughput"] .kpi-value')).toHaveText(statusLine({}, [], [], NOW, counts).mergesPerHour.toFixed(1));
 });
