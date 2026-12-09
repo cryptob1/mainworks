@@ -249,7 +249,8 @@ test('integration:gate-revert-trial-runs-failing-check — a revert whose trial 
 });
 
 test('integration:gate-revert-trial-runs-failing-check — two culprits for one check: the first revert\'s trial still fails the check, so nothing lands until the gate reverts both and their trial passes', { timeout: 120_000 }, async t => {
-  // Both landings break smoke: it fails everywhere but on verified's tree.
+  // Both landings break smoke: it fails everywhere but on verified's tree. GY-5583: GY-2 alone touches web/, so it is tried first, unbisected;
+  // its revert still fails and the bisect over the batch names GY-1, so GY-2 is dropped until the bisect after GY-1's revert names it.
   const w = await revertWorld(t, 'revert-two-culprits', { smokeFailsAt: commit => treeOf(w, commit) === treeOf(w, w.verified) ? null : homeStep });
 
   const outcome = await runGate(w.ports, w.record);
@@ -259,10 +260,10 @@ test('integration:gate-revert-trial-runs-failing-check — two culprits for one 
   assert.equal(treeOf(w, main), treeOf(w, w.verified), 'main is back at the verified tree');
   assert.deepEqual(git(w.yard.origin, 'log', '--format=%s', `${w.tip}..main`).split('\n'), ['Revert "Merge GY-2: large change"', 'Revert "Merge GY-1: small"'], 'one revert commit per culprit, newest first');
   assert.deepEqual(w.record.reverts?.map(entry => entry.item), ['GY-1', 'GY-2'], 'both are on the record');
-  assert.deepEqual(w.revertObs.items.map(entry => entry.key), ['GY-1', 'GY-2'], 'the first culprit, then both');
+  assert.deepEqual(w.revertObs.items.map(entry => entry.key), ['GY-2', 'GY-1', 'GY-2'], 'the web/ guess alone, then the first culprit, then both');
   assert.ok(w.revertObs.items.every(entry => entry.type === 'chore' && entry.boundOnly && sameProofs(entry.proofs, [smoke])), `each trial ran the failing check alone: ${JSON.stringify(w.revertObs.items)}`);
-  assert.deepEqual(w.revertObs.e2eRuns, [[smoke], [smoke]], 'each revert trial ran the failing check');
-  assert.equal(w.revertObs.builds, 2, 'each revert trial ran the build');
+  assert.deepEqual(w.revertObs.e2eRuns, [[smoke], [smoke], [smoke]], 'each revert trial ran the failing check');
+  assert.equal(w.revertObs.builds, 3, 'each revert trial ran the build');
   assert.deepEqual(w.revertObs.selectorCalls, [], 'no revert trial ran test selection');
   assert.deepEqual(w.revertObs.testRuns, [], 'no revert trial ran a test file');
   // The next batch run verifies the reverted tip in full.

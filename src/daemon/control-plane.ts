@@ -246,9 +246,14 @@ export async function controlPlaneStep(cycle: FaultCycle, stalledSteps: readonly
   }
 }
 
-/** The pinning-test proof a gate filing binds, named from its check: `known-red:test:tests/a-b.test.ts` → `unit:a-b-pinned`. */
-export const pinningProof = (key: string) =>
-  `unit:${key.slice(key.indexOf(':') + 1).toLowerCase().replace(/^test:tests\//, '').replace(/\.test\.ts$/, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')}-pinned`;
+/**
+ * The pinning-test proof a gate filing binds, named from its check: `known-red:test:tests/a-b.test.ts` → `unit:a-b-pinned`.
+ * GY-5595: a failing pin is its own proof: `known-red:test:tests/a-pinned.test.ts` → `unit:a-pinned`, never `unit:a-pinned-pinned`.
+ */
+export const pinningProof = (key: string) => {
+  const name = key.slice(key.indexOf(':') + 1).toLowerCase().replace(/^test:tests\//, '').replace(/\.test\.ts$/, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  return /:test:tests\/.*-pinned\.test\.ts$/i.test(key) ? `unit:${name}` : `unit:${name}-pinned`;
+};
 
 /** GY-3837: what proofs a managed repository can actually execute in its merge trial. */
 export interface ProjectProofCapabilities {
