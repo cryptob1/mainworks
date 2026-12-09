@@ -135,9 +135,12 @@ for (const width of [1280, 390]) {
     await expect(session.locator('.live-run-state')).toHaveText(/following the output/);
     await expect(session.locator('input, textarea, [contenteditable]')).toHaveCount(0);
     await terminal.click();
-    await page.keyboard.type('rm -rf /\n');
+    // GY-5520: the output is not a field, so keys reach the page's own keys; since GY-5360 a bare '/' opens Work search,
+    // so the typed command holds no page key and the Task page stays open.
+    await page.keyboard.type('rm -rf ~\n');
     await page.waitForTimeout(500);
     expect(writes, 'typing into the live session sends nothing').toEqual([]);
+    await expect(task).toBeVisible();
     // Its saved output once the session has ended.
     end();
     await expect(session.locator('.live-run-state')).toHaveText(/the run has ended/, { timeout: 15_000 });

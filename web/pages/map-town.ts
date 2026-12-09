@@ -34,8 +34,6 @@ export function buildingSize(lines: number): { width: number; depth: number; hei
 
 /** GY-5330: the buildings of a district named on the whole base — its largest — so the base reads at a glance. */
 export const MAIN_PER_DISTRICT = 2;
-/** GY-5330: the most roads the whole base draws until a building is hovered or selected: the busiest link between each pair of districts. */
-export const PRIMARY_ROADS = 24;
 /**
  * GY-5332: a phone's scene, this many CSS pixels wide or less. The 3D camera looks from higher up, so the base keeps its
  * plan's shape, and the whole base names its districts only: the largest buildings' names show once near, hovered or selected.
@@ -122,11 +120,12 @@ export interface TownRoad {
   links: number;
   /** The links' confidence as the Map states it on a link: inferred when any of them is. */
   confidence: RuledEdge['confidence'];
-  /** GY-5330: drawn on the whole base: the busiest road between its two districts, among the {@link PRIMARY_ROADS} busiest such. The rest show only for a hovered or selected end. */
-  primary: boolean;
   /** The district whose block an end is, when it is one. */
   fromBlock: string | null;
   toBlock: string | null;
+  /** The districts its ends stand in. */
+  fromDistrict: string;
+  toDistrict: string;
   x: { from: number; to: number };
   z: { from: number; to: number };
 }
@@ -221,21 +220,11 @@ export function buildTown(knowledge: Knowledge, layout: ArchitectureLayout = lay
     if (!from || !to || from.key === to.key) continue;
     const [a, b] = [from, to].sort((left, right) => left.key.localeCompare(right.key));
     const key = `${a.key}->${b.key}`;
-    const road = roads.get(key) ?? { from: a.key, to: b.key, links: 0, confidence: edge.confidence, primary: false, fromBlock: a.block, toBlock: b.block, x: { from: a.x, to: b.x }, z: { from: a.z, to: b.z } };
+    const road = roads.get(key) ?? { from: a.key, to: b.key, links: 0, confidence: edge.confidence, fromBlock: a.block, toBlock: b.block, fromDistrict: a.district, toDistrict: b.district, x: { from: a.x, to: b.x }, z: { from: a.z, to: b.z } };
     road.links += 1;
     if (edge.confidence === 'inferred') road.confidence = 'inferred';
     roads.set(key, road);
   }
-  // GY-5330: the whole base draws one road per pair of districts, its busiest, and only the busiest of those; a road inside a district shows on hover.
-  const districtOf = new Map([...anchors.values()].map(anchor => [anchor.key, anchor.district]));
-  const busiest = new Map<string, TownRoad>();
-  for (const road of roads.values()) {
-    const pair = [districtOf.get(road.from)!, districtOf.get(road.to)!].sort();
-    if (pair[0] === pair[1]) continue;
-    const best = busiest.get(pair.join('|'));
-    if (!best || road.links > best.links) busiest.set(pair.join('|'), road);
-  }
-  for (const road of [...busiest.values()].sort((a, b) => b.links - a.links).slice(0, PRIMARY_ROADS)) road.primary = true;
 
   // 4. The factory south of the lots and the yard beside it; then the whole base is centred on the origin.
   const minX = Math.min(...districts.map(lot => lot.x - lot.half)), maxX = Math.max(...districts.map(lot => lot.x + lot.half));
@@ -255,11 +244,13 @@ export function buildTown(knowledge: Knowledge, layout: ArchitectureLayout = lay
   };
 }
 
-/** GY-5330: whether a road is drawn: a primary road always, any other while one of its ends is hovered or selected (`ends`: building ids or `block:<district>`). */
-export const roadShown = (road: Pick<TownRoad, 'from' | 'to' | 'primary'>, ends: readonly (string | null | undefined)[]) => road.primary || ends.some(end => end && (road.from === end || road.to === end));
+/** GY-5390: whether a road is drawn: only while one of its ends is hovered or selected (`ends`: building ids, `block:<district>` or `district:<district>` for any building in it); none on the whole base. */
+export const roadShown = (road: Pick<TownRoad, 'from' | 'to' | 'fromDistrict' | 'toDistrict'>, ends: readonly (string | null | undefined)[]) => ends.some(end => end
+  && (road.from === end || road.to === end || `district:${road.fromDistrict}` === end || `district:${road.toDistrict}` === end));
 
-/** The building or block id a selection names, for its roads. */
-export const selectedKey = (selection: MapSelection) => selection?.kind === 'building' ? selection.id : selection?.kind === 'block' ? `block:${selection.id}` : null;
+/** The building or block a selection names, for its roads; with nothing selected, the district the Map is zoomed to. */
+export const selectedKey = (selection: MapSelection, zoom?: MapZoom) => selection?.kind === 'building' ? selection.id : selection?.kind === 'block' ? `block:${selection.id}`
+  : !selection && zoom?.kind === 'district' ? `district:${zoom.id}` : null;
 
 export type TagKind = 'district' | 'block' | 'selected' | 'hovered' | 'building';
 

@@ -220,7 +220,7 @@ test('e2e:map-themes — the top bar switches Frontier, Highlands and Colony and
       const svg = page.locator('[data-map-canvas] svg');
       expect(await computed(svg.locator('.map-ground'), 'fill'), `${key}: the ground`).toBe(rgb(design.ground));
       expect(await computed(svg.locator('.map-zone').first(), 'fill'), `${key}: a district's lot`).toBe(rgb(design.pad));
-      expect(await computed(svg.locator('.map-road:not(.map-road-inferred)').first(), 'stroke'), `${key}: a road`).toBe(rgb(design.road));
+      expect(await computed(svg.locator('.map-road').first(), 'stroke'), `${key}: a road wears the accent`).toBe(rgb(design.accent));
       expect(await computed(svg.locator('.map-factory .map-roof'), 'fill'), `${key}: the Mainworks line`).toBe(rgb(design.districts[6]!));
       // Every district's kerb is its roof colour: the design's seven in its order.
       const kerbs = await svg.locator('.map-kerb').evaluateAll(nodes => nodes.map(node => getComputedStyle(node).stroke));
