@@ -87,6 +87,17 @@ const runtimeError = (stdout: string): string => {
   return '';
 };
 
+const exitMessage = (command: string, exit: string, stdout: string, stderr: string) => {
+  const said = stderr.trim().slice(-400) || runtimeError(stdout);
+  return `${command} ${exit === 'spawn' ? 'could not be started' : `exited with code ${exit}`}${said ? `: ${said}` : ''}`;
+};
+/** GY-5580: how a run that exited non-zero ended, from its run directory; null while it runs or after a clean exit, whose answer may still be being posted. */
+export function failedRunExit(directory: string): string | null {
+  const files = runFiles(directory), exit = readText(files.exit)?.trim();
+  if (!exit || exit === '0') return null;
+  return exitMessage(readRunMeta(directory)?.command ?? 'the headless run', exit, (readText(files.stdout) ?? '').slice(-outputLimit), (readText(files.stderr) ?? '').slice(-4000));
+}
+
 /** Wait on a detached child from its run directory; `detached` stops waiting while leaving the child running. */
 export function awaitHeadlessRun(directory: string, options: { signal?: AbortSignal; detached?: AbortSignal; failure?: () => string | null; pollMs?: number; onWake?: (wake: () => void) => void } = {}): Promise<string> {
   const files = runFiles(directory);
@@ -103,8 +114,7 @@ export function awaitHeadlessRun(directory: string, options: { signal?: AbortSig
       if (exit !== null) {
         const stdout = (readText(files.stdout) ?? '').slice(-outputLimit), stderr = (readText(files.stderr) ?? '').slice(-4000);
         if (exit === '0') return done(() => resolve(stdout));
-        const said = stderr.trim().slice(-400) || runtimeError(stdout);
-        return done(() => reject(Object.assign(new Error(`${command} ${exit === 'spawn' ? 'could not be started' : `exited with code ${exit}`}${said ? `: ${said}` : ''}`), { output: `${stdout.slice(-4000)}\n${stderr}`, stderr: stderr.trim(), exitCode: exit === 'spawn' ? null : Number(exit) })));
+        return done(() => reject(Object.assign(new Error(exitMessage(command, exit, stdout, stderr)), { output: `${stdout.slice(-4000)}\n${stderr}`, stderr: stderr.trim(), exitCode: exit === 'spawn' ? null : Number(exit) })));
       }
       const failed = options.failure?.();
       if (failed) return done(() => reject(new Error(failed)));

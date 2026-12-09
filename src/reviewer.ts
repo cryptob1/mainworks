@@ -16,7 +16,7 @@ import { closeHerdrPane, type HerdrAgent } from './master/herdr.js';
 import { profileConcurrency, reviewerProfileSchema, sessionAgentName, type MasterConfig } from './master/profiles.js';
 import { type CredentialMask } from './master/confinement.js';
 import { postReview, verdictStateOf } from './review-post.js';
-import { jsonAnswer, type HeadlessAdopter } from './headless-session.js';
+import { failedRunExit, jsonAnswer, type HeadlessAdopter } from './headless-session.js';
 import { isPreparing, liveRun } from './runner/registry.js';
 import { lostRunReason } from './producer.js';
 import { liveSessions, type AgentRegistry } from './model/registry.js';
@@ -417,7 +417,11 @@ export async function reconcileReviews(root: string, config: MasterConfig, depen
       const screen = () => readSessionScreen(record.agentName, dependencies.run);
       const judged = await acknowledgeLaunch(record, agent, { now: nowMs, ackMs, result: false, screen });
       if (judged.changed) changed++;
-      if (!agent && record.session && dependencies.registry && !liveSessions(dependencies.registry).some(session => session.id === record.session))
+      // GY-5580: a headless run whose runtime exited non-zero without a verdict is over, though its settle may never finish.
+      const directory = !record.pane && agent?.agent_status === 'exited' ? liveRun(record.agentName)?.run.directory : undefined;
+      const exit = directory ? failedRunExit(directory) : null;
+      if (exit) failed = `${lostRunReason}: the reviewer headless run (${agentLabel(record)}) exited without a verdict on ${record.sha.slice(0, 12)} (${exit}); it is relaunched at once on the next eligible account`.slice(0, 900);
+      else if (!agent && record.session && dependencies.registry && !liveSessions(dependencies.registry).some(session => session.id === record.session))
         failed = `${lostRunReason}: the reviewer ${record.pane ? `pane ${record.pane}` : 'headless run'} (${record.agentName}) exited and its registry session ${record.session} is ended, without a verdict on ${record.sha.slice(0, 12)}; it is relaunched at once`;
       else if (!record.pane && !agent && !reviewLive(record) && nowMs - Date.parse(record.requestedAt) >= reviewNotLiveMs) {
         failed = `${lostRunReason}: the reviewer session (${agentLabel(record)}) was not live 2 minutes after launch without a verdict on ${record.sha.slice(0, 12)}; released and relaunched on the next eligible account`;
