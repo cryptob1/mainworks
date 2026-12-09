@@ -45,9 +45,9 @@ export interface DispatchTick { at: string; launched: DispatchLaunch[]; refused:
   /** Items whose observation this tick woke because a reviewer had answered their request (GY-1429). */
   woken?: string[] }
 
-/** One tick: settle the sessions the ledgers hold against the snapshot, then launch a session for every open request that has none. */
 /** GY-5553: the least time the tick waits for a product review launch preparing its head before going on without it. */
 const preparingHoldMs = 5_000;
+/** One tick: settle the sessions the ledgers hold against the snapshot, then launch a session for every open request that has none. */
 export async function runDispatchTick(config: MasterConfig, cursor: DispatchCursor, effects: DispatchEffects, now: () => number = Date.now, readTimeoutMs = now === Date.now ? dispatchReadTimeoutMs : Infinity, launchBound = now === Date.now ? launchBoundMs(config) : Infinity, held?: string): Promise<DispatchTick> {
   const snapshot = await boundedRead(() => effects.snapshot(Number.isFinite(readTimeoutMs) ? readTimeoutMs : dispatchReadTimeoutMs), readTimeoutMs);
   const observedAt = snapshot.now;
