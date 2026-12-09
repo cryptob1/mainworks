@@ -9,7 +9,7 @@ import type { FlowReport } from '../../src/server/flow';
 import { evidenceProves } from '../../src/model/mechanical-proofs';
 import { postDeployProof, postDeployProofPrefix } from '../../src/model/post-merge-proofs';
 import { releaseView, verifiedLive, type ReleaseView } from '../../src/model/release';
-import { goalAnchor, goalItems, goalReviewLine, goalReviewOn } from '../../src/model/goal-review';
+import { goalAnchor, goalEvidence, goalItems, goalReviewLine, goalReviewOn, type GoalEvidence } from '../../src/model/goal-review';
 import { seamLines } from '../../src/model/goal-seam';
 import { EmptyState, MoreDetails, PageHeader } from '../components/page-layout';
 import { Agent } from '../fun';
@@ -74,8 +74,9 @@ const namedChecks = 3;
  * so Met means the same for each: every item is live and each post-deploy check passed. Verified live is
  * the separate delivery fact. GY-5427: and Met only once a passing goal review ran after the outcome last
  * changed (`line`, the goal's review line, reads Delivered); else Failing on its shortfalls, or Not yet reviewed.
+ * GY-5430: and only while that review's evidence stands (`goalEvidence`): a reading taken after the last item went live.
  */
-export function outcomeCheck(items: Work[], target: string | null, release: ReleaseView, line: string | null): string {
+export function outcomeCheck(items: Work[], target: string | null, release: ReleaseView, line: string | null, evidence: GoalEvidence | null): string {
   const wanted = target?.trim().toLowerCase();
   const carrying = wanted ? items.filter(w => w.criteria.some(ac => ac.text.trim().toLowerCase() === wanted)) : [];
   if (carrying.some(w => w.stage !== 'done')) {
@@ -84,7 +85,7 @@ export function outcomeCheck(items: Work[], target: string | null, release: Rele
     return failing ? 'Failing' : 'Pending';
   }
   const delivery = deliveryCheck(items, release);
-  if (delivery !== 'Met' || line === 'Delivered') return delivery;
+  if (delivery !== 'Met' || (line === 'Delivered' && evidence)) return delivery;
   return line?.endsWith('found') ? 'Failing' : 'Not yet reviewed';
 }
 
@@ -165,7 +166,8 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
     return () => { active = false; };
   }, [api]);
   const line = goalReviewLine(work, goal, release), reviewed = goalReviewOn(work, goal);
-  const outcome = flowOutcome(target, flow) ?? outcomeCheck(items, target, release, line);
+  const evidence = goalEvidence(work, goal);
+  const outcome = flowOutcome(target, flow) ?? outcomeCheck(items, target, release, line, evidence);
   const open = items.filter(w => w.stage !== 'done');
   const merged = (w: Work) => w.delivery?.mergedAt ?? w.stageEnteredAt ?? '';
   const ordered = [...open, ...items.filter(w => w.stage === 'done').sort((a, b) => merged(b).localeCompare(merged(a)))].slice(0, panelCap);
@@ -179,6 +181,7 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
         <dt>Target</dt><dd>{target ?? 'Not set'}</dd>
         <dt>Verified live</dt><dd data-fact="verified">{tally.verifiedLive ?? 0} of {tally.total} changes</dd>
         <dt>Outcome check</dt><dd data-fact="outcome">{outcome}</dd>
+        {evidence && <dd className="goal-evidence muted" data-fact="outcome-evidence" title={evidence.reading}>{evidence.reading} · read {formatAge(evidence.at, now)} ago</dd>}
       </dl>
     </section>
     {seam && <GoalSeam seam={seam}/>}
@@ -193,7 +196,10 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
       {ordered.length > preview && <button type="button" className="text-button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Show fewer' : `Show ${ordered.length - preview} more`}</button>}
       <button type="button" className="text-button" onClick={openInWork}>Open in Work ›</button>
     </section>
-    <MoreDetails summary="Details"><p>{first && `Filed as ${first.key} · `}{listed.length} of {tally.total} items listed</p></MoreDetails>
+    <MoreDetails summary="Details">
+      <p>{first && `Filed as ${first.key} · `}{listed.length} of {tally.total} items listed</p>
+      {evidence && <p>Outcome reading taken {evidence.at}{evidence.served && ` on build ${evidence.served.slice(0, 12)}`}</p>}
+    </MoreDetails>
   </>;
 }
 
