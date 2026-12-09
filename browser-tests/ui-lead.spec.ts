@@ -809,7 +809,7 @@ test('e2e:ui-lead — GY-5320: Lead Conversation shows compact Plan review summa
         at: new Date(serverNow.getTime() - 25 * minute).toISOString(),
         age: /2[56]m ago/,
         short: 'Milestone "Readable map" finished',
-        cause: 'Goal "Readable map" is done: its last item GY-42 merged. Review the plan: check what shipped against the goal\'s outcome, close stale items, and file what the goal still needs or set the next goal.',
+        cause: 'Milestone "Readable map" is done: its last item GY-42 merged. Review the plan: check what shipped against the milestone\'s outcome, close stale items, and file what the milestone still needs or set the next milestone.',
         detailText: 'check what shipped against the goal\'s outcome',
       },
       {
@@ -817,8 +817,8 @@ test('e2e:ui-lead — GY-5320: Lead Conversation shows compact Plan review summa
         at: new Date(serverNow.getTime() - 2 * hour).toISOString(),
         age: /2h( 1m)? ago/,
         short: 'Milestone "Quiet alerts" stalled (2 open)',
-        cause: `Goal "Quiet alerts" has 2 open item(s) and none could move since ${new Date(serverNow.getTime() - 3 * hour).toISOString()}: each is held, blocked or waits on an unfinished item. Review the plan: unblock, split, reorder or drop items so the goal moves.`,
-        detailText: 'unblock, split, reorder or drop items so the goal moves',
+        cause: `Milestone "Quiet alerts" has 2 open item(s) and none could move since ${new Date(serverNow.getTime() - 3 * hour).toISOString()}: each is held, blocked or waits on an unfinished item. Review the plan: unblock, split, reorder or drop items so the milestone moves.`,
+        detailText: 'unblock, split, reorder or drop items so the milestone moves',
       },
       {
         label: 'reactive-fix spike',

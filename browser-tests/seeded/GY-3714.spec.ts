@@ -153,8 +153,12 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
         const lines = await expectSummaryWhole(review, viewport, 'stalled (2 open)', `lead's plan review at ${viewport.width} px`);
         expect(lines, `plan review summary stays compact at ${viewport.width} px`).toBeLessThanOrEqual(viewport.width === 390 ? 2 : 1);
         // GY-5501: Goals are Milestones on the dashboard; the Lead page's visible text says Goal nowhere but the owner's decision kind 'goals and priorities'.
+        // Every collapsed section is opened first, so a leftover in the plan review's body or the decisions is read too; then closed again for the checks below.
+        await page.getByRole('main').locator('details').evaluateAll(all => all.forEach(d => { (d as HTMLDetailsElement).open = true; }));
         const leadText = (await page.getByRole('main').innerText()).replace(/goals and priorities/gi, '');
         expect(leadText.match(/.{0,40}\bgoals?\b.{0,40}/gi) ?? [], `the Lead page says Milestone, not Goal, at ${viewport.width} px`).toEqual([]);
+        await expect(review.locator('p').first(), `the opened plan review body says Milestone at ${viewport.width} px`).toContainText('Milestone "Ship checkout" has 2 open item(s)');
+        await page.getByRole('main').locator('details').evaluateAll(all => all.forEach(d => { (d as HTMLDetailsElement).open = false; }));
         const box = (await summary.boundingBox())!;
         const composer = (await page.locator('#lead-message').boundingBox())!;
         // GY-5421: the plan review is newer than the Lead's last decision, so it is the latest update, above the composer, whole.

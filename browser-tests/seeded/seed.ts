@@ -60,7 +60,7 @@ export const itemId = (title: string) => (boardWork() as { id: string; title: st
 
 export const seededPlanReview = {
   at: iso(-45 * 60_000),
-  cause: `Goal "Ship checkout" has 2 open item(s) and none could move since ${iso(-90 * 60_000)}: each is held, blocked or waits on an unfinished item. Review the plan: unblock, split, reorder or drop items so the goal moves.`,
+  cause: `Milestone "Ship checkout" has 2 open item(s) and none could move since ${iso(-90 * 60_000)}: each is held, blocked or waits on an unfinished item. Review the plan: unblock, split, reorder or drop items so the milestone moves.`,
 };
 
 // GY-5422: where the plan review's summary lays out: its box and scroll size, the line boxes of its whole text, and those of its last

@@ -11,8 +11,8 @@ const newerDecision = { seq: '42', work_id: itemId('Cut the documentation to a s
 // two more causes, a line too long for 390 px, cut at 'stalled (6 …' — as the loop joins its causes' prompts. It reads whole with its
 // count, and still does when a newer review reaches the status poll and when a Lead decision arrives mid-view and it steps below the composer.
 const stalledReview = (open: number, at: string) => ({ at, cause: [
-  `Goal "Shrink hot files" has ${open} open item(s) and none could move since ${iso(-50 * 60_000)}: each is held, blocked or waits on an unfinished item. Review the plan: unblock, split, reorder or drop items so the goal moves.`,
-  `Goal "Ship checkout" is done: its last item GY-13 merged. Review the plan: check what shipped against the goal's outcome, close stale items, and file what the goal still needs or set the next goal.`,
+  `Milestone "Shrink hot files" has ${open} open item(s) and none could move since ${iso(-50 * 60_000)}: each is held, blocked or waits on an unfinished item. Review the plan: unblock, split, reorder or drop items so the milestone moves.`,
+  `Milestone "Ship checkout" is done: its last item GY-13 merged. Review the plan: check what shipped against the milestone's outcome, close stale items, and file what the milestone still needs or set the next milestone.`,
   'Reactive fixes are 5 of 12 merges in the last 24 hours (42%, over 30%). Review the plan: find what keeps breaking and file its root fix ahead of new features.',
 ].join('\n') });
 
