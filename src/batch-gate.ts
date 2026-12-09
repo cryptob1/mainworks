@@ -27,6 +27,7 @@ import { TrialHeatError, trialFileTimeoutMs } from './merge-writer/trial-load.js
 import { hostCause } from './dispatch/host-cause.js';
 import { TrialTimeoutError } from './merge-writer/trial-log.js';
 import { stateDirectory } from './install/layout.js';
+import { maskSecrets } from './redaction.js';
 import { gateInFlightSummary, recordCodeSize, timeoutHold, type CodeSizeReading } from './batch-gate-status.js';
 
 import type { HostLoad } from './batch-gate-diagnostics.js';
@@ -74,14 +75,22 @@ interface GateLastOutcome {
   outcome: 'verified' | 'reverted' | 'timeout' | 'retry' | 'held' | 'error';
   reason: string | null;
   finishedAt: string;
-  cases?: Record<string, 'pass' | 'fail'>;
+  cases?: Record<string, CaseVerdict>;
+}
+/** GY-5600: a failing release check case as lead status and the Releases page show it: its failing step, why, and its last output lines, credentials masked. */
+export interface CaseFailure { step: { index: number; name: string } | null; reason: string | null; output: string[] }
+/** 'fail': a failure the run named no detail for. */
+export type CaseVerdict = 'pass' | 'fail' | CaseFailure;
+function caseFailure(failure: CheckFailure): CaseFailure {
+  const reason = failure.step?.reason ?? failure.detail;
+  return { step: failure.step ? { index: failure.step.index, name: maskSecrets(failure.step.name) } : null, reason: reason ? maskSecrets(reason) : null, output: failure.output.slice(-20).map(maskSecrets) };
 }
 interface ReleaseFlake { file: string; tip: string; at: string; assertion: string | null }
 interface DiagnosticsRun { at: string; outcome: 'passed' | 'failed' | 'threw'; reason: string | null; shards?: CatalogShard[] }
 export interface CatalogShard { host: string; cases: number; ms?: number }
 interface DiagnosticFailure { commit: string; detail: string | null; at: string; filedKey?: string }
 /** A check's failing step and the tail of its output, as one run reported them. */
-export interface CheckFailure { detail: string | null; output: string[] }
+export interface CheckFailure { detail: string | null; output: string[]; step?: { index: number; name: string; reason: string } }
 /** How a gate filing shows a failure, a few KB at most, so its Builder sees exactly what failed. */
 const failureText = (failure: CheckFailure | undefined) => !failure ? '' : `${failure.detail ? ` The failing run reported: ${failure.detail.slice(0, 2000)}.` : ''}${failure.output.length ? `\n\nThe last lines of its output:\n\n\`\`\`\n${failure.output.join('\n').slice(-3000)}\n\`\`\`` : ''}`;
 type OwnedLanding = ServeLanding & { item: Work };
@@ -96,6 +105,8 @@ export interface GateRecord {
   inFlight: {
     tip: string; startedAt: string; files?: string[]; checks?: string[]; results?: Record<string, string[]>;
     step?: string; progress?: string; waitedMs?: number; seenAt?: string;
+    /** GY-5600: each case's last failure in this flight — batch run, re-run or bisect probe — by case id. */
+    failures?: Record<string, CaseFailure>;
     run?: { commit: string; input: string; directory: string }; smokeOff?: boolean; // GY-4960: cut with the shared smoke left out by the owner's gateSmoke=off, so the outcome says so however the setting stands when the batch settles
   } | null;
   lastOutcome: GateLastOutcome | null;
@@ -296,11 +307,11 @@ export function gateOutcomeReason(outcome: GateOutcome): string | null {
 }
 
 /** The cases of a flight in progress as its outcome will record them: the first run's verdict, each re-run's where it answered; null before the first run settled. */
-export function gatedCases(flight: GateRecord['inFlight']): Record<string, 'pass' | 'fail'> | null {
+export function gatedCases(flight: GateRecord['inFlight']): Record<string, CaseVerdict> | null {
   const first = flight?.checks && flight.results?.[stepKey(flight.tip, flight.checks)];
-  if (!first) return null;
+  if (!first) return flight?.failures && Object.keys(flight.failures).length ? { ...flight.failures } : null;
   const failed = first.length ? flight!.results![rerunKey(flight!.tip, first, flight!.checks!)] ?? first : [];
-  return Object.fromEntries(flight!.checks!.filter(check => check.startsWith('e2e:')).map(check => [check.slice(4), failed.includes(check) ? 'fail' : 'pass']));
+  return Object.fromEntries(flight!.checks!.filter(check => check.startsWith('e2e:')).map(check => [check.slice(4), failed.includes(check) ? flight!.failures?.[check.slice(4)] ?? 'fail' : 'pass']));
 }
 
 /** Runs one gate from the last verified commit to main's tip (or adopts an in-flight batch), updating `record` in place. */
@@ -384,6 +395,8 @@ async function gateFlight(ports: GatePorts, record: GateRecord, keepInFlight: ()
         else if (testsAt !== null && ports.now() - testsAt > fileBound) { resolve([...runChecks]); stop.abort(new Error(`a test file ran past the ${minutes(trialFileTimeoutMs)}-minute per-file timeout`)); }
       }, 1000); })]);
       tick();
+      const caseFails = failed.filter(check => check.startsWith('e2e:') && ports.seen?.failures?.[`${commit} ${check}`]);
+      if (caseFails.length) patchFlight({ failures: { ...record.inFlight!.failures, ...Object.fromEntries(caseFails.map(check => [check.slice(4), caseFailure(ports.seen!.failures![`${commit} ${check}`]!)])) } });
       for (const file of ports.seen?.flaked ?? []) noteFlake(file);
       ports.seen?.flaked.clear();
       if (ports.now() > deadline()) throw new GateTimeout();
@@ -615,7 +628,7 @@ export function gateSummary(record: GateRecord | null, gateSmoke?: { enabled: bo
   return {
     smoke: { on: gateSmoke?.enabled !== false, ...(gateSmoke ? { by: gateSmoke.by, at: gateSmoke.at, ...(gateSmoke.history?.length ? { history: gateSmoke.history } : {}) } : {}) },
     verified: record.verified ? short(record.verified) : null, verifiedAt: record.verifiedAt,
-    inFlight: gateInFlightSummary(record.inFlight),
+    inFlight: record.inFlight ? { ...gateInFlightSummary(record.inFlight)!, cases: gatedCases(record.inFlight) ?? {} } : null,
     lastOutcome: record.lastOutcome ? { ...record.lastOutcome, tip: record.lastOutcome.tip ? short(record.lastOutcome.tip) : null } : null,
     held: record.held, revertRate: `${rate.reverted}/${rate.merges}`, diagnosticsAt: record.diagnosticsAt, diagnostics: record.diagnosticsRun ?? null, catalogMs: record.catalogMs,
     previewCases: Object.values(record.previewCases ?? {}).map(run => ({ ...run, commit: short(run.commit) })),

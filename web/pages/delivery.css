@@ -19,6 +19,7 @@
 .delivery-row[open] > summary::after { content: '⌄'; }
 .delivery-row > summary > span { margin-left: auto; font-size: 12px; }
 .delivery-row > summary > strong { font-size: 14px; }
+.delivery-case-output { margin: 4px 0 8px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; }
 .delivery-actions { margin-top: 12px; }
 @media (max-width: 600px) {
   .delivery-facts { grid-template-columns: 1fr; gap: 6px; }
