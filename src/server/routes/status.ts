@@ -283,7 +283,7 @@ export const statusRoutes = defineRoutes('status', [
           if (!live) return null;
           return { commit: live.commit, waiting: new Set(live.waiting), observedAt: serving.deployedAt ?? (watched?.observedAt && !watched.error ? watched.observedAt : null) };
         };
-        return dashboardSnapshot(services.engine.store.pool, { closed: view === 'closed', goal: url.searchParams.get('goal'), sessions: url.searchParams.get('sessions') === 'recent', after, cursor, pageSize, visible, ...(dayStart === null ? {} : { dayStart: Number(dayStart) }), release: { ...noRelease, environment: productionEnvironmentFromEnv() }, liveFor });
+        return dashboardSnapshot(services.engine.store.pool, { closed: view === 'closed', unreleased: url.searchParams.get('unreleased') === '1', goal: url.searchParams.get('goal'), sessions: url.searchParams.get('sessions') === 'recent', after, cursor, pageSize, visible, ...(dayStart === null ? {} : { dayStart: Number(dayStart) }), release: { ...noRelease, environment: productionEnvironmentFromEnv() }, liveFor });
       }
       // Paging (GY-864): a reader that must still walk every document — an export, a migration —
       // asks for `cursor` (the number of the work item it last saw, the suffix of its key) and
