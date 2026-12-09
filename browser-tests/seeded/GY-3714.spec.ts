@@ -132,18 +132,21 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
         // GY-5425: the goal-velocity line, under the status line: three goal merges a day, chains taking 3 h, beside the share of the day's nine merges that are repairs.
         const velocity = page.locator('[data-goal-velocity]');
         await expect(velocity, `lead shows goal velocity at ${viewport.width} px`).toBeVisible({ timeout: 15_000 });
-        await expect(velocity, `lead's goal velocity reads the seed at ${viewport.width} px`).toHaveText('Goal work: 3 merges/day · 3 h chain lead time · 22% reactive fixes');
+        await expect(velocity, `lead's goal velocity reads the seed at ${viewport.width} px`).toHaveText('Milestone work: 3 merges/day · 3 h chain lead time · 22% reactive fixes');
         const velocityBox = (await velocity.boundingBox())!;
         expect(velocityBox.x, `goal velocity starts on screen at ${viewport.width} px`).toBeGreaterThanOrEqual(0);
         expect(velocityBox.x + velocityBox.width, `goal velocity ends on screen at ${viewport.width} px`).toBeLessThanOrEqual(viewport.width);
         expect(velocityBox.y, `goal velocity sits above the composer at ${viewport.width} px`).toBeLessThan((await page.locator('#lead-message').boundingBox())!.y);
-        await expect(page.locator('.lead-status'), `the Lead's session line keeps its own line at ${viewport.width} px`).not.toContainText('Goal work');
+        await expect(page.locator('.lead-status'), `the Lead's session line keeps its own line at ${viewport.width} px`).not.toContainText('Milestone work');
         const review = page.locator('[data-plan-review]');
         const summary = review.locator('summary');
         await expect(summary, `lead shows plan review at ${viewport.width} px`).toBeVisible({ timeout: 15_000 });
         await expect(summary).toContainText('Plan review');
         await expect(summary).toContainText('45m ago');
-        await expect(summary).toContainText('Goal "Ship checkout" stalled (2 open)');
+        await expect(summary).toContainText('Milestone "Ship checkout" stalled (2 open)');
+        // GY-5501: Goals are Milestones on the dashboard; the Lead page's visible text says Goal nowhere but the owner's decision kind 'goals and priorities'.
+        const leadText = (await page.getByRole('main').innerText()).replace(/goals and priorities/gi, '');
+        expect(leadText.match(/.{0,40}\bgoals?\b.{0,40}/gi) ?? [], `the Lead page says Milestone, not Goal, at ${viewport.width} px`).toEqual([]);
         const box = (await summary.boundingBox())!;
         expect(box.height, `plan review summary is one line at ${viewport.width} px`).toBeLessThan(40);
         expect(box.x, `plan review starts on screen at ${viewport.width} px`).toBeGreaterThanOrEqual(0);
