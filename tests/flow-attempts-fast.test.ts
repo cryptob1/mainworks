@@ -9,7 +9,7 @@ import { flowAttemptsSql, flowLedgerSql, forgetFlow } from '../src/server/flow.j
 import { herdrSubcommand, isHerdrCommand } from '../src/master/herdr.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
 import { queryName } from '../src/store/slow-queries.js';
-import { api, apiOk } from './helpers/api.js';
+import { api, apiOk, measuredFlow } from './helpers/api.js';
 
 // GY-3764: on the live install the flow's attempts read hit the 60 s statement timeout every minute:
 // its "written to within the window" test was a subquery over every event id of the window, too many
@@ -106,7 +106,8 @@ test('e2e:flow-attempts-fast — master status on the seeded install shows the f
   forgetFlow(store);
   const { config } = await loopConfigWithToken('flow-attempts-fast', { url, hostId: 'test-host', masterAgentName: 'master', run: { masterHeartbeatMinutes: 240 } });
   const { root } = await gitRepo({ label: 'flow-attempts-fast-root' });
-  const masterApi = (path: string) => apiOk(url, coordinatorToken, path, { signal: AbortSignal.timeout(30_000) });
+  // GY-5456: the first flow read starts the computation and does not wait for it; this one has its report.
+  const masterApi = (path: string) => path === 'flow' ? measuredFlow(url, coordinatorToken) : apiOk(url, coordinatorToken, path, { signal: AbortSignal.timeout(30_000) });
   const status = await masterStatusReport(root, config, masterApi, async (command, args) => isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [] }) : '') : `${'b'.repeat(40)}\n`);
   assert.ok(status.flow, `flow is shown (${status.flowError})`);
   assert.ok(status.flow['7d'].attempts > 0, 'the week\'s attempts are counted');

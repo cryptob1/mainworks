@@ -238,14 +238,19 @@ export async function readNotMoving(pool: Queryable, work: readonly Flowed[], no
 }
 
 type StallReport = { notMoving: NotMovingItem[]; waitingOnPerson: NotMovingItem[]; held: HeldItem[] };
-type Stored = { at: number; work: readonly (Flowed & { reportedBy?: string })[]; flow: Flow & { items: FlowItem[] } };
+/** What one flow computation stores: when it ran, the fleet it read, and each item's history beside the numbers. */
+export type FlowStored = { at: number; work: readonly (Flowed & { reportedBy?: string })[]; flow: Flow & { items: FlowItem[] } };
 type Job<T> = { last?: T; running?: Promise<T> };
-const jobs = new WeakMap<object, Job<Stored>>(), stallJobs = new WeakMap<object, Job<StoredStall>>();
+const jobs = new WeakMap<object, Job<FlowStored>>(), stallJobs = new WeakMap<object, Job<StoredStall>>();
 type StoredStall = { at: number; work: readonly { id: string; key: string }[]; stall: StallReport };
 /** Drops the stored flow so the next reader computes it again: a test that changes the ledger and reads again within the minute. */
 export const forgetFlow = (key: object) => { jobs.delete(key); stallJobs.delete(key); };
-const loadSharedFlow = (key: object, now: number, compute: (now: number) => Promise<Stored>) => loadShared(jobs, key, now, compute);
-async function loadShared<T extends { at: number }>(jobs: WeakMap<object, Job<T>>, key: object, now: number, compute: (now: number) => Promise<T>): Promise<T> {
+/**
+ * GY-3763: one computation per server at most once a minute, shared by every reader. A reader gets the
+ * stored result with its age; one that finds it a minute old starts the next computation and still
+ * answers from the stored one. The job is the stored result and the computation in flight, if any.
+ */
+function sharedJob<T extends { at: number }>(jobs: WeakMap<object, Job<T>>, key: object, now: number, compute: (now: number) => Promise<T>): Job<T> {
   let job = jobs.get(key);
   if (!job) jobs.set(key, job = {});
   if (!job.running && (!job.last || now - job.last.at >= 60_000)) {
@@ -253,16 +258,33 @@ async function loadShared<T extends { at: number }>(jobs: WeakMap<object, Job<T>
     own.running = running;
     running.finally(() => { if (own.running === running) own.running = undefined; }).catch(() => {});
   }
-  return job.last ?? await job.running!;
+  return job;
 }
+/** What GET /api/flow answers while no report is stored: the server's first read starts the computation and the next read, within a minute, has it. */
+export const flowUnmeasured = { measured: false as const };
+export type FlowAnswer = FlowReport | typeof flowUnmeasured;
+const logged = (compute: (now: number) => Promise<FlowStored>) => async (now: number) => compute(now).catch(error => {
+  console.error(`flow report failed: ${error instanceof Error ? error.message : String(error)}`);
+  throw error;
+});
 /**
- * GY-3763: one computation per server at most once a minute, shared by every reader. A reader gets
- * the stored result with its age; one that finds it a minute old starts the next computation and
- * still answers from the stored one. Only the first read ever waits.
+ * GY-5456: starts the server's flow computation with nothing to answer, for a server that has just started
+ * (src/server/main.ts), so its first read finds a report sooner. A read starts one itself when none is stored.
  */
-export async function sharedFlow(key: object, now: number, compute: (now: number) => Promise<Stored>,
-  visible: <T extends { id: string; key: string }>(items: T[]) => T[] = items => items): Promise<FlowReport> {
-  const stored = await loadSharedFlow(key, now, compute);
+export const startFlow = (key: object, compute: (now: number) => Promise<FlowStored>) => { sharedJob(jobs, key, Date.now(), logged(compute)); };
+/**
+ * GY-3763: one computation per server at most once a minute, shared by every reader, each answered from
+ * the stored result with its age.
+ * GY-5456: a read never computes and never waits. The first read after each restart used to wait for the
+ * computation (49 s under load on 12-08), the Overview gave it up at 15 s and showed no goal merges; now a
+ * read starts the computation when none is running and answers the stored report, or `flowUnmeasured` while
+ * none is stored, and the page reads again.
+ */
+export async function sharedFlow(key: object, now: number, compute: (now: number) => Promise<FlowStored>,
+  visible: <T extends { id: string; key: string }>(items: T[]) => T[] = items => items): Promise<FlowAnswer> {
+  const job = sharedJob(jobs, key, now, logged(compute));
+  if (!job.last) return flowUnmeasured;
+  const stored = job.last;
   // A reporter sees only its own items: its numbers come from the stored histories, not a new read.
   const keys = new Set(visible([...stored.work]).map(item => item.key));
   const { items: _items, ...flow } = keys.size === stored.work.length ? stored.flow : { ...numbers(stored.flow.items.filter(item => keys.has(item.key)), stored.at), onboarding: stored.flow.onboarding, items: [] };
@@ -271,6 +293,6 @@ export async function sharedFlow(key: object, now: number, compute: (now: number
 /** GY-4000: not-moving open items, human-waiting items, and held items; GY-5329: computed at most once a minute apart from the flow numbers. */
 export async function sharedNotMoving(key: object, now: number, compute: (now: number) => Promise<StoredStall>,
   visible: <T extends { id: string; key: string }>(items: T[]) => T[] = items => items): Promise<NotMovingReport> {
-  const stored = await loadShared(stallJobs, key, now, compute), keys = new Set(visible([...stored.work]).map(item => item.key)), { stall } = stored;
+  const job = sharedJob(stallJobs, key, now, compute), stored = job.last ?? await job.running!, keys = new Set(visible([...stored.work]).map(item => item.key)), { stall } = stored;
   return { notMoving: stall.notMoving.filter(i => keys.has(i.key)), waitingOnPerson: stall.waitingOnPerson.filter(i => keys.has(i.key)), held: stall.held.filter(i => keys.has(i.key)), asOf: new Date(stored.at).toISOString(), ageSeconds: Math.max(0, Math.round((now - stored.at) / 1000)) };
 }

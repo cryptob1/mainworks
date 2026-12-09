@@ -6,6 +6,7 @@ import { formatAge, formatDuration } from '../../src/model/duration';
 import { plainStage, serveView } from '../../src/model/plain-stage';
 import { flowTarget } from '../../src/flow-numbers';
 import type { FlowReport } from '../../src/server/flow';
+import { flowReport } from '../flow';
 import { evidenceProves } from '../../src/model/mechanical-proofs';
 import { postDeployProof, postDeployProofPrefix } from '../../src/model/post-merge-proofs';
 import { releaseView, verifiedLive, type ReleaseView } from '../../src/model/release';
@@ -156,7 +157,7 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
   const [flow, setFlow] = useState<FlowReport | null>(null);
   useEffect(() => {
     let active = true;
-    void api('flow').then((value: FlowReport) => { if (active) setFlow(value); }, () => {});
+    void flowReport(api).then((value: FlowReport) => { if (active) setFlow(value); }, () => {});
     return () => { active = false; };
   }, [api]);
   const outcome = flowOutcome(target, flow) ?? outcomeCheck(items, target, release);

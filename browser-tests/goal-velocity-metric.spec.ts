@@ -13,6 +13,7 @@ import { repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/rep
 import { masterStatusReport } from '../src/cli/master-status';
 import { herdrSubcommand, isHerdrCommand } from '../src/master/herdr';
 import { forgetFlow } from '../src/server/flow';
+import { measuredFlow } from '../tests/helpers/api';
 import { openLivePlane, signInWithLink } from './signed-in';
 import { expectStripFits } from './overview-strip';
 
@@ -125,6 +126,7 @@ for (const width of [390, 1140, 1280, 1440]) {
 
       await seed.goalMerges();
       forgetFlow(engine.store); // the server reads flow at most once a minute; this test reads again at once
+      await measuredFlow(url, coordinatorToken); // GY-5456: the first read after it starts the computation; this one has its report
 
       // lead status: the flow's every window starts with goal velocity, before merges an hour.
       const { config } = await loopConfigWithToken(`goal-velocity-${width}`, { url, repository: 'fixture/shop', cliPath: '/bin/graphyard', hostId: 'test-host', masterAgentName: 'master', run: { masterHeartbeatMinutes: 240 } }, coordinatorToken);
@@ -180,10 +182,11 @@ for (const width of [390, 1140, 1280, 1440]) {
       await expectStripFits(page, width);
       await noSideScroll();
 
-      // A failed flow read says so instead of loading forever.
+      // A failed flow read with no report ever read says goal merges are not measured yet (GY-5456), never the bare error.
       flowRead = 'fail';
       await page.reload();
-      await expect(block).toHaveText('Could not read goal merges. Reload to retry.', { timeout: 20_000 });
+      await expect(block).toHaveText('Goal merges not measured yet', { timeout: 20_000 });
+      await expect(block).not.toContainText('Could not read goal merges');
       flowRead = 'pass';
 
       // The strip opens Goals.
