@@ -6,6 +6,8 @@ import { settledPurpose } from '../model/session-state.js';
 import { attemptClaimedAt, attemptProgressFresh, attemptProgressWindowMs, noFileChangeEnding } from '../model/attempt-bound.js';
 import { attemptCeilingMs, boundMinutes } from '../master/attempt-bound.js';
 import { liveSessions } from '../model/registry-sessions.js';
+import { exhaustionEvidence } from '../model/account-quota.js';
+import type { FleetAccount } from '../model/registry.js';
 import { skipHostHelperUpdate } from '../hosts.js';
 import { hostShimDigest } from '../host-shim.js';
 import { recordLaunchFailure } from './sessions.js';
@@ -24,6 +26,16 @@ const sessionEpoch = (session: { id: string; epoch?: number | null }) => session
 
 const recordSessionPatch = (effects: DaemonEffects, item: Work, session: NonNullable<Work['sessions']>[number], patch: { state: 'running' | 'finished'; outcome?: string; workTree?: { head: string | null; dirty: string | null; at: string } }) =>
   effects.recordSession?.(item, { id: session.id, kind: session.kind, principal: session.principal, runtime: session.runtime, host: session.host, subject: session.subject, ...patch });
+/**
+ * GY-5494: why a Builder session's account can no longer run it — the registry read it signed out, broken or
+ * exhausted after the session started — or null. Such a session only holds its lease and Builder slot.
+ */
+function unusableAccount(account: FleetAccount | undefined, startedAt: string, now: number): string | null {
+  const quota = account?.quota, readAt = Date.parse(quota?.since ?? quota?.observedAt ?? '');
+  if (!account || !quota || !(readAt > Date.parse(startedAt))) return null;
+  const why = quota.loggedIn === false ? 'is signed out' : quota.state === 'broken' ? 'is broken' : exhaustionEvidence(quota, now) ? 'is exhausted' : null;
+  return why && `its account ${account.name} ${why}${quota.reason ? ` (${quota.reason})` : ''}`;
+}
 const isControlPlaneUnreachable = (error: unknown): boolean => {
   if (!error || typeof error !== 'object') return false;
   if ((error as { confirmedRefusal?: unknown }).confirmedRefusal === true) return false;
@@ -52,6 +64,7 @@ export async function closeStep(cycle: Cycle) {
   } } };
   const { config, state, effects, snapshot, clock } = cycle;
   for (const item of snapshot.work) if (item.stage === 'done') delete state.actions[earlyExitKey(item)];
+  const registry = effects.registry ? await trackPlane(() => effects.registry!()).catch(() => null) : null;
   // Close ended, failed-launch, or attempt-bound sessions and record worktree progress on live ones (GY-2961).
   await Promise.all(snapshot.work.flatMap(item => (item.sessions ?? []).map(async session => {
     const here = session.host === config.hostId, key = `close:${item.id}:${session.id}`;
@@ -115,24 +128,27 @@ export async function closeStep(cycle: Cycle) {
       await trackPlane(() => recordSessionPatch(effects, item, session, { state: 'running', workTree: { head: tree.head, dirty: tree.dirty, at: baseline && !running ? claimedAt : iso(clock) } }));
       session.updatedAt = iso(clock);
     } catch { /* the reading stands for the next cycle */ }
+    // GY-5494: a session whose account turned unusable ends now, so its lease and Builder slot go to a launch that can work.
+    const account = space && registry ? (await Promise.resolve(effects.workerRunRecord?.(session, space.path)).catch(() => null))?.account : null;
+    const unusable = account ? unusableAccount(registry!.accounts.find(entry => entry.name === account), session.runtimeStartedAt ?? session.startedAt, clock) : null;
     const age = clock - Date.parse(claimedAt), ceiling = attemptCeilingMs(config.run);
-    if (age < attemptProgressWindowMs || (age < ceiling && (changed || attemptProgressFresh(item, epoch, session.principal, claimedAt, clock)))) return;
-    const why = age >= ceiling
+    if (!unusable && (age < attemptProgressWindowMs || (age < ceiling && (changed || attemptProgressFresh(item, epoch, session.principal, claimedAt, clock))))) return;
+    const why = unusable ?? (age >= ceiling
       ? `it ran past the ${boundMinutes(ceiling)} ceiling with no submission, however steadily it progressed`
-      : noFileChangeEnding;
+      : noFileChangeEnding);
+    const stoppedBy = unusable ? 'stopped because its account cannot run it' : 'stopped by the attempt bound';
     // GY-5203: the stop commits the attempt's uncommitted work and writes the capacity record, which on a loaded host outlasts the step; it runs beside the cycle.
     cycle.launcher.submit(key, [], async sink => {
       try {
         await closePane(effects, session.pane);
-        const kept = await effects.endAttemptBound!(item, session, why);
-        await recordSessionPatch(effects, item, session, { state: 'finished', outcome: `stopped by the attempt bound: ${why}`.slice(0, 500) });
-        sink.push(await recordAction(cycle, key, 'close', item.key, 'done', `Ended ${session.id}${session.pane ? ` (pane ${session.pane})` : ''}: the attempt ${why}${kept?.state === 'committed' && kept.commit ? `; its uncommitted work is kept as ${kept.commit.slice(0, 12)}` : kept?.state === 'discarded' ? `; its uncommitted work could not be kept (${kept.detail ?? 'no detail'})` : ', and its worktree is as the attempt left it'}`, { principal: session.principal }));
-      } catch (error) { sink.push(await recordAction(cycle, key, 'close', item.key, 'failed', `Could not end ${session.id} at its attempt bound: ${message(error)}`, { principal: session.principal })); }
+        const kept = await effects.endAttemptBound!(item, session, why, stoppedBy);
+        await recordSessionPatch(effects, item, session, { state: 'finished', outcome: `${stoppedBy}: ${why}`.slice(0, 500) });
+        sink.push(await recordAction(cycle, key, 'close', item.key, 'done', `Ended ${session.id}${session.pane ? ` (pane ${session.pane})` : ''}: ${unusable ? '' : 'the attempt '}${why}${kept?.state === 'committed' && kept.commit ? `; its uncommitted work is kept as ${kept.commit.slice(0, 12)}` : kept?.state === 'discarded' ? `; its uncommitted work could not be kept (${kept.detail ?? 'no detail'})` : ', and its worktree is as the attempt left it'}`, { principal: session.principal }));
+      } catch (error) { sink.push(await recordAction(cycle, key, 'close', item.key, 'failed', `Could not end ${session.id} (${stoppedBy}): ${message(error)}`, { principal: session.principal })); }
     });
   })));
   // GY-3346: end live registry sessions recorded on another host so their role slots return before dispatch.
   if (!planeUnreachable && effects.registry && effects.endRegistrySession) {
-    const registry = await trackPlane(() => effects.registry!()).catch(() => null);
     for (const session of liveSessions({ sessions: registry?.sessions ?? [] })) {
       if (planeUnreachable) break;
       if (session.host === config.hostId) continue;
