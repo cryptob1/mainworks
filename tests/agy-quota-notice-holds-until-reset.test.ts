@@ -77,7 +77,8 @@ test('unit:agy-quota-notice-holds-until-reset — agy\'s RESOURCE_EXHAUSTED enve
   let probes = 0;
   const smoke = (command: string): FleetProbe['smoke'] => target => { probes++; return smokeRegistryAccount(target, { command, timeoutMs: 10_000 }); };
   const probe: FleetProbe = { registry: client, now: () => clock, quota: false, cacheMs: 0, logins: async () => [], smoke: smoke(spent) };
-  const health = await fleetRoleHealth(config, 'worker', probe);
+  const roleHealth = async () => { const health = await fleetRoleHealth(config, 'worker', probe); assert.ok(health, 'the worker role is configured in the registry'); return health; };
+  const health = await roleHealth();
   assert.equal(probes, 1, 'the check asked agy once');
   assert.equal(quota().state, 'exhausted', `the registry holds the account, rather than marking it broken: ${JSON.stringify(quota())}`);
   assert.equal(quota().resetsAt, resetsAt, 'held until the check time plus the notice\'s 101h10m44s');
@@ -90,7 +91,7 @@ test('unit:agy-quota-notice-holds-until-reset — agy\'s RESOURCE_EXHAUSTED enve
   assert.equal(probes, 1, 'a fresh check stands');
   // Half an hour later, when any held account is asked again, agy says the same and the hold is recorded afresh from that check's clock.
   clock = checkedAt + accountCheckIntervalMs + 1;
-  const again = await fleetRoleHealth(config, 'worker', probe);
+  const again = await roleHealth();
   assert.equal(probes, 2, 'the account is asked again within the interval, as every held account is');
   assert.equal(quota().state, 'exhausted', `the account stays held: ${JSON.stringify(quota())}`);
   assert.equal(quota().resetsAt, new Date(clock + (101 * 3_600 + 10 * 60 + 44) * 1_000).toISOString(), 'the reset is the notice\'s wait from the check that read it');
@@ -98,7 +99,7 @@ test('unit:agy-quota-notice-holds-until-reset — agy\'s RESOURCE_EXHAUSTED enve
   // Once the reset has passed, a passing answer frees the account.
   clock = Date.parse(quota().resetsAt!) + 60_000;
   probe.smoke = smoke(writeStubAgy(bin, 'agy-rested', null));
-  const freed = await fleetRoleHealth(config, 'worker', probe);
+  const freed = await roleHealth();
   assert.equal(probes, 3);
   assert.equal(quota().state, 'available', `a passing check after the reset frees the account: ${JSON.stringify(quota())}`);
   assert.equal(freed.accounts[0]!.healthy, true);
