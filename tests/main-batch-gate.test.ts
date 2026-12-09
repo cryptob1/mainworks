@@ -944,6 +944,39 @@ test('e2e:diagnostic-failure-details — a scheduled diagnostic through batchGat
   assert.deepEqual(gateSummary(readGateRecord(file))!.diagnosticFailures, []);
 });
 
+// GY-5594: a failing test, its -pinned and -pinned-pinned copies and its e2e case are one item, whichever of them the Lead
+// or a Builder meets first; master status links each check to it, and a repeat run after a reload files nothing new.
+test('e2e:diagnostic-failure-details — a failing test, its -pinned and -pinned-pinned copies and its e2e case file one item naming all four; master status links each check to it, and a repeat after a reload files nothing new (GY-5594)', async () => {
+  const { batchGatePorts } = await import('../src/daemon/cycle-batch-gate.js');
+  const files = ['tests/hard-math-smoke.test.ts', 'tests/hard-math-smoke-pinned.test.ts', 'tests/hard-math-smoke-pinned-pinned.test.ts'], checks = [...files.map(file => `test:${file}`), 'e2e:hard-math-smoke'];
+  const filed: { key: string; title: string; description: string }[] = [];
+  const base = mergeWriterReadsFixture({
+    git: async args => args[0] === 'ls-tree' ? 'hard-math-smoke.json' : '',
+    trial: async (_commit, tests, trialItem) => mergeTrialRunFixture({
+      tests: { passed: 1, failed: tests.includes('package.json') ? files : tests, files: files.length + 1 }, failingCase: 'hard-math-smoke: expected 42, received 41',
+      assertions: Object.fromEntries(files.map(file => [file, `${file}: expected 42, received 41`])),
+      e2e: trialItem.criteria.flatMap(criterion => criterion.proofs).map(proof => ({ proof, case: proof.slice(4), executed: 1, failed: 1, failingStep: 'step 2 solve the fixture: expected 42, received 41' })),
+    } as unknown as MergeTrialRun),
+    createWork: async (input, key) => { filed.push({ key, title: input.title, description: input.description }); return { key: 'GY-5594' }; } });
+  let clock = Date.parse('2026-11-10T00:00:00Z');
+  const ports = { ...batchGatePorts(base, []), now: () => clock }, first = sha(1);
+  const record = bootstrapGate(repository, first);
+  assert.deepEqual((await runDiagnostics(ports, record))!.sort(), checks.sort(), 'the three files and the case fail their rerun');
+  assert.equal(filed.length, 1, 'the four checks file one item, not one each');
+  assert.equal(filed[0]!.key, 'diagnostic:test:hard-math-smoke');
+  assert.equal(filed[0]!.title, 'Diagnostic failure on main: hard-math-smoke (4 checks)');
+  for (const check of checks) assert.ok(filed[0]!.description.includes(check), `the item names ${check}`);
+  const status = gateSummary(record)!.diagnosticFailures;
+  for (const check of checks) assert.equal(status.find(failure => failure.check === check)!.item, 'GY-5594', `master status links ${check} to the one item`);
+
+  // A day later, after the record went to disk and back, the same four fail: nothing is filed again.
+  const file = gateRecordPath(await temporaryDirectory('diagnostic-copies'));
+  await writeGateRecord(file, record);
+  clock += diagnosticsIntervalMs;
+  await runDiagnostics(ports, readGateRecord(file)!);
+  assert.equal(filed.length, 1, 'nothing is filed twice');
+});
+
 test('unit:gate-flake-filing-names-failure — a gate case that fails, then passes its re-run, files a flaky item naming the failing step and the tail of its output, as the trial reported them', async () => {
   const { batchGatePorts } = await import('../src/daemon/cycle-batch-gate.js');
   const filed: { key: string; description: string }[] = [];

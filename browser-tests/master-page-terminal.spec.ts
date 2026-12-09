@@ -53,9 +53,9 @@ test('e2e:master-page-terminal — the operator types into the master pane live;
     await operator.evaluate(() => { location.hash = '#master/live'; });
     await expect(rows(operator)).toContainText('screen of w1:master', settled);
     await expect(operator.getByRole('status')).toContainText('You can type here', settled);
-    // The master is at work: the terminal carries the scanning line (GY-3272), and the pane stays interactive.
+    // The master is at work, and the pane stays interactive; GY-5363 removed the terminal's scanlines and scanning line.
     await expect(operator.locator('.live-terminal')).toHaveClass(/working/, settled);
-    expect(await operator.locator('.terminal-host').evaluate(host => getComputedStyle(host, '::before').animationName)).toBe('gy-scan');
+    expect(await operator.locator('.terminal-host').evaluate(host => getComputedStyle(host, '::before').animationName)).toBe('none');
     // It types a line and sees it echoed back through the WebSocket.
     await operator.locator('.terminal-host').click();
     await operator.keyboard.type('status please');

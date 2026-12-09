@@ -108,7 +108,7 @@ test('unit:fleet-panel-marks-stale-probe — each card shows when its quota was 
   // tokens, and neither is the plain text a healthy account reads as.
   const css = readFileSync(new URL('../web/pages/fleet.css', import.meta.url), 'utf8');
   assert.match(css, /\.probe\.stale\{color:var\(--needs-you\)\}/);
-  assert.match(css, /\.probe\.failed\{color:var\(--blocked\)\}/);
+  assert.match(css, /\.probe\.failed\{color:var\(--danger\)\}/);
   assert.match(css, /\.probe\{color:var\(--text-2\)\}/);
   assert.ok(!page.includes('data-probe="stale" data-probe="failed"'), 'one mark per card');
 });

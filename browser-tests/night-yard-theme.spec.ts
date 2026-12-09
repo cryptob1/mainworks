@@ -5,9 +5,9 @@ import { serveXterm } from './xterm';
 
 // GY-3272 AC-1: Night Yard is the default look, Daylight is selectable and remembered, both hold
 // WCAG AA for text (the audit below walks every visible text element), and with reduced motion the
-// rain, glitch and pulse animations do not run — with motion on, they do.
+// ship pulse does not run — with motion on, it does. GY-5363 removed the rain, grain and glitch.
 const ledger = (item: any, state: string) => ({ key: item.key, state, head: item.candidate.sha, baseTip: null, mergeSha: null, risk: null, intentAt: null, pushedAt: null, observedTip: null, refusal: null, events: 1 });
-/** The board fixture with one row whose merge trial failed on its own head: the glitch row. */
+/** The board fixture with one row whose merge trial failed on its own head. */
 const auditWork = () => boardWork().map(item => item.key === 'GY-15' ? { ...item, mergeLedger: ledger(item, 'refused') } : item);
 const merged = (item: any) => ({ ...item, stage: 'done', lease: undefined, gates: [], delivery: { mergedAt: new Date(NOW).toISOString(), mergeSha: 'a'.repeat(40) } });
 
@@ -75,18 +75,17 @@ const expectAA = async (page: Page, where: string) => expect(await audit(page), 
 
 /** The body's background as [r, g, b], whichever way the browser serialises the colour. */
 const background = (page: Page) => page.evaluate(() => { const match = /([\d.]+)[, ]+([\d.]+)[, ]+([\d.]+)/.exec(getComputedStyle(document.body).backgroundColor)!; return [+match[1], +match[2], +match[3]]; });
-const rain = (page: Page) => page.evaluate(() => getComputedStyle(document.body, '::after').animationName);
-const grain = (page: Page) => page.evaluate(() => getComputedStyle(document.body, '::before').backgroundImage);
+/** The rain sheets and the grain GY-5363 removed: every layer behind the page is empty, in either theme. */
+const atmosphere = (page: Page) => page.evaluate(() => [getComputedStyle(document.body, '::after').backgroundImage, getComputedStyle(document.documentElement, '::after').backgroundImage, getComputedStyle(document.body, '::before').backgroundImage]);
 
-test('e2e:night-yard-theme — Night Yard serves by default with rain over grain, Daylight is selectable and remembered, and both themes hold WCAG AA', async ({ page }) => {
+test('e2e:night-yard-theme — Night Yard serves by default with no rain or grain, Daylight is selectable and remembered, and both themes hold WCAG AA', async ({ page }) => {
   test.setTimeout(90_000);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await serve(page, auditWork());
-  // A fresh browser gets Night Yard: near-black blue, the rain drifting, the grain still.
+  // A fresh browser gets Night Yard: near-black blue, plain behind the page.
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'night');
   expect(await background(page)).toEqual([7, 11, 20]);
-  expect(await rain(page)).toBe('gy-rain');
-  expect(await grain(page)).toContain('svg');
+  expect(await atmosphere(page)).toEqual(['none', 'none', 'none']);
   // The strip carries what is happening now; a builder's row gets its friendly name, and the Lead page's title reads Lead (GY-3307, GY-3602).
   await expect(page.locator('.activity-strip')).toContainText(/\d+ agents?/);
   await expect(page.locator('[data-row="GY-14"] [data-col="builder"] [data-agent]')).toHaveText('Alex');
@@ -111,12 +110,11 @@ test('e2e:night-yard-theme — Night Yard serves by default with rain over grain
   await expect(page.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeVisible();
   await expectAA(page, 'the shortcut sheet at night');
   await page.keyboard.press('Escape');
-  // Daylight: the same dashboard on paper-white, no rain and no grain.
+  // Daylight: the same dashboard on paper-white.
   await page.locator('details.account-menu > summary').click(); await page.getByRole('button', { name: 'Switch theme to Daylight' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'daylight');
   expect(await background(page)).toEqual([243, 244, 239]);
-  expect(await rain(page)).toBe('none');
-  expect(await grain(page)).toBe('none');
+  expect(await atmosphere(page)).toEqual(['none', 'none', 'none']);
   await expectAA(page, 'the Work page in daylight');
   await page.locator('[data-row="GY-15"] .card-open').click();
   await expect(page.locator('article.item-page')).toBeVisible();
@@ -137,17 +135,11 @@ test('e2e:night-yard-theme — Night Yard serves by default with rain over grain
   expect(await background(page)).toEqual([7, 11, 20]);
 });
 
-test('e2e:night-yard-theme — with reduced motion the rain, the glitch flicker and the ship pulse do not run', async ({ page }) => {
+test('e2e:night-yard-theme — with reduced motion the ship pulse and the beacons do not run', async ({ page }) => {
   test.setTimeout(60_000);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const state = await serve(page, auditWork());
-  const glitch = page.locator('.task-row.glitch');
-  await expect(glitch).toHaveCount(1);
-  await expect(glitch).toHaveAttribute('data-row', 'GY-15');
-  expect(await glitch.evaluate(element => getComputedStyle(element).animationName)).toBe('none');
-  expect(await rain(page)).toBe('none');
-  // The grain holds still — it is a texture, not a movement — and the beacons do not breathe.
-  expect(await grain(page)).toContain('svg');
+  // The beacons do not breathe.
   expect(await page.evaluate(() => getComputedStyle(document.querySelector('.activity-strip .beacon')!).animationName)).toBe('none');
   // A merge still brings the toast, but no pulse runs on it.
   state.work = state.work.map(item => item.key === 'GY-15' ? merged(item) : item);
@@ -158,14 +150,15 @@ test('e2e:night-yard-theme — with reduced motion the rain, the glitch flicker 
   await expect(page.locator('.confetti')).toHaveCount(0);
 });
 
-test('e2e:night-yard-theme — with motion on a failed trial glitches and a ship pulses', async ({ page }) => {
+test('e2e:night-yard-theme — with motion on a failed trial stays still and a ship pulses', async ({ page }) => {
   test.setTimeout(60_000);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   const state = await serve(page, auditWork());
-  const glitch = page.locator('.task-row.glitch');
-  await expect(glitch).toHaveCount(1);
-  expect(await glitch.evaluate(element => getComputedStyle(element).animationName)).toBe('gy-glitch');
-  expect(await rain(page)).toBe('gy-rain');
+  // GY-5363: the failed trial's row carries no glitch.
+  const failed = page.locator('[data-row="GY-15"]');
+  await expect(failed).toBeVisible();
+  await expect(failed).not.toHaveClass(/glitch/);
+  expect(await failed.evaluate(element => getComputedStyle(element).animationName)).toBe('none');
   state.work = state.work.map(item => item.key === 'GY-14' ? merged(item) : item);
   const toast = page.locator('[data-toast="GY-14"]');
   await expect(toast).toBeVisible(live);
