@@ -72,7 +72,7 @@ test('unit:review-launch-skips-spent-accounts — first reviewer exhausted, brok
     { name: 'claude-a', runtime: 'claude', model: 'opus', enabled: true, maxSessions: null, credential: { host: fx.hostId, home: null }, quota: { ...unobservedQuota, state: 'available', loggedIn: true }, smoke: null },
     { name: 'claude-b', runtime: 'claude', model: 'opus', enabled: true, maxSessions: null, credential: { host: fx.hostId, home: null }, quota: { ...unobservedQuota, state: 'available', loggedIn: true }, smoke: null },
   ]);
-  const c3 = chooseSession(builderDoc, { role: 'reviewer', host: fx.hostId, work: 'GY-103' }, now, { work: 'GY-103', provider: 'anthropic', account: 'claude-a' });
+  const c3 = chooseSession(builderDoc, { role: 'reviewer', host: fx.hostId, work: 'GY-103' }, now, 'claude-a');
   assert.equal(c3.account?.name, 'claude-b', 'account that built the item is skipped');
 
   // 4. Launch with no reviewer profile in master.json still picks the first eligible reviewer from the registry.

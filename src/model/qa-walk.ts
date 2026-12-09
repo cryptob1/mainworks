@@ -1,7 +1,9 @@
 // Concern: GY-5267 — the QA walk. After deploys that changed web/, the goal review's browser walk
 // (scripts/goal-review-pages.mjs --explore) opens the changed pages of the live dashboard read-only, at
-// most once an hour, and every defect it sees is filed under one structured key (route, symptom): a
-// defect whose key matches an open item adds its sha to that item instead of filing again.
+// most once an hour. GY-5483: a defect whose cause is shared across pages (a slow read behind several
+// loading lines, a session the dashboard will not verify) is filed once under its symptom, listing
+// every page and screenshot; a defect whose cause is the page's own code is filed per page under
+// (route, symptom). A finding whose key matches an open item adds its page to that item instead.
 import type { Work } from './work.js';
 import { isDelivered } from './closure.js';
 
@@ -33,39 +35,63 @@ export function walkPages(changed: readonly string[], walk: number): string[] {
   return [...changed, ...[0, 1].map(offset => rest[(walk * 2 + offset) % rest.length]!)].filter((page, index, all) => all.indexOf(page) === index);
 }
 
-export const qaFaultKey = (defect: Pick<QaDefect, 'route' | 'symptom'>) => `qa:${defect.route}:${defect.symptom}`;
-const symptomText: Record<QaSymptom, string> = {
-  stuck_loading: 'stays on a loading line', auth_splash: 'shows the sign-in screen to a signed-in owner', error_text: 'shows an error',
-  overlap: 'has overlapping controls or text', sideways_scroll: 'scrolls sideways', feature_broken: 'does not do what its deployed item promised',
+/** The symptoms whose cause is the page's own code: the walk files one item per page. Every other symptom has one cause across pages, and is filed once for every page that shows it. */
+const pageSymptoms: readonly QaSymptom[] = ['overlap', 'feature_broken'];
+export const qaFaultKey = (defect: Pick<QaDefect, 'route' | 'symptom'>) => pageSymptoms.includes(defect.symptom) ? `qa:${defect.route}:${defect.symptom}` : `qa:${defect.symptom}`;
+/** What a page showing each symptom does: alone, and as the several pages one shared cause leaves the same way. */
+const symptomText: Record<QaSymptom, [page: string, pages: string]> = {
+  stuck_loading: ['stays on a loading line', 'stay on a loading line'], auth_splash: ['shows the sign-in screen to a signed-in owner', 'show the sign-in screen to a signed-in owner'],
+  error_text: ['shows an error', 'show an error'], overlap: ['has overlapping controls or text', 'have overlapping controls or text'], sideways_scroll: ['scrolls sideways', 'scroll sideways'],
+  feature_broken: ['does not do what its deployed item promised', 'do not do what their deployed item promised'],
 };
-/** The shared page guard every defect item extends, so its kind is caught before merge, and the case that runs it. */
-export const pageGuard = 'browser-tests/pages-seeded-review.spec.ts';
+/** The shared page guard every defect item extends, so its kind is caught before merge, and the case that runs it: one spec file per item under browser-tests/seeded/ (GY-5471), which the case runs whole. */
+export const pageGuard = 'browser-tests/seeded/GY-N.spec.ts';
 export const pageGuardProof = 'e2e:pages-seeded-review';
 /** The criterion every defect item (and every item filed from an owner report) carries. */
 export const guardCriterion = (symptom: string) =>
-  `Extend the shared page guard (${pageGuard}) or its realistic seed so a page that ${symptomText[symptom as QaSymptom] ?? `shows ${symptom}`} fails before merge, or say in one line why it cannot be`;
+  `Extend the shared page guard (add ${pageGuard}, named for this item) or its realistic seed so a page that ${symptomText[symptom as QaSymptom]?.[0] ?? `shows ${symptom}`} fails before merge, or say in one line why it cannot be`;
 
-/** The item one defect files: a bug under its structured key, fixing it and extending the guard that catches its kind. */
-export function qaDefectItem(defect: QaDefect, sha: string, url: string) {
+/** home, work and goals: the pages one item names. */
+const listed = (routes: readonly string[]) => routes.length > 1 ? `${routes.slice(0, -1).join(', ')} and ${routes.at(-1)}` : routes[0]!;
+
+/**
+ * The item one fault key files: a bug fixing every page that showed the symptom, and extending the guard
+ * that catches its kind. `defects` share a key (defectGroups); the first stands for them.
+ */
+export function qaDefectItem(defects: readonly QaDefect[], sha: string, url: string) {
+  const [lead] = defects;
+  const routes = defects.map(defect => defect.route), several = routes.length > 1, shared = !pageSymptoms.includes(lead.symptom);
+  const [page, pages] = symptomText[lead.symptom], subject = several ? `The ${listed(routes)} pages` : `The ${lead.route} page`;
   return {
-    faultKey: qaFaultKey(defect),
-    title: `The ${defect.route} page ${symptomText[defect.symptom]} on the live dashboard`,
+    faultKey: qaFaultKey(lead),
+    title: `${subject} ${several ? pages : page} on the live dashboard`,
     type: 'bug' as const, priority: 1, dependencies: [],
-    description: `The QA walk after the deploy of ${sha} saw this on ${url}/#${defect.route}:\n\n${defect.detail}\n\nScreenshot: ${defect.screenshot}. Key: route ${defect.route}, symptom ${defect.symptom}.`,
+    description: `The QA walk after the deploy of ${sha} saw this on the live dashboard:\n\n${defects.map(defect => `- ${url}/#${defect.route}: ${defect.detail} (screenshot ${defect.screenshot})`).join('\n')}\n\nKey: ${shared ? '' : `route ${lead.route}, `}symptom ${lead.symptom}.`,
     why: 'A defect only real data shows reaches the owner unless a walk of the live dashboard catches it.',
-    simplest: `Fix only what the walk saw on the ${defect.route} page, and extend the shared page guard so its kind is caught before merge.`,
+    simplest: shared ? `Fix the one cause behind ${several ? 'these pages' : 'this page'}, and extend the shared page guard so its kind is caught before merge.` : `Fix only what the walk saw on the ${lead.route} page, and extend the shared page guard so its kind is caught before merge.`,
     criteria: [
-      { id: 'AC-1', text: `The ${defect.route} page is fixed on the live dashboard: ${defect.detail}`.slice(0, 2000), proofs: [pageGuardProof] },
-      { id: 'AC-2', text: guardCriterion(defect.symptom), proofs: [pageGuardProof] },
+      { id: 'AC-1', text: `${subject} ${several ? 'are' : 'is'} fixed on the live dashboard: ${defects.map(defect => defect.detail).join('; ')}`.slice(0, 2000), proofs: [pageGuardProof] },
+      { id: 'AC-2', text: guardCriterion(lead.symptom), proofs: [pageGuardProof] },
     ],
     reason: `The QA walk after the deploy of ${sha.slice(0, 12)} saw this defect on the live dashboard`,
   };
 }
-/** The note a repeat adds to the open item of its key: the sha and the screenshot. */
-export const qaRepeatNote = (defect: QaDefect, sha: string) => `The QA walk after the deploy of ${sha} saw this again on #${defect.route}: ${defect.detail} (screenshot ${defect.screenshot})`.slice(0, 1000);
+/** The note a repeat adds to the open item of its key: the sha, and each page and screenshot that showed it again. */
+export const qaRepeatNote = (defects: readonly QaDefect[], sha: string) =>
+  `The QA walk after the deploy of ${sha} saw this again on ${defects.map(defect => `#${defect.route}: ${defect.detail} (screenshot ${defect.screenshot})`).join('; ')}`.slice(0, 1000);
 
-/** The walk's defects, one per key: the first seen stands for the key. */
-export const distinctDefects = (defects: readonly QaDefect[]) => defects.filter((defect, index) => defects.findIndex(other => qaFaultKey(other) === qaFaultKey(defect)) === index);
+/**
+ * The walk's defects as it files them: one group per fault key, in first-seen order, each page of that key
+ * once (the browser walk's finding stands for the model's of the same page and symptom).
+ */
+export const defectGroups = (defects: readonly QaDefect[]): QaDefect[][] => {
+  const groups = new Map<string, QaDefect[]>();
+  for (const defect of defects) {
+    const key = qaFaultKey(defect), group = groups.get(key) ?? [];
+    if (!group.some(seen => seen.route === defect.route)) { group.push(defect); groups.set(key, group); }
+  }
+  return [...groups.values()];
+};
 
 /** The judge's request: the deployed items' criteria and the walk's screenshots; one JSON answer naming each feature that does not work. */
 export function qaJudgePrompt(input: { url: string; sha: string; items: readonly Pick<Work, 'key' | 'title' | 'criteria'>[]; shots: readonly { name: string; path: string }[]; defects: readonly QaDefect[] }): string {

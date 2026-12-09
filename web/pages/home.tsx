@@ -11,6 +11,7 @@ import { bottleneckLine, type Bottleneck } from '../../src/model/overview-bottle
 import { formatDuration } from '../../src/model/duration';
 import { classify } from '../groups';
 import { workState } from '../../src/model/work-state';
+import { relandHolds } from '../../src/model/board';
 import HomeBrief from '../components/home-brief';
 import { HomeStatus } from '../components/home';
 import { hasMergedWork } from '../../src/model/first-run';
@@ -18,11 +19,19 @@ import FirstRunPage from './first-run';
 import { hostsNeedingUpdate, hostUpdateCommand } from '../components/top-bar';
 import { machineName } from '../../src/model/machine-load';
 import FirstTimeChecklist, { checklistShown } from '../components/home-checklist';
-import { dashboardCounts, verifiedLive } from '../../src/model/dashboard-snapshot';
-import { releaseView } from '../../src/model/release';
+import { dashboardCounts } from '../../src/model/dashboard-snapshot';
+import { releaseView, verifiedLive } from '../../src/model/release';
 import type { FlowReport } from '../../src/server/flow';
 import { plainDuration } from '../../src/pipeline-speed';
+import { flowReport } from '../flow';
 
+// GY-5456: the strip reads the flow again each minute (a merge that lands shows without a reload), and again this soon after a read fails or answers a report a
+// minute old, which is when the server starts its next computation.
+const pollMs = 60_000, retryMs = 5_000, minuteSeconds = 60;
+/** GY-5456: a report older than this shows its age. The server measures the flow each minute, so one three minutes old has been stuck, or its reads have failed. */
+const oldReportSeconds = 180;
+/** GY-5456: a report's age as the owner reads it: just now, 3 min ago, 2 h ago. */
+const ago = (ageSeconds: number) => { const minutes = Math.floor(ageSeconds / 60); return minutes < 1 ? 'just now' : minutes < 60 ? `${minutes} min ago` : `${Math.round(minutes / 60)} h ago`; };
 const states = ['Building', 'In review', 'Queued', 'Held', 'Awaiting release'] as const;
 type State = typeof states[number];
 
@@ -38,7 +47,8 @@ export default function HomePage(dashboard: Dashboard) {
   const [detail, setDetail] = useState<string | null>(() => checklistShown() && ((dashboard.counts?.delivered ?? 0) > 0 || hasMergedWork(work)) ? 'Guide' : null);
   const [closed, setClosed] = useState<Work[]>([]);
   const [loading, setLoading] = useState(false), [failed, setFailed] = useState(false);
-  const [flow, setFlow] = useState<FlowReport | null | 'loading' | 'failed'>('loading');
+  // GY-5456: the flow report the strip shows, with when this page read it: the last one stands through a failed read, marked so it shows its age; before the first one the strip says the flow is not measured yet.
+  const [flow, setFlow] = useState<{ report: FlowReport; readAt: number; failed: boolean } | null | 'loading'>('loading');
   const [moreOpen, setMoreOpen] = useState(false);
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   const age = (at: string) => formatDuration(Math.max(0, now - Date.parse(at)) / 60000);
@@ -52,7 +62,13 @@ export default function HomePage(dashboard: Dashboard) {
   const groups = classify(work, now).byGroup;
   const grouped = new Map(Object.entries(groups).flatMap(([group, items]) => items.map(item => [item.id, group] as const)));
   const queues = new Set(Object.values(dashboard.board?.groups ?? {}).flat().filter(item => item.queue).map(item => item.id));
-  const label = (item: Work) => workState(item, grouped.get(item.id) as Parameters<typeof workState>[1] ?? null, now, { queued: queues.has(item.id) });
+  // GY-5459: a head a reverted dependency keeps out of the merge queue is held, as the Work page and the Map's line read it.
+  const holds = relandHolds(dashboard.board);
+  // GY-5434: an item at build that no Builder holds reads here what it waits for (the Work list keeps its fixed short statuses).
+  const label = (item: Work) => {
+    const state = workState(item, grouped.get(item.id) as Parameters<typeof workState>[1] ?? null, now, { queued: queues.has(item.id), held: holds.get(item.id) });
+    return state.label === 'Waiting' || (state.label === 'Up next' && item.stage === 'build') ? { ...state, label: 'Waiting for a Builder' } : state;
+  };
   const open = work.filter(item => item.stage !== 'done' && !isClosed(item));
   const waiting = Array.isArray(status?.live?.waiting) ? new Set<string>(status.live.waiting) : null;
   const release = releaseView(status);
@@ -63,7 +79,7 @@ export default function HomePage(dashboard: Dashboard) {
   const lists: Record<State, Work[]> = { Building: [], 'In review': [], Queued: [], Held: [], 'Awaiting release': all.filter(awaitsRelease) };
   for (const item of open) {
     const state = label(item);
-    if (state.blocked || item.hold) lists.Held.push(item);
+    if (state.blocked || item.hold || state.held) lists.Held.push(item);
     else if (state.label === 'Needs you') continue;
     else if (state.label === 'Building') lists.Building.push(item);
     else if (['In review', 'Waiting for review'].includes(state.label)) lists['In review'].push(item);
@@ -87,34 +103,51 @@ export default function HomePage(dashboard: Dashboard) {
   }, [detail, api]);
   useEffect(() => {
     if (!dashboard.connected) return;
-    let active = true;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15_000);
-    void api('flow', undefined, controller.signal)
-      .then(value => { if (active) setFlow(value ?? null); }, () => { if (active) setFlow(current => current === 'loading' ? 'failed' : current); })
-      .finally(() => clearTimeout(timer));
-    return () => { active = false; clearTimeout(timer); controller.abort(); };
+    let active = true, again: ReturnType<typeof setTimeout> | undefined, controller: AbortController | undefined;
+    // GY-5456: read again each minute, so a merge that lands shows without a reload. A failed read keeps the last report and is read again well inside a minute.
+    const read = () => {
+      controller = new AbortController();
+      const timeout = setTimeout(() => controller?.abort(), 15_000);
+      const later = (ms: number) => { if (active) again = setTimeout(read, ms); };
+      flowReport(api, controller.signal).then(value => {
+        clearTimeout(timeout);
+        if (!active) return;
+        setFlow({ report: value, readAt: Date.now(), failed: false });
+        later(value.ageSeconds >= minuteSeconds ? retryMs : pollMs);
+      }, () => {
+        clearTimeout(timeout);
+        if (!active) return;
+        setFlow(current => current && current !== 'loading' ? { ...current, failed: true } : null);
+        later(retryMs);
+      });
+    };
+    read();
+    return () => { active = false; clearTimeout(again); controller?.abort(); };
   }, [api, dashboard.connected]);
   // GY-5303: goal velocity is Overview's headline: goal-linked, non-reactive merges in the last day, against the 7-day average.
   // GY-5355: live speed, every merge of the last 6 hours an hour, sits beside it from the same read.
-  const read = flow === 'loading' || flow === 'failed' ? null : flow, speed = read?.['6h'], day = read?.['24h'], week = read?.['7d'];
+  const held = flow === 'loading' ? null : flow, read = held?.report, speed = read?.['6h'], day = read?.['24h'], week = read?.['7d'];
+  // GY-5456: the report's age now, from the age the server named when this page read it. It shows once a read fails or the report is three minutes old: the server measures it each minute.
+  const ageSeconds = held ? held.report.ageSeconds + (Date.now() - held.readAt) / 1000 : 0;
+  const aged = !!held && (held.failed || ageSeconds > oldReportSeconds);
   // Judged on the rounded change, so no arrow reads "0.0".
   const change = day && week ? Math.round((day.goalMergesPerDay - week.goalMergesPerDay) * 10) / 10 : 0;
   const needsClosed = detail === 'Awaiting release';
   const rows = detail?.startsWith('goal:') ? open.filter(item => item.goal && goalName(item.goal) === detail.slice(5)) : lists[detail as State];
   const itemRows = (items: Work[]) => <OverviewItems key={detail} items={items} renderItem={item => <li key={item.id}><button type="button" className="overview-row" onClick={() => setSelected(item.id)}><span>{item.title}</span><span>{label(item).label} · {age(item.stageEnteredAt)} ›</span></button></li>}/>;
   return <div className="overview-console">
-    <button type="button" className="overview-velocity" data-velocity onClick={() => setView('goals')}>
-      {flow === 'loading' || flow === 'failed' ? <span>{flow === 'failed' ? 'Could not read goal merges. Reload to retry.' : 'Reading goal merges…'}</span> : <>
+    <button type="button" className="overview-velocity" data-velocity onClick={() => setView('milestones')}>
+      {flow === 'loading' ? <span>Reading milestone merges…</span> : !held ? <span data-velocity-not-measured>Milestone merges not measured yet</span> : <>
         {speed && <span className="overview-velocity-figure" data-velocity-speed>
           <span className="overview-velocity-headline"><strong>{speed.mergesPerHour.toFixed(1)}</strong> merges/hr</span>
           <span>last 6 hours</span>
         </span>}
         <span className="overview-velocity-figure" data-velocity-planned>
-          {day?.goalMergesPerDay ? <span className="overview-velocity-headline"><strong data-velocity-figure>{day.goalMergesPerDay.toFixed(1)}</strong> planned/day</span> : <span className="overview-velocity-headline">No goal merges in the last 24 hours; {week?.goalMergesPerDay ? `the 7-day average is ${week.goalMergesPerDay.toFixed(1)} a day` : 'merges for a goal show here'}.</span>}
+          {day?.goalMergesPerDay ? <span className="overview-velocity-headline"><strong data-velocity-figure>{day.goalMergesPerDay.toFixed(1)}</strong> planned/day</span> : <span className="overview-velocity-headline">No milestone merges in the last 24 hours; {week?.goalMergesPerDay ? `the 7-day average is ${week.goalMergesPerDay.toFixed(1)} a day` : 'merges for a milestone show here'}.</span>}
           {day?.goalMergesPerDay && week?.goalMergesPerDay ? <span data-velocity-trend>{change > 0 ? `↑ ${change.toFixed(1)} above` : change < 0 ? `↓ ${(-change).toFixed(1)} below` : '→ level with'} the 7-day average of {week.goalMergesPerDay.toFixed(1)}</span> : null}
-          {day && day.goalChainLeadMinutes !== null && <span data-velocity-lead>Goal chains take {plainDuration(day.goalChainLeadMinutes)}</span>}
+          {day && day.goalChainLeadMinutes !== null && <span data-velocity-lead>Milestone chains take {plainDuration(day.goalChainLeadMinutes)}</span>}
         </span>
+        {aged && <span data-velocity-age>as of {ago(ageSeconds)}</span>}
       </>}
     </button>
     <PageHeader title="Overview" fact=""/>
@@ -123,7 +156,7 @@ export default function HomePage(dashboard: Dashboard) {
     <section aria-label="Human decisions" className="overview-decisions">
       {requests.length ? <>{requests.slice(0, 3).map(row => <button key={row.request.id} type="button" className="overview-row" onClick={() => setSelected(row.id)}><span>{humanAsk(row.request)}</span><span>Decision · {formatDuration(row.waitedMs / 60000)} ›</span></button>)}<button type="button" className="text-button" onClick={() => setView('needs-you')}>Open all requests ({requests.length})</button></> : <button type="button" className="overview-row" onClick={() => setView('needs-you')}><span>Human decisions</span><span>0 open ›</span></button>}
     </section>
-    <section aria-label="Active goals" className="overview-goals"><h2>Active goals</h2>{goals.length ? goals.slice(0, 3).map(({ goal, shipped, total, verifiedLive }) => <button type="button" className="overview-row" key={goal} data-goal={goal} onClick={() => setDetail(`goal:${goal}`)}><span>{goal}<span className="track" aria-hidden="true"><b style={{ width: `${total ? shipped / total * 100 : 0}%` }}/></span></span><span>{shipped} of {total} merged · {verifiedLive} live-verified ›</span></button>) : <p className="muted">No active goals; delegate a goal to start.</p>}{goals.length > 3 && <button type="button" className="text-button" onClick={() => setView('goals')}>Open all goals ({goals.length})</button>}</section>
+    <section aria-label="Active milestones" className="overview-goals"><h2>Active milestones</h2>{goals.length ? goals.slice(0, 3).map(({ goal, shipped, total, verifiedLive }) => <button type="button" className="overview-row" key={goal} data-goal={goal} onClick={() => setDetail(`goal:${goal}`)}><span>{goal}<span className="track" aria-hidden="true"><b style={{ width: `${total ? shipped / total * 100 : 0}%` }}/></span></span><span>{shipped} of {total} merged · {verifiedLive} live-verified ›</span></button>) : <p className="muted">No active milestones; delegate a milestone to start.</p>}{goals.length > 3 && <button type="button" className="text-button" onClick={() => setView('milestones')}>Open all milestones ({goals.length})</button>}</section>
     {/* One disclosure: its summary opens the links and the chosen detail beneath them, and closing it closes both. */}
     <details className="panel overview-more" open={moreOpen || Boolean(detail)} onToggle={event => { const open = event.currentTarget.open; setMoreOpen(open); if (!open) setDetail(null); }}><summary>Details</summary><div className="overview-detail-links">
       {['Diagnostics', 'Activity', 'Work'].map(name => <button type="button" key={name} aria-pressed={detail === name} onClick={() => setDetail(name)}>{name === 'Diagnostics' ? 'Incidents and health' : name === 'Activity' ? 'Activity since last visit' : 'Work lists'}</button>)}
@@ -134,6 +167,8 @@ export default function HomePage(dashboard: Dashboard) {
     <section className="overview-details" aria-label="Details" hidden={!detail}>{detail && <h2>{detail.startsWith('goal:') ? detail.slice(5) : detail}</h2>}
       {detail === 'Recovery' && bottleneck && <><dl className="facts"><dt>Recovery owner</dt><dd>{owner}</dd><dt>Affected work</dt><dd>{bottleneck.count}</dd>{bottleneck.item && <><dt>Change</dt><dd>{bottleneck.item.title}</dd></>}<dt>Next action</dt><dd data-bottleneck-next>{bottleneck.next}</dd></dl><div className="overview-actions"><button type="button" onClick={() => setView('lead')}>Open Lead</button><button type="button" onClick={() => setDetail(bottleneck.list)}>Open affected work</button></div></>}
       {rows && <>{needsClosed && loading ? <p role="status">Loading work…</p> : needsClosed && failed ? <p role="status">Could not load work. Close Details and reopen to retry.</p> : rows.length ? itemRows(rows) : <p className="muted">No changes.</p>}</>}
+      {/* GY-5434: why no Builder starts, the same account refusals lead status's Builders line names, once above the items waiting for one. */}
+      {detail === 'Queued' && status?.buildersWait && lists.Queued.some(item => label(item).label === 'Waiting for a Builder') && <p className="muted" data-builders-wait>No new Builder can start: {status.buildersWait}</p>}
       {detail === 'Diagnostics' && <HomeStatus counts={dashboard.counts} work={work} status={status} now={now} flow={read} setView={setView} setSelected={setSelected}/>}
       {detail === 'Work' && <><div className="overview-actions"><button type="button" onClick={() => { setFilter('in-flight'); setView('work'); }}>View active work</button><button type="button" onClick={() => { setFilter('blocked'); setView('work'); }}>Open blocked work</button></div>{itemRows(open)}</>}
       {detail === 'Onboarding' && unfinished && <FirstRunPage {...dashboard}/>}

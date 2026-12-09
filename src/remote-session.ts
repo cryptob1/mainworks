@@ -19,6 +19,7 @@ import { checkHostAccountReadiness, defaultRemoteStartupTimeoutMs, recordHostAcc
 import { setting } from './setting.js';
 import { noSessionSlotExit, yieldedShareLine } from './host-shim.js';
 import { expandLoginHome } from './model/login-homes.js';
+import { accountHomeEnvironment } from './master/runtimes.js';
 import { detectLoggedOut } from './master/runtime-prompt.js';
 import { machineSlots } from './master/verification-slots.js';
 import { markRemoteTest } from './master/local-jobs.js';
@@ -31,7 +32,7 @@ export interface RemoteSession {
   target: string; worktree: string; hostsFile?: string; account?: string; startupTimeoutMs?: number;
   localArgv?: string[]; noLocal?: boolean; onLocal?: () => void;
   homes?: string[];
-  loginHome?: { client: LoginHomeClient; account: string; home: string; sessionId: string; holder: string; factory?: string; homeVariable?: string | null; conversation?: string };
+  loginHome?: { client: LoginHomeClient; account: string; home: string; sessionId: string; holder: string; factory?: string; homeVariable?: string | null; kind?: string | null; conversation?: string };
   cli: string; argv: string[]; env: Record<string, string>; confine?: string[];
   /** GY-5185: branches or commits of the coordinator repository the session receives under refs/mainworks/source/*. */
   sources?: string[];
@@ -50,13 +51,14 @@ export async function sourceCommit(run: ChildRun, directory: string, source: str
 }
 
 /** GY-5004: a borrowed login home as a build machine reads it: a `~/` home lent from the login-home host becomes this
- * user's absolute home path, its lent files and every variable naming it moved there, since the host only binds absolute homes. */
-export function borrowedSessionHome(lent: string, borrowed: { files: Record<string, string> }, env: Record<string, string>) {
+ * user's absolute home path, its lent files and every variable naming it moved there, since the host only binds absolute homes.
+ * GY-5496: the runtime's home variable, and cursor's XDG_CONFIG_HOME, name that home whatever path the launch gave them. */
+export function borrowedSessionHome(lent: string, borrowed: { files: Record<string, string> }, env: Record<string, string>, runtime: { kind?: string | null; homeVariable?: string | null } = {}) {
   const home = expandLoginHome(lent, homedir());
   return {
     home,
     entries: Object.entries(borrowed.files).map(([path, data]): [string, string] => [path.startsWith(`${lent}/`) ? home + path.slice(lent.length) : path, data]),
-    env: borrowedEnvironment(env, lent, home),
+    env: { ...borrowedEnvironment(env, lent, home), ...(runtime.homeVariable ? { [runtime.homeVariable]: home } : {}), ...accountHomeEnvironment(runtime.kind, home) },
   };
 }
 /** GY-4131: exit code when `noLocal` is set and host preparation failed (distinct from 75 release handover). */
@@ -74,8 +76,8 @@ function remoteSettingsFiles(argv: readonly string[], worktree: string): string[
   return [...new Set(paths)];
 }
 
-/** The attempt starts here instead: `host` pauses the host's sessions, `full` leaves it open, `account` keeps only this account off it. */
-class SessionPreparationError extends Error { constructor(message: string, readonly scope: 'host' | 'full' | 'account' = 'host', readonly lent = false) { super(message); } }
+/** The attempt starts here instead: `host` pauses the host's sessions, `full` and `lead` (a step that ran on this machine) leave it open, `account` keeps only this account off it. */
+class SessionPreparationError extends Error { constructor(message: string, readonly scope: 'host' | 'full' | 'lead' | 'account' = 'host', readonly lent = false) { super(message); } }
 
 /** Preparation never ends the attempt: the same supervisor starts its local command instead. */
 export async function runRemoteSession(input: RemoteSession): Promise<number> {
@@ -85,7 +87,7 @@ export async function runRemoteSession(input: RemoteSession): Promise<number> {
     return await runOnHost(input);
   } catch (error) {
     if (!(error instanceof SessionPreparationError)) throw error;
-    if (error.scope === 'full') (input.errors ?? process.stderr).write(`${error.message}. Starting this attempt on this machine.\n`);
+    if (error.scope === 'full' || error.scope === 'lead') (input.errors ?? process.stderr).write(`${error.message}. Starting this attempt on this machine.\n`);
     else {
       // GY-5122: a lent file that arrived incomplete is the transfer's fault, not the account's.
       if (input.account && !error.lent) await recordHostAccountReadiness(input.target, input.account, { ok: false, reason: error.message }, input.hostsFile).catch(() => {});
@@ -145,7 +147,7 @@ async function runOnHost(input: RemoteSession): Promise<number> {
         throw new LoginUnavailableError(`no usable login files for ${lh.account} from login home ${lh.client.host}`);
       }
       if (borrowed.conversationSkipped) errors.write(conversationSkippedLine(lh.account, borrowed.conversationSkipped));
-      ({ entries: loginEntries, home: containerHome, env: sessionEnv } = borrowedSessionHome(lh.home, borrowed, input.env));
+      ({ entries: loginEntries, home: containerHome, env: sessionEnv } = borrowedSessionHome(lh.home, borrowed, input.env, lh));
       login = loginEntries.map(([path]) => path);
       leaseId = borrowed.canRefresh ? borrowed.leaseId : null;
       tokens = loginEntries.filter(([path]) => tokenFiles.includes(path.slice(containerHome.length + 1)));
@@ -188,6 +190,7 @@ async function runOnHost(input: RemoteSession): Promise<number> {
     // GY-5185, GY-5261: the commits earlier attempts' branches and the item's source refs add over the base, as the one bundle the session
     // receives. `git bundle` takes only refs as tips and an item may name a bare commit, so a scratch repository borrowing this one's objects
     // holds them, and the coordinator's own refs are untouched. A bundle that cannot be made names the refs: the session starts on this machine.
+    // GY-5513: the bundle is made here, so its failure (a busy Lead's timeout) leaves the build machine open.
     const commitsBundle = async (refs: Record<string, string>, named: readonly string[]) => {
       if (!Object.keys(refs).length) return undefined;
       if (!await git('rev-list', '-n', '1', ...Object.values(refs), '--not', sha).catch(() => '')) return { refs, bundle: null };
@@ -201,7 +204,7 @@ async function runOnHost(input: RemoteSession): Promise<number> {
       } catch (error) {
         // What git said, not the invocation it was asked to run; a git that did not start says so in its error.
         const reason = String((error as { stderr?: unknown } | null)?.stderr ?? '').trim().replace(/\s+/g, ' ') || errorHeadAndTail(error instanceof Error ? error.message : String(error), 300).replace(/\s+/g, ' ').trim();
-        throw new SessionPreparationError(`could not bundle the commits of ${(named.length ? named : Object.keys(refs)).join(', ')} for this session: ${reason.slice(-300).trim()}`);
+        throw new SessionPreparationError(`could not bundle the commits of ${(named.length ? named : Object.keys(refs)).join(', ')} for this session: ${reason.slice(-300).trim()}`, 'lead');
       } finally { await rm(held, { recursive: true, force: true }); await rm(path, { force: true }); }
     };
     const mirror = async (body: string) => {
@@ -368,6 +371,8 @@ export const hostLoadLine = (host: string, load: number, cores: number) => `${ho
 export const loadWaitText = 'no machine has load headroom for a new Builder';
 /** GY-5074: the loop's own phrase for a load wait, never a worker slot wait (src/daemon/master-stalled-delivery.ts isSlotWait). */
 export const loadWaitPhrase = 'waits for machine load headroom, retried next cycle';
+/** GY-5434: what a load wait's record names beyond its phrase — the machines and each account's refusal — as lead status's Builders line and the Overview's wait read it. */
+export const loadWaitDetailOf = (detail: string) => detail.slice(detail.indexOf(loadWaitPhrase) + loadWaitPhrase.length + 2);
 export const loadRefusal = (error: unknown): string | null => { const tag = error instanceof Error ? (error as Error & { loadWait?: unknown }).loadWait : null; return typeof tag === 'string' ? tag : null; };
 
 /** A ready, cool added host open to sessions (or any ready compute host serving this factory with free slots when the Lead is saturated) with room for one more of `kind` and shard room left; null keeps the session on this machine. */

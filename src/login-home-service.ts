@@ -2,11 +2,13 @@
 // lease per account, and the registry read that widens the homes it serves (GY-5115). The borrow client stays in login-home.ts.
 // GY-5296: while a person's own session on this machine reads a login home directly, nothing lent from it carries a refresh
 // token and no local session holds the lease, so only that session refreshes.
+// GY-5485: such an account is lent to another host the same way, as the access token alone, so the owner's open Claude
+// session no longer idles every remote Builder (GY-5114's 409): a copy without a refresh token never rotates the owner's.
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { installedMasterUnit, legacyName } from '../bin/legacy-names.mjs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import type { ChildRun } from './child-runner.js';
 import { readHosts, shareHostKeySigned, sshEd25519PublicKeyPattern, type ClusterJoinResult } from './hosts.js';
@@ -164,10 +166,6 @@ export async function startLoginHomeServer(options: LoginHomeServerOptions) {
     return isAllowedHome(target, registered) ? null : [403, { error: `home ${home} is outside allowed login homes` }];
   };
 
-  // GY-5114: a session on this machine reading the home outside the lease refreshes on its own, so it would rotate the
-  // refresh token under a borrower on another host: while one runs, the login is not lent to another host.
-  const outsideLease = (remote: unknown, account: string, home: string, outside = sessionsOutsideLease(onDisk(home))): RouteResult | null =>
-    remote === true && outside.length ? [409, { error: `${account} has a live session outside the lease on ${options.host} (pid ${outside.join(', ')}); its login is not lent to another host until that session ends` }] : null;
   const postRoutes: Record<string, (body: any, req: IncomingMessage, now: number) => Promise<RouteResult> | RouteResult> = {
     '/hosts/join': async (body, req) => {
       const publicKey = field(body.publicKey);
@@ -188,10 +186,8 @@ export async function startLoginHomeServer(options: LoginHomeServerOptions) {
     '/check': async (body) => {
       const home = field(body.home);
       if (!home) return [400, { error: 'home is required' }];
-      const denied = await forbiddenHome(home);
-      if (denied) return denied;
       // GY-5114: a launch on another host asks before it claims an attempt, so a refusal there costs none.
-      return outsideLease(body.remote, field(body.account) || basename(onDisk(home)), home) ?? [200, { ok: true, home }];
+      return (await forbiddenHome(home)) ?? [200, { ok: true, home }];
     },
     '/lend': async (body, req, now) => {
       const account = field(body.account), home = field(body.home), sessionId = field(body.sessionId), holder = field(body.holder);
@@ -201,8 +197,8 @@ export async function startLoginHomeServer(options: LoginHomeServerOptions) {
       noteFactory(body.factory ?? req.headers['x-mainworks-factory']);
       // GY-5296: while a person's own session reads the home directly, only it refreshes: every lent copy carries the
       // access token without its refresh token, and each borrower borrows again as that session keeps the home fresh.
-      const readers = sessionsOutsideLease(onDisk(home)), refused = outsideLease(body.remote, account, home, readers);
-      if (refused) return refused;
+      // GY-5485: that is the lend a session on another host gets too, so no borrow here needs the home's refresh token.
+      const readers = sessionsOutsideLease(onDisk(home));
       const existing = activeLease(account, now);
       const grant = readers.length ? null : !existing || existing.sessionId === sessionId
         ? { leaseId: existing?.leaseId ?? randomUUID(), account, home, remote: body.remote === true, holder, sessionId, expiresAt: now + clampTtl(body.ttlMs) }

@@ -17,7 +17,7 @@ import { profileConcurrency, reviewerProfileSchema, sessionAgentName, type Maste
 import { type CredentialMask } from './master/confinement.js';
 import { postReview, verdictStateOf } from './review-post.js';
 import { jsonAnswer, type HeadlessAdopter } from './headless-session.js';
-import { liveRun } from './runner/registry.js';
+import { isPreparing, liveRun } from './runner/registry.js';
 import { lostRunReason } from './producer.js';
 import { liveSessions, type AgentRegistry } from './model/registry.js';
 import { type Work } from './model.js';
@@ -392,7 +392,8 @@ export async function reconcileReviews(root: string, config: MasterConfig, depen
   for (const record of ledger.reviews) {
     if (record.state !== 'pending') continue;
     if (record.launching) {
-      if (nowMs - Date.parse(record.requestedAt) < (reviewLive(record, dependencies.agents) ? reviewLaunchReservationMs : reviewNotLiveMs)) continue;
+      // GY-5512: a launch this process is still preparing (a product review's build and capture) is live however long it takes.
+      if (isPreparing(record.agentName) || nowMs - Date.parse(record.requestedAt) < (reviewLive(record, dependencies.agents) ? reviewLaunchReservationMs : reviewNotLiveMs)) continue;
       delete record.launching;
       const resolution = `${lostRunReason}: the launch reserved at ${record.requestedAt} never confirmed its runtime started and was not live 2 minutes after launch (${agentLabel(record)}); released and relaunched on the next eligible account`;
       await settle(record, { state: 'failed', resolution, force: true });

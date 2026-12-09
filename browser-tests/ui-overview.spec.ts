@@ -68,7 +68,7 @@ test('e2e:ui-overview — full workload, operator and viewer controls, failure a
       for (const [width, height] of [[1280, 800], [390, 844]]) {
         await page.setViewportSize({ width, height });
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-        const bottom = await page.getByRole('region', { name: 'Active goals', exact: true }).evaluate(el => el.getBoundingClientRect().bottom);
+        const bottom = await page.getByRole('region', { name: 'Active milestones', exact: true }).evaluate(el => el.getBoundingClientRect().bottom);
         expect(bottom).toBeLessThan(height);
         await page.screenshot({ path: testInfo.outputPath(`overview-${token}-${width}.png`), fullPage: true });
       }
@@ -600,7 +600,150 @@ test('e2e:ui-overview — mid-desktop widths fit without clipping, omit Age unkn
     failFlow = false;
     await page.unroute('**/api/status');
     await expect(pill).not.toContainText('Reconnecting', { timeout: 20_000 });
-    await expect(page.locator('[data-velocity]')).toContainText('No goal merges in the last 24 hours', { timeout: 20_000 });
-    await expect(page.locator('[data-velocity]')).not.toContainText('Reading goal merges');
+    await expect(page.locator('[data-velocity]')).toContainText('No milestone merges in the last 24 hours', { timeout: 20_000 });
+    await expect(page.locator('[data-velocity]')).not.toContainText('Reading milestone merges');
+  } finally { await plane.close(); }
+});
+
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import pg from 'pg';
+import { startSeededPostgres } from '../src/e2e/realistic-seed';
+import { serveSeeded } from '../src/e2e/realistic-seed-server';
+import { measuredFlow } from '../tests/helpers/api';
+import { ensureDashboardBuilt } from '../tests/helpers/run-tests';
+
+// GY-5456 AC-1: GET /api/flow never computes in a read. On 12-08 the first read after each restart waited on the
+// computation (49 s under load) and the Overview gave up on it at 15 s. On the realistic seed, with the computation
+// held as a loaded host held it, every read answers in under 2 s: `measured: false` until the first report, then the
+// stored report with `asOf` and `ageSeconds`, a minute old while the next one is computed.
+test('e2e:ui-overview — GY-5456: on the realistic seed GET /api/flow answers in under 2 s while its report is computed, and says how old the report it serves is', async ({}) => {
+  test.setTimeout(600_000);
+  const originalCwd = process.cwd();
+  if (!existsSync(join(originalCwd, 'dist/index.html'))) await ensureDashboardBuilt(originalCwd);
+  const postgres = await startSeededPostgres();
+  let plane: Awaited<ReturnType<typeof serveSeeded>> | undefined, lock: pg.Client | undefined;
+  try {
+    const database = await postgres.restore(`overview_flow_${randomUUID().replaceAll('-', '')}`);
+    plane = await serveSeeded(database, join(originalCwd, 'dist'));
+    process.chdir(originalCwd);
+    // The computation's first read is of the work index: a table lock holds it for as long as this test needs.
+    lock = new pg.Client({ connectionString: database });
+    await lock.connect(); await lock.query('BEGIN');
+    const hold = async () => { await lock!.query('BEGIN'); await lock!.query('LOCK TABLE work_index IN ACCESS EXCLUSIVE MODE'); };
+    const read = async () => {
+      const started = performance.now();
+      const response = await fetch(`${plane!.url}/api/flow`, { headers: { Authorization: `Bearer ${plane!.ownerToken}` }, signal: AbortSignal.timeout(10_000) });
+      return { status: response.status, ms: performance.now() - started, body: await response.json() as Record<string, any> };
+    };
+    const quick = (answer: { status: number; ms: number }) => {
+      expect(answer.status, 'GET /api/flow answers').toBe(200);
+      expect(answer.ms, 'GET /api/flow answers in under 2 s').toBeLessThan(2_000);
+    };
+    // The first read starts the computation and does not wait for it; nor do the reads that follow it.
+    await hold();
+    const first = await read();
+    quick(first);
+    expect(first.body).toEqual({ measured: false, error: null });
+    for (const answer of await Promise.all(Array.from({ length: 10 }, read))) { quick(answer); expect(answer.body).toEqual({ measured: false, error: null }); }
+    await lock.query('ROLLBACK');
+    // The computation lands: the report says when it was computed and how old it is.
+    const report = await measuredFlow(plane.url, plane.ownerToken);
+    for (const window of ['6h', '24h', '7d']) expect(typeof report[window].mergesPerHour, `the ${window} window is measured`).toBe('number');
+    expect(Date.parse(report.asOf), 'asOf names when the report was computed').toBeGreaterThan(Date.now() - 120_000);
+    const soon = await read();
+    quick(soon);
+    expect([soon.body.asOf, soon.body.ageSeconds >= report.ageSeconds], 'a read serves the same report, older').toEqual([report.asOf, true]);
+
+    // A minute on, with the next computation held: reads still answer in under 2 s, from the report they have, naming its age.
+    await hold();
+    let aged = await read();
+    for (let wait = 0; aged.body.ageSeconds < 60; wait++) {
+      quick(aged);
+      expect(wait, 'the report ages past a minute').toBeLessThan(120);
+      await new Promise(resolve => setTimeout(resolve, 1_000));
+      aged = await read();
+    }
+    quick(aged);
+    expect([aged.body.asOf, aged.body.ageSeconds >= 60], 'a read a minute on serves the stored report with its age').toEqual([report.asOf, true]);
+    await lock.query('ROLLBACK');
+    let next = await read();
+    for (let wait = 0; next.body.asOf === report.asOf && wait < 100; wait++) { quick(next); await new Promise(resolve => setTimeout(resolve, 100)); next = await read(); }
+    quick(next);
+    expect(next.body.asOf, 'the next computation replaces the report').not.toBe(report.asOf);
+  } finally {
+    await lock?.end().catch(() => {});
+    process.chdir(originalCwd);
+    await plane?.close();
+    await postgres.stop();
+  }
+});
+
+import { flowLedgerSql } from '../src/server/flow';
+import { deliverThroughLedger } from '../tests/helpers/ledger-delivery';
+import type { Principal } from '../src/model';
+
+// GY-5456 AC-2: while the server computes the flow, Overview says goal merges are not measured yet, in a line that is
+// not an error, and reads again within a minute; a merge that lands while the page is open shows without a reload; a
+// failed read keeps the figures with their age until a read succeeds. The page clock fires the strip's reads.
+for (const width of [1280, 390]) test(`e2e:ui-overview — GY-5456: Overview says goal merges are not measured yet while the server computes them, shows them and a merge that lands without a reload, and keeps them with their age through a failed read, at ${width} px`, async ({ page, context }) => {
+  test.setTimeout(300_000);
+  page.setDefaultTimeout(15_000);
+  await page.clock.install();
+  await page.setViewportSize({ width, height: width === 390 ? 844 : 800 });
+  const plane = await openLivePlane(context, `overview-flow-${width}`, { principals: [{ ...operator, token: 'test-human-operator' }] });
+  // The flow's computation waits on its ledger read for as long as a loaded host held it on 12-08.
+  let held = true, release!: () => void;
+  const gate = new Promise<void>(done => { release = done; });
+  const query = plane.engine.store.pool.query.bind(plane.engine.store.pool) as (...args: any[]) => Promise<unknown>;
+  (plane.engine.store.pool as unknown as { query: (...args: any[]) => Promise<unknown> }).query = (...args: any[]) => args[0] === flowLedgerSql && held ? gate.then(() => query(...args)) : query(...args);
+  let fail = false;
+  await page.route('**/api/flow', async route => {
+    if (fail) return route.fulfill({ status: 503, json: { error: 'Flow unavailable' } });
+    await route.fulfill({ response: await route.fetch({ url: `${plane.url}/api/flow` }) }).catch(() => {});
+  });
+  try {
+    setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
+    const strip = page.locator('[data-velocity]'), planned = page.locator('[data-velocity-planned]'), speed = page.locator('[data-velocity-speed]');
+    await signIn(page, '#overview', 'test-human-operator');
+    // With no report ever read, the strip says so.
+    await expect(strip).toHaveText('Milestone merges not measured yet', { timeout: 20_000 });
+    await expect(strip).not.toContainText('Could not read milestone merges');
+    // The computation ends: the next read, within a minute, shows the figures.
+    held = false; release();
+    await expect(planned, 'the strip reads again within a minute').toContainText('No milestone merges in the last 24 hours; merges for a milestone show here.', { timeout: 60_000 });
+    await expect(speed).toContainText('0.0 merges/hr');
+    await page.evaluate(() => { (window as unknown as { opened: boolean }).opened = true; });
+    // The page clock runs with real time, so a minute may already have passed since the strip's last read: each pass fires the read that is due, or waits for the next.
+    const pollStrip = async () => { for (let pass = 0; pass < 4; pass++) { await page.clock.fastForward(60_000); await page.waitForTimeout(1_500); } };
+
+    // A merge for a goal lands while the page is open: once the server's report is a minute old, the strip's next read shows it, on the same page.
+    const worker: Principal = { id: 'builder', role: 'worker' };
+    let item = await lifecycle(plane.engine, operator, { type: 'feature', title: 'Ship the goal merge', goal: 'Faster trials', criteria: [{ id: 'AC-1', text: 'Works', proofs: ['e2e:fixture'] }] },
+      { claim: worker, workspace: { path: await temporaryDirectory(`overview-flow-${width}`) }, submit: { pr: 1 } });
+    item = await plane.engine.observe(item.id, item.revision, itemObservation(item, head, base, { files: [], reviews: [{ reviewer: 'independent', sha: head, state: 'APPROVED' }] }));
+    await deliverThroughLedger(plane.engine, item.id, 'c'.repeat(40), new Date().toISOString());
+    for (let wait = 0; ; wait++) {
+      const { body } = await api(plane.url, 'test-human-operator', 'flow');
+      if (body?.ageSeconds >= 60) break;
+      expect(wait, "the server's report ages past a minute").toBeLessThan(120);
+      await new Promise(resolve => setTimeout(resolve, 1_000));
+    }
+    await pollStrip();
+    await expect(planned, 'a merge that lands while the page is open shows without a reload').toContainText('1.0 planned/day', { timeout: 20_000 });
+    expect(await page.evaluate(() => (window as unknown as { opened?: boolean }).opened), 'the page was not reloaded').toBe(true);
+
+    // A failed read keeps the figures with their age, never the bare error; the read that follows restores the strip.
+    fail = true;
+    await pollStrip();
+    await expect(strip.locator('[data-velocity-age]')).toHaveText(/as of (?:just now|\d+ min ago)/, { timeout: 20_000 });
+    await expect(planned).toContainText('1.0 planned/day');
+    await expect(strip).not.toContainText('Could not read milestone merges');
+    await expect(strip).not.toContainText('not measured yet');
+    fail = false;
+    await pollStrip();
+    await expect(strip.locator('[data-velocity-age]')).toHaveCount(0, { timeout: 20_000 });
+    await expect(planned).toContainText('1.0 planned/day');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `the strip fits at ${width} px`).toBe(true);
   } finally { await plane.close(); }
 });

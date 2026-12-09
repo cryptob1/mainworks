@@ -92,7 +92,7 @@ for (const viewport of [{ name: 'desktop', width: 1440, height: 900 }, { name: '
     for (const role of ['You, the owner', 'The Lead', 'The loop']) await expect(overview).toContainText(role);
     const journey = docs.locator('#docs-first-item ol');
     await expect(journey.locator('li')).toHaveCount(7);
-    for (const step of ['npx @cryptob1/mainworks doctor', 'npx @cryptob1/mainworks up --repo OWNER/NAME', 'http://127.0.0.1:4310', 'New work item', 'goal', 'Shipped today', 'Blocked', 'Needs you']) await expect(journey).toContainText(step);
+    for (const step of ['npx @cryptob1/mainworks doctor', 'npx @cryptob1/mainworks up --repo OWNER/NAME', 'no token', 'Map', 'New work item', 'goal', 'Shipped today', 'Blocked', 'Needs you']) await expect(journey).toContainText(step);
     // GY-3600 / GY-4652: Help teaches the Work list as it now is; nothing the change removed stays behind to mislead.
     for (const gone of ['Taste', 'Looks good', 'Send back', 'trust strip', 'Stuck', 'Moving', 'work row']) await expect(docs).not.toContainText(gone);
     await expect(docs.locator('#faq-taste')).toHaveCount(0);

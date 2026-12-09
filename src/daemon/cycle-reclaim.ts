@@ -61,6 +61,7 @@ export async function reclaimWorktrees(cycle: Cycle) {
   }
 }
 
+/** GY-4128: the reclaim the disk-use reading waits beside the cycle; boxed, since an async function returning the promise itself would make its caller await the reclaim (GY-5383). */
 export async function reclaimHostLeftovers(
   cycle: Cycle,
   context: {
@@ -69,7 +70,7 @@ export async function reclaimHostLeftovers(
     trackPlane: <T>(call: () => Promise<T> | undefined) => Promise<T | undefined>;
     isControlPlaneUnreachable: (error: unknown) => boolean;
   },
-): Promise<Promise<void> | undefined> {
+): Promise<{ reclaimDone: Promise<void> | undefined }> {
   const { config, state, effects, snapshot } = cycle;
   const { attemptedPanes, planeUnreachable, trackPlane, isControlPlaneUnreachable } = context;
   // GY-3188: close idle panes whose session ended or whose runtime exited in a removed worktree.
@@ -161,5 +162,5 @@ export async function reclaimHostLeftovers(
   }
   const restamped = await effects.repairCliStamp?.().catch(error => { cycle.log(`[mainworks-master] the CLI release stamp check failed: ${message(error)}`); return null; });
   if (restamped) await note(cycle, `cli-stamp:${restamped.commit}`, 'reclaim', null, 'done', `Restored the CLI release commit stamp ${restamped.file} to ${restamped.commit.slice(0, 12)}, the commit checked out in it (was ${restamped.was?.slice(0, 12) ?? 'missing'})`);
-  return reclaimDone;
+  return { reclaimDone };
 }

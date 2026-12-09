@@ -3,9 +3,10 @@
 // use; refreshed tokens go back only to the login home, under one refresh lease per account.
 // GY-5114 — the lease holder hands each refresh back while it runs and a session without the lease
 // borrows again for it, so a login lent to a remote session never goes stale because a session on the
-// login home refreshed it; an account a session there reads outside the lease is not lent to another host.
+// login home refreshed it.
 // GY-5296 — while a person's own session reads a login home directly, every lent copy carries the access
-// token alone and borrows again for each new one, so only that session refreshes.
+// token alone and borrows again for each new one, so only that session refreshes; GY-5485 — a session
+// on another host borrows the same way, so the owner's open session keeps no build machine idle.
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { legacyName } from '../bin/legacy-names.mjs';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -159,7 +160,7 @@ export function loginHomeUnitContent(options: { execPath: string; cliPath: strin
   return `[Unit]\nDescription=Mainworks login-home service (${options.host})\nAfter=network-online.target\n\n[Service]\nType=simple\nExecStart=${cmd}\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n`;
 }
 
-/** GY-5114: `remote` asks for a session on another host, which a session reading the home outside the lease keeps from the login; `tokens` asks for the token files alone. */
+/** GY-5114: `remote` marks a borrow for a session on another host, which keeps its lease while a session on the login home reads the home directly (GY-5296); `tokens` asks for the token files alone. */
 type LendRequest = { account: string; home: string; sessionId: string; holder: string; conversation?: string; factory?: string; ttlMs?: number; remote?: boolean; tokens?: boolean };
 type ConversationDigest = { size: number; sha256: string };
 export type LendResponse = { ok: true; account: string; home: string; files: Record<string, string>; conversationFiles?: Record<string, string>; conversationDigests?: Record<string, ConversationDigest>; conversationSkipped?: string; canRefresh: boolean; leaseId: string | null; expiresAt: string | null };
@@ -178,13 +179,13 @@ export interface LoginHomeClient {
   release(request: { account: string; leaseId: string }): Promise<{ ok: true; released: boolean }>;
 }
 
-/** GY-5114 / GY-5447: one login-home ask — whether `home` may be lent to another host (as dispatch.ts verifyLoginHomeAllowed does with `remote`). */
+/** GY-5114 / GY-5447: one login-home ask — whether `home` may be lent (as dispatch.ts verifyLoginHomeAllowed does with `remote`). */
 export type LoginHomeCheck = (
   loginHome: { url: string; host: string; home: string; tokenFile: string; account?: string },
   ask?: { remote?: boolean; account?: string },
 ) => Promise<void>;
 
-/** Ask the login home whether the account may be lent to a build machine; a 409 outside-lease refusal raises LoginUnavailableError. */
+/** Ask the login home whether the account may be lent to a build machine; a 403 refusal raises LoginHomeRefusedError. */
 export async function checkLoginHomeRemote(
   loginHome: { url: string; host: string; home: string; tokenFile: string; account?: string },
 ): Promise<void> {
@@ -200,7 +201,7 @@ const runtimePrograms = () => programs ??= new Map(remoteRuntimes.flatMap(kind =
 
 /**
  * GY-5114: the pids of runtime sessions on this machine that read `home` itself, outside the lease. Such a session
- * refreshes on its own, so it would rotate the single-use refresh token under a borrower on another host.
+ * refreshes on its own, so while one runs nothing lent from the home carries a refresh token (GY-5296, GY-5485).
  */
 export function sessionsOutsideLease(home: string): number[] {
   const own = statSync(home, { throwIfNoEntry: false });

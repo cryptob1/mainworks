@@ -341,6 +341,8 @@ export async function smokeRegistryAccount(account: FleetLaunchAccount, options:
     rmSync(scratch.root, { recursive: true, force: true });
   }
 }
+/** agy's quota sentence (`Individual quota reached. ... Resets in 101h10m.`), wherever on a line or in a JSON string it is printed. */
+const agyQuotaSentence = /\bIndividual quota reached\b[^"\n]*/i;
 /**
  * The agy account's smoke test (GY-3108, GY-3806): one print-mode prompt on the account's login,
  * which agy reads from `$HOME/.gemini/antigravity-cli`. Uses a unique scratch directory (never a
@@ -390,6 +392,9 @@ export function agySmoke(account: Pick<FleetLaunchAccount, 'name' | 'home' | 'fl
       clearTimeout(bound);
       ingestStderr('', true);
       if (code === 0 && /\bOK\b/.test(stdout)) return settle({ ok: true, error: null });
+      // GY-5452: a spent account's sentence comes on a glog line or before a trailing AGY_ERROR; it, not that last line, is the answer.
+      const quota = agyQuotaSentence.exec(`${stdout}\n${stderrRaw}`)?.[0].trim();
+      if (quota) return settle({ ok: false, error: quota });
       const meaningful = [stdout, stderr].filter(Boolean).join('\n').split('\n').map(line => line.trim()).filter(line => Boolean(line) && !agyLogLine.test(line));
       const error = meaningful.slice(-3).join('\n').slice(0, 400) || `${command} exited with code ${code} without answering`;
       const combined = [stdout, stderrRaw].filter(Boolean).join('\n');

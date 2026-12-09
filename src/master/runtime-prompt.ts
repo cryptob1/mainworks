@@ -187,8 +187,7 @@ function namesZone(text: string): boolean {
  * spent. The same tail, lead-of-line and reset-time rules as `detectExhaustion`, matched against
  * the runtime's own provider-authored notices instead of generic quota wording, so a worker's own
  * prose about a quota — a disk's, not the account's — is never a failover. A leading severity
- * label (the runtime's rendering of the provider's answer) is not counted as label words, and a
- * compact wait (agy's `Resets in 1h31m31s`) is spaced into units the reset parser reads. A
+ * label (the runtime's rendering of the provider's answer) is not counted as label words. A
  * runtime whose provider writes its reset without a zone has that wall clock read in UTC.
  */
 export function detectRuntimeExhaustion(output: string, runtime: string | null | undefined, now: number): ExhaustionSignal | null {
@@ -208,7 +207,7 @@ export function detectRuntimeExhaustion(output: string, runtime: string | null |
     if (line.length > exhaustionNoticeMaxLength) continue;
     const at = notices.map(notice => notice.exec(line)?.index ?? -1).filter(offset => offset >= 0);
     if (!at.length || (line.slice(0, Math.min(...at)).match(/\S+/g) ?? []).length > exhaustionNoticeLabelWords) continue;
-    const context = [line, ...lines.slice(index + 1, index + 3)].join(' ').replace(/(\d+[dhms])(?=\d)/gi, '$1 ');
+    const context = [line, ...lines.slice(index + 1, index + 3)].join(' ');
     // The runtime's zone-less resets are its provider's UTC wall clock (GY-1817); every other shape parses as before.
     // A notice that names no reset at all — Z.AI's 429 rate-limit envelope — is held for the envelope's own default (GY-2943).
     return { reason: line.slice(0, 300), resetsAt: limitSignalReset(line, parseResetTime(runtimeAdapter(runtime)?.zonelessBeijingResets && !namesZone(context) ? context.replace(zonelessWallClock, '$1+08:00') : context, now), now) };

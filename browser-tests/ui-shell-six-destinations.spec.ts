@@ -12,14 +12,14 @@ import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 // a left sidebar at 1280 px and a bottom bar at 390 px, every old route under one of them, each
 // role's controls as before, and the layout over a crowded project with failed and stale states.
 
-const destinations = ['Overview', 'Work', 'Goals', 'Delivery', 'Map', 'Lead', 'Settings'] as const;
+const destinations = ['Overview', 'Work', 'Milestones', 'Delivery', 'Map', 'Lead', 'Settings'] as const;
 type Destination = typeof destinations[number];
 
 /** Every route the old shell served (inventoried in the GY-4953 commit) and the destination it opens under. */
 const routes: [hash: string, destination: Destination][] = [
   ['#home', 'Overview'], ['#start', 'Overview'], ['#overview', 'Overview'],
   ['#work', 'Work'], ['#now', 'Work'], ['#shipped', 'Work'], ['#needs-you', 'Work'],
-  ['#goals', 'Goals'],
+  ['#milestones', 'Milestones'], ['#goals', 'Milestones'],
   ['#delivery', 'Delivery'], ['#releases', 'Delivery'], ['#tests', 'Delivery'], ['#scenarios', 'Delivery'],
   ['#map', 'Map'],
   ['#lead', 'Lead'], ['#master', 'Lead'], ['#product', 'Lead'],
@@ -63,7 +63,7 @@ async function assertHeader(page: Page) {
   const header = page.locator('header.main-top-bar');
   await expect(header.getByRole('button', { name: /Command palette/ })).toBeVisible();
   await expect(header.getByRole('button', { name: /Pause team|Resume team/ })).toBeVisible();
-  await expect(header.getByRole('button', { name: 'Delegate goal' })).toBeVisible();
+  await expect(header.getByRole('button', { name: 'Delegate milestone' })).toBeVisible();
   await header.getByLabel('Account menu').click();
   await expect(header.getByRole('button', { name: /Switch theme/ })).toBeVisible();
   await expect(header.getByRole('button', { name: /^Sign (out|in)$/ })).toBeVisible();
@@ -131,14 +131,14 @@ for (const width of [1280, 390]) {
       await page.keyboard.press('Control+k');
       const palette = page.getByRole('dialog', { name: 'Command palette' });
       await expect(palette).toBeVisible();
-      await palette.getByLabel('Search commands').fill('goal');
-      await expect(palette.getByRole('option', { name: /File a goal/ })).toBeVisible();
+      await palette.getByLabel('Search commands').fill('milestone');
+      await expect(palette.getByRole('option', { name: /File a milestone/ })).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(palette).toHaveCount(0);
 
       // Delegate goal files a real goal through the control plane (GY-4956: outcome, success criterion, priority, then the plan).
-      await page.locator('header.main-top-bar').getByRole('button', { name: 'Delegate goal' }).click();
-      const form = page.getByRole('dialog', { name: 'Delegate goal' });
+      await page.locator('header.main-top-bar').getByRole('button', { name: 'Delegate milestone' }).click();
+      const form = page.getByRole('dialog', { name: 'Delegate milestone' });
       await form.getByLabel('Outcome').fill(`Delegated from the shell at ${width}`);
       await form.getByLabel('Success criterion').fill('The owner hands a goal to the factory');
       await form.getByRole('button', { name: 'Preview plan' }).click();
@@ -172,8 +172,8 @@ for (const width of [1280, 390]) {
       await expect(page.locator('header.main-top-bar')).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
       await assertShell(page, 'Overview', width);
       const header = page.locator('header.main-top-bar');
-      await expect(header.getByRole('button', { name: 'Delegate goal' })).toBeDisabled();
-      await expect(header.getByRole('button', { name: 'Delegate goal' })).toHaveAttribute('title', 'Only the owner can delegate a goal');
+      await expect(header.getByRole('button', { name: 'Delegate milestone' })).toBeDisabled();
+      await expect(header.getByRole('button', { name: 'Delegate milestone' })).toHaveAttribute('title', 'Only the owner can delegate a milestone');
       await expect(header.locator('.pause-team-btn')).toBeDisabled();
       await expect(header.locator('.pause-team-btn')).toHaveAttribute('title', 'Only the owner can pause the team');
       for (const name of destinations) {
@@ -190,8 +190,8 @@ for (const width of [1280, 390]) {
       const tabs = page.getByRole('navigation', { name: 'Pages in this section' });
       for (const owner of ['Slack', 'Release', 'Setup']) await expect(tabs.getByRole('button', { name: owner, exact: true })).toHaveCount(0);
       await page.keyboard.press('Control+k');
-      await page.getByRole('dialog', { name: 'Command palette' }).getByLabel('Search commands').fill('goal');
-      await expect(page.getByRole('option', { name: /File a goal/ })).toHaveCount(0);
+      await page.getByRole('dialog', { name: 'Command palette' }).getByLabel('Search commands').fill('milestone');
+      await expect(page.getByRole('option', { name: /File a milestone/ })).toHaveCount(0);
       await page.keyboard.press('Escape');
       // The API refuses the viewer's operator actions as before.
       expect((await call('test-viewer', 'work', { title: 'Viewer goal', why: 'x', simplest: 'y', criteria: [], dependencies: [], policy: { review: true, checks: ['test'] } })).status).toBe(403);
@@ -306,7 +306,7 @@ test('e2e:ui-shell-six-destinations — AC-6: the owner design handoff is in the
   };
   for (const [file, digest] of Object.entries(handoff)) expect(createHash('sha256').update(readFileSync(`docs/design/factory-ui/${file}`)).digest('hex'), file).toBe(digest);
   const html = readFileSync('docs/design/factory-ui/index.html', 'utf8');
-  // The handoff predates Map (GY-4978), the seventh destination.
-  for (const name of destinations.filter(name => name !== 'Map')) expect(html).toContain(`data-view="${name}"`);
+  // The handoff predates Map (GY-4978) and renaming Goals to Milestones (GY-5356).
+  for (const name of ['Overview', 'Work', 'Goals', 'Delivery', 'Lead', 'Settings']) expect(html).toContain(`data-view="${name}"`);
   expect(readFileSync('docs/design/factory-ui/BUILD.md', 'utf8')).toContain('Keep the desktop sidebar and compact phone navigation.');
 });

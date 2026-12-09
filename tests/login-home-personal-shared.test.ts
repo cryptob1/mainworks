@@ -308,8 +308,11 @@ test(`${proof} — a session on another host that already holds the refresh leas
   const person = spawn(process.execPath, [join(bin, 'claude')], { env: sessionEnv({ TAG: 'hold' }), stdio: 'ignore' });
   try {
     await until(() => sessionsOutsideLease(accountHome).length, 'the person\'s session to read the home');
-    const refused = await client.lend({ account: ACCOUNT, home: accountHome, sessionId: 'factory-2', holder: 'factory-b', remote: true }).then(() => null, (error: Error) => error.message);
-    assert.match(refused ?? '', /has a live session outside the lease/, 'a session on another host is still not lent the account');
+    // GY-5485: a session on another host is lent the access token alone meanwhile, as a builder on this machine is.
+    const other = await client.lend({ account: ACCOUNT, home: accountHome, sessionId: 'factory-2', holder: 'factory-b', remote: true });
+    assert.equal(other.canRefresh, false, 'a session on another host borrows the access token alone while the person\'s session reads the home');
+    assert.equal(other.leaseId, null, 'it is granted no lease');
+    assert.equal(JSON.parse(Buffer.from(other.files[join(accountHome, '.credentials.json')]!, 'base64').toString('utf8')).claudeAiOauth.refreshToken, undefined, 'its copy carries no refresh token');
     const local = await client.lend({ account: ACCOUNT, home: accountHome, sessionId: 'builder', holder: MACHINE });
     assert.equal(local.canRefresh, false, 'a builder on this machine borrows the access token alone');
     assert.equal((await client.renew({ account: ACCOUNT, leaseId: lent.leaseId!, ttlMs: 60_000 })).ok, true, 'the lease holder on the other host keeps its lease');

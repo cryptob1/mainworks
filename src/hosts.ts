@@ -489,8 +489,12 @@ export async function setHostSessions(target: string, sessions: number, options:
   const file = options.file ?? hostsFile(), hosts = await readHosts(file);
   if (!Number.isSafeInteger(sessions) || sessions < 0 || sessions > 64) throw new Error(`Name how many sessions ${target} takes at once, 0 to 64: got ${sessions}`);
   if (!hosts.some(h => h.target === target)) throw new Error(`${target} is not added yet (add it with mainworks host add ${target} first)`);
-  const problem = sessions ? await sessionHelperProblem(target, options.run) : null;
+  const run = options.run ?? defaultChildRun, probe = sessions ? await probeHost(target, run) : null, problem = probe && sessionHelperReason(target, probe);
   if (problem) throw new Error(problem);
+  // GY-5502: a shared build machine caps sessions at its helper's total, so the owner's count becomes that total.
+  if (probe?.ok && probe.share?.install === 'owner') await ssh(target, `share-sessions ${sessions}`, run).catch((error: any) => {
+    throw new Error(`${target} kept its shared session total: ${lastLine(String(error?.stderr ?? '')) || String(error?.message ?? error)}`);
+  });
   await updateHosts(file, hosts, h => h.target === target ? { sessions } : null);
 }
 /** Include configured machines before their first probe completes; status must not hide capacity. */

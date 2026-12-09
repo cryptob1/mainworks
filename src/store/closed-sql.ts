@@ -11,8 +11,10 @@
  * The one history it keeps beyond those sessions is the item's post-deploy records (GY-5220): a
  * goal's outcome check reads of each of its items whether its declared `manual:post-deploy/*`
  * checks passed, and a merged item is the one that carries them.
+ *
+ * It keeps when the item's why last changed (GY-5427): a goal review older than its anchor's outcome stands for none.
  */
-const fields = ['id', 'key', 'revision', 'type', 'priority', 'dependencies', 'exclusiveResources', 'workspaces', 'title', 'stage', 'goal', 'closure', 'delivery', 'releaseDeliveries', 'candidate', 'submission', 'lastAssignment', 'createdAt', 'updatedAt', 'stageEnteredAt', 'policyRevision', 'humanRequests', 'lastRework', 'policy', 'criteria', 'violations', 'ready', 'nextAction', 'humanRequest', 'goalReview'];
+const fields = ['id', 'key', 'revision', 'type', 'priority', 'dependencies', 'exclusiveResources', 'workspaces', 'title', 'stage', 'goal', 'closure', 'delivery', 'releaseDeliveries', 'candidate', 'submission', 'lastAssignment', 'createdAt', 'updatedAt', 'stageEnteredAt', 'policyRevision', 'humanRequests', 'lastRework', 'policy', 'criteria', 'violations', 'ready', 'nextAction', 'humanRequest', 'goalReview', 'whyAt'];
 
 /**
  * The sessions that ended, or were last seen, within a day of now, in their document's order.

@@ -7,6 +7,7 @@
 // @ts-expect-error Dependency-free fixture script.
 import { NOW, fixtureApi, fixtureStatus, fixtureWork } from '../scripts/dashboard-fixture.mjs';
 import { boardFromStatus } from '../src/model/board';
+import { extractFeatureMap } from '../src/feature-map/extract';
 
 export { NOW };
 const minute = 60_000, hour = 60 * minute;
@@ -134,6 +135,7 @@ export function boardApi(path: string, role = 'admin') {
   if (route === 'work') return work;
   // The Tests page (GY-162): one flaky case with history, one skipped, one never run.
   if (route === 'tests') return testsSummary();
+  if (route === 'feature-map') return featureMapSeed();
   if (route === 'agent-registry') return { configured: false, attention: [], roles: [], accounts: [], runtimes: [], models: [], sessions: [], refusals: [] };
   return fixtureApi(path, role);
 }
@@ -152,4 +154,30 @@ function testsSummary() {
     entry('refund-issued', 'Refunds are issued', [run(4, 'skipped', 3, 'refund-issued')]),
     entry('login-works', 'Signing in works', [], { links: [] }),
   ] };
+}
+
+/**
+ * GY-5393: the Feature Map the server derives (src/feature-map/extract.ts) from a realistic ledger: the
+ * board's items and the delivered ones spread over named goals in all three slices, the long-titled
+ * goal, a crowd of 75 more goals with long names, so the 60-feature budget leaves some out, and two
+ * declared application features. `extra` adds items, as a live update would.
+ */
+export function featureMapSeed(extra: any[] = []) {
+  const named = ['Ship checkout', 'Calm orders', 'Feature Map', 'One-command install', 'Faster reviews'];
+  const slices = ['product', 'infrastructure', 'docs-experience'];
+  const template = realDeliveredWork()[0];
+  const crowd = Array.from({ length: 75 }, (_, n) => ({ ...template, id: id(3000 + n), key: `GY-${3000 + n}`,
+    title: `Feature Map ${(n % 3) + 1}/3: Make goal ${n} read as one line on the story map even when its title runs long`,
+    why: `Owners of goal ${n} want to see at a glance what shipped, what is in flight and which proof covers it, without opening each item.`,
+    goal: `Goal ${n}: keep the owner's view of everything that shipped short, scannable and current`, slice: slices[n % 3],
+    criteria: [{ id: 'AC-1', text: 'Works.', proofs: [`e2e:goal-${n}`] }],
+    updatedAt: at(-(n + 1) * hour), delivery: { ...template.delivery, mergedAt: at(-(n + 1) * hour) } }));
+  const work = [
+    ...boardWork().map((item, n) => ({ ...item, goal: named[n % named.length], slice: slices[n % 3] })),
+    ...realDeliveredWork().map((item, n) => ({ ...item, goal: named[n % 2], slice: 'product' })),
+    ...longGoalWork().filter(item => item.goal === LONG_GOAL).map(item => ({ ...item, slice: 'infrastructure' })),
+    ...crowd,
+    ...extra,
+  ];
+  return extractFeatureMap({ work, now: new Date(NOW), appFeatures: [{ name: 'Storefront', url: '/' }, { name: 'Order history', url: '/orders' }] });
 }

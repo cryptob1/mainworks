@@ -119,7 +119,7 @@ test('unit:version-skew — an unreleased build compares commits: another commit
 });
 
 test('unit:version-skew — an unstamped CLI on a dated checkout takes its release from the same source /healthz does, so the checkout\'s own tag with no commit proceeds and another release still refuses', async t => {
-  // The dated checkout is staged with a git that answers `rev-parse HEAD` and `tag --points-at HEAD` in the
+  // The dated checkout is staged with a git that answers `rev-parse HEAD` and `tag -l <glob> --points-at HEAD` in the
   // install root: no MAINWORKS_VERSION is set, so the CLI's identity comes from checkoutRelease — the same
   // source /healthz serves — and a server reporting that tag with `commit: null` (no build identity) must
   // not refuse, which the package version the CLI once fell back to could not know.

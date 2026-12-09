@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path';
  */
 
 /** What the caretaker reads; none of these changes anything. */
-export const caretakerReads = ['status', 'list', 'diagnose', 'caretaker registry', 'caretaker registry account probe'] as const;
+export const caretakerReads = ['status', 'list', 'diagnose GY-N', 'caretaker registry', 'caretaker registry account probe'] as const;
 
 /** A dispatch, loop restart or Mainworks fault the caretaker asks for; the loop serves it, with its own identity, when the run ends. */
 export type CaretakerRequest = { command: 'restart'; reason: string } | { command: 'dispatch'; key: string; profile: string } | { command: 'fault'; title: string; description: string };

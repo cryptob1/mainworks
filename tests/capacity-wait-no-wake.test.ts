@@ -2,7 +2,7 @@ import { loopEffects } from './helpers/loop-fixture.js';
 import { installedMaster } from './helpers/installed-master.js';
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { listen } from './helpers/http-server.js';
@@ -12,7 +12,7 @@ import type { Store } from '../src/store.js';
 import { apiOk } from './helpers/api.js';
 import { server } from '../src/server/index.js';
 import { emptyRegistry, type AgentRegistry } from '../src/model/registry.js';
-import { capacityWaitHint, capacityWaitOnly, type FleetProbe } from '../src/fleet.js';
+import { capacityWaitHint, type FleetProbe } from '../src/fleet.js';
 import { atomicPrivateWrite, loadMasterConfig } from '../src/master/config.js';
 import { dispatchWork } from '../src/master/dispatch.js';
 import { selectAccount } from '../src/master/environments.js';
@@ -29,10 +29,9 @@ import { gitRepo } from './helpers/git-repo.js';
 import { workFixture } from './helpers/work-fixture.js';
 import { registryApplyFixture } from './helpers/registry-fixture.js';
 
-// GY-5082, GY-5194: a worker dispatch the registry refuses only because every usable account is at its session
-// limit — the others signed out, out of quota or broken, each with its own attention line — is normal queueing:
-// the loop retries it itself and the master is not woken; any other refusal still wakes, and a slot wait past two
-// hours wakes once.
+// GY-5082, GY-5194, GY-5497: a worker dispatch the registry refuses for want of any eligible account — at its
+// session limit, signed out, out of quota or broken — is normal queueing: the loop retries it itself and the master
+// is not woken, and a slot wait past two hours wakes once.
 
 const HOST = 'build-host-1';
 const operator = { id: 'operator', role: 'admin' as const }, coordinator = { id: 'master', role: 'coordinator' as const };
@@ -121,7 +120,7 @@ test('unit:capacity-wait-no-wake — a dispatch whose usable accounts are all at
     }
     return taken;
   };
-  let occupied = await fill();
+  const occupied = await fill();
   const registry = await ok('agent-registry/document', coordinator) as AgentRegistry;
   assert.deepEqual(Object.fromEntries(accounts.map(name => [name, registry.sessions.filter(session => session.account === name && !session.endedAt).length])), { 'claude-a': 3, 'claude-c': 3, 'claude-x': 0, 'claude-b': 0 });
 
@@ -192,23 +191,6 @@ test('unit:capacity-wait-no-wake — a dispatch whose usable accounts are all at
   assert.deepEqual(dispatchWakes(), [], 'a signed-out account beside full ones wakes nobody');
   assert.match(String((await status()).items.find(entry => entry.key === 'GY-9001')!.waiting), /^waits for a worker slot \(free when a live session ends/);
 
-  // AC-1: once the full accounts' sessions end while every account is signed out, no account is merely full: the
-  // dispatch fails and wakes with the reason.
-  for (const name of accounts) await rm(join(homes[name], '.credentials.json'));
-  for (const selected of occupied) await selected.release!('fixture sessions ended');
-  skip(31);
-  await cycle(0);
-  assert.equal(action().state, 'failed', action().detail);
-  assert.match(action().detail, /claude-a is not logged in: claude-a is not logged in/);
-  assert.ok(Object.keys(state.launchBackoff).length >= 1, 'a real failure keeps its launch back-off');
-  // The failure lands beside its own pass's wake decision; the next pass reads it while the launch backs off.
-  await cycle(0);
-  assert.equal(dispatchWakes().length, 1, dispatchWakes().join('\n'));
-  assert.match(dispatchWakes()[0]!, /GY-9001 dispatch: Dispatch of GY-9001 to queued-worker failed: No healthy agent account for worker profile queued-worker: .*claude-a is not logged in/);
-  // Every account signs in again and the healthy two fill up once more.
-  for (const name of accounts) await login(name);
-  skip(31);
-  occupied = await fill();
   // The account is broken again on its next live check: the dispatch waits once more and wakes nobody.
   const woke = dispatchWakes().length;
   claudeB = brokenCheck;
@@ -248,7 +230,4 @@ test('unit:capacity-wait-no-wake — a dispatch whose usable accounts are all at
   assert.equal(after.sessions.filter(session => session.account === 'claude-a' && !session.endedAt).length, 3, 'the freed session is taken by the launch');
   for (const session of after.sessions.filter(session => !session.endedAt)) await ok(`agent-registry/sessions/${session.id}/end`, coordinator, { reason: 'fixture completed' });
 
-  // All accounts exhausted until a known reset still wait (GY-5082), while a dispatch-excluded account beside only signed-out ones fails rather than waiting for a slot.
-  assert.equal(capacityWaitOnly([{ reason: 'opencode-a quota is exhausted until 2026-12-08T00:00:00.000Z (limit)' }]), true);
-  assert.equal(capacityWaitOnly([{ reason: 'claude-a already failed to start a session under this dispatch' }, { reason: 'claude-b is not logged in: Not logged in' }]), false);
 });

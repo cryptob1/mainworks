@@ -9,7 +9,7 @@ import { E2eHostError, installSecretsDirectory, loadSecrets, redact, redactValue
 import type { ExternalEvidence, ExternalRunResult, ExternalVerdict } from '../runner-report.js';
 import { importedEvidenceArtifacts, type EvidenceArtifact } from '../model/evidence.js';
 import type { RunStepEvidence } from '../model/test-cases.js';
-import { HostBusyError, HostDroppedError, isBrowserTestFile, isLoadTestFile, runShardsOnHosts, type HostReading, type PlacedHost } from '../shard-placement.js';
+import { HostBusyError, HostDroppedError, isLoadTestFile, runShardsOnHosts, type HostReading, type PlacedHost } from '../shard-placement.js';
 
 /**
  * E2E case runner (GY-1351, GY-1378, GY-1536): runs repository cases against one target URL with
@@ -111,6 +111,8 @@ export async function answerLaneRequest(directory: string, id: string, step: (co
 export const serialStepsVariable = 'MAINWORKS_E2E_SERIAL';
 const orderedStep = (step: E2eStep) => step.kind !== 'command' || step.serial === true || step.slotBound === true || /\{\{/.test(step.run) || /\bTARGET_URL\b/.test(step.run);
 const commandStepFiles = (step: Extract<E2eStep, { kind: 'command' }>) => [...step.run.matchAll(/(?:tests|browser-tests)\/[\w.-]+\.(?:test|spec)\.[cm]?[jt]sx?/g)].map(match => match[0]);
+/** GY-5471: a step that names anything under browser-tests/ (a spec file, or the directory a case runs whole), Playwright or Chromium, launches a browser. */
+const browserStep = (step: Extract<E2eStep, { kind: 'command' }>) => /\bbrowser-tests\/|\bplaywright\b|\bchromium\b/.test(step.run);
 export interface RunOptions {
   url: string; token: string; environment?: string; runId?: string;
   stepTimeoutMs?: number; retries?: number;
@@ -384,7 +386,7 @@ async function attemptCase(entry: CaseFile, options: Required<Pick<RunOptions, '
         // Smoke steps use every machine at once, this one included (GY-4951).
         count: batch.length, hosts: placed, breadth: 1, shareLead: true, stopped: () => stopped() || Boolean(options.signal?.aborted),
         load: batch.map(item => commandStepFiles(item.step).some(isLoadTestFile)),
-        browser: batch.map(item => commandStepFiles(item.step).some(file => isBrowserTestFile(file, '')) || /\bplaywright\b|\bchromium\b/.test(item.step.run)),
+        browser: batch.map(item => browserStep(item.step)),
         run: async (host, pos) => {
           const item = batch[pos]!;
           if (options.signal?.aborted) { failures.push({ index: item.index, name: name(item.step), reason: cancelledStep }); return; }

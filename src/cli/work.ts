@@ -26,6 +26,7 @@ export const workCommands = defineCommands([
     name: 'diagnose',
     help: ['  diagnose GY-N                Explain blockers, overlap and required proof'],
     async run({ id, api, print }) {
+      if (!id) throw new Error('Usage: mainworks diagnose GY-N');
       const [{ wholeDocument }, { inheritedObligations, proofAuthority }, { diagnose, fileConflicts, proofAuthorization, proofPreview }] = await Promise.all([
         import('../model/work-summary.js'), import('../model.js'), import('../coordination.js'),
       ]);

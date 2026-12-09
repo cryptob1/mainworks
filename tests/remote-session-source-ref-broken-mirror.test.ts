@@ -17,8 +17,8 @@ import { git, shardHosts, shardRepository, type ShardHostsFixture } from './help
 // refs/remotes/. Its Builder session, started by the real `mainworks host session` command on a stub compute host
 // whose install mirror is an empty directory and which has no network, still starts there: the real
 // mainworks-host-shim makes the mirror a repository again, and the source commit rides the one bundle the session is
-// handed beside the item's earlier attempt. When that bundle cannot be made, the session starts on this machine and
-// the host carries one fault that names the ref.
+// handed beside the item's earlier attempt. When that bundle cannot be made, the session starts on this machine with
+// one line that names the ref; the bundle is made on this machine, so the host stays open (GY-5513).
 
 const proof = 'e2e:remote-session-source-ref-broken-mirror';
 const image = 'mainworks-trial:source-ref-broken-mirror';
@@ -178,7 +178,7 @@ test(`${proof} — on a host whose mirror is an empty directory, then half-writt
   assert.equal(await sessionCooldown(target), null, 'no host fault');
 });
 
-test(`${proof} — when the bundle step fails, the session starts on this machine and one host fault names the ref`, { timeout: 300_000 }, async () => {
+test(`${proof} — when the bundle step fails, the session starts on this machine and one line names the ref and the host stays open`, { timeout: 300_000 }, async () => {
   backAtBase();
   // The mirror is an empty directory again: the host makes it a repository before the session's bundle step runs.
   await rm(mirror, { recursive: true, force: true }); await mkdir(mirror);
@@ -189,10 +189,10 @@ test(`${proof} — when the bundle step fails, the session starts on this machin
   assert.equal(await readFile(join(worktree, 'where.txt'), 'utf8'), 'local\n', 'the session started on this machine');
   // The runtime ran here, where no refs/mainworks/source ref exists: that is the launch, not a second fault.
   assert.equal(code, 1, output);
-  const faults = output.split('\n').filter(line => line.startsWith(`Sessions paused on ${target}:`));
+  assert.doesNotMatch(output, /Sessions paused/, output);
+  const faults = output.split('\n').filter(line => line.startsWith('could not bundle the commits of '));
   assert.equal(faults.length, 1, output);
-  assert.match(faults[0]!, new RegExp(`^Sessions paused on ${target}: could not bundle the commits of ${sourceRef.replace(/\//g, '\\/')} for this session: fatal: bundle step failed\\. Starting this attempt on this machine\\.$`), 'one host fault names the ref and what git said');
-  const cooldown = await sessionCooldown(target);
-  assert.ok(cooldown?.reason.includes(sourceRef), `the host's fault names the ref: ${JSON.stringify(cooldown)}`);
+  assert.match(faults[0]!, new RegExp(`^could not bundle the commits of ${sourceRef.replace(/\//g, '\\/')} for this session: fatal: bundle step failed\\. Starting this attempt on this machine\\.$`), 'one line names the ref and what git said');
+  assert.equal(await sessionCooldown(target), null, 'a bundle made on this machine does not pause the host');
   assert.equal(git(mirror, 'rev-parse', '--is-bare-repository'), 'true', 'the mirror is a valid repository afterwards');
 });

@@ -10,7 +10,7 @@ import { forgetFlow } from '../src/server/flow.js';
 import { herdrSubcommand, isHerdrCommand } from '../src/master/herdr.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
 import type { Principal } from '../src/model.js';
-import { apiOk } from './helpers/api.js';
+import { apiOk, measuredFlow } from './helpers/api.js';
 import { FlowLine } from '../web/pages/work.js';
 
 // GY-4059: the flow numbers show each connected repository's onboarding time, from its connection
@@ -40,7 +40,7 @@ test('integration:flow-shows-onboarding-time — connection to first merge is sh
   await store.pool.query('UPDATE mainworks_schema SET applied_at = $1', [ago(90)]);
 
   forgetFlow(store);
-  const waiting = (await call(adminToken, 'flow')).onboarding;
+  const waiting = (await measuredFlow(url, adminToken)).onboarding;
   assert.equal(waiting.length, 1, 'one line for the one connected repository');
   assert.equal(waiting[0].repository, repository);
   assert.equal(waiting[0].firstMergeAt, null);
@@ -56,7 +56,7 @@ test('integration:flow-shows-onboarding-time — connection to first merge is sh
   }
 
   forgetFlow(store);
-  const flow = await call(adminToken, 'flow');
+  const flow = await measuredFlow(url, adminToken);
   const [line] = flow.onboarding;
   assert.equal(line.repository, repository);
   assert.equal(line.waiting, false);

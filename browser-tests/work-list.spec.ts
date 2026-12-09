@@ -51,7 +51,8 @@ async function open(page: Page, width: number, options?: { request?: boolean }) 
       else if (path.endsWith('/work-snapshot')) seen.snapshot++;
       else if (path.endsWith('/board')) seen.board++;
       else return;
-      if (seen.status >= 2 && seen.snapshot >= 2 && seen.board >= 2) void response.finished().then(settleInitialPoll, settleInitialPoll);
+      // Sign-in's status read, then the dashboard's first poll (GY-5444: the first load is that poll's read).
+      if (seen.status >= 2 && seen.snapshot >= 1 && seen.board >= 1) void response.finished().then(settleInitialPoll, settleInitialPoll);
     } catch { /* ignore non-URL responses */ }
   });
   await openSignedIn(page, { work, now, status: { actor: { id: 'operator', role: 'admin', sessionKind: 'human' } } });
@@ -82,8 +83,8 @@ test('e2e:work-list — sign-in reads the board while the work snapshot is still
     },
   });
   await page.goto('/?sign-in#work');
-  // The dashboard starts its poll only once it has rendered the first snapshot, so the poll's snapshot read
-  // (the second) is the page's own signal that it is ready, however long the first one took (GY-4204).
+  // The poll reads the snapshot again only once the first read has landed, so its second snapshot read
+  // is the page's own signal that it is ready, however long the first one took (GY-4204).
   let snapshots = 0, settleDashboard!: () => void;
   const dashboardShown = new Promise<void>(resolve => { settleDashboard = resolve; });
   page.on('request', request => { if (new URL(request.url()).pathname === '/api/work-snapshot' && ++snapshots === 2) settleDashboard(); });
@@ -117,7 +118,7 @@ for (const width of [1280, 390]) {
       await expect(filters.getByRole('button', { name: `${filter} ${count}`, exact: true })).toBeVisible();
 
     // Bets/goals render as compact filter chips with shipped/total counts and inline tags on one dense table; blocked rows sit first and are tinted.
-    const goalFilters = page.getByRole('group', { name: 'Filter by goal' });
+    const goalFilters = page.getByRole('group', { name: 'Filter by milestone' });
     await expect(goalFilters.getByRole('button', { name: `${speed} 1/3`, exact: true })).toBeVisible();
     await expect(goalFilters.getByRole('button', { name: `${plain} 0/3`, exact: true })).toBeVisible();
     expect(await rowKeys(page)).toEqual(['GY-102', 'GY-105', 'GY-101', 'GY-106', 'GY-107', 'GY-104', 'GY-103']);

@@ -19,12 +19,13 @@ const repository = join(import.meta.dirname, '..', '..');
 const tests = ['tests/unit.test.ts'];
 const recordWhere = (id: string, extra = '') =>
   `node -e "const fs=require('fs'),p=require('path'),g=p.resolve(String(require('child_process').execFileSync('git',['rev-parse','--git-common-dir'])).trim()),a=p.join(g,'objects','info','alternates');fs.appendFileSync(process.argv[1],'${id} '+(fs.existsSync(a)?fs.readFileSync(a,'utf8').trim():g)+'\\\\n');${extra}"`;
-const recordingCase = (id: string, ranLog: string, extra: Record<string, unknown> = {}, run = `${recordWhere(id)} ${ranLog}`) =>
+/** A local-environment case whose one command step records where it ran (`id` and its checkout's Git directory) in `ranLog`. */
+export const recordingCase = (id: string, ranLog: string, extra: Record<string, unknown> = {}, run = `${recordWhere(id)} ${ranLog}`) =>
   JSON.stringify({ id, title: `The ${id} case`, tags: ['api'], target: 'any', required: false, ...extra, steps: [{ kind: 'command', name: `record ${id}`, run, timeoutSeconds: 60 }] });
 
 /** Hosts `helpers` (name to verbs line, or null for this release's helper) and a repository holding cases alpha, beta and gamma (whose step fails), delta (declaring a secret) and epsilon (naming an environment);
- * `files(port)` replaces or adds repository files, `port` being the one the serve listens on. */
-export async function trialE2eHosts(label: string, helpers: Record<string, string | null>, files: (port: number) => Record<string, string> = () => ({})) {
+ * `files(port, ranLog)` replaces or adds repository files — a case recording its run in `ranLog` runs where `where` says — `port` being the one the serve listens on. */
+export async function trialE2eHosts(label: string, helpers: Record<string, string | null>, files: (port: number, ranLog: string) => Record<string, string> = () => ({})) {
   const image = `mainworks-trial:${label}`;
   const hosts: ShardHostsFixture = await shardHosts(label, Object.keys(helpers), { [image]: `sha256:${'4002'.repeat(16)}` });
   const ranLog = join(hosts.root, 'ran.log');
@@ -54,7 +55,7 @@ SSH_ORIGINAL_COMMAND="$last" exec "$shim"
 `);
   await chmod(join(hosts.bin, 'ssh'), 0o755);
   const port = 21000 + (process.pid % 20_000);
-  const extraFiles = files(port);
+  const extraFiles = files(port, ranLog);
   // Fake hosts share loopback under dockerStandIn; default to a static application (ephemeral port 0 per shard) so parallel hosts never collide on one fixed port, keeping e2e.serve when a caller supplies serve.cjs.
   const usesServeScript = 'serve.cjs' in extraFiles;
   const { root, sha } = await shardRepository(label, tests, {
@@ -99,18 +100,19 @@ SSH_ORIGINAL_COMMAND="$last" exec "$shim"
     return existsSync(log) ? (await readFile(log, 'utf8')).split('\n').filter(line => line.startsWith(`${name}\t`)).map(line => line.slice(name.length + 1)) : [];
   };
   /** One merge trial of the repository's head with `proofs`, the hosts `targets` read with `adjust` applied (ready, 8 free cores and cool by default);
-   * without `targets` the trial reads the machine's recorded hosts (hosts.json), as the merge writer's does. */
-  const trial = async (targets: readonly string[] | undefined, proofs: string[], adjust: (reading: HostReading) => Partial<HostReading> = () => ({})) => {
+   * without `targets` the trial reads the machine's recorded hosts (hosts.json), as the merge writer's does. This machine reads 2 of 2 cores busy
+   * unless `thisMachine` says otherwise; `e2eOnly` runs a gate lane's e2e cases alone (no test files), as the catalog's local lane does. */
+  const trial = async (targets: readonly string[] | undefined, proofs: string[], adjust: (reading: HostReading) => Partial<HostReading> = () => ({}), options: { thisMachine?: Partial<HostReading>; e2eOnly?: boolean } = {}) => {
     await rm(ranLog, { force: true });
     const heatWaits: number[] = [];
     const result = await runTrial({
-      root, base: await temporaryDirectory(`${label}-base`), mergeSha: sha, changedFiles: tests, timeoutMs: 240_000, cores: 2, run, retries: 0, secretScan: false,
+      root, base: await temporaryDirectory(`${label}-base`), mergeSha: sha, changedFiles: options.e2eOnly ? [] : tests, ...(options.e2eOnly ? { boundOnly: true } : {}), timeoutMs: 240_000, cores: 2, run, retries: 0, secretScan: false,
       e2eProofs: proofs,
       remote: {
         ...(targets ? { hosts: [...targets] } : {}),
         heatSleep: async ms => { heatWaits.push(ms); },
         read: async (named, transport) => (await readShardHosts(named, run, 2, transport)).map((reading, index) => index === 0
-          ? { ...reading, cores: 2, busy: 2, steal: 0, celsius: null }
+          ? { ...reading, cores: 2, busy: 2, steal: 0, celsius: null, ...options.thisMachine }
           : { ...reading, cores: 8, busy: 0, steal: 0, celsius: null, away: false, ...adjust(reading) }),
       },
     });

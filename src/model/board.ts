@@ -9,6 +9,8 @@ import { blockerSummary, phaseOf, plainReason, plainStatus, statusSince } from '
 import { prSteps, stepSince } from './pr-steps.js';
 import { noRelease, releaseView, servedFor, type ReleaseView } from './release.js';
 import { mergeQueuePositions, queuedSentence, stalledCards, type QueuedBehind } from './actionless.js';
+import { relandHold, relandHoldText } from './merge-queue.js';
+import type { MergeLedgerState } from './merge-ledger.js';
 import { resourceConflicts } from './coordination.js';
 
 /**
@@ -214,6 +216,8 @@ export interface BoardItem {
   overdue: boolean;
   /** A head waiting its turn in the merge writer's queue: its place and the flight ahead of it. It is moving, never overdue for that wait. */
   queue?: QueuedBehind;
+  /** GY-5459: the reverted delivery the item waits for: it stays out of the merge queue until that merge lands again. A page says `relandHoldText(key)`. */
+  held?: { key: string };
   /** The standing blocker: `summary` is the one plain sentence a Work page row shows for it (GY-1739), and `until` the instant a wait names. */ blocker?: { summary: string; until?: string };
 }
 export interface Board {
@@ -231,9 +235,11 @@ export function buildBoard(work: Work[], now: number, humanRows?: HumanRequestRo
   const stalls = new Map(stalledCards(work.filter(item => item.stage !== 'done' && !isClosed(item)), now).map(card => [card.item.id, card]));
   const rows = new Map((humanRows ?? []).map(row => [row.id, row]));
   const queued = mergeQueuePositions(work, now);
+  const ledger: Record<string, MergeLedgerState> = Object.fromEntries(work.flatMap(entry => entry.mergeLedger ? [[entry.key, entry.mergeLedger]] : []));
   const item = (entry: Work, group: OpenGroup): BoardItem => {
     const queue = group === 'moving' ? queued.get(entry.id) : undefined;
-    const { who, does } = queue ? { who: `${PRODUCT_NAME} (automatic)`, does: queuedSentence(queue) } : nextActor(entry, group, now, release, work);
+    const held = relandHold(entry, work, ledger);
+    const { who, does } = queue ? { who: `${PRODUCT_NAME} (automatic)`, does: queuedSentence(queue) } : held ? { who: 'Nobody yet', does: relandHoldText(held) } : nextActor(entry, group, now, release, work);
     const actor = actorRole(entry, group, who);
     const timed = timedGroups.has(group);
     const since = group === 'needs-you' ? entry.humanRequest?.at ?? rows.get(entry.id)?.request.at ?? statusSince(entry, now)
@@ -242,11 +248,16 @@ export function buildBoard(work: Work[], now: number, humanRows?: HumanRequestRo
     // The board is built on the server, so a wait's time is written in UTC and served as `until` for a reader's own zone.
     const wait = entry.blocker ? blockerSummary(entry.blocker, now, entry, 'UTC') : null, blocker = wait && { summary: wait.sentence, ...(wait.until ? { until: wait.until } : {}) };
     return { id: entry.id, key: entry.key, title: entry.title, priority: entry.priority, group, stage: entry.stage, owner: entry.lease?.owner ?? entry.lastAssignment?.owner ?? null,
-      actor, who, does, command: nextCommand(entry, group, actor, rows.get(entry.id)), since, overdue: timed && !queue && !windowHeld(entry, now) && statusDuration(since, now).overdue, ...(queue ? { queue } : {}), ...(blocker ? { blocker } : {}) };
+      actor, who, does, command: nextCommand(entry, group, actor, rows.get(entry.id)), since, overdue: timed && !queue && !held && !windowHeld(entry, now) && statusDuration(since, now).overdue, ...(queue ? { queue } : {}), ...(blocker ? { blocker } : {}), ...(held ? { held: { key: held } } : {}) };
   };
   const board = Object.fromEntries(groups.map(group => [group, byGroup[group].map(entry => item(entry, group))])) as Record<OpenGroup, BoardItem[]>;
   return { now: new Date(now).toISOString(), overdueAfterMs: OVERDUE_MINUTES * 60_000, groups: board,
     counts: Object.fromEntries(groups.map(group => [group, board[group].length])) as Record<OpenGroup, number>, open, blockers: { total: groups.flatMap(group => board[group]).filter(entry => entry.blocker).length } };
+}
+
+/** GY-5459: each open item the board holds behind a reverted delivery, by item id, with the key of that delivery. */
+export function relandHolds(board: Board | null | undefined): Map<string, string> {
+  return new Map(groups.flatMap(group => (board?.groups[group] ?? []).flatMap(entry => entry.held ? [[entry.id, entry.held.key] as const] : [])));
 }
 
 /**

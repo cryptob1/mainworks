@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { bootstrapGate, runGate } from '../src/batch-gate.js';
+import { buildBoard } from '../src/model/board.js';
 import { defaultChildRun } from '../src/child-runner.js';
 import { batchGatePorts } from '../src/daemon/cycle-batch-gate.js';
 import type { Cycle } from '../src/daemon/cycle.js';
@@ -11,7 +12,7 @@ import { emptyDaemonState } from '../src/daemon/state.js';
 import type { Engine } from '../src/engine.js';
 import { mergeRecordKey, type MergeRecordEvent, type MergeTrialRun } from '../src/merge-writer/executor.js';
 import type { RelandInput } from '../src/merge-writer/serve-revert.js';
-import type { Principal } from '../src/model.js';
+import type { Principal, Work } from '../src/model.js';
 import { gitRunnerFor } from '../src/merge-writer/local-observation.js';
 import { recordMergeEvent } from '../src/server/merge-record.js';
 import type { Services } from '../src/server/routes.js';
@@ -106,6 +107,10 @@ test('integration:merge-waits-on-reverted-dependency — with B depending on A, 
   assert.ok(waiting, 'B stays listed in the merge queue');
   assert.match(waiting!.waiting ?? '', new RegExp(`\\b${a.key}\\b`), 'the queue names A as what B waits for');
   assert.equal(git(origin, 'rev-parse', 'main'), reverted);
+  // GY-5459: so does the board the pages read — B is Held behind A until A lands again, never overdue.
+  const boardEntry = async (key: string) => Object.values(buildBoard(await Promise.all(ids.map(async id => (await store.workItem(id))!)) as Work[], Date.now()).groups).flat().find(entry => entry.key === key)!;
+  assert.deepEqual((await boardEntry(b.key)).held, { key: a.key }, 'the board names the reverted dependency that keeps B out of the queue');
+  assert.equal((await boardEntry(b.key)).does, `Held: ${a.key} was reverted; merges after ${a.key} lands again`);
 
   // A merges again through its re-land (fixed); that pass lands it, and B waits for the next.
   ids.push(relandId);
@@ -113,6 +118,8 @@ test('integration:merge-waits-on-reverted-dependency — with B depending on A, 
   const [, stillHeld, reland] = await pass();
   assert.equal(reland!.stage, 'done', 'the re-land of A is not held by its own dependency on A');
   assert.notEqual(stillHeld!.stage, 'done');
+  // GY-5459: A is back on main, so the board holds nothing back any more.
+  assert.equal((await boardEntry(b.key)).held, undefined, 'the board no longer holds B once A landed again');
 
   // The next pass pushes B.
   const [, landed] = await pass();

@@ -66,6 +66,18 @@ export const registeredRun = (name: string) => { prune(); return runs.get(name) 
 export const liveRun = (name: string) => { const entry = registeredRun(name); return entry && entry.endedAt === null ? entry : null; };
 /** Every registered run this process is watching that has not ended. */
 export const liveRuns = () => { prune(); return [...runs.values()].filter(entry => entry.endedAt === null); };
+/**
+ * GY-5512: launches this process is still preparing — a product review builds and captures its head
+ * before its run starts — by session name, with the runtime they will run. The dispatch tick no
+ * longer waits for them, so the next tick reads them as live sessions rather than lost ones.
+ */
+const preparing = new Map<string, string>();
+export const preparingLaunches = () => [...preparing.entries()].filter(([name]) => !liveRun(name)).map(([name, agent]) => ({ name, agent }));
+export const isPreparing = (name: string) => preparing.has(name);
+export async function whilePreparing<T>(name: string, agent: string, launch: () => Promise<T>): Promise<T> {
+  preparing.set(name, agent);
+  try { return await launch(); } finally { preparing.delete(name); }
+}
 /** A live worker run occupying `profile`, whether registered under `profile.agentName` or a runtime-derived session name (GY-5432). */
 export const liveProfileRun = (profile: { agentName: string }) =>
   liveRun(profile.agentName) ?? liveRuns().find(entry => entry.role === 'worker' && entry.profileAgentName === profile.agentName) ?? null;

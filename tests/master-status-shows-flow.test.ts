@@ -8,7 +8,7 @@ import { forgetFlow } from '../src/server/flow.js';
 import { herdrSubcommand, isHerdrCommand } from '../src/master/herdr.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
 import type { Principal } from '../src/model.js';
-import { apiOk } from './helpers/api.js';
+import { apiOk, measuredFlow } from './helpers/api.js';
 
 // GY-3699: master status reads the flow numbers from GET /api/flow with the master's coordinator
 // credential; a failed flow read names its reason and the rest of the report still answers.
@@ -21,7 +21,8 @@ useTestStore('master-status-shows-flow', { repository: 'owner/game', credentials
 
 const call = (token: string, path: string, body?: unknown) => apiOk(url, token, path, { body, signal: AbortSignal.timeout(30_000) });
 // The master's own read: its coordinator credential and the 30 s timeout every status read uses (src/cli/master/session.ts).
-const masterApi = (path: string) => call(coordinatorToken, path);
+// GY-5456: the first flow read starts the computation and does not wait for it; this one has its report.
+const masterApi = (path: string) => path === 'flow' ? measuredFlow(url, coordinatorToken) : call(coordinatorToken, path);
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 
 async function mergedItem() {
@@ -33,10 +34,10 @@ async function mergedItem() {
   return item;
 }
 
-async function report() {
+async function report(read: (path: string) => Promise<any> = masterApi) {
   const { config } = await loopConfigWithToken('master-status-shows-flow', { url, repository: 'owner/game', cliPath: '/bin/mainworks', hostId: 'test-host', masterAgentName: 'master', run: { masterHeartbeatMinutes: 240 } });
   const { root } = await gitRepo({ label: 'master-status-shows-flow-root' });
-  return masterStatusReport(root, config, masterApi, async (command, args) => isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [] }) : '') : `${'b'.repeat(40)}\n`);
+  return masterStatusReport(root, config, read, async (command, args) => isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [] }) : '') : `${'b'.repeat(40)}\n`);
 }
 
 test('e2e:master-status-shows-flow — after a merge, master status shows the flow numbers with the attempt counted', async () => {
@@ -57,16 +58,23 @@ test('integration:master-status-shows-flow — the master reads /api/flow for it
   assert.deepEqual(Object.keys(status.flow).sort(), ['24h', '6h', '7d', 'onboarding']);
   assert.equal(typeof status.flow['24h'].attemptsPerHour, 'number');
 
-  // The flow read fails as production's did: its query ran past the statement timeout.
+  // The flow read fails as production's did: its query ran past the statement timeout. GY-5456: a read never waits on the computation,
+  // so with nothing stored it answers that the numbers are not measured yet, and master status names that.
   const fleet = store.fleet.bind(store);
   store.fleet = () => Promise.reject(new Error('canceling statement due to statement timeout'));
   forgetFlow(store);
   try {
-    const failed = await report();
-    assert.equal(failed.flow, null);
-    assert.match(failed.flowError ?? '', /^The flow numbers could not be read: /);
-    assert.ok(Array.isArray(failed.items) && failed.controlPlane, 'the rest of master status still answers');
+    const unmeasured = await report(path => call(coordinatorToken, path));
+    assert.equal(unmeasured.flow, null);
+    assert.match(unmeasured.flowError ?? '', /^The flow numbers are not measured yet: /);
+    assert.ok(Array.isArray(unmeasured.items) && unmeasured.controlPlane, 'the rest of master status still answers');
   } finally {
     store.fleet = fleet;
   }
+
+  // A read that itself fails names its reason, and the rest still answers.
+  const failed = await report((path: string) => path === 'flow' ? Promise.reject(new Error('canceling statement due to statement timeout')) : masterApi(path));
+  assert.equal(failed.flow, null);
+  assert.match(failed.flowError ?? '', /^The flow numbers could not be read: canceling statement due to statement timeout/);
+  assert.ok(Array.isArray(failed.items) && failed.controlPlane, 'the rest of master status still answers');
 });

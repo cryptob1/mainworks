@@ -1,6 +1,7 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -151,4 +152,30 @@ test('e2e:install-records-upstream-peer — installing a project beside Mainwork
   assert.ok(!upstreamItems[0]!.description.includes(projectConfig.hostId), 'the upstream item names no host');
   const projectItems = await apiOk(project!.url, coordinatorToken, 'work') as Work[];
   assert.deepEqual(projectItems.map(item => item.title), ['Checkout form drops the postcode'], 'only the project-code fault is a project item');
+  // GY-5436: the project's Caretaker list shows where it went — Mainworks's item, opening on Mainworks, and no item here — once
+  // for the fault the caretaker reported twice.
+  type Filing = { faultKey: string; title: string; key: string | null; href: string | null; reason: string | null; at: string };
+  const filings = async () => (await apiOk(project!.url, coordinatorToken, 'status')).caretakerFilings as Filing[];
+  const recorded = (await filings())[0]!;
+  assert.equal((await filings()).length, 1, 'the fault reported twice keeps one row');
+  assert.deepEqual([recorded.title, recorded.key, recorded.href, recorded.reason], [launcherFault[0], upstreamItems[0]!.key, `${mainworks.url}/#${upstreamItems[0]!.key}`, null]);
+  assert.equal(recorded.faultKey, `caretaker-fault:${createHash('sha256').update(`${launcherFault[0]}\0${launcherFault[1]}`).digest('hex').slice(0, 16)}`);
+
+  // A second fault is filed with a credential Mainworks refuses: the loop keeps the refusal with the fault, and nothing lands there.
+  const refusedToken = join(caretakerDirectory, 'refused.token');
+  writeFileSync(refusedToken, `${`gyr_${'z'.repeat(40)}`}\n`, { mode: 0o600 });
+  const secondFault = ['Claude launcher exits at once on a build machine', 'Every Builder run on a build machine exits 1 before it reads the prompt.'];
+  await caretaker('caretaker', 'fault', ...secondFault);
+  const refusedLine = await serveCaretakerRequests(fixture.root, { ...projectConfig, upstream: { ...projectConfig.upstream!, credentialFile: refusedToken } }, caretakerRequestsFile(caretakerToken));
+  assert.match(refusedLine, /^Mainworks fault not filed: 401 .+\. $/, refusedLine);
+  const listed = await filings();
+  assert.deepEqual(listed.map(filing => [filing.title, filing.key, filing.href]), [
+    [secondFault[0], null, null],
+    [launcherFault[0], upstreamItems[0]!.key, `${mainworks.url}/#${upstreamItems[0]!.key}`],
+  ], 'the refused filing leads, newest first, with no key');
+  assert.match(listed[0]!.reason!, /^401 /, 'the row says the status Mainworks answered');
+  assert.equal(listed[1]!.reason, null);
+  assert.equal(listed[1]!.faultKey, recorded.faultKey);
+  const after = (await apiOk(mainworks.url, token(mainworksCoordinator), 'work') as Work[]).filter(item => item.reportedBy === 'project');
+  assert.equal(after.length, 2, 'Mainworks still holds the loop\'s fault and the caretaker\'s first fault, and nothing for the refused one');
 });

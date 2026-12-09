@@ -55,8 +55,8 @@ test('e2e:ui-delivery — GY-5174: without healthUrl, Delivery Releases shows th
     await expect(page.getByLabel('Verified live', { exact: true })).toContainText(servingSha.slice(0, 8));
     await go(page, 'goals');
     await page.locator(`.goal-row[data-goal="${goal}"]`).click();
-    await expect(page.getByRole('region', { name: 'Goal', exact: true }).locator('[data-fact="verified"]')).toHaveText('1 of 1 changes');
-    await expect(page.getByRole('region', { name: 'Goal items' }).locator(`[data-item="${created.key}"]`)).toContainText(/Live · \d/);
+    await expect(page.getByRole('region', { name: 'Milestone', exact: true }).locator('[data-fact="verified"]')).toHaveText('1 of 1 changes');
+    await expect(page.getByRole('region', { name: 'Milestone items' }).locator(`[data-item="${created.key}"]`)).toContainText(/Live · \d/);
   } finally { await plane.close(); restore(); }
 });
 

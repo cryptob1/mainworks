@@ -39,7 +39,7 @@ export function extractFeatureMap(input: { work: readonly MapWork[]; appFeatures
     for (const work of items) slices.set(work.slice ?? 'product', (slices.get(work.slice ?? 'product') ?? 0) + 1);
     const slice = [...slices].sort((a, b) => b[1] - a[1])[0]![0] as keyof typeof pillarNames;
     features.push({ pillar: pillarNames[slice], feature: {
-      name: concise(name, limit.label),
+      name: concise(name, limit.label), goal: name,
       summary: concise(first.why ?? first.summary ?? first.title, limit.summary),
       status: open.some(work => work.ready || work.stage !== 'backlog') ? 'building' : delivered.length ? 'live' : 'planned',
       updatedAt: [...delivered.map(deliveredAt), ...open.map(work => work.updatedAt)].sort().at(-1) ?? null,
@@ -54,7 +54,7 @@ export function extractFeatureMap(input: { work: readonly MapWork[]; appFeatures
   const appEntries: { pillar: string; feature: Feature }[] = input.appFeatures.map(app => {
     const reach = app.url ?? app.command ?? '';
     return { pillar: 'Application', feature: {
-      name: concise(app.name, limit.label), summary: concise(reach, limit.summary), status: 'live', updatedAt: null,
+      name: concise(app.name, limit.label), goal: app.name, summary: concise(reach, limit.summary), status: 'live', updatedAt: null,
       capabilities: [{ label: concise(reach, limit.label), key: null, e2e: appCase }], recentChanges: [],
     } };
   });

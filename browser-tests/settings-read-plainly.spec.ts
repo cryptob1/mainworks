@@ -13,11 +13,12 @@ const app = { url: null, refused: null, missing: 'No app address set: add "app":
 async function open(page: Page) {
   await page.clock.setFixedTime(new Date(NOW));
   await openSignedIn(page, {
-    board: true, hash: '',
+    board: true,
     status: { app, project: { delivery }, setup: { ...(boardApi('status') as any).setup, loop: true } },
     routes: { 'product-brief': { brief } },
   });
-  await expect(page.getByRole('heading', { name: 'Work', level: 1 })).toBeVisible();
+  // GY-5444: the dashboard's top bar; a heading named Work matched the sign-in screen's 'Keep the work moving forward.'
+  await expect(page.locator('header.main-top-bar')).toBeVisible({ timeout: 15_000 });
 }
 
 const tabs = (page: Page) => page.getByRole('navigation', { name: 'Pages in this section' });

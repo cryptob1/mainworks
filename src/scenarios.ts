@@ -7,8 +7,8 @@ import { legacyName } from '../bin/legacy-names.mjs';
 import { flakiness, type RunIdentity, type ScenarioRun } from './model/test-cases.js';
 import { runScreenshotsMax, trialScreenshotBytesMax } from './merge-writer/e2e-trial.js';
 import { keepTestRunScreenshots } from './server/trial-screenshots.js';
-import { judgedProofs, testSummary, withdrawnEvidence, type CaseSummary, type JudgedProof } from './test-runs.js';
-import { caseCategory, filedItems, gateCells, placedRuns, type CaseMatrix } from './test-matrix.js';
+import { proofIndex, testSummary, type CaseSummary, type JudgedProof } from './test-runs.js';
+import { caseCategory, filedItems, gateCells, type CaseMatrix } from './test-matrix.js';
 import type { GateRecord } from './batch-gate.js';
 import { caseDirectory, caseRunner, caseSchema, registeredRevision, scenarioDefinition, type CaseFile, type CaseScenario, type E2eCase } from './e2e/case.js';
 import type { Store } from './store.js';
@@ -175,7 +175,9 @@ export async function scenarios(store: Store, repository: string | null | undefi
   // lists exactly the cases its own e2e sync registered. The revision row and scenario.defined
   // append in one Store.transaction: a failed event write rolls both back so a later listing
   // retries instead of leaving an unaudited durable row.
-  await store.transaction(async db => { await ensureShippedScenarios(db, repository); });
+  // A listing is no coordination decision (GY-5439): it takes no coordination lock, so the dashboard's reads answer while a slow
+  // coordination transaction holds it; the insert is idempotent under concurrent listings.
+  await store.transaction(async db => { await ensureShippedScenarios(db, repository); }, { coordinationLock: false });
   return (await store.pool.query('SELECT document FROM scenarios ORDER BY id,revision DESC')).rows.map(r => r.document as Scenario);
 }
 /**
@@ -280,15 +282,17 @@ export type TrackedCase = Omit<CaseSummary, 'latest' | 'lastFailure' | 'history'
  * as missing; the read also lists every manual and closed-question proof with its state.
  */
 export async function trackedCases(db: Store['pool'], repository?: string | null, mainCases: Set<string> | null = null, gate: GateRecord | null = null): Promise<{ window: number; cases: TrackedCase[]; manual: JudgedProof[] }> {
-  const summary = await testSummary(db);
-  const placed = await placedRuns(db, [...await withdrawnEvidence(db)]), filed = await filedItems(db, gate);
-  const definitions = new Map<string, Scenario>((await db.query('SELECT DISTINCT ON (id) document FROM scenarios ORDER BY id, revision DESC')).rows.map(row => [row.document.id, row.document]));
+  // GY-5439: one read of the work index (the criteria, the judged proofs and the withdrawn evidence) and one of the
+  // run ledger's indexes; neither ledger is opened whole.
+  const proofs = await proofIndex(db);
+  const summary = await testSummary(db, proofs);
+  const filed = await filedItems(db, gate);
   const seededElsewhere = repository?.toLowerCase() !== mainworksRepository;
   // The system actor id is recorded history: a release before GY-5025's rename seeded cases under the former name.
   const seededByMainworks = (by: string | undefined) => by === 'mainworks' || by === legacyName;
-  return { window: summary.window, manual: await judgedProofs(db), cases: summary.cases.filter(entry => !(seededElsewhere && !entry.runs && seededByMainworks(entry.changed?.by))).map(entry => {
+  return { window: summary.window, manual: proofs.manual, cases: summary.cases.filter(entry => !(seededElsewhere && !entry.runs && seededByMainworks(entry.changed?.by))).map(entry => {
     const judged = entry.history.filter(run => !run.withdrawn && run.result !== 'skipped');
-    const definition = definitions.get(entry.id);
+    const definition = summary.definitions.get(entry.id);
     // A run whose target reported no commit is stored on `unknown`; such runs share no commit, so they never make a case flaky together.
     const unknown = entry.history.some(run => run.sha === 'unknown')
       && (({ flaky, reason }) => ({ flaky, flakyReason: reason }))(flakiness(entry.history.map(run => run.sha === 'unknown' ? { ...run, sha: `unknown-${run.seq}` } : run) as ScenarioRun[]));
@@ -296,7 +300,7 @@ export async function trackedCases(db: Store['pool'], repository?: string | null
       e2e: definition?.runner === caseRunner ? { tags: definition.tags ?? [], target: definition.environment, required: definition.required ?? false } : null,
       onMain: mainCases ? mainCases.has(entry.id) : !!definition || entry.runs > 0, category: caseCategory(definition?.tags),
       // The nightly run covers the whole catalog on main: a case it did not fail passed, when its file was there and registered before that run.
-      matrix: { ...placed.get(entry.id), ...gateCells(gate, entry.id, (mainCases?.has(entry.id) ?? true) && !!definition && !!gate?.diagnosticsAt && definition.createdAt <= gate.diagnosticsAt, filed) } };
+      matrix: { ...summary.placed.get(entry.id), ...gateCells(gate, entry.id, (mainCases?.has(entry.id) ?? true) && !!definition && !!gate?.diagnosticsAt && definition.createdAt <= gate.diagnosticsAt, filed) } };
   }) };
 }
 

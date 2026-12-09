@@ -112,19 +112,19 @@ export function sessionEndingEffects(deps: {
     worktreeState: space => readWorktreeState(space.path, run),
     // GY-2961, GY-5231: the attempt bound's stop — cancels any live headless run, keeps uncommitted work
     // on the attempt's branch, and records the ending on the capacity event that releases the lease.
-    endAttemptBound: async (item, session, why) => {
+    endAttemptBound: async (item, session, why, stoppedBy = 'stopped by the attempt bound') => {
       const config = current();
       const epoch = session.epoch ?? Number(/:(\d+)$/.exec(session.id)?.[1]);
-      cancelWorkerRun(root, transcriptRun(session.transcript), session.agentName, `stopped by the attempt bound: ${why}`);
+      cancelWorkerRun(root, transcriptRun(session.transcript), session.agentName, `${stoppedBy}: ${why}`);
       const space = Number.isSafeInteger(epoch) ? item.workspaces?.find(entry => entry.epoch === epoch) : undefined;
       const partialWork = space && space.host === config.hostId
-        ? await preservePartialWork(space.path, `${item.key} attempt ${epoch} stopped at its attempt bound`, run)
+        ? await preservePartialWork(space.path, `${item.key} attempt ${epoch} ${stoppedBy}`, run)
         : { state: 'not-applicable' as const, detail: 'the bound stop found no registered worktree on this host to keep work from' };
       const runAccount = runRecord(session)?.account ?? null;
       await mutate(`work/${item.id}/capacity`, {
         event: 'exhausted', role: 'worker', epoch, cause: 'interrupted',
         profile: session.principal.slice(0, 80), account: runAccount, runtime: session.runtime?.slice(0, 40) ?? null,
-        reason: `stopped by the attempt bound: ${why}`.slice(0, 500),
+        reason: `${stoppedBy}: ${why}`.slice(0, 500),
         ending: why.slice(0, 200),
         resetsAt: null, partialWork,
       }, randomUUID());

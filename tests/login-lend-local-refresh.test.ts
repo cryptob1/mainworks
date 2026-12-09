@@ -1,22 +1,21 @@
 // GY-5114: a login lent to a remote session never goes stale because a local session on the same account
-// refreshed it. The build machine is a stand-in for the shim's container: `ssh` runs the session boot
+// refreshed it. GY-5485: an account a session on the login home reads outside the lease is lent to another
+// host as the access token alone. The build machine is a stand-in for the shim's container: `ssh` runs the session boot
 // exactly as the container does (the handover's argv and environment, in its working directory), without
 // isolation. Each account reads its runtime's default `~/` home, which the login home and the build machine
 // each read under their own user, as a container's tmpfs copy is its own.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { runCycle } from '../src/daemon/cycle.js';
-import { emptyDaemonState } from '../src/daemon/state.js';
 import { hostCommands } from '../src/cli/hosts.js';
 import { dispatchWork } from '../src/master/dispatch.js';
 import type { HeadlessExec } from '../src/headless-session.js';
-import { createLoginHomeClient, ensureLoginHomeTokenFile, isLoginUnavailableMessage, LoginUnavailableError } from '../src/login-home.js';
+import { createLoginHomeClient, ensureLoginHomeTokenFile } from '../src/login-home.js';
 import { startLoginHomeServer } from '../src/login-home-service.js';
 import { runRemoteSession, type RemoteSession } from '../src/remote-session.js';
 import { runLogLines } from '../src/session-watch.js';
@@ -248,7 +247,9 @@ for (const [holder, endsFirst] of [['remote', false], ['local', false], ['remote
   });
 }
 
-test(`${proof} — AC-2: an account with a live session outside the lease is not lent to a remote host; dispatch picks another eligible account and says why`, { timeout: 180_000 }, async () => {
+// GY-5485: GY-5114 refused the lend to another host while a session on the login home read the account outside the
+// lease, which idled every build machine while the owner had a Claude session open. The lend is the access token alone.
+test(`${proof} — with a live session outside the lease an account is lent to another host as the access token alone, and dispatch launches its session on the build machine (GY-5485)`, { timeout: 180_000 }, async () => {
   const homeA = await accountWithLogin('~/.claude'), homeB = await accountWithLogin('~/.local/share');
   const tokenFile = join(dir, 'login-home.token');
   const { token } = ensureLoginHomeTokenFile(tokenFile);
@@ -256,14 +257,17 @@ test(`${proof} — AC-2: an account with a live session outside the lease is not
   const client = createLoginHomeClient({ url: loginHome.url, host: 'lead-a', token });
   // The Lead's own session runs claude-a straight from its login home, outside the lease.
   const outside = spawn(join(bin, 'claude'), [], { env: { ...process.env, TAG: 'hold', CLAUDE_CONFIG_DIR: join(loginUser, homeA.slice(2)) }, stdio: ['ignore', 'pipe', 'ignore'] });
-  let outsideB: ChildProcess | undefined;
+  const lent = async (request: { remote?: boolean }) => {
+    const answer = await client.lend({ account: 'claude-a', home: homeA, sessionId: 'borrow', holder: 'lead-a', ...request });
+    return { answer, login: JSON.parse(Buffer.from(answer.files[join(homeA, '.credentials.json')]!, 'base64').toString('utf8')).claudeAiOauth as { accessToken: string; refreshToken?: string } };
+  };
   try {
     await once(outside.stdout!, 'data');
     const registry = memoryRegistry();
     registry.mutate('apply', {
       runtimes: [
-        { name: 'claude', launch: { kind: 'claude', args: [], environment: { TAG: 'noop' }, homeVariable: 'CLAUDE_CONFIG_DIR', modelFlag: '--model', login: null, loginFile: '.credentials.json' } },
-        { name: 'opencode', launch: { kind: 'opencode', args: [], environment: { TAG: 'noop', SESSION_LOG: join(dir, 'ac2.log') }, homeVariable: 'XDG_DATA_HOME', modelFlag: '--model', login: null, loginFile: 'opencode/auth.json' } },
+        { name: 'claude', launch: { kind: 'claude', args: [], environment: { TAG: 'noop', SESSION_LOG: join(dir, 'ac2.log') }, homeVariable: 'CLAUDE_CONFIG_DIR', modelFlag: '--model', login: null, loginFile: '.credentials.json' } },
+        { name: 'opencode', launch: { kind: 'opencode', args: [], environment: { TAG: 'noop' }, homeVariable: 'XDG_DATA_HOME', modelFlag: '--model', login: null, loginFile: 'opencode/auth.json' } },
       ],
       models: [{ name: 'opus', id: 'claude-opus-4-6' }],
       accounts: [{ name: 'claude-a', runtime: 'claude', model: 'opus', maxSessions: 2, credential: { host: 'lead-a', home: null } }, { name: 'opencode-b', runtime: 'opencode', model: 'opus', maxSessions: 2, credential: { host: 'lead-a', home: null } }],
@@ -278,15 +282,14 @@ test(`${proof} — AC-2: an account with a live session outside the lease is not
     await mkdir(join(root, '.mainworks'), { recursive: true, mode: 0o700 });
     await writeFile(join(root, '.mainworks', 'master.json'), JSON.stringify(config), { mode: 0o600 });
     /** The supervisor's stand-in: the `host session` words dispatch built, run as the real CLI and logged as the supervisor logs a run. */
-    const sessions: { account: string; exit: number | string | null; said: string }[] = [];
+    const sessions: { account: string; exit: number | string | null }[] = [];
     const headless: HeadlessExec = async (command, args, options) => {
       const at = args.findIndex((word, index) => word === 'host' && args[index + 1] === 'session');
       assert.ok(at > 0, `expected the host session words in ${args.join(' ')}`);
       await writeFile(cli, cliCopy);
-      sessions.push({ account: args[args.indexOf('--login-home-account', at) + 1]!, exit: null, said: '' });
+      sessions.push({ account: args[args.indexOf('--login-home-account', at) + 1]!, exit: null });
       return new Promise<string>((resolve, reject) => {
         const child = execFile(process.execPath, [args[at - 1]!, ...args.slice(at)], { cwd: options.cwd, env: options.env, maxBuffer: 64 * 1024 * 1024 }, (error: (Error & { code?: number | string | null }) | null, stdout, stderr) => {
-          sessions.at(-1)!.said = `${stdout.slice(-600)}\n${stderr.slice(-1500)}`;
           if (!error) { sessions.at(-1)!.exit = 0; resolve(''); return; }
           sessions.at(-1)!.exit = error.code ?? null;
           reject(Object.assign(new Error(`${command} exited with code ${error.code}: ${stderr.trim().slice(-400)}`), { output: `${stdout.slice(-4000)}\n${stderr}` }));
@@ -295,68 +298,40 @@ test(`${proof} — AC-2: an account with a live session outside the lease is not
         child.stderr && runLogLines(child.stderr, 'stderr', options.env.MAINWORKS_RUN_LOG!);
       });
     };
-    const work = workFixture({ id: 'w-5114', key: 'GY-9114', title: 'Lend a login', stage: 'build', criteria: [{ id: 'AC-1', text: 'works', proofs: [] }] });
+    const work = workFixture({ id: 'w-5485', key: 'GY-5485', title: 'Lend a login', stage: 'build', criteria: [{ id: 'AC-1', text: 'works', proofs: [] }] });
     const probe = { registry: registry.client, quota: false, cacheMs: 0 }, prepared = { epoch: 1, path: worktree, branch: 'mainworks/gy-9-1', base: git(worktree, 'rev-parse', 'HEAD') };
 
-    // A remote lend of claude-a is refused with the reason and takes no lease; a local session on it still borrows the access token without the refresh lease (GY-5296).
-    const refusal = await client.lend({ account: 'claude-a', home: homeA, sessionId: 'remote-a', holder: 'lead-a', remote: true }).then(() => null, (error: Error) => error.message);
-    assert.match(refusal ?? '', /claude-a has a live session outside the lease on lead-a/, 'the login home refuses to lend claude-a to another host');
-    assert.ok(isLoginUnavailableMessage(refusal!), 'the refusal reads as an unusable login, so no strike is recorded for the account');
-    assert.equal(loginHome.activeLease('claude-a'), null, 'the refused lend took no lease');
-    const local = await client.lend({ account: 'claude-a', home: homeA, sessionId: 'local-a', holder: 'lead-a' });
-    assert.equal(local.canRefresh, false, 'a local session borrows claude-a without the refresh lease while an outside reader runs');
-    assert.equal(local.leaseId, null, 'no refresh lease is granted while an outside reader runs');
-    const localCreds = JSON.parse(Buffer.from(local.files[join(homeA, '.credentials.json')]!, 'base64').toString('utf8')).claudeAiOauth;
-    assert.equal(localCreds.refreshToken, undefined, 'the lent copy holds no refresh token');
-    const heldRefusal = await client.lend({ account: 'claude-a', home: homeA, sessionId: 'remote-b', holder: 'lead-a', remote: true }).then(() => null, (error: Error) => error.message);
-    assert.match(heldRefusal ?? '', /claude-a has a live session outside the lease on lead-a/, 'nor is claude-a lent to another host while the outside reader runs');
+    // A session on another host borrows claude-a's access token without the refresh lease, as a session on this machine does (GY-5296);
+    // the ask dispatch makes before the claim answers too.
+    for (const [borrow, request] of [['from another host', { remote: true }], ['from this machine', {}]] as const) {
+      const { answer, login } = await lent(request);
+      assert.equal(answer.canRefresh, false, `a borrow ${borrow} is granted no lease while an outside reader runs`);
+      assert.equal(answer.leaseId, null, `a borrow ${borrow} names no lease`);
+      assert.equal(login.accessToken, 'access-1', `a borrow ${borrow} carries the access token`);
+      assert.equal(login.refreshToken, undefined, `a borrow ${borrow} carries no refresh token`);
+    }
+    assert.equal(loginHome.activeLease('claude-a'), null, 'no borrow took a lease');
+    await client.checkHome(homeA, { remote: true, account: 'claude-a' });
 
-    // Dispatch to a remote host passes claude-a over and launches on opencode-b, saying why.
+    // Dispatch launches claude-a's session on the build machine: its runtime starts there, and no account is passed over.
     const result = await dispatchWork(root, work, worker, { probe, remoteHost: async () => target, prepare: async () => prepared, release: async () => {}, headless, startupMs: 60_000 }) as { account: { environment: string } | null; passedOver?: { account: string; reason: string }[] };
-    assert.deepEqual(sessions.map(entry => entry.account), ['claude-a', 'opencode-b'], `dispatch tried claude-a on the build machine, then opencode-b: ${JSON.stringify(sessions)}`);
-    assert.notEqual(sessions[0]!.exit, 0, 'claude-a\'s session on the build machine did not start');
-    assert.equal(sessions[1]!.exit, 0, 'opencode-b\'s session ran on the build machine');
-    assert.deepEqual((await readFile(join(dir, 'ac2.log'), 'utf8')).split('\n').filter(Boolean), ['opencode'], 'only opencode-b\'s runtime started on the build machine: claude-a was refused before a session began');
-    assert.equal(result.account?.environment, 'opencode-b');
-    assert.deepEqual(result.passedOver?.map(entry => entry.account), ['claude-a'], 'dispatch says which account it passed over');
-    assert.match(result.passedOver?.[0]?.reason ?? '', /claude-a has a live session outside the lease on lead-a/, 'dispatch says why it passed claude-a over');
+    assert.deepEqual(sessions.map(entry => entry.account), ['claude-a'], `dispatch launched claude-a on the build machine: ${JSON.stringify(sessions)}`);
+    assert.equal(sessions[0]!.exit, 0, 'claude-a\'s session ran on the build machine');
+    assert.deepEqual((await readFile(join(dir, 'ac2.log'), 'utf8')).split('\n').filter(Boolean), ['claude'], 'claude-a\'s runtime started on the build machine');
+    assert.equal(result.account?.environment, 'claude-a');
+    assert.equal(result.passedOver, undefined, 'no account was passed over');
+    assert.equal(loginHome.activeLease('claude-a'), null, 'the session on the build machine holds no lease while the outside reader runs');
 
-    // A terminal session on opencode-b too: asked before any claim, each refusal costs no attempt and the dispatch gives up with the reason.
-    outsideB = spawn(join(bin, 'opencode'), [], { env: { ...process.env, TAG: 'hold', XDG_DATA_HOME: join(loginUser, homeB.slice(2)) }, stdio: ['ignore', 'pipe', 'ignore'] });
-    await once(outsideB.stdout!, 'data');
-    const asked: string[] = [], claimed: number[] = [];
-    await assert.rejects(
-      () => dispatchWork(root, work, worker, { probe, remoteHost: async (_kind, account) => { asked.push(account ?? ''); return target; }, prepare: async () => { claimed.push(1); return prepared; }, release: async () => {} }),
-      (error: Error) => error instanceof LoginUnavailableError && /opencode-b has a live session outside the lease on lead-a/.test(error.message),
-      'dispatch asks the login home for each account and gives up with the reason',
-    );
-    assert.deepEqual(asked, ['claude-a', 'opencode-b'], 'each account was tried on the build machine in turn');
-    assert.deepEqual(claimed, [], 'no attempt was claimed for an account the login home will not lend to another host');
-    outsideB.kill();
-    await once(outsideB, 'exit').catch(() => {});
-
-    // The loop's own line for that dispatch names the account and the reason.
-    const cycleWork = workFixture({ id: 'w-5114', key: 'GY-9114', title: 'Lend a login', stage: 'build', ready: true, epoch: 1 });
-    const cycle = await runCycle(config, emptyDaemonState(config), {
-      snapshot: async () => ({ now: new Date().toISOString(), work: [cycleWork] }) as never,
-      persist: async () => {}, herdr: async () => ({ available: true, agents: [] }),
-      credentials: async () => [{ name: 'worker-1', ok: true, principal: 'worker-1', role: 'worker' }],
-      workerHealth: async () => ({ available: true, reason: null, accounts: [{ environment: 'opencode-b', healthy: true, reason: null, quota: 'available', resetsAt: null }], running: 0, failover: null }),
-      dispatch: async () => ({ run: 'run-1', epoch: 1, runtime: 'claude', account: { environment: 'opencode-b' }, passedOver: result.passedOver }),
-    } as never);
-    const line = cycle.actions.find(action => action.kind === 'dispatch' && action.state === 'done')?.detail ?? '';
-    assert.match(line, /Dispatched GY-9114 to opencode-b \(claude\)/);
-    assert.match(line, /claude-a was passed over: .*claude-a has a live session outside the lease on lead-a/, line);
-
-    // With no session reading it outside the lease, claude-a is lent to the build machine again.
+    // With no session reading it outside the lease, claude-a is lent to the build machine with its refresh token under the lease again.
     outside.kill();
     await once(outside, 'exit').catch(() => {});
-    const again = await remoteSession({ client, account: 'claude-a', home: homeA, sessionId: 'remote-again', holder: 'lead-a', homeVariable: 'CLAUDE_CONFIG_DIR' }, { TAG: 'noop', SESSION_LOG: join(dir, 'ac2.log') });
-    assert.equal(again.code, 0, `claude-a is lent to a remote host once no session reads it outside the lease: ${again.output.slice(-800)}`);
-    assert.equal((await readFile(join(dir, 'ac2.log'), 'utf8')).trim().split('\n').at(-1), 'claude', 'its runtime started on the build machine');
+    const { answer, login } = await lent({ remote: true });
+    assert.equal(answer.canRefresh, true, 'a session on another host holds the refresh lease once no session reads the home outside it');
+    assert.equal(login.refreshToken, 'refresh-1', 'its borrow carries the refresh token again');
+    await client.release({ account: 'claude-a', leaseId: answer.leaseId! });
     assert.deepEqual(await storedLogin(homeA), { accessToken: 'access-1', refreshToken: 'refresh-1' }, 'an untouched login returns as it was lent');
   } finally {
-    for (const session of [outside, outsideB]) if (session && session.exitCode === null && session.signalCode === null) { session.kill(); await once(session, 'exit').catch(() => {}); }
+    if (outside.exitCode === null && outside.signalCode === null) { outside.kill(); await once(outside, 'exit').catch(() => {}); }
     await loginHome.close();
   }
 });

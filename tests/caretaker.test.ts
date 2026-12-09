@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -81,7 +82,7 @@ test('unit:caretaker-checklist-is-complete — the one prompt file holds all six
   const named = [...prompt.matchAll(/mainworks ((?:[a-z]+ ?)+)/g)].map(match => match[1]!.trim());
   assert.ok(named.length >= 8);
   const permitted = ['caretaker registry account quota', 'unblock', 'caretaker dispatch', 'caretaker restart', 'caretaker fault', 'create', 'caretaker report'];
-  const allowed = [...permitted, ...caretakerReads];
+  const allowed = [...permitted, ...caretakerReads.map(read => read.replace(/ [A-Z].*$/, ''))];
   for (const command of named) assert.ok(allowed.some(entry => command === entry || command.startsWith(`${entry} `)), `${command} is a permitted command`);
   // A master command needs the coordinator identity: the caretaker's token runs none of them.
   assert.ok(!named.some(entry => entry.startsWith('master')), 'the prompt names no master command');
@@ -209,4 +210,9 @@ test('unit:caretaker-files-own-fault — a caretaker fault on Mainworks\' own in
   const filed = (await apiOk(url, operatorToken, 'work') as Work[]).filter(item => item.title === fault[0]);
   assert.equal(filed.length, 1, 'one item for the repeated fault');
   assert.equal(filed[0].key, first.match(/GY-\d+/)![0]);
+  // GY-5436: the Caretaker list shows where it went — this install's own item, opened here — once, however often the caretaker repeats the fault.
+  const listed = (await apiOk(url, operatorToken, 'status')).caretakerFilings as { faultKey: string; title: string; key: string; href: string | null; reason: string | null }[];
+  assert.equal(listed.length, 1, 'the repeated fault keeps one row');
+  assert.deepEqual([listed[0].title, listed[0].key, listed[0].href, listed[0].reason], [fault[0], filed[0].key, `#${filed[0].key}`, null]);
+  assert.equal(listed[0].faultKey, `caretaker-fault:${createHash('sha256').update(`${fault[0]}\0${fault[1]}`).digest('hex').slice(0, 16)}`, "the fault's own key, the one its item carries");
 });

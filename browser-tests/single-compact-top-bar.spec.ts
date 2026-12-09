@@ -112,7 +112,7 @@ for (const width of [1024, 1280, 390]) {
 
       // Every page: a destination, then its tab — two clicks; Advanced pages are one click in the menu.
       const tabs = page.getByRole('navigation', { name: 'Pages in this section' });
-      for (const label of ['Overview', 'Work', 'Goals', 'Delivery', 'Map', 'Lead', 'Settings']) {
+      for (const label of ['Overview', 'Work', 'Milestones', 'Delivery', 'Map', 'Lead', 'Settings']) {
         await place(page, label).click();
         await expect(place(page, label)).toHaveAttribute('aria-current', 'page');
         await expect(page.locator('.week-line')).toHaveCount(label === 'Work' ? 1 : 0);

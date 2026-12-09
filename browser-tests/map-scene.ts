@@ -124,8 +124,8 @@ export async function expectHolds(check: () => Promise<unknown>, what: string): 
   await expect.poll(async () => { try { await check(); return 'holds'; } catch (error) { return String(error); } }, { timeout: 10_000, message: what }).toBe('holds');
 }
 
-/** The factory's board is legible: its six station counts each render at 10 px or more, lie apart from each other and inside the board (AC-3). */
-export async function expectStationsLegible(page: Page, what: string) {
+/** The factory's board is legible: its six station counts (seven with GY-5459's held count) each render at 10 px or more, lie apart from each other and inside the board (AC-3). */
+export async function expectStationsLegible(page: Page, what: string, count = 6) {
   const board = page.locator('[data-map-canvas] [data-factory="true"]');
   const [frame, chips] = await Promise.all([
     board.evaluate(node => { const rect = node.getBoundingClientRect(); return { x: rect.x, y: rect.y, right: rect.right, bottom: rect.bottom }; }),
@@ -134,7 +134,7 @@ export async function expectStationsLegible(page: Page, what: string) {
       return { text: node.textContent ?? '', size: parseFloat(getComputedStyle(node).fontSize) * (ctm ? Math.max(Math.abs(ctm.a), Math.abs(ctm.d)) : 1), x: rect.x, y: rect.y, right: rect.right, bottom: rect.bottom };
     })),
   ]);
-  expect(chips.map(chip => chip.text), `${what}: the board carries the six stations`).toHaveLength(6);
+  expect(chips.map(chip => chip.text), `${what}: the board carries its ${count} station counts`).toHaveLength(count);
   for (const chip of chips) {
     expect(chip.size, `${what}: "${chip.text}" renders at 10 px or more`).toBeGreaterThanOrEqual(9.9);
     expect(chip.x, `${what}: "${chip.text}" starts inside the board`).toBeGreaterThanOrEqual(frame.x);
@@ -198,6 +198,19 @@ export async function rendererRefusedOnce(context: BrowserContext) {
       refused = true;
       return null;
     } as typeof HTMLCanvasElement.prototype.getContext;
+  });
+}
+
+/**
+ * GY-5508: the 3D scene's code fails to load once, as a fetch dropped on a loaded host does; every later fetch is the
+ * server's own answer.
+ */
+export async function sceneChunkFailsOnce(context: BrowserContext) {
+  let failed = false;
+  await context.route(/\/assets\/map-3d-[^/]*\.js(\?.*)?$/, route => {
+    if (failed) return route.fallback();
+    failed = true;
+    return route.abort('connectionreset');
   });
 }
 
@@ -362,4 +375,27 @@ export async function expectBaseClearOfBrief(page: Page, what: string): Promise<
     return paint.startsWith('rgb') && (alpha === undefined || Number(alpha) === 1);
   }), `${what}: the yard's 'Waiting' sign has an opaque badge`).toBe(true);
   return tags;
+}
+
+/**
+ * GY-5335: on a phone the Map — its scene, the Production depot at the end of the railway and the lowest of the
+ * factory's station badges shown on it — sits wholly above the fixed version label and bottom bar, not a pixel under either.
+ * `stations: false` where the view has no room for the line's board (the 2D view of a phone), as on the base before GY-5335.
+ */
+export async function expectMapClearOfBottomBars(page: Page, what: string, { stations = true } = {}): Promise<void> {
+  const boxes = await page.evaluate(withStations => {
+    const box = (node: Element) => { const r = node.getBoundingClientRect(); return { x: r.left, y: r.top, right: r.right, bottom: r.bottom }; };
+    const scene = document.querySelector('[data-map-scene]');
+    const depot = document.querySelector('[data-map-depot]');
+    const bars = ['.version-label', '.main-nav'].map(selector => ({ selector, box: box(document.querySelector(selector)!) }));
+    const sceneBox = scene && box(scene);
+    const badges = sceneBox ? [...document.querySelectorAll('[data-map-canvas] .map-stations span')].map(box)
+      .filter(b => b.right > b.x && b.y >= sceneBox.y && b.bottom <= sceneBox.bottom && b.x >= sceneBox.x && b.right <= sceneBox.right) : [];
+    const lowest = badges.sort((a, b) => b.bottom - a.bottom)[0];
+    return { bars, parts: [['the Map', sceneBox], ['the Production badge', depot && box(depot)], ...(withStations ? [['the lowest station badge', lowest ?? null]] : [])] as [string, { x: number; y: number; right: number; bottom: number } | null][] };
+  }, stations);
+  for (const [name, part] of boxes.parts) {
+    expect(part, `${what}: ${name} is shown`).not.toBeNull();
+    for (const bar of boxes.bars) expect(boxesOverlap(part!, bar.box), `${what}: ${name} (bottom ${Math.round(part!.bottom)}) is clear of ${bar.selector} (top ${Math.round(bar.box.y)})`).toBe(false);
+  }
 }

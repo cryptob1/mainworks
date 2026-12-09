@@ -32,7 +32,7 @@ for (const role of ['reader', 'admin']) for (const width of [390, 1280]) {
     await page.evaluate(() => { location.hash = 'goals'; });
     await expectGoalTitlesRead(page, width, 'on load');
     goal.moveOn();
-    await expect(page.getByRole('region', { name: 'Goal items' }).locator('.goal-row .muted').first()).toContainText('In review', { timeout: 15_000 });
+    await expect(page.getByRole('region', { name: 'Milestone items' }).locator('.goal-row .muted').first()).toContainText('In review', { timeout: 15_000 });
     await expectGoalTitlesRead(page, width, 'after a live update');
   });
 }

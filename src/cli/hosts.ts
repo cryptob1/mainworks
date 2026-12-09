@@ -75,11 +75,11 @@ export const hostCommands = defineCommands([{
       const local = values('--local')[0], record = values('--record')[0], noLocal = flags.includes('--no-local'), account = values('--account')[0] ?? values('--login-home-account')[0];
       const lhUrl = values('--login-home-url')[0], lhHost = values('--login-home-host')[0], lhAccount = values('--login-home-account')[0], lhTokenFile = values('--login-home-token-file')[0];
       const lhDir = values('--login-home-dir')[0];
-      const lhHomeVar = values('--login-home-var')[0];
+      const lhHomeVar = values('--login-home-var')[0], lhKind = values('--login-home-kind')[0];
       const lhFactory = values('--factory')[0];
       if (lhUrl && lhTokenFile && !existsSync(lhTokenFile)) throw new LoginUnavailableError(`login home token file ${lhTokenFile} is missing`);
       const loginHome = lhUrl && lhHost && lhAccount && lhTokenFile && lhDir
-        ? { client: createLoginHomeClient({ url: lhUrl, host: lhHost, token: readFileSync(lhTokenFile, 'utf8').trim() }), account: lhAccount, home: lhDir, sessionId: values('--session-id')[0] ?? `session-${process.pid}`, holder: values('--holder')[0] ?? 'lead', conversation: values('--conversation')[0], ...(lhFactory ? { factory: lhFactory } : {}), ...(lhHomeVar ? { homeVariable: lhHomeVar } : {}) }
+        ? { client: createLoginHomeClient({ url: lhUrl, host: lhHost, token: readFileSync(lhTokenFile, 'utf8').trim() }), account: lhAccount, home: lhDir, sessionId: values('--session-id')[0] ?? `session-${process.pid}`, holder: values('--holder')[0] ?? 'lead', conversation: values('--conversation')[0], ...(lhFactory ? { factory: lhFactory } : {}), ...(lhHomeVar ? { homeVariable: lhHomeVar } : {}), ...(lhKind ? { kind: lhKind } : {}) }
         : undefined;
       process.exitCode = await runRemoteSession({ target, ...(account ? { account } : {}), worktree: process.cwd(), homes: [], ...(loginHome ? { loginHome } : {}), ...(sources.length ? { sources } : {}), cli, argv: context.args.slice(separator + 1), env, confine: confine ? JSON.parse(confine) as string[] : [], ...(local ? { localArgv: JSON.parse(local) as string[] } : {}), ...(noLocal ? { noLocal: true } : {}), onLocal: () => {
         if (record) {

@@ -42,11 +42,16 @@ export const tickWaitMs = 10_000;
 export const writeWaitMs = 10_000;
 /** GY-5191: how long the dispatch step waits the Lead session's upkeep out; a slower one runs on beside the cycle. */
 export const masterWaitMs = 10_000;
+/** GY-5457: how long the dispatch step waits the agent-registry read out; a slower one ends beside the cycle, and this cycle goes on without the registry. */
+export const registryWaitMs = 10_000;
 
 /** The cursor key of the standing checkout-trust attention line (GY-3225). */
 export const checkoutTrustKey = 'checkout-trust';
 /** The standing worker-pool growth failure (GY-3299): master status and Needs you show it until growth succeeds. */
 export const workerGrowthKey = 'workers:grow';
+/** GY-5434: the newest dispatch action waiting for machine load headroom — the one lead status's Builders line and the Overview's wait name. */
+export const latestLoadWait = (actions: Partial<Record<string, DaemonAction>> | undefined) =>
+  Object.values(actions ?? {}).filter((action): action is DaemonAction => action?.kind === 'dispatch' && action.state === 'waiting' && action.detail.includes(loadWaitPhrase)).sort((a, b) => b.at.localeCompare(a.at))[0];
 
 /** Dispatch: fill the pipeline from backlog (GY-2991), apply reworks, launch workers, ask human proofs, run dispatch tick, and wake the master. */
 const refusalsLogged = new WeakMap<DaemonState, Set<string>>();
@@ -64,7 +69,7 @@ export async function dispatchStep(cycle: Cycle) {
 }
 async function dispatchScope(cycle: Cycle) {
   const { config, state, effects, snapshot, clock, herdr, credentials, launcher } = cycle;
-  const registry = effects.registry ? await effects.registry().catch(() => null) : null;
+  const registry = await readRegistry(cycle);
   const allowed = workersAllowed(config, registry);
   const runningWorkers = () => snapshot.work.flatMap(item => item.sessions ?? []).filter(session => session.kind === 'implementation' && session.state === 'running').length;
   const identity = config.operatorAgent ? { id: config.operatorAgent.id, role: 'operator-agent' as const } : undefined;
@@ -137,8 +142,10 @@ async function dispatchScope(cycle: Cycle) {
       return reason;
     }, `Could not switch ${runtime.name} to ${canary.version} after its canary passed`);
   }
-  // GY-3149: freed worker slots go to highest-priority waiting items first.
-  const waiting = claimable.filter(item => state.actions[dispatchKey(item)]?.state === 'waiting').map(item => item.priority);
+  // GY-3149: freed worker slots go to highest-priority waiting items first. GY-5495: only a wait for a slot holds the
+  // items behind it; a wait for a usable login, a refused login home or load headroom is its own item's, and they launch.
+  const slotWaiting = (key: string) => { const action = state.actions[key]; return action?.state === 'waiting' && isSlotWait(action.detail); };
+  const waiting = claimable.filter(item => slotWaiting(dispatchKey(item))).map(item => item.priority);
   const slotHeldAbove = waiting.length ? Math.min(...waiting) : Infinity;
   const ahead: { key: string; priority: number; done: Promise<void> }[] = [];
   // GY-3225: roles whose launches this checkout's folder-trust check refuses, held with one standing attention line.
@@ -188,7 +195,7 @@ async function dispatchScope(cycle: Cycle) {
     launcher.submit(key, [profile.name], async sink => {
       try {
         await Promise.all(before.map(entry => entry.done));
-        if (before.some(entry => state.actions[entry.key]?.state === 'waiting')) return;
+        if (before.some(entry => slotWaiting(entry.key))) return;
         let runtime: string | null = null;
         const settle = async (canary: { runtime: string; failed: string | null } | null | undefined, epoch?: number, startedAt?: string | null) => {
           for (const offer of canaries) {
@@ -276,6 +283,29 @@ async function dispatchScope(cycle: Cycle) {
 }
 const ticking = new WeakSet<DaemonState>();
 const tending = new WeakMap<DaemonState['actions'], Map<string, number>>();
+
+/**
+ * GY-5457: the registry read gets registryWaitMs, not the request's own 30 s bound (fleetRequestTimeoutMs):
+ * behind it the writes, the tick and the Lead upkeep each take their 10 s wait, and together they took
+ * the step past its timeout. A slower read ends beside the cycle unwaited; the step goes on with null,
+ * as after a failed read.
+ */
+async function readRegistry(cycle: Cycle) {
+  const read = sharedRegistryRead(cycle);
+  if (!read) return null;
+  let timer: NodeJS.Timeout | undefined;
+  try { return await Promise.race([read.catch(() => null), new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), registryWaitMs); })]); }
+  finally { clearTimeout(timer); }
+}
+type RegistryRead = ReturnType<NonNullable<Cycle['effects']['registry']>>;
+const registryReads = new WeakMap<object, RegistryRead>();
+/** GY-5494: the cycle's one agent-registry read, shared by the close step and every dispatch scope (each step's cycle copy shares the snapshot). */
+export function sharedRegistryRead(cycle: Cycle): RegistryRead | null {
+  if (!cycle.effects.registry) return null;
+  let read = registryReads.get(cycle.snapshot);
+  if (!read) { read = cycle.effects.registry(); read.catch(() => undefined); registryReads.set(cycle.snapshot, read); }
+  return read;
+}
 
 /** GY-5191: the Lead session's upkeep gets masterWaitMs; a slower one finishes beside the cycle, one per scope at a time. GY-5304: it judges the Lead's account against `registry`, the document this scope already read. */
 async function tendMaster(cycle: Cycle, open: Work[], registry: Parameters<typeof masterSession>[2]) {

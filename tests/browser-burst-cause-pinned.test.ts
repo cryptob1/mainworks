@@ -58,7 +58,8 @@ test('unit:browser-burst-cause-pinned — no browser spec asserts wall-clock-rel
   const relativeTextAssertion = /expect\([^\n]*\)\.(?:toContainText|toHaveText|toHaveAttribute)\([^\n]*(?:\b\d+\s*(?:min|m|s|h|hr|d)\s+ago\b|checked live \d+m|not passed in \d+\s*h|last message \d+ min ago)/;
   const wallClockOffenders: string[] = [];
 
-  for (const file of readdirSync(dir).filter(name => name.endsWith('.spec.ts')).sort()) {
+  // GY-5471: specs nested in a directory (browser-tests/seeded/) are read too.
+  for (const file of readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter(name => name.endsWith('.spec.ts')).sort()) {
     const text = readFileSync(join(dir, file), 'utf8');
     if (!relativeTextAssertion.test(text)) continue;
     // Flow's "as of 12 s ago" renders a literal ageSeconds field from the fixture, not a clock diff.

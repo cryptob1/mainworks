@@ -25,7 +25,7 @@ import { checkBuilderList } from './builder-ui-preflight';
 // keeping zoom and selection; the factory building counts the Work snapshot's items per station and
 // a Work item's Map row opens the map. Screenshots at workshop, districts and shrink.
 
-const destinations = ['Overview', 'Work', 'Goals', 'Delivery', 'Map', 'Lead', 'Settings'] as const;
+const destinations = ['Overview', 'Work', 'Milestones', 'Delivery', 'Map', 'Lead', 'Settings'] as const;
 const shots = 'test-results/screenshots/ui-architecture';
 const repository = 'fixture/shop';
 const principals = [
@@ -126,7 +126,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await expect(destination(page, 'Map')).toHaveAttribute('aria-current', 'page');
       await shot('workshop');
       await noSideScroll(page, `workshop at ${viewport.width}`);
-      for (const name of ['Overview', 'Work', 'Goals', 'Delivery', 'Lead', 'Settings', 'Map']) {
+      for (const name of ['Overview', 'Work', 'Milestones', 'Delivery', 'Lead', 'Settings', 'Map']) {
         await destination(page, name).click();
         await expect(destination(page, name)).toHaveAttribute('aria-current', 'page');
       }

@@ -343,6 +343,21 @@ export async function tryTakeOffloadHostTrialSlot(directory: string, label: stri
     ? tryTakeHostTrialSlot(directory, label, project, step).catch(() => null)
     : null;
 }
+/**
+ * GY-5517: one try at a heavy-job slot that never waits (the dispatcher retries next cycle): one on this machine
+ * while it has room and no job queues ahead, else, with `host`, a ready build machine's free slot.
+ */
+export async function tryTakeHeavySlot(directory: string, label: string, options: { project?: string; step?: string; host?: boolean } = {}): Promise<HeldSlot | null> {
+  mkdirSync(queueDirectory(directory), { recursive: true });
+  if (readHeavyDrain(directory)) return null;
+  const limit = heavyJobLimit(directory), clear = async () => !(await liveWaiters(directory, false)).length;
+  const local = await clear() ? await tryTake(directory, limit, makeOwner(label, { project: options.project, step: options.step }), 0,
+    async () => (await running(directory)).length <= limit && await clear()) : null;
+  const remote = local || !options.host ? null : await tryTakeHostTrialSlot(directory, label, options.project, options.step);
+  // A build machine's slot counts while active, never reclaimed as idle between host steps: the serve runs until release.
+  if (remote) writeJsonAtomic(activityFile(remote.path), { ownerAt: readOwner(remote.path)?.at, label, active: 1, lastHostAt: new Date().toISOString() }, false);
+  return local ?? remote;
+}
 /** GY-3706: the shards `host` accepts at once — while busy cores plus placed shards and whole trials stay under cores less two. */
 export function hostShardRoom(directory: string, host: string): number {
   const machines = scaledMachines(directory);
