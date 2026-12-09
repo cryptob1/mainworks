@@ -273,6 +273,47 @@ function CaretakerFaultList({ faults, open }: { faults: CaretakerFault[]; open: 
   </>;
 }
 
+/** GY-5436: a Mainworks fault the Caretaker asked the loop to file, and where it went, as `/api/status` lists it (src/server/routes/caretaker.ts). */
+interface CaretakerFiling { faultKey: string; title: string; key: string | null; href: string | null; reason: string | null; at: string }
+
+/** The faults the Caretaker filed in the last 24 h, newest first; none before the first. */
+const filingsOf = (status: Dashboard['status']): CaretakerFiling[] => {
+  const listed = status?.caretakerFilings as CaretakerFiling[] | null | undefined;
+  return Array.isArray(listed) ? listed : [];
+};
+
+/** The heading and name of the list's first part: the faults the Caretaker filed to Mainworks in the last 24 h. */
+const filingsHeading = 'Filed to Mainworks · 24 h';
+
+/**
+ * GY-5436: the list's first part, the faults the Caretaker filed to Mainworks in the last 24 h — each row the fault, the
+ * Mainworks item it was filed as (opening that item, here or on Mainworks's install) and that it is not in this project's
+ * backlog, or why it was not filed; five rows, the rest behind Show N more. With none, the part says so under its heading.
+ */
+function CaretakerFilings({ filings }: { filings: CaretakerFiling[] }) {
+  const [expanded, setExpanded] = useState(false);
+  const heading = <h3 className="caretaker-panel-heading">{filingsHeading}</h3>;
+  // None was filed to Mainworks, which stays true over the faults open below: it never says there are no faults.
+  if (!filings.length) return <>{heading}<p className="caretaker-panel-line">None filed to Mainworks in 24 h</p></>;
+  const here = (filing: CaretakerFiling) => filing.href?.startsWith('#') ?? false;
+  const place = (filing: CaretakerFiling) => filing.key
+    ? <> <span className="filing-place">· filed{here(filing) ? '' : ' to Mainworks'} as <span className="mono">{filing.key}</span>{here(filing) ? '' : " · not in this project's backlog"}</span></>
+    : <> <span className="filing-place">· {filing.reason ? 'not filed:' : 'filed, with no item key in the answer'}</span> {filing.reason}</>;
+  return <>
+    {heading}
+    <ul className="caretaker-filings" aria-label={filingsHeading}>
+      {filings.slice(0, expanded ? filings.length : 5).map(filing => <li key={filing.faultKey}>
+        {filing.href?.startsWith('#')
+          ? <a href={filing.href} onClick={event => { event.currentTarget.closest('details')!.open = false; }}>{filing.title}{place(filing)}</a>
+          : filing.href
+            ? <a href={filing.href} target="_blank" rel="noreferrer">{filing.title}{place(filing)}</a>
+            : <span>{filing.title}{place(filing)}</span>}
+      </li>)}
+    </ul>
+    {filings.length > 5 && <button type="button" className="text-button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Show fewer' : `Show ${filings.length - 5} more`}</button>}
+  </>;
+}
+
 /** Switch between Night Yard and Daylight (the account menu and Settings › More). */
 export function ThemeButton() {
   const theme = useTheme();
@@ -342,9 +383,12 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
   const actor = status?.actor;
   const live = liveCommit(status);
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
-  const { faults, minutesAgo } = caretakerSummary(status, work, now);
-  // GY-5423: the page opens before the first status answers; until it does the pill says it is checking, never ✓.
-  const checking = !status && dashboard.connected;
+  // GY-5423: the page opens before the first status answers. Until it does nothing is known about the faults (GY-5436): the pill
+  // counts none — not even the Lead's blocked items, which the board already lists — says it is checking, never ✓, and the list
+  // it opens says the faults were not read yet.
+  const unread = !status;
+  const { faults, minutesAgo } = unread ? { faults: [] as CaretakerFault[], minutesAgo: 0 } : caretakerSummary(status, work, now);
+  const checking = unread && dashboard.connected;
 
   const go = (section: Section) => goTo(dashboard, section);
   // GY-5468: a tap anywhere outside the open fault list closes it, so it never stays over the page.
@@ -373,15 +417,22 @@ export function MainTopBar(dashboard: Dashboard & { onPalette?: () => void }) {
       {live && <span className="repo-sha mono" data-live-sha={live}>{live.slice(0, 8)}</span>}
     </div>}
     <OpenApp status={status}/>
-    {/* GY-5223: under faults the Caretaker count is the pill's link: it opens the list of the faults it counts, each a link to the page that shows it. */}
-    <div key={view} className={checking ? 'caretaker-pill ok' : faults.length > 0 || !dashboard.connected ? 'caretaker-pill faults' : 'caretaker-pill ok'} data-caretaker-faults={checking ? undefined : faults.length} title={checking ? 'Waiting for the first health report' : [!dashboard.connected && 'Offline · retrying', faults[0]?.summary ?? 'Last health pass found no faults'].filter(Boolean).join(' · ')}>
+    {/* GY-5223: the Caretaker count is the pill's link: under faults it opens the list of the faults it counts, each a link to the page that shows it. */}
+    {/* GY-5436: the same list opens with no fault too. It leads with the faults the Caretaker filed to Mainworks in the last 24 h and where each went, under its heading. */}
+    <div key={view} className={checking ? 'caretaker-pill ok' : faults.length > 0 || !dashboard.connected ? 'caretaker-pill faults' : 'caretaker-pill ok'} data-caretaker-faults={unread ? undefined : faults.length} title={unread ? 'Waiting for the first health report' : [!dashboard.connected && 'Offline · retrying', faults[0]?.summary ?? 'Last health pass found no faults'].filter(Boolean).join(' · ')}>
       {(view !== 'home' || selected) && <><ActivityStrip counts={dashboard.counts} work={work} observedAt={observedAt} status={status} onWork={view === 'work' && !selected}/><span className="pill-sep" aria-hidden="true">·</span></>}
-      {faults.length > 0 && !checking
-        ? <details className="caretaker-faults" ref={faultList}>
-          <summary className="caretaker-count"><span className="caretaker-dot" aria-hidden="true"/>{caretakerText}</summary>
-          <div className="caretaker-faults-panel"><CaretakerFaultList faults={faults} open={target => openView(dashboard, target)}/></div>
-        </details>
-        : <a className="caretaker-count" href="#lead" onClick={event => { event.preventDefault(); go('lead'); }}>{caretakerText}</a>}
+      <details className="caretaker-faults" ref={faultList}>
+        <summary className="caretaker-count">{faults.length > 0 && <span className="caretaker-dot" aria-hidden="true"/>}{caretakerText}</summary>
+        <div className="caretaker-faults-panel">
+          {/* Before the first status is read the list says so, and nothing about the faults: no heading, no empty-state line. */}
+          {unread
+            ? <p className="caretaker-panel-line">Faults not read yet</p>
+            : <>
+              <CaretakerFilings filings={filingsOf(status)}/>
+              {faults.length > 0 && <><h3 className="caretaker-panel-heading">Open here</h3><CaretakerFaultList faults={faults} open={target => openView(dashboard, target)}/></>}
+            </>}
+        </div>
+      </details>
     </div>
     <PauseTeamButton {...dashboard}/>
     {onPalette && <button type="button" className="palette-button" title="Ctrl K / ⌘ K" aria-label="Command palette (Ctrl K)" onClick={onPalette}><kbd>⌘</kbd><kbd>K</kbd></button>}

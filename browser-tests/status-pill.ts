@@ -1,4 +1,4 @@
-import { expect, type Page, type Route } from '@playwright/test';
+import { expect, type Locator, type Page, type Route } from '@playwright/test';
 import { dashboardCounts } from '../src/model/dashboard-snapshot';
 import { NOW, boardApi } from './ui-board';
 
@@ -96,4 +96,28 @@ export async function pillFits(page: Page, id: string, width: number, stripWhole
 export async function pillWhole(page: Page, id: string, width = 1280) {
   await liveFigures(page, id);
   await pillFits(page, id, width, width !== 390);
+}
+
+/**
+ * GY-5436: a row of the pill's opened list reads whole at `width` px: scrolled into view, on screen, nothing of it cut
+ * off, and every word painted inside it.
+ */
+export async function rowReadsWhole(row: Locator, width: number) {
+  await row.scrollIntoViewIfNeeded();
+  const label = ((await row.textContent()) ?? '').slice(0, 50);
+  const read = await row.evaluate(node => {
+    const box = node.getBoundingClientRect(), walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT), outside: string[] = [];
+    for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+      if (!text.textContent!.trim()) continue;
+      const range = document.createRange(); range.selectNodeContents(text);
+      for (const rect of range.getClientRects()) if (rect.left < box.left - 0.5 || rect.right > box.right + 0.5 || rect.top < box.top - 0.5 || rect.bottom > box.bottom + 0.5) outside.push(text.textContent!.trim());
+    }
+    return { x: box.x, right: box.right, scroll: [node.scrollWidth, node.scrollHeight], client: [node.clientWidth, node.clientHeight], outside };
+  });
+  expect(read.scroll[0], `"${label}" is not cut off sideways`).toBeLessThanOrEqual(read.client[0]);
+  expect(read.scroll[1], `"${label}" is not cut off at its end`).toBeLessThanOrEqual(read.client[1]);
+  expect(read.outside, `"${label}" paints every word inside the row`).toEqual([]);
+  expect(read.x, `"${label}" starts on screen`).toBeGreaterThanOrEqual(0);
+  expect(read.right, `"${label}" ends on screen`).toBeLessThanOrEqual(width);
+  await expect(row, `"${label}" is in view`).toBeInViewport({ ratio: 1 });
 }
