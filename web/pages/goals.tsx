@@ -4,7 +4,7 @@ import { referenceStateWords, type GoalReference, type ReferenceDecision } from 
 import type { Work } from '../../src/model';
 import { formatAge, formatDuration } from '../../src/model/duration';
 import { plainStage, serveView } from '../../src/model/plain-stage';
-import { flowTarget } from '../../src/flow-numbers';
+import { flowTarget, reworkCauses } from '../../src/flow-numbers';
 import type { FlowReport } from '../../src/server/flow';
 import { flowReport } from '../flow';
 import { evidenceProves } from '../../src/model/mechanical-proofs';
@@ -13,6 +13,7 @@ import { releaseView, verifiedLive, type ReleaseView } from '../../src/model/rel
 import { goalAnchor, goalEvidence, goalItems, goalReviewLine, goalReviewOn, goalReviewStands } from '../../src/model/goal-review';
 import { seamLines } from '../../src/model/goal-seam';
 import { EmptyState, MoreDetails, PageHeader } from '../components/page-layout';
+import StatusBadge from '../components/status-badge';
 import { Agent } from '../fun';
 import { ProductScreenshot } from './work-details';
 import type { Dashboard } from './dashboard';
@@ -113,15 +114,61 @@ export function deliveryCheck(items: Work[], release: ReleaseView): string {
   return [`${live} of ${items.length} live`, named('Failing'), named('Pending')].filter(Boolean).join(' · ');
 }
 
-/** GY-5177: a target naming a flow measure lead status reports reads its 6 h and 24 h values; Met while both meet it, pending while a window has none. */
-export function flowOutcome(target: string | null, flow: FlowReport | null): string | null {
+/** GY-5177: the windows a flow outcome reads, the shorter first. */
+const outcomeWindows = ['6h', '24h'] as const, windowWords = ['6 h', '24 h'] as const;
+
+/** GY-5538: a flow outcome as the goal page shows it. */
+export interface FlowOutcome {
+  verdict: 'Met' | 'Failing' | 'Pending';
+  /** The measure as the owner reads it, such as 'First-pass yield'. */
+  name: string;
+  /** Each window's figure with its unit, such as '48.6% over 6 h'; a dash where no attempt ended. */
+  figures: string[];
+  /** Such as 'target 70%' or 'target under 1.5'. */
+  target: string;
+  /** Per window, each cause that sent work back with its count, largest first (equal counts keep the flow's order), such as 'Product review 9'; empty where nothing did. */
+  sentBack: string[][];
+}
+
+/**
+ * GY-5177: a target naming a flow measure reads its 6 h and 24 h values; Met while both meet it, pending while a window has none.
+ * GY-5538: the line names the measure, its unit and the target, and each window lists what sent work back. Null when the target
+ * names no measure or no report is read.
+ */
+export function flowOutcome(target: string | null, flow: FlowReport | null): FlowOutcome | null {
   const bound = target ? flowTarget(target) : null;
   if (!bound || !flow) return null;
-  const values = [flow['6h'], flow['24h']].map(window => bound.read(window) ?? null);
+  const windows = outcomeWindows.map(key => flow[key]);
+  const values = windows.map(window => bound.read(window) ?? null);
   const meets = (value: number | null) => value !== null && (bound.below ? value < bound.value : value >= bound.value);
-  const shown = (value: number | null) => value === null ? '—' : String(Math.round(value * 10) / 10);
-  const state = values.includes(null) ? 'Pending' : values.every(meets) ? 'Met' : 'Failing';
-  return `${state} · ${shown(values[0])} over 6 h · ${shown(values[1])} over 24 h`;
+  const shown = (value: number | null) => value === null ? '—' : `${Math.round(value * 10) / 10}${bound.unit}`;
+  const verdict = values.includes(null) ? 'Pending' : values.every(meets) ? 'Met' : 'Failing';
+  const cap = (text: string) => text[0].toUpperCase() + text.slice(1);
+  return { verdict, name: cap(bound.name), figures: windows.map((_window, index) => `${shown(values[index])} over ${windowWords[index]}`),
+    target: `target ${bound.below ? 'under ' : ''}${bound.value}${bound.unit}`,
+    sentBack: windows.map(window => reworkCauses.filter(cause => window.rework[cause] > 0).sort((a, b) => window.rework[b] - window.rework[a]).map(cause => `${cap(cause)} ${window.rework[cause]}`)) };
+}
+
+/** GY-5538: the verdict's group: the dashboard's failing and success colours; a measure still being read is moving. */
+const verdictGroup = { Failing: 'blocked', Met: 'shipped', Pending: 'moving' } as const;
+
+/** GY-5538: the parts of a line, each kept whole when the line wraps, its separator travelling with it. */
+function Kept({ parts }: { parts: string[] }) {
+  return parts.flatMap((part, index) => [
+    ...(index > 0 ? [' '] : []),
+    <span key={index} className="goal-figure">{part}{index < parts.length - 1 && ' ·'}</span>,
+  ]);
+}
+
+/** GY-5538: the outcome of a target naming a flow measure: its verdict as the one status badge beside its line, and under it what sent work back. */
+export function FlowOutcomeCheck({ outcome }: { outcome: FlowOutcome }) {
+  return <>
+    <dt>Outcome check</dt>
+    <dd data-fact="outcome"><StatusBadge group={verdictGroup[outcome.verdict]}>{outcome.verdict}</StatusBadge> <span data-figures>{outcome.name} <Kept parts={[...outcome.figures, outcome.target]}/></span></dd>
+    <dt>Sent back</dt>
+    <dd data-fact="sent-back">{outcome.sentBack.every(list => !list.length) ? 'No rework'
+      : outcome.sentBack.map((list, index) => <span key={index} className="goal-window" data-window={outcomeWindows[index]}>{windowWords[index]}: {list.length ? <Kept parts={list}/> : 'No rework'}</span>)}</dd>
+  </>;
 }
 
 function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; goal: string; tally: { shipped: number; total: number; verifiedLive?: number; review?: string | null }; onBack(): void }) {
@@ -169,7 +216,9 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
   }, [api]);
   const line = goalReviewLine(work, goal, release), reviewed = goalReviewOn(work, goal);
   const evidence = goalEvidence(work, goal);
-  const outcome = flowOutcome(target, flow) ?? outcomeCheck(items, target, release, line);
+  // GY-5538: a flow outcome renders its own verdict and what sent work back; every other target is read by its items' delivery.
+  const measured = flowOutcome(target, flow);
+  const outcome = outcomeCheck(items, target, release, line);
   const open = items.filter(w => w.stage !== 'done');
   const merged = (w: Work) => w.delivery?.mergedAt ?? w.stageEnteredAt ?? '';
   const ordered = [...open, ...items.filter(w => w.stage === 'done').sort((a, b) => merged(b).localeCompare(merged(a)))].slice(0, panelCap);
@@ -182,7 +231,7 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
       <dl className="goal-facts">
         <dt>Target</dt><dd>{target ?? 'Not set'}</dd>
         <dt>Verified live</dt><dd data-fact="verified">{tally.verifiedLive ?? 0} of {tally.total} changes</dd>
-        <dt>Outcome check</dt><dd data-fact="outcome">{outcome}</dd>
+        {measured ? <FlowOutcomeCheck outcome={measured}/> : <><dt>Outcome check</dt><dd data-fact="outcome">{outcome}</dd></>}
         {evidence && <dd className="goal-evidence muted" data-fact="outcome-evidence" title={evidence.reading}>Read {formatAge(evidence.at, now)} ago: {evidence.reading}</dd>}
       </dl>
     </section>
