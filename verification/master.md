@@ -8,14 +8,14 @@ Paths: src/master/**, src/master.ts, src/daemon/**, src/reviewer.ts
 - `tests/master.test.ts`, `tests/master-daemon.test.ts`, `tests/managed-worktree-root.test.ts`.
 - `tests/reviewer-session-release.test.ts`, `tests/review-verdict.test.ts`: review launch/settlement, no App credentials.
 - `tests/lost-review-session-relaunched.test.ts`: verdictless reviewer stops relaunch on another profile next cycle.
-- `tests/review-lease-expiry-relaunches.test.ts`: a review whose lease ran out is relaunched in the same cycle on another profile, never abandoned; `e2e:review-lease-expiry-relaunches`.
+- `tests/review-lease-expiry-relaunches.test.ts`: run-out review lease relaunches same cycle on another profile.
 - `tests/reviews-run-on-a-build-machine.test.ts`: on a host with room, else here.
 - `tests/master-config-retired-keys.test.ts`: legacy `githubAppId`/`mergeMethod` load without App IDs.
 - `tests/rework-review-findings.test.ts`: CHANGES_REQUESTED puts BLOCKING findings in `lastRework` and brief.
-- `tests/five-step-cycle.test.ts`: snapshot, close, dispatch, merge writer, persist.
+- `tests/five-step-cycle.test.ts`: the five-step cycle.
 - `tests/trial-merge.test.ts`: failed trials rework candidates without base-break waits.
-- `tests/deploy-unit.test.ts`: graphyard-deploy.service (`upgrade --watch`); loop restarts onto served tip.
-- `tests/main-batch-gate.test.ts`, `tests/publish-verified.test.ts`, `tests/diagnostic-filing-carries-output.test.ts`, `tests/browser-trial-failure-diagnosis.test.ts`, `tests/host-cause-files-upstream.test.ts`: batch gate, diagnostics; browser failures preserve test/error through teardown: verdict, revert, gate; another repository's host cause goes upstream, never its backlog.
+- `tests/deploy-unit.test.ts`: deploy service restarts the loop onto served tip.
+- `tests/main-batch-gate.test.ts`, `tests/publish-verified.test.ts`, `tests/diagnostic-filing-carries-output.test.ts`, `tests/browser-trial-failure-diagnosis.test.ts`, `tests/host-cause-files-upstream.test.ts`: batch gate, diagnostics; browser failures keep test/error through teardown; another repository's host cause goes upstream.
 - `tests/worker-credit-handoff.test.ts`: limit stops preserve work and commit for next account; `e2e:worker-credit-handoff`.
 
 ## Drive
