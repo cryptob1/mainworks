@@ -53,7 +53,8 @@ function extractFromObject(record: unknown): { reason: string | null; apiError: 
   const isFailure = obj.is_error === true || obj.type === 'error' || obj.type === 'turn.failed' || !!apiError
     || (obj.type === 'message_end' && typeof msg?.errorMessage === 'string' && !!msg.errorMessage.trim())
     || (obj.type === 'auto_retry_end' && obj.success === false);
-  const candidates = [obj.result, err?.message, errData?.message, msg?.errorMessage, obj.finalError, obj.error, obj.message];
+  // agy's print-mode envelope (`AGY_ERROR: {"short_error":…,"status":…,"error_code":…}`) carries the provider's sentence in `short_error` alone (GY-5450).
+  const candidates = [obj.result, err?.message, errData?.message, msg?.errorMessage, obj.finalError, obj.error, obj.message, obj.short_error];
   const raw = candidates.find((value): value is string => typeof value === 'string' && value.trim().length > 0) ?? null;
   const reason = raw ? sanitizePlain(cleanLine(raw)).text : null;
   return { reason: reason || null, apiError, isFailure };
