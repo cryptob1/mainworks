@@ -8,10 +8,12 @@ import { Store } from '../src/store.js';
 import { herdrSubcommand, isHerdrCommand } from '../src/master/herdr.js';
 import { masterStatusReport } from '../src/cli/master-status.js';
 import type { Principal } from '../src/model.js';
+import { emptyDispatchCursor, writeDispatchCursor } from '../src/dispatch/cursor.js';
 
 // GY-3624: the real control plane reads flow numbers from the ledger: four attempts ended in the
 // last 24 hours, one sent back by the merge trial, so first-pass yield is 75%; an item has waited
 // two hours in review, so master status raises one attention line naming review and that item.
+// GY-5574: the dispatcher's saved Lead load readings show as the median and peak load against the cores.
 const operator: Principal = { id: 'operator', role: 'admin' };
 const token = `operator-${'t'.repeat(32)}`;
 let store: Store, url: string;
@@ -43,6 +45,10 @@ test('e2e:flow-numbers-shown — /api/flow and master status read 75% first pass
   // One waiting two hours in review.
   await set(items[4].id, { stage: 'review', stageEnteredAt: ago(120), ...timeline([attempt(180, 120, 'submitted')]) });
 
+  const { config } = await loopConfigWithToken('flow-numbers-shown', { url, repository: 'owner/game', hostId: 'test-host', masterAgentName: 'master', run: { masterHeartbeatMinutes: 240 } }, token);
+  const reading = (minutes: number, load: number) => ({ at: ago(minutes), load, cores: 16 });
+  await writeDispatchCursor(config, { ...emptyDispatchCursor(config), lastTickAt: ago(0), leadLoad: [reading(20 * 60, 30), reading(300, 4), reading(180, 9), reading(120, 6), reading(60, 18)] });
+
   const flow = await measuredFlow(url, token);
   assert.equal('flow' in await api('status'), false);
   const day = flow['24h'];
@@ -50,12 +56,14 @@ test('e2e:flow-numbers-shown — /api/flow and master status read 75% first pass
   assert.equal(day.rework['merge trial'], 1);
   assert.deepEqual({ p90: day.stations.review.p90, oldest: day.stations.review.oldest.key }, { p90: 120, oldest: items[4].key });
   assert.deepEqual(Object.keys(flow).sort(), ['24h', '6h', '7d', 'ageSeconds', 'asOf', 'attention', 'onboarding']);
+  assert.deepEqual(flow['6h'].leadLoad, { median: 6, peak: 18, cores: 16, samples: 4 });
+  assert.deepEqual(flow['24h'].leadLoad, { median: 9, peak: 30, cores: 16, samples: 5 });
 
-  const { config } = await loopConfigWithToken('flow-numbers-shown', { url, repository: 'owner/game', hostId: 'test-host', masterAgentName: 'master', run: { masterHeartbeatMinutes: 240 } });
   const { root } = await gitRepo({ label: 'flow-numbers-shown-root' });
   const report = await masterStatusReport(root, config, api, async (command, args) => isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [] }) : '') : `${'b'.repeat(40)}\n`);
   assert.deepEqual(Object.keys(report.flow!).sort(), ['24h', '6h', '7d', 'onboarding']);
   assert.equal(report.flow!['24h'].firstPassYield, 0.75);
+  assert.deepEqual({ '6h': report.flow!['6h'].leadLoad, '24h': report.flow!['24h'].leadLoad }, { '6h': flow['6h'].leadLoad, '24h': flow['24h'].leadLoad });
   const lines = report.attention.filter(line => line.subject === 'review');
   assert.equal(lines.length, 1);
   assert.equal(lines[0].text, `Review is slow: the slowest tenth waited 2 h over the last 24 hours. Oldest: ${items[4].key} Change 5, 2 h.`);

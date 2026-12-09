@@ -15,19 +15,21 @@ const seeded: FlowItem[] = [
   { key: 'GY-5', title: 'Waiting in review', stage: 'review', stageEnteredAt: at(120), mergedAt: null, attempts: [attempt(180, 120)], events: [] },
 ];
 const now = Date.now();
-const windows = Object.fromEntries(Object.entries(flowWindows).map(([name, hours]) => [name, flowNumbers(seeded, hours, now)]));
+// GY-5574: the dispatcher's Lead load readings: four in the last 6 hours, one 20 hours ago, on 16 cores.
+const leadLoad = [[20 * 60, 30], [300, 4], [180, 9], [120, 6], [60, 18]].map(([minutes, load]) => ({ at: at(minutes), load, cores: 16 }));
+const windows = Object.fromEntries(Object.entries(flowWindows).map(([name, hours]) => [name, flowNumbers(seeded, hours, now, [], leadLoad)]));
 const flow = { ...windows, attention: flowAttention(windows['24h'] as ReturnType<typeof flowNumbers>), asOf: new Date(now - 12_000).toISOString(), ageSeconds: 12 };
 const work = seeded.map(item => ({ dependencies: [], scenarioRequirements: [], id: `fixture-${item.key}`, key: item.key, title: item.title, description: item.key, type: 'feature', priority: 2,
   stage: item.stage, stageEnteredAt: item.stageEnteredAt, ready: true, policy: { review: true, checks: ['test'] }, policyRevision: 1, revision: 1, violations: [], workspaces: [], criteria: [], evidence: [], gates: [], sessions: [],
   ...(item.mergedAt ? { delivery: { mergedAt: item.mergedAt, mergeSha: 'a'.repeat(40), authorizationRevision: 1 } } : {}) }));
 
-async function serve(page: Page) {
-  await openSignedIn(page, {
+async function serve(page: Page, hash = '#work') {
+  await openSignedIn(page, { hash,
     work, now: () => new Date().toISOString(), routes: { flow },
     status: { actor: { id: 'operator', role: 'admin', sessionKind: 'human' }, live: { commit: 'c'.repeat(40), waiting: [] }, checksRunning: 0,
       pipelineTime: { merged24h: 0, median: null, p90: null, samples: 0, lastMergeAt: null, oldest: null } },
   });
-  await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: hash === '#lead' ? 'Lead' : 'Work', exact: true, level: 1 })).toBeVisible();
 }
 const noSideScroll = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 
@@ -50,6 +52,15 @@ for (const width of [390, 1280]) {
     if (width < 650) expect(label).toBe('"Slowest tenth"');
     else await expect(page.getByRole('columnheader', { name: 'Slowest tenth' })).toBeVisible();
     await expect(page.locator('[data-cause="merge trial"] td')).toHaveText('1');
+    expect(await noSideScroll(page)).toBe(true);
+  });
+}
+
+for (const width of [390, 1280]) {
+  test(`e2e:flow-numbers-shown — at ${width}px the Lead page shows the Lead machine's median and peak load against its cores over 6 and 24 hours`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await serve(page, '#lead');
+    await expect(page.locator('[data-lead-load]')).toHaveText('Lead machine load: median 6, peak 18 on 16 cores over 6 hours; median 9, peak 30 on 16 cores over 24 hours.');
     expect(await noSideScroll(page)).toBe(true);
   });
 }

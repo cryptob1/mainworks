@@ -444,8 +444,8 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
         {!reviewIsLatest && planReview}
         {summaryList('Not moving', 'data-not-moving', stalled, row => `${row.stage}, ${(row as NotMovingRow).owner === 'nobody' ? 'no owner' : (row as NotMovingRow).owner}`)}
         {summaryList('Held', 'data-held', held, () => 'held')}
-        {(load?.['6h'] || load?.['24h']) && <p className="lead-load muted" data-lead-load>
-          {(['6h', '24h'] as const).flatMap(window => leadLoadText(load[window]) ? [`Lead machine load, last ${window === '6h' ? '6' : '24'} hours: ${leadLoadText(load[window])}.`] : []).join(' ')}
+        {(load?.['6h'] || load?.['24h']) && <p className="lead-summary lead-load muted" data-lead-load>
+          {`Lead machine load: ${(['6h', '24h'] as const).flatMap(window => leadLoadText(load[window]) ? [`${leadLoadText(load[window])} over ${window === '6h' ? 6 : 24} hours`] : []).join('; ')}.`}
         </p>}
         {/* GY-5170: the SRE's latest five actions as brief lines; History keeps the full lines with each reason. */}
         <SreActionList view={sre} now={now} brief/>
