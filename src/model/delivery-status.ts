@@ -1,4 +1,4 @@
-import type { GateRecord } from '../batch-gate.js';
+import { gatedCases, type GateRecord } from '../batch-gate.js';
 import type { BranchDeployRecord } from '../deploy-commands.js';
 import type { ServingReport } from '../deploy-watch.js';
 
@@ -23,7 +23,8 @@ export function deliveryStatus(
       commit: flight?.tip ?? outcome?.tip ?? null,
       at: flight?.startedAt ?? outcome?.finishedAt ?? null,
       reason: gate?.held?.reason ?? outcome?.reason ?? null,
-      cases: outcome?.cases ?? {},
+      // GY-5543: a run in flight shows its own cases so far, never the previous run's verdict under this commit.
+      cases: flight ? gatedCases(flight) ?? {} : outcome?.cases ?? {},
       // GY-5119: main is red from a failed, reverted or held batch until the gate verifies main again; a run in flight keeps the last verdict.
       red: !!gate?.held || outcome?.outcome === 'reverted' || outcome?.outcome === 'error' || outcome?.outcome === 'held',
     },
