@@ -161,11 +161,11 @@ async function nearestNodeModules(from: string): Promise<string> {
 export async function executeSlowTickReceiptRuns(options: { runs?: number; root?: string; artifactDirectory?: string; onRun?: (run: SlowTickReceiptRun) => void } = {}): Promise<{ receipt: SlowTickReceipt; release: (drop?: { logs?: boolean }) => Promise<void> }> {
   const runs = options.runs ?? requiredPasses;
   const root = options.root ?? process.cwd();
-  // The scratch lives beside the artifact, under the worktree's own .graphyard state, not the host's
+  // The scratch lives beside the artifact, under the worktree's own .mainworks state, not the host's
   // tmpdir: a host reclaim pass reads an owner marker's pid outside this session's PID namespace and
   // reads a live run as gone (the failure this module's first execution died of), while nothing
-  // scans the worktree — the same reason verify's base tree lives under .graphyard/verify (GY-1240).
-  const stateRoot = options.artifactDirectory ? options.artifactDirectory : join(root, '.graphyard', 'receipts', `slow-tick-repeat-${pinnedSourceSha.slice(0, 12)}`, `runs-${process.pid}`);
+  // scans the worktree — the same reason verify's base tree lives under .mainworks/verify (GY-1240).
+  const stateRoot = options.artifactDirectory ? options.artifactDirectory : join(root, '.mainworks', 'receipts', `slow-tick-repeat-${pinnedSourceSha.slice(0, 12)}`, `runs-${process.pid}`);
   await mkdir(stateRoot, { recursive: true });
   const scratchParent = join(stateRoot, 'scratch');
   await mkdir(scratchParent, { recursive: true });
@@ -193,13 +193,13 @@ export async function executeSlowTickReceiptRuns(options: { runs?: number; root?
     const artifactDirectory = stateRoot;
     const reservation = await reserveTestPorts();
     // The tree sits inside this checkout without its own .git, so the pinned source would read this
-    // checkout's graphyard.json, which a later schema may outgrow; it reads the tree's own instead.
+    // checkout's mainworks.json, which a later schema may outgrow; it reads the tree's own instead.
     const records: SlowTickReceiptRun[] = [];
     try {
       for (let index = 1; index <= runs; index++) {
         const startedMs = Date.now();
         const run = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), '--test', '--test-reporter=tap', pinnedProofFile],
-          { cwd: tree, encoding: 'utf8', env: isolatedTestEnvironment({ ...process.env, TMPDIR: childTmp }, { ...testPortEnvironment(reservation.base), GRAPHYARD_REPOSITORY_ROOT: tree }), maxBuffer: 64 * 1024 * 1024, timeout: 300_000 });
+          { cwd: tree, encoding: 'utf8', env: isolatedTestEnvironment({ ...process.env, TMPDIR: childTmp }, { ...testPortEnvironment(reservation.base), MAINWORKS_REPOSITORY_ROOT: tree }), maxBuffer: 64 * 1024 * 1024, timeout: 300_000 });
         const endedMs = Date.now();
         const tap = String(run.stdout ?? '');
         await writeFile(join(artifactDirectory, runLogName(index)), tap);
@@ -240,7 +240,7 @@ export const retainedSlowTickReceipt: SlowTickReceipt = readRetained(retainedRec
 /**
  * The executions that broke the sequence, retained because a failure must be: the first execution
  * died of a host reclaim pass deleting its tmpdir scratch (run 1 failed, runs 2-20 never ran),
- * which is why executions now keep their scratch under the worktree's .graphyard state.
+ * which is why executions now keep their scratch under the worktree's .mainworks state.
  */
 export const retainedFailedSlowTickAttempts: SlowTickReceipt[] = [readRetained(`${retainedReceiptDirectory}/failed-attempt-1`)];
 
@@ -252,7 +252,7 @@ export const retainedFailedSlowTickAttempts: SlowTickReceipt[] = [readRetained(`
  * the execution's own twenty runs without relying on the log's retention (their timestamp prefix, 12:55:09Z, dropped).
  */
 export const independentSlowTickExecution = {
-  job: 'https://github.com/cryptob1/graphyard/actions/runs/39033870261/job/117399733697',
+  job: 'https://github.com/cryptob1/mainworks/actions/runs/39033870261/job/117399733697',
   runAttempt: 1,
   head: '4ef958c53c80a42d94b777ef3dfd4540efe11bb5',
   runner: 'GitHub Actions 1000112460',

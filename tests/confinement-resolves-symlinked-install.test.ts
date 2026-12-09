@@ -20,7 +20,7 @@ async function fixture(base: string) {
   const { root } = await gitRepo({ root: join(base, 'coordinator'), files: {} });
   const realRoot = join(base, 'config-real'), linkRoot = join(base, 'config-link');
   const install = join(realRoot, 'install-a');
-  const cli = join(install, 'deploy', 'build', 'bin', 'graphyard.mjs'), token = join(install, 'tokens', 'master.token');
+  const cli = join(install, 'deploy', 'build', 'bin', 'mainworks.mjs'), token = join(install, 'tokens', 'master.token');
   mkdirSync(dirname(cli), { recursive: true });
   // The Lead's CLI: `lead status` reads the Lead's own token, as the real one authenticates with it.
   writeFileSync(cli, 'import { readFileSync } from "node:fs";\nreadFileSync(process.argv[4], "utf8");\nconsole.log(`STATUS-OK ${process.argv.slice(2, 4).join(" ")}`);\n');
@@ -37,8 +37,8 @@ async function fixture(base: string) {
 test('integration:confinement-resolves-symlinked-install — a confined Lead runs lead status from its own install named through a symlinked config folder, either way round, while install B stays masked', { timeout: 120_000 }, async () => {
   // The fixture lives in this checkout: the sandbox replaces /tmp with its own scratch.
   const checkout = dirname(dirname(fileURLToPath(import.meta.url)));
-  mkdirSync(join(checkout, '.graphyard'), { recursive: true });
-  const { root, realRoot, linkRoot, install, cli, token, others } = await fixture(await temporaryDirectory('confinement-symlinked-install', join(checkout, '.graphyard')));
+  mkdirSync(join(checkout, '.mainworks'), { recursive: true });
+  const { root, realRoot, linkRoot, install, cli, token, others } = await fixture(await temporaryDirectory('confinement-symlinked-install', join(checkout, '.mainworks')));
   const viaLink = (path: string) => path.replace(install, join(linkRoot, 'install-a'));
   const cases = [
     { label: 'master.json through the symlink, install list the real root', home: realRoot, cliPath: viaLink(cli), credentialFile: viaLink(token), other: others[0]! },

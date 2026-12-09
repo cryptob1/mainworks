@@ -41,7 +41,7 @@ function fakeDocker(containers: Container[]) {
       if (args.includes('--quiet')) return listed.map(entry => entry.id).join('\n');
       const format = args[args.indexOf('--format') + 1]!;
       return listed.map(entry => format.replace('{{.ID}}', entry.id).replace('{{.Label "com.docker.compose.project"}}', entry.project)
-        .replace('{{.Label "graphyard.preview.owner"}}', entry.owner ? JSON.stringify(entry.owner) : '')).join('\n');
+        .replace('{{.Label "mainworks.preview.owner"}}', entry.owner ? JSON.stringify(entry.owner) : '')).join('\n');
     }
     if (args[0] === 'stop') { for (const id of args.slice(3)) containers.find(entry => entry.id === id)!.running = false; return ''; }
     if (args[0] === 'compose' && args.includes('down')) { const named = args[args.indexOf('-p') + 1]; containers.splice(0, containers.length, ...containers.filter(entry => entry.project !== named)); return ''; }
@@ -51,11 +51,11 @@ function fakeDocker(containers: Container[]) {
 }
 /** What every host keeps beside Mainworks's own stacks: an installed control plane and its database, a foreign Compose project, an unlabelled preview-named one and the shared BuildKit builder. */
 const untouchable = (): Container[] => [
-  { id: 'server', project: 'graphyard-cryptob1-graphyard', owner: null, running: true },
-  { id: 'database', project: 'graphyard-cryptob1-graphyard', owner: null, running: true, volume: 'graphyard-cryptob1-graphyard_db' },
+  { id: 'server', project: 'mainworks-cryptob1-mainworks', owner: null, running: true },
+  { id: 'database', project: 'mainworks-cryptob1-mainworks', owner: null, running: true, volume: 'mainworks-cryptob1-mainworks_db' },
   { id: 'huck', project: 'hello-huck', owner: null, running: true },
-  { id: 'openworld', project: 'cryptob1-graphyard-openworld', owner: null, running: true },
-  { id: 'unowned', project: 'graphyard-preview-gy-1-unowned', owner: null, running: true },
+  { id: 'openworld', project: 'cryptob1-mainworks-openworld', owner: null, running: true },
+  { id: 'unowned', project: 'mainworks-preview-gy-1-unowned', owner: null, running: true },
   { id: 'builder', project: '', owner: null, running: true },
 ];
 const destructive = (calls: string[][]) => calls.filter(call => call.some(arg => /^(rm|prune|down|--volumes|-v)$/.test(arg)) || call.includes('volume'));
@@ -63,33 +63,33 @@ const destructive = (calls: string[][]) => calls.filter(call => call.some(arg =>
 test('unit:idle-stack-cleanup — the cleanup decision and its Docker adapter stop an expired unused preview and an abandoned temporary stack with docker stop, keep an accessed preview, one under review, a live trial stack, installed services, foreign, unowned and builder containers, and repeating it stops nothing and removes no volume', async () => {
   const { stackDecisions, stopIdleStacks, previewIdleMs } = await idleStacks();
   assert.equal(previewIdleMs({}), 30 * minute, 'previews idle out after 30 minutes by default');
-  assert.equal(previewIdleMs({ GRAPHYARD_PREVIEW_IDLE_MINUTES: '45' }), 45 * minute);
+  assert.equal(previewIdleMs({ MAINWORKS_PREVIEW_IDLE_MINUTES: '45' }), 45 * minute);
   const containers: Container[] = [
     ...untouchable(),
-    { id: 'idle-web', project: 'graphyard-preview-gy-57-f19d1670', owner: liveOwner(), running: true },
-    { id: 'idle-db', project: 'graphyard-preview-gy-57-f19d1670', owner: liveOwner(), running: true, volume: 'gy-57-db' },
-    { id: 'used-web', project: 'graphyard-preview-gy-58-aaaaaaaa', owner: liveOwner(), running: true },
-    { id: 'reviewed-web', project: 'graphyard-preview-gy-59-bbbbbbbb', owner: liveOwner(), running: true },
-    { id: 'trial-db', project: 'graphyard-preview-trial-services-gy-60-cccccccc', owner: liveOwner(), running: true },
-    { id: 'left-db', project: 'graphyard-preview-trial-services-gy-61-dddddddd', owner: deadOwner(), running: true },
+    { id: 'idle-web', project: 'mainworks-preview-gy-57-f19d1670', owner: liveOwner(), running: true },
+    { id: 'idle-db', project: 'mainworks-preview-gy-57-f19d1670', owner: liveOwner(), running: true, volume: 'gy-57-db' },
+    { id: 'used-web', project: 'mainworks-preview-gy-58-aaaaaaaa', owner: liveOwner(), running: true },
+    { id: 'reviewed-web', project: 'mainworks-preview-gy-59-bbbbbbbb', owner: liveOwner(), running: true },
+    { id: 'trial-db', project: 'mainworks-preview-trial-services-gy-60-cccccccc', owner: liveOwner(), running: true },
+    { id: 'left-db', project: 'mainworks-preview-trial-services-gy-61-dddddddd', owner: deadOwner(), running: true },
   ];
   const previews = new Map([
-    ['graphyard-preview-gy-57-f19d1670', { key: 'GY-57', lastUsedAt: t0, inUse: false }],
-    ['graphyard-preview-gy-58-aaaaaaaa', { key: 'GY-58', lastUsedAt: t0 + 25 * minute, inUse: false }],
-    ['graphyard-preview-gy-59-bbbbbbbb', { key: 'GY-59', lastUsedAt: t0, inUse: true }],
+    ['mainworks-preview-gy-57-f19d1670', { key: 'GY-57', lastUsedAt: t0, inUse: false }],
+    ['mainworks-preview-gy-58-aaaaaaaa', { key: 'GY-58', lastUsedAt: t0 + 25 * minute, inUse: false }],
+    ['mainworks-preview-gy-59-bbbbbbbb', { key: 'GY-59', lastUsedAt: t0, inUse: true }],
   ]);
   const now = t0 + 31 * minute, { docker, calls, stops } = fakeDocker(containers);
   const stopped = await stopIdleStacks(previews, { now, idleMs: 30 * minute, docker, env: {} });
-  assert.deepEqual(stopped.map(entry => entry.project), ['graphyard-preview-gy-57-f19d1670', 'graphyard-preview-trial-services-gy-61-dddddddd']);
+  assert.deepEqual(stopped.map(entry => entry.project), ['mainworks-preview-gy-57-f19d1670', 'mainworks-preview-trial-services-gy-61-dddddddd']);
   assert.match(stopped[0]!.reason, /^idle: GY-57's preview, last used 2030-06-01T00:00:00.000Z, unused for 31 min$/);
   assert.match(stopped[1]!.reason, /^abandoned: its owner pid 99999999 is gone$/);
   assert.deepEqual(stops().sort(), ['idle-db', 'idle-web', 'left-db']);
   assert.deepEqual(containers.filter(entry => entry.running).map(entry => entry.id).sort(), ['builder', 'database', 'huck', 'openworld', 'reviewed-web', 'server', 'trial-db', 'unowned', 'used-web']);
   const kept = Object.fromEntries(stackDecisions(containers.map(entry => ({ ...entry })), previews, { now, idleMs: 30 * minute }).filter(entry => !entry.stop).map(entry => [entry.project, entry.reason]));
-  assert.equal(kept['graphyard-preview-gy-58-aaaaaaaa'], "GY-58's preview, last used 2030-06-01T00:25:00.000Z");
-  assert.match(kept['graphyard-preview-gy-59-bbbbbbbb']!, /in use by a review$/);
-  assert.match(kept['graphyard-preview-trial-services-gy-60-cccccccc']!, /^its owner pid \d+ still runs$/);
-  for (const project of ['graphyard-cryptob1-graphyard', 'hello-huck', 'cryptob1-graphyard-openworld', 'graphyard-preview-gy-1-unowned', '']) assert.equal(kept[project], 'not a Mainworks stack', `${project || 'the builder'} is never Mainworks's to stop`);
+  assert.equal(kept['mainworks-preview-gy-58-aaaaaaaa'], "GY-58's preview, last used 2030-06-01T00:25:00.000Z");
+  assert.match(kept['mainworks-preview-gy-59-bbbbbbbb']!, /in use by a review$/);
+  assert.match(kept['mainworks-preview-trial-services-gy-60-cccccccc']!, /^its owner pid \d+ still runs$/);
+  for (const project of ['mainworks-cryptob1-mainworks', 'hello-huck', 'cryptob1-mainworks-openworld', 'mainworks-preview-gy-1-unowned', '']) assert.equal(kept[project], 'not a Mainworks stack', `${project || 'the builder'} is never Mainworks's to stop`);
 
   // Reconciling again, later, finds nothing new to stop: what it stopped is no longer running.
   assert.deepEqual(await stopIdleStacks(previews, { now: now + 2 * minute, idleMs: 30 * minute, docker, env: {} }), []);
@@ -98,10 +98,10 @@ test('unit:idle-stack-cleanup — the cleanup decision and its Docker adapter st
   assert.equal(containers.length, 13 - 1, 'every container is still there');
 });
 
-const delivery: ProjectDelivery = { mode: 'local', previews: 'local', candidateMaxChanges: 5, productionVerification: true, source: 'graphyard.json',
+const delivery: ProjectDelivery = { mode: 'local', previews: 'local', candidateMaxChanges: 5, productionVerification: true, source: 'mainworks.json',
   applications: [{ id: 'app', kind: 'compose', file: 'compose.yaml', service: 'web', port: 80 } as ProjectDelivery['applications'][number]], cases: { 'app-home': 'app' } };
 const item = (n: number): Work => workFixture({ id: randomUUID(), key: `GY-${n}`, title: `Item ${n}`, stage: 'build', priority: 1, criteria: [{ id: 'AC-1', text: 'The home shows the change', proofs: ['e2e:app-home'] }],
-  candidate: { sha: sha(`head${n}`), baseSha: sha('base'), pr: n, branch: `graphyard/gy-${n}-1`, author: 'worker' }, submission: { epoch: 1, pr: n } });
+  candidate: { sha: sha(`head${n}`), baseSha: sha('base'), pr: n, branch: `mainworks/gy-${n}-1`, author: 'worker' }, submission: { epoch: 1, pr: n } });
 
 /** The loop's preview ports over the fake daemon: `open` brings up a passing Compose preview whose two containers carry `owner`, and `record` applies records as the server does. */
 function previewWorld(work: Work[], containers: Container[], docker: Docker, now: () => number) {
@@ -133,7 +133,7 @@ test('unit:idle-stack-cleanup — the loop stops an item preview nobody opened f
   const root = await realpath(await temporaryDirectory('idle-stack-cleanup'));
   await mkdir(join(root, 'worktrees'), { recursive: true });
   let now = t0;
-  const work = [item(57), item(58), item(59)], containers: Container[] = [...untouchable(), { id: 'trial-db', project: 'graphyard-preview-trial-services-gy-60-cccccccc', owner: liveOwner(), running: true }];
+  const work = [item(57), item(58), item(59)], containers: Container[] = [...untouchable(), { id: 'trial-db', project: 'mainworks-preview-trial-services-gy-60-cccccccc', owner: liveOwner(), running: true }];
   const { docker, calls, stops } = fakeDocker(containers), world = previewWorld(work, containers, docker, () => now);
   const ports = world.ports(join(root, 'worktrees'));
   const byKey = (key: string) => work.find(entry => entry.key === key)!;
@@ -148,13 +148,13 @@ test('unit:idle-stack-cleanup — the loop stops an item preview nobody opened f
     // GY-58's link is opened 25 minutes in (the server's `lastUsedAt`); GY-59 is under review; a trial's services are left by a process that died.
     byKey('GY-58').preview = { ...byKey('GY-58').preview!, lastUsedAt: iso(t0 + 25 * minute) };
     byKey('GY-59').sessions = [{ id: 'review-1', kind: 'review', state: 'running' } as NonNullable<Work['sessions']>[number]];
-    containers.push({ id: 'left-db', project: 'graphyard-preview-trial-services-gy-61-dddddddd', owner: deadOwner(), running: true });
+    containers.push({ id: 'left-db', project: 'mainworks-preview-trial-services-gy-61-dddddddd', owner: deadOwner(), running: true });
     now = t0 + 31 * minute;
     const notes = await itemPreviewStep(live, work, ports);
     const project57 = world.opened[0]!.project;
-    assert.deepEqual(stops().sort(), [`${project57}-db`, `${project57}-web`, 'left-db'], 'only the unused preview and the abandoned stack are stopped');
+    assert.deepEqual(stops().sort(), ['left-db', `${project57}-db`, `${project57}-web`], 'only the unused preview and the abandoned stack are stopped');
     assert.ok(log.some(line => line.startsWith(`Stopped ${project57} (idle: GY-57's preview, last used ${iso(first.readyAt ? Date.parse(first.readyAt) : t0)}, unused for 31 min); its containers and volumes are kept`)), 'the log names the stop, its reason, last use and owner');
-    assert.ok(notes.some(line => /^Stopped graphyard-preview-trial-services-gy-61-dddddddd \(abandoned: its owner pid 99999999 is gone\)/.test(line)));
+    assert.ok(notes.some(line => /^Stopped mainworks-preview-trial-services-gy-61-dddddddd \(abandoned: its owner pid 99999999 is gone\)/.test(line)));
     const idle = byKey('GY-57').preview!;
     assert.equal(idle.state, 'cleaned'); assert.equal(idle.endReason, 'idle'); assert.equal(idle.id, first.id);
     assert.match(idle.detail, /stopped after 30 minutes unused: open the preview link to restart it/);
@@ -178,7 +178,7 @@ test('unit:idle-stack-cleanup — the loop stops an item preview nobody opened f
     assert.equal(byKey('GY-57').previewHistory?.at(-1)?.endReason, 'idle');
 
     // The loop restarts: its previews' owner is gone, the trial's live process is not. Cleanup resumes from the labels and the persisted records.
-    for (const entry of containers) if (entry.owner?.pid === process.pid && entry.project !== 'graphyard-preview-trial-services-gy-60-cccccccc') entry.owner = deadOwner();
+    for (const entry of containers) if (entry.owner?.pid === process.pid && entry.project !== 'mainworks-preview-trial-services-gy-60-cccccccc') entry.owner = deadOwner();
     world.ownedBy(liveOwner);
     live = new Map();
     const before = stops().length;
@@ -188,7 +188,7 @@ test('unit:idle-stack-cleanup — the loop stops an item preview nobody opened f
     await itemPreviewStep(live, work, ports);
     await settled(work, ['GY-57', 'GY-58', 'GY-59'], 'running');
     const touched = [...stops().slice(before), ...calls.filter(call => call[0] === 'compose' && call.includes('down')).map(call => call[call.indexOf('-p') + 1]!)];
-    assert.ok(!touched.some(name => name.startsWith('trial-db') || name === 'graphyard-preview-trial-services-gy-60-cccccccc'), 'the live trial\'s stack is never touched');
+    assert.ok(!touched.some(name => name.startsWith('trial-db') || name === 'mainworks-preview-trial-services-gy-60-cccccccc'), 'the live trial\'s stack is never touched');
     assert.ok(containers.find(entry => entry.id === 'trial-db')!.running, 'the live trial keeps running');
     for (const id of ['server', 'database', 'huck', 'openworld', 'unowned', 'builder']) assert.ok(containers.find(entry => entry.id === id)!.running, `${id} keeps running`);
     for (const key of ['GY-57', 'GY-58', 'GY-59']) assert.equal(byKey(key).previewHistory?.at(-1)?.endReason, 'restarted', `${key}'s dead loop's preview is recorded ended and a new one serves`);

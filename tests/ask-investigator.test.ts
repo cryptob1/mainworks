@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -12,7 +13,7 @@ import { workerPrompt } from '../src/master/dispatch.js';
 import { masterPrompt } from '../src/master/harness.js';
 import { guideText } from '../src/guide.js';
 
-const cli = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const cli = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const fields = { type: 'chore', priority: 3, why: 'w', simplest: 's', criteria: [{ id: 'AC-1', text: 'Asked', proofs: ['e2e:create-work-item'] }] };
 
 // A stand-in runtime: records what it was given, tries to change its checkout, then answers as FAKE_MODE says.
@@ -34,7 +35,7 @@ test('integration:ask-investigator — one read-only headless session on the ite
     const item = await f.ok('work', { ...fields, title: 'Investigate me' });
     await f.ok(`work/${item.id}/ready`, { reason: 'Ready' });
     const claimed = await f.ok(`work/${item.id}/claim`, {}, f.tokens.worker);
-    const branch = `graphyard/${item.key.toLowerCase()}-${claimed.epoch}`;
+    const branch = `mainworks/${item.key.toLowerCase()}-${claimed.epoch}`;
     await f.ok(`work/${item.id}/workspace`, { epoch: claimed.epoch, host: 'test-host', path: '/tmp/ask-investigator-worktree', branch }, f.tokens.worker);
 
     // The caller's checkout: main says one thing, the item's branch head another.
@@ -48,16 +49,16 @@ test('integration:ask-investigator — one read-only headless session on the ite
     const record = join(bin, 'record.json');
     // The built CLI's compile cache would otherwise land in scratch, which must hold only the investigator's checkouts.
     const ask = async (mode: string, extra: Record<string, string> = {}) => {
-      const env: NodeJS.ProcessEnv = { ...process.env, PATH: [bin, '/usr/bin', '/bin'].join(':'), TMPDIR: scratch, NODE_COMPILE_CACHE: join(bin, 'compile-cache'), FAKE_MODE: mode, FAKE_RECORD: record, GRAPHYARD_URL: f.url, GRAPHYARD_TOKEN: f.tokens.master };
+      const env: NodeJS.ProcessEnv = { ...process.env, PATH: [bin, '/usr/bin', '/bin'].join(':'), TMPDIR: scratch, NODE_COMPILE_CACHE: join(bin, 'compile-cache'), FAKE_MODE: mode, FAKE_RECORD: record, MAINWORKS_URL: f.url, MAINWORKS_TOKEN: f.tokens.master };
       for (const key of [
-        'GRAPHYARD_TOKEN_FILE',
-        'GRAPHYARD_ASK_RUNTIME',
-        'GRAPHYARD_ASK_TIMEOUT_SECONDS',
-        'MAINWORKS_URL',
-        'MAINWORKS_TOKEN',
         'MAINWORKS_TOKEN_FILE',
         'MAINWORKS_ASK_RUNTIME',
         'MAINWORKS_ASK_TIMEOUT_SECONDS',
+        (legacyPrefix + "_URL"),
+        (legacyPrefix + "_TOKEN"),
+        (legacyPrefix + "_TOKEN_FILE"),
+        (legacyPrefix + "_ASK_RUNTIME"),
+        (legacyPrefix + "_ASK_TIMEOUT_SECONDS"),
         'CLAUDE_CONFIG_DIR',
         'CODEX_HOME',
         'CURSOR_CONFIG_DIR',
@@ -99,7 +100,7 @@ test('integration:ask-investigator — one read-only headless session on the ite
     assert.equal(note.details.summary, undefined);
     assert.match(note.details.failure, /^The investigator's answer could not be read: /);
     assert.doesNotMatch(note.details.failure, /\n/);
-    await ask('hang', { GRAPHYARD_ASK_TIMEOUT_SECONDS: '2' });
+    await ask('hang', { MAINWORKS_ASK_TIMEOUT_SECONDS: '2' });
     [note] = await notes();
     assert.equal(note.kind, 'investigator.failed');
     assert.equal(note.details.failure, 'The investigator ran past its 2-second bound and was stopped.');

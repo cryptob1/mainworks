@@ -9,5 +9,5 @@ test('unit:remote-shard-images-module — warm images are built, tagged, pruned 
   for (const name of ['ensureWarmImage', 'warmImageTag', 'warmLockHash', 'warmImagesInUse', 'warmInUseDirectory', 'catalogImage', 'sendWarmCommitToHosts'] as const)
     assert.equal(typeof images[name], 'function', `${name} is exported from remote-shard-images.ts`);
   assert.equal(shards.ensureWarmImage, images.ensureWarmImage, 'remote-shards.ts re-exports the one warm-image build');
-  assert.equal(shards.warmImageTag('sha256:' + 'a'.repeat(64), 'b'.repeat(64), 'c'.repeat(40)), `graphyard-warm:${'a'.repeat(12)}-${'b'.repeat(12)}-${'c'.repeat(12)}`);
+  assert.equal(shards.warmImageTag('sha256:' + 'a'.repeat(64), 'b'.repeat(64), 'c'.repeat(40)), `mainworks-warm:${'a'.repeat(12)}-${'b'.repeat(12)}-${'c'.repeat(12)}`);
 });

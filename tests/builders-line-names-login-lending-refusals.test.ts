@@ -39,7 +39,7 @@ const exhausted = "quota is exhausted until 2030-01-01T05:00:00.000Z (You've hit
 
 async function fixture(claude: string[], registrySkipped: { account: string; reason: string }[] = [], hosts: { launchChecks?: string[]; lent?: string[] } = {}) {
   const root = await temporaryDirectory('builders-line-refusals');
-  const machine = join(root, 'config', 'graphyard', 'machine'), file = join(machine, 'hosts.json');
+  const machine = join(root, 'config', 'mainworks', 'machine'), file = join(machine, 'hosts.json');
   await mkdir(machine, { recursive: true });
   await writeFile(file, JSON.stringify([busy, idle].map(target => ({ target, sessions: 3, addedAt: added }))));
   const bin = join(root, 'bin'), log = join(root, 'ssh.log'), loads = join(root, 'loads');
@@ -52,7 +52,7 @@ for arg; do case "$arg" in gy-compute@*) target="$arg";; esac; done
 exit 1
 `, { mode: 0o755 });
   await writeFile(join(bin, 'claude'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-  await writeFile(join(bin, 'agy'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  await writeFile(join(bin, 'muse'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   // The login home, as the real service answers a build machine's ask for an account a session reads outside the lease.
   const refused = new Set(claude.filter(name => !hosts.lent?.includes(name)));
   const loginHome = await listen((request, response) => {
@@ -75,27 +75,27 @@ exit 1
   }
   const repo = await gitRepo({ root: join(root, 'repo'), files: { 'README.md': '# repo\n' } });
   const base = execFileSync('git', ['-C', repo.root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-  const workerToken = join(root, 'worker.token'), cli = join(root, 'graphyard.mjs');
+  const workerToken = join(root, 'worker.token'), cli = join(root, 'mainworks.mjs');
   await writeFile(workerToken, `${'a'.repeat(40)}\n`, { mode: 0o600 });
   await writeFile(cli, '#!/usr/bin/env node\n', { mode: 0o755 });
   const path = `${bin}:${process.env.PATH}`;
   const profile = { name: 'worker-claude', mode: 'launch' as const, agentName: 'worker-claude', principal: 'worker-claude', credentialFile: workerToken, kind: 'claude' as const, args: ['claude', '-p', '{prompt}'], environment: { PATH: path } };
-  await mkdir(join(repo.root, '.graphyard'), { recursive: true });
-  await writeFile(join(repo.root, '.graphyard', 'master.json'), JSON.stringify({ version: 1, url: 'http://127.0.0.1:1', hostId: lead, masterAgentName: 'lead', repository: 'owner/project', baseBranch: 'main',
+  await mkdir(join(repo.root, '.mainworks'), { recursive: true });
+  await writeFile(join(repo.root, '.mainworks', 'master.json'), JSON.stringify({ version: 1, url: 'http://127.0.0.1:1', hostId: lead, masterAgentName: 'lead', repository: 'owner/project', baseBranch: 'main',
     credentialFile: workerToken, cliPath: cli, workers: [profile], reviewers: [], producers: [], run: { intervalSeconds: 20, producerTimeoutMinutes: 120 }, loginHome: { url: `http://127.0.0.1:${port}`, tokenFile } }), { mode: 0o600 });
   const model = { name: 'opus', id: 'claude-opus', tier: 'strong' as const };
   const quota = { loggedIn: true, state: 'available' as const, usage: [], resetsAt: null, reason: null, since: added }, smoke = { result: 'pass' as const, reason: null };
   const runtimes = [
     { name: 'claude', launch: { kind: 'claude', command: join(bin, 'claude'), args: ['-p', '{prompt}'], headlessArgs: ['-p', '{request}'], homeVariable: 'CLAUDE_CONFIG_DIR', environment: { PATH: path } } },
-    { name: 'agy', launch: { kind: 'agy', command: join(bin, 'agy'), args: ['--dangerously-skip-permissions'], headlessArgs: ['--print', '{request}'], environment: { PATH: path } } },
+    { name: 'muse', launch: { kind: 'muse', command: join(bin, 'muse'), args: ['--dangerously-skip-permissions'], headlessArgs: ['--print', '{request}'], environment: { PATH: path } } },
   ];
   const accounts: { name: string; runtime: string; model: string; enabled: boolean; credential: { host: string; home: string | null }; quota: typeof quota; smoke: typeof smoke }[] = [...claude, ...registrySkipped.map(entry => entry.account)].map(name => ({ name, runtime: 'claude', model: 'opus', enabled: true, credential: { host: lead, home: homes[name]! }, quota, smoke }));
-  accounts.push({ name: 'agy-a', runtime: 'agy', model: 'opus', enabled: true, credential: { host: lead, home: null }, quota, smoke });
+  accounts.push({ name: 'muse-a', runtime: 'muse', model: 'opus', enabled: true, credential: { host: lead, home: null }, quota, smoke });
   const asked: string[] = [];
   const probe = { cacheMs: 0, registry: {
-    document: async () => ({ version: 1, revision: 1, runtimes, accounts, models: [model], sessions: [], roles: [{ name: 'worker', accounts: accounts.map(entry => entry.name), runtimes: ['claude', 'agy'] }] }),
+    document: async () => ({ version: 1, revision: 1, runtimes, accounts, models: [model], sessions: [], roles: [{ name: 'worker', accounts: accounts.map(entry => entry.name), runtimes: ['claude', 'muse'] }] }),
     select: async (request: { exclude?: string[] }) => {
-      const name = [...claude, 'agy-a'].find(name => !request.exclude?.includes(name));
+      const name = [...claude, 'muse-a'].find(name => !request.exclude?.includes(name));
       const skipped = registrySkipped.map(entry => ({ account: entry.account, reason: `${entry.account} ${entry.reason}` }));
       if (!name) return { selected: false, account: null, runtime: null, model: null, session: null, reason: 'No healthy agent account for the worker role', skipped, revision: 1 };
       asked.push(name);
@@ -112,7 +112,7 @@ exit 1
     const error = await withEnv({ MAINWORKS_CLUSTER_HOME: machine, PATH: path }, () => dispatchWork(repo.root, work, profile as any, {
       probe, allWork: [work], observedAt: new Date().toISOString(), verificationMaps: async () => [], startupMs: 0,
       leadLoad: () => ({ host: lead, ...load }),
-      prepare: async () => { claims++; return { epoch: 1, path: repo.root, branch: 'graphyard/gy-5434-1', base }; },
+      prepare: async () => { claims++; return { epoch: 1, path: repo.root, branch: 'mainworks/gy-5434-1', base }; },
       release: async () => { assert.fail('no claim is made before a refusal, so none is released'); },
       // As the loop's own dispatch: no stand-in, so the login home's answer is final before any claim.
       ...(options.session ? { headless: async (_command: string, args: string[]) => { launched = args; return 'done'; } } : {}),
@@ -149,14 +149,14 @@ test(`${proof} — the Lead over its cores, both build machines with room, every
     const run = await yard.launch({ load: 24, cores: 24 });
     const wait = loadRefusal(run.error);
     assert.ok(wait, `the refusal is a load wait the loop retries next cycle: ${String(run.error)}`);
-    assert.deepEqual(yard.asked, ['claude-a', 'claude-b', 'agy-a'], 'each account is tried in turn: the Claude accounts on a build machine, the Lead-only one last');
+    assert.deepEqual(yard.asked, ['claude-a', 'claude-b', 'muse-a'], 'each account is tried in turn: the Claude accounts on a build machine, the Lead-only one last');
     assert.equal(run.claims, 0, 'no account reaches the claim: the skip costs the item nothing');
     assert.equal(run.launched, false, 'no session starts');
     const calls = await yard.sshCalls();
     assert.ok(calls.length > 0 && calls.every(call => call.endsWith(' probe')), `the build machines are only probed, never asked anything new: ${calls.join(' | ')}`);
 
     // AC-1: the Claude accounts' real refusal leads, the registry's skip and the Lead-only account follow, each once.
-    const refusals = `claude-a, claude-b: login in use on ${lead}, not lent to build machines; claude-c: exhausted until 2030-01-01T05:00:00.000Z (You've hit your usage limit); agy-a (agy runs on Lead only)`;
+    const refusals = `claude-a, claude-b: login in use on ${lead}, not lent to build machines; claude-c: exhausted until 2030-01-01T05:00:00.000Z (You've hit your usage limit); muse-a (muse runs on Lead only)`;
     assert.equal(wait, `${refusals}; ${lead} load 24 on 24 cores`, 'the wait lists every account\'s refusal before the Lead\'s own load');
     assert.doesNotMatch(wait, /gy-compute@/, 'a Lead-only runtime names the account once, not each build machine it cannot run on');
 
@@ -170,7 +170,7 @@ test(`${proof} — the Lead over its cores, both build machines with room, every
     // AC-2: one entry, at most 300 characters, each account named once.
     assert.equal(builders.length, 1);
     assert.ok(text.length <= 300, `the line stays within 300 characters: ${text.length}`);
-    for (const account of ['claude-a', 'claude-b', 'claude-c', 'agy-a']) assert.equal(text.split(account).length - 1, 1, `${account} is named once: ${text}`);
+    for (const account of ['claude-a', 'claude-b', 'claude-c', 'muse-a']) assert.equal(text.split(account).length - 1, 1, `${account} is named once: ${text}`);
 
     // Inverse: once the login home lends the Claude logins again, the first one starts on a build machine and the wait ends.
     yard.lendAgain();
@@ -193,7 +193,7 @@ test(`${proof} — many distinct refusals stay one entry of at most 300 characte
   try {
     const run = await yard.launch({ load: 24, cores: 24 });
     const wait = loadRefusal(run.error);
-    const uncapped = `claude-a, claude-b: login in use on ${lead}, not lent to build machines; claude-c: exhausted until 2030-01-01T05:00:00.000Z (You've hit your usage limit); claude-d: at its session limit (2 of 2 live); claude-e: not logged in: Not logged in · Please run /login; checked again within 30 minutes; claude-f: placed on build-9; this executor is vishrog; claude-g: failed its smoke test: the model answered 429; it is tested again after 30 minutes; agy-a (agy runs on Lead only); ${lead} load 24 on 24 cores`;
+    const uncapped = `claude-a, claude-b: login in use on ${lead}, not lent to build machines; claude-c: exhausted until 2030-01-01T05:00:00.000Z (You've hit your usage limit); claude-d: at its session limit (2 of 2 live); claude-e: not logged in: Not logged in · Please run /login; checked again within 30 minutes; claude-f: placed on build-9; this executor is vishrog; claude-g: failed its smoke test: the model answered 429; it is tested again after 30 minutes; muse-a (muse runs on Lead only); ${lead} load 24 on 24 cores`;
     assert.ok(uncapped.length > 250, `the refusals alone run past the bound: ${uncapped.length}`);
     const { builders, line } = await throughLoop(run.error);
     assert.equal(builders.length, 1);
@@ -202,17 +202,18 @@ test(`${proof} — many distinct refusals stay one entry of at most 300 characte
     assert.ok(wait!.endsWith('…') && uncapped.startsWith(`${wait!.slice(0, -1)}; `), `the line keeps whole refusals in the dispatch's order until the bound, then an ellipsis: ${wait}`);
     assert.equal(wait, `claude-a, claude-b: login in use on ${lead}, not lent to build machines; claude-c: exhausted until 2030-01-01T05:00:00.000Z (You've hit your usage limit); claude-d: at its session limit (2 of 2 live)…`);
     for (const account of ['claude-a', 'claude-b', 'claude-c', 'claude-d']) assert.equal(line.text.split(account).length - 1, 1, `${account} is named once: ${line.text}`);
-    for (const account of ['claude-e', 'claude-f', 'claude-g', 'agy-a']) assert.equal(line.text.includes(account), false, `${account} is cut whole, never named in half: ${line.text}`);
+    for (const account of ['claude-e', 'claude-f', 'claude-g', 'muse-a']) assert.equal(line.text.includes(account), false, `${account} is cut whole, never named in half: ${line.text}`);
   } finally { await yard.close(); }
 });
 
 test(`${proof} — a Claude runtime refused on load alone, after the login home passed an earlier account over, names that account with it`, async () => {
-  // claude-b is unready on both build machines, so the Claude runtime itself ends in a load wait; claude-a's 409 was collected before it.
+  // claude-b is unready on both build machines, so the Claude runtime itself ends in a load wait; claude-a's 409 was collected before it,
+  // and the Lead-only muse-a tried after it keeps claude-b's own machine lines in the wait (GY-5493).
   const yard = await fixture(['claude-a', 'claude-b'], [], { launchChecks: ['launch-check claude-a pass', 'launch-check claude-b fail its home is not writable'], lent: ['claude-b'] });
   try {
     const run = await yard.launch({ load: 24, cores: 24 });
     assert.equal(run.claims, 0, 'no account reaches the claim');
-    assert.equal(loadRefusal(run.error), `claude-a: login in use on ${lead}, not lent to build machines; ${busy} unready (claude-b); ${idle} unready (claude-b); ${lead} load 24 on 24 cores`, String(run.error));
+    assert.equal(loadRefusal(run.error), `claude-a: login in use on ${lead}, not lent to build machines; muse-a (muse runs on Lead only); ${busy} unready (claude-b); ${idle} unready (claude-b); ${lead} load 24 on 24 cores`, String(run.error));
     const { line } = await throughLoop(run.error);
     assert.equal(line?.text, `No machine has load headroom for a new Builder: ${loadRefusal(run.error)}`);
   } finally { await yard.close(); }
@@ -223,7 +224,7 @@ let planeUrl = '';
 useTestStore('builders-line-refusals', { credentials: [{ id: 'admin-1', role: 'admin', token: 'admin-1-token' }, { id: 'loop', role: 'coordinator', token: 'loop-token' }] }, ctx => { planeUrl = ctx.url; });
 
 test(`${proof} — the loop's poll carries the newest load wait to /api/status for the Overview, and it clears once no launch waits`, async () => {
-  const detail = `claude-a, claude-b: login in use on ${lead}, not lent to build machines; agy-a (agy runs on Lead only); ${lead} load 24 on 24 cores`;
+  const detail = `claude-a, claude-b: login in use on ${lead}, not lent to build machines; muse-a (muse runs on Lead only); ${lead} load 24 on 24 cores`;
   // The loop's own records: the newest dispatch waiting for load headroom is the one its poll names, never a slot wait or a newer failure.
   const actions = {
     older: daemonActionFixture({ kind: 'dispatch', work: 'GY-7', state: 'waiting', detail: `Dispatch of GY-7 ${loadWaitPhrase}: busy load 8 on 8 cores; ${lead} load 24 on 24 cores`, at: '2030-01-01T11:00:00.000Z' }),

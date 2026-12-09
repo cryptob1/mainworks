@@ -14,7 +14,7 @@ import { composeLeftovers, composeProjectPrefix } from '../src/compose-preview.j
 test('Compose bound E2E uses trusted orchestration and private-root case commands with no host mounts', { timeout: 120_000 }, async () => {
   // Nested candidate tests have no engine. The real stack runs at the trusted
   // orchestration boundary; here assert that candidate tests cannot become it.
-  if (existsSync('/etc/graphyard-trial')) {
+  if (existsSync('/etc/mainworks-trial')) {
     assert.equal(existsSync('/var/run/docker.sock'), false);
     assert.throws(() => execFileSync('docker', ['info'], { stdio: 'ignore' }), /ENOENT/);
     return;
@@ -34,7 +34,7 @@ test('Compose bound E2E uses trusted orchestration and private-root case command
   await writeFile(join(worktree, 'serve.mjs'), `import http from 'node:http'; import fs from 'node:fs';
 http.createServer((req, res) => { res.setHeader('Content-Type', 'application/json'); if (fs.readFileSync('/nested/config', 'utf8') !== 'fixture config') throw new Error('config missing'); if (fs.readFileSync('/run/secrets/fixture', 'utf8') !== fs.readFileSync('/nested/content/body.json', 'utf8')) throw new Error('secret missing'); res.end(fs.readFileSync('/nested/content/body.json')); }).listen(8080, '0.0.0.0');`);
   await writeFile(join(worktree, 'compose.json'), compose());
-  await writeFile(join(worktree, 'graphyard.json'), JSON.stringify({ delivery: {
+  await writeFile(join(worktree, 'mainworks.json'), JSON.stringify({ delivery: {
     mode: 'local', applications: [{ id: 'api', kind: 'compose', file: 'compose.json', service: 'api', port: 8080 }], cases: { 'compose-bound': 'api' },
   } }));
   await writeFile(join(worktree, 'e2e/cases/compose-bound.json'), JSON.stringify({

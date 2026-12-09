@@ -5,23 +5,24 @@ import type { AskView } from '../../src/architecture/rulings';
 import { layoutArchitecture, type ArchitectureLayout } from '../../src/architecture/layout';
 import type { Work } from '../../src/model';
 import type { Overlays } from '../../src/architecture/overlays';
-import { relandHolds, shippedCounts } from '../../src/model/board';
+import { relandHolds } from '../../src/model/board';
 import HoldReason from '../components/hold-reason';
 import { poll } from '../poll';
-import { DEFAULT_MAP_PREFERENCE, MAP_THEMES, keepsMapLook, mapPreferenceSchema, type MapPreference, type MapTheme, type MapView } from '../../src/model/map-preferences';
+import { DEFAULT_MAP_PREFERENCE, MAP_THEMES, keepsMapLook, type MapPreference, type MapTheme, type MapView } from '../../src/model/map-preferences';
+import { mapPreferenceSchema } from '../../src/model-boundary/map-preferences';
 import type { Dashboard } from './dashboard';
 import { EmptyState, MoreDetails, PageHeader } from '../components/page-layout';
 import {
-  FACTORY_ID, LINE_STATIONS as lineStations, buildTown, knowledgeFingerprint, navigationFor, webglAvailable,
-  type LineStation, type MapSelection, type MapZoom, type SceneProps, type StationCounts, type Town,
+  FACTORY_ID, LINE_STATIONS as lineStations, buildTown, knowledgeFingerprint, navigationFor, roadShown, selectedKey, webglAvailable,
+  type MapSelection, type MapZoom, type SceneProps, type StationCounts, type Town,
 } from './map-town';
 import { mapTheme, mapThemeStyle, type MapThemeTokens } from './map-themes';
 import MapScene2D from './map-2d';
 import { GateAlarm, LiveLayer } from './map-parts';
+import { buildingForItem, lineCounts, mapEmptyMessage, mapFocus, mapHash, mapHeaderLabel, mapReadErrorDetail, mapRetryLabel, noHolds, shortRev } from './map-labels';
 import { gateAlarm, isNight, mergeArrival, stuckTags, traceItem, traceLine, traceSteps, type GateCheck, type MergeTrain, type TraceStep } from './map-live';
 
 export { lineStations };
-export type { LineStation };
 
 type Scene3DProps = SceneProps & { seed?: string; insetRight?: number; theme: MapThemeTokens; onUnavailable?(): void };
 
@@ -49,79 +50,6 @@ export type ArchitectureReply = {
   emptyReason?: string | null;
 };
 
-/** Map destination hash: `#map`, `#map/lobby`, `#map/building/<id>`, `#map/district/<id>`. */
-export function mapFocus(hash = typeof location !== 'undefined' ? location.hash : '#map'): { zoom: MapZoom; selection: MapSelection } {
-  const rest = hash.replace(/^#map\/?/, '');
-  if (!rest) return { zoom: { kind: 'campus' }, selection: null };
-  if (rest === 'lobby') return { zoom: { kind: 'campus' }, selection: { kind: 'factory' } };
-  const cut = rest.indexOf('/');
-  const kind = cut < 0 ? rest : rest.slice(0, cut);
-  const id = cut < 0 ? '' : decodeURIComponent(rest.slice(cut + 1));
-  if (kind === 'building' && id) return { zoom: { kind: 'campus' }, selection: { kind: 'building', id } };
-  if (kind === 'district' && id) return { zoom: { kind: 'district', id }, selection: null };
-  return { zoom: { kind: 'campus' }, selection: null };
-}
-
-export function mapHash(zoom: MapZoom, selection: MapSelection): string {
-  if (selection?.kind === 'factory') return '#map/lobby';
-  if (selection?.kind === 'building') return `#map/building/${encodeURIComponent(selection.id)}`;
-  if (zoom.kind === 'district') return `#map/district/${encodeURIComponent(zoom.id)}`;
-  return '#map';
-}
-
-/** Which knowledge base building a work item lands on, else the lobby (factory). */
-export function buildingForItem(item: Work, knowledge: Knowledge | null): string | null {
-  if (!knowledge) return null;
-  const paths = [...(item.observation?.files ?? []), ...(item.plannedFiles ?? [])];
-  if (!paths.length) return null;
-  const internals = knowledge.components.filter(component => component.kind !== 'external');
-  let best: { id: string; score: number } | null = null;
-  for (const component of internals) {
-    const score = paths.filter(path => component.modules.includes(path) || (component.rule !== 'root-modules' && component.paths.some(root => path.startsWith(`${root}/`)))).length;
-    if (score && (!best || score > best.score)) best = { id: component.id, score };
-  }
-  return best?.id ?? null;
-}
-
-/** The line's stations, and GY-5459 the items held behind a reverted dependency: off the line at no station until that merge lands again. */
-export type LineCounts = Record<LineStation, Work[]> & { held: Work[] };
-const noHolds: ReadonlyMap<string, string> = new Map();
-
-/**
- * Items at each factory station, from the Work page's snapshot: open stages by stage; merged items
- * waiting to go live sit at Gate, and the week's merges the live commit carries are Live. GY-5459:
- * an item the board holds behind a reverted dependency (`held`, by item id) counts as held, at no station.
- */
-export function lineCounts(work: Work[], live: { commit?: unknown; waiting?: unknown } | null | undefined, now: number, held: ReadonlyMap<string, string> = noHolds): LineCounts {
-  const { shipped, waiting } = shippedCounts(work, live, now);
-  const at = (...stages: Work['stage'][]) => work.filter(item => stages.includes(item.stage) && !held.has(item.id));
-  return { Ready: at('ready'), Build: at('build'), Review: at('review'), Merge: at('test', 'acceptance', 'merge'), Gate: waiting, Live: shipped, held: work.filter(item => held.has(item.id)) };
-}
-
-function shortRev(sha: string) {
-  return sha.slice(0, 12);
-}
-
-/** Plain-word header line for what the map shows and whether an update is pending; revision ids live under Details. */
-export function mapHeaderLabel(reply: Pick<ArchitectureReply, 'shown' | 'pending' | 'rolledBackFrom'> & { served?: string | null; knowledge?: Knowledge | null; progress?: ArchitectureProgress | null }): string {
-  if (!reply.shown) return reply.progress ? mapProgressLabel(reply.progress) : '';
-  const state = reply.progress
-    ? mapProgressLabel(reply.progress)
-    : reply.pending
-      ? 'Update pending · showing previous revision'
-      : reply.rolledBackFrom
-        ? 'Rolled back · showing earlier revision'
-        : reply.served
-          ? 'Live revision'
-          : 'Main branch';
-  if (!reply.knowledge) return state;
-  const internals = reply.knowledge.components.filter(component => component.kind !== 'external');
-  const districts = new Set(internals.map(component => component.district)).size;
-  return `${state} · ${districts} district${districts === 1 ? '' : 's'} · ${internals.length} building${internals.length === 1 ? '' : 's'}`;
-}
-
-const MAX_READ_ERROR_DETAIL = 240;
-
 /** GY-5166: how long a Map read waits before the header says the control plane has not answered, and how long before it is given up as failed. */
 const mapReadSlowMs = 10_000, mapReadGiveUpMs = 60_000;
 /** Plain header line while the Map's read has waited past `mapReadSlowMs` and nothing is drawn yet; it keeps the 'Reading…' the goal review's capture waits past. */
@@ -140,38 +68,6 @@ async function mapRead<T>(api: Dashboard['api'], path: string, waiting: (value: 
     if (controller.signal.aborted) throw new Error(`no answer in ${mapReadGiveUpMs / 1000} seconds`);
     throw error;
   } finally { clearTimeout(slow); clearTimeout(giveUp); waiting(false); }
-}
-
-/** Plain build-progress line while the loop is reading the repository across passes. */
-export function mapProgressLabel(progress: ArchitectureProgress): string {
-  if (progress.blobs <= 0) return 'Building map…';
-  const pct = Math.min(100, Math.round((progress.read / progress.blobs) * 100));
-  return `Building map · ${progress.read} of ${progress.blobs} files (${pct}%)`;
-}
-
-/** Plain next-retry line for a failed knowledge build. */
-export function mapRetryLabel(nextRetryAt: string | null | undefined, now = Date.now()): string {
-  if (!nextRetryAt) return 'Retries on the next loop pass.';
-  const target = Date.parse(nextRetryAt);
-  if (!Number.isFinite(target)) return 'Retries on the next loop pass.';
-  const utc = new Date(target).toISOString().slice(11, 19);
-  const seconds = Math.max(0, Math.round((target - now) / 1000));
-  if (seconds > 0 && seconds < 3600) return `Next retry in ${seconds}s (${utc} UTC).`;
-  return `Next retry at ${utc} UTC.`;
-}
-
-/** Plain empty-state explanation when no knowledge base exists for the repository yet. */
-export function mapEmptyMessage(reply: Pick<ArchitectureReply, 'emptyReason' | 'readError'>): string {
-  if (reply.readError) return 'Could not read the main branch — check that main exists and the loop can fetch it.';
-  if (reply.emptyReason) return reply.emptyReason;
-  return 'The map appears here once the main branch has been read.';
-}
-
-/** Shortened raw read error for the collapsed Details disclosure, or null when none. */
-export function mapReadErrorDetail(reply: Pick<ArchitectureReply, 'readError'>): string | null {
-  const raw = reply.readError?.trim();
-  if (!raw) return null;
-  return raw.length > MAX_READ_ERROR_DETAIL ? `${raw.slice(0, MAX_READ_ERROR_DETAIL - 1)}…` : raw;
 }
 
 /** A list over five rows shows five and a count that expands. */
@@ -517,7 +413,7 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
       : <MapScene2D town={town} knowledge={knowledge} figures={figures} stuck={stuck} zoom={zoom} selection={selection} waiting={waitingItems.length} stations={stations} lineTotal={lineTotal}
         sizeClasses={sizeClasses} focus={focus} cameraMark={cameraMark} minimap={minimap} insetRight={wide && panel ? CARD_WIDTH : 0} onNavigate={go} motion={motion}/>}
     <LiveLayer train={train} alarm={alarm} night={night} motion={motion} insetRight={wide && panel ? CARD_WIDTH : 0} alarmElsewhere={wide}/>
-    <Minimap town={town} selection={selection} cameraMark={cameraMark} minimap={minimap} onPick={go}/>
+    <Minimap town={town} zoom={zoom} selection={selection} cameraMark={cameraMark} minimap={minimap} onPick={go}/>
   </div>;
 
   return <div className="map-page" data-map-page data-theme={theme} data-motion={motion ? 'on' : 'off'} style={mapThemeStyle(theme)}>
@@ -581,7 +477,7 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
 }
 
 /** The whole base at a glance, bottom left: its lots and buildings, what is selected, and where the camera looks. A click flies to the nearest thing. The scenes read its box, so the base and its labels keep clear of it. */
-function Minimap({ town, selection, cameraMark, minimap, onPick }: { town: Town; selection: MapSelection; cameraMark: { current: SVGGElement | null }; minimap: { current: SVGSVGElement | null }; onPick(zoom: MapZoom, selection: MapSelection): void }) {
+function Minimap({ town, zoom, selection, cameraMark, minimap, onPick }: { town: Town; zoom: MapZoom; selection: MapSelection; cameraMark: { current: SVGGElement | null }; minimap: { current: SVGSVGElement | null }; onPick(zoom: MapZoom, selection: MapSelection): void }) {
   const bounds = town.bounds, width = Math.max(1, bounds.maxX - bounds.minX), depth = Math.max(1, bounds.maxZ - bounds.minZ);
   const selected = selection?.kind === 'building' ? selection.id : selection?.kind === 'block' ? `block:${selection.id}` : selection?.kind === 'factory' ? FACTORY_ID : selection?.kind === 'yard' ? 'yard' : null;
   const lots = new Map(town.districts.map(lot => [lot.id, lot]));
@@ -596,7 +492,7 @@ function Minimap({ town, selection, cameraMark, minimap, onPick }: { town: Town;
   };
   return <svg ref={minimap} className="map-minimap" data-map-minimap viewBox={`${bounds.minX} ${bounds.minZ} ${width} ${depth}`} role="img" aria-label="Minimap of the base" onClick={click}>
     <rect x={bounds.minX} y={bounds.minZ} width={width} height={depth} className="map-mini-ground"/>
-    {town.roads.filter(road => road.primary).map(road => <line key={`${road.from}->${road.to}`} className="map-mini-road" x1={road.x.from} y1={road.z.from} x2={road.x.to} y2={road.z.to}/>)}
+    {town.roads.filter(road => roadShown(road, [selectedKey(selection, zoom)])).map(road => <line key={`${road.from}->${road.to}`} className="map-mini-road" x1={road.x.from} y1={road.z.from} x2={road.x.to} y2={road.z.to}/>)}
     {town.districts.map(lot => <rect key={lot.id} data-minimap-lot={lot.id} className="map-mini-lot" x={lot.x - lot.half} y={lot.z - lot.halfDepth} width={lot.half * 2} height={lot.halfDepth * 2} style={{ '--lot': lot.colour } as CSSProperties}/>)}
     {town.buildings.map(entry => <rect key={entry.id} data-minimap-building={entry.id} className={entry.id === selected ? 'map-mini-building selected' : 'map-mini-building'}
       fill={lots.get(entry.district)!.colour} x={entry.x - entry.size.width / 2} y={entry.z - entry.size.depth / 2} width={entry.size.width} height={entry.size.depth}/>)}

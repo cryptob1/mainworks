@@ -17,8 +17,8 @@ let hosts: ShardHostsFixture, restoreEnv: (() => void) | undefined;
 before(async () => {
   hosts = await shardHosts('host-sessions-raises-shared-total', ['shared-box']);
   restoreEnv = patchEnv({ PATH: `${hosts.bin}:${process.env.PATH}` });
-  await mkdir(join(hosts.home('shared-box'), '.graphyard'), { recursive: true });
-  await writeFile(join(hosts.home('shared-box'), '.graphyard', 'shares.json'), JSON.stringify({
+  await mkdir(join(hosts.home('shared-box'), '.mainworks'), { recursive: true });
+  await writeFile(join(hosts.home('shared-box'), '.mainworks', 'shares.json'), JSON.stringify({
     totals: { shards: 22, containers: 12, sessions: 4 }, owner: { shards: 12, containers: 6, sessions: 2 }, default: { shards: 10, containers: 6, sessions: 2 }, installs: {},
   }));
 });
@@ -43,7 +43,7 @@ test(`${proof} — host sessions 8 lets placement admit a fifth Builder under th
   assert.equal(await remoteSessionHost('codex', fourRunning, withLoad('30.00'), file, { considered: loaded }), null, 'a host over its cores still refuses');
   assert.match(loaded.join('; '), /load/);
 
-  const shares = JSON.parse(await readFile(join(hosts.home('shared-box'), '.graphyard', 'shares.json'), 'utf8'));
+  const shares = JSON.parse(await readFile(join(hosts.home('shared-box'), '.mainworks', 'shares.json'), 'utf8'));
   assert.equal(shares.totals.sessions, 8, 'the helper wrote the new total into shares.json');
   assert.equal(shares.totals.shards, 22, 'the other totals stay');
 });

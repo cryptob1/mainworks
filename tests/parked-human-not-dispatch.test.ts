@@ -65,7 +65,7 @@ test(`${proof} — a parked item waits on its request, holds no slot, is listed 
 
   // AC-2: concurrency 2; A and B are held off the pipeline, so C is released and launched.
   const directory = await temporaryDirectory('parked-human-not-dispatch');
-  const config: MasterConfig = loopConfig({ repository: 'owner/parked', credentialFile: join(directory, 'coordinator.token'), cliPath: '/bin/graphyard', hostId: 'parked-host', masterAgentName: 'master', workers: [profile('one', 'worker-a'), profile('two', 'worker-b')] });
+  const config: MasterConfig = loopConfig({ repository: 'owner/parked', credentialFile: join(directory, 'coordinator.token'), cliPath: '/bin/mainworks', hostId: 'parked-host', masterAgentName: 'master', workers: [profile('one', 'worker-a'), profile('two', 'worker-b')] });
   const state = emptyDaemonState(config);
   let agents: HerdrAgent[] = [];
   const released: string[] = [], launched: string[] = [];

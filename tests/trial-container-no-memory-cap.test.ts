@@ -26,7 +26,7 @@ import { dockerCreates, fixtureShim, killTrees, liveModernVerbs, liveOldestVerbs
 const unitProof = 'unit:trial-container-no-memory-flag';
 const integrationProof = 'integration:trial-uses-machine-memory-without-cap';
 const target = 'gy-compute@box';
-const warmImage = `graphyard-warm:${'c'.repeat(12)}-none-${'d'.repeat(12)}`;
+const warmImage = `mainworks-warm:${'c'.repeat(12)}-none-${'d'.repeat(12)}`;
 
 let hosts: ShardHostsFixture, repo: { root: string; sha: string }, hostsFile: string;
 const children = new Set<ReturnType<typeof spawn>>();

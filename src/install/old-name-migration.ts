@@ -3,36 +3,38 @@
 // upgrade needs no owner action, and never before the new build has passed its health check (GY-5299).
 // Each resource is found by its old name and moved or reused once; where nothing old exists it does nothing, so a second run changes nothing.
 //
-// - Config and credentials directory ~/.config/graphyard and each checkout's .graphyard state
+// - Config and credentials directory ~/.config/<old name> and each checkout's .<old name> state
 //   directory: renamed (modes kept, so credentials stay 0600), with the old name left as a symlink
 //   so an absolute path recorded before the move still resolves.
-// - Systemd user units the install wrote (graphyard-master*, graphyard-deploy*, graphyard-local-*):
+// - Systemd user units the install wrote (<old name>-master*, -deploy*, -local-*):
 //   renamed and, after every other file is rewritten, enabled and started under the new name, the old one stopped; every unit's text is
 //   rewritten to the new paths, the mainworks command and MAINWORKS_ variables. units.json follows.
-// - Shims and scripts that invoke the old command (~/.local/bin/graphyard, cli-path, the cliPath of
+// - Shims and scripts that invoke the old command (~/.local/bin/<old name>, cli-path, the cliPath of
 //   connection.json and master.json): rewritten to the mainworks command; the old shim becomes a link to it.
-// - Images: each graphyard-* image is tagged mainworks-*; the trial image also gets the new trial
+// - Images: each <old name>-* image is tagged mainworks-*; the trial image also gets the new trial
 //   paths (/etc/mainworks-trial, /opt/mainworks-*) as links to the old ones it holds.
 // - The loaded AppArmor trial profile: written and loaded under the new name beside the old one.
 // - Compose project, data volume and database: kept as they are (renaming a Postgres volume loses
 //   nothing only if nothing moves), recorded in the install's reused-names.json for the rename.
 // - Env vars: units' Environment lines take MAINWORKS_; the install's env files and the owner's shell
-//   keep GRAPHYARD_ ones, which setting() reads as the MAINWORKS_ ones.
+//   keep the old variables, which setting() reads as the MAINWORKS_ ones.
 import { constants } from 'node:fs';
 import { access, chmod, lstat, readdir, readFile, rename, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { foreignUnitText, userUnitDirectory } from './units.js';
-import { localTransport, type Transport } from './transport.js';
+import { localTransport, type CommandResult, type Transport } from './transport.js';
 import { setting } from '../setting.js';
 import { canonical, temporaryDirectories, underTestRunner } from '../runtime-environment.js';
+// GY-5025: the old name is spelled in one module alone (bin/legacy-names.mjs); the values here are what they were.
+import { legacyName as OLD, legacyPrefix } from '../../bin/legacy-names.mjs';
 
-const OLD = 'graphyard', NEW = 'mainworks';
+const NEW = 'mainworks';
 const trialImage = { old: `${OLD}-trial:local`, new: `${NEW}-trial:local` };
 
 export interface OldNameMigrationOptions {
   home?: string;
-  /** The install's coordinator checkout, whose .graphyard state directory and loop units move. */
+  /** The install's coordinator checkout, whose old-named state directory and loop units move. */
   root?: string | null;
   env?: NodeJS.ProcessEnv;
   transport?: Transport;
@@ -80,9 +82,9 @@ async function rewritePaths(text: string) {
   return result;
 }
 
-/** A unit's text under the new names: its paths and command, and GRAPHYARD_ variables on Environment lines. */
+/** A unit's text under the new names: its paths and command, and the old variables on Environment lines. */
 async function rewriteUnit(text: string) {
-  return (await rewritePaths(text)).replace(/^Environment=.*$/gm, line => line.replace(/\bGRAPHYARD_(?=[A-Z0-9_]*=)/g, 'MAINWORKS_'));
+  return (await rewritePaths(text)).replace(/^Environment=.*$/gm, line => line.replace(new RegExp(`\\b${legacyPrefix}_(?=[A-Z0-9_]*=)`, 'g'), 'MAINWORKS_'));
 }
 
 async function rewriteFile(path: string, rewrite: (text: string) => Promise<string>, changes: string[]) {
@@ -109,7 +111,7 @@ async function moveUnits(root: string | null, home: string, unitDirectory: strin
     const renamed = name.replace(`${OLD}-`, `${NEW}-`);
     // Only the units whose new name the code derives: this checkout's loop and deploy units, and the
     // local control plane (named from the config home, which moves host-wide). Others keep their names.
-    const ours = /^graphyard-local-/.test(name) || (/^graphyard-(master|deploy)/.test(name) && root !== null && foreignUnitText(text, root, home) === null);
+    const ours = name.startsWith(`${OLD}-local-`) || (new RegExp(`^${OLD}-(master|deploy)`).test(name) && root !== null && foreignUnitText(text, root, home) === null);
     if (!ours) { await rewriteFile(path, rewriteUnit, changes); continue; }
     const enabled = (await systemctl('is-enabled', name)).stdout.trim() === 'enabled';
     const active = (await systemctl('is-active', name)).stdout.trim() === 'active';
@@ -127,7 +129,7 @@ async function moveUnits(root: string | null, home: string, unitDirectory: strin
       await writeFile(record, `${JSON.stringify({ ...units, master }, null, 2)}\n`, { mode: 0o600 });
       changes.push(`rewrote ${record}`);
     } else if (!units) {
-      // An install from before units.json ran the alias graphyard-master.service: record its new name.
+      // An install from before units.json ran the alias <old name>-master.service: record its new name.
       const legacy = moved.find(unit => unit.old === `${OLD}-master.service`);
       if (legacy) { await writeFile(record, JSON.stringify({ version: 1, slug: null, master: legacy.new, alias: true }, null, 2), { mode: 0o600 }); changes.push(`wrote ${record}`); }
     }
@@ -179,6 +181,18 @@ async function migrateImages(transport: Transport, changes: string[]) {
     if (images.has(renamed)) continue;
     if ((await docker(['tag', image, renamed])).code === 0) changes.push(`tagged ${image} as ${renamed}`);
   }
+  return migrateTrialImage(transport, changes, listed);
+}
+
+/**
+ * GY-5025: the trial image as the renamed release runs it, for the install's image provisioning as well:
+ * the new tag, holding the trial paths under their new names too. False when Docker has not answered.
+ */
+export async function migrateTrialImage(transport: Transport, changes: string[], listing?: CommandResult | Promise<CommandResult>): Promise<boolean> {
+  const docker = (args: string[], input?: string) => transport.exec('docker', args, { allowFailure: true, timeout: 600_000, ...(input === undefined ? {} : { input }) });
+  const listed = await (listing ?? transport.exec('docker', ['image', 'ls', '--format', '{{.Repository}}:{{.Tag}}'], { allowFailure: true, timeout: 600_000 }));
+  if (listed.code !== 0) return false;
+  const images = new Set(listed.stdout.split('\n').map(line => line.trim()).filter(line => line && !line.endsWith(':<none>')));
   // The trial image: the new tag, holding the trial paths under their new names too.
   const base = images.has(trialImage.new) ? trialImage.new : images.has(trialImage.old) ? trialImage.old : null;
   if (!base) return true;
@@ -221,7 +235,7 @@ async function recordReusedNames(installDir: string, changes: string[]) {
   const database = /^POSTGRES_DB=(\S+)$/m.exec(await readFile(join(installDir, 'compose', 'db.env'), 'utf8').catch(() => ''))?.[1]
     ?? (await isDirectory(join(installDir, 'postgres')) ? OLD : null);
   if (!project && !database) return;
-  const reused = { composeProject: project, dataVolume: project && /^\s+graphyard-data:/m.test(compose) ? `${project}_${OLD}-data` : null, database };
+  const reused = { composeProject: project, dataVolume: project && new RegExp(`^\\s+${OLD}-data:`, 'm').test(compose) ? `${project}_${OLD}-data` : null, database };
   await writeFile(record, `${JSON.stringify(reused, null, 2)}\n`, { mode: 0o600 });
   changes.push(`kept ${[project && `compose project ${project}`, database && `database ${database}`].filter(Boolean).join(' and ')} (${record})`);
 }

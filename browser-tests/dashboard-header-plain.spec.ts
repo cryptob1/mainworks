@@ -36,6 +36,8 @@ import { forgetFlow } from '../src/server/flow';
 // GY-5426: the pill leads with goal velocity and the reactive share, read from the real /api/flow, with agents, checks and
 // today's merges in its fold. A real goal merge mid-view updates it without a reload; when the flow read then fails, the
 // pill keeps the last value with its age.
+// GY-5518: this spec asserts relative text ("0 min ago"), so it reads no clock of its own: the wall-clock audit in
+// tests/browser-burst-cause-pinned.test.ts flags a spec that does. The batch gate starts by the plane's own database clock.
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } }).trim();
 const principalId = 'owner-principal-7';
@@ -43,7 +45,7 @@ const shots = 'test-results/screenshots/dashboard-header-plain';
 /** A bearer a credential file may hold: the loop reads none under 32 characters. */
 const bearer = (name: string) => `${name}-${'t'.repeat(32)}`;
 
-/** A managed repository with no deploy, whose batch gate is running on main's commit. */
+/** A managed repository with no deploy; its plane starts the batch gate running on main's commit. */
 async function repository(files: Record<string, string> = {}) {
   const root = await temporaryDirectory('header-plain');
   git(root, 'init', '-q', '-b', 'main');
@@ -51,17 +53,18 @@ async function repository(files: Record<string, string> = {}) {
   for (const [path, content] of Object.entries(files)) await writeFile(join(root, path), content);
   git(root, 'add', '.');
   git(root, 'commit', '-q', '-m', 'start');
-  const commit = git(root, 'rev-parse', 'HEAD');
-  await writeGateRecord(gateRecordPath(root), { ...bootstrapGate('fixture/shop', commit), inFlight: { tip: commit, startedAt: new Date().toISOString(), step: 'trial' } });
   return root;
 }
 
 async function plane(context: BrowserContext, root: string, extra: { id: string; role: 'coordinator'; sessionKind: 'ai'; token: string }[] = []) {
   const restoreRoot = pointRepositoryRoot(root);
-  const { url, engine, close } = await openLivePlane(context, `header_plain_${Date.now()}`, {
+  const { url, engine, store, close } = await openLivePlane(context, 'header_plain', {
     gitRunner: gitRunnerFor(root),
     principals: [{ id: principalId, displayName: 'Avery', role: 'admin', sessionKind: 'human', token: 'test-human-owner' }, ...extra],
   });
+  // The batch gate on main started now by the plane's own database clock, the clock the status route judges it by.
+  const commit = git(root, 'rev-parse', 'HEAD'), startedAt = ((await store.pool.query('SELECT clock_timestamp() AS now')).rows[0].now as Date).toISOString();
+  await writeGateRecord(gateRecordPath(root), { ...bootstrapGate('fixture/shop', commit), inFlight: { tip: commit, startedAt, step: 'trial' } });
   return { url, engine, close: async () => { await close(); restoreRoot(); } };
 }
 
@@ -243,10 +246,10 @@ for (const width of [1280, 390]) {
     test.setTimeout(120_000);
     await page.setViewportSize({ width, height: 900 });
     // The checkout's declaration says how a head is served for an e2e proof, as a real one does: a fault filed carries one.
-    const root = await repository({ 'graphyard.json': JSON.stringify({ e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } }) });
+    const root = await repository({ 'mainworks.json': JSON.stringify({ e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } }) });
     // Mainworks's own install: this project's reporter identity there (what `master peer issue` mints), and a viewer whose
     // token Mainworks refuses when a filing comes with it.
-    const mainworks = await startPlane(`header_plain_mainworks_${Date.now()}`, { repository: 'cryptob1/graphyard', principals: [
+    const mainworks = await startPlane('header_plain_mainworks', { repository: 'cryptob1/mainworks', principals: [
       { id: 'mainworks-loop', role: 'coordinator', sessionKind: 'ai', token: bearer('mainworks-loop') },
       { id: 'fixture-shop', role: 'reporter', token: bearer('reporter') },
       { id: 'viewer', role: 'reader', sessionKind: 'human', token: bearer('viewer') },

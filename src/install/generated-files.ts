@@ -5,16 +5,16 @@ import { parseGeneratedFiles } from '../generated-files.js';
 import { parseGeneratedManifest } from '../sync.js';
 
 /**
- * The generated-files deployment variable every installer sets beside GRAPHYARD_PRINCIPALS, next
+ * The generated-files deployment variable every installer sets beside MAINWORKS_PRINCIPALS, next
  * to the capacity limits: the comma-separated exact repository-relative paths the managed
  * repository's generated-file manifest declares, derived from that manifest by every installer.
  */
-export const generatedFilesVariable = 'GRAPHYARD_GENERATED_FILES' as const;
+export const generatedFilesVariable = 'MAINWORKS_GENERATED_FILES' as const;
 
 /** The repository script that declares the manifest; a repository without it declares none. */
 export const generatedManifestScript = 'scripts/check-docs.mjs';
 
-/** What an installer writes beside GRAPHYARD_PRINCIPALS for one repository's manifest. */
+/** What an installer writes beside MAINWORKS_PRINCIPALS for one repository's manifest. */
 export interface GeneratedFilesAssignment { variable: typeof generatedFilesVariable; files: string[]; value: string; line: string }
 
 // The manifest is repository code, so it runs with a bound: a script that hangs must not hang

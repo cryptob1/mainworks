@@ -18,7 +18,7 @@ test('integration:review-cause-fixed-at-source — complete refuses a head that 
   git('update-ref', 'refs/remotes/origin/main', 'HEAD');
 
   // GY-3925's finding: the keywords check deleted from tests/readme-commands-and-links-resolve.test.ts.
-  git('checkout', '-qb', 'graphyard/gy-1-1');
+  git('checkout', '-qb', 'mainworks/gy-1-1');
   await file([]); git('commit', '-qam', 'GY-1: shorten the readme test');
   const work = { key: 'GY-1', type: 'chore', criteria: [] };
   await assert.rejects(completePreflight(root, work, git('rev-parse', 'HEAD')), (error: Error) => {

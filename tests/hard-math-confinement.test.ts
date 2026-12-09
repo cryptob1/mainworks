@@ -121,7 +121,7 @@ else throw new Error('Unexpected fixture CLI call: ' + command);
   const config = await loadMasterConfig(root);
   config.confinement = { maskPaths: [install, oracle, source] };
   config.run.reviewerProfile = 'reviewer';
-  await writeFile(join(root, '.graphyard/master.json'), JSON.stringify(config));
+  await writeFile(join(root, '.mainworks/master.json'), JSON.stringify(config));
   const fleet = registryFixture(config.hostId!, ['pi'], ['worker', 'reviewer']);
   t.mock.method(globalThis, 'fetch', async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);

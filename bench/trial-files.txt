@@ -52,7 +52,7 @@ tests/freed-slot-priority.test.ts
 tests/gate-filing-repository-catalog.test.ts
 tests/gate-probe-file-timeout.test.ts
 tests/gate-releases-heavy-slot.test.ts
-tests/graphyard-e2e-serve.test.ts
+tests/mainworks-e2e-serve.test.ts
 tests/gy-1053-review-followups.test.ts
 tests/gy-1158-review-followups.test.ts
 tests/hard-math-enforcement.test.ts

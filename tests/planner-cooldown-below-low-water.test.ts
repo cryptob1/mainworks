@@ -40,7 +40,7 @@ function lastDraft(minutesAgo: number, overrides: Partial<Work> = {}): Work {
 
 async function makeConfig() {
   const directory = await temporaryDirectory('planner-cooldown-below-low-water');
-  await mkdir(join(directory, '.graphyard'), { recursive: true });
+  await mkdir(join(directory, '.mainworks'), { recursive: true });
   return plannerMasterConfig(directory, {
     repository: 'owner/planner-cooldown-below-low-water',
     workers: 4,

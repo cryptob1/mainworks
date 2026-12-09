@@ -76,8 +76,8 @@ export interface FleetSession {
 /** One refusal of a request; identical refusals of it after this one are counted in registry_refusal_repeats (GY-3095). */
 export interface FleetRefusal { at: string; role: string; host: string; work: string | null; by: string; reason: string; skipped: SessionSkip[] }
 
-/** Runtimes whose sessions can run on remote build machines (GY-3405, GY-4086); pi, muse and agy run on their Lead machine only today. */
-export const remoteRuntimeKinds: readonly string[] = ['claude', 'codex', 'opencode', 'cursor'];
+/** Runtimes whose sessions can run on remote build machines (GY-3405, GY-4086, GY-5493); any other kind runs on its Lead machine only. */
+export const remoteRuntimeKinds: readonly string[] = ['claude', 'codex', 'opencode', 'cursor', 'pi', 'agy'];
 /** GY-4086: the one machine that holds agent logins; other Lead machines borrow them per session over the tailnet. */
 export interface LoginHome {
   host: string;
@@ -123,7 +123,7 @@ export const registryLimits = { runtimes: 50, models: 100, accounts: 200 } as co
 export type SelectionRequest = z.infer<typeof selectionRequestSchema>;
 
 /** How an executor names itself on a read, so placement is judged for it (by header, so an older server ignores it). */
-export const executorHostHeader = 'X-Graphyard-Host';
+export const executorHostHeader = 'X-Mainworks-Host';
 export class RegistryError extends Error {}
 export const demandRegistry: (value: unknown, message: string) => asserts value = (value, message) => { if (!value) throw new RegistryError(message); };
 export const upsert = <T extends { name: string }>(list: T[], entry: T) => { const at = list.findIndex(item => item.name === entry.name); if (at < 0) list.push(entry); else list[at] = entry; };

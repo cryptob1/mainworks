@@ -26,7 +26,7 @@ import { loopConfig } from './helpers/loop-fixture.js';
 import { localRequest } from './helpers/local-request.js';
 import { api, apiOk } from './helpers/api.js';
 // @ts-expect-error Dependency-free worker entry point.
-import { pullOnce, transportRetries } from '../scripts/graphyard-pull.mjs';
+import { pullOnce, transportRetries } from '../scripts/mainworks-pull.mjs';
 import WorkDetails from '../web/pages/work-details.js';
 import { dashboard as baseDashboard } from './helpers/dashboard-fixture.js';
 // GY-3037: the fixtures here file items, and every item owes an e2e proof; they declare the serve one needs.
@@ -100,7 +100,7 @@ test('integration:typed-next-action — the control plane names one typed action
   assert.equal(item.nextAction, null, 'a live lease is not a second dispatch');
 
   // Submitted but never observed: the control plane must read the pull request before anything else.
-  item = await engine.execute(worker, 'workspace', item.id, { epoch: 1, host: 'machine-a', path: `/tmp/inverted/${item.id}`, branch: `graphyard/${item.key.toLowerCase()}-1` }, randomUUID());
+  item = await engine.execute(worker, 'workspace', item.id, { epoch: 1, host: 'machine-a', path: `/tmp/inverted/${item.id}`, branch: `mainworks/${item.key.toLowerCase()}-1` }, randomUUID());
   item = await engine.execute(worker, 'submit', item.id, { epoch: 1, pr: Number(item.key.slice(3)) }, randomUUID());
   assert.equal(item.nextAction!.kind, 'resync');
   assert.equal(inputs(item).pr, item.submission!.pr);
@@ -223,13 +223,13 @@ test('integration:typed-next-action — the control plane names one typed action
 
 /** A master configuration with one worker profile per worker, one reviewer profile and one independent producer profile. */
 const fleetConfig = loopConfig({
-  credentialFile: '/outside/master.token', cliPath: '/outside/graphyard.mjs',
+  credentialFile: '/outside/master.token', cliPath: '/outside/mainworks.mjs',
   githubAppId: 15368, hostId: 'host-1', masterAgentName: 'm', herdrWorkspace: 'wF',
   workers: [
     { name: 'claude-worker', principal: worker.id, agentName: 'work-claude', mode: 'launch', kind: 'claude', credentialFile: '/outside/worker.token', approvals: 'auto' },
     { name: 'cursor-worker', principal: otherWorker.id, agentName: 'work-cursor', mode: 'launch', kind: 'cursor', credentialFile: '/outside/worker-2.token', approvals: 'auto' },
   ],
-  reviewer: { appId: 4242, installationId: 99, slug: 'graphyard-reviewer', credentialFile: '/outside/reviewer.json', boundAt: '2026-09-01T00:00:00.000Z' },
+  reviewer: { appId: 4242, installationId: 99, slug: 'mainworks-reviewer', credentialFile: '/outside/reviewer.json', boundAt: '2026-09-01T00:00:00.000Z' },
   reviewers: [{ name: 'claude-reviewer', agentName: 'review-claude', kind: 'claude', approvals: 'auto' }],
   producers: [{ name: 'claude-producer', principal: producer.id, agentName: 'proof-claude', kind: 'claude', credentialFile: '/outside/producer.token', approvals: 'auto' }],
   run: { reviewerProfile: 'claude-reviewer' },
@@ -742,7 +742,7 @@ test('unit:board-api — unused reads return 404 and still require authenticatio
     '/api/validation/import/seal-authority', '/api/agent-registry/connect/hosts',
   ]) {
     assert.equal((await api(url, 'x'.repeat(32), path.slice(5))).status, 404, path);
-    assert.equal((await localRequest(url, path, { headers: { Host: 'graphyard.example' } })).status, 401, path);
+    assert.equal((await localRequest(url, path, { headers: { Host: 'mainworks.example' } })).status, 401, path);
   }
 });
 

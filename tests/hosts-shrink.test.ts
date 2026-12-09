@@ -55,7 +55,7 @@ test('unit:hosts-shrink — SSH commands for probe, helper update fallback, logi
           ? `shim ${'0'.repeat(64)}\nverbs ${okVerbs} update-shim:1\ncores 8\nload 0.5\nruns 0\nuser 1001 gy-compute\n`
           : `shim ${hostShimDigest}\nverbs ${okVerbs}\ncores 8\nload 0.5\nruns 0\nuser 1001 gy-compute\n`;
       }
-      if (cmd === 'sh' && args[0] === '-c' && args[1]?.includes('SetEnv=MAINWORKS_SIGNERS=/etc/ssh/graphyard_helper_signers')) {
+      if (cmd === 'sh' && args[0] === '-c' && args[1]?.includes('SetEnv=MAINWORKS_SIGNERS=/etc/ssh/mainworks_helper_signers')) {
         const err: any = new Error('KeyError: MAINWORKS_SIGNERS');
         err.stderr = "KeyError: 'MAINWORKS_SIGNERS'\n";
         err.status = 1;

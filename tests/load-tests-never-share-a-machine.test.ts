@@ -45,7 +45,7 @@ test(`${proof} — a trial with three load-marked files and two machines never r
   const { root, sha } = await shardRepository('load-placement-repo', files, {
     'scripts/tests.mjs': `import { readFileSync, appendFileSync } from 'node:fs';
 const at = name => process.argv[process.argv.indexOf(name) + 1];
-const machine = process.cwd().includes('/.graphyard/runs/') ? 'gy-compute@box-a' : 'local';
+const machine = process.cwd().includes('/.mainworks/runs/') ? 'gy-compute@box-a' : 'local';
 const list = readFileSync(at('--files-from'), 'utf8').split('\\n').filter(Boolean);
 const startedAt = Date.now();
 await new Promise(resolve => setTimeout(resolve, 250));
@@ -62,7 +62,7 @@ for (const file of list) appendFileSync(at('--durations'), JSON.stringify({ file
     return defaultChildRun(command, args, { ...options, env: { ...process.env, ...options?.env, PATH: `${hosts.bin}:${process.env.PATH}` } });
   };
 
-  await withEnv({ GRAPHYARD_TRIAL_IMAGE: image }, async () => {
+  await withEnv({ MAINWORKS_TRIAL_IMAGE: image }, async () => {
     const result = await runTrial(trialOptionsFixture({
       root, base: await temporaryDirectory('load-placement-base'), mergeSha: sha, changedFiles: files, timeoutMs: 90_000, cores: 4, run,
       remote: { hosts: ['gy-compute@box-a'], read: async () => [reading('local', 4, 0), reading('gy-compute@box-a', 4, 0)] },

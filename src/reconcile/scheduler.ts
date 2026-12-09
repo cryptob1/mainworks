@@ -25,7 +25,7 @@ const reconcileWrites = new WeakMap<Work, { delivered: true } | { ledger: { kind
  * interval stretched past a pass that ran longer than a third of it — `max(I, 3 × its duration)` —
  * so a full pass is never due again the moment it ends and full passes take at most about a
  * quarter of the server's time whatever the fleet grows to; the configured value stays the floor.
- * An interval of 0 — unreachable through `GRAPHYARD_RECONCILE_FULL_MS`, which clamps to
+ * An interval of 0 — unreachable through `MAINWORKS_RECONCILE_FULL_MS`, which clamps to
  * 2000..300000 — keeps the meaning the stress suites give it: the clock brings every pass.
  */
 export function fullEvaluationIntervalMs(engine: Engine) {
@@ -497,12 +497,12 @@ export async function reconcileItem(engine: Engine, db: PoolClient, work: Work, 
 async function writeReconciled(engine: Engine, db: PoolClient, work: Work, all: Work[], now: Date) {
   const write = reconcileWrites.get(work)!;
   reconcileWrites.delete(work);
-  if ('delivered' in write) { await save(db, work, 'graphyard', 'delivery.settled', now); return; }
+  if ('delivered' in write) { await save(db, work, 'mainworks', 'delivery.settled', now); return; }
   const { ledger } = write;
   await Promise.all([
-    ...ledger.map(entry => record(db, work, 'graphyard', entry.kind, { details: { ...entry.details, at: now.toISOString() } })),
+    ...ledger.map(entry => record(db, work, 'mainworks', entry.kind, { details: { ...entry.details, at: now.toISOString() } })),
     recordDispatch(db, work, now),
-    save(db, work, 'graphyard', 'reconciled', now, ledger.length ? { ledger: ledger.map(entry => entry.kind) } : undefined),
+    save(db, work, 'mainworks', 'reconciled', now, ledger.length ? { ledger: ledger.map(entry => entry.kind) } : undefined),
   ]);
   if (work.submission) await wakeJob(db, work.id);
 }

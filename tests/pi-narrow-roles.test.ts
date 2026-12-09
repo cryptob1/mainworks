@@ -39,7 +39,7 @@ async function installation(runtimes?: { producer?: 'herdr' | 'pi' }) {
   await writeFile(producerFile, producerToken, { mode: 0o600 });
   await saveProducerProfile(root, { name: 'producer-a', principal: 'proof-runner', agentName: 'produce-a', kind: 'codex', credentialFile: producerFile }, async () => ({ actor: { id: 'proof-runner', role: 'producer', proofs: ['unit:*', 'integration:*'] } }));
   const { wrapper, bin, scenario } = await writePiExtensionStub(scratch);
-  const file = join(root, '.graphyard/master.json'), config = JSON.parse(await readFile(file, 'utf8'));
+  const file = join(root, '.mainworks/master.json'), config = JSON.parse(await readFile(file, 'utf8'));
   if (runtimes) config.run = { ...config.run, runtimes, pi: { command: wrapper, model: 'zai/glm-5.3-flash' } };
   await writeFile(file, JSON.stringify(loopConfig(config), null, 2), { mode: 0o600 });
   const posted: { url: string; auth: string | null; body: any }[] = [];
@@ -49,7 +49,7 @@ async function installation(runtimes?: { producer?: 'herdr' | 'pi' }) {
 }
 
 function work(key: string, group: string, proofs: string[], overrides: Partial<Work> = {}): Work {
-  const candidate = { sha: H, baseSha: B, pr: 169, branch: `graphyard/${key.toLowerCase()}-1`, author: 'implementer' };
+  const candidate = { sha: H, baseSha: B, pr: 169, branch: `mainworks/${key.toLowerCase()}-1`, author: 'implementer' };
   const request = { id: `request-${key}-${group}`, kind: 'producer', sha: H, baseSha: B, policyRevision: 4, pr: 169, group, proofs, state: 'requested', requestedAt: new Date().toISOString(), reason: 'r' };
   return workFixture({ key, title: 'Narrow roles', priority: 1,
     criteria: [{ id: 'AC-2', text: 'Typed tools', proofs: ['unit:pi-mainworks-tools'] }, { id: 'AC-5', text: 'Guard', proofs: ['unit:pi-destructive-guard'] }, { id: 'AC-3', text: 'Roles', proofs: ['integration:pi-narrow-roles'] }],
@@ -88,8 +88,8 @@ test('integration:pi-narrow-roles with pi selected the unit proof producer runs 
     const item = work('GY-89', 'unit', proofs);
     await writeFile(scenario, JSON.stringify({ calls: [
       { tool: 'bash', input: { command: 'rm -rf "$WORKTREE"/node_modules' } },
-      { tool: 'graphyard_submit_evidence', input: evidence(proofs[0]) },
-      { tool: 'graphyard_submit_evidence', input: evidence(proofs[1], 'fail') },
+      { tool: 'mainworks_submit_evidence', input: evidence(proofs[0]) },
+      { tool: 'mainworks_submit_evidence', input: evidence(proofs[1], 'fail') },
     ] }));
     const config = await loadMasterConfig(root);
     const launched = await launchProducer(root, item, requestOf(item), config.producers[0], [], new Date().toISOString(), { fetcher, filesystem: durable, probe: registryFixture(config.hostId!, ['pi'], ['producer']).probe }) as any;
@@ -99,10 +99,10 @@ test('integration:pi-narrow-roles with pi selected the unit proof producer runs 
     assert.deepEqual(ledger.producers.map(record => [record.state, record.runtime, record.pane, record.principal]), [['pending', 'pi', null, 'proof-runner']]);
 
     const run = await launched.settled;
-    assert.deepEqual(run.result, { ok: true, tool: 'graphyard_submit_evidence', submitted: 2 });
+    assert.deepEqual(run.result, { ok: true, tool: 'mainworks_submit_evidence', submitted: 2 });
     assert.deepEqual(posted.map(call => [call.url, call.auth, call.body.proof, call.body.result]), [
-      ['https://graphyard.example/api/work/id-GY-89/evidence', `Bearer ${producerToken}`, proofs[0], 'pass'],
-      ['https://graphyard.example/api/work/id-GY-89/evidence', `Bearer ${producerToken}`, proofs[1], 'fail'],
+      ['https://mainworks.example/api/work/id-GY-89/evidence', `Bearer ${producerToken}`, proofs[0], 'pass'],
+      ['https://mainworks.example/api/work/id-GY-89/evidence', `Bearer ${producerToken}`, proofs[1], 'fail'],
     ], 'each proof submitted on the evidence route with the producer credential');
     const { environment, ...submitted } = posted[0].body;
     assert.deepEqual(submitted, evidence(proofs[0]), 'the validated payload, unchanged');

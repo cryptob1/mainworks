@@ -27,7 +27,7 @@ setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocki
 
 const repository = 'owner/planned-files-advisory';
 const operator: Principal = { id: 'human-operator', role: 'admin', sessionKind: 'human' };
-const loopId = 'graphyard-master-advisory-operator';
+const loopId = 'mainworks-master-advisory-operator';
 const coordinator: Principal = { id: 'master-loop', role: 'coordinator', sessionKind: 'ai' };
 const workers: Principal[] = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map(name => ({ id: `worker-${name}`, role: 'worker', sessionKind: 'ai' }));
 const credentials = [operator, coordinator, ...workers].map(principal => ({ ...principal, token: `advisory-${principal.id}-${'x'.repeat(32)}` }));
@@ -53,7 +53,7 @@ async function masterStatus(config: MasterConfig, state: DaemonState, panes: Her
   const run = async (command: string) => isHerdrCommand(command) ? JSON.stringify({ agents: panes }) : `${'b'.repeat(40)}\n`;
   return masterStatusReport(root, config, snapshotRead as () => Promise<any>, run);
 }
-const masterConfig = (): MasterConfig => loopConfig({ url, credentialFile: join(cursorDirectory, 'coordinator.token'), cliPath: '/outside/bin/graphyard.mjs', repository, hostId: 'loop-host', masterAgentName: 'graphyard-master-advisory', autoMerge: true, mergeMethod: 'merge', operatorAgent: { id: loopId, credentialFile: '/outside/operator-agent.token' }, workers: workers.map((worker, index) => profile(`p${index}`, worker.id)) });
+const masterConfig = (): MasterConfig => loopConfig({ url, credentialFile: join(cursorDirectory, 'coordinator.token'), cliPath: '/outside/bin/mainworks.mjs', repository, hostId: 'loop-host', masterAgentName: 'mainworks-master-advisory', autoMerge: true, mergeMethod: 'merge', operatorAgent: { id: loopId, credentialFile: '/outside/operator-agent.token' }, workers: workers.map((worker, index) => profile(`p${index}`, worker.id)) });
 
 useTestStore('planned-files-advisory', { leaseSeconds: 300, repository, credentials }, async ctx => {
   ({ store, engine, url } = ctx);

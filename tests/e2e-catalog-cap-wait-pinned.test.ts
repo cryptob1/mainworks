@@ -24,7 +24,7 @@ test('unit:e2e-catalog-pinned — an E2E runner whose container waited on the ma
   const { root: worktree, head } = await gitRepo({ root: join(scratch, 'repo'), files: {
     'package.json': JSON.stringify({ name: 'fixture' }),
     'serve.js': `require('node:http').createServer((_, res) => res.end('ok')).listen(${port}, '127.0.0.1');`,
-    'graphyard.json': JSON.stringify({ e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'node serve.js', url: `http://127.0.0.1:${port}`, readySeconds: 10 } } }),
+    'mainworks.json': JSON.stringify({ e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'node serve.js', url: `http://127.0.0.1:${port}`, readySeconds: 10 } } }),
     'e2e/cases/slow-case.json': JSON.stringify({ id: 'slow-case', title: 'A slow case', target: 'any', required: false,
       steps: [{ kind: 'command', name: 'a long step', run: 'sleep 60', timeoutSeconds: 120 }] }),
   } });

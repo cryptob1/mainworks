@@ -14,6 +14,7 @@ import type { MasterConfig } from '../src/master/profiles.js';
 import { loopFixture } from './helpers/loop-fixture.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
+import { legacyName } from '../bin/legacy-names.mjs';
 
 const repository = 'hello-huck/huck';
 const unitName = 'mainworks-master-hello-huck-huck.service';
@@ -22,7 +23,7 @@ async function releaseTree(installDir: string, commitLabel: string) {
   const staging = await gitRepo({
     label: `release-${commitLabel}`,
     files: {
-      'bin/graphyard.mjs': `#!/usr/bin/env node\n// ${commitLabel}\nimport "./mainworks.mjs";\n`,
+      [`bin/${legacyName}.mjs`]: `#!/usr/bin/env node\n// ${commitLabel}\nimport "./mainworks.mjs";\n`,
       'bin/mainworks.mjs': `#!/usr/bin/env node\n// ${commitLabel}\n`,
     },
   });
@@ -30,7 +31,7 @@ async function releaseTree(installDir: string, commitLabel: string) {
   await mkdir(dirname(target), { recursive: true });
   const { cp } = await import('node:fs/promises');
   await cp(staging.root, target, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
-  return { root: target, sha: staging.head, mainworks: join(target, 'bin', 'mainworks.mjs'), legacyBin: join(target, 'bin', 'graphyard.mjs') };
+  return { root: target, sha: staging.head, mainworks: join(target, 'bin', 'mainworks.mjs'), legacyBin: join(target, 'bin', `${legacyName}.mjs`) };
 }
 
 /** Read the commit a systemd unit's ExecStart launcher will actually load on restart. */
@@ -38,7 +39,7 @@ async function unitResolvedCommit(unitPath: string): Promise<string | null> {
   const text = await readFile(unitPath, 'utf8');
   const line = /^ExecStart=(.*)$/m.exec(text);
   if (!line) return null;
-  const launcher = systemdCommandLineWords(line[1]!).find(word => /bin\/(?:graphyard|mainworks)\.mjs$/.test(word));
+  const launcher = systemdCommandLineWords(line[1]!).find(word => new RegExp(`/bin/(?:${legacyName}|mainworks)\\.mjs$`).test(word));
   if (!launcher) return null;
   const resolved = resolvedLauncher(launcher);
   return resolved ? cliCommit(dirname(dirname(resolved))) : null;
@@ -58,7 +59,7 @@ async function setupInstall() {
   const source = join(home, 'watch-source');
   for (const dir of [source, join(installDir, 'deploy', 'build')]) {
     await mkdir(join(dir, 'bin'), { recursive: true });
-    await writeFile(join(dir, 'bin', 'graphyard.mjs'), '#!/usr/bin/env node\nimport "./mainworks.mjs";\n');
+    await writeFile(join(dir, 'bin', `${legacyName}.mjs`), '#!/usr/bin/env node\nimport "./mainworks.mjs";\n');
     await writeFile(join(dir, 'bin', 'mainworks.mjs'), '#!/usr/bin/env node\n');
   }
 
@@ -92,7 +93,7 @@ test('unit:loop-restart-clears-pinned-cli — deploy restart and confined lead r
   // Pin the systemd unit directly to the old release's bin/mainworks.mjs (no cli-current inside oldRel).
   const { rm } = await import('node:fs/promises');
   await rm(join(oldRel.root, '.mainworks', 'cli-current'), { force: true });
-  await rm(join(oldRel.root, '.graphyard', 'cli-current'), { force: true });
+  await rm(join(oldRel.root, `.${legacyName}`, 'cli-current'), { force: true });
   await writePinnedUnit(oldRel.mainworks);
   assert.equal(await unitResolvedCommit(unitPath), oldRel.sha, 'precondition: pinned unit starts old commit');
 
@@ -166,7 +167,7 @@ test('unit:loop-restart-clears-pinned-cli — stale releaseRestart.pinned clears
   const stableLauncher = installLauncherPath(installDir);
   const { rm } = await import('node:fs/promises');
   await rm(join(oldRel.root, '.mainworks', 'cli-current'), { force: true });
-  await rm(join(oldRel.root, '.graphyard', 'cli-current'), { force: true });
+  await rm(join(oldRel.root, `.${legacyName}`, 'cli-current'), { force: true });
 
   // Subcase A: stale releaseRestart.pinned = true exists on disk while unit is still pinned to oldRel.
   await writePinnedUnit(oldRel.mainworks);

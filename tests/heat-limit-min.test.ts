@@ -40,7 +40,7 @@ const token = (id: string) => credentials.find(credential => credential.id === i
 
 let url: string;
 const ok = (bearer: string, method: 'GET' | 'POST', path: string, body?: unknown) => apiOk(url, bearer, path, { method, body });
-const coordinationSnapshot = (): Promise<{ work: Work[]; now: string }> => apiOk(url, token(coordinator.id), 'work-snapshot', { headers: { 'X-Graphyard-View': 'coordination' } });
+const coordinationSnapshot = (): Promise<{ work: Work[]; now: string }> => apiOk(url, token(coordinator.id), 'work-snapshot', { headers: { 'X-Mainworks-View': 'coordination' } });
 
 useTestStore('heat-limit-min', { leaseSeconds: 7200, repository: repository, credentials: credentials }, ctx => { ({ url } = ctx); });
 
@@ -65,7 +65,7 @@ async function status(config: MasterConfig, state: DaemonState) {
 }
 
 test(`${proof} — with crit-105C sensors the limit is 85C: at 96C (the hottest package/core reading) the worker launches with the halved trial cap; at 85C and 81C the cap stays halved; below it sustained, the full cap returns`, async () => {
-  const { config } = await loopConfigWithToken('heat-limit-min-credentials', { url, repository, hostId: 'heat-host', masterAgentName: 'graphyard-master-heat', workers: [profile] });
+  const { config } = await loopConfigWithToken('heat-limit-min-credentials', { url, repository, hostId: 'heat-host', masterAgentName: 'mainworks-master-heat', workers: [profile] });
   const state = loopState(config);
   const readyItem = await ok(token(operator.id), 'POST', 'work', {
     title: 'Ready', why: 'w', simplest: 's', type: 'chore', priority: 1, criteria: [{ id: 'AC-1', text: 'Works', proofs: [proof, 'e2e:heat-limit-laptop'] }], policy: { checks: ['test'], review: true },

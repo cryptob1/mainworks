@@ -34,7 +34,7 @@ setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocki
 // detached, and the branch ref never moves. AC-2: a dispatch that fails for a host-side reason
 // about the item's own workspace neither advances the attempt epoch nor cools off the profile.
 
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const workerToken = 'worker-token-'.padEnd(40, 'x');
 const symbolicRef = (cwd: string) => spawnSync('git', ['-C', cwd, 'symbolic-ref', '-q', 'HEAD'], { stdio: ['ignore', 'ignore', 'pipe'] }).status;
 
@@ -44,12 +44,12 @@ async function host() {
 }
 /** An assignment worktree on its own branch, exactly as an earlier attempt's launcher creates one. */
 function attemptWorktree(root: string, key: string, epoch: number) {
-  const path = join(root, '.graphyard', 'worktrees', `${key}-${epoch}`);
-  const branch = `graphyard/${key.toLowerCase()}-${epoch}`;
+  const path = join(root, '.mainworks', 'worktrees', `${key}-${epoch}`);
+  const branch = `mainworks/${key.toLowerCase()}-${epoch}`;
   execFileSync('git', ['worktree', 'add', '-q', '-b', branch, path, 'main'], { cwd: root });
   return { path, branch };
 }
-const worktreePath = (root: string, key: string, epoch: number) => join(root, '.graphyard', 'worktrees', `${key}-${epoch}`);
+const worktreePath = (root: string, key: string, epoch: number) => join(root, '.mainworks', 'worktrees', `${key}-${epoch}`);
 
 test('unit:stale-worktree-releases-branch — a rebase left running in an earlier attempt\'s worktree no longer fails the next allocation: the hold is released with its state preserved and the branch ref never moves', async () => {
   const root = await host();
@@ -79,7 +79,7 @@ test('unit:stale-worktree-releases-branch — a rebase left running in an earlie
   assert.match(released.preserved.head, /^[0-9a-f]{40}$/, 'the holder head is a commit');
   assert.match(released.preserved.diff, /note\.txt/, 'the uncommitted tracked work is in the record');
   assert.match(released.preserved.diff, /scratch\.txt/, 'the untracked work is named in the record');
-  assert.match(released.preserved.refs, new RegExp(branch.replace('graphyard/', '')), 'the refs are in the record');
+  assert.match(released.preserved.refs, new RegExp(branch.replace('mainworks/', '')), 'the refs are in the record');
   // The branch ref never moved, and the old worktree is detached with nothing in progress.
   assert.equal(git(root, 'rev-parse', branch), heldTip, 'the branch stays at its prior commit');
   assert.notEqual(symbolicRef(old.path), 0, 'the old worktree\'s HEAD is detached');
@@ -188,7 +188,7 @@ test('unit:workspace-failure-spares-profile — the engine keeps the preserved-a
   // AC-1's record: the allocation that released a holder keeps its refs and diff on the ledger.
   let held = await claimed();
   held = await engine.execute(worker, 'workspace', held.id, {
-    epoch: held.epoch, host: 'lock-host', path: `/tmp/lock/${held.id}`, branch: `graphyard/${held.key.toLowerCase()}-${held.epoch}`,
+    epoch: held.epoch, host: 'lock-host', path: `/tmp/lock/${held.id}`, branch: `mainworks/${held.key.toLowerCase()}-${held.epoch}`,
     preserved: { path: '/tmp/lock/older', head: 'a'.repeat(40), branchTip: 'b'.repeat(40), op: 'rebase', refs: 'refs/heads/main main-tip', diff: 'diff --git a/source.ts b/source.ts\n…', at: new Date().toISOString() },
   }, id());
   assert.equal((await events(held, 'workspace.preserved')).length, 1, 'the preserved-attempt record is on the item');
@@ -200,8 +200,8 @@ test('unit:workspace-failure-spares-profile — the engine keeps the preserved-a
   // next claim takes a new number and a late command under the released one is refused.
   let item = await claimed();
   const firstEpoch = item.epoch;
-  item = await engine.execute(worker, 'workspace', item.id, { epoch: firstEpoch, host: 'lock-host', path: `/tmp/lock/${item.id}`, branch: `graphyard/${item.key.toLowerCase()}-${firstEpoch}` }, id());
-  const message = 'Git worktree creation failed: fatal: \'graphyard/x\' is already used by worktree at .graphyard/worktrees/x. The workspace reservation remains for safety';
+  item = await engine.execute(worker, 'workspace', item.id, { epoch: firstEpoch, host: 'lock-host', path: `/tmp/lock/${item.id}`, branch: `mainworks/${item.key.toLowerCase()}-${firstEpoch}` }, id());
+  const message = 'Git worktree creation failed: fatal: \'mainworks/x\' is already used by worktree at .mainworks/worktrees/x. The workspace reservation remains for safety';
   item = await engine.execute(worker, 'release', item.id, { epoch: firstEpoch, failure: { message } }, id());
   assert.equal(item.epoch, firstEpoch, 'the released epoch stays');
   assert.equal(item.lease, null, 'the claim is released');
@@ -226,7 +226,7 @@ test('unit:workspace-failure-spares-profile — the engine keeps the preserved-a
   // A release naming another epoch reaches nothing: the live lease is the one it must name.
   let worked = await claimed();
   const workedEpoch = worked.epoch;
-  worked = await engine.execute(worker, 'workspace', worked.id, { epoch: workedEpoch, host: 'lock-host', path: `/tmp/lock/${worked.id}`, branch: `graphyard/${worked.key.toLowerCase()}-${workedEpoch}` }, id());
+  worked = await engine.execute(worker, 'workspace', worked.id, { epoch: workedEpoch, host: 'lock-host', path: `/tmp/lock/${worked.id}`, branch: `mainworks/${worked.key.toLowerCase()}-${workedEpoch}` }, id());
   await engine.execute(worker, 'release', worked.id, { epoch: workedEpoch }, id());
   const next = await engine.execute(worker, 'claim', worked.id, {}, id());
   assert.equal(next.epoch, workedEpoch + 1);
@@ -251,7 +251,7 @@ test('unit:workspace-failure-spares-profile — the launcher tolerates a claim t
   // A branch an earlier attempt still holds: the worktree command fails with the git message and
   // has already released the claim as a workspace failure, so the launcher's release is a no-op
   // and the original failure is what propagates.
-  const held = 'Git worktree creation failed: fatal: \'graphyard/gy-860-9\' is already used by worktree at .graphyard/worktrees/GY-860-8. The claim was released as a workspace failure, so the attempt costs nothing; inspect the event and repair the host before it redispatches.';
+  const held = 'Git worktree creation failed: fatal: \'mainworks/gy-860-9\' is already used by worktree at .mainworks/worktrees/GY-860-8. The claim was released as a workspace failure, so the attempt costs nothing; inspect the event and repair the host before it redispatches.';
   await assert.rejects(prepareWorkerLaunch(root, 'GY-860', 'launch', run(held, 'Lease missing, expired, or superseded; claim the task again')), /already used by worktree/);
   assert.equal(calls.at(-1)![1], 'unclaim');
   assert.equal(calls.filter(entry => entry[1] === 'unclaim').length, 1, 'one release, tolerated as already done');
@@ -274,13 +274,13 @@ test('unit:workspace-failure-spares-profile — a rework whose registered start 
   const origin = await temporaryDirectory('branch-lock-origin');
   execFileSync('git', ['clone', '-q', '--bare', root, origin]);
   execFileSync('git', ['remote', 'add', 'origin', origin], { cwd: root });
-  const branch = 'graphyard/gy-870-1';
+  const branch = 'mainworks/gy-870-1';
   execFileSync('git', ['--git-dir', origin, 'branch', branch, 'main']);
   const command = workspaceCommands.find(entry => entry.name === 'worktree')!;
   const drive = async (work: Record<string, unknown>) => {
     const calls: Array<[string, unknown]> = [];
     const context = {
-      command: 'worktree', id: 'GY-870', args: ['2'], rest: [], base: 'http://graphyard.invalid', connection: null,
+      command: 'worktree', id: 'GY-870', args: ['2'], rest: [], base: 'http://mainworks.invalid', connection: null,
       api: async (path: string, data?: unknown) => { calls.push([path, data]); return path === 'status' ? {} : { ok: true }; },
       print: () => {}, individualToken: async () => undefined, individualHostId: () => 'lock-host', activeCliPath: async () => launcher, repositoryRoot: () => root,
     } satisfies CliContext;
@@ -294,8 +294,8 @@ test('unit:workspace-failure-spares-profile — a rework whose registered start 
   assert.match((missing.calls[1][1] as { failure: { message: string } }).failure.message, /missing from the shared object store/);
   assert.equal((missing.calls[1][1] as { epoch: number }).epoch, 2);
   // No start object is registered at all: no head is bound, and the store holds no branch by the workspace's name.
-  const unregistered = await drive({ workspaces: [{ epoch: 1, branch: 'graphyard/gy-870-9' }] });
-  assert.match(unregistered.outcome?.message ?? '', /No start object is registered for graphyard\/gy-870-9/);
+  const unregistered = await drive({ workspaces: [{ epoch: 1, branch: 'mainworks/gy-870-9' }] });
+  assert.match(unregistered.outcome?.message ?? '', /No start object is registered for mainworks\/gy-870-9/);
   assert.deepEqual(unregistered.calls.map(([path]) => path), ['status', 'work/work-870/release']);
 });
 

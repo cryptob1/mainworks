@@ -23,7 +23,7 @@ test('integration:watch-skips-serving-commit — a watch started after a handove
   // AC-1: the handed-over watch finds b already serving, though its record still names a.
   {
     const directory = await temporaryDirectory('watch-skips-serving-commit');
-    const file = join(directory, '.graphyard', 'deploy.json');
+    const file = join(directory, '.mainworks', 'deploy.json');
     const { state, ports } = plane(b);
     assert.equal(await deployOnce(file, ports, () => {}), 'unchanged');
     assert.deepEqual(state.builds, [], 'no second build of the serving commit');
@@ -35,7 +35,7 @@ test('integration:watch-skips-serving-commit — a watch started after a handove
   // A commit newer than the serving one deploys as today.
   {
     const directory = await temporaryDirectory('watch-skips-serving-commit');
-    const file = join(directory, '.graphyard', 'deploy.json');
+    const file = join(directory, '.mainworks', 'deploy.json');
     const { state, ports } = plane(a);
     ports.build = async commit => { state.builds.push(commit); };
     assert.equal(await deployOnce(file, ports, () => {}), 'deployed');

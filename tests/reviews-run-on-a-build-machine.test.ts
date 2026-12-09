@@ -26,7 +26,7 @@ import { trialImage } from '../src/merge-writer/trial-container.js';
 import { clearRuns, liveRun } from '../src/runner/registry.js';
 import { freePort } from '../src/serve-app.js';
 
-// GY-4131 AC-1: reviews run on the build machines too. A fixture host (the real graphyard-host-shim, Docker's
+// GY-4131 AC-1: reviews run on the build machines too. A fixture host (the real mainworks-host-shim, Docker's
 // read-only-root stand-in, where --tmpfs is memory) is opened to sessions; a code review and a product review
 // launch as the loop launches them and the builders' placement picks the host for both. Each session runs
 // there in a container through the same hand-over a builder's does; the product review's head is built and
@@ -39,10 +39,10 @@ const proof = 'integration:reviews-run-on-a-build-machine';
 /** The session's image is the CLI's own trial image, as the loop's `host session` child reads it. */
 const image = trialImage();
 const target = 'gy-compute@reviewhost';
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
 const coordinatorToken = `${coordinator.id}-token-${'x'.repeat(32)}`;
 const now = () => new Date().toISOString();
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 let store: Store, url: string;
 let hosts: ShardHostsFixture, hostsFile: string, root: string, base: string, head: string, depHead: string, gate: string, restoreEnv: (() => void) | undefined;
 
@@ -77,7 +77,7 @@ createServer((request, response) => { response.writeHead(200, { 'content-type': 
   // A merge trial running this case holds 4391 itself, so the fixture's declared serve address uses a free port.
   const declaredPort = await freePort();
   const repository = await shardRepository('reviews-on-host-root', [], {
-    'graphyard.json': JSON.stringify({ e2e: { serve: { command: 'node serve-it.mjs', url: `http://127.0.0.1:${declaredPort}/`, readySeconds: 30 } } }),
+    'mainworks.json': JSON.stringify({ e2e: { serve: { command: 'node serve-it.mjs', url: `http://127.0.0.1:${declaredPort}/`, readySeconds: 30 } } }),
     'serve-it.mjs': serveIt('base'),
   });
   root = repository.root; base = repository.sha;
@@ -124,11 +124,11 @@ after(() => {
 
 async function item(key: string, options: { sha?: string; criteriaText?: string } = {}): Promise<Work> {
   const sha = options.sha ?? head;
-  const candidate = { sha, baseSha: base, pr: 7, branch: `graphyard/${key.toLowerCase()}-1`, author: 'graphyard-claude-1' };
+  const candidate = { sha, baseSha: base, pr: 7, branch: `mainworks/${key.toLowerCase()}-1`, author: 'mainworks-claude-1' };
   const work = workFixture({ id: randomUUID(), key, title: `Item ${key}`, priority: 1, stage: 'review', revision: 3, epoch: 1,
     criteria: [{ id: 'AC-1', text: options.criteriaText ?? 'The feature works for the person using it', proofs: [proof] }], createdAt: now(), updatedAt: now(), stageEnteredAt: now(),
-    workspaces: [{ host: 'h', path: '/w', branch: candidate.branch, epoch: 1, owner: 'graphyard-claude-1' }], candidate, submission: { epoch: 1, pr: 7 },
-    gates: [], implementers: ['graphyard-claude-1'], pipeline: { attempts: [], submittedAt: null, resubmittedAt: null, reworkRounds: 0, interventions: { blocked: 0, requirements: 0 } },
+    workspaces: [{ host: 'h', path: '/w', branch: candidate.branch, epoch: 1, owner: 'mainworks-claude-1' }], candidate, submission: { epoch: 1, pr: 7 },
+    gates: [], implementers: ['mainworks-claude-1'], pipeline: { attempts: [], submittedAt: null, resubmittedAt: null, reworkRounds: 0, interventions: { blocked: 0, requirements: 0 } },
     observation: { source: 'control-plane', at: now(), candidate, checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: false,
       files: ['serve-it.mjs'], scopeFiles: [{ path: 'serve-it.mjs', status: 'modified', sha, additions: 1, deletions: 0, binary: false }], baseTip: base, baseTipContained: true } as never });
   await store.pool.query('INSERT INTO work_items(id, document) VALUES ($1,$2)', [work.id, JSON.stringify(work)]);

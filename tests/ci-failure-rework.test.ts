@@ -12,7 +12,7 @@ import { observationFixture } from './helpers/observation-fixture.js';
 const head = 'a'.repeat(40), base = 'b'.repeat(40), at = '2026-09-25T13:00:00.000Z';
 type Check = { name: string; result: string; attempt?: number };
 function item(checks: Check[], extra: Partial<Work> = {}): Work {
-  const candidate = { sha: head, baseSha: base, pr: 198, branch: 'graphyard/gy-245-1', author: 'worker' };
+  const candidate = { sha: head, baseSha: base, pr: 198, branch: 'mainworks/gy-245-1', author: 'worker' };
   return workFixture({
     id: 'gy-245', key: 'GY-245', title: 'Single merger', type: 'bug', priority: 0, criteria: [{ id: 'AC-1', text: 'Specified work', proofs: ['e2e:fixture'] }],
     policy: { checks: ['test', 'typecheck'], review: true }, stage: 'test', revision: 4, policyRevision: 2, createdAt: at, updatedAt: at, stageEnteredAt: at, epoch: 1, candidate, submission: { epoch: 1, pr: 198 }, gates: [],

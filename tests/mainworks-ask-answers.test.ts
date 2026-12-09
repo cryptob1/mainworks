@@ -9,7 +9,7 @@ import { priorityServer } from './helpers/priority-server.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { gitRepo } from './helpers/git-repo.js';
 
-const cli = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const cli = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 
 // GY-4206: in an opencode or cursor worker every Claude and Codex login home is masked, so claude -p
 // prints "Not logged in" on standard output, nothing on standard error, and exits 1.
@@ -38,8 +38,8 @@ test('e2e:mainworks-ask-answers — a worker whose Claude login is masked still 
     writeFileSync(join(bin, 'opencode'), ownOpencode, { mode: 0o755 });
     symlinkSync(process.execPath, join(bin, 'node')); // the stand-ins' node, without the host's other runtimes beside it
     const env: NodeJS.ProcessEnv = { ...process.env, PATH: [bin, '/usr/bin', '/bin'].join(':'), NODE_COMPILE_CACHE: join(bin, 'compile-cache'),
-      GRAPHYARD_URL: f.url, GRAPHYARD_TOKEN: f.tokens.worker, GRAPHYARD_HERDR_AGENT_KIND: 'opencode' };
-    delete env.GRAPHYARD_TOKEN_FILE; delete env.GRAPHYARD_ASK_RUNTIME; delete env.CLAUDE_CONFIG_DIR; delete env.CODEX_HOME;
+      MAINWORKS_URL: f.url, MAINWORKS_TOKEN: f.tokens.worker, MAINWORKS_HERDR_AGENT_KIND: 'opencode' };
+    delete env.MAINWORKS_TOKEN_FILE; delete env.MAINWORKS_ASK_RUNTIME; delete env.CLAUDE_CONFIG_DIR; delete env.CODEX_HOME;
 
     const { stdout } = await promisify(execFile)(process.execPath, [cli, 'ask', item.key, 'Where is the readme?'], { cwd: repo, env });
     const printed = JSON.parse(stdout);

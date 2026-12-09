@@ -22,7 +22,7 @@ test('e2e:slack-settings-page-walks-setup — Settings › Slack walks the owner
   const slack = await fakeSlack({ appToken, botToken, names: { UOWNER: 'Vish', UFRIEND: 'Ada' },
     channels: [factory, { id: 'C0RANDOM', name: 'random', is_member: false }] });
   const site = await temporaryDirectory('slack-settings');
-  await symlink(process.env.GRAPHYARD_BROWSER_DIST!, join(site, 'dist'));
+  await symlink(process.env.MAINWORKS_BROWSER_DIST!, join(site, 'dist'));
   const directory = await temporaryDirectory('install', site);
   const database = await withDatabase('slack_settings_page'); await database.init();
   const child = fork(resolve('tests/helpers/terminal-server.ts'), [(database.pool.options as { connectionString: string }).connectionString, site], {

@@ -26,7 +26,7 @@ const hwmon = (root: string, packageC: number | null, cores: [number, number]) =
 /** Thirteen cycles over 120 s (GY-3532: the heat window), each reading `at(i)`'s sensors; returns the state after the last. */
 async function minute(at: (cycle: number) => [number | null, [number, number]]): Promise<DaemonState> {
   const sensors = await temporaryDirectory('heat-guard-average-hwmon');
-  const { state, effects } = loopFixture({ config: { url: 'http://127.0.0.1:9', credentialFile: join(sensors, 'coordinator.token'), repository: 'owner/heat', hostId: 'heat-host', masterAgentName: 'graphyard-master-heat' },
+  const { state, effects } = loopFixture({ config: { url: 'http://127.0.0.1:9', credentialFile: join(sensors, 'coordinator.token'), repository: 'owner/heat', hostId: 'heat-host', masterAgentName: 'mainworks-master-heat' },
     effects: { cpuPressure: async () => ({ pressure, stat: null, celsius: await cpuCelsius(sensors) }) } });
   for (let cycle = 0; cycle <= 12; cycle += 1) {
     await hwmon(sensors, ...at(cycle));

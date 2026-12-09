@@ -19,7 +19,7 @@ let store: Store, engine: Engine;
 useTestStore('lease-release-records-cause', {}, ctx => { ({ store, engine } = ctx); });
 
 const exec = promisify(execFile);
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const operator = { id: 'operator', role: 'admin', sessionKind: 'human' } as const;
 const worker = { id: 'worker-a', role: 'worker', sessionKind: 'ai' } as const;
 
@@ -39,8 +39,8 @@ async function unclaimBody(key: string, epoch: number, reason: string[]) {
     response.end(JSON.stringify(request.url === '/api/status' ? { actor: { id: 'worker-a', role: 'worker' }, now: new Date().toISOString() } : { id: key, key }));
   });
   try {
-    const env: NodeJS.ProcessEnv = { ...process.env, GRAPHYARD_URL: url, GRAPHYARD_TOKEN: 'fixture', GRAPHYARD_HOST_ID: 'machine-a' };
-    delete env.GRAPHYARD_TOKEN_FILE; delete env.GRAPHYARD_REQUEST_ID;
+    const env: NodeJS.ProcessEnv = { ...process.env, MAINWORKS_URL: url, MAINWORKS_TOKEN: 'fixture', MAINWORKS_HOST_ID: 'machine-a' };
+    delete env.MAINWORKS_TOKEN_FILE; delete env.MAINWORKS_REQUEST_ID;
     await exec(process.execPath, [launcher, 'unclaim', key, String(epoch), ...reason], { cwd: await temporaryDirectory('unclaim'), env });
   } finally { await close(); }
   assert.equal(bodies.length, 1, 'unclaim posts one release');
@@ -49,7 +49,7 @@ async function unclaimBody(key: string, epoch: number, reason: string[]) {
 
 test('unit:lease-release-records-cause — every lease release records a cause: the failure, the CLI reason or a named default, and the flow report shows it', { timeout: 120_000 }, async () => {
   const failed = await claimed('Workspace failure');
-  await engine.execute(worker, 'release', failed.item.id, { epoch: failed.epoch, failure: { message: 'fatal: a branch named graphyard/gy-1-1 already exists' } }, randomUUID());
+  await engine.execute(worker, 'release', failed.item.id, { epoch: failed.epoch, failure: { message: 'fatal: a branch named mainworks/gy-1-1 already exists' } }, randomUUID());
 
   const stated = await claimed('Stated reason');
   const statedBody = await unclaimBody(stated.item.key, stated.epoch, ['Workspace', 'preparation', 'failed:', 'disk', 'full']);
@@ -66,12 +66,12 @@ test('unit:lease-release-records-cause — every lease release records a cause: 
 
   const works = await Promise.all([failed, stated, bare, silent].map(async ({ item }) => (await store.workItem(item.id))!));
   assert.deepEqual(works.map(work => work.pipeline!.attempts.at(-1)!.cause), [
-    'fatal: a branch named graphyard/gy-1-1 already exists', 'Workspace preparation failed: disk full', unclaimedWithoutReason, releasedWithoutCause,
+    'fatal: a branch named mainworks/gy-1-1 already exists', 'Workspace preparation failed: disk full', unclaimedWithoutReason, releasedWithoutCause,
   ]);
 
   const endings = (await readFlow(store.pool, works, Date.now() + 1_000))['6h'].endings!;
   assert.deepEqual(endings.map(ending => ending.reason).sort(), [
-    'fatal: a branch named graphyard/gy-1-1 already exists', 'Workspace preparation failed: disk full', unclaimedWithoutReason, releasedWithoutCause,
+    'fatal: a branch named mainworks/gy-1-1 already exists', 'Workspace preparation failed: disk full', unclaimedWithoutReason, releasedWithoutCause,
   ].sort());
   assert.ok(endings.every(ending => ending.reason !== 'released with no recorded reason'));
 });

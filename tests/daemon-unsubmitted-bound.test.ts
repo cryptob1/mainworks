@@ -29,8 +29,8 @@ const minute = 60_000;
 function held(heldMs: number, overrides: Partial<Work> = {}): Work {
   return workFixture({ id: 'work-1457', key: 'GY-1457', type: 'bug', priority: 1, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:works'] }], stage: 'build', revision: 3,
     createdAt: iso(-heldMs - minute), updatedAt: iso(-10_000), stageEnteredAt: iso(-heldMs), epoch: 1,
-    lease: { owner: 'graphyard-claude-1', epoch: 1, expiresAt: iso(110_000) }, lastAssignment: { owner: 'graphyard-claude-1', epoch: 1, claimedAt: iso(-heldMs) },
-    workspaces: [{ host: 'machine-a', path: '/srv/worktrees/GY-1457-1', epoch: 1, owner: 'graphyard-claude-1', branch: 'graphyard/gy-1457-1' }],
+    lease: { owner: 'mainworks-claude-1', epoch: 1, expiresAt: iso(110_000) }, lastAssignment: { owner: 'mainworks-claude-1', epoch: 1, claimedAt: iso(-heldMs) },
+    workspaces: [{ host: 'machine-a', path: '/srv/worktrees/GY-1457-1', epoch: 1, owner: 'mainworks-claude-1', branch: 'mainworks/gy-1457-1' }],
     gates: [{ name: 'ready', passed: true, reasons: [] }, { name: 'build', passed: false, reasons: ['Worker has not submitted implementation for this attempt'] }], ...overrides });
 }
 /**
@@ -52,7 +52,7 @@ test('unit:unsubmitted-attempt-fault — an attempt past the no-submission bound
   const attempt = unsubmittedAttempt(late, clock);
   assert.ok(attempt, 'the attempt is past the bound');
   assert.equal(attempt.key, 'GY-1457');
-  assert.deepEqual([attempt.epoch, attempt.owner, attempt.pastBoundMs], [1, 'graphyard-claude-1', 11_000]);
+  assert.deepEqual([attempt.epoch, attempt.owner, attempt.pastBoundMs], [1, 'mainworks-claude-1', 11_000]);
   assert.equal(attempt.leaseExpiresAt, late.lease!.expiresAt, 'the renewal does not hide it');
   // Inside the bound, no lease, or a claim the record cannot date: no attempt.
   assert.equal(unsubmittedAttempt(held(59 * minute), clock), null);
@@ -62,8 +62,8 @@ test('unit:unsubmitted-attempt-fault — an attempt past the no-submission bound
   const timeline = { ...held(0, { lastAssignment: undefined }), pipeline: { attempts: [{ epoch: 1, claimedAt: iso(-61 * minute) }] } } as unknown as Work;
   assert.ok(unsubmittedAttempt(timeline, clock));
   // An earlier epoch's candidate is no candidate for this epoch.
-  const reworked = held(61 * minute, { epoch: 2, lease: { owner: 'graphyard-claude-1', epoch: 2, expiresAt: iso(110_000) }, lastAssignment: { owner: 'graphyard-claude-1', epoch: 2, claimedAt: iso(-61 * minute) },
-    submission: { epoch: 1, pr: 40 } as Work['submission'], candidate: { sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), pr: 40, branch: 'graphyard/gy-1457-1', author: 'graphyard-claude-1' } });
+  const reworked = held(61 * minute, { epoch: 2, lease: { owner: 'mainworks-claude-1', epoch: 2, expiresAt: iso(110_000) }, lastAssignment: { owner: 'mainworks-claude-1', epoch: 2, claimedAt: iso(-61 * minute) },
+    submission: { epoch: 1, pr: 40 } as Work['submission'], candidate: { sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), pr: 40, branch: 'mainworks/gy-1457-1', author: 'mainworks-claude-1' } });
   assert.equal(unsubmittedAttempt(reworked, clock)?.epoch, 2);
 });
 
@@ -75,7 +75,7 @@ test('unit:renew-lease-nosubmission-refusal — the server refuses renewal ten m
   assert.equal(noSubmissionRenewalRefused(held(129 * minute), clock), false);
   assert.equal(noSubmissionRenewalRefused(held(130 * minute), clock), true, 'past the backstop: refused');
   // An attempt that pushed a new head within the progress cadence is still at work: renewed.
-  const progressing = held(150 * minute, { sessions: [{ id: 'graphyard-claude-1:1', kind: 'implementation', principal: 'graphyard-claude-1', epoch: 1, head: 'c'.repeat(40), headAt: iso(-5 * minute) }] } as unknown as Partial<Work>);
+  const progressing = held(150 * minute, { sessions: [{ id: 'mainworks-claude-1:1', kind: 'implementation', principal: 'mainworks-claude-1', epoch: 1, head: 'c'.repeat(40), headAt: iso(-5 * minute) }] } as unknown as Partial<Work>);
   assert.equal(noSubmissionRenewalRefused(progressing, clock), false, 'fresh submission progress is not refused');
 });
 

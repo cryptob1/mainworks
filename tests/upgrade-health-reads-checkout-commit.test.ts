@@ -16,27 +16,27 @@ test('unit:upgrade-health-reads-checkout-commit — upgrade health compares the 
   // whose checkout HEAD is commit B.
   const seed = await gitRepo({
     label: 'upgrade-health-seed',
-    files: { 'bin/graphyard.mjs': '#!/usr/bin/env node\n' },
+    files: { 'bin/mainworks.mjs': '#!/usr/bin/env node\n' },
     message: 'commit A',
   });
   const commitA = seed.head;
   const releaseDir = join(base, 'cli-releases', commitA);
   const checkout = await gitRepo({
     root: releaseDir,
-    files: { 'bin/graphyard.mjs': '#!/usr/bin/env node\n// commit B\n' },
+    files: { 'bin/mainworks.mjs': '#!/usr/bin/env node\n// commit B\n' },
     message: 'commit B',
   });
   const commitB = checkout.head;
   assert.notEqual(commitA, commitB);
 
-  const unit = 'graphyard-master-owner-project.service';
+  const unit = 'mainworks-master-owner-project.service';
   const unitDir = join(home, '.config', 'systemd', 'user');
   await mkdir(unitDir, { recursive: true });
-  await mkdir(join(repoRoot, '.graphyard'), { recursive: true });
-  await writeFile(join(repoRoot, '.graphyard', 'units.json'), JSON.stringify({ version: 1, slug: 'owner-project', master: unit, alias: false }));
+  await mkdir(join(repoRoot, '.mainworks'), { recursive: true });
+  await writeFile(join(repoRoot, '.mainworks', 'units.json'), JSON.stringify({ version: 1, slug: 'owner-project', master: unit, alias: false }));
   await writeFile(
     join(unitDir, unit),
-    `[Unit]\nDescription=Mainworks master\n\n[Service]\nWorkingDirectory=${repoRoot}\nExecStart=${process.execPath} ${join(releaseDir, 'bin', 'graphyard.mjs')} master run\n`,
+    `[Unit]\nDescription=Mainworks master\n\n[Service]\nWorkingDirectory=${repoRoot}\nExecStart=${process.execPath} ${join(releaseDir, 'bin', 'mainworks.mjs')} master run\n`,
   );
 
   assert.equal(await loopUnitCliCommit(repoRoot, { home }), commitB, 'loopUnitCliCommit reads git rev-parse HEAD, not the directory name');

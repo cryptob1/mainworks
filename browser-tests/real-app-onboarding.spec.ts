@@ -13,7 +13,7 @@ test('e2e:real-app-onboarding — Setup names the placeholder fault and recogniz
   const root = await temporaryDirectory('real-app-onboarding-browser');
   const git = (...args: string[]) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_NAME: 'test', GIT_AUTHOR_EMAIL: 'test@test', GIT_COMMITTER_NAME: 'test', GIT_COMMITTER_EMAIL: 'test@test' } }).trim();
   git('init', '-q', '-b', 'main');
-  const save = async (config: object) => { await writeFile(join(root, 'graphyard.json'), JSON.stringify(config)); git('add', '.'); git('commit', '-qm', 'app declaration'); };
+  const save = async (config: object) => { await writeFile(join(root, 'mainworks.json'), JSON.stringify(config)); git('add', '.'); git('commit', '-qm', 'app declaration'); };
   await save({ e2e: { serve: onboardingServe } });
   const restoreRoot = pointRepositoryRoot(root);
   const { url, close } = await openLivePlane(context, 'real_app_onboarding', { repository: 'owner/Lumina', gitRunner: 'default' });
@@ -27,7 +27,7 @@ test('e2e:real-app-onboarding — Setup names the placeholder fault and recogniz
     await expect(item).not.toContainText('Needs you');
     await save({ e2e: { serve: { command: 'node app.js', url: 'http://127.0.0.1:43911/', readySeconds: 30 } }, featureMap: [{ name: 'Home', url: '/', traps: [] }] });
     // A stale working tree must not override main.
-    await writeFile(join(root, 'graphyard.json'), JSON.stringify({ e2e: { serve: onboardingServe } }));
+    await writeFile(join(root, 'mainworks.json'), JSON.stringify({ e2e: { serve: onboardingServe } }));
     await page.goto(`${baseURL}/#setup`);
     await page.reload();
     await expect(item).toContainText('Project onboarded', { timeout: VERIFY_TIMEOUT_MS });

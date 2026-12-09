@@ -30,7 +30,7 @@ export async function readWorkReplay(db: Pick<pg.Pool, 'query'>, hours: number, 
     CROSS JOIN LATERAL (SELECT seq, work_id, created_at, payload FROM events
       WHERE work_id = item.work_id AND created_at < $1 AND (payload ? 'work' OR payload ? 'delta')
       ORDER BY seq DESC LIMIT 1) preceding
-  ) SELECT created_at, graphyard_event_work(work_id, payload) AS work FROM snapshots ORDER BY created_at, seq`, [new Date(start), new Date(end)]);
+  ) SELECT created_at, mainworks_event_work(work_id, payload) AS work FROM snapshots ORDER BY created_at, seq`, [new Date(start), new Date(end)]);
   const items = new Map<string, ReplayItem>();
   for (const row of result.rows) {
     const work = row.work as Work;

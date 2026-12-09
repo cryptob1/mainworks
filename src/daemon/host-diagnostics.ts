@@ -95,7 +95,7 @@ function listeningSockets(ports: Set<number>): Map<string, number> {
   return sockets;
 }
 
-/** The e2e serve ports: the port of graphyard.json's `e2e.serve.url` in the loop's checkout. */
+/** The e2e serve ports: the port of mainworks.json's `e2e.serve.url` in the loop's checkout. */
 function servePorts(root: string): Set<number> {
   try { const url = declaredServe(root).serve?.url; return new Set(url ? [Number(new URL(url).port || 80)] : []); } catch { return new Set(); }
 }

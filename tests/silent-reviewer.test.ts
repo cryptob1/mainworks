@@ -34,8 +34,8 @@ async function boundMaster(twoProfiles = false) {
 }
 
 function work(overrides: Partial<Work> = {}): Work {
-  const candidate = { sha: H, baseSha: B, pr: 64, branch: 'graphyard/gy-64-1', author: 'implementer' };
-  const observation: Observation = { candidate: { ...candidate, pr: 64, branch: 'graphyard/gy-64-1', author: 'implementer' }, checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: true,
+  const candidate = { sha: H, baseSha: B, pr: 64, branch: 'mainworks/gy-64-1', author: 'implementer' };
+  const observation: Observation = { candidate: { ...candidate, pr: 64, branch: 'mainworks/gy-64-1', author: 'implementer' }, checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: true,
     files: ['src/a.ts'], scopeFiles: [], at: new Date().toISOString(), prState: 'open', draft: false, baseTip: B, baseTree: sha40('7b'), baseTipContained: true };
   return workFixture({ id: 'work-64', key: 'GY-64', title: 'Silent reviewer', priority: 0,
     criteria: [{ id: 'AC-1', text: 'Review', proofs: ['unit:silent-reviewer-relaunched'] }], policy: { checks: ['test'], review: true, reviewProvider: 'github' },
@@ -153,7 +153,7 @@ test('unit:silent-reviewer-relaunched — a verdict settles the session however 
   const item = work();
   const { start } = await session(root, credentialDirectory);
   const working = [{ name: 'review-claude-1', pane_id: 'pane-review', agent_status: 'working' }];
-  const settled = await reconcileReviews(root, silent, { run, observe: () => ({ state: 'CHANGES_REQUESTED', reviewer: 'graphyard-reviewer[bot]', reviewId: 77, submittedAt: iso(start + 120_000) }), work: [item], agents: working, now: () => new Date(start + 130_000) });
+  const settled = await reconcileReviews(root, silent, { run, observe: () => ({ state: 'CHANGES_REQUESTED', reviewer: 'mainworks-reviewer[bot]', reviewId: 77, submittedAt: iso(start + 120_000) }), work: [item], agents: working, now: () => new Date(start + 130_000) });
   assert.equal(settled.reviews[0].state, 'completed');
   assert.equal(settled.reviews[0].verdict!.state, 'CHANGES_REQUESTED');
   assert.equal(settled.reviews[0].resolution, undefined);

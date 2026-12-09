@@ -36,7 +36,7 @@ const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT
 async function fixture(label: string) {
   const base = await temporaryDirectory(label);
   const pusher = join(base, 'pusher'), coordinator = join(base, 'coordinator');
-  const { origin, head: verified } = await gitRepo({ root: pusher, label: 'pusher', files: { 'graphyard.json': '{}' }, origin: true });
+  const { origin, head: verified } = await gitRepo({ root: pusher, label: 'pusher', files: { 'mainworks.json': '{}' }, origin: true });
   let commitN = 0;
   const pushCommit = async (name: string) => {
     commitN += 1;
@@ -53,7 +53,7 @@ async function fixture(label: string) {
   git(pusher, 'push', '-q', 'origin', 'HEAD:main');
   const redTip = git(pusher, 'rev-parse', 'HEAD');
   git(base, 'clone', '-q', origin, coordinator);
-  await mkdir(join(coordinator, '.graphyard'), { recursive: true });
+  await mkdir(join(coordinator, '.mainworks'), { recursive: true });
   const gateFile = gateRecordPath(coordinator);
   await writeGateRecord(gateFile, { ...bootstrapGate(repository, verified), diagnosticsAt: iso(start) });
   return { base, coordinator, gateFile, verified, redTip, pushCommit };
@@ -61,7 +61,7 @@ async function fixture(label: string) {
 
 function makeItem(id: string, key: string, title: string, baseTip: string, createdAt: number, proofs: string[] = ['unit:item-works']): Work {
   const head = sha(`head:${key}`);
-  const candidate = { sha: head, baseSha: baseTip, pr: Number(key.slice(3)), branch: `graphyard/${key.toLowerCase()}-1`, author: 'worker' };
+  const candidate = { sha: head, baseSha: baseTip, pr: Number(key.slice(3)), branch: `mainworks/${key.toLowerCase()}-1`, author: 'worker' };
   const gates = ['ready', 'build', 'review', 'test', 'acceptance', 'merge'].map(name => ({
     name,
     passed: name !== 'merge',
@@ -80,7 +80,7 @@ function makeItem(id: string, key: string, title: string, baseTip: string, creat
 test('integration:red-batch-gate-still-trials-hotfix — when the batch gate on main fails naming no failing test, the red gate does not retry every cycle, a Hotfix and a batch-gate-repaired item merge, and ordinary items still wait for the gate', { timeout: 60_000 }, async t => {
   const world = await fixture('red-batch-gate-hotfix');
   patchEnv({ [slotsDirectoryVariable]: join(world.base, 'heavy-jobs') }, t);
-  const config = loopConfig({ cliPath: '/bin/graphyard', run: { mergeWriter: { deployKeyFile: '/keys/deploy', parallel: 2 } } });
+  const config = loopConfig({ cliPath: '/bin/mainworks', run: { mergeWriter: { deployKeyFile: '/keys/deploy', parallel: 2 } } });
 
   const ordinary = makeItem('w10', 'GY-10', 'Ordinary feature waiting in test', world.redTip, start - 120_000);
   const hotfix = makeItem('w4159', 'GY-4159', 'Hotfix: repair red batch gate', world.redTip, start - 60_000);

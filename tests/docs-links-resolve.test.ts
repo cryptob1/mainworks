@@ -1,3 +1,4 @@
+import { legacyName } from '../bin/legacy-names.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -44,8 +45,8 @@ test('unit:docs-links-resolve — every relative link and image path in README.m
     assert.ok(tracked.has(media), `${media} is tracked`);
     assert.ok(walkthrough.includes(media), `docs/walkthrough.md outputs ${media}`);
   }
-  assert.doesNotMatch(readme, /how-graphyard-works/, 'README.md has no old walkthrough filename');
-  assert.doesNotMatch(walkthrough, /how-graphyard-works/, 'docs/walkthrough.md has no old walkthrough filename');
+  assert.doesNotMatch(readme, new RegExp('how-' + legacyName + '-works'), 'README.md has no old walkthrough filename');
+  assert.doesNotMatch(walkthrough, new RegExp('how-' + legacyName + '-works'), 'docs/walkthrough.md has no old walkthrough filename');
 
   const svg = readFileSync(resolve(root, 'docs/diagrams/where-things-run.svg'), 'utf8');
   assert.match(svg, /coordinator/i, 'where-things-run.svg shows the coordinator');

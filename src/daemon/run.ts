@@ -1,3 +1,4 @@
+import { legacyName } from '../../bin/legacy-names.mjs';
 // Concern: the long-running loop — cycle scheduling, config reload, the watchdog, and the restart onto a newly served commit.
 import { setTimeout as delay } from 'node:timers/promises';
 import { mergeLedgerKinds, mergeTrialKind } from '../model/merge-ledger.js';
@@ -65,7 +66,7 @@ export async function noteConfigReload(state: DaemonState, reload: ConfigReload,
   const noted: DaemonAction[] = [];
   if (reload.refused && previous?.refused !== state.config.refused) noted.push(storeAction(state, `config:refused:${reload.at}`, { kind: 'config', work: null, principal: null, state: 'failed', detail: state.config.refused!, attempts: 1, epoch: null, cycle: state.cycle, at: reload.at }));
   if (reload.workspace) noted.push(storeAction(state, `config:herdr-workspace:${reload.at}`, { kind: 'config', work: null, principal: null, state: 'done', detail: `Switched herdrWorkspace from ${reload.workspace.from} to ${reload.workspace.to}: ${reload.workspace.reason}`, attempts: 1, epoch: null, cycle: state.cycle, at: reload.at }));
-  if (reload.changed.length) noted.push(storeAction(state, `config:${reload.at}`, { kind: 'config', work: null, principal: null, state: 'done', detail: `Adopted .graphyard/master.json changes without a restart: ${reload.changed.join(', ')}`, attempts: 1, epoch: null, cycle: state.cycle, at: reload.at }));
+  if (reload.changed.length) noted.push(storeAction(state, `config:${reload.at}`, { kind: 'config', work: null, principal: null, state: 'done', detail: `Adopted .mainworks/master.json changes without a restart: ${reload.changed.join(', ')}`, attempts: 1, epoch: null, cycle: state.cycle, at: reload.at }));
   if (noted.length || previous?.refused !== state.config.refused) await persist(state);
   return noted;
 }
@@ -116,7 +117,7 @@ export function restartCause(config: Pick<MasterConfig, 'credentialFile' | 'cliP
 /** `systemctl --user --no-block restart` of the unit this loop runs under, ended by the stop it causes. */
 async function restartThroughUnit() {
   const unit = detectLoopSupervisorUnit();
-  if (!unit) throw new Error('this loop runs under no graphyard-master supervisor unit, so it cannot restart itself through one');
+  if (!unit) throw new Error('this loop runs under no mainworks-master supervisor unit, so it cannot restart itself through one');
   try { await awaitSupervisorRestart(() => process.platform === 'darwin' ? Promise.resolve(launchdSystemctl(['--user', '--no-block', 'restart', unit])) : defaultChildRun('systemctl', ['--user', '--no-block', 'restart', unit])); }
   catch (error) { if (!restartEndedBySupervisorStop(error)) throw error; }
 }
@@ -141,7 +142,7 @@ export interface DeployUnitProcess { unit: string; commit: string | null; busy: 
  */
 export function readDeployUnitProcess(read: (file: string) => string = file => readFileSync(file, 'utf8'), commitOf: (root: string) => string | null = cliCommit): DeployUnitProcess | null {
   try {
-    const own = read('/proc/self/cgroup').match(/^0::(\/.*\/)((?:graphyard|mainworks)-master[^/\s]*\.service)(?:\/.*)?$/m);
+    const own = read('/proc/self/cgroup').match(new RegExp("^0::(\\/.*\\/)((?:" + legacyName + "|mainworks)-master[^/\\s]*\\.service)(?:\\/.*)?$", "m"));
     if (!own) return null;
     const unit = deployUnitOf({ master: own[2] });
     let commit: string | null = null, busy = false;

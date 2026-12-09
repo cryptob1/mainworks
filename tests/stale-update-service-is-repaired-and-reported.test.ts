@@ -22,35 +22,35 @@ test('unit:stale-update-service-is-repaired-and-reported — the loop repairs an
   const { repointDeployUnit } = await import('../src/install/loop-unit.js');
   const { deployReleaseAttention } = await import('../src/daemon/deploy-release.js');
   const home = await temporaryDirectory('stale-update-service');
-  const installDir = join(home, 'graphyard', 'owner-project'), source = join(home, 'source'), root = join(home, 'checkout');
+  const installDir = join(home, 'mainworks', 'owner-project'), source = join(home, 'source'), root = join(home, 'checkout');
   await mkdir(join(source, 'bin'), { recursive: true });
-  await writeFile(join(source, 'bin', 'graphyard.mjs'), '#!/usr/bin/env node\n');
+  await writeFile(join(source, 'bin', 'mainworks.mjs'), '#!/usr/bin/env node\n');
   for (const sha of [a, b]) {
-    const tree = join(installDir, 'deploy', 'build', '.graphyard', 'cli-releases', sha);
+    const tree = join(installDir, 'deploy', 'build', '.mainworks', 'cli-releases', sha);
     await mkdir(join(tree, 'bin'), { recursive: true });
-    await writeFile(join(tree, 'bin', 'graphyard.mjs'), '#!/usr/bin/env node\n');
+    await writeFile(join(tree, 'bin', 'mainworks.mjs'), '#!/usr/bin/env node\n');
   }
   await publishCliRelease(installDir, source, a);
   await publishCliRelease(installDir, source, b);
-  const unitDirectory = join(home, 'systemd'), unitPath = join(unitDirectory, 'graphyard-deploy.service');
+  const unitDirectory = join(home, 'systemd'), unitPath = join(unitDirectory, 'mainworks-deploy.service');
   await mkdir(unitDirectory, { recursive: true });
-  const oldLauncher = join(installDir, 'deploy', 'build', '.graphyard', 'cli-releases', a, 'bin', 'graphyard.mjs');
+  const oldLauncher = join(installDir, 'deploy', 'build', '.mainworks', 'cli-releases', a, 'bin', 'mainworks.mjs');
   await writeFile(unitPath, `[Service]\nExecStart=/usr/bin/node ${oldLauncher} upgrade --watch\n`);
 
-  await mkdir(join(root, '.graphyard'), { recursive: true });
-  await writeFile(join(root, '.graphyard', 'deploy.json'), JSON.stringify({ tip: b, failed: null, reason: null, at: new Date().toISOString() }));
+  await mkdir(join(root, '.mainworks'), { recursive: true });
+  await writeFile(join(root, '.mainworks', 'deploy.json'), JSON.stringify({ tip: b, failed: null, reason: null, at: new Date().toISOString() }));
   const { config } = await loopConfigWithToken('stale-update-credentials', { url: 'http://127.0.0.1:5', cliPath: '/bin/true' });
   const effects = loopEffects({ persist: current => writeDaemonState(config, current) });
   const state = emptyDaemonState(config), events: string[] = [];
   let clock = Date.parse('2026-11-24T02:00:00Z'), running = a;
   const cycle = () => runDaemon(config, state, effects, daemonOptionsFixture({ once: true, intervalMs: 60_000, process: new EventEmitter() as unknown as NodeJS.Process, root, now: () => clock, restartLoop: async () => {},
-    deployUnit: () => ({ unit: 'graphyard-deploy.service', commit: running, busy: false }),
+    deployUnit: () => ({ unit: 'mainworks-deploy.service', commit: running, busy: false }),
     repointDeploy: unit => repointDeployUnit({ unitPath: join(unitDirectory, unit), installDir, run: (command, args) => { events.push([command, ...args].join(' ')); return ''; } }), restartDeploy: async unit => { events.push(`restart ${unit}`); } }));
 
   await cycle();
-  assert.deepEqual(events, ['systemctl --user daemon-reload', 'restart graphyard-deploy.service'], 'the unit is rewritten and reloaded before its restart');
+  assert.deepEqual(events, ['systemctl --user daemon-reload', 'restart mainworks-deploy.service'], 'the unit is rewritten and reloaded before its restart');
   const launcher = systemdCommandLineWords(/^ExecStart=(.+)$/m.exec(await readFile(unitPath, 'utf8'))![1]!)[1]!;
-  assert.equal(resolvedLauncher(launcher), join(installDir, 'deploy', 'build', '.graphyard', 'cli-releases', b, 'bin', 'graphyard.mjs'), 'the repaired unit starts the served release');
+  assert.equal(resolvedLauncher(launcher), join(installDir, 'deploy', 'build', '.mainworks', 'cli-releases', b, 'bin', 'mainworks.mjs'), 'the repaired unit starts the served release');
 
   // The restart is verified by reading the new process's release: while it still reads A, status warns after 10 minutes.
   assert.deepEqual(deployReleaseAttention(state, clock + 5 * 60_000), [], 'no line inside 10 minutes');

@@ -24,7 +24,7 @@ test('unit:e2e-headless-claude-usage-limit-pinned — a catalog shard whose tmpd
   const check = `node -e "const fs = require('node:fs'); const type = Number(fs.statfsSync(process.cwd()).type); if (type === 0x01021994 || type === 0x858458f6) { console.error('worktree is on volatile fs: ' + process.cwd()); process.exit(1); }"`;
   await gitRepo({ root: checkout, message: 'fixture', files: {
     'package.json': JSON.stringify({ name: 'fixture' }),
-    'graphyard.json': JSON.stringify({ delivery: { mode: 'local', applications: [{ id: 'site', kind: 'static', directory: 'site' }], cases: { 'durable-worktree': 'site' } } }),
+    'mainworks.json': JSON.stringify({ delivery: { mode: 'local', applications: [{ id: 'site', kind: 'static', directory: 'site' }], cases: { 'durable-worktree': 'site' } } }),
     'site/index.html': '<h1>fixture</h1>\n',
     'e2e/cases/durable-worktree.json': JSON.stringify({ id: 'durable-worktree', title: 'Shard worktree sits on durable storage', tags: ['workers'], target: 'any', required: false,
       steps: [{ kind: 'command', name: 'worktree is not on tmpfs', run: check, timeoutSeconds: 30 }] }),

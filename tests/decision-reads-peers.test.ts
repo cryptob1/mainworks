@@ -56,9 +56,9 @@ test('unit:decision-reads-peers — a cold claim, submission and evaluation on 2
     const claimed = await engine.execute(worker, 'claim', focus.id, {}, randomUUID());
     assert.equal(claimed.lease?.owner, worker.id); assertReads();
     await store.pool.query(`UPDATE work_items SET document=jsonb_set(document, '{workspaces}', $2::jsonb) WHERE id=$1`, [focus.id,
-      JSON.stringify([{ epoch: claimed.epoch, host: 'host', path: '/work/peer-test', branch: 'graphyard/peer-test', owner: worker.id }])]);
+      JSON.stringify([{ epoch: claimed.epoch, host: 'host', path: '/work/peer-test', branch: 'mainworks/peer-test', owner: worker.id }])]);
     const submitted = await engine.execute(worker, 'submit', focus.id, { epoch: claimed.epoch, pr: 3035 }, randomUUID()); assertReads();
-    await engine.observe(focus.id, submitted.revision, observationFixture({ sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), pr: 3035, branch: 'graphyard/peer-test', author: worker.id },
+    await engine.observe(focus.id, submitted.revision, observationFixture({ sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), pr: 3035, branch: 'mainworks/peer-test', author: worker.id },
       { files: [], at })); assertReads();
     const { decisionWork } = await import('../src/store/decision-read.js');
     await store.transaction(async (db, now) => {
@@ -102,6 +102,6 @@ test('unit:decision-reads-peers — unfinished prerequisites and an already-link
   await store.pool.query(`UPDATE work_items SET document=jsonb_set(document, '{stage}', '"done"') WHERE id=$1`, [dependency.id]);
   const claimed = await engine.execute(worker, 'claim', focus.id, {}, randomUUID());
   await store.pool.query(`UPDATE work_items SET document=jsonb_set(document, '{workspaces}', $2::jsonb) WHERE id=$1`, [focus.id,
-    JSON.stringify([{ epoch: claimed.epoch, host: 'host', path: '/work/other-test', branch: 'graphyard/other-test', owner: worker.id }])]);
+    JSON.stringify([{ epoch: claimed.epoch, host: 'host', path: '/work/other-test', branch: 'mainworks/other-test', owner: worker.id }])]);
   await assert.rejects(engine.execute(worker, 'submit', focus.id, { epoch: claimed.epoch, pr: 5000 }, randomUUID()), /already linked/);
 });

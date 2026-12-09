@@ -32,7 +32,7 @@ const probeLines = (cores: number, load: number, celsius = 50) => [`shim ${hostS
 
 async function fixture(hosts: Record<string, { cores: number; load: number }>) {
   const root = await temporaryDirectory('launch-needs-load-headroom');
-  const machine = join(root, 'config', 'graphyard', 'machine');
+  const machine = join(root, 'config', 'mainworks', 'machine');
   await mkdir(machine, { recursive: true });
   const file = join(machine, 'hosts.json');
   await writeFile(file, JSON.stringify(Object.keys(hosts).map(target => ({ target, sessions: 3, addedAt: added }))));
@@ -55,12 +55,12 @@ exit 1
   const home = join(root, 'claude-a-home');
   await mkdir(home, { recursive: true });
   await writeFile(join(home, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'tok' } }), { mode: 0o600 });
-  const tokenFile = join(root, 'worker.token'), cli = join(root, 'graphyard.mjs');
+  const tokenFile = join(root, 'worker.token'), cli = join(root, 'mainworks.mjs');
   await writeFile(tokenFile, `${'a'.repeat(40)}\n`, { mode: 0o600 });
   await writeFile(cli, '#!/usr/bin/env node\n', { mode: 0o755 });
   const profile = { name: 'worker-claude', mode: 'launch' as const, agentName: 'worker-claude', principal: 'worker-claude', credentialFile: tokenFile, kind: 'claude' as const, args: ['claude', '-p', '{prompt}'], environment: { CLAUDE_CONFIG_DIR: home, PATH: `${bin}:${process.env.PATH}` } };
-  await mkdir(join(repo.root, '.graphyard'), { recursive: true });
-  await writeFile(join(repo.root, '.graphyard', 'master.json'), JSON.stringify({ version: 1, url: 'http://127.0.0.1:1', hostId: 'lead-host', masterAgentName: 'lead', repository: 'owner/project', baseBranch: 'main',
+  await mkdir(join(repo.root, '.mainworks'), { recursive: true });
+  await writeFile(join(repo.root, '.mainworks', 'master.json'), JSON.stringify({ version: 1, url: 'http://127.0.0.1:1', hostId: 'lead-host', masterAgentName: 'lead', repository: 'owner/project', baseBranch: 'main',
     credentialFile: tokenFile, cliPath: cli, workers: [profile], reviewers: [], producers: [], run: { intervalSeconds: 20, producerTimeoutMinutes: 120 } }), { mode: 0o600 });
   const model = { name: 'claude-sonnet', id: 'claude-sonnet', tier: 'strong' as const };
   const account = { name: 'claude-a', runtime: 'claude', model: 'claude-sonnet', enabled: true, credential: { host: 'lead-host', home }, quota: { loggedIn: true, state: 'available' as const, usage: [], resetsAt: null, reason: null, since: added }, smoke: { result: 'pass' as const, reason: null } };
@@ -68,7 +68,7 @@ exit 1
   const ended: string[] = [];
   const probe = { cacheMs: 0, registry: {
     document: async () => ({ version: 1, revision: 1, runtimes: [runtime], accounts: [account], models: [model], sessions: [], roles: [{ name: 'worker', accounts: ['claude-a'], runtimes: ['claude'] }] }),
-    select: async () => ({ selected: true, account, runtime, model, session: { id: 'sess-5074', role: 'worker', account: 'claude-a', host: 'lead-host', startedAt: added }, reason: 'selected claude-a', skipped: [], revision: 1 }),
+    select: async (input: { exclude?: string[] }) => input.exclude?.includes('claude-a') ? { selected: false, reason: 'no eligible accounts', skipped: [], revision: 1 } : ({ selected: true, account, runtime, model, session: { id: 'sess-5074', role: 'worker', account: 'claude-a', host: 'lead-host', startedAt: added }, reason: 'selected claude-a', skipped: [], revision: 1 }),
     end: async (session: string) => { ended.push(session); },
   } as any };
 
@@ -79,7 +79,7 @@ exit 1
     const result = await withEnv({ MAINWORKS_CLUSTER_HOME: dirname(file), PATH: `${bin}:${process.env.PATH}` }, () => dispatchWork(repo.root, work, profile as any, {
       probe, allWork: [work], observedAt: new Date().toISOString(), verificationMaps: async () => [], startupMs: 0,
       leadLoad: () => ({ host: 'lead-host', ...lead }),
-      prepare: async () => { claims++; return { epoch: 1, path: repo.root, branch: 'graphyard/gy-5074-1', base }; },
+      prepare: async () => { claims++; return { epoch: 1, path: repo.root, branch: 'mainworks/gy-5074-1', base }; },
       release: async () => { unclaims++; },
       headless: async (_command, args) => { launched = args; return 'done'; },
     })).then(() => null, (error: unknown) => error);

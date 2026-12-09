@@ -17,7 +17,7 @@ const homeCase = { id: 'home-served', title: 'The home page answers', target: 'a
 async function fixture(extra: { check: string; command: string; source: string; reason: string }[] = []) {
   const { root, head: baseTip } = await gitRepo({ label: 'reproduce-checks', files: {
     'package.json': JSON.stringify({ name: 'fixture' }),
-    'graphyard.json': mergeGateConfigFixture([{ check: 'lint', command: 'node checks/lint.mjs' }, { check: 'parity', command: 'node checks/parity.mjs' }, ...extra], {
+    'mainworks.json': mergeGateConfigFixture([{ check: 'lint', command: 'node checks/lint.mjs' }, { check: 'parity', command: 'node checks/parity.mjs' }, ...extra], {
       top: { e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } },
       delivery: { mode: 'local', candidateSchedule: null, deploy: { adapter: 'command', uat: null, production: null } },
     }),

@@ -13,7 +13,7 @@ import ProductPage from './product';
 import { SreActionList } from '../components/sre-actions';
 import type { SreActionsView } from '../../src/server/routes/sre-actions';
 import { deliveredEntries, queuedLines, readQueue, shownHistory, writeQueue, type QueuedMessage } from '../lead-queue';
-import { goalOrder, leadFeed, ledgerKinds, type FeedDecision, type FeedRepair, type LeadEntry, type HeldRow, type LedgerRow, type NotMovingRow, type RegistryRow, type TypedLine } from '../lead-feed';
+import { goalOrder, leadFeed, ledgerKinds, typedWords, type FeedDecision, type FeedRepair, type LeadEntry, type HeldRow, type LedgerRow, type NotMovingRow, type RegistryRow, type TypedLine } from '../lead-feed';
 
 type Message = { id: number; from: string; to?: string; source?: string; thread: string; text: string; at: string; replies: { id: number; by: string; text: string; at: string }[] };
 type Entry = { id: number; who: string; text: string; at: string };
@@ -288,8 +288,9 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
   }, [canType]);
   const entries = leadFeed({ typed: [...shownHistory(typed, mine), ...queuedLines(mine)], requests, ledger, registry, incidents: incidents as never, work });
   // GY-5421: the feed opens at the top of the Lead's latest card, else of the newest entry — never at the tail of a message taller than the feed.
+  // GY-5478: that card opens the feed under a newer plan review too, so the chat beneath it is never what 'Latest update' shows first.
   useEffect(() => {
-    const target = feed.current?.querySelector('[data-latest-update]') ?? feed.current?.lastElementChild;
+    const target = feed.current?.querySelector('[data-opens-feed]') ?? feed.current?.lastElementChild;
     if (feed.current && target) feed.current.scrollTop += target.getBoundingClientRect().top - feed.current.getBoundingClientRect().top;
   }, [entries.length, activeTab, ledgerLoaded]);
   useEffect(() => { if (activeTab === 'live') terminal.current?.focus(); }, [activeTab]);
@@ -320,9 +321,10 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
   const recovery = conversation.filter(entry => entry.kind !== 'message').reverse();
   // GY-5421: the latest update is the Lead's own newest card or plan review, whichever is newer; never a typed line.
   // Until the Lead's events load it says so. A latest card is marked where it stands in the feed and the feed opens at it, so it shows once.
+  // GY-5478: the Lead's newest card opens the feed whichever of the two is newer.
   const latest = recovery[0];
   const reviewIsLatest = ledgerLoaded && !!lastReview && (!latest || Date.parse(lastReview.at) >= latest.at);
-  const latestCard = ledgerLoaded && !reviewIsLatest ? latest : undefined;
+  const latestCard = ledgerLoaded ? latest : undefined;
   /** One collapsed line with its count; open, each row is the item's title and a short status with its age. */
   const summaryList = (label: string, attribute: 'data-not-moving' | 'data-held', rows: { key: string; title: string; stage: string; ageMs: number; id?: string }[], state: (row: { stage: string }) => string) =>
     rows.length > 0 && <details className="lead-summary" {...{ [attribute]: '' }} aria-label={label}>
@@ -421,7 +423,7 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
           : reviewIsLatest ? planReview
           : !latestCard && <p className="lead-latest muted" data-latest-update>Nothing yet: the Lead's decisions and plan reviews show here.</p>}
         <ol className="lead-feed" ref={feed} aria-label="Lead conversation, newest last">
-          {conversation.map((entry, index) => <li key={index} className="lead-entry" data-latest-update={entry === latestCard ? '' : undefined} data-kind={entry.kind} data-who={entry.kind === 'message' ? entry.who : undefined}>{card(entry)}</li>)}
+          {conversation.map((entry, index) => <li key={index} className="lead-entry" data-opens-feed={entry === latestCard ? '' : undefined} data-latest-update={entry === latestCard && !reviewIsLatest ? '' : undefined} data-kind={entry.kind} data-who={entry.kind === 'message' ? entry.who : undefined}>{card(entry)}</li>)}
         </ol>
         {maySteer ? <form className="lead-box" onSubmit={event => { event.preventDefault(); send(); }}>
           <button type="button" aria-label="Attach an image" title="Attach an image" onClick={() => fileInput.current?.click()}>＋</button>
@@ -452,7 +454,7 @@ export default function MasterPage({ work, observedAt, token, api, setSelected, 
         {/* GY-3514: what people typed into the Lead, newest first. */}
         <MoreDetails className="typed-input" summary={`Typed into the Lead (${typed.length})`}>
           {typed.length > 0
-            ? <ol>{typed.map((entry, index) => <li key={index}><b>{entry.who}</b> <time dateTime={entry.at}>{new Date(entry.at).toLocaleString()}</time> <code>{entry.text}</code></li>)}</ol>
+            ? <ol>{typed.map((entry, index) => <li key={index}><b>{entry.who}</b> <time dateTime={entry.at}>{new Date(entry.at).toLocaleString()}</time> <code>{typedWords(entry.text)}</code></li>)}</ol>
             : <p className="muted">Nothing typed into the Lead yet; what you send shows here.</p>}
         </MoreDetails>
       </section>}

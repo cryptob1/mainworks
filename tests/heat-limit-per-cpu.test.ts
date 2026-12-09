@@ -118,7 +118,7 @@ for last; do :; done
 for arg; do case "$arg" in *@*) target="$arg";; esac; done
 host="\${target#*@}"; dir="${fixture.root}/hosts/$host"
 if [ ! -d "$dir" ] || [ -e "$dir.down" ]; then echo "ssh: connect to host $host port 22: Connection refused" >&2; exit 255; fi
-cd "$dir/home" && export HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" GRAPHYARD_HOST_FLOOR_GB=0 GRAPHYARD_PROBE_SAMPLE_SECONDS=0.01
+cd "$dir/home" && export HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" MAINWORKS_HOST_FLOOR_GB=0 MAINWORKS_PROBE_SAMPLE_SECONDS=0.01
 case "$host" in
   amd) shim="${shims.amd}" ;;
   intel) shim="${shims.intel}" ;;
@@ -198,7 +198,7 @@ SSH_ORIGINAL_COMMAND="$last" exec "$shim"
 
   // Real shim run-shard entrypoint: amd (k10temp Tctl 88C) starts, capped (override 80C at 82C) waits naming sensor, reading and limit.
   const prepareFakeRun = async (host: string) => {
-    const runDir = join(fixture.home(host), '.graphyard', 'runs', 'trial-gy4255');
+    const runDir = join(fixture.home(host), '.mainworks', 'runs', 'trial-gy4255');
     await mkdir(join(runDir, 'repo'), { recursive: true });
     await writeFile(join(runDir, 'image'), 'mainworks-trial:local\n');
     await writeFile(join(fixture.root, 'hosts', host, 'docker', 'state.json'), JSON.stringify({ images: { 'mainworks-trial:local': `sha256:${'4255'.repeat(16)}` }, containers: {} }));
@@ -211,7 +211,7 @@ SSH_ORIGINAL_COMMAND="$last" exec "$shim"
   const amdRun = await new Promise<{ code: number | null; stderr: string }>(resolve => {
     const child = spawn(shims.amd, [], {
       cwd: fixture.home('amd'),
-      env: { ...process.env, HOME: fixture.home('amd'), PATH: `${join(fixture.root, 'hosts', 'amd', 'bin')}:/usr/bin:/bin`, GRAPHYARD_HOST_FLOOR_GB: '0', SSH_ORIGINAL_COMMAND: 'run-shard trial-gy4255 1' },
+      env: { ...process.env, HOME: fixture.home('amd'), PATH: `${join(fixture.root, 'hosts', 'amd', 'bin')}:/usr/bin:/bin`, MAINWORKS_HOST_FLOOR_GB: '0', SSH_ORIGINAL_COMMAND: 'run-shard trial-gy4255 1' },
       stdio: ['pipe', 'ignore', 'pipe'],
     });
     let stderr = '';
@@ -225,7 +225,7 @@ SSH_ORIGINAL_COMMAND="$last" exec "$shim"
   const cappedStderr = await new Promise<string>((resolve, reject) => {
     const child = spawn(shims.capped, [], {
       cwd: fixture.home('capped'),
-      env: { ...process.env, HOME: fixture.home('capped'), PATH: `${join(fixture.root, 'hosts', 'capped', 'bin')}:/usr/bin:/bin`, GRAPHYARD_HOST_FLOOR_GB: '0', SSH_ORIGINAL_COMMAND: 'run-shard trial-gy4255 1' },
+      env: { ...process.env, HOME: fixture.home('capped'), PATH: `${join(fixture.root, 'hosts', 'capped', 'bin')}:/usr/bin:/bin`, MAINWORKS_HOST_FLOOR_GB: '0', SSH_ORIGINAL_COMMAND: 'run-shard trial-gy4255 1' },
       stdio: ['pipe', 'ignore', 'pipe'],
     });
     let stderr = '';

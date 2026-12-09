@@ -127,7 +127,7 @@ test('e2e:night-yard-theme — Night Yard serves by default with rain over grain
   await expectAA(page, 'the palette in daylight');
   await page.keyboard.press('Escape');
   // The choice is this browser's: a reload serves Daylight again, and Night Yard is one button away.
-  expect(await page.evaluate(() => localStorage.getItem('graphyard.theme'))).toBe('daylight');
+  expect(await page.evaluate(() => localStorage.getItem('mainworks.theme'))).toBe('daylight');
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Work', exact: true, level: 1 })).toBeVisible(live);
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'daylight');

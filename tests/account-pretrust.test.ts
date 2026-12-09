@@ -17,7 +17,7 @@ import { memoryRegistry } from './helpers/registry-fixture.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 const HOST = 'machine-pretrust';
-const MASTER = 'graphyard-master-pretrust';
+const MASTER = 'mainworks-master-pretrust';
 const iso = (at: number) => new Date(at).toISOString();
 
 function registryFixture(now: () => number, accounts = [{ name: 'claude-a', runtime: 'claude' }, { name: 'claude-b', runtime: 'claude' }]) {
@@ -32,7 +32,7 @@ function registryFixture(now: () => number, accounts = [{ name: 'claude-a', runt
   return { client: mem.client, live: () => mem.live().map(entry => entry.account) };
 }
 
-const masterConfig = async (label: string): Promise<MasterConfig> => loopConfig({ credentialFile: join(await temporaryDirectory(label), 'coordinator.token'), cliPath: '/bin/graphyard', hostId: HOST, masterAgentName: MASTER });
+const masterConfig = async (label: string): Promise<MasterConfig> => loopConfig({ credentialFile: join(await temporaryDirectory(label), 'coordinator.token'), cliPath: '/bin/mainworks', hostId: HOST, masterAgentName: MASTER });
 
 test('integration:account-pretrust — creating or logging in an agent environment records folder trust for every install checkout on the host, so its first launch there shows no trust prompt', async () => {
   const hostXdg = await temporaryDirectory('pretrust-xdg');
@@ -46,8 +46,8 @@ test('integration:account-pretrust — creating or logging in an agent environme
   // checkoutA carries its own .claude/settings.json, just like a real repo checkout that used to refuse at launch.
   await mkdir(join(checkoutA, '.claude'), { recursive: true });
   await writeFile(join(checkoutA, '.claude', 'settings.json'), JSON.stringify({ permissions: { allow: [] } }));
-  await writeFile(join(unitDir, 'graphyard-master-app-a.service'), `[Service]\nWorkingDirectory=${checkoutA}\nExecStart=/usr/bin/node /bin/graphyard master run\n`);
-  await writeFile(join(unitDir, 'graphyard-master-app-b.service'), `[Service]\nWorkingDirectory=${checkoutB}\nExecStart=/usr/bin/node /bin/graphyard master run\n`);
+  await writeFile(join(unitDir, 'mainworks-master-app-a.service'), `[Service]\nWorkingDirectory=${checkoutA}\nExecStart=/usr/bin/node /bin/mainworks master run\n`);
+  await writeFile(join(unitDir, 'mainworks-master-app-b.service'), `[Service]\nWorkingDirectory=${checkoutB}\nExecStart=/usr/bin/node /bin/mainworks master run\n`);
 
   await withEnv({ XDG_CONFIG_HOME: hostXdg }, async () => {
     // 1. Creating a new Claude environment records folder trust for every install checkout on the host.
@@ -71,8 +71,8 @@ test('integration:account-pretrust — creating or logging in an agent environme
     const coordToken = join(credDir, 'coordinator.token');
     await writeFile(coordToken, 'coordinator-token-'.padEnd(40, 'x'), { mode: 0o600 });
     await gitRepo({ root: checkoutB });
-    await mkdir(join(checkoutB, '.graphyard'), { recursive: true });
-    await writeFile(join(checkoutB, '.graphyard', 'master.json'), JSON.stringify(loopConfig({ credentialFile: coordToken, cliPath: resolve('bin/graphyard.mjs'), repository: 'owner/app-b', hostId: HOST, masterAgentName: MASTER })), { mode: 0o600 });
+    await mkdir(join(checkoutB, '.mainworks'), { recursive: true });
+    await writeFile(join(checkoutB, '.mainworks', 'master.json'), JSON.stringify(loopConfig({ credentialFile: coordToken, cliPath: resolve('bin/mainworks.mjs'), repository: 'owner/app-b', hostId: HOST, masterAgentName: MASTER })), { mode: 0o600 });
     await setupAgentEnvironments(checkoutB, { directory: envRoot, apply: true, verify: async () => ({}) });
     const afterLogin = JSON.parse(await readFile(join(createdClaude.home, '.claude.json'), 'utf8'));
     assert.equal(afterLogin.projects?.[realpathSync(checkoutA)]?.hasTrustDialogAccepted, true, 'checkoutA re-trusted after login');

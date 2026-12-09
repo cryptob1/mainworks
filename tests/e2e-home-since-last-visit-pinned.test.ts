@@ -13,7 +13,7 @@ test('unit:e2e-home-since-last-visit-pinned — e2e:home-since-last-visit counts
   const suite = await runTests({
     browser: true,
     args: ['browser-tests/home-since-last-visit.spec.ts', '--workers=1', '--reporter=line'],
-    environment: { ...process.env, GRAPHYARD_BROWSER_DIST: resolve('dist') },
+    environment: { ...process.env, MAINWORKS_BROWSER_DIST: resolve('dist') },
     stdio: 'pipe',
   });
   const output = `${suite.stdout}\n${suite.stderr}`;

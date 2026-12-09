@@ -107,6 +107,17 @@ test('unit:readme-media-exist-and-fit — docs/media holds hero.gif+hero.mp4, wo
     assert.ok(statSync(pathOf(png)).size < 4 * 1024 * 1024, `${png} is under 4 MB`);
   }
 
+  // GY-5431: the 3D and 2D Map, the Tests page's Feature coverage tiles and the Overview's delivery numbers, 1440 px wide.
+  // GY-5514: and the Feature Map page (#features).
+  for (const png of ['docs/media/map-3d.png', 'docs/media/map-2d.png', 'docs/media/feature-coverage.png', 'docs/media/overview.png', 'docs/media/feature-map.png']) {
+    assert.ok(images.some(([, , src]) => src === png), `README.md shows ${png} as an image`);
+    const { width } = pngDimensions(readFileSync(pathOf(png)));
+    assert.equal(width, 1440, `${png} is 1440 px wide (got ${width})`);
+    assert.ok(statSync(pathOf(png)).size < 4 * 1024 * 1024, `${png} is under 4 MB`);
+  }
+  const script = readFileSync(pathOf('scripts/docs-media.mjs'), 'utf8');
+  for (const name of ['map-3d.png', 'map-2d.png', 'feature-coverage.png', 'overview.png', 'feature-map.png']) assert.ok(script.includes(name), `npm run docs:media writes ${name}`);
+
   // pipeline.svg: six labels in order, prefers-color-scheme dark variant, no commands/ports/units/file names.
   const svg = readFileSync(pathOf('docs/media/pipeline.svg'), 'utf8');
   assert.ok(svg.trimStart().startsWith('<svg'), 'pipeline.svg is an SVG');

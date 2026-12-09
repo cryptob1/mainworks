@@ -56,7 +56,7 @@ test('unit:routine-observation-delta — a re-observation that changes only its 
   }
   // Reconstruction: the base with the delta applied is the document the save wrote.
   const last = deltas.at(-1)!;
-  const rebuilt = (await store.pool.query('SELECT graphyard_event_work($1, $2::jsonb) AS work', [w.id, JSON.stringify(last.payload)])).rows[0].work;
+  const rebuilt = (await store.pool.query('SELECT mainworks_event_work($1, $2::jsonb) AS work', [w.id, JSON.stringify(last.payload)])).rows[0].work;
   assert.deepEqual(JSON.parse(JSON.stringify(rebuilt)), JSON.parse(JSON.stringify(records.at(-1))));
   // A pass that changes a check result carries that change too, and reconstructs it.
   w = await engine.observe(w.id, w.revision, observation(w, { checks: [{ name: 'test', result: 'failure', appId: 15368 }] }));

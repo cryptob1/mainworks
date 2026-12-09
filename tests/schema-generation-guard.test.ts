@@ -29,8 +29,8 @@ const snapshot = async (store: Store) => (await store.pool.query(`SELECT json_bu
   'tables', (SELECT json_agg(c.oid::text || ':' || c.relname ORDER BY c.relname) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public'),
   'columns', (SELECT json_agg(table_name || '.' || column_name || ':' || data_type ORDER BY table_name, column_name) FROM information_schema.columns WHERE table_schema='public'),
   'triggers', (SELECT json_agg(t.oid::text || ':' || t.tgname ORDER BY t.tgname) FROM pg_trigger t WHERE NOT t.tgisinternal),
-  'generations', (SELECT json_agg(version || ':' || graphyard_version ORDER BY version) FROM graphyard_schema),
-  'digest', obj_description(to_regclass('graphyard_schema'),'pg_class')) AS state`)).rows[0].state;
+  'generations', (SELECT json_agg(version || ':' || mainworks_version ORDER BY version) FROM mainworks_schema),
+  'digest', obj_description(to_regclass('mainworks_schema'),'pg_class')) AS state`)).rows[0].state;
 
 test('unit:schema-generation-guard — a release whose table definitions are older than the database\'s refuses, naming both generations, and changes nothing; the same or newer definitions start as today', async () => {
   // The lineage records the code's own definitions as its newest generation: a DDL change must append its digest.

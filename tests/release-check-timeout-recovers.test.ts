@@ -35,7 +35,7 @@ const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT
 
 test('e2e:release-check-timeout-recovers — on a running test install a release check that timed out runs only its blocking checks next and verifies a commit', async () => {
   const { root: checkout, head: before } = await gitRepo({ label: 'release-check-timeout-recovers', origin: true,
-    files: { 'graphyard.json': '{"featureMap":[]}', ...Object.fromEntries(['smoke', 'unrelated'].map(id => [`e2e/cases/${id}.json`, JSON.stringify({ id, steps: [] })])) } });
+    files: { 'mainworks.json': '{"featureMap":[]}', ...Object.fromEntries(['smoke', 'unrelated'].map(id => [`e2e/cases/${id}.json`, JSON.stringify({ id, steps: [] })])) } });
   await writeFile(join(checkout, 'app.ts'), 'export const recovered = true;\n');
   git(checkout, 'add', '.'); git(checkout, 'commit', '-qm', 'fix release check'); git(checkout, 'push', '-q', 'origin', 'HEAD:main');
   const head = git(checkout, 'rev-parse', 'HEAD'), file = gateRecordPath(checkout);
@@ -62,7 +62,7 @@ test('e2e:release-check-timeout-recovers — on a running test install a release
     snapshot: { work: [], now: new Date(start).toISOString() } as never, performed: [], now: () => start, log: () => {} };
   const step = await batchGateStep(cycle);
   await step!.gate; await step!.diagnostics;
-  assert.deepEqual(selections, [['e2e:graphyard-feature-map']], 'the retry runs only the blocking cases, not unrelated catalog cases');
+  assert.deepEqual(selections, [['e2e:mainworks-feature-map']], 'the retry runs only the blocking cases, not unrelated catalog cases');
   const record = readGateRecord(file)!;
   assert.equal(record.verified, head);
   assert.equal(record.lastOutcome?.outcome, 'verified');

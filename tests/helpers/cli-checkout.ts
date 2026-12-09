@@ -64,10 +64,10 @@ export function checkoutServer(port: number) {
   const stop = async () => { const running = server; if (running && running.exitCode === null) await new Promise(resolve => { running.once('exit', resolve); running.kill(); }); };
   const serve = async (root: string, commit: string, dbUrl: string, args = ['--import', 'tsx', 'src/server.ts']): Promise<void> => {
     await stop();
-    const { DATABASE_URL: _d, GRAPHYARD_VERSION: _v, GRAPHYARD_BUILD_REVISION: _r, GRAPHYARD_BUILD_SHA: _s, NODE_OPTIONS: _n, ...host } = process.env;
+    const { DATABASE_URL: _d, MAINWORKS_VERSION: _v, MAINWORKS_BUILD_REVISION: _r, MAINWORKS_BUILD_SHA: _s, NODE_OPTIONS: _n, ...host } = process.env;
     server = spawn(process.execPath, args, { cwd: root, stdio: 'ignore',
-      env: { ...host, DATABASE_URL: dbUrl, HOST: '127.0.0.1', PORT: String(port), GRAPHYARD_VERSION: `unreleased ${commit.slice(0, 12)}`, GRAPHYARD_BUILD_REVISION: commit,
-        GRAPHYARD_PRINCIPALS: JSON.stringify([{ id: 'admin', role: 'admin', token: 'a'.repeat(32) }]) } });
+      env: { ...host, DATABASE_URL: dbUrl, HOST: '127.0.0.1', PORT: String(port), MAINWORKS_VERSION: `unreleased ${commit.slice(0, 12)}`, MAINWORKS_BUILD_REVISION: commit,
+        MAINWORKS_PRINCIPALS: JSON.stringify([{ id: 'admin', role: 'admin', token: 'a'.repeat(32) }]) } });
     await until(async () => {
       try { const body = await (await fetch(`http://127.0.0.1:${port}/healthz`, { headers: { connection: 'close' } })).json() as { commit?: string }; return body.commit === commit; } catch { return false; }
     }, `the server answers /healthz at ${commit}`, 60_000, 100);

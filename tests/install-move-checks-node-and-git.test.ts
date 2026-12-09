@@ -33,7 +33,7 @@ test('integration:install-move-checks-node-and-git — checks git and node at th
   const { root, directory, units, accountHost } = await moveFixture(scratch, { url, admin, token, configHome });
   await mkdir(join(directory, 'postgres'), { recursive: true });
   await standInSource(sshBin);
-  const masterFile = join(root, '.graphyard', 'master.json'), fixtureMaster = JSON.parse(await readFile(masterFile, 'utf8'));
+  const masterFile = join(root, '.mainworks', 'master.json'), fixtureMaster = JSON.parse(await readFile(masterFile, 'utf8'));
   const writeMaster = (cliPath: string) => atomicPrivateWrite(masterFile, { ...fixtureMaster, cliPath });
   const basePath = process.env.PATH ?? '';
 
@@ -142,8 +142,8 @@ test('integration:install-move-checks-node-and-git — checks git and node at th
   const customRelease = join(scratch, 'custom-release');
   await mkdir(join(customRelease, 'bin'), { recursive: true });
   await writeFile(join(customRelease, 'package.json'), JSON.stringify({ name: 'mainworks', engines: { node: '>=26' } }));
-  await writeFile(join(customRelease, 'bin', 'graphyard.mjs'), '#!/usr/bin/env node\n', { mode: 0o755 });
-  await writeMaster(join(customRelease, 'bin', 'graphyard.mjs'));
+  await writeFile(join(customRelease, 'bin', 'mainworks.mjs'), '#!/usr/bin/env node\n', { mode: 0o755 });
+  await writeMaster(join(customRelease, 'bin', 'mainworks.mjs'));
   await withEnv({ PATH: `${sshBin}:${basePath}`, FAKE_TARGET_BIN: readyBin }, async () => {
     const plan = await moveInstall(root, { to: 'target-host', plan: true }, moveDeps(configHome, units, { stop: async () => { assert.fail('--plan must not stop anything'); } }));
     assert.equal(plan.refusals.length, 1, `expected refusal for v24.0.0 against >=26, got: ${JSON.stringify(plan.refusals)}`);

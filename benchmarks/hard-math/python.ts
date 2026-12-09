@@ -4,7 +4,7 @@ import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { command } from './process.js';
 
-export const imagePython='/opt/graphyard-hard-math-oracle/bin/python';
+export const imagePython='/opt/mainworks-hard-math-oracle/bin/python';
 // The same pins as oracle/requirements.txt, by wheel digest.
 const wheels=[
   {url:'https://files.pythonhosted.org/packages/a2/09/77d55d46fd61b4a135c444fc97158ef34a095e5681d0a6c10b75bf356191/sympy-1.14.0-py3-none-any.whl',sha256:'e091cc3e99d2141a0ba2847328f5479b05d94a6635cb96148ccb3f34671bd8f5'},

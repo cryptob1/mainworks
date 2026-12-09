@@ -17,23 +17,23 @@ import { git, gitRepo } from './helpers/git-repo.js';
 
 /** A coordinator checkout whose every ref is packed, with an assignment worktree on a packed mainworks branch and a second packed branch carrying another commit. */
 async function fixture(base: string) {
-  const { root, git: run } = await gitRepo({ root: join(base, 'coordinator'), files: { 'src/loop.ts': 'export const loop = 1;\n', 'shared.txt': 'base\n', '.gitignore': '.graphyard/\n' }, message: 'coordinator' });
-  const worktree = join(root, '.graphyard', 'worktrees', 'gy-2977-1');
+  const { root, git: run } = await gitRepo({ root: join(base, 'coordinator'), files: { 'src/loop.ts': 'export const loop = 1;\n', 'shared.txt': 'base\n', '.gitignore': '.mainworks/\n' }, message: 'coordinator' });
+  const worktree = join(root, '.mainworks', 'worktrees', 'gy-2977-1');
   mkdirSync(dirname(worktree), { recursive: true });
-  run('worktree', 'add', '-b', 'graphyard/gy-2977-1', worktree, 'main');
-  const other = join(root, '.graphyard', 'worktrees', 'gy-2977-2');
-  run('worktree', 'add', '-b', 'graphyard/gy-2977-2', other, 'main');
+  run('worktree', 'add', '-b', 'mainworks/gy-2977-1', worktree, 'main');
+  const other = join(root, '.mainworks', 'worktrees', 'gy-2977-2');
+  run('worktree', 'add', '-b', 'mainworks/gy-2977-2', other, 'main');
   writeFileSync(join(other, 'other.txt'), 'other\n');
   git(other, 'add', '.'); git(other, 'commit', '-m', 'other branch work');
   const otherTip = git(other, 'rev-parse', 'HEAD');
   run('worktree', 'remove', other);
-  run('branch', 'graphyard/gy-2977-gone', 'main');
+  run('branch', 'mainworks/gy-2977-gone', 'main');
   run('pack-refs', '--all');
   const packed = readFileSync(join(root, '.git', 'packed-refs'), 'utf8');
   assert.match(packed, /refs\/heads\/main/, 'refs/heads/main is packed');
-  assert.match(packed, /refs\/heads\/graphyard\/gy-2977-1/, 'the assignment branch is packed');
-  assert.match(packed, /refs\/heads\/graphyard\/gy-2977-2/, 'the second branch is packed');
-  assert.match(packed, /refs\/heads\/graphyard\/gy-2977-gone/, 'the disposable branch is packed');
+  assert.match(packed, /refs\/heads\/mainworks\/gy-2977-1/, 'the assignment branch is packed');
+  assert.match(packed, /refs\/heads\/mainworks\/gy-2977-2/, 'the second branch is packed');
+  assert.match(packed, /refs\/heads\/mainworks\/gy-2977-gone/, 'the disposable branch is packed');
   const main = run('rev-parse', 'refs/heads/main');
   prepareConfinedGitPaths(root);
   return { root, worktree, main, otherTip };
@@ -67,8 +67,8 @@ const refUpdateScript = [
   'cd "$wt" || exit 9',
   'printf change > shared.txt && git -c user.email=w@t -c user.name=Worker commit -q -a -m \'worker change\' && echo COMMIT-OK || echo COMMIT-FAILED',
   'git -c user.email=w@t -c user.name=Worker merge -q --no-edit "$tip" && echo MERGE-OK || echo MERGE-FAILED',
-  'git branch -f graphyard/gy-2977-3 HEAD && echo BRANCH-OK || echo BRANCH-FAILED',
-  'git update-ref -d refs/heads/graphyard/gy-2977-gone && echo DELETE-OK || echo DELETE-FAILED',
+  'git branch -f mainworks/gy-2977-3 HEAD && echo BRANCH-OK || echo BRANCH-FAILED',
+  'git update-ref -d refs/heads/mainworks/gy-2977-gone && echo DELETE-OK || echo DELETE-FAILED',
   'if touch "$root/coordinator-probe" 2>/dev/null; then echo COORDINATOR-WRITE-ALLOWED; else echo COORDINATOR-WRITE-BLOCKED; fi',
   'if git -C "$root" -c user.email=w@t -c user.name=Worker commit --allow-empty -q -m probe 2>/dev/null; then echo COORDINATOR-COMMIT-ALLOWED; else echo COORDINATOR-COMMIT-BLOCKED; fi',
   'if git -C "$wt" update-ref refs/heads/main HEAD 2>/dev/null; then echo BASE-REF-ALLOWED; else echo BASE-REF-BLOCKED; fi',

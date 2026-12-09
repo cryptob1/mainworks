@@ -8,7 +8,7 @@ import { stateDirectory } from '../install/layout.js';
 
 /**
  * GY-3515: scoped infra access. The owner approves one repository and one hosting project; the
- * confined master takes a credential limited to them, kept in the checkout's ignored .graphyard
+ * confined master takes a credential limited to them, kept in the checkout's ignored .mainworks
  * (mode 0600, never printed), and creates and pushes the repository and creates the hosting project
  * and its environments through the control plane, which records each call.
  */

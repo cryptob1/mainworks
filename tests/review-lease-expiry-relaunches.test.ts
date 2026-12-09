@@ -42,9 +42,9 @@ import type { Store } from '../src/store.js';
 // cycle that saw it; when every reviewer profile refuses the launch, lead status names the cause in
 // one line; and an item in review is never left without a live session or a queued launch.
 
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
 const coordinatorToken = `${coordinator.id}-token-${'x'.repeat(32)}`;
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const execFileAsync = promisify(execFile);
 /** The loop's default cycle (masterRunSchema.intervalSeconds). */
 const intervalMs = 20_000;
@@ -67,8 +67,8 @@ before(async () => {
     await store.init();
     const engine = new Engine(store, 120, 'owner/project'); engine.gitRunner = null;
     ({ url, close: closeHttp } = await listen(server(engine, [{ ...coordinator, token: coordinatorToken }])));
-    await mkdir(join(process.cwd(), '.graphyard'), { recursive: true });
-    scratch = await temporaryDirectory('review-lease-expiry', join(process.cwd(), '.graphyard'));
+    await mkdir(join(process.cwd(), '.mainworks'), { recursive: true });
+    scratch = await temporaryDirectory('review-lease-expiry', join(process.cwd(), '.mainworks'));
     const repo = await gitRepo({ root: await temporaryDirectory('coordinator', scratch), files: { 'README.md': 'Named spec file.' } });
     root = repo.root; base = repo.head;
     bin = await temporaryDirectory('bin', scratch);
@@ -78,7 +78,7 @@ before(async () => {
     head = repo.git('rev-parse', 'HEAD'); repo.git('checkout', '-q', base);
     await setupMaster(root, { url, token: coordinatorToken, cliPath: launcher, credentialDirectory: await temporaryDirectory('credentials', scratch), herdrWorkspace: 'w', run: { worktreeRoot: await temporaryDirectory('checkouts', scratch) } });
     hostId = (await loadMasterConfig(root)).hostId!;
-    const file = join(root, '.graphyard', 'master.json');
+    const file = join(root, '.mainworks', 'master.json');
     const stored = JSON.parse(await readFile(file, 'utf8'));
     stored.reviewers = [
       { name: profiles[0], agentName: 'review-claude-1', kind: 'claude', agentArgs: [] },
@@ -154,12 +154,12 @@ async function checkAccount(name: string) {
 const stored = async (id: string) => (await store.pool.query('SELECT document FROM work_items WHERE id=$1', [id])).rows[0].document as Work;
 /** An item in review whose head holds one live review request. */
 async function insertReviewItem(key: string) {
-  const candidate = { sha: head, baseSha: base, pr: 7, branch: 'graphyard/gy-7-1', author: 'graphyard-claude-1' };
+  const candidate = { sha: head, baseSha: base, pr: 7, branch: 'mainworks/gy-7-1', author: 'mainworks-claude-1' };
   const request = { id: randomUUID(), kind: 'review' as const, provider: 'github' as const, reason: 'fixture needs independent review', pr: 7, sha: head, baseSha: base, policyRevision: 1, state: 'requested' as const, requestedAt: iso() };
   const work = workFixture({ id: randomUUID(), key, title: `Item ${key}`, priority: 1, criteria: [{ id: 'AC-1', text: 'The flag reads held', proofs: ['unit:works'] }],
     stage: 'review', revision: 3, createdAt: iso(), updatedAt: iso(), stageEnteredAt: iso(), epoch: 1,
-    workspaces: [{ host: 'h', path: '/w', branch: candidate.branch, epoch: 1, owner: 'graphyard-claude-1' }], candidate, submission: { epoch: 1, pr: 7 },
-    gates: [], implementers: ['graphyard-claude-1'], autoDispatch: { review: request, producers: [], history: [] },
+    workspaces: [{ host: 'h', path: '/w', branch: candidate.branch, epoch: 1, owner: 'mainworks-claude-1' }], candidate, submission: { epoch: 1, pr: 7 },
+    gates: [], implementers: ['mainworks-claude-1'], autoDispatch: { review: request, producers: [], history: [] },
     observation: { source: 'control-plane', at: iso(), candidate, checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: false,
       files: ['Dockerfile'], scopeFiles: [{ path: 'Dockerfile', status: 'added', sha: head, additions: 1, deletions: 0, binary: false }], baseTip: base, baseTipContained: true } as never });
   await store.pool.query('INSERT INTO work_items(id, document) VALUES ($1,$2)', [work.id, JSON.stringify(work)]);

@@ -1,3 +1,4 @@
+import { legacyName, legacyPrefix } from "../../bin/legacy-names.mjs";
 // Deployment artifacts stay at their original paths for processes that already loaded them.
 // Only current moves; neither the source tree nor node_modules of a published CLI is rebuilt.
 import { randomUUID } from 'node:crypto';
@@ -37,7 +38,7 @@ async function writeAtomic(file: string, content: string, mode: number) {
 
 /** Release launchers need the same stable, credential-free mount as the legacy launcher. */
 export function cliMountRoot(root: string): string {
-  return basename(dirname(root)) === 'cli-releases' && ['.graphyard', '.mainworks'].includes(basename(resolve(root, '../..')))
+  return basename(dirname(root)) === 'cli-releases' && ['.mainworks', `.${legacyName}`].includes(basename(resolve(root, '../..')))
     ? resolve(root, '../../..') : root;
 }
 
@@ -48,12 +49,12 @@ export function resolvedLauncher(launcher: string): string | null {
   const direct = realPath(launcher);
   if (direct === null) return null;
   const pointer = realPath(join(stateDirectory(dirname(dirname(direct))), 'cli-current'));
-  return pointer ? join(pointer, 'bin', 'graphyard.mjs') : direct;
+  return pointer ? join(pointer, 'bin', 'mainworks.mjs') : direct;
 }
 
-/** Write `<installDir>/bin/graphyard.mjs` as a symlink to the install's published release (GY-3337); no-op until one is published. */
+/** Write `<installDir>/bin/mainworks.mjs` as a symlink to the install's published release (GY-3337); no-op until one is published. */
 export async function writeInstallLauncher(installDir: string): Promise<string | null> {
-  const launcher = installLauncherPath(installDir), target = join(currentCliPath(installDir), 'bin', 'graphyard.mjs');
+  const launcher = installLauncherPath(installDir), target = join(currentCliPath(installDir), 'bin', 'mainworks.mjs');
   if (!existsSync(target)) return null;
   const wanted = relative(dirname(launcher), target);
   try { if (lstatSync(launcher).isSymbolicLink() && await readlink(launcher) === wanted) return launcher; } catch { /* absent: write it */ }
@@ -73,10 +74,10 @@ export async function ensureInstallLauncher(installDir: string, fallbackCliPath?
   const named = realPath(fallbackCliPath) ?? resolve(fallbackCliPath);
   if (withinPath(named, ownDir) || (!withinPath(named, configHome) && releaseOfPath(named) === null)) return null;
   const sourceRoot = dirname(dirname(resolvedLauncher(fallbackCliPath) ?? named));
-  if (!existsSync(join(sourceRoot, 'bin', 'graphyard.mjs'))) return null;
+  if (!existsSync(join(sourceRoot, 'bin', 'mainworks.mjs'))) return null;
   const commit = releaseOfPath(sourceRoot) ?? cliCommit(sourceRoot) ?? recordedCommit(sourceRoot) ?? 'pinned';
   const target = cliReleasePath(ownDir, commit);
-  if (!existsSync(join(target, 'bin', 'graphyard.mjs'))) {
+  if (!existsSync(join(target, 'bin', 'mainworks.mjs'))) {
     await mkdir(dirname(target), { recursive: true });
     const staging = `${target}.${randomUUID()}.tmp`;
     try {
@@ -86,7 +87,7 @@ export async function ensureInstallLauncher(installDir: string, fallbackCliPath?
         recursive: true, force: true, preserveTimestamps: true, verbatimSymlinks: true,
         filter: src => basename(src) !== '.git',
       });
-      for (const state of ['.graphyard', '.mainworks']) await unlink(join(staging, state, 'cli-current')).catch(() => {});
+      for (const state of ['.mainworks', `.${legacyName}`]) await unlink(join(staging, state, 'cli-current')).catch(() => {});
       await rename(staging, target).catch(async (error: NodeJS.ErrnoException) => {
         if (error.code !== 'EEXIST' && error.code !== 'ENOTEMPTY') throw error;
         await rm(staging, { recursive: true, force: true });
@@ -135,11 +136,11 @@ export async function publishCliRelease(directory: string, source: string, commi
   const target = cliReleasePath(directory, commit), current = currentCliPath(directory);
   await swapSymlink(current, target);
   for (const root of new Set([source, join(directory, 'deploy', 'build'), target])) {
-    if (!existsSync(join(root, 'bin', 'graphyard.mjs'))) continue;
-    // GY-3742: copy the release's whole bin set, graphyard.mjs last, so a shim never lands without the entry it imports.
+    if (!existsSync(join(root, 'bin', 'mainworks.mjs'))) continue;
+    // GY-3742: copy the release's whole bin set, mainworks.mjs last, so a shim never lands without the entry it imports.
     if (root !== target) {
       const names = (await readdir(join(target, 'bin'), { withFileTypes: true })).filter(e => e.isFile()).map(e => e.name)
-        .sort((a, b) => Number(a === 'graphyard.mjs') - Number(b === 'graphyard.mjs'));
+        .sort((a, b) => Number(a === 'mainworks.mjs') - Number(b === 'mainworks.mjs'));
       for (const name of names) {
         const file = join(root, 'bin', name);
         await copyFile(join(target, 'bin', name), `${file}.tmp`);
@@ -157,15 +158,15 @@ export const releaseOfPath = (path: string): string | null => /\/cli-releases\/(
 
 /** GY-4223: resolve a versioned `cli-releases/<SHA>` or deploy/build CLI path to the install's stable launcher. */
 export function stableCliPath(cliPath: string): string {
-  const release = /^(.*)\/(\.graphyard|\.mainworks)\/cli-releases\/[0-9a-f]{6,40}(\/.*)?$/i.exec(cliPath);
+  const release = new RegExp("^(.*)\\/(\\." + legacyName + "|\\.mainworks)\\/cli-releases\\/[0-9a-f]{6,40}(\\/.*)?$", "i").exec(cliPath);
   if (release) {
     const [, root, stateDir] = release;
-    const published = join(root!, stateDir!, 'cli-published', 'bin', 'graphyard.mjs');
+    const published = join(root!, stateDir!, 'cli-published', 'bin', 'mainworks.mjs');
     if (basename(root!) !== 'build' || basename(dirname(root!)) !== 'deploy') return published;
     const launcher = installLauncherPath(resolve(root!, '../..'));
     return !existsSync(launcher) && existsSync(published) ? published : launcher;
   }
-  const deploy = /^(.*)\/deploy\/build\/(?:(?:\.graphyard|\.mainworks)\/cli-published\/)?(?:bin\/(?:graphyard|mainworks)\.mjs|dist\/cli\.mjs|src\/cli\.ts)$/.exec(cliPath);
+  const deploy = new RegExp("^(.*)\\/deploy\\/build\\/(?:(?:\\." + legacyName + "|\\.mainworks)\\/cli-published\\/)?(?:bin\\/(?:" + legacyName + "|mainworks)\\.mjs|dist\\/cli\\.mjs|src\\/cli\\.ts)$", "").exec(cliPath);
   const launcher = deploy && installLauncherPath(deploy[1]!);
   return launcher && existsSync(launcher) ? launcher : cliPath;
 }
@@ -263,12 +264,12 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const args = process.argv.slice(2), home = homedir();
-const override = ['MAINWORKS_CONFIG_HOME', 'GRAPHYARD_CONFIG_HOME'].map(name => process.env[name]).find(value => value !== undefined);
-const homes = override ? [resolve(override)] : [join(home, '.config', 'mainworks'), join(home, '.config', 'graphyard')].filter(existsSync);
+const override = ['MAINWORKS_CONFIG_HOME', '${legacyPrefix}_CONFIG_HOME'].map(name => process.env[name]).find(value => value !== undefined);
+const homes = override ? [resolve(override)] : [join(home, '.config', 'mainworks'), join(home, '.config', '${legacyName}')].filter(existsSync);
 const git = (...a) => { try { return execFileSync('git', a, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return ''; } };
 
 function cliInInstall(dir) {
-  for (const f of ['deploy/build/.mainworks/cli-published/bin/graphyard.mjs', 'deploy/build/.graphyard/cli-published/bin/graphyard.mjs', 'bin/graphyard.mjs', 'bin/mainworks.mjs']) {
+  for (const f of ['deploy/build/.mainworks/cli-published/bin/mainworks.mjs', 'deploy/build/.mainworks/cli-published/bin/${legacyName}.mjs', 'deploy/build/.${legacyName}/cli-published/bin/mainworks.mjs', 'deploy/build/.${legacyName}/cli-published/bin/${legacyName}.mjs', 'bin/mainworks.mjs', 'bin/${legacyName}.mjs']) {
     if (existsSync(join(dir, f))) return realpathSync(join(dir, f));
   }
   try { const p = readFileSync(join(dir, 'cli-path'), 'utf8').trim(); return p && existsSync(p) ? p : null; } catch { return null; }
@@ -276,10 +277,10 @@ function cliInInstall(dir) {
 
 function cliInCheckout(root) {
   if (!root) return null;
-  for (const d of ['.mainworks', '.graphyard']) {
+  for (const d of ['.mainworks', '.${legacyName}']) {
     try { const p = JSON.parse(readFileSync(join(root, d, 'connection.json'), 'utf8'))?.cliPath; if (typeof p === 'string' && existsSync(p)) return p; } catch {}
   }
-  return ['bin/mainworks.mjs', 'bin/graphyard.mjs'].map(f => join(root, f)).find(existsSync) ?? null;
+  return ['bin/mainworks.mjs', 'bin/${legacyName}.mjs'].map(f => join(root, f)).find(existsSync) ?? null;
 }
 
 function resolveCli() {

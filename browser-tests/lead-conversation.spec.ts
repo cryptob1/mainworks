@@ -25,9 +25,9 @@ test('e2e:lead-conversation — the Lead is a conversation of messages and cards
   test.setTimeout(420_000);
   const database = await signInDatabase();
   const site = await temporaryDirectory('lead-conversation');
-  await symlink(process.env.GRAPHYARD_BROWSER_DIST!, join(site, 'dist'));
+  await symlink(process.env.MAINWORKS_BROWSER_DIST!, join(site, 'dist'));
   const child = fork(resolve('tests/helpers/lead-conversation-server.ts'), [database.url, site], { execArgv: ['--import', 'tsx'], stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-    env: { ...process.env, PATH: `${resolve('fixtures/herdr-terminal-stub')}${delimiter}${process.env.PATH}`, HERDR_STUB_LOG: join(site, 'herdr.log'), HERDR_STUB_STATE: join(site, 'master.daemon.json'), GRAPHYARD_HERDR_CONFIG_HOME: '', GRAPHYARD_HERDR_SESSION: '' } });
+    env: { ...process.env, PATH: `${resolve('fixtures/herdr-terminal-stub')}${delimiter}${process.env.PATH}`, HERDR_STUB_LOG: join(site, 'herdr.log'), HERDR_STUB_STATE: join(site, 'master.daemon.json'), MAINWORKS_HERDR_CONFIG_HOME: '', MAINWORKS_HERDR_SESSION: '' } });
   const [{ url, items }] = await once(child, 'message') as [{ url: string; items: { watch: string; fix: string; fixKey: string } }];
   const call = async (bearer: string, path: string, body?: unknown) => {
     const response = await fetch(`${url}/api/${path}`, { method: body === undefined ? 'GET' : 'POST', headers: { Authorization: `Bearer ${bearer}`, 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -78,7 +78,9 @@ test('e2e:lead-conversation — the Lead is a conversation of messages and cards
     expect(await feedEntries.evaluateAll(nodes => nodes.map(node => (node as HTMLElement).dataset.kind))).toEqual(
       ['message', 'incident', 'task', 'task', 'decision', 'decision', 'decision', 'message']);
     await expect(feedEntries.nth(0)).toHaveAttribute('data-who', 'operator');
-    await expect(feedEntries.nth(0).locator('.lead-message')).toContainText(firstTyped);
+    // GY-5478: the row holds its paste markers, as rows recorded before GY-3602 do; the feed reads the words alone.
+    await expect(feedEntries.nth(0).locator('.lead-message p')).toHaveText(firstTyped, settled);
+    await expect(page.locator('body')).not.toContainText(/\[(?:200|201)~/, settled);
     await expect(feedEntries.nth(0).locator('.lead-name')).toHaveText('operator');
     await expect(feedEntries.nth(7)).toHaveAttribute('data-who', 'operator');
     await expect(feedEntries.nth(7).locator('.lead-message')).toContainText(secondTyped);
@@ -113,6 +115,7 @@ test('e2e:lead-conversation — the Lead is a conversation of messages and cards
     await tablist.getByRole('tab', { name: 'History' }).click();
     await page.getByText(/^Typed into the Lead \(\d+\)$/).click();
     await expect(page.locator('.typed-input')).toContainText(firstTyped, settled);
+    await expect(page.locator('.typed-input code').filter({ hasText: 'nothing gone live' })).toHaveText(firstTyped, settled);
     await tablist.getByRole('tab', { name: 'Messages' }).click();
     await expect(page.getByRole('article', { name: 'Thread with install-a' })).toContainText(crossInstall, settled);
     await tablist.getByRole('tab', { name: 'Conversation' }).click();
@@ -225,7 +228,7 @@ async function openAs(browser: Browser, url: string, token: string) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   await serveXterm(context);
   const page = await context.newPage();
-  await page.addInitScript(value => sessionStorage.setItem('graphyard-token', value), token);
+  await page.addInitScript(value => sessionStorage.setItem('mainworks-token', value), token);
   await page.goto(`${url}/#master`);
   return page;
 }

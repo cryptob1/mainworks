@@ -17,7 +17,7 @@ const sha = (seed: string) => createHash('sha1').update(seed).digest('hex');
 const head = sha('head');
 
 const observed = (baseSha: string, policyRevision = 2): Work => {
-  const candidate = { sha: head, baseSha, pr: 0, branch: 'graphyard/gy-9-1', author: 'worker' };
+  const candidate = { sha: head, baseSha, pr: 0, branch: 'mainworks/gy-9-1', author: 'worker' };
   return workFixture({ id: 'w9', key: 'GY-9', stage: 'build', epoch: 1, policyRevision, submission: { epoch: 1, pr: 0 }, candidate, criteria: [{ id: 'AC-1', text: 'works', proofs: ['e2e:create-work-item'] }],
     observation: { source: 'control-plane', candidate, files: ['web/app.ts'], checks: [], merged: false, mergeSha: null, mergeable: true, protected: false, baseTip: baseSha, mergeBase: sha('merge-base'), baseTipContained: false, at: '2030-01-01T00:00:00.000Z', reviews: [] } as any,
     gates: ['ready', 'build', 'review'].map(name => ({ name: name as Work['gates'][number]['name'], passed: name !== 'review', reasons: [] })) });

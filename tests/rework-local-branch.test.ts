@@ -14,7 +14,7 @@ import { git, gitRepo } from './helpers/git-repo.js';
 // branch. The workspace-level form of the same guarantees, against a remote that records and
 // rejects every worker-ref operation, is tests/control-plane-rework-workspace.test.ts.
 
-const branch = 'graphyard/gy-9-1';
+const branch = 'mainworks/gy-9-1';
 
 /** A checkout whose branch was pushed to origin at an older head, then moved on: the stalest origin a rework can meet. */
 async function repository() {
@@ -67,6 +67,6 @@ test('unit:rework-local-branch — a local head that differs from the candidate 
   assert.deepEqual(networked(missing), [], 'a refusal fetches and pushes nothing, too');
   // No start object is registered at all: no head is bound, and the store holds no branch by the name.
   const unregistered: string[][] = [];
-  await assert.rejects(registeredReworkHead(work, 'graphyard/gy-404-1', undefined, recording(unregistered)), /No start object is registered/);
+  await assert.rejects(registeredReworkHead(work, 'mainworks/gy-404-1', undefined, recording(unregistered)), /No start object is registered/);
   assert.deepEqual(networked(unregistered), [], 'the unregistered-start refusal fetches and pushes nothing');
 });

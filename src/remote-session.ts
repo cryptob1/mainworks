@@ -1,5 +1,5 @@
 // GY-3405, GY-4004, GY-4343: agent sessions on added compute hosts. Runs the runtime in a container via
-// graphyard-host-shim `run-session`, streaming login files in memory only, mirroring checkout state back to
+// mainworks-host-shim `run-session`, streaming login files in memory only, mirroring checkout state back to
 // this worktree, handing over the commits of the refs the item names (GY-5185), relaying `mainworks` CLI calls
 // here, and delegating SSH spawn/env/cleanup to src/hosts.ts.
 import { execFile, spawn } from 'node:child_process';
@@ -9,6 +9,7 @@ import { copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { defaultChildRun, type ChildRun } from './child-runner.js';
+import { legacyName } from '../bin/legacy-names.mjs';
 import { cleanupSshSession, coolSessionHost, errorHeadAndTail, probeHost, readHosts, sessionCooldown, spawnSshSession, sshSessionEnv, type HostRecord, type SessionCooldown } from './hosts.js';
 import { remoteShardSession, shardSshSession } from './merge-writer/remote-shards.js';
 import { trialImage } from './merge-writer/trial-container.js';
@@ -18,13 +19,14 @@ import { checkHostAccountReadiness, defaultRemoteStartupTimeoutMs, recordHostAcc
 import { setting } from './setting.js';
 import { noSessionSlotExit, yieldedShareLine } from './host-shim.js';
 import { expandLoginHome } from './model/login-homes.js';
+import { remoteRuntimeKinds } from './model/registry.js';
 import { accountHomeEnvironment } from './master/runtimes.js';
 import { detectLoggedOut } from './master/runtime-prompt.js';
 import { machineSlots } from './master/verification-slots.js';
 import { markRemoteTest } from './master/local-jobs.js';
 
-export const remoteRuntimes: readonly string[] = ['claude', 'codex', 'opencode', 'cursor'];
-export const loginFiles = ['.credentials.json', '.claude.json', 'settings.json', 'auth.json', 'config.toml', 'opencode/auth.json', 'cursor/auth.json', 'cli-config.json'];
+export const remoteRuntimes = remoteRuntimeKinds;
+export const loginFiles = ['.credentials.json', '.claude.json', 'settings.json', 'auth.json', 'config.toml', 'opencode/auth.json', 'cursor/auth.json', 'cli-config.json', 'models.json'];
 const marker = '\u001emainworks-';
 
 export interface RemoteSession {
@@ -33,7 +35,7 @@ export interface RemoteSession {
   homes?: string[];
   loginHome?: { client: LoginHomeClient; account: string; home: string; sessionId: string; holder: string; factory?: string; homeVariable?: string | null; kind?: string | null; conversation?: string };
   cli: string; argv: string[]; env: Record<string, string>; confine?: string[];
-  /** GY-5185: branches or commits of the coordinator repository the session receives under refs/graphyard/source/*. */
+  /** GY-5185: branches or commits of the coordinator repository the session receives under refs/mainworks/source/*. */
   sources?: string[];
   run?: ChildRun; image?: string; syncSeconds?: number; output?: NodeJS.WritableStream; errors?: NodeJS.WritableStream;
 }
@@ -41,7 +43,7 @@ export interface RemoteSession {
 const droppedExit = 255;
 
 /** GY-5185: the ref a session holds a source an item names under: the source without its refs/heads/ or refs/remotes/ prefix. */
-const sourceSessionRef = (source: string) => `refs/graphyard/source/${source.replace(/^refs\/(?:heads|remotes)\//, '')}`;
+const sourceSessionRef = (source: string) => `refs/mainworks/source/${source.replace(/^refs\/(?:heads|remotes)\//, '')}`;
 /** GY-5185: the commit a source an item names in the repository at `directory`; one the repository lacks refuses in one line. */
 export async function sourceCommit(run: ChildRun, directory: string, source: string): Promise<string> {
   const oid = (await Promise.resolve().then(() => run('git', ['-C', directory, 'rev-parse', '--verify', '--end-of-options', `${source}^{commit}`])).catch(() => '')).trim();
@@ -169,12 +171,15 @@ async function runOnHost(input: RemoteSession): Promise<number> {
       finally { await rm(path, { force: true }); }
     };
     const priorAttempts = async () => {
-      const match = /^graphyard\/(.+)-(\d+)$/.exec(await git('rev-parse', '--abbrev-ref', 'HEAD').catch(() => ''));
+      const match = new RegExp(`^(?:mainworks|${legacyName})/(.+)-(\\d+)$`).exec(await git('rev-parse', '--abbrev-ref', 'HEAD').catch(() => ''));
       const epoch = match ? Number(match[2]) : 0, refs: Record<string, string> = {};
       if (!match || epoch <= 1) return refs;
-      for (const line of (await git('for-each-ref', '--format=%(refname) %(objectname)', `refs/heads/graphyard/${match[1]}-*`).catch(() => '')).split('\n')) {
-        const [ref, oid] = line.split(' '), prior = ref && /^refs\/heads\/graphyard\/(.+)-(\d+)$/.exec(ref);
-        if (prior && prior[1] === match[1] && oid && Number(prior[2]) >= 1 && Number(prior[2]) < epoch) refs[ref] = oid;
+      // An item's earlier attempts lie under either prefix: those from before GY-5025's rename under the former one.
+      for (const prefix of [legacyName, 'mainworks']) {
+        for (const line of (await git('for-each-ref', '--format=%(refname) %(objectname)', `refs/heads/${prefix}/${match[1]}-*`).catch(() => '')).split('\n')) {
+          const [ref, oid] = line.split(' '), prior = ref && new RegExp(`^refs/heads/${prefix}/(.+)-(\\d+)$`).exec(ref);
+          if (prior && prior[1] === match[1] && oid && Number(prior[2]) >= 1 && Number(prior[2]) < epoch) refs[ref] = oid;
+        }
       }
       return refs;
     };

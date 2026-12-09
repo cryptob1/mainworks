@@ -7,13 +7,13 @@ import type { DaemonEffects } from '../../src/daemon/effects.js';
 import { masterConfigSchema, type MasterConfig } from '../../src/master/profiles.js';
 import { temporaryDirectory } from './temp-dirs.js';
 
-const launcher = fileURLToPath(new URL('../../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../../bin/mainworks.mjs', import.meta.url));
 export type LoopConfigOverrides = Partial<Omit<z.input<typeof masterConfigSchema>, 'run'>> & { run?: Record<string, unknown> };
 
 export function loopConfig(overrides: LoopConfigOverrides = {}): MasterConfig {
   return masterConfigSchema.parse({
-    version: 1, url: 'https://graphyard.example', credentialFile: '/outside/coordinator.token', cliPath: launcher,
-    repository: 'owner/project', baseBranch: 'main', githubAppId: 1234, hostId: 'machine-a', masterAgentName: 'graphyard-master-project', workers: [],
+    version: 1, url: 'https://mainworks.example', credentialFile: '/outside/coordinator.token', cliPath: launcher,
+    repository: 'owner/project', baseBranch: 'main', githubAppId: 1234, hostId: 'machine-a', masterAgentName: 'mainworks-master-project', workers: [],
     ...overrides,
   });
 }

@@ -81,7 +81,7 @@ test('integration:signin-session-survives-restart-stable — the case runs five 
   const finished = await runTests({
     browser: true,
     args: ['--repeat-each=5', '--workers=1', 'browser-tests/signin-session-survives-restart.spec.ts'],
-    environment: { ...process.env, GRAPHYARD_BROWSER_DIST: resolve('dist'), [signInServerBundleVariable]: await signInServerBundle() },
+    environment: { ...process.env, MAINWORKS_BROWSER_DIST: resolve('dist'), [signInServerBundleVariable]: await signInServerBundle() },
     stdio: 'pipe',
   });
   assert.equal(finished.code, 0, `a run of the case failed; five in a row must each pass:\n${finished.stderr.slice(-4_000)}\n${finished.stdout.slice(-4_000)}`);

@@ -33,7 +33,7 @@ import { deployPorts } from './helpers/deploy-ports.js';
 
 setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
 
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 let store: Store;
 useTestStore('builder-survives-update', {}, ctx => { store = ctx.store; });
 
@@ -128,7 +128,7 @@ test('e2e:builder-survives-update — restarts the control plane mid-item and as
     work = await engine.execute(worker, 'claim', work.id, {}, randomUUID());
     const epoch = work.epoch;
     work = await engine.execute(worker, 'workspace', work.id, {
-      epoch, host: 'e2e-host', path: worktree, branch: `graphyard/${work.key.toLowerCase()}-${epoch}`,
+      epoch, host: 'e2e-host', path: worktree, branch: `mainworks/${work.key.toLowerCase()}-${epoch}`,
     }, randomUUID());
 
     // Stub builder runs under `mainworks watch`, signals when started, waits for submitMarker, then submits.
@@ -141,7 +141,7 @@ test('e2e:builder-survives-update — restarts the control plane mid-item and as
         clearInterval(timer);
         const res = await fetch(${JSON.stringify(`${base}/api/work/${work.id}/submit`)}, {
           method: 'POST',
-          headers: { Authorization: 'Bearer ' + process.env.GRAPHYARD_TOKEN, 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID() },
+          headers: { Authorization: 'Bearer ' + process.env.MAINWORKS_TOKEN, 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID() },
           body: JSON.stringify({ epoch: ${epoch}, head: ${JSON.stringify(head)} }),
         });
         if (!res.ok) { console.error(await res.text()); process.exit(2); }
@@ -151,11 +151,11 @@ test('e2e:builder-survives-update — restarts the control plane mid-item and as
 
     const env: NodeJS.ProcessEnv = {
       ...process.env,
-      GRAPHYARD_URL: base,
-      GRAPHYARD_TOKEN: worker.token!,
-      GRAPHYARD_HOST_ID: 'e2e-host',
+      MAINWORKS_URL: base,
+      MAINWORKS_TOKEN: worker.token!,
+      MAINWORKS_HOST_ID: 'e2e-host',
     };
-    delete env.GRAPHYARD_TOKEN_FILE;
+    delete env.MAINWORKS_TOKEN_FILE;
 
     let stderr = '';
     watchChild = spawn(process.execPath, [launcher, 'watch', work.key, String(epoch), '--', process.execPath, '-e', builderScript], {

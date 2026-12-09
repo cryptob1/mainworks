@@ -40,7 +40,7 @@ test('integration:vite-private-cache — actual project config starts cold and w
         const current = run('vite.config.ts');
         assert.equal(current.status, 0, attempt + ': ' + current.stdout.slice(-1500) + current.stderr.slice(-1500));
       }
-      assert.ok((await readdir('.graphyard/vite/deps')).includes('_metadata.json'));
+      assert.ok((await readdir('.mainworks/vite/deps')).includes('_metadata.json'));
       console.log('prior config failed read-only; cold and warm Vite served client and entry');
       process.exit(0);
     }

@@ -45,7 +45,7 @@ async function fixture(
   options: { withAgyFirst?: boolean; repository?: string } = {},
 ) {
   const root = await temporaryDirectory('gy-5188-placement');
-  const machine = join(root, 'config', 'graphyard', 'machine');
+  const machine = join(root, 'config', 'mainworks', 'machine');
   await mkdir(machine, { recursive: true });
   const file = join(machine, 'hosts.json');
   await writeFile(
@@ -95,7 +95,7 @@ exit 255
   await mkdir(agyHome, { recursive: true });
   await writeFile(join(claudeHome, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'tok' } }), { mode: 0o600 });
   const tokenFile = join(root, 'worker.token');
-  const cli = join(root, 'graphyard.mjs');
+  const cli = join(root, 'mainworks.mjs');
   await writeFile(tokenFile, `${'a'.repeat(40)}\n`, { mode: 0o600 });
   await writeFile(cli, '#!/usr/bin/env node\n', { mode: 0o755 });
 
@@ -109,15 +109,15 @@ exit 255
     args: ['claude', '-p', '{prompt}'],
     environment: { CLAUDE_CONFIG_DIR: claudeHome, PATH: `${bin}:${process.env.PATH}` },
   };
-  await mkdir(join(repo.root, '.graphyard'), { recursive: true });
+  await mkdir(join(repo.root, '.mainworks'), { recursive: true });
   await writeFile(
-    join(repo.root, '.graphyard', 'master.json'),
+    join(repo.root, '.mainworks', 'master.json'),
     JSON.stringify({
       version: 1,
       url: 'http://127.0.0.1:1',
       hostId: 'vishrog',
       masterAgentName: 'lead',
-      repository: options.repository ?? 'cryptob1/graphyard',
+      repository: options.repository ?? 'cryptob1/mainworks',
       baseBranch: 'main',
       credentialFile: tokenFile,
       cliPath: cli,
@@ -216,7 +216,7 @@ exit 255
           verificationMaps: async () => [],
           startupMs: 0,
           leadLoad: () => ({ host: 'vishrog', ...lead }),
-          prepare: async () => { claims++; return { epoch: 1, path: repo.root, branch: 'graphyard/gy-5188-1', base }; },
+          prepare: async () => { claims++; return { epoch: 1, path: repo.root, branch: 'mainworks/gy-5188-1', base }; },
           release: async () => {},
           headless: async (_command, args) => { launched = args; return 'done'; },
         }),
@@ -236,10 +236,10 @@ test(`${proofPlaced} — when the Lead machine is over its core count, the Build
   const msi = 'gy-compute@vish-msi-compute';
 
   const yard = await fixture([
-    { target: omarchy, addedAt: added, sessions: 4, factories: ['cryptob1/graphyard'], cooldown: 'image stream short read', probe: { cores: 24, load: 1, runs: 0 } },
+    { target: omarchy, addedAt: added, sessions: 4, factories: ['cryptob1/mainworks'], cooldown: 'image stream short read', probe: { cores: 24, load: 1, runs: 0 } },
     { target: otherFactory, addedAt: added, factories: ['other/repo'], probe: { cores: 24, load: 1, runs: 0 } },
-    // Idle compute host serving cryptob1/graphyard with 4 heavy-job slots (24 cores), 0 runs, no explicit sessions count.
-    { target: msi, addedAt: added, factories: ['cryptob1/graphyard'], probe: { cores: 24, load: 1.6, runs: 0 } },
+    // Idle compute host serving cryptob1/mainworks with 4 heavy-job slots (24 cores), 0 runs, no explicit sessions count.
+    { target: msi, addedAt: added, factories: ['cryptob1/mainworks'], probe: { cores: 24, load: 1.6, runs: 0 } },
   ]);
 
   const saturated = await yard.launch({ load: 61, cores: 24 });
@@ -260,16 +260,16 @@ test(`${proofPlaced} — when the Lead machine is over its core count, the Build
   assert.equal(full.launched, false);
 });
 
-test(`${proofPlaced} — when Lead is saturated and a Lead-only runtime (agy) is selected first, dispatch falls back to a remote-capable account on the idle compute host`, async () => {
+test(`${proofPlaced} — when Lead is saturated and the first account (agy) is not ready on any compute host, dispatch falls back to an account that is ready on the idle compute host`, async () => {
   const msi = 'gy-compute@vish-msi-compute';
   const yard = await fixture(
-    [{ target: msi, addedAt: added, factories: ['cryptob1/graphyard'], probe: { cores: 24, load: 1.6, runs: 0 } }],
+    [{ target: msi, addedAt: added, factories: ['cryptob1/mainworks'], probe: { cores: 24, load: 1.6, runs: 0 } }],
     { withAgyFirst: true },
   );
 
   const run = await yard.launch({ load: 61, cores: 24 });
   assert.equal(run.error, null, String(run.error));
-  assert.equal(run.host, msi, 'dispatch moves past Lead-only agy and launches claude-b on the idle compute host');
+  assert.equal(run.host, msi, 'dispatch moves past agy, unready on the host, and launches claude-b on the idle compute host');
   assert.equal(run.claims, 1);
 });
 
@@ -280,10 +280,10 @@ test(`${proofRefusal} — when no host can take a Builder, the refusal lists eve
   const away = 'gy-compute@away-host';
 
   const yard = await fixture([
-    { target: loaded, addedAt: added, sessions: 4, factories: ['cryptob1/graphyard'], probe: { cores: 24, load: 25, runs: 0 } },
-    { target: fullSlots, addedAt: added, factories: ['cryptob1/graphyard'], probe: { cores: 24, load: 1, runs: 4 } },
-    { target: cooled, addedAt: added, sessions: 4, factories: ['cryptob1/graphyard'], cooldown: 'image stream short read', probe: { cores: 24, load: 1, runs: 0 } },
-    { target: away, addedAt: added, sessions: 4, factories: ['cryptob1/graphyard'], probe: { cores: 24, load: 0, runs: 0, away: true } },
+    { target: loaded, addedAt: added, sessions: 4, factories: ['cryptob1/mainworks'], probe: { cores: 24, load: 25, runs: 0 } },
+    { target: fullSlots, addedAt: added, factories: ['cryptob1/mainworks'], probe: { cores: 24, load: 1, runs: 4 } },
+    { target: cooled, addedAt: added, sessions: 4, factories: ['cryptob1/mainworks'], cooldown: 'image stream short read', probe: { cores: 24, load: 1, runs: 0 } },
+    { target: away, addedAt: added, sessions: 4, factories: ['cryptob1/mainworks'], probe: { cores: 24, load: 0, runs: 0, away: true } },
   ]);
 
   const run = await yard.launch({ load: 61, cores: 24 });

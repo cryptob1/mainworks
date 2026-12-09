@@ -38,7 +38,7 @@ createServer((request, response) => {
   catch { response.writeHead(500); response.end('dist/index.html is missing'); }
 }).listen(${servePort}, '127.0.0.1');
 `);
-    await writeFile(join(root, 'graphyard.json'), JSON.stringify({ e2e: { serve: { command: 'node serve-it.mjs', url: `http://127.0.0.1:${servePort}/healthz`, readySeconds: 30 } } }, null, 2));
+    await writeFile(join(root, 'mainworks.json'), JSON.stringify({ e2e: { serve: { command: 'node serve-it.mjs', url: `http://127.0.0.1:${servePort}/healthz`, readySeconds: 30 } } }, null, 2));
     await writeFile(join(root, 'page.txt'), 'old title\n');
     await writeFile(join(root, 'build.mjs'), working('the build'));
     commit('base');
@@ -96,7 +96,7 @@ test('unit:review-builds-head-on-main — a head cut before main\'s build fix is
   assert.deepEqual(reviewed.screenshots, ['page.png'], 'the screenshot is captured with the verdict');
   // The merge writer still lands the reviewed head: the candidate is the head, and review wrote no trial ref of its own.
   assert.equal((await fx.stored(work.id)).candidate?.sha, head);
-  assert.throws(() => runGitOrNode('git', ['-C', fx.root, 'rev-parse', '--verify', '--quiet', `refs/graphyard/trial/${head}`]), 'review leaves the merge writer\'s trial ref alone');
+  assert.throws(() => runGitOrNode('git', ['-C', fx.root, 'rev-parse', '--verify', '--quiet', `refs/mainworks/trial/${head}`]), 'review leaves the merge writer\'s trial ref alone');
 });
 
 test('unit:review-builds-head-on-main — a head that conflicts with main is sent back naming the conflicting files', async () => {

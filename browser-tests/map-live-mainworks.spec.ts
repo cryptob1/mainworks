@@ -55,8 +55,8 @@ test('e2e:map-live-mainworks — Builders are bots at their buildings, a stuck i
   const { clone, served } = await servedClone(checkout, scratch);
   const env = { ...process.env, GIT_CONFIG_GLOBAL: join(scratch, 'gitconfig'), GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
   const inClone = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env, encoding: 'utf8' }).trim();
-  // The repository's policy is read from its checkout: its graphyard.json says how a head is served for an e2e proof.
-  inClone(clone, 'checkout', served, '--', 'graphyard.json');
+  // The repository's policy is read from its checkout: its mainworks.json says how a head is served for an e2e proof.
+  inClone(clone, 'checkout', served, '--', 'mainworks.json');
   // The batch gate has verified the checkout's HEAD.
   await writeGateRecord(gateRecordPath(clone), bootstrapGate(repository, served));
 
@@ -82,7 +82,7 @@ test('e2e:map-live-mainworks — Builders are bots at their buildings, a stuck i
     // Three Builders change real attempt worktrees: two items in src/merge-writer, one in src/store.
     const building = async (builder: Principal, title: string, path: string) => {
       const item = await lifecycle(plane.engine, operator, file(title), { claim: builder });
-      const space = join(scratch, `${item.key}-1`), branch = `graphyard/${item.key.toLowerCase()}-1`;
+      const space = join(scratch, `${item.key}-1`), branch = `mainworks/${item.key.toLowerCase()}-1`;
       inClone(clone, 'worktree', 'add', '-q', '-b', branch, space, served);
       await plane.engine.execute(builder, 'workspace', item.id, { epoch: item.epoch, host: hostId, path: space, branch }, randomUUID());
       mkdirSync(join(space, path, '..'), { recursive: true });

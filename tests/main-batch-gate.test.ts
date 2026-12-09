@@ -53,7 +53,7 @@ async function buildFixtureTemplates() {
   const seedOrigin = join(seedBase, 'origin.git');
   const seedPusher = join(seedBase, 'pusher');
   const baseFiles: Record<string, string> = {
-    'graphyard.json': JSON.stringify({ featureMap: [], gate: { core: ['create-work-item', 'smoke'] } }),
+    'mainworks.json': JSON.stringify({ featureMap: [], gate: { core: ['create-work-item', 'smoke'] } }),
     'e2e/cases/create-work-item.json': '{}', 'e2e/cases/smoke.json': '{}', 'e2e/cases/other.json': '{}',
     'e2e/cases/case-1.json': '{}', 'e2e/cases/case-2.json': '{}', 'e2e/cases/case-3.json': '{}',
   };
@@ -175,7 +175,7 @@ before(buildFixtureTemplates);
 test('integration:main-batch-gate — at rollout the served commit is the first verified commit; one gate at a time runs build, the bound and core cases and the affected tests on the main tip, records it verified, and the deploy watch serves only the verified commit', async () => {
   const { coordinator, verified, tip, merges, work } = await fixture('batch-gate-pass');
   // Rollout: the deploy record serving the last commit before the batch makes it the first verified commit.
-  await mkdir(join(coordinator, '.graphyard'), { recursive: true });
+  await mkdir(join(coordinator, '.mainworks'), { recursive: true });
   await writeFile(deployRecordPath(coordinator), JSON.stringify({ tip: verified, failed: null, reason: null, at: new Date().toISOString(), repository }));
   let release!: () => void;
   const hold = new Promise<void>(resolve => { release = resolve; });
@@ -195,13 +195,13 @@ test('integration:main-batch-gate — at rollout the served commit is the first 
   assert.ok(loop.trials.filter(entry => entry.commit !== tip).every(entry => entry.commit === verified));
   const [trial] = gated;
   assert.equal(trial!.commit, tip, 'the gate runs on the main tip');
-  assert.deepEqual(trial!.proofs.sort(), ['e2e:case-1', 'e2e:case-2', 'e2e:case-3', 'e2e:create-work-item', 'e2e:graphyard-feature-map', 'e2e:smoke'], 'the bound cases of every merged item and the gate.core cases (create-work-item and the smoke)');
+  assert.deepEqual(trial!.proofs.sort(), ['e2e:case-1', 'e2e:case-2', 'e2e:case-3', 'e2e:create-work-item', 'e2e:mainworks-feature-map', 'e2e:smoke'], 'the bound cases of every merged item and the gate.core cases (create-work-item and the smoke)');
   assert.deepEqual([...trial!.files], [], 'no test file blocks the verdict: the post-verify sweep runs the affected tests');
   const record = readGateRecord(gateRecordPath(coordinator))!;
   assert.equal(record.verified, tip, 'a passing gate records the tip verified');
   assert.deepEqual(record.merges.map(merge => merge.item), ['GY-1', 'GY-2', 'GY-3']);
   assert.equal(record.inFlight, null);
-  // Mainworks's own graphyard.json names the core set.
+  // Mainworks's own mainworks.json names the core set.
   assert.deepEqual(checkoutRepositoryPolicy(process.cwd()).gate.core, ['create-work-item', 'smoke']);
 
 
@@ -224,7 +224,7 @@ test('e2e:gate-skips-deleted-bound-cases — a later merge deletes an earlier bi
   const outcome = await runGate(batchGatePorts({ ...loop.value, git: loop.value.git! }, work), record);
   assert.equal(outcome.outcome, 'verified');
   assert.equal(record.verified, tip);
-  assert.deepEqual(loop.trials[0]!.proofs.sort(), ['e2e:case-2', 'e2e:case-3', 'e2e:create-work-item', 'e2e:graphyard-feature-map', 'e2e:smoke']);
+  assert.deepEqual(loop.trials[0]!.proofs.sort(), ['e2e:case-2', 'e2e:case-3', 'e2e:create-work-item', 'e2e:mainworks-feature-map', 'e2e:smoke']);
   assert.equal(record.notes!.length, 1);
   assert.match(record.notes![0]!, /case-1.*GY-1/);
 });
@@ -232,7 +232,7 @@ test('e2e:gate-skips-deleted-bound-cases — a later merge deletes an earlier bi
 test('integration:batch-gate-survives-restart — a batch in flight when the loop restarts is adopted and finished by the next loop on the same candidate tip, without a new run of its finished steps or a fetch, and a merge that lands meanwhile is verified by the following batch', async () => {
   const { base, coordinator, verified, tip, work } = await fixture('batch-gate-restart', 'GY-2', false, true);
   // Rollout: the deploy record's commit is the first verified one, so the first gate cuts verified..tip.
-  await mkdir(join(coordinator, '.graphyard'), { recursive: true });
+  await mkdir(join(coordinator, '.mainworks'), { recursive: true });
   await writeFile(deployRecordPath(coordinator), JSON.stringify({ tip: verified, failed: null, reason: null, at: new Date().toISOString(), repository }));
   const loop = reads(coordinator, { gate: { root: coordinator, repository } });
   let fetches = 0;
@@ -515,7 +515,7 @@ test('integration:gate-skips-known-flaky — when the only failing batch check h
   assert.equal(git(open.coordinator, 'rev-parse', 'origin/main'), open.tip, 'nothing is reverted');
   assert.deepEqual(record.merges.map(merge => merge.reverted), [false, false, false]);
   assert.equal(loop.trials.filter(trial => trial.commit !== open.tip).length, 0, 'no bisection runs');
-  assert.deepEqual(loop.trials[0]!.proofs.sort(), ['e2e:case-1', 'e2e:case-2', 'e2e:case-3', 'e2e:create-work-item', 'e2e:graphyard-feature-map', 'e2e:smoke'], 'the batch is verified on its other checks');
+  assert.deepEqual(loop.trials[0]!.proofs.sort(), ['e2e:case-1', 'e2e:case-2', 'e2e:case-3', 'e2e:create-work-item', 'e2e:mainworks-feature-map', 'e2e:smoke'], 'the batch is verified on its other checks');
   assert.deepEqual(record.flaky?.['GY-50']?.map(failure => [failure.check, failure.tip]), [['e2e:case-2', open.tip]], 'the failure is recorded on the flaky item');
   assert.equal(record.lastOutcome?.reason, 'kept the batch: e2e:case-2 failed and has the open flaky item GY-50');
   assert.deepEqual(gateSummary(record)!.knownFlaky.map(flaky => [flaky.item, flaky.check, flaky.failures]), [['GY-50', 'e2e:case-2', 1]], 'master status names the flaky item');
@@ -675,7 +675,7 @@ test('unit:batch-gate-outcome-visible — every settled run is the record\'s las
   // End to end on real git: the run in flight names its current step, and the settled outcome is one journal line.
   {
     const { coordinator, verified: realVerified, tip: realTip, work } = await fixture('batch-gate-outcome');
-    await mkdir(join(coordinator, '.graphyard'), { recursive: true });
+    await mkdir(join(coordinator, '.mainworks'), { recursive: true });
     await writeFile(deployRecordPath(coordinator), JSON.stringify({ tip: realVerified, failed: null, reason: null, at: new Date().toISOString(), repository }));
     let release!: () => void;
     const hold = new Promise<void>(resolve => { release = resolve; });
@@ -708,7 +708,7 @@ test('unit:batch-gate-outcome-visible — every settled run is the record\'s las
   // A failing run end to end: the error outcome reaches the record on disk and the journal in one line.
   {
     const { coordinator, verified: realVerified, tip: realTip, work } = await fixture('batch-gate-error');
-    await mkdir(join(coordinator, '.graphyard'), { recursive: true });
+    await mkdir(join(coordinator, '.mainworks'), { recursive: true });
     await writeFile(deployRecordPath(coordinator), JSON.stringify({ tip: realVerified, failed: null, reason: null, at: new Date().toISOString(), repository }));
     const loop = reads(coordinator, { gate: { root: coordinator, repository } });
     const realTrial = loop.value.trial!;
@@ -730,7 +730,7 @@ test('unit:batch-gate-outcome-visible — every settled run is the record\'s las
 
 test('unit:verified-batch-release-note — a verified batch appends a release note of its items with their summaries and bound cases, the reverted listed apart, the latest 20 kept', async () => {
   const { coordinator, verified, tip, work } = await fixture('batch-gate-release-note', 'GY-2');
-  await mkdir(join(coordinator, '.graphyard'), { recursive: true });
+  await mkdir(join(coordinator, '.mainworks'), { recursive: true });
   await writeFile(deployRecordPath(coordinator), JSON.stringify({ tip: verified, failed: null, reason: null, at: new Date().toISOString(), repository }));
   work[0]!.summary = 'GY-1 summary';
   work[0]!.description = 'First sentence. Second sentence.';
@@ -964,10 +964,10 @@ test('unit:gate-flake-filing-names-failure — a gate case that fails, then pass
 
 // GY-5071: a pre-existing feature-map fault is a base break (verify + file); a new regression reverts.
 test('integration:real-app-onboarding — a pre-existing feature-map fault verifies as a base break; a new regression reverts', async () => {
-  const verified = sha(1), check = 'e2e:graphyard-feature-map';
+  const verified = sha(1), check = 'e2e:mainworks-feature-map';
   for (const alreadyBroken of [true, false]) {
     const { ports, reverted, filed } = gatePorts([landing(2)], (commit, name) => name === check && (alreadyBroken || commit !== verified));
-    ports.core = async () => ['graphyard-feature-map'];
+    ports.core = async () => ['mainworks-feature-map'];
     const record = bootstrapGate(repository, verified);
     const result = await runGate(ports, record);
     if (alreadyBroken) {

@@ -47,7 +47,7 @@ test('unit:model-purity — model runtime dependencies stay inside the model and
 
 test('unit:model-purity — gates and unexercised findings judge evidence expiry at the supplied instant a day ahead', () => {
   const now = new Date(), tomorrow = new Date(now.getTime() + 86_400_000);
-  const candidate = { sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), pr: 1, branch: 'graphyard/test', author: 'worker' };
+  const candidate = { sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), pr: 1, branch: 'mainworks/test', author: 'worker' };
   const proof = 'unit:model-purity';
   const evidence = {
     id: 'evidence', proof, producer: 'independent-producer', trusted: true,

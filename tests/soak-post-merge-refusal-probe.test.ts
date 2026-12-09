@@ -47,7 +47,7 @@ const requestIdOf = (key: string) => postMergeRequestId(key, M);
 
 /** A delivered control-plane merge with no pull request anywhere: the post-merge request reads pr 0. */
 function deliveredPrLess(key: string): Work {
-  const candidate = { sha: H, baseSha: B, branch: `graphyard/${key.toLowerCase()}-1`, author: 'graphyard-opencode-1' };
+  const candidate = { sha: H, baseSha: B, branch: `mainworks/${key.toLowerCase()}-1`, author: 'mainworks-opencode-1' };
   return workFixture({ id: randomUUID(), key, title: `Item ${key}`, priority: 1, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:works'] }],
     stage: 'done', revision: 9, createdAt: at(), updatedAt: at(), stageEnteredAt: at(), epoch: 1, candidate: candidate as never, submission: { epoch: 1 } as never,
     workspaces: [{ host: 'h', path: '/w', branch: candidate.branch, epoch: 1, owner: candidate.author }],
@@ -67,8 +67,8 @@ const durable = async (path: string) => ({ probed: path, volatile: null, freeByt
 // whose trials bound a file at five minutes — so a bounded runner (the merge trial bounds every file
 // at 300 s, tests/helpers/bounded-tests.mjs) cannot host it: it defers to an unbounded whole-suite
 // run, exactly as the slow-tick receipt's twenty-run execution defers (slow-tick-repeat-receipt.test.ts).
-const deferred = Number(process.env.GRAPHYARD_FILE_TIMEOUT_MS ?? Infinity) < 900_000
-  ? `a runner bounding this file at ${process.env.GRAPHYARD_FILE_TIMEOUT_MS} ms leaves the simulated probe days to a whole-suite run`
+const deferred = Number(process.env.MAINWORKS_FILE_TIMEOUT_MS ?? Infinity) < 900_000
+  ? `a runner bounding this file at ${process.env.MAINWORKS_FILE_TIMEOUT_MS} ms leaves the simulated probe days to a whole-suite run`
   : false;
 
 test('unit:soak-post-merge-refusal-probe — three stranded post-merge requests probed hourly for simulated days: one attempt per request per standstill hour and never one per tick, no session directory, checkout or ledger reservation left behind by any refused attempt, the cursor still persisting past the attempt clamp, and one launch per request once the cause is gone with none probed afterwards', { timeout: 900_000, skip: deferred }, async () => {
@@ -76,10 +76,10 @@ test('unit:soak-post-merge-refusal-probe — three stranded post-merge requests 
   // root and credential directory pointed at this run's directories, and the dispatch cursor
   // persisted by the production writer so the schema judges every tick's cursor.
   const worktrees = await temporaryDirectory('soak-probe-worktrees');
-  const coordinatorStatus = async () => new Response(JSON.stringify({ actor: { id: 'graphyard-master', role: 'coordinator' }, repository, baseBranch: 'main', githubAppId: 1234 }));
+  const coordinatorStatus = async () => new Response(JSON.stringify({ actor: { id: 'mainworks-master', role: 'coordinator' }, repository, baseBranch: 'main', githubAppId: 1234 }));
   const { root } = await installedMaster('soak-probe-master', { input: { token: `${'x'.repeat(32)}`, herdrWorkspace: 'workspace-mainworks' }, fetcher: coordinatorStatus as typeof fetch });
   await saveReviewerProfile(root, { name: 'reviewer-claude', agentName: 'review-claude-1', kind: 'claude', concurrency: 4 });
-  const file = join(root, '.graphyard/master.json');
+  const file = join(root, '.mainworks/master.json');
   const storedConfig = JSON.parse(await readFile(file, 'utf8')) as Record<string, any>;
   storedConfig.run = { ...(storedConfig.run ?? {}), worktreeRoot: worktrees };
   await writeFile(file, JSON.stringify(storedConfig, null, 2));
@@ -182,7 +182,7 @@ test('unit:soak-post-merge-refusal-probe — three stranded post-merge requests 
   // The recovery's launches also leave the sessions' shared verification-slot directory under the
   // managed root; count only managed session checkout directories, excluding the shared verification slots.
   const directories = (path: string, managed = false) => readdir(path, { withFileTypes: true }).catch(() => [] as { name: string; isDirectory(): boolean }[])
-    .then(entries => entries.filter(entry => entry.isDirectory() && (!managed || /^graphyard-(proof|review|approval|trial)-/.test(entry.name))).length);
+    .then(entries => entries.filter(entry => entry.isDirectory() && (!managed || /^mainworks-(proof|review|approval|trial)-/.test(entry.name))).length);
   assert.equal(await directories(sessions), keys.length, 'each recovery holds its own session directory');
   assert.equal(await directories(worktrees, true), keys.length, 'each recovery holds its own checkout');
   for (let guard = 0; guard < 48; guard++) await tick(hour);

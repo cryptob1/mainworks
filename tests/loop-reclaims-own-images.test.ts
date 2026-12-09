@@ -14,9 +14,9 @@ import { loopFixture } from './helpers/loop-fixture.js';
 const GB = 1e9;
 test('integration:loop-reclaims-own-images — low Docker space removes only stale owned images and old owned cache, and reports the reclaimed space', async () => {
   const warmInUse = await temporaryDirectory('reclaim-images');
-  const flight = `graphyard-warm:${'a'.repeat(12)}-none`;
-  await writeFile(join(warmInUse, `${flight.slice('graphyard-warm:'.length)}.${process.pid}.12345678`), '');
-  const current = trialImage(), stale = ['graphyard-warm:stale', 'graphyard-trial:stale'];
+  const flight = `mainworks-warm:${'a'.repeat(12)}-none`;
+  await writeFile(join(warmInUse, `${flight.slice('mainworks-warm:'.length)}.${process.pid}.12345678`), '');
+  const current = trialImage(), stale = ['mainworks-warm:stale', 'mainworks-trial:stale'];
   const images = new Set([current, ...stale, 'huck-engineer:latest', flight, 'mainworks-trial:container-used']);
   const removed: string[] = [], removalAttempts: string[][] = [], prunes: string[][] = [];
   const cache = [{ builder: trialBuilder, age: 48 }, { builder: trialBuilder, age: 6 }, { builder: 'huck', age: 48 }];
@@ -64,7 +64,7 @@ test('integration:loop-reclaims-own-images — low Docker space removes only sta
   assert.equal(status.freeBytes, 86 * GB);
   assert.equal(status.reclaimed.bytes, 28 * GB);
   assert.equal(status.reclaimed.freeBytes, 86 * GB);
-  assert.ok(status.reclaimed.removed.includes('image graphyard-trial:stale'));
+  assert.ok(status.reclaimed.removed.includes('image mainworks-trial:stale'));
   assert.equal(state.diskHeadroom, null, 'the 15% reclaim threshold does not hold dispatch above the absolute floor');
 
   free = 150 * GB;

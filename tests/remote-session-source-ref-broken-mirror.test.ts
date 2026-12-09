@@ -16,24 +16,24 @@ import { git, shardHosts, shardRepository, type ShardHostsFixture } from './help
 // GY-5261 AC-1: an item stored in a real Postgres names a source ref the coordinator holds only under
 // refs/remotes/. Its Builder session, started by the real `mainworks host session` command on a stub compute host
 // whose install mirror is an empty directory and which has no network, still starts there: the real
-// graphyard-host-shim makes the mirror a repository again, and the source commit rides the one bundle the session is
+// mainworks-host-shim makes the mirror a repository again, and the source commit rides the one bundle the session is
 // handed beside the item's earlier attempt. When that bundle cannot be made, the session starts on this machine with
 // one line that names the ref; the bundle is made on this machine, so the host stays open (GY-5513).
 
 const proof = 'e2e:remote-session-source-ref-broken-mirror';
-const image = 'graphyard-trial:source-ref-broken-mirror';
+const image = 'mainworks-trial:source-ref-broken-mirror';
 const target = 'gy-compute@brokenhost';
 const repo = fileURLToPath(new URL('..', import.meta.url));
-const launcher = join(repo, 'bin', 'graphyard.mjs');
+const launcher = join(repo, 'bin', 'mainworks.mjs');
 const runtimeName = 'land-owner-branch';
 const sourceRef = 'refs/remotes/owner/android-cb0aa89';
 const runtime = `#!/bin/sh
 set -e
 # The host has no network, so the owner's commit and the earlier attempt's can only have come from the handover.
 echo "$WHERE" > where.txt
-test "$(git rev-parse refs/graphyard/source/owner/android-cb0aa89)" = "$SOURCE_TIP"
-test "$(git show graphyard/gy-20-1:earlier.txt)" = "earlier attempt"
-git merge -q --ff-only refs/graphyard/source/owner/android-cb0aa89
+test "$(git rev-parse refs/mainworks/source/owner/android-cb0aa89)" = "$SOURCE_TIP"
+test "$(git show mainworks/gy-20-1:earlier.txt)" = "earlier attempt"
+git merge -q --ff-only refs/mainworks/source/owner/android-cb0aa89
 git add where.txt && git commit -qm "landed on $WHERE"
 `;
 /** What Docker's `run-session` start does, as a direct process in the run's checkout, with no network: a session sandbox cannot nest bubblewrap, as the fixture's container would. */
@@ -42,7 +42,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 const args = process.argv.slice(2), run = /^run-session (trial-[\\w-]+)$/.exec(args.at(-1) ?? '');
 if (!run) process.exit(spawnSync(${JSON.stringify(fixtureSsh)}, args, { stdio: 'inherit' }).status ?? 1);
-const checkout = join(${JSON.stringify(hostHome)}, '.graphyard', 'runs', run[1], 'repo');
+const checkout = join(${JSON.stringify(hostHome)}, '.mainworks', 'runs', run[1], 'repo');
 let buffered = Buffer.alloc(0), child = null;
 process.stdin.on('data', chunk => {
   buffered = Buffer.concat([buffered, chunk]);
@@ -96,7 +96,7 @@ before(async () => {
   git(repository, 'remote', 'add', 'origin', 'https://github.com/owner/project.git');
   baseTip = git(repository, 'rev-parse', 'HEAD');
   // The item's earlier attempt (epoch 1) left a commit on its own branch.
-  git(repository, 'checkout', '-q', '-b', 'graphyard/gy-20-1', baseTip);
+  git(repository, 'checkout', '-q', '-b', 'mainworks/gy-20-1', baseTip);
   await writeFile(join(repository, 'earlier.txt'), 'earlier attempt\n');
   git(repository, 'add', '-A'); git(repository, 'commit', '-qm', 'earlier attempt');
   // The owner's commit is held only under the coordinator's refs/remotes/: no branch names it, and it was pushed nowhere.
@@ -108,19 +108,19 @@ before(async () => {
   git(repository, 'checkout', '-q', 'main');
 
   worktree = join(await temporaryDirectory('source-ref-broken-mirror-worktrees'), 'GY-20-2');
-  git(repository, 'worktree', 'add', '-q', '-b', 'graphyard/gy-20-2', worktree, baseTip);
+  git(repository, 'worktree', 'add', '-q', '-b', 'mainworks/gy-20-2', worktree, baseTip);
 
   // The host's install mirror for this repository is an empty directory: not a repository. The coordinator names it after
   // the repository root git resolves for the worktree, so the test reads that root the same way.
-  mirror = join(hosts.home('brokenhost'), '.graphyard', 'mirrors', `${mirrorName(dirname(git(worktree, 'rev-parse', '--path-format=absolute', '--git-common-dir')))}.git`);
+  mirror = join(hosts.home('brokenhost'), '.mainworks', 'mirrors', `${mirrorName(dirname(git(worktree, 'rev-parse', '--path-format=absolute', '--git-common-dir')))}.git`);
   await mkdir(mirror, { recursive: true });
 
   const tools = await temporaryDirectory('source-ref-broken-mirror-cli');
-  cli = join(tools, 'bin', 'graphyard.mjs');
+  cli = join(tools, 'bin', 'mainworks.mjs');
   await mkdir(join(tools, 'bin'), { recursive: true });
   await writeFile(cli, 'console.log("ok");\n');
 
-  restoreEnv = patchEnv({ PATH: `${sessionBin}:${hosts.bin}:${join(process.execPath, '..')}:${process.env.PATH}`, MAINWORKS_CLUSTER_HOME: clusterHome, GRAPHYARD_TRIAL_IMAGE: image });
+  restoreEnv = patchEnv({ PATH: `${sessionBin}:${hosts.bin}:${join(process.execPath, '..')}:${process.env.PATH}`, MAINWORKS_CLUSTER_HOME: clusterHome, MAINWORKS_TRIAL_IMAGE: image });
 });
 
 after(() => { restoreEnv?.(); });
@@ -162,7 +162,7 @@ test(`${proof} — on a host whose mirror is an empty directory, then half-writt
   assert.equal(await readFile(join(worktree, 'bubble.txt'), 'utf8'), 'bubble feedback\n');
   assert.equal(git(mirror, 'rev-parse', '--is-bare-repository'), 'true', 'the mirror is a valid repository afterwards');
   git(mirror, 'cat-file', '-e', `${baseTip}^{commit}`);
-  assert.equal(git(worktree, 'for-each-ref', '--format=%(refname)', 'refs/graphyard'), '', 'the coordinator repository gained no ref of its own');
+  assert.equal(git(worktree, 'for-each-ref', '--format=%(refname)', 'refs/mainworks'), '', 'the coordinator repository gained no ref of its own');
   assert.equal(await sessionCooldown(target), null, 'no host fault');
 
   // A half-written mirror — a lone HEAD file and no objects — is not a repository either: the host makes it anew.
@@ -187,7 +187,7 @@ test(`${proof} — when the bundle step fails, the session starts on this machin
   const { code, output } = await session(work.sourceRefs, landed(), { FAIL_BUNDLE: failBundle });
   await rm(failBundle);
   assert.equal(await readFile(join(worktree, 'where.txt'), 'utf8'), 'local\n', 'the session started on this machine');
-  // The runtime ran here, where no refs/graphyard/source ref exists: that is the launch, not a second fault.
+  // The runtime ran here, where no refs/mainworks/source ref exists: that is the launch, not a second fault.
   assert.equal(code, 1, output);
   assert.doesNotMatch(output, /Sessions paused/, output);
   const faults = output.split('\n').filter(line => line.startsWith('could not bundle the commits of '));

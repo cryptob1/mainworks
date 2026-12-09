@@ -44,7 +44,7 @@ let recordWritable = false;
 if (record) { try { appendFileSync(record, 'forbidden'); recordWritable = true; } catch {} }
 const otherHomeReadable = process.env.GY_OTHER_HOME ? existsSync(join(process.env.GY_OTHER_HOME, 'login-marker')) : false;
 // GY-4899: what the runtime itself sees of its sandbox — its confinement variable, and whether a host process (GY_HOST_PID) is visible.
-const confinement = process.env.GRAPHYARD_CONFINEMENT ?? null;
+const confinement = process.env.MAINWORKS_CONFINEMENT ?? null;
 const hostPidVisible = process.env.GY_HOST_PID ? existsSync(`/proc/${process.env.GY_HOST_PID}`) : null;
 const result = { id, transcript, prior, request, predecessor, recordWritable, otherHomeReadable, pid: process.pid, confinement, hostPidVisible };
 writeFileSync(process.env.GY_RESULT, JSON.stringify(result));

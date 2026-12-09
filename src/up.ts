@@ -36,7 +36,7 @@ export { mainworksGitIdentity, mintSignIn, publishOnboarding, redeemSignInClaim,
 /**
  * `mainworks up`: runs every machine step of an installation in order and waits on the setup
  * checklist wherever a person must act. A step is skipped only when its real result answers
- * (`.graphyard/up.json` records progress but never decides a skip). `up --local` sets up supervised
+ * (`.mainworks/up.json` records progress but never decides a skip). `up --local` sets up supervised
  * mode; every `up` uses the control plane as the merge writer (no GitHub App).
  */
 
@@ -241,7 +241,7 @@ export async function stopRecordedLoop(root: string): Promise<{ unit: string | n
 }
 const provisioned = async (root: string) => !!(await readToken((await masterJson(root))?.operatorAgent?.credentialFile));
 
-export const branchNamespace = 'graphyard';
+export const branchNamespace = 'mainworks';
 export function baseBranchNamespaceRefusal(branch: string): string | null {
   return branch === branchNamespace || branch.startsWith(`${branchNamespace}/`)
     ? `--base-branch ${branch} is Mainworks's own branch namespace: ${onboardingBranch} and the worker branches (${branchNamespace}/gy-N-EPOCH) live under ${branchNamespace}/, and GitHub refuses to create those refs beside it, so the onboarding push and every worker branch would fail. Pass a --base-branch outside ${branchNamespace}/` : null;
@@ -345,7 +345,7 @@ export async function runUp(request: UpRequest, deps: UpDependencies): Promise<U
   };
   const run = async (stepName: UpStep, args: string[], options: CliOptions = {}) => {
     const server = args[0] === 'install' ? null : await deps.serverUrl();
-    const result = await deps.cli(args, server ? { ...options, env: { GRAPHYARD_URL: server, MAINWORKS_URL: server, ...options.env } } : options);
+    const result = await deps.cli(args, server ? { ...options, env: { MAINWORKS_URL: server, ...options.env } } : options);
     if (result.code !== 0) throw childStop(stepName, args, result);
     return result.stdout;
   };
@@ -397,7 +397,7 @@ export async function runUp(request: UpRequest, deps: UpDependencies): Promise<U
     const by = (pred: (a: { status: number; listed?: boolean | null }) => boolean) => answers.filter(pred).map(a => a.identity);
     const refused = by(a => a.status === 401), listed = by(a => a.status === 401 && a.listed === true), unknown = by(a => a.status === 401 && a.listed === null);
     const plural = (ids: string[]) => `${ids.join(', ')} credential${ids.length > 1 ? 's' : ''}`;
-    if (listed.length) note(`The control plane refused the recorded ${plural(listed)} (401) but still lists the identit${listed.length > 1 ? 'ies' : 'y'}: its database is not fresh (a revoked or rotated identity), so nothing is re-issued; restore it through the operator-agent API or choose another identity in .graphyard/master.json.`);
+    if (listed.length) note(`The control plane refused the recorded ${plural(listed)} (401) but still lists the identit${listed.length > 1 ? 'ies' : 'y'}: its database is not fresh (a revoked or rotated identity), so nothing is re-issued; restore it through the operator-agent API or choose another identity in .mainworks/master.json.`);
     else if (unknown.length) note(`The control plane refused the recorded ${plural(unknown)} (401), but its operator-agent listing could not be read (${admin ? 'GET /api/operator-agents failed' : "the operator's admin credential is not on this machine"}), so nothing confirms a fresh database and nothing is re-issued; rerun mainworks up once the listing answers.`);
     else if (refused.length) {
       await persist({ reissue: refused, onboardingWork: null, onboardingRequest: null });
@@ -702,7 +702,7 @@ export async function runUp(request: UpRequest, deps: UpDependencies): Promise<U
 }
 
 /**
- * The `mainworks up` command: a run whose omitted --repo and --provider come from .graphyard/up.json,
+ * The `mainworks up` command: a run whose omitted --repo and --provider come from .mainworks/up.json,
  * and whose children a SIGINT or SIGTERM reaches (GY-1466).
  */
 export async function upCommand(root: string, cliPath: () => Promise<string>, args: string[]): Promise<UpResult> {
@@ -722,7 +722,7 @@ export async function upUrlRefusal(root: string, url: string | null | undefined)
   const recorded = String((await masterJson(root))?.url ?? '');
   let origin = recorded;
   try { origin = new URL(recorded).origin; } catch { /* compared as written */ }
-  return !recorded || origin === url ? null : `--url ${url} is not the control plane this checkout's master is set up with (${recorded} in .graphyard/master.json), and master init accepts no other; omit --url to use ${recorded}`;
+  return !recorded || origin === url ? null : `--url ${url} is not the control plane this checkout's master is set up with (${recorded} in .mainworks/master.json), and master init accepts no other; omit --url to use ${recorded}`;
 }
 
 export function recordedUp(root: string): { repository: string; provider: string } | null {
@@ -737,7 +737,7 @@ export function upRequestFromArgs(args: string[], recorded: { repository: string
   if (values.local && values.provider !== undefined && values.provider !== 'local') throw new Error(`mainworks up --local means --provider local; it cannot be combined with --provider ${values.provider}`);
   const provider = values.local ? 'local' : values.provider;
   for (const [flag, given, kept] of [['--repo', values.repo, recorded?.repository], ['--provider', provider, recorded?.provider]] as const) {
-    if (given !== undefined && kept !== undefined && given !== kept) throw new Error(`mainworks up ${flag} ${given} conflicts with ${kept}, which the run recorded in .graphyard/up.json resumes; omit ${flag} (or pass ${kept}) to resume it, or remove .graphyard/up.json to start over for ${given}`);
+    if (given !== undefined && kept !== undefined && given !== kept) throw new Error(`mainworks up ${flag} ${given} conflicts with ${kept}, which the run recorded in .mainworks/up.json resumes; omit ${flag} (or pass ${kept}) to resume it, or remove .mainworks/up.json to start over for ${given}`);
   }
   const repository = values.repo ?? recorded?.repository;
   if (!repository || !/^[\w.-]+\/[\w.-]+$/.test(repository)) throw new Error('Use mainworks up --repo OWNER/NAME [--provider compose|local | --local] [--agent]');

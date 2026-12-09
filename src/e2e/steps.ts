@@ -366,7 +366,7 @@ export async function runAgentStep(step: Extract<E2eStep, { kind: 'agent' }>, co
 export const secretsFileName = (target: string) => `e2e-secrets.${target}.env`;
 
 /**
- * Where a checkout's install keeps its E2E secrets: `~/.config/graphyard/<install>/`, the install
+ * Where a checkout's install keeps its E2E secrets: `~/.config/mainworks/<install>/`, the install
  * named after the checkout's GitHub origin, as every credential of that install is.
  */
 export function installSecretsDirectory(root: string, home = configHome()) {

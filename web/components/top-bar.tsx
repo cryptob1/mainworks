@@ -268,7 +268,7 @@ function caretakerSummary(status: Dashboard['status'], work: Work[], now: number
 }
 
 /** Where Pause team keeps each role's concurrency so Resume team brings it back. */
-const pausedConcurrencyKey = 'graphyard.pausedConcurrency';
+const pausedConcurrencyKey = 'mainworks.pausedConcurrency';
 
 /** The worker and reviewer roles Pause team stops, and whether every one of them is paused now. */
 export function teamPause(status: Dashboard['status']) {

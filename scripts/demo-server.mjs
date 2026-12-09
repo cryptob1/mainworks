@@ -8,7 +8,8 @@ import { NOW, at, buildDemoState, demoAnswer } from './docs-media-demo.mjs';
 
 const min = 60_000;
 
-export function startDemoServer(dist) {
+/** `extra` answers GET /api/ROUTE before the seeded demo does: docs-media.mjs serves this repository's real Map and Tests reads through it. */
+export function startDemoServer(dist, extra = {}) {
   let state = buildDemoState('static'), phase = 'static';
   const types = {
     '.html': 'text/html; charset=utf-8',
@@ -25,6 +26,7 @@ export function startDemoServer(dist) {
       const route = url.pathname.slice('/api/'.length);
       res.setHeader('content-type', 'application/json');
 
+      if (req.method === 'GET' && route in extra) return res.end(JSON.stringify(extra[route]));
       if (req.method === 'POST' && route === 'work') {
         state = buildDemoState('build');
         return res.end(JSON.stringify(state.work[0]));
@@ -63,7 +65,7 @@ export function startDemoServer(dist) {
 
 /** Chromium from Playwright, else the system's. */
 export async function launchBrowser() {
-  if (existsSync('/etc/graphyard-trial')) process.env.PLAYWRIGHT_BROWSERS_PATH = '/opt/graphyard-browsers';
+  if (existsSync('/etc/mainworks-trial')) process.env.PLAYWRIGHT_BROWSERS_PATH = '/opt/mainworks-browsers';
   const { chromium } = await import('@playwright/test');
   try {
     return await chromium.launch();
@@ -96,8 +98,8 @@ export async function demoPage(browser, root, viewport, { signedIn = true } = {}
   });
   // Daylight skips the Night Yard boot veil.
   await page.addInitScript((token) => {
-    localStorage.setItem('graphyard.theme', 'daylight');
-    if (token) localStorage.setItem('graphyard-token', token);
+    localStorage.setItem('mainworks.theme', 'daylight');
+    if (token) localStorage.setItem('mainworks-token', token);
   }, signedIn ? 'demo-token' : null);
   return page;
 }

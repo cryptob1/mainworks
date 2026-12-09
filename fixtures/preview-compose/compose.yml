@@ -6,9 +6,9 @@ services:
     image: alpine:3
     command: ["sh", "/app/web-start.sh"]
     environment:
-      APP_STATE: ${GRAPHYARD_PREVIEW_INSTANCE:-local}
+      APP_STATE: ${MAINWORKS_PREVIEW_INSTANCE:-local}
       APP_DATABASE_URL: ${DATABASE_URL:-}
-      APP_UAT_TOKEN: ${GRAPHYARD_UAT_TOKEN:-}
+      APP_UAT_TOKEN: ${MAINWORKS_UAT_TOKEN:-}
     volumes:
       - ./app:/app:ro
       - state:/state
@@ -22,7 +22,7 @@ services:
       dockerfile: db.Dockerfile
     command: ["sh", "/app/db-start.sh"]
     environment:
-      DATABASE_NAME: ${GRAPHYARD_PREVIEW_DATABASE:-app-db}
+      DATABASE_NAME: ${MAINWORKS_PREVIEW_DATABASE:-app-db}
     volumes:
       - ./app:/app:ro
       - data:/data

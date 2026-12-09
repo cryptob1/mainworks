@@ -30,11 +30,11 @@ const call = (path: string, token: string, body?: unknown) => fetch(`${url}/api/
 test('unit:idle-builder-hang-pinned — a session silent while its check trial is queued or running goes on past 30 minutes; once the trial answers, 30 idle minutes end it with that cause', { timeout: 120_000 }, async () => {
   assert.equal(sessionIdleMs, 30 * minute, 'the 30-minute idle ceiling stays');
   const work = await lifecycle(engine, operator, { type: 'feature', title: 'Idle hang', criteria: [{ id: 'AC-1', text: 'Flow passes', proofs: ['e2e:flow'] }] }, { claim: worker });
-  await engine.execute(worker, 'workspace', work.id, { epoch: 1, host: 'test', path: '/tmp/unused', branch: `graphyard/${work.key.toLowerCase()}-1` }, randomUUID());
+  await engine.execute(worker, 'workspace', work.id, { epoch: 1, host: 'test', path: '/tmp/unused', branch: `mainworks/${work.key.toLowerCase()}-1` }, randomUUID());
 
   // The Builder commits and runs `check trial`: the request waits on a build machine.
   const trial = call(`work/${work.id}/worker-verification`, 'worker-test-token', { mode: 'trial', head: 'a'.repeat(40), epoch: 1 }).then(response => response.json());
-  const waitingOn = assignmentWaiting(1, ['node', 'graphyard.mjs', 'watch', work.key, '1', '--', 'codex'], { GRAPHYARD_URL: url, GRAPHYARD_TOKEN: 'worker-test-token' });
+  const waitingOn = assignmentWaiting(1, ['node', 'mainworks.mjs', 'watch', work.key, '1', '--', 'codex'], { MAINWORKS_URL: url, MAINWORKS_TOKEN: 'worker-test-token' });
   assert.ok(waitingOn);
   for (let i = 0; i < 100 && !(await waitingOn()); i++) await delay(10);
   assert.equal(await waitingOn(), 'its check trial (queued)');

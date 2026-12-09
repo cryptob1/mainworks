@@ -7,13 +7,16 @@
 .plan-box{cursor:pointer}.plan-box.lit rect{stroke:var(--text);stroke-width:3}.plan-box text{fill:var(--bg);font-size:13px}.plan-box .plan-box-key{font-family:var(--font-mono);font-size:12px}
 .plan-box.state-todo rect,.swatch.state-todo{fill:var(--text-2);background:var(--text-2)}.plan-box.state-doing rect,.swatch.state-doing{fill:var(--moving);background:var(--moving)}.plan-box.state-checking rect,.swatch.state-checking{fill:var(--needs-you);background:var(--needs-you)}.plan-box.state-done rect,.swatch.state-done{fill:var(--shipped);background:var(--shipped)}
 .goal-rows ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}
-.goal-row{display:flex;justify-content:space-between;align-items:center;gap:var(--space-3);width:100%;text-align:left;font-weight:500;background:var(--raised);color:var(--text);border:1px solid var(--border)}
+/* GY-5438: a row pads its text from its border, so a title that wraps grows its row instead of sitting on the border. */
+.goal-row{display:flex;justify-content:space-between;align-items:center;gap:var(--space-3);width:100%;text-align:left;font-weight:500;background:var(--raised);color:var(--text);border:1px solid var(--border);padding:var(--space-2) var(--space-4)}
 .goal-name{min-width:0;overflow-wrap:anywhere}.goal-row .muted{white-space:nowrap}
 /* GY-5199, GY-5375: on a phone a row stacks its title, wrapped in full, above its stage label. */
 @media (max-width:650px){.goal-row{flex-direction:column;align-items:flex-start;gap:var(--space-1)}.goal-name{line-height:1.4}.goal-row .muted{white-space:normal}}
 .goal-row .track{display:block;height:4px;margin-top:6px;border-radius:4px;background:var(--border);overflow:hidden}.goal-row .track b{display:block;height:100%;background:var(--accent)}
 /* GY-4956: a goal's facts and the Delegate goal plan, one label and value per line. */
 .goal-facts{display:grid;grid-template-columns:max-content 1fr;gap:var(--space-2) var(--space-4);margin:0}.goal-facts dt{color:var(--text-2)}.goal-facts dd{margin:0;overflow-wrap:anywhere}
+/* GY-5430: the reading the goal review judged the outcome on, under the Outcome check: at most two lines; Details holds it whole. */
+.goal-facts .goal-evidence{grid-column:2;margin-top:calc(-1 * var(--space-1));display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .goal-steps{margin:var(--space-4) 0;padding-left:20px;line-height:1.8}.goal-plan-actions{display:flex;gap:var(--space-3);align-items:center}
 /* GY-5107: a goal's reference design in a frame, its state, the owner's two decisions and their history. */
 .goal-reference-head{display:flex;justify-content:space-between;align-items:center;gap:var(--space-3)}.goal-reference-head h2{margin:0}

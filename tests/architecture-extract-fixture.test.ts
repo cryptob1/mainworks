@@ -15,7 +15,7 @@ import type { Principal } from '../src/model.js';
 
 // GY-4973: `mainworks architecture` run through the real launcher on a fixture repository shaped like
 // Mainworks: src/ directories, root modules with a barrel, web/ pages and components, and tests.
-const cli = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const cli = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const run = promisify(execFile);
 
 // GY-4975: the loop posts the document to the control plane, which answers it unchanged.

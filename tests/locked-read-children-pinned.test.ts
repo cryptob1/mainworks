@@ -31,7 +31,7 @@ let coreChildren = 0, benchRowLocks = 0, stalls = 0, offsetMs = 0;
 const originalNow = performance.now.bind(performance);
 performance.now = () => originalNow() + offsetMs;
 const originalExecFile = childProcess.execFile;
-const counted = options => { if (options?.env?.GRAPHYARD_LOCKED_READ_CORE_CHILD) coreChildren++; };
+const counted = options => { if (options?.env?.MAINWORKS_LOCKED_READ_CORE_CHILD) coreChildren++; };
 const patched = function (file, args, options, ...rest) { counted(options); return originalExecFile.call(this, file, args, options, ...rest); };
 patched[promisify.custom] = (file, args, options) => { counted(options); return originalExecFile[promisify.custom](file, args, options); };
 childProcess.execFile = patched;
@@ -55,7 +55,7 @@ test('unit:locked-read-pinned-children — the locked-read:core children start o
   const dir = await temporaryDirectory('locked-read-children-pinned');
   const seamPath = join(dir, 'seam.mjs');
   await writeFile(seamPath, seam(pathToFileURL(join(repoRoot, 'node_modules/pg/esm/index.mjs')).href), 'utf8');
-  const { NODE_TEST_CONTEXT: _context, GRAPHYARD_LOCKED_READ_CORE_CHILD: _child, ...env } = process.env;
+  const { NODE_TEST_CONTEXT: _context, MAINWORKS_LOCKED_READ_CORE_CHILD: _child, ...env } = process.env;
   let output: string;
   try {
     const { stdout, stderr } = await execFileAsync(process.execPath, ['--import', pathToFileURL(seamPath).href, '--import', 'tsx', '--test', lockedReadTest], { cwd: repoRoot, env, maxBuffer: 16 * 1024 * 1024 });

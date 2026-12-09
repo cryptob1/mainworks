@@ -38,8 +38,8 @@ test('integration:master-page-ux-pane-change-under-load — pane changes and dro
       environment: {
         ...process.env,
         PLAYWRIGHT_WORKERS: '1',
-        GRAPHYARD_BROWSER_DIST: resolve('dist'),
-        GRAPHYARD_PLAYWRIGHT_NO_WEBSERVER: '1',
+        MAINWORKS_BROWSER_DIST: resolve('dist'),
+        MAINWORKS_PLAYWRIGHT_NO_WEBSERVER: '1',
         MASTER_UX_SHARED_SERVERS: shared.config,
         MASTER_UX_REPEAT: '1',
       },

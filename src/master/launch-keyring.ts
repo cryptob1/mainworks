@@ -7,10 +7,10 @@ import { isSocketPath, secretsBusPath, type CoordinatorConfinement } from './con
 
 /** secretsBusEndpointProblem's answer when the user manager could not judge the endpoint. */
 export const secretsBusUnjudged = 'unjudged' as const;
-export const secretsBusMigration = 'copy deploy/systemd/graphyard-secrets-bus.socket, graphyard-secrets-bus.service and graphyard-secrets-bus-filter.service to ~/.config/systemd/user/, then systemctl --user daemon-reload && systemctl --user disable --now graphyard-secrets-bus.service && systemctl --user enable --now graphyard-secrets-bus.socket';
+export const secretsBusMigration = 'copy deploy/systemd/mainworks-secrets-bus.socket, mainworks-secrets-bus.service and mainworks-secrets-bus-filter.service to ~/.config/systemd/user/, then systemctl --user daemon-reload && systemctl --user disable --now mainworks-secrets-bus.service && systemctl --user enable --now mainworks-secrets-bus.socket';
 /**
- * The keyring endpoint when `graphyard-secrets-bus.socket` does not hold it (GY-1039): an install
- * that enabled the earlier `graphyard-secrets-bus.service` has `xdg-dbus-proxy` listen at the path
+ * The keyring endpoint when `mainworks-secrets-bus.socket` does not hold it (GY-1039): an install
+ * that enabled the earlier `mainworks-secrets-bus.service` has `xdg-dbus-proxy` listen at the path
  * itself, and every restart of that proxy replaces the socket a confined session has bind-mounted,
  * leaving the session on a dead listener. Null when the socket unit holds it or there is nothing to
  * judge — no endpoint, or a path that is not a socket. `secretsBusUnjudged` when the systemd user
@@ -22,7 +22,7 @@ export async function secretsBusEndpointProblem(run: ChildRun | undefined, path:
   // The suite never asks the real user manager about the real runtime directory.
   if (!run && underTestRunner()) return null;
   let shown: string;
-  try { shown = String(await (run ?? defaultChildRun)('systemctl', ['--user', 'show', '--property=ActiveState', '--property=Listen', 'graphyard-secrets-bus.socket'], { timeoutMs: 10_000 })); } catch { return secretsBusUnjudged; }
+  try { shown = String(await (run ?? defaultChildRun)('systemctl', ['--user', 'show', '--property=ActiveState', '--property=Listen', 'mainworks-secrets-bus.socket'], { timeoutMs: 10_000 })); } catch { return secretsBusUnjudged; }
   const lines = shown.split(/\r?\n/);
   const state = lines.find(line => line.startsWith('ActiveState='))?.slice('ActiveState='.length);
   if (!state) return secretsBusUnjudged;
@@ -30,12 +30,12 @@ export async function secretsBusEndpointProblem(run: ChildRun | undefined, path:
   const listens = lines.filter(line => line.startsWith('Listen=')).map(line => line.slice('Listen='.length).replace(/ \([^)]*\)$/, ''));
   if (state === 'active' && listens.some(listen => canonical(listen) === canonical(path))) return null;
   const held = state === 'active' ? `listens at ${listens.join(', ') || 'nothing'} instead` : `is ${state}`;
-  return { text: `The keyring endpoint ${path} is a socket graphyard-secrets-bus.socket does not hold (the socket unit ${held}), so a restart of the proxy listening there replaces the socket confined sessions have bind-mounted and strands them on a dead listener`, next: secretsBusMigration };
+  return { text: `The keyring endpoint ${path} is a socket mainworks-secrets-bus.socket does not hold (the socket unit ${held}), so a restart of the proxy listening there replaces the socket confined sessions have bind-mounted and strands them on a dead listener`, next: secretsBusMigration };
 }
 /**
  * The line a launch logs when the session it confines reaches the keyring through an endpoint
- * graphyard-secrets-bus.socket does not hold (GY-1039): an install that enabled the earlier
- * graphyard-secrets-bus.service has its proxy listen at the path itself, so a restart of that proxy
+ * mainworks-secrets-bus.socket does not hold (GY-1039): an install that enabled the earlier
+ * mainworks-secrets-bus.service has its proxy listen at the path itself, so a restart of that proxy
  * strands the session on a dead listener. The line names the endpoint and the migration. Each
  * endpoint socket is judged once per launcher process, keyed by its device, inode and change time
  * (an unlinked socket's inode number may be reused at once): later launches binding the same socket

@@ -1,7 +1,8 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { deflateSync } from 'node:zlib';
 import { checkBuilderList } from './builder-ui-preflight';
 import { holdStatus, openLivePlane, signIn, signInWithLink } from './signed-in';
@@ -20,6 +21,12 @@ import { pointRepositoryRoot } from '../tests/helpers/repository-root';
 import { servedReleaseWorld } from '../tests/helpers/served-release';
 import { observedServing } from '../src/deploy-watch';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
+import { runGoalReview } from '../src/goal-review';
+import { goalReviewStep } from '../src/daemon/goal-review';
+import { goalReviewViewports, goalShotName } from '../src/model/goal-review';
+import { expectGoalTitlesRead } from './goal-titles';
+import { expectRowsHoldTheirText } from './rows';
+import { LONG_GOAL, longGoalTitles } from './ui-board';
 
 // e2e:ui-goals — GY-4956 (Factory UI 4/7): Goals lets the owner delegate an outcome with a success
 // criterion and a priority, previews the plan, files it through the work route as the caller, and
@@ -292,10 +299,10 @@ function crowdedProject() {
   const mapShortfall = item(502, 'Goal review: The Map is an unreadable 270 px column at 1280 px.', { goal: 'Readable map', stage: 'ready' });
   const shipped = item(503, 'Clear deploys', { goal: 'Clear deploys', stage: 'done', delivery: { mergedAt: at(-3 * hour), mergeSha: sha('7'), authorizationRevision: 1 },
     releaseDeliveries: [{ environment: 'production', policyRevision: 1, releaseId: 'r1', releaseRevision: 1, generation: 1, verifiedAt: at(-2 * hour), interval: { from: at(-3 * hour), to: at(0) } }],
-    goalReview: { goal: 'Clear deploys', state: 'delivered', at: at(-hour), items: ['GY-503'], screenshots: [], shortfalls: [] } });
+    goalReview: { goal: 'Clear deploys', state: 'delivered', at: at(-hour), items: ['GY-503'], screenshots: [], shortfalls: [], evidence: { reading: '0 failed deploys today', at: at(-hour) } } });
   // GY-5214: a review that says delivered while its item is not verified live leaves the goal open.
   const notLive = item(505, 'Quiet alerts', { goal: 'Quiet alerts', stage: 'done', delivery: { mergedAt: at(-3 * hour), mergeSha: sha('9'), authorizationRevision: 1 },
-    goalReview: { goal: 'Quiet alerts', state: 'delivered', at: at(-hour), items: ['GY-505'], screenshots: [], shortfalls: [] } });
+    goalReview: { goal: 'Quiet alerts', state: 'delivered', at: at(-hour), items: ['GY-505'], screenshots: [], shortfalls: [], evidence: { reading: '1 alert today', at: at(-hour) } } });
   // One whose items are all live but which no goal review has looked at yet: it waits, in the row.
   const waiting = item(504, 'Speedy setup', { goal: 'Speedy setup', stage: 'done', delivery: { mergedAt: at(-2 * hour), mergeSha: sha('8'), authorizationRevision: 1 } });
   return { open: [goalItem, ...stuck, ...held, ...extraGoals, failed, stale, mapShortfall], delivered: [...delivered, mapGoal, mapItem, shipped, waiting, notLive] };
@@ -764,7 +771,7 @@ test('e2e:ui-goals — GY-5455: a goal whose every change the served commit hold
   const change = (title: string, mergeSha: string) => filedAndDelivered(engine, operator, worker, { type: 'chore', title, goal, criteria: [{ id: 'AC-1', text: 'Behaves', proofs: ['unit:works', 'e2e:fixture'] }] }, mergeSha);
   // Two changes, both in the release users have; the loop's review names only the item its own read holds, as the live loop's does.
   const [first, second] = [await change('Keep a release serving', world.first), await change('Keep its checks green', world.first)];
-  const review = (state: string, items: string[]) => call('test-loop', `work/${first.id}/goal-review`, { goal, state, items });
+  const review = (state: string, items: string[]) => call('test-loop', `work/${first.id}/goal-review`, { goal, state, items, ...(state === 'delivered' ? { evidence: { reading: '1 release serving, its checks green', at: new Date().toISOString() } } : {}) });
   const goals = async () => { await goalsNav(page).click(); await expect(header(page)).toBeVisible(); };
   const open = async () => { await page.locator(`.goal-row[data-goal="${goal}"]`).click(); await expect(page.locator('main.main h1')).toHaveText(goal); };
   const row = () => page.locator(`.goal-row[data-goal="${goal}"]`), line = () => page.getByRole('region', { name: 'Milestone review' }).locator('[data-fact="goal-review"]');
@@ -893,6 +900,7 @@ test('e2e:ui-goals — GY-5220: a goal whose target names no flow number reads M
   // GY-5427: a goal's Outcome check reads Met only from a passing goal review taken after its outcome last changed.
   const reviewed = await call('test-loop', `work/${fault.id}/goal-review`, {
     goal: upstream, state: 'delivered', items: [fault.key, peer.key], shortfalls: [], screenshots: [],
+    evidence: { reading: '1 fault filed upstream; 0 left in the backlog', at: new Date().toISOString(), served: serving },
   });
   expect(reviewed.status, await reviewed.clone().text()).toBe(200);
 
@@ -1040,9 +1048,9 @@ test('e2e:ui-goals — GY-5427: goal page Target shows its own recorded outcome 
     const merged = { ...rows[0].document, stage: 'done', stageEnteredAt: mergedAt, updatedAt: mergedAt, delivery: { mergeSha, mergedAt, authorizationRevision: 1 } };
     await store.pool.query('UPDATE work_items SET document = $2 WHERE id = $1', [item.id, JSON.stringify(merged)]);
   };
-  // A passing verdict through the loop's own route, in the form every stored review has: no outcome of its own, only its time.
+  // A passing verdict through the loop's own route: no outcome of its own, only its time and the reading it judged on (GY-5430).
   const recordReview = async (anchor: { id: string }, items: string[]) => {
-    const response = await call('test-loop', `work/${anchor.id}/goal-review`, { goal, state: 'delivered', items, shortfalls: [], screenshots: [] });
+    const response = await call('test-loop', `work/${anchor.id}/goal-review`, { goal, state: 'delivered', items, shortfalls: [], screenshots: [], evidence: { reading: 'Every status matches live state', at: new Date().toISOString(), served: serving } });
     expect(response.status, await response.clone().text()).toBe(200);
   };
   try {
@@ -1102,5 +1110,166 @@ test('e2e:ui-goals — GY-5427: goal page Target shows its own recorded outcome 
     await page.close();
     await close();
     restore();
+  }
+});
+
+// ── GY-5430: the goal review records the reading it judged on, and the goal page shows it under the Outcome check ──
+test('e2e:ui-goals — GY-5430: a goal review names the reading it judged on or does not deliver, and the Outcome check says Met only on a reading taken after the last item went live', async ({ page, context }) => {
+  test.setTimeout(180_000);
+  const repo = await gitRepo({ label: 'ui-goals-evidence', files: { 'README.md': 'base\n' } });
+  repo.git('commit', '-q', '--allow-empty', '-m', 'Merge GY-1: hold signed-out accounts');
+  const serving = repo.git('rev-parse', 'HEAD');
+  const deploy = deployRecordPath(repo.root);
+  mkdirSync(dirname(deploy), { recursive: true });
+  writeFileSync(deploy, JSON.stringify({ tip: serving, failed: null, reason: null, at: new Date().toISOString(), repository: 'fixture/shop' }));
+  const restore = pointRepositoryRoot(repo.root);
+  const { url, store, close } = await openLivePlane(context, `ui_goals_evidence_${Date.now()}`, { repository: 'fixture/shop', principals: principals as never, gitRunner: gitRunnerFor(repo.root) });
+  await serveXterm(context);
+  const call = (token: string, path: string, body?: unknown, key = `ui-goals-evidence-${path}-${Math.random()}`) => fetch(`${url}/api/${path}`, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'Idempotency-Key': key },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const read = async (id: string) => (await store.pool.query('SELECT document FROM work_items WHERE id = $1', [id])).rows[0].document as Work;
+  const ago = new Date(Date.now() - hour).toISOString();
+  // Each goal is one item, filed through the work route and merged in the served commit an hour ago.
+  const goalOf = async (goal: string, why: string) => {
+    const response = await call('test-human-operator', 'work', { title: goal, goal, why, simplest: 'Show it on the goal page', criteria: [], dependencies: [], policy: { review: true, checks: ['test'] } });
+    expect(response.status, await response.clone().text()).toBe(200);
+    const { id } = await response.json() as { id: string };
+    await store.pool.query('UPDATE work_items SET document = $2 WHERE id = $1', [id, JSON.stringify({ ...await read(id), stage: 'done', stageEnteredAt: ago, updatedAt: ago, delivery: { mergeSha: serving, mergedAt: ago, authorizationRevision: 1 } })]);
+    return await read(id);
+  };
+  const held = 'Signed-out accounts are held', silent = 'Quiet hosts', unread = 'Calm alerts', stale = 'Short queues';
+  const reading = '0 Not logged in exits since 13:40Z; held: claude-d, opencode-a and pi-a, each kept off the line until its owner signs it in again, and no item handed to one while it was out';
+  // The loop's review run itself, over the real route: pages captured as real PNGs, a judge answering as the model would.
+  const out = mkdtempSync(join(tmpdir(), 'ui-goals-evidence-'));
+  const review = (anchor: Work, answer: string) => runGoalReview({ goal: anchor.goal!, anchor, items: [anchor], open: [] }, {
+    url,
+    capture: async ({ pages }) => pages.flatMap(name => goalReviewViewports.map(({ width, height }) => {
+      const path = join(out, goalShotName(name, width));
+      writeFileSync(path, screenshot(Math.round(width / 4), Math.round(height / 4), [74, 111, 165]));
+      return { name: goalShotName(name, width), path };
+    })),
+    judge: async () => answer,
+    served: () => serving,
+    record: async (item, body, requestId) => { const response = await call('test-loop', `work/${item.id}/goal-review`, body, requestId); expect(response.status, await response.clone().text()).toBe(200); },
+    createWork: async () => { throw new Error('no shortfall is filed'); },
+    note: async () => { throw new Error('no finding repeats an item'); },
+  });
+  try {
+    // AC-2: a review that names its reading delivers the goal and records the reading, when and on which build.
+    const heldAnchor = await goalOf(held, 'A Builder account that signs out is held, not handed work');
+    const delivered = await review(heldAnchor, `Looked at every page.\n{"reading": ${JSON.stringify(reading)}, "shortfalls": []}`);
+    expect(delivered).toMatchObject({ state: 'delivered', evidence: { reading, served: serving } });
+    expect((await read(heldAnchor.id)).goalReview).toMatchObject({ state: 'delivered', evidence: { reading, served: serving } });
+    // A review that names no reading does not deliver its goal: it could not run, and says why.
+    const silentAnchor = await goalOf(silent, 'No host runs over its cores');
+    const refused = await review(silentAnchor, '{"reading": "", "shortfalls": []}');
+    expect(refused).toMatchObject({ state: 'could-not-run', reason: 'the goal reviewer named no reading of the outcome on the live pages' });
+    expect((await read(silentAnchor.id)).goalReview).toMatchObject({ state: 'could-not-run' });
+    expect((await read(silentAnchor.id)).goalReview?.evidence).toBeUndefined();
+    // A delivered verdict stored with no reading, and one whose reading predates its item going live.
+    const unreadAnchor = await goalOf(unread, 'An alert reaches the owner once');
+    const bare = await call('test-loop', `work/${unreadAnchor.id}/goal-review`, { goal: unread, state: 'delivered', items: [unreadAnchor.key], shortfalls: [], screenshots: [] });
+    expect(bare.status, await bare.clone().text()).toBe(200);
+    const staleAnchor = await goalOf(stale, 'No item waits an hour in the queue');
+    const early = await call('test-loop', `work/${staleAnchor.id}/goal-review`, { goal: stale, state: 'delivered', items: [staleAnchor.key], shortfalls: [], screenshots: [], evidence: { reading: '3 items queued over an hour', at: new Date(Date.now() - 2 * hour).toISOString(), served: serving } });
+    expect(early.status, await early.clone().text()).toBe(200);
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signInWithLink(page, url, 'goals');
+    for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+      await page.setViewportSize(viewport);
+      await page.reload();
+      await expect(header(page)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
+      await goalsNav(page).click();
+      const facts = page.getByRole('region', { name: 'Milestone', exact: true });
+      const open = async (goal: string) => {
+        await page.locator(`.goal-row[data-goal="${goal}"]`).click();
+        await expect(page.locator('main.main h1')).toHaveText(goal, { timeout: 15_000 });
+        await expect(facts.locator('[data-fact="verified"]')).toHaveText('1 of 1 changes', { timeout: 15_000 });
+      };
+      // AC-1: the goal reviewed on a reading reads Met, with that reading under it in at most two lines.
+      await open(held);
+      await expect(facts.locator('[data-fact="outcome"]')).toHaveText('Met');
+      const evidence = facts.locator('[data-fact="outcome-evidence"]');
+      await expect(evidence).toContainText('0 Not logged in exits since 13:40Z; held: claude-d');
+      await expect(evidence).toContainText(/^Read \S+ ago: 0 Not logged in/);
+      const line = (await facts.locator('[data-fact="outcome"]').boundingBox())!.height, shown = (await evidence.boundingBox())!.height;
+      expect(shown, `the reading takes at most two lines at ${viewport.width} px`).toBeLessThanOrEqual(2 * line + 2);
+      expect(shown, `the reading wraps to its second line at ${viewport.width} px`).toBeGreaterThan(line + 2);
+      await page.locator('main summary', { hasText: /^Details$/ }).click();
+      // The part the two lines cut off is in Details, in full: the whole reading, when and on which build.
+      const full = page.locator('main [data-fact="outcome-reading"]');
+      await expect(full).toBeVisible();
+      await expect(full).toContainText(`on build ${serving.slice(0, 12)}: ${reading}`);
+      await noSideScroll(page, `the evidenced goal at ${viewport.width} px`);
+      await page.screenshot({ path: `${shots}/goal-evidence-${viewport.width}.png`, fullPage: true });
+      // Every other kind reads Not yet reviewed, with no reading shown.
+      for (const goal of [silent, unread, stale]) {
+        await page.getByRole('button', { name: '← All milestones' }).click();
+        await open(goal);
+        await expect(facts.locator('[data-fact="outcome"]'), `${goal} at ${viewport.width} px`).toHaveText('Not yet reviewed');
+        await expect(facts.locator('[data-fact="outcome-evidence"]')).toHaveCount(0);
+        await noSideScroll(page, `${goal} at ${viewport.width} px`);
+      }
+    }
+    // The loop owes each of those a review again, also the goals a deploy made live before readings were kept
+    // (its cursor holds none of them): an hour on, its own step launches one at a time until each reads Met on a fresh reading.
+    const all = async () => (await store.pool.query('SELECT document FROM work_items')).rows.map(row => row.document as Work);
+    const state = { cycle: 1, goalReview: { served: serving, pending: [] as string[] } }, launched: string[] = [];
+    const cycle = async () => goalReviewStep({
+      config: { forPerson: false }, state, snapshot: { work: await all() }, clock: Date.now() + hour + minute, log: () => {},
+      effects: {
+        persist: async () => {}, mergeWriter: { git: async () => '', serveRecord: async () => ({ commit: serving }) },
+        goalReview: async (input: { goal: string; anchor: Work }) => { launched.push(input.goal); await review(input.anchor, `{"reading": "Read again: ${input.goal}", "shortfalls": []}`); },
+      },
+    } as never);
+    for (let round = 0; round < 6; round++) await Promise.all(await cycle());
+    expect(launched.sort()).toEqual([unread, stale].sort());
+    expect(state.goalReview.pending).toEqual([]);
+    await page.reload();
+    await expect(header(page)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
+    await goalsNav(page).click();
+    for (const goal of [unread, stale]) {
+      await page.locator(`.goal-row[data-goal="${goal}"]`).click();
+      await expect(page.getByRole('region', { name: 'Milestone', exact: true }).locator('[data-fact="outcome"]'), `${goal} after its review again`).toHaveText('Met', { timeout: 15_000 });
+      await page.getByRole('button', { name: '← All milestones' }).click();
+    }
+  } finally {
+    await page.close();
+    await close();
+    restore();
+  }
+});
+
+// ── GY-5438 AC-1: a goal item's title that wraps grows its row; no line of it sits on the row's border ──
+test('e2e:ui-goals — GY-5438 AC-1: long item titles sit clear of their rows on the goal page at 1280 and 390 px', async ({ page, context }) => {
+  test.setTimeout(180_000);
+  const { url, close } = await openLivePlane(context, `ui_goals_titles_${Date.now()}`, { principals: principals as never });
+  await serveXterm(context);
+  await page.routeWebSocket(/\/api\/terminal/, () => {});
+  try {
+    // The goal review files its items through the work route, as on a live install: four items with its longest titles.
+    for (const title of longGoalTitles) {
+      const response = await fetch(`${url}/api/work`, { method: 'POST', headers: { Authorization: 'Bearer test-human-operator', 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID() },
+        body: JSON.stringify({ title, goal: LONG_GOAL, why: 'The owner reads what the goal changed at a glance', simplest: 'Show each item title in full inside its row', criteria: [], dependencies: [], policy: { review: true, checks: ['test'] } }) });
+      expect(response.status, await response.clone().text()).toBe(200);
+    }
+    await signInWithLink(page, url, 'goals');
+    await expect(header(page)).toBeVisible({ timeout: VERIFY_TIMEOUT_MS });
+    for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+      await page.setViewportSize(viewport);
+      // The Goals list, then the goal's items: every list row on each holds its text.
+      const back = page.getByRole('button', { name: '← All milestones' });
+      if (await back.isVisible()) await back.click();
+      await expect(page.locator('.goal-row[data-goal]')).toHaveCount(1, { timeout: 15_000 });
+      await expectRowsHoldTheirText(page, `Goals at ${viewport.width} px`);
+      await expectGoalTitlesRead(page, viewport.width, 'on load');
+    }
+  } finally {
+    await page.close();
+    await close();
   }
 });

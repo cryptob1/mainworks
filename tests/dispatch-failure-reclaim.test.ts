@@ -48,16 +48,16 @@ async function controlPlane(item: Record<string, unknown>) {
     if (request.method === 'POST') { posted.push(request.url!); for await (const _chunk of request) { /* drain */ } return response.end(JSON.stringify(item)); }
     response.end(JSON.stringify(request.url === `/api/work/${item.key}` || request.url === `/api/work/${item.id}` ? item : [item]));
   });
-  const env: NodeJS.ProcessEnv & { GRAPHYARD_URL: string } = { ...process.env, GRAPHYARD_URL: url, GRAPHYARD_TOKEN: dispatchTokens.worker, GRAPHYARD_HOST_ID: 'machine-a' };
-  delete env.GRAPHYARD_TOKEN_FILE; delete env.GRAPHYARD_REQUEST_ID;
+  const env: NodeJS.ProcessEnv & { MAINWORKS_URL: string } = { ...process.env, MAINWORKS_URL: url, MAINWORKS_TOKEN: dispatchTokens.worker, MAINWORKS_HOST_ID: 'machine-a' };
+  delete env.MAINWORKS_TOKEN_FILE; delete env.MAINWORKS_REQUEST_ID;
   return { env, posted, close: close };
 }
 const item = (lease: { epoch: number; live: boolean }) => workFixture({ id: 'item-7', key: 'GY-7', epoch: 3, lease: { owner: 'worker-a', epoch: lease.epoch, expiresAt: new Date(Date.now() + (lease.live ? 600_000 : -600_000)).toISOString() } }) as unknown as Record<string, unknown>;
 
 test('unit:worktree-reclaims-rebasing-holder — an abandoned session worktree stuck mid-rebase of the branch is released and the new worktree created; one under a live lease is named and left alone', async () => {
-  const branch = 'graphyard/gy-7-3';
+  const branch = 'mainworks/gy-7-3';
   const root = await repository(branch);
-  const sessions = join(root, '.graphyard', 'worktrees'), holder = join(sessions, 'GY-7-2'), target = join(sessions, 'GY-7-3');
+  const sessions = join(root, '.mainworks', 'worktrees'), holder = join(sessions, 'GY-7-2'), target = join(sessions, 'GY-7-3');
   await mkdir(sessions, { recursive: true });
   await rebasingHolder(root, holder, branch);
   assert.deepEqual(branchHolders(root, branch, target).map(entry => [entry.path, entry.via, entry.key, entry.epoch]), [[holder, 'rebase', 'GY-7', 2]], 'the holder is found from its admin directory');
@@ -92,19 +92,19 @@ test('unit:worktree-reclaims-rebasing-holder — an abandoned session worktree s
 });
 
 test('unit:worktree-failure-names-git-error — a failing git worktree add reports git\'s stderr, and the loop\'s recorded dispatch failure carries it', async () => {
-  const branch = 'graphyard/gy-7-3';
+  const branch = 'mainworks/gy-7-3';
   const root = await repository(branch);
-  const target = join(root, '.graphyard', 'worktrees', 'GY-7-3');
+  const target = join(root, '.mainworks', 'worktrees', 'GY-7-3');
   // A registered worktree sits where the worktree goes — never removed, unlike an unregistered leftover (GY-5326) — so git refuses with its own reason.
   git(root, 'worktree', 'add', '-q', '--detach', target, 'HEAD');
   const credentials = await temporaryDirectory('gy-1078-credentials');
   const plane = await controlPlane(item({ epoch: 3, live: true }));
   try {
     const refused = await run(process.execPath, [launcher, 'worktree', 'GY-7', '3'], { cwd: root, env: plane.env }).then(() => null, error => error as { stderr: string });
-    assert.match(refused!.stderr, /Git worktree creation failed: git worktree add .*GY-7-3 graphyard\/gy-7-3 failed \(exit \d+\): .*fatal: '.*GY-7-3' already exists/);
+    assert.match(refused!.stderr, /Git worktree creation failed: git worktree add .*GY-7-3 mainworks\/gy-7-3 failed \(exit \d+\): .*fatal: '.*GY-7-3' already exists/);
 
     // The launcher captures that stderr instead of passing it to its own terminal.
-    const credential = await setupDispatchMaster(root, credentials, plane.env.GRAPHYARD_URL);
+    const credential = await setupDispatchMaster(root, credentials, plane.env.MAINWORKS_URL);
     await saveWorkerProfile(root, { name: 'launch', principal: 'worker-a', agentName: 'eng-a', mode: 'launch', kind: 'codex', credentialFile: credential }, async () => ({ actor: { id: 'worker-a', role: 'worker' } }));
     const released: string[] = [];
     const failure = await prepareWorkerLaunch(root, 'GY-7', 'launch', (command, args, options) => {
@@ -114,7 +114,7 @@ test('unit:worktree-failure-names-git-error — a failing git worktree add repor
       // The real worktree command, run with exactly the streams the launcher asked for.
       return defaultChildRun(command, args.slice(0, 4), { cwd: options?.cwd, env: plane.env, stdout: options?.stdio?.[1] === 'inherit' ? 'inherit' : 'capture', stderr: options?.stdio?.[2] === 'inherit' ? 'inherit' : 'capture' });
     }).then(() => null, error => error as Error);
-    assert.match(failure!.message, /^Worker launch failed: the worktree for GY-7 epoch 3 could not be created \(CLI .*bin\/graphyard\.mjs\): Git worktree creation failed: .*fatal: '.*GY-7-3' already exists/);
+    assert.match(failure!.message, /^Worker launch failed: the worktree for GY-7 epoch 3 could not be created \(CLI .*bin\/mainworks\.mjs\): Git worktree creation failed: .*fatal: '.*GY-7-3' already exists/);
     assert.deepEqual(released, ['3'], 'the claimed epoch is released');
 
     // The loop records that failure with git's words in it.
@@ -133,9 +133,9 @@ test('unit:worktree-failure-names-git-error — a failing git worktree add repor
 });
 
 test('an attached git am holder is found as an am rather than a checkout, reclaimed on a first attempt, and the launcher carries what was reclaimed into its result', async () => {
-  const branch = 'graphyard/gy-7-3';
+  const branch = 'mainworks/gy-7-3';
   const root = await repository(branch);
-  const sessions = join(root, '.graphyard', 'worktrees'), holder = join(sessions, 'GY-7-2'), target = join(sessions, 'GY-7-3');
+  const sessions = join(root, '.mainworks', 'worktrees'), holder = join(sessions, 'GY-7-2'), target = join(sessions, 'GY-7-3');
   const credentials = await temporaryDirectory('gy-1078-credentials');
   await mkdir(sessions, { recursive: true });
   // A patch against a.txt that no longer applies on the branch: `git am` stops with HEAD still on it.
@@ -149,7 +149,7 @@ test('an attached git am holder is found as an am rather than a checkout, reclai
   const plane = await controlPlane(item({ epoch: 3, live: true }));
   try {
     assert.deepEqual(branchHolders(root, branch, target).map(entry => [entry.path, entry.via]), [[holder, 'am']], 'its applying marker tells it from a checkout');
-    const credential = await setupDispatchMaster(root, credentials, plane.env.GRAPHYARD_URL);
+    const credential = await setupDispatchMaster(root, credentials, plane.env.MAINWORKS_URL);
     await saveWorkerProfile(root, { name: 'launch', principal: 'worker-a', agentName: 'eng-a', mode: 'launch', kind: 'codex', credentialFile: credential }, async () => ({ actor: { id: 'worker-a', role: 'worker' } }));
     const prepared = await prepareWorkerLaunch(root, 'GY-7', 'launch', (command, args, options) => {
       if (command === 'git') return args[0] === 'rev-parse' ? `${git(root, 'rev-parse', 'main')}\n` : '';
@@ -165,10 +165,10 @@ test('an attached git am holder is found as an am rather than a checkout, reclai
 
 // GY-1082: follow-ups from the review of GY-1078.
 
-/** A session worktree of GY-7 at `.graphyard/worktrees/GY-7-EPOCH` on `branch`, with one commit of its own. */
+/** A session worktree of GY-7 at `.mainworks/worktrees/GY-7-EPOCH` on `branch`, with one commit of its own. */
 async function sessionHolder(root: string, epoch: number, branch: string) {
-  const path = join(root, '.graphyard', 'worktrees', `GY-7-${epoch}`);
-  await mkdir(join(root, '.graphyard', 'worktrees'), { recursive: true });
+  const path = join(root, '.mainworks', 'worktrees', `GY-7-${epoch}`);
+  await mkdir(join(root, '.mainworks', 'worktrees'), { recursive: true });
   git(root, 'worktree', 'add', '-q', path, branch);
   await writeFile(join(path, `epoch-${epoch}.txt`), 'work\n'); git(path, 'add', '.'); git(path, 'commit', '-q', '-m', `epoch ${epoch}`);
   return path;
@@ -176,9 +176,9 @@ async function sessionHolder(root: string, epoch: number, branch: string) {
 const abandoned = { key: 'GY-7', lease: null };
 
 test('a bisect holder is reset without an unsupported flag, and a holder with ignored files is detached rather than removed so they survive', async () => {
-  const branch = 'graphyard/gy-7-3';
+  const branch = 'mainworks/gy-7-3';
   const root = await repository(branch);
-  const target = join(root, '.graphyard', 'worktrees', 'GY-7-3');
+  const target = join(root, '.mainworks', 'worktrees', 'GY-7-3');
   const bisecting = await sessionHolder(root, 1, branch);
   git(bisecting, 'bisect', 'start'); git(bisecting, 'bisect', 'bad'); git(bisecting, 'bisect', 'good', 'HEAD~1');
   assert.deepEqual(branchHolders(root, branch, target).map(entry => entry.via), ['bisect']);
@@ -186,7 +186,7 @@ test('a bisect holder is reset without an unsupported flag, and a holder with ig
   assert.equal(bisect.action, 'aborted the bisect and removed the worktree');
   assert.ok(!existsSync(bisecting));
 
-  const rebasing = join(root, '.graphyard', 'worktrees', 'GY-7-2');
+  const rebasing = join(root, '.mainworks', 'worktrees', 'GY-7-2');
   await rebasingHolder(root, rebasing, branch);
   await mkdir(join(root, '.git', 'info'), { recursive: true }); await writeFile(join(root, '.git', 'info', 'exclude'), 'secret.env\n');
   await writeFile(join(rebasing, 'secret.env'), 'TOKEN=local-only\n');
@@ -197,24 +197,24 @@ test('a bisect holder is reset without an unsupported flag, and a holder with ig
 });
 
 test('a rework reclaim keeps the aborted holder\'s unpushed tip under a ref before the branch is reset', async () => {
-  const branch = 'graphyard/gy-7-1';
+  const branch = 'mainworks/gy-7-1';
   const root = await repository(branch);
-  const holder = join(root, '.graphyard', 'worktrees', 'GY-7-2'), target = join(root, '.graphyard', 'worktrees', 'GY-7-3');
-  await mkdir(join(root, '.graphyard', 'worktrees'), { recursive: true });
+  const holder = join(root, '.mainworks', 'worktrees', 'GY-7-2'), target = join(root, '.mainworks', 'worktrees', 'GY-7-3');
+  await mkdir(join(root, '.mainworks', 'worktrees'), { recursive: true });
   git(root, 'update-ref', `refs/remotes/origin/${branch}`, branch);
   await rebasingHolder(root, holder, branch);
   const [reclaimed] = reclaimBranchHolders(root, branch, target, abandoned, Date.now(), { checkouts: true });
   const tip = git(root, 'rev-parse', branch);
   assert.equal(git(root, 'log', '-1', '--format=%s', tip), 'two', 'the abort left the branch on the abandoned commit');
-  assert.equal(reclaimed.action, `aborted the rebase, kept its tip ${tip.slice(0, 12)} as refs/graphyard/reclaimed/GY-7-2 and removed the worktree`);
+  assert.equal(reclaimed.action, `aborted the rebase, kept its tip ${tip.slice(0, 12)} as refs/mainworks/reclaimed/GY-7-2 and removed the worktree`);
   git(root, 'branch', '-f', branch, `refs/remotes/origin/${branch}`);
-  assert.equal(git(root, 'rev-parse', 'refs/graphyard/reclaimed/GY-7-2'), tip, 'the commit is still referenced after the reset');
+  assert.equal(git(root, 'rev-parse', 'refs/mainworks/reclaimed/GY-7-2'), tip, 'the commit is still referenced after the reset');
 });
 
 test('the record of a deleted session worktree is removed on a first attempt, and an ordinary checkout is judged like an operation: a dirty one is named, a clean one detached, and one outside the sessions keeps the rework path\'s detach', async () => {
-  const branch = 'graphyard/gy-7-3';
+  const branch = 'mainworks/gy-7-3';
   const root = await repository(branch);
-  const target = join(root, '.graphyard', 'worktrees', 'GY-7-3');
+  const target = join(root, '.mainworks', 'worktrees', 'GY-7-3');
   const deleted = await sessionHolder(root, 1, branch);
   await rm(deleted, { recursive: true, force: true });
   assert.deepEqual(branchHolders(root, branch, target).map(entry => [entry.via, entry.missing]), [['checkout', true]]);

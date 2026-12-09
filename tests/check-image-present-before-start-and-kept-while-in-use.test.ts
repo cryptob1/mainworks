@@ -18,7 +18,7 @@ import { hostShimScript } from '../src/host-shim.js';
 
 const proof = 'integration:check-image-present-before-start-and-kept-while-in-use';
 const trialImage = 'mainworks-trial:gy-3952';
-const tag = (lock: string, commit?: string) => `graphyard-warm:${'d'.repeat(12)}-${lock.repeat(12)}${commit ? `-${commit.repeat(12)}` : ''}`;
+const tag = (lock: string, commit?: string) => `mainworks-warm:${'d'.repeat(12)}-${lock.repeat(12)}${commit ? `-${commit.repeat(12)}` : ''}`;
 const tips = ['1', '2', '3'].map(commit => tag('a', commit));
 const v1Tips = ['a', 'b', 'c'].map(lock => tag(lock));
 const otherFamily = tag('e', '9');
@@ -96,7 +96,7 @@ test(`${proof} — two installs' keys upload in turn and neither loses its image
 
   // Every marker an hour and more old, then a run names the second tag of install A.
   const home = hosts.home('shared'), stale = new Date(Date.now() - 2 * 3_600_000);
-  const markerDirs = [join(home, '.graphyard'), ...readdirSync(join(home, '.graphyard', 'installs')).map(name => join(home, '.graphyard', 'installs', name, '.graphyard'))]
+  const markerDirs = [join(home, '.mainworks'), ...readdirSync(join(home, '.mainworks', 'installs')).map(name => join(home, '.mainworks', 'installs', name, '.mainworks'))]
     .flatMap(state => ['images', 'warm-named'].map(dir => join(state, dir))).filter(dir => existsSync(dir));
   for (const dir of markerDirs) for (const name of readdirSync(dir)) utimesSync(join(dir, name), stale, stale);
   const named = session('shared', sharedTags.x[1]!, hostShimVerbs);

@@ -21,7 +21,7 @@ useTestStore('long-verification', { leaseSeconds: 600, principals: [operator, wo
 });
 
 test('unit:server-keeps-long-verification-open — a simulated verification past 300 seconds receives its HTTP reply', async () => {
-  let work = await lifecycle(engine, operator, { type: 'chore', title: 'Long verification', criteria: [{ id: 'AC-1', text: 'Replies', proofs: ['unit:server-keeps-long-verification-open', 'e2e:fixture'] }] }, { claim: worker, workspace: { host: 'test', path: process.cwd(), branch: 'graphyard/test' } });
+  let work = await lifecycle(engine, operator, { type: 'chore', title: 'Long verification', criteria: [{ id: 'AC-1', text: 'Replies', proofs: ['unit:server-keeps-long-verification-open', 'e2e:fixture'] }] }, { claim: worker, workspace: { host: 'test', path: process.cwd(), branch: 'mainworks/test' } });
   // Scale socket time by 1000: 300 ms represents the reported 300 s cutoff.
   // Use real socket timers and a real delayed host reply, not a mocked response.
   http.setTimeout(300);

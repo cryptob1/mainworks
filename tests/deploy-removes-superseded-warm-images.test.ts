@@ -38,14 +38,14 @@ test('unit:deploy-removes-superseded-warm-images — a healthy deploy removes wa
     assert.equal(command, 'docker');
     const words = args.join(' ');
     if (words.startsWith('image ls mainworks-local')) return [...local].join('\n');
-    if (words.startsWith('image ls graphyard-warm-check')) return [...checks].join('\n');
-    if (words.startsWith('image ls graphyard-warm')) return [...warm.keys()].join('\n');
+    if (words.startsWith('image ls mainworks-warm-check')) return [...checks].join('\n');
+    if (words.startsWith('image ls mainworks-warm')) return [...warm.keys()].join('\n');
     if (words.startsWith('ps --all')) return [...stopped].join('\n');
     if (args[0] === 'rm') { removed.push(`container ${args.at(-1)}`); stopped.delete(args.at(-1)!); return ''; }
     if (args[0] === 'image' && args[1] === 'rm') {
       const [repository, name] = args[2]!.split(':') as [string, string];
       removed.push(args[2]!);
-      if (repository === 'graphyard-warm') warm.delete(name); else if (repository === 'graphyard-warm-check') checks.delete(name); else local.delete(name);
+      if (repository === 'mainworks-warm') warm.delete(name); else if (repository === 'mainworks-warm-check') checks.delete(name); else local.delete(name);
       return '';
     }
     throw new Error(`unexpected docker ${words}`);
@@ -63,5 +63,5 @@ test('unit:deploy-removes-superseded-warm-images — a healthy deploy removes wa
     'the older commits\' warm images are gone; the served commit\'s, the newest, and images of commits outside this history stay');
   assert.deepEqual([...checks], [], 'the leftover warm-check image is gone');
   assert.deepEqual([...stopped], [], 'the stopped trial container is gone');
-  assert.ok(removed.indexOf('container mainworks-trial-dead1') < removed.indexOf(`graphyard-warm:${tag(older)}`), 'stopped trial containers go before the images they hold');
+  assert.ok(removed.indexOf('container mainworks-trial-dead1') < removed.indexOf(`mainworks-warm:${tag(older)}`), 'stopped trial containers go before the images they hold');
 });

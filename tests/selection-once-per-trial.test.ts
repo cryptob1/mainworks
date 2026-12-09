@@ -23,7 +23,7 @@ async function fixture() {
   const write = (path: string, content: string) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), content); };
   write('package.json', JSON.stringify({ name: 'fixture', scripts: {} }));
   write('package-lock.json', JSON.stringify({ name: 'fixture', lockfileVersion: 3, packages: {} }));
-  write('graphyard.json', mergeGateConfigFixture([{ check: 'test', command: 'node runner.cjs', selection: { command: 'node select.cjs' } }], { delivery: { mode: 'local', candidateSchedule: null, deploy: { adapter: 'command', project: null, uat: null, production: null } } }));
+  write('mainworks.json', mergeGateConfigFixture([{ check: 'test', command: 'node runner.cjs', selection: { command: 'node select.cjs' } }], { delivery: { mode: 'local', candidateSchedule: null, deploy: { adapter: 'command', project: null, uat: null, production: null } } }));
   // The selector counts its runs.
   write('select.cjs', `require('node:fs').appendFileSync(${JSON.stringify(join(state, 'selected'))}, 'x');
 console.log('affected: selected ${selectable} of 400 reachable: fixture');
@@ -78,7 +78,7 @@ test(`${proof} — a trial whose flaky test reruns and whose proof runs on the b
   assert.equal(selected(), 1, 'the selector ran once');
   assert.equal(steps.length, 1, 'the record shows one selection timing');
   // The launcher waits for a container slot only under a load; a nested trial has no launcher.
-  if (!existsSync('/etc/graphyard-trial')) assert.equal(JSON.parse(selector[0]!.wrapper.at(-1)!).load, undefined, 'the selector starts without waiting for a container slot');
+  if (!existsSync('/etc/mainworks-trial')) assert.equal(JSON.parse(selector[0]!.wrapper.at(-1)!).load, undefined, 'the selector starts without waiting for a container slot');
 });
 
 test(`${proof} — a retried trial reuses the first attempt's selection`, { timeout: 300_000 }, async () => {

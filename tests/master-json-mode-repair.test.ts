@@ -15,8 +15,8 @@ const mode = async (file: string) => (await stat(file)).mode & 0o777;
 
 test('master.json at 0644 is repaired to 0600 by the loop config load and master status; a symlink is refused', async () => {
   // An unreachable server: `master status` reports it rather than failing, so only the config read decides.
-  const { root } = await installedMaster('master-json-mode', { input: { url: 'http://127.0.0.1:9', cliPath: join(source, 'bin/graphyard.mjs'), herdrWorkspace: 'wE' } });
-  const file = join(root, '.graphyard/master.json');
+  const { root } = await installedMaster('master-json-mode', { input: { url: 'http://127.0.0.1:9', cliPath: join(source, 'bin/mainworks.mjs'), herdrWorkspace: 'wE' } });
+  const file = join(root, '.mainworks/master.json');
 
   await chmod(file, 0o644);
   const logged: string[] = [], original = console.error;
@@ -32,7 +32,7 @@ test('master.json at 0644 is repaired to 0600 by the loop config load and master
   assert.equal(await mode(file), 0o600);
   assert.equal(status.stderr.split('\n').filter(line => line.includes('set it to 0600')).length, 1, status.stderr);
 
-  const target = join(root, '.graphyard/master.target.json');
+  const target = join(root, '.mainworks/master.target.json');
   await rename(file, target); await symlink(target, file);
   await assert.rejects(loadMasterConfig(root), /must be a regular file owned by this user/);
 });

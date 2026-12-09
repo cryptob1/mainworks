@@ -49,7 +49,7 @@ test('e2e:create-work-item — a Lead launch whose screen ends on the settings.l
   const home = await temporaryDirectory('lead-settings-trust-home');
   // A home, and host account records, of the test's own (GY-5133).
   patchEnv({ HOME: home, [hostAccountsVariable]: join(home, 'accounts') }, t);
-  const { config } = await loopConfigWithToken('lead-settings-trust', { cliPath: '/bin/graphyard' });
+  const { config } = await loopConfigWithToken('lead-settings-trust', { cliPath: '/bin/mainworks' });
   const root = await temporaryDirectory('lead-settings-trust-checkout');
   await gitRepo({ root });
   // Herdr is faked below, so no runtime runs: bwrap is on PATH for the wrapper's words, and, as a process
@@ -183,7 +183,7 @@ test('e2e:create-work-item — a Lead launch whose screen ends on the settings.l
 });
 
 test('e2e:create-work-item — the settings.local.json folder-trust prompt is never answered, where the launcher answers the plain one, and the refusal names the file', async () => {
-  const command = 'GY=/c/.graphyard/launch/graphyard-master-cortex; claude --permission-mode bypassPermissions "$(cat "$GY.request")"';
+  const command = 'GY=/c/.mainworks/launch/mainworks-master-cortex; claude --permission-mode bypassPermissions "$(cat "$GY.request")"';
   /** A Herdr pane on a virtual clock that shows its screen until the keys it accepts arrive, then the runtime at work. */
   class StubPane {
     keys: string[][] = [];
@@ -249,5 +249,5 @@ test('e2e:create-work-item — the settings.local.json folder-trust prompt is ne
 
 /** A launch the way the loop's Lead gets it: its directory is the coordinator checkout, the folder whose trust the launcher answers (master-session.ts). */
 const leadLaunch = (directory: string, pane: { run: ChildRun; bounds: () => StartBounds }) =>
-  startAgentSession('graphyard-master-cortex', 'claude', 'w1V:pC1', ['--permission-mode', 'bypassPermissions'], 'Run the loop', pane.run,
+  startAgentSession('mainworks-master-cortex', 'claude', 'w1V:pC1', ['--permission-mode', 'bypassPermissions'], 'Run the loop', pane.run,
     { directory, coordinatorRoot: directory, confinement: false, ...pane.bounds() });

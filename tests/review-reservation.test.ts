@@ -32,7 +32,7 @@ async function boundMaster() {
   return { root, cleanup: async () => { clearRuns(); } };
 }
 function work(key: string, head: string): Work {
-  const candidate = { sha: head, baseSha: B, pr: 64, branch: `graphyard/${key.toLowerCase()}-1`, author: 'implementer' };
+  const candidate = { sha: head, baseSha: B, pr: 64, branch: `mainworks/${key.toLowerCase()}-1`, author: 'implementer' };
   return workFixture({ id: `work-${key}`, key, title: 'Frobs', priority: 0,
     criteria: [{ id: 'AC-1', text: 'The widget counts every frob.', proofs: ['unit:frob-count'] }], policy: { checks: ['test'], review: true },
     stage: 'review', revision: 7, epoch: 1, candidate, submission: { epoch: 1, pr: 64 }, gates: [],
@@ -106,7 +106,7 @@ test('integration:one-reviewer-reservation-per-head-and-kind — ten launchers r
 
 test('unit:ledger-rows-from-the-old-lock-still-settle — rows the lock-era code wrote, duplicates included, settle with the new code; its leftover lock file is ignored and removed', async t => {
   const { root, cleanup } = await boundMaster();
-  const dataHome = await temporaryDirectory('reservation-data'); patchEnv({ GRAPHYARD_DATA_HOME: dataHome }, t);
+  const dataHome = await temporaryDirectory('reservation-data'); patchEnv({ MAINWORKS_DATA_HOME: dataHome }, t);
   try {
     const lock = resolve(dataHome, 'review-ledger', `${createHash('sha256').update(resolve(root)).digest('hex').slice(0, 12)}.lock`);
     await mkdir(join(dataHome, 'review-ledger'), { recursive: true });
@@ -120,7 +120,7 @@ test('unit:ledger-rows-from-the-old-lock-still-settle — rows the lock-era code
     const ids = [randomUUID(), randomUUID()];
     await (await loopStateClient(root)).write('reviews', [row(ids[0]!, 'review-claude-1'), row(ids[1]!, 'review-claude-2')], [], true);
     const config = await loadMasterConfig(root);
-    const settled = await reconcileReviews(root, config, { observe: record => ({ state: 'APPROVED', reviewer: 'graphyard-reviewer[bot]', reviewId: record.agentName.endsWith('1') ? 77 : 78, submittedAt: new Date().toISOString() }) });
+    const settled = await reconcileReviews(root, config, { observe: record => ({ state: 'APPROVED', reviewer: 'mainworks-reviewer[bot]', reviewId: record.agentName.endsWith('1') ? 77 : 78, submittedAt: new Date().toISOString() }) });
     assert.equal(settled.changed > 0, true);
     const reviews = (await readReviewLedger(root)).reviews;
     assert.deepEqual(ids.map(id => reviews.find(record => record.id === id)?.state), ['completed', 'completed']);

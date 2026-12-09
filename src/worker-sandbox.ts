@@ -21,9 +21,9 @@ import { attachContainedStep, type ContainedStepKind } from './model/contained-s
  * grant list because Codex's bwrap creates mount points under each granted root (`<root>/.git`) and
  * the coordinator confinement then bound `.git` read-only, which refused those mount points before
  * any command ran; GY-2967 re-exposes the common directory writable (with the coordinator's own
- * index, HEAD, config, hooks and non-`graphyard/` refs re-bound read-only inside it), so the grant
+ * index, HEAD, config, hooks and non-`mainworks/` refs re-bound read-only inside it), so the grant
  * is safe. The shared paths the confinement also re-exposes — objects, remote-tracking and
- * `graphyard/` branch refs and their reflogs — stay on the list beside it. A linked worktree's
+ * `mainworks/` branch refs and their reflogs — stay on the list beside it. A linked worktree's
  * FETCH_HEAD, index and HEAD live in its own admin directory.
  */
 export interface WorkerPaths { worktree: string; gitDir: string | null; commonDir: string | null }
@@ -54,7 +54,7 @@ export function workerPaths(worktree: string, run: Git = git): WorkerPaths {
   return { worktree, gitDir: ask('rev-parse', '--absolute-git-dir'), commonDir: ask('rev-parse', '--path-format=absolute', '--git-common-dir') };
 }
 /** The shared Git paths under `commonDir` a worker writes, as the coordinator confinement re-exposes them — the common directory itself first (GY-2977: packed-refs lock), then the narrower paths beside it. */
-export const sharedGitPaths = (commonDir: string) => [commonDir, ...[['objects'], ['refs', 'remotes'], ['logs', 'refs', 'remotes'], ['refs', 'heads', 'graphyard'], ['logs', 'refs', 'heads', 'graphyard']].map(parts => join(commonDir, ...parts))];
+export const sharedGitPaths = (commonDir: string) => [commonDir, ...[['objects'], ['refs', 'remotes'], ['logs', 'refs', 'remotes'], ['refs', 'heads', 'mainworks'], ['logs', 'refs', 'heads', 'mainworks']].map(parts => join(commonDir, ...parts))];
 const isDirectory = (path: string) => { try { return statSync(path).isDirectory(); } catch { return false; } };
 export const writablePaths = (paths: WorkerPaths) => {
   // A checkout that is not a linked worktree writes through the common directory as its own.
@@ -66,7 +66,7 @@ export const writablePaths = (paths: WorkerPaths) => {
  * What a reviewer or producer session writes (GY-1507, GY-2977): the same Git paths as a worker
  * (`writablePaths`), including the common Git directory so the runtime sandbox can take the
  * packed-refs lock. The outer coordinator confinement still re-binds the coordinator's own index,
- * HEAD, config, hooks and non-`graphyard/` refs read-only. Its directory is anchored at the common
+ * HEAD, config, hooks and non-`mainworks/` refs read-only. Its directory is anchored at the common
  * directory (reviewer.ts anchorSessionCheckout), so Git reports that as its own Git directory; only a
  * linked worktree's own admin directory is granted as such. It also adds its detached worktree with
  * `git worktree add`, which registers under `<common>/worktrees`, the area the coordinator
@@ -181,7 +181,7 @@ export type SandboxExec = (command: string, args: string[], options: { cwd: stri
 const exec: SandboxExec = (command, args, options) => execFileSync(command, args, { ...options, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 20_000, killSignal: 'SIGKILL' });
 
 // Creates and removes one file in each path, stopping at the first it cannot write.
-const probeScript = 'for p do f="$p/.graphyard-sandbox-probe-$$"; if err=$( { : > "$f"; } 2>&1 ); then rm -f "$f"; else printf "unwritable\\t%s\\t%s\\n" "$p" "$err"; exit 3; fi; done; echo writable';
+const probeScript = 'for p do f="$p/.mainworks-sandbox-probe-$$"; if err=$( { : > "$f"; } 2>&1 ); then rm -f "$f"; else printf "unwritable\\t%s\\t%s\\n" "$p" "$err"; exit 3; fi; done; echo writable';
 
 /**
  * Proves, before the worker is reported started, that the sandbox its launch arguments describe
@@ -198,7 +198,7 @@ export function verifyWorkerSandbox(launch: { kind?: string; args: string[]; env
   const wrapper = launch.confinement ?? [];
   if ((!sandbox || sandbox.mode(launch.args) === null) && !wrapper.length) {
     for (const path of paths) {
-      const file = resolve(path, `.graphyard-sandbox-probe-${process.pid}`);
+      const file = resolve(path, `.mainworks-sandbox-probe-${process.pid}`);
       try { writeFileSync(file, ''); rmSync(file, { force: true }); }
       catch (error) { throw new WorkerSandboxError(kind, path, error instanceof Error ? error.message : String(error), role); }
     }

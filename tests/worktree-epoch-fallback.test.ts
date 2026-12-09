@@ -14,7 +14,7 @@ import { launchFailureFixture } from './helpers/launch-failure-fixture.js';
 // Imported at run time, so the file run against the base fails case by case rather than at load.
 const { createWorktree } = await import('../src/cli/workspace-worktree.js');
 const proof = 'integration:worktree-epoch-fallback';
-const branch = 'graphyard/gy-1-1';
+const branch = 'mainworks/gy-1-1';
 
 /** A coordinator checkout holding the submitted branch, with no worktree for it. */
 async function repository() {
@@ -55,7 +55,7 @@ test(`${proof} — a submission epoch with no workspace builds from candidate.br
 test(`${proof} — with no candidate, the latest workspace's branch serves`, async () => {
   const { root, head } = await repository();
   const built = await worktree(root, stale({ candidate: null, workspaces: [
-    { host: 'test-host', path: join(root, 'gone-0'), epoch: 1, owner: 'worker-a', branch: 'graphyard/gy-1-old' },
+    { host: 'test-host', path: join(root, 'gone-0'), epoch: 1, owner: 'worker-a', branch: 'mainworks/gy-1-old' },
     { host: 'test-host', path: join(root, 'gone-1'), epoch: 3, owner: 'worker-a', branch }] }));
   assert.equal(built.branch, branch);
   assert.equal(git(built.path, 'rev-parse', 'HEAD'), head);

@@ -78,10 +78,10 @@ test('integration:hard-math-smoke — routing retains eligible models, capabilit
 test('integration:hard-math-smoke — fresh local remote supports native preparation and real CLI claims/worktrees', {timeout:120_000},async()=>{
   let prepared=0;
   const receipt=await runFixture(python,'native-preparation',{},1000,'team',async c=>{
-    const config=loopConfig({url:c.plane.url,credentialFile:join(c.install,'benchmark-coordinator.token'),cliPath:join(c.config.sourceRoot,'bin/graphyard.mjs'),repository:'scratch/hard-math',githubAppId:0,hostId:'scratch',masterAgentName:'fixture-master',herdrWorkspace:'fixture',
+    const config=loopConfig({url:c.plane.url,credentialFile:join(c.install,'benchmark-coordinator.token'),cliPath:join(c.config.sourceRoot,'bin/mainworks.mjs'),repository:'scratch/hard-math',githubAppId:0,hostId:'scratch',masterAgentName:'fixture-master',herdrWorkspace:'fixture',
       workers:c.workers.map(w=>({name:w.id,principal:w.id,agentName:w.id,mode:'launch',kind:'pi',credentialFile:join(c.install,`${w.id}.token`)}))});
-    await mkdir(join(c.root,'.graphyard'),{recursive:true});
-    await atomicPrivateWrite(join(c.root,'.graphyard/master.json'),config);
+    await mkdir(join(c.root,'.mainworks'),{recursive:true});
+    await atomicPrivateWrite(join(c.root,'.mainworks/master.json'),config);
     assert.equal((await discover(c.root)).repository,'scratch/hard-math');
     await git(c.root,'remote','set-url','origin','git@github.com:scratch/wrong.git');
     await assert.rejects(prepareWorkerLaunch(c.root,c.receipt.work[0].key,c.workers[0].id),/different repositories/);
@@ -128,7 +128,7 @@ test('integration:hard-math-smoke — controlled lookup artifact independently p
   const parent=await temporaryDirectory('hard-math-artifact',process.cwd()),root=join(parent,'repository'),scratch=join(parent,'scratch');
   await cp(join(benchmarkRoot,'seed'),root,{recursive:true});
   await writeControlledArtifact(root,python,oracleSource,undefined,seeds,undefined,allRefs);
-  const result=await verifyArtifact({root,sha:'a'.repeat(40),seed:1,python,oracleSource,oracleDigest:await oracleDigest(),scratch,hidden:[join(process.cwd(),'.graphyard')],oracle:oracleSessions[2]});
+  const result=await verifyArtifact({root,sha:'a'.repeat(40),seed:1,python,oracleSource,oracleDigest:await oracleDigest(),scratch,hidden:[join(process.cwd(),'.mainworks')],oracle:oracleSessions[2]});
   assert.equal(result.cli,true);assert.equal(result.api,true);assert.equal(result.ui,true);assert.equal(result.cases,generate(1).length);
 });
 

@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 /**
- * GY-3000: the launcher always runs this checkout's own src/cli.ts. A stale .graphyard/held-cli.json
+ * GY-3000: the launcher always runs this checkout's own src/cli.ts. A stale .mainworks/held-cli.json
  * pointing at another snapshot is ignored; up (removeHeldCliPin) removes it. Proof: unit:launcher-runs-checkout.
  */
 const source = fileURLToPath(new URL('..', import.meta.url));
@@ -18,12 +18,12 @@ test('unit:launcher-runs-checkout — a stale held-cli.json pointing at another 
   await cp(join(source, 'src'), join(checkout, 'src'), { recursive: true });
   await symlink(fileURLToPath(new URL('../..', import.meta.resolve('tsx'))), join(checkout, 'node_modules'));
   await cp(join(source, 'package.json'), join(checkout, 'package.json'));
-  const launcher = join(checkout, 'bin', 'graphyard.mjs');
+  const launcher = join(checkout, 'bin', 'mainworks.mjs');
   const snapshot = await temporaryDirectory('launcher-runs-checkout-snapshot');
   await mkdir(join(snapshot, 'src'), { recursive: true });
   await writeFile(join(snapshot, 'src', 'cli.ts'), "console.log('SNAPSHOT_MARKER'); process.exit(0);\n");
-  const pin = join(checkout, '.graphyard', 'held-cli.json');
-  await mkdir(join(checkout, '.graphyard'), { recursive: true });
+  const pin = join(checkout, '.mainworks', 'held-cli.json');
+  await mkdir(join(checkout, '.mainworks'), { recursive: true });
   await writeFile(pin, JSON.stringify({ commit: 'c'.repeat(40), root: snapshot, loop: true }));
   const out = execFileSync(process.execPath, [launcher, 'guide', 'complete'], { encoding: 'utf8', cwd: checkout });
   assert.match(out, /complete GY-N EPOCH --head/, 'the checkout\'s own guide answered');

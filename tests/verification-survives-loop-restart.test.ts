@@ -24,9 +24,9 @@ setRepositoryPolicy({ ...repositoryPolicy(), risk: { sensitive: [{ glob: 'app.js
 
 async function fixture(t: TestContext) {
   const root = await temporaryDirectory('verification-restart', process.cwd());
-  const { git } = await gitRepo({ root, files: { '.gitignore': '.graphyard/\nnode_modules/\n', 'package.json': '{"type":"module"}', 'app.js': 'export const answer = 0;\n' } });
+  const { git } = await gitRepo({ root, files: { '.gitignore': '.mainworks/\nnode_modules/\n', 'package.json': '{"type":"module"}', 'app.js': 'export const answer = 0;\n' } });
   git('update-ref', 'refs/remotes/origin/main', 'HEAD');
-  git('checkout', '-qb', 'graphyard/restart');
+  git('checkout', '-qb', 'mainworks/restart');
   await writeFile(join(root, 'app.js'), 'export const answer = 42;\n');
   await mkdir(join(root, 'tests'));
   await writeFile(join(root, 'tests/required.test.ts'), `import { test } from 'node:test';
@@ -44,7 +44,7 @@ test('integration:restart-required', () => assert.equal(answer, 42));
   const peer = { id: 'peer', role: 'coordinator' as const, token: 'peer-test-token' };
   const master = { id: 'master', role: 'operator-agent' as const, token: 'master-test-token', scope: { workItems: ['*'], repositories: ['owner/project'] } };
   engine.principals = [operator, worker, host, peer, master];
-  let work = await lifecycle(engine, operator, { type: 'chore', title: 'Survives loop restart', criteria: [{ id: 'AC-1', text: 'Required validation', proofs: ['integration:restart-required', 'e2e:fixture'] }] }, { claim: worker, workspace: { host: 'test', path: root, branch: 'graphyard/restart' } });
+  let work = await lifecycle(engine, operator, { type: 'chore', title: 'Survives loop restart', criteria: [{ id: 'AC-1', text: 'Required validation', proofs: ['integration:restart-required', 'e2e:fixture'] }] }, { claim: worker, workspace: { host: 'test', path: root, branch: 'mainworks/restart' } });
   const { url: serverUrl, close } = await listen(server(engine, [worker, host, peer, master]));
   t.after(close);
   const url = serverUrl;

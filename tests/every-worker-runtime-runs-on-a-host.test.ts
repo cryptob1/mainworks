@@ -15,13 +15,13 @@ import { dockerCreates, git, shardHosts, shardRepository, type ShardHostsFixture
 
 // GY-4004 AC-1: every runtime the install's builders use runs on an added host. The worker image's trial
 // stage installs each one remoteRuntimes lists. Per runtime, the dispatch's placement picks the host,
-// whatever the runtime, and the session runs there under the real graphyard-host-shim (Docker the
+// whatever the runtime, and the session runs there under the real mainworks-host-shim (Docker the
 // fixture's read-only-root stand-in, whose --tmpfs is memory): a stand-in runtime at the runtime's own
 // program name reads its login where that runtime does, commits, and refreshes the login. No file on
 // the host holds the login during or after, and the refreshed login comes back here.
 
 const proof = 'integration:every-worker-runtime-runs-on-a-host';
-const image = 'graphyard-trial:every-runtime';
+const image = 'mainworks-trial:every-runtime';
 const target = 'gy-compute@buildhost';
 const repo = fileURLToPath(new URL('..', import.meta.url));
 /** Each runtime: the program its one-task form runs, its login-home variables, and the login file it reads there. */
@@ -30,6 +30,8 @@ const runtimes = [
   { kind: 'codex', program: 'codex', variables: ['CODEX_HOME'], login: 'auth.json', installs: '@openai/codex@' },
   { kind: 'opencode', program: 'opencode', variables: ['XDG_DATA_HOME'], login: 'opencode/auth.json', installs: '/usr/local/bin opencode' },
   { kind: 'cursor', program: 'cursor-agent', variables: ['CURSOR_CONFIG_DIR', 'XDG_CONFIG_HOME'], login: 'cursor/auth.json', installs: '/usr/local/bin/cursor-agent' },
+  { kind: 'pi', program: 'pi', variables: ['PI_CODING_AGENT_DIR'], login: 'models.json', installs: '@mariozechner/pi-coding-agent@' },
+  { kind: 'agy', program: 'agy', variables: ['AGY_CONFIG_DIR'], login: 'settings.json', installs: '/usr/local/bin/agy' },
 ];
 const standIn = (kind: string, variable: string, login: string) => `#!/bin/sh
 set -e
@@ -53,9 +55,9 @@ before(async () => {
   git(repository.root, 'commit', '-qm', 'runtime executables');
   git(repository.root, 'config', 'user.name', 'Worker'); git(repository.root, 'config', 'user.email', 'worker@example.com');
   worktree = join(await temporaryDirectory('every-runtime-worktrees'), 'GY-9-1');
-  git(repository.root, 'worktree', 'add', '-q', '-b', 'graphyard/gy-9-1', worktree);
+  git(repository.root, 'worktree', 'add', '-q', '-b', 'mainworks/gy-9-1', worktree);
   const tools = await temporaryDirectory('every-runtime-cli');
-  cli = join(tools, 'bin', 'graphyard.mjs');
+  cli = join(tools, 'bin', 'mainworks.mjs');
   await mkdir(join(tools, 'bin'));
   await writeFile(cli, 'console.log("relayed");\n');
   process.env.PATH = `${hosts.bin}:${worktree}/bin:${join(process.execPath, '..')}:${process.env.PATH}`;

@@ -100,7 +100,7 @@ test('unit:verification-maps-read-from-base — maps are read from origin/BASE w
 test('unit:verification-maps-in-prompts — worker and reviewer requests inline the digest right after the project-memory digest; an item no map matches gets a byte-identical request', async () => {
   const { parseVerificationMap, verificationMapDigest } = await maps();
   const parsed = [parseVerificationMap('verification/store.md', sample('src/store/**'))!];
-  const config = { cliPath: '/bin/graphyard.mjs' }, profile = { principal: 'graphyard-claude-2' };
+  const config = { cliPath: '/bin/mainworks.mjs' }, profile = { principal: 'mainworks-claude-2' };
   const work = { key: 'GY-1495', title: 'Maps', description: 'Bound the lock read in src/store/locks.ts.' };
   const paths = ['src/store/locks.ts'];
   const before = workerPrompt(config, work, profile, 1, null, null, 'a'.repeat(40));
@@ -125,12 +125,13 @@ test('unit:verification-maps-in-prompts — worker and reviewer requests inline 
   assert.equal(reviewPrompt(repository, binding, undefined, undefined, undefined, undefined, undefined, null, null, { maps: parsed, paths: ['web/main.tsx'] }), plain);
 });
 
-test('unit:verification-maps-pinned — verification/master.md keeps the build-machine, lost-session and host-cause test entries within the 250-word map limit', async () => {
+test('unit:verification-maps-pinned — verification/master.md keeps the build-machine, lost-session, lease-expiry and host-cause test entries within the 250-word map limit', async () => {
   const { parseVerificationMap } = await maps();
   const text = readFileSync(join(root, 'verification/master.md'), 'utf8');
   assert.ok(parseVerificationMap('verification/master.md', text), 'verification/master.md parses with all four sections');
   assert.ok(text.includes('tests/reviews-run-on-a-build-machine.test.ts'), 'verification/master.md keeps the build-machine review test entry');
   assert.ok(text.includes('tests/lost-review-session-relaunched.test.ts'), 'verification/master.md keeps the lost-review-session relaunch test entry');
+  assert.ok(text.includes('tests/review-lease-expiry-relaunches.test.ts'), 'verification/master.md keeps the review-lease-expiry relaunch test entry');
   assert.ok(text.includes('tests/host-cause-files-upstream.test.ts'), 'verification/master.md keeps the host-cause-files-upstream entry on its batch gate line');
   assert.ok(docsWords(text) <= verificationMapWordLimit, `verification/master.md has ${docsWords(text)} words; the limit is ${verificationMapWordLimit}`);
 });

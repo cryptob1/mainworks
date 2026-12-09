@@ -1,6 +1,7 @@
 // Concern: a project's declared deploy commands (GY-4116): after the release check verifies a main
 // commit, the loop on the host runs deploy.uat, then the UAT e2e cases, then deploy.production.
 import { spawn } from 'node:child_process';
+import { legacyPrefix } from '../bin/legacy-names.mjs';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { mkdir, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -31,7 +32,7 @@ export interface BranchDeployRecord {
   problem: string | null;
 }
 
-/** `~/.config/graphyard/<install>/deploy.env`, mode 0600: the variables both deploy commands run with. */
+/** `~/.config/mainworks/<install>/deploy.env`, mode 0600: the variables both deploy commands run with. */
 export const deployEnvFile = (installDirectory: string) => join(installDirectory, 'deploy.env');
 
 /** KEY=VALUE lines; blank lines and `#` comments skipped, surrounding quotes dropped. */
@@ -46,8 +47,8 @@ export function readDeployEnv(file: string): Record<string, string> {
 
 /** The one line naming what to add before anything deploys; null when both commands and the env file are there. */
 export function deployProblem(deploy: { uat?: string | null; production?: string | null } | null | undefined, envFile: string, file: string = configFile): string | null {
-  if (!deploy?.uat) return `Add delivery.deploy.uat to ${file}: the command that deploys $GRAPHYARD_CANDIDATE_SHA to UAT.`;
-  if (!deploy.production) return `Add delivery.deploy.production to ${file}: the command that deploys $GRAPHYARD_CANDIDATE_SHA to production.`;
+  if (!deploy?.uat) return `Add delivery.deploy.uat to ${file}: the command that deploys $MAINWORKS_CANDIDATE_SHA to UAT.`;
+  if (!deploy.production) return `Add delivery.deploy.production to ${file}: the command that deploys $MAINWORKS_CANDIDATE_SHA to production.`;
   if (!existsSync(envFile)) return `Add ${envFile} (mode 0600) with the variables the deploy commands need.`;
   if ((statSync(envFile).mode & 0o077) !== 0) return `Run chmod 600 ${envFile}: the deploy env file holds secrets.`;
   return null;
@@ -69,7 +70,7 @@ const shell: DeployShell = (command, cwd, env) => new Promise(accept => {
 
 /**
  * Runs deploy.uat for `commit`, then — when it exits 0 and `uatCases` passes — deploy.production,
- * each with GRAPHYARD_CANDIDATE_SHA and the env file's variables. A missing command or env file runs
+ * each with MAINWORKS_CANDIDATE_SHA and the env file's variables. A missing command or env file runs
  * nothing and names what to add.
  */
 export async function runDeployCommands(input: { deploy: { uat?: string | null; production?: string | null } | null | undefined; commit: string; root: string; envFile: string;
@@ -80,7 +81,7 @@ export async function runDeployCommands(input: { deploy: { uat?: string | null; 
   const problem = deployProblem(input.deploy, input.envFile, configName({ existsSync }, { join }, input.root));
   if (problem) return { commit: input.commit, runs: [], problem };
   const fileEnv = readDeployEnv(input.envFile), values = Object.values(fileEnv), now = input.now ?? (() => new Date()), run = input.shell ?? shell;
-  const env = { ...process.env, ...fileEnv, MAINWORKS_CANDIDATE_SHA: input.commit, GRAPHYARD_CANDIDATE_SHA: input.commit };
+  const env = { ...process.env, ...fileEnv, MAINWORKS_CANDIDATE_SHA: input.commit, [`${legacyPrefix}_CANDIDATE_SHA`]: input.commit };
   const runs: DeployRun[] = [];
   for (const stage of input.stages ?? ['uat', 'production'] as const) {
     const startedAt = now().toISOString();
@@ -106,7 +107,7 @@ async function checkRunning(release: ReleaseStageCall, stage: 'test' | 'live', c
   await release('release-stage/loop', { check: { stage, commit, ...running } });
 }
 
-/** The loop's port: the checkout's declared commands for `commit`, the install's env file, and its uat-targeted cases against MAINWORKS_UAT_URL (falling back to GRAPHYARD_UAT_URL). */
+/** The loop's port: the checkout's declared commands for `commit`, the install's env file, and its uat-targeted cases against MAINWORKS_UAT_URL (falling back to that setting's former name). */
 export async function deployProject(root: string, installDirectory: string, commit: string, release?: ReleaseStageCall, fetcher: typeof fetch = fetch): Promise<DeployAttempt> {
   const declared = JSON.parse(readFileSync(configPath({ existsSync }, { join }, root), 'utf8')).delivery?.deploy;
   if (declared?.adapter !== 'command') return { commit, runs: [], problem: null };
@@ -156,7 +157,7 @@ export const deployLines = (attempt: DeployAttempt | null | undefined): string[]
   ...(attempt.problem ? [attempt.problem] : []),
 ];
 
-/** GY-5368: persisted per-branch deploy records in `.graphyard/branch-deploys.json`. */
+/** GY-5368: persisted per-branch deploy records in `.mainworks/branch-deploys.json`. */
 export const branchDeploysPath = (root: string) => join(stateDirectory(root), 'branch-deploys.json');
 
 export function readBranchDeploys(root: string): Record<string, BranchDeployRecord> {
@@ -204,7 +205,7 @@ export function readBranchDeployTargets(root: string): Record<string, BranchDepl
   } catch { return {}; }
 }
 
-/** Runs one configured branch's deploy command with `$MAINWORKS_CANDIDATE_SHA` / `$GRAPHYARD_CANDIDATE_SHA` and optional `deploy.env`. */
+/** Runs one configured branch's deploy command with `$MAINWORKS_CANDIDATE_SHA` / `$MAINWORKS_CANDIDATE_SHA` and optional `deploy.env`. */
 export async function runBranchDeploy(input: {
   branch: string; target: BranchDeployTarget; commit: string; root: string; envFile?: string; shell?: DeployShell; now?: () => Date;
 }): Promise<BranchDeployRecord> {
@@ -223,9 +224,9 @@ export async function runBranchDeploy(input: {
     ...process.env,
     ...fileEnv,
     MAINWORKS_CANDIDATE_SHA: input.commit,
-    GRAPHYARD_CANDIDATE_SHA: input.commit,
+    [`${legacyPrefix}_CANDIDATE_SHA`]: input.commit,
     MAINWORKS_DEPLOY_BRANCH: input.branch,
-    GRAPHYARD_DEPLOY_BRANCH: input.branch,
+    [`${legacyPrefix}_DEPLOY_BRANCH`]: input.branch,
   };
   const result = await run(input.target.command, input.root, env);
   const tail = mask(result.output, values).trimEnd().split('\n').filter((line, i, arr) => arr.length > 1 || line !== '').slice(-20);

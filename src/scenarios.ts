@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import type pg from 'pg';
 import { z } from 'zod';
 import { admin, demand, type Principal } from './model.js';
+import { legacyName } from '../bin/legacy-names.mjs';
 import { flakiness, type RunIdentity, type ScenarioRun } from './model/test-cases.js';
 import { runScreenshotsMax, trialScreenshotBytesMax } from './merge-writer/e2e-trial.js';
 import { keepTestRunScreenshots } from './server/trial-screenshots.js';
@@ -27,7 +28,8 @@ export const capacityLimitRedispatchScenario = 'capacity-limit-redispatch';
  * this repository itself. An install managing another repository registers only the cases synced
  * from that repository's `e2e/cases/`, and its Tests page shows no cases until it has some.
  */
-export const mainworksRepository = 'cryptob1/graphyard';
+export { mainworksRepository } from './release.js';
+import { mainworksRepository } from './release.js';
 
 /** Query surface used to resolve a scenario revision (pool or a transaction client). */
 type ScenarioDb = { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[] }> };
@@ -37,14 +39,14 @@ type ScenarioDb = { query: (sql: string, params?: unknown[]) => Promise<{ rows: 
  * accepts `e2e:capacity-limit-redispatch` before any e2e sync. Fields match
  * `scenarioDefinition` of `e2e/cases/capacity-limit-redispatch.json`.
  */
-export function capacityLimitRedispatchRevision(createdAt = new Date().toISOString(), createdBy = 'graphyard'): Scenario {
+export function capacityLimitRedispatchRevision(createdAt = new Date().toISOString(), createdBy = 'mainworks'): Scenario {
   const listStep = JSON.stringify({
     kind: 'http', name: 'shipped scenario revision is listed', method: 'GET', path: '/api/scenarios', status: 200,
     expect: [{ path: '', includes: { id: capacityLimitRedispatchScenario, revision: 1, runner: caseRunner, testPath: `e2e/cases/${capacityLimitRedispatchScenario}.json` } }],
   });
   const proofStep = JSON.stringify({
     kind: 'command', name: 'mid-attempt capacity redispatch proofs',
-    // Through the reserving harness: e2e stepEnvironment omits GRAPHYARD_TEST_PORT, so
+    // Through the reserving harness: e2e stepEnvironment omits MAINWORKS_TEST_PORT, so
     // `node --test` would bind fixed ports outside any reserved window.
     run: 'node --import tsx tests/helpers/run-tests.ts tests/capacity-hold-respects-machine-bounds.test.ts tests/capacity-silent-exhaustion.test.ts',
     timeoutSeconds: 600,
@@ -96,7 +98,7 @@ export const fixtureCases = (): E2eCase[] => [
 ];
 
 /** Revision 1 of a case shipped in code: exactly the revision `e2e sync` registers from its file under `e2e/cases/`. The timestamp is real (GY-2964): a seeded revision never reads as the epoch. */
-function shippedCaseRevision(definition: E2eCase, createdAt = new Date().toISOString(), createdBy = 'graphyard'): Scenario {
+function shippedCaseRevision(definition: E2eCase, createdAt = new Date().toISOString(), createdBy = 'mainworks'): Scenario {
   const scenario = scenarioDefinition({ file: `${caseDirectory}/${definition.id}.json`, definition });
   return { ...scenario, revision: 1, hash: createHash('sha256').update(JSON.stringify(scenario)).digest('hex'), createdAt, createdBy };
 }
@@ -118,7 +120,7 @@ export const shippedScenario = (id: string, repository?: string | null): Scenari
  * revision for sync and `recordCaseRun`, not a virtual GET-only entry that leaves the table empty
  * (GY-1708 AC-3).
  */
-export async function ensureShippedScenarios(db: ScenarioDb, repository: string | null | undefined = mainworksRepository, actor = 'graphyard'): Promise<void> {
+export async function ensureShippedScenarios(db: ScenarioDb, repository: string | null | undefined = mainworksRepository, actor = 'mainworks'): Promise<void> {
   for (const shipped of shippedScenarioRevisions(repository)) {
     const inserted = (await db.query(
       'INSERT INTO scenarios(id,revision,document) VALUES($1,$2,$3) ON CONFLICT (id,revision) DO NOTHING RETURNING document',
@@ -286,7 +288,9 @@ export async function trackedCases(db: Store['pool'], repository?: string | null
   const summary = await testSummary(db, proofs);
   const filed = await filedItems(db, gate);
   const seededElsewhere = repository?.toLowerCase() !== mainworksRepository;
-  return { window: summary.window, manual: proofs.manual, cases: summary.cases.filter(entry => !(seededElsewhere && !entry.runs && entry.changed?.by === 'graphyard')).map(entry => {
+  // The system actor id is recorded history: a release before GY-5025's rename seeded cases under the former name.
+  const seededByMainworks = (by: string | undefined) => by === 'mainworks' || by === legacyName;
+  return { window: summary.window, manual: proofs.manual, cases: summary.cases.filter(entry => !(seededElsewhere && !entry.runs && seededByMainworks(entry.changed?.by))).map(entry => {
     const judged = entry.history.filter(run => !run.withdrawn && run.result !== 'skipped');
     const definition = summary.definitions.get(entry.id);
     // A run whose target reported no commit is stored on `unknown`; such runs share no commit, so they never make a case flaky together.

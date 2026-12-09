@@ -6,8 +6,7 @@ import { ownerBar, pillWhole } from '../status-pill';
 import { openSignedIn } from '../signed-in';
 import { expectStripFits } from '../overview-strip';
 import { serveXterm } from '../xterm';
-import { PRIMARY_ROADS } from '../../web/pages/map-town';
-import { expectDistrictSignsPlaced, expectHolds, expectLabelsPlaced, expectedRoads, mainBuildings, noSideScroll, sceneState, shownRoads, rendererRefusedOnce, gpuProcessCrashes, sceneChunkFailsOnce } from '../map-scene';
+import { expectDistrictSignsPlaced, expectHolds, expectLabelsPlaced, mainBuildings, noSideScroll, sceneState, rendererRefusedOnce, gpuProcessCrashes, sceneChunkFailsOnce } from '../map-scene';
 import { iso, minute, flow, registry, costs, delivery, operatorLine, leadTyped, itemId, seededPlanReview, open, pages, seededMap, expectSummaryWhole } from './seed';
 
 // GY-3714: the pages an owner reads, opened over the seed fixture (browser-tests/ui-board.ts: work in
@@ -206,7 +205,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
       expect(found, `milestones internal words outside Details at ${viewport.width} px`).toEqual([]);
     }
 
-    // GY-5330 AC-2: the seeded Map at 1440 names every district and its largest buildings, and draws a bounded set of roads, not every linked pair.
+    // GY-5330 AC-2: the seeded Map at 1440 names every district and its largest buildings; GY-5390 checks its roads in GY-5390.spec.ts.
     // GY-5332 AC-2: at 390 every district's sign shows, no two share a pixel of the page and each lies whole inside the viewport.
     if (viewport.width !== 1440 && viewport.width !== 390) return;
     // Proof seam (GY-5405): under PAGES_SEEDED_REVIEW_GPU_CRASHES the browser's GPU process crashes three times before the Map opens.
@@ -230,10 +229,6 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
     const main = await mainBuildings(page), named = tags.filter(tag => tag.kind === 'building').map(tag => tag.id);
     expect(named.length, 'the largest buildings are named on the whole base').toBeGreaterThanOrEqual(districts.size);
     for (const id of named) expect(main).toContain(id);
-    const roads = await shownRoads(page);
-    expect(expectedRoads(map.knowledge.edges).length, 'the seeded repository links more pairs than the base draws').toBeGreaterThan(PRIMARY_ROADS);
-    expect(roads.length, 'the Map draws roads').toBeGreaterThan(0);
-    expect(roads.length, 'the Map draws a bounded set of roads').toBeLessThanOrEqual(PRIMARY_ROADS);
     await noSideScroll(page, 'the seeded Map at 1440');
   });
 }

@@ -17,7 +17,7 @@ import { git, gitRepo } from './helpers/git-repo.js';
 // repository cannot impersonate a game deployment; the loop still restarts onto the revision the
 // upgrade serves, and a record naming the managed repository is still its release health.
 
-const plane = 'cryptob1/graphyard', game = 'cryptob1/graphyard-openworld';
+const plane = 'cryptob1/mainworks', game = 'cryptob1/mainworks-openworld';
 
 /** An origin, a pusher that commits to it, and a checkout of it at the first commit. */
 async function repository(label: string, name = 'release.txt') {
@@ -81,7 +81,7 @@ test('integration:managed-install-deploy-record-ownership — the record an olde
   const gameRepository = await managedGame('managed-deploy-legacy');
   const { root, config } = gameRepository;
   const served = '6114a3b2d546dfed596932a3d0cd58f859382bd5', loaded = '103e88bef44b0000000000000000000000000000';
-  await mkdir(join(root, '.graphyard'), { recursive: true });
+  await mkdir(join(root, '.mainworks'), { recursive: true });
   await writeFile(deployRecordPath(root), `${JSON.stringify({ tip: served, failed: null, reason: null, at: '2026-10-24T10:42:26.726Z' }, null, 2)}\n`);
 
   const report = await gameRepository.status();

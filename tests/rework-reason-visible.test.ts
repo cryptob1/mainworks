@@ -17,7 +17,7 @@ useTestStore('rework-reason-visible', { leaseSeconds: 7200 }, ctx => { ({ store,
 test('e2e:rework-reason-visible — a rework carries the reviewer\'s reason and raises attention; one without a reason is refused', async () => {
   setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
   engine.operatorAuthorizer = async (_db, _now, actor) => actor;
-  const master: Principal = { id: 'graphyard-master-project-operator', role: 'operator-agent', scope: { repositories: ['owner/project'], workItems: ['*'] } };
+  const master: Principal = { id: 'mainworks-master-project-operator', role: 'operator-agent', scope: { repositories: ['owner/project'], workItems: ['*'] } };
   let work = await engine.execute(master, 'create', null, { reason: 'fixture', title: 'Rework fixture', type: 'chore', criteria: [{ id: 'AC-1', text: 'Works', proofs: ['e2e:rework-reason-visible'] }] }, randomUUID());
   work = await engine.execute(master, 'ready', work.id, { reason: 'fixture', expectedRevision: work.revision }, randomUUID());
 

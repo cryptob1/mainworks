@@ -139,7 +139,7 @@ test('integration:scale-limits-with-hosts — a worker verification slot is free
     const { git } = await gitRepo({ root });
     git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'one');
     const head = git('rev-parse', 'HEAD');
-    git('branch', 'graphyard/gy-1');
+    git('branch', 'mainworks/gy-1');
     const take = (key: string) => acquireVerificationSlot({ directory, label: workerVerificationLabel(key), project: 'acme/app', pollMs: 5 });
     const holding = () => heldSlots(directory).filter(entry => entry.slot < gateSlot).map(entry => entry.owner!.label).sort();
 
@@ -147,7 +147,7 @@ test('integration:scale-limits-with-hosts — a worker verification slot is free
     let finishGy1!: () => void;
     const gy1Done = new Promise<void>(done => { finishGy1 = done; });
     const finished: unknown[] = [];
-    let jobs = [{ id: 'r1', host: 'h', branch: 'graphyard/gy-1', baseBranch: 'main', work: { key: 'GY-1' }, input: { head, epoch: 1, mode: 'verify' } }];
+    let jobs = [{ id: 'r1', host: 'h', branch: 'mainworks/gy-1', baseBranch: 'main', work: { key: 'GY-1' }, input: { head, epoch: 1, mode: 'verify' } }];
     const mutate = async (path: string, body: unknown) => {
       if (path === 'worker-verifications/take') { const taken = jobs; jobs = []; return taken; }
       if (path === 'worker-verifications/finish') finished.push(body);
@@ -194,9 +194,9 @@ test('integration:scale-limits-with-hosts — a worker verification slot is free
 
 test('integration:scale-limits-with-hosts — master status shows the budget and each machine\'s cores busy and temperature, one short line each, with no internal ids', { timeout: 60_000 }, async () => {
   const { root } = await gitRepo({ label: 'scale-limits-status' }), directory = join(await temporaryDirectory('scale-limits-status-data'), 'heavy-jobs');
-  mkdirSync(join(root, '.graphyard'));
-  const { config: master } = await loopConfigWithToken('scale-limits-token', { cliPath: process.execPath, repository: 'acme/app', hostId: 'loop-host', masterAgentName: 'graphyard-master-app', githubAppId: undefined }, 'fixture-token');
-  writeFileSync(join(root, '.graphyard/master.json'), JSON.stringify(master), { mode: 0o600 });
+  mkdirSync(join(root, '.mainworks'));
+  const { config: master } = await loopConfigWithToken('scale-limits-token', { cliPath: process.execPath, repository: 'acme/app', hostId: 'loop-host', masterAgentName: 'mainworks-master-app', githubAppId: undefined }, 'fixture-token');
+  writeFileSync(join(root, '.mainworks/master.json'), JSON.stringify(master), { mode: 0o600 });
   writeMachines(directory, machines(false));
   await withEnv({ [slotsDirectoryVariable]: directory }, async () => {
     const shown = await masterStatusReport(root, master, async () => ({ work: [], now: new Date().toISOString() }), async () => { throw new Error('no git in the fixture'); });

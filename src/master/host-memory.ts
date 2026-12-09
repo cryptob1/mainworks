@@ -13,7 +13,7 @@ export const memoryRecoveryMarginBytes = 2 ** 30;
 export const hostMemoryFloor = (totalBytes: number) => Math.max(totalBytes * memoryFloorShare, memoryFloorMinimumBytes);
 
 /** The variable the suite's runner sets on the runs it starts (tests/helpers/run-tests.ts, value `unreadable`): a run so marked reads nothing. Production never sets it. */
-export const hostMemoryVariable = 'GRAPHYARD_HOST_MEMORY';
+export const hostMemoryVariable = 'MAINWORKS_HOST_MEMORY';
 
 /** This host's memory from /proc/meminfo; null where it cannot be read. */
 export async function readHostMemory(): Promise<HostMemoryReading | null> {

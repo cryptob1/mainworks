@@ -252,7 +252,7 @@ test('D4-6 an unresolved serialized operation blocks successors; an unfenced ada
   await delivery.sweep();
   s = await state(g); assert.equal(s.generation, 3); assert.equal(s.expected?.releaseId, releases.one.id);
   const automatic = (await delivery.status()).rollbacks.find(r => r.environmentId === g.env.id)!;
-  assert.equal(automatic.automatic, true); assert.equal(automatic.requestedBy, 'graphyard'); assert.equal(automatic.state, 'requested'); assert.equal(automatic.failed.incidentIds.length, 1);
+  assert.equal(automatic.automatic, true); assert.equal(automatic.requestedBy, 'mainworks'); assert.equal(automatic.state, 'requested'); assert.equal(automatic.failed.incidentIds.length, 1);
   assert.equal(s.automaticRollbackRefusal, undefined);
   // An unfenced executor cannot claim an automatic rollback; a fenced automatic one can, and nothing else may act meanwhile.
   await assert.rejects(claim(g, automatic.id, g.registrations.unfenced, (await delivery.lease(executor, { registration: g.registrations.unfenced })).epoch), /fenced adapter registered for automatic rollback/);
@@ -273,7 +273,7 @@ test('rollback HTTP routes derive authority from the credential and appear in de
   // Collector, builder, observer, promoter and both executors hold producer
   // credentials and count toward the review/proof agent limit the server
   // enforces at boot; raise the configurable limit for this roster.
-  const http = withEnv({ GRAPHYARD_MAX_REVIEWERS: '6' }, () => server(engine, principals.map(p => ({ ...p, token: `${p.id}-token-${'x'.repeat(32)}` }))));
+  const http = withEnv({ MAINWORKS_MAX_REVIEWERS: '6' }, () => server(engine, principals.map(p => ({ ...p, token: `${p.id}-token-${'x'.repeat(32)}` }))));
   const { url } = await listen(http, t);
   const call = (actor: Principal, path: string, body?: unknown) => api(url, `${actor.id}-token-${'x'.repeat(32)}`, path, { body, key: id() });
   assert.equal((await call(worker, 'delivery/rollback', rollbackRequest(f, one, 2))).status, 403);

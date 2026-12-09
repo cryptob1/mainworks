@@ -79,7 +79,7 @@ test('unit:tests/publish-tag.test.ts — the release workflow is tag-only, uses 
   assert.match(workflow, /concurrency:\n  group: publish\n  queue: max/);
   assert.match(workflow, /node scripts\/build-publisher\.mjs/);
   assert.match(workflow, /node scripts\/publish-verified\.mjs --provenance/);
-  assert.match(workflow, /GRAPHYARD_PUBLISH_COMMIT: \$\{\{ github.sha \}\}/);
+  assert.match(workflow, /MAINWORKS_PUBLISH_COMMIT: \$\{\{ github.sha \}\}/);
   // Inspect every production source file, not just the former caller, for the retired token path.
   const files = execFileSync('git', ['ls-files', 'src'], { encoding: 'utf8' }).trim().split('\n');
   for (const file of files) assert.doesNotMatch(readFileSync(file, 'utf8'), /publishTokenFiles|npm-token|ghcr-token/, file);
@@ -92,7 +92,7 @@ test('unit:tests/publish-tag.test.ts — status shows npm latest beside the cont
   await writeControlPlaneRecord(controlPlaneRecordPath(root), { commit });
   const config = { url: 'http://127.0.0.1:5', repository: 'owner/project', credentialFile: join(root, 'credential'), hostId: 'test', baseBranch: 'main', workers: [], run: { intervalSeconds: 30 } } as unknown as MasterConfig;
   const report = await masterStatusReport(root, config, async () => ({ work: [], now: new Date().toISOString() }), async (command, args) => {
-    if (command === 'npm') { assert.deepEqual(args, ['view', '@cryptob1/graphyard', 'version', '--json', '--registry=https://registry.npmjs.org/']); return JSON.stringify(version); }
+    if (command === 'npm') { assert.deepEqual(args, ['view', '@cryptob1/mainworks', 'version', '--json', '--registry=https://registry.npmjs.org/']); return JSON.stringify(version); }
     return '';
   });
   assert.equal(report.controlPlaneUpdate!.commit, commit.slice(0, 12));

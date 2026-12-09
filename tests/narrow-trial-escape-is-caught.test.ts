@@ -29,7 +29,7 @@ test('e2e:narrow-trial-escape-is-caught — a body-only change whose trial selec
   };
   const { origin, head: verified } = await gitRepo({ root: pusher, origin: true, files: {
     'package.json': '{ "type": "module" }\n',
-    'graphyard.json': JSON.stringify({ gate: { core: ['smoke'] } }),
+    'mainworks.json': JSON.stringify({ gate: { core: ['smoke'] } }),
     'e2e/cases/smoke.json': '{}', 'e2e/cases/case-1.json': '{}', 'e2e/cases/case-2.json': '{}',
     'src/core.ts': 'export function inner(n: number) { return n + 1; }\n',
     'src/outer.ts': "import { inner } from './core.ts';\nexport function outer() { return inner(10); }\n",

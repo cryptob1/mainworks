@@ -28,22 +28,22 @@ import { api } from './helpers/api.js';
 const H = 'a'.repeat(40), B = 'b'.repeat(40), M = 'c'.repeat(40), P = 'd'.repeat(40);
 const sha = (seed: string) => createHash('sha1').update(seed).digest('hex');
 const hashOf = (token: string) => createHash('sha256').update(token, 'utf8').digest('hex');
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const at = '2026-10-08T12:00:00.000Z';
 const clock = Date.parse(at);
 
 function delivered(key: string, fields: Record<string, unknown> = {}): Work {
-  const candidate = { sha: H, baseSha: B, pr: 7, branch: 'graphyard/gy-7-1', author: 'graphyard-claude-1' };
+  const candidate = { sha: H, baseSha: B, pr: 7, branch: 'mainworks/gy-7-1', author: 'mainworks-claude-1' };
   return workFixture({ id: randomUUID(), key, title: `Item ${key}`, priority: 1, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:works'] }],
     stage: 'done', revision: 9, createdAt: at, updatedAt: at, stageEnteredAt: at, epoch: 1, candidate, submission: { epoch: 1, pr: 7 },
-    workspaces: [{ host: 'h', path: '/w', branch: 'graphyard/gy-7-1', epoch: 1, owner: 'graphyard-claude-1' }],
-    gates: [], implementers: ['graphyard-claude-1'], postMergeReview: 'owed', delivery: { mergedAt: at, mergeSha: M, authorizationRevision: 8 },
+    workspaces: [{ host: 'h', path: '/w', branch: 'mainworks/gy-7-1', epoch: 1, owner: 'mainworks-claude-1' }],
+    gates: [], implementers: ['mainworks-claude-1'], postMergeReview: 'owed', delivery: { mergedAt: at, mergeSha: M, authorizationRevision: 8 },
     mergeLedger: { key, state: 'reconciled', head: H, baseTip: B, mergeSha: M, risk: 'normal', intentAt: at, pushedAt: at, observedTip: M, refusal: null, events: 3 },
     observation: { source: 'control-plane', at, candidate, checks: [], reviews: [], merged: true, mergeSha: M, mergedAt: at, mergeable: true, protected: false, files: ['src/feature.ts'], scopeFiles: [{ path: 'src/feature.ts', status: 'modified', sha: sha('f'), additions: 2, deletions: 1, binary: false }], baseTip: B, baseTipContained: true } as never,
     ...fields });
 }
 const planeHead = (key: string, files: string[]) => {
-  const candidate = { sha: H, baseSha: B, pr: 7, branch: 'graphyard/gy-7-1', author: 'graphyard-claude-1' };
+  const candidate = { sha: H, baseSha: B, pr: 7, branch: 'mainworks/gy-7-1', author: 'mainworks-claude-1' };
   return delivered(key, { stage: 'review', delivery: undefined, mergeLedger: undefined, postMergeReview: undefined, gates: [{ name: 'ready', passed: true, reasons: [] }, { name: 'build', passed: true, reasons: [] }],
     observation: { source: 'control-plane', at, candidate, checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: false, files, scopeFiles: files.map(path => ({ path, status: 'modified', sha: sha(path), additions: 1, deletions: 0, binary: false })), baseTip: B, baseTipContained: true } });
 };
@@ -103,7 +103,7 @@ test('unit:post-merge-review-owed — owed reviews are the merge writer\'s deliv
   // The ledger side: a post-merge record is stale only when its item is not delivered as that commit; its verdict and refusal are read from the launch.
   assert.equal(staleReviewReason(record(owed), [owed]), null);
   assert.match(staleReviewReason(record(owed, { sha: P }), [owed])!, /not delivered as dddddddddddd/);
-  const launched = delivered('GY-10', { id: owed.id, reviewLaunch: { id: 'launch-1', reviewer: 'review-claude-1', requester: 'graphyard-master', head: M, baseTip: P, tokenHash: 'e'.repeat(64), at, expiresAt: at, postMerge: true, verdict: null } });
+  const launched = delivered('GY-10', { id: owed.id, reviewLaunch: { id: 'launch-1', reviewer: 'review-claude-1', requester: 'mainworks-master', head: M, baseTip: P, tokenHash: 'e'.repeat(64), at, expiresAt: at, postMerge: true, verdict: null } });
   assert.equal(controlPlaneVerdict(record(owed), [launched]), null);
   launched.reviewLaunch!.verdict = { reviewer: 'review-claude-1', sha: M, state: 'CHANGES_REQUESTED', body: verdictBody, submittedAt: at, source: 'control-plane', reviewId: 77, baseSha: P };
   assert.deepEqual(controlPlaneVerdict(record(owed), [launched]), { state: 'CHANGES_REQUESTED', reviewer: 'review-claude-1', reviewId: 77, submittedAt: at });
@@ -211,7 +211,7 @@ test('unit:post-merge-review-owed — owed reviews are the merge writer\'s deliv
 // ——— Over a real control plane: the launch, the verdict, the follow-up items, the delivered item untouched. ———
 const repository = 'owner/project';
 const admin: Principal = { id: 'human-operator', role: 'admin', sessionKind: 'human' };
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
 const principals = [admin, coordinator];
 const credentials = principals.map(principal => ({ ...principal, token: `${principal.id}-token-${'x'.repeat(32)}` }));
 const tokenOf = (principal: Principal) => credentials.find(credential => credential.id === principal.id)!.token;

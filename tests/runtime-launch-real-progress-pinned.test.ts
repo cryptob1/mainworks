@@ -10,7 +10,7 @@ test('unit:e2e-runtime-launch-real-progress-pinned — the real-PTY Codex launch
   const run = (_command: string, args: string[]) => {
     const json = (result: unknown) => JSON.stringify({ result });
     if (args[0] === 'agent') return json({ agent: { agent: 'codex', agent_status: 'idle' } });
-    if (args[1] === 'read') return now < coldMs ? 'GY-PTY> </.graphyard/launch/recovered-worker; . "$GY.launch"' : 'OpenAI Codex v0.166.0\n--------\nworkdir: /repo';
+    if (args[1] === 'read') return now < coldMs ? 'GY-PTY> </.mainworks/launch/recovered-worker; . "$GY.launch"' : 'OpenAI Codex v0.166.0\n--------\nworkdir: /repo';
     if (args[1] === 'process-info') return json({ process_info: { shell_pid: 100, foreground_process_group_id: 200, foreground_processes: [{ argv: ['/usr/local/bin/codex', 'exec'] }] } });
     throw new Error(`Unexpected ${args}`);
   };

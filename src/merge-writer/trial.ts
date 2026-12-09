@@ -1,4 +1,4 @@
-import { configFile, configFiles } from '../model/repository-policy.js';
+import { configFiles } from '../model/repository-policy.js';
 import { trialCpuLines, trialCpuMonitor, trialOverloadFault, type TrialCpuReading } from './trial-cpu.js';
 // Concern: the merge writer's trial merge — the exact merge commit of a head onto main, and its build and affected tests in a credential-free checkout.
 import { existsSync } from 'node:fs';
@@ -34,9 +34,9 @@ import { trialTemporaryRoots, keptBaseBuild, trialCheckoutRoot, trialCheckoutRoo
 export type TrialGit = (args: string[], env?: Record<string, string>) => Promise<string>;
 export type TrialMergeResult = { mergeSha: string; tree: string } | { conflict: string[] };
 
-/** GY-3872: the merge writer commits as Mainworks; history and branches made before keep 'graphyard-merge-writer', which no gate reads. */
+/** GY-3872: the merge writer commits as Mainworks; history and branches made before keep 'mainworks-merge-writer', which no gate reads. */
 export const trialAuthor = 'mainworks-merge-writer';
-export const trialRef = (head: string) => `refs/graphyard/trial/${head}`;
+export const trialRef = (head: string) => `refs/mainworks/trial/${head}`;
 /** A trial's test outcome as the merge record accepts it (src/server/merge-record.ts): at most 100 failed files of at most 300 characters, so a mass failure is still recorded instead of refused. */
 export const recordedTests = (tests: { passed: number; failed: string[]; files: number }) => ({ ...tests, failed: tests.failed.slice(0, 100).map(file => file.slice(0, 300)) });
 const fullSha = /^[0-9a-f]{40}$/;
@@ -71,7 +71,7 @@ export const mergeSubject = (item: { key: string; title?: string | null }) => `M
  * wraps a tree with no new change. Any other head gets the merge commit of head onto baseTip:
  * `git merge-tree --write-tree` computes the merged tree, `git commit-tree` (committed by
  * mainworks-merge-writer and authored by the owner (GY-3850), subject `input.subject`, dated by its parents so a repeat is identical) makes the commit with parents baseTip and head.
- * Either way the only ref written is `refs/graphyard/trial/<head>`. Nothing under `refs/heads/*`,
+ * Either way the only ref written is `refs/mainworks/trial/<head>`. Nothing under `refs/heads/*`,
  * no remote and no checkout is touched. A conflicting merge gives the conflicted paths and writes
  * no commit. Retention: one ref per tried head, overwritten by that head's next trial and never
  * pruned here, so a recorded verdict's mergeSha keeps resolving, and nothing deletes them.
@@ -363,7 +363,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       // GY-5144: reserve shardReportMs on long gate e2e lanes so cases stop and report inside the trial deadline instead of getting killed with no verdict.
       const e2eBudgetMs = () => Math.max(1_000, remaining() - (input.key === gateTrialKey && input.timeoutMs >= 3 * shardReportMs ? shardReportMs : 0));
       const here = (proofs: readonly string[], stepHosts?: Parameters<typeof containerTrialE2e>[0]['stepHosts']) => !proofs.length ? Promise.resolve([]) : runLocalFallback(true, input.e2eFrom ? 'reproduce on base' : 'local-only e2e', () => containerTrialE2e({
-        worktree, mergeSha: input.mergeSha, proofs, env: input.keepGoing ? { ...env, GRAPHYARD_E2E_KEEP_GOING: '1' } : env, wrapper: boundary.e2e(), origins: input.e2eOrigins,
+        worktree, mergeSha: input.mergeSha, proofs, env: input.keepGoing ? { ...env, MAINWORKS_E2E_KEEP_GOING: '1' } : env, wrapper: boundary.e2e(), origins: input.e2eOrigins,
         networkWrapper: boundary.e2e, runDirectory: input.runDirectory, scratch: temporary ?? checkout!.directory, budgetMs: e2eBudgetMs(), run, log: line => log.push(line), silenceMs: input.e2eSilenceMs, signal, stepHosts,
       }).catch(async error => { throw await networkPoolFault(error, env) ?? error; }));
       // GY-4951: smoke runs here and hands its independent command steps to the ready build machines' lanes, a step slot per four free cores there; a machine with fewer than four free cores gets no lane.
@@ -385,8 +385,9 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       };
       const runE2e = () => withRestoredOverlay(overlay, needsExclusive && !proofOverlay.length, async () => {
         const named = overlay.length ? [] : remoteTrial ? [remoteTrial.host] : (input.remote?.hosts ?? await shardHosts());
-        // GY-5449: a local lane (no build machine named) stays on this machine only while it is under its core count; over it, every case with no local-only reason goes to the ready build machines.
-        const busy = !named.length && !overlay.length ? await busyLeadLaneHosts({ run, cores: cpu.cores(), read: input.remote?.read, transport: input.remote?.transport, hostsFile: input.remote?.hostsFile })
+        // GY-5449: a local lane (no build machine named) stays on this machine only while it is under its core count; at or over it, every case with no local-only reason goes to the ready build machines.
+        // GY-5542: so does smoke, which otherwise runs here over step lanes: the batch gate's run, re-run and base probe never put its browser steps on a Lead at its cores.
+        const busy = !overlay.length && !remoteTrial && (!named.length || input.e2eProofs!.includes(smokeProof)) ? await busyLeadLaneHosts({ run, cores: cpu.cores(), ...(named.length ? { hosts: named } : {}), read: input.remote?.read, transport: input.remote?.transport, hostsFile: input.remote?.hostsFile })
           .catch(error => { log.push(`[remote] e2e cases stay on this machine: ${errorMessage(error)}`); return []; }) : [];
         const hosts = [...(named.length || overlay.length ? named : busy)];
         const hostable: string[] = [], stay: string[] = [];
@@ -487,7 +488,7 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
       const selectorIndex = input.baseTip && !input.selectorApproved ? selectorArgs.findIndex(arg => !arg.startsWith('-') && /\.(?:[cm]?js|ts)$/.test(arg)) : -1;
       const selectorScript = selectorIndex >= 0 ? selectorArgs[selectorIndex] : undefined;
       const narrow = input.key !== gateTrialKey && !input.rerun;
-      const selectionEnv = input.baseTip ? { GRAPHYARD_SELECTION_BASE: input.baseTip, ...(narrow ? { GRAPHYARD_SELECTION_IMPORTERS: '1' } : {}) } : undefined;
+      const selectionEnv = input.baseTip ? { MAINWORKS_SELECTION_BASE: input.baseTip, ...(narrow ? { MAINWORKS_SELECTION_IMPORTERS: '1' } : {}) } : undefined;
       let baseSelectorCache: string | null | undefined;
       const readBaseSelector = async () => baseSelectorCache !== undefined ? baseSelectorCache : (baseSelectorCache = await gitShowAt(input.baseTip!, selectorScript!).catch(() => null));
       const runSelectorRemotely = !!remoteTrial && !localOnly && !(selectorScript && await (async () => {
@@ -710,7 +711,8 @@ export async function runTrialAttempt(input: RunTrialInput): Promise<TrialRun> {
     const early = await scan() ?? await installAndBuild({ remote: remoteTrial !== null });
     if (early) return early;
     let preMerge: TrialCheckDeclaration[] | null = null;
-    const declaration = await holds(configFiles[0]) ? configFiles[0] : await holds(configFile) ? configFile : null;
+    let declaration: string | null = null;
+    for (const name of configFiles) if (!declaration && await holds(name)) declaration = name;
     if (declaration) {
       const declared = declaredPreMerge(await readCheckoutFile(declaration, remoteTrial !== null), declaration);
       if ('refusal' in declared) {

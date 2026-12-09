@@ -1,11 +1,11 @@
-node_modules/
+node_modules
 dist/
 .env
 .env.*
 !.env.example
 *.pem
 *.key
-.graphyard/
+.mainworks/
 coverage/
 *.log
 playwright-report/
@@ -14,8 +14,8 @@ test-results/
 
 # Test runs write these at the repository root; never commit them.
 /report.*.json
-/.graphyard-collector-test-*/
-/.graphyard-reporter-test-*/
+/.mainworks-collector-test-*/
+/.mainworks-reporter-test-*/
 
 # The golden eval writes a hand run's result files here; never commit them.
 eval/results/
@@ -28,3 +28,7 @@ eval/results/
 
 # GY-5104: the goal review keeps its screenshots here while its model reads them.
 /.mainworks-goal-review/
+# Confinement mounts stay alive across upgrades of the state directory name.
+.*/scratch/
+.*/masked
+.*/cli-called-*

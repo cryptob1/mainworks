@@ -37,7 +37,7 @@ import type { Store } from '../src/store.js';
 // work…" forever), and a page script that POSTs on load.
 
 const admin: Principal = { id: 'human-operator', role: 'admin', sessionKind: 'human' };
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
 const operatorToken = `qa-walk-operator-agent-${'z'.repeat(32)}`;
 const credentials = [admin, coordinator].map(principal => ({ ...principal, token: `${principal.id}-token-${'x'.repeat(32)}` }));
 const tokenOf = (principal: Principal) => credentials.find(credential => credential.id === principal.id)!.token;
@@ -49,7 +49,7 @@ useTestStore('qa-live-explore', { repository: 'owner/project', credentials }, as
 
 const all = async () => (await store.pool.query('SELECT document FROM work_items')).rows.map(row => row.document as Work);
 const coordination = async () => {
-  const response = await fetch(`${url}/api/work-snapshot`, { headers: { Authorization: `Bearer ${tokenOf(coordinator)}`, 'X-Graphyard-View': 'coordination' } });
+  const response = await fetch(`${url}/api/work-snapshot`, { headers: { Authorization: `Bearer ${tokenOf(coordinator)}`, 'X-Mainworks-View': 'coordination' } });
   assert.equal(response.status, 200);
   return await response.json() as { work: Work[]; now: string };
 };
@@ -113,7 +113,7 @@ test('e2e:qa-live-explore — two deploys inside an hour that changed the Overvi
     };
     const note = (item: Pick<Work, 'id'>, text: string, key: string) => apiOk(url, tokenOf(coordinator), `work/${item.id}/request`, { body: { type: 'note', reason: text }, key });
     // The walk signs in to the dashboard the owner opens; the loop's writes go to the plane.
-    const config = loopConfig({ url: dashboard.url, credentialFile, cliPath: '/bin/graphyard' });
+    const config = loopConfig({ url: dashboard.url, credentialFile, cliPath: '/bin/mainworks' });
     const state = loopState(config);
     let skew = 0;
     const cycle = async (served: string) => {

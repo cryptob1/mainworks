@@ -3,18 +3,19 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { existsSync, lstatSync, readlinkSync } from 'node:fs';
-import { chmod, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, readdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { main } from '../src/cli/index.js';
 import type { Principal } from '../src/model.js';
 import { useTestStore } from './helpers/test-store.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { cliCheckout } from './helpers/cli-checkout.js';
 import { gitRepo } from './helpers/git-repo.js';
 import { withEnv } from './helpers/env.js';
-import { loadMasterConfig, setupMaster } from '../src/master/config.js';
-import { composeBundle, type AdapterContext } from '../src/install/adapters.js';
-import { perInstallUnits, readInstallUnits, recordInstallUnits } from '../src/install/units.js';
+import { loadMasterConfig } from '../src/master/config.js';
+import { legacyName, legacyPrefix } from '../bin/legacy-names.mjs';
+import { readInstallUnits } from '../src/install/units.js';
 import { installDirectory } from '../src/install/secrets.js';
 import { stateDirectory } from '../src/install/layout.js';
 import { ensureTrialImage } from '../src/install/trial-image.js';
@@ -23,19 +24,18 @@ import { trialAppArmorProfileText } from '../src/merge-writer/trial-apparmor.js'
 import { migrateOldNames } from '../src/install/old-name-migration.js';
 
 // GY-5239: an install laid out under the old name upgrades to the Mainworks names with no owner
-// action. The fixture is written by the install's own writers where they still exist (master setup,
-// the units record, the Compose bundle) and as older installs wrote it elsewhere (the loop unit with
-// GRAPHYARD_ variables, ~/.local/bin/graphyard, a loaded old trial AppArmor profile and an old
-// trial image holding /etc/graphyard-trial). Docker, systemd, sudo and apparmor_parser
+// action. The fixture is written by the old release's own writers (master setup, the units record,
+// the Compose bundle), run from a pinned checkout, and as older installs wrote it elsewhere (the
+// loop unit with the old variables, ~/.local/bin/<old name>, a loaded old trial AppArmor profile and
+// an old trial image holding /etc/<old name>-trial). Docker, systemd, sudo and apparmor_parser
 // are stand-ins that keep their state in files; the control plane, the CLI and the migration are real.
 const exec = promisify(execFile);
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
 const token = `${coordinator.id}-token-${'x'.repeat(32)}`;
 const repository = fileURLToPath(new URL('..', import.meta.url));
-const launcher = join(repository, 'bin', 'graphyard.mjs');
 let url: string;
 /** Managed worktrees need durable storage, which the system temporary directory may not be. */
-const durable = async () => { const dir = join(process.cwd(), '.graphyard'); await mkdir(dir, { recursive: true }); return dir; };
+const durable = async () => { const dir = join(process.cwd(), '.mainworks'); await mkdir(dir, { recursive: true }); return dir; };
 
 useTestStore('old-name-install-migrates', { storeOptions: { migrated: true }, credentials: [{ ...coordinator, token }] }, ctx => { url = ctx.url; });
 
@@ -51,7 +51,7 @@ const stdin = () => { try { return fs.readFileSync(0, 'utf8'); } catch { return 
 ${body}`;
   const files: Record<string, string> = {
     docker: script(`
-const old = 'graphyard', images = state.images, image = args.find(a => a in images);
+const old = ${JSON.stringify(legacyName)}, images = state.images, image = args.find(a => a in images);
 if (args[0] === 'image' && args[1] === 'ls') { console.log(Object.keys(images).join('\\n')); process.exit(0); }
 if (args[0] === 'image' && args[1] === 'inspect') { if (image && args.includes('--format')) console.log(state.users[image] ?? ''); process.exit(image ? 0 : 1); }
 if (args[0] === 'tag') { if (!(args[1] in images)) process.exit(1); images[args[2]] = images[args[1]]; state.users[args[2]] = state.users[args[1]]; save(); process.exit(0); }
@@ -114,47 +114,63 @@ test('unit:old-name-install-migrates — an install under the old names moves to
   const apparmor = join(home, 'apparmor.d'), units = join(home, '.config', 'systemd', 'user');
   await Promise.all([bin, apparmor, units, join(home, '.local', 'bin')].map(dir => mkdir(dir, { recursive: true })));
   await standIns(bin, state, log, root);
-  const clean = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(GRAPHYARD|MAINWORKS)_/.test(name)));
+  const clean = Object.fromEntries(Object.entries(process.env).filter(([name]) => !new RegExp(`^(${legacyPrefix}|MAINWORKS)_`).test(name)));
   // The control plane serves from the small fixture checkout, not this repository, whose git reads its status answer would wait on.
-  const env = { HOME: home, XDG_CONFIG_HOME: undefined, PATH: `${bin}:${process.env.PATH}`, MAINWORKS_APPARMOR_DIRECTORY: apparmor, MAINWORKS_REPOSITORY_ROOT: root, GRAPHYARD_REPOSITORY_ROOT: undefined, GRAPHYARD_CONFIG_HOME: undefined, MAINWORKS_CONFIG_HOME: undefined, GRAPHYARD_TRIAL_IMAGE: undefined };
+  const env = { HOME: home, XDG_CONFIG_HOME: undefined, PATH: `${bin}:${process.env.PATH}`, MAINWORKS_APPARMOR_DIRECTORY: apparmor, MAINWORKS_REPOSITORY_ROOT: root, [`${legacyPrefix}_REPOSITORY_ROOT`]: undefined, [`${legacyPrefix}_CONFIG_HOME`]: undefined, MAINWORKS_CONFIG_HOME: undefined, MAINWORKS_TRIAL_IMAGE: undefined };
   await withEnv(env, async () => {
+    // The old release's own writers lay the fixture out, from a pinned checkout of this repository.
+    const pinned = await cliCheckout('bf767934126052b8d8e0258d4d3ce992e54a4036', 'old-name-writers');
+    const at = (path: string) => import(pathToFileURL(join(pinned.root, path)).href);
+    const previous = { config: await at('src/master/config.ts'), units: await at('src/install/units.ts'), adapters: await at('src/install/adapters.ts'), layout: await at('src/install/layout.ts') };
+    // The checkout the upgrade lands in: it holds the old release's launcher, and the source, dependencies and
+    // manifest the new one runs from. On a checkout under the old release that launcher was the repository's own.
+    const release = await temporaryDirectory('old-name-release');
+    await mkdir(join(release, 'bin'), { recursive: true });
+    await cp(join(pinned.root, 'package.json'), join(release, 'package.json'));
+    await symlink(join(repository, 'src'), join(release, 'src'));
+    await symlink(join(repository, 'node_modules'), join(release, 'node_modules'));
+    const oldLauncher = join(release, 'bin', `${legacyName}.mjs`), launcher = join(release, 'bin', 'mainworks.mjs');
+    await cp(join(pinned.root, 'bin', `${legacyName}.mjs`), oldLauncher);
     // --- The old layout ---
     const { git } = await gitRepo({ root, files: { 'README.md': 'Fixture.\n' } });
     git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
-    const oldConfig = join(home, '.config', 'graphyard'), oldInstall = join(oldConfig, 'owner-project');
+    const oldConfig = join(home, '.config', legacyName), oldInstall = join(oldConfig, 'owner-project');
     const credentials = join(oldInstall, 'credentials');
     await mkdir(credentials, { recursive: true, mode: 0o700 });
-    await setupMaster(root, { url, token, cliPath: launcher, credentialDirectory: credentials, run: { worktreeRoot: await temporaryDirectory('old-name-checkouts', await durable()) } });
-    await recordInstallUnits(root, perInstallUnits('owner/project', 'graphyard'));
+    await previous.config.setupMaster(root, { url, token, cliPath: oldLauncher, credentialDirectory: credentials, run: { worktreeRoot: await temporaryDirectory('old-name-checkouts', await durable()) } });
+    await previous.units.recordInstallUnits(root, previous.units.perInstallUnits('owner/project'));
     git('add', '-A'); git('-c', 'user.name=o', '-c', 'user.email=o@example.invalid', 'commit', '-qm', 'onboarding');
     assert.equal(git('status', '--porcelain'), '');
-    assert.equal(stateDirectory(root), join(root, '.graphyard'), 'the fixture checkout keeps its state under .graphyard');
+    assert.equal(previous.layout.stateDirectory(root), join(root, `.${legacyName}`), 'the old release keeps its state under the old name');
+    assert.equal(stateDirectory(root), join(root, `.${legacyName}`), 'the new release reads an existing state directory where it is until the move');
     await writeFile(join(oldInstall, 'install.json'), JSON.stringify({ version: 1, installId: 'owner-project', repository: 'owner/project', provider: 'compose', baseBranch: 'main', url }), { mode: 0o600 });
-    await writeFile(join(oldInstall, 'cli-path'), `${launcher}\n`, { mode: 0o600 });
+    await writeFile(join(oldInstall, 'cli-path'), `${oldLauncher}\n`, { mode: 0o600 });
     const compose = join(oldInstall, 'compose');
     await mkdir(compose, { recursive: true });
-    const bundle = composeBundle({ installId: 'owner-project', workdir: compose, image: 'graphyard-local:owner-project', port: 4310, databasePassword: 'p'.repeat(24) } as AdapterContext, [{ name: 'GRAPHYARD_URL', value: url } as never]);
+    const bundle = previous.adapters.composeBundle({ installId: 'owner-project', workdir: compose, image: `${legacyName}-local:owner-project`, port: 4310, databasePassword: 'p'.repeat(24) }, [{ name: `${legacyPrefix}_URL`, value: url }]);
     for (const file of bundle) { await mkdir(dirname(file.path), { recursive: true }); await writeFile(file.path, file.content, { mode: file.mode }); }
-    const loop = 'graphyard-master-owner-project.service', deploy = 'graphyard-deploy-owner-project.service';
-    await writeFile(join(units, loop), `[Service]\nWorkingDirectory=${root}\nEnvironment=GRAPHYARD_CONFIG_HOME=${oldConfig}\nExecStart=${process.execPath} ${launcher} master run\nRestart=always\n`);
-    await writeFile(join(units, deploy), `[Service]\nWorkingDirectory=${root}\nExecStart=${process.execPath} ${launcher} master deploy watch\n`);
-    await writeFile(join(units, 'graphyard-herdr.service'), `[Service]\nExecStart=/usr/bin/herdr server\n`);
-    await writeFile(join(home, '.local', 'bin', 'graphyard'), `#!/bin/sh\nexec ${process.execPath} ${launcher} "$@"\n`, { mode: 0o755 });
-    await writeFile(join(apparmor, 'graphyard-trial'), trialAppArmorProfileText);
+    const loop = `${legacyName}-master-owner-project.service`, deploy = `${legacyName}-deploy-owner-project.service`;
+    await writeFile(join(units, loop), `[Service]\nWorkingDirectory=${root}\nEnvironment=${legacyPrefix}_CONFIG_HOME=${oldConfig}\nExecStart=${process.execPath} ${oldLauncher} master run\nRestart=always\n`);
+    await writeFile(join(units, deploy), `[Service]\nWorkingDirectory=${root}\nExecStart=${process.execPath} ${oldLauncher} master deploy watch\n`);
+    await writeFile(join(units, `${legacyName}-herdr.service`), `[Service]\nExecStart=/usr/bin/herdr server\n`);
+    await writeFile(join(home, '.local', 'bin', legacyName), `#!/bin/sh\nexec ${process.execPath} ${oldLauncher} "$@"\n`, { mode: 0o755 });
+    await writeFile(join(apparmor, `${legacyName}-trial`), trialAppArmorProfileText);
     await writeFile(state, JSON.stringify({
-      images: { 'graphyard-trial:local': ['/etc/graphyard-trial', '/opt/graphyard-browsers', '/opt/graphyard-hard-math-oracle'], 'graphyard-local:owner-project': [] },
-      users: { 'graphyard-trial:local': 'node' },
+      images: { [`${legacyName}-trial:local`]: [`/etc/${legacyName}-trial`, `/opt/${legacyName}-browsers`, `/opt/${legacyName}-hard-math-oracle`], [`${legacyName}-local:owner-project`]: [] },
+      users: { [`${legacyName}-trial:local`]: 'node' },
       atStop: {},
       // The upgrade runs as upgrade --watch in the deploy unit, the first of the two in directory order.
       self: deploy, ended: false, afterEnd: [],
-      units: { [loop]: { enabled: true, active: true }, [deploy]: { enabled: true, active: true }, 'graphyard-herdr.service': { enabled: true, active: true } },
-      loaded: ['graphyard-trial'],
+      units: { [loop]: { enabled: true, active: true }, [deploy]: { enabled: true, active: true }, [`${legacyName}-herdr.service`]: { enabled: true, active: true } },
+      loaded: [`${legacyName}-trial`],
     }));
-    const tokenFile = (await loadMasterConfig(root)).credentialFile;
+    const tokenFile = (await previous.config.loadMasterConfig(root)).credentialFile;
     assert.ok(tokenFile.startsWith(credentials), 'the coordinator credential lives in the old config directory');
     assert.equal((await stat(tokenFile)).mode & 0o777, 0o600);
 
-    // --- The upgrade: the next start of the CLI from the checkout, with no owner step ---
+    // --- The upgrade: the new release's files land in the checkout; its next CLI start moves the install, with no owner step ---
+    for (const name of await readdir(join(repository, 'bin'))) await cp(join(repository, 'bin', name), join(release, 'bin', name), { recursive: true });
+    await cp(join(repository, 'package.json'), join(release, 'package.json'));
     const cwd = process.cwd();
     process.chdir(root);
     try { await main(['lead', 'guide']); } finally { process.chdir(cwd); }
@@ -162,15 +178,15 @@ test('unit:old-name-install-migrates — an install under the old names moves to
     // Config and credentials directory, state directory: moved, the old names left as links.
     const newConfig = join(home, '.config', 'mainworks');
     assert.equal(readlinkSync(oldConfig), 'mainworks');
-    assert.equal(readlinkSync(join(root, '.graphyard')), '.mainworks');
+    assert.equal(readlinkSync(join(root, `.${legacyName}`)), '.mainworks');
     assert.equal(installDirectory('owner-project'), join(newConfig, 'owner-project'));
     assert.equal(stateDirectory(root), join(root, '.mainworks'));
     const config = await loadMasterConfig(root);
     assert.equal(config.credentialFile, tokenFile.replace(oldConfig, newConfig), 'master.json names the moved credential');
-    assert.equal(config.cliPath, join(repository, 'bin', 'mainworks.mjs'), 'master.json invokes the mainworks command');
+    assert.equal(config.cliPath, launcher, 'master.json invokes the mainworks command');
     assert.equal((await stat(config.credentialFile)).mode & 0o777, 0o600, 'credentials stay 0600');
     assert.equal((await stat(join(newConfig, 'owner-project', 'compose', 'server.env'))).mode & 0o777, 0o600);
-    assert.equal((await readFile(join(newConfig, 'owner-project', 'cli-path'), 'utf8')).trim(), join(repository, 'bin', 'mainworks.mjs'));
+    assert.equal((await readFile(join(newConfig, 'owner-project', 'cli-path'), 'utf8')).trim(), launcher);
     assert.equal(git('status', '--porcelain'), '', 'the moved state directory and its link stay out of Git');
 
     // Units: the loop and deploy units run under the new names, rewritten; the old ones are stopped.
@@ -179,8 +195,8 @@ test('unit:old-name-install-migrates — an install under the old names moves to
     assert.deepEqual(readInstallUnits(root, units, home).master, 'mainworks-master-owner-project.service');
     const loopUnit = await readFile(join(units, 'mainworks-master-owner-project.service'), 'utf8');
     assert.match(loopUnit, new RegExp(`^Environment=MAINWORKS_CONFIG_HOME=${newConfig}$`, 'm'));
-    assert.match(loopUnit, new RegExp(`^ExecStart=\\S+ ${join(repository, 'bin', 'mainworks.mjs')} master run$`, 'm'));
-    assert.doesNotMatch(loopUnit, /GRAPHYARD_|\.config\/graphyard|graphyard\.mjs/, 'no old variable, directory or command is left (the fixture paths themselves say graphyard)');
+    assert.match(loopUnit, new RegExp(`^ExecStart=\\S+ ${launcher} master run$`, 'm'));
+    assert.doesNotMatch(loopUnit, new RegExp(`${legacyPrefix}_|\\.config/${legacyName}|${legacyName}\\.mjs`), 'no old variable, directory or command is left (the fixture paths themselves say the old name)');
     assert.deepEqual(stand.units['mainworks-master-owner-project.service'], { enabled: true, active: true });
     assert.deepEqual(stand.units['mainworks-deploy-owner-project.service'], { enabled: true, active: true });
     assert.deepEqual(stand.units[loop], { enabled: false, active: false });
@@ -188,21 +204,21 @@ test('unit:old-name-install-migrates — an install under the old names moves to
     // Stopping the deploy unit this upgrade runs in ends it: every unit was handed over before that.
     assert.deepEqual(stand.afterEnd.filter((call: string) => !call.startsWith('daemon-reload')), []);
     // The old loop unit is stopped only once every file the install reads names the new layout.
-    assert.deepEqual(stand.atStop[loop], { master: 'mainworks-master-owner-project.service', cliPath: join(repository, 'bin', 'mainworks.mjs'), loaded: ['graphyard-trial', 'mainworks-trial'] });
-    assert.ok(existsSync(join(units, 'graphyard-herdr.service')), 'a unit whose name the code still derives keeps it');
+    assert.deepEqual(stand.atStop[loop], { master: 'mainworks-master-owner-project.service', cliPath: launcher, loaded: [`${legacyName}-trial`, 'mainworks-trial'] });
+    assert.ok(existsSync(join(units, `${legacyName}-herdr.service`)), 'a unit whose name the code still derives keeps it');
     // Shim: the old command's shim became the mainworks launcher, the old name a link to it.
-    assert.equal(readlinkSync(join(home, '.local', 'bin', 'graphyard')), 'mainworks');
+    assert.equal(readlinkSync(join(home, '.local', 'bin', legacyName)), 'mainworks');
     assert.match(await readFile(join(home, '.local', 'bin', 'mainworks'), 'utf8'), /bin\/mainworks\.mjs "\$@"/);
     // AppArmor: the trial profile is loaded under the new name too; the old stays for running containers.
     assert.match(await readFile(join(apparmor, 'mainworks-trial'), 'utf8'), /^profile mainworks-trial flags=\(unconfined\) \{$/m);
-    assert.deepEqual(stand.loaded, ['graphyard-trial', 'mainworks-trial']);
+    assert.deepEqual(stand.loaded, [`${legacyName}-trial`, 'mainworks-trial']);
     // Images: tagged under the new names; the trial image holds the new trial paths.
     assert.deepEqual(stand.images['mainworks-local:owner-project'], []);
-    assert.deepEqual(stand.images['mainworks-trial:local'], ['/etc/graphyard-trial', '/opt/graphyard-browsers', '/opt/graphyard-hard-math-oracle', '/etc/mainworks-trial', '/opt/mainworks-browsers', '/opt/mainworks-hard-math-oracle']);
+    assert.deepEqual(stand.images['mainworks-trial:local'], [`/etc/${legacyName}-trial`, `/opt/${legacyName}-browsers`, `/opt/${legacyName}-hard-math-oracle`, '/etc/mainworks-trial', '/opt/mainworks-browsers', '/opt/mainworks-hard-math-oracle']);
     assert.equal(stand.users['mainworks-trial:local'], 'node', 'the trial image still runs as its unprivileged user');
     // Compose project, volume and database: kept, and recorded for the rename.
     assert.deepEqual(JSON.parse(await readFile(join(newConfig, 'owner-project', 'reused-names.json'), 'utf8')),
-      { composeProject: 'graphyard-owner-project', dataVolume: 'graphyard-owner-project_graphyard-data', database: 'graphyard' });
+      { composeProject: `${legacyName}-owner-project`, dataVolume: `${legacyName}-owner-project_${legacyName}-data`, database: legacyName });
 
     // --- The install then starts, runs a trial and serves its dashboard ---
     // Starts: the loop unit's own command line, with its own environment, reaches the control plane as the coordinator.
@@ -239,7 +255,7 @@ test('unit:old-name-install-migrates — a home with nothing under the old names
 
 test('unit:old-name-install-migrates — a home holding entries under both names moves every other entry and links it at its old path; Docker not answering and sudo refused report nothing', async () => {
   const home = await temporaryDirectory('old-name-both-homes'), bin = await temporaryDirectory('old-name-both-bin');
-  const old = join(home, '.config', 'graphyard'), current = join(home, '.config', 'mainworks');
+  const old = join(home, '.config', legacyName), current = join(home, '.config', 'mainworks');
   await mkdir(join(old, 'masters'), { recursive: true });
   await mkdir(join(current, 'masters'), { recursive: true });
   await writeFile(join(old, 'masters', 'a.json'), 'old-a');
@@ -249,7 +265,7 @@ test('unit:old-name-install-migrates — a home holding entries under both names
   await writeFile(join(old, 'owner-project', 'credentials', 'token'), 'secret', { mode: 0o600 });
   const apparmor = join(home, 'apparmor.d');
   await mkdir(apparmor);
-  await writeFile(join(apparmor, 'graphyard-trial'), trialAppArmorProfileText);
+  await writeFile(join(apparmor, `${legacyName}-trial`), trialAppArmorProfileText);
   // A Docker CLI whose daemon is down, and a sudo that needs a password.
   await writeFile(join(bin, 'docker'), '#!/bin/sh\necho "Cannot connect to the Docker daemon" >&2\nexit 1\n', { mode: 0o755 });
   await writeFile(join(bin, 'sudo'), '#!/bin/sh\necho "sudo: a password is required" >&2\nexit 1\n', { mode: 0o755 });

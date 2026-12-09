@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -6,10 +7,10 @@ import { detachedLaunch } from '../src/runner/pi.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { until } from './helpers/until.js';
 // GY-4006: the launch words these tests pin are the ones with no reserved CPUs, whatever the host reserves.
-delete process.env.MAINWORKS_RESERVED_CPUS; delete process.env.GRAPHYARD_RESERVED_CPUS;
+delete process.env[legacyPrefix + "_RESERVED_CPUS"]; delete process.env.MAINWORKS_RESERVED_CPUS;
 
 /**
- * GY-1432: every self-upgrade restart of graphyard-master.service hung in 'final-sigterm' for the
+ * GY-1432: every self-upgrade restart of mainworks-master.service hung in 'final-sigterm' for the
  * full TimeoutStopSec. The loop's scratch runs (triage, diagnosis) lie in the unit's own cgroup,
  * and the watchdog bounding each one ran `trap '' TERM; sleep N`: an ignored TERM is inherited
  * across exec, so the `sleep` outlived the unit's stop signal — and, once Pi had exited, the
