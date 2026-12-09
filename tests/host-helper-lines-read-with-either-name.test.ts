@@ -24,7 +24,7 @@ test(`${proof} — an older helper's check lines are the host's verdict: exit 0 
 });
 
 test(`${proof} — every parser of a helper line accepts both names`, () => {
-  const helper = readFileSync('src/host-shim.ts', 'utf8');
+  const helper = readFileSync('src/host-shim-script.ts', 'utf8');
   assert.match(helper, /'mainworks-check '/, 'the helper prints the new name');
   const marker = new RegExp(`(${legacyName}|mainworks)(-check\\b|-no-docker\\b| trial container)`, 'g');
   for (const file of ['src/merge-writer/remote-shards.ts', 'src/merge-writer/trial-load.ts', 'src/hosts.ts']) {
