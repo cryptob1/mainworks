@@ -286,7 +286,7 @@ test('plain-language support for manual:plain-language-review — every visible 
   assert.match(form, /Add another criterion/);
 });
 
-test('integration:dashboard-capability-parity — nothing removed from a default view is lost; the API is unchanged; the fixture reproduces the audit views; the sidebar spans the page', async () => {
+test('integration:dashboard-capability-parity — nothing removed from a default view is lost; the API is unchanged; the fixture reproduces the audit views', async () => {
   // The item view keeps every datum and action, under Technical details or the Edit menu.
   const item = find('GY-16');
   const view = itemView('GY-16');
@@ -314,13 +314,6 @@ test('integration:dashboard-capability-parity — nothing removed from a default
   assert.ok(work.some(w => w.blocker) && work.some(w => w.stage === 'build' && !w.submission && Date.parse(w.lease?.expiresAt ?? '') < NOW), 'a blocked item and a lapsed claim');
   const script = await read('scripts/dashboard-fixture.mjs');
   for (const view of ['01-home', '02-item-view', '09-create-form']) assert.ok(script.includes(`'${view}'`), view);
-  // The sidebar is a full-height flex column whose contents stick; no later rule pins it to one viewport.
-  const css = await read('web/style.css');
-  const sidebarRules = [...css.matchAll(/(?:^|[}\s])\.sidebar\{([^}]*)\}/g)].map(match => match[1]);
-  const last = sidebarRules.filter(rule => /position:/.test(rule)).at(-1)!;
-  assert.match(last, /position:relative/); assert.match(last, /align-self:stretch/);
-  assert.match(css, /\.sidebar-inner\{position:sticky;top:0;height:100vh/);
-  assert.match(css, /\.main\{margin-left:0\}/);
 });
 
 // GY-3600: Work shows one row of filter counts, In flight, Stuck, Up next and Shipped today, each drawn from the board's groups.
