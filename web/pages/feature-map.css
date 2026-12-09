@@ -32,3 +32,19 @@
 .fm-rows .text-button{text-align:left;font-size:var(--type-small);color:var(--text)}
 @media (max-width:650px){.fm-inspector{padding-bottom:96px}.fm-board{grid-auto-flow:row;grid-template-columns:minmax(0,1fr);overflow-x:visible}.fm-card-pillar{display:none}.fm-toolbar input{width:100%}}
 .fm-more{margin-top:var(--space-2);font-size:var(--type-small)}
+/* GY-5394: the Graph — a framed left-to-right tree that pans and zooms inside its box, never widening the page. */
+.fm-graph{position:relative;height:max(320px,calc(100vh - 320px));overflow:clip;border:1px solid var(--border);border-radius:var(--radius);touch-action:none;cursor:grab;user-select:none}
+.fm-graph-canvas{position:absolute;left:0;top:0;transform-origin:0 0}
+.fm-graph svg{position:absolute;left:0;top:0;overflow:visible}
+.fm-graph path{fill:none;stroke:var(--text-2);stroke-opacity:.5;stroke-width:1.5}
+.fm-node{position:absolute;box-sizing:border-box;display:flex;align-items:center;gap:6px;padding:0 4px 0 10px;background:var(--raised);border:1px solid var(--border);border-radius:var(--radius);font-size:var(--type-small);cursor:default}
+.fm-node.product,.fm-node.pillar{font-weight:600}.fm-node.capability{color:var(--text-2);background:none}
+.fm-node.picked,.fm-node:hover{border-color:var(--text-2)}
+.fm-node button{background:none;border:0;color:var(--text);padding:0}
+.fm-node-open{flex:1;min-width:0;display:flex;align-items:center;gap:var(--space-2);text-align:left;font-weight:450}
+.fm-node-more{color:var(--text-2)!important;font-weight:400}
+.fm-node-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fm-node .count{flex-shrink:0;color:var(--text-2);font-weight:400}
+.fm-node-fold{flex-shrink:0;width:24px;height:24px;border-radius:50%!important;color:var(--text-2)!important;font-size:16px;line-height:1}
+.fm-graph-controls{position:absolute;right:var(--space-3);bottom:var(--space-3);display:flex;gap:var(--space-2)}
+.fm-graph-controls button{min-width:34px;padding:5px 10px;color:var(--text);background:var(--raised);border:1px solid var(--border);border-radius:var(--radius)}
