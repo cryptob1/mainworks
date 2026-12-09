@@ -11,7 +11,7 @@ import type { Work } from '../../src/model';
 import { OpenApp } from './where-it-runs';
 import { formatAge, formatDuration } from '../../src/model/duration';
 import type { FlowNumbers } from '../../src/flow-numbers';
-import type { FlowAnswer } from '../../src/server/flow';
+import { readFlow } from '../flow';
 import { masterOwes } from '../pages/master';
 import { setTheme, useTheme } from '../theme';
 
@@ -73,7 +73,7 @@ function useGoalPace(api: Dashboard['api'], counts?: DashboardCounts): GoalPace 
     const read = () => {
       if (busy) { pending = true; return; }
       busy = true; pending = false; clearTimeout(again);
-      void api('flow').then((body: FlowAnswer) => {
+      void readFlow(api).then(body => {
         if (!active) return;
         if (!body || 'measured' in body) { again = setTimeout(read, paceRetryMs); return; }
         const day = body['24h'], asOf = Date.parse(body.asOf);
