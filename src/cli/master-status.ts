@@ -15,7 +15,7 @@ import { diskHeadroomSummary } from '../daemon/disk-headroom.js';
 import { emptyMasterSession, masterSummary, readDaemonState, type DaemonAction } from '../daemon/state.js';
 import { deployReleaseAttention } from '../daemon/deploy-release.js';
 import { standingStepFailures } from '../daemon/cycle.js';
-import { workerGrowthKey } from '../daemon/cycle-dispatch.js';
+import { latestLoadWait, workerGrowthKey } from '../daemon/cycle-dispatch.js';
 import { testQueueStatus } from '../daemon/dispatch-queue.js';
 import { masterLaunchKey, masterLaunchBackoffAfter, trustHoldLine, trustHoldNext, nextHeartbeatLine } from '../daemon/cycle-master.js';
 import { fetchRefusalKey, gateStallKey } from '../daemon/cycle-batch-gate.js';
@@ -70,7 +70,7 @@ import { currentConfigName } from '../model-boundary/repository-policy.js';
 import { backedOffProfiles, readDispatchCursor } from '../dispatch/cursor.js';
 import { remoteWorkerRuns, runningReviewPlaces, runningWorkerPlaces } from '../headless-session.js';
 import { configuredHostReadings, readHosts, sessionCooldown } from '../hosts.js';
-import { builderSessionCounts, loadWaitPhrase } from '../remote-session.js';
+import { builderSessionCounts, loadWaitDetailOf, loadWaitPhrase } from '../remote-session.js';
 import { readReviewLedger } from '../reviewer.js';
 import { benchResultsPath, benchStatus, readBenchResults } from '../bench.js';
 import { repeatedFailureAttention } from '../model/incidents.js';
@@ -367,9 +367,10 @@ export async function masterStatusReport(root: string, master: MasterConfig, mas
   const held = formatHeldLines(heldItems);
   // GY-3850: one line while no owner is named; commits are then authored 'Mainworks'.
   const ownerAttention = unreachable ? [] : await Promise.resolve().then(() => masterApi('owner')).then(body => body && 'owner' in body && !body.owner ? [{ subject: 'commit author', text: ownerAttentionLine, next: 'It clears once the owner is named' }] : [], () => []);
-  // GY-5074: one line while a Builder launch waits for a machine under its core count, naming each machine and its load.
-  const loadWait = Object.values(state?.actions ?? {}).filter(action => action.kind === 'dispatch' && action.state === 'waiting' && action.detail.includes(loadWaitPhrase)).sort((a, b) => b.at.localeCompare(a.at))[0];
-  const loadWaitAttention = loadWait ? [{ subject: 'Builders', text: `No machine has load headroom for a new Builder: ${loadWait.detail.slice(loadWait.detail.indexOf(loadWaitPhrase) + loadWaitPhrase.length + 2)}`, next: 'Nothing to do: the next Builder starts once a machine is under its core count' }] : [];
+  // GY-5074: one line while a Builder launch waits for a machine under its core count, naming each machine and its load;
+  // GY-5434: and each account's refusal the dispatch collected, so the Lead reads the real cause, not the last account tried.
+  const loadWait = latestLoadWait(state?.actions);
+  const loadWaitAttention = loadWait ? [{ subject: 'Builders', text: `No machine has load headroom for a new Builder: ${loadWaitDetailOf(loadWait.detail)}`, next: 'Nothing to do: the next Builder starts once a machine is under its core count' }] : [];
   const overloadAttention = overloaded(state?.sessions ?? [], now).map(session => ({ subject: session.name ?? session.unit, text: `Overload: ${overloadAlarm(session, now)}`, next: 'The session is only held to its share, not stopped; see what it runs on the Workers page' }));
   // GY-3757: the slowest database query of the last 10 minutes, by name, when it ran past 3 s.
   // GY-4490: with the server's last reconciliation tick duration, flagged when over 10 s.
