@@ -13,6 +13,20 @@ test('e2e:pages-seeded-review — the seeded Map draws no road until a building 
   await page.routeWebSocket(/\/api\/terminal/, () => {});
   await serveXterm(page);
   await page.setViewportSize({ width: 1440, height: 900 });
+  // Proof seam (GY-5585): under PAGES_SEEDED_REVIEW_FIRST_FRAME_REFUSED the browser fails the 3D scene's first draw, so no frame is drawn before the scene is read.
+  if (process.env.PAGES_SEEDED_REVIEW_FIRST_FRAME_REFUSED) {
+    await page.addInitScript(() => {
+      let failed = false;
+      for (const name of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced'] as const) {
+        const original = WebGL2RenderingContext.prototype[name] as (...args: unknown[]) => void;
+        WebGL2RenderingContext.prototype[name] = function (this: WebGL2RenderingContext, ...args: unknown[]) {
+          if (!failed) { failed = true; throw new TypeError("the 3D scene's first draw failed"); }
+          return original.apply(this, args);
+        } as typeof original;
+      }
+    });
+    console.log("pages-seeded-review: the browser failed the 3D Map's first draw");
+  }
   const map = await seededMap();
   await openSignedIn(page, { board: true, hash: '#map', status: { project: { delivery }, setup: { lastReview: seededPlanReview } },
     routes: { architecture: map.architecture, 'architecture/overlays': map.overlays } });
