@@ -101,7 +101,8 @@ test('quota-live-check: quoted output from a real worker does not hold a passing
   const { headlessWorkers } = await import('./helpers/headless-workers.js');
   const workers = await headlessWorkers('quota-live-worker');
   try {
-    await workers.configure([{ name: 'quotes-limit', kind: 'opencode', printed: 'Error: 429 FreeUsageLimitError: Free usage limit reached.', smokePass: true }]);
+    // A notice naming no reset and no default hold (OpenCode's free-usage wording holds 6 hours, GY-5571) is checked live.
+    await workers.configure([{ name: 'quotes-limit', kind: 'opencode', printed: 'Error: 429 Usage limit reached.', smokePass: true }]);
     const work = await workers.readyItem('GY-3467');
     await assert.rejects(workers.dispatch(work), /worker exited at once/, 'the failed process is a normal launch failure');
     const account = (await workers.registry.snapshot(workers.hostId)).accounts.find(account => account.name === 'quotes-limit')!;
