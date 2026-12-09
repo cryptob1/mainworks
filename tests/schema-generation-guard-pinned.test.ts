@@ -1,7 +1,7 @@
-import { before, test } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { databaseUrl } from './helpers/postgres.js';
-import { Store } from '../src/store.js';
+import { withDatabase } from './helpers/postgres.js';
+import type { Store } from '../src/store.js';
 import { schemaGenerations } from '../src/store/schema-lineage.js';
 import { currentSchemaCode, runStartupMigration, type SchemaCode } from '../src/store/migration-locks.js';
 
@@ -15,9 +15,6 @@ import { currentSchemaCode, runStartupMigration, type SchemaCode } from '../src/
 const gy5439 = 'sha256:6100860edbfd92315be1359e31def070fdb06948a4a244ff216fce776f3a0ad1';
 /** GY-5427's and GY-5504's: the work index with whyAt and attemptCauses. */
 const gy5504 = 'sha256:6874dbc2094c0ad5c8f6bf23645acbfcd90233e94682f1cc8ab69ff43407dbfa';
-
-let url = '';
-before(async () => { url = await databaseUrl('schema-generation-guard-pinned'); });
 
 type Snapshot = { tables: string[]; columns: string[]; functions: string[]; triggers: string[]; generations: string[]; digest: string };
 /**
@@ -40,9 +37,10 @@ test('unit:schema-generation-guard-pinned — GY-5427\'s and GY-5504\'s work ind
   assert.equal(schemaGenerations.indexOf(gy5504), previous + 1, 'GY-5427\'s and GY-5504\'s definitions are recorded as the generation after GY-5439\'s');
 
   const current = currentSchemaCode();
-  // The release that served their definitions under GY-5439's number, as the install did before the fix.
+  // A release carrying this code's definitions under GY-5439's number, as the release before the fix did:
+  // it left an install's database at generation 65 with GY-5427's and GY-5504's definitions recorded under it.
   const served: SchemaCode = { ...current, generation: previous, release: '9.9.9' };
-  const store = new Store(url);
+  const store = await withDatabase('schema-generation-guard-pinned');
   try {
     await runStartupMigration(store.pool, { code: served });
     const before = await snapshot(store);
@@ -59,10 +57,10 @@ test('unit:schema-generation-guard-pinned — GY-5427\'s and GY-5504\'s work ind
     await store.init();
     assert.deepEqual(await snapshot(store), after, 'the release that migrated it starts again without re-running its DDL');
 
-    // The release it replaced refuses before any statement runs, naming both generations and both releases.
+    // The release it replaced refuses before any statement runs, naming both generations, both releases and the generation to restore to.
     await assert.rejects(runStartupMigration(store.pool, { code: served }), (error: Error) => {
       assert.match(error.message, new RegExp(`generation ${current.generation} \\(migrated by Mainworks ${current.release.replace(/\./g, '\\.')}\\) is newer than this release supports \\(generation ${previous}, Mainworks 9\\.9\\.9\\)`));
-      assert.match(error.message, /startup refuses instead of re-applying its older table definitions — upgrade to Mainworks .* or newer, or restore a backup taken at generation \d+ or earlier$/);
+      assert.match(error.message, new RegExp(`startup refuses instead of re-applying its older table definitions — upgrade to Mainworks ${current.release.replace(/\./g, '\\.')} or newer, or restore a backup taken at generation ${previous} or earlier$`));
       return true;
     });
     assert.deepEqual(await snapshot(store), after, 'the refused release changed nothing');
