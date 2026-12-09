@@ -1200,7 +1200,10 @@ test('e2e:ui-goals — GY-5430: a goal review names the reading it judged on or 
       expect(shown, `the reading takes at most two lines at ${viewport.width} px`).toBeLessThanOrEqual(2 * line + 2);
       expect(shown, `the reading wraps to its second line at ${viewport.width} px`).toBeGreaterThan(line + 2);
       await page.locator('main summary', { hasText: /^Details$/ }).click();
-      await expect(page.locator('main')).toContainText(`on build ${serving.slice(0, 12)}`);
+      // The part the two lines cut off is in Details, in full: the whole reading, when and on which build.
+      const full = page.locator('main [data-fact="outcome-reading"]');
+      await expect(full).toBeVisible();
+      await expect(full).toContainText(`on build ${serving.slice(0, 12)}: ${reading}`);
       await noSideScroll(page, `the evidenced goal at ${viewport.width} px`);
       await page.screenshot({ path: `${shots}/goal-evidence-${viewport.width}.png`, fullPage: true });
       // Every other kind reads Not yet reviewed, with no reading shown.

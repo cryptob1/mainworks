@@ -200,7 +200,7 @@ function GoalPanel({ dashboard, goal, tally, onBack }: { dashboard: Dashboard; g
     </section>
     <MoreDetails summary="Details">
       <p>{first && `Filed as ${first.key} · `}{listed.length} of {tally.total} items listed</p>
-      {evidence && <p>Outcome reading taken {evidence.at}{evidence.served && ` on build ${evidence.served.slice(0, 12)}`}</p>}
+      {evidence && <p data-fact="outcome-reading">Outcome reading, taken {evidence.at}{evidence.served && ` on build ${evidence.served.slice(0, 12)}`}: {evidence.reading}</p>}
     </MoreDetails>
   </>;
 }
