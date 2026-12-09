@@ -11,7 +11,9 @@
 .map-page [data-map-pause][aria-pressed=true]{border-color:var(--map-accent);background:var(--map-accent);color:var(--map-on-accent)}
 .map-note{margin:0;font-size:var(--type-small)}
 .map-stage{position:relative;min-width:0;border-radius:var(--radius-lg);overflow:hidden;background:var(--map-sky)}
-.map-scene{position:relative;height:clamp(440px,calc(100vh - 230px),820px);min-width:0}
+/* GY-5568: on a wide screen the scene ends above the fold, however tall what stands above it is (the section's tabs, since GY-5393 made Features the Map's second tab):
+   it takes the first screen left below where it starts (--scene-top, set by the page), less the 44 px the page keeps under it for its Details line. */
+.map-scene{position:relative;height:clamp(440px,calc(100vh - var(--scene-top, 230px) - 44px),820px);min-width:0}
 /* The HUD's glass panels: the theme's glass and edge, with its accent as a line along the top (design/map's .glass). */
 .map-board::before,.map-tip::before,.map-minimap::before,.map-panel::before{content:'';position:absolute;left:10px;right:10px;top:0;height:2px;border-radius:2px;background:linear-gradient(90deg,transparent,var(--map-accent),transparent);opacity:.7;pointer-events:none}
 .map-canvas{position:absolute;inset:0;min-width:0;overflow:hidden}
