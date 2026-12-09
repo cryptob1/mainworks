@@ -15,6 +15,13 @@ import { openLivePlane, startPlane } from './signed-in';
 import { openSetting } from './settings-row';
 import { checkBuilderList } from './builder-ui-preflight';
 import { pillFits, rowReadsWhole } from './status-pill';
+import type { Engine } from '../src/engine';
+import type { Principal } from '../src/model';
+import { lifecycle } from '../tests/helpers/work-lifecycle';
+import { itemObservation } from '../tests/helpers/observation-fixture';
+import { deliverThroughLedger } from '../tests/helpers/ledger-delivery';
+import { repositoryPolicy, setRepositoryPolicy } from '../src/model-boundary/repository-policy';
+import { forgetFlow } from '../src/server/flow';
 
 // e2e:dashboard-header-plain — GY-3483: the header shows only what is happening now. Over a real
 // control plane managing a repository with no deploy and a batch gate running on main, the strip
@@ -26,6 +33,9 @@ import { pillFits, rowReadsWhole } from './status-pill';
 // filed in the last 24 h — each the fault, the Mainworks item it was filed as and that it is not in this project's backlog, or
 // why it was not filed — and says 'None filed to Mainworks in 24 h' with none. Before the first status is read, the list says
 // 'Faults not read yet' and no empty-state line.
+// GY-5426: the pill leads with goal velocity and the reactive share, read from the real /api/flow, with agents, checks and
+// today's merges in its fold. A real goal merge mid-view updates it without a reload; when the flow read then fails, the
+// pill keeps the last value with its age.
 // GY-5518: this spec asserts relative text ("0 min ago"), so it reads no clock of its own: the wall-clock audit in
 // tests/browser-burst-cause-pinned.test.ts flags a spec that does. The batch gate starts by the plane's own database clock.
 
@@ -48,14 +58,28 @@ async function repository(files: Record<string, string> = {}) {
 
 async function plane(context: BrowserContext, root: string, extra: { id: string; role: 'coordinator'; sessionKind: 'ai'; token: string }[] = []) {
   const restoreRoot = pointRepositoryRoot(root);
-  const { url, store, close } = await openLivePlane(context, 'header_plain', {
+  const { url, engine, store, close } = await openLivePlane(context, 'header_plain', {
     gitRunner: gitRunnerFor(root),
     principals: [{ id: principalId, displayName: 'Avery', role: 'admin', sessionKind: 'human', token: 'test-human-owner' }, ...extra],
   });
   // The batch gate on main started now by the plane's own database clock, the clock the status route judges it by.
   const commit = git(root, 'rev-parse', 'HEAD'), startedAt = ((await store.pool.query('SELECT clock_timestamp() AS now')).rows[0].now as Date).toISOString();
   await writeGateRecord(gateRecordPath(root), { ...bootstrapGate('fixture/shop', commit), inFlight: { tip: commit, startedAt, step: 'trial' } });
-  return { url, close: async () => { await close(); restoreRoot(); } };
+  return { url, engine, close: async () => { await close(); restoreRoot(); } };
+}
+
+const operator: Principal = { id: principalId, role: 'admin', sessionKind: 'human' };
+const builder: Principal = { id: 'builder', role: 'worker' };
+let merges = 0;
+/** A real merge through the work lifecycle and the ledger, merged now: `input` sets its goal or fault. */
+async function mergeNow(engine: Engine, input: Record<string, unknown>) {
+  setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } });
+  const n = ++merges, head = 'a'.repeat(40), base = 'b'.repeat(40);
+  let item = await lifecycle(engine, operator, { type: 'feature', title: `Change ${n}`, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['e2e:fixture'] }], ...input },
+    { claim: builder, workspace: { path: await temporaryDirectory(`header-plain-delivery-${n}`) }, submit: { pr: n } });
+  item = await engine.observe(item.id, item.revision, itemObservation(item, head, base, { files: [], reviews: [{ reviewer: 'independent', sha: head, state: 'APPROVED' }] }));
+  await deliverThroughLedger(engine, item.id, String(n).repeat(40).slice(0, 40));
+  forgetFlow(engine.store); // the server reads flow at most once a minute; the page reads again on the merge
 }
 
 /** Opens a sidebar entry, through the menu on a phone. */
@@ -76,21 +100,40 @@ async function openWork(page: Page, url: string) {
 
 for (const width of [1280, 390]) {
   test(`e2e:dashboard-header-plain — the header shows agents, checks running and merged today, no idle release or week line, a plain sidebar foot, and Delivery under Settings at ${width}px`, async ({ page, context }) => {
-    test.setTimeout(90_000);
+    test.setTimeout(150_000);
     await page.setViewportSize({ width, height: 900 });
     const root = await repository();
-    const { url, close } = await plane(context, root);
+    const { url, engine, close } = await plane(context, root);
+    // The page's flow reads go to the real plane, or answer 500 while `flowDown`; the first waits at a gate (GY-5426), as it does over a cold real ledger.
+    let flowDown = false, firstRead = true;
+    let releaseFlow!: () => void;
+    const flowGate = new Promise<void>(resolve => { releaseFlow = resolve; });
+    await page.route('**/api/flow', async route => {
+      if (firstRead) { firstRead = false; await flowGate; }
+      if (flowDown) return route.fulfill({ status: 500, json: { error: 'down' } });
+      await route.fallback();
+    });
     try {
       await openWork(page, url);
 
       // The strip: no agent session is live, the batch gate on main is one check running, nothing merged today.
-      const strip = page.locator('.top-bar .activity-strip');
+      const strip = page.locator('.top-bar .activity-strip'), pace = page.locator('header.main-top-bar .goal-pace-line');
       await expect(strip).toHaveAttribute('data-in-trial', '1', { timeout: 15_000 });
       await expect(strip).toHaveAttribute('data-on-shift', '0');
       await expect(strip).toHaveAttribute('data-shipped-tonight', '0');
       // GY-3987: on Work the Shipped today chip carries today's merges, so the strip leaves them out there.
       await expect(strip).toHaveText(/0 agents · 1 check$/);
       await expect(page.locator('[data-filter="shipped-today"]')).toHaveText('Shipped today 0');
+      // GY-5426: the first flow read is still on its way, as over a cold real ledger. Once the status has answered, the pill keeps
+      // the snapshot's figures in the headline's place and shows no Reading line.
+      await expect(page.locator('header.main-top-bar .caretaker-count')).toContainText('min ago', { timeout: 15_000 });
+      await expect(page.locator('header.main-top-bar .caretaker-pill')).not.toHaveText(/Reading|Loading/);
+      await expect(pace, `${width}px: no goal-velocity text before the flow answers`).toHaveCount(0);
+      await expect(strip, `${width}px: the snapshot's figures stand in the headline's place`).toBeVisible();
+      releaseFlow();
+      // The read answers: goal velocity takes the headline's place and the figures move into the fold, with no reload.
+      await expect(pace, `${width}px: goal velocity takes the headline once the flow answers`).toHaveText('No milestone merges yet', { timeout: 15_000 });
+      await expect(page.locator('.top-bar .goal-pace-panel')).toBeHidden();
       // No deploy: no release line. No reverts or gates removed: no week line.
       await expect(page.locator('.top-bar .release-line')).toHaveCount(0);
       await expect(page.locator('.top-bar .week-line')).toHaveCount(0);
@@ -105,12 +148,46 @@ for (const width of [1280, 390]) {
           expect(text, `${label} at ${width}px shows ${absent}`).not.toContain(absent);
         await expect(page.locator('.top-bar .activity-strip')).toContainText('1 check');
         if (label !== 'Work') await expect(page.locator('.top-bar .activity-strip')).toContainText('0 merged');
+        // GY-5426: the pill leads with goal velocity from the real flow, never the raw merge count; that count sits in the closed fold.
+        await expect(pace, `${label} at ${width}px: the pill leads with goal velocity`).toHaveText('No milestone merges yet', { timeout: 15_000 });
+        await expect(page.locator('.top-bar .goal-pace-panel')).toBeHidden();
       }
+
+      // GY-5426 AC-1: the fold opens to agents, checks and today's merges.
+      await go(page, 'Lead');
+      await pace.click();
+      await expect(page.locator('.top-bar .goal-pace-panel')).toBeVisible();
+      await expect(page.locator('.top-bar .goal-pace-panel')).toHaveText(/0 agents · 1 check · 0 merged/);
+      // The open fold stays on screen at both widths, and the page never scrolls sideways for it.
+      const fold = (await page.locator('.top-bar .goal-pace-panel').boundingBox())!;
+      expect(fold.x, `${width}px: the open fold starts on screen`).toBeGreaterThanOrEqual(0);
+      expect(fold.x + fold.width, `${width}px: the open fold ends on screen`).toBeLessThanOrEqual(width);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${width}px: no sideways scroll with the fold open`).toBe(true);
+      await pace.click();
+      await expect(page.locator('.top-bar .goal-pace-panel')).toBeHidden();
+      // GY-5426 AC-2: a real goal merge mid-view reaches the pill without a reload: one goal merge a day, none of the day's merges reactive.
+      await mergeNow(engine, { goal: 'Faster trials' });
+      await expect(pace, `${width}px: the pill updates on a merge mid-view`).toHaveText('Milestones 1/day · 0% fixes', { timeout: 20_000 });
+      await expect(page.locator('.top-bar .activity-strip')).toHaveAttribute('data-shipped-tonight', '1');
+      // The pill stays one line at 1280 px; at 390 px the fault-count section below checks it, both figures whole.
+      if (width === 1280) await pillFits(page, 'lead after a goal merge', 1280);
+      // Then the flow read fails; a reactive fix merges, and the pill keeps the last value with its age — never NaN, never empty.
+      flowDown = true;
+      await mergeNow(engine, { goal: 'Faster trials', faultKey: 'trial-host-fault' });
+      await expect(page.locator('.top-bar .activity-strip')).toHaveAttribute('data-shipped-tonight', '2', { timeout: 20_000 });
+      await expect(pace, `${width}px: a failed flow read keeps the last value with its age`).toHaveText(/^Milestones 1\/day · 0% fixes · (just now|\d+ ?m(in)? ago)$/, { timeout: 20_000 });
+      await expect(pace).not.toContainText('NaN');
+      // The dashboard reports the failed read to the Caretaker (GY-5269): one fault.
+      await expect(page.locator('header.main-top-bar .caretaker-pill')).toHaveAttribute('data-caretaker-faults', '1', { timeout: 20_000 });
+      // The read recovers on the next merge: the reactive fix now counts.
+      flowDown = false;
+      await mergeNow(engine, { goal: 'Faster trials' });
+      await expect(pace, `${width}px: the pill recovers once the flow reads again`).toHaveText('Milestones 2/day · 33% fixes', { timeout: 20_000 });
 
       // GY-5437: the dashboard reports real faults to the control plane — 12, then 128, one per page — and a phone's pill
       // still reads 'Caretaker: N faults · 0 min ago' whole on one line.
       if (width === 390) {
-        let reported = 0;
+        let reported = 1; // the failed flow read above
         for (const total of [12, 128]) {
           for (; reported < total; reported++) {
             const fault = await fetch(`${url}/api/caretaker/faults`, { method: 'POST', headers: { Authorization: 'Bearer test-human-owner', 'Content-Type': 'application/json' },
@@ -121,7 +198,7 @@ for (const width of [1280, 390]) {
           await go(page, 'Work');
           const count = page.locator('header.main-top-bar .caretaker-count');
           await expect(count).toHaveText(`Caretaker: ${total} faults · 0 min ago`, { timeout: 15_000 });
-          await pillFits(page, `work with ${total} faults`, 390);
+          await pillFits(page, `work with ${total} faults`, 390); // GY-5426: goal velocity and the share of fixes read whole beside the faults
         }
       }
 

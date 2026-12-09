@@ -94,26 +94,6 @@ test('unit:lead-feed — the status line never says connecting when the terminal
   assert.equal(working.words, 'Lead is working'); assert.equal(working.state, 'working'); assert.match(working.age ?? '', /5m/);
 });
 
-// GY-5425: the Lead page's goal-velocity line, from the flow's last 24 hours.
-test('unit:lead-goal-velocity — goal merges a day and their chain lead time beside the reactive-fix share; no goal merge says so; an age only while reads fail', async () => {
-  const { goalVelocityWords } = await import('../web/pages/master');
-  assert.equal(goalVelocityWords({ goalMergesPerDay: 72, goalChainLeadMinutes: 109, merges: 33, reactiveMerges: 4 }, null), 'Milestone work: 72 merges/day · 1 h 49 min chain lead time · 12% reactive fixes');
-  assert.equal(goalVelocityWords({ goalMergesPerDay: 3, goalChainLeadMinutes: 180, merges: 5, reactiveMerges: 1 }, null), 'Milestone work: 3 merges/day · 3 h chain lead time · 20% reactive fixes');
-  // One merge reads in the singular; a window with no chain start yet carries no lead time.
-  assert.equal(goalVelocityWords({ goalMergesPerDay: 1, goalChainLeadMinutes: null, merges: 1, reactiveMerges: 0 }, null), 'Milestone work: 1 merge/day · 0% reactive fixes');
-  // No goal merge: never a blank or a zero; the day's reactive share still shows when there were merges.
-  assert.equal(goalVelocityWords({ goalMergesPerDay: 0, goalChainLeadMinutes: null, merges: 5, reactiveMerges: 2 }, null), 'No milestone merges yet · 40% reactive fixes');
-  assert.equal(goalVelocityWords({ goalMergesPerDay: 0, goalChainLeadMinutes: null, merges: 0, reactiveMerges: 0 }, null), 'No milestone merges yet');
-  assert.equal(goalVelocityWords(null, null), 'No milestone merges yet');
-  assert.equal(goalVelocityWords({ '24h': {} }['24h'], null), 'No milestone merges yet');
-  // An answer that carries no reactive count shows no share rather than call it zero.
-  assert.equal(goalVelocityWords({ goalMergesPerDay: 2, goalChainLeadMinutes: 45, merges: 4 }, null), 'Milestone work: 2 merges/day · 45 min chain lead time');
-  // The age joins only a reading that failed: under a minute is just now, then the duration.
-  assert.equal(goalVelocityWords({ goalMergesPerDay: 3, goalChainLeadMinutes: 180, merges: 5, reactiveMerges: 1 }, 0.4), 'Milestone work: 3 merges/day · 3 h chain lead time · 20% reactive fixes · just now');
-  assert.equal(goalVelocityWords({ goalMergesPerDay: 3, goalChainLeadMinutes: 180, merges: 5, reactiveMerges: 1 }, 26), 'Milestone work: 3 merges/day · 3 h chain lead time · 20% reactive fixes · 26m ago');
-  assert.equal(goalVelocityWords({ goalMergesPerDay: 0, goalChainLeadMinutes: null, merges: 0, reactiveMerges: 0 }, 150), 'No milestone merges yet · 2h 30m ago');
-});
-
 // GY-4822: the Lead page says when the Lead is not attached, and queues the owner's messages until it is.
 test('unit:lead-unattached — a Lead session is missing while no answer or no pane reaches the page, never on a refusal or a pane with a reason', async () => {
   const { leadMissing, unattachedStatus } = await import('../web/pages/master');

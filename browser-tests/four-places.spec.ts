@@ -126,7 +126,7 @@ for (const width of [1280, 390]) {
       await expect(pill).toHaveAttribute('data-caretaker-faults', '1', { timeout: 20_000 });
       await expect(pill).toContainText(/1 fault/);
       // GY-5223: the count opens the list of the faults it counts, and the fault there opens the page that shows it.
-      await pill.locator('summary').click();
+      await pill.locator('summary.caretaker-count').click();
       const faults = page.getByRole('list', { name: 'Caretaker faults' });
       await expect(faults.getByRole('link')).toHaveText(`${alarm} · Lead`);
       await faults.getByRole('link').click();

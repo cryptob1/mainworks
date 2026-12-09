@@ -18,15 +18,11 @@
 .master-tabpanel>.lead-history,.master-tabpanel>.lead-product,.master-tabpanel>.master-messages{flex:1;min-height:0;margin-top:0;overflow-y:auto;display:flex;flex-direction:column;gap:8px}
 /* GY-3602: the Lead conversation — the page never scrolls; the feed scrolls inside its panel. */
 .lead-conversation{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;overflow:hidden}
-/* GY-5534: the status line and the goal-velocity line share one row and wrap on a phone. */
-.lead-status-row{flex-shrink:0;display:flex;flex-wrap:wrap;align-items:baseline;column-gap:var(--space-4);min-width:0}
-.lead-status{display:flex;align-items:center;gap:8px;margin:0;font-size:var(--type-small);color:var(--text-2)}
+.lead-status{flex-shrink:0;display:flex;align-items:center;gap:8px;margin:0;font-size:var(--type-small);color:var(--text-2)}
 .lead-dot{width:8px;height:8px;border-radius:50%;background:var(--backlog);flex-shrink:0}
 .lead-status[data-lead-state='working'] .lead-dot,.lead-status[data-lead-state='running'] .lead-dot{background:var(--shipped)}
 .lead-status[data-lead-state='idle'] .lead-dot,.lead-status[data-lead-state='absent'] .lead-dot{background:var(--needs-you)}
 .lead-status[data-lead-state='refused'] .lead-dot,.lead-status[data-lead-state='unattached'] .lead-dot{background:var(--blocked)}
-/* GY-5425: the goal-velocity line beside the status line — it wraps on a phone, never sideways. */
-.lead-velocity{margin:0;font-size:var(--type-small);color:var(--text);overflow-wrap:anywhere}
 /* GY-4822: a message's mark — Queued while no Lead session is attached, Delivered once it is typed into the pane. */
 .lead-mark{margin-left:6px;color:var(--needs-you)}
 .lead-mark[data-lead-mark='Delivered']{color:var(--shipped)}
