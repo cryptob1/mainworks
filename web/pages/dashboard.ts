@@ -12,8 +12,6 @@ import type { Features } from '../features';
  */
 export interface Dashboard {
   token: string; work: Work[]; status: any; counts?: DashboardCounts;
-  /** GY-5214: whether `work` holds the done items this page's history read returns; false until that read answers. */
-  historyLoaded: boolean;
   /**
    * The board as `GET /api/board` last served it (GY-200): the Work page's groups, each item's next
    * actor and command. Null or absent until the first read answers; the page derives no groups of its own.

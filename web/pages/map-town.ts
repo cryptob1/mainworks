@@ -36,6 +36,11 @@ export function buildingSize(lines: number): { width: number; depth: number; hei
 export const MAIN_PER_DISTRICT = 2;
 /** GY-5330: the most roads the whole base draws until a building is hovered or selected: the busiest link between each pair of districts. */
 export const PRIMARY_ROADS = 24;
+/**
+ * GY-5332: a phone's scene, this many CSS pixels wide or less. The 3D camera looks from higher up, so the base keeps its
+ * plan's shape, and the whole base names its districts only: the largest buildings' names show once near, hovered or selected.
+ */
+export const PHONE_WIDTH = 650;
 
 /** The lines of the repository's largest module or library: the scale a module is large or small against. */
 export function largestModuleLines(knowledge: Pick<Knowledge, 'components'>): number {
@@ -279,11 +284,23 @@ const KIND_ORDER: Record<TagKind, number> = { district: 0, block: 1, selected: 2
  * the selected building's name, the hovered one's, then the names of the buildings around; a label
  * tries its place and a few steps up and down, and a building's name that finds none is left out.
  * `occupied` is what already stands on the view (the minimap, bottom left): no label is placed over it.
+ * GY-5332: in a phone's view, up to {@link PHONE_WIDTH} wide, a label that meets another at its place is first slid
+ * sideways by the least that clears it, inside the view, so the districts' signs stay in the rows of their lots instead
+ * of stepping up or down over the base.
  */
 export function placeLabels(labels: readonly TagLabel[], view: { width: number; height: number }, occupied: readonly { left: number; top: number; width: number; height: number }[] = []): Map<string, { left: number; top: number }> {
   const placed: { left: number; top: number; right: number; bottom: number }[] = occupied.map(box => ({ left: box.left, top: box.top, right: box.left + box.width, bottom: box.top + box.height }));
   const result = new Map<string, { left: number; top: number }>();
+  const phone = view.width <= PHONE_WIDTH;
   const ordered = [...labels].sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || a.order - b.order || a.id.localeCompare(b.id));
+  /** What is already placed that a label of this size at `left`, `top` would overlap. */
+  const meets = (left: number, top: number, label: TagLabel) => placed.filter(other => left < other.right && left + label.width > other.left && top < other.bottom && top + label.height > other.top);
+  /** GY-5332: the least slide sideways, right or left, that clears `hits` and stays inside the view; none when there is none. */
+  const slide = (left: number, top: number, label: TagLabel, hits: { right: number; left: number }[]): number | undefined => {
+    const moves = [Math.max(...hits.map(other => other.right + 3 - left)), Math.min(...hits.map(other => other.left - 3 - label.width - left))]
+      .filter(move => left + move >= 2 && left + move + label.width <= view.width - 2).sort((a, b) => Math.abs(a) - Math.abs(b));
+    return moves.find(move => !meets(left + move, top, label).length);
+  };
   for (const label of ordered) {
     const left = clamp(2, Math.max(2, view.width - label.width - 2), label.x - label.width / 2);
     const base = label.y - label.height;
@@ -294,9 +311,12 @@ export function placeLabels(labels: readonly TagLabel[], view: { width: number; 
     for (const offset of offsets) {
       const top = base + offset;
       if (top < 0 || top + label.height > view.height) continue;
-      if (placed.some(other => left < other.right && left + label.width > other.left && top < other.bottom && top + label.height > other.top)) continue;
-      placed.push({ left, top, right: left + label.width, bottom: top + label.height });
-      result.set(label.id, { left, top });
+      // The label stands at its place, or slid beside what it meets (in a phone's view); else it tries its next step.
+      const hits = meets(left, top, label);
+      const at = !hits.length ? 0 : phone ? slide(left, top, label, hits) : undefined;
+      if (at === undefined) continue;
+      placed.push({ left: left + at, top, right: left + at + label.width, bottom: top + label.height });
+      result.set(label.id, { left: left + at, top });
       break;
     }
   }
@@ -339,18 +359,42 @@ export type View = { x: number; y: number; w: number; h: number };
 export interface Box { left: number; top: number; width: number; height: number }
 
 /**
- * The room the base has in a view of `size`: the side card (`insetRight` wide, on the right) and the
- * minimap (`minimap`, in the corner bottom left) leave the larger of the room beside the minimap and
- * the room above it, so nothing of the base stands under either.
+ * The room the base has in a view of `size`: the side card (`insetRight` wide, on the right) and what covers the
+ * scene's left side — the minimap in the corner bottom left, the status card top left (GY-5331) — leave it. The base
+ * stands beside each cover or clear of it (below one at the top, above one at the bottom), whichever way holds it
+ * largest, so nothing of the base stands under any of them.
  */
-export function freeRegion(bounds: Town['bounds'], size: { width: number; height: number }, insetRight: number, minimap: Box | null, gap = 12): Box {
+export function freeRegion(bounds: Town['bounds'], size: { width: number; height: number }, insetRight: number, covers: readonly Box[], gap = 12): Box {
   const right = Math.max(1, size.width - insetRight);
-  if (!minimap) return { left: 0, top: 0, width: right, height: size.height };
-  const beside: Box = { left: minimap.left + minimap.width + gap, top: 0, width: right - minimap.left - minimap.width - gap, height: size.height };
-  const above: Box = { left: 0, top: 0, width: right, height: minimap.top - gap };
   const width = Math.max(1, bounds.maxX - bounds.minX), depth = Math.max(1, bounds.maxZ - bounds.minZ);
-  const scaleOf = (room: Box) => Math.min(room.width / width, room.height / depth);
-  return scaleOf(beside) >= scaleOf(above) ? beside : above;
+  let best: Box = { left: 0, top: 0, width: right, height: size.height }, bestScale = -Infinity;
+  // Every way of clearing each cover, beside ones first so a tie keeps the base beside them.
+  for (let way = 0; way < 2 ** covers.length; way++) {
+    let left = 0, top = 0, bottom = size.height;
+    covers.forEach((cover, index) => {
+      if (!(way >> index & 1)) left = Math.max(left, cover.left + cover.width + gap);
+      else if (cover.top + cover.height / 2 < size.height / 2) top = Math.max(top, cover.top + cover.height + gap);
+      else bottom = Math.min(bottom, cover.top - gap);
+    });
+    const room: Box = { left, top, width: right - left, height: bottom - top };
+    const scale = Math.min(room.width / width, room.height / depth);
+    if (scale > bestScale) { best = room; bestScale = scale; }
+  }
+  return best;
+}
+
+/** The top left corner the page floats over the scene on a wide screen: the gate alarm while main is red, over the status card (GY-5120, GY-5331); on a phone it stacks under the scene. */
+export const statusCardOf = (scene: Element) => scene.closest('[data-map-scene]')?.parentElement?.querySelector('[data-map-corner]') ?? null;
+
+/** What covers the scene on the page, in `scene`'s own pixels: the minimap and the status card, each where it shows over the scene. */
+export function coversOf(scene: Element, minimap: Element | null | undefined): Box[] {
+  const here = scene.getBoundingClientRect();
+  if (!here.height) return [];
+  return [minimap, statusCardOf(scene)].flatMap(element => {
+    const rect = element?.getBoundingClientRect();
+    if (!rect?.height || rect.right <= here.left || rect.left >= here.right || rect.bottom <= here.top || rect.top >= here.bottom) return [];
+    return [{ left: rect.left - here.left, top: rect.top - here.top, width: rect.width, height: rect.height }];
+  });
 }
 
 /** The view, of `size`'s shape, that holds `bounds` with a margin inside `room`, centred there. */
@@ -461,7 +505,7 @@ export interface SceneProps {
   focus: number;
   /** The minimap's mark for where the camera looks, which the scene keeps at its target. */
   cameraMark?: { current: SVGGElement | null };
-  /** The minimap itself, in the corner bottom left: the base takes the room it leaves, and no label is placed over it. */
+  /** The minimap itself, in the corner bottom left: the base takes the room it and the status card leave, and no label is placed over either. */
   minimap?: { current: SVGSVGElement | null };
   /** GY-5118: whether anything may move — a flight glides and the base is alive; never under prefers-reduced-motion or while paused, when a flight jumps and nothing is drawn but on change. */
   motion: boolean;

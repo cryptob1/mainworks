@@ -11,13 +11,13 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { rotateBackups, writeBackupFile } from '../backup.js';
 import { Store } from '../store.js';
-import { checkoutRelease, compareDateVersions, datedVersionPattern, graphyardBaseBranch, mainworksUpstreamUrl, mainworksVerifiedRef, imageRepository, installationRoot, recordCommit, recordedCommit, type Release } from '../release.js';
+import { checkoutRelease, compareDateVersions, datedTagGlob, datedVersionPattern, graphyardBaseBranch, mainworksUpstreamUrl, mainworksVerifiedRef, imageRepository, installationRoot, recordCommit, recordedCommit, type Release } from '../release.js';
 import { repositoryFromRemote } from '../onboarding.js';
 import { installDatabaseUrl } from '../install/database-url.js';
 export { installDatabaseUrl } from '../install/database-url.js';
 import { installDirectory, readInstallRecord, type InstallRecord } from '../install/secrets.js';
 import { installIdFor } from '../install/types.js';
-import { loopUnitDirectory, loopUnitOf, repointDeployUnit, testSuiteHomeGuard, type LoopSupervisorHost } from '../install/loop-unit.js';
+import { loopUnitDirectory, loopUnitOf, refreshLoginHomeService, repointDeployUnit, testSuiteHomeGuard, type LoopSupervisorHost } from '../install/loop-unit.js';
 import { redeployArguments } from '../install/index.js';
 import { defaultChildRun, type ChildRun } from '../child-runner.js';
 import { deployRecordPath, deployRestartTimeoutMs, releaseHandover, watchMain, type DeployWatchPorts, type StoppedPlanePorts } from '../deploy-watch.js';
@@ -235,7 +235,7 @@ async function databaseSchemaOf(url: string | null): Promise<number | null> {
 
 const releaseOfCommit = (cliRoot: string, commit: string): { version: string; revision: string } => {
   let tags = '';
-  try { tags = git(cliRoot, 'tag', '--points-at', commit); } catch {}
+  try { tags = git(cliRoot, 'tag', '-l', datedTagGlob, '--points-at', commit); } catch {}
   const version = tags.split('\n').filter(tag => datedVersionPattern.test(tag)).sort(compareDateVersions).at(-1);
   return { version: version ?? `unreleased ${commit.slice(0, 12)}`, revision: commit };
 };
@@ -497,7 +497,7 @@ export async function restartWouldKill(root: string, repository: string, slots: 
 }
 
 /** The deploy watch ports: isolated per-commit CLI artifacts, redeploy, strict health, and launcher handover. */
-export async function watchPorts(input: { cliRoot: string; repoRoot: string; repository: string; url: string; run: ChildRun; herdrInstance?: boolean }): Promise<DeployWatchPorts | string> {
+export async function watchPorts(input: { cliRoot: string; repoRoot: string; repository: string; url: string; run: ChildRun; herdrInstance?: boolean; host?: LoopSupervisorHost }): Promise<DeployWatchPorts | string> {
   const { cliRoot, repoRoot, url } = input, directory = installDirectory(installIdFor(input.repository));
   const recorded = await readInstallRecord(directory).catch(() => null);
   const install = recorded && input.herdrInstance ? { ...recorded, herdrInstance: true } : recorded;
@@ -553,7 +553,10 @@ export async function watchPorts(input: { cliRoot: string; repoRoot: string; rep
       if (pulled) console.error(`[graphyard-deploy] ${pulled}`);
     }, { reserved: 'deploy', step: 'deploy restart' }),
     head: async () => git(activeCliRoot(cliRoot), 'rev-parse', 'HEAD'),
-    checkout: commit => publishCliRelease(directory, cliRoot, commit),
+    checkout: async commit => {
+      await publishCliRelease(directory, cliRoot, commit);
+      await refreshLoginHomeService({ installDir: directory, host: input.host }).catch(() => {});
+    },
     health: deployHealth(cliRoot, url),
     serves: commit => deployHealth(cliRoot, url, 1)(commit).then(() => true, () => false),
     prune: keep => pruneImages(input.run, keep, undefined, repoRoot),

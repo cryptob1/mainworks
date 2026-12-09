@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { Figure } from '../../src/architecture/overlays';
 import {
-  DOUBLE_CLICK_MS, FACTORY_ID, WEBGL_ATTRIBUTES, hoverCard, isSelected as selected, labelWidth, navigationFor, placeLabels, roadShown, selectedKey, shapeTop, freeRegion,
+  DOUBLE_CLICK_MS, FACTORY_ID, PHONE_WIDTH, WEBGL_ATTRIBUTES, hoverCard, isSelected as selected, labelWidth, navigationFor, placeLabels, roadShown, selectedKey, shapeTop, freeRegion, coversOf, statusCardOf,
   type Box, type MapSelection, type SceneProps, type TagLabel,
 } from './map-town';
 import { FactoryBoard, Hover } from './map-parts';
@@ -22,8 +22,10 @@ THREE.ColorManagement.enabled = false;
  * links as roads, the factory and its yard. It draws only when the camera or the page changes, or
  * (GY-5118) while the viewer lets the base move. The page keeps a record of every building — where it
  * stands on the screen — so a pointer, a test and a keyboard all reach the same building, and labels
- * are placed under the same rule as the 2D view. The base takes the room the side card and the
- * minimap leave; no label is placed over the minimap.
+ * are placed under the same rule as the 2D view. The base takes the room the side card, the minimap
+ * and the status card (GY-5331) leave; no label is placed over the minimap or the status card.
+ * GY-5332: on a phone (a scene up to PHONE_WIDTH wide) the camera looks from higher up, so the base keeps its plan's
+ * shape instead of a squashed strip, and the whole base names its districts only.
  * GY-5118: every colour is the viewer's theme's (`theme`, from map-themes.ts); with `motion` on, smoke
  * rises from the chimneys, the beacons and the selection ring pulse, the factory's belt runs and the
  * bots bob, and a flight glides; with it off — Pause, or prefers-reduced-motion — the clock stands
@@ -38,6 +40,8 @@ const ROAD_TOP = 0.46;
 const HALF_FOV = Math.tan(THREE.MathUtils.degToRad(16));
 /** The camera's home direction: from the south-west, high enough to read roofs and walls. */
 const HOME_DIRECTION = new THREE.Vector3(-0.06, 0.66, 0.75).normalize();
+/** GY-5332: on a phone (a scene up to {@link PHONE_WIDTH} wide) the camera looks from higher up, so the base keeps its plan's shape instead of a flat strip. */
+const PHONE_DIRECTION = new THREE.Vector3(-0.06, 0.9, 0.42).normalize();
 
 /** Something a pointer can reach, in the town's units: `kind` is a building's shape, a block, the factory or the yard. */
 interface Thing { id: string; kind: string; x: number; z: number; width: number; depth: number; height: number; top: number }
@@ -505,7 +509,7 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
     };
     pose();
 
-    // The camera: home shows the whole base in the room the side card and the minimap leave; a fly brings one thing close.
+    // The camera: home shows the whole base in the room the side card, the minimap and the status card leave; a fly brings one thing close.
     const direction = HOME_DIRECTION.clone();
     /** The room the base has, in the view's pixels; `reframe` measures it. Until then it is the whole view. */
     let room: Box = { left: 0, top: 0, width: Math.max(1, surface.clientWidth - latest.current.insetRight), height: Math.max(1, surface.clientHeight) };
@@ -619,16 +623,15 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
         else if (label.id === currentHover) label.kind = 'hovered';
         else if (label.id === 'yard') { if (!latest.current.waiting) continue; label.kind = 'block'; }
         else if (!isBuilding) label.kind = 'block';
-        // GY-5330: the largest buildings of each district are named on the whole base too.
-        else if (near || town.buildings.some(entry => entry.id === label.id && entry.main)) label.kind = 'building';
+        // GY-5330: the largest buildings of each district are named on the whole base too; GY-5332: not on a phone, where the base has no room for them.
+        else if (near || (width > PHONE_WIDTH && town.buildings.some(entry => entry.id === label.id && entry.main))) label.kind = 'building';
         else continue;
         Object.assign(label, size(label.id, isBuilding ? town.buildings.find(entry => entry.id === label.id)!.label : 'more'));
         label.order = Math.round((label.x - room.left - room.width / 2) ** 2 + (label.y - room.top - room.height / 2) ** 2);
         showing.push(label);
       }
-      // No label is placed over the minimap, in the corner bottom left.
-      const here = surface.getBoundingClientRect(), map = latest.current.minimap?.current?.getBoundingClientRect();
-      const placed = placeLabels(showing, { width, height }, here.height && map?.height ? [{ left: map.left - here.left, top: map.top - here.top, width: map.width, height: map.height }] : []);
+      // No label is placed over the minimap, in the corner bottom left, or the status card, top left.
+      const placed = placeLabels(showing, { width, height }, coversOf(surface, latest.current.minimap?.current));
       for (const [id, element] of tags.current) {
         const spot = placed.get(id);
         element.style.display = spot ? '' : 'none';
@@ -712,12 +715,13 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
     // Drawing only when something moved; the records follow every drawing.
     let frame = 0, placed = false;
     controls.addEventListener('change', requestRender);
-    // The side card covers the scene's right side and the minimap its corner bottom left: the base takes the larger of the room beside the minimap and the room above it, and a view of the whole base is fitted again.
+    // The side card covers the scene's right side, the minimap its corner bottom left and the status card its top left: the base takes the largest room they leave, and a view of the whole base is fitted again.
     const reframe = () => {
       const width = Math.max(1, surface.clientWidth), height = Math.max(1, surface.clientHeight);
       const { insetRight: card, minimap: map } = latest.current;
-      const here = surface.getBoundingClientRect(), mini = map?.current?.getBoundingClientRect();
-      room = freeRegion(bounds, { width, height }, card, here.height && mini?.height ? { left: mini.left - here.left, top: mini.top - here.top, width: mini.width, height: mini.height } : null);
+      // The camera looks down at a slant, so the base stands shallower on the screen than on the ground: the room is chosen for the base as it is seen, by the same factors the home view fits it with.
+      const seen = direction.y * 1.3 / 1.22;
+      room = freeRegion({ ...bounds, minZ: bounds.minZ * seen, maxZ: bounds.maxZ * seen }, { width, height }, card, coversOf(surface, map?.current));
       // The base's centre (the camera's target at home, and whatever it flew to) stands in the middle of the room.
       camera.setViewOffset(width + card, height, (width + card) / 2 - (room.left + room.width / 2), height / 2 - (room.top + room.height / 2), width, height);
       if (placed && atHome) home(false);
@@ -726,12 +730,17 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
     const resize = () => {
       renderer.setSize(Math.max(1, surface.clientWidth), Math.max(1, surface.clientHeight), false);
       camera.aspect = surface.clientWidth / Math.max(1, surface.clientHeight);
+      // GY-5332: a phone's scene is looked at from higher up; the base keeps its plan's shape there.
+      direction.copy(surface.clientWidth <= PHONE_WIDTH ? PHONE_DIRECTION : HOME_DIRECTION);
       reframe();
       if (!placed) { placed = true; home(false); }
       requestRender();
     };
     const observer = new ResizeObserver(resize);
     observer.observe(surface);
+    // The status card grows as what needs the owner loads: the base is fitted to the room it leaves.
+    const statusCard = statusCardOf(surface);
+    if (statusCard) observer.observe(statusCard);
     resize();
     const tick = () => {
       frame = requestAnimationFrame(tick);
@@ -835,7 +844,7 @@ export default function MapScene3D({ town, knowledge, figures, stuck, zoom, sele
       {town.blocks.map(entry => <button key={entry.district} type="button" className="map-tag map-sign" ref={tagRef(`block:${entry.district}`)} data-tag="block" data-tag-id={entry.district} tabIndex={-1}
         style={style(entry.district)} onClick={() => pick(`block:${entry.district}`)}>{`${entry.count} more`}</button>)}
       <FactoryBoard ref={tagRef(FACTORY_ID)} lineTotal={lineTotal} stations={stations} aria-pressed={isSelected(FACTORY_ID)} data-x={town.factory.x} data-z={town.factory.z} onClick={() => pick(FACTORY_ID)}/>
-      {waiting > 0 && <button type="button" className="map-tag map-sign" ref={tagRef('yard')} data-tag="yard" data-tag-id="yard" tabIndex={-1} onClick={() => pick('yard')}>{`Waiting · ${Math.min(waiting, 99)}`}</button>}
+      {waiting > 0 && <button type="button" className="map-tag map-sign" ref={tagRef('yard')} data-tag="yard" data-tag-id="yard" tabIndex={-1} style={{ '--lot': town.line } as CSSProperties} onClick={() => pick('yard')}>{`Waiting · ${Math.min(waiting, 99)}`}</button>}
       <span className="map-sr" aria-hidden="true">{town.roads.map(road => <span key={`${road.from}->${road.to}`} data-road={`${road.from}->${road.to}`} data-links={road.links} data-confidence={road.confidence} data-shown={roadShown(road, [selectedKey(selection), hovered])}/>)}</span>
       {card && <div ref={tip} className="map-tip" data-map-tooltip data-map-hover-card={card.id} role="tooltip"><Hover card={card}/></div>}
     </div>

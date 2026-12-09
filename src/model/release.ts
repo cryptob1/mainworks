@@ -1,4 +1,5 @@
 import type { Work } from './work.js';
+import { isClosed } from './closure.js';
 
 const defaultProductionEnvironment = 'production';
 const time = (value: string | null | undefined) => { const parsed = Date.parse(value ?? ''); return Number.isFinite(parsed) ? parsed : null; };
@@ -73,6 +74,16 @@ export function liveInRelease(work: Work, release: ReleaseView = noRelease): boo
   if (work.stage !== 'done' || work.closure || !work.delivery?.mergeSha || !release.live) return false;
   return !release.live.waiting.has(work.key);
 }
+
+/**
+ * A merged item counts verified live once the serving release contains its merge commit; GY-5428: where a served commit
+ * is known, that alone decides, since a goal's Verified live and Delivery count from the same commit. Only where none is
+ * known does an environment release's verification of it stand.
+ */
+export const verifiedLive = (work: Work, environment: string, release?: ReleaseView) =>
+  work.stage === 'done' && !isClosed(work) && (release?.live
+    ? liveInRelease(work, release)
+    : Boolean(work.releaseDeliveries?.some(entry => entry.environment === environment && Number.isFinite(Date.parse(entry.verifiedAt)))));
 
 /** When the release was observed serving a merged item, under the configured environment; null until then. */
 export function servedFor(work: Work, release: ReleaseView = noRelease): string | null {

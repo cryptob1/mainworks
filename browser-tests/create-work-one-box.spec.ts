@@ -39,6 +39,7 @@ test('e2e:create-work-one-box — one-box filing waits for master requirements, 
   const post = async (path: string, body: unknown, token?: string) => {
     const response = await request(path, body, token); expect(response.status, JSON.stringify(response.body)).toBe(200); return response.body;
   };
+  let closed = false;
   const reload = async (id: string) => (await store.list()).find(item => item.id === id)!;
   try {
     await post('operator-agents', { id: 'master', displayName: 'Master', capabilities: [], scope: { repositories: ['owner/project'], workItems: ['*'] }, token: 'browser-master-token-long-enough-123456789', reason: 'Write criteria and release eligible work' });
@@ -46,6 +47,9 @@ test('e2e:create-work-one-box — one-box filing waits for master requirements, 
     const late = Number(process.env.BROWSER_BURST_LATE_LOAD_MS ?? 0);
     let createdCount = 0, lateApplied = false;
     await page.route('**/api/**', async route => {
+      // GY-5415: the seam stays installed through teardown, so the item page's late /api/events detail read (and any
+      // poll) after the server closes is answered here, never by the vite proxy's absent :4310 backend.
+      if (closed) return route.abort().catch(() => {});
       const { pathname, search } = new URL(route.request().url());
       if (pathname === '/api/work' && route.request().method() === 'POST') createdCount++;
       if (pathname === '/api/work-snapshot' && createdCount > 0 && late && !lateApplied) {
@@ -186,9 +190,9 @@ test('e2e:create-work-one-box — one-box filing waits for master requirements, 
     await rulesShown;
     await expect(page.locator('article.item-page')).toContainText(waiting);
   } finally {
-    // GY-3362: 'wait' hung to the test timeout when a dashboard poll was in flight at teardown: Playwright
-    // answers that route itself, the handler's fulfill throws "already handled", and the wait never ends.
-    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    // GY-3362: no unroute 'wait' at teardown (it hung on an in-flight poll); GY-5415: no unroute at all, since an
+    // unrouted read goes to the vite proxy — the seam aborts every read once the server closes.
+    closed = true;
     http.closeAllConnections(); await new Promise<void>(resolve => http.close(() => resolve())); await store.close();
   }
 });

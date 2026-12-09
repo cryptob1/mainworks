@@ -24,7 +24,7 @@ import { executorHost } from './agent-registry.js';
 import { projectDelivery } from '../../model-boundary/project-applications.js';
 import { repositoryPolicy } from '../../model-boundary/repository-policy.js';
 import { productionEnvironmentFromEnv } from '../../production-environment.js';
-import { controlPlaneRecordPath, deployWaitLine, healthUrlIn, liveRelease, observedServing, managedDeploy, readControlPlaneRecord, readDeployHistory, readMainAndPending, servingReport } from '../../deploy-watch.js';
+import { controlPlaneRecordPath, countedServing, deployWaitLine, healthUrlIn, liveRelease, observedServing, managedDeploy, readControlPlaneRecord, readDeployHistory, readMainAndPending, servingReport } from '../../deploy-watch.js';
 import { mainworksRepository } from '../../scenarios.js';
 import { boardFromStatus } from '../../model/board.js';
 import { hostname } from 'node:os';
@@ -126,7 +126,9 @@ export const statusRoutes = defineRoutes('status', [
       const watched = production?.status();
       const servedCommit = serving.commit ?? (watched?.observedAt && !watched.error ? watched.serving : null);
       const servedAt = serving.deployedAt ?? (watched?.observedAt && !watched.error ? watched.observedAt : null);
-      const live = actor.role === 'operator-agent' ? null : await liveRelease(servingRoot, servedCommit, serving.main, visibleWork, read);
+      // GY-5428: the merged items not live are the ones past the commit Delivery counts 'awaiting release' from, so a
+      // goal's Verified live and Delivery name the same changes as waiting.
+      const live = actor.role === 'operator-agent' ? null : await liveRelease(servingRoot, await countedServing(servingRoot, servedCommit), serving.main, visibleWork, read);
       // When app.healthUrl is configured, Delivery reads only its health observation (never a deploy/build fallback);
       // otherwise, the install's own serving commit (deploy/serve record or running build) is what it observes serving.
       const observed = actor.role === 'operator-agent' ? null
@@ -275,11 +277,12 @@ export const statusRoutes = defineRoutes('status', [
           if (!read) return null;
           const serving = await servingReport(servingRoot, services.repository ?? '', services.engine.baseBranch, async args => (await read(args)).trim());
           const watched = services.production?.status();
-          const live = await liveRelease(servingRoot, serving.commit ?? (watched?.observedAt && !watched.error ? watched.serving : null), serving.main, done, read);
+          // GY-5428: counted from the commit Delivery counts 'awaiting release' from, as /api/status counts it.
+          const live = await liveRelease(servingRoot, await countedServing(servingRoot, serving.commit ?? (watched?.observedAt && !watched.error ? watched.serving : null)), serving.main, done, read);
           if (!live) return null;
           return { commit: live.commit, waiting: new Set(live.waiting), observedAt: serving.deployedAt ?? (watched?.observedAt && !watched.error ? watched.observedAt : null) };
         };
-        return dashboardSnapshot(services.engine.store.pool, { closed: view === 'closed', sessions: url.searchParams.get('sessions') === 'recent', after, cursor, pageSize, visible, ...(dayStart === null ? {} : { dayStart: Number(dayStart) }), release: { ...noRelease, environment: productionEnvironmentFromEnv() }, liveFor });
+        return dashboardSnapshot(services.engine.store.pool, { closed: view === 'closed', goal: url.searchParams.get('goal'), sessions: url.searchParams.get('sessions') === 'recent', after, cursor, pageSize, visible, ...(dayStart === null ? {} : { dayStart: Number(dayStart) }), release: { ...noRelease, environment: productionEnvironmentFromEnv() }, liveFor });
       }
       // Paging (GY-864): a reader that must still walk every document — an export, a migration —
       // asks for `cursor` (the number of the work item it last saw, the suffix of its key) and
@@ -307,7 +310,8 @@ export const statusRoutes = defineRoutes('status', [
       // leave it whole, and what the SQL cut is added to what the view says it left out. The live
       // loop's own poll (GY-3341, the read that names its presence) reads it open-only: a cycle
       // holds open items and what they reference, never every settled summary the ledger keeps.
-      const { trimmed, ...snapshot } = await services.engine.store.coordinationSnapshot({ openOnly: loopInterval !== null });
+      // GY-5348: an opened item's context (file overlap, proofs) is the open items; the item itself loads from /api/work/:id.
+      const { trimmed, ...snapshot } = await services.engine.store.coordinationSnapshot({ openOnly: loopInterval !== null || view === 'details' });
       const trimmedView = coordinationSnapshot(scope(snapshot));
       for (const work of trimmedView.work) {
         const cut = trimmed.get(work.id);

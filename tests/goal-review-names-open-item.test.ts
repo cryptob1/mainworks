@@ -23,7 +23,8 @@ import type { Principal, Work } from '../src/model.js';
 import type { Store } from '../src/store.js';
 
 // GY-5209: a goal review sees the board's open items (any goal). A finding that repeats one names that
-// item in the recorded review and files no draft; a finding no open item covers is filed as a draft.
+// item in the recorded review and files no draft (GY-5461: and is noted on that item with the goal and the
+// screenshot); a finding no open item covers is filed as a draft.
 // Over a real control plane, launched by the loop's own step; only the browser and the model are stood in.
 
 const admin: Principal = { id: 'human-operator', role: 'admin', sessionKind: 'human' };
@@ -73,7 +74,7 @@ test('unit:goal-review-names-open-item — a finding that repeats an open item n
   const select: typeof selectAccount = async () => ({ account: { name: 'goal-review', kind: 'claude', environment: {} } as never, health: null, skipped: [], release: async () => true });
   const created: string[] = [];
   const ports = {
-    run, headless, select,
+    run, headless, select, served: () => served,
     mutate: (path: string, body: unknown, requestId?: string) => apiOk(url, tokenOf(coordinator), path, { body, key: requestId }),
     createWork: async (body: unknown, requestId: string): Promise<{ key: string }> => {
       const answer = await api(url, operatorToken, 'work', { body, key: requestId });
@@ -102,6 +103,9 @@ test('unit:goal-review-names-open-item — a finding that repeats an open item n
   assert.deepEqual(review.shortfalls.map(shortfall => [shortfall.text, shortfall.key]), [[repeated, 'GY-173'], [fresh, created[0]]], 'the report names the open item the repeated finding repeats, and the draft filed for the new one');
   const drafts = (await all()).filter(work => work.title.startsWith('Goal review:'));
   assert.deepEqual(drafts.map(work => [work.title, work.stage, work.goal]), [[`Goal review: ${fresh}`, 'backlog', goal]], 'no draft repeats the open item');
+  // GY-5461: the repeated finding is one line on the open item it repeats.
+  assert.deepEqual(((await all()).find(work => work.key === 'GY-173')!.agentRequests ?? []).map(note => [note.type, note.requestedBy, note.reason]),
+    [['note', coordinator.id, `The goal review of "${goal}" saw this again on its goal page: ${repeated} (screenshot ${goalShotName('releases', 390)})`]], 'the open item gains one line naming the goal and the screenshot');
 });
 
 test('unit:goal-review-names-open-item — a key the reviewer names that is not an open item files a draft, and a board with no open item leaves the prompt as it was', () => {

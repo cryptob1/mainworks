@@ -18,7 +18,10 @@ export default defineConfig({
   ...(process.env.E2E_SCREENSHOTS_DIR ? { outputDir: process.env.E2E_SCREENSHOTS_DIR } : {}),
   // GY-3272: Night Yard's ambient motion (rain, streaks, the boot veil) would run on every page of
   // every test; the suite runs with reduced motion, and the specs that prove the motion ask for it.
-  use: { baseURL: `http://127.0.0.1:${port}`, headless: true, reducedMotion: 'reduce', screenshot: process.env.E2E_SCREENSHOTS_DIR ? 'on' : 'off' },
+  // GY-5405: a GPU process killed a few times on a loaded host makes Chromium refuse WebGL to the page for the rest of
+  // the browser's life, so the Map stays 2D; with these two switches the restarted GPU process serves WebGL again.
+  use: { baseURL: `http://127.0.0.1:${port}`, headless: true, reducedMotion: 'reduce', screenshot: process.env.E2E_SCREENSHOTS_DIR ? 'on' : 'off',
+    launchOptions: { args: ['--disable-domain-blocking-for-3d-apis', '--disable-gpu-process-crash-limit'] } },
   // The server step builds the bundle first; a loaded trial host spent 52 s in that build alone, past
   // the 60 s default, so the wait allows three minutes. Specs that serve their own dist bundle can opt out.
   ...(process.env.GRAPHYARD_PLAYWRIGHT_NO_WEBSERVER ? {} : { webServer: { command: `(test -f "${dist}/index.html" || ${vite('build')}) && ${vite(`preview --host 127.0.0.1 --port ${port} --strictPort`)}`, url: `http://127.0.0.1:${port}`, reuseExistingServer: false, timeout: 180000 } }),

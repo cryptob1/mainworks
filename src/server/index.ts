@@ -29,6 +29,7 @@ import { statusRoutes } from './routes/status.js';
 import { actionRoutes } from './routes/actions.js';
 import { workRoutes } from './routes/work.js';
 import { goalReferenceRoutes } from './routes/goal-references.js';
+import { featureMapRoutes } from './routes/feature-map.js';
 import { masterMessageRoutes, reporterScope } from './routes/reporter.js';
 import { slackRoutes } from './routes/slack.js';
 import { caretakerRoutes, caretakerScope } from './routes/caretaker.js';
@@ -49,7 +50,7 @@ const publicRoutes: readonly RouteModule[] = [healthRoutes, signinRoutes, infraA
 export const apiRoutes: readonly RouteModule[] = [
   operatorAgentRoutes, ownerRoutes, infraRoutes, leadRepairRoutes,
   { name: 'operator-agent-scope', routes: [operatorAgentRouteGuard] },
-  loopStateRoutes, agentRegistryRoutes, delegationRoutes, validationRoutes, deliveryRoutes, emblemRoutes, usageRoutes, architectureOverlayRoutes, scenarioRoutes, actionRoutes, statusRoutes, workRoutes, goalReferenceRoutes, productBriefRoutes, homeVisitRoutes, mapPreferenceRoutes, masterMessageRoutes, slackRoutes, releaseStageRoutes, sreActionRoutes, caretakerRoutes, firstRunRoutes, architectureRoutes,
+  loopStateRoutes, agentRegistryRoutes, delegationRoutes, validationRoutes, deliveryRoutes, emblemRoutes, usageRoutes, architectureOverlayRoutes, scenarioRoutes, actionRoutes, statusRoutes, workRoutes, goalReferenceRoutes, featureMapRoutes, productBriefRoutes, homeVisitRoutes, mapPreferenceRoutes, masterMessageRoutes, slackRoutes, releaseStageRoutes, sreActionRoutes, caretakerRoutes, firstRunRoutes, architectureRoutes,
 ];
 
 async function body(req: IncomingMessage, limit = 1_000_000) {
@@ -97,7 +98,8 @@ export function server(engine: Engine, credentials: Credential[], options: Serve
       const lane = url.pathname.startsWith('/api/') ? configuredActor(services, req.headers.authorization) : null;
       if (!(lane && confinedLaneProducer(lane)) && await dispatch(publicRoutes)) return;
       if (url.pathname.startsWith('/api/')) {
-        context.actor = await authenticate(services, req.headers.authorization, services.repository, req.method, url.pathname, await browserActor(services, req));
+        const hasToken = Boolean(String(req.headers.authorization ?? '').replace(/^Bearer\s*/, ''));
+        context.actor = await authenticate(services, req.headers.authorization, services.repository, req.method, url.pathname, hasToken ? null : await browserActor(services, req));
         if (await dispatch([laneProducerScope, reporterScope, caretakerScope, ...apiRoutes])) return;
         return send(404, { error: 'Route not found' });
       }

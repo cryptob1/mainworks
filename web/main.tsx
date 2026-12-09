@@ -108,7 +108,7 @@ function App() {
   const [palette, setPalette] = useState(false);
   // Keep api stable per token so page load effects (Fleet, Slack, Setup) do not restart and discard in-flight reads on every 5 s poll (GY-4482).
   const api = useCallback(async (path: string, data?: unknown, signal?: AbortSignal) => {
-    const response = await fetch(`/api/${path}`, { method: data === undefined ? 'GET' : 'POST', headers: { Authorization: `Bearer ${token}`, 'X-Graphyard-View': 'dashboard', 'X-Graphyard-Day-Start': String(new Date().setHours(0, 0, 0, 0)), 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey() }, body: data === undefined ? undefined : JSON.stringify(data), signal });
+    const response = await fetch(`/api/${path}`, { method: data === undefined ? 'GET' : 'POST', headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), 'X-Graphyard-View': 'dashboard', 'X-Graphyard-Day-Start': String(new Date().setHours(0, 0, 0, 0)), 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey() }, body: data === undefined ? undefined : JSON.stringify(data), signal });
     const body = await response.json(); if (!response.ok) throw Object.assign(new Error(!token && response.status === 401 ? SIGN_IN_NEEDED : body.error + (body.issues ? `: ${body.issues.map((i: any) => i.message).join(', ')}` : '')), { status: response.status }); return body;
   }, [token]);
   async function signOut() {
@@ -124,9 +124,13 @@ function App() {
   function forget() {
     sessionEpoch.current++; snapshotCursor.current = ''; setSigningIn(true); setBusy(false); sessionStorage.removeItem(HUMAN_SESSION_KEY); localStorage.removeItem(HUMAN_SESSION_KEY); setToken(''); setDraftToken(''); setStatus(null); setBoard(null); setCounts(undefined); setWork([]); setJobs([]); setView(route(location.hash, location.search).view ?? 'map'); keepGoalFilter(null); setEditingRequirements(false); setObservedAt(Number.NaN); keepSelected(null); setEvents([]); setCreating(false); setDelegating(false); setConnected(false); setLastUpdated(null); setError('');
   }
-  /** Once status accepts the token, read the independent snapshot and board together before opening the dashboard. */
-  async function firstLoad(system: any, signal: AbortSignal) {
-    const epoch = sessionEpoch.current, headers = { Authorization: `Bearer ${token}`, 'X-Graphyard-View': 'dashboard', 'X-Graphyard-Day-Start': String(new Date().setHours(0, 0, 0, 0)) };
+  /**
+   * The dashboard's first snapshot and board, read together as soon as the token is held, beside the status
+   * read that verifies it (web/pages/login.tsx): on a loaded install each read takes seconds, and the owner
+   * waits for the slower one, not for both (GY-5443). Answers `open`, which shows them with the status.
+   */
+  async function firstLoad(signal: AbortSignal) {
+    const epoch = sessionEpoch.current, headers = { ...(token ? { Authorization: `Bearer ${token}` } : {}), 'X-Graphyard-View': 'dashboard', 'X-Graphyard-Day-Start': String(new Date().setHours(0, 0, 0, 0)) };
     const [response, served] = await Promise.all([
       fetch('/api/work-snapshot', { headers, signal }),
       fetch('/api/board', { headers, signal }).then(r => r.ok ? r.json() : null, () => null),
@@ -134,7 +138,7 @@ function App() {
     if (await endedSession(response)) throw Object.assign(new Error(SESSION_ENDED), { unauthorized: true });
     if (!response.ok) throw new Error((await response.json().catch(() => null))?.error ?? `Unable to load dashboard (${response.status}).`);
     const items = await response.json(); if (signal.aborted || epoch !== sessionEpoch.current) throw new Error('Superseded');
-    keepSnapshot(items); keepBoard(served); setJobs(items.jobs ?? []); setObservedAt(Date.parse(items.now)); setStatus(system); setConnected(true); setLastUpdated(new Date().toLocaleTimeString()); setError('');
+    return (system: any) => { keepSnapshot(items); keepBoard(served); setJobs(items.jobs ?? []); setObservedAt(Date.parse(items.now)); setStatus(system); setConnected(true); setLastUpdated(new Date().toLocaleTimeString()); setError(''); };
   }
   async function refresh(epoch: number) { const version = ++refreshVersion.current; const [items, system, served] = await Promise.all([api('work-snapshot'), api('status'), api('board').catch(() => null)]); if (epoch !== sessionEpoch.current || version !== refreshVersion.current) return; keepSnapshot(items); keepBoard(served); setJobs(items.jobs ?? []); setObservedAt(Date.parse(items.now)); setStatus(system); setConnected(true); setLastUpdated(new Date().toLocaleTimeString()); setError(''); }
   // The sign-in page verifies the token first (web/pages/login.tsx); polling starts once it is accepted.
@@ -146,7 +150,7 @@ function App() {
       const version = refreshVersion.current;
       try {
         const read = async (path: string) => {
-          const response = await fetch(`/api/${path}`, { headers: { Authorization: `Bearer ${token}`, 'X-Graphyard-View': 'dashboard', 'X-Graphyard-Day-Start': String(new Date().setHours(0, 0, 0, 0)) }, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) });
+          const response = await fetch(`/api/${path}`, { headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), 'X-Graphyard-View': 'dashboard', 'X-Graphyard-Day-Start': String(new Date().setHours(0, 0, 0, 0)) }, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) });
           // GY-4072: only the server saying the session ended drops it; a refusal shows its reason, anything else reconnects.
           if (await endedSession(response)) throw Object.assign(new Error(SESSION_ENDED), { unauthorized: true });
           // GY-5349: a browser holding no token that the server now refuses (requireBrowserToken turned on) is asked to sign in.
@@ -265,10 +269,9 @@ function App() {
     return () => { active = false; };
   }, [work, linked, !!status, api]);
   const [historical, setHistorical] = useState<Work[]>([]);
-  // GY-5214: which read the history came from, so a page that counts it (Goals) waits for its own read.
   const historyRead = selected ? 'work-snapshot?view=details' : `work-snapshot?view=closed${view === 'workers' ? '&sessions=recent' : ''}`;
-  const [historyFrom, setHistoryFrom] = useState<string | null>(null);
-  const needsHistory = Boolean(status && counts && (selected || palette || ['workers', 'releases', 'needs-you', 'lead', 'goals'].includes(view)));
+  // GY-5348: Goals reads its list from the snapshot's per-goal counts and an opened goal's own items, never every done item.
+  const needsHistory = Boolean(status && counts && (selected || palette || ['workers', 'releases', 'needs-you', 'lead'].includes(view)));
   const historyInFlight = useRef<string | null>(null);
   const historyReread = useRef(false);
   const historyRun = useRef(0);
@@ -281,7 +284,6 @@ function App() {
       historyInFlight.current = null;
       historyReread.current = false;
       setHistorical([]);
-      setHistoryFrom(null);
       return;
     }
     if (historyInFlight.current === historyRead) {
@@ -313,7 +315,6 @@ function App() {
     void loadHistory().then(rows => {
       if (run === historyRun.current && epoch === sessionEpoch.current && rows) {
         setHistorical(rows);
-        setHistoryFrom(target);
       }
     }, error => {
       if (run !== historyRun.current || epoch !== sessionEpoch.current) return;
@@ -334,7 +335,7 @@ function App() {
   const item = useOpenedWork(work, selected, token, api, sessionEpoch, setError, observedAt);
   async function action(id: string, command: string, data: unknown = {}) { const epoch = sessionEpoch.current; setBusy(true); try { await api(`work/${id}/${command}`, data); if (epoch !== sessionEpoch.current) return; await refresh(epoch); } catch (e) { if (epoch === sessionEpoch.current) setError((e as Error).message); } finally { if (epoch === sessionEpoch.current) setBusy(false); } }
   const { features, operatorAgents, operatorAgentsError } = useFeatures(token, !!status, api, status?.actor?.role === 'admin', work.some(w => w.scenarioRequirements?.length > 0));
-  const dashboard: Dashboard = { token, work: pageWork, historyLoaded: historyFrom === historyRead, counts, board, status, error, connected, lastUpdated, view, setView, filter, setFilter, goalFilter, setGoalFilter, selected, setSelected, creating, setCreating, delegating, setDelegating, busy, setBusy, observedAt, jobs, query, setQuery, operatorAgents, operatorAgentsError, features, events, editingRequirements, setEditingRequirements, sessionEpoch, api, refresh, action, setError, signOut };
+  const dashboard: Dashboard = { token, work: pageWork, counts, board, status, error, connected, lastUpdated, view, setView, filter, setFilter, goalFilter, setGoalFilter, selected, setSelected, creating, setCreating, delegating, setDelegating, busy, setBusy, observedAt, jobs, query, setQuery, operatorAgents, operatorAgentsError, features, events, editingRequirements, setEditingRequirements, sessionEpoch, api, refresh, action, setError, signOut };
   if (!status) return <LoginPage install={install} signingIn={signingIn} setSigningIn={setSigningIn} token={token} error={error} signOut={signOut} forget={forget} setError={setError} sessionEpoch={sessionEpoch} setToken={setToken} draftToken={draftToken} setDraftToken={setDraftToken} host={location.host} onVerified={firstLoad}/>;
   // One page at a time: one Mainworks top bar across every page; an open item replaces the page it was opened from, and "← Back" returns to it.
   return <div className="shell"><MainTopBar {...dashboard} onPalette={() => setPalette(true)}/>
