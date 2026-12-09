@@ -115,7 +115,7 @@ export async function revertMergeCommit(git: ServeRevertGit, input: { mergeSha: 
   let out: string;
   try { out = (await git(['merge-tree', '--write-tree', '--name-only', '-z', '--merge-base', mergeSha, baseTip, before])).split('\0')[0]!.trim(); }
   catch (error) {
-    // Exit 1 is a conflicted merge, like the trial's own (trial.ts `trialMerge`): the tree id,
+    // Exit 1 is a conflicted merge, like the trial's own (trial-merge.ts `trialMerge`): the tree id,
     // then the conflicted paths, then the informational messages.
     if ((error as { status?: number | null }).status !== 1 || typeof (error as { stdout?: unknown }).stdout !== 'string') throw error;
     const [, ...rest] = String((error as { stdout?: unknown }).stdout).split('\0');

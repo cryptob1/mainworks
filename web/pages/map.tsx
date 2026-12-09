@@ -220,8 +220,9 @@ export function MapView({ reply, error, waiting = false, overlays, overlaysError
     addEventListener('resize', update);
     return () => removeEventListener('resize', update);
   }, []);
-  // GY-5335: on a phone the scene ends above the fixed version label and bottom bar, however tall what stands above it is:
-  // map.css sizes it from where it starts on the page (--scene-top), read after every render.
+  // GY-5335: on a phone the scene ends above the fixed version label and bottom bar, however tall what stands above it is;
+  // GY-5568: on a wide screen it ends above the fold the same way. map.css sizes it from where it starts on the page
+  // (--scene-top), read after every render.
   const sceneBox = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const node = sceneBox.current;
