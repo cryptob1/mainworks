@@ -286,7 +286,11 @@ function runtimeErrors(row: any): string[] {
 }
 
 /** Parse only a reset stated by this provider; a missing reset remains unknown. */
-export const runtimeResetTime = (text: string, runtime: string, now: number) => parseResetTime(runtimeAdapter(runtime)?.zonelessBeijingResets && !namesZone(text) ? text.replace(zonelessWallClock, '$1+08:00') : text, now);
+// A compact wait (agy's `Resets in 101h10m`) is spaced into units the reset parser reads, as detectRuntimeExhaustion does (GY-5452).
+export const runtimeResetTime = (text: string, runtime: string, now: number) => {
+  const spaced = text.replace(/(\d+[dhms])(?=\d)/gi, '$1 ');
+  return parseResetTime(runtimeAdapter(runtime)?.zonelessBeijingResets && !namesZone(spaced) ? spaced.replace(zonelessWallClock, '$1+08:00') : spaced, now);
+};
 
 /** A pane's current login refusal, without its scrollback or terminal colour codes. */
 export function detectPaneLoggedOut(output: string): ExhaustionSignal | null {

@@ -236,3 +236,40 @@ test(`${proof} — a reviewer launch on Pi resolves the auth.json ! key command 
     restorePath();
   }
 });
+
+// GY-5452: agy answers a spent account with RESOURCE_EXHAUSTED 429 and its sentence on a glog line or before a
+// trailing AGY_ERROR. The live probe kept only that last line, so the account read broken (AGY_ERROR, "check the
+// sign-in") instead of exhausted with the reset the sentence names.
+test(`${proof} — an agy live check that answers 429 RESOURCE_EXHAUSTED reads exhausted with the provider's sentence and its reset`, { timeout: 60_000 }, async () => {
+  await mkdir(join(process.cwd(), '.graphyard'), { recursive: true });
+  const dir = await temporaryDirectory('gy-5452-agy-quota', join(process.cwd(), '.graphyard'));
+  const accountHome = join(dir, 'agy-home'), bin = join(dir, 'bin');
+  await mkdir(accountHome, { recursive: true, mode: 0o700 });
+  await mkdir(bin, { recursive: true, mode: 0o700 });
+  await writeFile(join(accountHome, 'antigravity-oauth-token'), 'token');
+  const sentence = 'Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 101h10m.';
+  const shapes: Record<string, string> = {
+    glog: `process.stderr.write('E1208 16:41:49.123456 4242 agent.go:311] RESOURCE_EXHAUSTED (429): ${sentence}\\n'); process.stdout.write('AGY_ERROR\\n');`,
+    plain: `process.stderr.write('RESOURCE_EXHAUSTED (429)\\n${sentence}\\nAGY_ERROR\\n');`,
+    json: `process.stdout.write(JSON.stringify({ error: 'AGY_ERROR', message: 'RESOURCE_EXHAUSTED (429): ${sentence}' }) + '\\n');`,
+  };
+  const runtime = { name: 'agy', description: 'Antigravity CLI', launch: { kind: 'agy', args: [], environment: {}, homeVariable: 'AGY_CONFIG_DIR', modelFlag: '--model', login: null, loginFile: null } } as unknown as FleetRuntime;
+  const now = Date.parse('2026-12-08T16:41:49Z');
+  await withEnv({ [hostAccountsVariable]: join(dir, 'host-records') }, async () => {
+    for (const [shape, body] of Object.entries(shapes)) {
+      const command = join(bin, `agy-${shape}`);
+      await writeFile(command, `#!/usr/bin/env node\n${body}\nprocess.exitCode = 1;\n`);
+      await chmod(command, 0o755);
+      const account = {
+        name: `agy-${shape}`, runtime: 'agy', model: 'agy-default', enabled: true, maxSessions: 1,
+        credential: { host: 'lead-a', home: accountHome },
+        quota: { loggedIn: true, state: 'available', usage: [], resetsAt: null, reason: null },
+      } as unknown as FleetAccount;
+      const quota = await checkAccountLive(account, runtime, { now: () => now, smoke: target => smokeRegistryAccount(target, { command, timeoutMs: 20_000 }) });
+      assert.equal(quota.state, 'exhausted', `${shape}: a 429 quota answer is exhausted, not broken; got ${JSON.stringify(quota)}`);
+      assert.equal(quota.reason, sentence, `${shape}: the probe reports the provider's sentence`);
+      assert.equal(quota.resetsAt, new Date(now + (101 * 60 + 10) * 60_000).toISOString(), `${shape}: the reset the sentence names`);
+      assert.notEqual(quota.loggedIn, false, `${shape}: a spent account is still signed in`);
+    }
+  });
+});
