@@ -2,9 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { gateRecordPath, readGateRecord, writeGateRecord } from '../src/batch-gate.js';
 import { batchGateStep, verifiedPushWaitMs } from '../src/daemon/cycle-batch-gate.js';
+import { closePlaneWaitMs } from '../src/daemon/cycle-close.js';
 import { itemPreviewWaitMs, mergeLandingWaitMs, mergeWriterIdle } from '../src/daemon/cycle-merge-writer.js';
-import { Launcher, runCycle } from '../src/daemon/cycle.js';
-import { masterWaitMs, tickWaitMs, writeWaitMs } from '../src/daemon/cycle-dispatch.js';
+import { Launcher, runCycle, stepTimeoutMs } from '../src/daemon/cycle.js';
+import { masterWaitMs, registryWaitMs, tickWaitMs, writeWaitMs } from '../src/daemon/cycle-dispatch.js';
+import { fleetRequestTimeoutMs } from '../src/fleet.js';
 import { diskHeadroomKey, reclaimWaitMs } from '../src/daemon/disk-headroom.js';
 import { daemonEffects } from '../src/daemon/effects.js';
 import { mainworksRepository } from '../src/scenarios.js';
@@ -140,6 +142,52 @@ test('unit:loop-step-bounded — a slow Lead session upkeep runs beside the cycl
   await settle();
   await third;
   assert.equal(reads, 2, 'once the slow upkeep ended, the next cycle tends the Lead session again');
+});
+
+// GY-5457: the dispatch step waited the agent-registry read out under the request's own 30 s bound
+// (fleetRequestTimeoutMs), and behind it the control-plane writes, the dispatcher tick and the Lead
+// session upkeep each take their 10 s wait, so a control plane that did not answer took the step to
+// its 60 s timeout (cycle 116714 on cryptob1/graphyard, 2026-12-08 09:24 PST). The read now gets
+// registryWaitMs; a slower one ends beside the cycle, and this cycle goes on without the registry,
+// as after a failed read.
+test('unit:loop-step-bounded — an unanswering agent registry costs the dispatch step registryWaitMs, not its 30 s request bound: with slow writes, tick and Lead upkeep behind it, the step still settles inside its timeout', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const now = Date.parse('2030-04-02T12:00:00Z');
+  const held = workFixture({ key: 'GY-7', ready: false, stage: 'build', hold: true, holdUntil: { kind: 'time', at: '2030-04-02T11:00:00.000Z' } });
+  let reads = 0, releases = 0, ticks = 0, upkeeps = 0;
+  const effects = loopEffects({
+    snapshot: async () => ({ work: [held], now: new Date(now).toISOString() }),
+    persist: async () => {},
+    // The registry read under its request bound: it ends in an abort well after the step's wait.
+    registry: () => { reads++; return new Promise((_, reject) => { setTimeout(() => reject(new Error('The operation was aborted due to timeout')), fleetRequestTimeoutMs); }); },
+    release: () => { releases++; return new Promise(() => {}); },
+    dispatchTick: () => { ticks++; return new Promise(() => {}); },
+    masterMessages: () => { upkeeps++; return new Promise(() => {}); },
+    masterSession: { wake: async () => {}, launch: async () => ({ pane: 'p', agentName: 'lead' }) } as never,
+  });
+  const lines: string[] = [];
+  let done = false;
+  const cycle = runCycle(config, loopState(config), effects, () => now, undefined, line => lines.push(line)).finally(() => { done = true; });
+  const settle = async () => { for (let turn = 0; turn < 50; turn++) await new Promise(resolve => setImmediate(resolve)); };
+  await settle();
+  assert.equal(reads, 1, 'the registry read started');
+  assert.equal(releases, 0, 'the step waits the registry read before its writes');
+  t.mock.timers.tick(registryWaitMs);
+  await settle();
+  assert.equal(releases, 1, 'once the registry wait expired, the writes start without the registry');
+  assert.equal(done, false, 'a slow write holds the step for its own wait');
+  t.mock.timers.tick(writeWaitMs);
+  await settle();
+  assert.equal(ticks, 1, 'the tick starts after the writes\' wait');
+  t.mock.timers.tick(tickWaitMs);
+  await settle();
+  assert.equal(upkeeps, 1, 'the Lead upkeep starts after the tick\'s wait');
+  t.mock.timers.tick(masterWaitMs);
+  await settle();
+  assert.ok(done, `the step settled after its four waits, ${(registryWaitMs + writeWaitMs + tickWaitMs + masterWaitMs) / 1_000} s in, inside its ${stepTimeoutMs(config) / 1_000} s timeout`);
+  await cycle;
+  assert.ok(!lines.some(line => line.includes('the dispatch step failed')), lines.join('\n'));
+  assert.ok(registryWaitMs + writeWaitMs + tickWaitMs + masterWaitMs < stepTimeoutMs(config), 'the four waits leave the step room under its timeout');
 });
 
 // GY-3957: the release tag push was awaited inside the merge writer step, bounded only by the 90 s
@@ -800,4 +848,89 @@ test('unit:loop-step-bounded — a slow item preview step runs beside the cycle:
   await runCycle(config, state, effects, () => now + 130_000, launcher, line => lines.push(line));
   await mergeWriterIdle(state);
   assert.ok(dockerCalls > beforeNext, 'once the slow preview step ended, the next cycle runs itemPreviewStep again');
+});
+
+// GY-5484: the close step awaited its control-plane calls one after another — a session record for each
+// live Builder whose worktree changed, then the registry document, registry-session ends, lease
+// reclaims, unblocks and closures — and on cryptob1/graphyard every one of them queued on the plane's
+// coordination lock, where a write held it 5-7 s and waited 10-19 s behind the others (master status,
+// 2026-12-09 01:43-02:50Z). Calls that answer slowly never trip the unreachable short-circuit (GY-4968),
+// so a loaded plane took the step past its 60 s timeout (cycles 117278, 117280 and 117293). The calls
+// now share closePlaneWaitMs per cycle: those still waiting finish beside the cycle and record their
+// outcomes, the rest wait for the next cycle, and no new round starts while one is still waiting.
+test('unit:loop-step-bounded — a slow control plane costs the close step closePlaneWaitMs, not its 60 s timeout: the step settles, the calls still waiting finish beside the cycle and are recorded, and no new round starts until they settle', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const now = Date.parse('2030-04-02T12:00:00Z'), claimedAt = new Date(now - 10 * 60_000).toISOString();
+  const head = 'a'.repeat(40);
+  const live = (key: string, index: number) => workFixture({ id: `id-${key}`, key, stage: 'build', epoch: 1, ready: false,
+    lease: { owner: 'w', epoch: 1, expiresAt: new Date(now + 3_600_000).toISOString() }, lastAssignment: { owner: 'w', epoch: 1, claimedAt }, updatedAt: claimedAt,
+    workspaces: [{ host: 'machine-a', epoch: 1, path: `/repo/.mainworks/worktrees/${key}-1`, owner: 'w', branch: `graphyard/${key.toLowerCase()}-1` }],
+    sessions: [{ id: `w:${index}`, kind: 'implementation', principal: 'w', epoch: 1, runtime: 'claude', host: 'machine-a', workspace: null, tab: null, pane: `p${index}`, agentName: `agent-${index}`, role: null, head: null, attach: null, transcript: null, subject: key, startedAt: claimedAt, updatedAt: claimedAt, endedAt: null, state: 'running', outcome: null, workTree: { head, dirty: 'last-cycle', at: claimedAt } }],
+  } as never);
+  // An ended attempt whose session the step closes through the plane behind the live sessions' records: its pane takes a moment to close, so its record is last in the lock's queue.
+  const ended = workFixture({ id: 'id-GY-99', key: 'GY-99', stage: 'build', epoch: 2, ready: false,
+    lease: { owner: 'w2', epoch: 2, expiresAt: new Date(now + 3_600_000).toISOString() }, updatedAt: claimedAt, workspaces: [],
+    sessions: [{ id: 'w-old:1', kind: 'implementation', principal: 'w', epoch: 1, runtime: 'claude', host: 'machine-a', workspace: null, tab: null, pane: 'p-old', agentName: 'agent-old', role: null, head: null, attach: null, transcript: null, subject: 'GY-99', startedAt: claimedAt, updatedAt: claimedAt, endedAt: null, state: 'running', outcome: null }],
+  } as never);
+  const work = [...Array.from({ length: 10 }, (_, index) => live(`GY-${index + 1}`, index + 1)), ended];
+  // The plane's coordination lock: each write holds it 7 s, so the writes queue one behind another; 0 once the plane answers again.
+  const lockHoldMs = 7_000;
+  let holdMs = lockHoldMs, lock = Promise.resolve();
+  const records: string[] = [], endedRegistry: string[] = [];
+  const effects = loopEffects({
+    snapshot: async () => ({ work, now: new Date(now).toISOString() }),
+    persist: async () => {},
+    closeSession: () => new Promise<void>(resolve => setTimeout(resolve, 3_000)),
+    worktreeState: async () => ({ head, dirty: 'this-cycle' }),
+    endAttemptBound: async () => ({ state: 'not-applicable', detail: 'no worktree' }),
+    recordSession: async (_item, handle) => { records.push(`${handle.id}:${handle.state}`); lock = lock.then(() => new Promise<void>(resolve => holdMs ? setTimeout(resolve, holdMs) : resolve())); await lock; return {}; },
+    // A registry session recorded on another host, which the close step ends once it reads the registry.
+    registry: () => Promise.resolve({ runtimes: [], accounts: [], roles: [{ name: 'worker', accounts: [], concurrency: 4 }], sessions: [{ id: 'foreign-1', role: 'worker', account: 'a', runtime: 'claude', model: 'm', host: 'machine-b', work: 'GY-1', principal: 'w9', selectedAt: claimedAt, selectedBy: 'lead', reason: 'dispatch', skipped: [], endedAt: null, endReason: null }] }),
+    endRegistrySession: async id => { endedRegistry.push(id); },
+  });
+  const state = loopState(config), launcher = new Launcher(), lines: string[] = [];
+  const settle = async () => { for (let turn = 0; turn < 50; turn++) await new Promise(resolve => setImmediate(resolve)); };
+
+  // 1. Every live session's record and the ended session's close wait on the lock; the step gives them its one wait and settles.
+  let done = false;
+  const first = runCycle(config, state, effects, () => now, launcher, line => lines.push(line)).finally(() => { done = true; });
+  await settle();
+  assert.equal(records.length, 10, 'ten progress records wait on the plane at once');
+  assert.equal(done, false, 'the step gives the plane its bounded wait first');
+  t.mock.timers.tick(3_000);
+  await settle();
+  assert.equal(records.length, 11, 'the close, its pane closed 3 s in, queues behind them');
+  t.mock.timers.tick(closePlaneWaitMs - 3_000);
+  await settle();
+  assert.ok(done, `the cycle settled once the plane's wait was spent, ${closePlaneWaitMs / 1_000} s in, inside the step's ${stepTimeoutMs(config) / 1_000} s timeout`);
+  await first;
+  assert.ok(!lines.some(line => line.includes('the close step failed')), lines.join('\n'));
+  assert.ok(lines.some(line => line.includes(`the close step's control-plane calls outlasted their ${closePlaneWaitMs / 1_000} s wait this cycle`)), 'the spent wait is one journal line');
+  assert.deepEqual(endedRegistry, [], 'the plane\'s later calls wait for the next cycle');
+
+  // 2. A cycle while that round is still waiting settles at once and starts no new calls.
+  let secondDone = false;
+  const second = runCycle(config, state, effects, () => now + 20_000, launcher, line => lines.push(line)).finally(() => { secondDone = true; });
+  await settle();
+  assert.ok(secondDone, 'a cycle while the earlier calls still wait settles without waiting');
+  await second;
+  assert.equal(records.length, 11, 'no new round starts while the earlier calls still wait');
+  assert.deepEqual(endedRegistry, []);
+  assert.ok(lines.some(line => line.includes('the close step makes no control-plane calls this cycle; its earlier calls are still waiting on the plane')), 'the skipped round is one journal line');
+
+  // 3. The waiting records land beside the cycle, and the close the last one carries is recorded.
+  for (let hold = 0; hold < 11; hold++) { t.mock.timers.tick(lockHoldMs); await settle(); }
+  assert.equal(state.actions['close:id-GY-99:w-old:1']?.state, 'done', 'the close is recorded once its record lands');
+
+  // 4. The next cycle reports that close, and with the plane answering again asks it for everything: progress records, the foreign registry session's end, and no second close.
+  holdMs = 0;
+  const before = records.length;
+  const third = runCycle(config, state, effects, () => now + 40_000, launcher, line => lines.push(line));
+  await settle();
+  const next = await third;
+  assert.ok(next.actions.some(action => action.kind === 'close' && action.detail === 'Closed w-old:1 (pane p-old): GY-99\'s attempt 1 has ended'), 'the late close is reported with the next cycle');
+  assert.equal(records.length, before + 10, 'the live sessions\' progress records go to the plane again');
+  assert.equal(records.filter(entry => entry.endsWith(':finished')).length, 1, 'a session recorded closed is not closed again');
+  assert.deepEqual(endedRegistry, ['foreign-1'], 'the registry session ends on the first cycle that reads the registry');
+  assert.ok(!lines.some(line => line.includes('the close step failed')), lines.join('\n'));
 });

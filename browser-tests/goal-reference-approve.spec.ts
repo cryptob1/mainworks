@@ -79,7 +79,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await page.screenshot({ path: `${shots}/goal-draft-${viewport.width}.png`, fullPage: true });
       await expect(history).toHaveCount(0);
       // Under the new panel the goal's item list keeps its own rule: five rows, then a count that expands to all of them and folds again.
-      await checkBuilderList(page.getByRole('region', { name: 'Goal items' }), '.goal-row', items);
+      await checkBuilderList(page.getByRole('region', { name: 'Milestone items' }), '.goal-row', items);
 
       await panel.getByLabel('Note').fill('The base as I want it');
       await panel.getByRole('button', { name: 'Approve', exact: true }).click();

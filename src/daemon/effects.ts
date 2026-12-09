@@ -97,9 +97,9 @@ export interface DaemonEffects {
    * committed as one WIP commit on its own branch (a successor receives the diff), and records the
    * capacity exhaustion that releases its lease with that partial work on the item. Returns the
    * partial work recorded, or null when this host holds nothing of the attempt. Absent, no
-   * attempt is stopped at its bound.
+   * attempt is stopped at its bound. STOPPEDBY names the stop (GY-5494: an unusable account's), the attempt bound by default.
    */
-  endAttemptBound?: (work: Work, session: SessionHandle, why: string) => Promise<PartialWork | null>;
+  endAttemptBound?: (work: Work, session: SessionHandle, why: string, stoppedBy?: string) => Promise<PartialWork | null>;
   /** Ends the agent-registry session a review or proof session was launched under (GY-2944): the ledgers name it; absent, nothing is released. */
   releaseRegistrySession?: (session: RegistrySlot, reason: string) => Promise<unknown>;
   /** The control plane's reconciliation of an item whose lease lapsed with nothing submitted (`POST work/:id/resync`). */
