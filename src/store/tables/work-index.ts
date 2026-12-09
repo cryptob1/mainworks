@@ -19,6 +19,12 @@ import { coordinationDocument, coordinationRelevance, coordinationTrimSql, detoa
  * For every done item, settled or not, the board's form of it (`closed`, with its recent `sessions`,
  * store/closed-sql.ts) is stored the same way, so the dashboard's poll never reads its document (GY-4918).
  *
+ * GY-5439: `criteria` is what the Tests page reads of an item without its document: for an open or delivered
+ * item, its title, its criteria with their proofs, the trusted records of its manual and closed-question proofs
+ * and the closed questions' proofs; for any item whose e2e evidence was revoked, the ids of those records with
+ * the case each ran. Null for a closed item with none revoked. A work item's document is 20-60 kB, and the Tests
+ * page's read opened every one four times on a loaded install.
+ *
  * A cache, not ledger state: a backup does not carry it and a restore rebuilds it through the
  * trigger. The migration rebuilds every row whenever the projection itself changes (its digest is
  * the table's comment), holding a SHARE ROW EXCLUSIVE lock on work_items while it does so that no
@@ -52,6 +58,25 @@ const attempts = `SELECT jsonb_agg(jsonb_build_object('claimedAt', a->'claimedAt
     GREATEST(MAX(graphyard_timestamptz(a->>'claimedAt')), MAX(graphyard_timestamptz(a->>'endedAt'))) AS touched_at
   FROM jsonb_array_elements(CASE WHEN jsonb_typeof(d.document->'pipeline'->'attempts') = 'array' THEN d.document->'pipeline'->'attempts' ELSE '[]'::jsonb END) a`;
 
+/**
+ * GY-5439: the Tests page's part of the projection (the `criteria` column). `proofs` is what an open or delivered item
+ * shows there: its title, its criteria with their proofs, the trusted records of its manual and closed-question
+ * proofs in document order, and its closed questions' proofs. `withdrawn` is every revoked e2e record's id with
+ * the case it ran, whatever the item's stage. A document field that is not an array reads as none, so a malformed
+ * document never fails the write that carried it.
+ */
+const openItem = `COALESCE(d.document->'closure', 'null'::jsonb) = 'null'::jsonb`;
+const array = (path: string) => `CASE WHEN jsonb_typeof(${path}) = 'array' THEN ${path} ELSE '[]'::jsonb END`;
+const closedQuestions = array("d.document->'closedQuestions'"), evidence = array("d.document->'evidence'");
+const criteria = `SELECT
+  CASE WHEN ${openItem} THEN jsonb_build_object('title', d.document->>'title', 'criteria', ${array("d.document->'criteria'")},
+    'judged', COALESCE((SELECT jsonb_agg(jsonb_build_object('proof', e.entry->>'proof', 'result', e.entry->'result', 'producer', e.entry->'producer', 'at', e.entry->'at') ORDER BY e.position)
+      FROM jsonb_array_elements(${evidence}) WITH ORDINALITY e(entry, position)
+      WHERE e.entry->'trusted' = 'true'::jsonb AND NOT (e.entry ? 'revocation') AND (e.entry->>'proof' LIKE 'manual:%' OR e.entry->>'proof' IN (SELECT q.entry->>'proof' FROM jsonb_array_elements(${closedQuestions}) q(entry)))), '[]'::jsonb),
+    'closed', COALESCE((SELECT jsonb_agg(DISTINCT q.entry->>'proof') FROM jsonb_array_elements(${closedQuestions}) q(entry)), '[]'::jsonb)) END AS proofs,
+  COALESCE((SELECT jsonb_agg(jsonb_build_object('id', e.entry->>'id', 'scenario', substr(e.entry->>'proof', 5))) FROM jsonb_array_elements(${evidence}) e(entry)
+    WHERE e.entry ? 'revocation' AND e.entry->>'proof' LIKE 'e2e:%'), '[]'::jsonb) AS withdrawn`;
+
 /** The projection itself: one upsert per document, read as `d.document`. */
 // A malformed time reads as none rather than failing the write that carried it. Matched, not
 // caught: an exception handler per value would open a subtransaction for every action row.
@@ -60,7 +85,7 @@ const projection = `CREATE OR REPLACE FUNCTION graphyard_timestamptz(value text)
 CREATE OR REPLACE FUNCTION graphyard_number(value jsonb) RETURNS numeric LANGUAGE sql IMMUTABLE AS $work_index$
   SELECT CASE WHEN jsonb_typeof(value) = 'number' THEN (value #>> '{}')::numeric END $work_index$;
 CREATE OR REPLACE FUNCTION graphyard_index_work(p_id uuid, p_number bigint, p_document jsonb) RETURNS void LANGUAGE sql AS $work_index$
-INSERT INTO work_index AS i(id, number, key, stage, priority, revision, pr, pr_state, due_at, merged_at, settled, summary, trimmed, peers, attempts, touched_at, closed, sessions)
+INSERT INTO work_index AS i(id, number, key, stage, priority, revision, pr, pr_state, due_at, merged_at, settled, summary, trimmed, peers, attempts, touched_at, closed, sessions, criteria)
 SELECT p_id, p_number, d.document->>'key', d.document->>'stage', ${number("d.document->'priority'")},
   ${number("d.document->'revision'")}, ${number("d.document->'candidate'->'pr'")},
   CASE WHEN d.document->'observation'->'merged' = 'true'::jsonb THEN 'merged' ELSE d.document->'observation'->>'prState' END,
@@ -75,7 +100,8 @@ SELECT p_id, p_number, d.document->>'key', d.document->>'stage', ${number("d.doc
     'proofs', CASE WHEN d.document->>'stage' = 'done' THEN COALESCE((SELECT jsonb_agg(e->'proof') FROM jsonb_array_elements(COALESCE(d.document->'evidence', '[]'::jsonb)) e), '[]'::jsonb) ELSE '[]'::jsonb END,
     'goalSeam', CASE WHEN jsonb_typeof(d.document->'seam') = 'string' AND jsonb_typeof(d.document->'goal') = 'string' THEN jsonb_build_object('goal', d.document->'goal', 'seam', d.document->'seam') END),
   t.attempts, GREATEST(graphyard_timestamptz(d.document->>'stageEnteredAt'), t.touched_at),
-  y.closed, y.sessions
+  y.closed, y.sessions,
+  CASE WHEN ${openItem} OR z.withdrawn <> '[]'::jsonb THEN COALESCE(z.proofs, '{}'::jsonb) || jsonb_build_object('withdrawn', z.withdrawn) END
 FROM (SELECT ${detoasted('p_document')} AS document OFFSET 0) d
 CROSS JOIN LATERAL (${attempts}) t
 CROSS JOIN LATERAL (SELECT ${settledSql} AS settled) s
@@ -83,10 +109,11 @@ CROSS JOIN ${coordinationRelevance(0)}
 CROSS JOIN LATERAL (SELECT CASE WHEN s.settled THEN ${coordinationDocument({ keep: 0, settled: true })} END AS summary) x
 CROSS JOIN LATERAL (SELECT CASE WHEN d.document->>'stage' = 'done' THEN ${closedWorkSql('d.document')} END AS closed,
   CASE WHEN d.document->>'stage' = 'done' THEN NULLIF(${recentSessionsSql("COALESCE(d.document->'sessions', '[]'::jsonb)")}, '[]'::jsonb) END AS sessions) y
+CROSS JOIN LATERAL (${criteria}) z
 ON CONFLICT (id) DO UPDATE SET number = EXCLUDED.number, key = EXCLUDED.key, stage = EXCLUDED.stage, priority = EXCLUDED.priority,
   revision = EXCLUDED.revision, pr = EXCLUDED.pr, pr_state = EXCLUDED.pr_state,
   due_at = EXCLUDED.due_at, merged_at = EXCLUDED.merged_at, settled = EXCLUDED.settled, summary = EXCLUDED.summary, trimmed = EXCLUDED.trimmed, peers = EXCLUDED.peers,
-  attempts = EXCLUDED.attempts, touched_at = EXCLUDED.touched_at, closed = EXCLUDED.closed, sessions = EXCLUDED.sessions
+  attempts = EXCLUDED.attempts, touched_at = EXCLUDED.touched_at, closed = EXCLUDED.closed, sessions = EXCLUDED.sessions, criteria = EXCLUDED.criteria
 $work_index$;
 CREATE OR REPLACE FUNCTION graphyard_work_index_sync() RETURNS trigger LANGUAGE plpgsql AS $work_index$
 BEGIN PERFORM graphyard_index_work(NEW.id, NEW.number, NEW.document); RETURN NULL; END $work_index$;`;
@@ -100,8 +127,10 @@ const activePeersIndex = "CREATE INDEX IF NOT EXISTS work_index_active_peers ON 
 const submissionPrIndex = "CREATE INDEX IF NOT EXISTS work_index_submission_pr ON work_index((peers->'submissionPr')) WHERE peers->'submissionPr' IS NOT NULL;";
 /** GY-5234: the few items carrying a goal's seam spec, read on every snapshot without scanning documents. */
 const goalSeamIndex = "CREATE INDEX IF NOT EXISTS work_index_goal_seam ON work_index(number) WHERE jsonb_typeof(peers->'goalSeam') = 'object';";
+/** GY-5439: the few items whose e2e evidence was revoked, so the Tests page finds its withdrawn runs without reading the index whole. */
+const withdrawnIndex = "CREATE INDEX IF NOT EXISTS work_index_withdrawn ON work_index(number) WHERE criteria->'withdrawn' <> '[]'::jsonb;";
 /** Changes whenever the projection or its indexes do, so the migration knows to rebuild every row. */
-const workIndexDigest = `work-index sha256:${createHash('sha256').update(projection + keyIndex + openIndex + bootstrapIndex + activePeersIndex + submissionPrIndex + goalSeamIndex).digest('hex')}`;
+const workIndexDigest = `work-index sha256:${createHash('sha256').update(projection + keyIndex + openIndex + bootstrapIndex + activePeersIndex + submissionPrIndex + goalSeamIndex + withdrawnIndex).digest('hex')}`;
 
 const workIndex = defineTable({
   name: 'work_index', orderBy: 'id', cache: true,
@@ -128,6 +157,10 @@ DO $work_index$ BEGIN
     LOCK TABLE work_items IN SHARE ROW EXCLUSIVE MODE;
     ALTER TABLE work_index ADD COLUMN closed jsonb, ADD COLUMN sessions jsonb;
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'work_index'::regclass AND attname = 'criteria' AND NOT attisdropped) THEN
+    LOCK TABLE work_items IN SHARE ROW EXCLUSIVE MODE;
+    ALTER TABLE work_index ADD COLUMN criteria jsonb;
+  END IF;
 END $work_index$;
 ${projection}
 DO $work_index$ BEGIN
@@ -142,6 +175,7 @@ DO $work_index$ BEGIN
     ${activePeersIndex}
     ${submissionPrIndex}
     ${goalSeamIndex}
+    ${withdrawnIndex}
     DROP TRIGGER IF EXISTS work_index_sync ON work_items;
     CREATE TRIGGER work_index_sync AFTER INSERT OR UPDATE ON work_items FOR EACH ROW EXECUTE FUNCTION graphyard_work_index_sync();
     PERFORM graphyard_index_work(id, number, document) FROM work_items;

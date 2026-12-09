@@ -103,13 +103,13 @@ for (const width of [390, 1140, 1280, 1440]) {
       const noSideScroll = () => expect(page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).resolves.toBe(true);
 
       // While the flow loads the block says so, first in the main area, instead of showing nothing.
-      await expect(block).toHaveText('Reading goal merges…', { timeout: 20_000 });
+      await expect(block).toHaveText('Reading milestone merges…', { timeout: 20_000 });
       expect(await page.evaluate(firstInMain, '[data-velocity]')).toBe(true);
       release(); flowRead = 'pass';
       // Before any goal merge, live speed already reads (the two merges of the last 6 hours) and planned progress says so instead of disappearing.
       await expect(speed).toContainText('0.3 merges/hr', { timeout: 20_000 });
       await expect(speed).toContainText('last 6 hours');
-      await expect(planned).toHaveText('No goal merges in the last 24 hours; merges for a goal show here.');
+      await expect(planned).toHaveText('No milestone merges in the last 24 hours; merges for a milestone show here.');
       expect(await page.evaluate(firstInMain, '[data-velocity]')).toBe(true);
       await expectStripFits(page, width);
       await noSideScroll();
@@ -117,7 +117,7 @@ for (const width of [390, 1140, 1280, 1440]) {
       await seed.week(7); forgetFlow(engine.store);
       await page.evaluate(() => { location.hash = 'overview'; });
       await page.reload();
-      await expect(planned).toHaveText('No goal merges in the last 24 hours; the 7-day average is 1.0 a day.', { timeout: 20_000 });
+      await expect(planned).toHaveText('No milestone merges in the last 24 hours; the 7-day average is 1.0 a day.', { timeout: 20_000 });
       await expect(trend).toHaveCount(0);
       await expect(figure).toHaveCount(0);
       await expectStripFits(page, width);
@@ -152,7 +152,7 @@ for (const width of [390, 1140, 1280, 1440]) {
       await expect(speed).toContainText('last 6 hours');
       // Ten goal merges in 7 days average 1.4 a day; the last day is 1.6 above that.
       await expect(trend).toHaveText('↑ 1.6 above the 7-day average of 1.4');
-      await expect(page.locator('[data-velocity-lead]')).toHaveText('Goal chains take 3 h');
+      await expect(page.locator('[data-velocity-lead]')).toHaveText('Milestone chains take 3 h');
       expect(await page.evaluate(firstInMain, '[data-velocity]')).toBe(true);
       const sizes = await page.evaluate(fontSizes, '[data-velocity] strong');
       expect(sizes.own).toBeGreaterThan(sizes.others);
@@ -183,14 +183,14 @@ for (const width of [390, 1140, 1280, 1440]) {
       // A failed flow read says so instead of loading forever.
       flowRead = 'fail';
       await page.reload();
-      await expect(block).toHaveText('Could not read goal merges. Reload to retry.', { timeout: 20_000 });
+      await expect(block).toHaveText('Could not read milestone merges. Reload to retry.', { timeout: 20_000 });
       flowRead = 'pass';
 
       // The strip opens Goals.
       await page.reload();
       await expect(figure).toHaveText('3.0', { timeout: 20_000 });
       await block.click();
-      await expect(page.getByRole('heading', { name: 'Goals', level: 1 })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Milestones', level: 1 })).toBeVisible();
     } finally { await close(); }
   });
 }

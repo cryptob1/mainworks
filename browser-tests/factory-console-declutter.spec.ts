@@ -259,7 +259,7 @@ test('e2e:factory-console-declutter — AC-4: Home at 1280x800 with 40 held and 
 
   // Needs you and Since you last looked are whole inside the 800 px viewport without scrolling.
   expect(await page.evaluate(() => scrollY)).toBe(0);
-  for (const [name, region] of [['Human decisions', page.getByRole('region', { name: 'Human decisions' })], ['Active goals', page.getByRole('region', { name: 'Active goals' })]] as const) {
+  for (const [name, region] of [['Human decisions', page.getByRole('region', { name: 'Human decisions' })], ['Active milestones', page.getByRole('region', { name: 'Active milestones' })]] as const) {
     await expect(region).toBeVisible();
     const box = (await region.boundingBox())!;
     expect(box.y + box.height, `${name} ends above the 800 px fold`).toBeLessThanOrEqual(800);

@@ -119,6 +119,7 @@ header.main-top-bar .connection{white-space:nowrap;font-size:var(--type-small);c
   /* GY-5376: the pill hugs its one line of text — no min-height around it — and tightens its spacing and the activity figures' size,
      so the whole fault status ('Caretaker:', the count and the age's 'ago') fits the phone's row. */
   header.main-top-bar .caretaker-pill{margin-left:0;flex-shrink:1;min-width:0;height:auto;min-height:0;line-height:18px;padding:3px 6px}
+  header.main-top-bar .account-menu{margin-left:auto}
   header.main-top-bar .pill-sep{margin:0 3px}
   header.main-top-bar .caretaker-pill .activity-strip{font-size:11px}
   /* A busier day than the row holds: the activity figures alone trim (they shrink 1000 parts), never a subpixel share of the fault status. */
