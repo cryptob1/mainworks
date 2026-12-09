@@ -119,7 +119,7 @@ const districtsOf = (knowledge: Knowledge) => [...new Set(knowledge.components.m
 const named = (knowledge: Knowledge, name: string) => { const component = knowledge.components.find(entry => entry.name === name); assert.ok(component, `${name} is in the knowledge base`); return component; };
 
 test('unit:map-renders-from-knowledge — AC-1: the Map page\'s source reads no field of graph, view, rulings or asks, and imports nothing from the rulings module at runtime', () => {
-  for (const file of ['../web/pages/map.tsx', '../web/pages/work-details.tsx']) {
+  for (const file of ['../web/pages/map.tsx', '../web/pages/map-labels.ts', '../web/pages/work-details.tsx']) {
     const path = join(import.meta.dirname, file);
     const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
     const read: string[] = [], runtimeRulingsImports: string[] = [];
