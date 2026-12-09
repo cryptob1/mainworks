@@ -106,7 +106,7 @@ async function deploys(label: string) {
   return { first, second, third: git(root, 'rev-parse', 'HEAD') };
 }
 
-const guard = (shown: string) => `Extend the shared page guard (browser-tests/pages-seeded-review.spec.ts) or its realistic seed so a page that ${shown} fails before merge, or say in one line why it cannot be`;
+const guard = (shown: string) => `Extend the shared page guard (add browser-tests/seeded/GY-N.spec.ts, named for this item) or its realistic seed so a page that ${shown} fails before merge, or say in one line why it cannot be`;
 
 test('unit:qa-walk-files-one-item-per-symptom — a walk that sees stuck_loading on three pages and auth_splash on two files files exactly two items, each naming every page and screenshot of its symptom once; a later walk with the same symptom on another page adds that page to the open item, once that item is closed the next one is filed anew, and a clean walk files nothing (AC-1)', { timeout: 180_000 }, async () => {
   const { first, second, third } = await deploys('qa-walk-symptom-repo');
