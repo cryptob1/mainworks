@@ -546,6 +546,12 @@ test('e2e:pages-seeded-review — GY-5423: a slow /api/status does not keep the 
     await expect(page.locator('.caretaker-pill')).not.toContainText('✓');
     expect(faults, `${id} raised no fault while the status was held`).toEqual([]);
   }
+  // The loading pages fit the phone and the laptop with no horizontal scroll.
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(fact).toHaveText('Loading…');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), `no horizontal scroll at ${width} px`).toBe(true);
+  }
   await expect(page.locator('.repo-pill')).toHaveCount(0);
   // The status answers: the header fills in, and the page that was loading shows its facts.
   status.release();
