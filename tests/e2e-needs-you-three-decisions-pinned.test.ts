@@ -5,6 +5,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import WorkPage from '../web/pages/work.js';
 import MasterPage from '../web/pages/master.js';
+import { MainTopBar } from '../web/components/top-bar.js';
 import { workFixture } from './helpers/work-fixture.js';
 import type { Dashboard } from '../web/pages/dashboard.js';
 
@@ -50,4 +51,23 @@ test('unit:e2e-needs-you-three-decisions-pinned — every text the case expects 
     assert.ok(html.includes(step.text!), `the Lead page renders "${step.text}"`);
     if (list.includes(step.text!) && !html.replace(list, '').includes(step.text!)) assert.ok(opened, `the case opens the Not moving list before expecting "${step.text}"`);
   }
+});
+
+// GY-5551: the top bar's collapsed Caretaker list names each blocker the Lead owes as "KEY: blocker", and the review
+// escalation's blocker reads "the review of the export change will not start…", its title in other case. A text step
+// matches case-blind and waits on the first match, so step 13 waited on that hidden fault, ahead of the Lead's row, and
+// timed out. A Lead-page step whose text the hidden list also holds must name the role of the element it means.
+test('unit:e2e-needs-you-three-decisions-pinned — no Lead-page step waits on a text the collapsed Caretaker list also holds', () => {
+  const since = new Date(NOW - 40 * 60_000).toISOString();
+  const lead = [['w-1', 'GY-EOBLOCK', 'Export fails on the staging database', 'the export test cannot reach the staging database: psql: error: connection refused'],
+    ['w-2', 'GY-EREVIEW', 'Review of the export change will not start', 'the review of the export change will not start: every reviewer profile is out of quota on this provider']]
+    .map(([id, key, title, blocker]) => workFixture({ id, key, title, type: 'feature', priority: 2, criteria: [], policy: { checks: [], review: true }, stage: 'ready', epoch: 1,
+      gates: [{ name: 'ready', passed: false, reasons: [blocker] }], blocker, blockedAt: since, createdAt: since, updatedAt: since, stageEnteredAt: since }));
+  const bar = renderToStaticMarkup(createElement(MainTopBar, { view: 'master', setView: () => {}, status: { repository: 'owner/project' }, selected: null, features: {}, work: lead, observedAt: NOW, connected: true } as unknown as Parameters<typeof MainTopBar>[0]));
+  const faults = (/<div class="caretaker-faults-panel">([\s\S]*?)<\/div><\/details>/.exec(bar)?.[1] ?? '').replace(/<[^>]+>/g, ' ').toLowerCase();
+  assert.ok(faults.includes('gy-ereview: the review of the export change will not start'), 'the collapsed Caretaker list names the review escalation');
+  const steps = JSON.parse(readFileSync('e2e/cases/needs-you-three-decisions.json', 'utf8')).steps as { kind: string; action?: string; role?: string; text?: string }[];
+  const from = steps.findIndex(step => step.kind === 'browser' && step.action === 'click' && step.text === 'Lead');
+  for (const step of steps.slice(from + 1).filter(step => step.kind === 'browser' && step.action === 'expectText'))
+    assert.ok(step.role || !faults.includes(step.text!.toLowerCase()), `"${step.text}" names its role: the collapsed Caretaker list holds it too`);
 });
