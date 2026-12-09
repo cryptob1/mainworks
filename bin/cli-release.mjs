@@ -4,20 +4,22 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { legacyName } from './legacy-names.mjs';
 
 const realPath = path => { try { return realpathSync(path); } catch { return path; } };
 
 // Keep publication inside the checkout already mounted in masked sessions. GY-5314: an install that
-// already holds .graphyard (or its link after the old-name migration) keeps it; a fresh one takes .mainworks.
+// already holds the state directory it took at install keeps it (the former one, or .mainworks); a fresh one
+// takes .mainworks (GY-5314).
 const releaseStore = directory => {
   const build = join(directory, 'deploy', 'build');
-  return join(build, existsSync(join(build, '.graphyard')) ? '.graphyard' : '.mainworks');
+  return join(build, existsSync(join(build, '.mainworks')) ? '.mainworks' : existsSync(join(build, `.${legacyName}`)) ? `.${legacyName}` : '.mainworks');
 };
 export const cliReleasePath = (directory, commit) => join(releaseStore(directory), 'cli-releases', commit);
 export const currentCliPath = directory => join(releaseStore(directory), 'cli-published');
 // The one stable launcher path per install (GY-3337): the loop unit's ExecStart names it, and it
 // execs whatever release `cli-published` selects, so no upgrade can leave the unit on a stale path.
-export const installLauncherPath = directory => join(directory, 'bin', 'graphyard.mjs');
+export const installLauncherPath = directory => join(directory, 'bin', 'mainworks.mjs');
 
 /**
  * Create once, install once. A failed install can be retried without touching any published tree.
@@ -31,14 +33,14 @@ export async function prepareCliRelease(directory, source, commit, run) {
     if (!existsSync(join(target, '.git'))) await run('git', ['clone', '--quiet', '--no-checkout', source, target], { timeoutMs: 1_800_000 });
     await run('git', ['-C', target, 'checkout', '--quiet', '--detach', commit]);
   } else if (!existsSync(join(target, '.git'))) await run('git', ['-C', source, 'worktree', 'add', '--detach', '--quiet', target, commit]);
-  if (!existsSync(join(target, '.graphyard', 'cli-ready'))) {
+  if (!existsSync(join(target, '.mainworks', 'cli-ready'))) {
     // GY-4135: resolve symlinks before npm ci so arborist reads package.json's real name instead of the commit-SHA directory name.
     const installRoot = realPath(target);
     await run('npm', ['ci', '--prefix', installRoot], { cwd: installRoot, timeoutMs: 1_800_000 });
     // GY-3611: the release's CLI starts from one built file (bin/built-entry.mjs), not its TypeScript sources.
     if (existsSync(join(installRoot, 'bin', 'built-entry.mjs'))) await run(process.execPath, [join(installRoot, 'bin', 'built-entry.mjs')], { cwd: installRoot, timeoutMs: 600_000 });
-    await mkdir(join(installRoot, '.graphyard'), { recursive: true });
-    await writeFile(join(installRoot, '.graphyard', 'cli-ready'), commit);
+    await mkdir(join(installRoot, '.mainworks'), { recursive: true });
+    await writeFile(join(installRoot, '.mainworks', 'cli-ready'), commit);
   }
   return target;
 }

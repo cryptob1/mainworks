@@ -39,9 +39,9 @@ import { buildEntries, builtEntries, builtEntry } from '../../bin/built-entry.mj
 // A run of named files (no --files-from, no --shard) is a targeted re-run, so it carries the merge
 // trial's per-file bound unless the caller names its own.
 //
-// Every GRAPHYARD_* and HERDR_* variable the caller carries is withheld from the tests except the
-// harness controls in src/cli/test-isolation.ts; GRAPHYARD_TEST_PORT is a window of free ports this
-// run holds until it exits, and GRAPHYARD_BROWSER_PORT the dev server's port. Two runs on one host —
+// Every MAINWORKS_* and HERDR_* variable the caller carries is withheld from the tests except the
+// harness controls in src/cli/test-isolation.ts; MAINWORKS_TEST_PORT is a window of free ports this
+// run holds until it exits, and MAINWORKS_BROWSER_PORT the dev server's port. Two runs on one host —
 // two worktrees, or a worker beside a producer — therefore never share a database or a server.
 //
 // Before and after the suite it runs, the runner removes the `<tmpdir>/mainworks-*` directories
@@ -55,7 +55,7 @@ const runScratchName = /^gy[A-Za-z0-9]{6}$/;
 export async function sweepLeftoverTempDirectories(tmpRoot = tmpdir()) {
   const removed: string[] = [];
   for (const name of await readdir(tmpRoot).catch(() => [] as string[])) {
-    const directory = join(tmpRoot, name), owner = (name.startsWith('graphyard-') || runScratchName.test(name)) && !name.endsWith('.owner') ? await readTempOwner(directory) : null;
+    const directory = join(tmpRoot, name), owner = (name.startsWith('mainworks-') || runScratchName.test(name)) && !name.endsWith('.owner') ? await readTempOwner(directory) : null;
     if (!owner || !tempOwnerGone(owner) || !stopServersUnder(directory)) continue;
     try { await rm(directory, { recursive: true, force: true }); await rm(tempOwnerMarker(directory), { force: true }); removed.push(directory); } catch { /* the next sweep */ }
   }
@@ -176,7 +176,7 @@ export interface RunOptions {
   breadth?: number;
   /** GY-3610: hold each new file while the CPU sensors under this hwmon directory read at the heat limit (a coordinator run; never a shard). */
   holdWhenHot?: string;
-  /** GY-3691: where the run's scratch root is made; the tmpdir by default (a session's `.graphyard/scratch`). */
+  /** GY-3691: where the run's scratch root is made; the tmpdir by default (a session's `.mainworks/scratch`). */
   scratch?: string;
 }
 export interface RunResult { code: number; base: number; environment: Record<string, string>; stdout: string; stderr: string }
@@ -238,7 +238,7 @@ export function nodeTestArgs(cwd: string, args: string[], perFile = false) {
 export const nestedPortGap = testPortSpan;
 
 export function nestedFirst(environment: NodeJS.ProcessEnv = process.env): { first?: number } {
-  const parent = Number(environment.GRAPHYARD_TEST_PORT);
+  const parent = Number(environment.MAINWORKS_TEST_PORT);
   return Number.isInteger(parent) && parent > 0 ? { first: parent + nestedPortGap } : {};
 }
 
@@ -248,13 +248,13 @@ export const opensDashboard = (cwd: string, args: string[]) => args.filter(arg =
 });
 const defaultBuildDashboard = (cwd: string) => async (outDir: string) => {
   const { build } = await import('vite');
-  await build({ configFile: join(cwd, 'vite.config.ts'), configLoader: 'runner', root: join(cwd, 'web'), cacheDir: join(cwd, '.graphyard', 'vite'), logLevel: 'warn', build: { outDir, emptyOutDir: true } });
+  await build({ configFile: join(cwd, 'vite.config.ts'), configLoader: 'runner', root: join(cwd, 'web'), cacheDir: join(cwd, '.mainworks', 'vite'), logLevel: 'warn', build: { outDir, emptyOutDir: true } });
 };
 
 /**
  * Ensures `<cwd>/dist/index.html` exists without wiping sibling files (`dist/cli.mjs`, `dist/server.mjs`)
  * or racing another remote shard sharing the same checkout (GY-3656). Serializes behind a lock directory,
- * builds into a private staging directory under `.graphyard/`, copies assets into `dist/`, and publishes
+ * builds into a private staging directory under `.mainworks/`, copies assets into `dist/`, and publishes
  * `index.html` by copying to a temporary file inside `dist/` and renaming within `dist/` so it never
  * renames across filesystems (GY-4727, GY-4733).
  */
@@ -265,7 +265,7 @@ export async function ensureDashboardBuilt(
 ): Promise<boolean> {
   const dist = join(cwd, 'dist'), index = join(dist, 'index.html');
   if (existsSync(index)) return false;
-  const lock = join(cwd, '.graphyard', 'dist-dashboard.lock');
+  const lock = join(cwd, '.mainworks', 'dist-dashboard.lock');
   const staleMs = options.staleMs ?? 120_000, pollMs = options.pollMs ?? 100;
   mkdirSync(dirname(lock), { recursive: true });
   for (;;) {
@@ -276,7 +276,7 @@ export async function ensureDashboardBuilt(
       await new Promise(resolve => setTimeout(resolve, pollMs));
     }
   }
-  const staging = join(cwd, '.graphyard', `dist-dashboard-${randomUUID()}`);
+  const staging = join(cwd, '.mainworks', `dist-dashboard-${randomUUID()}`);
   const temporaryIndex = join(dist, `.index-${process.pid}.html`);
   try {
     if (existsSync(index)) return false;
@@ -318,8 +318,8 @@ export async function runTests(options: RunOptions = {}): Promise<RunResult> {
   if (resolve(cwd) === resolve(repository) && !builtEntries.every(name => builtEntry(cwd, name))) await buildEntries(cwd);
   // GY-3691: everything the run writes to its tmpdir — its Postgres, every test's directories — goes
   // under one scratch root, removed when the run ends, pass, fail or SIGTERM, unless
-  // GRAPHYARD_KEEP_SCRATCH is set. A killed runner leaves its owner marker, so the next sweep takes it.
-  const keepScratch = !!(options.environment ?? process.env).GRAPHYARD_KEEP_SCRATCH;
+  // MAINWORKS_KEEP_SCRATCH is set. A killed runner leaves its owner marker, so the next sweep takes it.
+  const keepScratch = !!(options.environment ?? process.env).MAINWORKS_KEEP_SCRATCH;
   // It sits beside the caller's tmpdir when that parent is writable, else inside it: a socket path
   // under it is then no longer than under the tmpdir itself (the 107-byte bound a trial's
   // `~/.gy/tmp/gy-XXXXXXX` left no room under), and a session's `/tmp` gives `/tmp/gyXXXXXX`.
@@ -330,8 +330,8 @@ export async function runTests(options: RunOptions = {}): Promise<RunResult> {
   let postgres: Awaited<ReturnType<typeof import('./postgres.js').startPostgres>> | undefined;
   try {
     // One shared warm cluster for the whole run, whichever suite runs (GY-3356). A nested browser
-    // run whose caller already passed GRAPHYARD_TEST_DATABASE_URL reuses that cluster (GY-3818).
-    const existingClusterUrl = options.environment?.GRAPHYARD_TEST_DATABASE_URL;
+    // run whose caller already passed MAINWORKS_TEST_DATABASE_URL reuses that cluster (GY-3818).
+    const existingClusterUrl = options.environment?.MAINWORKS_TEST_DATABASE_URL;
     const clusterPort = sharedClusterPort(reservation.base, options.browser);
     let clusterUrl = existingClusterUrl;
     if (!clusterUrl) {
@@ -339,11 +339,11 @@ export async function runTests(options: RunOptions = {}): Promise<RunResult> {
       postgres = await startPostgres(clusterPort, undefined, scratch);
       clusterUrl = postgres.url;
     }
-    // The suite's managed checkouts live inside the tree it runs from (ignored by .graphyard/): a worker's
-    // sandbox can write nowhere else, and the default ~/.local/share/graphyard failed every checkout there (GY-498).
+    // The suite's managed checkouts live inside the tree it runs from (ignored by .mainworks/): a worker's
+    // sandbox can write nowhere else, and the default ~/.local/share/mainworks failed every checkout there (GY-498).
     // A run of the suite reads no host memory (GY-612): a host the suite itself loaded low must not
     // flip the behaviour of tests that stub no reading.
-    const dataHome = resolve(cwd, '.graphyard/test-data');
+    const dataHome = resolve(cwd, '.mainworks/test-data');
     mkdirSync(dataHome, { recursive: true });
     // GY-3290: a suite run is one heavy job of the host budget (the slot the runner itself takes
     // when a session started it). Its tests run outside any budget unless a fixture joins one — a
@@ -356,8 +356,8 @@ export async function runTests(options: RunOptions = {}): Promise<RunResult> {
       // GY-3333: the suite's host-level account records live under the test data home, never the real ~/.gy.
       [hostAccountsVariable]: join(dataHome, 'host-accounts'),
       // GY-3753: each browser run builds and serves its own bundle, removed with its scratch root.
-      ...(options.browser ? { GRAPHYARD_BROWSER_DIST: options.environment?.GRAPHYARD_BROWSER_DIST ?? join(scratch, 'browser-dist') } : {}),
-      ...((options.environment ?? process.env).GRAPHYARD_PLAYWRIGHT_NO_WEBSERVER ? { GRAPHYARD_PLAYWRIGHT_NO_WEBSERVER: (options.environment ?? process.env).GRAPHYARD_PLAYWRIGHT_NO_WEBSERVER } : {}) };
+      ...(options.browser ? { MAINWORKS_BROWSER_DIST: options.environment?.MAINWORKS_BROWSER_DIST ?? join(scratch, 'browser-dist') } : {}),
+      ...((options.environment ?? process.env).MAINWORKS_PLAYWRIGHT_NO_WEBSERVER ? { MAINWORKS_PLAYWRIGHT_NO_WEBSERVER: (options.environment ?? process.env).MAINWORKS_PLAYWRIGHT_NO_WEBSERVER } : {}) };
     const environment = isolatedTestEnvironment(options.environment ?? process.env, { ...set, COMPILED_LAUNCH_TESTS: '{}' });
     // The tail suites share this graph; compile it once per run, like the CLI entries above. A launch test is a
     // name on this line or one declared in tests/helpers/compiled-launch-tests.d/ (GY-4571): a new launch test
@@ -395,7 +395,7 @@ export async function runTests(options: RunOptions = {}): Promise<RunResult> {
   } finally {
     try { await postgres?.stop(); } finally {
       reservation.release();
-      if (keepScratch) console.error(`GRAPHYARD_KEEP_SCRATCH: kept ${scratch}`);
+      if (keepScratch) console.error(`MAINWORKS_KEEP_SCRATCH: kept ${scratch}`);
       else { stopServersUnder(scratch); await rm(scratch, { recursive: true, force: true, maxRetries: 5 }); }
       await rm(tempOwnerMarker(scratch), { force: true });
     }

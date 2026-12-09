@@ -34,7 +34,7 @@ createServer((request, response) => {
   catch { response.writeHead(500); response.end('dist/index.html is missing'); }
 }).listen(${servePort}, '127.0.0.1');
 `);
-    await writeFile(join(root, 'graphyard.json'), JSON.stringify({ e2e: { serve: { command: 'node serve-it.mjs', url: `http://127.0.0.1:${servePort}/healthz`, readySeconds: 30 } } }, null, 2));
+    await writeFile(join(root, 'mainworks.json'), JSON.stringify({ e2e: { serve: { command: 'node serve-it.mjs', url: `http://127.0.0.1:${servePort}/healthz`, readySeconds: 30 } } }, null, 2));
     await writeFile(join(root, 'build.mjs'), `import { mkdirSync, writeFileSync } from 'node:fs';
 mkdirSync('dist', { recursive: true });
 writeFileSync('dist/index.html', '<h1>dashboard-marker: built</h1>');

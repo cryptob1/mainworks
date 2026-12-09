@@ -30,6 +30,7 @@ import { stateDirectory } from './install/layout.js';
 import { remoteFallbackExit, remoteRuntimes } from './remote-session.js';
 import type { LoginHomeHandover } from './fleet.js';
 import { loginHomeRunPrefix } from './login-home.js';
+import { legacyPrefix } from '../bin/legacy-names.mjs';
 
 /** One child run: command line, cwd/env and run directory on disk; returns stdout or throws why it failed. */
 export type HeadlessExec = (command: string, args: string[], options: { cwd: string; env: Record<string, string>; timeoutMs: number; signal: AbortSignal; run: string; detached: AbortSignal; stdin?: string; transcript?: string }) => Promise<string>;
@@ -319,7 +320,7 @@ export function remoteLoginFlags(loginHome: LoginHomeHandover, kind: string | nu
     ...(conversation ? ['--conversation', conversation] : []), ...(loginHome.factory ? ['--factory', loginHome.factory] : []), ...(loginHome.homeVariable ? ['--login-home-var', loginHome.homeVariable] : []), ...(kind ? ['--login-home-kind', kind] : [])];
 }
 export function remoteSessionWords(host: string, cli: string, launch: Pick<HeadlessAccountLaunch, 'kind' | 'environment' | 'contract' | 'loginHome'> & { wrapper: readonly string[] }, localArgv: string[] | null, record: string): string[] {
-  const forwarded = Object.keys(launch.environment).filter(name => !['GRAPHYARD_TOKEN_FILE', 'GRAPHYARD_TOKEN', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'PATH'].includes(name));
+  const forwarded = Object.keys(launch.environment).filter(name => !['MAINWORKS_TOKEN_FILE', 'MAINWORKS_TOKEN', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'PATH'].includes(name));
   const loginFlags = launch.loginHome ? remoteLoginFlags(launch.loginHome, launch.kind) : [];
   return [process.execPath, cli, 'host', 'session', host, ...loginFlags,
     ...forwarded.flatMap(name => ['--env', name]), '--cli', cli, ...(launch.wrapper.length ? ['--confine', JSON.stringify(launch.wrapper)] : []), ...(localArgv ? ['--local', JSON.stringify(localArgv)] : ['--no-local']), '--record', record, '--'];
@@ -333,8 +334,8 @@ const sessionFile = 'session.json';
 const runLogName = 'log.jsonl';
 /**
  * GY-5069: the file a worker session's first Mainworks CLI request writes, so a quick exit with no call is told
- * apart. It sits in the session's own worktree, under the directory its install's layout ignores (`.graphyard` or
- * `.mainworks`): the one place a confined session can write, since its confinement binds the worktree writable and the
+ * apart. It sits in the session's own worktree, under the directory its install's layout ignores (`.mainworks`, or an
+ * older install's own name): the one place a confined session can write, since its confinement binds the worktree writable and the
  * install's state directory read-only, and where Git never shows it, a worker's `git add -A` never stages it and a build
  * machine's mirror clean never removes it.
  */
@@ -428,7 +429,9 @@ export async function startHeadlessWorker(input: HeadlessWorker): Promise<{ id: 
   const id = randomUUID(), directory = resolve(workerRunsDirectory(input.root), id);
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   // GY-5069: the mark rides to the supervisor, which hands it to the agent alone; its own startup calls carry none.
-  const env = runEnvironment(process.env, { ...launch.environment, GRAPHYARD_RUN_LOG: join(directory, runLogName), GRAPHYARD_AGENT_CLI_MARK: cliCallMark(input.directory, input.root, input.epoch), GRAPHYARD_E2E_SERVE_PORT: String(await freePort()) });
+  // GY-3584's own port rides under the former prefix as well, so a branch cut before GY-5025's rename serves on it too.
+  const servePort = String(await freePort());
+  const env = runEnvironment(process.env, { ...launch.environment, MAINWORKS_RUN_LOG: join(directory, runLogName), MAINWORKS_AGENT_CLI_MARK: cliCallMark(input.directory, input.root, input.epoch), MAINWORKS_E2E_SERVE_PORT: servePort, [`${legacyPrefix}_E2E_SERVE_PORT`]: servePort });
   const request = input.session ? input.prompt : launch.request;
   const { stdin, promptFile } = promptDelivery(launch, request, directory);
   const remoteBase = input.remote && stdin === undefined && !promptFile

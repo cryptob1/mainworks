@@ -56,7 +56,7 @@ export async function intentCommand(session: MasterSession): Promise<unknown> {
   // GY-1502: a supervised install's autonomy apply is the promotion's, behind its checks and audit.
   if (id === 'autonomy') assertPromotionRoute(master, args);
   if ((autonomySubcommands as readonly string[]).includes(id ?? '')) {
-    const runningCli = join(installationRoot, 'bin', 'graphyard.mjs');
+    const runningCli = join(installationRoot, 'bin', 'mainworks.mjs');
     const stableCli = stableCliPath(runningCli);
     const targetCli = stableCli !== runningCli && existsSync(stableCli) && resolvedLauncher(stableCli) === resolvedLauncher(runningCli) ? stableCli : runningCli;
     const result = await runAutonomyCommand(root, master, id!, args,

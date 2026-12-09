@@ -37,7 +37,7 @@ import type { Store } from '../src/store.js';
 // own boundary; the browser's own script runs for real in tests/goal-review-pages-capture.test.ts.
 
 const admin: Principal = { id: 'human-operator', role: 'admin', sessionKind: 'human' };
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
 const operatorToken = `goal-review-operator-agent-${'z'.repeat(32)}`;
 const credentials = [admin, coordinator].map(principal => ({ ...principal, token: `${principal.id}-token-${'x'.repeat(32)}` }));
 const tokenOf = (principal: Principal) => credentials.find(credential => credential.id === principal.id)!.token;
@@ -53,7 +53,7 @@ const stored = async (id: string) => (await store.pool.query('SELECT document FR
 const events = async (id: string) => (await store.pool.query('SELECT actor, kind FROM events WHERE work_id=$1 ORDER BY seq', [id])).rows as { actor: string; kind: string }[];
 /** The loop's own read of the board: the coordination view, with the loop's credential. */
 const coordination = async () => {
-  const response = await fetch(`${url}/api/work-snapshot`, { headers: { Authorization: `Bearer ${tokenOf(coordinator)}`, 'X-Graphyard-View': 'coordination' } });
+  const response = await fetch(`${url}/api/work-snapshot`, { headers: { Authorization: `Bearer ${tokenOf(coordinator)}`, 'X-Mainworks-View': 'coordination' } });
   assert.equal(response.status, 200);
   return await response.json() as { work: Work[]; now: string };
 };
@@ -132,7 +132,7 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
   const reads = () => mergeWriterReadsFixture({ serveRecord: async () => null, git: async args => { if (gitDown) throw new Error(`fatal: bad object ${args.at(-1)}`); return git(root, ...args); }, gate: { root, repository: config.repository } });
   const ports = { run, headless, select, mutate, createWork, served: () => null };
 
-  const config = loopConfig({ url, credentialFile, cliPath: '/bin/graphyard' });
+  const config = loopConfig({ url, credentialFile, cliPath: '/bin/mainworks' });
   const state = loopState(config);
   const launched: string[] = [];
   const cycle = async (served: string, wait = true) => {
@@ -214,7 +214,7 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
   assert.match(filed.description, new RegExp(`Screenshot: ${goalShotName('map', 1280)}`), 'with its screenshot');
   assert.deepEqual([filed.stage, filed.ready, filed.criteria], ['backlog', false, []], 'a draft the Lead writes criteria for');
   assert.deepEqual((await events(filed.id)).map(event => [event.actor, event.kind]), [['master-operator-agent', 'create']], 'filed as the master\'s operator-agent identity, which states its reason');
-  assert.deepEqual((await events(anchor.id)).slice(-2).map(event => [event.actor, event.kind]), [['graphyard-master', 'goal-review.recorded'], ['graphyard-master', 'goal-review.recorded']], 'the review is history on the goal, recorded as the coordinator');
+  assert.deepEqual((await events(anchor.id)).slice(-2).map(event => [event.actor, event.kind]), [['mainworks-master', 'goal-review.recorded'], ['mainworks-master', 'goal-review.recorded']], 'the review is history on the goal, recorded as the coordinator');
   // The plane files that title once while the item is open, and its refusal names the item: what a finding worded alike links.
   const twice = await api(url, operatorToken, 'work', { body: goalShortfallItem(goal, anchor, { text: finding, screenshot: goalShotName('map', 1280) }) });
   assert.deepEqual([twice.status, twice.body.code, twice.body.key, itemAlreadyFiled(new RefusedResponse('refused', twice.status, twice.body))], [409, 'duplicate-title', filed.key, { key: filed.key }]);
@@ -312,8 +312,8 @@ test(`unit:goal-review-on-live-install — the deploy that makes a goal's last i
     goalReview: (input: GoalReviewInput) => { launched.push(input.goal); return inFlight = goalReviewOnInstall(root, config, input, ports); },
     mergeWriter: reads(),
   } as unknown as Partial<import('../src/daemon/effects.js').DaemonEffects>);
-  const personal = loopState(loopConfig({ url, credentialFile, cliPath: '/bin/graphyard', forPerson: 'Vish' }));
-  await runCycle(loopConfig({ url, credentialFile, cliPath: '/bin/graphyard', forPerson: 'Vish' }), personal, loop(), () => Date.now(), undefined, line => loopLines.push(line));
+  const personal = loopState(loopConfig({ url, credentialFile, cliPath: '/bin/mainworks', forPerson: 'Vish' }));
+  await runCycle(loopConfig({ url, credentialFile, cliPath: '/bin/mainworks', forPerson: 'Vish' }), personal, loop(), () => Date.now(), undefined, line => loopLines.push(line));
   assert.deepEqual([launched.slice(9), personal.goalReview], [[], { served: null, pending: [] }], "a loop for one person's checkout launches no goal review");
 
   held.clear(); held.add('Late pages');
@@ -374,7 +374,7 @@ test(`unit:goal-review-on-live-install — GY-5455: over the loop's own open-onl
   for (const work of [older, newer]) await store.pool.query('INSERT INTO work_items(id, document) VALUES ($1,$2)', [work.id, JSON.stringify(work)]);
   /** The live loop's own read of the board: its presence named, as `master run` polls (src/cli/master/loop.ts). */
   const loopRead = async () => {
-    const response = await fetch(`${url}/api/work-snapshot`, { headers: { Authorization: `Bearer ${tokenOf(coordinator)}`, 'X-Graphyard-View': 'coordination', 'X-Graphyard-Loop-Interval': '15' } });
+    const response = await fetch(`${url}/api/work-snapshot`, { headers: { Authorization: `Bearer ${tokenOf(coordinator)}`, 'X-Mainworks-View': 'coordination', 'X-Mainworks-Loop-Interval': '15' } });
     assert.equal(response.status, 200);
     return await response.json() as { work: Work[]; now: string };
   };
@@ -391,7 +391,7 @@ test(`unit:goal-review-on-live-install — GY-5455: over the loop's own open-onl
   };
   const headless: HeadlessExec = async () => JSON.stringify({ reading: 'Every page shows the goal live', shortfalls: [] });
   const select: typeof selectAccount = async () => ({ account: { name: 'goal-review', kind: 'claude', environment: {} } as never, health: null, skipped: [], release: async () => true });
-  const config = loopConfig({ url, credentialFile, cliPath: '/bin/graphyard' }), state = loopState(config);
+  const config = loopConfig({ url, credentialFile, cliPath: '/bin/mainworks' }), state = loopState(config);
   const snapshot = await loopRead();
   assert.deepEqual(snapshot.work.filter(work => work.goal === goal).map(work => work.key), ['GY-91'], "the loop's own read holds the day's delivery, not the item merged three days ago");
   const effects = loopEffects({

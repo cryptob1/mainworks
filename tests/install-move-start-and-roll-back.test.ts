@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 // mainworks: runs on a test machine; its local-only words are text, not use.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -173,8 +174,8 @@ test('integration:install-move-start-and-roll-back — --start starts target ove
       PATH: `${sourceBin}:${basePath}`,
       FAKE_TARGET_BIN: targetBin,
       FAKE_TARGET_LOG: targetLog,
+      [legacyPrefix + "_CONFIG_HOME"]: configHome,
       MAINWORKS_CONFIG_HOME: configHome,
-      GRAPHYARD_CONFIG_HOME: configHome,
     }, () => execFileAsync(process.execPath, [launcher, 'install', 'move', '--to', 'target-host', '--plan', '--start'], { cwd: root }));
     const parsed = JSON.parse(stdout);
     assert.equal(parsed.applied, false);

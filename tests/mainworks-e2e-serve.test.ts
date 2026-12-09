@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -22,9 +23,10 @@ import { trialEnvironment } from '../src/merge-writer/trial-environment.js';
 import { remoteableTestFile } from '../src/merge-writer/remote-shards.js';
 import { freePort } from './helpers/http-server.js';
 import { api, apiOk } from './helpers/api.js';
+import { mainworksRepository } from '../src/release.js';
 
 
-// GY-2969: Mainworks's own graphyard.json declares e2e.serve, so its user-facing items can carry
+// GY-2969: Mainworks's own mainworks.json declares e2e.serve, so its user-facing items can carry
 // e2e: proofs. AC-1: the declared command serves this head's control plane and create-work-item
 // passes against it; stopping it removes its database directory. AC-2: create accepts a feature
 // carrying e2e:create-work-item under this head's policy.
@@ -34,7 +36,7 @@ const policy = checkoutRepositoryPolicy(checkout);
 
 test('unit:mainworks-repo-serves-its-head-for-e2e — the declared serve command passes core product and delivery cases, and stopping it removes its database directory', { timeout: 240_000 }, async t => {
   const serve = policy.e2e.serve;
-  assert.ok(serve, 'graphyard.json declares e2e.serve');
+  assert.ok(serve, 'mainworks.json declares e2e.serve');
   // stdout/stderr stay open while any descendant that inherited them still runs (the shell may exit first).
   const whenClosed = (stream: NodeJS.ReadableStream | null) =>
     !stream || (stream as NodeJS.ReadableStream & { closed?: boolean }).closed
@@ -44,7 +46,7 @@ test('unit:mainworks-repo-serves-its-head-for-e2e — the declared serve command
   // GY-3893: the bounded waits' timers are unref'd, so a stop that finishes early never holds the process open.
   // GY-4371: run-tests.ts isolates TMPDIR to a fresh per-run directory inside the host tmpdir, while
   // the warm Postgres template cluster lives in the outer tmpdir. Pass that root so both serves copy
-  // the warm template instead of running cold initdb + migrations, while graphyard-e2e-serve-* still
+  // the warm template instead of running cold initdb + migrations, while mainworks-e2e-serve-* still
   // lives under scratch (TMPDIR) and is removed on stop.
   const hasWarmTemplate = (dir: string) => { try { return readdirSync(dir).some(name => name.startsWith('mainworks-postgres-template-')); } catch { return false; } };
   const templateRoot = process.env.MAINWORKS_POSTGRES_TEMPLATE_ROOT
@@ -53,7 +55,7 @@ test('unit:mainworks-repo-serves-its-head-for-e2e — the declared serve command
     const scratch = await temporaryDirectory(label);
     const url = new URL(serve.url.replaceAll('{port}', String(port)));
     const child = spawn('sh', ['-c', serve.command], { cwd: checkout, detached: true, stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...trialEnvironment(process.env), TMPDIR: scratch, MAINWORKS_POSTGRES_TEMPLATE_ROOT: templateRoot, GRAPHYARD_E2E_TOKEN: token, GRAPHYARD_E2E_SERVE_PORT: String(port) } });
+      env: { ...trialEnvironment(process.env), TMPDIR: scratch, [legacyPrefix + "_POSTGRES_TEMPLATE_ROOT"]: templateRoot, MAINWORKS_E2E_TOKEN: token, MAINWORKS_E2E_SERVE_PORT: String(port) } });
     let output = '';
     child.stdout.on('data', chunk => { output += chunk; }); child.stderr.on('data', chunk => { output += chunk; });
     const descendantsGone = Promise.all([whenClosed(child.stdout), whenClosed(child.stderr)]);
@@ -89,15 +91,15 @@ test('unit:mainworks-repo-serves-its-head-for-e2e — the declared serve command
   });
   // GY-4371: capacity-limit-redispatch's command step runs its own in-process store and uses nothing
   // from the served URL, so start it beside the serves instead of waiting 3 s for them to answer;
-  // when already inside run-tests.ts (GRAPHYARD_TEST_DATABASE_URL set), invoke `node --test` directly
+  // when already inside run-tests.ts (MAINWORKS_TEST_DATABASE_URL set), invoke `node --test` directly
   // against the parent's shared Postgres cluster instead of nesting run-tests.ts -> bounded-tests.mjs.
   const sharedDbProcessRunner: ProcessRunner = (command, args, options) => runProcess(
-    process.env.GRAPHYARD_TEST_DATABASE_URL ? command.replace(/\btests\/helpers\/run-tests\.ts\b/, '--test') : command,
+    process.env.MAINWORKS_TEST_DATABASE_URL ? command.replace(/\btests\/helpers\/run-tests\.ts\b/, '--test') : command,
     args,
     {
       ...options,
-      env: process.env.GRAPHYARD_TEST_DATABASE_URL
-        ? { ...options.env, GRAPHYARD_TEST_DATABASE_URL: process.env.GRAPHYARD_TEST_DATABASE_URL, ...(process.env.GRAPHYARD_TEST_PORT ? { GRAPHYARD_TEST_PORT: process.env.GRAPHYARD_TEST_PORT } : {}) }
+      env: process.env.MAINWORKS_TEST_DATABASE_URL
+        ? { ...options.env, MAINWORKS_TEST_DATABASE_URL: process.env.MAINWORKS_TEST_DATABASE_URL, ...(process.env.MAINWORKS_TEST_PORT ? { MAINWORKS_TEST_PORT: process.env.MAINWORKS_TEST_PORT } : {}) }
         : options.env,
     },
   );
@@ -113,7 +115,7 @@ test('unit:mainworks-repo-serves-its-head-for-e2e — the declared serve command
     assert.ok(await main.answered, `${url} answered within ${serve.readySeconds}s: ${main.output().slice(-2000)}`);
     // GY-3658: this file runs the delivery-pipeline case, a real nested merge trial that a remote
     // shard's missing nested confinement fails, so the shard split must keep this file local.
-    const pinned = t.test('unit:graphyard-e2e-serve-pinned — the serve command answers on the port the run gives it, with the run\'s token, whatever holds the declared port, and this file never goes to a remote shard', async () => {
+    const pinned = t.test('unit:mainworks-e2e-serve-pinned — the serve command answers on the port the run gives it, with the run\'s token, whatever holds the declared port, and this file never goes to a remote shard', async () => {
       assert.equal(remoteableTestFile(readFileSync(new URL(import.meta.url), 'utf8')), false, 'the delivery-pipeline case keeps this file on a local shard');
       assert.notEqual(url.port, '4391', 'never the port an orphan may hold');
       const listed = await api(url.origin, token, 'scenarios');
@@ -123,18 +125,18 @@ test('unit:mainworks-repo-serves-its-head-for-e2e — the declared serve command
         assert.ok(await other.answered, `${other.url} answered within ${serve.readySeconds}s`);
         await other.stop();
       } finally { other.kill(); }
-      const seed = JSON.parse(readFileSync(join(checkout, '.graphyard', `e2e-serve-${port}.json`), 'utf8'));
+      const seed = JSON.parse(readFileSync(join(checkout, '.mainworks', `e2e-serve-${port}.json`), 'utf8'));
       const own = await api(url.origin, seed.delivery.coordinatorToken, 'scenarios');
       assert.equal(own.status, 200, 'the seed names this serve\'s delivery credentials after another serve stopped');
     });
-    const databases = readdirSync(scratch).filter(name => name.startsWith('graphyard-e2e-serve-'));
+    const databases = readdirSync(scratch).filter(name => name.startsWith('mainworks-e2e-serve-'));
     assert.equal(databases.length, 1, 'the database lives in one temporary directory under TMPDIR');
 
-    // GY-4371: create-work-item runs in a scratch root with .graphyard linked so its HTTP steps and
+    // GY-4371: create-work-item runs in a scratch root with .mainworks linked so its HTTP steps and
     // per-port seed check run against this serve without re-running the 11 checkout-local test files
     // the suite already runs (GY-4003's 9.5 s wait, GY-4008's 7.5 s among them), matching GY-4173/GY-4251.
     const caseRoot = await temporaryDirectory('e2e-serve-case-root', scratch);
-    symlinkSync(join(checkout, '.graphyard'), join(caseRoot, '.graphyard'));
+    symlinkSync(join(checkout, '.mainworks'), join(caseRoot, '.mainworks'));
     const serverCases = [capacityHttp, ...cases.slice(1)];
     const core = Promise.all([capacityCommandRun, ...serverCases.map((entry, index) => projectCaseSuite(entry.definition.id === 'create-work-item' ? caseRoot : checkout, token, {
       cases: [entry], select: () => true, withholdSecrets: true, artifactsDirectory: join(scratch, 'artifacts', String(index)),
@@ -174,23 +176,23 @@ test('unit:mainworks-repo-serves-its-head-for-e2e — the declared serve command
 
 
     await main.stop();
-    assert.deepEqual(readdirSync(scratch).filter(name => name.startsWith('graphyard-e2e-serve-')), [], 'stopping the command removes its database directory');
+    assert.deepEqual(readdirSync(scratch).filter(name => name.startsWith('mainworks-e2e-serve-')), [], 'stopping the command removes its database directory');
   } finally { main.kill(); other.kill(); }
 });
 
 let store: Store, engine: Engine;
 const operator: Principal = { id: 'operator', role: 'admin' };
 
-useTestStore('graphyard-e2e-serve', { repository: 'cryptob1/graphyard' }, ctx => {
+useTestStore('mainworks-e2e-serve', { repository: mainworksRepository }, ctx => {
   ({ store, engine } = ctx);
   engine.operatorAuthorizer = async (_db, _now, actor) => actor;
 });
 after(() => { setRepositoryPolicy(defaultRepositoryPolicy); });
 
-test('unit:mainworks-feature-with-e2e-proof-accepted — create accepts a feature for cryptob1/graphyard whose criterion carries e2e:create-work-item under this head’s policy', async () => {
+test('unit:mainworks-feature-with-e2e-proof-accepted — create accepts a feature for cryptob1/mainworks whose criterion carries e2e:create-work-item under this head’s policy', async () => {
   setRepositoryPolicy(policy);
   await defineScenario(store, operator, { id: 'create-work-item', title: 'An operator creates a work item and finds it in the work list', purpose: 'An operator creates a work item',
-    steps: ['POST /api/work', 'GET /api/work'], expected: ['the item is listed'], environment: 'any', runner: 'graphyard-e2e', testPath: 'e2e/cases/create-work-item.json' }, randomUUID());
+    steps: ['POST /api/work', 'GET /api/work'], expected: ['the item is listed'], environment: 'any', runner: 'mainworks-e2e', testPath: 'e2e/cases/create-work-item.json' }, randomUUID());
   const work = await engine.execute(operator, 'create', null, { title: 'A user-visible change', type: 'feature',
     criteria: [{ id: 'AC-1', text: 'An operator creates a work item', proofs: ['e2e:create-work-item'] }] }, randomUUID());
   assert.equal(work.type, 'feature');

@@ -5,8 +5,10 @@
 //
 //   MAINWORKS_URL=http://127.0.0.1:4311 MAINWORKS_TOKEN=... node scripts/realistic-seed-profile.mjs > e2e/realistic-seed-profile.json
 
-const base = process.env.MAINWORKS_URL ?? process.env.GRAPHYARD_URL;
-const token = process.env.MAINWORKS_TOKEN ?? process.env.GRAPHYARD_TOKEN;
+import { legacyPrefix } from '../bin/legacy-names.mjs';
+// An owner's shell may still export the former variables: read them beside the current ones.
+const base = process.env.MAINWORKS_URL ?? process.env[`${legacyPrefix}_URL`];
+const token = process.env.MAINWORKS_TOKEN ?? process.env[`${legacyPrefix}_TOKEN`];
 if (!base || !token) {
   console.error('Set MAINWORKS_URL and MAINWORKS_TOKEN to the install the seed should be shaped from');
   process.exit(2);

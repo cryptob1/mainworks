@@ -16,7 +16,7 @@ import { saveInboxFile } from './inbox.js';
 export async function bridgeTerminals(url: string, token: string, signal: AbortSignal, connected: () => void = () => {}, session?: SessionReader, root?: string, refreshMs = 1_000, openStream: typeof terminalStream = terminalStream) {
   const connect = () => {
     if (signal.aborted) return;
-    const socket = new WebSocket(`${url.replace(/^http/, 'ws')}/api/terminal-host`, ['graphyard', token]);
+    const socket = new WebSocket(`${url.replace(/^http/, 'ws')}/api/terminal-host`, ['mainworks', token]);
     const streams = new Map<string, TerminalStream>();
     const send = (value: unknown) => { if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(value)); };
     socket.onmessage = event => {

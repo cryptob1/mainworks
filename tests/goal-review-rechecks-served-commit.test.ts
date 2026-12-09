@@ -28,7 +28,7 @@ import type { Store } from '../src/store.js';
 // by the loop's own step; only the browser, the model and the serve record are stood in.
 
 const admin: Principal = { id: 'human-operator', role: 'admin', sessionKind: 'human' };
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
 const operatorToken = `goal-review-operator-agent-${'z'.repeat(32)}`;
 const credentials = [admin, coordinator].map(principal => ({ ...principal, token: `${principal.id}-token-${'x'.repeat(32)}` }));
 const tokenOf = (principal: Principal) => credentials.find(credential => credential.id === principal.id)!.token;
@@ -87,9 +87,9 @@ async function review(label: string, advance: boolean, persists: string[]) {
       return answer.body;
     },
   };
-  const config = loopConfig({ url, credentialFile, cliPath: '/bin/graphyard' });
+  const config = loopConfig({ url, credentialFile, cliPath: '/bin/mainworks' });
   const state = loopState(config);
-  const snapshot = await (await fetch(`${url}/api/work-snapshot`, { headers: { Authorization: `Bearer ${tokenOf(coordinator)}`, 'X-Graphyard-View': 'coordination' } })).json() as { work: Work[]; now: string };
+  const snapshot = await (await fetch(`${url}/api/work-snapshot`, { headers: { Authorization: `Bearer ${tokenOf(coordinator)}`, 'X-Mainworks-View': 'coordination' } })).json() as { work: Work[]; now: string };
   const effects = loopEffects({
     persist: async () => {},
     servingCommit: () => built,

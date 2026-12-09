@@ -70,7 +70,7 @@ interface CreatedWork { id: string; key: string | null; case: string }
 export interface StepLane { name: string; slots: number; run: ProcessRunner; reading?: HostReading;
   /** GY-5035: the far side kills each command at its own timeout and always answers, so the runner adds no bound that would count the wait before the command starts. */
   bounded?: true }
-/** One lane on this machine, a step slot for every four free cores (cores less the load) with per-step worker concurrency capped to share cores cleanly; GRAPHYARD_E2E_SERIAL=1 runs every step alone, as before GY-4951. */
+/** One lane on this machine, a step slot for every four free cores (cores less the load) with per-step worker concurrency capped to share cores cleanly; MAINWORKS_E2E_SERIAL=1 runs every step alone, as before GY-4951. */
 export const defaultStepLanes = (run: ProcessRunner, environment: NodeJS.ProcessEnv = process.env, cores = availableParallelism(), load = loadavg()[0] ?? 0): StepLane[] => {
   const slots = environment[serialStepsVariable] === '1' ? 1 : Math.max(1, Math.floor((cores - load) / 4));
   const perStep = Math.max(1, Math.floor(cores / slots));
@@ -108,7 +108,7 @@ export async function answerLaneRequest(directory: string, id: string, step: (co
   await writeFile(join(directory, `${id}.tmp`), JSON.stringify(ended));
   await rename(join(directory, `${id}.tmp`), join(directory, `${id}.out.json`));
 }
-export const serialStepsVariable = 'GRAPHYARD_E2E_SERIAL';
+export const serialStepsVariable = 'MAINWORKS_E2E_SERIAL';
 const orderedStep = (step: E2eStep) => step.kind !== 'command' || step.serial === true || step.slotBound === true || /\{\{/.test(step.run) || /\bTARGET_URL\b/.test(step.run);
 const commandStepFiles = (step: Extract<E2eStep, { kind: 'command' }>) => [...step.run.matchAll(/(?:tests|browser-tests)\/[\w.-]+\.(?:test|spec)\.[cm]?[jt]sx?/g)].map(match => match[0]);
 /** GY-5471: a step that names anything under browser-tests/ (a spec file, or the directory a case runs whole), Playwright or Chromium, launches a browser. */
@@ -304,7 +304,7 @@ async function attemptCase(entry: CaseFile, options: Required<Pick<RunOptions, '
   const vars: Record<string, string> = { token: options.token, run: `${options.runId}-${options.attempt}`, case: definition.id, ...Object.fromEntries(Object.entries(secrets).map(([name, value]) => [`secret:${name}`, value])) };
   const pageErrors: string[] = [];
   let browser: E2eBrowser | null = null, page: E2ePage | null = null;
-  const session = (index: number) => `graphyard-e2e-${options.runId}-${definition.id}-${options.attempt}-${index + 1}`.replace(/[^a-zA-Z0-9_.-]/g, '-').slice(0, 120);
+  const session = (index: number) => `mainworks-e2e-${options.runId}-${definition.id}-${options.attempt}-${index + 1}`.replace(/[^a-zA-Z0-9_.-]/g, '-').slice(0, 120);
   const context: CaseContext = { url: options.url, vars, timeoutMs: options.stepTimeoutMs, pollMs: options.waitPollMs ?? httpWaitPollMs, maxWaitSeconds: options.maxWaitSeconds ?? Infinity, waitUntil: options.waitUntil ?? Infinity, waitBudgetMs: options.waitBudgetMs ?? Infinity, now: options.now, sleep: options.sleep, fetcher: options.fetcher, pageErrors, secrets, created: options.created,
     general: { root: options.root, env: stepEnvironment(options.url, secrets, options.hostEnvironment, options.baselineUrl), run: options.processRunner, artifacts: options.artifactsDirectory, session, signal: options.signal, judge: options.judge },
     idempotency: index => `e2e:${definition.id}:${options.runId}:${options.attempt}:${index}`,
@@ -407,7 +407,7 @@ async function attemptCase(entry: CaseFile, options: Required<Pick<RunOptions, '
   return { executed, failingStep, steps, ...(hostFailure ? { hostFailure } : {}), ...(keepGoing && failures.length ? { failures } : {}) };
 }
 /** GY-4908: set to 1 in a run's environment, a case keeps running after a failing step. */
-export const keepGoingVariable = 'GRAPHYARD_E2E_KEEP_GOING';
+export const keepGoingVariable = 'MAINWORKS_E2E_KEEP_GOING';
 
 /** Run the selected cases sequentially against `url` and report each outcome. */
 export async function runCases(cases: readonly CaseFile[], options: RunOptions): Promise<E2eReport> {
@@ -416,7 +416,7 @@ export async function runCases(cases: readonly CaseFile[], options: RunOptions):
   const pendingCases = pendingUnder(options.pendingCases ?? [], options.policy);
   const root = options.root ?? process.cwd();
   let secretsDirectory = options.secretsDirectory;
-  const general = { root, artifactsDirectory: options.artifactsDirectory ?? join(tmpdir(), `graphyard-e2e-${runId}`), hostEnvironment: options.hostEnvironment ?? process.env, processRunner: options.processRunner ?? runProcess,
+  const general = { root, artifactsDirectory: options.artifactsDirectory ?? join(tmpdir(), `mainworks-e2e-${runId}`), hostEnvironment: options.hostEnvironment ?? process.env, processRunner: options.processRunner ?? runProcess,
     secretsDirectory: () => secretsDirectory ??= installSecretsDirectory(root) };
   let launcher: E2eLauncher | undefined = options.launcher;
   const launch = async () => launcher ??= (await import('@playwright/test')).chromium as unknown as E2eLauncher;

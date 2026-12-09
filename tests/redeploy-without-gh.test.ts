@@ -79,9 +79,9 @@ test('e2e:redeploy-without-gh — a newly verified commit reaches the control pl
   const cluster = await startPostgres();
   const admin = new pg.Client({ connectionString: cluster.url });
   await admin.connect();
-  try { await admin.query('CREATE DATABASE graphyard'); } finally { await admin.end(); }
+  try { await admin.query('CREATE DATABASE mainworks'); } finally { await admin.end(); }
   const databaseUrl = new URL(cluster.url);
-  databaseUrl.pathname = '/graphyard';
+  databaseUrl.pathname = '/mainworks';
   const store = new Store(databaseUrl.href);
   try { await store.init(); } finally { await store.close(); }
 
@@ -97,7 +97,7 @@ test('e2e:redeploy-without-gh — a newly verified commit reaches the control pl
 
   const startServer = async (commit: string) => {
     if (server && server.exitCode === null) await new Promise(resolve => { server!.once('exit', resolve); server!.kill(); });
-    const { DATABASE_URL: _d, GRAPHYARD_VERSION: _v, GRAPHYARD_BUILD_REVISION: _r, GRAPHYARD_BUILD_SHA: _s, ...host } = process.env;
+    const { DATABASE_URL: _d, MAINWORKS_VERSION: _v, MAINWORKS_BUILD_REVISION: _r, MAINWORKS_BUILD_SHA: _s, ...host } = process.env;
     server = spawn(process.execPath, ['--import', 'tsx', 'src/server.ts'], {
       cwd: repoRoot, stdio: 'ignore',
       env: {
@@ -106,9 +106,9 @@ test('e2e:redeploy-without-gh — a newly verified commit reaches the control pl
         HOST: '127.0.0.1',
         PORT: String(port),
         GITHUB_REPOSITORY: 'owner/project',
-        GRAPHYARD_VERSION: `unreleased ${commit.slice(0, 12)}`,
-        GRAPHYARD_BUILD_REVISION: commit,
-        GRAPHYARD_PRINCIPALS: JSON.stringify([{ id: 'owner-project-operator', role: 'admin', sessionKind: 'human', token: adminToken }]),
+        MAINWORKS_VERSION: `unreleased ${commit.slice(0, 12)}`,
+        MAINWORKS_BUILD_REVISION: commit,
+        MAINWORKS_PRINCIPALS: JSON.stringify([{ id: 'owner-project-operator', role: 'admin', sessionKind: 'human', token: adminToken }]),
       },
     });
     await until(async () => {

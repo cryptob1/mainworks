@@ -133,7 +133,7 @@ test('integration:gate-timeout-keeps-culprit — a revert that times out keeps i
   assert.deepEqual(yard.pushes, [revertSha], 'the gate pushed the one revert');
   assert.equal(git(yard.origin, 'rev-parse', `${revertSha}^`), newer, 'onto the newer tip');
   assert.match(git(yard.origin, 'log', '-1', '--format=%B', 'main'), new RegExp(`^Revert "Merge GY-2: change"\n\nThis reverts commit ${yard.culpritSha}\.$`));
-  assert.deepEqual(git(yard.origin, 'ls-tree', '-r', '--name-only', 'main').split('\n'), ['five.ts', 'graphyard.json', 'one.ts', 'three.ts'], 'main keeps every other landing');
+  assert.deepEqual(git(yard.origin, 'ls-tree', '-r', '--name-only', 'main').split('\n'), ['five.ts', 'mainworks.json', 'one.ts', 'three.ts'], 'main keeps every other landing');
   assert.deepEqual(yard.relands, [{ key: `gate-reland:${yard.culpritSha}`, title: 'Re-land GY-2: GY-2 change' }], "GY-2's re-land is filed once");
   assert.deepEqual(yard.ledger.map(entry => entry.item), ['GY-2'], "the revert goes on GY-2's ledger");
   const event = yard.ledger[0]?.event;

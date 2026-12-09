@@ -29,12 +29,12 @@ test('integration:isolated-trial-runtime-config — nested durable scratch exclu
   const credentials = await temporaryDirectory('credentials', trial);
   (await gitRepo({ root })).git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
   await withEnv({ HOME: home }, async () => {
-    await installedMaster('isolated-trial-runtime-config', { root, input: { url: 'https://graphyard.example', token: 'fixture-token-'.padEnd(40, 'x'), cliPath: fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url)), credentialDirectory: credentials, herdrWorkspace: 'fixture' } });
+    await installedMaster('isolated-trial-runtime-config', { root, input: { url: 'https://mainworks.example', token: 'fixture-token-'.padEnd(40, 'x'), cliPath: fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url)), credentialDirectory: credentials, herdrWorkspace: 'fixture' } });
     const environment = { HOME: home, CLAUDE_CONFIG_DIR: runtimeHome };
     assert.equal(await repositoryClaudeConfig(root, environment), ancestorSettings, 'the symlinked ancestor is the exact source of the original refusal');
     await assert.rejects(trustClaudeFolder(root, environment), error => error instanceof Error && error.message.includes(ancestorSettings));
     const config = await loadMasterConfig(root);
-    const harness = await prepareSessionHarness(root, config, { role: 'worker', kind: 'claude', profile: 'fixture', branch: 'graphyard/gy-3049-1' });
+    const harness = await prepareSessionHarness(root, config, { role: 'worker', kind: 'claude', profile: 'fixture', branch: 'mainworks/gy-3049-1' });
     assert.deepEqual(harness.args, ['--setting-sources', 'user', '--settings', harness.file]);
     const typed: string[] = [];
     const run = (_command: string, args: string[]) => {

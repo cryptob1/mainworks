@@ -48,7 +48,7 @@ const runComplete = (url: string, root: string, head: string) =>
 test('e2e:complete-preflight-saves-a-round — complete refuses a head missing its proof id within 10s without touching lease or requesting review/trial, and accepts once the title is fixed', async () => {
   const { root, head: badHead } = await preflightRepo({
     label: 'complete-preflight-e2e',
-    branch: 'graphyard/gy-1-1',
+    branch: 'mainworks/gy-1-1',
     headFiles: { 'tests/stub.test.ts': "import { test } from 'node:test';\ntest('missing the proof id', () => {});\n" },
     headMessage: 'unlabeled test',
   });

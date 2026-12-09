@@ -66,7 +66,7 @@ useTestStore('already-fixed-hold-closes', { leaseSeconds: 300, repository }, asy
   await mkdir(secrets, { recursive: true }); await writeFile(credentialFile, agentToken); await chmod(credentialFile, 0o600);
   const profile = { name: 'one', principal: 'builder', agentName: 'agent-one', mode: 'launch', kind: 'claude', credentialFile: '/srv/one.token', agentArgs: [], approvals: 'auto', environment: {} } as WorkerProfile;
   ({ url, close } = await listen(server(engine, credentials)));
-  config = loopConfig({ url, credentialFile: '/outside/c.token', cliPath: '/outside/graphyard.mjs', repository, hostId: 'h', masterAgentName: 'm',
+  config = loopConfig({ url, credentialFile: '/outside/c.token', cliPath: '/outside/mainworks.mjs', repository, hostId: 'h', masterAgentName: 'm',
     operatorAgent: { id: loopId, credentialFile }, workers: [profile], run: { masterHeartbeatMinutes: 240 } });
   await call(token(operator.id), 'POST', 'operator-agents', { id: loopId, displayName: 'Loop', capabilities: [], scope: { repositories: [repository], workItems: ['*'] }, token: agentToken, reason: 'the loop applies its decisions' });
 });
@@ -108,16 +108,16 @@ async function deliver(item: Work, sha: string) {
 test(`${proof} — on its next pass the loop closes a ready item whose blocker says main already fixes it, as superseded by the fix the blocker names; one that cannot be closed gets one note`, { timeout: 120_000 }, async () => {
   // The fix: an item a worker built and submitted, delivered on a real merge commit that reaches the base branch.
   const fix = await lifecycle(engine, operator, { type: 'bug', title: 'Known red on main: test:tests/cli-renewal-hang.test.ts', criteria: deliveredCriteria() },
-    { claim: worker, workspace: { host: 'test', path: '/tmp/already-fixed/fix', branch: 'graphyard/gy-1-1' }, submit: { pr: 1 } });
+    { claim: worker, workspace: { host: 'test', path: '/tmp/already-fixed/fix', branch: 'mainworks/gy-1-1' }, submit: { pr: 1 } });
   const base = git(checkout, 'rev-parse', 'HEAD');
-  const mergeSha = land('graphyard/gy-1-1', 'fix.txt', `Merge ${fix.key}`);
+  const mergeSha = land('mainworks/gy-1-1', 'fix.txt', `Merge ${fix.key}`);
   assert.equal((await deliver(fix, 'a'.repeat(40))).stage, 'done');
   // A commit on a side branch that never reached main.
   git(checkout, 'checkout', '-q', '-b', 'side'); writeFile(join(checkout, 'side.txt'), 'side\n'); git(checkout, 'add', '-A'); git(checkout, 'commit', '-q', '-m', 'unlanded'); git(checkout, 'checkout', '-q', 'main');
   const unlanded = git(checkout, 'rev-parse', 'side');
   // An item still in flight, which one blocker names as its fix.
   const other = await lifecycle(engine, operator, { type: 'bug', title: 'Known red on main: the second fix', criteria: deliveredCriteria() },
-    { claim: worker, workspace: { host: 'test', path: '/tmp/already-fixed/second', branch: 'graphyard/gy-2-1' }, submit: { pr: 2 } });
+    { claim: worker, workspace: { host: 'test', path: '/tmp/already-fixed/second', branch: 'mainworks/gy-2-1' }, submit: { pr: 2 } });
 
   // The state the incident left: ready items, each held by its worker's blocker.
   const byItem = await blocked('Diagnostic failure on main: test:tests/cli-renewal-hang.test.ts', key =>
@@ -190,7 +190,7 @@ test(`${proof} — on its next pass the loop closes a ready item whose blocker s
   for (const item of [undelivered, offBase, unknown]) assert.deepEqual([notes(item).length, notes(item)[0]![1].state, notes(item)[0]![1].attempts], [1, 'failed', 2], `${item.key}: still one note`);
 
   // The named fix lands: the retry that stood refused now closes the item, and its note gives way.
-  land('graphyard/gy-2-1', 'second.txt', `Merge ${other.key}`);
+  land('mainworks/gy-2-1', 'second.txt', `Merge ${other.key}`);
   assert.equal((await deliver(other, 'd'.repeat(40))).stage, 'done');
   await cycle();
   const late = await reload(undelivered.id);
@@ -206,8 +206,8 @@ test(`${proof} — while the control plane cannot judge the fix the item is note
     if (open.stage !== 'done' && alreadyFixedClosure(open.blocker ?? '', open.key)) await call(token(operator.id), 'POST', `work/${open.id}/close`, { kind: 'obsolete', reason: 'Closed by hand: the fix it names never landed' });
   const { cycle, notes, posted } = world();
   const fix = await lifecycle(engine, operator, { type: 'bug', title: 'Known red on main: a fix the control plane cannot vouch for yet', criteria: deliveredCriteria() },
-    { claim: worker, workspace: { host: 'test', path: '/tmp/already-fixed/third', branch: 'graphyard/gy-3-1' }, submit: { pr: 3 } });
-  const mergeSha = land('graphyard/gy-3-1', 'third.txt', `Merge ${fix.key}`);
+    { claim: worker, workspace: { host: 'test', path: '/tmp/already-fixed/third', branch: 'mainworks/gy-3-1' }, submit: { pr: 3 } });
+  const mergeSha = land('mainworks/gy-3-1', 'third.txt', `Merge ${fix.key}`);
   assert.equal((await deliver(fix, 'f'.repeat(40))).stage, 'done');
   const item = await blocked('Diagnostic failure on main: the control plane has no checkout', () => `Already fixed on main in merge ${mergeSha}.`);
   // Without a checkout the control plane cannot verify the commit is on the base branch, so it answers 503.

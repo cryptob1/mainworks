@@ -1,3 +1,4 @@
+import { legacyPrefix } from "../bin/legacy-names.mjs";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -39,13 +40,13 @@ test('unit:heavy-slot-test-isolation-pinned — importing loop-fixture.ts clears
     import { loopConfig } from ${JSON.stringify(helper)};
     test('isolated on import', () => {
       loopConfig();
-      assert.equal(process.env.GRAPHYARD_VERIFICATION_SLOTS_DIR, undefined);
       assert.equal(process.env.MAINWORKS_VERIFICATION_SLOTS_DIR, undefined);
+      assert.equal(process.env.${legacyPrefix}_VERIFICATION_SLOTS_DIR, undefined);
     });
   `);
   const testOut = execFileSync(process.execPath, ['--import', 'tsx', '--test', testScript], {
     cwd: root,
-    env: { ...baseEnv, GRAPHYARD_VERIFICATION_SLOTS_DIR: join(dir, 'host-slots'), MAINWORKS_VERIFICATION_SLOTS_DIR: join(dir, 'host-slots') },
+    env: { ...baseEnv, MAINWORKS_VERIFICATION_SLOTS_DIR: join(dir, 'host-slots'), [legacyPrefix + "_VERIFICATION_SLOTS_DIR"]: join(dir, 'host-slots') },
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
   });

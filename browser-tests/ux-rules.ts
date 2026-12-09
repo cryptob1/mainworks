@@ -55,7 +55,7 @@ export async function open(page: Page, phase: 'static' | 'empty' | 'setup', widt
     const url = new URL(route.request().url());
     return route.fulfill({ json: demoAnswer(state, url.pathname.slice('/api/'.length), url.searchParams) });
   });
-  await page.addInitScript(() => { localStorage.setItem('graphyard.theme', 'daylight'); localStorage.setItem('graphyard-token', 'demo-token'); });
+  await page.addInitScript(() => { localStorage.setItem('mainworks.theme', 'daylight'); localStorage.setItem('mainworks-token', 'demo-token'); });
   await page.goto('/#home');
 }
 

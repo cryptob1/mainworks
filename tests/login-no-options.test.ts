@@ -11,7 +11,7 @@ import { gitRepo } from './helpers/git-repo.js';
 import { listen } from './helpers/http-server.js';
 import { patchEnv } from './helpers/env.js';
 
-// GY-2171: `mainworks login` with no options and no GRAPHYARD_TOKEN_FILE finds the operator credential
+// GY-2171: `mainworks login` with no options and no MAINWORKS_TOKEN_FILE finds the operator credential
 // the install recorded under the config home, and the human session its link opens lasts until 180 days unused.
 
 // Mints a link with no credential named, against a stub server, and returns the credential it sent and what it printed.
@@ -22,18 +22,18 @@ async function loginWithNoOptions(root: string, configHome: string, command = lo
     response.setHeader('Content-Type', 'application/json');
     response.end(request.url === '/api/sign-in-links' ? JSON.stringify({ code: 'one-time-code-0123456789', principal: 'acme-widget-operator', expiresAt: '2026-10-19T00:10:00Z' }) : '{}');
   });
-  const restoreEnv = patchEnv({ GRAPHYARD_TOKEN: undefined, GRAPHYARD_TOKEN_FILE: undefined, ...env, GRAPHYARD_URL: serverUrl, GRAPHYARD_CONFIG_HOME: configHome, GRAPHYARD_REPOSITORY_ROOT: root });
+  const restoreEnv = patchEnv({ MAINWORKS_TOKEN: undefined, MAINWORKS_TOKEN_FILE: undefined, ...env, MAINWORKS_URL: serverUrl, MAINWORKS_CONFIG_HOME: configHome, MAINWORKS_REPOSITORY_ROOT: root });
   try {
     const printed: any[] = [];
     const context = await createContext('login', undefined, [], false);
     await command.run({ ...context, print: value => printed.push(value) }, undefined);
-    return { seen, printed: printed[0], base: process.env.GRAPHYARD_URL! };
+    return { seen, printed: printed[0], base: process.env.MAINWORKS_URL! };
   } finally { restoreEnv(); await close(); } }
 
 async function checkout(upJson?: object) {
   const root = await temporaryDirectory('login-repo');
   (await gitRepo({ root })).git('remote', 'add', 'origin', 'https://github.com/acme/widget.git');
-  if (upJson) { await mkdir(join(root, '.graphyard')); await writeFile(join(root, '.graphyard/up.json'), JSON.stringify(upJson)); }
+  if (upJson) { await mkdir(join(root, '.mainworks')); await writeFile(join(root, '.mainworks/up.json'), JSON.stringify(upJson)); }
   return root;
 }
 
@@ -51,9 +51,9 @@ test('unit:login-no-options mainworks login with no options signs in with the in
   assert.equal(printed.signIn, 'http://host.tailnet.ts.net:4310/#sign-in=one-time-code-0123456789');
 });
 
-// A self-contained host (src/install/host.ts) writes the tokens to /home/graphyard/.config/graphyard/<install>/tokens/
-// and no install.json, and its environment sets GRAPHYARD_CONFIG_HOME to <install> itself.
-for (const [layout, configHomeOf] of [['GRAPHYARD_CONFIG_HOME at <install>', (home: string) => join(home, 'acme-widget')], ['the default config home', (home: string) => home]] as const) {
+// A self-contained host (src/install/host.ts) writes the tokens to /home/mainworks/.config/mainworks/<install>/tokens/
+// and no install.json, and its environment sets MAINWORKS_CONFIG_HOME to <install> itself.
+for (const [layout, configHomeOf] of [['MAINWORKS_CONFIG_HOME at <install>', (home: string) => join(home, 'acme-widget')], ['the default config home', (home: string) => home]] as const) {
   test(`unit:login-no-options on a self-contained host (${layout}) mainworks login finds the operator credential the host install wrote`, async () => {
     const root = await checkout(), home = await temporaryDirectory('login-host-config');
     const token = 'host-operator-credential-0123456789abcdef';
@@ -95,7 +95,7 @@ test('unit:signin-session-renews-on-use — a session used within 180 days stays
 test('unit:open-command — mainworks open opens the one-time link in the default browser, and prints it when no opener runs', async () => {
   const root = await checkout(), home = await temporaryDirectory('open-config'), bin = await temporaryDirectory('open-bin'), seen = join(bin, 'opened');
   for (const opener of ['xdg-open', 'open']) { await writeFile(join(bin, opener), `#!/bin/sh\nprintf '%s' "$1" > '${seen}'\n`); await chmod(join(bin, opener), 0o755); }
-  const env = { GRAPHYARD_TOKEN: 'operator-admin-credential-0123456789abcdef' };
+  const env = { MAINWORKS_TOKEN: 'operator-admin-credential-0123456789abcdef' };
   const opened = await loginWithNoOptions(root, home, openCommand, { ...env, PATH: bin });
   assert.deepEqual(opened.printed, { opened: true, principal: 'acme-widget-operator' });
   let url = '';

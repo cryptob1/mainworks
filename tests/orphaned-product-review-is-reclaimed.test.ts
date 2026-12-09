@@ -26,7 +26,7 @@ function inReview(host: string, agentName: string | null): Work {
   const review = base.autoDispatch!.review!;
   const product = { ...review, id: productId, kind: 'product' as const, reason: 'product review is required before this user-facing feature merges' };
   const startedAt = new Date(Date.now() - 30 * 60_000).toISOString();
-  const handle = { id: productId, kind: 'review', principal: 'graphyard-master', epoch: null, runtime: 'claude', host, workspace: 'wC', tab: null, pane: null,
+  const handle = { id: productId, kind: 'review', principal: 'mainworks-master', epoch: null, runtime: 'claude', host, workspace: 'wC', tab: null, pane: null,
     agentName, role: 'review:product', head: product.sha, attach: null, transcript: null, subject: `${base.key}: product review ${product.sha.slice(0, 12)}`,
     startedAt, updatedAt: startedAt, endedAt: null, state: 'running', outcome: null, launch: 'launch-before-restart', ...(agentName ? { observed: 'working', observedAt: startedAt } : {}), missedReports: 0 } as SessionHandle;
   return { ...base, autoDispatch: { ...base.autoDispatch!, review: null, product }, sessions: [handle] } as Work;

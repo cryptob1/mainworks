@@ -86,7 +86,7 @@ const fx = useProductReviewFixture('reviewer-ignores-provider', {
   headFiles: { 'feature.ts': 'export const flag = "held";\n' },
   browserTool: false,
   registry: false,
-  worktreeRoot: 'graphyard',
+  worktreeRoot: 'mainworks',
   file: 'feature.ts',
   fileStatus: 'added',
   async afterSetup(fx) {

@@ -50,7 +50,7 @@ test('e2e:create-work-item — lead status workerVerifications names the machine
   await gitRepo({ root: coordinator, files: { 'a.ts': 'export const a = 1;\n' } });
   git(coordinator, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
   let work = await lifecycle(engine, operator, { type: 'bug', title: 'Check run host', criteria: [{ id: 'AC-1', text: 'Runs', proofs: ['e2e:create-work-item'] }] }, { claim: worker });
-  const branch = `graphyard/${work.key.toLowerCase()}-1`, repository = join(root, 'worker');
+  const branch = `mainworks/${work.key.toLowerCase()}-1`, repository = join(root, 'worker');
   git(coordinator, 'worktree', 'add', '-qb', branch, repository);
   const head = git(repository, 'rev-parse', 'HEAD');
   work = await engine.execute(worker, 'workspace', work.id, { epoch: 1, host: 'vishrog', path: repository, branch }, randomUUID()) as Work;

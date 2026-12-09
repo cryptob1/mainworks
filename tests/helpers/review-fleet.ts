@@ -21,7 +21,7 @@ import { workFixture } from './work-fixture.js';
 // The automatic-review fleet (GY-1072): a master over a stubbed Herdr, and
 // review requests for it, shared by tests/automatic-review-concurrency.test.ts and the soak.
 
-const launcher = fileURLToPath(new URL('../../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../../bin/mainworks.mjs', import.meta.url));
 const sha40 = (label: string) => label.replace(/[^a-f0-9]/g, '0').padEnd(40, 'f').slice(0, 40);
 const B = sha40('b1');
 const at = '2026-10-01T10:00:00.000Z';
@@ -30,7 +30,7 @@ export const requestId = (n: number) => createHash('sha256').update(`gy-1072-rev
 /** A submitted, observed candidate for item N (its HEAD-th head) with an open review request under a fixed id. */
 export function requested(n: number, head = 1): Work {
   const now = new Date();
-  const candidate = { sha: sha40(head === 1 ? `a${n}` : `a${n}e${head}`), baseSha: B, pr: 500 + n, branch: `graphyard/gy-${500 + n}-1`, author: 'implementer' };
+  const candidate = { sha: sha40(head === 1 ? `a${n}` : `a${n}e${head}`), baseSha: B, pr: 500 + n, branch: `mainworks/gy-${500 + n}-1`, author: 'implementer' };
   const item = workFixture({ id: `work-${500 + n}`, key: `GY-${500 + n}`, title: `Item ${n}`, priority: 0, criteria: [{ id: 'AC-1', text: 'Unit', proofs: ['unit:review'] }],
     policy: { checks: ['test', 'typecheck'], review: true, reviewProvider: 'github' }, stage: 'review', revision: 7, createdAt: at, updatedAt: at, stageEnteredAt: at, epoch: 1, workspaces: [{ host: 'h', path: `/w/gy-${500 + n}`, branch: candidate.branch, epoch: 1, owner: 'implementer' }], candidate, submission: { epoch: 1, pr: candidate.pr },
     observation: observationFixture(candidate, { files: ['src/server/routes/a.ts'], scopeFiles: [{ path: 'src/server/routes/a.ts', status: 'modified', sha: sha40('s'), additions: 1, deletions: 1, binary: false }] }), gates: [{ name: 'ready', passed: true, reasons: [] }, { name: 'build', passed: true, reasons: [] }, { name: 'review', passed: false, reasons: ['Independent approval of the current commit is required'] }] } as never);
@@ -51,14 +51,14 @@ export async function fleet(reviewer: Record<string, unknown>, automatic: string
   const { root, git } = await gitRepo({ label: 'auto-review' }), credentialDirectory = await temporaryDirectory('auto-review-credentials');
   git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
   const coordinatorStatus = async () => new Response(JSON.stringify({ actor: { id: 'master', role: 'coordinator' }, repository: 'owner/project', baseBranch: 'main', githubAppId: 1234 }));
-  // A fresh checkout of the head (the private verification trial) has no .graphyard directory yet.
-  await mkdir(join(process.cwd(), '.graphyard'), { recursive: true });
-  await setupMaster(root, { url: 'https://graphyard.example', token: 'coordinator-token-'.padEnd(40, 'x'), cliPath: launcher, credentialDirectory, herdrWorkspace: 'wC', run: { worktreeRoot: await temporaryDirectory('review-checkouts', join(process.cwd(), '.graphyard')) } }, coordinatorStatus as typeof fetch);
+  // A fresh checkout of the head (the private verification trial) has no .mainworks directory yet.
+  await mkdir(join(process.cwd(), '.mainworks'), { recursive: true });
+  await setupMaster(root, { url: 'https://mainworks.example', token: 'coordinator-token-'.padEnd(40, 'x'), cliPath: launcher, credentialDirectory, herdrWorkspace: 'wC', run: { worktreeRoot: await temporaryDirectory('review-checkouts', join(process.cwd(), '.mainworks')) } }, coordinatorStatus as typeof fetch);
   // Fake runtime launches must not load the host's project-level Claude settings.
   await saveReviewerProfile(root, { agentArgs: ['--setting-sources', 'user'], ...reviewer });
   await saveReviewerProfile(root, { name: 'spare-reviewer', agentName: 'review-spare', kind: 'claude' });
   if (automatic) {
-    const file = join(root, '.graphyard/master.json');
+    const file = join(root, '.mainworks/master.json');
     const current = JSON.parse(await readFile(file, 'utf8'));
     current.run.reviewerProfile = automatic;
     await writeFile(file, JSON.stringify(current, null, 2), { mode: 0o600 });

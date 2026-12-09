@@ -282,7 +282,7 @@ export async function recordPlaneLiveness(engine: Engine, at?: Date, options: { 
     }
     if (at.getTime() > previous.getTime()) {
       if (at.getTime() - previous.getTime() > planeStallMs)
-        await record(db, null, 'graphyard', 'plane.stall', { details: { from: previous.toISOString(), to: at.toISOString() } });
+        await record(db, null, 'mainworks', 'plane.stall', { details: { from: previous.toISOString(), to: at.toISOString() } });
       await db.query('UPDATE plane_liveness SET tick_at = $1 WHERE id = true', [at]);
     }
     await db.query('COMMIT');

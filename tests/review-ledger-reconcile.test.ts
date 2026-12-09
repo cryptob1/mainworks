@@ -30,7 +30,7 @@ const H = sha40('a1'), H2 = sha40('a2'), B = sha40('b1');
 const registerLaunch = async () => ({ launch: 'fixture-launch' });
 /** GY-3030: the registry is the only authority for a reviewer's slot; each launch takes one from a fresh in-memory registry. */
 const fleet = () => registryFixture(hostname(), ['claude'], ['reviewer']).probe;
-const verdict = (state = 'APPROVED') => ({ state, reviewer: 'graphyard-reviewer[bot]', reviewId: 77, submittedAt: new Date().toISOString() });
+const verdict = (state = 'APPROVED') => ({ state, reviewer: 'mainworks-reviewer[bot]', reviewId: 77, submittedAt: new Date().toISOString() });
 
 const boundMaster = () => setupReviewMaster('review-ledger', {
   herdrWorkspace: 'wE',
@@ -38,13 +38,13 @@ const boundMaster = () => setupReviewMaster('review-ledger', {
 });
 
 function work(overrides: Partial<Work> = {}): Work {
-  const candidate = { sha: H, baseSha: B, pr: 64, branch: 'graphyard/gy-64-1', author: 'implementer' };
+  const candidate = { sha: H, baseSha: B, pr: 64, branch: 'mainworks/gy-64-1', author: 'implementer' };
   return workFixture({ id: 'work-64', key: 'GY-64', title: 'Reviewer ledger', priority: 0,
     criteria: [{ id: 'AC-1', text: 'Review', proofs: ['integration:review-ledger-reconcile'] }], policy: { checks: ['test'], review: true, reviewProvider: 'github' },
     stage: 'review', revision: 7, epoch: 1, candidate, submission: { epoch: 1, pr: 64 }, observation: observationFixture(candidate), gates: [{ name: 'ready', passed: true, reasons: [] }, { name: 'build', passed: true, reasons: [] }, { name: 'review', passed: false, reasons: ['Independent approval of the current commit is required'] }], ...overrides });
 }
 const moved = () => {
-  const candidate = { sha: H2, baseSha: B, pr: 64, branch: 'graphyard/gy-64-1', author: 'implementer' };
+  const candidate = { sha: H2, baseSha: B, pr: 64, branch: 'mainworks/gy-64-1', author: 'implementer' };
   return work({ candidate, observation: observationFixture(candidate) });
 };
 /** A Herdr run stub: the tab create names pane-review, pane list reports the panes gone. */
@@ -129,7 +129,7 @@ test('integration:review-ledger-reconcile — a session that stops before postin
 
 test('integration:reviewer-posts-autonomously — the launch grants the post as part of the role in settings and prompt, and the dispatch loop itself retries a session that ends without posting', async () => {
   // Settings: the role allows its one verdict through review post (GY-1492), and denies a raw review call.
-  const input = { cliPath: launcher, repository: 'owner/project', baseBranch: 'main', credentialHome: '/home/x/.config/graphyard', credentialDirectories: ['/home/x/.config/graphyard/masters'] };
+  const input = { cliPath: launcher, repository: 'owner/project', baseBranch: 'main', credentialHome: '/home/x/.config/mainworks', credentialDirectories: ['/home/x/.config/mainworks/masters'] };
   const reviewer = sessionHarnessPlan({ ...input, role: 'reviewer', kind: 'claude', pr: 64 });
   const post = `node ${launcher} review post --event APPROVE --body judged`;
   assert.ok(reviewer.allow.some(entry => entry.rule === `Bash(node ${launcher} review post:*)`));
@@ -140,7 +140,7 @@ test('integration:reviewer-posts-autonomously — the launch grants the post as 
   });
   assert.equal(denied(post), false, 'nothing in the reviewer rules blocks the verdict it was launched to post');
   // Prompt: posting is granted, never a permission to request.
-  const binding = { key: 'GY-64', pr: 64, sha: H, baseSha: B, policyRevision: 1, author: 'implementer', branch: 'graphyard/gy-64-1' };
+  const binding = { key: 'GY-64', pr: 64, sha: H, baseSha: B, policyRevision: 1, author: 'implementer', branch: 'mainworks/gy-64-1' };
   const prompt = reviewPrompt({ repository: 'owner/project' } as MasterConfig, binding);
   assert.match(prompt, /Posting that review is granted to this session's role, not a permission to request/);
   assert.match(prompt, /without asking for confirmation/);

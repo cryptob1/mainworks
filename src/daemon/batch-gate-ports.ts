@@ -190,7 +190,7 @@ export function batchGatePorts(reads: MergeWriterReads & { git: NonNullable<Merg
   const countNonBlankLines = (commit: string, directory: string) => git(['grep', '-I', '-c', '[^[:space:]]', commit, '--', directory]).then(
     out => lines(out).reduce((total, line) => total + (Number(line.slice(line.lastIndexOf(':') + 1)) || 0), 0),
     error => { if ((error as { status?: unknown })?.status === 1) return 0; throw error; });
-  // GY-3199: only the install gating Mainworks itself publishes refs/graphyard/verified; GY-5364: any repository with delivery.integrationBranch fast-forwards its base branch on every verified commit.
+  // GY-3199: only the install gating Mainworks itself publishes refs/mainworks/verified; GY-5364: any repository with delivery.integrationBranch fast-forwards its base branch on every verified commit.
   const pushVerified = reads.gate?.repository.toLowerCase() === mainworksRepository && reads.pushVerified ? reads.pushVerified : null;
   const fastForwardBase = reads.fastForwardBase ?? null;
   const publish = fastForwardBase || pushVerified

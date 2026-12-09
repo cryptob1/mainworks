@@ -8,8 +8,8 @@ import { withEnv } from './helpers/env.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 const sampleDockerfile = (trialToolVersion: string, serverCmd = 'node dist/server.mjs') => `
-ARG GRAPHYARD_VERSION=0.0.0-dev
-ARG GRAPHYARD_BUILD_REVISION=unknown
+ARG MAINWORKS_VERSION=0.0.0-dev
+ARG MAINWORKS_BUILD_REVISION=unknown
 
 FROM node:24-bookworm-slim AS deps
 WORKDIR /app
@@ -24,8 +24,8 @@ FROM node:24-trixie-slim@sha256:${'a'.repeat(64)} AS trial
 RUN --mount=from=deps,source=/app/node_modules,target=/opt/browser-dependencies/node_modules echo browsers
 RUN npm install --global @openai/codex@${trialToolVersion}
 COPY benchmarks/hard-math/oracle/requirements.txt /opt/hard-math-requirements.txt
-ARG GRAPHYARD_BUILD_SHA=
-LABEL org.opencontainers.image.revision="\${GRAPHYARD_BUILD_SHA}"
+ARG MAINWORKS_BUILD_SHA=
+LABEL org.opencontainers.image.revision="\${MAINWORKS_BUILD_SHA}"
 USER node
 
 FROM node:24-bookworm-slim

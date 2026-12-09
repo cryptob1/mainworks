@@ -69,7 +69,7 @@ export type ReviewLedger = z.infer<typeof reviewLedgerSchema>;
 export const sessionLedgerRetention = 50;
 export const terminalSessionStates = ['completed', 'failed', 'cancelled', 'expired'] as const;
 export interface SessionLedgerSpec { name: string; path: string; role: 'reviewer' | 'producer'; idleGraceMs: number }
-export const reviewLedgerSpec: SessionLedgerSpec = { name: 'review ledger', path: '.graphyard/reviews.json', role: 'reviewer', idleGraceMs: 5 * 60_000 };
+export const reviewLedgerSpec: SessionLedgerSpec = { name: 'review ledger', path: '.mainworks/reviews.json', role: 'reviewer', idleGraceMs: 5 * 60_000 };
 type LedgerRecord = { state: string; requestedAt: string; closedAt?: string; requestId?: string; requestClosedAt?: string; headReleasedAt?: string; key?: string; sha?: string; verdict?: unknown };
 const live = (record: LedgerRecord) => !(terminalSessionStates as readonly string[]).includes(record.state);
 

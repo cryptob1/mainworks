@@ -53,7 +53,7 @@ const revised = [
 /** An item claimed by the worker with its workspace registered and a head committed on the branch. */
 async function leased(n: number) {
   let work = await lifecycle(engine, operator, { type: 'chore', title: `Requirements while leased ${n}`, criteria: initial }, { claim: worker });
-  const branch = `graphyard/gy-${n}-${work.lease!.epoch}`;
+  const branch = `mainworks/gy-${n}-${work.lease!.epoch}`;
   const workspace = join(fixtureRoot, `${n}`);
   git(checkout, 'worktree', 'add', '-q', '-b', branch, workspace);
   await commit(workspace, 'src/change.ts', `export const change = ${n};\n`, 'change');
@@ -100,7 +100,7 @@ test('integration:requirements-while-leased — a sync that names a superseded r
   await assert.rejects(engine.execute(worker, 'heartbeat', work.id, { epoch, syncedPolicyRevision: 2 }, id()), /Policy revision changed; the sync named 2, GY-\d+ is at 3/);
   // The lease lapses; the next claim starts under the current criteria with nothing to sync, and its submission is accepted.
   await store.pool.query(`UPDATE work_items SET document=jsonb_set(document, '{lease,expiresAt}', to_jsonb($2::text)) WHERE id=$1`, [work.id, new Date(Date.now() - 1000).toISOString()]);
-  const branch = `graphyard/gy-2-${epoch + 1}`;
+  const branch = `mainworks/gy-2-${epoch + 1}`;
   const workspace = join(fixtureRoot, '2b');
   git(checkout, 'worktree', 'add', '-q', '-b', branch, workspace);
   const next = await commit(workspace, 'src/next.ts', 'export const next = true;\n', 'the reclaimed attempt');
@@ -124,17 +124,17 @@ test('unit:requirements-while-leased — sync acknowledges a queued revision wit
   const calls: { path: string; body: unknown }[] = [];
   try {
     const { root: clone } = await gitRepo({ root: join(root, 'clone'), files: { 'README.md': '# Fixture\n' }, origin: true });
-    git(clone, 'checkout', '-q', '-b', 'graphyard/gy-9-1');
+    git(clone, 'checkout', '-q', '-b', 'mainworks/gy-9-1');
     await commit(clone, 'src/x.ts', 'export const x = 1;\n', 'work');
     const work = workFixture({ id: 'id-9', key: 'GY-9', policyRevision: 4, criteria: revised,
       unsyncedRevision: { policyRevision: 4, at: new Date().toISOString(), by: operator.id, changed: ['AC-2 added: A criterion the revision adds'] },
-      workspaces: [{ epoch: 1, branch: 'graphyard/gy-9-1', host: 'h', path: clone, owner: worker.id }] });
+      workspaces: [{ epoch: 1, branch: 'mainworks/gy-9-1', host: 'h', path: clone, owner: worker.id }] });
     const printed: any[] = [];
     process.chdir(clone);
     await syncWork({ api: async (path: string, body?: unknown) => {
       if (path === 'status') return { baseBranch: 'main', mergeWriter: { merger: 'control-plane' } };
       calls.push({ path, body }); return {};
-    }, print: (value: unknown) => printed.push(value), base: 'http://graphyard.test', args: [] } as unknown as CliContext, work);
+    }, print: (value: unknown) => printed.push(value), base: 'http://mainworks.test', args: [] } as unknown as CliContext, work);
     assert.deepEqual(calls, [{ path: 'work/id-9/heartbeat', body: { epoch: 1, syncedPolicyRevision: 4 } }], 'the merge done, sync acknowledges the revision under the workspace epoch');
     assert.deepEqual(printed[0].requirements, { policyRevision: 4, changed: ['AC-2 added: A criterion the revision adds'], criteria: revised });
     assert.match(printed[0].next, /complete GY-9 EPOCH --head/);

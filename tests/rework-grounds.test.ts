@@ -13,7 +13,7 @@ import { workFixture } from './helpers/work-fixture.js';
 const head = 'a'.repeat(40), base = 'b'.repeat(40), at = '2026-09-24T06:00:00.000Z';
 
 function item(reviews: { state: string; reviewer: string; submittedAt?: string }[]): Work {
-  const candidate = { sha: head, baseSha: base, pr: 154, branch: 'graphyard/gy-163-1', author: 'worker' };
+  const candidate = { sha: head, baseSha: base, pr: 154, branch: 'mainworks/gy-163-1', author: 'worker' };
   return workFixture({
     id: 'gy-163', key: 'GY-163', title: 'Held fixes', type: 'bug', priority: 0, criteria: [{ id: 'AC-1', text: 'Specified work', proofs: ['e2e:fixture'] }],
     stage: 'review', revision: 4, policyRevision: 2, createdAt: at, updatedAt: at, stageEnteredAt: at, epoch: 2, candidate, submission: { epoch: 2, pr: 154 }, gates: [],
@@ -27,8 +27,8 @@ test('unit:rework-waits-for-review-and-keys-its-grounds — an unreviewed head i
   // Not yet reviewed: no rework is asked for.
   assert.equal(decide(item([])), null, 'rework before the head is reviewed is premature');
   // The reviewer requests changes on that head: a rework keyed on the verdict, not the head alone.
-  const verdict = decide(item([{ state: 'CHANGES_REQUESTED', reviewer: 'graphyard-reviewer[bot]' }]));
-  assert.equal(verdict?.binding, `${head}:verdict:graphyard-reviewer[bot]`);
+  const verdict = decide(item([{ state: 'CHANGES_REQUESTED', reviewer: 'mainworks-reviewer[bot]' }]));
+  assert.equal(verdict?.binding, `${head}:verdict:mainworks-reviewer[bot]`);
   // An approved head owes no rework.
-  assert.equal(decide(item([{ state: 'APPROVED', reviewer: 'graphyard-reviewer[bot]' }])), null);
+  assert.equal(decide(item([{ state: 'APPROVED', reviewer: 'mainworks-reviewer[bot]' }])), null);
 });

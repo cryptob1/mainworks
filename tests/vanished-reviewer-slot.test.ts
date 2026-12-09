@@ -22,7 +22,7 @@ import { registryFixture } from './helpers/registry-fixture.js';
 /** The item as the control plane serves it once the first launch registered its review session. */
 function withReviewHandle(item: Work, host: string, pane: string, agentName: string, startedAt: string): Work {
   const review = item.autoDispatch!.review!;
-  return { ...item, sessions: [{ id: review.id, kind: 'review', principal: 'graphyard-reviewer[bot]', epoch: null, runtime: 'claude', host, workspace: 'wC', tab: null, pane,
+  return { ...item, sessions: [{ id: review.id, kind: 'review', principal: 'mainworks-reviewer[bot]', epoch: null, runtime: 'claude', host, workspace: 'wC', tab: null, pane,
     agentName, role: 'review', head: review.sha, attach: null, transcript: null, subject: `${item.key} review`,
     startedAt, updatedAt: startedAt, endedAt: null, state: 'running', outcome: null, observed: 'working', observedAt: startedAt, missedReports: 0 }] } as Work;
 }
@@ -30,7 +30,7 @@ function withReviewHandle(item: Work, host: string, pane: string, agentName: str
 async function launchedOnce() {
   const host = await fleet({ name: 'claude-reviewer', agentName: 'claude-reviewer', kind: 'claude', concurrency: 1 }, 'claude-reviewer');
   // The fleet's spare profile is removed: the automatic profile's one session is the role's only slot.
-  const file = join(host.root, '.graphyard/master.json'), stored = JSON.parse(await readFile(file, 'utf8'));
+  const file = join(host.root, '.mainworks/master.json'), stored = JSON.parse(await readFile(file, 'utf8'));
   stored.reviewers = stored.reviewers.filter((profile: { name: string }) => profile.name === 'claude-reviewer');
   await writeFile(file, JSON.stringify(stored, null, 2), { mode: 0o600 });
   const config = await loadMasterConfig(host.root);

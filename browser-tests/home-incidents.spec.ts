@@ -50,7 +50,7 @@ async function homeAt(page: Page, width: number) {
 
 test('e2e:home-incidents — the status line and both incident cards at 1280 and 390 px', async ({ page }) => {
   test.setTimeout(120_000);
-  const work = [merged('GY-1', 'Earlier change', at(hour)), item('GY-2', 'Rows are one line', { lease: { owner: 'graphyard-claude-1', epoch: 1, expiresAt: at(-hour) } })];
+  const work = [merged('GY-1', 'Earlier change', at(hour)), item('GY-2', 'Rows are one line', { lease: { owner: 'mainworks-claude-1', epoch: 1, expiresAt: at(-hour) } })];
   await page.clock.setFixedTime(NOW);
   await page.setViewportSize({ width: 1280, height: 900 });
   await openSignedIn(page, { work, now: NOW_ISO, status: { ...status, now: NOW_ISO } });

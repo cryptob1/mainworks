@@ -25,8 +25,8 @@ import { workFixture } from './helpers/work-fixture.js';
 // another account. The agent here is a real child process: a stub `claude` binary that exits 1 with
 // Claude Code's not-logged-in message on one account's home and answers on the other's.
 
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
 const coordinatorToken = `${coordinator.id}-token-${'x'.repeat(32)}`;
 const reviewer = 'review-claude-1', message = 'Not logged in · Please run /login';
 const now = () => new Date().toISOString();
@@ -47,8 +47,8 @@ useTestStore('unauthenticated-account', { credentials: [{ ...coordinator, token:
   git('add', 'feature.ts'); git('commit', '-qm', 'head');
   head = git('rev-parse', 'HEAD');
   git('checkout', '-q', base);
-  await mkdir(join(process.cwd(), '.graphyard'), { recursive: true });
-  await setupMaster(root, { url, token: coordinatorToken, cliPath: launcher, credentialDirectory: join(scratch, 'credentials'), herdrWorkspace: 'w', run: { worktreeRoot: await temporaryDirectory('unauthenticated-checkouts', join(process.cwd(), '.graphyard')) } });
+  await mkdir(join(process.cwd(), '.mainworks'), { recursive: true });
+  await setupMaster(root, { url, token: coordinatorToken, cliPath: launcher, credentialDirectory: join(scratch, 'credentials'), herdrWorkspace: 'w', run: { worktreeRoot: await temporaryDirectory('unauthenticated-checkouts', join(process.cwd(), '.mainworks')) } });
   hostId = (await loadMasterConfig(root)).hostId;
   // Both homes hold what the login probe reads as a login; only the agent knows the first has lapsed.
   lapsed = join(scratch, 'lapsed-home'); working = join(scratch, 'working-home');
@@ -76,10 +76,10 @@ after(() => restoreEnv?.());
 
 const insert = async (work: Work) => { await store.pool.query('INSERT INTO work_items(id, document) VALUES ($1,$2)', [work.id, JSON.stringify(work)]); return work; };
 function reviewItem(key: string): Work {
-  const candidate = { sha: head, baseSha: base, pr: 7, branch: 'graphyard/gy-7-1', author: 'graphyard-claude-1' };
+  const candidate = { sha: head, baseSha: base, pr: 7, branch: 'mainworks/gy-7-1', author: 'mainworks-claude-1' };
   return workFixture({ id: randomUUID(), key, title: `Item ${key}`, priority: 1, criteria: [{ id: 'AC-1', text: 'The flag reads held', proofs: ['unit:works'] }],
-    stage: 'review', revision: 3, createdAt: now(), updatedAt: now(), stageEnteredAt: now(), epoch: 1, workspaces: [{ host: 'h', path: '/w', branch: candidate.branch, epoch: 1, owner: 'graphyard-claude-1' }],
-    candidate, submission: { epoch: 1, pr: 7 }, gates: [], implementers: ['graphyard-claude-1'],
+    stage: 'review', revision: 3, createdAt: now(), updatedAt: now(), stageEnteredAt: now(), epoch: 1, workspaces: [{ host: 'h', path: '/w', branch: candidate.branch, epoch: 1, owner: 'mainworks-claude-1' }],
+    candidate, submission: { epoch: 1, pr: 7 }, gates: [], implementers: ['mainworks-claude-1'],
     observation: { source: 'control-plane', at: now(), candidate, checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: false,
       files: ['feature.ts'], scopeFiles: [{ path: 'feature.ts', status: 'added', sha: head, additions: 1, deletions: 0, binary: false }], baseTip: base, baseTipContained: true } });
 }

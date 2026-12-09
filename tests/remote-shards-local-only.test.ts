@@ -55,7 +55,7 @@ test('unit:only-docker-tests-stay-on-the-coordinator — when the trial image la
   const { root, sha } = await shardRepository('no-browser-repo', [], {
     'scripts/tests.mjs': `import { readFileSync, appendFileSync } from 'node:fs';
 const at = name => process.argv[process.argv.indexOf(name) + 1];
-const remote = process.cwd().includes('/.graphyard/runs/');
+const remote = process.cwd().includes('/.mainworks/runs/');
 for (const file of readFileSync(at('--files-from'), 'utf8').split('\\n').filter(Boolean)) {
   appendFileSync(${JSON.stringify(answers)}, JSON.stringify({ file, remote }) + '\\n');
   appendFileSync(at('--durations'), JSON.stringify({ file, passed: true, durationMs: 1 }) + '\\n');
@@ -71,12 +71,12 @@ for (const file of readFileSync(at('--files-from'), 'utf8').split('\\n').filter(
     if (command === 'node' && args[0] === 'scripts/select.mjs') return files.join('\n');
     if (command === 'node' && args[0] === 'scripts/tests.mjs') return defaultChildRun(command, args, { ...options, wrapper: undefined });
     if (command === 'docker' && args[0] === 'image' && args[1] === 'inspect' && args.includes('{{range .Config.Env}}{{println .}}{{end}}')) {
-      return hasBrowser ? 'PATH=/usr/local/bin:/usr/bin:/bin\nPLAYWRIGHT_BROWSERS_PATH=/opt/graphyard-browsers\n' : 'PATH=/usr/local/bin:/usr/bin:/bin\n';
+      return hasBrowser ? 'PATH=/usr/local/bin:/usr/bin:/bin\nPLAYWRIGHT_BROWSERS_PATH=/opt/mainworks-browsers\n' : 'PATH=/usr/local/bin:/usr/bin:/bin\n';
     }
     return defaultChildRun(command, args, { ...options, env: { ...process.env, ...options?.env, PATH: `${hosts.bin}:${process.env.PATH}` } });
   };
   const reading = (name: string, cores: number, busy: number): HostReading => ({ name, cores, busy, steal: 0, celsius: 60, limit: 92, away: false });
-  await withEnv({ GRAPHYARD_TRIAL_IMAGE: image }, async () => {
+  await withEnv({ MAINWORKS_TRIAL_IMAGE: image }, async () => {
     const withoutBrowser = await runTrial({
       root, base: await temporaryDirectory('no-browser-base'), mergeSha: sha, changedFiles: files, timeoutMs: 240_000, cores: 2, run: run(false), retries: 0,
       remote: { hosts: ['gy-compute@box'], read: async () => [reading('vishrog', 2, 2), reading('gy-compute@box', 8, 0)] },

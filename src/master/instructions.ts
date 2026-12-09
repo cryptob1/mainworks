@@ -1,10 +1,12 @@
 // Concern: the master agent's role instructions, printed by `mainworks master guide`, and the
-// migration that removes the graphyard-master block earlier master inits wrote into AGENTS.md.
+// migration that removes the master block earlier master inits wrote into AGENTS.md, under the
+// former name (GY-5025: no release ever wrote it under the current one, so the former marker is the one to find).
+import { legacyName } from '../../bin/legacy-names.mjs';
 
-const masterStart = '<!-- graphyard-master -->', masterEnd = '<!-- /graphyard-master -->';
+const masterStart = `<!-- ${legacyName}-master -->`, masterEnd = `<!-- /${legacyName}-master -->`;
 
 /**
- * The master session's own rules. They once lived in a graphyard-master block of the managed
+ * The master session's own rules. They once lived in a `<former name>-master` block of the managed
  * repository's AGENTS.md, which every worker, reviewer and producer session loads; only the master
  * needs them, and its first request runs `mainworks master guide`, which prints them (GY-1493).
  */
@@ -55,7 +57,7 @@ administrative merge bypass, edit a candidate, or read a worker credential.
 `;
 
 /**
- * AGENTS.md without its graphyard-master block: exactly the markers and what lies between them are
+ * AGENTS.md without its mainworks-master block: exactly the markers and what lies between them are
  * removed, every byte outside them kept. Malformed or duplicate markers are refused, naming the file.
  */
 export function withoutMasterInstructions(existing: string) {

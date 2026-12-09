@@ -18,13 +18,13 @@ export interface ReportedLoopMerger { live: boolean; name: string }
  * The header on the master loop's coordination reads (`mainworks master run`): its cycle interval
  * in whole seconds. Only a coordinator's read counts; the loop is the one coordinator that sends it.
  */
-export const loopPresenceHeader = 'X-Graphyard-Loop-Interval';
+export const loopPresenceHeader = 'X-Mainworks-Loop-Interval';
 /**
  * The header beside it naming who reviews and merges on this installation (GY-1501): the loop's
  * master.json `supervision`, so the dashboard's Setup checklist judges a supervised install as
  * `mainworks up` does. A read without it (an older loop) names none.
  */
-export const loopSupervisionHeader = 'X-Graphyard-Loop-Supervision';
+export const loopSupervisionHeader = 'X-Mainworks-Loop-Supervision';
 export type LoopSupervision = 'supervised' | 'autonomous';
 /** GY-5320: the Lead's last plan review (`{ at, cause }`) carried on the loop's coordination poll for /api/status. */
 export interface LoopPlanReview { at: string; cause: string }
@@ -129,7 +129,7 @@ export function loopSupervision(header: string | string[] | undefined): LoopSupe
  * control plane keeps it beside the loop's presence for /api/status, so the dashboard says whether
  * alerts are on, after how long, or off.
  */
-export const loopAlertsHeader = 'X-Graphyard-Loop-Alerts';
+export const loopAlertsHeader = 'X-Mainworks-Loop-Alerts';
 /** The loop's alert window in minutes, false when it names alerting off, or null when it names neither (an older loop). */
 export function loopAlerts(header: string | string[] | undefined): number | false | null {
   const value = Array.isArray(header) ? header[0] : header;
@@ -145,7 +145,7 @@ export function loopAlerts(header: string | string[] | undefined): number | fals
  * keeps the latest beside the loop's presence for /api/status, so the Setup checklist shows it as
  * one item while it stands.
  */
-export const loopCheckoutTrustHeader = 'X-Graphyard-Loop-Checkout-Trust';
+export const loopCheckoutTrustHeader = 'X-Mainworks-Loop-Checkout-Trust';
 export const encodeLoopCheckoutTrust = (text: string) => encodeURIComponent(text);
 /** The standing checkout-trust refusal a loop read names, or null when it names none, `off`, or one that does not parse. */
 export function loopCheckoutTrust(header: string | string[] | undefined): string | null {
@@ -161,7 +161,7 @@ export function loopCheckoutTrust(header: string | string[] | undefined): string
  * the capacity it leaves, URI-encoded, or `off` while growth works. /api/status serves it as
  * `setup.workerGrowth` and the dashboard's Needs you shows it until the loop grows the pool.
  */
-export const loopWorkerGrowthHeader = 'X-Graphyard-Loop-Worker-Growth';
+export const loopWorkerGrowthHeader = 'X-Mainworks-Loop-Worker-Growth';
 
 /**
  * The header on the loop's coordination reads naming the standing repeated step failure
@@ -170,22 +170,22 @@ export const loopWorkerGrowthHeader = 'X-Graphyard-Loop-Worker-Growth';
  * beside the loop's presence for /api/status, so the Setup checklist raises it as one Needs you
  * item while it stands — an alert that needs no master session.
  */
-export const loopStepFailureHeader = 'X-Graphyard-Loop-Step-Failure';
+export const loopStepFailureHeader = 'X-Mainworks-Loop-Step-Failure';
 /**
  * The header on the loop's coordination reads naming the standing fetch refusal (GY-3336): the
  * remote refuses the base branch's fetch and the loop backs off, URI-encoded, or `off` while none
  * stands. /api/status serves it as `setup.fetchRefusal` and the Setup checklist shows it as one
  * item while it stands, quoting the remote's refusal and the fix.
  */
-export const loopFetchRefusalHeader = 'X-Graphyard-Loop-Fetch-Refusal';
+export const loopFetchRefusalHeader = 'X-Mainworks-Loop-Fetch-Refusal';
 /** GY-3432: the stall alarm the loop raised, URI-encoded, or `off`; /api/status serves it as `setup.stallAlarm` for the Master page. */
-export const loopStallAlarmHeader = 'X-Graphyard-Loop-Stall-Alarm';
+export const loopStallAlarmHeader = 'X-Mainworks-Loop-Stall-Alarm';
 /** GY-4489: consecutive failed cycles incident (after 3+ failures), URI-encoded, or `off`; /api/status serves it as `setup.cycleFailure` for Home and status. */
-export const loopCycleFailureHeader = 'X-Graphyard-Loop-Cycle-Failure';
+export const loopCycleFailureHeader = 'X-Mainworks-Loop-Cycle-Failure';
 /** GY-5434: the newest Builder launch waiting for machine load headroom — each account's refusal and each machine — URI-encoded, or `off` while none waits; /api/status serves it as `buildersWait` for the Overview. */
-export const loopBuildersWaitHeader = 'X-Graphyard-Loop-Builders-Wait';
+export const loopBuildersWaitHeader = 'X-Mainworks-Loop-Builders-Wait';
 /** GY-5320: the Lead's last plan review (`{ at, cause }`), URI-encoded JSON, or `off`; /api/status serves it as `setup.lastReview` for the Lead page. */
-export const loopLastReviewHeader = 'X-Graphyard-Loop-Last-Review';
+export const loopLastReviewHeader = 'X-Mainworks-Loop-Last-Review';
 export const encodeLoopLastReview = (review: LoopPlanReview) => encodeURIComponent(JSON.stringify(review));
 /** The Lead's last plan review a loop read names, or null when it names none, `off`, or one that does not parse. */
 export function loopLastReview(header: string | string[] | undefined): LoopPlanReview | null {
@@ -206,7 +206,7 @@ export function loopLastReview(header: string | string[] | undefined): LoopPlanR
  * presence for /api/status, so the Workers page shows the two figures beside the sessions they
  * explain — a host at 94 percent pressure is why nothing new is launching.
  */
-export const loopCpuHeader = 'X-Graphyard-Loop-Cpu';
+export const loopCpuHeader = 'X-Mainworks-Loop-Cpu';
 export const encodeLoopCpu = (cpu: LoopCpu) => encodeURIComponent(JSON.stringify(cpu));
 /** The host CPU a loop read names, or null when it names none, `off`, or one that does not parse. */
 export function loopCpu(header: string | string[] | undefined): LoopCpu | null {
@@ -252,7 +252,7 @@ async function ledgerLoopMerger(query: (text: string, values: unknown[]) => Prom
  * host's default), the host the loop runs on, and whether the loop last reached that server —
  * URI-encoded JSON. The control plane keeps the latest beside the loop's presence for /api/status.
  */
-export const loopPanesHeader = 'X-Graphyard-Loop-Panes';
+export const loopPanesHeader = 'X-Mainworks-Loop-Panes';
 export const encodeLoopPanes = (panes: PaneServer) => encodeURIComponent(JSON.stringify(panes));
 /** The pane server a loop read names, or null when it names none or one that does not parse. */
 export function loopPanes(header: string | string[] | undefined): PaneServer | null {
@@ -302,7 +302,7 @@ function groupLoopHosts(hosts: readonly LoopHost[]): LoopHost[] {
   }
   return [...byMachine.values()];
 }
-export const loopHostsHeader = 'X-Graphyard-Loop-Hosts';
+export const loopHostsHeader = 'X-Mainworks-Loop-Hosts';
 export const encodeLoopHosts = (hosts: LoopHost[]) => encodeURIComponent(JSON.stringify(groupLoopHosts(hosts).map(({ sliceCpuWeight, host, local, at, missingReport, away, since, update, updateError, updateFailedAt, older, perInstallPool, memoryCapped, e2eLocal, migrated, login, factories, reason, cores, celsius, limit, sensor, steal, runs, busy, turboOff, slots, fallback, sessionCooldown, bench }) => ({ ...(sliceCpuWeight !== undefined ? { sliceCpuWeight } : {}), host, ...(sessionCooldown ? { sessionCooldown } : {}), ...(local ? { local } : {}), ...(at ? { at } : {}), ...(missingReport ? { missingReport } : {}), away, ...(away && since ? { since } : {}), ...(away && bench ? { bench: { reason: bench.reason.slice(0, 300), until: bench.until } } : {}), ...(away && update ? { update } : {}), ...(updateError ? { updateError: updateError.slice(0, 500) } : {}), ...(!away && updateFailedAt ? { updateFailedAt } : {}), ...(!away && older ? { older } : {}), ...(!away && perInstallPool ? { perInstallPool } : {}), ...(!away && memoryCapped ? { memoryCapped } : {}), ...(!away && e2eLocal ? { e2eLocal } : {}), ...(!away && migrated ? { migrated } : {}), ...(!local && (updateError || (typeof sliceCpuWeight === 'number' && sliceCpuWeight > 20)) && login ? { login: login.slice(0, 300) } : {}), ...(factories?.length ? { factories } : {}), ...(away && reason ? { reason: reason.slice(0, 300) } : {}), cores, celsius, ...(limit !== undefined ? { limit } : {}), ...(sensor ? { sensor: sensor.slice(0, 100) } : {}), steal, runs, busy: busy ?? null, ...(!away && turboOff !== undefined ? { turboOff } : {}), ...(slots === undefined ? {} : { slots }), ...(fallback ? { fallback: { reason: fallback.reason.slice(0, 500), at: fallback.at } } : {}) }))));
 /** The hosts a loop read names, or null when it names none or they do not parse. */
 export function loopHosts(header: string | string[] | undefined): LoopHost[] | null {
@@ -325,7 +325,7 @@ export function loopHosts(header: string | string[] | undefined): LoopHost[] | n
  * read each scope's cgroup, URI-encoded JSON, or `off` with none. /api/status serves the latest as
  * `sessions` for the Workers page.
  */
-export const loopSessionsHeader = 'X-Graphyard-Loop-Sessions';
+export const loopSessionsHeader = 'X-Mainworks-Loop-Sessions';
 export const encodeLoopSessions = (sessions: readonly { unit: string; name?: string; cpu: number | null; cpuShare: number; memory: number; memoryShare: number; overSince: string | null }[]) =>
   encodeURIComponent(JSON.stringify(sessions.slice(0, 30).map(({ unit, name, cpu, cpuShare, memory, memoryShare, overSince }) => ({ session: (name ?? unit).slice(0, 120), cpu: cpu === null ? null : Number(cpu.toFixed(2)), cpuShare: Number(cpuShare.toFixed(2)), memory, memoryShare, overSince }))));
 /** The sessions a loop read names, or null when it names none or they do not parse. */
@@ -343,4 +343,4 @@ export function loopSessions(header: string | string[] | undefined): LoopSession
 }
 
 /** A repeated release mismatch, URI-encoded, or off after recovery. */
-export const loopPinnedCliHeader = 'X-Graphyard-Loop-Pinned-Cli';
+export const loopPinnedCliHeader = 'X-Mainworks-Loop-Pinned-Cli';

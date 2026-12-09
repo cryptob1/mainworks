@@ -19,5 +19,5 @@ test('integration:test-postgres-clean-stop — a cluster inside a suite temporar
   assert.match(log, /database system is shut down/);
   assert.doesNotMatch(log, /PANIC|terminated by signal/, log);
   // The merge trial's container carries the same limit for everything it runs.
-  if (!existsSync('/etc/graphyard-trial')) assert.match(trialContainerWords([scratch]).join(' '), /'--ulimit', 'core=0'/);
+  if (!existsSync('/etc/mainworks-trial')) assert.match(trialContainerWords([scratch]).join(' '), /'--ulimit', 'core=0'/);
 });

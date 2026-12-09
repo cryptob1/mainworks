@@ -23,7 +23,7 @@ const evidenceLink = z.string().url().max(2000).refine(value => { const url = ne
  * that is blank, over 200 characters or carries control characters, and a run naming neither
  * a head nor a digest are refused, never guessed or dropped.
  */
-export const externalRunFormat = 'graphyard-external-run-v1';
+export const externalRunFormat = 'mainworks-external-run-v1';
 export const externalVerdicts = ['passed', 'failed', 'flaky', 'blocked', 'unrun', 'skipped'] as const;
 export type ExternalVerdict = (typeof externalVerdicts)[number];
 

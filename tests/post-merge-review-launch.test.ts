@@ -36,13 +36,13 @@ import { api } from './helpers/api.js';
 
 const H = 'a'.repeat(40), B = 'b'.repeat(40), M = 'c'.repeat(40);
 const sha = (seed: string) => createHash('sha1').update(seed).digest('hex');
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const base = new Date();
 const at = (offsetMs = 0) => new Date(base.getTime() + offsetMs).toISOString();
 
 /** A delivered control-plane merge with no pull request anywhere: the candidate and submission carry no pr, so the post-merge request reads pr 0. */
 function deliveredPrLess(key: string): Work {
-  const candidate = { sha: H, baseSha: B, branch: `graphyard/${key.toLowerCase()}-1`, author: 'graphyard-opencode-1' };
+  const candidate = { sha: H, baseSha: B, branch: `mainworks/${key.toLowerCase()}-1`, author: 'mainworks-opencode-1' };
   return workFixture({ id: randomUUID(), key, title: `Item ${key}`, priority: 1, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:works'] }],
     stage: 'done', revision: 9, createdAt: at(), updatedAt: at(), stageEnteredAt: at(), epoch: 1,
     workspaces: [{ host: 'h', path: '/w', branch: candidate.branch, epoch: 1, owner: candidate.author }], candidate, submission: { epoch: 1 }, gates: [], implementers: [candidate.author], postMergeReview: 'owed',
@@ -53,7 +53,7 @@ function deliveredPrLess(key: string): Work {
 
 const repository = 'owner/project';
 const admin: Principal = { id: 'human-operator', role: 'admin', sessionKind: 'human' };
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
 const principals = [admin, coordinator];
 const credentials = principals.map(principal => ({ ...principal, token: `${principal.id}-token-${'x'.repeat(32)}` }));
 const tokenOf = (principal: Principal) => credentials.find(credential => credential.id === principal.id)!.token;

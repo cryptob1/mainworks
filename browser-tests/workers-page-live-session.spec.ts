@@ -20,7 +20,7 @@ test('e2e:workers-page-live-session — one compact row per agent; opening it sh
   test.setTimeout(120_000);
   const database = await signInDatabase();
   const site = await temporaryDirectory('workers-page');
-  await symlink(process.env.GRAPHYARD_BROWSER_DIST!, join(site, 'dist'));
+  await symlink(process.env.MAINWORKS_BROWSER_DIST!, join(site, 'dist'));
   const child = fork(resolve('tests/helpers/workers-page-server.ts'), [database.url, site], { execArgv: ['--import', 'tsx'], stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
   const [{ url, first, session, master }] = await once(child, 'message') as [{ url: string; first: string; session: string; master: string }];
   const signIn = async () => (await (await fetch(`${url}/api/sign-in-links`, { method: 'POST', headers: { Authorization: 'Bearer test-human-operator' } })).json() as { code: string }).code;
@@ -76,7 +76,7 @@ test('e2e:workers-page-live-session — one compact row per agent; opening it sh
     await expect(page.getByRole('button', { name: 'Watch', exact: true })).toHaveCount(0);
     await expect(page.locator('.session-view input, .session-view textarea')).toHaveCount(0);
     // New output appended to the run appears in the view without a reload.
-    await appendFile(join(site, '.graphyard', 'worker-runs', first, 'log.jsonl'),
+    await appendFile(join(site, '.mainworks', 'worker-runs', first, 'log.jsonl'),
       `${JSON.stringify({ at: new Date().toISOString(), stream: 'stdout', text: 'a fresh line the run just printed' })}\n`);
     await expect(output).toContainText('a fresh line the run just printed', settled);
     // Earlier output is reachable by scrolling: the view followed the tail, and it scrolls back to the top.

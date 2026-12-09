@@ -145,14 +145,14 @@ test('unit:dashboard-uses-board-api — the Work page renders the groups GET /ap
  * the title and again in the step column — 200 words of commands, paths and SHAs written for the
  * next agent. A blocked row now reads one plain sentence; the recorded text is on the item page once.
  */
-const agentReason = 'Blocked at src/master-verification.ts:447: `node bin/graphyard.mjs master verify-deployment GY-1459 --json` exits 3 because '
-  + "document.querySelector('[data-row=GY-1459] .row-steps') still renders the old label on 3b7de1dc18aa1f2e; see https://api.github.com/repos/cryptob1/graphyard/pulls/1152 at 0acd3d4d0a19e2f7c4b5a6d8e9f01234567890ab "
+const agentReason = 'Blocked at src/master-verification.ts:447: `node bin/mainworks.mjs master verify-deployment GY-1459 --json` exits 3 because '
+  + "document.querySelector('[data-row=GY-1459] .row-steps') still renders the old label on 3b7de1dc18aa1f2e; see https://api.github.com/repos/cryptob1/mainworks/pulls/1152 at 0acd3d4d0a19e2f7c4b5a6d8e9f01234567890ab "
   + 'and tests/post-deploy-follow-ups.test.ts:212, then rebase onto 0acd3d4d0a and rerun npm test -- tests/board-api.test.ts before resubmitting; the JSON was {"state":"pending","sha":"14fb7da508"}.';
 function blockedScenario(blocker: string, key = 'GY-176') {
   const work = scenario();
   const template = work.find(item => item.key === 'GY-13')!;
   const item = { ...template, id: '00000000-0000-4000-8000-000000000176', key, title: 'Blocked handed-in item', stage: 'build', stageEnteredAt: at(-30 * minute), blocker,
-    submission: { epoch: 1, pr: 76 }, candidate: { sha: sha('c'), baseSha: sha('b'), pr: 76, branch: 'graphyard/gy-176-1', author: 'worker', createdAt: at(-60 * minute) },
+    submission: { epoch: 1, pr: 76 }, candidate: { sha: sha('c'), baseSha: sha('b'), pr: 76, branch: 'mainworks/gy-176-1', author: 'worker', createdAt: at(-60 * minute) },
     gates: refusing({ ready: [blocker] }) } as unknown as Work;
   return { work: [...work, item], item };
 }

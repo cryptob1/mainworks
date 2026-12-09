@@ -1,3 +1,4 @@
+import { legacyPrefix } from '../bin/legacy-names.mjs';
 import { Refusal } from './model/refusal.js';
 import { writeFailure } from './disk-space.js';
 import { pageShotsFor, servedPageShotsFor, touchedPages, type PageShots } from './review-page-shots.js';
@@ -297,7 +298,7 @@ export async function launchReview(root: string, work: Work, profileName: string
             : await provisionBrowserTool().catch((error: Error) => { installError = error.message; return null; });
           const refusal = productLaunchRefusal(config, prepared.credentialMask, tool, installError);
           if (refusal) { await couldNotRun(refusal); throw new Error(`The product review of ${binding.key} could not run: ${refusal}`); }
-          Object.assign(prepared.environment, { PATH: [dirname(tool!), prepared.environment.PATH ?? process.env.PATH ?? ''].filter(Boolean).join(':'), GRAPHYARD_URL: config.url, MAINWORKS_URL: config.url, GRAPHYARD_CLI: cli, MAINWORKS_CLI: cli });
+          Object.assign(prepared.environment, { PATH: [dirname(tool!), prepared.environment.PATH ?? process.env.PATH ?? ''].filter(Boolean).join(':'), MAINWORKS_URL: config.url, MAINWORKS_CLI: cli });
           // GY-5103: the head served on the install's own data stands in for the install's app; one that declares no serve command walks it as before.
           const report = preview ? null : await servingReport(root, config.repository, config.baseBranch, args => Promise.resolve(run('git', ['-C', root, ...args])).then(String)).catch(() => null);
           if (!preview && (realData || !report?.serve?.url)) {
@@ -316,9 +317,9 @@ export async function launchReview(root: string, work: Work, profileName: string
                 // A snapshot that cannot be taken is the review's environment failing, never the head's: could not run, and another reviewer is tried.
                 const snapshot = realData ? await recentReviewSnapshot(root, config.repository, run)
                   .catch(async error => { await couldNotRun(`the snapshot of the install's database for ${binding.key}'s review could not be taken: ${errorMessage(error)}`); throw error; }) : null;
-                // GY-5333: the snapshot and the repository root ride under MAINWORKS_ beside GRAPHYARD_, so a head's serve reads them before and after GY-5025's rename.
+                // GY-5333: the snapshot and the repository root ride under MAINWORKS_ beside the former prefix, so a head's serve reads them before and after GY-5025's rename.
                 const served = await serveReviewHead({ root, id, worktree: checkout.worktree, serve: declared, refuseTurn: dependencies.refuseServeTurn,
-                  env: snapshot ? { ...env, GRAPHYARD_E2E_SNAPSHOT: snapshot.directory, GRAPHYARD_E2E_REPOSITORY_ROOT: root, MAINWORKS_E2E_SNAPSHOT: snapshot.directory, MAINWORKS_E2E_REPOSITORY_ROOT: root } : env });
+                  env: snapshot ? { ...env, MAINWORKS_E2E_SNAPSHOT: snapshot.directory, MAINWORKS_E2E_REPOSITORY_ROOT: root, [`${legacyPrefix}_E2E_SNAPSHOT`]: snapshot.directory, [`${legacyPrefix}_E2E_REPOSITORY_ROOT`]: root } : env });
                 return { ...served, snapshot };
               };
               if (host) {
@@ -330,7 +331,7 @@ export async function launchReview(root: string, work: Work, profileName: string
           }
         }
         headlessContext = { id, sha: binding.sha, reviewer: reviewerIdentity, kind: prepared.kind, cliPath: cli,
-          GH_CONFIG_DIR: sessionDirectory, GRAPHYARD_REVIEW: `${binding.key}@${binding.sha}`, GRAPHYARD_URL: config.url,
+          GH_CONFIG_DIR: sessionDirectory, MAINWORKS_REVIEW: `${binding.key}@${binding.sha}`, MAINWORKS_URL: config.url,
           ...(serving ? { serve: serving.directory } : {}) };
         if (product) await mkdir(headlessContext.screenshots = host ? join(checkout.worktree, '.mainworks-screenshots') : join(checkout.directory, 'screenshots'), { recursive: true });
         // GY-4790: a change to the dashboard (web/) is judged on whole-page screenshots of every page

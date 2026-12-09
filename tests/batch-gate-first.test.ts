@@ -34,7 +34,7 @@ async function workerDuringGate(hold: 'heat' | 'pressure' | 'capacity' | null = 
   const gates = (passed: string[]) => ['ready', 'build', 'review', 'test', 'merge'].map(name => ({ name, passed: passed.includes(name), reasons: passed.includes(name) ? [] : [`${name} refused`] }));
   const item = (fields: Record<string, unknown>) => workFixture({ priority: 1, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:item-works'] }],
     createdAt: iso(start), updatedAt: iso(start), stageEnteredAt: iso(start - 60_000), sessions: [], gates: gates(['ready']), ...fields });
-  const candidate = { sha: sha('head2'), baseSha: tip, pr: 2, branch: 'graphyard/gy-2-1', author: 'worker' };
+  const candidate = { sha: sha('head2'), baseSha: tip, pr: 2, branch: 'mainworks/gy-2-1', author: 'worker' };
   const work = [
     item({ id: 'w1', key: 'GY-1', title: 'Repair known red on main', type: 'bug', priority: 0, releasedBy: 'master' }),
     item({ id: 'w2', key: 'GY-2', title: 'Queued merge', stage: 'build', epoch: 1, submission: { epoch: 1, pr: 2 }, candidate, gates: gates(['ready', 'build', 'review', 'test']),

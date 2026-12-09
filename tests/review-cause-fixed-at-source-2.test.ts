@@ -18,7 +18,7 @@ test('integration:review-cause-fixed-at-source-2 — complete refuses a head unt
   git('update-ref', 'refs/remotes/origin/main', 'HEAD');
 
   // Reproduces GY-3938's AC-1 finding (missed inline item() copies) and GY-3966's AC-3 finding.
-  git('checkout', '-qb', 'graphyard/gy-1-1');
+  git('checkout', '-qb', 'mainworks/gy-1-1');
   await writeFile(join(root, 'src/work.ts'), 'export const fixture = 2;\n');
   git('commit', '-qam', 'GY-1: switch most tests to workFixture');
 

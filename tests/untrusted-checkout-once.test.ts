@@ -78,7 +78,7 @@ test('unit:tests/untrusted-checkout-once.test.ts — the check names every untru
 });
 
 test('unit:tests/untrusted-checkout-once.test.ts — up stops at the harness step naming both account homes and both remedies, and completes once trust is recorded', async () => {
-  await mkdir(join(checkout, '.graphyard'), { recursive: true });
+  await mkdir(join(checkout, '.mainworks'), { recursive: true });
   await writeFile(upStateFile(checkout), JSON.stringify({ version: 1, repository: 'owner/untrusted-checkout', provider: 'compose', noHerdr: false,
     completed: ['preflight', 'control-plane', 'host-supervisor', 'deploy-key', 'master-autonomy', 'onboarding', 'accounts'] }));
   const events: UpEvent[] = [];
@@ -113,7 +113,7 @@ test('unit:tests/untrusted-checkout-once.test.ts — up stops at the harness ste
 });
 
 test('unit:tests/untrusted-checkout-once.test.ts — the loop holds the named roles behind one attention line, opens no panes, and launches once trust or the role arguments change', async () => {
-  const config = loopConfig({ cliPath: '/bin/graphyard', repository: 'owner/untrusted-checkout', hostId: host, masterAgentName: 'graphyard-master-untrusted' });
+  const config = loopConfig({ cliPath: '/bin/mainworks', repository: 'owner/untrusted-checkout', hostId: host, masterAgentName: 'mainworks-master-untrusted' });
   let roleArgs: string[] = [];
   const state: DaemonState = emptyDaemonState(config);
   let launches = 0;
@@ -121,7 +121,7 @@ test('unit:tests/untrusted-checkout-once.test.ts — the loop holds the named ro
     snapshot: async () => ({ work: [], now: new Date(clock).toISOString() }),
     dispatch: async () => { throw new Error('the held cycle dispatches no worker'); },
     checkoutTrust: () => checkoutTrustRefusals(checkout, fleet([{ name: 'master', accounts: ['claude-a', 'claude-b'], policy: { args: roleArgs } }]), host),
-    masterSession: { launch: async () => { launches++; return { agentName: 'graphyard-master-untrusted', pane: 'w1:p1', runtime: 'claude', account: 'claude-a', session: null }; } },
+    masterSession: { launch: async () => { launches++; return { agentName: 'mainworks-master-untrusted', pane: 'w1:p1', runtime: 'claude', account: 'claude-a', session: null }; } },
   });
   let clock = Date.now();
   const cycle = () => runCycle(config, state, effects, () => clock);
@@ -170,12 +170,12 @@ useTestStore('untrusted-checkout-once', { leaseSeconds: 7200, repository: 'owner
 
 test('unit:tests/untrusted-checkout-once.test.ts — the loop\'s read header carries the standing line into the status the Setup page shows', async () => {
   const detail = checkoutTrustLine(await checkoutTrustRefusals(checkout, fleet([{ name: 'master', accounts: ['claude-a', 'claude-b'], policy: { args: [] } }]), host));
-  await apiOk(url, credentials[1]!.token, 'work-snapshot', { headers: { 'x-graphyard-loop-interval': '20', 'x-graphyard-loop-checkout-trust': encodeLoopCheckoutTrust(detail) } });
+  await apiOk(url, credentials[1]!.token, 'work-snapshot', { headers: { 'x-mainworks-loop-interval': '20', 'x-mainworks-loop-checkout-trust': encodeLoopCheckoutTrust(detail) } });
   const body = await apiOk(url, credentials[0]!.token, 'status') as any;
   assert.equal(body.setup.checkoutTrust, detail);
   assert.deepEqual(setupChecklist(body).filter(item => item.id === 'checkout-trust').map(item => item.line), [detail], 'the Setup page shows one matching item');
   // A loop that names none (the hold lifted, or an older loop) shows no item.
-  await apiOk(url, credentials[1]!.token, 'work-snapshot', { headers: { 'x-graphyard-loop-interval': '20', 'x-graphyard-loop-checkout-trust': 'off' } });
+  await apiOk(url, credentials[1]!.token, 'work-snapshot', { headers: { 'x-mainworks-loop-interval': '20', 'x-mainworks-loop-checkout-trust': 'off' } });
   const after = await apiOk(url, credentials[0]!.token, 'status') as any;
   assert.equal(after.setup.checkoutTrust, null);
   assert.ok(!setupChecklist(after).some(item => item.id === 'checkout-trust'));

@@ -14,7 +14,7 @@ import { listen } from './helpers/http-server.js';
 const exec = promisify(execFile);
 
 // GY-3742: a deploy rewrites the old launchers (the watch's checkout, deploy/build) from the release it
-// publishes. A release that renames its entry and leaves bin/graphyard.mjs a shim importing it must
+// publishes. A release that renames its entry and leaves bin/mainworks.mjs a shim importing it must
 // still leave every launcher runnable: the deploy copies the release's whole bin set, never the shim alone.
 
 const repo = fileURLToPath(new URL('..', import.meta.url));
@@ -29,21 +29,21 @@ async function tree(directory: string, name: string) {
   await symlink(nodeModules, join(directory, 'node_modules'));
 }
 
-test('integration:launcher-survives-rename — after a deploy of a release that renames its CLI entry behind a bin/graphyard.mjs shim, every install launcher still runs status and master status', { timeout: 120_000 }, async () => {
+test('integration:launcher-survives-rename — after a deploy of a release that renames its CLI entry behind a bin/mainworks.mjs shim, every install launcher still runs status and master status', { timeout: 120_000 }, async () => {
   const home = await temporaryDirectory('launcher-survives-rename');
   const installDir = join(home, 'install'), source = join(home, 'watch-checkout'), build = join(installDir, 'deploy', 'build');
-  const release = (sha: string) => join(build, '.graphyard', 'cli-releases', sha);
+  const release = (sha: string) => join(build, '.mainworks', 'cli-releases', sha);
   const a = 'a'.repeat(40), b = 'b'.repeat(40);
   for (const directory of [source, build, release(a), release(b)]) await tree(directory, directory === release(b) ? 'release-b' : 'old');
 
-  // Release b renames the launcher's code to bin/launch.mjs; bin/graphyard.mjs only imports it.
+  // Release b renames the launcher's code to bin/launch.mjs; bin/mainworks.mjs only imports it.
   await rename(join(release(b), 'bin', 'mainworks.mjs'), join(release(b), 'bin', 'launch.mjs'));
-  await writeFile(join(release(b), 'bin', 'graphyard.mjs'), "#!/usr/bin/env node\nimport './launch.mjs';\n");
+  await writeFile(join(release(b), 'bin', 'mainworks.mjs'), "#!/usr/bin/env node\nimport './launch.mjs';\n");
 
   await publishCliRelease(installDir, source, a);
   await publishCliRelease(installDir, source, b);
 
-  for (const launcher of [installLauncherPath(installDir), join(source, 'bin', 'graphyard.mjs'), join(build, 'bin', 'graphyard.mjs')]) {
+  for (const launcher of [installLauncherPath(installDir), join(source, 'bin', 'mainworks.mjs'), join(build, 'bin', 'mainworks.mjs')]) {
     for (const args of [['status'], ['master', 'status']]) {
       const out = execFileSync(process.execPath, [launcher, ...args], { encoding: 'utf8', cwd: home, stdio: ['ignore', 'pipe', 'pipe'] });
       assert.equal(out.trim(), `RAN release-b ${args.join(' ')}`, `${launcher} ${args.join(' ')} runs the published release`);
@@ -60,7 +60,7 @@ test('integration:launcher-survives-rename — after a deploy of a release that 
 test('e2e:launcher-survives-rename — after a deploy of a release that renames its CLI entry, the master loop restarts through each launcher and its first cycle completes', { timeout: 170_000 }, async () => {
   const home = await temporaryDirectory('launcher-survives-rename-loop');
   const installDir = join(home, 'install'), source = join(home, 'watch-checkout'), build = join(installDir, 'deploy', 'build'), project = join(home, 'project');
-  const release = (sha: string) => join(build, '.graphyard', 'cli-releases', sha);
+  const release = (sha: string) => join(build, '.mainworks', 'cli-releases', sha);
   const a = 'a'.repeat(40), b = 'b'.repeat(40);
   for (const directory of [source, build, release(a), release(b)]) {
     await cp(join(repo, 'bin'), join(directory, 'bin'), { recursive: true });
@@ -69,7 +69,7 @@ test('e2e:launcher-survives-rename — after a deploy of a release that renames 
     await symlink(nodeModules, join(directory, 'node_modules'));
   }
   await rename(join(release(b), 'bin', 'mainworks.mjs'), join(release(b), 'bin', 'launch.mjs'));
-  await writeFile(join(release(b), 'bin', 'graphyard.mjs'), "#!/usr/bin/env node\nimport './launch.mjs';\n");
+  await writeFile(join(release(b), 'bin', 'mainworks.mjs'), "#!/usr/bin/env node\nimport './launch.mjs';\n");
   await publishCliRelease(installDir, source, a);
   await publishCliRelease(installDir, source, b);
 
@@ -82,13 +82,13 @@ test('e2e:launcher-survives-rename — after a deploy of a release that renames 
   });
   try {
     (await gitRepo({ root: project })).git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
-    await mkdir(join(project, '.graphyard'), { recursive: true });
+    await mkdir(join(project, '.mainworks'), { recursive: true });
     const credentialFile = join(home, 'coordinator.token');
     await writeFile(credentialFile, 'coordinator-token-'.padEnd(40, 'x'), { mode: 0o600 });
-    const env = { ...process.env, GRAPHYARD_URL: url, GRAPHYARD_TOKEN: undefined, GRAPHYARD_TOKEN_FILE: undefined };
+    const env = { ...process.env, MAINWORKS_URL: url, MAINWORKS_TOKEN: undefined, MAINWORKS_TOKEN_FILE: undefined };
     // master.json names deploy/build's launcher (a file the deploy rewrote); the unit's ExecStart may run either launcher.
-    await writeFile(join(project, '.graphyard', 'master.json'), JSON.stringify({ version: 1, url, credentialFile, cliPath: join(build, 'bin', 'graphyard.mjs'), repository: 'owner/project', baseBranch: 'main', githubAppId: 1234, hostId: 'machine-a', masterAgentName: 'graphyard-master-project', workers: [], run: { intervalSeconds: 5, deploymentShaField: 'commit' } }), { mode: 0o600 });
-    for (const launcher of [installLauncherPath(installDir), join(build, 'bin', 'graphyard.mjs')]) {
+    await writeFile(join(project, '.mainworks', 'master.json'), JSON.stringify({ version: 1, url, credentialFile, cliPath: join(build, 'bin', 'mainworks.mjs'), repository: 'owner/project', baseBranch: 'main', githubAppId: 1234, hostId: 'machine-a', masterAgentName: 'mainworks-master-project', workers: [], run: { intervalSeconds: 5, deploymentShaField: 'commit' } }), { mode: 0o600 });
+    for (const launcher of [installLauncherPath(installDir), join(build, 'bin', 'mainworks.mjs')]) {
       const { stdout } = await exec(process.execPath, [launcher, 'master', 'run', '--once'], { cwd: project, env });
       const run = JSON.parse(stdout);
       assert.equal(run.cycles, 1, `${launcher}: the restarted loop's first cycle ran`);

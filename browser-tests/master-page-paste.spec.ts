@@ -24,9 +24,9 @@ test('e2e:master-page-paste — Ctrl+V text arrives as one bracketed paste, a PN
   const database = await signInDatabase();
   const site = await temporaryDirectory('master-paste');
   const log = join(site, 'herdr.log');
-  await symlink(process.env.GRAPHYARD_BROWSER_DIST!, join(site, 'dist'));
+  await symlink(process.env.MAINWORKS_BROWSER_DIST!, join(site, 'dist'));
   const child = fork(resolve('tests/helpers/terminal-server.ts'), [database.url, site], { execArgv: ['--import', 'tsx'], stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-    env: { ...process.env, PATH: `${stub}${delimiter}${process.env.PATH}`, HERDR_STUB_LOG: log, GRAPHYARD_HERDR_CONFIG_HOME: '', GRAPHYARD_HERDR_SESSION: '' } });
+    env: { ...process.env, PATH: `${stub}${delimiter}${process.env.PATH}`, HERDR_STUB_LOG: log, MAINWORKS_HERDR_CONFIG_HOME: '', MAINWORKS_HERDR_SESSION: '' } });
   const [{ url }] = await once(child, 'message') as [{ url: string }];
   const typed = async () => (await readFile(log, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map(line => JSON.parse(line)).filter(entry => entry.command?.type === 'terminal.input').map(entry => entry.command.text as string);
   try {
@@ -44,11 +44,11 @@ test('e2e:master-page-paste — Ctrl+V text arrives as one bracketed paste, a PN
     await expect.poll(async () => (await typed()).join(''), settled).toContain('\x1b[200~a paragraph\rof pasted text\x1b[201~');
     expect((await typed()).join('')).not.toContain('\x16');
 
-    // A PNG is saved under .graphyard/master-inbox/ and its absolute path is pasted.
+    // A PNG is saved under .mainworks/master-inbox/ and its absolute path is pasted.
     await paste(operator, '', true);
     await expect(operator.getByRole('status')).toContainText('Pasted image → ', settled);
     const path = (await operator.getByRole('status').innerText()).match(/→ (\S+)/)![1]!;
-    expect(path.startsWith(join(await realpath(site), '.graphyard', 'master-inbox') + '/') || path.startsWith(join(site, '.graphyard', 'master-inbox') + '/')).toBe(true);
+    expect(path.startsWith(join(await realpath(site), '.mainworks', 'master-inbox') + '/') || path.startsWith(join(site, '.mainworks', 'master-inbox') + '/')).toBe(true);
     expect(path).toMatch(/shot\.png$/);
     expect((await stat(path)).size).toBe(png.length);
     await expect.poll(async () => (await typed()).join(''), settled).toContain(`\x1b[200~${path}\x1b[201~`);
@@ -56,7 +56,7 @@ test('e2e:master-page-paste — Ctrl+V text arrives as one bracketed paste, a PN
     // A read-only viewer's paste is refused with a note and reaches nothing.
     const before = (await typed()).length;
     const reader = await browser.newPage(); await serveXterm(reader);
-    await reader.addInitScript(() => sessionStorage.setItem('graphyard-token', 'test-reader'));
+    await reader.addInitScript(() => sessionStorage.setItem('mainworks-token', 'test-reader'));
     await reader.goto(`${url}/#master/live`);
     await expect(reader.getByRole('status')).toContainText('View only', settled);
     await paste(reader, 'sneaky', true);

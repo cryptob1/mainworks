@@ -50,7 +50,7 @@ const reading = (root: string) => readWorktreeState(root, run);
  */
 async function checkout(label: string) {
   const { root, head } = await gitRepo({ label, files: {
-    '.gitignore': '.graphyard/\n',
+    '.gitignore': '.mainworks/\n',
     'package.json': JSON.stringify({ name: 'fixture', version: '1.0.0', scripts: { 'test:affected': 'node wait.mjs', build: 'node wait.mjs' } }, null, 2),
     'wait.mjs': [
       "import { existsSync, writeFileSync } from 'node:fs';",
@@ -88,7 +88,7 @@ test('integration:tests/attempt-bound-verify-progress.test.ts — an attempt pas
     const filed = await ok(operator, 'POST', 'work', { why: 'w', simplest: 's', title: key, type: 'chore', criteria: [{ id: 'AC-1', text: 'Works', proofs: ['e2e:fixture'] }] }) as Work;
     await ok(operator, 'POST', `work/${filed.id}/ready`, {});
     const claimed = await ok(worker, 'POST', `work/${filed.id}/claim`, {}) as Work;
-    await ok(worker, 'POST', `work/${filed.id}/workspace`, { epoch: claimed.epoch, host: 'loop-host', path: trees[name].root, branch: `graphyard/${key.toLowerCase()}-1` });
+    await ok(worker, 'POST', `work/${filed.id}/workspace`, { epoch: claimed.epoch, host: 'loop-host', path: trees[name].root, branch: `mainworks/${key.toLowerCase()}-1` });
     await ok(worker, 'POST', `work/${filed.id}/session`, { id: `${worker.id}:${claimed.epoch}`, kind: 'implementation', principal: worker.id, epoch: claimed.epoch, runtime: 'claude', host: 'loop-host', pane: `pane-${name}`, subject: key, state: 'running', initialHead: trees[name].head });
     return claimed;
   };
@@ -113,14 +113,14 @@ test('integration:tests/attempt-bound-verify-progress.test.ts — an attempt pas
   assert.equal((await reading(trees.idle.root))?.testing, undefined, 'a build script and a session\'s request are no test run');
   await until(async () => (await reading(trees.testing.root))?.testing === true && (await reading(trees.ceiling.root))?.testing === true, 'both test scripts mark their checkouts');
 
-  const config = loopConfig({ cliPath: '/bin/graphyard', repository, hostId: 'loop-host', masterAgentName: 'graphyard-master-verify-progress', run: { attemptCeilingMinutes: 65 } });
+  const config = loopConfig({ cliPath: '/bin/mainworks', repository, hostId: 'loop-host', masterAgentName: 'mainworks-master-verify-progress', run: { attemptCeilingMinutes: 65 } });
   const herdr = names.map(name => ({ name: 'worker-a', pane_id: `pane-${name}`, agent_status: 'working' }));
   const stops: { key: string; at: number; why: string }[] = [];
   const seen: { key: string; epoch?: number; state: string }[][] = [];
   let clockNow = now;
   const effects = loopEffects({
     snapshot: async () => {
-      const snap = await apiOk(url, token(coordinator), 'work-snapshot', { headers: { 'X-Graphyard-View': 'coordination' } }) as { work: Work[]; workerVerifications?: { key: string; epoch?: number; host: string; state: string }[] };
+      const snap = await apiOk(url, token(coordinator), 'work-snapshot', { headers: { 'X-Mainworks-View': 'coordination' } }) as { work: Work[]; workerVerifications?: { key: string; epoch?: number; host: string; state: string }[] };
       // GY-81's next epoch has a verification standing the whole time: an attempt this one never started keeps nothing.
       const workerVerifications = [...snap.workerVerifications ?? [], { key: idle.key, epoch: idle.epoch! + 1, host: 'loop-host', state: 'running' }];
       seen.push(workerVerifications.map(({ key, epoch, state }) => ({ key, epoch, state })));

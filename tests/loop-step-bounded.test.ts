@@ -20,12 +20,12 @@ import { workFixture } from './helpers/work-fixture.js';
 // GY-3397: removing an ended attempt's worktree (its dependency install included) can outlast the
 // close step's timeout; the removal runs beside the cycle, so the close step settles at once.
 
-const config = loopConfig({ cliPath: '/bin/graphyard' });
+const config = loopConfig({ cliPath: '/bin/mainworks' });
 
 test('unit:loop-step-bounded — a slow worktree removal runs beside the cycle: the close step settles, the removal is not started twice, and its outcome is recorded when it ends', async () => {
   const now = Date.parse('2030-04-02T12:00:00Z');
-  const path = '/repo/.graphyard/worktrees/GY-1-1';
-  const work = [workFixture({ id: 'GY-1', key: 'GY-1', stage: 'build', sessions: [], updatedAt: new Date(now - 60_000).toISOString(), workspaces: [{ host: 'machine-a', epoch: 1, path, owner: 'worker', branch: 'graphyard/gy-1-1' }] })];
+  const path = '/repo/.mainworks/worktrees/GY-1-1';
+  const work = [workFixture({ id: 'GY-1', key: 'GY-1', stage: 'build', sessions: [], updatedAt: new Date(now - 60_000).toISOString(), workspaces: [{ host: 'machine-a', epoch: 1, path, owner: 'worker', branch: 'mainworks/gy-1-1' }] })];
   let finish!: () => void;
   const removals: string[] = [];
   const effects = loopEffects({
@@ -54,7 +54,7 @@ test('unit:loop-step-bounded — a slow worktree removal runs beside the cycle: 
 // did not answer took the step past its 60 s timeout. It now reads the document once per cycle.
 test('unit:loop-step-bounded — an unanswering agent registry costs the dispatch step one bounded read, not two', async () => {
   const { root } = await gitRepo({ label: 'gy3410-root-' });
-  const { config: registryConfig } = await loopConfigWithToken('gy3410-cred-', { url: 'https://plane.invalid', cliPath: '/bin/graphyard', repository: 'o/r', githubAppId: 1, hostId: 'm' }, 't'.repeat(40) + '\n');
+  const { config: registryConfig } = await loopConfigWithToken('gy3410-cred-', { url: 'https://plane.invalid', cliPath: '/bin/mainworks', repository: 'o/r', githubAppId: 1, hostId: 'm' }, 't'.repeat(40) + '\n');
   const delayMs = 400;
   let reads = 0;
   const original = globalThis.fetch;
@@ -147,7 +147,7 @@ test('unit:loop-step-bounded — a slow Lead session upkeep runs beside the cycl
 // GY-5457: the dispatch step waited the agent-registry read out under the request's own 30 s bound
 // (fleetRequestTimeoutMs), and behind it the control-plane writes, the dispatcher tick and the Lead
 // session upkeep each take their 10 s wait, so a control plane that did not answer took the step to
-// its 60 s timeout (cycle 116714 on cryptob1/graphyard, 2026-12-08 09:24 PST). The read now gets
+// its 60 s timeout (cycle 116714 on cryptob1/mainworks, 2026-12-08 09:24 PST). The read now gets
 // registryWaitMs; a slower one ends beside the cycle, and this cycle goes on without the registry,
 // as after a failed read.
 test('unit:loop-step-bounded — an unanswering agent registry costs the dispatch step registryWaitMs, not its 30 s request bound: with slow writes, tick and Lead upkeep behind it, the step still settles inside its timeout', async t => {
@@ -268,7 +268,7 @@ test('unit:loop-step-bounded — slow hourly job-leftovers reclaim and CLI relea
   await cycle();
   assert.equal(leftoverRuns, 1, 'a job-leftovers reclaim still running is not started again');
   assert.equal(releaseRuns, 1, 'a CLI release sweep still running is not started again');
-  finishLeftovers(['container mainworks-trial-1', 'network graphyard-preview-trial-1']);
+  finishLeftovers(['container mainworks-trial-1', 'network mainworks-preview-trial-1']);
   finishReleases({ removed: ['/install/cli-releases/old'], bytes: 50_000_000, left: [] });
   await launcher.idle();
   assert.equal(state.leftovers.counts.reclaimed, 1);
@@ -526,7 +526,7 @@ test('unit:loop-step-bounded — slow control-plane writes run beside the cycle:
 // continuing past a per-item 4xx refusal.
 test('unit:loop-step-bounded — an unanswering control plane costs the close step one bounded wait, recovers next cycle, and still runs past a 4xx refusal', async () => {
   const { root } = await gitRepo({ label: 'gy4968-root-' });
-  const { config: closeConfig } = await loopConfigWithToken('gy4968-cred-', { url: 'https://plane.invalid', cliPath: '/bin/graphyard', repository: 'o/r', githubAppId: 1, hostId: 'machine-a' }, 't'.repeat(40) + '\n');
+  const { config: closeConfig } = await loopConfigWithToken('gy4968-cred-', { url: 'https://plane.invalid', cliPath: '/bin/mainworks', repository: 'o/r', githubAppId: 1, hostId: 'machine-a' }, 't'.repeat(40) + '\n');
   const now = Date.parse('2030-04-02T12:00:00Z');
   const delayMs = 200;
   const sessionHandle = (overrides: { id: string; kind: 'implementation' | 'review'; principal: string; subject: string; pane?: string | null }) => ({
@@ -652,7 +652,7 @@ test('unit:loop-step-bounded — a slow attempt-bound stop runs beside the cycle
   const session = { id: 'w:1', kind: 'implementation', principal: 'w', epoch: 1, runtime: 'claude', host: 'machine-a', workspace: null, tab: null, pane: 'p1', agentName: 'agent-w', role: null, head: null, attach: null, transcript: null, subject: 'GY-1: Stalls', startedAt: claimedAt, updatedAt: claimedAt, endedAt: null, state: 'running', outcome: null, workTree: { head: 'a'.repeat(40), dirty: null, at: claimedAt } };
   const work = [workFixture({ id: 'GY-1', key: 'GY-1', stage: 'build', epoch: 1, lease: { owner: 'w', epoch: 1, expiresAt: new Date(now + 3_600_000).toISOString() },
     lastAssignment: { owner: 'w', epoch: 1, claimedAt }, sessions: [session], updatedAt: claimedAt,
-    workspaces: [{ host: 'machine-a', epoch: 1, path: '/repo/.graphyard/worktrees/GY-1-1', owner: 'w', branch: 'graphyard/gy-1-1' }] } as never)];
+    workspaces: [{ host: 'machine-a', epoch: 1, path: '/repo/.mainworks/worktrees/GY-1-1', owner: 'w', branch: 'mainworks/gy-1-1' }] } as never)];
   let finish!: () => void;
   const stops: string[] = [], recorded: string[] = [];
   const effects = loopEffects({
@@ -852,7 +852,7 @@ test('unit:loop-step-bounded — a slow item preview step runs beside the cycle:
 
 // GY-5484: the close step awaited its control-plane calls one after another — a session record for each
 // live Builder whose worktree changed, then the registry document, registry-session ends, lease
-// reclaims, unblocks and closures — and on cryptob1/graphyard every one of them queued on the plane's
+// reclaims, unblocks and closures — and on cryptob1/mainworks every one of them queued on the plane's
 // coordination lock, where a write held it 5-7 s and waited 10-19 s behind the others (master status,
 // 2026-12-09 01:43-02:50Z). Calls that answer slowly never trip the unreachable short-circuit (GY-4968),
 // so a loaded plane took the step past its 60 s timeout (cycles 117278, 117280 and 117293). The calls
@@ -864,7 +864,7 @@ test('unit:loop-step-bounded — a slow control plane costs the close step close
   const head = 'a'.repeat(40);
   const live = (key: string, index: number) => workFixture({ id: `id-${key}`, key, stage: 'build', epoch: 1, ready: false,
     lease: { owner: 'w', epoch: 1, expiresAt: new Date(now + 3_600_000).toISOString() }, lastAssignment: { owner: 'w', epoch: 1, claimedAt }, updatedAt: claimedAt,
-    workspaces: [{ host: 'machine-a', epoch: 1, path: `/repo/.mainworks/worktrees/${key}-1`, owner: 'w', branch: `graphyard/${key.toLowerCase()}-1` }],
+    workspaces: [{ host: 'machine-a', epoch: 1, path: `/repo/.mainworks/worktrees/${key}-1`, owner: 'w', branch: `mainworks/${key.toLowerCase()}-1` }],
     sessions: [{ id: `w:${index}`, kind: 'implementation', principal: 'w', epoch: 1, runtime: 'claude', host: 'machine-a', workspace: null, tab: null, pane: `p${index}`, agentName: `agent-${index}`, role: null, head: null, attach: null, transcript: null, subject: key, startedAt: claimedAt, updatedAt: claimedAt, endedAt: null, state: 'running', outcome: null, workTree: { head, dirty: 'last-cycle', at: claimedAt } }],
   } as never);
   // An ended attempt whose session the step closes through the plane behind the live sessions' records: its pane takes a moment to close, so its record is last in the lock's queue.

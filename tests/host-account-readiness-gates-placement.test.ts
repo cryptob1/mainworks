@@ -42,7 +42,7 @@ function probeLines(extra: readonly string[] = []) {
 async function registerStubHosts(targets: readonly string[]) {
   const root = await temporaryDirectory('host-account-readiness');
   const configHome = join(root, 'config');
-  const hostsDir = join(configHome, 'graphyard', 'machine');
+  const hostsDir = join(configHome, 'mainworks', 'machine');
   await mkdir(hostsDir, { recursive: true });
   const file = join(hostsDir, 'hosts.json');
   await writeFile(file, JSON.stringify(targets.map(target => ({ target, sessions: 3, addedAt: added }))));
@@ -130,7 +130,7 @@ exit 1
 
   const tokenFile = join(root, 'worker.token');
   await writeFile(tokenFile, `${'a'.repeat(40)}\n`, { mode: 0o600 });
-  const fakeCli = join(root, 'graphyard.mjs');
+  const fakeCli = join(root, 'mainworks.mjs');
   await writeFile(fakeCli, '#!/usr/bin/env node\n', { mode: 0o755 });
 
   const workerProfile = {
@@ -144,8 +144,8 @@ exit 1
     environment: { CLAUDE_CONFIG_DIR: accountHome, PATH: `${bin}:${process.env.PATH}` },
   };
 
-  await mkdir(join(repo.root, '.graphyard'), { recursive: true });
-  await writeFile(join(repo.root, '.graphyard', 'master.json'), JSON.stringify({
+  await mkdir(join(repo.root, '.mainworks'), { recursive: true });
+  await writeFile(join(repo.root, '.mainworks', 'master.json'), JSON.stringify({
     version: 1,
     url: 'http://127.0.0.1:1',
     hostId: 'lead-host',
@@ -207,7 +207,7 @@ exit 1
       probe,
       allWork: [work],
       observedAt: new Date().toISOString(),
-      prepare: async () => ({ epoch: 1, path: repo.root, branch: 'graphyard/gy-4725-1', base: baseHead }),
+      prepare: async () => ({ epoch: 1, path: repo.root, branch: 'mainworks/gy-4725-1', base: baseHead }),
       release: async () => {},
       verificationMaps: async () => [],
       startupMs: 0,

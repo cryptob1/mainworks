@@ -1,5 +1,5 @@
 // GY-4002: a repository whose merge trial carries e2e cases, and fake test machines it can send them to.
-// Each host runs the real graphyard-host-shim (or an older helper derived from it) over the stand-in
+// Each host runs the real mainworks-host-shim (or an older helper derived from it) over the stand-in
 // Docker of shard-hosts.ts; a case's command step appends its id and its checkout's Git directory (a
 // host's clone lives in that host's home) to `ranLog`, so a test sees where each case really ran.
 import { chmod, readFile, rm, writeFile } from 'node:fs/promises';
@@ -17,7 +17,7 @@ import { buildPreGy3914Shim, shardHosts, shardRepository, type ShardHostsFixture
 
 const repository = join(import.meta.dirname, '..', '..');
 const tests = ['tests/unit.test.ts'];
-const recordWhere = (id: string, extra = '') =>
+export const recordWhere = (id: string, extra = '') =>
   `node -e "const fs=require('fs'),p=require('path'),g=p.resolve(String(require('child_process').execFileSync('git',['rev-parse','--git-common-dir'])).trim()),a=p.join(g,'objects','info','alternates');fs.appendFileSync(process.argv[1],'${id} '+(fs.existsSync(a)?fs.readFileSync(a,'utf8').trim():g)+'\\\\n');${extra}"`;
 /** A local-environment case whose one command step records where it ran (`id` and its checkout's Git directory) in `ranLog`. */
 export const recordingCase = (id: string, ranLog: string, extra: Record<string, unknown> = {}, run = `${recordWhere(id)} ${ranLog}`) =>
@@ -46,7 +46,7 @@ host="\${target#*@}"; dir="${hosts.root}/hosts/$host"
 if [ ! -d "$dir" ] || [ -e "$dir.down" ]; then echo "ssh: connect to host $host port 22: Connection refused" >&2; exit 255; fi
 # GY-4812: every verb each host is asked for, in order (host, tab, verb), for a test to read.
 printf '%s\\t%s\\n' "$host" "$last" >> "${hosts.root}/ssh-commands.log"
-cd "$dir/home" && export HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" GRAPHYARD_HOST_FLOOR_GB=0
+cd "$dir/home" && export HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" MAINWORKS_HOST_FLOOR_GB=0
 case "$host" in
 ${Object.entries(shims).map(([name, shim]) => `  ${name}) shim="${shim}" ;;`).join('\n')}
   *) shim="${hosts.shim}" ;;
@@ -60,7 +60,7 @@ SSH_ORIGINAL_COMMAND="$last" exec "$shim"
   const usesServeScript = 'serve.cjs' in extraFiles;
   const { root, sha } = await shardRepository(label, tests, {
     'package.json': JSON.stringify({ name: 'fixture', type: 'module', scripts: { build: 'true' } }),
-    'graphyard.json': JSON.stringify({
+    'mainworks.json': JSON.stringify({
       ...(usesServeScript ? { e2e: { serve: { command: 'node serve.cjs', url: `http://127.0.0.1:${port}`, readySeconds: 20 } } } : {}),
       delivery: {
         ...(usesServeScript ? {} : { mode: 'local', applications: [{ id: 'app', kind: 'static', directory: 'public', build: null }] }),
@@ -92,7 +92,7 @@ SSH_ORIGINAL_COMMAND="$last" exec "$shim"
     if (command === 'node' && args[0] === 'scripts/select.mjs') return tests.join('\n');
     return defaultChildRun(command, args, { ...options, env });
   };
-  const restore = patchEnv({ GRAPHYARD_TRIAL_IMAGE: image, GRAPHYARD_STANDIN_NODE_MODULES: join(repository, 'node_modules'), PATH: `${hosts.bin}:${process.env.PATH}` });
+  const restore = patchEnv({ MAINWORKS_TRIAL_IMAGE: image, MAINWORKS_STANDIN_NODE_MODULES: join(repository, 'node_modules'), PATH: `${hosts.bin}:${process.env.PATH}` });
 
   /** Every verb `target` was asked for so far, in order. */
   const commands = async (target: string): Promise<string[]> => {
@@ -102,11 +102,11 @@ SSH_ORIGINAL_COMMAND="$last" exec "$shim"
   /** One merge trial of the repository's head with `proofs`, the hosts `targets` read with `adjust` applied (ready, 8 free cores and cool by default);
    * without `targets` the trial reads the machine's recorded hosts (hosts.json), as the merge writer's does. This machine reads 2 of 2 cores busy
    * unless `thisMachine` says otherwise; `e2eOnly` runs a gate lane's e2e cases alone (no test files), as the catalog's local lane does. */
-  const trial = async (targets: readonly string[] | undefined, proofs: string[], adjust: (reading: HostReading) => Partial<HostReading> = () => ({}), options: { thisMachine?: Partial<HostReading>; e2eOnly?: boolean } = {}) => {
+  const trial = async (targets: readonly string[] | undefined, proofs: string[], adjust: (reading: HostReading) => Partial<HostReading> = () => ({}), options: { thisMachine?: Partial<HostReading>; e2eOnly?: boolean; key?: string } = {}) => {
     await rm(ranLog, { force: true });
     const heatWaits: number[] = [];
     const result = await runTrial({
-      root, base: await temporaryDirectory(`${label}-base`), mergeSha: sha, changedFiles: options.e2eOnly ? [] : tests, ...(options.e2eOnly ? { boundOnly: true } : {}), timeoutMs: 240_000, cores: 2, run, retries: 0, secretScan: false,
+      root, base: await temporaryDirectory(`${label}-base`), mergeSha: sha, ...(options.key ? { key: options.key } : {}), changedFiles: options.e2eOnly ? [] : tests, ...(options.e2eOnly ? { boundOnly: true } : {}), timeoutMs: 240_000, cores: 2, run, retries: 0, secretScan: false,
       e2eProofs: proofs,
       remote: {
         ...(targets ? { hosts: [...targets] } : {}),

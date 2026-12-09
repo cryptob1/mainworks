@@ -34,7 +34,7 @@ test('e2e:ui-delivery — failed health refresh keeps its observation age and ma
   const root = await temporaryDirectory('delivery-health-observation');
   const now = Date.now();
   try {
-    await writeFile(join(root, 'graphyard.json'), JSON.stringify({ app: { healthUrl: app.url } }));
+    await writeFile(join(root, 'mainworks.json'), JSON.stringify({ app: { healthUrl: app.url } }));
     const first = await observedServing(root, now);
     assert.deepEqual(first, { commit, at: new Date(now).toISOString(), stale: false });
     healthy = false;
@@ -44,7 +44,7 @@ test('e2e:ui-delivery — failed health refresh keeps its observation age and ma
       await new Promise(resolve => setTimeout(resolve, 10));
     }
     assert.deepEqual(await observedServing(root, now + 61_000), { ...first, stale: true });
-    await writeFile(join(root, 'graphyard.json'), '{}');
+    await writeFile(join(root, 'mainworks.json'), '{}');
     assert.equal(await observedServing(root), null, 'no endpoint means no endpoint observation');
   } finally { await app.close(); }
 });

@@ -69,7 +69,7 @@ const fixedCheck = (cwd: string) => {
 async function repository() {
   const { root, head: initial } = await asyncGitRepo('base-build-repo', {
     'package.json': JSON.stringify({ name: 'fixture', scripts: { build: 'true', test: 'node test.js' } }),
-    'graphyard.json': JSON.stringify({ delivery: trialPolicy }),
+    'mainworks.json': JSON.stringify({ delivery: trialPolicy }),
     'test.js': `const { existsSync } = require('node:fs');\nconst ok = existsSync('src/fixed');\nconsole.log((ok ? 'ok' : 'not ok') + ' 1 - ${proof} the fix holds');\nprocess.exit(ok ? 0 : 1);\n`,
   });
   const write = (path: string, content: string) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), content); };
@@ -105,7 +105,7 @@ async function merge(repo: { root: string; base: string }, key: string, head: st
   const steps: string[] = [], timings: [string, number][] = [];
   const reads = mergeWriterReads(config, repo.root, options.run, { base: options.baseRoot, record: async () => {}, environment: { PATH: process.env.PATH! },
     trial: (input: Parameters<typeof runMergeTrial>[0]) => runMergeTrial({ ...input, trialHost: undefined, caches: options.reuse, remote: { hosts: [] } }) });
-  const work = workFixture({ id: `w-3589-${key}`, key, type: 'bug', candidate: { sha: head, baseSha: repo.base, pr: 1, branch: `graphyard/${key.toLowerCase()}-1`, author: 'worker' },
+  const work = workFixture({ id: `w-3589-${key}`, key, type: 'bug', candidate: { sha: head, baseSha: repo.base, pr: 1, branch: `mainworks/${key.toLowerCase()}-1`, author: 'worker' },
     submission: { epoch: 1, pr: 1 }, criteria: [{ id: 'AC-1', text: 'the fix holds', proofs: [proof] }] });
   const merged = await reads.merge(head, repo.base, work);
   assert.ok(!('conflict' in merged), JSON.stringify(merged));
@@ -250,7 +250,7 @@ test(`${proof} — bare unbuilt kept directory is reclaimed when main moves, a c
       'pnpm-workspace.yaml': 'packages:\n  - packages/*\n',
       'packages/a/package.json': JSON.stringify({ name: 'pkg-a', scripts: { build: 'true' } }),
       'packages/b/package.json': JSON.stringify({ name: 'pkg-b', scripts: { build: 'true' } }),
-      'graphyard.json': JSON.stringify({ delivery: trialPolicy }),
+      'mainworks.json': JSON.stringify({ delivery: trialPolicy }),
       'test.js': `console.log('ok 1 - pass');\n`,
     });
     await gitAsync(pnpmRepo, 'checkout', '-q', '--detach');
@@ -290,7 +290,7 @@ test(`${proof} — a kept tree that took the warm dependency image keeps its nod
     'package.json': JSON.stringify({ name: 'fixture', scripts: { build: 'true', test: 'node test.js' } }),
     'package-lock.json': JSON.stringify({ name: 'fixture', lockfileVersion: 3 }),
     '.gitignore': 'node_modules\n',
-    'graphyard.json': JSON.stringify({ delivery: trialPolicy }),
+    'mainworks.json': JSON.stringify({ delivery: trialPolicy }),
     'test.js': `const ok = require('node:fs').existsSync('node_modules/dep.js');\nconsole.log((ok ? 'ok' : 'not ok') + ' 1 - dependencies installed');\nprocess.exit(ok ? 0 : 1);\n`,
   });
   const write = (path: string, content: string) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), content); };
@@ -324,7 +324,7 @@ test(`${proof} — a base pass with e2eFrom overlay holds exclusive access to th
   });
   const { root, head: base } = await asyncGitRepo('base-build-e2e-from', {
     'package.json': JSON.stringify({ name: 'fixture', scripts: { build: 'true', test: 'node test.js' } }),
-    'graphyard.json': JSON.stringify({ delivery: trialPolicy, e2e: { serve: { command: 'true', url: 'http://127.0.0.1:1', readySeconds: 1 } } }),
+    'mainworks.json': JSON.stringify({ delivery: trialPolicy, e2e: { serve: { command: 'true', url: 'http://127.0.0.1:1', readySeconds: 1 } } }),
     'e2e/cases/demo.json': JSON.stringify({ id: 'demo', title: 'base', steps: [] }),
     'test.js': `const { existsSync, readFileSync } = require('node:fs');
 const title = JSON.parse(readFileSync('e2e/cases/demo.json', 'utf8')).title;

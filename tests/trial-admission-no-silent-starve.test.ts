@@ -72,11 +72,11 @@ test(`${proof} — a start whose load wait passes its bound fails as a trial-hos
 test(`${proof} — a verification start that must wait prints the reason through verify's output within seconds and keeps waiting its turn (GY-3390)`, { timeout: 120_000 }, async t => {
   const host = await machine('starve-complete');
   const root = await host.volume('worktree');
-  (await gitRepo({ root, files: {}, message: 'fixture' })).git('branch', 'graphyard/test');
+  (await gitRepo({ root, files: {}, message: 'fixture' })).git('branch', 'mainworks/test');
   let work = await engine.execute(operator, 'create', null, { type: 'chore', title: 'Waits', criteria: [{ id: 'AC-1', text: 'Says why', proofs: ['unit:waits', 'e2e:fixture'] }] }, randomUUID());
   work = await engine.execute(operator, 'ready', work.id, {}, randomUUID());
   work = await engine.execute(worker, 'claim', work.id, {}, randomUUID());
-  await engine.execute(worker, 'workspace', work.id, { epoch: 1, host: 'test', path: root, branch: 'graphyard/test' }, randomUUID());
+  await engine.execute(worker, 'workspace', work.id, { epoch: 1, host: 'test', path: root, branch: 'mainworks/test' }, randomUUID());
   const mutate = (path: string, body: unknown) => apiOk(url, coordinator.token, path, { method: 'POST', body });
   // One slot on this machine, held by a running merge trial: the verification start must wait for it.
   const occupant = host.launch([await host.volume('merge')], host.load(trialStartOrder.merge, { cap: 1 }));
@@ -90,7 +90,7 @@ test(`${proof} — a verification start that must wait prints the reason through
   });
   const shown: { at: number; line: string }[] = [];
   t.mock.method(console, 'error', (line: unknown) => { shown.push({ at: Date.now(), line: String(line) }); });
-  const restoreEnv = patchEnv({ GRAPHYARD_URL: url, GRAPHYARD_TOKEN: worker.token, GRAPHYARD_TOKEN_FILE: undefined });
+  const restoreEnv = patchEnv({ MAINWORKS_URL: url, MAINWORKS_TOKEN: worker.token, MAINWORKS_TOKEN_FILE: undefined });
   try {
     const context = await createContext('verify', work.key, [], false);
     context.repositoryRoot = () => root;

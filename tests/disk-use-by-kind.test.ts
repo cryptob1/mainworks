@@ -1,3 +1,4 @@
+import { legacyName } from '../bin/legacy-names.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { gitRepo } from './helpers/git-repo.js';
@@ -24,7 +25,7 @@ const unreachable = async () => { throw new TypeError('fetch failed'); };
 async function makeInstall(label: string) {
   const { root } = await gitRepo({ label: `${label}-root` });
   const { config } = await loopConfigWithToken(`${label}-credentials`, {
-    url: 'http://127.0.0.1:5', repository: 'owner/disk-use', hostId: 'coord-a', masterAgentName: 'graphyard-master-disk-use',
+    url: 'http://127.0.0.1:5', repository: 'owner/disk-use', hostId: 'coord-a', masterAgentName: 'mainworks-master-disk-use',
     run: { diskFloorGb: 30, worktreeRoot: await temporaryDirectory(`${label}-wt-root`) },
   });
   return { root, config };
@@ -32,8 +33,8 @@ async function makeInstall(label: string) {
 
 test('integration:disk-use-by-kind — master status shows free bytes, 24h change and the five largest kinds of Mainworks disk use, read at most once an hour', async () => {
   const { root, config } = await makeInstall('disk-use-int');
-  const worktreesDir = join(root, '.graphyard', 'worktrees');
-  const trialRunsDir = join(root, '.graphyard', 'trial-runs');
+  const worktreesDir = join(root, '.mainworks', 'worktrees');
+  const trialRunsDir = join(root, '.mainworks', 'trial-runs');
   const cliReleasesDir = join(root, 'cli-releases');
   mkdirSync(worktreesDir, { recursive: true });
   mkdirSync(trialRunsDir, { recursive: true });
@@ -49,8 +50,8 @@ test('integration:disk-use-by-kind — master status shows free bytes, 24h chang
       { Repository: 'mainworks-local', Tag: 'abc', Size: '12GB' },
       { Repository: 'mainworks-local', Tag: 'def', Size: '8GB' },
       { Repository: 'mainworks-trial', Tag: 'local', Size: '9GB' },
-      { Repository: 'graphyard-warm', Tag: '1', Size: '6GB' },
-      { Repository: 'graphyard-trial', Tag: 'old', Size: '2GB' },
+      { Repository: 'mainworks-warm', Tag: '1', Size: '6GB' },
+      { Repository: `${legacyName}-trial`, Tag: 'old', Size: '2GB' },
       { Repository: 'postgres', Tag: '16', Size: '50GB' },
     ],
     BuildCache: [{ Size: '4GB' }, { Size: '1GB' }],
@@ -86,9 +87,9 @@ test('integration:disk-use-by-kind — master status shows free bytes, 24h chang
   assert.deepEqual(first.top, [
     { kind: 'images: mainworks-local', bytes: 20 * GB },
     { kind: 'images: mainworks-trial', bytes: 9 * GB },
-    { kind: 'images: graphyard-warm', bytes: 6 * GB },
+    { kind: 'images: mainworks-warm', bytes: 6 * GB },
     { kind: 'build cache', bytes: 5 * GB },
-    { kind: 'images: graphyard-trial', bytes: 2 * GB },
+    { kind: `images: ${legacyName}-trial`, bytes: 2 * GB },
   ], 'postgres is excluded and the five largest Mainworks kinds are sorted descending');
 
   // 10 minutes later: within the hour, no new sizing pass or reading is taken.
@@ -122,7 +123,7 @@ test('integration:disk-use-by-kind — master status shows free bytes, 24h chang
 
 test('e2e:disk-use-by-kind — master status on a running install shows a non-null diskHeadroom with at least one kind and its size', async () => {
   const { root, config } = await makeInstall('disk-use-e2e');
-  const trialRunsDir = join(root, '.graphyard', 'trial-runs', 'run-1');
+  const trialRunsDir = join(root, '.mainworks', 'trial-runs', 'run-1');
   mkdirSync(trialRunsDir, { recursive: true });
   writeFileSync(join(trialRunsDir, 'output.log'), Buffer.alloc(16_384, 7));
 

@@ -29,7 +29,7 @@ function work(key: string, overrides: Partial<Work> = {}): Work {
 const observed = (files: string[]) => ({ observation: { files } as unknown as Work['observation'] });
 const claimed = (key: string, files: string[], overrides: Partial<Work> = {}) => work(key, { stage: 'build', epoch: 1, lease: { owner: `${key}-worker`, epoch: 1, expiresAt: later }, ...observed(files), ...overrides });
 const submitted = (key: string, files: string[], sha = 'a'.repeat(40), overrides: Partial<Work> = {}) => work(key, { stage: 'review', epoch: 1, submission: { epoch: 1, pr: 7 }, ...observed(files),
-  candidate: { sha, baseSha: 'b'.repeat(40), pr: 7, branch: `graphyard/${key.toLowerCase()}-1`, author: 'worker' }, ...overrides });
+  candidate: { sha, baseSha: 'b'.repeat(40), pr: 7, branch: `mainworks/${key.toLowerCase()}-1`, author: 'worker' }, ...overrides });
 
 test('unit:dispatch-prefers-non-overlapping — hotspots name the files two or more live attempts change; ready peers, expired leases, done work and rework peers heat nothing', () => {
   const one = claimed('GY-hotA', [hotFile]);

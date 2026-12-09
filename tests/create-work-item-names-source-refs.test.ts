@@ -42,7 +42,7 @@ test(`${proof} — an item created with source refs keeps them exactly, lists an
   const list = await get('work');
   assert.equal(list.status, 200);
   for (const item of [created.body, plain.body]) assert.ok((list.body as { id: string }[]).some(entry => entry.id === item.id), `${item.key} is in the work list`);
-  const snapshot = await api(url, token, 'work-snapshot', { headers: { 'X-Graphyard-View': 'coordination' } });
+  const snapshot = await api(url, token, 'work-snapshot', { headers: { 'X-Mainworks-View': 'coordination' } });
   assert.equal(snapshot.status, 200);
   assert.deepEqual((snapshot.body.work as { id: string; sourceRefs?: string[] }[]).find(item => item.id === created.body.id)?.sourceRefs, sourceRefs, 'the coordination snapshot keeps them');
 

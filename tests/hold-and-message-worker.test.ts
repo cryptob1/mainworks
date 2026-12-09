@@ -64,7 +64,7 @@ async function sync(worker: Principal, id: string, workspace: string) {
 }
 async function claimWithWorkspace(worker: Principal, id: string, name: string) {
   const claimed = await call(token(worker.id), 'POST', `work/${id}/claim`, {});
-  const epoch = claimed.lease.epoch, branch = `graphyard/${name}-${epoch}`, workspace = join(root, `${name}-${epoch}`);
+  const epoch = claimed.lease.epoch, branch = `mainworks/${name}-${epoch}`, workspace = join(root, `${name}-${epoch}`);
   git(checkout, 'worktree', 'add', '-q', '-b', branch, workspace);
   await writeFile(join(workspace, `${name}-${epoch}.txt`), 'work\n'); git(workspace, 'add', '-A'); git(workspace, 'commit', '-q', '-m', 'work');
   await call(token(worker.id), 'POST', `work/${id}/workspace`, { epoch, host: 'test', path: workspace, branch });
@@ -79,7 +79,7 @@ useTestStore('hold-and-message-worker', { leaseSeconds: 300, repository }, async
   const agentToken = `loop-agent-${randomUUID()}`, credentialFile = join(secrets, 'operator.token');
   await mkdir(secrets, { recursive: true }); await writeFile(credentialFile, agentToken); await chmod(credentialFile, 0o600);
   const profile = { name: 'one', principal: workerB.id, agentName: 'agent-one', mode: 'launch', kind: 'claude', credentialFile: '/srv/one.token', agentArgs: [], approvals: 'auto', environment: {} } as WorkerProfile;
-  config = loopConfig({ url: 'http://127.0.0.1:9', credentialFile: '/outside/c.token', cliPath: '/outside/graphyard.mjs', repository, hostId: 'h', masterAgentName: 'm', autoMerge: true, mergeMethod: 'merge',
+  config = loopConfig({ url: 'http://127.0.0.1:9', credentialFile: '/outside/c.token', cliPath: '/outside/mainworks.mjs', repository, hostId: 'h', masterAgentName: 'm', autoMerge: true, mergeMethod: 'merge',
     operatorAgent: { id: loopId, credentialFile }, workers: [profile, { ...profile, name: 'two', agentName: 'agent-two' }] });
   await startServer();
   await call(token(operator.id), 'POST', 'operator-agents', { id: loopId, displayName: 'Loop', capabilities: [], scope: { repositories: [repository], workItems: ['*'] }, token: agentToken, reason: 'the loop applies its decisions' });

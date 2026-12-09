@@ -83,17 +83,17 @@ test('integration:worker-verification-error-details — a failing verification s
 test('e2e:worker-verification-error-details — forced runner failure surfaces exit status and masked output in the verification response and durable history; successful verification still enforces required proofs', { timeout: 120_000 }, async t => {
   const base = await realpath(await temporaryDirectory('verification-error-e2e', process.cwd()));
   const allocations = await temporaryDirectory('trials', base);
-  const { root: checkout } = await gitRepo({ root: join(base, 'checkout'), files: { 'README.md': '# Fixture\n' }, origin: true }), worktree = join(checkout, '.graphyard', 'worktrees', 'GY-1-1');
+  const { root: checkout } = await gitRepo({ root: join(base, 'checkout'), files: { 'README.md': '# Fixture\n' }, origin: true }), worktree = join(checkout, '.mainworks', 'worktrees', 'GY-1-1');
   git(checkout, 'fetch', '-q', 'origin');
-  git(checkout, 'worktree', 'add', '-q', '-b', 'graphyard/gy-1-1', worktree);
-  await writeFile(join(checkout, '.git', 'info', 'exclude'), '.graphyard/\n');
+  git(checkout, 'worktree', 'add', '-q', '-b', 'mainworks/gy-1-1', worktree);
+  await writeFile(join(checkout, '.git', 'info', 'exclude'), '.mainworks/\n');
   await mkdir(join(worktree, 'src'), { recursive: true });
   await writeFile(join(worktree, 'src', 'feature.ts'), 'export const fixed = true;\n'); git(worktree, 'add', 'src/feature.ts'); git(worktree, 'commit', '-q', '-m', 'change\n\nAC-1 — met: diagnostics wired');
   const head = git(worktree, 'rev-parse', 'HEAD');
 
   engine.gitRunner = gitRunnerFor(checkout); engine.baseBranch = 'main';
   const proof = 'integration:worker-verification-error-details';
-  let work = await lifecycle(engine, operator, { type: 'bug', title: 'Verification diagnostics', criteria: [{ id: 'AC-1', text: 'Diagnostics', proofs: [proof, 'e2e:worker-verification-error-details'] }] }, { claim: worker, workspace: { host: 'test', path: worktree, branch: 'graphyard/gy-1-1' } });
+  let work = await lifecycle(engine, operator, { type: 'bug', title: 'Verification diagnostics', criteria: [{ id: 'AC-1', text: 'Diagnostics', proofs: [proof, 'e2e:worker-verification-error-details'] }] }, { claim: worker, workspace: { host: 'test', path: worktree, branch: 'mainworks/gy-1-1' } });
   const mutate = async (path: string, body: unknown) => (await api(url, coordinator.token, path, { body })).body;
 
   let mode: 'crash' | 'proof-fail' | 'proof-pass' = 'crash';
@@ -121,7 +121,7 @@ test('e2e:worker-verification-error-details — forced runner failure surfaces e
   const timer = setInterval(() => { void pump().catch(() => {}); }, 50);
   t.after(() => clearInterval(timer));
 
-  patchEnv({ GRAPHYARD_URL: url, GRAPHYARD_TOKEN: worker.token, GRAPHYARD_TOKEN_FILE: undefined }, t);
+  patchEnv({ MAINWORKS_URL: url, MAINWORKS_TOKEN: worker.token, MAINWORKS_TOKEN_FILE: undefined }, t);
 
   const run = async (command: typeof verifyCommand, args: string[]) => {
     const printed: unknown[] = [];

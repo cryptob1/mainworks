@@ -37,7 +37,7 @@ test('unit:sre-fault-pinned — a Builder session whose account turns exhausted 
     const filed = await ok(operator, 'POST', 'work', { why: 'w', simplest: 's', title, type: 'chore', criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:sre-fault-pinned', 'e2e:fixture'] }] }) as Work;
     await ok(operator, 'POST', `work/${filed.id}/ready`, {});
     const claimed = await ok(worker, 'POST', `work/${filed.id}/claim`, {}) as Work;
-    await ok(worker, 'POST', `work/${filed.id}/workspace`, { epoch: claimed.epoch, host: 'loop-host', path: `/srv/worktrees/${filed.key.toLowerCase()}-1`, branch: `graphyard/${filed.key.toLowerCase()}-1` });
+    await ok(worker, 'POST', `work/${filed.id}/workspace`, { epoch: claimed.epoch, host: 'loop-host', path: `/srv/worktrees/${filed.key.toLowerCase()}-1`, branch: `mainworks/${filed.key.toLowerCase()}-1` });
     await ok(worker, 'POST', `work/${filed.id}/session`, { id: `${worker.id}:1`, kind: 'implementation', principal: worker.id, epoch: claimed.epoch, runtime: 'opencode', host: 'loop-host', pane, subject: `${filed.key}: ${title}`, state: 'running', transcript: `run:${run}` });
     return reload(filed.id);
   };
@@ -61,7 +61,7 @@ test('unit:sre-fault-pinned — a Builder session whose account turns exhausted 
     roles: [roleSchema.parse({ name: 'worker', concurrency: 4, accounts: ['opencode-a', 'opencode-b'] })],
   };
 
-  const config = loopConfig({ cliPath: '/bin/graphyard', repository, hostId: 'loop-host', masterAgentName: 'graphyard-master-held' });
+  const config = loopConfig({ cliPath: '/bin/mainworks', repository, hostId: 'loop-host', masterAgentName: 'mainworks-master-held' });
   const herdr = [
     { name: 'worker-a', pane_id: 'pane-spent', agent_status: 'idle' },
     { name: 'worker-b', pane_id: 'pane-healthy', agent_status: 'working' },
@@ -69,7 +69,7 @@ test('unit:sre-fault-pinned — a Builder session whose account turns exhausted 
   const closed: string[] = [], stops: { key: string; why: string }[] = [];
   const effects = loopEffects({
     snapshot: async () => {
-      const snap = await apiOk(url, token(coordinator), 'work-snapshot', { headers: { 'X-Graphyard-View': 'coordination' } }) as { work: Work[] };
+      const snap = await apiOk(url, token(coordinator), 'work-snapshot', { headers: { 'X-Mainworks-View': 'coordination' } }) as { work: Work[] };
       return { work: snap.work, now: new Date(clockNow).toISOString() };
     },
     registry: async () => registry,

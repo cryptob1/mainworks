@@ -116,11 +116,11 @@ test('integration:lead-reference-command — the Lead records the owner\'s decis
   await checkoutWith(path);
   const scratch = await temporaryDirectory('lead-reference');
   const root = join(scratch, 'repo');
-  mkdirSync(join(root, '.graphyard'), { recursive: true });
+  mkdirSync(join(root, '.mainworks'), { recursive: true });
   await gitRepo({ root });
   const credentialFile = join(scratch, 'coordinator.token');
   writeFileSync(credentialFile, token(master)); chmodSync(credentialFile, 0o600);
-  writeFileSync(join(root, '.graphyard', 'master.json'), JSON.stringify(plannerMasterConfig(root, { url, repository, credentialFile, cliPath: resolve('bin/graphyard.mjs') }), null, 2));
+  writeFileSync(join(root, '.mainworks', 'master.json'), JSON.stringify(plannerMasterConfig(root, { url, repository, credentialFile, cliPath: resolve('bin/mainworks.mjs') }), null, 2));
 
   const approved = JSON.parse(await runCliIn(root, ['lead', 'reference', 'approve', goal, '--note', 'The owner said in chat: the base is right'])) as GoalReference;
   assert.equal(approved.state, 'approved');

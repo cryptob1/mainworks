@@ -42,7 +42,7 @@ export const createSchema = z.object({
   /** Only a 'now' item is released or dispatched; 'next' and 'later' are filed work that must not start yet. Absent means 'now'. */
   horizon: z.enum(['now', 'next', 'later']).optional(),
   dependencies: z.array(dependencyRefSchema).max(50).default([]),
-  /** GY-5185: branches or commits of the coordinator repository an item lands; a Builder session on a build machine holds each under refs/graphyard/source/<ref>. */
+  /** GY-5185: branches or commits of the coordinator repository an item lands; a Builder session on a build machine holds each under refs/mainworks/source/<ref>. */
   sourceRefs: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
   criteria: draftCriteriaSchema(50).default([]),
   policy: policySchema.default({ checks: ['test', 'typecheck'], review: true }),

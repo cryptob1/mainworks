@@ -82,7 +82,7 @@ test('integration:catalog-sharded-in-bound — with no host added, this machine 
 async function placed(config: string, ids: readonly string[], hosts = 2) {
   const local: string[] = [], remote: Record<string, string[]> = {};
   const reads = mergeWriterReadsFixture({
-    git: async args => args[0] === 'ls-tree' ? ids.map(id => `${id}.json`).join('\n') : args[1]?.endsWith(':graphyard.json') ? config : args[0] === 'show' ? Promise.reject(new Error('fatal: path does not exist')) : '',
+    git: async args => args[0] === 'ls-tree' ? ids.map(id => `${id}.json`).join('\n') : args[1]?.endsWith(':mainworks.json') ? config : args[0] === 'show' ? Promise.reject(new Error('fatal: path does not exist')) : '',
     trial: async (_commit, files, item) => {
       const proofs = item.criteria.flatMap(criterion => criterion.proofs);
       local.push(...proofs);

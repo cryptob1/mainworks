@@ -60,7 +60,7 @@ export async function sshOrigin(fixture: string): Promise<SshOrigin> {
   await mkdir(bin, { recursive: true });
   await run('git', ['init', '--quiet', '--bare', '--initial-branch=main', repository]);
   try {
-    await run('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'graphyard-merge-writer-fixture', '-f', deployKeyFile]);
+    await run('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'mainworks-merge-writer-fixture', '-f', deployKeyFile]);
   } catch (error: any) {
     if (error?.code !== 'ENOENT') throw error;
     // No ssh-keygen on the host: the wrapper never reads the key, so a placeholder keeps the file's shape.
@@ -120,7 +120,7 @@ export async function sshOrigin(fixture: string): Promise<SshOrigin> {
   };
   return {
     repository,
-    url: 'git@graphyard.test:owner/project.git',
+    url: 'git@mainworks.test:owner/project.git',
     deployKeyFile,
     deployKeySshCommand: deployKeySshCommand(deployKeyFile),
     bin,

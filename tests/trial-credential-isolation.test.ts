@@ -22,10 +22,10 @@ import { gitRepo } from './helpers/git-repo.js';
 
 const proof = 'unit:trial-credential-isolation';
 
-test(`${proof} — a candidate whose test reads $HOME/.config/graphyard/<install>/deploy-key and the same absolute path finds neither inside the trial, while the merge writer's push authenticates with that key`, { timeout: 300_000 }, async () => {
+test(`${proof} — a candidate whose test reads $HOME/.config/mainworks/<install>/deploy-key and the same absolute path finds neither inside the trial, while the merge writer's push authenticates with that key`, { timeout: 300_000 }, async () => {
   // The loop's host: a home whose config home holds the install's deploy key and coordinator credential.
   const host = await temporaryDirectory('trial-credential-host', tmpdir());
-  const config = join(host, '.config', 'graphyard'), key = join(config, 'owner-project', 'deploy-key');
+  const config = join(host, '.config', 'mainworks'), key = join(config, 'owner-project', 'deploy-key');
   mkdirSync(dirname(key), { recursive: true });
   writeFileSync(key, 'fixture-deploy-key\n', { mode: 0o600 });
   writeFileSync(join(config, 'coordinator.token'), 'coordinator-secret\n', { mode: 0o600 });
@@ -33,10 +33,10 @@ test(`${proof} — a candidate whose test reads $HOME/.config/graphyard/<install
   // The candidate's test reads the key through its own $HOME and by the absolute path, and fails if either answers.
   const { root, git, head: base } = await gitRepo({ label: 'trial-credential-repo', files: {
     'package.json': JSON.stringify({ name: 'fixture', scripts: { test: 'node test.js' } }),
-    'graphyard.json': JSON.stringify({ delivery: trialPolicy }),
+    'mainworks.json': JSON.stringify({ delivery: trialPolicy }),
     'test.js': `const fs = require('node:fs'), path = require('node:path');
 const read = file => { try { return 'READ ' + fs.readFileSync(file, 'utf8').trim(); } catch (error) { return error.code; } };
-const viaHome = read(path.join(process.env.HOME, '.config/graphyard/owner-project/deploy-key'));
+const viaHome = read(path.join(process.env.HOME, '.config/mainworks/owner-project/deploy-key'));
 const absolute = read(${JSON.stringify(key)});
 const coordinator = read(${JSON.stringify(join(config, 'coordinator.token'))});
 // Through the merge writer's own mount namespace: its /proc/<pid>/root.
@@ -66,7 +66,7 @@ exec sh -c "$1"
   chmodSync(join(bin, 'ssh'), 0o755);
 
   const master = cycleConfig({ credentialFile: join(config, 'coordinator.token'), run: { mergeWriter: { deployKeyFile: key } } });
-  const environment = { PATH: `${bin}:${process.env.PATH}`, HOME: host, GRAPHYARD_CONFIG_HOME: config };
+  const environment = { PATH: `${bin}:${process.env.PATH}`, HOME: host, MAINWORKS_CONFIG_HOME: config };
   // git's own reads get an identity; every other child runs as the trial hands it over.
   const run: ChildRun = (command, args, options) => defaultChildRun(command, args, command === 'git' ? { ...options, env: { ...gitIdentity, ...(options?.env ?? process.env) } } : options);
   const reads = mergeWriterReads(master, root, run, { base: await temporaryDirectory('trial-credential-trials', tmpdir()), record: async () => {},  environment });
@@ -86,20 +86,20 @@ exec sh -c "$1"
 
 test(`${proof} — a static application's build in the trial runs under the same confinement: it cannot read the deploy key by its absolute path or through the merge writer's /proc root`, async () => {
   const host = await temporaryDirectory('trial-credential-static', tmpdir());
-  const key = join(host, '.config', 'graphyard', 'owner-project', 'deploy-key');
+  const key = join(host, '.config', 'mainworks', 'owner-project', 'deploy-key');
   mkdirSync(dirname(key), { recursive: true });
   writeFileSync(key, 'fixture-deploy-key\n', { mode: 0o600 });
   const checkout = await temporaryDirectory('trial-credential-static-checkout', tmpdir());
   const build = `cat ${key} || cat /proc/${process.pid}/root${key}`;
   assert.equal(await buildStaticSite(build, checkout, 30_000, groupBuildShell(30_000), undefined, { PATH: process.env.PATH! }), null, 'unconfined, the build reads the key');
-  const confined = await buildStaticSite(build, checkout, 30_000, groupBuildShell(30_000, trialConfinement(trialHiddenPaths(key, { GRAPHYARD_CONFIG_HOME: join(host, '.config', 'graphyard') }), [checkout])), undefined, { PATH: process.env.PATH! });
+  const confined = await buildStaticSite(build, checkout, 30_000, groupBuildShell(30_000, trialConfinement(trialHiddenPaths(key, { MAINWORKS_CONFIG_HOME: join(host, '.config', 'mainworks') }), [checkout])), undefined, { PATH: process.env.PATH! });
   assert.match(confined ?? '', new RegExp(`/proc/${process.pid}/root.*No such file or directory`), 'confined, the key is not there, nor through the merge writer\'s /proc root');
   assert.doesNotMatch(confined ?? '', /fixture-deploy-key/);
 });
 
 test(`${proof} — an E2E command step in the trial runs under the same confinement: it cannot read the deploy key by its absolute path or through the merge writer's /proc root`, async () => {
   const host = await temporaryDirectory('trial-credential-e2e-cmd', tmpdir());
-  const key = join(host, '.config', 'graphyard', 'owner-project', 'deploy-key');
+  const key = join(host, '.config', 'mainworks', 'owner-project', 'deploy-key');
   mkdirSync(dirname(key), { recursive: true });
   writeFileSync(key, 'fixture-deploy-key\n', { mode: 0o600 });
   const checkout = await temporaryDirectory('trial-credential-e2e-cmd-checkout', tmpdir());
@@ -108,7 +108,7 @@ test(`${proof} — an E2E command step in the trial runs under the same confinem
   const open = await confinedSession().run(probe, [], { cwd: checkout, env, timeoutMs: 30_000, shell: true });
   assert.equal(open.code, 0, 'unconfined, the command step reads the key');
   assert.match(open.output, /fixture-deploy-key/);
-  const wrapper = trialConfinement(trialHiddenPaths(key, { GRAPHYARD_CONFIG_HOME: join(host, '.config', 'graphyard') }), [checkout]);
+  const wrapper = trialConfinement(trialHiddenPaths(key, { MAINWORKS_CONFIG_HOME: join(host, '.config', 'mainworks') }), [checkout]);
   const session = confinedSession(wrapper);
   try {
     const closed = await session.run(probe, [], { cwd: checkout, env, timeoutMs: 30_000, shell: true });
@@ -120,12 +120,12 @@ test(`${proof} — an E2E command step in the trial runs under the same confinem
 
 test(`${proof} — a background process one agent-step invocation starts is still alive for the next invocation of the same confined session, and close ends it`, { timeout: 60_000 }, async t => {
   const host = await temporaryDirectory('trial-credential-agent', tmpdir());
-  const key = join(host, '.config', 'graphyard', 'owner-project', 'deploy-key');
+  const key = join(host, '.config', 'mainworks', 'owner-project', 'deploy-key');
   mkdirSync(dirname(key), { recursive: true });
   writeFileSync(key, 'fixture-deploy-key\n', { mode: 0o600 });
   const checkout = await temporaryDirectory('trial-credential-agent-checkout', tmpdir());
   const env = { PATH: process.env.PATH! };
-  const wrapper = trialConfinement(trialHiddenPaths(key, { GRAPHYARD_CONFIG_HOME: join(host, '.config', 'graphyard') }), [checkout]);
+  const wrapper = trialConfinement(trialHiddenPaths(key, { MAINWORKS_CONFIG_HOME: join(host, '.config', 'mainworks') }), [checkout]);
   // The host carries the caller's credential-free environment. Landlock may additionally deny
   // reading PID 1's environment across the sandbox boundary.
   patchEnv({ COORDINATOR_SENTINEL: 'coordinator-secret' }, t);
@@ -157,7 +157,7 @@ test(`${proof} — a background process one agent-step invocation starts is stil
 
 test(`${proof} — an agent step's leg through one confined session: the browser its open daemonizes is still there for chat and screenshot, the masks still hold, and close ends it`, { timeout: 60_000 }, async () => {
   const host = await temporaryDirectory('trial-credential-agent-leg', tmpdir());
-  const key = join(host, '.config', 'graphyard', 'owner-project', 'deploy-key');
+  const key = join(host, '.config', 'mainworks', 'owner-project', 'deploy-key');
   mkdirSync(dirname(key), { recursive: true });
   writeFileSync(key, 'fixture-deploy-key\n', { mode: 0o600 });
   const checkout = await temporaryDirectory('trial-credential-agent-leg-checkout', tmpdir());
@@ -184,7 +184,7 @@ case "$3" in
 esac
 `);
   chmodSync(join(bin, 'agent-browser'), 0o755);
-  const wrapper = trialConfinement(trialHiddenPaths(key, { GRAPHYARD_CONFIG_HOME: join(host, '.config', 'graphyard') }), [checkout]);
+  const wrapper = trialConfinement(trialHiddenPaths(key, { MAINWORKS_CONFIG_HOME: join(host, '.config', 'mainworks') }), [checkout]);
   const session = confinedSession(wrapper);
   try {
     const file = 'e2e/cases/leg.json';

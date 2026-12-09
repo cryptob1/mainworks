@@ -44,11 +44,11 @@ async function host() {
   const { root } = await gitRepo({ label: 'launch-root' }), secrets = await temporaryDirectory('launch-secrets');
   const credential = async (name: string) => { const file = join(secrets, `${name}.token`); await writeFile(file, `${name}-token-`.padEnd(48, 'x'), { mode: 0o600 }); return file; };
   const master: MasterConfig = loopConfig({ credentialFile: await credential('coordinator'), herdrWorkspace: 'wA',
-    operatorAgent: { id: 'graphyard-master-operator', credentialFile: await credential('operator') },
-    reviewer: { appId: 4242, installationId: 99, slug: 'graphyard-reviewer', credentialFile: '/outside/reviewer.json', boundAt: '2026-09-01T00:00:00.000Z' },
+    operatorAgent: { id: 'mainworks-master-operator', credentialFile: await credential('operator') },
+    reviewer: { appId: 4242, installationId: 99, slug: 'mainworks-reviewer', credentialFile: '/outside/reviewer.json', boundAt: '2026-09-01T00:00:00.000Z' },
     reviewers: [{ name: 'claude-reviewer', agentName: 'review-claude', kind: 'claude', approvals: 'auto' }], run: { reviewerProfile: 'claude-reviewer' } });
-  await mkdir(join(root, '.graphyard'));
-  await writeFile(join(root, '.graphyard/master.json'), JSON.stringify(master), { mode: 0o600 });
+  await mkdir(join(root, '.mainworks'));
+  await writeFile(join(root, '.mainworks/master.json'), JSON.stringify(master), { mode: 0o600 });
   return { root, master };
 }
 
@@ -59,7 +59,7 @@ await t.test('integration:every-launch-registered — the loop\'s reviewer launc
   item = await engine.execute(operator, 'ready', item.id, {}, randomUUID());
   const sha = 'a'.repeat(40);
   const request = { id: randomUUID(), kind: 'review', provider: 'github', sha, baseSha: 'b'.repeat(40), policyRevision: 1, pr: 7, state: 'requested', requestedAt: new Date().toISOString(), reason: 'the head needs a review' };
-  const withReview = (work: Work) => ({ ...work, stage: 'review', candidate: { sha, baseSha: 'b'.repeat(40), pr: 7, branch: 'graphyard/x-1', author: 'a' }, autoDispatch: { review: request, producers: [], history: [] } }) as unknown as Work;
+  const withReview = (work: Work) => ({ ...work, stage: 'review', candidate: { sha, baseSha: 'b'.repeat(40), pr: 7, branch: 'mainworks/x-1', author: 'a' }, autoDispatch: { review: request, producers: [], history: [] } }) as unknown as Work;
   const order: string[] = [];
   const record = async (work: Work, handle: SessionHandleInput) => { order.push(`record:${handle.id}:${handle.state}${handle.pane ? `:${handle.pane}` : ''}`); return mutate(`work/${work.id}/session`, handle); };
 

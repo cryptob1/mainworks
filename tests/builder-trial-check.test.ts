@@ -26,7 +26,7 @@ import type { Engine } from '../src/engine.js';
 // gate, and it takes a build machine's trial slot only when one is free and no merge trial waits.
 // The build machine is a stub: machines.json lists it, and the trial placed on it runs here, its
 // children unwrapped (the trial container needs Docker) with the harness at this checkout.
-const cli = new URL('../bin/graphyard.mjs', import.meta.url).pathname;
+const cli = new URL('../bin/mainworks.mjs', import.meta.url).pathname;
 const worker = { id: 'worker', role: 'worker' as const }, operator = { id: 'operator', role: 'admin' as const, sessionKind: 'human' as const };
 const credentials = [{ ...worker, token: 'worker-test-token' }, { id: 'host', role: 'coordinator' as const, token: 'host-test-token' }];
 let engine: Engine, url = '';
@@ -44,12 +44,12 @@ test('integration:builder-trial-check — check trial runs the head on a free bu
   writeMachines(slots, [{ name: 'lead', local: true, away: false, cores: 6, busy: 0, celsius: 40 }, { name: build, away: false, cores: 6, busy: 0, celsius: 40 }]);
 
   let work = await lifecycle(engine, operator, { type: 'feature', title: 'Trial check', criteria: [{ id: 'AC-1', text: 'Flow passes', proofs: ['e2e:flow', 'e2e:solo'] }] }, { claim: worker });
-  const coordinator = await temporaryDirectory('coordinator', root), branch = `graphyard/${work.key.toLowerCase()}-1`, repository = join(root, 'worker');
+  const coordinator = await temporaryDirectory('coordinator', root), branch = `mainworks/${work.key.toLowerCase()}-1`, repository = join(root, 'worker');
   await gitRepo({ root: coordinator, files: {} });
   git(coordinator, 'worktree', 'add', '-qb', branch, repository);
-  writeFileSync(join(repository, '.gitignore'), '.graphyard/\n');
+  writeFileSync(join(repository, '.gitignore'), '.mainworks/\n');
   writeFileSync(join(repository, 'fail.mjs'), failScript);
-  writeFileSync(join(repository, 'graphyard.json'), mergeGateConfigFixture([
+  writeFileSync(join(repository, 'mainworks.json'), mergeGateConfigFixture([
     { check: 'lint', command: failing('lint broke in a.ts', 3) }, { check: 'types', command: failing('types broke in b.ts', 4) }, { check: 'format', command: 'node -e "0"' },
   ]));
   mkdirSync(join(repository, 'e2e', 'cases'), { recursive: true });
@@ -95,7 +95,7 @@ test('integration:builder-trial-check — check trial runs the head on a free bu
   const pumping = setInterval(() => { void pump().catch(() => {}); }, 50);
   t.after(() => clearInterval(pumping));
 
-  const env = { PATH: process.env.PATH!, HOME: process.env.HOME!, GRAPHYARD_URL: url, GRAPHYARD_TOKEN: 'worker-test-token' };
+  const env = { PATH: process.env.PATH!, HOME: process.env.HOME!, MAINWORKS_URL: url, MAINWORKS_TOKEN: 'worker-test-token' };
   const checking = defaultChildRun(process.execPath, [cli, 'check', 'trial'], { cwd: repository, env, timeoutMs: 240_000 })
     .then(out => ({ code: 0, out }), (error: any) => ({ code: error.status ?? 1, out: `${error.stdout ?? ''}${error.stderr ?? ''}` }));
 
@@ -147,11 +147,11 @@ test('integration:builder-trial-check — check trial runs the head on a free bu
 test('integration:builder-trial-check — when the build machine drops, the run\'s local part waits behind merge trials for this machine\'s slot and holds just one', { timeout: 120_000 }, async t => {
   const root = await temporaryDirectory('builder-trial-fallback', process.cwd());
   const slots = await temporaryDirectory('slots', root), marker = join(root, 'ran');
-  patchEnv({ GRAPHYARD_VERIFICATION_SLOTS_DIR: slots, GRAPHYARD_HWMON: join(root, 'no-sensor') }, t);
+  patchEnv({ MAINWORKS_VERIFICATION_SLOTS_DIR: slots, MAINWORKS_HWMON: join(root, 'no-sensor') }, t);
   // One slot on this machine, under a strict cap of one: a second take by the same run would never be granted.
   writeMachines(slots, [{ name: 'lead', local: true, away: false, cores: 6, busy: 0, celsius: 40 }, { name: build, away: false, cores: 6, busy: 0, celsius: 40 }]);
   setStrictCap(slots, { value: 1, until: new Date(Date.now() + 3_600_000).toISOString() }, 'test');
-  const { head } = await gitRepo({ root: join(root, 'repo'), files: { 'graphyard.json': mergeGateConfigFixture([{ check: 'mark', command: `node -e require("fs").writeFileSync(${JSON.stringify(marker)},"")` }]) } });
+  const { head } = await gitRepo({ root: join(root, 'repo'), files: { 'mainworks.json': mergeGateConfigFixture([{ check: 'mark', command: `node -e require("fs").writeFileSync(${JSON.stringify(marker)},"")` }]) } });
   // The build machine is gone: its SSH fails, so the whole trial falls back to this machine.
   const run: ChildRun = async (command, args, options = {}) => {
     if (command === 'ssh') throw Object.assign(new Error('ssh: connect to host build-a: No route to host'), { status: 255, stdout: '', stderr: 'ssh: connect to host build-a: No route to host' });
@@ -159,7 +159,7 @@ test('integration:builder-trial-check — when the build machine drops, the run\
   };
   const b = await acquireVerificationSlot({ directory: slots, label: testMergeLabel('GY-B'), pollMs: 20 });
   const order: string[] = [];
-  const trial = runTrial({ root: join(root, 'repo'), base: await temporaryDirectory('trials', root), mergeSha: head, changedFiles: ['graphyard.json'], timeoutMs: 90_000, retries: 0, secretScan: false,
+  const trial = runTrial({ root: join(root, 'repo'), base: await temporaryDirectory('trials', root), mergeSha: head, changedFiles: ['mainworks.json'], timeoutMs: 90_000, retries: 0, secretScan: false,
     key: 'GY-L', trialHost: build, keepGoing: true, localSlot: 'builder trial check GY-L', run, environment: { PATH: process.env.PATH! }, remote: { hosts: [] } })
     .then(verdict => { order.push('builder trial'); return verdict; });
   await new Promise(done => setTimeout(done, 1_000));
@@ -182,17 +182,17 @@ test('integration:builder-trial-check — when the build machine drops, the run\
 test('integration:builder-trial-check — a local fallback waiting on a drained machine ends at the run\'s deadline, and a drain holds back the build machine too', { timeout: 60_000 }, async t => {
   const root = await temporaryDirectory('builder-trial-deadline', process.cwd());
   const slots = await temporaryDirectory('slots', root);
-  patchEnv({ GRAPHYARD_VERIFICATION_SLOTS_DIR: slots }, t);
+  patchEnv({ MAINWORKS_VERIFICATION_SLOTS_DIR: slots }, t);
   writeMachines(slots, [{ name: 'lead', local: true, away: false, cores: 6, busy: 0, celsius: 40 }, { name: build, away: false, cores: 6, busy: 0, celsius: 40 }]);
   requestHeavyDrain(slots, 'test drain', 'test');
   assert.equal(await tryTakeIdleHostTrialSlot(slots, 'builder trial check GY-D'), null, 'a drain holds back the build machine');
-  const { head } = await gitRepo({ root: join(root, 'repo'), files: { 'graphyard.json': mergeGateConfigFixture([{ check: 'pass', command: 'node -e 0' }]) } });
+  const { head } = await gitRepo({ root: join(root, 'repo'), files: { 'mainworks.json': mergeGateConfigFixture([{ check: 'pass', command: 'node -e 0' }]) } });
   const run: ChildRun = async (command, args, options = {}) => {
     if (command === 'ssh') throw Object.assign(new Error('ssh: No route to host'), { status: 255, stdout: '', stderr: 'ssh: No route to host' });
     return defaultChildRun(command, args, command === 'git' ? options : { ...options, wrapper: undefined });
   };
   const started = Date.now();
-  await assert.rejects(runTrial({ root: join(root, 'repo'), base: await temporaryDirectory('trials', root), mergeSha: head, changedFiles: ['graphyard.json'], timeoutMs: 30_000, retries: 0, secretScan: false,
+  await assert.rejects(runTrial({ root: join(root, 'repo'), base: await temporaryDirectory('trials', root), mergeSha: head, changedFiles: ['mainworks.json'], timeoutMs: 30_000, retries: 0, secretScan: false,
     key: 'GY-D', trialHost: build, keepGoing: true, localSlot: 'builder trial check GY-D', run, environment: { PATH: process.env.PATH! }, remote: { hosts: [] }, signal: AbortSignal.timeout(1_500) }));
   assert.ok(Date.now() - started < 20_000, 'the wait ended at the deadline');
   assert.equal(heldSlots(slots).length, 0);
@@ -200,9 +200,9 @@ test('integration:builder-trial-check — a local fallback waiting on a drained 
 
 test('integration:builder-trial-check — a merge trial run alone still stops at the first failing check, as it decides today', { timeout: 120_000 }, async () => {
   const root = await temporaryDirectory('merge-trial-stops', process.cwd());
-  const { head: baseTip } = await gitRepo({ root, files: { 'fail.mjs': failScript, 'graphyard.json': mergeGateConfigFixture([{ check: 'lint', command: failing('lint broke', 3) }, { check: 'types', command: failing('types broke', 4) }]) } });
+  const { head: baseTip } = await gitRepo({ root, files: { 'fail.mjs': failScript, 'mainworks.json': mergeGateConfigFixture([{ check: 'lint', command: failing('lint broke', 3) }, { check: 'types', command: failing('types broke', 4) }]) } });
   const run: ChildRun = (command, args, options = {}) => defaultChildRun(command, args, command === 'git' ? options : { ...options, wrapper: undefined });
-  const verdict = await runMergeTrial({ root, base: await temporaryDirectory('trials', root), mergeSha: baseTip, changedFiles: ['graphyard.json'], timeoutMs: 60_000, retries: 0, secretScan: false,
+  const verdict = await runMergeTrial({ root, base: await temporaryDirectory('trials', root), mergeSha: baseTip, changedFiles: ['mainworks.json'], timeoutMs: 60_000, retries: 0, secretScan: false,
     proofs: [], proofFiles: [], attribute: false, run, environment: { PATH: process.env.PATH! }, remote: { hosts: [] } });
   assert.deepEqual(verdict.tests.failed, ['lint']);
 });
@@ -215,7 +215,7 @@ test('integration:builder-trial-check — with no build machine added, check tri
 });
 
 test('integration:builder-trial-check — the Builder brief names check trial in one line as the step before complete for tests, fixtures or trial code', () => {
-  const brief = workerPrompt({ cliPath: '/bin/graphyard.mjs', kind: 'claude' }, { key: 'GY-4908', title: 'Example', type: 'feature' }, { principal: 'graphyard-worker-1' }, 1);
-  assert.match(brief, /5\. Changed tests, fixtures or trial code\? Run node \/bin\/graphyard\.mjs check trial GY-4908\. /);
+  const brief = workerPrompt({ cliPath: '/bin/mainworks.mjs', kind: 'claude' }, { key: 'GY-4908', title: 'Example', type: 'feature' }, { principal: 'mainworks-worker-1' }, 1);
+  assert.match(brief, /5\. Changed tests, fixtures or trial code\? Run node \/bin\/mainworks\.mjs check trial GY-4908\. /);
   assert.ok(brief.indexOf('check trial GY-4908') < brief.indexOf('You decide and act on your own; end with complete'));
 });

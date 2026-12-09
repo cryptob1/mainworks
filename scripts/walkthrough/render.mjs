@@ -5,7 +5,7 @@
 // HTML uses local font fallbacks and a fixed caption height so all frames share dimensions.
 import { existsSync } from 'node:fs';
 // Private merge trials carry Chromium in the image, outside their empty home/cache.
-if (existsSync('/etc/graphyard-trial')) process.env.PLAYWRIGHT_BROWSERS_PATH = '/opt/graphyard-browsers';
+if (existsSync('/etc/mainworks-trial')) process.env.PLAYWRIGHT_BROWSERS_PATH = '/opt/mainworks-browsers';
 else if (process.env.WALKTHROUGH_BROWSERS_PATH) process.env.PLAYWRIGHT_BROWSERS_PATH = process.env.WALKTHROUGH_BROWSERS_PATH;
 const { chromium } = await import('playwright');
 const [html, out, fpsArg] = process.argv.slice(2);

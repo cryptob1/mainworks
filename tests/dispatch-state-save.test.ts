@@ -23,7 +23,7 @@ test('integration:dispatch-state-save — a cursor with thousands of launch fail
   const { url, close } = await listen(server(new Engine(store, 120, 'owner/project'), [{ id: 'fixture-loop', role: 'coordinator', token }]));
   t.after(async () => { await close(); await store.close(); });
   const credentialFile = await dispatchTokenFile('dispatch-state-save', token);
-  const config = dispatchMasterConfig({ url, credentialFile, cliPath: '/bin/graphyard', githubAppId: 1, masterAgentName: 'gmp' });
+  const config = dispatchMasterConfig({ url, credentialFile, cliPath: '/bin/mainworks', githubAppId: 1, masterAgentName: 'gmp' });
 
   const at = (i: number) => new Date(Date.parse('2026-11-16T08:00:00.000Z') + i * 1000).toISOString();
   const failure = (i: number, reason = 'Submitted workspace branch is missing') => ({ kind: 'review' as const, work: 'GY-3406', sha: 'a'.repeat(40), attempts: 1, reason, at: at(i), nextAt: at(i + 60) });

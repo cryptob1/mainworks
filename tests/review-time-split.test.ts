@@ -59,7 +59,7 @@ test('integration:review-time-split — lead status deliverySpeed shows review w
   }
 
   const directory = await temporaryDirectory('review-time-split');
-  const config = loopConfig({ url, credentialFile: join(directory, 'coordinator.token'), cliPath: '/bin/graphyard', hostId: 'test-host', masterAgentName: 'master', run: { masterHeartbeatMinutes: 240 } });
+  const config = loopConfig({ url, credentialFile: join(directory, 'coordinator.token'), cliPath: '/bin/mainworks', hostId: 'test-host', masterAgentName: 'master', run: { masterHeartbeatMinutes: 240 } });
   const { root } = await gitRepo({ label: 'review-time-split-root' });
   const masterApi = (path: string) => apiOk(url, coordinatorToken, path, { headers: { 'X-Mainworks-Command': 'master status' }, signal: AbortSignal.timeout(60_000) });
   const snapshot = await masterApi('work-snapshot');

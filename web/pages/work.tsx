@@ -1,5 +1,5 @@
 import './work.css';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { isClosed, type Work } from '../../src/model';
 import { relandHolds } from '../../src/model/board';
 import { mergedAt, releasedAt, timedGroups, type BoardItem, type Group } from '../groups';
@@ -103,47 +103,71 @@ export function FlowLine({ flow }: { flow?: FlowReport | null }) {
   </div></details>;
 }
 
-/** GY-4763: the dense table behind compact Bet/Goal filter chips; it holds the chip state, so `WorkList` itself stays hook-free for direct unit tests. */
-function GoalFiltered({ rows, goals, progress, resetKey, renderTable, empty }: {
-  rows: Row[];
+/** GY-4763, GY-5361: inline milestone/goal filter chips inside the single Work toolbar row. */
+function GoalChips({ goals, progress, activeGoal, onSelect }: {
   goals: string[];
   progress(goal: string): { shipped: number; total: number };
-  resetKey: string;
-  renderTable(list: Row[]): ReactNode;
-  empty: ReactNode;
+  activeGoal: string | null;
+  onSelect(goal: string | null): void;
 }) {
-  const [goalFilter, setGoalFilter] = useState<string | null>(null), [showDone, setShowDone] = useState(false);
-  const activeGoal = goalFilter && goals.includes(goalFilter) ? goalFilter : null;
-  const shown = activeGoal ? rows.filter(({ item }) => item.goal && goalName(item.goal) === activeGoal) : rows;
+  const [showDone, setShowDone] = useState(false);
   // Goals still in progress come first; fully shipped ones wait behind one Done chip.
   const finished = (goal: string) => { const { shipped, total } = progress(goal); return total > 0 && shipped === total; };
-  const done = goals.filter(finished);
+  // Chips that do not fit the toolbar row hide behind one '+N' chip that opens them all.
+  const [open, setOpen] = useState(false);
+  const [hidden, setHidden] = useState(0);
+  const strip = useRef<HTMLDivElement>(null);
+  const expanded = showDone || goals.some(goal => goal === activeGoal && finished(goal));
+  useLayoutEffect(() => {
+    const element = strip.current;
+    if (!element || open) return;
+    const measure = () => {
+      // Widths, not positions: hidden chips sit after '+N' (CSS order), so only their widths are stable.
+      const chips = [...element.querySelectorAll<HTMLElement>(':scope > [data-goal-filter], :scope > [data-goal-done]')];
+      const fits = (room: number) => { let used = 0; return chips.findIndex(chip => (used += chip.offsetWidth + 4) - 4 > room); };
+      // On phones the strip wraps, so every chip shows.
+      let cut = getComputedStyle(element).flexWrap === 'wrap' ? -1 : fits(element.clientWidth);
+      if (cut >= 0) cut = fits(element.clientWidth - 52);
+      setHidden(cut < 0 ? 0 : chips.length - cut);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [open, goals.join('\n'), expanded]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!goals.length) return null;
+  const done = goals.filter(finished), moving = goals.filter(goal => !finished(goal));
+  // Strip order: goals in progress, the Done chip, then the finished goals it opens.
+  const slot = (goal: string) => finished(goal) ? moving.length + 1 + done.indexOf(goal) : moving.indexOf(goal);
+  const cut = open ? Infinity : moving.length + (done.length ? 1 : 0) + (expanded ? done.length : 0) - hidden;
   const chip = (goal: string) => {
     const { shipped, total } = progress(goal);
     const active = activeGoal === goal;
-    return <button type="button" key={goal} className={active ? 'chip goal-chip active' : 'chip goal-chip'} aria-pressed={active} data-goal-filter={goal} onClick={() => setGoalFilter(active ? null : goal)}>
+    return <button type="button" key={goal} className={['chip goal-chip', active && 'active', slot(goal) >= cut && 'overflow'].filter(Boolean).join(' ')} aria-pressed={active} data-goal-filter={goal} onClick={() => onSelect(active ? null : goal)}>
       {goal} <span className="count">{shipped}/{total}</span>
     </button>;
   };
-  return <>
-    {goals.length > 0 && <div role="group" aria-label="Filter by milestone" className="goal-filters">
-      {goals.filter(goal => !finished(goal)).map(chip)}
-      {done.length > 0 && <button type="button" className="chip goal-chip" aria-expanded={showDone || done.includes(activeGoal ?? '')} data-goal-done onClick={() => setShowDone(!showDone)}>Done <span className="count">{done.length}</span></button>}
-      {(showDone || done.includes(activeGoal ?? '')) && done.map(chip)}
-    </div>}
-    {shown.length > 0 ? <Paged key={`${resetKey}:${activeGoal ?? ''}`} total={shown.length}>{limit => <section className="panel work-table-panel">{renderTable(shown.slice(0, limit))}</section>}</Paged> : empty}
-  </>;
+  const activeHidden = activeGoal !== null && goals.includes(activeGoal) && slot(activeGoal) >= cut;
+  return <div role="group" aria-label="Filter by milestone" className={open ? 'goal-filters open' : 'goal-filters'} ref={strip}>
+    {moving.map(chip)}
+    {done.length > 0 && <button type="button" className={moving.length >= cut ? 'chip goal-chip overflow' : 'chip goal-chip'} aria-expanded={expanded} data-goal-done onClick={() => setShowDone(!showDone)}>Done <span className="count">{done.length}</span></button>}
+    {expanded && done.map(chip)}
+    {(open || hidden > 0) && <button type="button" className={activeHidden ? 'chip goal-chip goal-more active' : 'chip goal-chip goal-more'} aria-expanded={open} data-goal-more onClick={() => setOpen(!open)}>{open ? 'Fewer' : `+${hidden}`}</button>}
+  </div>;
 }
 
 /**
- * Work (GY-3600, GY-4763): one dense filterable table of real tasks with Needs you pinned on top, compact Bet filter
- * chips and inline tags, omitting the PR column in control-plane mode. The groups are the board's (`GET /api/board`),
- * never derived here; a task's goal is its own `goal` field. Historical rows load when the list opens; `WorkList`, the
- * table itself, is hook-free, so unit tests call it directly.
+ * Work (GY-3600, GY-4763, GY-5361): one dense filterable table of real tasks with Needs you pinned on top, a single
+ * toolbar row (status chips, search, milestone filter) and compact single-line desktop rows (2-line cards on <=650px).
+ * The groups are the board's (`GET /api/board`), never derived here; a task's goal is its own `goal` field. Historical
+ * rows load when the list opens; `WorkList`, the table itself, is hook-free, so unit tests call it directly.
  */
 export default function WorkPage(props: Dashboard) {
   const { work: openWork, counts: totals, query, observedAt, filter, api } = props;
   const [closed, setClosed] = useState<Work[]>([]), [closedError, setClosedError] = useState('');
+  const [localGoal, setLocalGoal] = useState<string | null>(null);
+  const goalFilter = props.setGoalFilter ? (props.goalFilter ?? null) : localGoal;
+  const setGoalFilter = props.setGoalFilter ?? setLocalGoal;
   const work = [...openWork, ...closed.filter(w => !openWork.some(o => o.id === w.id))];
   const dayStart = new Date(Number.isNaN(observedAt) ? Date.now() : observedAt).setHours(0, 0, 0, 0);
   useEffect(() => {
@@ -153,10 +177,10 @@ export default function WorkPage(props: Dashboard) {
     void api(`work-snapshot?view=closed${after}`).then(result => { if (active) { setClosed(result.work); setClosedError(''); } }, () => { if (active) setClosedError('Could not load shipped tasks. Reload to try again.'); });
     return () => { active = false; };
   }, [api, filter, query, dayStart, totals?.delivered, totals?.closed]);
-  return <WorkList {...props} work={work} closedError={closedError}/>;
+  return <WorkList {...props} work={work} goalFilter={goalFilter} setGoalFilter={setGoalFilter} closedError={closedError}/>;
 }
 
-export function WorkList({ work, counts: totals, board, status, query, setQuery, setSelected, setCreating, setView, observedAt, filter, setFilter, api, closedError = '' }: Dashboard & { closedError?: string }) {
+export function WorkList({ work, counts: totals, board, status, query, setQuery, setSelected, setCreating, setView, observedAt, filter, setFilter, goalFilter = null, setGoalFilter = () => {}, api, closedError = '' }: Dashboard & { closedError?: string }) {
   const now = Number.isNaN(observedAt) ? Date.now() : observedAt;
   const release = releaseView(status);
   const byId = new Map(work.map(item => [item.id, item]));
@@ -199,14 +223,15 @@ export function WorkList({ work, counts: totals, board, status, query, setQuery,
   // GY-3593: the caretaker's newest lines that need the owner, in one notice under the Needs you strip.
   const caretaker: string[] = status?.caretaker?.needsOwner ?? [];
   const ordered = [...shown].sort((a, b) => rowOrder(a) - rowOrder(b));
+  const activeGoal = goalFilter && goals.includes(goalFilter) ? goalFilter : null;
+  const visible = activeGoal ? ordered.filter(({ item }) => item.goal && goalName(item.goal) === activeGoal) : ordered;
   const progress = (goal: string) => { const all = work.filter(item => item.goal && goalName(item.goal) === goal && !isClosed(item)); return totals?.goals[goal] ?? { shipped: all.filter(item => item.stage === 'done').length, total: all.length }; };
   // GY-4763 AC-2: the merge writer opens no pull request, so an installation whose control plane has observed a
   // candidate itself has no PR column, whatever the rows on screen hold; pull-request items keep theirs.
   const showPr = !work.some(item => item.observation?.source === 'control-plane');
-  // GY-4955 (docs/design/factory-ui): one line per item — key and goal, the title, Builder and revision small under it; a status of at most three words and its age on the right.
-  // GY-4955 (docs/design/factory-ui): each row reads as one card — key and goal, the title, and Builder with revision under it; a status of at most three words and its age on the right. The card needs no header row, so the table's header is not drawn.
-  const table = (list: Row[]) => <><h2>Tasks</h2><table className={`sessions-table work-table${showPr ? '' : ' no-pr'}`}>
-    <thead><tr><th scope="col">State</th><th scope="col">Task</th><th scope="col">Now</th><th scope="col">Builder</th>{showPr && <th scope="col"><Term term="pull request" focusable={false}>PR</Term></th>}</tr></thead>
+  // GY-5361: high-density single-line desktop table with visible sticky thead and tabular-nums; 2-line cards at <=650px.
+  const table = (list: Row[]) => <table className={`sessions-table work-table${showPr ? '' : ' no-pr'}`}>
+    <thead><tr><th scope="col">State</th><th scope="col">Task</th><th scope="col">Builder</th>{showPr && <th scope="col"><Term term="pull request" focusable={false}>PR</Term></th>}<th scope="col" className="col-age">Age</th></tr></thead>
     <tbody>{list.map(row => {
       const { item, group, entry, state, blocked, held: holdKey } = row;
       const since = group === 'shipped' ? mergedAt(item)
@@ -223,31 +248,29 @@ export function WorkList({ work, counts: totals, board, status, query, setQuery,
         <td data-col="state">{holdKey ? <HoldReason itemKey={holdKey}/> : state}</td>
         <td data-col="task"><small className="row-top"><TaskKey itemKey={item.key}/> · {item.goal ? <span className="goal-tag" data-goal-tag={goalName(item.goal)} title={goalName(item.goal)}>{goalName(item.goal)}</span> : 'No milestone'}{item.horizon && item.horizon !== 'now' && <> · <span data-horizon={item.horizon} title="Not started until moved to now">{item.horizon === 'next' ? 'Next' : 'Later'}</span></>}</small>
           <a className="card-open" href={`#${item.key}`} title={item.title} aria-label={`${item.title} — open ${item.key}`} onClick={event => { event.preventDefault(); event.stopPropagation(); setSelected(item.id); }}>{item.title}</a></td>
-        <td data-col="now">{age}</td>
         <td data-col="builder"><Builder item={item} now={now}/>{commit && <> · {commit}</>}</td>
         {showPr && <td data-col="pr">{item.candidate ? <CandidatePr repository={status?.repository} candidate={item.candidate} workKey={item.key} observation={item.observation as never}/> : item.delivery?.mergeSha ? <CandidateSha repository={status?.repository} sha={item.delivery.mergeSha} workKey={item.key}/> : '—'}</td>}
+        <td data-col="now">{age}</td>
       </tr>; })}
     </tbody>
-  </table></>;
+  </table>;
 
   const admin = status?.actor?.role === 'admin';
+  const empty = work.length === 0 && !(totals?.delivered || totals?.closed)
+    ? <EmptyState title="The yard is quiet. File a milestone and wake the crew." action={admin && <button type="button" onClick={() => setCreating(true)}>Create the first task</button>}>Create a task, say what must be true when it is done, and an agent will pick it up.</EmptyState>
+    : <p className="muted">{needle ? 'No task matches.' : 'Nothing here right now; clear a filter to see other tasks.'}</p>;
   return <div className="work-console">
     <div className="page-heading"><div><h1>Work</h1><p className="page-fact" data-work-header>{board ? header : 'Reading the board…'}</p><BuildLine/></div>
       <div className="page-actions"><button type="button" className="compact-btn" disabled={!admin} title={admin ? undefined : 'Only the owner can create work'} onClick={() => setCreating(true)}>＋ New work item</button></div></div>
-    <div role="group" aria-label="Filter work" className="work-filters">{workFilters.map(name => <button type="button" key={name} className={filter === name ? 'chip active' : 'chip'} aria-pressed={filter === name} data-filter={name} onClick={() => setFilter(filter === name ? null : name)}>
-      {filterLabel[name]} <span className="count">{counts[name]}</span>
-    </button>)}<button type="button" className={filter ? 'chip' : 'chip active'} aria-pressed={!filter} data-filter="all" onClick={() => setFilter(null)}>All</button></div>
-    <div className="search work-search"><input type="search" aria-label="Search work" placeholder="Search title, key or commit" value={query} onChange={event => setQuery(event.target.value)}/></div>
+    <div className="work-toolbar">
+      <div role="group" aria-label="Filter work" className="work-filters">{workFilters.map(name => <button type="button" key={name} className={filter === name ? 'chip active' : 'chip'} aria-pressed={filter === name} data-filter={name} onClick={() => setFilter(filter === name ? null : name)}>
+        {filterLabel[name]} <span className="count">{counts[name]}</span>
+      </button>)}<button type="button" className={filter ? 'chip' : 'chip active'} aria-pressed={!filter} data-filter="all" onClick={() => setFilter(null)}>All</button></div>
+      <div className="search work-search"><input type="search" aria-label="Search work" placeholder="Search title, key or commit" value={query} onChange={event => setQuery(event.target.value)}/></div>
+      <GoalChips goals={goals} progress={progress} activeGoal={activeGoal} onSelect={setGoalFilter}/>
+    </div>
     {closedError && <p role="alert">{closedError}</p>}
-    <GoalFiltered
-      rows={ordered}
-      goals={goals}
-      progress={progress}
-      resetKey={`${filter}:${needle}`}
-      renderTable={table}
-      empty={work.length === 0 && !(totals?.delivered || totals?.closed) ? <EmptyState title="The yard is quiet. File a milestone and wake the crew." action={admin && <button type="button" onClick={() => setCreating(true)}>Create the first task</button>}>Create a task, say what must be true when it is done, and an agent will pick it up.</EmptyState>
-        : <p className="muted">{needle ? 'No task matches.' : 'Nothing here right now; clear a filter to see other tasks.'}</p>}
-    />
+    {visible.length > 0 ? <Paged key={`${filter}:${needle}:${activeGoal ?? ''}`} total={visible.length}>{limit => <section className="panel work-table-panel">{table(visible.slice(0, limit))}</section>}</Paged> : empty}
     <Flow api={api}/>
     <button type="button" className="row work-link" data-human-requests onClick={() => setView('needs-you')}><span>Human requests</span><span>{needs.length ? `${needs.length} waiting` : 'Inbox and history'} ›</span></button>
     {caretaker.length > 0 && <ul className="caretaker-lines" aria-label="The caretaker needs you" data-caretaker>{caretaker.map(line => <li key={line}>{line}</li>)}</ul>}

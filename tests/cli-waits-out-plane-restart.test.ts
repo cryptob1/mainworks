@@ -14,7 +14,7 @@ import type { Store } from '../src/store.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 const exec = promisify(execFile);
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const close = (http: Server) => new Promise<void>(resolve => { http.close(() => resolve()); http.closeAllConnections(); });
 const portOf = (http: Server) => (http.address() as { port: number }).port;
 const restartToken = 'restart-test-token-'.padEnd(40, 'x');
@@ -53,8 +53,8 @@ test('integration:cli-waits-out-plane-restart — CLI survives refusal during re
       res.writeHead(response.status, { 'Content-Type': 'application/json' }); res.end(result);
     });
     await listen(proxy);
-    const env: NodeJS.ProcessEnv = { ...process.env, GRAPHYARD_URL: `http://127.0.0.1:${portOf(proxy)}`, GRAPHYARD_TOKEN: token };
-    delete env.GRAPHYARD_TOKEN_FILE;
+    const env: NodeJS.ProcessEnv = { ...process.env, MAINWORKS_URL: `http://127.0.0.1:${portOf(proxy)}`, MAINWORKS_TOKEN: token };
+    delete env.MAINWORKS_TOKEN_FILE;
     const status = await exec(process.execPath, [launcher, 'status'], { cwd, env });
     assert.ok(JSON.parse(status.stdout));
     await restart;
@@ -74,7 +74,7 @@ test('integration:cli-waits-out-plane-restart — CLI survives refusal during re
 });
 
 test('integration:cli-waits-out-plane-restart — HTTP errors and invalid requests are never retried; exhausted connection failures name the URL', async t => {
-  patchEnv({ GRAPHYARD_URL: 'http://127.0.0.1:4310', GRAPHYARD_TOKEN: 'test-only', GRAPHYARD_TOKEN_FILE: undefined }, t);
+  patchEnv({ MAINWORKS_URL: 'http://127.0.0.1:4310', MAINWORKS_TOKEN: 'test-only', MAINWORKS_TOKEN_FILE: undefined }, t);
   for (const status of [400, 401, 403, 409, 429, 500, 503]) {
       let calls = 0;
       const mocked = t.mock.method(globalThis, 'fetch', async (url: string) => {

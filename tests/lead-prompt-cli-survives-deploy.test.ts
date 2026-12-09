@@ -62,9 +62,9 @@ test('integration:lead-prompt-cli-survives-deploy — Lead launch, handover and 
     mkdirSync(dirname(target), { recursive: true });
     git(source, 'worktree', 'add', '--detach', '--quiet', target, commit);
     await populateCliTree(target, commit);
-    mkdirSync(join(target, '.graphyard'), { recursive: true });
-    writeFileSync(join(target, '.graphyard', 'cli-ready'), commit);
-    utimesSync(join(target, '.graphyard', 'cli-ready'), readyAt, readyAt);
+    mkdirSync(join(target, '.mainworks'), { recursive: true });
+    writeFileSync(join(target, '.mainworks', 'cli-ready'), commit);
+    utimesSync(join(target, '.mainworks', 'cli-ready'), readyAt, readyAt);
     return target;
   };
 
@@ -77,7 +77,7 @@ test('integration:lead-prompt-cli-survives-deploy — Lead launch, handover and 
   const stableLauncher = installLauncherPath(installDir);
   assert.ok(existsSync(stableLauncher), 'publishCliRelease writes the install\'s stable launcher');
 
-  const versionedCliA = join(releaseA, 'bin', 'graphyard.mjs');
+  const versionedCliA = join(releaseA, 'bin', 'mainworks.mjs');
   const config: MasterConfig = loopConfig({
     credentialFile: join(installDir, 'tokens', 'owner-project-master.token'),
     cliPath: versionedCliA,

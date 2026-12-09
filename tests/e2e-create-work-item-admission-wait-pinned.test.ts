@@ -15,7 +15,7 @@ test('unit:e2e-create-work-item-pinned — an E2E runner whose container waits o
   const scratch = await temporaryDirectory('gy-5193-admission-wait', tmpdir());
   const { root, head } = await gitRepo({ root: join(scratch, 'repo'), files: {
     'package.json': JSON.stringify({ name: 'fixture' }),
-    'graphyard.json': JSON.stringify({ e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'node serve.js', url: 'http://127.0.0.1:4391', readySeconds: 10 } } }),
+    'mainworks.json': JSON.stringify({ e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'node serve.js', url: 'http://127.0.0.1:4391', readySeconds: 10 } } }),
     'e2e/cases/create-work-item.json': JSON.stringify({ id: 'create-work-item', title: 'Create a work item', target: 'any', required: false, steps: [{ kind: 'http', method: 'GET', path: '/', status: 200 }] }),
   } });
   const release = join(scratch, 'slot-free');
@@ -68,7 +68,7 @@ test('unit:e2e-create-work-item-pinned — a started E2E runner that outlasts it
   const scratch = await temporaryDirectory('gy-5193-budget-kept', tmpdir());
   const { root, head } = await gitRepo({ root: join(scratch, 'repo'), files: {
     'package.json': JSON.stringify({ name: 'fixture' }),
-    'graphyard.json': JSON.stringify({ e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'node serve.js', url: 'http://127.0.0.1:4391', readySeconds: 10 } } }),
+    'mainworks.json': JSON.stringify({ e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'node serve.js', url: 'http://127.0.0.1:4391', readySeconds: 10 } } }),
     'e2e/cases/create-work-item.json': JSON.stringify({ id: 'create-work-item', title: 'Create a work item', target: 'any', required: false, steps: [{ kind: 'http', method: 'GET', path: '/', status: 200 }] }),
   } });
   const hang = `process.stderr.write('mainworks trial container: starting\\n'); setInterval(() => process.stdout.write('[e2e] still going\\n'), 100);`;

@@ -39,7 +39,7 @@ async function tabNamesTheProject(page: Page, repository: string) {
   await expect(page).toHaveTitle(title);
 }
 
-for (const repository of ['cryptob1/graphyard', 'cryptob1/hello-huck']) {
+for (const repository of ['cryptob1/mainworks', 'cryptob1/hello-huck']) {
   test(`the tab names ${repository} through navigation and reload`, async ({ page }) => {
     await install(page, () => repository);
     await open(page);
@@ -48,10 +48,10 @@ for (const repository of ['cryptob1/graphyard', 'cryptob1/hello-huck']) {
 }
 
 test('the title follows the served identity, never a stale project, and sign-out returns to the fallback', async ({ page }) => {
-  let repository = 'cryptob1/graphyard';
+  let repository = 'cryptob1/mainworks';
   await install(page, () => repository);
   await open(page);
-  await expect(page).toHaveTitle('Mainworks · cryptob1/graphyard', settled);
+  await expect(page).toHaveTitle('Mainworks · cryptob1/mainworks', settled);
   // The same tab, served the other install's identity: the title replaces the old project.
   repository = 'cryptob1/hello-huck';
   await page.reload();

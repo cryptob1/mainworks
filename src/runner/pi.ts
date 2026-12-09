@@ -1,3 +1,4 @@
+import { legacyPrefix } from '../../bin/legacy-names.mjs';
 import { reservedCpuPrefix, reservedCpuProperties } from '../reserved-cpus.js';
 import { sessionNice, sessionScopeProperties } from '../session-share.js';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
@@ -47,7 +48,7 @@ export function piArgs(prompt: string, options: { model: string; extension?: str
 /** Inherited variables a run never sees: the loop's own Mainworks and Herdr identity. What a run may hold is passed in `env`. */
 export function runEnvironment(base: NodeJS.ProcessEnv, extra: Record<string, string> = {}) {
   const env: Record<string, string> = {};
-  for (const [name, value] of Object.entries(base)) if (value !== undefined && !/^(GRAPHYARD_|MAINWORKS_|HERDR_)/.test(name)) env[name] = value;
+  for (const [name, value] of Object.entries(base)) if (value !== undefined && !new RegExp(`^(${legacyPrefix}_|MAINWORKS_|HERDR_)`).test(name)) env[name] = value;
   return { ...env, ...extra };
 }
 
@@ -194,7 +195,7 @@ export function detachedLaunch(directory: string, id: string, command: string, a
   // group (the shell leads it) at the bound, as a watcher would, and is stopped once Pi has exited.
   // Nothing in it is immune to TERM (GY-1432): a scratch run lies in the launching unit's cgroup,
   // and an ignored TERM is inherited across exec, so a `sleep` started under `trap '' TERM` outlived
-  // every stop of graphyard-master.service until TimeoutStopSec SIGKILLed it. The watchdog waits on
+  // every stop of mainworks-master.service until TimeoutStopSec SIGKILLed it. The watchdog waits on
   // its own sleep and, on TERM — the unit's stop, or the shell's once Pi has exited — ends that
   // sleep and itself. It ignores TERM only for the instant it signals its own group, then gives
   // the run five seconds, a second at a time, and stops as soon as the shell has gone: a TERM the
@@ -208,7 +209,7 @@ export function detachedLaunch(directory: string, id: string, command: string, a
   const script = `trap : TERM INT HUP; ${watchdog}if command -v "$0" >/dev/null 2>&1; then ${runCmd}`
     + `else printf '%s: command not found\\n' "$0" >${quoted(files.stderr)}; code=spawn; fi; ${watchdog ? 'kill -TERM "$watchdog" 2>/dev/null; ' : ''}printf '%s\\n' "$code" >${quoted(pending)} && mv -f ${quoted(pending)} ${quoted(files.exit)}`;
   const shell = [...reservedCpuPrefix(), '/bin/sh', '-c', script, command, ...args];
-  const unit = containment === 'systemd' ? `graphyard-run-${id}.scope` : null;
+  const unit = containment === 'systemd' ? `mainworks-run-${id}.scope` : null;
   return unit ? { file: 'systemd-run', args: ['--user', '--scope', '--quiet', '--collect', `--unit=${unit}`, ...scopeProperties, ...reservedCpuProperties(), '--', ...shell], unit } : { file: shell[0], args: shell.slice(1), unit };
 }
 
@@ -310,7 +311,7 @@ export const scratchBoundMarginSeconds = 30;
 /** How old a scratch directory with no readable run.json is before a sweep takes it for abandoned. */
 const scratchOrphanAgeMs = 10 * 60_000;
 /**
- * Where scratch runs write their output: `.graphyard/scratch-runs/` in the checkout they read (the
+ * Where scratch runs write their output: `.mainworks/scratch-runs/` in the checkout they read (the
  * loop's own), which a full or over-quota /tmp does not reach, else the OS temp directory.
  */
 export function scratchRunsDirectory(cwd: string | undefined) {
@@ -321,7 +322,7 @@ export function scratchRunsDirectory(cwd: string | undefined) {
     const made = (directory: string) => { try { mkdirSync(directory, { mode: 0o700 }); } catch (error: any) { if (error?.code !== 'EEXIST') throw error; } };
     try { made(dirname(local)); made(local); return local; } catch { /* a checkout it cannot write to: the temp directory */ }
   }
-  return join(tmpdir(), 'graphyard-runs');
+  return join(tmpdir(), 'mainworks-runs');
 }
 const scratchDirectory = (cwd: string | undefined, id: string) => join(scratchRunsDirectory(cwd), id);
 /**

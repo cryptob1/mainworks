@@ -1,7 +1,7 @@
 // GY-3962: every dashboard page and state, captured at 390 and 1280 px from the demo data
 // (scripts/docs-media-demo.mjs), for the newcomer pass in docs/ux-findings.md.
 //
-// Usage: npm run ux:captures [-- OUT_DIR]   (default .graphyard/ux-captures, not committed; the
+// Usage: npm run ux:captures [-- OUT_DIR]   (default .mainworks/ux-captures, not committed; the
 // ux-rules-hold-at-390-and-1280 case writes them to its E2E_SCREENSHOTS_DIR, so they attach to the run)
 // Each capture is a full-page PNG named WIDTH-PAGE.png with its visible text beside it as WIDTH-PAGE.txt; a page that scrolls sideways is listed at the end.
 
@@ -14,7 +14,7 @@ import { demoPage, launchBrowser, startDemoServer } from './demo-server.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const dist = join(root, 'dist');
-const outDir = resolve(process.argv[2] ?? join(root, '.graphyard', 'ux-captures'));
+const outDir = resolve(process.argv[2] ?? join(root, '.mainworks', 'ux-captures'));
 
 const nav = (page, name) => page.getByRole('navigation', { name: 'Main', exact: true }).getByRole('link', { name, exact: true }).click();
 const tab = (page, name) => page.getByRole('tab', { name, exact: true }).click();

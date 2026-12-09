@@ -22,7 +22,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
  * identities instead of waiting on an account sign-in, and stops naming the files a plane refuses.
  */
 
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const hour = 3_600_000, future = (ms = hour) => new Date(Date.now() + ms).toISOString();
 const tokenValue = (name: string) => name.padEnd(40, 'x');
 
@@ -61,7 +61,7 @@ const installRecordBody = (installId: string, repository: string, principals: { 
 test('unit:environments-reads-only-own-install-credentials — with two installs on one host home, master environments for the second install reads only its own install directory (the shared workers folder is never scanned, so none of the other install\'s files is refused) and writes one worker profile per logged-in launch account once the install\'s credentials exist', async () => {
   const home = await temporaryDirectory('worker-credentials-home');
   const environments = await temporaryDirectory('worker-credentials-accounts');
-  const restoreEnv = patchEnv({ GRAPHYARD_CONFIG_HOME: home, GRAPHYARD_AGENT_ENVIRONMENTS: environments });
+  const restoreEnv = patchEnv({ MAINWORKS_CONFIG_HOME: home, MAINWORKS_AGENT_ENVIRONMENTS: environments });
   try {
     // Two logged-in launch accounts on the host: one per runtime, so the profiles spread over both.
     await account(environments, 'claude-a', 'claude', 'claude-a-oauth-token');
@@ -70,7 +70,7 @@ test('unit:environments-reads-only-own-install-credentials — with two installs
     // produces; the second plane refuses them (its verify accepts only its own tokens).
     const shared = join(home, 'workers');
     await mkdir(shared, { recursive: true, mode: 0o700 });
-    const sharedToken = join(shared, 'graphyard-claude-1.token');
+    const sharedToken = join(shared, 'mainworks-claude-1.token');
     await writeFile(sharedToken, tokenValue('main-install-worker-1'), { mode: 0o600 });
     const vault = new Vault();
     await mkdir(join(home, 'acme-main'), { recursive: true, mode: 0o700 });
@@ -208,8 +208,8 @@ test('unit:up-issues-install-worker-credentials — up\'s accounts step, on an i
   const { runUp } = await import('../src/up.js');
   const checkout = await temporaryDirectory('worker-credentials-up');
   const installDir = join(checkout, 'install-dir');
-  await mkdir(join(checkout, '.graphyard'), { recursive: true });
-  await writeFile(join(checkout, '.graphyard', 'master.json'), JSON.stringify({ version: 1, url: UP_SERVER }), { mode: 0o600 });
+  await mkdir(join(checkout, '.mainworks'), { recursive: true });
+  await writeFile(join(checkout, '.mainworks', 'master.json'), JSON.stringify({ version: 1, url: UP_SERVER }), { mode: 0o600 });
   await installRecordIn(installDir);
   const world = accountsWorld(checkout, installDir, { fleetAfterTicks: 2, loggedIn: 2 });
   await world.installWorker('acme-shop-worker-1', 'shop-worker-1');
@@ -239,8 +239,8 @@ test('unit:up-issues-install-worker-credentials — with credentials the plane r
   const { runUp } = await import('../src/up.js');
   const checkout = await temporaryDirectory('worker-credentials-refused');
   const installDir = join(checkout, 'install-dir');
-  await mkdir(join(checkout, '.graphyard'), { recursive: true });
-  await writeFile(join(checkout, '.graphyard', 'master.json'), JSON.stringify({ version: 1, url: UP_SERVER }), { mode: 0o600 });
+  await mkdir(join(checkout, '.mainworks'), { recursive: true });
+  await writeFile(join(checkout, '.mainworks', 'master.json'), JSON.stringify({ version: 1, url: UP_SERVER }), { mode: 0o600 });
   await installRecordIn(installDir);
   await mkdir(join(installDir, 'workers'), { recursive: true, mode: 0o700 });
   await writeFile(join(installDir, 'workers', 'refused-acme-shop-worker-1.token'), tokenValue('rotated-worker-1'), { mode: 0o600 });
@@ -257,8 +257,8 @@ test('unit:up-issues-install-worker-credentials — with no logged-in account, u
   const { runUp } = await import('../src/up.js');
   const checkout = await temporaryDirectory('worker-credentials-signin');
   const installDir = join(checkout, 'install-dir');
-  await mkdir(join(checkout, '.graphyard'), { recursive: true });
-  await writeFile(join(checkout, '.graphyard', 'master.json'), JSON.stringify({ version: 1, url: UP_SERVER }), { mode: 0o600 });
+  await mkdir(join(checkout, '.mainworks'), { recursive: true });
+  await writeFile(join(checkout, '.mainworks', 'master.json'), JSON.stringify({ version: 1, url: UP_SERVER }), { mode: 0o600 });
   await installRecordIn(installDir);
   // No account is logged in for the first writes (the real write then scans no credential, so
   // nothing is issued yet and the run keeps waiting); an account signs in during the wait.
@@ -280,8 +280,8 @@ test('unit:up-issues-install-worker-credentials — with one configured worker\'
   const { runUp } = await import('../src/up.js');
   const checkout = await temporaryDirectory('worker-credentials-partial');
   const installDir = join(checkout, 'install-dir');
-  await mkdir(join(checkout, '.graphyard'), { recursive: true });
-  await writeFile(join(checkout, '.graphyard', 'master.json'), JSON.stringify({ version: 1, url: UP_SERVER }), { mode: 0o600 });
+  await mkdir(join(checkout, '.mainworks'), { recursive: true });
+  await writeFile(join(checkout, '.mainworks', 'master.json'), JSON.stringify({ version: 1, url: UP_SERVER }), { mode: 0o600 });
   await installRecordIn(installDir);
   const world = accountsWorld(checkout, installDir, { fleetAfterTicks: 2, loggedIn: 2 });
   await world.installWorker('acme-shop-worker-1', 'shop-worker-1');
@@ -315,8 +315,8 @@ test('unit:up-issues-install-worker-credentials — with a usable worker credent
   const { runUp } = await import('../src/up.js');
   const checkout = await temporaryDirectory('worker-credentials-mixed');
   const installDir = join(checkout, 'install-dir');
-  await mkdir(join(checkout, '.graphyard'), { recursive: true });
-  await writeFile(join(checkout, '.graphyard', 'master.json'), JSON.stringify({ version: 1, url: UP_SERVER }), { mode: 0o600 });
+  await mkdir(join(checkout, '.mainworks'), { recursive: true });
+  await writeFile(join(checkout, '.mainworks', 'master.json'), JSON.stringify({ version: 1, url: UP_SERVER }), { mode: 0o600 });
   await installRecordIn(installDir);
   await mkdir(join(installDir, 'workers'), { recursive: true, mode: 0o700 });
   await writeFile(join(installDir, 'workers', 'acme-shop-worker-1.token'), tokenValue('shop-worker-1'), { mode: 0o600 });
@@ -335,8 +335,8 @@ test('unit:up-issues-install-worker-credentials — an install record that exist
   const { runUp } = await import('../src/up.js');
   const checkout = await temporaryDirectory('worker-credentials-bad-record');
   const installDir = join(checkout, 'install-dir');
-  await mkdir(join(checkout, '.graphyard'), { recursive: true });
-  await writeFile(join(checkout, '.graphyard', 'master.json'), JSON.stringify({ version: 1, url: UP_SERVER }), { mode: 0o600 });
+  await mkdir(join(checkout, '.mainworks'), { recursive: true });
+  await writeFile(join(checkout, '.mainworks', 'master.json'), JSON.stringify({ version: 1, url: UP_SERVER }), { mode: 0o600 });
   await mkdir(installDir, { recursive: true, mode: 0o700 });
   await writeFile(join(installDir, 'install.json'), '{ not json', { mode: 0o600 });
   const world = accountsWorld(checkout, installDir, { fleetAfterTicks: 2, loggedIn: 2 });

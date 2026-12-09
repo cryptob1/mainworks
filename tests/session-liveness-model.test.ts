@@ -43,7 +43,7 @@ let store: Store, engine: Engine;
 useTestStore('session-liveness-model', { principals: [operator, coordinator, worker, producer] }, ctx => { ({ store, engine } = ctx); });
 
 const config = loopConfig({
-  credentialFile: '/outside/master.token', cliPath: '/outside/graphyard.mjs', githubAppId: 15368, hostId: 'host-1', masterAgentName: 'm', herdrWorkspace: 'wF',
+  credentialFile: '/outside/master.token', cliPath: '/outside/mainworks.mjs', githubAppId: 15368, hostId: 'host-1', masterAgentName: 'm', herdrWorkspace: 'wF',
   workers: [{ name: 'claude-worker', principal: worker.id, agentName: 'work-claude', mode: 'launch', kind: 'claude', credentialFile: '/outside/worker.token', approvals: 'auto' }],
 });
 
@@ -345,10 +345,10 @@ test('unit:session-liveness-model — GY-1532: a session whose attempt or reques
   const moved = item({ candidate: { sha: 'c'.repeat(40) }, sessions: [reviewer({ id: `review:${request.sha}`, missedReports: 1 })] } as Partial<Work>);
   assert.match(report(moved, [])[0].outcome!, /the candidate no longer is aaaaaaaaaaaa \(it is cccccccccccc\), so the session is over$/);
   assert.equal(report(moved, [])[0].closed, 'ended');
-  const answered = item({ autoDispatch: { review: null, producers: [], history: [{ ...request, state: 'satisfied', resolvedAt: ago(20_000), resolution: 'approved by graphyard-reviewer[bot]' }] }, sessions: [reviewer({})] });
+  const answered = item({ autoDispatch: { review: null, producers: [], history: [{ ...request, state: 'satisfied', resolvedAt: ago(20_000), resolution: 'approved by mainworks-reviewer[bot]' }] }, sessions: [reviewer({})] });
   const [verdict] = report(answered, []);
   assert.equal(verdict.closed, 'ended');
-  assert.equal(verdict.outcome, `the codex runtime on host-1 no longer reports pane wF:p2: its review request was satisfied at ${ago(20_000)} (approved by graphyard-reviewer[bot]), so the session is over`);
+  assert.equal(verdict.outcome, `the codex runtime on host-1 no longer reports pane wF:p2: its review request was satisfied at ${ago(20_000)} (approved by mainworks-reviewer[bot]), so the session is over`);
   // A producer's request lives in `producers` until it resolves; cancelled, the proof session is over too.
   const proof = item({ autoDispatch: { review: null, producers: [{ ...request, id: 'p1', kind: 'producer', state: 'cancelled', resolvedAt: ago(5_000), resolution: 'head moved' }], history: [] },
     sessions: [reviewer({ id: 'p1', kind: 'proof', role: 'proof:integration' })] });
@@ -400,7 +400,7 @@ test('unit:session-liveness-model — GY-1532: a launch registered over a held r
 test('unit:session-liveness-model — GY-1532: after a hand-launched review of a standing head is ended for its silence, the dispatcher opens the review request that launches a reviewer under a fresh attempt', () => {
   const now = new Date('2026-10-08T05:00:00.000Z'), ago = (ms: number) => new Date(now.getTime() - ms).toISOString();
   const sha = 'a'.repeat(40), baseSha = 'b'.repeat(40);
-  const candidate = { sha, baseSha, pr: 995, branch: 'graphyard/gy-1532-1', author: 'implementer' };
+  const candidate = { sha, baseSha, pr: 995, branch: 'mainworks/gy-1532-1', author: 'implementer' };
   const observation = { candidate, checks: [], reviews: [], merged: false, mergeSha: null, mergeable: true, protected: true, files: ['src/a.ts'], scopeFiles: [], at: ago(60_000),
     prState: 'open', draft: false, baseTip: baseSha, baseTree: '7b'.padEnd(40, '0'), baseTipContained: true };
   const hand = { id: `review:${sha}`, kind: 'review', principal: 'reviewer-a', epoch: null, runtime: 'codex', host: 'host-1', workspace: 'wF', tab: null, pane: 'wF:p2', agentName: 'review-codex', role: 'review', head: sha,

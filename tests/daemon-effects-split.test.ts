@@ -31,9 +31,9 @@ const session = (epoch: number | undefined, id = 'worker-a:3') => ({ id, kind: '
 const runner = () => ((command: string, args: string[]) => execFileSync(command, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })) as unknown as ChildRun;
 
 test('unit:daemon-effects-split — the effects the loop acts through hold every moved session-ending member: each ending keeps the attempt\'s work in its own worktree and records through the mutation, a refusal reaches the caller, and a session with no run record holds no account', async () => {
-  const { root: install } = await gitRepo({ label: 'daemon-effects-split', files: { '.gitignore': '.graphyard/\n', 'README.md': 'base\n' } });
-  const worktree = join(install, '.graphyard', 'worktrees', 'gy-1-1');
-  git(install, 'worktree', 'add', '-q', '-b', 'graphyard/gy-1-1', worktree);
+  const { root: install } = await gitRepo({ label: 'daemon-effects-split', files: { '.gitignore': '.mainworks/\n', 'README.md': 'base\n' } });
+  const worktree = join(install, '.mainworks', 'worktrees', 'gy-1-1');
+  git(install, 'worktree', 'add', '-q', '-b', 'mainworks/gy-1-1', worktree);
   const posted: { path: string; data: any; key?: string }[] = [];
   let refusal: Error | null = null;
   const effects = daemonEffects(install, loopConfig({ hostId: HOST }), {
@@ -42,7 +42,7 @@ test('unit:daemon-effects-split — the effects the loop acts through hold every
     run: runner(),
   });
   for (const name of [...sessionEnding, 'mergeWriter']) assert.ok(Object.hasOwn(effects, name), `${name} is still a member of the effects the loop acts through`);
-  const space = { host: HOST, epoch: 1, path: worktree, owner: 'worker-a', branch: 'graphyard/gy-1-1' };
+  const space = { host: HOST, epoch: 1, path: worktree, owner: 'worker-a', branch: 'mainworks/gy-1-1' };
   const item = workFixture({ key: 'GY-1', workspaces: [space] });
   const base = git(worktree, 'rev-parse', 'HEAD');
   const capacities = () => posted.filter(entry => entry.path === `work/${item.id}/capacity`).map(entry => entry.data);
@@ -60,7 +60,7 @@ test('unit:daemon-effects-split — the effects the loop acts through hold every
   const expired = await effects.endExpiredLease!(item, { epoch: 1, owner: 'worker-a' });
   assert.equal(expired?.state, 'committed');
   assert.equal(expired?.commit, git(worktree, 'rev-parse', 'HEAD'));
-  assert.equal(expired?.branch, 'graphyard/gy-1-1');
+  assert.equal(expired?.branch, 'mainworks/gy-1-1');
   assert.equal(git(worktree, 'status', '--porcelain'), '', 'the worktree is clean once its work is kept');
   assert.deepEqual(capacities(), [{ event: 'exhausted', role: 'worker', epoch: 1, cause: 'interrupted', profile: 'worker-a', account: null, runtime: null,
     reason: 'was ended by its lapsed lease: nothing was submitted, and its uncommitted work was kept before the worktree cleanup', resetsAt: null, partialWork: expired }]);
@@ -126,7 +126,7 @@ test('unit:daemon-effects-split — mergeWriter is still an accessor, so each ac
   assert.equal(first.baseBranch, 'main', 'an earlier read keeps the configuration it was read from');
   assert.equal('createWork' in first, false, 'no operator agent named: no re-land is filed');
   assert.equal('attest' in first, false);
-  config = { ...config, operatorAgent: { id: 'graphyard-master-operator', credentialFile: '/outside/operator.token' } };
+  config = { ...config, operatorAgent: { id: 'mainworks-master-operator', credentialFile: '/outside/operator.token' } };
   const provisioned = effects.mergeWriter!;
   assert.equal(typeof provisioned.createWork, 'function');
   assert.equal(typeof provisioned.attest, 'function');

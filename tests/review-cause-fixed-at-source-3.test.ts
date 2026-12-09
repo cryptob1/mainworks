@@ -25,7 +25,7 @@ test('integration:review-cause-fixed-at-source-3 — complete refuses a command 
 
   // Reproduces GY-4050's and GY-4042's product-review findings: guide text renamed master -> lead,
   // while the Lead harness allowlist, launch prompt, and Help page still only reference master.
-  git('checkout', '-qb', 'graphyard/gy-1-1');
+  git('checkout', '-qb', 'mainworks/gy-1-1');
   await writeFile(join(root, 'src/master/guide.ts'), "export default 'Run mainworks lead status before acting.';\n");
   git('commit', '-qam', 'GY-1: rename master to lead in guide\n\nAC-1 — met: guide says lead');
 

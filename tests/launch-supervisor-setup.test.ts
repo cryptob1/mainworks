@@ -7,7 +7,7 @@ import { workspaceCommands } from '../src/cli/workspace.js';
 import type { CliContext } from '../src/cli/context.js';
 
 /** The worker launch command, as the launcher types it into the pane. */
-const command = 'GY=/w/.graphyard/launch/graphyard-claude-1; mainworks watch GY-1023 4 -- claude "$(cat "$GY.request")"';
+const command = 'GY=/w/.mainworks/launch/mainworks-claude-1; mainworks watch GY-1023 4 -- claude "$(cat "$GY.request")"';
 const echo = `vish@vishrog GY-1023-4 ❯ ${command}`;
 
 /**
@@ -126,10 +126,10 @@ test('unit:launch-supervisor-setup-is-starting — a launch whose supervisor is 
     assert.equal(supervisorArgv(['sudo', 'watch', '-n', '1', '--', 'ls']), false);
     assert.equal(supervisorArgv(['env', 'watch', '-n', '1', '--', 'ls']), false);
     assert.equal(supervisorArgv(['/bin/sh', '-c', 'sudo watch -n 1 -- ls']), false);
-    assert.equal(supervisorArgv(['grep', 'node /w/bin/graphyard.mjs watch GY-1 1 -- claude']), false);
-    assert.ok(supervisorArgv(['/usr/bin/node', '/w/bin/graphyard.mjs', 'watch', 'GY-1225', '1', '--', 'claude']));
-    assert.ok(supervisorArgv(['/usr/local/bin/graphyard', 'watch', 'GY-1225', '1', '--', 'claude']));
-    assert.ok(supervisorArgv(['/bin/sh', '-c', '/usr/bin/node /w/bin/graphyard.mjs watch GY-1225 1 -- claude go']));
+    assert.equal(supervisorArgv(['grep', 'node /w/bin/mainworks.mjs watch GY-1 1 -- claude']), false);
+    assert.ok(supervisorArgv(['/usr/bin/node', '/w/bin/mainworks.mjs', 'watch', 'GY-1225', '1', '--', 'claude']));
+    assert.ok(supervisorArgv(['/usr/local/bin/mainworks', 'watch', 'GY-1225', '1', '--', 'claude']));
+    assert.ok(supervisorArgv(['/bin/sh', '-c', '/usr/bin/node /w/bin/mainworks.mjs watch GY-1225 1 -- claude go']));
   });
 
 }
@@ -138,7 +138,7 @@ test('unit:launch-supervisor-setup — mainworks watch\'s supervision lives in s
   const watch = await import('../src/session-watch.js');
   assert.equal(watch.setupLine('GY-1023', 4), 'mainworks: starting supervision of GY-1023 epoch 4');
   assert.equal(typeof watch.supervise, 'function');
-  assert.deepEqual(watch.watchAssignment(['node', 'graphyard.mjs', 'watch', 'GY-1023', '4', '--', 'claude']), { key: 'GY-1023', epoch: '4' });
+  assert.deepEqual(watch.watchAssignment(['node', 'mainworks.mjs', 'watch', 'GY-1023', '4', '--', 'claude']), { key: 'GY-1023', epoch: '4' });
   const { existsSync } = await import('node:fs');
   assert.equal(existsSync(new URL('../src/supervisor.ts', import.meta.url)), false, 'src/supervisor.ts is gone');
   assert.equal(existsSync(new URL('../src/daemon/loop-supervisor.ts', import.meta.url)), false, 'its loop half joined src/install/loop-unit.ts');

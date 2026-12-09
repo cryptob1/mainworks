@@ -44,7 +44,8 @@ export async function mergeDelivered(engine: Engine, work: Work, mergeSha = fixt
   if (work.mergeLedger?.state !== 'intent' || work.mergeLedger.head !== work.candidate!.sha.toLowerCase()) work = await mergeIntent(engine, work, mergeSha);
   await record(engine, work, { kind: 'pushed', mergeSha, pushedAt: new Date().toISOString() });
   const previous = engine.gitRunner;
-  engine.gitRunner = (async (args: string[]) => args[0] === 'merge-base' ? { status: 0, stdout: '', stderr: '' } : previous!(args)) as GitRunner;
+  // With no checkout (gitRunner null) every other read answers absent, as a ref the checkout lacks does (GY-5519).
+  engine.gitRunner = (async (args: string[]) => args[0] === 'merge-base' ? { status: 0, stdout: '', stderr: '' } : previous ? previous(args) : { status: 1, stdout: '', stderr: 'no checkout' }) as GitRunner;
   try { await record(engine, work, { kind: 'reconciled', mergeSha, observedTip: mergeSha }); }
   finally { engine.gitRunner = previous; }
   return (await engine.store.workItem(work.id))!;

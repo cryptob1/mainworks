@@ -44,7 +44,7 @@ const iso = (ms: number) => new Date(ms).toISOString();
 /** A document as the control plane keeps it; a delivered one carries its whole history. */
 function document(index: number, settled: boolean, now: number): Work {
   const key = `GY-${index}`, created = now - (index % 120) * day - 6 * hour;
-  const session = (n: number, state: string) => ({ id: `graphyard-worker-${n}:${index}`, kind: 'implementation', state, host: 'machine-a', runtime: 'claude', principal: `graphyard-worker-${n}`,
+  const session = (n: number, state: string) => ({ id: `mainworks-worker-${n}:${index}`, kind: 'implementation', state, host: 'machine-a', runtime: 'claude', principal: `mainworks-worker-${n}`,
     startedAt: iso(created + n * hour), endedAt: state === 'running' ? null : iso(created + (n + 1) * hour), updatedAt: iso(created + (n + 1) * hour), subject: `${key}: an item of the seeded history`,
     outcome: state === 'running' ? null : `the attempt ended: ${'x'.repeat(120)}`, launch: sha(n, 'l').slice(0, 32), workspace: 'w1', pane: null, tab: null, attach: null, agentName: null, role: null, epoch: n, head: null, transcript: null });
   const evidence = (n: number) => ({ id: uuid(index * 100 + n), proof: `unit:proof-${n}`, sha: sha(index * 10 + n, 'e'), baseSha: sha(index, 'b'), policyRevision: 1, result: 'pass', executed: 12, skipped: 0,
@@ -55,7 +55,7 @@ function document(index: number, settled: boolean, now: number): Work {
     id: uuid(index), key, title: `Item ${key} of the seeded history`, description: `What ${key} was for. `.repeat(20), dependencies: index > 2 ? [uuid(index - 1)] : [],
     criteria: [{ id: 'AC-1', text: `The behaviour ${key} asked for holds`, proofs: ['unit:proof-1'] }],
     revision: 40, createdAt: iso(created), updatedAt: iso(created + 5 * hour), stageEnteredAt: iso(created + 5 * hour), epoch: SESSIONS_PER_SETTLED,
-    workspaces: Array.from({ length: 2 }, (_, w) => ({ host: 'machine-a', path: `/srv/worktrees/${key}-${w + 1}`, epoch: w + 1, owner: 'graphyard-worker-1', branch: `graphyard/${key.toLowerCase()}-${w + 1}` })),
+    workspaces: Array.from({ length: 2 }, (_, w) => ({ host: 'machine-a', path: `/srv/worktrees/${key}-${w + 1}`, epoch: w + 1, owner: 'mainworks-worker-1', branch: `mainworks/${key.toLowerCase()}-${w + 1}` })),
     candidate, submission: { epoch: SESSIONS_PER_SETTLED, pr: candidate.pr }, gates: [],
     observation: { prState: 'closed', merged: settled, mergeSha: settled ? sha(index, 'm') : null, mergedAt: settled ? iso(created + 5 * hour) : null, mergeable: true, protected: true, candidate, checks: [{ name: 'test', result: 'success', appId: 15368 }],
       reviews: [{ reviewer: 'reviewer[bot]', sha: candidate.sha, state: 'APPROVED' }], files: ['src/module-1.ts'], at: iso(created + 5 * hour), scopeFiles: Array.from({ length: 20 }, (_, f) => ({ path: `src/module-${f}.ts`, status: 'modified', digest: sha(f, 's') })) },
@@ -88,7 +88,7 @@ before(async () => {
   // their clearing, and one recorded session nudge in forty — each half an hour off the hour, so no
   // row lies within seconds of a window's edge.
   await store.pool.query(`INSERT INTO events(work_id, actor, kind, payload, created_at)
-    SELECT w.id, 'graphyard', k.kind,
+    SELECT w.id, 'mainworks', k.kind,
       CASE k.kind
         WHEN 'intervention.recorded' THEN jsonb_build_object('id', gen_random_uuid(), 'kind', 'session-nudge', 'work', jsonb_build_object('id', w.id, 'key', 'GY-' || w.n, 'title', 'Item'), 'stage', 'build', 'blocked', 'a quiet session', 'since', to_char(t.at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'at', to_char(t.at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'resolution', 're-prompted')
         WHEN 'blocked' THEN jsonb_build_object('work', jsonb_build_object('key', 'GY-' || w.n, 'stage', 'build', 'title', 'Item', 'epoch', 1), 'details', jsonb_build_object('reason', 'waiting on a vendor', 'epoch', 1))

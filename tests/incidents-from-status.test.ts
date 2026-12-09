@@ -10,7 +10,7 @@ import type { Work } from '../src/model.js';
 const minute = 60_000, hour = 60 * minute, now = Date.parse('2026-11-22T15:00:00.000Z');
 const ago = (ms: number) => new Date(now - ms).toISOString();
 const item = (n: number, extra: Partial<Work> = {}) => ({ id: `id-${n}`, key: `GY-${n}`, title: `Item ${n}`, stage: 'build', stageEnteredAt: ago(10 * minute), lease: null, dependencies: [], ...extra }) as unknown as Work;
-const building = (n: number, ms = 10 * minute) => item(n, { stageEnteredAt: ago(ms), lastAssignment: { owner: 'graphyard-claude-1', epoch: 1, claimedAt: ago(ms) }, lease: { owner: 'graphyard-claude-1', epoch: 1, expiresAt: ago(-hour) } as Work['lease'] });
+const building = (n: number, ms = 10 * minute) => item(n, { stageEnteredAt: ago(ms), lastAssignment: { owner: 'mainworks-claude-1', epoch: 1, claimedAt: ago(ms) }, lease: { owner: 'mainworks-claude-1', epoch: 1, expiresAt: ago(-hour) } as Work['lease'] });
 const mergedAgo = (n: number, ms: number) => item(n, { stage: 'done', delivery: { mergedAt: ago(ms) } as Work['delivery'] });
 const account = (name: string, extra: Partial<NonNullable<NonNullable<StatusSnapshot['fleet']>['accounts']>[number]> = {}) =>
   ({ name, enabled: true, eligible: true, quota: 'available' as const, loggedIn: true, smoke: null, held: [], resetsAt: null, roles: [{ role: 'worker' }], ...extra });
@@ -100,11 +100,11 @@ test('unit:incidents-from-status — no merge in 2 hours fires only while tasks 
 
 test('unit:incidents-from-status — an install with no merges counts the 2 hours from when tasks went in flight', () => {
   // Freshly claimed task on an install that has never merged must not fire no-merge.
-  const fresh = item(1, { stageEnteredAt: ago(10 * minute), lastAssignment: { owner: 'graphyard-claude-1', epoch: 1, claimedAt: ago(10 * minute) }, lease: { owner: 'graphyard-claude-1', epoch: 1, expiresAt: ago(-hour) } as Work['lease'] });
+  const fresh = item(1, { stageEnteredAt: ago(10 * minute), lastAssignment: { owner: 'mainworks-claude-1', epoch: 1, claimedAt: ago(10 * minute) }, lease: { owner: 'mainworks-claude-1', epoch: 1, expiresAt: ago(-hour) } as Work['lease'] });
   assert.deepEqual(kinds({}, [fresh]), []);
   assert.equal(statusLine({}, [fresh], [], now).state, 'Moving');
   // Once a task has been in flight 2 hours with no merge, the timer fires and stops the line.
-  const stuck = item(2, { stageEnteredAt: ago(2 * hour), lastAssignment: { owner: 'graphyard-claude-1', epoch: 1, claimedAt: ago(2 * hour) }, lease: { owner: 'graphyard-claude-1', epoch: 1, expiresAt: ago(-hour) } as Work['lease'] });
+  const stuck = item(2, { stageEnteredAt: ago(2 * hour), lastAssignment: { owner: 'mainworks-claude-1', epoch: 1, claimedAt: ago(2 * hour) }, lease: { owner: 'mainworks-claude-1', epoch: 1, expiresAt: ago(-hour) } as Work['lease'] });
   const incidents = incidentsFromStatus({}, [stuck], now);
   assert.deepEqual(incidents.map(incident => incident.kind), ['no-merge']);
   assert.equal(statusLine({}, [stuck], incidents, now).state, 'Stopped');

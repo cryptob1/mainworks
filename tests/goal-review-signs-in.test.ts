@@ -66,7 +66,7 @@ test('e2e:sign-in — the goal review captures Settings, the SRE switch, the Lea
     try {
       for (const { width, height } of goalReviewViewports) for (const page of ['settings', 'lead', 'releases', 'map']) {
         const context = await browser.newContext({ viewport: { width, height } }), tab = await context.newPage();
-        await tab.addInitScript(value => localStorage.setItem('graphyard-token', value), token);
+        await tab.addInitScript(value => localStorage.setItem('mainworks-token', value), token);
         const opened = Date.now();
         await tab.goto(`${proxy.url}/#${page}`);
         await tab.locator('.shell').waitFor({ timeout: 10_000 });

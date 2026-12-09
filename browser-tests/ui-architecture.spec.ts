@@ -111,7 +111,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       const reviewing = await file('Pack boxes by size');
       await call('test-worker', `work/${building.id}/claim`, {});
       const claimed = await call('test-worker', `work/${reviewing.id}/claim`, {});
-      await call('test-worker', `work/${reviewing.id}/workspace`, { epoch: claimed.epoch, host: 'machine-a', path: `/tmp/${reviewing.key}`, branch: `graphyard/${reviewing.key.toLowerCase()}-${claimed.epoch}` });
+      await call('test-worker', `work/${reviewing.id}/workspace`, { epoch: claimed.epoch, host: 'machine-a', path: `/tmp/${reviewing.key}`, branch: `mainworks/${reviewing.key.toLowerCase()}-${claimed.epoch}` });
       await call('test-worker', `work/${reviewing.id}/submit`, { epoch: claimed.epoch, head: pending });
 
       // Workshop: the first revision, a single bench.

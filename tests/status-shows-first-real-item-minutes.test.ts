@@ -45,7 +45,7 @@ async function markMerged(id: string, mergedAt: string, extra: Record<string, un
 
 test('integration:status-shows-first-real-item-minutes — lead status shows minutes from onboarding to the first merged real item, not the one-line onboarding change', async () => {
   // Project connected 90 minutes ago.
-  await store.pool.query('UPDATE graphyard_schema SET applied_at = $1', [ago(90)]);
+  await store.pool.query('UPDATE mainworks_schema SET applied_at = $1', [ago(90)]);
 
   // The one-line onboarding change merged 88 minutes ago (2 minutes after connection).
   const onboardingMergedAt = ago(88);

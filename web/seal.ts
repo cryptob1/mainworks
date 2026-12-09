@@ -18,7 +18,7 @@ export async function sealForHost(hostPublicKey: string, plaintext: string): Pro
   const shared = await subtle.deriveBits({ name: 'ECDH', public: hostKey }, ephemeral.privateKey, 256);
   const salt = await subtle.digest('SHA-256', hostSpki as BufferSource);
   const material = await subtle.importKey('raw', shared, 'HKDF', false, ['deriveKey']);
-  const key = await subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: salt as BufferSource, info: encoder.encode('graphyard connect-account v1') }, material, { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+  const key = await subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: salt as BufferSource, info: encoder.encode('mainworks connect-account v1') }, material, { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
   const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
   const sealed = new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv: iv as BufferSource }, key, encoder.encode(plaintext)));
   const ephemeralSpki = new Uint8Array(await subtle.exportKey('spki', ephemeral.publicKey));

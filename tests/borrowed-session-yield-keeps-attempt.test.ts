@@ -20,14 +20,14 @@ import { until } from './helpers/until.js';
 import { git, shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';
 
 // GY-5225: the code-143 live-lease exits of GY-5194, GY-5223 and GY-5225 each ended on the build machine's helper line
-// "graphyard-host-shim: yielded borrowed share": the Builder session held a borrowed session share there, another
+// "mainworks-host-shim: yielded borrowed share": the Builder session held a borrowed session share there, another
 // install took its share back, the helper was sent SIGTERM and exited 143, and the watch supervisor released the
 // lease as an agent exit. The attempt now goes on on this machine, under the same lease, from the work the session
 // mirrored here. The host runs the real helper; the reclaim is the SIGTERM the reclaiming helper sends to the pid
 // the borrowed slot records.
 
 const proof = 'integration:borrowed-session-yield-keeps-attempt';
-const image = 'graphyard-trial:borrowed-session';
+const image = 'mainworks-trial:borrowed-session';
 const target = 'gy-compute@sharehost';
 const runtime = `#!/bin/sh
 date +%s%N > progress.txt
@@ -38,20 +38,20 @@ let hosts: ShardHostsFixture, worktree: string, cli: string, holder: ChildProces
 
 before(async () => {
   hosts = await shardHosts('borrowed-session', ['sharehost'], { [image]: `sha256:${'b0b0'.repeat(16)}` });
-  const state = join(hosts.home('sharehost'), '.graphyard', 'shares-state');
+  const state = join(hosts.home('sharehost'), '.mainworks', 'shares-state');
   await mkdir(state, { recursive: true });
-  await writeFile(join(hosts.home('sharehost'), '.graphyard', 'shares.json'), JSON.stringify({ totals: { shards: 2, containers: 2, sessions: 2 }, owner: { shards: 1, containers: 1, sessions: 1 } }));
+  await writeFile(join(hosts.home('sharehost'), '.mainworks', 'shares.json'), JSON.stringify({ totals: { shards: 2, containers: 2, sessions: 2 }, owner: { shards: 1, containers: 1, sessions: 1 } }));
   // This install's own session slot is taken, so the session below runs on a borrowed one.
   holder = spawn('python3', ['-c', 'import fcntl, json, os, sys, time\nfd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600)\nfcntl.flock(fd, fcntl.LOCK_EX)\nos.write(fd, json.dumps({"install": "owner", "pid": os.getpid(), "borrowed": False}).encode())\nprint("held", flush=True)\ntime.sleep(600)', join(state, 'run-sessions-424242-0')], { stdio: ['ignore', 'pipe', 'inherit'] });
   await once(holder.stdout!, 'data');
   const repository = await shardRepository('borrowed-session-repo', [], { 'bin/codex': runtime, '.gitignore': '.waiting\n' });
   git(repository.root, 'update-index', '--chmod=+x', 'bin/codex'); git(repository.root, 'commit', '-qm', 'runtime executable');
   worktree = join(await temporaryDirectory('borrowed-session-worktrees'), 'GY-1-1');
-  git(repository.root, 'worktree', 'add', '-q', '-b', 'graphyard/gy-1-1', worktree);
+  git(repository.root, 'worktree', 'add', '-q', '-b', 'mainworks/gy-1-1', worktree);
   const tools = await temporaryDirectory('borrowed-session-cli');
-  cli = join(tools, 'graphyard.mjs');
+  cli = join(tools, 'mainworks.mjs');
   await writeFile(cli, 'console.log("no call expected")\n');
-  restoreEnv = patchEnv({ PATH: `${hosts.bin}:${worktree}/bin:${join(process.execPath, '..')}:${process.env.PATH}`, MAINWORKS_SESSION_SYNC_SECONDS: '0.1', GRAPHYARD_TRIAL_IMAGE: image });
+  restoreEnv = patchEnv({ PATH: `${hosts.bin}:${worktree}/bin:${join(process.execPath, '..')}:${process.env.PATH}`, MAINWORKS_SESSION_SYNC_SECONDS: '0.1', MAINWORKS_TRIAL_IMAGE: image });
 });
 after(() => { holder?.kill(); restoreEnv?.(); });
 
@@ -69,11 +69,11 @@ test(`${proof} — a Builder session whose borrowed share is taken back goes on 
     const entry = built ? [built] : ['--import', createRequire(join(root, 'package.json')).resolve('tsx'), join(root, 'src', 'cli.ts')];
     const supervised = supervise(process.execPath, [...entry, 'host', 'session', target, '--env', 'PATH', '--local', JSON.stringify(local), '--cli', cli, '--', join(worktree, 'bin', 'codex')], 1, renew as any,
       { session: { surrender: async cause => { released.push(cause); } } });
-    const runs = join(hosts.home('sharehost'), '.graphyard', 'runs');
+    const runs = join(hosts.home('sharehost'), '.mainworks', 'runs');
     const checkout = await until(() => existsSync(runs) ? readdirSync(runs).map(name => join(runs, name, 'repo')).find(repo => existsSync(join(repo, '.waiting'))) : undefined, 'the session starts on the host', 60_000, 25);
     await until(() => existsSync(join(worktree, 'progress.txt')) && readFileSync(join(worktree, 'progress.txt'), 'utf8') === readFileSync(join(checkout, 'progress.txt'), 'utf8'), 'the session\'s work is mirrored here', 30_000, 25);
     // The reclaim: another install's helper sends SIGTERM to the pid the borrowed slot records.
-    const state = join(hosts.home('sharehost'), '.graphyard', 'shares-state');
+    const state = join(hosts.home('sharehost'), '.mainworks', 'shares-state');
     const slot = readdirSync(state).filter(name => name.startsWith('run-sessions-')).map(name => JSON.parse(readFileSync(join(state, name), 'utf8'))).find(entry => entry.borrowed === true);
     assert.ok(slot, 'the session holds a borrowed session share');
     process.kill(Number(slot.pid), 'SIGTERM');
@@ -94,7 +94,7 @@ async function endingAfterYieldLine(exit: number) {
   const { root } = await gitRepo({ root: join(directory, 'repo'), files: { 'base.txt': 'base' } });
   const bin = join(directory, 'bin'), hostsFile = join(directory, 'hosts.json'), reclaimed = 'gy-compute@reclaimed';
   await mkdir(bin);
-  await writeFile(join(bin, 'ssh'), `#!/bin/sh\necho "$*" >> /tmp/gy5225-ssh.log\nfor arg; do case "$arg" in -fNM|-O) exit 0;; esac; done\nprintf '\\036mainworks-started {}\\n' >&2\necho working\necho 'graphyard-host-shim: yielded borrowed share' >&2\nexit ${exit}\n`);
+  await writeFile(join(bin, 'ssh'), `#!/bin/sh\necho "$*" >> /tmp/gy5225-ssh.log\nfor arg; do case "$arg" in -fNM|-O) exit 0;; esac; done\nprintf '\\036mainworks-started {}\\n' >&2\necho working\necho 'mainworks-host-shim: yielded borrowed share' >&2\nexit ${exit}\n`);
   await chmod(join(bin, 'ssh'), 0o755);
   const run: ChildRun = async (command, args, options) => {
     if (command === 'docker') return args[0] === 'images' ? '' : `sha256:${'ab'.repeat(32)}`;

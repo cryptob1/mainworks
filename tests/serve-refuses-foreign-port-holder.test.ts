@@ -36,7 +36,7 @@ const serveJs = [
   '  });',
   '}).listen(port, "127.0.0.1");',
 ].join('\n');
-/** The node application graphyard.json declares (GY-3201): built and started at the root, on the PORT the pass gives it. */
+/** The node application mainworks.json declares (GY-3201): built and started at the root, on the PORT the pass gives it. */
 const mainworksJson = JSON.stringify({ delivery: { mode: 'local', applications: [{ id: 'app', kind: 'node', directory: '.', build: 'node build.js', start: 'node serve.js' }] } });
 const packageJson = JSON.stringify({ name: 'fixture-foreign-port', version: '1.0.0', private: true }) + '\n';
 const packageLock = `${JSON.stringify({ name: 'fixture-foreign-port', version: '1.0.0', lockfileVersion: 3, requires: true, packages: { '': { name: 'fixture-foreign-port', version: '1.0.0', license: 'ISC' } } }, null, 2)}\n`;
@@ -49,7 +49,7 @@ test('integration:serve-refuses-foreign-port-holder — a serve that cannot bind
   const pusher = join(base, 'pusher'), root = join(base, 'checkout');
   const origin = (await gitRepo({ root: pusher, label: 'serve-foreign-port', message: 'the app', origin: true, files: {
     'package.json': packageJson, 'package-lock.json': packageLock, 'build.js': buildJs, 'serve.js': serveJs,
-    'e2e/cases/served-case-home.json': caseFile, 'graphyard.json': mainworksJson,
+    'e2e/cases/served-case-home.json': caseFile, 'mainworks.json': mainworksJson,
   } })).origin;
   git(base, 'clone', '-q', origin, root);
   const tip = git(root, 'rev-parse', 'refs/remotes/origin/main');
@@ -57,7 +57,7 @@ test('integration:serve-refuses-foreign-port-holder — a serve that cannot bind
   // The record keeps the port an earlier serve was given, and a process the serve pass did not
   // start now holds it — on 0.0.0.0, like the listener the report saw — and answers what the
   // required case asks for.
-  await mkdir(join(root, '.graphyard'), { recursive: true });
+  await mkdir(join(root, '.mainworks'), { recursive: true });
   await writeFile(serveRecordPath(root), JSON.stringify({ commit: null, url, failed: null, reason: null, pid: null, at: new Date().toISOString() }));
   const holder = spawn('node', ['-e', `require("node:http").createServer((request, response) => response.writeHead(200).end("foreign\\n")).listen(${port}, "0.0.0.0")`], { stdio: 'ignore' });
   try {

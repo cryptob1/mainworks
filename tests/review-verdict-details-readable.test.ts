@@ -20,7 +20,7 @@ import type { Principal, Work } from '../src/model.js';
 
 const H = 'a'.repeat(40), B = 'b'.repeat(40);
 const admin: Principal = { id: 'human-operator', role: 'admin', sessionKind: 'human' };
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
 const tokenOf = (principal: Principal) => `${principal.id}-token-${'x'.repeat(32)}`;
 const hashOf = (token: string) => createHash('sha256').update(token, 'utf8').digest('hex');
 const freshToken = () => randomBytes(32).toString('hex');
@@ -30,9 +30,9 @@ useTestStore('review-verdict-details-readable', { credentials: [admin, coordinat
 
 /** A submitted head the control plane observed, waiting for its review. */
 function item(key: string): Work {
-  const candidate = { sha: H, baseSha: B, pr: 7, branch: 'graphyard/gy-7-1', author: 'graphyard-claude-1' }, at = new Date().toISOString();
+  const candidate = { sha: H, baseSha: B, pr: 7, branch: 'mainworks/gy-7-1', author: 'mainworks-claude-1' }, at = new Date().toISOString();
   return workFixture({ id: randomUUID(), key, title: `Item ${key}`, stage: 'review', revision: 3, createdAt: at, updatedAt: at, stageEnteredAt: at, epoch: 1, candidate, submission: { epoch: 1, pr: 7 },
-    workspaces: [{ host: 'h', path: '/w', branch: 'graphyard/gy-7-1', epoch: 1, owner: 'graphyard-claude-1' }], gates: [], implementers: ['graphyard-claude-1'],
+    workspaces: [{ host: 'h', path: '/w', branch: 'mainworks/gy-7-1', epoch: 1, owner: 'mainworks-claude-1' }], gates: [], implementers: ['mainworks-claude-1'],
     observation: observationFixture(candidate, { source: 'control-plane', protected: false, files: ['src/feature.ts'],
       scopeFiles: [{ path: 'src/feature.ts', status: 'modified', sha: createHash('sha1').update('src/feature.ts').digest('hex'), additions: 1, deletions: 0, binary: false }] }) });
 }
@@ -40,9 +40,9 @@ const insert = async (work: Work) => { await store.pool.query('INSERT INTO work_
 
 /** The command a person or an agent runs, against this server and with no ambient Mainworks setting. */
 async function cli(...args: string[]) {
-  const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(GRAPHYARD|MAINWORKS)_/.test(name)));
+  const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^MAINWORKS_/.test(name)));
   const { stdout } = await promisify(execFile)(process.execPath, [launcher, 'events', ...args], {
-    cwd: await temporaryDirectory('events-cli'), env: { ...environment, GRAPHYARD_URL: url, GRAPHYARD_TOKEN: tokenOf(admin) }, maxBuffer: 64 * 1024 * 1024 });
+    cwd: await temporaryDirectory('events-cli'), env: { ...environment, MAINWORKS_URL: url, MAINWORKS_TOKEN: tokenOf(admin) }, maxBuffer: 64 * 1024 * 1024 });
   return JSON.parse(stdout);
 }
 

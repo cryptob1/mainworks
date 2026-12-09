@@ -14,6 +14,7 @@ import type { Work } from '../src/model';
 import { humanAsk } from '../src/model/human-ask';
 import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { openLivePlane, signIn, signInWithLink } from './signed-in';
+import { serveXterm } from './xterm';
 import { expectBaseClearOfBrief, noSideScroll } from './map-scene';
 import { encodeLoopCheckoutTrust, loopPresenceHeader, loopStallAlarmHeader } from '../src/model/loop-presence';
 import { coordinationViewHeader } from '../src/server/work-view';
@@ -45,6 +46,7 @@ test('e2e:home-is-map — signing in lands on the Map with the bottleneck and th
     { id: 'loop', role: 'coordinator', sessionKind: 'ai', token: coordinatorToken },
     { id: 'builder-1', role: 'worker', token: workerToken },
   ] });
+  await serveXterm(context); // the Lead page's xterm.js, served locally (GY-5527): after openLivePlane, so ahead of its catch-all route
   const call = <T>(token: string, path: string, body?: unknown) => apiOk(plane.url, token, path, { method: body === undefined ? 'GET' : 'POST', body }) as Promise<T>;
   let restoreRoot = () => {};
   try {

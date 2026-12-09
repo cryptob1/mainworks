@@ -52,7 +52,7 @@ function stateScenario(): Work[] {
     ...fields,
   }) as Work;
   const candidate = (n: number, seed: string) => ({
-    sha: sha(seed), baseSha: sha('b'), pr: 500 + n, branch: `graphyard/gy-${n}-1`, author: 'worker', createdAt: at(-30 * minute),
+    sha: sha(seed), baseSha: sha('b'), pr: 500 + n, branch: `mainworks/gy-${n}-1`, author: 'worker', createdAt: at(-30 * minute),
   });
 
   // 1. Blocked: recorded blocker
@@ -305,7 +305,7 @@ test('unit:work-state-labels — a head held behind a reverted dependency reads 
     ...template, id: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`, key: `GY-${n}`, title, ready: true, lease: null, sessions: [], blocker: null, hold: false,
     reworkRequested: false, nextAction: undefined, mergeLedger: null, candidate: null, submission: null, dependencies: [], ...fields,
   }) as Work;
-  const candidate = (n: number, seed: string) => ({ sha: sha(seed), baseSha: sha('b'), pr: 500 + n, branch: `graphyard/gy-${n}-1`, author: 'worker', createdAt: at(-10 * 3_600_000) });
+  const candidate = (n: number, seed: string) => ({ sha: sha(seed), baseSha: sha('b'), pr: 500 + n, branch: `mainworks/gy-${n}-1`, author: 'worker', createdAt: at(-10 * 3_600_000) });
   /** Submitted ten hours ago: its head observed by the control plane with an approving review. */
   const oldStep = (n: number, seed: string) => ({ stageEnteredAt: at(-10 * 3_600_000) as string, candidate: candidate(n, seed), submission: { epoch: 1, pr: 500 + n },
     observation: observationFixture(candidate(n, seed), { source: 'control-plane', reviews: [{ id: n, reviewer: 'reviewer-1', sha: sha(seed), state: 'APPROVED', submittedAt: at(-9 * 3_600_000) }] }) });

@@ -49,8 +49,8 @@ test(`${proof} — an item's source refs ride its \`host session\` words as --so
     assert.ok(session > 0 && argv[session - 1] === 'host' && argv[session + 1] === target, `the worker starts as a host session on ${target}: ${argv.join(' ')}`);
     const flags = argv.slice(session + 2, argv.indexOf('--', session));
     assert.deepEqual(flags.slice(flags.indexOf('--source'), flags.indexOf('--source') + 2 * sources.length), sources.flatMap(source => ['--source', source]), 'each source ref, in the item\'s order and spelling, before --cli');
-    const prompt = workerPrompt({ cliPath: 'node bin/graphyard.mjs' }, work, fx.profile, 1);
-    assert.ok(prompt.includes(`Its source refs ${sources.join(', ')} are in your checkout with their commits; a build machine also holds each under refs/graphyard/source/ plus its name without the refs/heads/ or refs/remotes/ prefix.`), prompt);
+    const prompt = workerPrompt({ cliPath: 'node bin/mainworks.mjs' }, work, fx.profile, 1);
+    assert.ok(prompt.includes(`Its source refs ${sources.join(', ')} are in your checkout with their commits; a build machine also holds each under refs/mainworks/source/ plus its name without the refs/heads/ or refs/remotes/ prefix.`), prompt);
 
     // An item naming no source keeps its words and prompt as they were.
     const plain = dispatchWorkItem('GY-5186', { title: 'No source refs' });
@@ -58,7 +58,7 @@ test(`${proof} — an item's source refs ride its \`host session\` words as --so
     await dispatchWork(fx.root, plain, fx.profile, { allWork: [plain], observedAt: new Date().toISOString(), prepare: async () => ({ epoch: 1, path: fx.root, base: fx.base }), release: async () => {}, startupMs: 0, verificationMaps: async () => [], probe: fx.probe, remoteHost: async () => target,
       headless: async (_command, args) => { argv = args; return 'done'; } });
     assert.equal(argv.includes('--source'), false);
-    assert.equal(workerPrompt({ cliPath: 'node bin/graphyard.mjs' }, plain, fx.profile, 1).includes('refs/graphyard/source/'), false);
+    assert.equal(workerPrompt({ cliPath: 'node bin/mainworks.mjs' }, plain, fx.profile, 1).includes('refs/mainworks/source/'), false);
   });
 });
 

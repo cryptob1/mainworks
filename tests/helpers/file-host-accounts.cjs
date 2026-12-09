@@ -6,7 +6,7 @@
 // one run directory — the suite's host-accounts tree inside it — is mounted in all of them: named by
 // the pid alone, a file's directory was whichever other shard's file carried that pid. The random
 // suffix keeps a file's directory its own.
-if (process.env.NODE_TEST_CONTEXT && process.env.GRAPHYARD_HOST_ACCOUNTS && !process.env.GRAPHYARD_HOST_ACCOUNTS_FILE) {
-  process.env.GRAPHYARD_HOST_ACCOUNTS_FILE = String(process.pid);
-  process.env.GRAPHYARD_HOST_ACCOUNTS = require('node:path').join(process.env.GRAPHYARD_HOST_ACCOUNTS, `file-${process.pid}-${require('node:crypto').randomUUID().slice(0, 8)}`);
+if (process.env.NODE_TEST_CONTEXT && process.env.MAINWORKS_HOST_ACCOUNTS && !process.env.MAINWORKS_HOST_ACCOUNTS_FILE) {
+  process.env.MAINWORKS_HOST_ACCOUNTS_FILE = String(process.pid);
+  process.env.MAINWORKS_HOST_ACCOUNTS = require('node:path').join(process.env.MAINWORKS_HOST_ACCOUNTS, `file-${process.pid}-${require('node:crypto').randomUUID().slice(0, 8)}`);
 }

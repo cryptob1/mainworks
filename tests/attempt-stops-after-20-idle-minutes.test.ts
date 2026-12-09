@@ -60,7 +60,7 @@ test('e2e:attempt-stops-after-20-idle-minutes — stops an active attempt with n
     }) as Work;
     await ok(operator, 'POST', `work/${filed.id}/ready`, {});
     const claimed = await ok(workerA, 'POST', `work/${filed.id}/claim`, {}) as Work;
-    await ok(workerA, 'POST', `work/${filed.id}/workspace`, { epoch: claimed.epoch, host: 'loop-host', path: dir, branch: `graphyard/${filed.key.toLowerCase()}-1` });
+    await ok(workerA, 'POST', `work/${filed.id}/workspace`, { epoch: claimed.epoch, host: 'loop-host', path: dir, branch: `mainworks/${filed.key.toLowerCase()}-1` });
     await ok(workerA, 'POST', `work/${filed.id}/session`, {
       id: `${workerA.id}:1`, kind: 'implementation', principal: workerA.id, epoch: claimed.epoch,
       runtime: 'claude', host: 'loop-host', pane, subject: `${filed.key}: ${title}`, state: 'running',
@@ -96,7 +96,7 @@ test('e2e:attempt-stops-after-20-idle-minutes — stops an active attempt with n
   };
 
   const config = loopConfig({
-    cliPath: '/bin/graphyard', repository, hostId: 'loop-host', masterAgentName: 'graphyard-master-idle',
+    cliPath: '/bin/mainworks', repository, hostId: 'loop-host', masterAgentName: 'mainworks-master-idle',
     workers: [
       { name: 'worker-a', mode: 'launch', principal: workerA.id, agentName: 'agent-worker-a', kind: 'claude', credentialFile: '/tmp/cred-a' },
       { name: 'worker-b', mode: 'launch', principal: workerB.id, agentName: 'agent-worker-b', kind: 'claude', credentialFile: '/tmp/cred-b' },
@@ -125,7 +125,7 @@ test('e2e:attempt-stops-after-20-idle-minutes — stops an active attempt with n
 
   const effects = loopEffects({
     snapshot: async () => {
-      const snap = await apiOk(url, token(coordinator), 'work-snapshot', { headers: { 'X-Graphyard-View': 'coordination' } }) as { work: Work[] };
+      const snap = await apiOk(url, token(coordinator), 'work-snapshot', { headers: { 'X-Mainworks-View': 'coordination' } }) as { work: Work[] };
       return { work: snap.work, now: new Date(clockNow).toISOString() };
     },
     registry: async () => registry,

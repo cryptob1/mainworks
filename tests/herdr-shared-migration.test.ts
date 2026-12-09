@@ -12,14 +12,14 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 
 test('unit:tests/herdr-shared-migration.test.ts — private panes drain while new launches use the main workspace; cleanup runs once after the last pane ends', async () => {
   const root = await temporaryDirectory('shared-migration'), home = await temporaryDirectory('shared-home');
-  const configHome = join(home, '.config/graphyard/acme-app/herdr');
-  const unit = join(home, '.config/systemd/user/graphyard-herdr-acme-app.service');
+  const configHome = join(home, '.config/mainworks/acme-app/herdr');
+  const unit = join(home, '.config/systemd/user/mainworks-herdr-acme-app.service');
   await mkdir(configHome, { recursive: true });
   await mkdir(join(home, '.config/systemd/user'), { recursive: true });
-  await mkdir(join(root, '.graphyard'));
+  await mkdir(join(root, '.mainworks'));
   await writeFile(unit, 'legacy unit');
-  const file = join(root, '.graphyard/master.json');
-  const instance = { configHome, session: 'graphyard-acme-app' };
+  const file = join(root, '.mainworks/master.json');
+  const instance = { configHome, session: 'mainworks-acme-app' };
   const ownership = [{ name: 'worker-1', principal: 'worker-1' }];
   await writeFile(file, JSON.stringify({ repository: 'acme/app', herdrWorkspace: 'wOld', herdrInstance: instance, workers: ownership, masterAgentName: 'master' }));
   let panes = [{ pane_id: 'wOld:p1', agent_status: 'working' }];
@@ -27,7 +27,7 @@ test('unit:tests/herdr-shared-migration.test.ts — private panes drain while ne
   const run = async (command: string, args: string[]) => {
     calls.push([command, ...args]);
     if (args[0] === '--session') return JSON.stringify({ panes });
-    if (args[0] === 'workspace') return JSON.stringify({ workspaces: [{ workspace_id: 'wMain', label: 'graphyard-acme-app' }] });
+    if (args[0] === 'workspace') return JSON.stringify({ workspaces: [{ workspace_id: 'wMain', label: 'mainworks-acme-app' }] });
     return '';
   };
   await migrateHerdr(root, run, home);
@@ -56,7 +56,7 @@ test('unit:tests/herdr-shared-migration.test.ts — retired private-instance and
   for (const flag of ['--herdr-instance', '--herdr-rebind']) {
     assert.deepEqual(installRequestFromArgs(['--provider', 'compose', '--repo', 'acme/app', flag]).request, installRequestFromArgs(['--provider', 'compose', '--repo', 'acme/app']).request);
   }
-  const rejected = spawnSync(process.execPath, [fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url)), 'init', '--herdr-rebind'], { encoding: 'utf8' });
+  const rejected = spawnSync(process.execPath, [fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url)), 'init', '--herdr-rebind'], { encoding: 'utf8' });
   assert.notEqual(rejected.status, 0);
   assert.match(rejected.stderr, /Unknown option.*herdr-rebind/);
   const args = redeployArguments({ repository: 'acme/app', provider: 'compose', baseBranch: 'main', herdrInstance: true, principals: [] } as any, 'image');

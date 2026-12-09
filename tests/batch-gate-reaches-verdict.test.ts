@@ -54,7 +54,7 @@ const item = (key: string): Work => workFixture({ key, title: `${key} change`, c
 /** The gate's repository: a smoke case over a declared serve, a browser check and a selected test check. */
 const files = {
   'package.json': JSON.stringify({ name: 'gate-lanes', type: 'module', scripts: { test: 'node --eval 0' } }),
-  'graphyard.json': mergeGateConfigFixture([
+  'mainworks.json': mergeGateConfigFixture([
     { check: 'browser-tests/', command: 'node scripts/browser.mjs' },
     { check: 'test', command: 'node --import tsx tests/helpers/run-tests.ts', selection: { command: 'node scripts/select.mjs' } },
   ], { top: {
@@ -121,7 +121,7 @@ async function gateRun(world: Awaited<ReturnType<typeof gateWorld>>, scripts: Sc
     return run;
   };
   // A new batch's verdict runs no test file; a batch cut before that change and adopted after a restart keeps its affected tests, the lanes beside its cases.
-  const inFlight = { tip: world.tip, startedAt: iso(world.now()), checks: ['build', 'e2e:graphyard-feature-map', smoke, 'affected'] };
+  const inFlight = { tip: world.tip, startedAt: iso(world.now()), checks: ['build', 'e2e:mainworks-feature-map', smoke, 'affected'] };
   await writeGateRecord(world.file, gateRecord(world.verified, { repository: world.repository, diagnosticsAt: iso(world.now()), inFlight }));
   const cycle = { ...world.cycle(world.reads({ trial })), snapshot: { work: options.work ?? [], now: new Date(world.now()).toISOString() } };
   const started = Date.now();
@@ -132,7 +132,7 @@ async function gateRun(world: Awaited<ReturnType<typeof gateWorld>>, scripts: Sc
 
 const call = (commit: string, files: string[], e2e: string[]): Call => ({ commit: commit.slice(0, 7), files, e2e });
 /** The batch's trial call: a declared serve makes the feature map a core check beside smoke. */
-const batchCall = (world: World, files: string[] = ['f1.ts']) => call(world.tip, files, ['e2e:graphyard-feature-map', smoke]);
+const batchCall = (world: World, files: string[] = ['f1.ts']) => call(world.tip, files, ['e2e:mainworks-feature-map', smoke]);
 /** Whether the sweep of one batch ran while its e2e lane still ran. */
 const beside = (spans: LaneSpans | undefined) => !!spans?.e2e?.length && !!spans.tests?.some(tests => tests[0] < spans.e2e![0]![1] && spans.e2e![0]![0] < tests[1]);
 /** The record without what the wall clock wrote: its last write and the bootstrap's verified time. */
@@ -257,7 +257,7 @@ test('integration:batch-gate-reaches-verdict — a passing, a failing, a known-r
         assert.deepEqual(record.flakes?.map(entry => [entry.file, entry.tip]), [[browserSpec, world.tip]]);
         assert.deepEqual(runs[0]?.tests.failed, [browserSpec], 'the batch\'s verdict names the failing spec');
         assert.match(runs[0]?.failingCase ?? '', /browser-tests\/home\.spec\.ts:10 › Home responds/);
-        assert.deepEqual(runs[0]?.e2e?.map(entry => [entry.proof, entry.failed]), [['e2e:graphyard-feature-map', 0], [smoke, 0]], 'the e2e lane beside it passed');
+        assert.deepEqual(runs[0]?.e2e?.map(entry => [entry.proof, entry.failed]), [['e2e:mainworks-feature-map', 0], [smoke, 0]], 'the e2e lane beside it passed');
         assert.match(runs[0]?.logTail ?? '', /^\$ node scripts\/browser\.mjs\n/, `the verdict's tail is the failing check's own output:\n${runs[0]?.logTail}`);
         assert.match(runs[0]?.logTail ?? '', /Error: expect\(locator\)\.toHaveText\(\/Home\/\)/);
         assert.doesNotMatch(runs[0]?.logTail ?? '', /\[e2e\] smoke step/, 'nothing of the lane beside it is in the failing check\'s output');

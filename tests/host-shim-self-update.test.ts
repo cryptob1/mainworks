@@ -17,7 +17,7 @@ import { trialOptionsFixture } from './helpers/merge-writer-cycle.js';
 import { dockerCreates, fixtureShim, shardHosts, shardRepository, type ShardHostsFixture } from './helpers/shard-hosts.js';
 import { patchEnv } from './helpers/env.js';
 
-// GY-3780: after a release changes graphyard-host-shim the loop updates each host over its restricted
+// GY-3780: after a release changes mainworks-host-shim the loop updates each host over its restricted
 // key; nobody runs host prepare. A host that does not take the update reads away with the reason.
 
 const proof = 'integration:host-shim-self-update';
@@ -29,12 +29,12 @@ before(async () => {
   file = join(hosts.root, 'hosts.json');
   await writeFile(file, JSON.stringify([{ target, addedAt: 'x' }]));
   repository = await shardRepository('host-shim-self-update-repo', files, Object.fromEntries(files.map(name => [name, 'test("adds", () => {})\n'])));
-  restoreEnv = patchEnv({ GRAPHYARD_TRIAL_IMAGE: image, [slotsDirectoryVariable]: join(hosts.root, 'slots') });
+  restoreEnv = patchEnv({ MAINWORKS_TRIAL_IMAGE: image, [slotsDirectoryVariable]: join(hosts.root, 'slots') });
 });
 after(() => restoreEnv?.());
 
 // GY-4112: one heat sample per probe, not five 0.5 s apart; each probe cost 2.6 s of sleep on a machine with sensors.
-const probeOnce = { GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' };
+const probeOnce = { MAINWORKS_PROBE_SAMPLE_SECONDS: '0' };
 const run: ChildRun = async (command, args, options) => {
   if (command === 'npm') return '';
   if (command === 'node' && args[0] === 'scripts/select.mjs') return files.join('\n');
@@ -42,7 +42,7 @@ const run: ChildRun = async (command, args, options) => {
 };
 // GY-3952: an older release's helper lacks a verb this release speaks (receive-image:4); only that makes the loop update it.
 const lacking = hostShimVerbs.filter(verb => verb !== 'receive-image:4').join(' ');
-const shims = () => join(hosts.home('box'), '.graphyard', 'shims');
+const shims = () => join(hosts.home('box'), '.mainworks', 'shims');
 /** The host as prepared by an older release: another digest, and a run-shard revision this release's trials cannot use. */
 const installOlder = async (verbs = hostShimVerbs.join(' ').replace(/run-shard:\d+/, 'run-shard:1'), edit = (script: string) => script) => {
   await rm(shims(), { recursive: true, force: true });
@@ -108,7 +108,7 @@ test(`${proof} — a host prepared by the printed script takes the update as gy-
   assert.equal((await read(false)).older, true);
   assert.equal((await read(true)).older, undefined);
   assert.equal((await read(false)).older, undefined, 'the next probe reads current');
-  assert.equal(await readFile(join(prepared.host('box'), 'usr-local-bin', `graphyard-host-shim-${older.digest}`), 'utf8'), older.script.replaceAll('/etc/ssh/', `${prepared.host('box')}/etc/ssh/`), 'the root-owned file is untouched');
+  assert.equal(await readFile(join(prepared.host('box'), 'usr-local-bin', `mainworks-host-shim-${older.digest}`), 'utf8'), older.script.replaceAll('/etc/ssh/', `${prepared.host('box')}/etc/ssh/`), 'the root-owned file is untouched');
   await prepared.prepare('box', { shim: older });
   assert.equal((await read(false)).older, true);
 });

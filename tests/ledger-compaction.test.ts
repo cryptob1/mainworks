@@ -35,7 +35,7 @@ const routine = new Set<string>(routineSaveKinds);
 type Row = { seq: string; work_id: string | null; kind: string; payload: any };
 const raw = async (id?: string) => (await store.pool.query('SELECT seq, work_id, kind, payload FROM events WHERE ($1::uuid IS NULL OR work_id=$1) ORDER BY seq', [id ?? null])).rows as Row[];
 const resolvedBySeq = async () => new Map((await store.pool.query(`SELECT seq, ${resolvedPayloadSql()} AS payload FROM events WHERE work_id IS NOT NULL ORDER BY seq`)).rows.map(row => [String(row.seq), row.payload.work as Work | null]));
-const atRevision = async (id: string, revision: number) => (await store.pool.query('SELECT graphyard_work_at_revision($1,$2) AS work', [id, String(revision)])).rows[0].work as Work | null;
+const atRevision = async (id: string, revision: number) => (await store.pool.query('SELECT mainworks_work_at_revision($1,$2) AS work', [id, String(revision)])).rows[0].work as Work | null;
 
 /** A work item inserted directly, whose saves go through the store's own `save`. */
 async function seeded(): Promise<Work> {
@@ -47,14 +47,14 @@ async function seeded(): Promise<Work> {
 }
 async function write(work: Work, kind: string, details?: unknown) {
   const db = await store.pool.connect();
-  try { await save(db, work, 'graphyard', kind, new Date(), details); } finally { db.release(); }
+  try { await save(db, work, 'mainworks', kind, new Date(), details); } finally { db.release(); }
   return plain(work);
 }
 /** A whole routine row as the ledger stored it before GY-979: what compaction must clear. */
 async function legacyWhole(work: Work, kind: string) {
   work.revision++; work.updatedAt = new Date().toISOString();
   await store.pool.query('UPDATE work_items SET document=$2 WHERE id=$1', [work.id, JSON.stringify(work)]);
-  await store.pool.query('INSERT INTO events(work_id,actor,kind,payload) VALUES($1,$2,$3,$4)', [work.id, 'graphyard', kind, JSON.stringify({ work })]);
+  await store.pool.query('INSERT INTO events(work_id,actor,kind,payload) VALUES($1,$2,$3,$4)', [work.id, 'mainworks', kind, JSON.stringify({ work })]);
   return plain(work);
 }
 
@@ -157,7 +157,7 @@ test('unit:ledger-compaction-preserves-reconstruction — compaction removes onl
   await assert.rejects(store.pool.query("DELETE FROM events WHERE work_id=$1 AND kind='heartbeat'", [open.id]), /append-only/);
   const db = await store.pool.connect();
   try {
-    await db.query('BEGIN'); await db.query("SET LOCAL graphyard.ledger_compaction = 'on'");
+    await db.query('BEGIN'); await db.query("SET LOCAL mainworks.ledger_compaction = 'on'");
     await assert.rejects(db.query("DELETE FROM events WHERE work_id=$1 AND kind='blocked'", [open.id]), /append-only/);
   } finally { await db.query('ROLLBACK'); db.release(); }
 
@@ -232,8 +232,8 @@ test('unit:ledger-compaction-preserves-reconstruction — compaction removes onl
   // The retention window and its configuration.
   assert.equal(ledgerRetentionMs, 14 * 24 * 60 * 60 * 1000);
   assert.equal(configuredLedgerRetentionMs({}), ledgerRetentionMs);
-  assert.equal(configuredLedgerRetentionMs({ GRAPHYARD_LEDGER_RETENTION_DAYS: '30' }), 30 * 24 * 60 * 60 * 1000);
-  assert.equal(configuredLedgerRetentionMs({ GRAPHYARD_LEDGER_RETENTION_DAYS: '0' }), ledgerRetentionMs, 'less than a day is refused');
+  assert.equal(configuredLedgerRetentionMs({ MAINWORKS_LEDGER_RETENTION_DAYS: '30' }), 30 * 24 * 60 * 60 * 1000);
+  assert.equal(configuredLedgerRetentionMs({ MAINWORKS_LEDGER_RETENTION_DAYS: '0' }), ledgerRetentionMs, 'less than a day is refused');
 });
 
 test('integration:ledger-compaction-completes — on a generated ledger of hundreds of thousands of routine rows across many items, each batch finishes in under 5 seconds, successive runs advance from a saved position, and every surviving row resolves as before', async () => {
@@ -247,14 +247,14 @@ test('integration:ledger-compaction-completes — on a generated ledger of hundr
       doc := jsonb_build_object('id', item, 'key', 'GY-S' || n, 'title', 'Scale ' || n, 'type', 'chore', 'stage', 'build', 'ready', true, 'priority', 3,
         'epoch', 1, 'evidence', '[]'::jsonb, 'criteria', jsonb_build_array(jsonb_build_object('id', 'AC-1', 'text', repeat(md5(n::text), 32))), 'revision', rev);
       INSERT INTO work_items(id, document) VALUES(item, doc);
-      INSERT INTO events(work_id, actor, kind, payload, created_at) VALUES(item, 'graphyard', 'create', jsonb_build_object('work', doc), now() - interval '30 days');
+      INSERT INTO events(work_id, actor, kind, payload, created_at) VALUES(item, 'mainworks', 'create', jsonb_build_object('work', doc), now() - interval '30 days');
       FOR s IN 1..${segments} LOOP
         FOR w IN 1..3 LOOP
           rev := rev + 1;
-          INSERT INTO events(work_id, actor, kind, payload, created_at) VALUES(item, 'graphyard', 'reconciled', jsonb_build_object('work', doc || jsonb_build_object('revision', rev)), now() - interval '30 days') RETURNING seq INTO base;
+          INSERT INTO events(work_id, actor, kind, payload, created_at) VALUES(item, 'mainworks', 'reconciled', jsonb_build_object('work', doc || jsonb_build_object('revision', rev)), now() - interval '30 days') RETURNING seq INTO base;
         END LOOP;
         INSERT INTO events(work_id, actor, kind, payload, created_at)
-          SELECT item, 'graphyard', (ARRAY['heartbeat','reconciled','github.observed','session'])[1 + d % 4],
+          SELECT item, 'mainworks', (ARRAY['heartbeat','reconciled','github.observed','session'])[1 + d % 4],
             jsonb_build_object('delta', jsonb_build_object('base', base, 'revision', rev + d, 'updatedAt', '2026-10-01T00:00:00.000Z', 'lease', null, 'submission', null,
               'ops', jsonb_build_array(jsonb_build_array(jsonb_build_array('observation'), jsonb_build_object('pass', d))))), now() - interval '30 days'
           FROM generate_series(1, ${deltas}) d;
@@ -305,7 +305,7 @@ test('unit:database-bound-reads-volume — the database bound is the configured 
   assert.equal(measured.bound, Number(volume.blocks) * Number(volume.bsize), 'the bound is the volume holding the data directory');
   assert.equal(measured.advisory, false, 'a measured bound is real, not advisory');
   assert.match(measured.detail!, /size of the database volume/);
-  assert.equal((await readDatabaseCapacity(store.pool, { GRAPHYARD_DATABASE_MAX_BYTES: '5000000000' })).bound, 5_000_000_000, 'a configured bound wins');
+  assert.equal((await readDatabaseCapacity(store.pool, { MAINWORKS_DATABASE_MAX_BYTES: '5000000000' })).bound, 5_000_000_000, 'a configured bound wins');
   const hidden = { query: (sql: string) => sql.includes('data_directory') ? Promise.reject(new Error('must be superuser')) : store.pool.query(sql) };
   const fallback = await readDatabaseCapacity(hidden, {});
   assert.deepEqual([fallback.bound, fallback.advisory], [defaultDatabaseMaxBytes, true], 'a volume the plane cannot see leaves the advisory default');

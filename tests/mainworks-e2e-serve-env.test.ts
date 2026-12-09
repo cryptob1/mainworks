@@ -15,11 +15,13 @@ import { git, gitRepo } from './helpers/git-repo.js';
 import { now, runGitOrNode, useProductReviewFixture } from './helpers/product-review-fixture.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { until } from './helpers/until.js';
+import { legacyPrefix, oldRepositoryConfigName } from '../bin/legacy-names.mjs';
 
-// GY-5333: GY-5025 renames GRAPHYARD_E2E_* to MAINWORKS_E2E_* in scripts/e2e-serve.mjs and
-// graphyard.json to mainworks.json. A control plane from before that rename must still serve
-// such a head: review-serve, reviewer and e2e-trial hand its serve command the MAINWORKS_E2E_*
-// names beside the GRAPHYARD_E2E_* it already passes, and read its declaration from mainworks.json.
+// GY-5333: GY-5025 renames the former prefix's E2E_* names to MAINWORKS_E2E_* in scripts/e2e-serve.mjs and
+// the former declaration file to mainworks.json. A control plane serves a head from either side of that
+// rename: review-serve, reviewer and e2e-trial hand its serve command the MAINWORKS_E2E_* names beside
+// the former ones, and read its declaration from mainworks.json or from the former file. The former
+// names are spelled through bin/legacy-names.mjs, the one module that may (GY-5025).
 // Each test launches a head that reads one family of names alone, as the real serve reads the
 // older names before the rename and the newer ones after it.
 // GY-3652: a managed worktree root is refused on a tmpfs and is local-only, so the review's
@@ -28,8 +30,8 @@ import { until } from './helpers/until.js';
 const variables = ['E2E_SERVE_PORT', 'E2E_TOKEN', 'E2E_SNAPSHOT', 'E2E_REPOSITORY_ROOT'] as const;
 
 /** A head as its serve names its variables: the port variable it reads, and the file it declares its serve in. */
-interface Head { readonly port: string; readonly file: 'graphyard.json' | 'mainworks.json' }
-const older: Head = { port: 'GRAPHYARD_E2E_SERVE_PORT', file: 'graphyard.json' };
+interface Head { readonly port: string; readonly file: string }
+const older: Head = { port: `${legacyPrefix}_E2E_SERVE_PORT`, file: oldRepositoryConfigName };
 const renamed: Head = { port: 'MAINWORKS_E2E_SERVE_PORT', file: 'mainworks.json' };
 /** The family a head's port variable names: everything before `_E2E_SERVE_PORT`. */
 const family = (head: Head) => head.port.replace(/_E2E_SERVE_PORT$/, '');
@@ -65,7 +67,7 @@ const declaration = JSON.stringify({ e2e: { serve: { command: 'node serve.mjs', 
 const servedAt = (origin: string): Promise<Served> => fetch(`${origin}/healthz`).then(response => response.json());
 const answers = (origin: string) => fetch(`${origin}/healthz`, { signal: AbortSignal.timeout(2_000) }).then(response => response.ok, () => false);
 
-/** Every variable rides beside its older name: the same value under MAINWORKS_E2E_ as under GRAPHYARD_E2E_. */
+/** Every variable rides beside its older name: the same value under MAINWORKS_E2E_ as under the former prefix's. */
 function beside(given: Given) {
   for (const variable of variables) assert.equal(given[variablesOf(renamed)[variable]], given[variablesOf(older)[variable]], `${variable} is handed under the newer name as under the older one`);
 }
@@ -113,7 +115,7 @@ test('integration:mainworks-e2e-serve-env — a review serve hands the head MAIN
 const fx = useProductReviewFixture('mainworks-e2e-serve-env-reviewer', {
   files: { 'README.md': 'project\n' },
   file: 'src/server/routes/work.ts', fileStatus: 'added',
-  worktreeRoot: 'graphyard',
+  worktreeRoot: 'mainworks',
   headFiles: { [renamed.file]: declaration, 'serve.mjs': candidateServe(renamed) },
 });
 

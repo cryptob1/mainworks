@@ -19,7 +19,7 @@ const modules = async () => ({ ...await import('../src/model/post-merge-proofs.j
 
 // The live-observation criteria that deadlocked, as they were written.
 const gy1652 = { id: 'AC-3', text: "'master status' on the live install reports harnessDrift null after a loop cycle running this remedy", proofs: ['manual:harness-drift-cleared'] };
-const gy1657 = { id: 'AC-2', text: 'After the paths are clean, the master loop restarts through graphyard-master.service without the dirty-checkout refusal', proofs: ['integration:dirty-checkout-escalation-clears'] };
+const gy1657 = { id: 'AC-2', text: 'After the paths are clean, the master loop restarts through mainworks-master.service without the dirty-checkout refusal', proofs: ['integration:dirty-checkout-escalation-clears'] };
 const restarted = { id: 'AC-3', text: 'The restarted loop serves a commit newer than e09c849886c3', proofs: ['integration:coordinator-serves-current-release'] };
 const intent = (criteria: { id: string; text: string; proofs: string[] }[]) => ({ title: 'Item', criteria });
 // What a head can show before merge: a declared verification is recorded only beside one (GY-1685).
@@ -58,7 +58,7 @@ test('unit:post-deploy-criteria — a declared post-deploy verification, a head-
   assert.equal(createSchema.safeParse(intent([{ ...afterDeploy, proofs: ['manual:status'] }])).success, false);
   assert.equal(createSchema.safeParse(intent([{ ...afterDeploy, proofs: ['manual:post-deploy/status', 'manual:status-postmerge'] }])).success, false);
   // GY-1652's reworded AC-3 observes this head against the live install: a pre-merge observation.
-  const anchored = { id: 'AC-3', text: 'From this head against the live install, `node bin/graphyard.mjs master status` reports harnessDrift null', proofs: ['manual:harness-drift-cleared'] };
+  const anchored = { id: 'AC-3', text: 'From this head against the live install, `node bin/mainworks.mjs master status` reports harnessDrift null', proofs: ['manual:harness-drift-cleared'] };
   assert.equal(liveObservationPhrase(anchored), null);
   assert.equal(createSchema.safeParse(intent([anchored])).success, true);
   // An integration proven against a stub is a pre-merge exercise.
@@ -79,7 +79,7 @@ test('unit:post-deploy-criteria — a declared post-deploy verification, a head-
   for (const [text, phrase] of [
     ['Production reports an escalation rate below 3 per 7 days', 'Production'], ['The escalation rate in production stays below 3 per 7 days', 'production'],
     ['On the serving release the loop reports no harness drift', 'On the serving release'], ['The post-ship rate stays below 3 per 7 days', 'post-ship'],
-    ['The live loop journals the remedy', 'live loop'], ['With the loop paused, the coordinator checkout /home/vish/code/graphyard reports no modified paths', '/home/'],
+    ['The live loop journals the remedy', 'live loop'], ['With the loop paused, the coordinator checkout /home/vish/code/mainworks reports no modified paths', '/home/'],
   ]) {
     const live = { id: 'AC-1', text, proofs: ['manual:observed'] };
     assert.equal(liveObservationPhrase(live), phrase, text);
@@ -96,10 +96,10 @@ test('unit:post-deploy-criteria — a declared post-deploy verification, a head-
 // entered as a pre-merge gate no worker could meet and the item blocked for a person (GY-1652, GY-1657).
 const linked = {
   'GY-1652 AC-3': { id: 'AC-3', text: "master status on the live install reports harnessDrift null after a loop cycle running this remedy", proofs: ['manual:harness-drift-cleared'] },
-  'GY-1657 AC-1': { id: 'AC-1', text: 'With the loop paused, the coordinator checkout /home/vish/code/graphyard reports no modified and no untracked source paths (git status --porcelain empty at head >= e09c849886c3): each of the 6 dirty paths is committed, stashed or discarded by an operator act.', proofs: ['manual:coordinator-checkout-clean'] },
-  'GY-1657 AC-2': { id: 'AC-2', text: 'After the paths are clean, the master loop restarts through graphyard-master.service without the dirty-checkout refusal, and escalation:dirty-checkout records no new failed attempt across at least two consecutive daemon cycles (its attempts count stops climbing past 4).', proofs: ['integration:dirty-checkout-escalation-clears'] },
+  'GY-1657 AC-1': { id: 'AC-1', text: 'With the loop paused, the coordinator checkout /home/vish/code/mainworks reports no modified and no untracked source paths (git status --porcelain empty at head >= e09c849886c3): each of the 6 dirty paths is committed, stashed or discarded by an operator act.', proofs: ['manual:coordinator-checkout-clean'] },
+  'GY-1657 AC-2': { id: 'AC-2', text: 'After the paths are clean, the master loop restarts through mainworks-master.service without the dirty-checkout refusal, and escalation:dirty-checkout records no new failed attempt across at least two consecutive daemon cycles (its attempts count stops climbing past 4).', proofs: ['integration:dirty-checkout-escalation-clears'] },
   'GY-1657 AC-3': { id: 'AC-3', text: 'The restarted loop serves a commit newer than e09c849886c3, so fixes delivered while the fault stood are live in coordinator behaviour.', proofs: ['integration:coordinator-serves-current-release'] },
-  'GY-1657 AC-4': { id: 'AC-4', text: 'The two panes pointing at the checkout (agy w1V:pHHY, graphyard-master-mainworks w1V:pN93) are re-attached to the restarted loop or confirmed idle, and no session re-dirties the checkout afterwards (the dirty set stays empty for 24h).', proofs: ['manual:panes-released-or-reattached'] },
+  'GY-1657 AC-4': { id: 'AC-4', text: 'The two panes pointing at the checkout (agy w1V:pHHY, mainworks-master-mainworks w1V:pN93) are re-attached to the restarted loop or confirmed idle, and no session re-dirties the checkout afterwards (the dirty set stays empty for 24h).', proofs: ['manual:panes-released-or-reattached'] },
 };
 
 test('manual:intervention-pattern-escalation-build — GY-1660: each linked build-stage escalation is reproduced against the base rule and cannot recur on the candidate', async () => {
@@ -141,7 +141,7 @@ test('unit:post-deploy-criteria — master requirements refuses an undeclared li
 
 test('unit:post-deploy-criteria — the reviewer judges a declared criterion on the head\'s pre-merge evidence and never holds the merge for the live observation', async () => {
   const { postDeployReviewSection, reviewPrompt } = await modules();
-  const config = { repository: 'owner/project', cliPath: '/opt/graphyard/bin/graphyard.mjs' };
+  const config = { repository: 'owner/project', cliPath: '/opt/mainworks/bin/mainworks.mjs' };
   const binding = { key: 'GY-7', pr: 9, sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), policyRevision: 1 };
   const ordinary = [{ id: 'AC-1', text: 'A test covers it', proofs: ['unit:covered'] }];
   const declared = [...ordinary, { ...gy1652, proofs: ['manual:post-deploy/harness-drift-cleared'] }];
@@ -184,7 +184,7 @@ const escalated = {
   'GY-1662 AC-3': { id: 'AC-3', text: 'After the fix ships and is served, one master cycle on the installation applies the Claude harness contract without an action:config fault on remedy:harness:claude and the following master status reports no harness attention row for it', proofs: ['manual:harness-contract-applied-on-install'], base: 'After the fix ships', phrase: 'After the fix ships' },
 };
 // GY-1662 AC-1 as filed: what its head could show before merge, beside which AC-3 belonged declared.
-const gy1662ac1 = { id: 'AC-1', text: "The loop's remedy:harness:claude apply resolves a checkout that records units (.graphyard/units.json present) and applies the Claude harness contract from the loop's own process without raising the action:config failure; when the resolved checkout records no units the act refuses naming that checkout and the 'mainworks master init' remedy instead of failing opaquely, and the failure does not repeat on the next cycle", proofs: ['unit:harness-apply-checkout-resolution'] };
+const gy1662ac1 = { id: 'AC-1', text: "The loop's remedy:harness:claude apply resolves a checkout that records units (.mainworks/units.json present) and applies the Claude harness contract from the loop's own process without raising the action:config failure; when the resolved checkout records no units the act refuses naming that checkout and the 'mainworks master init' remedy instead of failing opaquely, and the failure does not repeat on the next cycle", proofs: ['unit:harness-apply-checkout-resolution'] };
 
 // The live-observation rule as the base ships it (c531a1d7 src/model/post-merge-proofs.ts, GY-1660 as merged at
 // ccc0a314), pinned verbatim so each instance runs against the base rule and the candidate's in one case. GY-1685

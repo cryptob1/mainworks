@@ -10,21 +10,21 @@ import type { MasterConfig } from '../src/master/profiles.js';
 // instructions and the operating guide `master guide` prints — instead of three drifting copies.
 
 const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
-const base = { repository: 'owner/project', cliPath: '/bin/graphyard.mjs', url: 'https://graphyard.example', credentialFile: '/credentials/master.token',
-  hostId: 'host', baseBranch: 'main', masterAgentName: 'graphyard-master-project', workers: [], reviewers: [], producers: [], run: {} } as unknown as MasterConfig;
+const base = { repository: 'owner/project', cliPath: '/bin/mainworks.mjs', url: 'https://mainworks.example', credentialFile: '/credentials/master.token',
+  hostId: 'host', baseBranch: 'main', masterAgentName: 'mainworks-master-project', workers: [], reviewers: [], producers: [], run: {} } as unknown as MasterConfig;
 // masterInstructions + masterGuide on the base tip (2094e0be2b): 633 + 4686 words.
 const baseRuleWords = 633 + 4686;
 const count = (text: string, phrase: RegExp) => text.match(new RegExp(phrase.source, 'gi'))?.length ?? 0;
 
 test('unit:master-prompt-single-source — the master prompt is at most 200 words beside the repository name and upstream sentence, and still states its role and boundaries', () => {
-  for (const config of [base, { ...base, operatorAgent: { login: 'agent' } } as unknown as MasterConfig, { ...base, repository: 'cryptob1/graphyard' }]) {
+  for (const config of [base, { ...base, operatorAgent: { login: 'agent' } } as unknown as MasterConfig, { ...base, repository: 'cryptob1/mainworks' }]) {
     const prompt = masterPrompt(config);
     const counted = prompt.replace(upstreamRule(config.repository), '').replaceAll(config.repository, '');
     assert.ok(words(counted) <= 200, `the ${config.repository} prompt is ${words(counted)} words`);
     assert.match(prompt, /dedicated Mainworks master agent for .*, responsible for the product succeeding/);
     assert.match(prompt, /only goals and priorities, spending money or opening third-party accounts, and issuing credentials to people belong to the human/);
     assert.match(prompt, /Never implement, claim worker leases, review, approve or submit evidence/);
-    assert.match(prompt, /Run node \/bin\/graphyard\.mjs lead status, then node \/bin\/graphyard\.mjs lead guide\./);
+    assert.match(prompt, /Run node \/bin\/mainworks\.mjs lead status, then node \/bin\/mainworks\.mjs lead guide\./);
     assert.ok(prompt.includes(itemLeadBrief.trim()), 'the prompt asks for why and simplest first');
   }
 });
