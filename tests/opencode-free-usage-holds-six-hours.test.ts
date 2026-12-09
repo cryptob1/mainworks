@@ -60,7 +60,7 @@ test('unit:opencode-free-usage-holds-six-hours — a Builder ending on the free-
     }
   }
   // At the hold's end the next live check runs, and a pass frees the account.
-  const freed = await probeRegistryAccount(mem.current(), held, runtime, { now: () => now + sixHours, smoke: async () => ({ ok: true, output: 'OK' }) });
+  const freed = await probeRegistryAccount(mem.current(), held, runtime, { now: () => now + sixHours, smoke: async () => ({ ok: true, error: null, output: 'OK' }) });
   assert.equal(freed.state, 'available', 'the check after the hold runs and a pass frees the account');
   const fleet = fleetView(mem.current(), now), shown = fleet.accounts.find(account => account.name === 'opencode-b')!;
   assert.equal(shown.quota, 'broken');
