@@ -8,6 +8,6 @@ import { join, resolve } from 'node:path';
 // directory (browser-tests/seeded/) are read too.
 test('no browser-tests spec calls mkdtemp directly', () => {
   const dir = resolve(import.meta.dirname, '../browser-tests');
-  const offenders = readdirSync(dir, { recursive: true }).filter(name => name.endsWith('.ts') && /\bmkdtemp(Sync)?\b/.test(readFileSync(join(dir, name), 'utf8')));
+  const offenders = readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter(name => name.endsWith('.ts') && /\bmkdtemp(Sync)?\b/.test(readFileSync(join(dir, name), 'utf8')));
   assert.deepEqual(offenders, []);
 });

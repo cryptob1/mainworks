@@ -23,7 +23,7 @@ test('unit:test-browser-tests-pinned — the terminal specs serve xterm.js local
     assert.equal(local, integrity, `node_modules/@xterm/xterm/${file} matches the integrity hash the page checks`);
   }
   // GY-5471: specs nested in a directory (browser-tests/seeded/) are read too.
-  const terminalSpecs = readdirSync(join(root, 'browser-tests'), { recursive: true }).filter(name => name.endsWith('.spec.ts') && read(`browser-tests/${name}`).includes('&master`'));
+  const terminalSpecs = readdirSync(join(root, 'browser-tests'), { recursive: true, encoding: 'utf8' }).filter(name => name.endsWith('.spec.ts') && read(`browser-tests/${name}`).includes('&master`'));
   assert.ok(terminalSpecs.length >= 4, `the terminal specs are found: ${terminalSpecs.join(', ')}`);
   for (const name of terminalSpecs) {
     const spec = read(`browser-tests/${name}`);

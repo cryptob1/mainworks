@@ -17,7 +17,7 @@ test('browser-tests specs use the shared signed-in fixture helper instead of inl
   assert.match(helperSrc, /'board'/);
 
   // GY-5471: specs nested in a directory (browser-tests/seeded/) are read too.
-  const specs = readdirSync(dir, { recursive: true }).filter(name => name.endsWith('.spec.ts')).sort();
+  const specs = readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter(name => name.endsWith('.spec.ts')).sort();
   const inlineBearer = specs.filter(name => readFileSync(join(dir, name), 'utf8').includes('Bearer browser-fixture'));
   assert.deepEqual(inlineBearer, [], 'no spec should inline Bearer browser-fixture');
 
