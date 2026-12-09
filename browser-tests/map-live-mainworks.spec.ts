@@ -24,7 +24,7 @@ import { VERIFY_TIMEOUT_MS } from '../web/pages/login';
 import { openLivePlane, signInWithLink } from './signed-in';
 import { noSideScroll, withoutWebGL } from './map-scene';
 
-// e2e:map-live-mainworks — GY-5119 AC-1 and AC-3. On this repository's own checkout, with Builders
+// e2e:map-live-mainworks — GY-5119 AC-1 and AC-3 (GY-5550). On this repository's own checkout, with Builders
 // holding leases on real attempt worktrees: each running Builder is a bot at the building its changed
 // paths belong to (two items at one building, one at another), the item the stall detector names wears
 // a red tag with its age, and the factory's stage counts equal the Work page's rows for the same
