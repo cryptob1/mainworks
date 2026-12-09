@@ -11,7 +11,8 @@ interface Sample { at: number; processes: Map<string, Process> }
 
 // Linux reports CPU time in clock ticks of 1/100 s.
 const ticksPerSecond = 100;
-export const testCommand = /vitest|playwright|run-tests|test-affected|node:test|--test\b|\bnpm (run )?test/;
+/** A test run's command line (GY-5259); a test file run straight through node or tsx is one too (GY-5573). */
+export const testCommand = /vitest|playwright|run-tests|test-affected|node:test|--test\b|\bnpm (run )?test|\.(test|spec)\.[cm]?[jt]sx?\b/;
 const testRun = new RegExp(`${testCommand.source}|\\btsc\\b`);
 
 /** Every process's CPU ticks, working directory and command line, keyed by pid and start time. */
