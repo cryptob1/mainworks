@@ -133,6 +133,9 @@ export const schemaGenerations: readonly (string | null)[] = [
   'sha256:3e0db9de94e83d04699b99dc053ed8bd96f47f296fe7d04f185e896144d82620',
   // GY-5439: the work index carries what the Tests page reads of an item (criteria, judged proofs, withdrawn evidence), and the run index counts each case's runs.
   'sha256:6100860edbfd92315be1359e31def070fdb06948a4a244ff216fce776f3a0ad1',
+  // GY-5427 and GY-5504: the work index's board form of a done item keeps when its why last changed (whyAt), and its
+  // coordination view carries each attempt's recorded ending (attemptCauses).
+  'sha256:6874dbc2094c0ad5c8f6bf23645acbfcd90233e94682f1cc8ab69ff43407dbfa',
   // GY-5025: the schema history table and its version column take the Mainworks names; an older release reads them through a view.
   'sha256:102573a37186951d7731d0d2d3405ddfd69306bc149c1fdbe2567927a19510b7',
 ];

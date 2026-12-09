@@ -39,6 +39,8 @@ Mainworks surrounds the agent:
 
 ![Map of the Mainworks codebase in 2D](docs/media/map-2d.png)
 
+![Feature Map listing what the product does](docs/media/feature-map.png)
+
 ![Tests page with tiles for each feature's coverage](docs/media/feature-coverage.png)
 
 ![Overview with merges an hour and changes by state](docs/media/overview.png)
