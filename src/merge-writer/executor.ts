@@ -271,7 +271,8 @@ export async function runMergeTrial(input: MergeTrialInput): Promise<MergeTrialR
   // GY-3577: every test shard, on this machine or a compute host, reports TAP on stdout, which `runTrial` still reads its failing files from.
   const reporter = { args: ['--test-reporter=tap', '--test-reporter-destination=stdout'], output: (out: string) => { tap += `${out}\n`; } };
   // GY-2960: a repository check's npm test/typecheck output is the TAP the base-failure attribution reads for cases.
-  const run: ChildRun = async (command, args, options) => command === 'npm' && (args[0] === 'test' || (args[0] === 'run' && (args[1] === 'test' || args[1] === 'typecheck')))
+  // GY-5550: a test:* script's too (the browser suite's), so each failing spec keeps its own error.
+  const run: ChildRun = async (command, args, options) => command === 'npm' && (args[0] === 'test' || (args[0] === 'run' && (args[1] === 'test' || args[1]?.startsWith('test:') || args[1] === 'typecheck')))
     ? capture(() => inner(command, args, options)) : inner(command, args, options);
   const selectFiles = async (selected: string[], timeoutMs: number) => (files = [...new Set([...selected, ...await proofFiles({ timeoutMs })])]);
   const counted = (): ProofCounts => Object.fromEntries(input.proofs.map(proof => {

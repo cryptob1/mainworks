@@ -6,7 +6,7 @@ import { parseFailedTests } from '../model/base-failure.js';
 import { maskSecrets } from '../redaction.js';
 import { smokeProof } from '../model/proof.js';
 import type { TrialRun } from './trial.js';
-import { ansiEscape } from './trial-log.js';
+import { ansiEscape, playwrightFailures } from './trial-log.js';
 import type { MergeTrialRun } from './executor.js';
 
 /** GY-3150: the failing test names a trial step's output reports: node:test's spec and TAP entries (`parseFailedTests`, file-level entries left out) and Playwright's `✘ … › FILE:L:C › title` and `1)
@@ -134,6 +134,11 @@ export function assertionsByFile(tap: string, files: readonly string[]): Record<
     const file = location && files.find(path => location === path || location.endsWith(`/${path}`));
     const text = file && failingAssertionMessage(entry);
     if (text) found[file] ??= text;
+  }
+  // GY-5550: a browser run's failing spec keeps its own first test and error, not only the run's first failure.
+  for (const failure of playwrightFailures(tap)) {
+    const file = files.find(path => failure.file === path || failure.file.endsWith(`/${path}`));
+    if (file) found[file] ??= `${failure.file}:${failure.line} › ${failure.title}${failure.error ? `: ${failure.error}` : ''}`.slice(0, trialAssertionBound);
   }
   return found;
 }
