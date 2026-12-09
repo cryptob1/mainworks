@@ -16,7 +16,6 @@ export * from '../shard-placement.js';
 import { generateTrialVerdictNonce, parseTrialVerdict, trialImage, trialVerdictMissingNonce } from './trial-container.js';
 import { missingImageFault, trialContainerFault, trialHotCelsius } from './trial-load.js';
 import { stateDirectory } from '../install/layout.js';
-import { mainworksRepository, upstreamRepositoryVariable } from '../release.js';
 import { declaredServe, declaredServeFromText, type TrialE2eCase } from './e2e-trial.js';
 import { loadCase, parseCase } from '../e2e/case.js';
 import { localEnvironment } from '../app-environments.js';
@@ -136,13 +135,6 @@ const readRemoteHosts = async (targets: readonly string[], run: ChildRun, transp
   (await (read ? read(targets, transport) : readShardHosts(targets, run, availableParallelism(), transport, hostsFile))).slice(1);
 const lastLine = (out: string) => out.trim().split('\n').at(-1) ?? '';
 
-/**
- * GY-5559: the words every command a build machine's container runs starts with. The helper sets its
- * container's environment itself, so a request cannot add a variable to it; the repository this code
- * ships from rides in front of the command instead, as the host knows it: the clone a container works
- * in has no origin remote to read it from.
- */
-const withUpstreamRepository = (argv: readonly string[]) => mainworksRepository ? ['/usr/bin/env', `${upstreamRepositoryVariable}=${mainworksRepository}`, ...argv] : [...argv];
 
 export const mirrorName = (root: string) => `${createHash('sha1').update(root).digest('hex').slice(0, 8)}-${basename(root).replace(/[^A-Za-z0-9._-]/g, '-')}`.slice(0, 100);
 
@@ -236,7 +228,7 @@ export function remoteShardSession(input: { withHostStep?: HostStep; root: strin
     const execute = async () => {
     const nonce = supportsRunShardNonce(verbsOf(target)) ? generateTrialVerdictNonce() : null, stepTimeoutMs = timeoutMs === undefined ? remainingMs(input.deadline) : Math.min(remainingMs(input.deadline), Math.max(1, timeoutMs));
     // `{budget}` is read here, after the host is prepared, from the same bound the run is killed at.
-    const request = JSON.stringify({ files, argv: withUpstreamRepository(argv).map(word => word === '{budget}' ? String(Math.max(1_000, stepTimeoutMs - shardReportMs)) : word), cpus, deadline: timeoutMs === undefined ? input.deadline : Math.min(input.deadline, Date.now() + stepTimeoutMs + 15_000), ...(nonce ? { nonce } : {}), ...hotOverride(target) });
+    const request = JSON.stringify({ files, argv: argv.map(word => word === '{budget}' ? String(Math.max(1_000, stepTimeoutMs - shardReportMs)) : word), cpus, deadline: timeoutMs === undefined ? input.deadline : Math.min(input.deadline, Date.now() + stepTimeoutMs + 15_000), ...(nonce ? { nonce } : {}), ...hotOverride(target) });
     const silenceMs = input.silenceMs ?? remoteShardSilenceMs, pollMs = input.silencePollMs ?? Math.min(30_000, Math.max(50, Math.floor(silenceMs / 3)));
     const watcher = kind === 'shard' ? watchShardSilence(target, id, silenceMs, pollMs, readHost, input.signal, input.hostsFile, input.onLog) : null;
     let end: Omit<RemoteShardEnd, 'records'>;
@@ -288,7 +280,7 @@ export function remoteShardSession(input: { withHostStep?: HostStep; root: strin
           else if (answer !== 'have') throw new HostDroppedError(target, `receive-image check answered ${answer.slice(0, 200)}`);
         }
       }
-      const execute = () => shim(target, `run-check ${run}`, `printf '%s' ${shellQuote(JSON.stringify({ ...check, argv: withUpstreamRepository(check.argv), deadline: input.deadline, ...hotOverride(target) }))}`);
+      const execute = () => shim(target, `run-check ${run}`, `printf '%s' ${shellQuote(JSON.stringify({ ...check, argv: check.argv, deadline: input.deadline, ...hotOverride(target) }))}`);
       const out = await withHostStep(target, execute);
       try { return remoteCheckEnd(target, out); }
       catch (error) { if (error instanceof HostDroppedError) await noteMissingImage(target, out); throw error; }
