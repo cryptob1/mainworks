@@ -35,7 +35,7 @@ let store: Store, engine: Engine;
 useTestStore('approved-head-lands-without-trial', { repository, principals: [operator, worker, writer] }, ctx => { ({ store, engine } = ctx); });
 
 const baseFiles = {
-  'graphyard.json': JSON.stringify({ featureMap: [], gate: { core: [] } }),
+  'mainworks.json': JSON.stringify({ featureMap: [], gate: { core: [] } }),
   'e2e/cases/case-a.json': '{}', 'e2e/cases/case-b.json': '{}', 'e2e/cases/case-c.json': '{}',
   'src/shared.ts': 'export const value = 1;\n',
 };
@@ -51,7 +51,7 @@ async function world(label: string) {
   /** An approved, submitted item whose head (on the base) writes `files`. */
   const approved = async (name: string, files: Record<string, string>) => {
     const created = await lifecycle(engine, operator, { type: 'bug', title: `Change ${name} (${label})`, criteria: [{ id: 'AC-1', text: `${name} works`, proofs: [`e2e:case-${name}`] }] }, { claim: worker, submit: {} });
-    git(checkout, 'checkout', '-qb', `graphyard/${created.key.toLowerCase()}-1`, baseTip);
+    git(checkout, 'checkout', '-qb', `mainworks/${created.key.toLowerCase()}-1`, baseTip);
     for (const [path, text] of Object.entries(files)) { await mkdir(dirname(join(checkout, path)), { recursive: true }); await writeFile(join(checkout, path), text); }
     git(checkout, 'add', '.'); git(checkout, 'commit', '-qm', `${created.key} change`);
     const head = git(checkout, 'rev-parse', 'HEAD');

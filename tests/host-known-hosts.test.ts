@@ -43,7 +43,7 @@ test('unit:host-add-records-key-in-machine-folder — host add, host list probes
   await rm(join(home, '.ssh'), { recursive: true, force: true });
   assert.equal(existsSync(join(home, '.ssh')), false);
 
-  patchEnv({ HOME: home, GRAPHYARD_CONFIG_HOME: config }, t);
+  patchEnv({ HOME: home, MAINWORKS_CONFIG_HOME: config }, t);
 
   const expectedKnownHosts = join(config, 'machine', 'known_hosts');
   assert.equal(hostKnownHostsFile(), expectedKnownHosts);
@@ -174,7 +174,7 @@ test('unit:host-add-records-key-in-machine-folder — host add, host list probes
     await writeFile(join(config, 'machine', 'tailnet.json'), '{"ip":"100.64.0.1"}\n');
 
     const mask = masterCredentialMask({ credentialFile: token }, [], config);
-    const confinement = await masterSessionConfinement('claude', repo, { bwrap: 'bwrap', platform: 'linux', mountNamespaceWorks: true }, [join(installDir, 'masters')], { GRAPHYARD_CONFIG_HOME: config }, mask);
+    const confinement = await masterSessionConfinement('claude', repo, { bwrap: 'bwrap', platform: 'linux', mountNamespaceWorks: true }, [join(installDir, 'masters')], { MAINWORKS_CONFIG_HOME: config }, mask);
     const words = confinement.wrapper;
     const machineDir = join(config, 'machine');
     const maskedAt = words.findIndex((w, i) => w === '--tmpfs' && words[i + 1] === machineDir);
@@ -184,8 +184,8 @@ test('unit:host-add-records-key-in-machine-folder — host add, host list probes
     assert.ok(knownHostsBind > maskedAt, 'known_hosts is bound writable after the mask');
     assert.ok(hostsJsonBind > maskedAt, 'hosts.json is bound writable after the mask');
     assert.equal(words.findIndex((w, i) => w === '--bind' && words[i + 1] === machineDir), -1, 'the machine folder itself is never bound writable');
-    const setenvConfig = words.findIndex((w, i) => w === '--setenv' && words[i + 1] === 'GRAPHYARD_CONFIG_HOME' && words[i + 2] === config);
-    assert.ok(setenvConfig > 0, 'GRAPHYARD_CONFIG_HOME is passed into the confined master session');
+    const setenvConfig = words.findIndex((w, i) => w === '--setenv' && words[i + 1] === 'MAINWORKS_CONFIG_HOME' && words[i + 2] === config);
+    assert.ok(setenvConfig > 0, 'MAINWORKS_CONFIG_HOME is passed into the confined master session');
     // Regular files must not be passed to Landlock's directory-only REFER rule list.
     const landlockArg = words[words.indexOf('-c') + 2];
     const [landlockDirs] = JSON.parse(landlockArg!) as [string[], string[]];

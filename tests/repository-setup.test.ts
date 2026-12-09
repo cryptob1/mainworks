@@ -9,7 +9,7 @@ import { handoff, loadConnection, managedInstructions, setupRepository } from '.
 import { guideText } from '../src/guide.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 import { listen } from './helpers/http-server.js';
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const secret = 'fixture-worker-token-'.padEnd(40, 'x');
 const connection = { url: 'https://example.com', token: secret, cliPath: launcher, hostId: 'machine-a' };
 const fetcher = async () => new Response(JSON.stringify({ actor: { id: 'worker-a', role: 'worker' } }));
@@ -27,12 +27,12 @@ test('managed instructions refresh one section and preserve all surrounding oper
   const surrounding = `${first}\n## Team review\nAsk the maintainer.\n`;
   const updated = managedInstructions(surrounding);
   assert.ok(updated.startsWith(original)); assert.ok(updated.endsWith('## Team review\nAsk the maintainer.\n'));
-  assert.equal(updated.split('<!-- graphyard -->').length, 2); assert.doesNotMatch(updated, /one.example/);
+  assert.equal(updated.split('<!-- mainworks -->').length, 2); assert.doesNotMatch(updated, /one.example/);
   assert.equal(updated.split(bootstrap).length - 1, 1, 'setup preserves the protected bootstrap rule byte-for-byte');
   assert.equal(managedInstructions(updated), updated);
   assert.match(guideText('sync'), /Run `sync GY-N` before submitting\./); assert.match(guideText('sync'), /never rebase/);
   assert.match(updated, /`complete GY-N EPOCH --head SHA`/); assert.doesNotMatch(updated, /PR_NUMBER|pull request with/);
-  for (const broken of ['<!-- graphyard -->', '<!-- /graphyard --><!-- graphyard -->', first + first]) assert.throws(() => managedInstructions(broken), /markers/);
+  for (const broken of ['<!-- mainworks -->', '<!-- /mainworks --><!-- mainworks -->', first + first]) assert.throws(() => managedInstructions(broken), /markers/);
 });
 
 test('Herdr setup validates identity, privately saves configuration, updates instructions, and enables last', async () => {
@@ -43,10 +43,10 @@ test('Herdr setup validates identity, privately saves configuration, updates ins
   const text = await readFile(join(root, 'AGENTS.md'), 'utf8');
   assert.ok(text.startsWith('# Original instructions\n')); assert.doesNotMatch(text, new RegExp(secret));
   assert.equal(JSON.stringify(result).includes(secret), false); assert.equal(result.pluginConfigured, true);
-  assert.equal((await stat(join(root, '.graphyard/connection.json'))).mode & 0o777, 0o600);
+  assert.equal((await stat(join(root, '.mainworks/connection.json'))).mode & 0o777, 0o600);
   assert.equal((await stat(join(root, 'AGENTS.md'))).mode & 0o777, 0o600);
   assert.equal((await stat(join(config, 'config.json'))).mode & 0o777, 0o600);
-  assert.deepEqual(calls.at(-1), ['plugin', 'enable', 'graphyard']);
+  assert.deepEqual(calls.at(-1), ['plugin', 'enable', 'mainworks']);
   assert.equal((await loadConnection(root))?.principal, 'worker-a');
   await setupRepository(root, connection, { herdr: true, workspace: 'wA', pluginHome: join(root, 'plugin'), fetcher, runHerdr });
   assert.equal(await readFile(join(root, 'AGENTS.md'), 'utf8'), text);
@@ -56,7 +56,7 @@ test('privileged or rejected credentials cause no instruction, plugin, or creden
   for (const role of ['admin', 'coordinator', 'producer', 'reader', 'rejected']) {
     const root = await repo(); let invoked = false;
     await assert.rejects(setupRepository(root, connection, { herdr: true, fetcher: async () => new Response(JSON.stringify({ actor: { role } }), { status: role === 'rejected' ? 401 : 200 }), runHerdr: () => { invoked = true; return ''; } }));
-    assert.equal(invoked, false); await assert.rejects(stat(join(root, 'AGENTS.md'))); await assert.rejects(stat(join(root, '.graphyard/connection.json')));
+    assert.equal(invoked, false); await assert.rejects(stat(join(root, 'AGENTS.md'))); await assert.rejects(stat(join(root, '.mainworks/connection.json')));
   }
 });
 
@@ -65,7 +65,7 @@ test('setup does not follow an AGENTS.md symlink and refuses insecure credential
   await writeFile(target, 'Keep this intact'); await symlink(target, join(root, 'AGENTS.md'));
   await assert.rejects(setupRepository(root, connection, { fetcher }), /non-regular/);
   assert.equal(await readFile(target, 'utf8'), 'Keep this intact'); await rm(join(root, 'AGENTS.md'));
-  await setupRepository(root, connection, { fetcher }); await chmod(join(root, '.graphyard/connection.json'), 0o644);
+  await setupRepository(root, connection, { fetcher }); await chmod(join(root, '.mainworks/connection.json'), 0o644);
   await assert.rejects(loadConnection(root), /0600/);
 });
 
@@ -74,7 +74,7 @@ test('linked worktrees inherit their primary checkout connection without copying
   await setupRepository(root, connection, { fetcher });
   const worktree = join(root, 'isolated'); git(root, 'worktree', 'add', '-b', 'assignment', worktree);
   assert.equal((await loadConnection(worktree))?.token, secret);
-  await assert.rejects(stat(join(worktree, '.graphyard/connection.json')));
+  await assert.rejects(stat(join(worktree, '.mainworks/connection.json')));
 });
 
 test('handoff fences stale ownership and hosts and returns safely quoted workspace commands', () => {
@@ -90,14 +90,14 @@ test('handoff fences stale ownership and hosts and returns safely quoted workspa
 test('init accepts a token over stdin, and a server override never forwards a saved token elsewhere', async () => {
   const root = await repo(); let received = '';
   const { url, close } = await listen((req, res) => { received = String(req.headers.authorization ?? ''); res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ actor: { role: 'worker', id: 'worker-a' } })); });
-  const env = { ...process.env }; delete env.GRAPHYARD_TOKEN; delete env.GRAPHYARD_URL; delete env.GRAPHYARD_TOKEN_FILE;
+  const env = { ...process.env }; delete env.MAINWORKS_TOKEN; delete env.MAINWORKS_URL; delete env.MAINWORKS_TOKEN_FILE;
   try {
     const child = execFile(process.execPath, [launcher, 'init', '--url', url, '--token-stdin'], { cwd: root, env });
     child.stdin!.end(secret);
     const output = await new Promise<string>((accept, reject) => { let text = ''; child.stdout!.on('data', d => text += d); child.on('exit', code => code === 0 ? accept(text) : reject(new Error('init failed'))); child.on('error', reject); });
     assert.equal(received, `Bearer ${secret}`); assert.equal(output.includes(secret), false);
     received = '';
-    await promisify(execFile)(process.execPath, [launcher, 'doctor'], { cwd: root, env: { ...env, GRAPHYARD_URL: url.replace('127.0.0.1', 'localhost') } });
+    await promisify(execFile)(process.execPath, [launcher, 'doctor'], { cwd: root, env: { ...env, MAINWORKS_URL: url.replace('127.0.0.1', 'localhost') } });
     assert.equal(received, '');
   } finally { await close(); }
 });
@@ -120,7 +120,7 @@ test('setup binds the checkout identity before saving credentials or changing He
   await assert.rejects(setupRepository(root,connection,{fetcher,herdr:true,runHerdr}),/Cannot verify/);
   git(root,'remote','add','origin','git@github.com:other/project.git');
   await assert.rejects(setupRepository(root,connection,{fetcher,herdr:true,runHerdr}),/different repositories/);
-  assert.equal(calls,0); await assert.rejects(stat(join(root,'.graphyard/connection.json'))); await assert.rejects(stat(join(root,'AGENTS.md')));
+  assert.equal(calls,0); await assert.rejects(stat(join(root,'.mainworks/connection.json'))); await assert.rejects(stat(join(root,'AGENTS.md')));
   for (const remote of ['https://github.com/owner/project.git','ssh://git@github.com/owner/project.git','ssh://git@ssh.github.com:443/owner/project.git']) {
     git(root,'remote','set-url','origin',remote);
     assert.equal((await setupRepository(root,connection,{fetcher})).connected,true);
@@ -129,13 +129,13 @@ test('setup binds the checkout identity before saving credentials or changing He
 
  test('setup overrides later credential ignore negations before writing a token and remains idempotent', async () => {
   const root=await repo();
-  await writeFile(join(root,'.gitignore'),'.graphyard/\n!.graphyard/\n.graphyard/*\n!.graphyard/connection.json\n');
+  await writeFile(join(root,'.gitignore'),'.mainworks/\n!.mainworks/\n.mainworks/*\n!.mainworks/connection.json\n');
   await setupRepository(root,connection,{fetcher});
-  for(const path of ['.graphyard/connection.json','.graphyard/connection.json.pending.tmp']) {
+  for(const path of ['.mainworks/connection.json','.mainworks/connection.json.pending.tmp']) {
     git(root,'check-ignore','--quiet','--',path);
   }
   const ignored=await readFile(join(root,'.gitignore'),'utf8');
-  assert.ok(ignored.endsWith('.graphyard/\n'));
+  assert.ok(ignored.endsWith('.mainworks/\n'));
   assert.doesNotMatch(git(root,'ls-files','--others','--exclude-standard'),/connection/);
   await setupRepository(root,connection,{fetcher});
   assert.equal(await readFile(join(root,'.gitignore'),'utf8'),ignored);
@@ -152,19 +152,19 @@ test('CLI init from a linked worktree shares credentials with siblings and repla
   const root=await repo({});let authorization='';
   // Doctor also reads the agent registry (GY-3351); this server holds none, so that read is a 404, not a second whoami.
   const { url, close } = await listen((req,res)=>{authorization=String(req.headers.authorization??'');res.setHeader('Content-Type','application/json');if(req.url?.includes('agent-registry')){res.statusCode=404;res.end(JSON.stringify({error:'not found'}));return;}res.end(JSON.stringify({actor:{id:'worker-a',role:'worker'}}));});
-  const env={...process.env};delete env.GRAPHYARD_TOKEN;delete env.GRAPHYARD_URL;delete env.GRAPHYARD_TOKEN_FILE;delete env.GRAPHYARD_HOST_ID;
+  const env={...process.env};delete env.MAINWORKS_TOKEN;delete env.MAINWORKS_URL;delete env.MAINWORKS_TOKEN_FILE;delete env.MAINWORKS_HOST_ID;
   try {
     const first=join(root,'first'),sibling=join(root,'sibling');
     for(const [branch,path] of [['first',first],['sibling',sibling]])git(root,'worktree','add','-b',branch,path);
-    await mkdir(join(first,'.graphyard'));
-    await writeFile(join(first,'.graphyard/connection.json'),JSON.stringify({...connection,url,hostId:'legacy-host'}),{mode:0o600});
-    const result=JSON.parse(await runCli(first,['init','--url',url,'--host-id','shared-host','--token-stdin'],secret,{...env,GRAPHYARD_TOKEN:''}));
+    await mkdir(join(first,'.mainworks'));
+    await writeFile(join(first,'.mainworks/connection.json'),JSON.stringify({...connection,url,hostId:'legacy-host'}),{mode:0o600});
+    const result=JSON.parse(await runCli(first,['init','--url',url,'--host-id','shared-host','--token-stdin'],secret,{...env,MAINWORKS_TOKEN:''}));
     assert.equal(result.connected,true);
     assert.equal((await loadConnection(first))?.hostId,'shared-host');
     assert.equal((await loadConnection(sibling))?.token,secret);
-    assert.equal((await stat(join(root,'.graphyard/connection.json'))).mode&0o777,0o600);
-    git(root,'check-ignore','--quiet','.graphyard/connection.json');
-    await assert.rejects(stat(join(sibling,'.graphyard/connection.json')));
+    assert.equal((await stat(join(root,'.mainworks/connection.json'))).mode&0o777,0o600);
+    git(root,'check-ignore','--quiet','.mainworks/connection.json');
+    await assert.rejects(stat(join(sibling,'.mainworks/connection.json')));
     assert.match(await readFile(join(first,'AGENTS.md'),'utf8'),/Mainworks coordination/);
     assert.equal(JSON.parse(await runCli(sibling,['doctor'],'',env)).connected,true);
     assert.equal(authorization,`Bearer ${secret}`);
@@ -172,17 +172,17 @@ test('CLI init from a linked worktree shares credentials with siblings and repla
 });
 
 test('empty explicit stdin and environment credentials refuse without replacing saved configuration', async () => {
-  const root=await repo();const env={...process.env};delete env.GRAPHYARD_TOKEN;delete env.GRAPHYARD_URL;delete env.GRAPHYARD_TOKEN_FILE;
+  const root=await repo();const env={...process.env};delete env.MAINWORKS_TOKEN;delete env.MAINWORKS_URL;delete env.MAINWORKS_TOKEN_FILE;
   await setupRepository(root,connection,{fetcher});
-  const saved=await readFile(join(root,'.graphyard/connection.json'),'utf8'),instructions=await readFile(join(root,'AGENTS.md'),'utf8');
+  const saved=await readFile(join(root,'.mainworks/connection.json'),'utf8'),instructions=await readFile(join(root,'AGENTS.md'),'utf8');
   for(const input of ['', '  \n\t']) {
     await assert.rejects(runCli(root,['init','--token-stdin'],input,env),/nonempty worker credential/);
-    assert.equal(await readFile(join(root,'.graphyard/connection.json'),'utf8'),saved);
+    assert.equal(await readFile(join(root,'.mainworks/connection.json'),'utf8'),saved);
     assert.equal(await readFile(join(root,'AGENTS.md'),'utf8'),instructions);
   }
   for (const value of ['', '   ']) {
-    await assert.rejects(runCli(root,['init'],'',{...env,GRAPHYARD_TOKEN:value}),/nonempty/);
-    assert.equal(await readFile(join(root,'.graphyard/connection.json'),'utf8'),saved);
+    await assert.rejects(runCli(root,['init'],'',{...env,MAINWORKS_TOKEN:value}),/nonempty/);
+    assert.equal(await readFile(join(root,'.mainworks/connection.json'),'utf8'),saved);
     assert.equal(await readFile(join(root,'AGENTS.md'),'utf8'),instructions);
   }
 });

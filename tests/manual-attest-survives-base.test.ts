@@ -25,7 +25,7 @@ const repository = 'owner/manual-attest-survives-base';
 const PROOF = 'manual:onboarding-files', E2E = 'e2e:fixture';
 const admin: Principal = { id: 'human-operator', role: 'admin', sessionKind: 'human' };
 const worker: Principal = { id: 'implementer', role: 'worker', sessionKind: 'ai' };
-const master = { id: 'graphyard-master-attest-operator', role: 'operator-agent', sessionKind: 'ai', capabilities: [],
+const master = { id: 'mainworks-master-attest-operator', role: 'operator-agent', sessionKind: 'ai', capabilities: [],
   scope: { repositories: [repository], workItems: ['*'] } } as unknown as Principal;
 
 const id = () => randomUUID();
@@ -41,8 +41,8 @@ useTestStore('manual-attest-survives-base', { repository }, async ctx => {
   fixtureRoot = await realpath(await temporaryDirectory('manual-attest-survives-base'));
   ({ root: checkout } = await gitRepo({ root: join(fixtureRoot, 'checkout'), files: { 'src/store/attested.ts': 'export const attested = 1;\n' }, origin: true }));
   base = git(checkout, 'rev-parse', 'refs/remotes/origin/main');
-  const worktree = join(checkout, '.graphyard', 'worktrees', 'GY-1-1');
-  git(checkout, 'worktree', 'add', '-q', '-b', 'graphyard/gy-1-1', worktree);
+  const worktree = join(checkout, '.mainworks', 'worktrees', 'GY-1-1');
+  git(checkout, 'worktree', 'add', '-q', '-b', 'mainworks/gy-1-1', worktree);
   head = await commit(worktree, 'src/store/attested.ts', 'export const attested = 2;\n', 'the change');
   ({ engine } = ctx);
   engine.operatorAuthorizer = async (_db, _now, actor) => actor;
@@ -77,7 +77,7 @@ const acceptance = (work: Work) => landabilityRefusals(evaluateLandability(work,
 const owes = (work: Work, proof: string) => acceptance(work).some(reason => reason.includes(`${proof} needs trusted passing evidence`));
 
 test('integration:manual-attest-survives-base — a manual: attestation on head H at base B1 still satisfies acceptance at base B2 under the same policy revision; a new head or policy revision needs a new one; automated proofs keep their base', { timeout: 300_000 }, async () => {
-  const work = await attested('graphyard/gy-2-1');
+  const work = await attested('mainworks/gy-2-1');
   assert.deepEqual(acceptance(work), [], 'attested and trialled on B1');
   const b2 = await mainMoves();
   const onB2 = moved(work, b2);
@@ -89,7 +89,7 @@ test('integration:manual-attest-survives-base — a manual: attestation on head 
 });
 
 test('e2e:attest-survives-main-move — after the master attests, main moves and the item proceeds through acceptance without a second attestation', { timeout: 300_000 }, async () => {
-  const work = await attested('graphyard/gy-3-1');
+  const work = await attested('mainworks/gy-3-1');
   const b2 = await mainMoves();
   const retrialled = withTrial(moved(work, b2), b2);
   assert.equal(retrialled.evidence.filter(entry => entry.proof === PROOF).length, 1, 'one attestation only');

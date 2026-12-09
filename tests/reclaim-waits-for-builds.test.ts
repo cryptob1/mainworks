@@ -14,7 +14,7 @@ const config = loopConfig({ url: 'http://localhost:1', credentialFile: '/token',
 function fakeDocker(onRemove: () => Promise<void> = async () => {}) {
   const pruned: string[] = [];
   const run: ChildRun = async (_command, args) => {
-    if (args[0] === 'images') return args[1] === 'graphyard-trial' ? 'graphyard-trial:stale' : '';
+    if (args[0] === 'images') return args[1] === 'mainworks-trial' ? 'mainworks-trial:stale' : '';
     if (args[0] === 'image' && args[1] === 'rm') { pruned.push(args.join(' ')); await onRemove(); return ''; }
     if (args[0] === 'buildx' && args[1] === 'prune') { pruned.push(args.join(' ')); return 'Total: 8GB'; }
     return '';
@@ -51,7 +51,7 @@ test('integration:reclaim-waits-for-builds — a reclaim pass while a build hold
   await new Promise(done => setTimeout(done, 300));
   assert.equal(started, false, 'a build started during the reclaim waits for it');
   releaseRemoval();
-  assert.deepEqual([...await reclaim], ['trial build cache older than 12 hours (8GB)', 'image graphyard-trial:stale']);
+  assert.deepEqual([...await reclaim], ['trial build cache older than 12 hours (8GB)', 'image mainworks-trial:stale']);
   (await next).release();
   assert.equal(started, true);
 });

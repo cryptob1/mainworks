@@ -57,8 +57,8 @@ test(`${proof} — resubmission records its epoch workspace, observation jobs sa
     )).rows[0] as { work_id: string; error: string | null; later: boolean; held: boolean } | undefined;
 
   // Part 1: newly resubmitted item records a workspace for the new epoch and its observation job saves cleanly.
-  const branchA = 'graphyard/gy-1-1';
-  const worktreeA = join(checkout, '.graphyard', 'worktrees', 'GY-1-1');
+  const branchA = 'mainworks/gy-1-1';
+  const worktreeA = join(checkout, '.mainworks', 'worktrees', 'GY-1-1');
   git(checkout, 'worktree', 'add', '-q', '-b', branchA, worktreeA, 'refs/remotes/origin/main');
   const headA = await commit(worktreeA, 'src/a.ts', 'export const a = 1;\n', 'item A change');
 
@@ -95,8 +95,8 @@ test(`${proof} — resubmission records its epoch workspace, observation jobs sa
 
   // Part 2: an item already stuck like GY-4140 (submission at epoch 6, workspaces only for epochs 1-5)
   // observes and moves on without any operator intervention.
-  const branchB = 'graphyard/gy-2-1';
-  const worktreeB = join(checkout, '.graphyard', 'worktrees', 'GY-2-1');
+  const branchB = 'mainworks/gy-2-1';
+  const worktreeB = join(checkout, '.mainworks', 'worktrees', 'GY-2-1');
   git(checkout, 'worktree', 'add', '-q', '-b', branchB, worktreeB, 'refs/remotes/origin/main');
   const headB = await commit(worktreeB, 'src/b.ts', 'export const b = 1;\n', 'item B change');
 
@@ -138,7 +138,7 @@ test(`${proof} — resubmission records its epoch workspace, observation jobs sa
     sha: headB,
     baseSha: mainTip2,
     pr: reloadedB.submission!.pr,
-    branch: 'graphyard/unrelated-branch',
+    branch: 'mainworks/unrelated-branch',
     author: worker.id,
   });
   await assert.rejects(

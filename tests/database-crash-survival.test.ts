@@ -19,7 +19,7 @@ after(async () => {
 
 /** The server as its container runs it: its own process, so an unhandled error ends it. */
 function startServer(databaseUrl: string) {
-  const env = { ...process.env, DATABASE_URL: databaseUrl, GRAPHYARD_PRINCIPALS: JSON.stringify([admin]), PORT: '0', HOST: '127.0.0.1', GITHUB_CI_APP_IDS: '15368' };
+  const env = { ...process.env, DATABASE_URL: databaseUrl, MAINWORKS_PRINCIPALS: JSON.stringify([admin]), PORT: '0', HOST: '127.0.0.1', GITHUB_CI_APP_IDS: '15368' };
   const server = spawn(process.execPath, ['--import', 'tsx', 'src/server.ts'], { cwd: repositoryRoot, env, stdio: ['ignore', 'pipe', 'pipe'] });
   servers.push(server);
   let output = '';

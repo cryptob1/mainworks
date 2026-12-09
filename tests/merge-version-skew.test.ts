@@ -25,8 +25,8 @@ test('unit:merge-version-skew — a server behind the CLI is reported as "deploy
 test('unit:merge-version-skew — the build identity comes from the deployment environment and the CLI commit from its checkout', () => {
   assert.deepEqual(buildIdentity({}), { commit: null, protocol: MERGE_PROTOCOL, source: null });
   assert.deepEqual(buildIdentity({ RAILWAY_GIT_COMMIT_SHA: SERVER.toUpperCase() }), { commit: SERVER, protocol: MERGE_PROTOCOL, source: 'RAILWAY_GIT_COMMIT_SHA' });
-  assert.equal(buildIdentity({ GRAPHYARD_BUILD_SHA: CLI, RAILWAY_GIT_COMMIT_SHA: SERVER }).source, 'GRAPHYARD_BUILD_SHA', 'an explicit build SHA wins over the provider variable');
-  assert.equal(buildIdentity({ GRAPHYARD_BUILD_SHA: 'main' }).commit, null, 'a ref is not a commit');
+  assert.equal(buildIdentity({ MAINWORKS_BUILD_SHA: CLI, RAILWAY_GIT_COMMIT_SHA: SERVER }).source, 'MAINWORKS_BUILD_SHA', 'an explicit build SHA wins over the provider variable');
+  assert.equal(buildIdentity({ MAINWORKS_BUILD_SHA: 'main' }).commit, null, 'a ref is not a commit');
   assert.equal(cliCommit('/repo', () => `${CLI}\n`), CLI);
   assert.equal(cliCommit('/repo', () => 'fatal: not a git repository'), null);
   assert.equal(cliCommit('/repo', () => { throw new Error('git missing'); }), null);

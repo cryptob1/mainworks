@@ -14,7 +14,7 @@ import { serveXterm } from './xterm';
 const stub = resolve('fixtures/herdr-terminal-stub');
 const settled = { timeout: 15_000 };
 /** The origin the owner actually reaches: HTTPS on a name that is not localhost, as `tailscale serve` gives. */
-const host = 'graphyard-master.test';
+const host = 'mainworks-master.test';
 
 /**
  * A screenshot-sized PNG, drawn in the page: random noise barely compresses, so the upload message
@@ -45,12 +45,12 @@ test('e2e:master-image-paste-delivery — a screenshot pasted on the Lead live s
   const site = await temporaryDirectory('master-image');
   const log = join(site, 'herdr.log');
   process.env.PATH = `${stub}${delimiter}${process.env.PATH}`; process.env.HERDR_STUB_LOG = log;
-  process.env.GRAPHYARD_HERDR_CONFIG_HOME = ''; process.env.GRAPHYARD_HERDR_SESSION = '';
+  process.env.MAINWORKS_HERDR_CONFIG_HOME = ''; process.env.MAINWORKS_HERDR_SESSION = '';
   const database = await signInDatabase();
   const child = fork(resolve('tests/helpers/terminal-server.ts'), [database.url, site], { execArgv: ['--import', 'tsx'], stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-    env: { ...process.env, PATH: `${stub}${delimiter}${process.env.PATH}`, HERDR_STUB_LOG: log, GRAPHYARD_HERDR_CONFIG_HOME: '', GRAPHYARD_HERDR_SESSION: '' } });
+    env: { ...process.env, PATH: `${stub}${delimiter}${process.env.PATH}`, HERDR_STUB_LOG: log, MAINWORKS_HERDR_CONFIG_HOME: '', MAINWORKS_HERDR_SESSION: '' } });
   const [{ url }] = await once(child, 'message') as [{ url: string }];
-  await symlink(process.env.GRAPHYARD_BROWSER_DIST!, join(site, 'dist'));
+  await symlink(process.env.MAINWORKS_BROWSER_DIST!, join(site, 'dist'));
   // TLS terminates in front of the control plane, as tailscale serve does on the host the master runs on.
   const front = await httpsFront(url, host);
   const origin = front.origin;
@@ -63,7 +63,7 @@ test('e2e:master-image-paste-delivery — a screenshot pasted on the Lead live s
     await expect(page.getByRole('status')).toContainText(name, settled);
     const path = (await page.getByRole('status').innerText()).match(/→ (\S+)/)![1]!;
     expect(path.endsWith(name)).toBe(true);
-    const inbox = `${join('.graphyard', 'master-inbox')}/`;
+    const inbox = `${join('.mainworks', 'master-inbox')}/`;
     expect(path.startsWith(join(await realpath(site), inbox)) || path.startsWith(join(site, inbox))).toBe(true);
     expect((await stat(path)).size).toBe(size);
     await expect.poll(async () => (await typed()).join(''), settled).toContain(`\x1b[200~${path}\x1b[201~`);
@@ -103,17 +103,17 @@ test('e2e:master-image-paste-delivery — a screenshot pasted on the Lead live s
       element.dispatchEvent(new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true }));
     }, png);
     const drop = await delivered(operator, 'shot-drop.png', size);
-    expect((await readdir(join(site, '.graphyard', 'master-inbox'))).length).toBe(3);
+    expect((await readdir(join(site, '.mainworks', 'master-inbox'))).length).toBe(3);
 
     // The saved paths are readable from inside the master session confinement: the wrapper the loop
-    // would build for this checkout binds it read-only with its managed .graphyard — the inbox's
+    // would build for this checkout binds it read-only with its managed .mainworks — the inbox's
     // home — re-exposed; where bubblewrap works, the file is read through the real namespace.
     execFileSync('git', ['init', '-q', '-b', 'main', site]);
     const confinement = await masterSessionConfinement('claude', site, { bwrap: 'bwrap', platform: 'linux', mountNamespaceWorks: true });
     const words = confinement.wrapper, checkout = await realpath(site);
     const bound = (path: string, option: string) => { const at = words.indexOf(path); return at > 0 && words[at - 1] === option; };
     expect(bound(checkout, '--ro-bind')).toBe(true);
-    expect(bound(join(checkout, '.graphyard'), '--bind')).toBe(true);
+    expect(bound(join(checkout, '.mainworks'), '--bind')).toBe(true);
     if (await sessionMountNamespaceWorks().catch(() => false)) {
       for (const path of [keyboard, menu, drop]) {
         const read = spawnSync(words[0]!, [...words.slice(1), 'test', '-r', path], { cwd: site, encoding: 'utf8' });
@@ -132,7 +132,7 @@ test('e2e:master-image-paste-delivery — a screenshot pasted on the Lead live s
     expect((await typed()).length).toBe(before);
     await context.close();
     const viewer = await browser.newContext({ ignoreHTTPSErrors: true });
-    await viewer.addInitScript(() => sessionStorage.setItem('graphyard-token', 'test-reader'));
+    await viewer.addInitScript(() => sessionStorage.setItem('mainworks-token', 'test-reader'));
     const reader = await viewer.newPage(); await serveXterm(reader);
     await reader.goto(`${origin}/#master/live`);
     await expect(reader.getByRole('status')).toContainText('View only', settled);

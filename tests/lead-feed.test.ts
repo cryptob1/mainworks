@@ -11,7 +11,7 @@ const minute = 60_000;
 const start = Date.parse('2026-11-22T09:00:00Z');
 const iso = (at: number) => new Date(at).toISOString();
 const item = (id: string, key: string, priority: number, createdAt = start): Work => workFixture({ id, key, title: `Title of ${key}`, priority, createdAt: iso(createdAt), updatedAt: iso(createdAt), stageEnteredAt: iso(createdAt), criteria: [], sessions: [], gates: [], epoch: 1, revision: 4 });
-const row = (kind: string, work: string | null, at: number, details: Record<string, unknown> = {}): LedgerRow => ({ seq: String(at), work_id: work, actor: 'graphyard-master', kind, created_at: iso(at), details });
+const row = (kind: string, work: string | null, at: number, details: Record<string, unknown> = {}): LedgerRow => ({ seq: String(at), work_id: work, actor: 'mainworks-master', kind, created_at: iso(at), details });
 
 test('unit:lead-feed — one time-ordered feed, newest last, across messages, filings, decisions, approvals and incidents', () => {
   const work = [item('a', 'GY-1', 1), item('b', 'GY-2', 2)];
@@ -56,9 +56,9 @@ test('unit:lead-feed — Undo only on a priority change, a hold or a pause, each
 
 test('unit:lead-feed — a registry pause reads its previous concurrency and its undo restores it', () => {
   const rows: RegistryRow[] = [
-    { seq: '3', at: iso(start + 2 * minute), actor: 'graphyard-master', kind: 'role.set', change: { role: { name: 'worker', accounts: ['claude-a'], concurrency: 0 }, reason: 'spend approval first' } },
-    { seq: '2', at: iso(start + minute), actor: 'graphyard-master', kind: 'role.set', change: { role: { name: 'worker', concurrency: 2 }, reason: 'the fleet at the start' } },
-    { seq: '1', at: iso(start), actor: 'graphyard-master', kind: 'apply', change: { roles: [{ name: 'worker', concurrency: 4 }], reason: 'initial' } },
+    { seq: '3', at: iso(start + 2 * minute), actor: 'mainworks-master', kind: 'role.set', change: { role: { name: 'worker', accounts: ['claude-a'], concurrency: 0 }, reason: 'spend approval first' } },
+    { seq: '2', at: iso(start + minute), actor: 'mainworks-master', kind: 'role.set', change: { role: { name: 'worker', concurrency: 2 }, reason: 'the fleet at the start' } },
+    { seq: '1', at: iso(start), actor: 'mainworks-master', kind: 'apply', change: { roles: [{ name: 'worker', concurrency: 4 }], reason: 'initial' } },
   ];
   const pauses = pausesFrom(rows);
   assert.equal(pauses.length, 1);

@@ -42,10 +42,10 @@ const events = defineTable({
 );
 -- GY-3765: a whole-document row's stage, set as it is written, so the flow reads it without opening
 -- the document. Existing rows of the flow's window are filled once; the ledger is otherwise append-only.
-CREATE OR REPLACE FUNCTION graphyard_event_stage() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION mainworks_event_stage() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN NEW.stage := NEW.payload->'work'->>'stage'; RETURN NEW; END $$;
 DROP TRIGGER IF EXISTS event_stage ON events;
-CREATE TRIGGER event_stage BEFORE INSERT ON events FOR EACH ROW EXECUTE FUNCTION graphyard_event_stage();
+CREATE TRIGGER event_stage BEFORE INSERT ON events FOR EACH ROW EXECUTE FUNCTION mainworks_event_stage();
 DO $events$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'events'::regclass AND attname = 'stage' AND NOT attisdropped) THEN
     ALTER TABLE events ADD COLUMN stage text;

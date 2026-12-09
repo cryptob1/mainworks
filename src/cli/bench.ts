@@ -25,7 +25,7 @@ export const benchCommands = defineCommands([{
   readsConnection: () => false,
   help: [
     '  bench trial [--files PATH] [--ref REF]     Run the fixed reference trial on main (or REF), print',
-    '                                             one JSON result and append it to .graphyard/bench-results.jsonl',
+    '                                             one JSON result and append it to .mainworks/bench-results.jsonl',
     '  bench trial --compare REF [--files PATH]   Run the benchmark on REF and on main back to back and',
     '                                             print the per-step difference',
     '  bench reads [--events N]                   Seed 2,000,000 events (or N) on a scratch database once',

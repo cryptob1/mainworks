@@ -29,8 +29,8 @@ before(() => {
   // Single-sample local probe (GY-4333) avoids 3 x ~2.5 s of 5-sample temperature sleeps.
   // Each concurrent variant owns its own isolated local-docker state, so imageLock contention is unneeded.
   restoreEnv = patchEnv({
-    GRAPHYARD_TRIAL_IMAGE: image,
-    GRAPHYARD_PROBE_SAMPLE_SECONDS: '0',
+    MAINWORKS_TRIAL_IMAGE: image,
+    MAINWORKS_PROBE_SAMPLE_SECONDS: '0',
     [heldLocksVariable]: imageLock,
   });
 });
@@ -58,7 +58,7 @@ for last; do :; done
 for arg; do case "$arg" in *@*) target="$arg";; esac; done
 host="\${target#*@}"; dir="${hosts.root}/hosts/$host"
 if [ ! -d "$dir" ] || [ -e "$dir.down" ]; then echo "ssh: connect to host $host port 22: Connection refused" >&2; exit 255; fi
-cd "$dir/home" && export HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" GRAPHYARD_HOST_FLOOR_GB=0 GRAPHYARD_PROBE_SAMPLE_SECONDS=0
+cd "$dir/home" && export HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" MAINWORKS_HOST_FLOOR_GB=0 MAINWORKS_PROBE_SAMPLE_SECONDS=0
 SSH_ORIGINAL_COMMAND="$last" exec "${shim}"
 `);
   await chmod(join(hosts.bin, 'ssh'), 0o755);
@@ -87,7 +87,7 @@ done < "$list"
 `;
   const [repository, base] = await Promise.all([
     shardRepository(`gy-3928-repo-${variant}`, files, {
-      'graphyard.json': JSON.stringify({ delivery: { mergeGate: { perCandidate: [], preMerge: [{ check: 'test', command: 'sh scripts/tests.sh', source: 'script', reason: 'fixture', selection: { command: 'node scripts/select.mjs', pattern: '^tests/[\\w./-]+\\.test\\.ts$' } }] } } }),
+      'mainworks.json': JSON.stringify({ delivery: { mergeGate: { perCandidate: [], preMerge: [{ check: 'test', command: 'sh scripts/tests.sh', source: 'script', reason: 'fixture', selection: { command: 'node scripts/select.mjs', pattern: '^tests/[\\w./-]+\\.test\\.ts$' } }] } } }),
       'scripts/tests.sh': runner,
       'scripts/select.mjs': `console.log(${JSON.stringify(files.join('\n'))});\n`,
     }),
@@ -97,7 +97,7 @@ done < "$list"
   const runWithHosts: ChildRun = async (command, args, options) => {
     if (command === 'npm') return '';
     if (command === 'node' && args[0] === 'scripts/select.mjs') return files.join('\n');
-    const env = { ...process.env, ...options?.env, PATH: `${hosts.bin}:${process.env.PATH}`, GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' };
+    const env = { ...process.env, ...options?.env, PATH: `${hosts.bin}:${process.env.PATH}`, MAINWORKS_PROBE_SAMPLE_SECONDS: '0' };
     if (command === 'sh' && args[0] === 'scripts/tests.sh') return defaultChildRun(command, args, { ...options, env, wrapper: undefined });
     return defaultChildRun(command, args, { ...options, env });
   };

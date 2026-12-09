@@ -21,8 +21,8 @@ const costs = costSummary([row('w', 'claude-fable-5-2', 1_000_000, 100_000), row
 
 const status = (role: string) => ({ ...boardStatus(role),
   cpu: { avg60: 8, steal: 0, celsius: 79, testBudget: 24, trialCap: { now: 6, full: 6 }, waiting: false },
-  sessions: [{ session: 'graphyard-run-6f1c2d3e-0000-4000-8000-000000000001.scope', cpu: 1.2, cpuShare: 6, memory: 2 ** 30, memoryShare: 16 * 2 ** 30, overSince: null },
-    { session: 'graphyard-run-6f1c2d3e-0000-4000-8000-000000000002.scope', cpu: 0.4, cpuShare: 6, memory: 2 ** 29, memoryShare: 16 * 2 ** 30, overSince: null }],
+  sessions: [{ session: 'mainworks-run-6f1c2d3e-0000-4000-8000-000000000001.scope', cpu: 1.2, cpuShare: 6, memory: 2 ** 30, memoryShare: 16 * 2 ** 30, overSince: null },
+    { session: 'mainworks-run-6f1c2d3e-0000-4000-8000-000000000002.scope', cpu: 0.4, cpuShare: 6, memory: 2 ** 29, memoryShare: 16 * 2 ** 30, overSince: null }],
   hosts: [{ host: 'yard', local: true, away: false, cores: 24, celsius: 79, steal: 0, runs: 2 }, { host: 'gy-compute@spare', away: false, cores: 16, celsius: 60, steal: 1, runs: 1 }],
 });
 const cell = (result: 'pass' | 'fail') => ({ result, at, link: null, detail: null });
@@ -89,7 +89,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: '
     await plain(page);
     await machine.locator('summary').click();
     await expect(machine.getByRole('table', { name: 'Hosts' })).toBeVisible();
-    await expect(machine.getByRole('table', { name: 'Session usage' })).toContainText('graphyard-run-6f1c2d3e-0000-4000-8000-000000000001.scope');
+    await expect(machine.getByRole('table', { name: 'Session usage' })).toContainText('mainworks-run-6f1c2d3e-0000-4000-8000-000000000001.scope');
 
     // Costs: dollars this week and how many models have no price, named in its title; the breakdowns but By role fold away.
     await go(page, 'Costs');

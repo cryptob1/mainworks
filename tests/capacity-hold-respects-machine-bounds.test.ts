@@ -55,8 +55,8 @@ test('unit:capacity-hold-respects-machine-bounds — a held account is not re-se
   const now = Date.now();
   const resetsAt = new Date(now + 3_600_000).toISOString();
   const config = loopConfig({
-    url, credentialFile: join(home, 'coordinator.token'), cliPath: join(process.cwd(), 'bin/graphyard.mjs'),
-    repository, githubAppId: 4242, hostId: 'loop-host', masterAgentName: 'graphyard-master-bounds',
+    url, credentialFile: join(home, 'coordinator.token'), cliPath: join(process.cwd(), 'bin/mainworks.mjs'),
+    repository, githubAppId: 4242, hostId: 'loop-host', masterAgentName: 'mainworks-master-bounds',
     workers: [{ name: 'builder', principal: workerA.id, agentName: 'agent-builder', mode: 'launch', kind: 'claude', credentialFile: join(home, 'builder.token'), accounts: ['env-a', 'env-b'] }],
     environments: [
       { name: 'env-a', kind: 'claude', home: join(home, 'env-a') },
@@ -121,7 +121,7 @@ test('unit:capacity-hold-respects-machine-bounds — a held account is not re-se
       const next = await ok(workerA, 'POST', `work/${work.id}/claim`, {}) as Work;
       herdr.agents = [{ name: chosen.agentName, pane_id: 'pane-2', agent_status: 'working' }];
       await ok(workerA, 'POST', `work/${work.id}/workspace`, {
-        epoch: next.epoch, host: 'loop-host', path: `/tmp/bounds/${next.id}`, branch: `graphyard/${next.key.toLowerCase()}-${next.epoch}`,
+        epoch: next.epoch, host: 'loop-host', path: `/tmp/bounds/${next.id}`, branch: `mainworks/${next.key.toLowerCase()}-${next.epoch}`,
       });
     },
   });

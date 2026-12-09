@@ -37,7 +37,7 @@ for (const shape of ['uncommitted', 'committed-and-uncommitted', 'clean', 'clean
   test(`e2e:worker-credit-handoff — ${shape} survives a limit stop and reaches another account`, async () => {
     await store.pool.query('TRUNCATE work_items, events, receipts, jobs CASCADE');
     const root = await temporaryDirectory(`credit-${shape}`);
-    const branch = 'graphyard/attempt-1', worktree = join(root, 'attempt');
+    const branch = 'mainworks/attempt-1', worktree = join(root, 'attempt');
     const { head: base } = await gitRepo({ root, files: { 'finding.txt': 'base\n' } });
     git(root, 'worktree', 'add', '-b', branch, worktree);
     let committed = base;
@@ -56,7 +56,7 @@ for (const shape of ['uncommitted', 'committed-and-uncommitted', 'clean', 'clean
     const filed = await ok(operator, 'POST', 'work', { why: 'w', simplest: 's', title: `Keep ${shape} work`, type: 'chore', criteria: [{ id: 'AC-1', text: 'Work is kept', proofs: ['e2e:worker-credit-handoff'] }] }) as Work;
     const ready = await ok(operator, 'POST', `work/${filed.id}/ready`, {}) as Work;
 
-    const { directory: secrets, config } = await loopConfigWithToken(`credit-secrets-${shape}`, { url, repository: 'owner/credit-work', hostId: HOST, masterAgentName: 'graphyard-master-credit' }, token(coordinator));
+    const { directory: secrets, config } = await loopConfigWithToken(`credit-secrets-${shape}`, { url, repository: 'owner/credit-work', hostId: HOST, masterAgentName: 'mainworks-master-credit' }, token(coordinator));
     config.workers = [{ name: 'builder', principal: workerA.id, agentName: 'agent-builder', mode: 'launch', kind: 'claude', credentialFile: join(secrets, 'builder.token'), accounts: ['claude-c', 'claude-d'], agentArgs: [], approvals: 'auto', environment: {} }];
     for (const name of ['claude-c', 'claude-d']) {
       await mkdir(join(root, name));
@@ -65,8 +65,8 @@ for (const shape of ['uncommitted', 'committed-and-uncommitted', 'clean', 'clean
     // GY-3030: the control-plane registry is the only authority for accounts and their exhaustion, so
     // the executor's two accounts are this control plane's registry, read with the coordinator token.
     await writeFile(config.workers[0]!.credentialFile!, token(workerA), { mode: 0o600 });
-    await mkdir(join(root, '.graphyard'), { recursive: true });
-    await atomicPrivateWrite(join(root, '.graphyard', 'master.json'), config);
+    await mkdir(join(root, '.mainworks'), { recursive: true });
+    await atomicPrivateWrite(join(root, '.mainworks', 'master.json'), config);
     await ok(operator, 'POST', 'agent-registry/apply', {
       runtimes: proposedRuntimes.filter(runtime => runtime.name === 'claude'), models: [{ name: 'default', id: null }],
       accounts: ['claude-c', 'claude-d'].map(name => ({ name, runtime: 'claude', model: 'default', credential: { host: HOST, home: join(root, name) } })),
@@ -84,7 +84,7 @@ for (const shape of ['uncommitted', 'committed-and-uncommitted', 'clean', 'clean
     // Each attempt claims under the worker's own identity; the first works in the tree prepared above, the second in its own.
     const prepare = async () => {
       const claimed = await ok(workerA, 'POST', `work/${filed.id}/claim`, {}) as Work;
-      const path = claimed.epoch === 1 ? worktree : join(root, 'attempt-2'), at = claimed.epoch === 1 ? branch : 'graphyard/attempt-2';
+      const path = claimed.epoch === 1 ? worktree : join(root, 'attempt-2'), at = claimed.epoch === 1 ? branch : 'mainworks/attempt-2';
       if (claimed.epoch !== 1) git(root, 'worktree', 'add', '-q', '-b', at, path, base);
       const registered = await ok(workerA, 'POST', `work/${filed.id}/workspace`, { epoch: claimed.epoch, host: HOST, path, branch: at }) as Work;
       return { epoch: claimed.epoch, path, base, branch: at, work: registered };

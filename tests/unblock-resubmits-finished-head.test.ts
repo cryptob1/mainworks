@@ -57,10 +57,10 @@ useTestStore('unblock-resubmits-finished-head', {}, async ctx => {
   ({ store, engine } = ctx);
   engine.gitRunner = gitRunnerFor(checkout); engine.baseBranch = 'main';
   config = loopConfig({
-    credentialFile: join(fixtureRoot, 'coordinator.token'), cliPath: '/bin/graphyard', hostId: 'test-host', masterAgentName: 'master',
+    credentialFile: join(fixtureRoot, 'coordinator.token'), cliPath: '/bin/mainworks', hostId: 'test-host', masterAgentName: 'master',
     // One worker: the role's whole concurrency is the one profile, so an agent running under its
     // name is the role at its limit, and nothing can launch until it ends.
-    workers: [{ name: 'worker-1', principal: 'graphyard-worker-1', agentName: 'gy-worker-1', mode: 'launch', kind: 'codex', credentialFile: join(fixtureRoot, 'worker-1.token') }],
+    workers: [{ name: 'worker-1', principal: 'mainworks-worker-1', agentName: 'gy-worker-1', mode: 'launch', kind: 'codex', credentialFile: join(fixtureRoot, 'worker-1.token') }],
     run: { masterHeartbeatMinutes: 240 },
   });
 });
@@ -72,7 +72,7 @@ async function assigned(n: number): Promise<Work> {
   const pulled = await engine.pullAssignment(worker, { work: w.id }, randomUUID());
   assert.equal(pulled.assigned?.id, w.id, JSON.stringify(pulled.refused));
   w = pulled.assigned!;
-  const branch = `graphyard/gy-${n}-1`, worktree = join(checkout, '.graphyard', 'worktrees', `GY-${n}-1`);
+  const branch = `mainworks/gy-${n}-1`, worktree = join(checkout, '.mainworks', 'worktrees', `GY-${n}-1`);
   git(checkout, 'worktree', 'add', '-q', '-b', branch, worktree);
   // A change in the store is a sensitive delta under the test process's policy, so the resubmitted
   // head owes its review before the merge: the item's next stage after the loop's submission is

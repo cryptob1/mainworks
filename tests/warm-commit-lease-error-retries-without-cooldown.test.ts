@@ -57,9 +57,9 @@ exit 0
           if (!images.has(args.at(-1)!)) throw new Error('No such image');
           return args.at(-1) === image ? digest : `sha256:${'a'.repeat(64)}`;
         }
-        if (args[0] === 'images') return [...images].filter(name => name.startsWith('graphyard-warm:')).join('\n');
+        if (args[0] === 'images') return [...images].filter(name => name.startsWith('mainworks-warm:')).join('\n');
         if (args[0] === 'commit') {
-          commitLockHeld.push(existsSync(join(locks, 'graphyard-local-images.lock')));
+          commitLockHeld.push(existsSync(join(locks, 'mainworks-local-images.lock')));
           if (failNextCommits > 0) {
             failNextCommits--;
             throw new ChildProcessError('docker', args, {

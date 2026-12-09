@@ -40,7 +40,7 @@ test('e2e:map-hover-card-working-here — hovering a component touched by a Buil
     label: 'hover-working-repo',
     files: {
       'package.json': '{"name":"hover-fixture"}\n',
-      'graphyard.json': `${JSON.stringify({ e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } })}\n`,
+      'mainworks.json': `${JSON.stringify({ e2e: { pendingOutcomes: 'non-blocking', serve: { command: 'true', url: 'http://127.0.0.1:9', readySeconds: 1 } } })}\n`,
       'src/merge-writer/push.ts': 'export function push() { return 1; }\n',
       'src/merge-writer/trial.ts': 'export function trial() { return 1; }\n',
       'src/store/rows.ts': 'export function rows() { return 1; }\n',
@@ -81,7 +81,7 @@ test('e2e:map-hover-card-working-here — hovering a component touched by a Buil
       { claim: builder },
     );
     const space = join(await temporaryDirectory('hover-working-tree'), `${item.key}-1`);
-    const branch = `graphyard/${item.key.toLowerCase()}-1`;
+    const branch = `mainworks/${item.key.toLowerCase()}-1`;
     repo.git('worktree', 'add', '-q', '-b', branch, space, 'main');
     await plane.engine.execute(builder, 'workspace', item.id, { epoch: item.epoch, host: hostId, path: space, branch }, `ws-${item.id}`);
     mkdirSync(join(space, 'src/merge-writer'), { recursive: true });

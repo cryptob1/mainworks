@@ -31,7 +31,7 @@ const shaOf = (seed: string) => createHash('sha1').update(seed).digest('hex');
 
 /** A submitted, control-plane-observed candidate whose preview serves: the shape a product review is asked on. */
 function feature(key: string, head = H): Work {
-  const candidate = { sha: head, baseSha: B, pr: 0, branch: `graphyard/${key.toLowerCase()}-1`, author: 'worker-1' };
+  const candidate = { sha: head, baseSha: B, pr: 0, branch: `mainworks/${key.toLowerCase()}-1`, author: 'worker-1' };
   return workFixture({
     id: randomUUID(), key, title: `Feature ${key}`, priority: 1, criteria: [{ id: 'AC-1', text: 'Works end to end', proofs: ['e2e:feature-works'] }], stage: 'review', revision: 3,
     createdAt: at, updatedAt: at, stageEnteredAt: at, epoch: 1, workspaces: [{ host: 'h', path: `/w/${key}`, branch: candidate.branch, epoch: 1, owner: 'worker-1' }], candidate, submission: { epoch: 1, pr: 0 },
@@ -281,16 +281,16 @@ test('unit:product-review-gates-features — a failed product reviewer attempt s
 });
 
 test('unit:product-review-gates-features — the product prompt walks the preview and the served app when one runs, and the served app against the diff when none does', () => {
-  const prompt = reviewPrompt({ repository: 'owner/project', cliPath: '/bin/graphyard' }, { key: 'GY-23', pr: 0, sha: H, baseSha: B, policyRevision: 1 }, undefined, undefined, undefined, undefined, undefined, null, null, null, { head: H, baseTip: B, product: true, previewUrl: 'https://graphyard.example/preview/GY-23/' });
+  const prompt = reviewPrompt({ repository: 'owner/project', cliPath: '/bin/mainworks' }, { key: 'GY-23', pr: 0, sha: H, baseSha: B, policyRevision: 1 }, undefined, undefined, undefined, undefined, undefined, null, null, null, { head: H, baseTip: B, product: true, previewUrl: 'https://mainworks.example/preview/GY-23/' });
   assert.match(prompt, /product reviewer/);
-  assert.match(prompt, /https:\/\/graphyard\.example\/preview\/GY-23\//);
+  assert.match(prompt, /https:\/\/mainworks\.example\/preview\/GY-23\//);
   assert.match(prompt, /agent-browser/);
   assert.match(prompt, /serving\.serve\.url/);
   assert.match(prompt, /--event REJECT/);
   assert.match(prompt, /Screenshot: /);
   // The fallback a repository with no previewable application gets (GY-2989 rework): the served app,
   // walked against the head's diff — the only way its user-facing features reach a product review.
-  const fallback = reviewPrompt({ repository: 'owner/project', cliPath: '/bin/graphyard' }, { key: 'GY-24', pr: 0, sha: H, baseSha: B, policyRevision: 1 }, undefined, undefined, undefined, undefined, undefined, null, null, null, { head: H, baseTip: B, product: true });
+  const fallback = reviewPrompt({ repository: 'owner/project', cliPath: '/bin/mainworks' }, { key: 'GY-24', pr: 0, sha: H, baseSha: B, policyRevision: 1 }, undefined, undefined, undefined, undefined, undefined, null, null, null, { head: H, baseTip: B, product: true });
   assert.match(fallback, /not separately previewed/);
   assert.match(fallback, new RegExp(`git diff ${B} ${H}`));
   assert.match(fallback, /agent-browser/);

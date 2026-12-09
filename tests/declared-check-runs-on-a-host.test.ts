@@ -25,14 +25,14 @@ import { freePort } from './helpers/http-server.js';
 
 // GY-3645: a repository whose merge gate is one script beside a Compose service could not use an added
 // machine at all. A check with services and no selection now runs whole on a ready compute host: the
-// commit goes there as a shard's does, the real graphyard-host-shim starts the commit's Compose
+// commit goes there as a shard's does, the real mainworks-host-shim starts the commit's Compose
 // services in the run directory, runs the command on their network and removes the project. Only
 // Docker is a stand-in (helpers/shard-hosts.ts): its `compose up` starts a real TCP listener for the service.
 
 const proof = 'integration:declared-check-runs-on-a-host';
 const image = 'mainworks-trial:declared-check', imageDigest = `sha256:${'3645'.repeat(16)}`, target = 'gy-compute@box';
 const lockRoot = await temporaryDirectory('declared-check-locks');
-after(patchEnv({ GRAPHYARD_TRIAL_IMAGE: image, GRAPHYARD_PROBE_SAMPLE_SECONDS: '0', MAINWORKS_LOCK_ROOT: lockRoot, [heldLocksVariable]: imageLock }));
+after(patchEnv({ MAINWORKS_TRIAL_IMAGE: image, MAINWORKS_PROBE_SAMPLE_SECONDS: '0', MAINWORKS_LOCK_ROOT: lockRoot, [heldLocksVariable]: imageLock }));
 
 /** Isolated host, Compose stand-in, repository and runner for one scenario so cases share no mutable state. */
 async function createFixture(label: string) {
@@ -42,13 +42,13 @@ async function createFixture(label: string) {
   const lockfile = JSON.stringify({ name: 'fixture', lockfileVersion: 3, packages: {} });
   const repository = await shardRepository(`declared-check-${label}-repo`, [], {
     'package-lock.json': lockfile,
-    'graphyard.json': mergeGateConfigFixture([{ check: 'db', command: 'node scripts/needs-postgres.mjs', services: [{ file: 'compose.json', service: 'postgres', port }] }]),
+    'mainworks.json': mergeGateConfigFixture([{ check: 'db', command: 'node scripts/needs-postgres.mjs', services: [{ file: 'compose.json', service: 'postgres', port }] }]),
     // A Compose file is YAML, and this JSON is YAML.
     'compose.json': JSON.stringify({ services: { postgres: { image: 'postgres:16', expose: [port] } } }),
     // The script needs its Postgres service: it connects where the service's variables point, and fails without an answer.
     'scripts/needs-postgres.mjs': `import { connect } from 'node:net';
 import { appendFileSync, existsSync } from 'node:fs';
-const host = process.env.GRAPHYARD_SERVICE_POSTGRES_HOST, port = Number(process.env.GRAPHYARD_SERVICE_POSTGRES_PORT);
+const host = process.env.MAINWORKS_SERVICE_POSTGRES_HOST, port = Number(process.env.MAINWORKS_SERVICE_POSTGRES_PORT);
 connect({ host, port }).once('connect', () => {
   appendFileSync(${JSON.stringify(ran)}, JSON.stringify({ cwd: process.cwd(), host, port }) + '\\n');
   if (existsSync(${JSON.stringify(fails)})) { console.log('not ok 1 - the query returned no row'); process.exit(1); }
@@ -74,7 +74,7 @@ connect({ host, port }).once('connect', () => {
   const steps = () => trialRunFiles(join(trialRunsDirectory(repository.root), 'run')).steps;
   const state = () => hosts.state('box');
   const projects = () => JSON.parse(readFileSync(join(state(), 'state.json'), 'utf8')).projects ?? {};
-  const runs = () => readdirSync(join(hosts.home('box'), '.graphyard', 'runs'));
+  const runs = () => readdirSync(join(hosts.home('box'), '.mainworks', 'runs'));
   const accepts = () => new Promise<boolean>(resolve => { const socket = connect({ host: '127.0.0.1', port }); socket.once('connect', () => { socket.destroy(); resolve(true); }).once('error', () => resolve(false)); });
   /** One merge trial with the fake host added. Every `node` child this machine would run is recorded instead, as is every local services start. */
   async function trial() {
@@ -106,7 +106,7 @@ describe(proof, { concurrency: true }, () => {
 
     assert.deepEqual(dockerCalls(state()).filter(call => call.startsWith('compose')), ['compose up postgres', 'compose down'], 'the service started on the host and its project was removed');
     assert.equal(lines.length, 1, result.logTail);
-    assert.ok(lines[0]!.cwd.startsWith(join(hosts.home('box'), '.graphyard', 'runs', 'trial-')), `the script ran in the host's run directory: ${lines[0]!.cwd}`);
+    assert.ok(lines[0]!.cwd.startsWith(join(hosts.home('box'), '.mainworks', 'runs', 'trial-')), `the script ran in the host's run directory: ${lines[0]!.cwd}`);
     assert.deepEqual({ host: lines[0]!.host, port: lines[0]!.port }, { host: 'postgres', port }, 'with the service\'s variables');
     const [create] = await dockerCreates(state());
     assert.match(create!.join(' '), /--network=container:mainworks-check-\w+\.postgres /, 'on the services\' network');

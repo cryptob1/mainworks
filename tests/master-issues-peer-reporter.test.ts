@@ -32,7 +32,7 @@ import { apiOk } from './helpers/api.js';
 // and B's master send reaches A authenticated as the identity A's confined session issued.
 
 const checkout = dirname(dirname(fileURLToPath(import.meta.url)));
-const cli = join(checkout, 'bin', 'graphyard.mjs');
+const cli = join(checkout, 'bin', 'mainworks.mjs');
 const token = (principal: Principal) => `${principal.id}-token-${'x'.repeat(32)}`;
 const closers: (() => Promise<void>)[] = [];
 after(async () => { for (const close of closers.reverse()) await close(); });
@@ -57,10 +57,10 @@ test(`e2e:master-issues-peer-reporter — a confined Master session issues anoth
   assert.ok(await sessionMountNamespaceWorks(), 'mount namespaces work on this host');
   // The fixture HOME lives under this checkout, not the host's tmpdir: the confinement replaces
   // /tmp with its own scratch, which would hide every path under it the wrapper must bind.
-  mkdirSync(join(checkout, '.graphyard'), { recursive: true });
-  const home = await temporaryDirectory('peer-issue-home', join(checkout, '.graphyard'));
-  const scratch = await temporaryDirectory('peer-issue-scratch', join(checkout, '.graphyard'));
-  patchEnv({ HOME: home, GRAPHYARD_CONFIG_HOME: join(home, '.config', 'graphyard') }, t);
+  mkdirSync(join(checkout, '.mainworks'), { recursive: true });
+  const home = await temporaryDirectory('peer-issue-home', join(checkout, '.mainworks'));
+  const scratch = await temporaryDirectory('peer-issue-scratch', join(checkout, '.mainworks'));
+  patchEnv({ HOME: home, MAINWORKS_CONFIG_HOME: join(home, '.config', 'mainworks') }, t);
   const installs: Record<string, FixtureInstall> = {};
 
   const install = async (name: string): Promise<FixtureInstall> => {
@@ -75,7 +75,7 @@ test(`e2e:master-issues-peer-reporter — a confined Master session issues anoth
     const root = await temporaryDirectory(`peer-issue-${name}`, scratch);
     (await gitRepo({ root, files: { 'README.md': 'Fixture.\n' } })).git('remote', 'add', 'origin', `https://github.com/owner/${name}.git`);
     await setupMaster(root, { url, token: token(coordinator), cliPath: cli, hostId: 'fixture-host', herdrWorkspace: `w-${name}`,
-      credentialDirectory: join(process.env.GRAPHYARD_CONFIG_HOME!, name), run: { worktreeRoot: await temporaryDirectory(`peer-issue-${name}-worktrees`, scratch) } });
+      credentialDirectory: join(process.env.MAINWORKS_CONFIG_HOME!, name), run: { worktreeRoot: await temporaryDirectory(`peer-issue-${name}-worktrees`, scratch) } });
     /** The real `mainworks master peer|send` subcommand, as this install's Master runs it in its own session. */
     const command = async (id: 'peer' | 'send', ...args: string[]) => {
       const printed: any[] = [];
@@ -89,12 +89,12 @@ test(`e2e:master-issues-peer-reporter — a confined Master session issues anoth
 
   // What the confined master session runs: the real CLI's peer issue against the other checkout.
   const issueScript = (peerRoot: string) => {
-    const script = join(installs['install-a']!.root, '.graphyard', 'peer-issue-fixture.mjs');
+    const script = join(installs['install-a']!.root, '.mainworks', 'peer-issue-fixture.mjs');
     writeFileSync(script, [
       "import { execFile } from 'node:child_process';",
       'const outcome = await new Promise(resolve => execFile(process.execPath,',
-      "  [process.env.GRAPHYARD_CLI, 'master', 'peer', 'issue', '--root', process.env.PEER_ROOT],",
-      "  { encoding: 'utf8', timeout: 180_000, cwd: process.env.GRAPHYARD_REPOSITORY_ROOT },",
+      "  [process.env.MAINWORKS_CLI, 'master', 'peer', 'issue', '--root', process.env.PEER_ROOT],",
+      "  { encoding: 'utf8', timeout: 180_000, cwd: process.env.MAINWORKS_REPOSITORY_ROOT },",
       '  (error, stdout, stderr) => resolve({ code: error ? (error.code ?? 1) : 0, output: `${stdout ?? ""}${stderr ?? ""}` })));',
       "console.log(`PEER-ISSUE-EXIT ${outcome.code}`);",
       'console.log(`PEER-ISSUE-OUT ${outcome.output.replace(/\\s+/g, " ").slice(0, 1500)}`);',
@@ -109,7 +109,7 @@ test(`e2e:master-issues-peer-reporter — a confined Master session issues anoth
     const a = installs['install-a']!;
     const config = await loadMasterConfig(a.root);
     const script = issueScript(peerRoot);
-    const paneEnvironment: Record<string, string> = { PATH: `${dirname(process.execPath)}:${process.env.PATH}`, GRAPHYARD_REPOSITORY_ROOT: a.root, GRAPHYARD_CLI: cli, PEER_ROOT: peerRoot };
+    const paneEnvironment: Record<string, string> = { PATH: `${dirname(process.execPath)}:${process.env.PATH}`, MAINWORKS_REPOSITORY_ROOT: a.root, MAINWORKS_CLI: cli, PEER_ROOT: peerRoot };
     let masterOutput = '';
     const run = async (_command: string, args: string[]) => {
       if (args[0] === 'tab' && args[1] === 'create') return JSON.stringify({ result: { root_pane: { pane_id: 'w-install-a:master', tab_id: 'w-install-a:master-tab' } } });
@@ -125,7 +125,7 @@ test(`e2e:master-issues-peer-reporter — a confined Master session issues anoth
     };
     const launched = await launchSession({ name: config.masterAgentName, kind: process.execPath, args: [script, '{request}'],
       text: 'Issue the peer install its reporter identity.', workspace: config.herdrWorkspace, label: `Mainworks master · ${config.repository}`,
-      environment: { GRAPHYARD_MASTER: '1', ...paneEnvironment }, run, onPane: () => undefined,
+      environment: { MAINWORKS_MASTER: '1', ...paneEnvironment }, run, onPane: () => undefined,
       start: { directory: a.root, cwd: a.root, coordinatorRoot: a.root, environment: paneEnvironment, confinement: 'master', timeoutMs: 240_000,
         contract: { args: [script, '{request}'] },
         masterStateDirectory: dirname(config.credentialFile),

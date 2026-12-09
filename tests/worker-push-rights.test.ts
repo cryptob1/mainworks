@@ -24,10 +24,10 @@ setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocki
 // GY-128: the recovery the control plane authorizes for an ejected or contaminated tip — reset
 // the assigned branch to the reviewed head, sync it onto the base, push — must be executable by
 // the worker session it dispatches. Each test is named for the proof it produces.
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const exec = promisify(execFile);
-const branch = 'graphyard/gy-9-4';
-const plan = workerHarnessPlan({ cliPath: launcher, branch, baseBranch: 'main', credentialHome: '/home/x/.config/graphyard' });
+const branch = 'mainworks/gy-9-4';
+const plan = workerHarnessPlan({ cliPath: launcher, branch, baseBranch: 'main', credentialHome: '/home/x/.config/mainworks' });
 const decision = (command: string, rules = plan) => harnessDecision(rules, command).decision;
 
 /** How a worker restores its contaminated branch: fetch, reset to the reviewed head, sync, restore-branch, complete. */
@@ -51,13 +51,13 @@ test('unit:worker-may-force-with-lease-its-own-branch — the worker restores it
     `git push origin +${branch}`, `git push origin +HEAD:${branch}`, `git push --force-with-lease --force origin ${branch}`, `git push --force-if-includes --force-with-lease origin ${branch}`])
     assert.equal(decision(command), 'deny', command);
   // A lease push of any ref, the assigned one included, is refused outright — never merely unmatched.
-  for (const command of [`git push --force-with-lease origin ${branch}`, 'git push --force-with-lease origin graphyard/gy-7-1', 'git push --force-with-lease origin HEAD:graphyard/gy-7-1',
-    `git push --force-with-lease origin ${branch}:graphyard/gy-7-1`, `git push --force-with-lease origin ${branch} graphyard/gy-7-1`, `git push origin ${branch} --force-with-lease`,
-    'git push --force-with-lease=graphyard/gy-7-1:abc origin graphyard/gy-7-1', `git push --force-with-lease=refs/heads/${branch}:abc origin HEAD:refs/heads/${branch}`])
+  for (const command of [`git push --force-with-lease origin ${branch}`, 'git push --force-with-lease origin mainworks/gy-7-1', 'git push --force-with-lease origin HEAD:mainworks/gy-7-1',
+    `git push --force-with-lease origin ${branch}:mainworks/gy-7-1`, `git push --force-with-lease origin ${branch} mainworks/gy-7-1`, `git push origin ${branch} --force-with-lease`,
+    'git push --force-with-lease=mainworks/gy-7-1:abc origin mainworks/gy-7-1', `git push --force-with-lease=refs/heads/${branch}:abc origin HEAD:refs/heads/${branch}`])
     assert.equal(decision(command), 'deny', command);
   // Deleting or mirroring refs: denied in every form, the empty-source refspec included.
-  for (const command of ['git push --mirror origin', 'git push --all origin', `git push origin --delete ${branch}`, `git push -d origin ${branch}`, `git push origin -d graphyard/gy-7-1`,
-    `git push origin :${branch}`, 'git push origin :graphyard/gy-7-1', 'git push origin :refs/heads/release', 'git push origin :hot-fix'])
+  for (const command of ['git push --mirror origin', 'git push --all origin', `git push origin --delete ${branch}`, `git push -d origin ${branch}`, `git push origin -d mainworks/gy-7-1`,
+    `git push origin :${branch}`, 'git push origin :mainworks/gy-7-1', 'git push origin :refs/heads/release', 'git push origin :hot-fix'])
     assert.equal(decision(command), 'deny', command);
   // The spellings git also accepts: abbreviated long options, bundled short flags, any empty-source
   // name, pruning, and a push behind git's global options (-C, -c).
@@ -78,9 +78,9 @@ test('unit:worker-may-force-with-lease-its-own-branch — the worker restores it
   assert.equal(decision(`git fetch origin && ${cli} restore-branch GY-9 4`), 'allow');
   assert.equal(decision(`${cli} restore-branch GY-9 4 && git push --force origin main`), 'deny');
   // The launched worker session carries the same push rules as the worktree file.
-  const session = sessionHarnessPlan({ role: 'worker', kind: 'claude', branch, cliPath: launcher, repository: 'owner/project', baseBranch: 'main', credentialHome: '/home/x/.config/graphyard', credentialDirectories: ['/home/x/.config/graphyard'] });
+  const session = sessionHarnessPlan({ role: 'worker', kind: 'claude', branch, cliPath: launcher, repository: 'owner/project', baseBranch: 'main', credentialHome: '/home/x/.config/mainworks', credentialDirectories: ['/home/x/.config/mainworks'] });
   assert.equal(decision(`${cli} restore-branch GY-9 4`, session), 'allow');
-  for (const command of [`git push --force origin ${branch}`, 'git push --force-with-lease origin graphyard/gy-7-1', 'git push origin :graphyard/gy-7-1']) assert.equal(decision(command, session), 'deny', command);
+  for (const command of [`git push --force origin ${branch}`, 'git push --force-with-lease origin mainworks/gy-7-1', 'git push origin :mainworks/gy-7-1']) assert.equal(decision(command, session), 'deny', command);
   // The restoration the rework reason carries is permitted command by command, with no human shell.
   const steps = branchRestoration({ cliPath: launcher, key: 'GY-9', epoch: 4, reviewedHead: 'f'.repeat(40) });
   assert.deepEqual(steps.map(step => decision(step)), steps.map(() => 'allow'), steps.join('\n'));
@@ -109,7 +109,7 @@ test('integration:authorized-rework-is-executable — a rework over an ejected, 
 
   let work: Work = await engine.execute(operator, 'create', null, { type: 'chore',  title: 'Contaminated rework', criteria: [{ id: 'AC-1', text: 'Own change', proofs: ['unit:own', 'e2e:fixture'] }] }, randomUUID());
   const foreign: Work = await engine.execute(operator, 'create', null, { type: 'chore',  title: 'Foreign unlanded', criteria: [{ id: 'AC-1', text: 'Foreign change', proofs: ['unit:foreign', 'e2e:fixture'] }] }, randomUUID());
-  const itemBranch = `graphyard/${work.key.toLowerCase()}-1`, pr = 4128;
+  const itemBranch = `mainworks/${work.key.toLowerCase()}-1`, pr = 4128;
   // The observer reads the real origin, as the provider would: the PR head, the base tip and the diff between them.
   const observeOrigin = async () => {
     const head = git(seed, 'ls-remote', origin, `refs/heads/${itemBranch}`).split('\t')[0], base = git(seed, 'ls-remote', origin, 'refs/heads/main').split('\t')[0];
@@ -138,7 +138,7 @@ test('integration:authorized-rework-is-executable — a rework over an ejected, 
   // The queue publishes a speculative tip onto the branch — carrying the other item's unlanded
   // commit — and then ejects it: the branch now holds content that is not this item's.
   git(scratch, 'clone', '-q', origin, queue);
-  git(queue, 'checkout', '-q', '-b', 'graphyard/foreign', 'origin/main');
+  git(queue, 'checkout', '-q', '-b', 'mainworks/foreign', 'origin/main');
   commit(queue, 'src-foreign.txt', 'foreign v1 (unlanded)', `${foreign.key}: foreign change`);
   const unlanded = git(queue, 'rev-parse', 'HEAD');
   git(queue, 'checkout', '-q', '-b', 'tip', `origin/${itemBranch}`);
@@ -163,8 +163,8 @@ test('integration:authorized-rework-is-executable — a rework over an ejected, 
 
   // The dispatched session's harness and environment: its own worker credential and nothing else.
   const harness = sessionHarnessPlan({ role: 'worker', kind: 'claude', branch: itemBranch, cliPath: launcher, repository: 'owner/push-rights', baseBranch: 'main', credentialHome: join(scratch, 'credentials'), credentialDirectories: [join(scratch, 'credentials')] });
-  const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GRAPHYARD_')));
-  Object.assign(env, identity, { GRAPHYARD_URL: url, GRAPHYARD_TOKEN: tokenOf(worker) });
+  const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('MAINWORKS_')));
+  Object.assign(env, identity, { MAINWORKS_URL: url, MAINWORKS_TOKEN: tokenOf(worker) });
   const run = (command: string) => exec('bash', ['-c', command], { cwd: attempt, env, encoding: 'utf8' });
 
   // Without restore-branch there is no way through: a plain push is refused as non-fast-forward,
@@ -175,7 +175,7 @@ test('integration:authorized-rework-is-executable — a rework over an ejected, 
   git(attempt, 'reset', '-q', '--hard', ejectedTip);
   // restore-branch pushes only the branch of the caller's live lease: from another branch, or for
   // an epoch this worker does not hold, it refuses and the remote is untouched.
-  git(attempt, 'checkout', '-q', '-b', 'graphyard/elsewhere');
+  git(attempt, 'checkout', '-q', '-b', 'mainworks/elsewhere');
   await assert.rejects(run(`node ${launcher} restore-branch ${work.key} 2`), /Run restore-branch on/);
   git(attempt, 'checkout', '-q', itemBranch);
   await assert.rejects(run(`node ${launcher} restore-branch ${work.key} 1`), /lease|epoch/i);

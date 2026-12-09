@@ -27,7 +27,7 @@ test('e2e:heat-limit-laptop — with a fixture hwmon reporting package 95C and c
   const sensors = await hwmonFixture('heat-limit-laptop-hwmon', [{ name: 'coretemp', temps: [{ celsius: 95, crit: 105 }, { celsius: 96, crit: 105 }] }, { name: 'nvme', temps: [110] }]);
 
   const credentials = await temporaryDirectory('heat-limit-laptop');
-  const config = cycleConfig({ url: 'http://127.0.0.1:9', credentialFile: join(credentials, 'coordinator.token'), repository: 'owner/laptop', hostId: 'laptop-host', masterAgentName: 'graphyard-master-laptop' });
+  const config = cycleConfig({ url: 'http://127.0.0.1:9', credentialFile: join(credentials, 'coordinator.token'), repository: 'owner/laptop', hostId: 'laptop-host', masterAgentName: 'mainworks-master-laptop' });
   const state = emptyDaemonState(config), now = () => Date.parse('2030-01-01T00:00:00Z'), snapshot = { work: [], now: new Date(now()).toISOString() };
   const ports = mergeWriterReadsFixture({ now, fetch: async () => 'a'.repeat(40), merge: async () => { throw new Error('nothing to merge'); }, trial: async () => { throw new Error('nothing to trial'); }, parallel: 4, cores: 24 });
   const effects = loopEffects({ cpuPressure: async () => ({ pressure: 'some avg10=20.00 avg60=20.00 avg300=20.00 total=1\n', stat: null, celsius: await cpuCelsius(sensors) }), mergeWriter: ports });

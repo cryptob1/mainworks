@@ -130,10 +130,10 @@ async function seed(url: string) {
     let delivered = await create(operator, seeded(0.5, 2, profile.lengths.title, null), 1);
     delivered = await step(operator, 'ready', delivered.id);
     delivered = await step(builder, 'claim', delivered.id);
-    delivered = await step(builder, 'workspace', delivered.id, { epoch: delivered.epoch, host: 'build-1', path: `/seed/${delivered.id}`, branch: `graphyard/gy-1-${delivered.epoch}` });
+    delivered = await step(builder, 'workspace', delivered.id, { epoch: delivered.epoch, host: 'build-1', path: `/seed/${delivered.id}`, branch: `mainworks/gy-1-${delivered.epoch}` });
     delivered = await step(builder, 'submit', delivered.id, { epoch: delivered.epoch, pr: 1 });
     const observation: Observation = {
-      candidate: { sha: head, baseSha: base, pr: 1, branch: `graphyard/gy-1-${delivered.epoch}`, author: builder.id, createdAt: iso(now - 3 * hour) },
+      candidate: { sha: head, baseSha: base, pr: 1, branch: `mainworks/gy-1-${delivered.epoch}`, author: builder.id, createdAt: iso(now - 3 * hour) },
       checks: ['test', 'typecheck'].map(name => ({ name, result: 'success', appId: 1 })), reviews: [{ reviewer, sha: head, state: 'APPROVED', submittedAt: iso(now - 2 * hour) }],
       merged: false, mergeSha: null, mergeable: true, protected: true, files: ['src/app.ts'], scopeFiles: [], at: iso(now - 2 * hour), prState: 'open', draft: false,
       baseTip: base, baseTree: sha('seed-tree'), baseTipContained: true, clockOffset: { min: 0, max: 0 },
@@ -172,10 +172,10 @@ async function seed(url: string) {
         gates: work.gates.map(gate => 'verdict' in gate && gate.verdict ? { ...gate, verdict: { ...gate.verdict, inputs: { ...gate.verdict.inputs, key: `GY-${number}` } } } : gate) as Work['gates'],
         submission: work.submission ? { ...work.submission, pr: number } : work.submission,
         pipeline: work.pipeline ? { ...work.pipeline, submittedAt, resubmittedAt: null, attempts: work.pipeline.attempts.map(attempt => ({ ...attempt, claimedAt: createdAt, endedAt: submittedAt })) } : work.pipeline,
-        workspaces: work.workspaces.map(workspace => ({ ...workspace, path: `/seed/${number}`, branch: `graphyard/gy-${number}-${workspace.epoch}` })),
+        workspaces: work.workspaces.map(workspace => ({ ...workspace, path: `/seed/${number}`, branch: `mainworks/gy-${number}-${workspace.epoch}` })),
         actionQueue: work.actionQueue ? { actions: work.actionQueue.actions.map(action => ({ ...action, key: `GY-${number}`, work: cloneId })), history: work.actionQueue.history.map(entry => ({ ...entry, key: `GY-${number}`, work: cloneId })) } : work.actionQueue,
-        ...(work.candidate ? { candidate: { ...work.candidate, pr: number, sha: own.head, baseSha: own.base, createdAt, branch: `graphyard/gy-${number}-${work.epoch}` } } : {}),
-        ...(work.observation ? { observation: { ...work.observation, candidate: { ...work.observation.candidate!, pr: number, sha: own.head, baseSha: own.base, createdAt, branch: `graphyard/gy-${number}-${work.epoch}` }, at: submittedAt } } : {}),
+        ...(work.candidate ? { candidate: { ...work.candidate, pr: number, sha: own.head, baseSha: own.base, createdAt, branch: `mainworks/gy-${number}-${work.epoch}` } } : {}),
+        ...(work.observation ? { observation: { ...work.observation, candidate: { ...work.observation.candidate!, pr: number, sha: own.head, baseSha: own.base, createdAt, branch: `mainworks/gy-${number}-${work.epoch}` }, at: submittedAt } } : {}),
         ...(work.delivery ? { delivery: { ...work.delivery, mergedAt: iso(settled) } } : {}),
         ...(work.evidence?.length ? { evidence: work.evidence.map(entry => ({ ...entry, at: submittedAt })) } : {}),
         ...(work.lastAssignment ? { lastAssignment: { ...work.lastAssignment, claimedAt: createdAt } } : {}),
@@ -229,14 +229,14 @@ async function seed(url: string) {
       if (stage === 'ready') continue;
       const agent: Principal = { id: agentName('builder', n), role: 'worker' };
       item = await step(agent, 'claim', item.id);
-      item = await step(agent, 'workspace', item.id, { epoch: item.epoch, host: `build-${1 + index % 3}`, path: `/seed/${item.key.toLowerCase()}`, branch: `graphyard/${item.key.toLowerCase()}-${item.epoch}` });
+      item = await step(agent, 'workspace', item.id, { epoch: item.epoch, host: `build-${1 + index % 3}`, path: `/seed/${item.key.toLowerCase()}`, branch: `mainworks/${item.key.toLowerCase()}-${item.epoch}` });
       if (stage === 'blocked') {
         // Its builder reported what stops it, which ends the attempt and keeps the blocker.
         item = await step(agent, 'blocked', item.id, { epoch: item.epoch, reason: 'The pricing service answers 503 on the staging host' });
       } else if (stage === 'review') {
         // Submitted and seen by the control plane with its checks passing, waiting for its review.
         item = await step(agent, 'submit', item.id, { epoch: item.epoch, pr: 900_000 + n });
-        item = await engine.observe(item.id, item.revision, { ...observation, candidate: { ...observation.candidate, pr: 900_000 + n, branch: `graphyard/${item.key.toLowerCase()}-${item.epoch}` }, reviews: [], at: iso(now) } as Observation);
+        item = await engine.observe(item.id, item.revision, { ...observation, candidate: { ...observation.candidate, pr: 900_000 + n, branch: `mainworks/${item.key.toLowerCase()}-${item.epoch}` }, reviews: [], at: iso(now) } as Observation);
       } else {
         // Active builders carry a live implementation session, as the live install's activity strip counts.
         await step(agent, 'session', item.id, { id: `${agent.id}:${item.epoch}`, kind: 'implementation', epoch: item.epoch, runtime: 'claude', host: `build-${1 + index % 3}`, transcript: `run:${randomUUID()}`, subject: item.key, state: 'running' });

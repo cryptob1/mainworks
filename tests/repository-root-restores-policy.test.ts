@@ -12,7 +12,7 @@ test('unit:repository-root-restores-policy — a test that points the process at
   // This repository declares e2e.serve, so an e2e: proof is accepted.
   assert.ok(repositoryPolicy().e2e.serve);
   const other = await temporaryDirectory('repository-root');
-  writeFileSync(join(other, 'graphyard.json'), '{}');
+  writeFileSync(join(other, 'mainworks.json'), '{}');
   const restore = pointRepositoryRoot(other);
   // The other checkout declares no serve: the read made while it is in force refuses.
   assert.match(filingRefusal({ type: 'chore', criteria }) ?? '', /has no way to serve a head/);

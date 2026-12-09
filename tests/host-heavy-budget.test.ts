@@ -41,7 +41,7 @@ appendFileSync(process.env.RUN_LOG, 'end ' + id + '\\n');\n`);
     await gitRepo({ root, message: 'fixture', files: {} });
     return { project, root, managed };
   }));
-  const base = { PATH: process.env.PATH, HOME: process.env.HOME, GRAPHYARD_DATA_HOME: data, RUN_GO: go };
+  const base = { PATH: process.env.PATH, HOME: process.env.HOME, MAINWORKS_DATA_HOME: data, RUN_GO: go };
   const started: { id: string; project: string; child: ChildProcess; stderr: () => string; closed: Promise<number | null> }[] = [];
   after(() => { for (const job of started) job.child.kill('SIGKILL'); });
   const track = (id: string, project: string, child: ChildProcess) => {
@@ -75,12 +75,12 @@ function peak(events: [string, string][]) {
 test('e2e:host-heavy-budget — two installs on one host launch eight heavy jobs from their own processes, and two ordinary jobs plus one gate or deploy run at once', { timeout: 180_000 }, async () => {
   const fixture = await host(), [app, site] = fixture.installs;
   // Both installs resolve the one host directory, outside both repositories and both managed roots.
-  const environments = fixture.installs.map(install => verificationEnvironment(install.project, { PATH: '/usr/bin', GRAPHYARD_DATA_HOME: fixture.data }));
+  const environments = fixture.installs.map(install => verificationEnvironment(install.project, { PATH: '/usr/bin', MAINWORKS_DATA_HOME: fixture.data }));
   assert.equal(environments[0][slotsDirectoryVariable], fixture.directory);
   assert.equal(environments[1][slotsDirectoryVariable], fixture.directory);
   for (const install of fixture.installs) for (const path of [install.root, install.managed]) assert.ok(relative(path, fixture.directory).startsWith('..'), `${fixture.directory} is outside ${path}`);
   // A session gains the lock directory, its project and the wrappers on PATH: no credential, no other variable.
-  assert.deepEqual(Object.keys(environments[0]).sort(), ['GRAPHYARD_HEAVY_JOB_PROJECT', 'GRAPHYARD_VERIFICATION_SLOTS_DIR', 'PATH']);
+  assert.deepEqual(Object.keys(environments[0]).sort(), ['MAINWORKS_HEAVY_JOB_PROJECT', 'MAINWORKS_VERIFICATION_SLOTS_DIR', 'PATH']);
   assert.equal(heavyJobLimit(fixture.directory), 2, 'two unless the host says otherwise');
 
   // Sessions' whole suites (each nesting another), merge and batch-gate trials, a preview build and
@@ -146,7 +146,7 @@ test('e2e:host-heavy-budget — a lowered limit keeps running jobs and admits no
 
   // The host lowers its limit to two: the three running jobs are untouched, and a new one waits, saying why and behind whom.
   limit(2);
-  await withEnv({ [slotsDirectoryVariable]: fixture.directory, GRAPHYARD_HEAVY_JOB_PROJECT: 'acme/app' }, async () => {
+  await withEnv({ [slotsDirectoryVariable]: fixture.directory, MAINWORKS_HEAVY_JOB_PROJECT: 'acme/app' }, async () => {
     const lines: string[] = [];
     let ran = false;
     const queued = withHeavyJob('merge trial GY-9', async () => { ran = true; return holders(); }, { onWait: line => lines.push(line) });

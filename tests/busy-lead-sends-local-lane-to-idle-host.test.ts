@@ -9,7 +9,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { recordingCase, trialE2eHosts } from './helpers/trial-e2e-hosts.js';
 
 // GY-5449: a trial's local e2e lane (GY-4880: no build machine named) stays on this machine only while
-// this machine is under its core count. Over it, with a ready build machine, the lane's cases with no
+// this machine is under its core count. At or over it (GY-5542), with a ready build machine, the lane's cases with no
 // local-only reason run on the build machines, the least loaded first, smoke among them; a case with a
 // local-only reason (a compose, fixture or sandbox tag, another environment or a declared secret) always
 // stays here. Under this machine's core count, or with no build machine ready, the lane is unchanged:
@@ -26,7 +26,7 @@ before(async () => {
   const home = await temporaryDirectory('gy-5449-config');
   await mkdir(dirname(hostsFile(home)), { recursive: true });
   await writeFile(hostsFile(home), JSON.stringify([{ target: 'gy-compute@a' }, { target: 'gy-compute@b' }]));
-  restoreEnv = patchEnv({ MAINWORKS_CONFIG_HOME: home, GRAPHYARD_CONFIG_HOME: home });
+  restoreEnv = patchEnv({ MAINWORKS_CONFIG_HOME: home });
   fixture = await trialE2eHosts('gy-5449-busy-lead', { a: null, b: null }, (_port, ranLog) => ({
     'e2e/cases/compose-tag.json': recordingCase('compose-tag', ranLog, { tags: ['api', 'compose'] }),
     'e2e/cases/fixture-tag.json': recordingCase('fixture-tag', ranLog, { tags: ['api', 'fixture'] }),
@@ -64,7 +64,7 @@ test(`${proof} — over this machine's core count, a local lane's cases with no 
 
 test(`${proof} — under this machine's core count the lane is unchanged: every case runs here and no build machine runs one; over its core count with no build machine ready, every case runs here too`, { timeout: 240_000 }, async () => {
   for (const [options, adjust] of [
-    [{ e2eOnly: true }, () => ({})],
+    [{ e2eOnly: true, thisMachine: { busy: 1.9 } }, () => ({})],
     [{ e2eOnly: true, thisMachine: { busy: 0 } }, () => ({})],
     [{ e2eOnly: true, thisMachine: { busy: 3 } }, () => ({ away: true })],
     [{ e2eOnly: true, thisMachine: { busy: 3 } }, () => ({ busy: 9 })],

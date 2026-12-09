@@ -1,3 +1,4 @@
+import { legacyName } from '../bin/legacy-names.mjs';
 // mainworks: runs on a test machine; its local-only words are text, not use.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -16,15 +17,15 @@ const read = (path: string) => readFileSync(join(root, path), 'utf8');
 
 const expectedBeforeTable = `# Mainworks
 
-**Give AI coding agents a goal. Get tested, reviewed, deployed code — on your own server.**
+**An open-source AI software factory: give AI coding agents a goal, get tested, reviewed, deployed code.**
 
-An open-source software assembly line. Claude Code, Codex and Gemini build your goals, another agent reviews them, every merge is tested on latest main and reverted if it breaks, and bad releases roll back. You keep only the decisions that are yours.
+Self-hosted autonomous coding agents (Claude Code, Codex and Gemini) build your goals, another agent reviews them, every merge is tested on latest main and reverted if it breaks, and bad releases roll back.
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE) [![Node 24+](https://img.shields.io/badge/node-%3E%3D24-green)](package.json)
 
 *One goal, start to live, hands-off.*
 
-## Why this exists
+## Why a software factory
 
 Coding agents write fast but shouldn't merge unchecked, break main, or leave you reviewing midnight pull requests.
 
@@ -119,7 +120,7 @@ To keep coordinators from reaching anything but the build machines, tag them in 
 { "src": ["tag:mainworks-server"], "dst": ["build-1", "build-2"], "ip": ["tcp:2222"] }
 \`\`\`
 
-## Is it safe to let agents do this?
+## Is it safe to let AI coding agents do this?
 
 - Sandboxed agents cannot push to main; only reviewed, tested changes merge.
 - Writers never approve or prove their own changes.
@@ -141,9 +142,7 @@ mainworks lead slack connect CHANNEL-ID YOUR-SLACK-ID
 - [Setup guide](docs/setup.md)
 - [How the parts fit together](docs/architecture.md)
 - [Running several projects on one server](docs/shared-server.md)
-- [Contributing](AGENTS.md) · [Apache 2.0](LICENSE)
-
-Mainworks was previously called Graphyard; the \`graphyard\` command and settings still work.`;
+- [Contributing](AGENTS.md) · [Apache 2.0](LICENSE)`;
 
 test('unit:readme-is-the-approved-text — README.md matches the owner-approved draft text, setup prerequisites live in docs/setup.md, where-things-run.svg is linked only from docs/architecture.md, and package.json description matches the first bold line', () => {
   const readme = read('README.md').replace(/^\[?!\[[^\]]*\]\(docs\/media\/[^\n]*\n\n/gm, '').trim();
@@ -163,7 +162,7 @@ test('unit:readme-is-the-approved-text — README.md matches the owner-approved 
   assert.match(rows[3]!, /^\| Machines \| .+ \|$/);
 
   assert.doesNotMatch(readme, /<!--\s*MEDIA/i, 'no MEDIA comments remain');
-  for (const forbidden of [/\bjournalctl\b/i, /\bsystemd\b/i, /\bbubblewrap\b/i, /\bLandlock\b/i, /\bnpx\b/i, /graphyard-master/i, /graphyard-deploy/i, /graphyard-OWNER-NAME/i, /mainworks-trial/i, /\.service\b/]) {
+  for (const forbidden of [/\bjournalctl\b/i, /\bsystemd\b/i, /\bbubblewrap\b/i, /\bLandlock\b/i, /\bnpx\b/i, /mainworks-master/i, /mainworks-deploy/i, /mainworks-OWNER-NAME/i, /mainworks-trial/i, /\.service\b/]) {
     assert.doesNotMatch(readme, forbidden, `README must not contain ${forbidden}`);
   }
 
@@ -195,13 +194,13 @@ test('unit:readme-is-the-approved-text — README.md matches the owner-approved 
   }
 
   const svg = read('docs/diagrams/where-things-run.svg');
-  const oldToken = new RegExp(`[\\w.-]*${'graph'}${'yard'}[\\w.-]*`, 'gi');
+  const oldToken = new RegExp(`[\\w.-]*${legacyName}[\\w.-]*`, 'gi');
   const nonMachineOldName = (svg.match(oldToken) ?? []).filter(token =>
-    !/^graphyard-master-OWNER-NAME\.service$/.test(token) &&
-    !/^graphyard-deploy-OWNER-NAME\.service$/.test(token) &&
-    !/^graphyard-OWNER-NAME-server-1$/.test(token) &&
-    !/^graphyard-OWNER-NAME-db-1$/.test(token) &&
-    token !== 'graphyard-host-shim',
+    !/^mainworks-master-OWNER-NAME\.service$/.test(token) &&
+    !/^mainworks-deploy-OWNER-NAME\.service$/.test(token) &&
+    !/^mainworks-OWNER-NAME-server-1$/.test(token) &&
+    !/^mainworks-OWNER-NAME-db-1$/.test(token) &&
+    token !== 'mainworks-host-shim',
   );
   assert.deepEqual(nonMachineOldName, [], 'where-things-run.svg says Mainworks in every non-unit/container label');
 

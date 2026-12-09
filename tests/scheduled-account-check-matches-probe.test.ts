@@ -19,7 +19,7 @@ import { shellQuote } from '../src/shell-quote.js';
 import { apiOk } from './helpers/api.js';
 
 const exec = promisify(execFile);
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const schedOperator: Principal = { id: 'sched-operator', role: 'admin', sessionKind: 'human' };
 const schedCoordinator: Principal = { id: 'sched-loop', role: 'coordinator', sessionKind: 'ai' };
 const schedCredentials = [schedOperator, schedCoordinator].map(p => ({ ...p, token: `sched-${p.id}-${'x'.repeat(32)}` }));
@@ -168,7 +168,7 @@ test('e2e:scheduled-account-check-matches-probe — scheduled check matches care
     headless: async (_command, _args, options) => {
       const cli = async (...args: string[]) => JSON.parse((await exec(process.execPath, [launcher, ...args], {
         cwd: workDir,
-        env: { ...process.env, ...options.env, GRAPHYARD_TOKEN: undefined, GRAPHYARD_REQUEST_ID: undefined },
+        env: { ...process.env, ...options.env, MAINWORKS_TOKEN: undefined, MAINWORKS_REQUEST_ID: undefined },
       })).stdout);
       agyProbed = await cli('caretaker', 'registry', 'account', 'probe', 'agy');
       piProbed = await cli('caretaker', 'registry', 'account', 'probe', 'pi-a');

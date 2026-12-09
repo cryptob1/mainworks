@@ -28,14 +28,14 @@ import { listen } from './helpers/http-server.js';
 
 test('unit:served-app-verified-case — the release line names the served commit verified, and the failing case once that case is broken', { timeout: 300_000 }, async () => {
   const operator: Principal = { id: 'e2e-operator', role: 'admin' }, token = `trial-${randomUUID()}`;
-  // The checkout whose serving this control plane reports, and whose .graphyard the case's command
+  // The checkout whose serving this control plane reports, and whose .mainworks the case's command
   // steps write the records into: the runner's root is the same checkout, exactly as in a trial.
   const { root } = await gitRepo({ label: 'served-app-verified-root', files: { 'served.txt': 'the fixture app the record claims is served\n' }, message: 'the fixture app' });
   // The case's command steps write the records with this script, which with no e2e serve writes into its own checkout.
   await mkdir(join(root, 'scripts')); await copyFile(join(process.cwd(), 'scripts', 'e2e-serve-record.mjs'), join(root, 'scripts', 'e2e-serve-record.mjs'));
-  const written = join(root, '.graphyard', 'served.json');
+  const written = join(root, '.mainworks', 'served.json');
   let close: (() => Promise<void>) | undefined, store: Store | null = null;
-  const restoreEnv = patchEnv({ GRAPHYARD_REPOSITORY_ROOT: root });
+  const restoreEnv = patchEnv({ MAINWORKS_REPOSITORY_ROOT: root });
   try {
     store = await withDatabase('served-app-verified-case'); await store.init();
     const engine = new Engine(store, 120, '');

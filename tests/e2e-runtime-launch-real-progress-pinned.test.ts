@@ -19,7 +19,7 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 test('unit:e2e-runtime-launch-real-progress-pinned — the start-failure fallback tests pass, and pass again in a home that holds what the first run left', async () => {
   const home = await temporaryDirectory('runtime-screens-home');
   const { NODE_TEST_CONTEXT: _, ...rest } = process.env;
-  const env = { ...rest, HOME: home, GRAPHYARD_HOST_ACCOUNTS: join(home, '.gy', 'accounts') };
+  const env = { ...rest, HOME: home, MAINWORKS_HOST_ACCOUNTS: join(home, '.gy', 'accounts') };
   const run = () => spawnSync(process.execPath, ['--import', 'tsx', '--test', 'tests/runtime-screens.test.ts'], { cwd: root, env, encoding: 'utf8', timeout: 120_000 });
   for (const attempt of [1, 2]) {
     const result = run();

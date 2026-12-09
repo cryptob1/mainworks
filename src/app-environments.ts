@@ -1,7 +1,7 @@
 // Concern: GY-3296 — app test environments: where the app under test runs, with one
 // provider-neutral lifecycle (up, down, optional list) and a resource limit. `local` is the
 // built-in environment, today's serve or application preview in the trial; every other name is a
-// graphyard.json e2e.environments entry. The trusted loop alone runs a lifecycle command, from the
+// mainworks.json e2e.environments entry. The trusted loop alone runs a lifecycle command, from the
 // gate's pinned trusted base commit, with the install's secrets; candidate code never does.
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -15,7 +15,7 @@ import { stateDirectory } from './install/layout.js';
 
 export type AppEnvironment = z.infer<typeof appEnvironmentSchema>;
 export const localEnvironment = 'local';
-/** The install's lifecycle secrets, mode 0600 under `~/.config/graphyard/<install>/`, handed only to lifecycle commands. */
+/** The install's lifecycle secrets, mode 0600 under `~/.config/mainworks/<install>/`, handed only to lifecycle commands. */
 export const environmentSecretsFile = 'app-environments.env';
 export const environmentStatePath = (root: string) => join(stateDirectory(root), 'app-environments.json');
 
@@ -34,7 +34,7 @@ export class EnvironmentFault extends Error {
   constructor(readonly environment: string, readonly kind: 'wait' | 'fault', message: string) { super(message); }
 }
 
-/** The environments graphyard.json declares (`e2e.environments`); none for text that declares none or does not parse. */
+/** The environments mainworks.json declares (`e2e.environments`); none for text that declares none or does not parse. */
 export function declaredEnvironments(mainworksJson: string | null): Record<string, AppEnvironment> {
   try { return appEnvironmentsSchema.parse(JSON.parse(mainworksJson ?? '{}')?.e2e?.environments ?? {}); } catch { return {}; }
 }
@@ -105,7 +105,7 @@ export function environmentLifecycle(options: { stateFile: string; secretsFile: 
   const recordRun = (environment: string, run: EnvironmentRun) => update(state => { state.runs[environment] = run; });
 
   async function down(name: string, definition: AppEnvironment, cwd: string, secrets: Record<string, string>, instance: Pick<EnvironmentInstance, 'runId' | 'instance' | 'commit'>) {
-    await exec(definition.down, { cwd, timeoutMs: timeouts.down, env: variables(secrets, { GRAPHYARD_ENVIRONMENT: name, GRAPHYARD_COMMIT: instance.commit, GRAPHYARD_RUN_ID: instance.runId, GRAPHYARD_INSTANCE: instance.instance }) });
+    await exec(definition.down, { cwd, timeoutMs: timeouts.down, env: variables(secrets, { MAINWORKS_ENVIRONMENT: name, MAINWORKS_COMMIT: instance.commit, MAINWORKS_RUN_ID: instance.runId, MAINWORKS_INSTANCE: instance.instance }) });
     await update(state => { state.instances = state.instances.filter(entry => !(entry.environment === name && entry.runId === instance.runId)); });
   }
 
@@ -114,7 +114,7 @@ export function environmentLifecycle(options: { stateFile: string; secretsFile: 
     const recorded = readEnvironmentState(options.stateFile).instances.filter(entry => entry.environment === name && !active.has(entry.runId));
     const leftovers = new Map(recorded.map(entry => [entry.runId, entry as Pick<EnvironmentInstance, 'runId' | 'instance' | 'commit'>]));
     if (definition.list) {
-      const listed = JSON.parse(lastLine(await exec(definition.list, { cwd, timeoutMs: timeouts.list, env: variables(secrets, { GRAPHYARD_ENVIRONMENT: name }) })) || '[]') as { instance: string; runId: string }[];
+      const listed = JSON.parse(lastLine(await exec(definition.list, { cwd, timeoutMs: timeouts.list, env: variables(secrets, { MAINWORKS_ENVIRONMENT: name }) })) || '[]') as { instance: string; runId: string }[];
       for (const entry of listed) if (!active.has(entry.runId) && !leftovers.has(entry.runId)) leftovers.set(entry.runId, { runId: entry.runId, instance: entry.instance, commit: '' });
     }
     const reaped: string[] = [];
@@ -151,7 +151,7 @@ export function environmentLifecycle(options: { stateFile: string; secretsFile: 
     if (claimed !== null) return fail('wait', `waiting for capacity: ${claimed} of ${definition.maxConcurrent} instance(s) in use`);
     let instance = runId, url: string;
     try {
-      const out = await exec(definition.up, { cwd, timeoutMs: timeouts.up, env: variables(secrets, { GRAPHYARD_ENVIRONMENT: name, GRAPHYARD_COMMIT: commit, GRAPHYARD_RUN_ID: runId }) });
+      const out = await exec(definition.up, { cwd, timeoutMs: timeouts.up, env: variables(secrets, { MAINWORKS_ENVIRONMENT: name, MAINWORKS_COMMIT: commit, MAINWORKS_RUN_ID: runId }) });
       const result = JSON.parse(lastLine(out)) as { url?: unknown; instance?: unknown };
       if (typeof result.url !== 'string' || !/^https?:\/\//.test(result.url)) throw new Error('up printed no {"url":"http…"} as its last line');
       url = result.url;
@@ -197,13 +197,13 @@ export function trustedCheckout(git: (args: string[], env?: Record<string, strin
 }
 async function checkOut(git: (args: string[], env?: Record<string, string>) => Promise<string>, root: string, base: string): Promise<string> {
   const parent = join(stateDirectory(root), 'app-environment-bases'), directory = join(parent, base);
-  if (existsSync(join(directory, '.graphyard-ready'))) return directory;
+  if (existsSync(join(directory, '.mainworks-ready'))) return directory;
   await rm(parent, { recursive: true, force: true });
   await mkdir(directory, { recursive: true });
   const env = { GIT_INDEX_FILE: join(parent, `${base}.index`) };
   await git(['read-tree', base], env);
   await git(['--work-tree', directory, 'checkout-index', '-a', '-f'], env);
-  await writeFile(join(directory, '.graphyard-ready'), base);
+  await writeFile(join(directory, '.mainworks-ready'), base);
   return directory;
 }
 

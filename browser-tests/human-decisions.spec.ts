@@ -19,7 +19,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 375, height: 812 
     expect(posted[0]).toEqual({ path: '/api/sign-in', body: { code: 'one-time-code-from-mainworks-login' } });
     expect(new URL(page.url()).hash).toBe('');
     // GY-2171: the human session lasts until 90 days unused, so it is kept beyond this browser session.
-    expect(await page.evaluate(() => localStorage.getItem('graphyard-token'))).toBe('browser-human');
+    expect(await page.evaluate(() => localStorage.getItem('mainworks-token'))).toBe('browser-human');
 
     await page.getByRole('button', { name: /^Human requests/ }).click();
     await expect(page.getByText('Signed in as')).toContainText('operator · human operator');
@@ -81,7 +81,7 @@ test('a refused answer keeps everything the operator typed: the card clears only
 });
 
 test('a real-world check keeps the photo the person chose: a 1 MiB image posts whole, and an unreadable one holds the answer', async ({ page }) => {
-  const check = { id: '6c1d9f5e-8e9b-4a7f-8b66-1d2e3f4a5b6c', proof: 'human:receipt-prints', criterion: 'AC-1', sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), policyRevision: 1, ask: 'A receipt prints on the shop printer', steps: ['Make this check on commit aaaaaaaaaaaa'], at: '2026-01-01T00:00:00Z', requestedBy: 'graphyard', answer: null };
+  const check = { id: '6c1d9f5e-8e9b-4a7f-8b66-1d2e3f4a5b6c', proof: 'human:receipt-prints', criterion: 'AC-1', sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), policyRevision: 1, ask: 'A receipt prints on the shop printer', steps: ['Make this check on commit aaaaaaaaaaaa'], at: '2026-01-01T00:00:00Z', requestedBy: 'mainworks', answer: null };
   const work = { ...parked, blocker: null, humanRequest: null, humanRequests: [], humanProofs: [check] };
   const posted: any[] = [];
   const humanOnly = openHumanOnly([{ work: work as never }], Date.parse(now));

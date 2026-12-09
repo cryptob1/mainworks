@@ -5,7 +5,7 @@ import { openSignedIn } from './signed-in';
 // plain words: a declined block, a task waiting for a worker, one waiting on another's files and one
 // the master holds. No principal id, resource path or 'Nothing is happening' reaches the page.
 const minute = 60_000, hour = 60 * minute;
-const master = 'graphyard-master-graphyard-operator';
+const master = 'mainworks-master-mainworks-operator';
 const file = 'src/model/board.ts';
 
 function tasks(now: number) {

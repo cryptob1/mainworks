@@ -8,7 +8,7 @@ import { runTrialE2eCases } from '../src/merge-writer/e2e-trial.js';
 // fixture project's node application, which only the scratch delivery fixture declares; this
 // repository binds it to nothing, so the run served it Mainworks's own e2e.serve, whose page never
 // says "Fixture node app". Declaring the app here is no fix: the install's serve pass serves the
-// first node application graphyard.json declares. The trial leaves an unbound fixture case out,
+// first node application mainworks.json declares. The trial leaves an unbound fixture case out,
 // and node-application-preview runs it against the fixture's node app.
 test('unit:e2e-fixture-node-home-pinned — the trial leaves out e2e:fixture-node-home, which this repository binds to no application, instead of running it against e2e.serve; node-application-preview runs it in the fixture project', async () => {
   const worktree = process.cwd(), groups: { target: unknown; proofs: readonly string[] }[] = [], log: string[] = [];

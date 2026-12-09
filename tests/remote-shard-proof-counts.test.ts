@@ -31,7 +31,7 @@ for (const file of readFileSync(at('--files-from'), 'utf8').split('\\n').filter(
   const ran = spawnSync(process.execPath, ['--test', ...reporter, file], { encoding: 'utf8' });
   failed += ran.status === 0 ? 0 : 1;
   process.stdout.write(ran.stdout);
-  appendFileSync(${JSON.stringify(answers)}, JSON.stringify({ file, remote: process.cwd().includes('/.graphyard/runs/') }) + '\\n');
+  appendFileSync(${JSON.stringify(answers)}, JSON.stringify({ file, remote: process.cwd().includes('/.mainworks/runs/') }) + '\\n');
   appendFileSync(at('--durations'), JSON.stringify({ file, passed: ran.status === 0, durationMs: 1 }) + '\\n');
 }
 process.exit(failed ? 1 : 0);
@@ -47,7 +47,7 @@ process.exit(failed ? 1 : 0);
     return defaultChildRun(command, args, { ...options, env: { ...process.env, ...options?.env, PATH: `${hosts.bin}:${process.env.PATH}` } });
   };
   const reading = (name: string, cores: number): HostReading => ({ name, cores, busy: 0, steal: 0, celsius: 60, limit: 92, away: false });
-  await withEnv({ GRAPHYARD_TRIAL_IMAGE: image }, async () => {
+  await withEnv({ MAINWORKS_TRIAL_IMAGE: image }, async () => {
     const result = await runMergeTrial({ root: repository.root, base: await temporaryDirectory('proof-counts-base'), mergeSha: repository.sha, changedFiles: [file], timeoutMs: 200_000, cores: 2, run, retries: 0,
       proofs: [proof], proofFiles: [file], attribute: false, remote: { hosts: ['gy-compute@box'], read: async () => [reading('this-machine', 2), reading('gy-compute@box', 8)] } });
     const lines = (await readFile(answers, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(line => JSON.parse(line) as { file: string; remote: boolean });

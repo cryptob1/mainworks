@@ -16,7 +16,7 @@ import { registryFixture } from './helpers/registry-fixture.js';
 import { hostname } from 'node:os';
 import { workFixture } from './helpers/work-fixture.js';
 
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const coordinatorToken = 'coordinator-token-'.padEnd(40, 'x');
 const workerToken = 'worker-token-'.padEnd(40, 'x');
 const clock = Date.parse('2030-01-01T00:00:00Z');
@@ -29,7 +29,7 @@ function work(key: string, overrides: Partial<Work> = {}): Work {
 const claimed = (key: string, overrides: Partial<Work> = {}) => work(key, { stage: 'build', epoch: 1, lease: { owner: `${key}-worker`, epoch: 1, expiresAt: later }, ...overrides });
 /** A submitted candidate observed to change `files`. */
 const submitted = (key: string, files: string[], sha = 'a'.repeat(40), overrides: Partial<Work> = {}) => {
-  const candidate = { sha, baseSha: 'b'.repeat(40), pr: 7, branch: `graphyard/${key.toLowerCase()}-1`, author: 'worker' };
+  const candidate = { sha, baseSha: 'b'.repeat(40), pr: 7, branch: `mainworks/${key.toLowerCase()}-1`, author: 'worker' };
   return work(key, { stage: 'review', epoch: 1, submission: { epoch: 1, pr: 7 }, candidate, observation: { candidate, files, checks: [], reviews: [] } as any, ...overrides });
 };
 /** A claimed rework whose earlier candidate was observed to change `files`. */

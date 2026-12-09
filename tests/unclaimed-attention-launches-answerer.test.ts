@@ -28,15 +28,15 @@ function refusedItem(): Work {
     actionQueue: { history: [], actions: [{
       id: '7b7ff8d3aa', kind: 'attention', work: 'work-4010', key: 'GY-4010', gate: 'ready', refusal: detail, reason,
       inputs: { kind: 'attention', trigger: 'ready', detail }, binding: `ready:2:${detail}`,
-      requestedBy: 'graphyard', requestedAt: at, state: 'pending', claim: null, attempts: 0,
-      history: [{ at, event: 'requested', requester: 'graphyard', executor: null, result: null, reason }],
+      requestedBy: 'mainworks', requestedAt: at, state: 'pending', claim: null, attempts: 0,
+      history: [{ at, event: 'requested', requester: 'mainworks', executor: null, result: null, reason }],
     }] },
   });
 }
 
 async function fixture(launch: () => Promise<{ agentName: string; pane: string; runtime: string; account: string; session: string }>) {
   const directory = await temporaryDirectory('unclaimed-attention');
-  const config = loopConfig({ credentialFile: join(directory, 'coordinator.token'), cliPath: '/bin/graphyard', hostId: 'test-host', masterAgentName: 'master', run: { masterHeartbeatMinutes: 240 } });
+  const config = loopConfig({ credentialFile: join(directory, 'coordinator.token'), cliPath: '/bin/mainworks', hostId: 'test-host', masterAgentName: 'master', run: { masterHeartbeatMinutes: 240 } });
   const launches: string[] = [], reports: { key: string; event: unknown }[] = [];
   let work = [refusedItem()];
   let now = Date.parse(at);

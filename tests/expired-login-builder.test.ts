@@ -25,7 +25,7 @@ test('integration:expired-login-fails-over — a builder whose login expired han
     assert.equal(stored.capacity?.exhaustions?.find(entry => entry.epoch === 1)?.partialWork?.state, 'committed');
     await writeFile(join(workers.homes.get('next')!, 'release'), '');
     await workers.submitted(work.id, 2);
-    const coordinator = { id: 'graphyard-master', role: 'coordinator' as const };
+    const coordinator = { id: 'mainworks-master', role: 'coordinator' as const };
     await workers.registry.observe(coordinator, { host: workers.hostId, observations: [{ account: 'expired', quota: { loggedIn: true, state: 'available', since: new Date(Date.now() + 1).toISOString() } }] }, randomUUID());
     assert.equal((await workers.registry.snapshot(workers.hostId)).accounts.find(account => account.name === 'expired')!.loggedIn, true);
   } finally { await workers.stop(); }

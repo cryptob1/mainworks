@@ -178,7 +178,7 @@ const answerHumanCommand: CliCommand = {
  * GY-2171: the operator's admin credential this machine's install of ROOT's repository recorded, and
  * the tailnet address `mainworks up` served the dashboard on, if any. The token sits under
  * <install>/tokens/: a local install keeps <install> under the config home with install.json naming
- * the human admin; a self-contained host writes only the tokens, its loop's GRAPHYARD_CONFIG_HOME
+ * the human admin; a self-contained host writes only the tokens, its loop's MAINWORKS_CONFIG_HOME
  * being <install> itself, and the operator is the planned `<install>-operator`. Null when neither is here.
  */
 async function recordedOperator(root: string): Promise<{ token: string; reachableUrl: string | null } | null> {
@@ -228,10 +228,10 @@ export const openCommand: CliCommand = {
     return context.print(opened ? { opened: true, principal: link.principal } : { opened: false, signIn: link.url, principal: link.principal, expiresAt: link.expiresAt, singleUse: true });
   },
 };
-/** With no credential named, the install's recorded operator credential stands in for GRAPHYARD_TOKEN (the request helper reads it on first use). */
+/** With no credential named, the install's recorded operator credential stands in for MAINWORKS_TOKEN (the request helper reads it on first use). */
 export async function asRecordedOperator(root: string) {
   const recorded = setting('TOKEN_FILE') || setting('TOKEN') ? null : await recordedOperator(root);
-  if (recorded) process.env.GRAPHYARD_TOKEN = recorded.token;
+  if (recorded) process.env.MAINWORKS_TOKEN = recorded.token;
   return recorded;
 }
 /** A one-time sign-in link minted with the install's recorded operator credential; `remote` links to the tailnet address when the dashboard is served there. */

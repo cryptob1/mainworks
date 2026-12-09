@@ -9,8 +9,8 @@ import { generatedFilesAssignment, generatedFilesVariable } from '../src/install
 import { applyProposal, scanProposal } from '../src/repository-setup.js';
 import { gitRepo } from './helpers/git-repo.js';
 
-// GY-77 AC-1 / AC-2: the installers derive GRAPHYARD_GENERATED_FILES from the managed
-// repository's generated-file manifest and set it beside GRAPHYARD_PRINCIPALS, and the documented
+// GY-77 AC-1 / AC-2: the installers derive MAINWORKS_GENERATED_FILES from the managed
+// repository's generated-file manifest and set it beside MAINWORKS_PRINCIPALS, and the documented
 // command yields a value the server parses while an unparseable one refuses start-up.
 
 const repository = fileURLToPath(new URL('..', import.meta.url));
@@ -53,9 +53,9 @@ test('unit:generated-files-parse — the server parses exactly the comma-separat
   // The raw manifest JSON an operator once pasted into the variable is refused, not silently
   // accepted, and so is every value that is not a list of exact repository-relative files.
   for (const value of ['{"generated":["docs/README.md"]}', '/docs/README.md', 'docs/*.md', 'docs/../README.md', 'docs\\README.md', 'docs//x.md', 'docs/./x.md', 'docs/x?.md'])
-    assert.throws(() => parseGeneratedFiles(value), /GRAPHYARD_GENERATED_FILES names exact repository-relative files/, value);
-  assert.deepEqual(configuredGeneratedFiles({ GRAPHYARD_GENERATED_FILES: 'docs/a.md,docs/b.md' }), ['docs/a.md', 'docs/b.md']);
-  assert.throws(() => configuredGeneratedFiles({ GRAPHYARD_GENERATED_FILES: '{"generated":[]}' }), /GRAPHYARD_GENERATED_FILES names exact repository-relative files/);
+    assert.throws(() => parseGeneratedFiles(value), /MAINWORKS_GENERATED_FILES names exact repository-relative files/, value);
+  assert.deepEqual(configuredGeneratedFiles({ MAINWORKS_GENERATED_FILES: 'docs/a.md,docs/b.md' }), ['docs/a.md', 'docs/b.md']);
+  assert.throws(() => configuredGeneratedFiles({ MAINWORKS_GENERATED_FILES: '{"generated":[]}' }), /MAINWORKS_GENERATED_FILES names exact repository-relative files/);
 });
 
 test('integration:generated-files-setup — the documented command prints the value the server parses', async () => {
@@ -64,21 +64,21 @@ test('integration:generated-files-setup — the documented command prints the va
   const listed = run(['--list']).trim();
   assert.equal(listed, 'docs/index.md,docs/list.md');
   assert.deepEqual(parseGeneratedFiles(listed), JSON.parse(run(['--manifest'])).generated, 'the --list form and the manifest JSON declare the same files');
-  assert.equal(generatedFilesAssignment(fixture)?.line, 'GRAPHYARD_GENERATED_FILES=docs/index.md,docs/list.md');
+  assert.equal(generatedFilesAssignment(fixture)?.line, 'MAINWORKS_GENERATED_FILES=docs/index.md,docs/list.md');
   // Mainworks's own repository generates no documentation, so its installer sets nothing (GY-3109).
   assert.equal(generatedFilesAssignment(repository), null);
 });
 
 test('integration:generated-files-setup — installers derive the assignment from a repository manifest', async () => {
   const withManifest = await fixtureRepo({ 'scripts/check-docs.mjs': manifestScript });
-  assert.deepEqual(generatedFilesAssignment(withManifest), { variable: generatedFilesVariable, files: ['docs/index.md', 'docs/list.md'], value: 'docs/index.md,docs/list.md', line: 'GRAPHYARD_GENERATED_FILES=docs/index.md,docs/list.md' });
+  assert.deepEqual(generatedFilesAssignment(withManifest), { variable: generatedFilesVariable, files: ['docs/index.md', 'docs/list.md'], value: 'docs/index.md,docs/list.md', line: 'MAINWORKS_GENERATED_FILES=docs/index.md,docs/list.md' });
   const without = await fixtureRepo();
   assert.equal(generatedFilesAssignment(without), null);
   // A manifest that fails, or prints a value the server would refuse, is named loudly.
   const failing = await fixtureRepo({ 'scripts/check-docs.mjs': 'process.exit(3)\n' });
   assert.throws(() => generatedFilesAssignment(failing), /generated-file manifest failed/);
   const lying = await fixtureRepo({ 'scripts/check-docs.mjs': 'console.log("/abs,x/**");\n' });
-  assert.throws(() => generatedFilesAssignment(lying), /GRAPHYARD_GENERATED_FILES names exact repository-relative files/);
+  assert.throws(() => generatedFilesAssignment(lying), /MAINWORKS_GENERATED_FILES names exact repository-relative files/);
   const jsonOnly = await fixtureRepo({ 'scripts/check-docs.mjs': 'if (process.argv.includes("--manifest")) console.log(JSON.stringify({ generated: ["docs/a.md"], regenerate: "node scripts/check-docs.mjs --write" })); else process.exit(1);\n' });
   assert.equal(generatedFilesAssignment(jsonOnly)?.value, 'docs/a.md', 'a script that predates --list is read through its manifest JSON');
   // A script that predates --list ignores the flag and still exits 0 with prose on stdout, so
@@ -100,14 +100,14 @@ test('integration:generated-files-setup — installers derive the assignment fro
 });
 
 test('integration:generated-files-setup — init --scan --apply reports the derived line and leaves provisioning to install', async () => {
-  const dependencies = { url: 'https://graphyard.example', now: () => new Date('2030-01-01T00:00:00Z') };
+  const dependencies = { url: 'https://mainworks.example', now: () => new Date('2030-01-01T00:00:00Z') };
   const declared = await fixtureRepo({ ...ordersApi, 'scripts/check-docs.mjs': manifestScript });
-  const proposal = await scanProposal(declared, { url: 'https://graphyard.example', runtimes: [] });
+  const proposal = await scanProposal(declared, { url: 'https://mainworks.example', runtimes: [] });
   const result = await applyProposal(declared, proposal, dependencies);
-  assert.equal(result.generatedFiles, 'GRAPHYARD_GENERATED_FILES=docs/index.md,docs/list.md');
+  assert.equal(result.generatedFiles, 'MAINWORKS_GENERATED_FILES=docs/index.md,docs/list.md');
   assert.match(result.next, /Run mainworks install --apply/);
   const undeclared = await fixtureRepo(ordersApi);
-  const undeclaredProposal = await scanProposal(undeclared, { url: 'https://graphyard.example', runtimes: [] });
+  const undeclaredProposal = await scanProposal(undeclared, { url: 'https://mainworks.example', runtimes: [] });
   const undeclaredResult = await applyProposal(undeclared, undeclaredProposal, dependencies);
   assert.equal(undeclaredResult.generatedFiles, null);
   assert.match(undeclaredResult.next, /Run mainworks install --apply/);
@@ -116,10 +116,10 @@ test('integration:generated-files-setup — init --scan --apply reports the deri
 test('integration:generated-files-setup — the server refuses an unparseable value at start-up and reports the deployed one', async () => {
   const child = spawnSync(process.execPath, ['--import', 'tsx', 'src/server.ts'], {
     cwd: repository, encoding: 'utf8', timeout: 60_000,
-    env: { ...process.env, GRAPHYARD_GENERATED_FILES: '{"generated":["docs/README.md"]}' },
+    env: { ...process.env, MAINWORKS_GENERATED_FILES: '{"generated":["docs/README.md"]}' },
   });
   assert.notEqual(child.status, 0, 'start-up refuses an unparseable declaration');
-  assert.match(`${child.stderr}`, /GRAPHYARD_GENERATED_FILES names exact repository-relative files/);
+  assert.match(`${child.stderr}`, /MAINWORKS_GENERATED_FILES names exact repository-relative files/);
   // The process entry augments the deployed-variables record the status route reports with the
   // configured value, and parses the declaration before anything else starts.
   const main = await readFile(new URL('../src/server/main.ts', import.meta.url), 'utf8');

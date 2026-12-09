@@ -38,7 +38,7 @@ const commitFile = async (cwd: string, name: string, content: string) => {
 useTestStore('live-station-window', { repository, credentials: [{ ...admin, token: adminToken }, { id: 'master', role: 'coordinator', token: coordinatorToken }] }, async ctx => {
   ({ root: repoRoot } = await gitRepo({ label: 'live-station-window-repo' }));
   await commitFile(repoRoot, 'base.txt', 'base\n');
-  restoreEnv = patchEnv({ GRAPHYARD_REPOSITORY_ROOT: repoRoot });
+  restoreEnv = patchEnv({ MAINWORKS_REPOSITORY_ROOT: repoRoot });
   ({ store, url } = ctx);
 });
 
@@ -63,7 +63,7 @@ async function seedMerged(title: string, mergeSha: string, mergedMinutesAgo: num
 
 async function report() {
   const directory = await temporaryDirectory('live-station-window-cfg');
-  const config = loopConfig({ url, repository, credentialFile: join(directory, 'coordinator.token'), cliPath: '/bin/graphyard', hostId: 'test-host', masterAgentName: 'master', run: { masterHeartbeatMinutes: 240 } });
+  const config = loopConfig({ url, repository, credentialFile: join(directory, 'coordinator.token'), cliPath: '/bin/mainworks', hostId: 'test-host', masterAgentName: 'master', run: { masterHeartbeatMinutes: 240 } });
   return masterStatusReport(repoRoot, config, masterApi, async (command, args) => isHerdrCommand(command) ? (herdrSubcommand(args)[1] === 'list' ? JSON.stringify({ agents: [] }) : '') : `${git(repoRoot, 'rev-parse', 'HEAD')}\n`);
 }
 
@@ -75,7 +75,7 @@ test('integration:live-station-window — each window counts only its own merges
   await seedMerged('Week-old merge', old, 5 * 1440);
   // A merge 60 min ago that went live 40 min ago (20 min).
   const fresh = await seedMerged('Fresh merge', recent, 60);
-  const stateDir = join(repoRoot, '.graphyard');
+  const stateDir = join(repoRoot, '.mainworks');
   await mkdir(stateDir, { recursive: true });
   await writeFile(join(stateDir, 'deploy-history.jsonl'), [
     JSON.stringify({ commit: base, at: ago(6 * 1440), repository }),

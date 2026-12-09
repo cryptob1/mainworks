@@ -26,7 +26,7 @@ let store: Store, engine: Engine, url: string;
 const call = (credential: string, path: string, body: unknown) => api(url, credential, path, { method: 'POST', body });
 const reload = async (id: string) => (await store.list()).find(item => item.id === id)!;
 const interrupted = (epoch: number, endsBlocker: boolean) => ({ event: 'exhausted', cause: 'interrupted', role: 'worker', epoch, profile: 'alpha', account: null, runtime: 'claude',
-  reason: `attempt ${epoch} blocked again after its blocker was cleared`, resetsAt: null, partialWork: { state: 'committed', commit: 'a'.repeat(40), branch: 'graphyard/x', detail: 'kept' }, ...(endsBlocker ? { endsBlocker: true } : {}) });
+  reason: `attempt ${epoch} blocked again after its blocker was cleared`, resetsAt: null, partialWork: { state: 'committed', commit: 'a'.repeat(40), branch: 'mainworks/x', detail: 'kept' }, ...(endsBlocker ? { endsBlocker: true } : {}) });
 
 async function blockedAttempt(title: string) {
   let work = (await call(master.token, 'work', { why: 'w', simplest: 's', title, type: 'chore', criteria: [{ id: 'AC-1', text: 'Works', proofs: ['unit:works', 'e2e:fixture'] }], reason: 'Operator goal: reblocked attempts end' })).body as Work;

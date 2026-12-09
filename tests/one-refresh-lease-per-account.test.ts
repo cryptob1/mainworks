@@ -409,11 +409,11 @@ test(`${proof} — AC-3: upgrading an existing fixture install starts its login 
   await writeFile(join(existingLoginDir, '.credentials.json'), JSON.stringify(existingLogin), { mode: 0o600 });
 
   const repo = await gitRepo({ label: 'gy-5056-ac3-repo', files: { 'README.md': 'hello\n' } });
-  const cli = join(dir, 'bin', 'graphyard.mjs');
+  const cli = join(dir, 'bin', 'mainworks.mjs');
   await mkdir(join(dir, 'bin'), { recursive: true });
   await writeFile(cli, '#!/usr/bin/env node\n', { mode: 0o755 });
-  await mkdir(join(repo.root, '.graphyard'), { recursive: true, mode: 0o700 });
-  await writeFile(join(repo.root, '.graphyard', 'master.json'), JSON.stringify({
+  await mkdir(join(repo.root, '.mainworks'), { recursive: true, mode: 0o700 });
+  await writeFile(join(repo.root, '.mainworks', 'master.json'), JSON.stringify({
     version: 1, url: 'http://127.0.0.1:1', hostId: 'upgraded-lead', masterAgentName: 'master-a',
     repository: 'owner/fixture-repo', baseBranch: 'main', credentialFile: join(dir, 'master.token'),
     cliPath: cli, workers: [], reviewers: [], producers: [], run: { intervalSeconds: 20, producerTimeoutMinutes: 120 },
@@ -421,8 +421,8 @@ test(`${proof} — AC-3: upgrading an existing fixture install starts its login 
 
   // Pre-upgrade fixture: loop unit and deploy unit exist, but NO mainworks-login-home.service and NO login-home.token.
   const loopInput = { root: repo.root, cliPath: cli, repository: 'owner/fixture-repo', intervalSeconds: 20 };
-  await writeFile(join(unitDir, 'graphyard-master.service'), loopUnitText(loopInput), { mode: 0o644 });
-  await writeFile(join(unitDir, 'graphyard-deploy.service'), deployUnitText(loopInput), { mode: 0o644 });
+  await writeFile(join(unitDir, 'mainworks-master.service'), loopUnitText(loopInput), { mode: 0o644 });
+  await writeFile(join(unitDir, 'mainworks-deploy.service'), deployUnitText(loopInput), { mode: 0o644 });
   assert.equal(existsSync(join(unitDir, 'mainworks-login-home.service')), false);
   assert.equal(existsSync(defaultLoginHomeTokenFile(fixtureHome)), false);
 
@@ -555,7 +555,7 @@ await new Promise(resolve => process.stdin.once('end', resolve));
   await writeFile(join(binDir, 'claude'), `#!/bin/sh\nexec '${process.execPath}' '${fakeClaudeScript}' "$@"\n`, { mode: 0o755 });
   await writeFile(join(binDir, 'bwrap'), '#!/bin/sh\nwhile [ "$#" -gt 0 ]; do if [ "$1" = "--" ]; then shift; exec "$@"; fi; shift; done\nexit 1\n', { mode: 0o755 });
 
-  const cliPath = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+  const cliPath = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
   const coordDir = await temporaryDirectory('coord', dir);
   const coordToken = join(coordDir, 'coordinator.token');
   await writeFile(coordToken, 't'.repeat(40), { mode: 0o600 });
@@ -576,8 +576,8 @@ await new Promise(resolve => process.stdin.once('end', resolve));
     producers: [producerProfile],
     run: { launchStartSeconds: 15, leadSandbox: 'off' },
   });
-  await mkdir(join(root, '.graphyard'), { recursive: true, mode: 0o700 });
-  await writeFile(join(root, '.graphyard', 'master.json'), JSON.stringify(config), { mode: 0o600 });
+  await mkdir(join(root, '.mainworks'), { recursive: true, mode: 0o700 });
+  await writeFile(join(root, '.mainworks', 'master.json'), JSON.stringify(config), { mode: 0o600 });
 
   const claudeRuntime = proposedRuntimes.find(entry => entry.name === 'claude')!;
   const account = { name: 'claude-shared', runtime: 'claude', model: 'test', credential: { host: 'lead-host', home: accountHome }, enabled: true, maxSessions: null, quota: { ...unobservedQuota } };

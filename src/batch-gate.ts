@@ -1,6 +1,6 @@
 // Concern: the batch gate on main (GY-3119). Merged work is verified together, one batch at a time,
 // in the private trial container before anything serves it. Passing commits are recorded in
-// .graphyard/main-gate.json; failing checks are re-run once (passes file flakes; open flaky items
+// .mainworks/main-gate.json; failing checks are re-run once (passes file flakes; open flaky items
 // exempt without rerun, and spare smoke its rerun, GY-4950), every failing check is probed on the verified
 // commit (GY-5071: core and bound cases too — a fail there is a known-red / base break that never holds
 // Builders), and tip-only confirmed failures bisect by halving prefixes and revert the culprit
@@ -88,7 +88,7 @@ type OwnedLanding = ServeLanding & { item: Work };
 
 /** GY-3840: a release check's items and the test files it caught failing (that failed again and pass on the verified commit). */
 export interface ReleaseSweep { at: string; /** The batch tip the check ran on. */ tip?: string; items: string[]; failed: string[] }
-/** The gate's persisted state in `.graphyard/main-gate.json`. */
+/** The gate's persisted state in `.mainworks/main-gate.json`. */
 export interface GateRecord {
   repository: string | null;
   verified: string | null;
@@ -295,7 +295,8 @@ export function gateOutcomeReason(outcome: GateOutcome): string | null {
   return 'reason' in outcome ? outcome.reason : null;
 }
 
-function gatedCases(flight: GateRecord['inFlight']): Record<string, 'pass' | 'fail'> | null {
+/** The cases of a flight in progress as its outcome will record them: the first run's verdict, each re-run's where it answered; null before the first run settled. */
+export function gatedCases(flight: GateRecord['inFlight']): Record<string, 'pass' | 'fail'> | null {
   const first = flight?.checks && flight.results?.[stepKey(flight.tip, flight.checks)];
   if (!first) return null;
   const failed = first.length ? flight!.results![rerunKey(flight!.tip, first, flight!.checks!)] ?? first : [];

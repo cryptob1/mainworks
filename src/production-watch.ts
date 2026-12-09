@@ -80,7 +80,7 @@ export function productionProvider(env: Record<string, string | undefined> = pro
 
 /** The startup log's account of where production observation comes from. */
 export function observationLine(provider: DeploymentProvider | null, build: Pick<BuildIdentity, 'commit'>) {
-  return `production observation ${provider ? `via ${provider.description}` : build.commit ? 'from the build identity only' : 'unavailable: set GRAPHYARD_BUILD_SHA or RAILWAY_GIT_COMMIT_SHA'}`;
+  return `production observation ${provider ? `via ${provider.description}` : build.commit ? 'from the build identity only' : 'unavailable: set MAINWORKS_BUILD_SHA or RAILWAY_GIT_COMMIT_SHA'}`;
 }
 
 export interface ProductionIncident {
@@ -198,7 +198,7 @@ export class ProductionWatch {
     // flight, and the build stands in only when it names nothing.
     report.serving = live ?? newestSuccess?.commit ?? this.options.build.commit;
     report.servingSource = live ? 'endpoint' : newestSuccess?.commit ? 'provider' : this.options.build.commit ? 'build' : null;
-    if (!report.serving) report.aheadError = 'Production commit is unknown: no provider deployment list is configured and the build reports no commit (set GRAPHYARD_BUILD_SHA or RAILWAY_GIT_COMMIT_SHA)';
+    if (!report.serving) report.aheadError = 'Production commit is unknown: no provider deployment list is configured and the build reports no commit (set MAINWORKS_BUILD_SHA or RAILWAY_GIT_COMMIT_SHA)';
     else report.aheadError = 'Branch lag is not computed: GitHub comparisons are gone';
 
     report.deployed = []; report.pending = [];
@@ -230,7 +230,7 @@ export class ProductionWatch {
   private async containment(item: Work, mergeSha: string, serving: string | null, at: string): Promise<boolean | null> {
     if (this.deployedIn.has(item.id)) return true;
     if (!serving || mergeSha !== serving) return null;
-    await this.store.pool.query('INSERT INTO events(work_id,actor,kind,payload) VALUES($1,$2,$3,$4)', [item.id, 'graphyard', CONTAINED_EVENT, JSON.stringify({ key: item.key, mergeSha, serving, at })]);
+    await this.store.pool.query('INSERT INTO events(work_id,actor,kind,payload) VALUES($1,$2,$3,$4)', [item.id, 'mainworks', CONTAINED_EVENT, JSON.stringify({ key: item.key, mergeSha, serving, at })]);
     this.deployedIn.set(item.id, serving);
     return true;
   }
@@ -241,7 +241,7 @@ export class ProductionWatch {
     if (open && open.status === status && open.reason === reason) return;
     const incident: ProductionIncident = { id: randomUUID(), workId: item.id, key: item.key, mergeSha: item.delivery!.mergeSha, status, provider: this.options.provider?.name ?? null, deploymentId, serving: report.serving, reason, since: open?.since ?? at, at };
     this.incidents.set(item.id, incident);
-    await this.store.pool.query('INSERT INTO events(work_id,actor,kind,payload) VALUES($1,$2,$3,$4)', [item.id, 'graphyard', INCIDENT_EVENT, JSON.stringify({ incident, at })]);
+    await this.store.pool.query('INSERT INTO events(work_id,actor,kind,payload) VALUES($1,$2,$3,$4)', [item.id, 'mainworks', INCIDENT_EVENT, JSON.stringify({ incident, at })]);
   }
   private async recover(item: Work, report: ProductionReport, at: string) {
     const open = this.incidents.get(item.id);
@@ -249,7 +249,7 @@ export class ProductionWatch {
     this.incidents.delete(item.id);
     // What verified the delivery: the served build identity (/healthz commit) when it decided, the provider's list or an endpoint observation otherwise.
     const verifiedBy = report.servingSource === 'build' ? 'served-identity' : report.servingSource;
-    await this.store.pool.query('INSERT INTO events(work_id,actor,kind,payload) VALUES($1,$2,$3,$4)', [item.id, 'graphyard', RECOVERY_EVENT, JSON.stringify({ incidentId: open.id, key: item.key, mergeSha: open.mergeSha, serving: report.serving, verifiedBy, since: open.since, at })]);
+    await this.store.pool.query('INSERT INTO events(work_id,actor,kind,payload) VALUES($1,$2,$3,$4)', [item.id, 'mainworks', RECOVERY_EVENT, JSON.stringify({ incidentId: open.id, key: item.key, mergeSha: open.mergeSha, serving: report.serving, verifiedBy, since: open.since, at })]);
   }
   /** What the provider's list reported on the other side of a failed deployment. */
   private providerSaid(newestSuccess: ProviderDeployment | undefined, latest: ProviderDeployment | null) {

@@ -54,7 +54,7 @@ useTestStore('timed-hold-lifts', { leaseSeconds: 300, repository }, async ctx =>
   await mkdir(secrets, { recursive: true }); await writeFile(credentialFile, agentToken); await chmod(credentialFile, 0o600);
   const profile = { name: 'one', principal: builder.id, agentName: 'agent-one', mode: 'launch', kind: 'claude', credentialFile: '/srv/one.token', agentArgs: [], approvals: 'auto', environment: {} } as WorkerProfile;
   ({ url, close } = await listen(server(engine, credentials)));
-  config = loopConfig({ url, credentialFile: '/outside/c.token', cliPath: '/outside/graphyard.mjs', repository, hostId: 'h', masterAgentName: 'm', autoMerge: true, mergeMethod: 'merge',
+  config = loopConfig({ url, credentialFile: '/outside/c.token', cliPath: '/outside/mainworks.mjs', repository, hostId: 'h', masterAgentName: 'm', autoMerge: true, mergeMethod: 'merge',
     operatorAgent: { id: loopId, credentialFile }, workers: [profile] });
   await call(token(operator.id), 'POST', 'operator-agents', { id: loopId, displayName: 'Loop', capabilities: [], scope: { repositories: [repository], workItems: ['*'] }, token: agentToken, reason: 'the loop applies its decisions' });
 });

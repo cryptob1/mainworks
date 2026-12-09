@@ -21,15 +21,15 @@ import { withEnv } from './helpers/env.js';
  * unit:supervised-no-identity-collapse and unit:supervised-master-prompt.
  */
 
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const SERVER = 'http://127.0.0.1:4310';
 const OPERATOR = 'octo-operator';
 const GH_TOKEN = `gho_${'g'.repeat(36)}`;
 
-const baseConfig = (extra: Partial<MasterConfig> = {}): MasterConfig => ({ version: 1, url: SERVER, credentialFile: '/outside/master.token', cliPath: launcher, repository: 'acme/shop', baseBranch: 'main', githubAppId: 1234, hostId: 'machine-a', masterAgentName: 'graphyard-master-shop', workers: [], reviewers: [], producers: [],
+const baseConfig = (extra: Partial<MasterConfig> = {}): MasterConfig => ({ version: 1, url: SERVER, credentialFile: '/outside/master.token', cliPath: launcher, repository: 'acme/shop', baseBranch: 'main', githubAppId: 1234, hostId: 'machine-a', masterAgentName: 'mainworks-master-shop', workers: [], reviewers: [], producers: [],
   run: { intervalSeconds: 20, producerTimeoutMinutes: 120 } as MasterConfig['run'], ...extra });
 const identities = {
-  operatorAgent: { id: 'graphyard-master-shop-operator', credentialFile: '/outside/operator.token' },
+  operatorAgent: { id: 'mainworks-master-shop-operator', credentialFile: '/outside/operator.token' },
 } as unknown as Pick<MasterConfig, 'operatorAgent'>;
 
 /** A local control plane: no App, a worker and a reviewing account; the loop starts on restart. */
@@ -64,8 +64,8 @@ const localRequest = async (): Promise<UpRequest> => (await import('../src/up.js
 /** A private master.json, as master init writes it, in a fresh checkout. */
 async function storedConfig(label: string, extra: Partial<MasterConfig> = {}) {
   const { root } = await gitRepo({ label }), outside = await temporaryDirectory(`${label}-credentials`);
-  await mkdir(join(root, '.graphyard'), { recursive: true });
-  const file = join(root, '.graphyard', 'master.json');
+  await mkdir(join(root, '.mainworks'), { recursive: true });
+  const file = join(root, '.mainworks', 'master.json');
   await writeFile(join(outside, 'master.token'), 'm'.repeat(40), { mode: 0o600 });
   await writeFile(file, JSON.stringify(baseConfig({ credentialFile: join(outside, 'master.token'), ...extra })), { mode: 0o600 });
   return { root, file };
@@ -97,9 +97,9 @@ test('unit:supervised-setup-skips-autonomy — supervision defaults to autonomou
   assert.equal(loopSupervision('supervised'), 'supervised'); assert.equal(loopSupervision('autonomous'), 'autonomous');
   assert.equal(loopSupervision(undefined), null); assert.equal(loopSupervision('unattended'), null);
   const registry = new LoopRegistry(), seen = new Date('2026-10-08T00:00:00.000Z');
-  registry.observe({ principal: 'graphyard-master', intervalSeconds: 20, supervision: loopSupervision('supervised') }, seen);
+  registry.observe({ principal: 'mainworks-master', intervalSeconds: 20, supervision: loopSupervision('supervised') }, seen);
   assert.equal(registry.live(seen)?.supervision, 'supervised');
-  registry.observe({ principal: 'graphyard-master', intervalSeconds: 20, supervision: loopSupervision(undefined) }, seen);
+  registry.observe({ principal: 'mainworks-master', intervalSeconds: 20, supervision: loopSupervision(undefined) }, seen);
   assert.equal(registry.live(seen)?.supervision, undefined, 'an older loop that names none is not read as supervised');
   const dashboard = { ...bare!, setup: { ...bare!.setup, supervision: 'supervised' } };
   assert.deepEqual(setupChecklist(dashboard).map(item => item.id), supervisedIds, 'the status\'s supervision changes no step');
@@ -138,8 +138,8 @@ test('unit:supervised-setup-skips-autonomy — supervision defaults to autonomou
 
 const sha = (label: string) => label.padEnd(40, '0').slice(0, 40);
 const H = sha('a1'), B = sha('b1');
-function work(reviews: Observation['reviews'], author = 'graphyard-worker[bot]'): Work {
-  const at = '2026-10-08T00:00:00.000Z', candidate = { sha: H, baseSha: B, pr: 7, branch: 'graphyard/gy-7-1', author };
+function work(reviews: Observation['reviews'], author = 'mainworks-worker[bot]'): Work {
+  const at = '2026-10-08T00:00:00.000Z', candidate = { sha: H, baseSha: B, pr: 7, branch: 'mainworks/gy-7-1', author };
   const observation: Observation = { candidate, checks: [{ name: 'test', result: 'success', appId: 15368 }, { name: 'typecheck', result: 'success', appId: 15368 }], reviews, merged: false, mergeSha: null, mergeable: true, protected: true,
     files: ['src/app.ts'], scopeFiles: [], at, prState: 'open', draft: false, baseTip: B, baseTree: sha('7b'), baseTipContained: true } as Observation;
   return workFixture({ id: 'work-7', key: 'GY-7', title: 'A supervised change', priority: 0, criteria: [{ id: 'AC-1', text: 'Works', proofs: ['manual:works'] }],

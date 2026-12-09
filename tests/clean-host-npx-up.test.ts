@@ -1,4 +1,6 @@
+import { legacyName } from '../bin/legacy-names.mjs';
 import { test, after } from 'node:test';
+import { mainworksUpstreamUrl } from '../src/release.js';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, symlinkSync } from 'node:fs';
@@ -14,7 +16,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { git, gitRepo } from './helpers/git-repo.js';
 import { upSteps } from '../src/up.js';
 
-// GY-3214: a host that holds no Mainworks checkout goes from `npx @cryptob1/graphyard up` to a working
+// GY-3214: a host that holds no Mainworks checkout goes from `npx @cryptob1/mainworks up` to a working
 // install. The npm registry and the image registry are local ones standing in for npm and GHCR,
 // Mainworks's upstream is a local repository Git is pointed at, and docker, gh and the dependency
 // install are stand-ins on PATH (a trial has no Docker daemon, GitHub or network); everything
@@ -65,7 +67,7 @@ async function imageRegistry() {
       const tagged = () => args.flatMap((arg, index) => args[index - 1] === '--tag' ? [arg] : []);
       const fail = (text: string) => response.writeHead(400).end(`${text}\n`);
       if (args[0] === 'build' || words.startsWith('buildx build')) {
-        const stamp = args.find(arg => arg.startsWith('GRAPHYARD_BUILD_SHA='))?.slice(20) ?? 'unstamped';
+        const stamp = args.find(arg => arg.startsWith('MAINWORKS_BUILD_SHA='))?.slice(20) ?? 'unstamped';
         for (const tag of tagged()) {
           localImages[tag] = stamp;
           if (args.includes('--push')) tags.set(manifestKey(tag), stamp);
@@ -162,7 +164,7 @@ const env = Object.fromEntries(rawEnv.split('\\n').filter(Boolean).map(line => [
 const log = openSync(join(project, 'server.log'), 'a');
 const port = /127\\.0\\.0\\.1:(\\d+):4310/.exec(bundle)[1];
 const server = spawn(process.execPath, ['dist/server.mjs'], { cwd: ${JSON.stringify(tree)}, detached: true, stdio: ['ignore', log, log],
-  env: { PATH: process.env.PATH, ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}), ...env, HOST: '127.0.0.1', PORT: port, DATABASE_URL: readFileSync(${JSON.stringify(join(directory, 'database-url'))}, 'utf8').trim(), GRAPHYARD_REPOSITORY_ROOT: /"([^"]+):\\/repo"/.exec(bundle)[1], GRAPHYARD_BUILD_SHA: images[image] } });
+  env: { PATH: process.env.PATH, ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}), ...env, HOST: '127.0.0.1', PORT: port, DATABASE_URL: readFileSync(${JSON.stringify(join(directory, 'database-url'))}, 'utf8').trim(), MAINWORKS_REPOSITORY_ROOT: /"([^"]+):\\/repo"/.exec(bundle)[1], MAINWORKS_BUILD_SHA: images[image] } });
 writeFileSync(pid, String(server.pid));
 writeFileSync(sig, desired);
 server.unref();
@@ -215,7 +217,7 @@ function run(command: string, args: string[], options: { cwd: string; env: NodeJ
   });
 }
 
-test('e2e:clean-host-npx-up — a fresh account runs npx @cryptob1/graphyard up against a published commit and gets a served control plane from a Git release tree and pulled images', { timeout: 900_000 }, async () => {
+test('e2e:clean-host-npx-up — a fresh account runs npx @cryptob1/mainworks up against a published commit and gets a served control plane from a Git release tree and pulled images', { timeout: 900_000 }, async () => {
   // Start Postgres database creation immediately so it overlaps upstream git setup and npm/image publish.
   const dbReady = databaseUrl('npx_up');
   // Beside the checkout, not under the temporary directory: setup refuses a repository checked out where a reboot removes it.
@@ -274,15 +276,15 @@ test('e2e:clean-host-npx-up — a fresh account runs npx @cryptob1/graphyard up 
 
   // Actions and this offline proof build and invoke the exact same publisher entry point.
   const tools = await standIns(stubs, origin, upstream, images.url);
-  const published = { npm_config_registry: npm.url, npm_config_update_notifier: 'false', npm_config_audit: 'false', npm_config_fund: 'false', GRAPHYARD_IMAGE_REGISTRY: `${images.host}/cryptob1` };
+  const published = { npm_config_registry: npm.url, npm_config_update_notifier: 'false', npm_config_audit: 'false', npm_config_fund: 'false', MAINWORKS_IMAGE_REGISTRY: `${images.host}/cryptob1` };
   if (!publisherFresh()) execFileSync(process.execPath, ['scripts/build-publisher.mjs'], { cwd: source });
   const publishing = run(process.execPath, [join(source, 'scripts/publish-verified.mjs')], { cwd: upstream,
-    env: { ...process.env, ...published, GRAPHYARD_PUBLISH_COMMIT: commit, NPM_TOKEN: 'stand-in', GITHUB_TOKEN: 'stand-in', PATH: tools.path } });
+    env: { ...process.env, ...published, MAINWORKS_PUBLISH_COMMIT: commit, NPM_TOKEN: 'stand-in', GITHUB_TOKEN: 'stand-in', PATH: tools.path } });
 
   // A fresh account: an empty home, Git pointed at the local upstream, and a scratch repository. Prepare while publish runs.
   const clock = join(base, 'up-clock.cjs');
   const accountReady = (async () => {
-    await writeFile(join(home, '.gitconfig'), `[url "${upstream}"]\n\tinsteadOf = https://github.com/cryptob1/graphyard\n[user]\n\tname = Fresh\n\temail = fresh@example.com\n`);
+    await writeFile(join(home, '.gitconfig'), `[url "${upstream}"]\n\tinsteadOf = ${mainworksUpstreamUrl}\n[user]\n\tname = Fresh\n\temail = fresh@example.com\n`);
     git(base, 'init', '-q', '--bare', '-b', 'main', origin);
     await gitRepo({ root: repository, message: 'first', files: { 'package.json': JSON.stringify({ name: 'scratch', scripts: { test: 'node --eval 0' } }) } });
     git(repository, 'push', '-q', origin, 'main'); git(repository, 'remote', 'add', 'origin', 'git@github.com:owner/scratch.git');
@@ -302,13 +304,13 @@ test('e2e:clean-host-npx-up — a fresh account runs npx @cryptob1/graphyard up 
   const [publication] = await Promise.all([publishing, built, accountReady, dbReady.then(url => writeFile(join(stubs, 'database-url'), url))]);
   assert.equal(publication.code, 0, publication.stderr);
   const outcome = JSON.parse(publication.stdout.trim());
-  assert.deepEqual([...images.tags.keys()].sort(), [`cryptob1/graphyard-trial:${commit}`, 'cryptob1/graphyard-trial:verified', `cryptob1/graphyard:${commit}`, 'cryptob1/graphyard:verified']);
-  assert.equal(npm.packages.get('@cryptob1/graphyard')['dist-tags'].latest, outcome.version);
+  assert.deepEqual([...images.tags.keys()].sort(), [`cryptob1/mainworks-trial:${commit}`, 'cryptob1/mainworks-trial:verified', `cryptob1/mainworks:${commit}`, 'cryptob1/mainworks:verified']);
+  assert.equal(npm.packages.get('@cryptob1/mainworks')['dist-tags'].latest, outcome.version);
 
   const tmpDir = process.env.TMPDIR ?? '/tmp';
   const env = { HOME: home, PATH: tools.path, LANG: 'C.UTF-8', TMPDIR: tmpDir, NODE_COMPILE_CACHE: join(base, 'compile-cache'), NODE_OPTIONS: `--require=${JSON.stringify(clock)}`, ...published };
 
-  const mainworks = (...args: string[]) => run('npx', ['--yes', '@cryptob1/graphyard', ...args], { cwd: repository, env });
+  const mainworks = (...args: string[]) => run('npx', ['--yes', '@cryptob1/mainworks', ...args], { cwd: repository, env });
   after(() => { for (const pid of [join(home, '.config', 'mainworks', 'owner-scratch', 'compose', 'server.pid')]) { try { process.kill(Number(readFileSync(pid, 'utf8'))); } catch { /* never started */ } } });
 
   // The README's one command, with the agent flags a session without a terminal passes.
@@ -323,17 +325,17 @@ test('e2e:clean-host-npx-up — a fresh account runs npx @cryptob1/graphyard up 
   // The code it runs is a Git clone of the upstream at the published commit, under the install — so the loop, upgrade and the deploy watch move it with Git.
   const release = join(home, '.config', 'mainworks', 'owner-scratch', 'deploy', 'build', '.mainworks', 'cli-releases', commit);
   assert.deepEqual(readdirSync(dirname(release)), [commit]);
-  assert.equal(existsSync(join(dirname(dirname(release)), '..', '.graphyard')), false, 'a fresh install is laid out under the Mainworks names, with nothing for its first up to migrate');
+  assert.equal(existsSync(join(dirname(dirname(release)), '..', `.${legacyName}`)), false, 'a fresh install is laid out under the Mainworks names, with nothing for its first up to migrate');
   assert.equal(git(release, 'rev-parse', 'HEAD'), commit);
-  assert.equal(git(release, 'config', '--get', 'remote.origin.url'), 'https://github.com/cryptob1/graphyard');
+  assert.equal(git(release, 'config', '--get', 'remote.origin.url'), mainworksUpstreamUrl);
   assert.equal(JSON.parse(readFileSync(join(repository, '.mainworks', 'master.json'), 'utf8')).cliPath, join(release, 'bin', 'mainworks.mjs'), 'the loop is recorded to run from the release tree, not from the npm cache');
 
   // Both images were pulled by that commit from the registry; nothing was built on this host.
-  assert.ok(images.pulls.includes(`cryptob1/graphyard:${commit}`) && images.pulls.includes(`cryptob1/graphyard-trial:${commit}`), images.pulls.join(', '));
+  assert.ok(images.pulls.includes(`cryptob1/mainworks:${commit}`) && images.pulls.includes(`cryptob1/mainworks-trial:${commit}`), images.pulls.join(', '));
   const installing = tools.log('docker').slice(tools.log('docker').findIndex(line => line.startsWith('image pull ')));
   assert.deepEqual(installing.filter(line => /^(build|buildx) /.test(line)), [], 'the install builds no image');
   assert.equal(images.localImages['mainworks-local:owner-scratch'], commit, 'the control plane runs the pulled image');
-  assert.equal(readFileSync(join(release, '.graphyard', 'trial-image'), 'utf8').trim(), `${images.host}/cryptob1/graphyard-trial:${commit}`, 'merge trials run the pulled trial image');
+  assert.equal(readFileSync(join(release, '.mainworks', 'trial-image'), 'utf8').trim(), `${images.host}/cryptob1/mainworks-trial:${commit}`, 'merge trials run the pulled trial image');
 
   // The dashboard is served by the published commit, and the README's next commands work the same way. None writes, so they run together.
   const server = new URL(result.setupUrl).origin;
@@ -349,9 +351,9 @@ test('e2e:clean-host-npx-up — a fresh account runs npx @cryptob1/graphyard up 
   assert.equal(dashboard.status, 200);
   const page = await dashboard.text();
   assert.match(page, /<title>[^<]*Mainworks/);
-  assert.doesNotMatch(page, /<title>[^<]*Graphyard/i);
+  assert.doesNotMatch(page, new RegExp('<title>[^<]*' + legacyName, 'i'));
 
-  // Setup filed the onboarding change as the install's first work item, and a later `npx @cryptob1/graphyard` runs the installed release.
+  // Setup filed the onboarding change as the install's first work item, and a later `npx @cryptob1/mainworks` runs the installed release.
   const onboarding = events.find(event => event.step === 'onboarding' && event.state === 'done');
   assert.match(onboarding.detail, /filed as GY-1 for the loop to review and merge/);
 

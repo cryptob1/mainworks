@@ -18,7 +18,7 @@ test('unit:e2e-backup-rotation-keeps-newest-two-pinned — an E2E runner whose c
   const root = join(base, 'repo');
   await gitRepo({ root });
   mkdirSync(join(root, 'e2e/cases'), { recursive: true });
-  writeFileSync(join(root, 'graphyard.json'), JSON.stringify({ e2e: { serve: { command: 'node serve.js', url: 'http://127.0.0.1:1', readySeconds: 10 } } }));
+  writeFileSync(join(root, 'mainworks.json'), JSON.stringify({ e2e: { serve: { command: 'node serve.js', url: 'http://127.0.0.1:1', readySeconds: 10 } } }));
   writeFileSync(join(root, 'e2e/cases/backup-rotation-keeps-newest-two.json'), JSON.stringify({ id: 'backup-rotation-keeps-newest-two', title: 'Backups', target: 'any', required: false,
     steps: [{ kind: 'command', name: 'back up', run: 'true', timeoutSeconds: 300 }] }));
   git(root, 'add', '-A'); git(root, 'commit', '-q', '-m', 'case');

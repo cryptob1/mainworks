@@ -61,8 +61,8 @@ test('unit:e2e-create-work-item-pinned — a reconnect upgrade the page abandons
       args: ['--config', 'tests/browser/playwright.config.ts', '--workers=1', 'master-page-ux-pane-change-under-load'],
       environment: {
         ...process.env,
-        GRAPHYARD_BROWSER_DIST: resolve('dist'),
-        GRAPHYARD_PLAYWRIGHT_NO_WEBSERVER: '1',
+        MAINWORKS_BROWSER_DIST: resolve('dist'),
+        MAINWORKS_PLAYWRIGHT_NO_WEBSERVER: '1',
         MASTER_UX_SHARED_SERVERS: shared.config,
         MASTER_UX_REPEAT: '1',
       },

@@ -23,7 +23,7 @@ const fx = useProductReviewFixture('product-review-holds-heavy-job-slot', {
   proof,
   files: { 'README.md': 'project\n' },
   async setup({ root, commit }) {
-    await writeFile(join(root, 'graphyard.json'), JSON.stringify({ e2e: { serve: { command: 'node serve-it.mjs', url: 'http://127.0.0.1:4519/', readySeconds: 30 } } }));
+    await writeFile(join(root, 'mainworks.json'), JSON.stringify({ e2e: { serve: { command: 'node serve-it.mjs', url: 'http://127.0.0.1:4519/', readySeconds: 30 } } }));
     await writeFile(join(root, 'serve-it.mjs'), `import { createServer } from 'node:http';
 createServer((request, response) => { response.writeHead(200); response.end('candidate-marker'); }).listen(Number(process.env.PORT), '127.0.0.1');
 `);
@@ -49,13 +49,13 @@ function gatedReviewer() {
 test(`${proof} — a product review holds one heavy-job slot from its serve's start until it stops; with every slot taken a new one waits without serving`, { timeout: 120_000 }, async () => {
   const directory = await temporaryDirectory('review-slot-lead');
   await writeFile(join(directory, 'limit'), '1');
-  const restore = patchEnv({ GRAPHYARD_VERIFICATION_SLOTS_DIR: directory, GRAPHYARD_HEAVY_JOB_PROJECT: 'graphyard' });
+  const restore = patchEnv({ MAINWORKS_VERIFICATION_SLOTS_DIR: directory, MAINWORKS_HEAVY_JOB_PROJECT: 'mainworks' });
   try {
     const first = gatedReviewer();
     const one = await fx.insert('GY-9711', fx.commits.head);
     const launched = await launchReview(fx.root, one, 'product-claude', [], now(), { run: runGitOrNode, headless: first.exec, product: true });
     await until(async () => first.calls.length === 1, 'the first reviewer to start', 30_000, 25);
-    assert.deepEqual((await holders(directory)).map(holder => [holder.label, holder.project, holder.host]), [['product review GY-9711', 'graphyard', 'this machine']],
+    assert.deepEqual((await holders(directory)).map(holder => [holder.label, holder.project, holder.host]), [['product review GY-9711', 'mainworks', 'this machine']],
       'lead status heavyJobs lists the serving review as the one holder');
     assert.equal(serves().length, 1, 'the first review serves its head');
 
@@ -86,7 +86,7 @@ test(`${proof} — with this machine's slots full, a review allowed to run remot
     { name: 'lead', local: true, away: false, cores: 6, busy: 0, celsius: null },
     { name: target, away: false, cores: 12, busy: 0, celsius: null },
   ]);
-  const restore = patchEnv({ GRAPHYARD_VERIFICATION_SLOTS_DIR: directory, GRAPHYARD_HEAVY_JOB_PROJECT: 'graphyard' });
+  const restore = patchEnv({ MAINWORKS_VERIFICATION_SLOTS_DIR: directory, MAINWORKS_HEAVY_JOB_PROJECT: 'mainworks' });
   const full: HeldSlot[] = [];
   try {
     for (let slot = 0; slot < heavyJobLimit(directory); slot++) full.push(await acquireVerificationSlot({ directory, label: `test merge GY-${slot}` }));

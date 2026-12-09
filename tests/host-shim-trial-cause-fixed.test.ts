@@ -21,14 +21,14 @@ test('integration:host-shim-trial-cause-fixed — a host-shim fixture built whil
   await mkdir(bin);
   // The trial's interleaving made certain: just before this worker's ssh-keygen creates the key, the other worker's lands.
   await writeFile(join(bin, 'ssh-keygen'), `#!/bin/sh
-key="$GRAPHYARD_CONFIG_HOME/machine/helper-signing-key"
+key="$MAINWORKS_CONFIG_HOME/machine/helper-signing-key"
 case " $* " in *" -t "*) [ -e "$key" ] || { mkdir -p "$(dirname "$key")"; /usr/bin/ssh-keygen -q -t ed25519 -N '' -C other-worker -f "$key" && cp "$key" "$SIGNING_KEY_LANDED"; } ;; esac
 exec /usr/bin/ssh-keygen "$@" </dev/null
 `, { mode: 0o755 });
   const built = await new Promise<{ status: number | null; stderr: string }>(done => {
     const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e',
       "const { shardHosts } = await import('./tests/helpers/shard-hosts.ts'); const { copyFileSync } = await import('node:fs'); copyFileSync((await shardHosts('host-shim-trial-cause', ['box'])).root + '/mainworks-helper-signers', process.env.SIGNERS);"],
-      { cwd: root, env: { ...process.env, GRAPHYARD_CONFIG_HOME: config, SIGNERS: join(home, 'signers'), SIGNING_KEY_LANDED: landed, PATH: `${bin}:${process.env.PATH}` } });
+      { cwd: root, env: { ...process.env, MAINWORKS_CONFIG_HOME: config, SIGNERS: join(home, 'signers'), SIGNING_KEY_LANDED: landed, PATH: `${bin}:${process.env.PATH}` } });
     let stderr = '';
     child.stderr.on('data', chunk => { stderr += chunk; });
     child.on('close', status => done({ status, stderr }));

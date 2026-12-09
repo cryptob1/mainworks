@@ -25,7 +25,7 @@ export function browserToolOnPath(environment: { PATH?: string } = process.env):
  * GY-3370: the install's own tool directory. It sits outside the operator config home, which every
  * session's credential mask hides, so the reviewer session reads it like any host path.
  */
-const browserToolDirectory = () => resolve(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'graphyard', 'tools');
+const browserToolDirectory = () => resolve(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'mainworks', 'tools');
 const toolBin = (directory: string) => join(directory, 'node_modules', '.bin');
 /** The one command that installs the pinned tool and the browser it drives into the tool directory. */
 export const browserInstallCommand = (directory = browserToolDirectory()) =>

@@ -21,7 +21,7 @@ setRepositoryPolicy({ ...repositoryPolicy(), e2e: { pendingOutcomes: 'non-blocki
 
 const repository = 'owner/pipeline-full';
 const operator: Principal = { id: 'human-operator', role: 'admin', sessionKind: 'human' };
-const loopId = 'graphyard-master-pipeline-operator';
+const loopId = 'mainworks-master-pipeline-operator';
 const coordinator: Principal = { id: 'master-loop', role: 'coordinator', sessionKind: 'ai' };
 const workerA: Principal = { id: 'worker-a', role: 'worker', sessionKind: 'ai' };
 const workerB: Principal = { id: 'worker-b', role: 'worker', sessionKind: 'ai' };
@@ -57,7 +57,7 @@ const markDone = async (id: string) => {
 const profile = (name: string, principal: string): WorkerProfile =>
   ({ name, principal, agentName: `agent-${name}`, mode: 'launch', kind: 'claude', credentialFile: `/srv/credentials/${name}.token`, agentArgs: [], approvals: 'auto', environment: {} } as WorkerProfile);
 const masterConfig = () => loopConfig({
-  url, cliPath: '/outside/bin/graphyard.mjs', repository, hostId: 'loop-host', masterAgentName: 'graphyard-master-pipeline', autoMerge: true, mergeMethod: 'merge',
+  url, cliPath: '/outside/bin/mainworks.mjs', repository, hostId: 'loop-host', masterAgentName: 'mainworks-master-pipeline', autoMerge: true, mergeMethod: 'merge',
   operatorAgent: { id: loopId, credentialFile: '/outside/operator-agent.token' },
   // Concurrency 2: the pipeline carries two items at once.
   workers: [profile('one', workerA.id), profile('two', workerB.id)],

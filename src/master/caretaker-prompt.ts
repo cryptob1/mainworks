@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
  * GY-3593: the caretaker's whole instruction, one checklist in one file. The loop starts one
  * headless caretaker run every 30 minutes per install (daemon/caretaker.ts); it keeps the factory
  * healthy, separate from the master that builds. Every command it names runs on the caretaker's own
- * token (GRAPHYARD_TOKEN_FILE), never a `master` command, which needs the coordinator identity; the
+ * token (MAINWORKS_TOKEN_FILE), never a `master` command, which needs the coordinator identity; the
  * control plane refuses the caretaker every other write (server/routes/caretaker.ts).
  */
 

@@ -16,7 +16,7 @@ import { git, gitRepo } from './helpers/git-repo.js';
 import { workFixture } from './helpers/work-fixture.js';
 
 // Huck's service WorkingDirectory is huck-mainworks while ExecStart loads a CLI release
-// in cryptob1-graphyard/deploy/build: these are separate repositories. The old worker
+// in cryptob1-mainworks/deploy/build: these are separate repositories. The old worker
 // default confined that CLI checkout. Mainworks's self-hosted layout shares its Git store.
 for (const layout of ['huck', 'self-hosted', 'relative-pointer', 'symlink', 'linked-coordinator']) {
   test(`integration:sandbox-worktree-admin-layout — ${layout} commits only in its own admin directory`, async () => {
@@ -30,10 +30,10 @@ for (const layout of ['huck', 'self-hosted', 'relative-pointer', 'symlink', 'lin
     if (layout === 'linked-coordinator') {
       root = join(base, 'coordinator'); git(repo, 'worktree', 'add', '--detach', root);
     }
-    const own = join(root, '.graphyard/worktrees/GY-1-26');
-    const other = join(root, '.graphyard/worktrees/GY-2-1');
-    git(root, 'worktree', 'add', '-b', 'graphyard/gy-1-26', own);
-    git(root, 'worktree', 'add', '-b', 'graphyard/gy-2-1', other);
+    const own = join(root, '.mainworks/worktrees/GY-1-26');
+    const other = join(root, '.mainworks/worktrees/GY-2-1');
+    git(root, 'worktree', 'add', '-b', 'mainworks/gy-1-26', own);
+    git(root, 'worktree', 'add', '-b', 'mainworks/gy-2-1', other);
     const admin = git(own, 'rev-parse', '--absolute-git-dir');
     const sibling = git(other, 'rev-parse', '--absolute-git-dir');
     if (layout === 'relative-pointer') writeFileSync(join(own, '.git'), `gitdir: ${relative(own, admin)}\n`);
@@ -58,11 +58,11 @@ test('integration:sandbox-worktree-admin-layout — production dispatch confines
   const root = join(base, 'huck-mainworks'), cliRoot = join(base, 'cli-release');
   mkdirSync(cliRoot); const { git } = await gitRepo({ root, branch: 'mainworks-main', files: {} });
   git('remote', 'add', 'origin', 'https://github.com/hello-huck/huck.git');
-  const own = join(root, '.graphyard/worktrees/GY-1-26');
-  git('worktree', 'add', '-b', 'graphyard/gy-1-26', own);
+  const own = join(root, '.mainworks/worktrees/GY-1-26');
+  git('worktree', 'add', '-b', 'mainworks/gy-1-26', own);
   const item = workFixture({ id: 'work-1', title: 'Bootstrap', type: 'bug', priority: 1, criteria: [{ id: 'AC-1', text: 'Specified work', proofs: ['e2e:fixture'] }], policy: { checks: [], review: true } });
   // Only the control-plane commands are stubbed; production preparation and confinement run.
-  const cli = join(cliRoot, 'graphyard.mjs');
+  const cli = join(cliRoot, 'mainworks.mjs');
   writeFileSync(cli, `const action = process.argv[2]; console.log(JSON.stringify(action === 'claim' ? ${JSON.stringify({ ...item, epoch: 26, lease: { owner: 'worker' } })} : action === 'worktree' ? ${JSON.stringify({ path: own })} : {}));`);
   const credentials = await temporaryDirectory('credentials', base);
   await installedMaster('sandbox-worktree-admin-layout', { root, input: { cliPath: cli, credentialDirectory: credentials }, fetcher: (async () => new Response(JSON.stringify({ actor: { id: 'master', role: 'coordinator' }, repository: 'hello-huck/huck', baseBranch: 'mainworks-main' }))) as typeof fetch });
@@ -70,7 +70,7 @@ test('integration:sandbox-worktree-admin-layout — production dispatch confines
   writeFileSync(credentialFile, 'worker-token-'.padEnd(40, 'x'), { mode: 0o600 });
   const profile = { name: 'worker', principal: 'worker', agentName: 'worker', mode: 'launch' as const, kind: 'claude' as const, credentialFile, agentArgs: [], approvals: 'auto' as const, environment: {} };
   config.workers = [profile];
-  writeFileSync(join(root, '.graphyard/master.json'), JSON.stringify(config));
+  writeFileSync(join(root, '.mainworks/master.json'), JSON.stringify(config));
   const now = new Date().toISOString();
   await cycleBaseTip(root, config.baseBranch, now, async () => git('rev-parse', 'HEAD'));
   const registry = registryFixture(config.hostId!, ['claude']);

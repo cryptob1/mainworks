@@ -5,16 +5,16 @@ import { tempOwnerGone, tempOwnerJudgeable, tmpReclaimMinAgeMs, type TempOwner }
 import { setting } from './setting.js';
 
 // ---------------------------------------------------------------------------
-// Only Compose projects named `graphyard-preview-…` whose containers carry Mainworks's owner label
-// are Mainworks's: an item preview, or a trial's check services (`graphyard-preview-trial-services-…`).
-// An installed control plane (`graphyard-OWNER-NAME`, hello-huck, …), its database, a shared BuildKit
+// Only Compose projects named `mainworks-preview-…` whose containers carry Mainworks's owner label
+// are Mainworks's: an item preview, or a trial's check services (`mainworks-preview-trial-services-…`).
+// An installed control plane (`mainworks-OWNER-NAME`, hello-huck, …), its database, a shared BuildKit
 // builder and anything unlabelled are never Mainworks's to stop. A stack is stopped with `docker stop`:
 // its containers, volumes and networks stay, so stopping again is harmless and no data is lost. Age is
 // never evidence: a preview is idle only when its last use (ready, or opened through its link) is older
 // than the idle period and no review uses it; a temporary stack is abandoned only when its owner is gone.
 // ---------------------------------------------------------------------------
 
-/** How long a preview may go unused before it is stopped: `GRAPHYARD_PREVIEW_IDLE_MINUTES`, 30 by default. */
+/** How long a preview may go unused before it is stopped: `MAINWORKS_PREVIEW_IDLE_MINUTES`, 30 by default. */
 export const previewIdleMs = (env: NodeJS.ProcessEnv = process.env) => {
   const minutes = Number(setting('PREVIEW_IDLE_MINUTES', env));
   return (Number.isFinite(minutes) && minutes >= 1 ? minutes : 30) * 60_000;

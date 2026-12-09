@@ -63,9 +63,9 @@ function fixture(overrides: Partial<Work> = {}): Work {
   return workFixture({ id: 'origin', key: 'GY-2', title: 'Introduce the harness',
     criteria: [{ id: 'AC-1', text: 'Recovery is proven', proofs: [harnessProof], bootstrap: { ...declaration } }, { id: 'AC-2', text: 'Supervisor stops cleanly', proofs: ['unit:supervisor-stop'] }],
     policy: { checks: ['test'], review: true, reviewProvider: 'github' }, stage: 'acceptance', revision: 4, policyRevision: 2,
-    epoch: 1, workspaces: [{ host: 'h', path: '/p', branch: 'graphyard/gy-2-1', epoch: 1, owner: 'implementer' }],
-    candidate: { sha: head, baseSha: base, pr: 7, branch: 'graphyard/gy-2-1', author: 'implementer' }, submission: { epoch: 1, pr: 7 }, gates: [],
-    observation: observationFixture({ sha: head, baseSha: base, pr: 7, branch: 'graphyard/gy-2-1' }, { checks: [{ name: 'test', result: 'success', appId: 15368 }],
+    epoch: 1, workspaces: [{ host: 'h', path: '/p', branch: 'mainworks/gy-2-1', epoch: 1, owner: 'implementer' }],
+    candidate: { sha: head, baseSha: base, pr: 7, branch: 'mainworks/gy-2-1', author: 'implementer' }, submission: { epoch: 1, pr: 7 }, gates: [],
+    observation: observationFixture({ sha: head, baseSha: base, pr: 7, branch: 'mainworks/gy-2-1' }, { checks: [{ name: 'test', result: 'success', appId: 15368 }],
       reviews: [{ reviewer: 'reviewer', sha: head, state: 'APPROVED' }], files: [], at }),
     // The merge writer's passing trial of the head (GY-2010: the test gate reads the merge ledger).
     mergeLedger: { key: 'GY-2', state: 'intent', head, baseTip: base, mergeSha: null, risk: null, intentAt: at, pushedAt: null, observedTip: null, refusal: null, events: 2 },

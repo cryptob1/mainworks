@@ -16,8 +16,8 @@ const a = 'a'.repeat(40), b = 'b'.repeat(40);
 
 test('unit:deploy-waits-for-restart-victims — a gate-verified tip waits while a review is being launched, deploys once it settles, and never waits past 30 minutes', async () => {
   const root = await temporaryDirectory('deploy-restart-victims'), slots = await temporaryDirectory('deploy-restart-victims-slots');
-  await mkdir(join(root, '.graphyard'), { recursive: true });
-  await writeFile(join(root, '.graphyard', 'main-gate.json'), JSON.stringify({ repository: mainworksRepository, verified: b, verifiedAt: new Date().toISOString(), inFlight: null, attempt: { recuts: 0, timeouts: 0 }, held: null, lastOutcome: null, results: {}, merges: [], catalogMs: null, diagnosticsAt: null, at: new Date().toISOString() }));
+  await mkdir(join(root, '.mainworks'), { recursive: true });
+  await writeFile(join(root, '.mainworks', 'main-gate.json'), JSON.stringify({ repository: mainworksRepository, verified: b, verifiedAt: new Date().toISOString(), inFlight: null, attempt: { recuts: 0, timeouts: 0 }, held: null, lastOutcome: null, results: {}, merges: [], catalogMs: null, diagnosticsAt: null, at: new Date().toISOString() }));
   const review = { id: randomUUID(), key: 'GY-1', pr: 1, sha: a, baseSha: a, policyRevision: 1, profile: 'reviewer', agentName: 'reviewer-1', pane: null, sessionDirectory: root,
     requestedAt: new Date().toISOString(), tokenExpiresAt: new Date(Date.now() + 3_600_000).toISOString(), state: 'pending', launching: true, product: true } as Record<string, unknown>;
   const ledger: Record<LoopStateKind, Record<string, unknown>[]> = { reviews: [review], producers: [], dispatch: [] };

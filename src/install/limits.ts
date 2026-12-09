@@ -3,8 +3,8 @@ import { delegationLimitDrift, delegationLimitVariables, requiredDelegationLimit
 export {  delegationLimitVariables,    };
 
 /**
- * What every installer and provider adapter writes beside GRAPHYARD_PRINCIPALS: the
- * GRAPHYARD_MAX_ and GRAPHYARD_MIN_ variables derived from the principal set it generates. The server
+ * What every installer and provider adapter writes beside MAINWORKS_PRINCIPALS: the
+ * MAINWORKS_MAX_ and MAINWORKS_MIN_ variables derived from the principal set it generates. The server
  * derives the same limits when a variable is unset, but an explicit value is what keeps an
  * install predictable across upgrades that change a default. `deployed` is the deployment's
  * current variables when the adapter can read them; a re-run then reports drift — a deployed

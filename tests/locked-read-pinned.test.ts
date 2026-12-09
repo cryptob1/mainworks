@@ -22,7 +22,7 @@ const RELATIVE_BOUND_ONLY = '--test-name-pattern=^unit:locked-read-relative-boun
  * - GY-4527: `unit:locked-read-relative-bound` failed in GY-4524's merge trial on e8b9b2e88aa5 with
  *   `the second-longest locked batch held the lock 752 ms against a 250 ms budget (longest 959 ms
  *   over 401 locked batches)` and passed on rerun. While `locked-read:core`'s children stripped
- *   `GRAPHYARD_TEST_DATABASE_URL`, `unit:locked-read-relative-bound` still ran on the shard's
+ *   `MAINWORKS_TEST_DATABASE_URL`, `unit:locked-read-relative-bound` still ran on the shard's
  *   shared Postgres cluster, where concurrent trial test files contending on shared_buffers, WAL,
  *   and connections can stall two of its 401 commit transactions past 500 ms.
  * - GY-4759, GY-4804: `unit:locked-read-pinned` failed in GY-4727's and GY-4744's merge trials on
@@ -33,7 +33,7 @@ const RELATIVE_BOUND_ONLY = '--test-name-pattern=^unit:locked-read-relative-boun
  *
  * This preload seam on `pg.Client.prototype.query` reproduces both conditions with zero host load
  * and zero sleep, and keeps the verdict to the stalls it injects:
- * 1. If `unit:locked-read-relative-bound` queries the shared `GRAPHYARD_TEST_DATABASE_URL` port,
+ * 1. If `unit:locked-read-relative-bound` queries the shared `MAINWORKS_TEST_DATABASE_URL` port,
  *   the seam shifts `performance.now()` by 959 ms on the 5th commit lock and 752 ms on the 6th
  *   commit lock (after `started` is recorded, before `finally` reads elapsed time), reproducing
  *   GY-4524's exact failure on the base tip on every run.
@@ -147,7 +147,7 @@ test('unit:locked-read-pinned — unit:locked-read-relative-bound isolates itsel
       const { stdout, stderr } = await execFileAsync(
         process.execPath,
         ['--import', pathToFileURL(seamPath).href, '--import', 'tsx', '--test', RELATIVE_BOUND_ONLY, lockedReadTest],
-        { cwd: repoRoot, env: { ...childEnv, GRAPHYARD_TEST_DATABASE_URL: shared.url }, maxBuffer: 10 * 1024 * 1024 },
+        { cwd: repoRoot, env: { ...childEnv, MAINWORKS_TEST_DATABASE_URL: shared.url }, maxBuffer: 10 * 1024 * 1024 },
       );
       output = stdout + stderr;
     } catch (error) {
@@ -159,7 +159,7 @@ test('unit:locked-read-pinned — unit:locked-read-relative-bound isolates itsel
     assert.match(
       output,
       /\[locked-read-seam\] sharedQueries=0 stalled=false singleStallInjected=true/,
-      `unit:locked-read-relative-bound must not share GRAPHYARD_TEST_DATABASE_URL and must survive a single 958 ms stall:\n${output}`,
+      `unit:locked-read-relative-bound must not share MAINWORKS_TEST_DATABASE_URL and must survive a single 958 ms stall:\n${output}`,
     );
   } finally {
     await shared.stop();

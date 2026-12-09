@@ -21,7 +21,7 @@ import type { Principal } from '../src/model.js';
 // Two real control planes on their own temporary Postgres databases. The peer's server is served
 // through a front that can drop a request's connection after the peer has handled it (the response
 // is lost: UND_ERR_SOCKET), stop listening, and listen again on the same port.
-const cli = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const cli = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const token = (principal: Principal) => `${principal.id}-token-${'x'.repeat(32)}`;
 const closers: (() => Promise<void>)[] = [];
 after(async () => { for (const close of closers.reverse()) await close(); });
@@ -57,8 +57,8 @@ async function controlPlane(name: string, peer: string) {
 
 /** Install A's coordinator checkout, its Master driving the real `master peer` and `master send` commands against its own control plane. */
 async function master(plane: Awaited<ReturnType<typeof controlPlane>>) {
-  await mkdir(join(process.cwd(), '.graphyard'), { recursive: true });
-  const scratch = await temporaryDirectory(`peer-restart-${plane.name}`, join(process.cwd(), '.graphyard'));
+  await mkdir(join(process.cwd(), '.mainworks'), { recursive: true });
+  const scratch = await temporaryDirectory(`peer-restart-${plane.name}`, join(process.cwd(), '.mainworks'));
   const root = await temporaryDirectory('coordinator', scratch);
   (await gitRepo({ root, files: { 'README.md': 'Fixture.\n' } })).git('remote', 'add', 'origin', `https://github.com/owner/${plane.name}.git`);
   await setupMaster(root, { url: plane.url, token: token(plane.coordinator), cliPath: cli, credentialDirectory: await temporaryDirectory('credentials', scratch), run: { worktreeRoot: await temporaryDirectory('checkouts', scratch) } });

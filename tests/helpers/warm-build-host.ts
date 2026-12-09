@@ -66,7 +66,7 @@ if (verb.startsWith('run-session ')) {
 } else process.exit(0);
 `;
 
-/** The launcher every head ships today; a head may no longer carry the old bin/graphyard.mjs name. */
+/** The launcher every head ships today; a head may no longer carry one under the former name (bin/legacy-names.mjs spells it). */
 const launcher = fileURLToPath(new URL('../../bin/mainworks.mjs', import.meta.url));
 
 /** A built entry whose dist/cli.mjs is `cli`: the build machine's warm build bundles it and starts it once with --help. */
@@ -103,7 +103,7 @@ export async function launchOnWarmBuildHost(label: string, files: Record<string,
       argv: ['true'], localArgv: [process.execPath, '-e', 'process.exit(0)'], env: {}, startupTimeoutMs: 60_000, onLocal: () => { local = true; }, output: sink, errors: sink });
   } finally { process.env.PATH = previousPath; delete process.env.WARM_SSH_LOG; }
   const tags = existsSync(join(state, 'tags.json')) ? JSON.parse(await readFile(join(state, 'tags.json'), 'utf8')) as Record<string, string> : {};
-  const warm = Object.entries(tags).find(([tag]) => tag.startsWith('graphyard-warm:'));
+  const warm = Object.entries(tags).find(([tag]) => tag.startsWith('mainworks-warm:'));
   return {
     code, printed, local, cooldown: await sessionCooldown(target, hostsFile),
     verbs: existsSync(sshLog) ? (await readFile(sshLog, 'utf8')).split('\n').filter(Boolean) : [],

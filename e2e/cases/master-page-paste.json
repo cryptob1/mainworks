@@ -1,7 +1,7 @@
 {
   "id": "master-page-paste",
   "title": "Ctrl/Cmd+V on the Lead page pastes text and images into the master; a viewer is refused",
-  "description": "A real browser against the real control plane with a stub herdr pane: Ctrl+V with text delivers it as one bracketed paste and no raw ^V byte; pasting a PNG saves it under .graphyard/master-inbox/ and the pane receives its absolute path; a read-only viewer's paste is refused with a note.",
+  "description": "A real browser against the real control plane with a stub herdr pane: Ctrl+V with text delivers it as one bracketed paste and no raw ^V byte; pasting a PNG saves it under .mainworks/master-inbox/ and the pane receives its absolute path; a read-only viewer's paste is refused with a note.",
   "tags": [
     "dashboard",
     "master"

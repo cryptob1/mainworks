@@ -17,7 +17,7 @@ const operator = { Authorization: 'Bearer test-human-operator', 'Content-Type': 
 /** The real control plane serving the built dashboard, with the stub herdr for the Lead terminal (tests/helpers/terminal-server.ts). */
 async function plane(database: string, site: string) {
   const child = fork(resolve('tests/helpers/terminal-server.ts'), [database, site], { execArgv: ['--import', 'tsx'], stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-    env: { ...process.env, GRAPHYARD_BUILD_SHA: '1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b', PATH: `${stub}${delimiter}${process.env.PATH}`, HERDR_STUB_LOG: join(site, 'herdr.log'), GRAPHYARD_HERDR_CONFIG_HOME: '', GRAPHYARD_HERDR_SESSION: '' } });
+    env: { ...process.env, MAINWORKS_BUILD_SHA: '1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b', PATH: `${stub}${delimiter}${process.env.PATH}`, HERDR_STUB_LOG: join(site, 'herdr.log'), MAINWORKS_HERDR_CONFIG_HOME: '', MAINWORKS_HERDR_SESSION: '' } });
   const [{ url }] = await once(child, 'message') as [{ url: string }];
   return { url, close: async () => { const ended = once(child, 'exit'); child.send('stop'); await ended; } };
 }
@@ -74,7 +74,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 800, height: 700 }
     test.setTimeout(180_000);
     const database = await signInDatabase();
     const site = await temporaryDirectory('no-clipping');
-    await symlink(process.env.GRAPHYARD_BROWSER_DIST!, join(site, 'dist'));
+    await symlink(process.env.MAINWORKS_BROWSER_DIST!, join(site, 'dist'));
     const http = await plane(database.url, site);
     const page = await browser.newPage({ viewport }); await serveXterm(page);
     try {

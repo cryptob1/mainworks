@@ -10,6 +10,7 @@ import { promisify } from 'node:util';
 import { lstatSync, readlinkSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import { legacyName, legacyPrefix } from '../bin/legacy-names.mjs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deployRecordPath, readDeployRecord, watchMain } from '../src/deploy-watch.js';
@@ -27,14 +28,14 @@ async function oldLayout(name: string) {
   const home = await temporaryDirectory(`${name}-home`), root = await temporaryDirectory(`${name}-checkout`), bin = await temporaryDirectory(`${name}-bin`);
   const { git } = await gitRepo({ root, files: { 'README.md': 'Fixture.\n' } });
   git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
-  const config = join(home, '.config', 'graphyard'), state = join(root, '.graphyard');
+  const config = join(home, '.config', legacyName), state = join(root, `.${legacyName}`);
   await mkdir(join(config, 'owner-project', 'credentials'), { recursive: true, mode: 0o700 });
   await writeFile(join(config, 'owner-project', 'credentials', 'token'), 'secret', { mode: 0o600 });
   await mkdir(state, { recursive: true });
   await mkdir(join(home, '.config', 'systemd', 'user'), { recursive: true });
   // Docker's daemon down and sudo needing a password: the host-wide steps change nothing.
   for (const tool of ['docker', 'sudo']) await writeFile(join(bin, tool), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
-  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(GRAPHYARD|MAINWORKS)_/.test(key) && key !== 'XDG_CONFIG_HOME')),
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !new RegExp(`^(${legacyPrefix}|MAINWORKS)_`).test(key) && key !== 'XDG_CONFIG_HOME')),
     HOME: home, PATH: `${bin}:${process.env.PATH}`, MAINWORKS_APPARMOR_DIRECTORY: join(home, 'apparmor.d') };
   /** The build's CLI, run from the checkout as the deploy unit runs it; resolves with its exit code. */
   const cli = (...args: string[]) => exec(process.execPath, ['--import', loader, join(repository, 'src', 'cli.ts'), ...args], { cwd: root, env, timeout: 120_000 })

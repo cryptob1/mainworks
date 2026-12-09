@@ -12,7 +12,7 @@ export function boot() {
   if (document.documentElement.dataset.theme === 'daylight') return;
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   // Once per browser session: the tab's own storage, so a reload (or a second visit) goes straight to the page.
-  try { if (sessionStorage.getItem('graphyard.boot')) return; sessionStorage.setItem('graphyard.boot', '1'); } catch { return; }
+  try { if (sessionStorage.getItem('mainworks.boot')) return; sessionStorage.setItem('mainworks.boot', '1'); } catch { return; }
   const veil = document.createElement('div');
   veil.className = 'boot';
   veil.dataset.boot = 'run';

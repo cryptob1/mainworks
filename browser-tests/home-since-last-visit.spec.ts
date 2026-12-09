@@ -19,7 +19,7 @@ const item = (key: string, title: string, extra: Record<string, unknown> = {}) =
 const merged = (key: string, title: string, mergedAt: string) => item(key, title, { stage: 'done', delivery: { mergedAt, mergeSha: key.replace(/\D/g, '').padStart(40, 'a') } });
 const status = { actor: { id: 'operator', role: 'admin', sessionKind: 'human' }, repository: 'fixture/repository', jobs: [], live: { commit: 'c'.repeat(40), waiting: ['GY-5'] } };
 const spendRequest = (id: string, outcome: 'provided' | 'declined', answeredAt: string) => ({
-  id, kind: 'money-or-accounts', reason: 'Spend check', needed: 'Approve spend', requestedBy: 'graphyard-claude-1', epoch: 1, at: answeredAt,
+  id, kind: 'money-or-accounts', reason: 'Spend check', needed: 'Approve spend', requestedBy: 'mainworks-claude-1', epoch: 1, at: answeredAt,
   answer: { by: 'operator', at: answeredAt, outcome, text: outcome === 'provided' ? 'Approved' : 'Declined', waitedMs: 1000 },
 });
 
@@ -61,7 +61,7 @@ const noSideScroll = (page: Page) => page.evaluate(() => document.documentElemen
 test('e2e:home-since-last-visit — the second visit counts exactly the merge in between, and the box tells the Lead', async ({ page }) => {
   test.setTimeout(120_000);
   const goal = 'Six merges an hour', other = item('GY-4', 'Batch trials', { stage: 'backlog', goal });
-  const state: { work: unknown[]; actor?: unknown } = { work: [{ ...merged('GY-1', 'Earlier change', at(hour)), goal }, item('GY-2', 'Rows are one line', { goal, lease: { owner: 'graphyard-claude-1', epoch: 1, expiresAt: at(-hour) } }), other] as unknown[] };
+  const state: { work: unknown[]; actor?: unknown } = { work: [{ ...merged('GY-1', 'Earlier change', at(hour)), goal }, item('GY-2', 'Rows are one line', { goal, lease: { owner: 'mainworks-claude-1', epoch: 1, expiresAt: at(-hour) } }), other] as unknown[] };
   const { messages, close } = await plane(page, state);
   try {
     await page.setViewportSize({ width: 1280, height: 900 });

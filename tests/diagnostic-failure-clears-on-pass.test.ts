@@ -17,7 +17,7 @@ const appTest = 'tests/app.test.ts';
 test('integration:diagnostic-failure-clears-on-pass — a diagnostics failure leaves the gate record once the post-verify sweep or the batch gate passes it on a later verified commit; a check still failing stays', async () => {
   const cases = (ids: string[]) => Object.fromEntries(ids.map(id => [`e2e/cases/${id}.json`, JSON.stringify({ id, steps: [] })]));
   const { root: checkout, head: before } = await gitRepo({ label: 'diagnostic-failure-clears-on-pass', origin: true, files: {
-    'graphyard.json': JSON.stringify({ gate: { core: ['smoke'] } }), ...cases(['smoke', 'board', 'stuck']) } });
+    'mainworks.json': JSON.stringify({ gate: { core: ['smoke'] } }), ...cases(['smoke', 'board', 'stuck']) } });
   const commit = async (content: string) => {
     await writeFile(join(checkout, 'app.ts'), content);
     git(checkout, 'add', '.'); git(checkout, 'commit', '-qm', content); git(checkout, 'push', '-q', 'origin', 'HEAD:main');

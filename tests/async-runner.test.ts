@@ -26,7 +26,7 @@ import { listen } from './helpers/http-server.js';
 // integration:snapshot-read-unblocked-by-launch.
 
 const repository = resolve(fileURLToPath(new URL('..', import.meta.url)));
-const launcher = join(repository, 'bin/graphyard.mjs');
+const launcher = join(repository, 'bin/mainworks.mjs');
 const clock = Date.parse('2030-01-01T00:00:00Z');
 const iso = (offsetMs: number) => new Date(clock + offsetMs).toISOString();
 
@@ -151,7 +151,7 @@ test('integration:snapshot-read-unblocked-by-launch — while the dispatcher wai
   try {
     const master = config(token, { producers: [{ name: 'producer-a', principal: 'producer-a', agentName: 'producer-a', kind: 'claude', credentialFile: join(directory, 'producer.token'), agentArgs: [], approvals: 'auto', environment: {} } as ProducerProfile] });
     const request: DispatchRequest = { id: 'req-unit', kind: 'producer', sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), policyRevision: 1, pr: 125, group: 'unit', proofs: ['unit:child-wait-attributed'], requestedAt: iso(0), reason: 'unit proofs', state: 'requested' };
-    const submitted = work({ stage: 'review', epoch: 1, submission: { epoch: 1, pr: 125 }, candidate: { sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), pr: 125, branch: 'graphyard/gy-125-1', author: 'worker' }, autoDispatch: { review: null, producers: [request], history: [] } } as Partial<Work>);
+    const submitted = work({ stage: 'review', epoch: 1, submission: { epoch: 1, pr: 125 }, candidate: { sha: 'a'.repeat(40), baseSha: 'b'.repeat(40), pr: 125, branch: 'mainworks/gy-125-1', author: 'worker' }, autoDispatch: { review: null, producers: [request], history: [] } } as Partial<Work>);
     // The dispatcher's tick launches the producer through the real launch path — the request file
     // written, `herdr pane run` typing the command line — run by the runner against the Herdr
     // above, whose `pane run` does not answer.

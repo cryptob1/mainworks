@@ -5,13 +5,15 @@
 import type { Work } from './work.js';
 import { isClosed } from './closure.js';
 import { goalName } from './project-memory.js';
-import { noRelease, verifiedLive, type ReleaseView } from './release.js';
+import { noRelease, servedFor, verifiedLive, type ReleaseView } from './release.js';
 import { duplicateTitleCode } from './refusal.js';
 
 export const goalReviewStates = ['running', 'delivered', 'shortfalls', 'could-not-run'] as const;
 export type GoalReviewState = typeof goalReviewStates[number];
 /** One thing the live pages fail the goal's outcome on, with the screenshot that shows it and the item filed for it, or the open item it repeats. */
 export interface GoalShortfall { text: string; screenshot: string; key?: string }
+/** GY-5430: the reading the review judged the outcome on, as the live pages state it, when it was taken and on which served build. */
+export interface GoalEvidence { reading: string; at: string; served?: string | null }
 export interface GoalReview {
   goal: string; state: GoalReviewState; at: string;
   /** Every item of the goal delivered when the review ran (the route names them all, GY-5455), so a later deploy of an item filed for a shortfall reviews the goal again. */
@@ -21,6 +23,8 @@ export interface GoalReview {
   shortfalls: GoalShortfall[];
   /** Why the review could not run, in one line. */
   reason?: string;
+  /** GY-5430: the reading it judged on; a review naming none is never delivered. */
+  evidence?: GoalEvidence;
 }
 
 declare module './work.js' {
@@ -63,11 +67,28 @@ const covers = (review: GoalReview, items: readonly Work[]) => {
 /** The item keeping the goal's latest review: the goal's first item when the review ran, whichever of them was closed since. */
 export const goalReviewOn = (work: readonly Work[], goal: string) => work.filter(item => item.goalReview?.goal === goal).sort((a, b) => b.goalReview!.at.localeCompare(a.goalReview!.at))[0];
 
+/**
+ * GY-5430: the evidence the goal's latest review judged it on, while it stands: taken after every item went live
+ * (its served time, else its merge). Null when the review recorded none, or took it before the last item went live.
+ */
+export function goalEvidence(work: readonly Work[], goal: string): GoalEvidence | null {
+  const items = goalItems(work, goal), evidence = goalReviewOn(work, goal)?.goalReview?.evidence;
+  if (!evidence || !items.length) return null;
+  const live = items.map(item => Date.parse(servedFor(item, noRelease) ?? item.delivery?.mergedAt ?? ''));
+  return live.every(at => Number.isFinite(at) && at <= Date.parse(evidence.at)) ? evidence : null;
+}
+
 /** Delivered: every item merged and a goal review that walked each of them found no shortfall. */
 export function goalDelivered(work: readonly Work[], goal: string): boolean {
   const items = goalItems(work, goal), review = goalReviewOn(work, goal)?.goalReview;
-  return !!review && review.state === 'delivered' && items.length > 0 && items.every(item => item.stage === 'done') && covers(review, items);
+  return !!review && review.state === 'delivered' && items.length > 0 && items.every(item => item.stage === 'done') && covers(review, items) && !!goalEvidence(work, goal);
 }
+
+/** Whether the goal's latest review walked every item after the outcome last changed (`covers`), whatever its reading. */
+export const goalReviewStands = (work: readonly Work[], goal: string) => {
+  const review = goalReviewOn(work, goal)?.goalReview, items = goalItems(work, goal);
+  return !!review && covers(review, items);
+};
 
 /** GY-5104: open while an item is, and after the last merge until the goal review delivers it — unless it merged before the week the loop reviews. */
 export function goalOpen(work: readonly Work[], goal: string, now: number): boolean {
@@ -91,7 +112,8 @@ export function goalReviewLine(work: readonly Work[], goal: string, release: Rel
     if (review.state === 'running') return 'Milestone review running';
     if (review.state === 'could-not-run') return 'Milestone review could not run';
     if (review.state === 'shortfalls') return `${review.shortfalls.length} shortfall${review.shortfalls.length === 1 ? '' : 's'} found`;
-    return 'Delivered';
+    // GY-5430: a passing review stands only on a reading taken after the last item went live.
+    return goalEvidence(work, goal) ? 'Delivered' : 'Not yet reviewed';
   }
   if (review && items.every(item => review.items.includes(item.key))) return 'Not yet reviewed';
   return items.some(item => !verifiedLive(item, release.environment, release)) ? 'Milestone review waits for the deploy' : 'Milestone review starts within the hour';
@@ -106,7 +128,7 @@ export function goalsMadeLive(work: readonly Work[], newlyServed: ReadonlySet<st
 /**
  * The goals a deploy made live (`pending`, kept on the loop's cursor) and what each owes: `due` when every
  * item is merged and no review that walked each of them is running or settled — or one could not run, or was
- * lost while running, an hour ago — and `settled` once such a review stands, or an item reopened the goal.
+ * lost while running, an hour ago — and `settled` once such a review stands (a passing one on a reading, GY-5430), or an item reopened the goal.
  */
 export function goalReviewsOwed(work: readonly Work[], pending: readonly string[], now: number): { due: { goal: string; anchor: Work; items: Work[] }[]; settled: string[] } {
   const due: { goal: string; anchor: Work; items: Work[] }[] = [], settled: string[] = [];
@@ -115,11 +137,17 @@ export function goalReviewsOwed(work: readonly Work[], pending: readonly string[
     if (!anchor || items.some(item => item.stage !== 'done')) { settled.push(goal); continue; }
     const standing = goalReviewOn(work, goal)?.goalReview;
     const review = standing && covers(standing, items) ? standing : null;
-    if (review?.state === 'delivered' || review?.state === 'shortfalls') settled.push(goal);
+    // GY-5430: a passing review settles the goal only on a reading taken after its last item went live; one without is owed again.
+    if ((review?.state === 'delivered' && goalEvidence(work, goal)) || review?.state === 'shortfalls') settled.push(goal);
     else if (!review || now - Date.parse(review.at) >= goalReviewRetryMs) due.push({ goal, anchor, items });
   }
   return { due, settled };
 }
+
+/** GY-5430: the goals whose latest review passed every item without a reading that stands (none, or one taken before an item went live): each owes a review again. */
+export const goalsUnread = (work: readonly Work[]) =>
+  [...new Set(work.flatMap(item => item.goalReview?.state === 'delivered' ? [item.goalReview.goal] : []))]
+    .filter(goal => goalReviewOn(work, goal)?.goalReview?.state === 'delivered' && goalReviewStands(work, goal) && !goalEvidence(work, goal));
 
 /** The dashboard pages a goal review opens: the goal on the Goals page, and each page its outcome or items name. */
 const namedPages: Record<string, RegExp> = { map: /\bmap\b/i, work: /\bwork page\b/i, home: /\bhome\b/i, releases: /\breleases?\b/i, tests: /\btests? page\b/i, product: /\bproduct page\b/i, settings: /\bsettings\b/i, lead: /\blead\b/i, 'needs-you': /\bneeds you\b/i, scenarios: /\bscenarios?\b/i };
@@ -143,16 +171,27 @@ export function goalReviewPrompt(input: { goal: string; outcome: string | null; 
       ...filed.map(item => `- ${item.key} ${item.title}`),
     ] : []),
     ...(other.length ? [`Open items already filed (any goal): ${other.map(item => `${item.key} ${item.title}`).join('; ')}.`] : []),
-    `Answer with one JSON object, the last thing you print: {"shortfalls": [{"finding": "one plain sentence: what falls short of the outcome and where", "screenshot": "the screenshot name that shows it"${input.open.length ? ', "repeats": "the key of the open item above this finding repeats; omit it when none does"' : ''}}]}. Leave shortfalls empty when the live pages deliver the outcome.`,
+    'Name the reading on these pages that shows whether the outcome holds, as the page states it: a count, a time, an account (for example "0 Not logged in exits since 13:40Z; held: claude-d"). Leave it empty when no page shows one: the goal is then not delivered.',
+    `Answer with one JSON object, the last thing you print: {"reading": "the reading, at most 200 characters", "shortfalls": [{"finding": "one plain sentence: what falls short of the outcome and where", "screenshot": "the screenshot name that shows it"${input.open.length ? ', "repeats": "the key of the open item above this finding repeats; omit it when none does"' : ''}}]}. Leave shortfalls empty when the live pages deliver the outcome.`,
   ].join('\n');
+}
+
+/** The judge's JSON answer: the last object it prints that starts with "reading" or "shortfalls". */
+function answerOf(output: string): { shortfalls?: unknown; reading?: unknown } {
+  const from = [...output.matchAll(/\{\s*"(?:shortfalls|reading)"/g)].at(-1)?.index ?? -1, to = output.lastIndexOf('}');
+  try { return from < 0 ? {} : JSON.parse(output.slice(from, to + 1)); }
+  catch { throw new Error('the goal reviewer answered no {"shortfalls": [...]} JSON object'); }
+}
+
+/** GY-5430: the reading the judge names, or null when it names none. */
+export function parseGoalReading(output: string): string | null {
+  const reading = answerOf(output).reading;
+  return typeof reading === 'string' && reading.trim() ? reading.trim().slice(0, 300) : null;
 }
 
 /** The answer's shortfalls; a screenshot it names that was not captured is replaced by the first one taken, and a finding repeating one of the `open` keys carries that key. */
 export function parseGoalReviewAnswer(output: string, shots: readonly string[], open: readonly string[] = []): GoalShortfall[] {
-  const from = [...output.matchAll(/\{\s*"shortfalls"/g)].at(-1)?.index ?? -1, to = output.lastIndexOf('}');
-  let parsed: { shortfalls?: unknown };
-  try { parsed = from < 0 ? {} : JSON.parse(output.slice(from, to + 1)); }
-  catch { throw new Error('the goal reviewer answered no {"shortfalls": [...]} JSON object'); }
+  const parsed = answerOf(output);
   if (!Array.isArray(parsed.shortfalls)) throw new Error('the goal reviewer\'s answer has no shortfalls list');
   return parsed.shortfalls.flatMap((entry: any) => typeof entry?.finding === 'string' && entry.finding.trim()
     ? [{ text: entry.finding.trim().slice(0, 1000), screenshot: shots.includes(entry.screenshot) ? entry.screenshot : shots[0]!, ...(open.includes(entry.repeats) ? { key: entry.repeats as string } : {}) }] : []);

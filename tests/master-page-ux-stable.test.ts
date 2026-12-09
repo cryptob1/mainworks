@@ -34,8 +34,8 @@ test('unit:master-page-ux-stable — master-page-ux passes on parallel workers s
       environment: {
         ...process.env,
         PLAYWRIGHT_WORKERS: String(playwrightWorkers),
-        GRAPHYARD_BROWSER_DIST: resolve('dist'),
-        GRAPHYARD_PLAYWRIGHT_NO_WEBSERVER: '1',
+        MAINWORKS_BROWSER_DIST: resolve('dist'),
+        MAINWORKS_PLAYWRIGHT_NO_WEBSERVER: '1',
         MASTER_UX_SHARED_SERVERS: shared.config,
         MASTER_UX_REPEAT: process.env.MASTER_UX_REPEAT || '1',
       },

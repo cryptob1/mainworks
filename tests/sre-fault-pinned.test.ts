@@ -34,12 +34,16 @@ import { observationFixture } from './helpers/observation-fixture.js';
 import { piHome, piRegistryApply, writePiStub } from './helpers/pi-fixture.js';
 import { memoryRegistry } from './helpers/registry-fixture.js';
 import { temporaryDirectory } from './helpers/temp-dirs.js';
+import { until } from './helpers/until.js';
 import { workFixture } from './helpers/work-fixture.js';
+import { runGate, type GateRecord } from '../src/batch-gate.js';
+import { deliveryStatus } from '../src/model/delivery-status.js';
+import { gatePortsFixture, gateRecord } from './helpers/gate-world.js';
 
 const proof = 'unit:sre-fault-pinned';
 
 test(`${proof} — a live account check borrows through the login-home lease so a remote lend is not refused for a session outside the lease`, { timeout: 120_000 }, async () => {
-  const dir = await temporaryDirectory('gy-5435-live-check-lease', join(process.cwd(), '.graphyard'));
+  const dir = await temporaryDirectory('gy-5435-live-check-lease', join(process.cwd(), '.mainworks'));
   const accountHome = join(dir, 'claude-a');
   const bin = join(dir, 'bin');
   const tokenFile = join(dir, 'login-home.token');
@@ -132,9 +136,9 @@ test(`${proof} — diagnose with no work item prints its usage, and the caretake
 // Pi then exits "No API key found for zai" while `caretaker registry account probe pi-a` still passes.
 test(`${proof} — a reviewer launch on Pi resolves the auth.json ! key command into ZAI_API_KEY the same way the live probe does`, { timeout: 120_000 }, async () => {
   // Stubs must live on an executable filesystem; the sandbox's /tmp is noexec.
-  const scratch = await temporaryDirectory('gy-5464-scratch', join(process.cwd(), '.graphyard'));
+  const scratch = await temporaryDirectory('gy-5464-scratch', join(process.cwd(), '.mainworks'));
   const dir = await temporaryDirectory('gy-5464-reviewer-pi-key', scratch);
-  const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+  const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
   const hostId = (await import('node:os')).hostname();
   const opencode = join(dir, 'opencode-a');
   await mkdir(opencode, { recursive: true, mode: 0o700 });
@@ -152,14 +156,14 @@ test(`${proof} — a reviewer launch on Pi resolves the auth.json ! key command 
   repository.git('update-ref', 'refs/remotes/origin/main', base);
   const token = join(dir, 'coordinator.token');
   await writeFile(token, `coordinator-${'t'.repeat(32)}\n`, { mode: 0o600 });
-  await mkdir(join(repository.root, '.graphyard'), { recursive: true, mode: 0o700 });
+  await mkdir(join(repository.root, '.mainworks'), { recursive: true, mode: 0o700 });
   const worktreeRoot = await temporaryDirectory('gy-5464-checkouts', scratch);
   const master = {
     version: 1, url: 'http://127.0.0.1:1', hostId, masterAgentName: 'master-a', repository: 'owner/project', baseBranch: 'main',
     credentialFile: token, cliPath: launcher, workers: [], reviewers: [], producers: [],
     run: { intervalSeconds: 20, producerTimeoutMinutes: 120, worktreeRoot },
   } as unknown as MasterConfig;
-  await writeFile(join(repository.root, '.graphyard', 'master.json'), JSON.stringify(master), { mode: 0o600 });
+  await writeFile(join(repository.root, '.mainworks', 'master.json'), JSON.stringify(master), { mode: 0o600 });
   const model = { name: 'glm', id: 'zai/glm-5.4' };
   const registry = memoryRegistry();
   registry.mutate('apply', piRegistryApply({
@@ -201,13 +205,13 @@ test(`${proof} — a reviewer launch on Pi resolves the auth.json ! key command 
       }, model.id);
       assert.equal(quota.state, 'available', `live check should pass: ${quota.reason}`);
 
-      const candidate = { sha: head, baseSha: base, pr: 5464, branch: 'graphyard/gy-5464-1', author: 'graphyard-claude-1' };
+      const candidate = { sha: head, baseSha: base, pr: 5464, branch: 'mainworks/gy-5464-1', author: 'mainworks-claude-1' };
       const at = new Date().toISOString();
       const work = workFixture({
         id: 'w-5464', key: 'GY-5464', title: 'Reviewer Pi key', stage: 'review', revision: 1, createdAt: at, updatedAt: at, stageEnteredAt: at, epoch: 1,
         criteria: [{ id: 'AC-1', text: 'The reviewer session has the Z.AI key', proofs: ['unit:sre-fault-pinned'] }],
-        candidate, submission: { epoch: 1, pr: 5464 }, implementers: ['graphyard-claude-1'],
-        workspaces: [{ host: hostId, path: '/w', branch: candidate.branch, epoch: 1, owner: 'graphyard-claude-1' }],
+        candidate, submission: { epoch: 1, pr: 5464 }, implementers: ['mainworks-claude-1'],
+        workspaces: [{ host: hostId, path: '/w', branch: candidate.branch, epoch: 1, owner: 'mainworks-claude-1' }],
         observation: observationFixture(candidate, { source: 'control-plane', at, protected: false, files: ['feature.ts'] }),
         autoDispatch: { producers: [], history: [], review: { id: 'req-5464', kind: 'review', provider: 'github', pr: 5464, sha: head, baseSha: base, policyRevision: 1, state: 'requested', requestedAt: at, reason: 'review required' } },
       } as never);
@@ -269,13 +273,13 @@ test(`${proof} — a headless product review run that exited is ended on the nex
   const base = requested(1);
   const product = { ...base.autoDispatch!.review!, id: productId, kind: 'product' as const, reason: 'product review is required before this user-facing feature merges' };
   const startedAt = new Date(Date.now() - 18 * 60_000).toISOString();
-  const handle = { id: productId, kind: 'review', principal: 'graphyard-master', epoch: null, runtime: 'opencode', host: config.hostId!, workspace: 'wC', tab: null, pane: null,
+  const handle = { id: productId, kind: 'review', principal: 'mainworks-master', epoch: null, runtime: 'opencode', host: config.hostId!, workspace: 'wC', tab: null, pane: null,
     agentName: runName, role: 'review:product', head: product.sha, attach: null, transcript: null, subject: `${base.key}: product review ${product.sha.slice(0, 12)}`,
     startedAt, updatedAt: startedAt, endedAt: null, state: 'running', outcome: null, observed: 'working', observedAt: startedAt } as SessionHandle;
   const item = { ...base, autoDispatch: { ...base.autoDispatch!, review: null, product }, sessions: [handle] } as Work;
 
   // The real headless review session: its runtime prints nothing and exits 1, as a spent account does.
-  const scratch = await temporaryDirectory('gy-5498-exited-review', join(process.cwd(), '.graphyard'));
+  const scratch = await temporaryDirectory('gy-5498-exited-review', join(process.cwd(), '.mainworks'));
   const bin = join(scratch, 'bin'), directory = join(scratch, 'checkout');
   for (const path of [bin, directory]) await mkdir(path, { recursive: true });
   await writeFile(join(bin, 'opencode'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
@@ -309,8 +313,8 @@ test(`${proof} — a headless product review run that exited is ended on the nex
 // trailing AGY_ERROR. The live probe kept only that last line, so the account read broken (AGY_ERROR, "check the
 // sign-in") instead of exhausted with the reset the sentence names.
 test(`${proof} — an agy live check that answers 429 RESOURCE_EXHAUSTED reads exhausted with the provider's sentence and its reset`, { timeout: 60_000 }, async () => {
-  await mkdir(join(process.cwd(), '.graphyard'), { recursive: true });
-  const dir = await temporaryDirectory('gy-5452-agy-quota', join(process.cwd(), '.graphyard'));
+  await mkdir(join(process.cwd(), '.mainworks'), { recursive: true });
+  const dir = await temporaryDirectory('gy-5452-agy-quota', join(process.cwd(), '.mainworks'));
   const accountHome = join(dir, 'agy-home'), bin = join(dir, 'bin');
   await mkdir(accountHome, { recursive: true, mode: 0o700 });
   await mkdir(bin, { recursive: true, mode: 0o700 });
@@ -350,7 +354,7 @@ test(`${proof} — a master hold until a named item merges waits on that item, t
   const submission = { epoch: 1, pr: 5335, sha: 'b'.repeat(40), at: '2026-12-09T03:00:00.000Z', by: 'worker-1' };
   const blocker = workFixture({ key: 'GY-5471', stage: 'build', ready: true, criteria, gates });
   const held = (key: string, extra: Partial<Work> = {}) => workFixture({ key, id: `id-${key}`, stage: 'build', ready: true, lease: null, criteria, submission, gates,
-    hold: true, holdReason: 'Held until GY-5471 merges', heldBy: 'graphyard-master-graphyard-operator', heldAt: '2026-12-09T03:30:00.000Z', holdUntil: { kind: 'item', key: 'GY-5471' }, ...extra });
+    hold: true, holdReason: 'Held until GY-5471 merges', heldBy: 'mainworks-master-mainworks-operator', heldAt: '2026-12-09T03:30:00.000Z', holdUntil: { kind: 'item', key: 'GY-5471' }, ...extra });
   const waitOf = (item: Work) => item.nextAction?.inputs.kind === 'wait' ? `${item.nextAction.inputs.wait}:${item.nextAction.inputs.on}` : String(item.nextAction?.kind);
 
   const before = held('GY-5390');
@@ -366,7 +370,7 @@ test(`${proof} — a master hold until a named item merges waits on that item, t
   // A hold with no named item stays the holder's call.
   const plain = held('GY-1', { holdReason: 'Paused for an outage', holdUntil: undefined });
   evaluateWork(plain, [plain], now);
-  assert.equal(waitOf(plain), 'human:graphyard-master-graphyard-operator');
+  assert.equal(waitOf(plain), 'human:mainworks-master-mainworks-operator');
 });
 
 // GY-5509: GY-5434's product review request sat 38 minutes with no reviewer while reviewer capacity was
@@ -383,13 +387,13 @@ test(`${proof} — a headless product review is not lost while a run named for i
   const base = requested(1);
   const product = { ...base.autoDispatch!.review!, id: requestId, kind: 'product' as const, reason: 'product review is required before this user-facing change merges' };
   const startedAt = new Date(Date.now() - 10 * 60_000).toISOString();
-  const handle = { id: requestId, kind: 'review', principal: 'graphyard-master', epoch: null, runtime: 'claude', host: config.hostId!, workspace: 'wC', tab: null, pane: null,
+  const handle = { id: requestId, kind: 'review', principal: 'mainworks-master', epoch: null, runtime: 'claude', host: config.hostId!, workspace: 'wC', tab: null, pane: null,
     agentName: staleName, role: 'review:product', head: product.sha, attach: null, transcript: null, subject: `${base.key}: product review ${product.sha.slice(0, 12)}`,
     startedAt, updatedAt: startedAt, endedAt: null, state: 'running', outcome: null, observed: 'working', observedAt: startedAt, missedReports: 1 } as SessionHandle;
   const item = { ...base, autoDispatch: { ...base.autoDispatch!, review: null, product }, sessions: [handle] } as Work;
 
   // The request's real headless run, still working under the later attempt's name.
-  const scratch = await temporaryDirectory('gy-5509-live-review', join(process.cwd(), '.graphyard'));
+  const scratch = await temporaryDirectory('gy-5509-live-review', join(process.cwd(), '.mainworks'));
   const bin = join(scratch, 'bin'), directory = join(scratch, 'checkout');
   for (const path of [bin, directory]) await mkdir(path, { recursive: true });
   await writeFile(join(bin, 'claude'), '#!/bin/sh\nsleep 30\n', { mode: 0o755 });
@@ -415,4 +419,62 @@ test(`${proof} — a headless product review is not lost while a run named for i
     liveRun(liveName)?.run.cancel('test done');
     await session.settled.catch(() => {});
   }
+});
+
+// GY-5543: at 10:19Z on 12-09 the caretaker read `status.releaseCheck` (Running on 65a4cc1f, step
+// "re-running e2e:pages-seeded-review", failing [pages-seeded-review]) beside `deliveryStatus.check.cases`
+// (pages-seeded-review: pass) and filed "the release check stalls re-running a passing case". The gate was
+// working — its trial runs under .mainworks/trial-runs show the batch run failing that case at 10:17Z and
+// the rerun passing at 10:24Z, the batch verifying at 10:25Z — but the pass it saw was the previous settled
+// run's verdict (on another commit), shown under the running check's commit and start.
+const sha = (seed: string) => `${seed}${'0'.repeat(40 - seed.length)}`;
+
+/** Runs one gate over `gate` whose batch run on `tip` waits on `first` and then fails the seeded page case, whose rerun waits on `rerun` and then passes; answers with the flight once it is under way. */
+async function reRunningGate(first: Promise<void>, rerun: Promise<void>, gate: GateRecord, served: string, tip: string) {
+  const flight = runGate(gatePortsFixture({
+    fetch: async () => tip,
+    landings: async () => [{ sha: tip, before: served, subject: 'Merge GY-5335: seeded page', item: workFixture({ key: 'GY-5335', criteria: [{ id: 'AC-2', text: 'Seeded page', proofs: ['e2e:pages-seeded-review'] }] }) }],
+    catalog: async () => ['pages-seeded-review'], core: async () => ['smoke'],
+    run: async (_commit, checks) => { if (checks.length > 1) { await first; return ['e2e:pages-seeded-review']; } await rerun; return []; },
+  }), gate);
+  await until(() => !!gate.inFlight, 'the gate in flight');
+  return { flight };
+}
+
+const settledAt = { tip: sha('00b23de41bc7'), outcome: 'verified' as const, reason: null, finishedAt: '2026-12-09T08:02:39.805Z', cases: { 'pages-seeded-review': 'pass' as const, smoke: 'pass' as const } };
+
+test(`${proof} — while the release check re-runs a case its first run failed, Delivery shows that case failing under the running commit, never the previous run's pass`, { timeout: 30_000 }, async () => {
+  const served = sha('00b23de41bc7'), tip = sha('65a4cc1f52ee');
+  const gate = gateRecord(served, { lastOutcome: settledAt });
+  let release!: () => void;
+  const { flight } = await reRunningGate(Promise.resolve(), new Promise<void>(resolve => { release = resolve; }), gate, served, tip);
+  await until(() => gate.inFlight?.step?.startsWith('re-running ') ?? false, 'the gate re-running the failed case');
+  const serving = { main: tip, pending: 18 }, observed = { commit: served, at: '2026-12-09T08:37:00.000Z', stale: false };
+  try {
+    const running = deliveryStatus(serving, observed, gate).check;
+    assert.equal(running.state, 'Running');
+    assert.equal(running.commit, tip, 'the running check is named by its own commit');
+    assert.equal(gate.inFlight!.step, 're-running e2e:pages-seeded-review');
+    assert.equal(running.cases['pages-seeded-review'], 'fail', `the case the running check failed and is re-running reads as failing, not as the previous run's pass: ${JSON.stringify(running.cases)}`);
+    assert.equal(running.cases.smoke, 'pass');
+    assert.equal(running.red, false, 'a run in flight keeps the last verdict (GY-5119)');
+  } finally { release(); }
+  assert.equal((await flight).outcome, 'verified', 'the rerun passed, so the batch verifies');
+  const passed = deliveryStatus(serving, { ...observed, commit: tip }, gate).check;
+  assert.equal(passed.state, 'Passed');
+  assert.equal(passed.cases['pages-seeded-review'], 'pass', 'once settled, the outcome carries the rerun\'s verdict');
+});
+
+test(`${proof} — a release check still in its first run shows no case results for its commit, not the previous run's`, { timeout: 30_000 }, async () => {
+  const served = sha('00b23de41bc7'), tip = sha('65a4cc1f52ee');
+  const gate = gateRecord(served, { lastOutcome: settledAt });
+  let first!: () => void, release!: () => void;
+  const { flight } = await reRunningGate(new Promise<void>(resolve => { first = resolve; }), new Promise<void>(resolve => { release = resolve; }), gate, served, tip);
+  try {
+    await until(() => gate.inFlight?.step?.startsWith('running ') ?? false, 'the gate\'s first run');
+    const running = deliveryStatus({ main: tip, pending: 18 }, { commit: served, at: '2026-12-09T08:37:00.000Z', stale: false }, gate).check;
+    assert.equal(running.state, 'Running');
+    assert.equal(running.commit, tip);
+    assert.deepEqual(running.cases, {}, `a first run has no verdict yet, so none is shown under its commit: ${JSON.stringify(running.cases)}`);
+  } finally { first(); release(); await flight; }
 });

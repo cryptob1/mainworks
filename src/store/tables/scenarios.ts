@@ -36,7 +36,7 @@ const runIndexDdl = `CREATE TABLE IF NOT EXISTS scenario_run_index (
   scenario text PRIMARY KEY, runs int NOT NULL, failures int NOT NULL,
   last_failure_seq bigint, last_trial_seq bigint, last_served_seq bigint
 );
-CREATE OR REPLACE FUNCTION graphyard_index_scenario_run() RETURNS trigger LANGUAGE plpgsql AS $run_index$
+CREATE OR REPLACE FUNCTION mainworks_index_scenario_run() RETURNS trigger LANGUAGE plpgsql AS $run_index$
 BEGIN
   INSERT INTO scenario_run_index AS i(scenario, runs, failures, last_failure_seq, last_trial_seq, last_served_seq) VALUES
     (NEW.scenario, 1, CASE WHEN ${failed('NEW.document')} THEN 1 ELSE 0 END,
@@ -49,7 +49,7 @@ BEGIN
   RETURN NULL;
 END $run_index$;
 DROP TRIGGER IF EXISTS scenario_run_index_sync ON scenario_runs;
-CREATE TRIGGER scenario_run_index_sync AFTER INSERT ON scenario_runs FOR EACH ROW EXECUTE FUNCTION graphyard_index_scenario_run();`;
+CREATE TRIGGER scenario_run_index_sync AFTER INSERT ON scenario_runs FOR EACH ROW EXECUTE FUNCTION mainworks_index_scenario_run();`;
 /** Changes whenever the index's definition does, so the migration knows to rebuild it from the ledger. */
 const runIndexDigest = `scenario-run-index sha256:${createHash('sha256').update(runIndexDdl).digest('hex')}`;
 const runIndex = defineTable({

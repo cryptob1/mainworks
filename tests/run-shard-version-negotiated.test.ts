@@ -53,7 +53,7 @@ for (const file of readFileSync(at('--files-from'), 'utf8').split('\\n').filter(
 }
 `;
   repository = await shardRepository('gy-3932-repo', files, { 'scripts/tests.mjs': runner, 'scripts/select.mjs': `console.log(${JSON.stringify(files.join('\n'))});\n` });
-  process.env.GRAPHYARD_TRIAL_IMAGE = image;
+  process.env.MAINWORKS_TRIAL_IMAGE = image;
 });
 
 const run: ChildRun = async (command, args, options) => {
@@ -95,7 +95,7 @@ test(`${proof} — shards run on a run-shard:2 helper and a run-shard:3 helper, 
   assert.equal(refused.result.build, 'pass', refused.result.logTail);
   assert.deepEqual(refused.result.tests.failed, [], refused.result.logTail);
   assert.equal(refused.host?.away, true, JSON.stringify(refused.host));
-  assert.match(refused.host?.reason ?? '', /graphyard-host-shim refuses: run-shard trial-\S+ \d+/);
+  assert.match(refused.host?.reason ?? '', /mainworks-host-shim refuses: run-shard trial-\S+ \d+/);
   assert.ok(refused.executions.every(entry => entry.host === 'local') && refused.executions.length === files.length, JSON.stringify(refused.executions));
 
   // Every warm image install the trials ran links the native libraries after `npm ci --ignore-scripts`.

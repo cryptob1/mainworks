@@ -4,7 +4,7 @@ import { namedPaths } from './documentation-glob.js';
 /**
  * GY-1760: a follow-up whose proof observes the master checkout itself
  * (`manual:checkout-restore-…-on-serving-release`, GY-1696 and GY-1674) reads state only a
- * master-role identity holds — the coordinator checkout's `.graphyard/master.json`, a master
+ * master-role identity holds — the coordinator checkout's `.mainworks/master.json`, a master
  * command — and a worker token holds no master role by design, so a released item of this class
  * can only end in a worker's blocked report.
  *
@@ -15,7 +15,7 @@ import { namedPaths } from './documentation-glob.js';
  * `manual:post-deploy/…`) names none of them and stays a worker's — its loop still defers it
  * inside its observation window (GY-1740) and a producer session records the reading.
  */
-const masterRoleObservation = (proof: string) => /checkout-restore|master[.-](status|role)|\.graphyard\/master\.json/i.test(proof);
+const masterRoleObservation = (proof: string) => /checkout-restore|master[.-](status|role)|\.mainworks\/master\.json/i.test(proof);
 
 /** Whether nothing of the item is a worker's to do: no criterion names a file to change, and every proof it owes is recorded by the master side, so releasing it would only dispatch a worker that must block. An item with code work keeps its worker (GY-1762), and one criterion that a worker can serve keeps the whole item dispatchable. */
 const loopOwned = (work: Pick<Work, 'criteria'>) => {

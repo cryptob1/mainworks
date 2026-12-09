@@ -13,7 +13,7 @@ const fixtureRepo = (label: string, baseFiles: Record<string, string>, headFiles
   preflightRepo({
     label,
     baseFiles,
-    branch: 'graphyard/gy-1-1',
+    branch: 'mainworks/gy-1-1',
     headFiles,
     headMessage: 'worker change\n\nAC-1 — met: unit proof present\nAC-2 — met: e2e case present',
     mainAdvance,

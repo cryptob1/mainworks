@@ -14,8 +14,8 @@ import { until } from './helpers/until.js';
 
 export const REPOSITORY = 'owner/project';
 /** The Mainworks source every harness install builds from: this checkout, never the managed repository, at a fixed commit. */
-const GRAPHYARD_SOURCE = fileURLToPath(new URL('..', import.meta.url));
-const GRAPHYARD_SOURCE_SHA = 'c'.repeat(40);
+const MAINWORKS_SOURCE = fileURLToPath(new URL('..', import.meta.url));
+const MAINWORKS_SOURCE_SHA = 'c'.repeat(40);
 
 export async function temporaryRepository(repository = REPOSITORY) {
   const root = await temporaryDirectory('install');
@@ -31,7 +31,7 @@ function openSshPublicKey(comment: string) {
   return `ssh-ed25519 ${Buffer.concat([field(Buffer.from('ssh-ed25519')), field(raw)]).toString('base64')} ${comment}`;
 }
 /** The key pair the fake ssh-keygen writes on this machine; the private half is a placeholder ensureDeployKey never reads. */
-export const DEPLOY_PUBLIC_KEY = openSshPublicKey('graphyard-merge-writer-install-test-host');
+export const DEPLOY_PUBLIC_KEY = openSshPublicKey('mainworks-merge-writer-install-test-host');
 
 /** `deployKeys`: the deploy keys GitHub lists for the repository, which `gh repo deploy-key add` appends to. */
 export interface FakeState { installed: boolean; deployKeys: { id: number; key: string; title: string }[] }
@@ -97,15 +97,15 @@ export interface HarnessOptions {
 }
 
 /**
- * The roster the fake deployment serves (GY-1879): the last GRAPHYARD_PRINCIPALS the transport was
+ * The roster the fake deployment serves (GY-1879): the last MAINWORKS_PRINCIPALS the transport was
  * handed, over standard input (local) or in a written env file (Compose).
  */
 export function deployedRoster(transport: ReturnType<typeof fakeTransport>): { id: string; role: string; sessionKind?: string; proofs?: string[]; grants?: string[]; token: string }[] {
-  const handed = [...transport.commands].reverse().find(command => command.args.includes('GRAPHYARD_PRINCIPALS') && command.input);
+  const handed = [...transport.commands].reverse().find(command => command.args.includes('MAINWORKS_PRINCIPALS') && command.input);
   if (handed) return JSON.parse(handed.input!);
   for (const file of [...transport.files.values()].reverse()) {
-    const line = file.content.split('\n').find(entry => entry.startsWith('GRAPHYARD_PRINCIPALS='));
-    if (line) return JSON.parse(line.slice('GRAPHYARD_PRINCIPALS='.length));
+    const line = file.content.split('\n').find(entry => entry.startsWith('MAINWORKS_PRINCIPALS='));
+    if (line) return JSON.parse(line.slice('MAINWORKS_PRINCIPALS='.length));
   }
   return [];
 }
@@ -130,7 +130,7 @@ export async function harness(options: HarnessOptions): Promise<Harness> {
   const root = options.root ?? await temporaryRepository(repository);
   const configHome = options.configHome ?? await temporaryDirectory('config');
   const installId = repository.replace('/', '-');
-  const service = options.service ?? `graphyard-${installId}`;
+  const service = options.service ?? `mainworks-${installId}`;
   const workdir = options.workdir ?? (options.provider === 'compose' ? `${configHome}/${installId}/compose` : `${configHome}/${installId}`);
   const state: FakeState = { installed: !!options.installed, deployKeys: options.deployKeys ?? [] };
   const responses = [...(options.extraResponses ?? []), ...githubResponses(state, repository), ...providerResponses(options.provider, { installed: state.installed, workdir, service, envFile: options.envFile })];
@@ -141,7 +141,7 @@ export async function harness(options: HarnessOptions): Promise<Harness> {
     const url = String(input); const method = String(init.method ?? 'GET');
     requests.push({ method, url, ...(init.body ? { body: String(init.body) } : {}) });
     const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
-    if (url.endsWith('/healthz')) return options.healthy === false ? json(503, { ok: false }) : json(200, { ok: true, commit: options.servedCommit === undefined ? GRAPHYARD_SOURCE_SHA : options.servedCommit });
+    if (url.endsWith('/healthz')) return options.healthy === false ? json(503, { ok: false }) : json(200, { ok: true, commit: options.servedCommit === undefined ? MAINWORKS_SOURCE_SHA : options.servedCommit });
     if (url.endsWith('/api/agent-registry/document')) return json(200, registry);
     // The served roster (GET /api/principals), as the control plane lists it: ids, roles, kinds, grants and proofs, never tokens.
     if (url.endsWith('/api/principals')) return json(200, { principals: deployedRoster(transport).map(principal => ({ id: principal.id, role: principal.role, sessionKind: principal.sessionKind ?? null, grants: principal.grants ?? [], proofs: principal.proofs ?? [], leases: [] })) });
@@ -152,7 +152,7 @@ export async function harness(options: HarnessOptions): Promise<Harness> {
   }) as unknown as typeof fetch;
 
   const deps: InstallDependencies = {
-    transport: transport as Transport, fetch: fetchImpl, configHome, home: join(configHome, 'home'), sourceRoot: GRAPHYARD_SOURCE,
+    transport: transport as Transport, fetch: fetchImpl, configHome, home: join(configHome, 'home'), sourceRoot: MAINWORKS_SOURCE,
     cliPath: join(root, 'package.json'), hostId: 'install-test-host',
     wait: async () => {}, now: () => Date.now(), log: () => {},
     // The real deploy-key step, with ssh-keygen replaced by one that writes a fixed pair; gh is the recording transport's.

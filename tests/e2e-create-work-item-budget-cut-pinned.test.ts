@@ -48,7 +48,7 @@ test('unit:e2e-create-work-item-pinned — a command step the run\'s own budget 
 test('unit:e2e-create-work-item-pinned — a gate trial whose E2E case the run\'s budget cut is a trial timeout, not a failed check the gate re-runs and files as flaky', { timeout: 60_000 }, async () => {
   const { root, head } = await gitRepo({ label: 'gy-5300-budget-cut-trial', files: {
     'package.json': JSON.stringify({ name: 'gy-5300', type: 'module', scripts: { test: 'node --eval 0' } }),
-    'graphyard.json': mergeGateConfigFixture([{ check: 'test', command: 'node --eval 0' }], { top: { e2e: { serve: { command: 'node serve.js', url: 'http://127.0.0.1:4391', readySeconds: 10 } } } }),
+    'mainworks.json': mergeGateConfigFixture([{ check: 'test', command: 'node --eval 0' }], { top: { e2e: { serve: { command: 'node serve.js', url: 'http://127.0.0.1:4391', readySeconds: 10 } } } }),
     'e2e/cases/create-work-item.json': JSON.stringify({ id: 'create-work-item', title: 'Create a work item', target: 'any', required: true, steps: [{ kind: 'http', method: 'GET', path: '/', status: 200 }] }),
   } });
   const base = await temporaryDirectory('gy-5300-budget-cut-trial-base');

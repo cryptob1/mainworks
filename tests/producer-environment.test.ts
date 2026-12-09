@@ -29,7 +29,7 @@ import { workFixture } from './helpers/work-fixture.js';
 // a Herdr session gets them without any command line carrying them, that a headless run gets them
 // in its child's environment, and that a live-install launch without them is refused.
 
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const H = 'e'.repeat(40), B = 'f'.repeat(40);
 const durable: FilesystemProbe = async path => ({ probed: path, volatile: null, freeBytes: 200e9 });
 const token = "hc-to'ken $HOME `x` #1";
@@ -45,7 +45,7 @@ test('unit:producer-environment forwards only the allowlisted .env names, and a 
   const { directory } = await scratch();
   assert.deepEqual(await readProducerEnvironment(directory), {}, 'no .env file');
   await writeFile(join(directory, '.env'), [
-    '# local secrets', 'GITHUB_TOKEN=ghp_secret', 'DATABASE_URL=postgres://x', 'GRAPHYARD_TOKEN_FILE=/elsewhere',
+    '# local secrets', 'GITHUB_TOKEN=ghp_secret', 'DATABASE_URL=postgres://x', 'MAINWORKS_TOKEN_FILE=/elsewhere',
     'HCLOUD_TOKEN=abc123', 'HETZNER_SPEND_CAP_USD_MONTHLY=25', 'OTHER=1', ''].join('\n'));
   assert.deepEqual(await readProducerEnvironment(directory), { HCLOUD_TOKEN: 'abc123', HETZNER_SPEND_CAP_USD_MONTHLY: '25' });
   await writeFile(join(directory, '.env'), 'HCLOUD_TOKEN=\r\nexport HETZNER_SPEND_CAP_USD_MONTHLY=10\r\n');
@@ -112,14 +112,14 @@ async function installation(pi = false) {
   const credential = join(credentials, 'producer.token'); await writeFile(credential, 'producer-token-'.padEnd(40, 'x'), { mode: 0o600 });
   await saveProducerProfile(root, { name: 'producer-a', principal: 'proof-runner', agentName: 'produce-a', kind: 'codex', credentialFile: credential }, async () => ({ actor: { id: 'proof-runner', role: 'producer', proofs: ['unit:*', 'integration:*', 'manual:*'] } }));
   if (pi) {
-    const file = join(root, '.graphyard/master.json'), config = JSON.parse(await readFile(file, 'utf8'));
+    const file = join(root, '.mainworks/master.json'), config = JSON.parse(await readFile(file, 'utf8'));
     config.run = { ...config.run, runtimes: { producer: 'pi' }, pi: { command: '/bin/false', model: 'zai/glm-5.3-flash' } };
     await writeFile(file, JSON.stringify(loopConfig(config), null, 2), { mode: 0o600 });
   }
   return { root, cleanup: () => { clearRuns(); } };
 }
 function work(key: string, group: string, proofs: string[]): Work {
-  const candidate = { sha: H, baseSha: B, pr: 73, branch: `graphyard/${key.toLowerCase()}-1`, author: 'implementer' };
+  const candidate = { sha: H, baseSha: B, pr: 73, branch: `mainworks/${key.toLowerCase()}-1`, author: 'implementer' };
   const request = { id: `request-${randomUUID().slice(0, 8)}`, kind: 'producer', sha: H, baseSha: B, policyRevision: 2, pr: 73, group, proofs, state: 'requested', requestedAt: new Date().toISOString(), reason: 'r' };
   return workFixture({ key, title: 'Live install', priority: 1, criteria: [{ id: 'AC-1', text: 'Installs', proofs }], stage: 'review', revision: 3, policyRevision: 2,
     createdAt: '', updatedAt: '', stageEnteredAt: '', epoch: 1, candidate, submission: { epoch: 1, pr: 73 }, gates: [], implementers: ['implementer'],
@@ -340,7 +340,7 @@ test('unit:live-install-ssh-key-available without HETZNER_SSH_KEY the launch is 
     const item = work('GY-717', 'manual', ['manual:host-install-live']), calls: string[][] = [];
     const launched = await launchProducer(root, item, item.autoDispatch!.producers[0] as any, (await loadMasterConfig(root)).producers[0], [], new Date().toISOString(), { run: herdr(calls), filesystem: durable, probe: fleet() });
     const prompt = producerPrompt({ repository: 'owner/project', cliPath: launcher }, { ...item.autoDispatch!.producers[0] as any, key: 'GY-717', checkout: launched.checkout }, { principal: 'proof-runner' });
-    const name = `graphyard-gy-717-${H.slice(0, 8)}`;
+    const name = `mainworks-gy-717-${H.slice(0, 8)}`;
     assert.ok(prompt.includes(`ssh-keygen -t ed25519 -N '' -C ${name} -f ${join(launched.checkout, 'hetzner-ssh-key')}`), 'the key is generated inside the session directory');
     assert.ok(prompt.includes(`hcloud ssh-key create --name ${name} --public-key-from-file ${join(launched.checkout, 'hetzner-ssh-key')}.pub`), 'registered with the provided HCLOUD_TOKEN');
     assert.ok(prompt.includes(`pass --ssh-key ${name}`));

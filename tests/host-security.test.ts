@@ -23,7 +23,7 @@ before(async () => {
   const home = join(hosts.root, 'operator');
   await mkdir(join(home, '.ssh'), { recursive: true });
   await writeFile(join(home, '.ssh', 'id_ed25519.pub'), 'ssh-ed25519 AAAAC3NzaOperatorKey operator@vishrog\n');
-  restoreEnv = patchEnv({ PATH: `${hosts.bin}:${process.env.PATH}`, HOME: home, GRAPHYARD_CONFIG_HOME: config });
+  restoreEnv = patchEnv({ PATH: `${hosts.bin}:${process.env.PATH}`, HOME: home, MAINWORKS_CONFIG_HOME: config });
 });
 after(() => restoreEnv?.());
 
@@ -34,7 +34,7 @@ const printed = async (argv: string[]) => {
   return chunks.join('');
 };
 
-test(`${proof} — host prepare prints a one-time sudo script: an unprivileged gy-compute user outside the docker group, linger, rootless Docker, and a key restricted to graphyard-host-shim`, async () => {
+test(`${proof} — host prepare prints a one-time sudo script: an unprivileged gy-compute user outside the docker group, linger, rootless Docker, and a key restricted to mainworks-host-shim`, async () => {
   const script = await printed(['host', 'prepare']);
   assert.equal(spawnSync('sh', ['-n'], { input: script }).status, 0, 'the script parses');
   assert.match(script, /^user=gy-compute$/m);
@@ -45,14 +45,14 @@ test(`${proof} — host prepare prints a one-time sudo script: an unprivileged g
   // GY-3419: the host's own tools when both are installed, else the static extras fetched into gy-compute's home; either way the install runs through $setuptool.
   assert.match(script, /command -v dockerd-rootless-setuptool\.sh >\/dev\/null && command -v slirp4netns/);
   assert.match(script, /"\$setuptool" install/);
-  assert.ok(script.includes(`line='restrict,command="graphyard-host-shim-${hostShimDigest}" ssh-ed25519 AAAAC3NzaOperatorKey operator@vishrog'`));
+  assert.ok(script.includes(`line='restrict,command="mainworks-host-shim-${hostShimDigest}" ssh-ed25519 AAAAC3NzaOperatorKey operator@vishrog'`));
 });
 
 test(`${proof} — the script host prepare prints, run, prepares the host: gy-compute outside the docker group, with linger, subuid ranges, its own rootless Docker, and a shim-only key`, async () => {
   const box = hosts.host('box');
-  assert.equal(await readFile(join(box, 'home', 'gy-compute', '.ssh', 'authorized_keys'), 'utf8'), `restrict,command="graphyard-host-shim-${hostShimDigest}" ${hosts.publicKey}\n`);
-  const shim = join(box, 'usr-local-bin', `graphyard-host-shim-${hostShimDigest}`);
-  assert.match(await readFile(shim, 'utf8'), /^# graphyard-host-shim: the only command/m);
+  assert.equal(await readFile(join(box, 'home', 'gy-compute', '.ssh', 'authorized_keys'), 'utf8'), `restrict,command="mainworks-host-shim-${hostShimDigest}" ${hosts.publicKey}\n`);
+  const shim = join(box, 'usr-local-bin', `mainworks-host-shim-${hostShimDigest}`);
+  assert.match(await readFile(shim, 'utf8'), /^# mainworks-host-shim: the only command/m);
   assert.equal((await stat(shim)).mode & 0o111, 0o111, 'the script installed the shim executable');
   assert.match(await readFile(join(box, 'etc', 'passwd'), 'utf8'), /^gy-compute:x:1001:1001::.*:\/bin\/sh$/m);
   assert.doesNotMatch(await readFile(join(box, 'etc', 'group'), 'utf8'), /^docker:/m, 'no docker group exists: gy-compute is outside it');
@@ -69,14 +69,14 @@ test(`${proof} — the script host prepare prints, run, prepares the host: gy-co
 
 test(`${proof} — the shim the script installed answers only its verbs: a plain shell command is refused`, async () => {
   const box = hosts.host('box');
-  const run = (command: string) => spawnSync(join(box, 'usr-local-bin', `graphyard-host-shim-${hostShimDigest}`), {
+  const run = (command: string) => spawnSync(join(box, 'usr-local-bin', `mainworks-host-shim-${hostShimDigest}`), {
     env: { PATH: `${join(box, 'home', 'gy-compute', 'bin')}:${join(box, 'standins')}:/usr/bin:/bin`, FAKE_SSH_USER: 'gy-compute', SSH_ORIGINAL_COMMAND: command },
     encoding: 'utf8',
   });
   for (const command of ['sh', 'cat /etc/passwd', 'probe; sh', 'docker run -v /:/host alpine']) {
     const result = run(command);
     assert.equal(result.status, 1, command); assert.equal(result.stdout, '', command);
-    assert.match(result.stderr, /graphyard-host-shim refuses/);
+    assert.match(result.stderr, /mainworks-host-shim refuses/);
   }
   assert.match(run('probe').stdout, /^user 1001 gy-compute$/m);
   assert.match(run('probe').stdout, /^cores \d+$/m);
@@ -92,8 +92,8 @@ test(`${proof} — host add accepts the prepared host into the one host list and
   await assert.rejects(main(['host', 'add', 'gy-compute@dockery']), /gy-compute@dockery was not added: gy-compute is in the docker group, which is root on that host/);
   assert.deepEqual(await recorded(), ['gy-compute@box'], 'a refused host is never recorded');
   // The probe only reads: every home holds exactly what prepare left there, nothing more.
-  assert.deepEqual((await readdir(hosts.home('box'))).sort(), ['.graphyard', '.ssh', 'bin']);
+  assert.deepEqual((await readdir(hosts.home('box'))).sort(), ['.mainworks', '.ssh', 'bin']);
   assert.deepEqual((await readdir(hosts.home('open', 'vish'))).sort(), ['.ssh']);
   assert.deepEqual((await readdir(hosts.home('rooty', 'root'))).sort(), ['.ssh', 'bin']);
-  assert.deepEqual((await readdir(hosts.home('dockery'))).sort(), ['.graphyard', '.ssh', 'bin']);
+  assert.deepEqual((await readdir(hosts.home('dockery'))).sort(), ['.mainworks', '.ssh', 'bin']);
 });

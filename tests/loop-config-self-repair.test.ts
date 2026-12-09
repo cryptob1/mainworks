@@ -27,10 +27,10 @@ import { apiOk } from './helpers/api.js';
 // GY-3293: the loop never writes a config it cannot read, and repairs one it cannot load instead
 // of failing every cycle. The real control plane, agent registry, loop cycle, config load and
 // repair; no item is dispatched, so no runtime executable runs.
-const coordinator: Principal = { id: 'graphyard-master', role: 'coordinator' };
+const coordinator: Principal = { id: 'mainworks-master', role: 'coordinator' };
 const worker: Principal = { id: 'worker-a', role: 'worker' };
 const token = (principal: Principal) => `${principal.id}-token-${'x'.repeat(32)}`;
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 // Eight accounts, so a worker role allowing 128 is 8 × 16 and a pre-GY-3285 total of 16 becomes 2 per account.
 const accounts = ['claude-a', 'claude-b', 'codex-a', 'codex-b', 'muse-a', 'muse-b', 'pi-a', 'pi-b'];
 let store: Store, registry: AgentRegistry;
@@ -38,8 +38,8 @@ let root: string, scratch: string, url: string;
 
 useTestStore('loop-config-self-repair', { credentials: [coordinator, worker].map(principal => ({ ...principal, token: token(principal) })) }, async ctx => {
   ({ store, url } = ctx);
-  await mkdir(join(process.cwd(), '.graphyard'), { recursive: true });
-  scratch = await temporaryDirectory('loop-config-self-repair', join(process.cwd(), '.graphyard'));
+  await mkdir(join(process.cwd(), '.mainworks'), { recursive: true });
+  scratch = await temporaryDirectory('loop-config-self-repair', join(process.cwd(), '.mainworks'));
   root = await temporaryDirectory('coordinator', scratch);
   ctx.engine.gitRunner = gitRunnerFor(root);
   const { git } = await gitRepo({ root, files: { 'README.md': 'Fixture.\n' } });
@@ -126,7 +126,7 @@ test('a config with 101 loop-minted profiles is repaired by the next cycle, whic
   const config = await loadMasterConfig(root);
   const first = config.workers[0]!, last = config.workers.at(-1)!;
   const overflow = { ...last, name: `${first.name}-${config.workers.length + 1}`, principal: `${first.principal}-${config.workers.length + 1}`, agentName: `${first.agentName}-${config.workers.length + 1}`, minted: true };
-  const file = join(root, '.graphyard/master.json');
+  const file = join(root, '.mainworks/master.json');
   await writeFile(file, JSON.stringify({ ...config, workers: [...config.workers, overflow] }, null, 2), { mode: 0o600 });
   assert.equal(JSON.parse(await readFile(file, 'utf8')).workers.length, MAX_WORKER_PROFILES + 1, 'the fixture holds 101 profiles');
   const said: string[] = [];

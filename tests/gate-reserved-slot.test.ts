@@ -55,7 +55,7 @@ test('integration:gate-reserved-slot — with both ordinary slots held by item w
     const yard = await world(t, 'reserved-gate', async () => { during = holders(yard.slots); return passing; });
     const trial = await acquireVerificationSlot({ directory: yard.slots, label: 'test merge GY-1' });
     const verification = await acquireVerificationSlot({ directory: yard.slots, label: 'worker verification GY-2' });
-    requestHeavyDrain(yard.slots, 'quiet window', 'graphyard-master');
+    requestHeavyDrain(yard.slots, 'quiet window', 'mainworks-master');
     const started = Date.now();
     const step = await batchGateStep(yard.cycle);
     assert.ok(step?.gate, 'a drain does not stop the gate run');
@@ -109,7 +109,7 @@ test('e2e:gate-reserved-slot — while item trials fill the host budget and a dr
   const yard = await world(t, 'reserved-gate-e2e');
   const first = itemJob('GY-1'), second = itemJob('GY-2');
   await until(() => first.started() && second.started(), 'two item trials fill the host budget');
-  requestHeavyDrain(yard.slots, 'quiet window for the gate', 'graphyard-master');
+  requestHeavyDrain(yard.slots, 'quiet window for the gate', 'mainworks-master');
   const { config, state, effects } = loopFixture({ config: { repository, run: { mergeWriter: { deployKeyFile: '/keys/deploy' } } }, effects: { snapshot: async () => ({ work: [], now: iso(yard.now()) }), dispatchTick: async () => {}, mergeWriter: yard.reads } });
   await runCycle(config, state, effects, yard.now);
   await until(() => yard.verified() === yard.tip, 'the batch gate verifies main under item load and a drain', 15_000);

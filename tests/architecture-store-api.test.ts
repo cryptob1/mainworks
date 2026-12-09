@@ -25,7 +25,7 @@ useTestStore('architecture-store-api', { repository, credentials: [loop, reader,
     'src/model/work.ts': '/** Work items. */\nexport type Work = { id: string };\n',
     'src/store/db.ts': "import type { Work } from '../model/work.js';\nexport const save = (work: Work) => work;\n",
   } }));
-  restoreEnv = patchEnv({ GRAPHYARD_REPOSITORY_ROOT: root });
+  restoreEnv = patchEnv({ MAINWORKS_REPOSITORY_ROOT: root });
   ({ url } = ctx);
 });
 after(() => restoreEnv?.());

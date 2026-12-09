@@ -16,7 +16,7 @@ import { patchEnv } from './helpers/env.js';
 // every launch profile, deletes a profile left with no account and reports both changes.
 test('e2e:environments-drop-removed-account — environments --apply drops a removed registry account from every profile', async t => {
   const environments = await temporaryDirectory('drop-account-envs');
-  patchEnv({ GRAPHYARD_AGENT_ENVIRONMENTS: environments }, t);
+  patchEnv({ MAINWORKS_AGENT_ENVIRONMENTS: environments }, t);
   const { root } = await installedMaster('drop-account', { input: { herdrWorkspace: 'workspace-mainworks' } });
   await saveReviewerProfile(root, { name: 'review-pair', agentName: 'review-pair', kind: 'claude', accounts: ['a', 'b'] });
   await saveReviewerProfile(root, { name: 'review-solo', agentName: 'review-solo', kind: 'claude', accounts: ['a'] });
@@ -35,7 +35,7 @@ test('e2e:environments-drop-removed-account — environments --apply drops a rem
   await registryCommand({ hostId: 'host-1' }, ['account', 'remove', 'a', '--reason', 'retired'], api);
 
   const applied = await setupAgentEnvironments(root, { apply: true, verify: async () => ({}), registry: () => api.read('agent-registry/document') });
-  const config = JSON.parse(await readFile(join(root, '.graphyard/master.json'), 'utf8'));
+  const config = JSON.parse(await readFile(join(root, '.mainworks/master.json'), 'utf8'));
   assert.deepEqual(config.reviewers.map((profile: any) => [profile.name, profile.accounts]), [['review-pair', ['b']]], 'the first profile names only b; the second is gone');
   assert.deepEqual(applied.profiles.map(change => [change.profile, change.action, change.accounts, change.dropped]),
     [['review-pair', 'accounts', ['b'], ['a']], ['review-solo', 'removed', [], ['a']]], 'the apply output lists both changes');

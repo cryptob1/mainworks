@@ -15,11 +15,11 @@ import { memoryRegistry, registryDocFixture } from './helpers/registry-fixture.j
  * launch while Herdr lists no master pane, and a failed end is a failed action, retried.
  */
 
-const HOST = 'machine-a', MASTER = 'graphyard-master-project';
+const HOST = 'machine-a', MASTER = 'mainworks-master-project';
 const clock = Date.parse('2026-11-05T02:00:00Z');
 const iso = (at: number) => new Date(at).toISOString();
 
-const config = async () => (await loopConfigWithToken('master-orphan', { cliPath: '/bin/graphyard' })).config;
+const config = async () => (await loopConfigWithToken('master-orphan', { cliPath: '/bin/mainworks' })).config;
 
 /** A master role on one codex account, concurrency 1, with the orphaned session holding its slot. */
 function registryFixture() {
@@ -63,7 +63,7 @@ function effectsFor(master: MasterConfig, registry: ReturnType<typeof registryFi
 
 test('e2e:master-orphan-slot-released — a live master session the loop does not name, with no Herdr pane, is ended and the master launches', async () => {
   const master = await config(), registry = registryFixture();
-  const { effects, launched, ended } = effectsFor(master, registry, { agents: [{ name: 'graphyard-claude-1', pane_id: 'p21A', agent_status: 'working' }], available: true });
+  const { effects, launched, ended } = effectsFor(master, registry, { agents: [{ name: 'mainworks-claude-1', pane_id: 'p21A', agent_status: 'working' }], available: true });
   const state = loopState(master);
   // The loop's own record names an older session, already gone from the registry, and its pane.
   state.master = { ...state.master, agentName: MASTER, pane: 'pOld', runtime: 'codex', account: 'codex', session: 'session-ended-long-ago', startedAt: iso(clock - 10 * 3_600_000) };
@@ -84,7 +84,7 @@ test('unit:master-slot-end-failure-recorded — a failed end is a failed action 
     const { effects, launched } = effectsFor(master, registry, { agents: [], available: true });
     const state = loopState(master);
     state.master = { ...state.master, agentName: MASTER, pane: 'pOld', session: 'orphan-4e18' };
-    registry.failing('The agent registry at https://graphyard.example answered 503');
+    registry.failing('The agent registry at https://mainworks.example answered 503');
     await runCycle(master, state, effects, () => clock);
     const failed = state.actions['master:launch'];
     assert.equal(failed?.state, 'failed', 'the failed end is recorded, never swallowed');

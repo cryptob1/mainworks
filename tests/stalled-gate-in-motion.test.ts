@@ -43,7 +43,7 @@ const conflictText = (sha: string, base: string) => `Candidate ${sha.slice(0, 12
  * hold's first sighting where the observation write recorded one.
  */
 function submitted(instance: Instance, overrides: Partial<Work> = {}): Work {
-  const candidate = { sha: instance.sha!, baseSha: instance.baseSha!, pr: instance.pr!, branch: `graphyard/${instance.subject.toLowerCase()}-${instance.epoch}`, author: 'implementer' };
+  const candidate = { sha: instance.sha!, baseSha: instance.baseSha!, pr: instance.pr!, branch: `mainworks/${instance.subject.toLowerCase()}-${instance.epoch}`, author: 'implementer' };
   const observation = observationFixture(candidate, { mergeable: instance.mergeable, conflicting: instance.conflicting, at: instance.observedAt,
     baseTip: instance.baseTip, baseTree: instance.baseTip, baseTipContained: false } as Partial<Observation>);
   const conflicts = instance.conflicts ?? [], last = conflicts.at(-1);

@@ -5,7 +5,7 @@ import { trialAppArmorProfilePath, trialAppArmorProfileText } from './merge-writ
 
 /** GY-3419, GY-3879: run as gy-compute with its home and the host's Docker version: fetch the static rootless extras and slirp4netns into that home unless a copy is there, and print the setup tool's path. */
 const fetchRootlessExtras = String.raw`set -eu
-home=$1 version=$2 dir="$1/.graphyard/rootless/docker-rootless-extras"
+home=$1 version=$2 dir="$1/.mainworks/rootless/docker-rootless-extras"
 if [ -x "$dir/dockerd-rootless-setuptool.sh" ] && [ -x "$dir/slirp4netns" ]; then echo "$dir/dockerd-rootless-setuptool.sh"; exit 0; fi
 command -v curl >/dev/null || { echo "Install curl, then run this again." >&2; exit 1; }
 [ -n "$version" ] || { echo "docker --version answered no version: install Docker, then run this again." >&2; exit 1; }
@@ -14,9 +14,9 @@ case "$arch" in x86_64|aarch64) ;; *) echo "No static Docker rootless extras for
 slirp=v1.3.7
 mkdir -p "$dir"
 echo "Fetching Docker rootless extras $version and slirp4netns $slirp into gy-compute's home..." >&2
-rm -f "$home/.graphyard/rootless/extras-$version.tgz" "$dir/slirp4netns-$arch" "$dir/SHA256SUMS"
-curl -fsSL --retry 3 -o "$home/.graphyard/rootless/extras-$version.tgz" "https://download.docker.com/linux/static/stable/$arch/docker-rootless-extras-$version.tgz"
-tar -xzf "$home/.graphyard/rootless/extras-$version.tgz" -C "$home/.graphyard/rootless"
+rm -f "$home/.mainworks/rootless/extras-$version.tgz" "$dir/slirp4netns-$arch" "$dir/SHA256SUMS"
+curl -fsSL --retry 3 -o "$home/.mainworks/rootless/extras-$version.tgz" "https://download.docker.com/linux/static/stable/$arch/docker-rootless-extras-$version.tgz"
+tar -xzf "$home/.mainworks/rootless/extras-$version.tgz" -C "$home/.mainworks/rootless"
 curl -fsSL --retry 3 -o "$dir/slirp4netns-$arch" "https://github.com/rootless-containers/slirp4netns/releases/download/$slirp/slirp4netns-$arch"
 curl -fsSL --retry 3 -o "$dir/SHA256SUMS" "https://github.com/rootless-containers/slirp4netns/releases/download/$slirp/SHA256SUMS"
 grep "slirp4netns-$arch\$" "$dir/SHA256SUMS" | (cd "$dir" && sha256sum -c - >&2) || { echo "The fetched slirp4netns did not verify." >&2; exit 1; }
@@ -30,13 +30,13 @@ echo "$dir/dockerd-rootless-setuptool.sh"
 
 /** Shared helper-installation lines used by both `host prepare` and GY-4313's stale-helper replacement over SSH. */
 function hostHelperInstallLines(publicKey: string, shim: { script: string; digest: string }, signer: string) {
-  const helper = `graphyard-host-shim-${shim.digest}`;
+  const helper = `mainworks-host-shim-${shim.digest}`;
   const [type, body] = publicKey.trim().split(/\s+/);
-  return `cat > /usr/local/bin/${helper} <<'GRAPHYARD_SHIM'
-${shim.script}GRAPHYARD_SHIM
+  return `cat > /usr/local/bin/${helper} <<'MAINWORKS_SHIM'
+${shim.script}MAINWORKS_SHIM
 chmod 755 /usr/local/bin/${helper}
 # Helper updates this machine signs are the only ones the helper takes (GY-3879).
-signers=/etc/ssh/graphyard_helper_signers
+signers=/etc/ssh/mainworks_helper_signers
 signer=${shellQuote(`mainworks-helper namespaces="mainworks-helper" ${signer}`)}
 touch "$signers"; grep -qxF "$signer" "$signers" || echo "$signer" >> "$signers"; chmod 644 "$signers"
 home=$(getent passwd "$user" | cut -d: -f6)
@@ -50,12 +50,12 @@ grep -qxF "$2" "$keys" || { rm -f "$keys.new"; { grep -vF "$3" "$keys" || true; 
 chmod 600 "$keys"' sh "$home" "$line" ${shellQuote(` ${type} ${body}`)}
 # Helpers no key names are left from older releases: remove them. A shared key names its helper followed by --home (GY-3834).
 named=$(as_home cat "$keys")
-for helper in /usr/local/bin/graphyard-host-shim*; do
+for helper in /usr/local/bin/mainworks-host-shim*; do
   [ -e "$helper" ] || continue
   printf '%s\n' "$named" | grep -qF -e "command=\\"\${helper##*/}\\"" -e "command=\\"\${helper##*/} " || rm -f "$helper"
 done
 # The helper just installed runs, not an update it took earlier.
-as_home sh -c 'mkdir -p "$1/.graphyard"; rm -f "$1/.graphyard/shims/$2-"*' sh "$home" ${helper}`;
+as_home sh -c 'mkdir -p "$1/.mainworks"; rm -f "$1/.mainworks/shims/$2-"*' sh "$home" ${helper}`;
 }
 
 export function hostHelperReplaceScript(
@@ -76,7 +76,7 @@ export function buildHostPrepareScript(
   return `#!/bin/sh
 # Run once on the host with: sudo sh prepare.sh
 # Creates ${hostUser}: no sudo, not in the docker group, its own rootless Docker. This machine's key
-# may only run graphyard-host-shim as ${hostUser}: no shell, pty, port or agent forwarding.
+# may only run mainworks-host-shim as ${hostUser}: no shell, pty, port or agent forwarding.
 set -eu
 user=${hostUser}
 target="$user@$(hostname)"
@@ -138,7 +138,7 @@ elif [ -n "$turbo" ]; then
   read -r answer || answer=
   case "$answer" in
     y|Y|yes|Yes|YES)
-      cat > /etc/systemd/system/mainworks-turbo-off.service <<GRAPHYARD_UNIT
+      cat > /etc/systemd/system/mainworks-turbo-off.service <<MAINWORKS_UNIT
 [Unit]
 Description=Keep $name off (Mainworks compute)
 [Service]
@@ -146,7 +146,7 @@ Type=oneshot
 ExecStart=/bin/sh -c 'echo $off > $turbo'
 [Install]
 WantedBy=multi-user.target
-GRAPHYARD_UNIT
+MAINWORKS_UNIT
       systemctl daemon-reload
       systemctl enable --now mainworks-turbo-off
       echo "$name: off now and at every boot" ;;
@@ -157,7 +157,7 @@ fi
 if tailscale debug prefs 2>/dev/null | grep -q '"RunSSH": *true'; then
   sshd=$(command -v sshd) || { echo "Install the OpenSSH server (sshd), then run this again." >&2; exit 1; }
   ssh-keygen -A
-  cat > /etc/ssh/sshd_graphyard_config <<GRAPHYARD_SSHD
+  cat > /etc/ssh/sshd_mainworks_config <<MAINWORKS_SSHD
 Port ${computePort}
 AllowUsers $user
 AuthenticationMethods publickey
@@ -171,23 +171,23 @@ X11Forwarding no
 PermitTunnel no
 PermitTTY no
 AcceptEnv MAINWORKS_SIGNERS
-PidFile /run/graphyard-sshd.pid
-GRAPHYARD_SSHD
-  "$sshd" -t -f /etc/ssh/sshd_graphyard_config
-  cat > /etc/systemd/system/graphyard-sshd.service <<GRAPHYARD_UNIT
+PidFile /run/mainworks-sshd.pid
+MAINWORKS_SSHD
+  "$sshd" -t -f /etc/ssh/sshd_mainworks_config
+  cat > /etc/systemd/system/mainworks-sshd.service <<MAINWORKS_UNIT
 [Unit]
 Description=OpenSSH for $user only (Mainworks compute, port ${computePort})
 After=network.target
 [Service]
-ExecStart=$sshd -D -f /etc/ssh/sshd_graphyard_config
+ExecStart=$sshd -D -f /etc/ssh/sshd_mainworks_config
 Restart=always
 [Install]
 WantedBy=multi-user.target
-GRAPHYARD_UNIT
+MAINWORKS_UNIT
   systemctl daemon-reload
-  systemctl enable --now graphyard-sshd
+  systemctl enable --now mainworks-sshd
   # An older prepare's config forced one helper for every key: restart so this config is the one serving.
-  systemctl restart graphyard-sshd
+  systemctl restart mainworks-sshd
   if command -v ufw >/dev/null && ufw status | grep -q 'Status: active'; then ufw allow in on tailscale0 to any port ${computePort} proto tcp; fi
   target="$target:${computePort}"
   echo "Port 22 here is Tailscale SSH, which skips the shim. Tailnet check: in your tailnet policy, every ssh rule reaching this machine needs action check, never accept, so no account here logs in unattended. Mainworks reaches $user on port ${computePort}."

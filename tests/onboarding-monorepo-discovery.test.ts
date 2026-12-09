@@ -14,7 +14,7 @@ import { gitRepo } from './helpers/git-repo.js';
 test('e2e:onboarding-monorepo-discovery — init --scan lists workspace packages, per-app railway files and node application proposals', async () => {
   const root = await temporaryDirectory('monorepo-discovery');
   const files: Record<string, string> = {
-    '.gitignore': '.graphyard/\n',
+    '.gitignore': '.mainworks/\n',
     'package.json': JSON.stringify({ name: 'monorepo', private: true }),
     'pnpm-workspace.yaml': "packages:\n  - 'apps/*'\n  - packages/*\n",
     'apps/web/package.json': JSON.stringify({ name: '@acme/web', scripts: { build: 'next build', start: 'next start' } }),
@@ -28,8 +28,8 @@ test('e2e:onboarding-monorepo-discovery — init --scan lists workspace packages
     await mkdir(dirname(join(root, path)), { recursive: true });
     await writeFile(join(root, path), content);
   }
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GRAPHYARD_') && !key.startsWith('HERDR_')));
-  const { stdout } = await promisify(execFile)(process.execPath, [join(import.meta.dirname, '../bin/graphyard.mjs'), 'init', '--scan'], { cwd: root, env });
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('MAINWORKS_') && !key.startsWith('HERDR_')));
+  const { stdout } = await promisify(execFile)(process.execPath, [join(import.meta.dirname, '../bin/mainworks.mjs'), 'init', '--scan'], { cwd: root, env });
   const { proposal } = JSON.parse(stdout);
 
   assert.deepEqual(proposal.workspacePackages, [

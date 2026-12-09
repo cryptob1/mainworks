@@ -28,7 +28,7 @@ before(async () => {
   const home = join(hosts.root, 'operator');
   await mkdir(join(home, '.ssh'), { recursive: true });
   await writeFile(join(home, '.ssh', 'id_ed25519.pub'), `${hosts.publicKey}\n`);
-  restoreEnv = patchEnv({ PATH: `${hosts.bin}:${basePath}`, GRAPHYARD_CONFIG_HOME: config, HOME: home });
+  restoreEnv = patchEnv({ PATH: `${hosts.bin}:${basePath}`, MAINWORKS_CONFIG_HOME: config, HOME: home });
 });
 after(() => {
   restoreEnv();
@@ -57,7 +57,7 @@ test(`${proof} — one command prepares, records and probes (with or without a t
   assert.match(added.lines[0]!, /^Added gy-compute@fresh: \d+ cores, rootless Docker answers through the shim\./);
   assert.deepEqual(await recorded(), ['gy-compute@fresh']);
   const keys = await readFile(join(hosts.home('fresh'), '.ssh', 'authorized_keys'), 'utf8');
-  assert.ok(keys.includes(`restrict,command="graphyard-host-shim-${hostShimDigest}" ${hosts.publicKey}`), "this machine's key reaches only the helper");
+  assert.ok(keys.includes(`restrict,command="mainworks-host-shim-${hostShimDigest}" ${hosts.publicKey}`), "this machine's key reaches only the helper");
 
   terminal(false);
   const again = await output(['host', 'add', target]);
@@ -93,19 +93,19 @@ test(`${proof} — AC-4: prepare keeps another install's helper; host add update
   const digestOld = 'b'.repeat(64);
   const pair = await fakeHosts('host-add-ac4', [{ name: 'shared' }, { name: 'outdated', owner: true }]);
   const ac4Config = join(pair.root, 'config');
-  await withEnv({ PATH: `${pair.bin}:${basePath}`, GRAPHYARD_CONFIG_HOME: ac4Config }, async () => {
+  await withEnv({ PATH: `${pair.bin}:${basePath}`, MAINWORKS_CONFIG_HOME: ac4Config }, async () => {
     await pair.prepare('shared', { publicKey: keyOther, shim: { script: hostShimScript.replace(hostShimDigest, digestOther), digest: digestOther } });
     await shareHost('gy-compute@shared', keyShared);
     // This install re-prepares at another digest: both other-install's direct helper and the helper named by shared-install's --home line stay.
     await pair.prepare('shared', { shim: { script: hostShimScript.replace(hostShimDigest, digestOld), digest: digestOld } });
-    assert.ok(existsSync(join(pair.host('shared'), 'usr-local-bin', `graphyard-host-shim-${digestOther}`)), "another install's direct helper is kept");
-    assert.ok(existsSync(join(pair.host('shared'), 'usr-local-bin', `graphyard-host-shim-${hostShimDigest}`)), "another install's shared --home helper is kept");
-    assert.ok(existsSync(join(pair.host('shared'), 'usr-local-bin', `graphyard-host-shim-${digestOld}`)), "this install's new helper is present");
+    assert.ok(existsSync(join(pair.host('shared'), 'usr-local-bin', `mainworks-host-shim-${digestOther}`)), "another install's direct helper is kept");
+    assert.ok(existsSync(join(pair.host('shared'), 'usr-local-bin', `mainworks-host-shim-${hostShimDigest}`)), "another install's shared --home helper is kept");
+    assert.ok(existsSync(join(pair.host('shared'), 'usr-local-bin', `mainworks-host-shim-${digestOld}`)), "this install's new helper is present");
 
     // Now this install prepares back to hostShimDigest: its own superseded digestOld helper is removed, while digestOther stays.
     await pair.prepare('shared');
-    assert.equal(existsSync(join(pair.host('shared'), 'usr-local-bin', `graphyard-host-shim-${digestOld}`)), false, "this install's superseded helper is removed");
-    assert.ok(existsSync(join(pair.host('shared'), 'usr-local-bin', `graphyard-host-shim-${digestOther}`)), "another install's helper is still kept");
+    assert.equal(existsSync(join(pair.host('shared'), 'usr-local-bin', `mainworks-host-shim-${digestOld}`)), false, "this install's superseded helper is removed");
+    assert.ok(existsSync(join(pair.host('shared'), 'usr-local-bin', `mainworks-host-shim-${digestOther}`)), "another install's helper is still kept");
 
     // (b) A host whose probed shim has an older digest that lists update-shim:2 is NOT counted as already prepared:
     // host add updates it through update-shim (without sudo) until its probed digest is hostShimDigest.

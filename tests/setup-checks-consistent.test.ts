@@ -16,11 +16,11 @@ import { withEnv } from './helpers/env.js';
 
 /**
  * GY-1412 AC-2 (pilot gaps G6, G7, G10, G11): install preflight checks the gh scopes each provider
- * needs; onboarding honours GRAPHYARD_CONFIG_HOME and creates the credential files its profiles
+ * needs; onboarding honours MAINWORKS_CONFIG_HOME and creates the credential files its profiles
  * name; doctor tells a reachable plane with no credential from an unreachable one; and doctor and
  * `init --scan` report frameworks from one detector.
  */
-const launcher = join(import.meta.dirname, '../bin/graphyard.mjs');
+const launcher = join(import.meta.dirname, '../bin/mainworks.mjs');
 // Namespace imports, so a test against code without these symbols fails as a test case, not at load.
 const githubCliPreflight: typeof install.githubCliPreflight = (...args) => install.githubCliPreflight(...args);
 const setupNext: typeof setup.setupNext = (...args) => setup.setupNext(...args);
@@ -44,25 +44,25 @@ test('unit:setup-checks-consistent — install preflight needs only the repo sco
   assert.equal(githubCliPreflight('compose', { code: 0, stdout: 'Logged in to github.com account pilot' }, 'owner/scratch').ok, true, 'a login whose scopes gh does not list is not refused for them');
 });
 
-test('unit:setup-checks-consistent — onboarding proposes credential paths under GRAPHYARD_CONFIG_HOME and leaves credentials to install', async () => {
+test('unit:setup-checks-consistent — onboarding proposes credential paths under MAINWORKS_CONFIG_HOME and leaves credentials to install', async () => {
   const root = await repository({ 'package.json': JSON.stringify({ scripts: { test: 'node --test' } }) });
   const configHome = await temporaryDirectory('setup-checks-config');
-  await withEnv({ GRAPHYARD_CONFIG_HOME: configHome }, async () => {
+  await withEnv({ MAINWORKS_CONFIG_HOME: configHome }, async () => {
     const proposal = buildProposal(await collectScanInput(root), { repository: 'owner/scratch', runtimes: ['codex'] });
     const file = proposal.profiles.workers[0].credentialFile;
     assert.equal(file, join(configHome, 'workers', 'codex-primary.token'));
 
     await applyProposal(root, proposal, { url: 'http://127.0.0.1:4310' });
     await assert.rejects(stat(file), { code: 'ENOENT' }, 'init never mints credentials');
-    await assert.rejects(stat(join(root, '.graphyard/principals.json')), { code: 'ENOENT' });
+    await assert.rejects(stat(join(root, '.mainworks/principals.json')), { code: 'ENOENT' });
   });
 });
 
 test('unit:setup-checks-consistent — a reachable plane with no credential is reported as reachable, credential missing', async () => {
-  const base = { root: '/nonexistent', env: {}, status: null, failure: 'Set GRAPHYARD_TOKEN to your individual credential', environments: '/nonexistent', sandbox: () => null };
+  const base = { root: '/nonexistent', env: {}, status: null, failure: 'Set MAINWORKS_TOKEN to your individual credential', environments: '/nonexistent', sandbox: () => null };
   const plane = async (reachable: boolean, env = {}) => (await setupFromZeroChecks({ ...base, env, reachable })).find(check => check.id === 'control-plane')!;
-  assert.match((await plane(true)).detail, /^reachable, credential missing: Set GRAPHYARD_TOKEN/);
-  assert.match((await plane(true, { GRAPHYARD_TOKEN: 'x' })).detail, /^reachable, credential refused/);
+  assert.match((await plane(true)).detail, /^reachable, credential missing: Set MAINWORKS_TOKEN/);
+  assert.match((await plane(true, { MAINWORKS_TOKEN: 'x' })).detail, /^reachable, credential refused/);
   assert.match((await plane(false)).detail, /^not reachable: /);
   assert.equal((await plane(true)).step, setupSteps.install);
 
@@ -71,11 +71,11 @@ test('unit:setup-checks-consistent — a reachable plane with no credential is r
   // reviewpolicy or github-setup step — those lines are gone, not passing.
   for (const check of checks) {
     assert.ok(!['github-app', 'reviewer-app', 'release-filing'].includes(check.id), check.id);
-    assert.ok(!/GitHub App|reviewer App|GRAPHYARD_RELEASE_TOKEN|reviewpolicy|github-setup/.test(`${check.step} ${check.detail}`), check.detail);
+    assert.ok(!/GitHub App|reviewer App|MAINWORKS_RELEASE_TOKEN|reviewpolicy|github-setup/.test(`${check.step} ${check.detail}`), check.detail);
   }
-  const readiness = (first: string) => ({ next: 'Set GRAPHYARD_URL and GRAPHYARD_TOKEN …', items: [{ id: 'repository', status: first === 'repository' ? 'missing' : 'ready' }, { id: 'server', status: 'missing' }] });
+  const readiness = (first: string) => ({ next: 'Set MAINWORKS_URL and MAINWORKS_TOKEN …', items: [{ id: 'repository', status: first === 'repository' ? 'missing' : 'ready' }, { id: 'server', status: 'missing' }] });
   assert.match(setupNext(readiness('server'), checks), /^FAIL control-plane: reachable, credential missing: .*\(fix: run mainworks up/);
-  assert.equal(setupNext(readiness('repository'), checks), 'Set GRAPHYARD_URL and GRAPHYARD_TOKEN …', 'an earlier step keeps its own recovery');
+  assert.equal(setupNext(readiness('repository'), checks), 'Set MAINWORKS_URL and MAINWORKS_TOKEN …', 'an earlier step keeps its own recovery');
 });
 
 test('unit:setup-checks-consistent — mainworks doctor against a live plane without a credential says reachable and names step 3', async (t) => {
@@ -85,9 +85,9 @@ test('unit:setup-checks-consistent — mainworks doctor against a live plane wit
     response.end(JSON.stringify(request.url === '/healthz' ? { ok: true } : { error: 'unauthenticated' }));
   }, t);
   const env: NodeJS.ProcessEnv = { ...process.env };
-  for (const key of Object.keys(env)) if (key.startsWith('GRAPHYARD_')) delete env[key];
-  env.GRAPHYARD_URL = url;
-  env.GRAPHYARD_AGENT_ENVIRONMENTS = await temporaryDirectory('setup-checks-agents');
+  for (const key of Object.keys(env)) if (key.startsWith('MAINWORKS_')) delete env[key];
+  env.MAINWORKS_URL = url;
+  env.MAINWORKS_AGENT_ENVIRONMENTS = await temporaryDirectory('setup-checks-agents');
   const { stdout } = await promisify(execFile)(process.execPath, [launcher, 'doctor'], { cwd: root, env });
   const doctor = JSON.parse(stdout);
   const line = doctor.setupFromZero.lines.find((entry: string) => entry.includes(' control-plane: '));

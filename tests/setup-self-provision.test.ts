@@ -15,18 +15,18 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 // record's credentials are the only source; no GitHub App registration derives anything.
 
 const principals = JSON.stringify([{ id: 'owner-project-operator', role: 'admin', token: 'p'.repeat(48) }]);
-const derivedNames = ['GITHUB_BASE_BRANCH', 'GRAPHYARD_GENERATED_FILES', 'GRAPHYARD_PRINCIPALS'];
+const derivedNames = ['GITHUB_BASE_BRANCH', 'MAINWORKS_GENERATED_FILES', 'MAINWORKS_PRINCIPALS'];
 const derived = (source = 'the install plan\'s credentials') => [
   { name: 'GITHUB_REPOSITORY', value: 'owner/project', secret: false, source },
   { name: 'GITHUB_BASE_BRANCH', value: 'main', secret: false, source },
-  { name: 'GRAPHYARD_GENERATED_FILES', value: 'docs/index.md', secret: false, source },
-  { name: 'GRAPHYARD_PRINCIPALS', value: principals, secret: true, source },
+  { name: 'MAINWORKS_GENERATED_FILES', value: 'docs/index.md', secret: false, source },
+  { name: 'MAINWORKS_PRINCIPALS', value: principals, secret: true, source },
 ];
 
 /** A deployment whose `mainworks` service runs with DEPLOYED set and no other derived variable, behind a scripted adapter that sets variables in place and redeploys. */
 function deployment(deployed: Record<string, string>, faults: { listing?: boolean; redeploys?: number } = {}) {
   const calls: { kind: 'observe' | 'set' | 'redeploy'; values?: { name: string; value: string; secret: boolean }[] }[] = [];
-  const context = { provider: 'local', service: 'graphyard', repository: 'owner/project', installId: 'owner-project', vault: new Vault() } as unknown as AdapterContext;
+  const context = { provider: 'local', service: 'mainworks', repository: 'owner/project', installId: 'owner-project', vault: new Vault() } as unknown as AdapterContext;
   const adapter = {
     provider: 'local',
     async observe() {
@@ -47,7 +47,7 @@ function deployment(deployed: Record<string, string>, faults: { listing?: boolea
 
 async function fixture() {
   const root = await temporaryDirectory('setup-self-provision');
-  const master = loopConfig({ credentialFile: join(root, 'coordinator.token'), cliPath: '/opt/graphyard/bin/graphyard.mjs' });
+  const master = loopConfig({ credentialFile: join(root, 'coordinator.token'), cliPath: '/opt/mainworks/bin/mainworks.mjs' });
   const { adapter, context, calls } = deployment({ GITHUB_REPOSITORY: 'owner/project' });
   // The install record derives GITHUB_REPOSITORY too; the deployment has it, so it is never touched.
   const locate = async () => ({ adapter, context, derived: derived() });
@@ -58,11 +58,11 @@ test('unit:setup-self-provision — master setup plans the derived variables the
   const { root, master, calls, locate } = await fixture();
   // Without --apply: the plan names each missing variable, the secret only by fingerprint, and nothing is set.
   const plan = await masterSetup(root, master, { apply: false }, { locate });
-  assert.deepEqual(plan.target, { provider: 'local', service: 'graphyard' });
+  assert.deepEqual(plan.target, { provider: 'local', service: 'mainworks' });
   assert.equal(plan.mode, 'plan');
   assert.deepEqual(plan.missing.map(value => value.name), derivedNames, 'GITHUB_REPOSITORY is already deployed');
   assert.deepEqual(plan.missing.slice(0, 2).map(value => value.value), ['main', 'docs/index.md']);
-  assert.deepEqual(plan.missing[2], { name: 'GRAPHYARD_PRINCIPALS', value: REDACTED, secret: true, fingerprint: fingerprint(principals), source: 'the install plan\'s credentials' });
+  assert.deepEqual(plan.missing[2], { name: 'MAINWORKS_PRINCIPALS', value: REDACTED, secret: true, fingerprint: fingerprint(principals), source: 'the install plan\'s credentials' });
   assert.equal(plan.next, 'mainworks master setup --apply');
   assert.deepEqual(plan.set, []);
   assert.equal(calls.some(call => call.kind === 'set' || call.kind === 'redeploy'), false, 'a plan sets nothing');
@@ -75,8 +75,8 @@ test('unit:setup-self-provision — master setup plans the derived variables the
   assert.equal(applied.next, null);
   const writes = calls.filter(call => call.kind !== 'observe');
   assert.deepEqual(writes.map(call => call.kind), ['set', 'redeploy']);
-  assert.deepEqual(writes[0].values!.map(value => [value.name, value.secret]), [['GITHUB_BASE_BRANCH', false], ['GRAPHYARD_GENERATED_FILES', false], ['GRAPHYARD_PRINCIPALS', true]]);
-  assert.equal(writes[0].values!.find(value => value.name === 'GRAPHYARD_PRINCIPALS')!.value, principals, 'the secret reaches the adapter by value');
+  assert.deepEqual(writes[0].values!.map(value => [value.name, value.secret]), [['GITHUB_BASE_BRANCH', false], ['MAINWORKS_GENERATED_FILES', false], ['MAINWORKS_PRINCIPALS', true]]);
+  assert.equal(writes[0].values!.find(value => value.name === 'MAINWORKS_PRINCIPALS')!.value, principals, 'the secret reaches the adapter by value');
 
   // Redaction: neither the report nor the audit carries the secret.
   for (const [where, text] of [['report', JSON.stringify(applied)], ['audit', await readFile(setupAuditFile(root), 'utf8')]] as const) {
@@ -87,9 +87,9 @@ test('unit:setup-self-provision — master setup plans the derived variables the
   const audit = (await readFile(setupAuditFile(root), 'utf8')).trim().split('\n').map(line => JSON.parse(line));
   assert.deepEqual(audit, applied.audit);
   assert.deepEqual(audit.map(entry => [entry.variable, entry.secret, entry.fingerprint, entry.provider, entry.service, entry.at]), [
-    ['GITHUB_BASE_BRANCH', false, fingerprint('main'), 'local', 'graphyard', '2026-10-07T05:00:00.000Z'],
-    ['GRAPHYARD_GENERATED_FILES', false, fingerprint('docs/index.md'), 'local', 'graphyard', '2026-10-07T05:00:00.000Z'],
-    ['GRAPHYARD_PRINCIPALS', true, fingerprint(principals), 'local', 'graphyard', '2026-10-07T05:00:00.000Z'],
+    ['GITHUB_BASE_BRANCH', false, fingerprint('main'), 'local', 'mainworks', '2026-10-07T05:00:00.000Z'],
+    ['MAINWORKS_GENERATED_FILES', false, fingerprint('docs/index.md'), 'local', 'mainworks', '2026-10-07T05:00:00.000Z'],
+    ['MAINWORKS_PRINCIPALS', true, fingerprint(principals), 'local', 'mainworks', '2026-10-07T05:00:00.000Z'],
   ]);
 
   // A host that recorded no deployment names the install that records one, and sets nothing.
@@ -100,7 +100,7 @@ test('unit:setup-self-provision — master setup plans the derived variables the
 
 test('unit:setup-self-provision — a deployment that already has every derived variable (one file-mounted), or an adapter that cannot set variables in place, is never written', async () => {
   const { root, master } = await fixture();
-  const mounted = deployment({ GITHUB_REPOSITORY: 'owner/project', GITHUB_BASE_BRANCH: 'release', GRAPHYARD_GENERATED_FILES: 'docs/index.md', GRAPHYARD_PRINCIPALS_FILE: '/run/graphyard/principals.json' });
+  const mounted = deployment({ GITHUB_REPOSITORY: 'owner/project', GITHUB_BASE_BRANCH: 'release', MAINWORKS_GENERATED_FILES: 'docs/index.md', MAINWORKS_PRINCIPALS_FILE: '/run/mainworks/principals.json' });
   const present = await masterSetup(root, master, { apply: true }, { locate: async () => ({ ...mounted, derived: derived() }) });
   assert.deepEqual([present.missing, present.set, present.next], [[], [], null], 'a present variable, whatever its value, is the deployment\'s own');
   assert.equal(mounted.calls.some(call => call.kind === 'redeploy'), false);

@@ -12,7 +12,7 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 import { killTrees, shardHosts, shardRepository, sshdHost, type ShardHostsFixture } from './helpers/shard-hosts.js';
 
 // GY-3419 AC-3: a merge trial on two hosts — this machine, and this same machine reached over a real
-// OpenSSH server at 127.0.0.1 whose only key runs graphyard-host-shim with its own host folders (the
+// OpenSSH server at 127.0.0.1 whose only key runs mainworks-host-shim with its own host folders (the
 // fixture's ssh stand-in reaches the same shim when the trial image has no sshd). The selection mixes
 // plain files with files that need Docker: on the second host, where a shard has no Docker socket,
 // those fail exactly as they would for real; local-only marking keeps them on this machine, so the
@@ -33,7 +33,7 @@ before(async () => {
   // On the host a file that needs Docker fails as it really would (no Docker socket there); here it passes.
   const runner = `import { readFileSync, appendFileSync } from 'node:fs';
 const at = name => process.argv[process.argv.indexOf(name) + 1];
-const remote = process.cwd().includes('/.graphyard/runs/');
+const remote = process.cwd().includes('/.mainworks/runs/');
 let failed = 0;
 for (const file of readFileSync(at('--files-from'), 'utf8').split('\\n').filter(Boolean)) {
   const passed = !(remote && file.includes('uses-docker'));
@@ -47,7 +47,7 @@ process.exit(failed ? 1 : 0);
   const hasSshd = spawnSync('sh', ['-c', 'command -v sshd || test -x /usr/sbin/sshd']).status === 0;
   const [server, repo] = await Promise.all([
     hasSshd
-      ? sshdHost(hosts.root, hosts.shim, hosts.home('loopback'), join(hosts.root, 'hosts', 'loopback', 'bin'), hosts.bin, { GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' })
+      ? sshdHost(hosts.root, hosts.shim, hosts.home('loopback'), join(hosts.root, 'hosts', 'loopback', 'bin'), hosts.bin, { MAINWORKS_PROBE_SAMPLE_SECONDS: '0' })
         .then(s => ({ target: `${s.user}@127.0.0.1`, kill: s.kill, start: s.start }))
       : Promise.resolve({ target: 'gy-compute@loopback', kill: () => killTrees((_, command) => command.includes(hosts.shim)), start: async () => {} }),
     shardRepository('remote-skips-repo', [], {
@@ -71,7 +71,7 @@ process.exit(failed ? 1 : 0);
     writeFile(join(hosts.state('loopback'), 'images.tsv'), `${warmTag}\t${warmDigest}\n`),
     writeFile(join(hosts.state('loopback'), 'image_ids.txt'), `${warmDigest}\n`),
   ]);
-  restoreEnv = patchEnv({ GRAPHYARD_TRIAL_IMAGE: image, GRAPHYARD_PROBE_SAMPLE_SECONDS: '0' });
+  restoreEnv = patchEnv({ MAINWORKS_TRIAL_IMAGE: image, MAINWORKS_PROBE_SAMPLE_SECONDS: '0' });
 });
 after(() => { second?.kill(); restoreEnv?.(); });
 

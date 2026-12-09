@@ -69,9 +69,9 @@ useTestStore('unblock-closes-requirements-request', { repository, credentials },
   });
   masterRoot = await temporaryDirectory('unblock-req-root');
   await gitRepo({ root: masterRoot });
-  await writeFile(join(masterRoot, '.gitignore'), '.graphyard/\n');
+  await writeFile(join(masterRoot, '.gitignore'), '.mainworks/\n');
   ({ directory: credentialDirectory, config } = await loopConfigWithToken('unblock-req-credentials', {
-    url, repository, hostId: 'unblock-req-host', masterAgentName: 'graphyard-master-unblock-req',
+    url, repository, hostId: 'unblock-req-host', masterAgentName: 'mainworks-master-unblock-req',
   }, token(coordinator)));
   const operatorToken = join(credentialDirectory, 'master-operator.token');
   await writeFile(operatorToken, master.token, { mode: 0o600 });

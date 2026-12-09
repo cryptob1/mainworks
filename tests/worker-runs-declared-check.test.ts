@@ -24,7 +24,7 @@ import { mergeGateConfigFixture } from './helpers/merge-writer-cycle.js';
 // stands in for the postgres service and a preload resolves its name. Trial children run unwrapped
 // (nested bubblewrap cannot start inside the trial); the worker runs under the session mount boundary
 // where bubblewrap can start, and checks it reaches no Docker socket either way.
-const cli = new URL('../bin/graphyard.mjs', import.meta.url).pathname;
+const cli = new URL('../bin/mainworks.mjs', import.meta.url).pathname;
 const worker = { id: 'worker', role: 'worker' as const }, operator = { id: 'operator', role: 'admin' as const, sessionKind: 'human' as const };
 const credentials = [{ ...worker, token: 'worker-test-token' }, { id: 'other-worker', role: 'worker' as const, token: 'other-test-token' }, { id: 'host', role: 'coordinator' as const, token: 'host-test-token' }];
 let engine: Engine, url = '';
@@ -54,21 +54,21 @@ dns.lookup = (host, options, callback) => lookup(host === 'db' ? '127.0.0.1' : h
 
   let work = await lifecycle(engine, operator, { type: 'feature', title: 'Declared check', criteria: [{ id: 'AC-1', text: 'Queries db', proofs: ['e2e:fixture'] }] }, { claim: worker });
 
-  // The coordinator checkout, and the worker's assigned worktree on graphyard/<key>-<epoch>.
+  // The coordinator checkout, and the worker's assigned worktree on mainworks/<key>-<epoch>.
   const coordinator = await temporaryDirectory('coordinator', root), base = await temporaryDirectory('trials', root);
-  const branch = `graphyard/${work.key.toLowerCase()}-1`, repository = join(root, 'worker');
+  const branch = `mainworks/${work.key.toLowerCase()}-1`, repository = join(root, 'worker');
   await gitRepo({ root: coordinator, files: {} });
   git(coordinator, 'worktree', 'add', '-qb', branch, repository);
   const query = (sql: string) => `import net from 'node:net';
-const socket = net.connect({ host: process.env.GRAPHYARD_SERVICE_DB_HOST, port: Number(process.env.GRAPHYARD_SERVICE_DB_PORT) });
+const socket = net.connect({ host: process.env.MAINWORKS_SERVICE_DB_HOST, port: Number(process.env.MAINWORKS_SERVICE_DB_PORT) });
 let answer = '';
 socket.on('data', chunk => { answer += chunk; });
 socket.on('end', () => { console.log(answer.trim()); process.exit(answer.startsWith('ERROR') ? 1 : 0); });
 socket.write(${JSON.stringify(sql)});
 `;
-  writeFileSync(join(repository, '.gitignore'), '.graphyard/\n');
+  writeFileSync(join(repository, '.gitignore'), '.mainworks/\n');
   writeFileSync(join(repository, 'compose.yml'), 'services:\n  db:\n    image: postgres:16-alpine\n');
-  writeFileSync(join(repository, 'graphyard.json'), mergeGateConfigFixture([
+  writeFileSync(join(repository, 'mainworks.json'), mergeGateConfigFixture([
     { check: 'lint', command: 'node -e "process.exit(3)"' }, { check: 'verify', command: 'node query.mjs', paths: ['src/**'], services: [{ file: 'compose.yml', service: 'db', port }] },
   ]));
   writeFileSync(join(repository, 'query.mjs'), query('select 1 as answer'));
@@ -88,7 +88,7 @@ socket.write(${JSON.stringify(sql)});
   try { execFileSync('bwrap', ['--ro-bind', '/', '/', '--', 'true'], { stdio: 'ignore' }); wrapper = readOnlyMountWrapper({ coordinatorRoot: coordinator, sessionDirectory: repository, secretsBus: null }); }
   catch { wrapper = undefined; }
   const asWorker = async (token: string, args: string[]) => {
-    const env = { PATH: hostPath, HOME: process.env.HOME!, GRAPHYARD_URL: url, GRAPHYARD_TOKEN: token };
+    const env = { PATH: hostPath, HOME: process.env.HOME!, MAINWORKS_URL: url, MAINWORKS_TOKEN: token };
     try { return { code: 0, out: await defaultChildRun(execPath, args, { cwd: repository, env, wrapper, timeoutMs: 240_000 }) }; }
     catch (error: any) { return { code: error.status ?? 1, out: `${error.stdout ?? ''}${error.stderr ?? ''}` }; }
   };
@@ -120,7 +120,7 @@ socket.write(${JSON.stringify(sql)});
 test('a worker check hands the trial the head\'s own changed files and base, so a check that selects its files selects what the merge trial would', async () => {
   const root = await temporaryDirectory('worker-check-files', process.cwd());
   const { head: baseTip } = await gitRepo({ root, files: { 'kept.ts': 'base\n' } });
-  git(root, 'checkout', '-qb', 'graphyard/gy-1-1');
+  git(root, 'checkout', '-qb', 'mainworks/gy-1-1');
   writeFileSync(join(root, 'changed.ts'), 'head\n'); git(root, 'add', '-A'); git(root, 'commit', '-qm', 'head');
   const head = git(root, 'rev-parse', 'HEAD');
   let seen: Parameters<typeof runTrial>[0] | undefined;

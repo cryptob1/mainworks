@@ -19,21 +19,21 @@ const refusal = '{"error":{"code":"workspace_not_found","message":"workspace w1V
 /** A Herdr that lists WORKSPACES and runs the master agent in w4F. */
 const herdr = (workspaces: string[]) => async (_command: string, args: string[]) => {
   const call = args[0] === '--session' ? args.slice(2) : args;
-  if (call[0] === 'workspace') return JSON.stringify({ result: { workspaces: workspaces.map(workspace_id => ({ workspace_id, label: workspace_id === 'w4F' ? 'graphyard-owner-project' : 'other' })) } });
-  if (call[0] === 'agent') return JSON.stringify({ result: { agents: [{ name: 'other', workspace_id: 'w2A' }, { name: 'graphyard-master-project', workspace_id: 'w4F' }] } });
+  if (call[0] === 'workspace') return JSON.stringify({ result: { workspaces: workspaces.map(workspace_id => ({ workspace_id, label: workspace_id === 'w4F' ? 'mainworks-owner-project' : 'other' })) } });
+  if (call[0] === 'agent') return JSON.stringify({ result: { agents: [{ name: 'other', workspace_id: 'w2A' }, { name: 'mainworks-master-project', workspace_id: 'w4F' }] } });
   throw new Error(`unexpected herdr ${call.join(' ')}`);
 };
 
-/** A checkout whose .graphyard/master.json names the Herdr workspace WORKSPACE. */
+/** A checkout whose .mainworks/master.json names the Herdr workspace WORKSPACE. */
 async function installed(workspace: string) {
   const { root, git } = await gitRepo({ label: 'herdr-workspace' });
   git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
   const { config } = await loopConfigWithToken('herdr-workspace-credentials', { herdrWorkspace: workspace });
-  await mkdir(join(root, '.graphyard'), { recursive: true });
-  await writeFile(join(root, '.graphyard/master.json'), JSON.stringify(config, null, 2), { mode: 0o600 });
+  await mkdir(join(root, '.mainworks'), { recursive: true });
+  await writeFile(join(root, '.mainworks/master.json'), JSON.stringify(config, null, 2), { mode: 0o600 });
   return root;
 }
-const stored = async (root: string) => JSON.parse(await readFile(join(root, '.graphyard/master.json'), 'utf8')).herdrWorkspace;
+const stored = async (root: string) => JSON.parse(await readFile(join(root, '.mainworks/master.json'), 'utf8')).herdrWorkspace;
 const reresolvingOn = (workspaces: string[]) => (root: string, config: MasterConfig) => reresolveHerdrWorkspace(root, config, current => liveHerdrWorkspace(current, herdr(workspaces)));
 
 test('unit:herdr-workspace-reconfigured-when-gone — the cycle reload replaces a workspace Herdr no longer lists with its own labelled one, and leaves a live one alone', async () => {
@@ -41,7 +41,7 @@ test('unit:herdr-workspace-reconfigured-when-gone — the cycle reload replaces 
   const live = liveMasterConfig(root, await loadMasterConfig(root), loadMasterConfig, () => Date.parse(at), reresolvingOn(['w2A', 'w4F']));
   const reload = await live.reload(true);
   assert.deepEqual([reload.workspace?.from, reload.workspace?.to], ['w1V', 'w4F'], 'the workspace the master agent runs in is adopted');
-  assert.match(reload.workspace!.reason, /graphyard-owner-project/);
+  assert.match(reload.workspace!.reason, /mainworks-owner-project/);
   assert.deepEqual(reload.changed, ['herdrWorkspace']);
   assert.equal(live.current.herdrWorkspace, 'w4F', 'the loop launches into the new workspace from this cycle on');
   assert.equal(await stored(root), 'w4F', 'master.json records the switch');
@@ -72,6 +72,6 @@ test('unit:herdr-workspace-switch-on-ledger — the switch is recorded on the lo
   const switched = state.actions[`config:herdr-workspace:${at}`];
   assert.equal(switched?.kind, 'config');
   assert.equal(switched.state, 'done');
-  assert.match(switched.detail, /^Switched herdrWorkspace from w1V to w4F: Recovered graphyard-owner-project/);
+  assert.match(switched.detail, /^Switched herdrWorkspace from w1V to w4F: Recovered mainworks-owner-project/);
   assert.ok(noted.some(action => action.detail === switched.detail), 'the loop logs the switch it recorded');
 });

@@ -123,7 +123,7 @@ export const registryLimits = { runtimes: 50, models: 100, accounts: 200 } as co
 export type SelectionRequest = z.infer<typeof selectionRequestSchema>;
 
 /** How an executor names itself on a read, so placement is judged for it (by header, so an older server ignores it). */
-export const executorHostHeader = 'X-Graphyard-Host';
+export const executorHostHeader = 'X-Mainworks-Host';
 export class RegistryError extends Error {}
 export const demandRegistry: (value: unknown, message: string) => asserts value = (value, message) => { if (!value) throw new RegistryError(message); };
 export const upsert = <T extends { name: string }>(list: T[], entry: T) => { const at = list.findIndex(item => item.name === entry.name); if (at < 0) list.push(entry); else list[at] = entry; };

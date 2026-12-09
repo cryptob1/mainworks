@@ -50,7 +50,7 @@ os.execvpe(request['argv'][0], request['argv'], request['env'])
 `;
 const dockerStandIn = `#!/bin/sh
 case "$1" in
-  images) echo 'graphyard-warm:abababababab-none' ;;
+  images) echo 'mainworks-warm:abababababab-none' ;;
   image) echo 'sha256:${'ab'.repeat(32)}' ;;
 esac
 exit 0
@@ -59,7 +59,7 @@ exit 0
 before(async () => {
   dir = await temporaryDirectory('cursor-remote-lent-home');
   // The stand-ins run from the suite's data home: a host's tmpdir may be mounted noexec.
-  const dataHome = process.env.MAINWORKS_DATA_HOME ?? process.env.GRAPHYARD_DATA_HOME!;
+  const dataHome = process.env.MAINWORKS_DATA_HOME!;
   await mkdir(dataHome, { recursive: true });
   bin = await temporaryDirectory('cursor-remote-lent-home-bin', dataHome);
   await executable(join(bin, 'cursor-agent'), cursorAgent);
@@ -72,7 +72,7 @@ before(async () => {
   await writeFile(join(leadHome, '.coding_agents', 'cursor-a', 'cli-config.json'), JSON.stringify({ authInfo: { userId: 'cursor-a' } }), { mode: 0o600 });
   const repository = await gitRepo({ label: 'cursor-lent-home-repo', root: join(dir, 'coordinator'), files: { 'README.md': 'fixture\n' } });
   worktree = join(dir, 'GY-5496-1');
-  repository.git('worktree', 'add', '-q', '-b', 'graphyard/gy-5496-1', worktree);
+  repository.git('worktree', 'add', '-q', '-b', 'mainworks/gy-5496-1', worktree);
   repository.git('update-ref', 'refs/remotes/origin/main', repository.head);
   // The session runs under the build machine's user, never the Lead's.
   restore = patchEnv({ HOME: join(dir, 'build-user'), PATH: `${bin}:${dirname(process.execPath)}:${process.env.PATH}`, MAINWORKS_SESSION_SYNC_SECONDS: '0.2' });

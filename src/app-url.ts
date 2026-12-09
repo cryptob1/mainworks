@@ -1,5 +1,5 @@
 // Concern: GY-3434 — where the managed repository's app runs, so owners and teammates open and share
-// it without asking an agent. The repository declares one field in graphyard.json on main,
+// it without asking an agent. The repository declares one field in mainworks.json on main,
 // `app.url`: the address anyone on the tailnet or the internet opens. Master status and
 // /api/status report it beside what the serving report already knows — the served commit, when it
 // was deployed — and the machine it runs on. A loopback address opens only on that machine, so it
@@ -34,7 +34,7 @@ export interface AppRelease {
   deployedAt: string | null;
 }
 
-/** app.url from graphyard.json at main's tip, with the serving report's commit and deploy time. */
+/** app.url from mainworks.json at main's tip, with the serving report's commit and deploy time. */
 export async function appRelease(git: GitRead | null, serving: ServingReport, machine: string): Promise<AppRelease> {
   let declared: unknown = null;
   let declarationFile: string = configFile;

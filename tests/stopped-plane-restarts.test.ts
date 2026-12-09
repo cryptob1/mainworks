@@ -16,14 +16,14 @@ import { until } from './helpers/until.js';
 import { workFixture } from './helpers/work-fixture.js';
 
 // GY-3347: the rexera-remote episode (2026-11-15) — with the compose stack down, the loop
-// crash-looped on 'fetch failed' and graphyard-deploy ('upgrade --watch') sat idle, because it
+// crash-looped on 'fetch failed' and mainworks-deploy ('upgrade --watch') sat idle, because it
 // acts only on a new tip. Nothing restarted the server. The watch's own pass now brings a stopped
 // plane back up at the commit it already recorded as serving — recreating the containers when
 // `up` fails on a network that is gone, retrying with a backoff, and after three failures
 // recording one plain reason where master status and the alert path already read deploy failures —
 // and a loop started against an unreachable plane stays running, resuming cycles when it answers.
 
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const repository = 'owner/project';
 const a = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', b = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
 
@@ -33,7 +33,7 @@ test('unit:stopped-plane-restarts — with the plane down, no new tip and no dep
   const root = await temporaryDirectory('stopped-plane-watch');
   const composeDirectory = join(root, 'install', 'compose');
   const file = deployRecordPath(root);
-  await mkdir(join(root, '.graphyard'), { recursive: true });
+  await mkdir(join(root, '.mainworks'), { recursive: true });
   const resetRecord = async (tip: string) => writeFile(file, `${JSON.stringify({ tip, failed: null, reason: null, at: new Date().toISOString(), repository }, null, 2)}\n`);
 
   // A real health endpoint: it answers healthy exactly while the (stubbed) compose stack is up.
@@ -51,7 +51,7 @@ test('unit:stopped-plane-restarts — with the plane down, no new tip and no dep
     composeLog.push({ line, cwd: options?.cwd });
     if (line === 'docker compose up -d') {
       if (upFailure && upFailure.remaining-- > 0) {
-        if (upFailure.kind === 'network') throw new Error(`Error response from daemon: network graphyard-owner-project_default was found but has incorrect label com.docker.compose.network`);
+        if (upFailure.kind === 'network') throw new Error(`Error response from daemon: network mainworks-owner-project_default was found but has incorrect label com.docker.compose.network`);
         throw new Error('Error response from daemon: driver "overlay" failed to set up the rootfs: no space left on device');
       }
       planeUp = true;
@@ -131,7 +131,7 @@ test('integration:stopped-plane-restarts — a loop started against an unreachab
   const credentialFile = join(credentials, 'coordinator.token');
   (await gitRepo({ root })).git('remote', 'add', 'origin', 'https://github.com/owner/project.git');
   await writeFile(credentialFile, 'coordinator-token-'.padEnd(40, 'x'), { mode: 0o600 });
-  await mkdir(join(root, '.graphyard'), { recursive: true });
+  await mkdir(join(root, '.mainworks'), { recursive: true });
 
   // The plane this loop polls: a real HTTP server, held off the port until the loop has been
   // started against it unreachable.
@@ -147,13 +147,13 @@ test('integration:stopped-plane-restarts — a loop started against an unreachab
     response.end('{}');
   });
   await close();
-  await writeFile(join(root, '.graphyard', 'master.json'), JSON.stringify({
+  await writeFile(join(root, '.mainworks', 'master.json'), JSON.stringify({
     version: 1, url, credentialFile, cliPath: launcher, repository, baseBranch: 'main', githubAppId: 1234, hostId: 'machine-a',
-    masterAgentName: 'graphyard-master-project', autoMerge: true, workers: [], run: { intervalSeconds: 5, deploymentShaField: 'commit' },
+    masterAgentName: 'mainworks-master-project', autoMerge: true, workers: [], run: { intervalSeconds: 5, deploymentShaField: 'commit' },
   }), { mode: 0o600 });
 
-  const env: NodeJS.ProcessEnv = { ...process.env, GRAPHYARD_URL: url, GRAPHYARD_CONFIG_HOME: join(credentials, 'config') };
-  delete env.GRAPHYARD_TOKEN; delete env.GRAPHYARD_TOKEN_FILE; delete env.GRAPHYARD_FOR_PERSON;
+  const env: NodeJS.ProcessEnv = { ...process.env, MAINWORKS_URL: url, MAINWORKS_CONFIG_HOME: join(credentials, 'config') };
+  delete env.MAINWORKS_TOKEN; delete env.MAINWORKS_TOKEN_FILE; delete env.MAINWORKS_FOR_PERSON;
   const child = spawn(process.execPath, [launcher, 'master', 'run'], { cwd: root, env });
   const journal: string[] = [];
   child.stderr?.setEncoding('utf8').on('data', piece => { journal.push(...piece.trim().split('\n').filter(Boolean).slice(-100)); });

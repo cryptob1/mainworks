@@ -66,8 +66,8 @@ test('integration:expired-worker-real-snapshot-handoff — a supervisor-ended un
 
   // The attempt's worktree: a real worktree of the shared repository, holding one committed
   // change and, on top of it, one modified and one untracked file the attempt never committed.
-  const branch = `graphyard/${filed.key.toLowerCase()}-1`;
-  const worktree = join(install, '.graphyard', 'worktrees', `${filed.key.toLowerCase()}-1`);
+  const branch = `mainworks/${filed.key.toLowerCase()}-1`;
+  const worktree = join(install, '.mainworks', 'worktrees', `${filed.key.toLowerCase()}-1`);
   await gitRepo({ root: install, files: { 'README.md': 'shared base\n' } });
   await mkdir(dirname(worktree), { recursive: true });
   git(['worktree', 'add', '-b', branch, worktree]);
@@ -85,7 +85,7 @@ test('integration:expired-worker-real-snapshot-handoff — a supervisor-ended un
   await ok(workerA, 'POST', `work/${filed.id}/workspace`, { epoch: claimed.epoch, host: HOST, path: worktree, branch });
 
   const config = loopConfig({
-    url, credentialFile: join(install, 'coordinator.token'), repository: 'owner/expired-real-work', hostId: HOST, masterAgentName: 'graphyard-master-expired-real',
+    url, credentialFile: join(install, 'coordinator.token'), repository: 'owner/expired-real-work', hostId: HOST, masterAgentName: 'mainworks-master-expired-real',
     workers: [{ name: 'builder', principal: workerB.id, agentName: 'agent-builder', mode: 'launch', kind: 'codex', credentialFile: join(install, 'builder.token'), agentArgs: [], approvals: 'auto', environment: {} }],
   });
 
@@ -96,7 +96,7 @@ test('integration:expired-worker-real-snapshot-handoff — a supervisor-ended un
   // The host's CPU and disk read nothing (GY-3373): a hot or full trial host must not hold this redispatch.
   const closed: string[] = [], launched: { key: string; epoch: number; handoff: string }[] = [];
   const snapshot = async () => {
-    const snap = await apiOk(url, token(coordinator), 'work-snapshot', { headers: { 'X-Graphyard-View': 'coordination' } }) as { work: Work[]; now: string };
+    const snap = await apiOk(url, token(coordinator), 'work-snapshot', { headers: { 'X-Mainworks-View': 'coordination' } }) as { work: Work[]; now: string };
     return { work: snap.work, now: snap.now };
   };
   const mutate = async (path: string, data: unknown, requestId?: string) => {

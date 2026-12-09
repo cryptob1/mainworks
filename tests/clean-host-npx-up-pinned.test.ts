@@ -5,6 +5,7 @@ import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import type { IncomingMessage } from 'node:http';
 import { join } from 'node:path';
+import { legacyName } from '../bin/legacy-names.mjs';
 import { defaultChildRun } from '../src/child-runner.js';
 import { publishVerified } from '../src/publish-verified.js';
 import { publishedVersion } from '../src/release.js';
@@ -39,8 +40,8 @@ test('unit:clean-host-npx-up-pinned — clean-host-npx-up derives its expected c
 test('unit:clean-host-npx-up-pinned — publishVerified emits canonical SemVer when a 12-char commit SHA is all digits with a leading zero', async () => {
   const { root } = await gitRepo({ label: 'clean-host-npx-up-pinned' });
   await mkdir(join(root, 'bin'));
-  await writeFile(join(root, 'bin', 'graphyard.mjs'), '#!/usr/bin/env node\n');
-  await writeFile(join(root, 'package.json'), JSON.stringify({ name: '@cryptob1/graphyard', version: '0.1.0', private: true, type: 'module', description: 'd', license: 'Apache-2.0', bin: { mainworks: './bin/graphyard.mjs' } }));
+  await writeFile(join(root, 'bin', 'mainworks.mjs'), '#!/usr/bin/env node\n');
+  await writeFile(join(root, 'package.json'), JSON.stringify({ name: '@cryptob1/mainworks', version: '0.1.0', private: true, type: 'module', description: 'd', license: 'Apache-2.0', bin: { mainworks: './bin/mainworks.mjs' } }));
   const gitEnv = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t', GIT_COMMITTER_DATE: '2026-12-02T02:34:00Z' };
   execFileSync('git', ['add', '.'], { cwd: root, env: gitEnv });
   execFileSync('git', ['commit', '-q', '-m', 'verified'], { cwd: root, env: gitEnv });
@@ -67,7 +68,7 @@ test('unit:clean-host-npx-up-pinned — publishVerified emits canonical SemVer w
       return defaultChildRun(command, args, options);
     },
   });
-  assert.equal(packages.get('@cryptob1/graphyard')['dist-tags'].latest, outcome.version);
+  assert.equal(packages.get('@cryptob1/mainworks')['dist-tags'].latest, outcome.version);
 
   const day = new Date('2026-12-02T02:34:00Z');
   assert.equal(publishedVersion(`071609999235${'a'.repeat(28)}`, day), '2026.12.2-71609999235');
@@ -76,10 +77,10 @@ test('unit:clean-host-npx-up-pinned — publishVerified emits canonical SemVer w
   assert.equal(publishedVersion(`123456789012${'a'.repeat(28)}`, day), '2026.12.2-123456789012', 'numeric prerelease without leading zero is unchanged');
 });
 
-// GY-5314: `npx @cryptob1/graphyard up` on a fresh host cloned its release under the old name
-// (deploy/build/.graphyard), so its own first `up` migrated the brand-new install and left an
-// old-named link behind. A fresh install takes the Mainworks names from the start (GY-3711); an
-// install that already holds .graphyard keeps it.
+// GY-5314: `npx @cryptob1/<former name> up` on a fresh host cloned its release under the name
+// before that (deploy/build/.<former name>), so its own first `up` migrated the brand-new install
+// and left a link under it behind. A fresh install takes the Mainworks names from the start
+// (GY-3711); an install that already holds the former state directory keeps it.
 const noHost: Transport = { description: 'no host', exec: async () => ({ code: 1, stdout: '', stderr: '' }), putFile: async () => {} };
 
 /** The bootstrap's release step, with real Git and npm ci standing in as a no-op. */
@@ -100,17 +101,17 @@ test('unit:clean-host-npx-up-pinned — a fresh npx install keeps its release un
 
   const changes = await migrateOldNames({ home, transport: noHost, appArmorDirectory: join(home, 'apparmor') });
   assert.deepEqual(changes.filter(line => line.includes('deploy')), [], 'a fresh install has no old-named layout to move');
-  assert.equal(existsSync(join(directory, 'deploy', 'build', '.graphyard')), false);
+  assert.equal(existsSync(join(directory, 'deploy', 'build', `.${legacyName}`)), false);
 });
 
-test('unit:clean-host-npx-up-pinned — an install that already holds .graphyard keeps publishing there', async () => {
+test('unit:clean-host-npx-up-pinned — an install that already holds the former state directory keeps publishing there', async () => {
   const { root: source } = await gitRepo({ files: { 'README.md': 'mainworks\n' } });
   const commit = git(source, 'rev-parse', 'HEAD');
-  const directory = join(await temporaryDirectory('home'), '.config', 'graphyard', 'owner-scratch');
-  await mkdir(join(directory, 'deploy', 'build', '.graphyard'), { recursive: true });
+  const directory = join(await temporaryDirectory('home'), '.config', legacyName, 'owner-scratch');
+  await mkdir(join(directory, 'deploy', 'build', `.${legacyName}`), { recursive: true });
 
   const tree = await release(directory, source, commit);
-  assert.equal(tree, join(directory, 'deploy', 'build', '.graphyard', 'cli-releases', commit));
-  assert.ok(lstatSync(join(directory, 'deploy', 'build', '.graphyard')).isDirectory());
+  assert.equal(tree, join(directory, 'deploy', 'build', `.${legacyName}`, 'cli-releases', commit));
+  assert.ok(lstatSync(join(directory, 'deploy', 'build', `.${legacyName}`)).isDirectory());
   assert.equal(existsSync(join(directory, 'deploy', 'build', '.mainworks')), false);
 });

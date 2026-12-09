@@ -74,8 +74,8 @@ test(`${proof} — launch properties with no reservation name no CPUs`, () => wi
 
 test(`${proof} — launch properties never need a user manager: a run's scope is decided as it is with no reserved CPUs`, () => withReserved(reserved, () => {
   assert.equal(runContainment({ cgroup: '0::/user.slice/user-1000.slice/user@1000.service', systemd: () => { throw new Error('never asked'); } }), 'setsid', 'outside every service: its own session, as before');
-  assert.equal(runContainment({ cgroup: '0::/system.slice/graphyard-executor@a.service', systemd: () => false }), 'setsid', 'no user manager answers: its own session only');
-  assert.equal(runContainment({ cgroup: '0::/user.slice/user-1000.slice/user@1000.service/app.slice/graphyard-master.service', systemd: () => true }), 'systemd', 'a service with a user manager: a scope, as before');
+  assert.equal(runContainment({ cgroup: '0::/system.slice/mainworks-executor@a.service', systemd: () => false }), 'setsid', 'no user manager answers: its own session only');
+  assert.equal(runContainment({ cgroup: '0::/user.slice/user-1000.slice/user@1000.service/app.slice/mainworks-master.service', systemd: () => true }), 'systemd', 'a service with a user manager: a scope, as before');
 }));
 
 test(`${proof} — a session and a trial child started with the setting run only on the other CPUs`, async () => withReserved(reserved, async () => {

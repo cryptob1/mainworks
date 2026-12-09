@@ -11,8 +11,8 @@ import { temporaryDirectory } from './helpers/temp-dirs.js';
 // GY-5061: the post-verify sweep of b4e2b079 failed browser-tests/ui-lead.spec.ts — its fixture
 // create was refused "e2e:fixture has no way to serve a head". Playwright runs several spec files in
 // one worker process, and the repository policy is read once per process. tests-list-one-screen
-// pointed GRAPHYARD_REPOSITORY_ROOT at a bare temporary directory with patchEnv, the policy was read
-// there (no graphyard.json, so no serve declaration), and restoring the variable left that policy in
+// pointed MAINWORKS_REPOSITORY_ROOT at a bare temporary directory with patchEnv, the policy was read
+// there (no mainworks.json, so no serve declaration), and restoring the variable left that policy in
 // force for every later spec in the worker. pointRepositoryRoot forgets the policy on the way in and
 // out; a browser spec that points the root must go through it.
 const withE2eProof = { type: 'chore', criteria: [{ proofs: ['e2e:fixture'] }] };
@@ -29,6 +29,6 @@ test('unit:test-browser-tests-ui-lead-spec-ts-pinned — a spec that points the 
 
   const bareRootPatches = readdirSync('browser-tests', { recursive: true, encoding: 'utf8' })
     .filter(file => /\.(ts|mts|js|mjs)$/.test(file))
-    .filter(file => /patchEnv\(\{[^}]*GRAPHYARD_REPOSITORY_ROOT/.test(readFileSync(join('browser-tests', file), 'utf8')));
-  assert.deepEqual(bareRootPatches, [], 'point GRAPHYARD_REPOSITORY_ROOT with pointRepositoryRoot (tests/helpers/repository-root.ts), so the policy read there does not outlive the spec');
+    .filter(file => /patchEnv\(\{[^}]*MAINWORKS_REPOSITORY_ROOT/.test(readFileSync(join('browser-tests', file), 'utf8')));
+  assert.deepEqual(bareRootPatches, [], 'point MAINWORKS_REPOSITORY_ROOT with pointRepositoryRoot (tests/helpers/repository-root.ts), so the policy read there does not outlive the spec');
 });

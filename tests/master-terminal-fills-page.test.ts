@@ -40,7 +40,7 @@ test(`unit:test-browser-tests-master-terminal-fills-page-spec-ts-pinned — a re
 that is just leaving asks once more and sizes the pane to its page, instead of watching it at the pane's old layout for good`, async () => {
   const site = await temporaryDirectory('gy-3372');
   const stub = 'fixtures/herdr-terminal-stub';
-  const restoreEnv = patchEnv({ PATH: `${resolve(stub)}${delimiter}${process.env.PATH}`, HERDR_STUB_LOG: join(site, 'herdr.log'), HERDR_STUB_STATE: join(site, 'state.json'), GRAPHYARD_HERDR_CONFIG_HOME: '', HERDR_SOCKET_PATH: '' });
+  const restoreEnv = patchEnv({ PATH: `${resolve(stub)}${delimiter}${process.env.PATH}`, HERDR_STUB_LOG: join(site, 'herdr.log'), HERDR_STUB_STATE: join(site, 'state.json'), MAINWORKS_HERDR_CONFIG_HOME: '', HERDR_SOCKET_PATH: '' });
   // The pane Herdr laid out at 70 columns, and a previous stream (a reconnect's own, or a closed page's)
   // still holding its control for the moment detach takes to end it.
   await writeFile(join(site, 'state.json'), JSON.stringify({ pane: { cols: 70, rows: 20 } }));
@@ -67,7 +67,7 @@ test('unit:master-terminal-fills-page-pinned — stream.end() waits for the deta
     PATH: `${resolve(stub)}${delimiter}${process.env.PATH}`,
     HERDR_STUB_LOG: join(site, 'herdr.log'),
     HERDR_STUB_STATE: join(site, 'state.json'),
-    GRAPHYARD_HERDR_CONFIG_HOME: '',
+    MAINWORKS_HERDR_CONFIG_HOME: '',
     HERDR_SOCKET_PATH: '',
   });
   await writeFile(join(site, 'state.json'), JSON.stringify({ pane: { cols: 70, rows: 20 } }));

@@ -25,7 +25,7 @@ const base = (n: number, extra: Partial<Work> = {}): Work => workFixture({
   createdAt: iso(now - 30 * hour), updatedAt: iso(now - 2 * hour), stageEnteredAt: iso(now - 2 * hour), lastAssignment: null as never, implementers: [], sessions: [], criteria: [],
   policy: { checks: ['test', 'typecheck'], review: true }, gates: [{ name: 'ready', passed: true, reasons: [] }, { name: 'build', passed: false, reasons: ['Worker has not submitted implementation for this attempt'] }], ...extra });
 const parent = base(1700, { id: parentId, stage: 'done', ready: true, criteria: [{ id: 'AC-2', text: 'A 24-hour window of live GitHub activity shows zero failed webhook deliveries', proofs: [proof] }],
-  delivery: { mergeSha, mergedAt: iso(now - 40 * hour), deployment: { sha: filed, mergeSha, source: 'endpoint', observedAt: iso(now - 30 * hour), covers: 'descendant', at: iso(now - 30 * hour), observer: 'graphyard-master' } } } as Partial<Work>);
+  delivery: { mergeSha, mergedAt: iso(now - 40 * hour), deployment: { sha: filed, mergeSha, source: 'endpoint', observedAt: iso(now - 30 * hour), covers: 'descendant', at: iso(now - 30 * hour), observer: 'mainworks-master' } } } as Partial<Work>);
 /** A follow-up the filer filed for `parent` AC-2 on the filed release, window closed an hour ago. */
 const followUp = (n: number, extra: Partial<Work> = {}) => base(n, { description: `Post-deploy follow-up: post-deploy:${parentId}:AC-2:${proof}:${filed}\n\nowed`,
   criteria: [{ id: 'AC-1', text: `From this head against the serving release ${filed.slice(0, 12)} that carries GY-1700's merge: zero failed webhook deliveries over 24 hours`, proofs: [own] }],
@@ -60,7 +60,7 @@ function clockedServices(): Services {
 test('integration:loop-records-due-observation-reading — the coordinator records the reading as trusted evidence bound to the serving release, refuses one off the parent\'s merge or on another item, and and the delivered-observation close closes the item, touching no pull request', async () => {
   const { loopObservation } = model as unknown as { loopObservation: (work: Work, at: Date, all: Work[]) => { due: boolean } | null };
   const delivered = await plant(parent);
-  const item = await plant({ ...followUp(0, { stage: 'build', epoch: 2, candidate: { pr: 1172, sha: sha('d'), baseSha: sha('e'), author: 'bot', branch: 'graphyard/gy-x-2', createdAt: iso(now - hour) } } as Partial<Work>), description: `Post-deploy follow-up: post-deploy:${delivered.id}:AC-2:${proof}:${filed}\n\nowed` } as Work);
+  const item = await plant({ ...followUp(0, { stage: 'build', epoch: 2, candidate: { pr: 1172, sha: sha('d'), baseSha: sha('e'), author: 'bot', branch: 'mainworks/gy-x-2', createdAt: iso(now - hour) } } as Partial<Work>), description: `Post-deploy follow-up: post-deploy:${delivered.id}:AC-2:${proof}:${filed}\n\nowed` } as Work);
   const code = await plant(base(0, { criteria: [{ id: 'AC-1', text: 'Code', proofs: ['unit:code'] }] }));
   const reading = { proof: own, sha: serving, baseSha: mergeSha, policyRevision: 1, result: 'pass' as const, detail: 'the advanced delivery log shows 0 failed deliveries in 24 hours' };
   await assert.rejects(engine.execute(worker, 'reading', item.id, reading, randomUUID()), /Coordinator permission required/);
@@ -88,7 +88,7 @@ test('integration:loop-records-due-observation-reading — the coordinator recor
   await assert.rejects(close(coordinator, item.id, null), /names the release its reading was taken on/);
   await assert.rejects(close(coordinator, item.id, filed), /passing reading was taken on release bbbbbbbbbbbb, not aaaaaaaaaaaa/);
   // A live worker lease does not hold the close: the closure ends it.
-  const leased = await plant({ ...followUp(0, { stage: 'build', epoch: 2, lease: { owner: worker.id, epoch: 2, expiresAt: iso(now + 24 * hour) }, candidate: { pr: 1174, sha: sha('d'), baseSha: sha('e'), author: 'bot', branch: 'graphyard/gy-y-2', createdAt: iso(now - hour) }, evidence: [{ ...entry, id: randomUUID() }] } as Partial<Work>), description: `Post-deploy follow-up: post-deploy:${delivered.id}:AC-2:${proof}:${filed}\n\nowed` } as Work);
+  const leased = await plant({ ...followUp(0, { stage: 'build', epoch: 2, lease: { owner: worker.id, epoch: 2, expiresAt: iso(now + 24 * hour) }, candidate: { pr: 1174, sha: sha('d'), baseSha: sha('e'), author: 'bot', branch: 'mainworks/gy-y-2', createdAt: iso(now - hour) }, evidence: [{ ...entry, id: randomUUID() }] } as Partial<Work>), description: `Post-deploy follow-up: post-deploy:${delivered.id}:AC-2:${proof}:${filed}\n\nowed` } as Work);
   assert.equal(((await close(coordinator, leased.id)) as Work).lease, null);
   // The close as delivered-observation closes the item on the reading; since GY-2010 no pull request is touched or recorded.
   const closed = await closeWork(services, coordinator, item.id, { kind: 'delivered-observation', reason: `${read.key}'s reading passed on the serving release`, ref: serving }, randomUUID()) as Work;

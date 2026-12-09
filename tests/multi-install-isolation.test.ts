@@ -1,3 +1,4 @@
+import { oldLoopUnit } from '../bin/legacy-names.mjs';
 import { installedMaster } from './helpers/installed-master.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -29,14 +30,14 @@ import { withEnv } from './helpers/env.js';
 const units = () => import('../src/install/units.js');
 const loopUnitOf = (root: string, unitDirectory?: string, home?: string) => (supervisorModule as unknown as { loopUnitOf: (root: string, unitDirectory?: string, home?: string) => string }).loopUnitOf(root, unitDirectory, home);
 const scope = herdrModule as unknown as { scopeHerdr: (workspace: string | null) => void };
-const legacyLoopUnit = 'graphyard-master.service';
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const legacyLoopUnit = oldLoopUnit;
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 
 /** A coordinator checkout of REPOSITORY: a git repository holding the master configuration both installers read. */
 async function checkout(label: string, repository: string) {
   const { root } = await gitRepo({ label });
-  await mkdir(join(root, '.graphyard'), { recursive: true });
-  await writeFile(join(root, '.graphyard/master.json'), JSON.stringify({ repository }));
+  await mkdir(join(root, '.mainworks'), { recursive: true });
+  await writeFile(join(root, '.mainworks/master.json'), JSON.stringify({ repository }));
   return root;
 }
 /** The host's user manager, shared by every install: it records each command and knows every instance any install enabled. */
@@ -65,24 +66,24 @@ test('unit:per-install-units — two installs on one host write, enable and rest
   const home = await temporaryDirectory('multi-install-home');
   const unitDirectory = join(home, '.config/systemd/user');
   const host = userManager();
-  const alpha = await checkout('install-alpha', 'cryptob1/graphyard');
-  const beta = await checkout('install-beta', 'cryptob1/graphyard-game-pilot');
-  const alphaUnits = perInstallUnits('cryptob1/graphyard'), betaUnits = perInstallUnits('cryptob1/graphyard-game-pilot');
-  assert.equal(alphaUnits.master, 'graphyard-master-cryptob1-graphyard.service');
-  assert.equal(betaUnits.master, 'graphyard-master-cryptob1-graphyard-game-pilot.service');
+  const alpha = await checkout('install-alpha', 'cryptob1/mainworks');
+  const beta = await checkout('install-beta', 'cryptob1/mainworks-game-pilot');
+  const alphaUnits = perInstallUnits('cryptob1/mainworks'), betaUnits = perInstallUnits('cryptob1/mainworks-game-pilot');
+  assert.equal(alphaUnits.master, 'mainworks-master-cryptob1-mainworks.service');
+  assert.equal(betaUnits.master, 'mainworks-master-cryptob1-mainworks-game-pilot.service');
 
   // The first install: its loop, under its own names, recorded beside its configuration.
-  const alphaLoop = await installLoopSupervisor({ root: alpha, cliPath: launcher, repository: 'cryptob1/graphyard', intervalSeconds: 20 }, host.loopHost(home));
+  const alphaLoop = await installLoopSupervisor({ root: alpha, cliPath: launcher, repository: 'cryptob1/mainworks', intervalSeconds: 20 }, host.loopHost(home));
   assert.equal(alphaLoop.unit, alphaUnits.master);
   assert.equal(alphaLoop.unitPath, join(unitDirectory, alphaUnits.master));
-  assert.deepEqual(readInstallUnits(alpha), alphaUnits, 'the names are recorded in .graphyard/units.json');
+  assert.deepEqual(readInstallUnits(alpha), alphaUnits, 'the names are recorded in .mainworks/units.json');
   assert.equal(loopUnitOf(alpha), alphaUnits.master, 'every reader of the loop unit names the recorded one');
   const alphaFiles = { loop: await readFile(alphaLoop.unitPath!, 'utf8') };
 
   // The second install's whole setup pass: it writes and starts its own units, and
   // neither rewrites, restarts, disables nor otherwise names the first install's.
   const before = host.calls.length;
-  const betaLoop = await installLoopSupervisor({ root: beta, cliPath: launcher, repository: 'cryptob1/graphyard-game-pilot', intervalSeconds: 20 }, host.loopHost(home));
+  const betaLoop = await installLoopSupervisor({ root: beta, cliPath: launcher, repository: 'cryptob1/mainworks-game-pilot', intervalSeconds: 20 }, host.loopHost(home));
   const betaCalls = host.calls.slice(before);
   assert.equal(betaLoop.unit, betaUnits.master);
   assert.equal(betaLoop.wrote, 'created');
@@ -91,14 +92,14 @@ test('unit:per-install-units — two installs on one host write, enable and rest
 
   // A re-run of the first install's setup never touches the second's units.
   const rerun = host.calls.length;
-  await installLoopSupervisor({ root: alpha, cliPath: launcher, repository: 'cryptob1/graphyard', intervalSeconds: 20 }, host.loopHost(home));
+  await installLoopSupervisor({ root: alpha, cliPath: launcher, repository: 'cryptob1/mainworks', intervalSeconds: 20 }, host.loopHost(home));
   assert.deepEqual(mutating(host.calls.slice(rerun)).flat().filter(arg => arg.includes('game-pilot')), [], 'the first install never touches the second\'s units');
 
   // A checkout whose units collide with another checkout's (the same repository cloned again) is
   // refused by name: nothing is rewritten, enabled or restarted.
-  const clone = await checkout('install-clone', 'cryptob1/graphyard');
+  const clone = await checkout('install-clone', 'cryptob1/mainworks');
   const cloneCalls = host.calls.length;
-  const cloneLoop = await installLoopSupervisor({ root: clone, cliPath: launcher, repository: 'cryptob1/graphyard', intervalSeconds: 20 }, host.loopHost(home));
+  const cloneLoop = await installLoopSupervisor({ root: clone, cliPath: launcher, repository: 'cryptob1/mainworks', intervalSeconds: 20 }, host.loopHost(home));
   assert.equal(cloneLoop.wrote, 'refused');
   assert.match(cloneLoop.refused!, new RegExp(`already runs a different loop \\(WorkingDirectory=${alpha}`));
   assert.deepEqual(mutating(host.calls.slice(cloneCalls)), [], 'a refused install enables, restarts and disables nothing');
@@ -108,20 +109,20 @@ test('unit:per-install-units — two installs on one host write, enable and rest
   // legacy names as its alias and keeps writing and restarting exactly the unit it always had.
   const legacyHome = await temporaryDirectory('multi-install-legacy-home');
   const legacyDirectory = join(legacyHome, '.config/systemd/user');
-  const production = await checkout('install-production', 'cryptob1/graphyard');
+  const production = await checkout('install-production', 'cryptob1/mainworks');
   await mkdir(legacyDirectory, { recursive: true });
-  await writeFile(join(legacyDirectory, legacyLoopUnit), loopUnitText({ root: production, cliPath: launcher, repository: 'cryptob1/graphyard', intervalSeconds: 20 }));
+  await writeFile(join(legacyDirectory, legacyLoopUnit), loopUnitText({ root: production, cliPath: launcher, repository: 'cryptob1/mainworks', intervalSeconds: 20 }));
   const legacy = userManager();
-  const kept = await installLoopSupervisor({ root: production, cliPath: launcher, repository: 'cryptob1/graphyard', intervalSeconds: 20 }, legacy.loopHost(legacyHome));
+  const kept = await installLoopSupervisor({ root: production, cliPath: launcher, repository: 'cryptob1/mainworks', intervalSeconds: 20 }, legacy.loopHost(legacyHome));
   assert.equal(kept.unit, legacyLoopUnit);
   assert.equal(kept.wrote, 'unchanged');
   assert.deepEqual(JSON.parse(await readFile(join(production, installUnitsFile), 'utf8')), { version: 1, slug: null, master: legacyLoopUnit, alias: true });
   // The pilot on that host: the legacy unit is production's, so the pilot takes its own names.
-  const pilot = await checkout('install-pilot', 'cryptob1/graphyard-game-pilot');
-  assert.deepEqual(await resolveInstallUnits(pilot, 'cryptob1/graphyard-game-pilot', legacyDirectory, legacyHome), betaUnits);
+  const pilot = await checkout('install-pilot', 'cryptob1/mainworks-game-pilot');
+  assert.deepEqual(await resolveInstallUnits(pilot, 'cryptob1/mainworks-game-pilot', legacyDirectory, legacyHome), betaUnits);
   const pilotCalls = legacy.calls.length;
-  await installLoopSupervisor({ root: pilot, cliPath: launcher, repository: 'cryptob1/graphyard-game-pilot', intervalSeconds: 20 }, legacy.loopHost(legacyHome));
-  assert.deepEqual(legacy.calls.slice(pilotCalls).filter(args => args.some(arg => arg === legacyLoopUnit || arg.startsWith('graphyard-executor@'))), [], 'the pilot never names production\'s legacy units');
+  await installLoopSupervisor({ root: pilot, cliPath: launcher, repository: 'cryptob1/mainworks-game-pilot', intervalSeconds: 20 }, legacy.loopHost(legacyHome));
+  assert.deepEqual(legacy.calls.slice(pilotCalls).filter(args => args.some(arg => arg === legacyLoopUnit || arg.startsWith('mainworks-executor@'))), [], 'the pilot never names production\'s legacy units');
   // An install written before GY-1441 has no record at all: its readers keep the legacy names it runs.
   const unrecorded = await checkout('install-unrecorded', 'owner/project');
   assert.equal(loopUnitOf(unrecorded, join(legacyHome, 'empty/systemd/user'), legacyHome), legacyLoopUnit);
@@ -132,11 +133,11 @@ test('unit:unit-names-fail-closed — with no units.json, a legacy-named unit th
   const home = await temporaryDirectory('fail-closed-home');
   const unitDirectory = join(home, '.config/systemd/user');
   await mkdir(unitDirectory, { recursive: true });
-  const production = await checkout('fail-closed-production', 'cryptob1/graphyard');
-  const pilot = await checkout('fail-closed-pilot', 'cryptob1/graphyard-game-pilot');
+  const production = await checkout('fail-closed-production', 'cryptob1/mainworks');
+  const pilot = await checkout('fail-closed-pilot', 'cryptob1/mainworks-game-pilot');
   // Production's pre-GY-1441 units: the loop's WorkingDirectory and the executor's ExecStart script are production's checkout.
-  await writeFile(join(unitDirectory, legacyLoopUnit), loopUnitText({ root: production, cliPath: launcher, repository: 'cryptob1/graphyard', intervalSeconds: 20 }));
-  await writeFile(join(unitDirectory, 'graphyard-executor@.service'), `[Service]\nExecStart=${process.execPath} ${production}/scripts/graphyard-executor.mjs --slot %i\n`);
+  await writeFile(join(unitDirectory, legacyLoopUnit), loopUnitText({ root: production, cliPath: launcher, repository: 'cryptob1/mainworks', intervalSeconds: 20 }));
+  await writeFile(join(unitDirectory, 'mainworks-executor@.service'), `[Service]\nExecStart=${process.execPath} ${production}/scripts/mainworks-executor.mjs --slot %i\n`);
   const refusal = (checkoutPath: string) => (error: unknown) => {
     assert.ok(error instanceof LegacyUnitRefusal, String(error));
     assert.match(error.message, new RegExp(`${legacyLoopUnit.replace('.', '\\.')}.*runs another checkout \\(${checkoutPath}\\)`));
@@ -154,30 +155,30 @@ test('unit:unit-names-fail-closed — with no units.json, a legacy-named unit th
   // The executor template alone running another checkout refuses as well, naming it.
   const executorOnly = join(home, 'executor-only');
   await mkdir(executorOnly, { recursive: true });
-  await writeFile(join(executorOnly, 'graphyard-executor@.service'), `[Service]\nExecStart=${process.execPath} ${production}/scripts/graphyard-executor.mjs --slot %i\n`);
-  assert.throws(() => readInstallUnits(pilot, executorOnly, home), (error: unknown) => error instanceof LegacyUnitRefusal && error.unitPath === join(executorOnly, 'graphyard-executor@.service') && error.checkout === production);
+  await writeFile(join(executorOnly, 'mainworks-executor@.service'), `[Service]\nExecStart=${process.execPath} ${production}/scripts/mainworks-executor.mjs --slot %i\n`);
+  assert.throws(() => readInstallUnits(pilot, executorOnly, home), (error: unknown) => error instanceof LegacyUnitRefusal && error.unitPath === join(executorOnly, 'mainworks-executor@.service') && error.checkout === production);
   // A legacy unit serving this same checkout still resolves to the legacy alias.
   assert.deepEqual(readInstallUnits(production, unitDirectory, home), { version: 1, slug: null, master: legacyLoopUnit, alias: true });
   // The host installer reads a remote host's record and legacy units the same way.
-  const remote = [{ path: `/home/graphyard/.config/systemd/user/${legacyLoopUnit}`, text: 'WorkingDirectory=/home/graphyard/code/cryptob1-graphyard\n' }, { path: '/home/graphyard/.config/systemd/user/graphyard-executor@.service', text: null }];
-  assert.throws(() => parseInstallUnits(null, 'units.json on host', () => unrecordedInstallUnits('/home/graphyard/code/owner-project', remote, '/home/graphyard')), refusal('/home/graphyard/code/cryptob1-graphyard'));
-  assert.equal(parseInstallUnits(null, 'units.json on host', () => unrecordedInstallUnits('/home/graphyard/code/cryptob1-graphyard', remote, '/home/graphyard')).master, legacyLoopUnit);
+  const remote = [{ path: `/home/mainworks/.config/systemd/user/${legacyLoopUnit}`, text: 'WorkingDirectory=/home/mainworks/code/cryptob1-mainworks\n' }, { path: '/home/mainworks/.config/systemd/user/mainworks-executor@.service', text: null }];
+  assert.throws(() => parseInstallUnits(null, 'units.json on host', () => unrecordedInstallUnits('/home/mainworks/code/owner-project', remote, '/home/mainworks')), refusal('/home/mainworks/code/cryptob1-mainworks'));
+  assert.equal(parseInstallUnits(null, 'units.json on host', () => unrecordedInstallUnits('/home/mainworks/code/cryptob1-mainworks', remote, '/home/mainworks')).master, legacyLoopUnit);
   // Once the pilot records its own units, it reads them and never the legacy names.
   const { resolveInstallUnits, perInstallUnits } = await units();
-  assert.deepEqual(await resolveInstallUnits(pilot, 'cryptob1/graphyard-game-pilot', unitDirectory, home), perInstallUnits('cryptob1/graphyard-game-pilot'));
-  assert.deepEqual(readInstallUnits(pilot, unitDirectory, home), perInstallUnits('cryptob1/graphyard-game-pilot'));
+  assert.deepEqual(await resolveInstallUnits(pilot, 'cryptob1/mainworks-game-pilot', unitDirectory, home), perInstallUnits('cryptob1/mainworks-game-pilot'));
+  assert.deepEqual(readInstallUnits(pilot, unitDirectory, home), perInstallUnits('cryptob1/mainworks-game-pilot'));
 });
 
 // ---- Herdr scope ------------------------------------------------------------------------------
 
-const worktree = '/repo/.graphyard/worktrees/GY-20-1';
+const worktree = '/repo/.mainworks/worktrees/GY-20-1';
 /** One Herdr server two installs share: identical names and worktree paths in workspace wA (ours) and wB (another install's). */
 function sharedHerdr() {
   const panes = new Map<string, { workspace: string; name?: string; cwd: string; agent: string | null }>([
     ['wA:p1', { workspace: 'wA', cwd: worktree, agent: null }],
     ['wB:p1', { workspace: 'wB', cwd: worktree, agent: null }],
-    ['wA:p2', { workspace: 'wA', name: 'graphyard-claude-1', cwd: worktree, agent: 'claude' }],
-    ['wB:p2', { workspace: 'wB', name: 'graphyard-claude-1', cwd: worktree, agent: 'claude' }],
+    ['wA:p2', { workspace: 'wA', name: 'mainworks-claude-1', cwd: worktree, agent: 'claude' }],
+    ['wB:p2', { workspace: 'wB', name: 'mainworks-claude-1', cwd: worktree, agent: 'claude' }],
   ]);
   const commands: string[][] = [];
   const run = async (_command: string, args: string[]) => {
@@ -214,15 +215,15 @@ test('unit:herdr-scope-per-install — the install\'s workspace scopes every inv
   // A live reload the loop refuses keeps its scope: an edit that moves the workspace together with a
   // setting the loop is bound to leaves every sweep in wA, and only an accepted reload moves it.
   const live = liveMasterConfig(root, await loadMasterConfig(root));
-  const stored = JSON.parse(await readFile(join(root, '.graphyard/master.json'), 'utf8'));
-  await writeFile(join(root, '.graphyard/master.json'), JSON.stringify({ ...stored, herdrWorkspace: 'wB', baseBranch: 'release' }));
+  const stored = JSON.parse(await readFile(join(root, '.mainworks/master.json'), 'utf8'));
+  await writeFile(join(root, '.mainworks/master.json'), JSON.stringify({ ...stored, herdrWorkspace: 'wB', baseBranch: 'release' }));
   const refused = await live.reload();
   assert.match(refused.refused ?? '', /baseBranch/);
   assert.deepEqual((await listHerdrAgents(herdr.run)).map(agent => agent.pane_id), ['wA:p1', 'wA:p2'], 'a refused reload never moves the Herdr scope');
-  await writeFile(join(root, '.graphyard/master.json'), JSON.stringify({ ...stored, herdrWorkspace: 'wB' }));
+  await writeFile(join(root, '.mainworks/master.json'), JSON.stringify({ ...stored, herdrWorkspace: 'wB' }));
   assert.equal((await live.reload()).refused, null);
   assert.deepEqual((await listHerdrAgents(herdr.run)).map(agent => agent.pane_id), ['wB:p1', 'wB:p2'], 'an accepted reload adopts the new workspace');
-  await writeFile(join(root, '.graphyard/master.json'), '{');
+  await writeFile(join(root, '.mainworks/master.json'), '{');
   assert.match((await live.reload()).refused ?? '', /could not be reloaded/);
   assert.deepEqual((await listHerdrAgents(herdr.run)).map(agent => agent.pane_id), ['wB:p1', 'wB:p2']);
   scope.scopeHerdr(null);
@@ -234,43 +235,43 @@ test('unit:harness-own-units-only — the generated master harness allows restar
   const home = await temporaryDirectory('harness-units-home');
   const unitDirectory = join(home, '.config/systemd/user');
   const host = userManager();
-  const pilot = await checkout('harness-pilot', 'cryptob1/graphyard-game-pilot');
-  const production = await checkout('harness-production', 'cryptob1/graphyard');
+  const pilot = await checkout('harness-pilot', 'cryptob1/mainworks-game-pilot');
+  const production = await checkout('harness-production', 'cryptob1/mainworks');
   // Production is an aliased legacy install; the pilot and a third install have per-install names.
   await mkdir(unitDirectory, { recursive: true });
-  await writeFile(join(unitDirectory, legacyLoopUnit), loopUnitText({ root: production, cliPath: launcher, repository: 'cryptob1/graphyard', intervalSeconds: 20 }));
-  await installLoopSupervisor({ root: production, cliPath: launcher, repository: 'cryptob1/graphyard', intervalSeconds: 20 }, host.loopHost(home));
-  await installLoopSupervisor({ root: pilot, cliPath: launcher, repository: 'cryptob1/graphyard-game-pilot', intervalSeconds: 20 }, host.loopHost(home));
-  const third = await checkout('harness-third', 'cryptob1/graphyard-game');
-  await installLoopSupervisor({ root: third, cliPath: launcher, repository: 'cryptob1/graphyard-game', intervalSeconds: 20 }, host.loopHost(home));
+  await writeFile(join(unitDirectory, legacyLoopUnit), loopUnitText({ root: production, cliPath: launcher, repository: 'cryptob1/mainworks', intervalSeconds: 20 }));
+  await installLoopSupervisor({ root: production, cliPath: launcher, repository: 'cryptob1/mainworks', intervalSeconds: 20 }, host.loopHost(home));
+  await installLoopSupervisor({ root: pilot, cliPath: launcher, repository: 'cryptob1/mainworks-game-pilot', intervalSeconds: 20 }, host.loopHost(home));
+  const third = await checkout('harness-third', 'cryptob1/mainworks-game');
+  await installLoopSupervisor({ root: third, cliPath: launcher, repository: 'cryptob1/mainworks-game', intervalSeconds: 20 }, host.loopHost(home));
 
-  const config = (repository: string) => loopConfig({ credentialFile: join(home, 'credentials/master/coordinator.token'), cliPath: launcher, repository, masterAgentName: 'graphyard-master', autoMerge: true, mergeMethod: 'merge' });
+  const config = (repository: string) => loopConfig({ credentialFile: join(home, 'credentials/master/coordinator.token'), cliPath: launcher, repository, masterAgentName: 'mainworks-master', autoMerge: true, mergeMethod: 'merge' });
   const decide = (plan: ReturnType<typeof masterHarness>, command: string) => harnessDecision(plan, command).decision;
 
   // The pilot's master: its own loop, and nothing else.
-  const pilotPlan = masterHarness(pilot, config('cryptob1/graphyard-game-pilot'), 'claude', { unitDirectory });
-  for (const verb of ['restart', 'start', 'stop', 'status', 'enable --now']) assert.equal(decide(pilotPlan, `systemctl --user ${verb} graphyard-master-cryptob1-graphyard-game-pilot.service`), 'allow', verb);
+  const pilotPlan = masterHarness(pilot, config('cryptob1/mainworks-game-pilot'), 'claude', { unitDirectory });
+  for (const verb of ['restart', 'start', 'stop', 'status', 'enable --now']) assert.equal(decide(pilotPlan, `systemctl --user ${verb} mainworks-master-cryptob1-mainworks-game-pilot.service`), 'allow', verb);
   for (const command of [
-    'systemctl --user restart graphyard-master.service', 'systemctl --user restart graphyard-master', 'systemctl --user stop graphyard-master.service',
-    'systemctl --user restart graphyard-master-cryptob1-graphyard-game.service',
+    `systemctl --user restart ${oldLoopUnit}`, `systemctl --user restart ${oldLoopUnit.replace(/\.service$/, '')}`, `systemctl --user stop ${oldLoopUnit}`,
+    'systemctl --user restart mainworks-master-cryptob1-mainworks-game.service',
   ]) assert.equal(decide(pilotPlan, command), 'deny', command);
 
   // Production's master (the legacy alias): its own legacy unit, never the per-install units beside it.
-  const productionPlan = masterHarness(production, config('cryptob1/graphyard'), 'claude', { unitDirectory });
-  assert.equal(decide(productionPlan, 'systemctl --user restart graphyard-master.service'), 'allow');
-  for (const command of ['systemctl --user restart graphyard-master-cryptob1-graphyard-game-pilot.service', 'systemctl --user stop graphyard-master-cryptob1-graphyard-game.service'])
+  const productionPlan = masterHarness(production, config('cryptob1/mainworks'), 'claude', { unitDirectory });
+  assert.equal(decide(productionPlan, `systemctl --user restart ${oldLoopUnit}`), 'allow');
+  for (const command of ['systemctl --user restart mainworks-master-cryptob1-mainworks-game-pilot.service', 'systemctl --user stop mainworks-master-cryptob1-mainworks-game.service'])
     assert.equal(decide(productionPlan, command), 'deny', command);
 
   // A name that extends another install's (mainworks-game vs mainworks-game-pilot) never denies the longer one's own unit.
-  const thirdPlan = masterHarness(third, config('cryptob1/graphyard-game'), 'claude', { unitDirectory });
-  assert.equal(decide(thirdPlan, 'systemctl --user restart graphyard-master-cryptob1-graphyard-game.service'), 'allow');
-  assert.equal(decide(thirdPlan, 'systemctl --user restart graphyard-master-cryptob1-graphyard-game-pilot.service'), 'deny');
-  assert.equal(decide(pilotPlan, 'systemctl --user restart graphyard-master-cryptob1-graphyard-game-pilot.service'), 'allow');
+  const thirdPlan = masterHarness(third, config('cryptob1/mainworks-game'), 'claude', { unitDirectory });
+  assert.equal(decide(thirdPlan, 'systemctl --user restart mainworks-master-cryptob1-mainworks-game.service'), 'allow');
+  assert.equal(decide(thirdPlan, 'systemctl --user restart mainworks-master-cryptob1-mainworks-game-pilot.service'), 'deny');
+  assert.equal(decide(pilotPlan, 'systemctl --user restart mainworks-master-cryptob1-mainworks-game-pilot.service'), 'allow');
 });
 
 test('unit:per-install-units — repositories whose names differ only in punctuation get distinct units, and a record that exists but cannot be read fails closed instead of claiming the legacy units', async () => {
   const { installSlug, perInstallUnits, readInstallUnits, resolveInstallUnits, installUnitsFile } = await units();
-  assert.equal(installSlug('cryptob1/graphyard'), 'cryptob1-graphyard', 'a plain OWNER/NAME keeps its readable slug');
+  assert.equal(installSlug('cryptob1/mainworks'), 'cryptob1-mainworks', 'a plain OWNER/NAME keeps its readable slug');
   const masters = ['owner/foo.bar', 'owner/foo_bar', 'owner/foo-bar', 'owner/Foo..bar'].map(repository => perInstallUnits(repository).master);
   assert.equal(new Set(masters).size, masters.length, masters.join(', '));
   const long = perInstallUnits(`owner/${'x'.repeat(120)}`).master, longer = perInstallUnits(`owner/${'x'.repeat(121)}`).master;

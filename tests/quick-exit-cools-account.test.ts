@@ -1,3 +1,4 @@
+import { legacyName } from '../bin/legacy-names.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, realpathSync } from 'node:fs';
@@ -30,8 +31,8 @@ import type { Work } from '../src/model.js';
 // items, and each was charged to the item. A session that ends within two minutes of launch with no commit
 // and no Mainworks call is a launch failure of its account on its host instead — inside dispatch's startup
 // observation as much as after it.
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
-const admin = { id: 'fixture-admin', role: 'admin' as const }, coordinator = { id: 'graphyard-master', role: 'coordinator' as const };
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
+const admin = { id: 'fixture-admin', role: 'admin' as const }, coordinator = { id: 'mainworks-master', role: 'coordinator' as const };
 type Account = { name: string; kind: string; afterWait?: string; wait?: boolean };
 
 async function createItem(workers: HeadlessWorkers, title: string) {
@@ -183,7 +184,7 @@ test('unit:quick-exit-cools-account — a session that calls the CLI, commits or
     await rm(join(workers.homes.get('calls-cli')!, 'release'));
     const call = await attempt(workers, await createItem(workers, 'Where the mark sits'), 'calls-cli');
     const space = call.item.workspaces!.find(space => space.epoch === call.epoch)!, mark = cliCallMark(space.path, workers.root, call.epoch);
-    assert.equal(mark, join(space.path, '.graphyard', `cli-called-${call.epoch}`));
+    assert.equal(mark, join(space.path, '.mainworks', `cli-called-${call.epoch}`));
     assert.ok(existsSync(mark), `the CLI call left its mark: ${mark}`);
     git(space.path, 'check-ignore', '-q', mark);
     assert.ok(!git(space.path, 'status', '--porcelain').includes('cli-called'), 'Git does not show the mark');
@@ -231,7 +232,7 @@ test('unit:quick-exit-cools-account — a session that calls the CLI, commits or
 });
 
 test('unit:quick-exit-cools-account — the CLI-call mark is where Git ignores state on the legacy and the fresh layout, so a worker never commits it, its worktree is still removed and a mirror never cleans it', async () => {
-  for (const [name, other] of [['.graphyard', '.mainworks'], ['.mainworks', '.graphyard']] as const) {
+  for (const [name, other] of [[`.${legacyName}`, '.mainworks'], ['.mainworks', `.${legacyName}`]] as const) {
     // An install's layout names its state directory once: the checkout's `.gitignore` ignores that name alone.
     const root = join(await temporaryDirectory(`quick-mark-${name.slice(1)}`), 'checkout');
     await gitRepo({ root, files: { 'README.md': 'Fixture.\n', '.gitignore': `${name}/\n` } });

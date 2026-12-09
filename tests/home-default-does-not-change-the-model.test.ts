@@ -51,12 +51,12 @@ test(`${proof} — a worker start and its rework continue run the registered mod
 
   let work: Work = await run(operator, 'create', null, { type: 'feature', title: 'Widgets', criteria: [{ id: 'AC-1', text: 'Two widgets', proofs: [proof] }] });
   work = await run(operator, 'ready', work.id, {});
-  const branch = `graphyard/${work.key.toLowerCase()}-1`;
+  const branch = `mainworks/${work.key.toLowerCase()}-1`;
   const prepare = async () => {
     const pulled = await engine.pullAssignment(worker, { work: work.id }, randomUUID());
     assert.equal(pulled.assigned?.id, work.id, JSON.stringify(pulled.refused));
     const claimed = pulled.assigned!, epoch = claimed.lease!.epoch;
-    const path = reworkWorktreePath(claimed, branch, yard.hostId) ?? join(yard.root, '.graphyard', 'worktrees', `${claimed.key}-${epoch}`);
+    const path = reworkWorktreePath(claimed, branch, yard.hostId) ?? join(yard.root, '.mainworks', 'worktrees', `${claimed.key}-${epoch}`);
     if (epoch === 1) git(yard.root, 'worktree', 'add', '-q', '-b', branch, path);
     work = await run(worker, 'workspace', work.id, { epoch, host: yard.hostId, path, branch });
     return { epoch, path, base: git(yard.root, 'rev-parse', 'HEAD'), work: claimed };

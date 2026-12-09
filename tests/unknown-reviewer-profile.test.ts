@@ -23,14 +23,14 @@ import { workFixture } from './helpers/work-fixture.js';
  *   until the profiles change, and a launch past the profile lookup clears the fault.
  */
 
-const launcher = fileURLToPath(new URL('../bin/graphyard.mjs', import.meta.url));
+const launcher = fileURLToPath(new URL('../bin/mainworks.mjs', import.meta.url));
 const sha40 = (label: string) => label.replace(/[^a-f0-9]/g, '0').padEnd(40, 'f').slice(0, 40);
 const H = sha40('c1'), B = sha40('b1');
 const UP_SERVER = 'http://127.0.0.1:4310';
 
 /** A control-plane-observed item, so a launch needs no reviewer App to reach the profile lookup; its draft candidate stops a launch that gets past the profile lookup. */
 function work(clock: number): Work {
-  const candidate = { sha: H, baseSha: B, pr: 1850, branch: 'graphyard/gy-1850-1', author: 'implementer' };
+  const candidate = { sha: H, baseSha: B, pr: 1850, branch: 'mainworks/gy-1850-1', author: 'implementer' };
   const at = new Date(clock).toISOString();
   return workFixture({ id: 'work-1850', key: 'GY-1850', title: 'Reviewer profiles before the first review', type: 'bug', priority: 0, criteria: [{ id: 'AC-1', text: 'Review', proofs: ['unit:x'] }],
     policy: { checks: [], review: true, reviewProvider: 'github' }, stage: 'review', createdAt: at, updatedAt: at, stageEnteredAt: at, epoch: 1,
@@ -122,7 +122,7 @@ function upWorld(checkout: string, events: UpEvent[], profiles: { workers: numbe
   /** A self-contained host's write (`install --profiles-only`): what the host's master environments --apply reports, its master.json being the host's. */
   const hostReport = () => ({ host: 'gy-host', profiles: { counts: { environments: 1, loggedIn: 1, workers: profiles?.workers ?? 0, reviewers: profiles?.reviewers ?? 0, producers: 0 } } });
   const writeProfiles = async () => {
-    const file = join(checkout, '.graphyard/master.json');
+    const file = join(checkout, '.mainworks/master.json');
     const config = JSON.parse(await readFile(file, 'utf8'));
     config.reviewers = Array.from({ length: profiles?.reviewers ?? 0 }, (_, index) => ({ name: `review-claude-${index}`, agentName: `review-claude-${index + 1}`, kind: 'claude' }));
     config.workers = Array.from({ length: profiles?.workers ?? 0 }, (_, index) => ({ name: `claude-${index + 1}`, principal: `owner-project-worker-${index + 1}`, agentName: `worker-claude-${index + 1}`, mode: 'launch', kind: 'claude', credentialFile: `/creds/worker-${index + 1}.token` }));
@@ -152,8 +152,8 @@ function upWorld(checkout: string, events: UpEvent[], profiles: { workers: numbe
         if (args[0] === 'install' && args.includes('--apply')) {
           installed = true;
           // What install --apply leaves behind: the configured checkout, with no profiles yet.
-          await mkdir(join(checkout, '.graphyard'), { recursive: true });
-          await writeFile(join(checkout, '.graphyard/master.json'), JSON.stringify(bareMasterConfig(join(checkout, 'install-dir', 'master.token'))), { mode: 0o600 });
+          await mkdir(join(checkout, '.mainworks'), { recursive: true });
+          await writeFile(join(checkout, '.mainworks/master.json'), JSON.stringify(bareMasterConfig(join(checkout, 'install-dir', 'master.token'))), { mode: 0o600 });
           return { code: 0, stdout: JSON.stringify({ ok: true, installDirectory: join(checkout, 'install-dir'), principals: [{ id: 'owner-project-operator', role: 'admin' }] }) };
         }
         if (joined === 'master registry propose --apply') { fleetReady = true; return { code: 0, stdout: '{}' }; }
@@ -180,7 +180,7 @@ test('unit:up-writes-profiles — up\'s accounts step runs the profile write mas
   const order = world.calls.map(args => args.join(' '));
   assert.ok(order.includes('master environments --apply'), 'the accounts step runs the profile write');
   assert.ok(order.indexOf('master registry propose --apply') < order.indexOf('master environments --apply'), 'the profile write follows the registry proposal');
-  const stored = JSON.parse(await readFile(join(checkout, '.graphyard/master.json'), 'utf8'));
+  const stored = JSON.parse(await readFile(join(checkout, '.mainworks/master.json'), 'utf8'));
   assert.ok(stored.reviewers.length >= 1, 'master.json holds a reviewer profile for the logged-in environment');
   assert.ok(stored.workers.some((worker: { mode?: string }) => worker.mode === 'launch'), 'master.json holds a worker profile');
   for (const id of ['account:worker', 'account:reviewer'] as const) assert.equal(result.checklist.find(item => item.id === id)?.done, true, `${id} is green once both profiles exist`);
@@ -243,7 +243,7 @@ test('unit:up-writes-profiles — an account signed in while the accounts step w
   assert.equal(result.exitCode, 0, result.next);
   assert.ok(writes >= 2, 'the write ran again while a profile was missing');
   assert.ok(result.completed.includes('accounts'));
-  const stored = JSON.parse(await readFile(join(checkout, '.graphyard/master.json'), 'utf8'));
+  const stored = JSON.parse(await readFile(join(checkout, '.mainworks/master.json'), 'utf8'));
   assert.equal(stored.reviewers.length, 1, 'master.json holds the reviewer profile written during the wait');
 });
 
@@ -293,6 +293,6 @@ test('unit:up-writes-profiles — with profiles already written for account A, a
   const result = await runUp(request(), world.deps);
   assert.equal(result.exitCode, 0, result.next);
   assert.ok(result.completed.includes('accounts'));
-  const stored = JSON.parse(await readFile(join(checkout, '.graphyard/master.json'), 'utf8'));
+  const stored = JSON.parse(await readFile(join(checkout, '.mainworks/master.json'), 'utf8'));
   assert.equal(stored.reviewers.length, 2, 'master.json holds a reviewer profile for account B, signed in during the wait');
 });

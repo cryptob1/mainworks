@@ -4,9 +4,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { builtEntryWriting, launchOnWarmBuildHost } from './helpers/warm-build-host.js';
 
-// GY-5205 AC-1: on 2026-12-07 a GY-5025 head that ships only bin/mainworks.mjs (no bin/graphyard.mjs) sent every
-// Builder launch on gy-compute@omarchypc-compute into a cooldown: the build machine's warm build started
-// `node bin/graphyard.mjs --help` and Node answered MODULE_NOT_FOUND. The warm build now starts the entry the
+// GY-5205 AC-1: on 2026-12-07 a GY-5025 head that ships only bin/mainworks.mjs (no launcher under the former
+// name) sent every Builder launch on gy-compute@omarchypc-compute into a cooldown: the warm build started
+// `node bin/<former name>.mjs --help` and Node answered MODULE_NOT_FOUND. The warm build now starts the entry the
 // head's own build wrote, so the session starts on the build machine and the host stays open.
 const proof = 'integration:compute-host-builder-entry-resolves';
 

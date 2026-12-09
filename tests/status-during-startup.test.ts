@@ -23,7 +23,7 @@ const masterApiFor = (url: string) => async (path: string) => {
 
 before(async () => {
   process.env.DATABASE_URL = await createDatabaseUrl('status-during-startup');
-  process.env.GRAPHYARD_PRINCIPALS = JSON.stringify([{ id: 'admin', role: 'admin', token: 'a'.repeat(32) }, { id: 'loop', role: 'coordinator', token }]);
+  process.env.MAINWORKS_PRINCIPALS = JSON.stringify([{ id: 'admin', role: 'admin', token: 'a'.repeat(32) }, { id: 'loop', role: 'coordinator', token }]);
   process.env.PORT = '0';
   process.env.HOST = '127.0.0.1';
   process.env.GITHUB_CI_APP_IDS = '15368';
@@ -40,7 +40,7 @@ test('integration:status-during-startup — master status says starting with no 
     try {
       const url = `http://127.0.0.1:${(instance.http.address() as any).port}`;
       const { root } = await gitRepo({ label: 'status-during-startup-root' });
-      const { config } = await loopConfigWithToken('status-during-startup', { url, repository: 'owner/status-during-startup', hostId: 'coord-a', masterAgentName: 'graphyard-master-startup', run: { worktreeRoot: await temporaryDirectory('status-during-startup-wt') } }, token);
+      const { config } = await loopConfigWithToken('status-during-startup', { url, repository: 'owner/status-during-startup', hostId: 'coord-a', masterAgentName: 'mainworks-master-startup', run: { worktreeRoot: await temporaryDirectory('status-during-startup-wt') } }, token);
       const masterApi = masterApiFor(url);
 
       assert.equal(instance.isReady(), false);
@@ -72,7 +72,7 @@ test('integration:status-during-restart-starting — master status says starting
   const port = (first.http.address() as any).port as number;
   const url = `http://127.0.0.1:${port}`;
   const { root } = await gitRepo({ label: 'status-during-restart-root' });
-  const { config } = await loopConfigWithToken('status-during-restart', { url, repository: 'owner/status-during-restart', hostId: 'coord-a', masterAgentName: 'graphyard-master-restart', run: { worktreeRoot: await temporaryDirectory('status-during-restart-wt') } }, token);
+  const { config } = await loopConfigWithToken('status-during-restart', { url, repository: 'owner/status-during-restart', hostId: 'coord-a', masterAgentName: 'mainworks-master-restart', run: { worktreeRoot: await temporaryDirectory('status-during-restart-wt') } }, token);
   const masterApi = masterApiFor(url);
 
   let release = () => {};
