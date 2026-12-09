@@ -93,6 +93,3 @@ export const finishedGoal = (item: Work, work: Work[], done: (w: Work) => boolea
   return tasks.length > 0 && tasks.every(w => w.id === item.id || done(w)) ? item.goal : null;
 };
 
-/** Whether an item's latest merge trial failed on the head it stands at — the row that earns the glitch flicker (GY-3272). */
-export const failedTrial = (item: Pick<Work, 'candidate' | 'mergeLedger'>) =>
-  item.mergeLedger?.state === 'refused' && !!item.candidate && item.mergeLedger.head === item.candidate.sha;

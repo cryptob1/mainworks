@@ -36,7 +36,7 @@ export default function DelegateGoal({ busy, setBusy, setDelegating, setView, ap
       <dl className="goal-facts"><dt>Outcome</dt><dd>{draft.outcome}</dd><dt>Success criterion</dt><dd>{draft.criterion}</dd><dt>Priority</dt><dd>{priorities[draft.priority]}</dd></dl>
       <ol className="goal-steps">{steps.map(step => <li key={step}>{step}</li>)}</ol>
       {error && <p role="alert" className="amber">{error}</p>}
-      <div className="goal-plan-actions"><button type="button" disabled={busy} onClick={() => void confirm()}>{busy ? 'Delegating…' : 'Delegate'}</button><button type="button" className="text-button" onClick={() => { setError(''); setPreview(false); }}>Edit</button></div>
+      <div className="goal-plan-actions"><button type="button" disabled={busy} aria-busy={busy} onClick={() => void confirm()}>{busy ? 'Delegating…' : 'Delegate'}</button><button type="button" className="text-button" onClick={() => { setError(''); setPreview(false); }}>Edit</button></div>
     </section>}
   </section></Dialog>;
 }

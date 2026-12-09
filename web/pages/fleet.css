@@ -2,7 +2,7 @@
    as the needs-you amber, a failed probe as the blocked colour — shared tokens, no page colours. */
 .probe{color:var(--text-2)}
 .probe.stale{color:var(--needs-you)}
-.probe.failed{color:var(--blocked)}
+.probe.failed{color:var(--danger)}
 /* GY-409 connect an account: the picker, the primary action, and the collapsed advanced forms. */
 .connect-providers{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px;list-style:none;padding:0;margin:14px 0 4px}
 .connect-providers button{width:100%;text-align:left;background:var(--raised);color:var(--text);border:1px solid var(--border);border-radius:7px;padding:14px;font-weight:400}
@@ -48,7 +48,7 @@ table.agents-table small{color:var(--text-2)}table.agents-table tr[hidden]{displ
 .usage-bar-fill{display:block;height:100%;border-radius:3px}
 .usage-bar-fill.ok{background:var(--shipped)}
 .usage-bar-fill.warn{background:var(--needs-you)}
-.usage-bar-fill.danger{background:var(--blocked)}
+.usage-bar-fill.danger{background:var(--danger)}
 .usage-window-stats{font-size:11px;color:var(--text-2);white-space:nowrap}
 .usage-not-reported{color:var(--text-3);cursor:help}
 tr.spent-summary td{padding:6px var(--space-4)}tr.spent-summary button{all:unset;cursor:pointer;color:var(--text-2);font-size:var(--type-small);overflow-wrap:anywhere}tr.spent-summary button::before{content:"▸ ";color:var(--text-3)}tr.spent-summary button[aria-expanded=true]::before{content:"▾ "}tr.spent-summary button:focus-visible{outline:2px solid var(--border);outline-offset:2px}
