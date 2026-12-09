@@ -11,7 +11,7 @@ import type { Work } from '../../src/model';
 import { OpenApp } from './where-it-runs';
 import { formatAge, formatDuration } from '../../src/model/duration';
 import type { FlowNumbers } from '../../src/flow-numbers';
-import type { FlowAnswer } from '../../src/server/flow';
+import { readFlow } from '../flow';
 import { masterOwes } from '../pages/master';
 import { setTheme, useTheme } from '../theme';
 
@@ -66,23 +66,31 @@ const pacePollMs = 60_000, paceRetryMs = 5_000;
  */
 function useGoalPace(api: Dashboard['api'], counts?: DashboardCounts): GoalPace {
   const [pace, setPace] = useState<GoalPace>('loading');
-  const merges = `${counts?.delivered}:${counts?.mergedToday}`;
+  // GY-5576: a merge while a read is in flight reads once more after it lands, never beside it.
+  const readNow = useRef(() => {});
   useEffect(() => {
-    let active = true, again: ReturnType<typeof setTimeout> | undefined;
-    const read = () => void api('flow').then((body: FlowAnswer) => {
-      if (!active) return;
-      if (!body || 'measured' in body) { again = setTimeout(read, paceRetryMs); return; }
-      const day = body['24h'], asOf = Date.parse(body.asOf);
-      setPace({ day: day && typeof day === 'object' ? day : null, at: Number.isFinite(asOf) ? asOf : Date.now(), failed: false });
-      again = setTimeout(read, body.ageSeconds >= 60 ? paceRetryMs : pacePollMs);
-    }, () => {
-      if (!active) return;
-      setPace(current => typeof current === 'string' ? 'failed' : { ...current, failed: true });
-      again = setTimeout(read, paceRetryMs);
-    });
+    let active = true, busy = false, pending = false, again: ReturnType<typeof setTimeout> | undefined;
+    const read = () => {
+      if (busy) { pending = true; return; }
+      busy = true; pending = false; clearTimeout(again);
+      void readFlow(api).then(body => {
+        if (!active) return;
+        if (!body || 'measured' in body) { again = setTimeout(read, paceRetryMs); return; }
+        const day = body['24h'], asOf = Date.parse(body.asOf);
+        setPace({ day: day && typeof day === 'object' ? day : null, at: Number.isFinite(asOf) ? asOf : Date.now(), failed: false });
+        again = setTimeout(read, body.ageSeconds >= 60 ? paceRetryMs : pacePollMs);
+      }, () => {
+        if (!active) return;
+        setPace(current => typeof current === 'string' ? 'failed' : { ...current, failed: true });
+        again = setTimeout(read, paceRetryMs);
+      }).finally(() => { busy = false; if (active && pending) read(); });
+    };
+    readNow.current = read;
     read();
-    return () => { active = false; clearTimeout(again); };
-  }, [api, merges]);
+    return () => { active = false; clearTimeout(again); readNow.current = () => {}; };
+  }, [api]);
+  const merges = `${counts?.delivered}:${counts?.mergedToday}`, seen = useRef(merges);
+  useEffect(() => { if (seen.current !== merges) { seen.current = merges; readNow.current(); } }, [merges]);
   return pace;
 }
 

@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { type Work } from '../../src/model';
 import { formatDuration } from '../../src/model/duration';
 import { mergedAt } from '../groups';
+import { useReadOnMerge } from '../read-on-merge';
 
 /**
  * GY-3671: what changed since this person last looked, plus a box for messaging the Lead. Overview keeps this activity behind Details.
@@ -26,12 +27,8 @@ export default function HomeBrief({ work: openWork, counts, status, now, api }: 
   const [draft, setDraft] = useState(''), [sent, setSent] = useState('');
   // One visit: the answer is when this person last looked, and now becomes their last look.
   useEffect(() => { void api('home-visit').then(body => setSince(typeof body?.since === 'string' ? Date.parse(body.since) : null), () => setFailed(true)); }, []);
-  useEffect(() => {
-    if (!since || !counts) return;
-    let active = true;
-    void api(`work-snapshot?view=closed&after=${encodeURIComponent(new Date(since).toISOString())}`).then(result => { if (active) setClosed(result.work); }, () => { if (active) setFailed(true); });
-    return () => { active = false; };
-  }, [since, api, counts?.delivered, counts?.closed]);
+  useReadOnMerge(api, since && counts ? `work-snapshot?view=closed&after=${encodeURIComponent(new Date(since).toISOString())}` : null, `${counts?.delivered}:${counts?.closed}`,
+    (result: { work: Work[] }) => setClosed(result.work), () => setFailed(true));
   const waiting = typeof status?.live?.commit === 'string' && Array.isArray(status.live.waiting) ? new Set<string>(status.live.waiting) : null;
   const fresh = since ? work.filter(w => w.stage === 'done' && !w.closure && !!(w.delivery?.mergedAt ?? w.observation?.mergedAt) && mergedAt(w) > since) : [];
   const live = fresh.filter(w => waiting && !waiting.has(w.key)), releasing = fresh.filter(w => !waiting || waiting.has(w.key));
