@@ -88,13 +88,13 @@ export function goalReviewLine(work: readonly Work[], goal: string, release: Rel
   if (!items.length || items.some(item => item.stage !== 'done')) return null;
   const review = goalReviewOn(work, goal)?.goalReview;
   if (review && covers(review, items)) {
-    if (review.state === 'running') return 'Goal review running';
-    if (review.state === 'could-not-run') return 'Goal review could not run';
+    if (review.state === 'running') return 'Milestone review running';
+    if (review.state === 'could-not-run') return 'Milestone review could not run';
     if (review.state === 'shortfalls') return `${review.shortfalls.length} shortfall${review.shortfalls.length === 1 ? '' : 's'} found`;
     return 'Delivered';
   }
   if (review && items.every(item => review.items.includes(item.key))) return 'Not yet reviewed';
-  return items.some(item => !verifiedLive(item, release.environment, release)) ? 'Goal review waits for the deploy' : 'Goal review starts within the hour';
+  return items.some(item => !verifiedLive(item, release.environment, release)) ? 'Milestone review waits for the deploy' : 'Milestone review starts within the hour';
 }
 
 /** The goals whose every item is merged and one of which this deploy newly serves: the goals it made live. */

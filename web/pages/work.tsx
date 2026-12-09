@@ -123,7 +123,7 @@ function GoalFiltered({ rows, goals, progress, resetKey, renderTable, empty }: {
     </button>;
   };
   return <>
-    {goals.length > 0 && <div role="group" aria-label="Filter by goal" className="goal-filters">
+    {goals.length > 0 && <div role="group" aria-label="Filter by milestone" className="goal-filters">
       {goals.filter(goal => !finished(goal)).map(chip)}
       {done.length > 0 && <button type="button" className="chip goal-chip" aria-expanded={showDone || done.includes(activeGoal ?? '')} data-goal-done onClick={() => setShowDone(!showDone)}>Done <span className="count">{done.length}</span></button>}
       {(showDone || done.includes(activeGoal ?? '')) && done.map(chip)}
@@ -216,7 +216,7 @@ export function WorkList({ work, counts: totals, board, status, query, setQuery,
         : item.delivery?.mergeSha ? <CandidateSha repository={status?.repository} sha={item.delivery.mergeSha} workKey={item.key}/> : 'No commit');
       return <tr key={item.id} onClick={() => setSelected(item.id)} data-row={item.key} data-stuck={blocked} className={`task-row group-${group}${failedTrial(item) ? ' glitch' : ''}${item.mergeLedger?.state === 'pushed' && item.candidate ? ' trial' : ''}`} data-stage={item.stage}>
         <td data-col="state">{state}</td>
-        <td data-col="task"><small className="row-top"><TaskKey itemKey={item.key}/> · {item.goal ? <span className="goal-tag" data-goal-tag={goalName(item.goal)} title={goalName(item.goal)}>{goalName(item.goal)}</span> : 'No goal'}{item.horizon && item.horizon !== 'now' && <> · <span data-horizon={item.horizon} title="Not started until moved to now">{item.horizon === 'next' ? 'Next' : 'Later'}</span></>}</small>
+        <td data-col="task"><small className="row-top"><TaskKey itemKey={item.key}/> · {item.goal ? <span className="goal-tag" data-goal-tag={goalName(item.goal)} title={goalName(item.goal)}>{goalName(item.goal)}</span> : 'No milestone'}{item.horizon && item.horizon !== 'now' && <> · <span data-horizon={item.horizon} title="Not started until moved to now">{item.horizon === 'next' ? 'Next' : 'Later'}</span></>}</small>
           <a className="card-open" href={`#${item.key}`} title={item.title} aria-label={`${item.title} — open ${item.key}`} onClick={event => { event.preventDefault(); event.stopPropagation(); setSelected(item.id); }}>{item.title}</a></td>
         <td data-col="now">{age}</td>
         <td data-col="builder"><Builder item={item} now={now}/>{commit && <> · {commit}</>}</td>
@@ -240,7 +240,7 @@ export function WorkList({ work, counts: totals, board, status, query, setQuery,
       progress={progress}
       resetKey={`${filter}:${needle}`}
       renderTable={table}
-      empty={work.length === 0 && !(totals?.delivered || totals?.closed) ? <EmptyState title="The yard is quiet. File a goal and wake the crew." action={admin && <button type="button" onClick={() => setCreating(true)}>Create the first task</button>}>Create a task, say what must be true when it is done, and an agent will pick it up.</EmptyState>
+      empty={work.length === 0 && !(totals?.delivered || totals?.closed) ? <EmptyState title="The yard is quiet. File a milestone and wake the crew." action={admin && <button type="button" onClick={() => setCreating(true)}>Create the first task</button>}>Create a task, say what must be true when it is done, and an agent will pick it up.</EmptyState>
         : <p className="muted">{needle ? 'No task matches.' : 'Nothing here right now; clear a filter to see other tasks.'}</p>}
     />
     <Flow api={api}/>
