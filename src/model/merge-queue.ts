@@ -118,8 +118,8 @@ export const relandHoldText = (key: string) => `Held: ${key} was reverted; merge
 /**
  * GY-5459: the item `item` waits for because its delivered merge was reverted and has not landed again, or null.
  * Either the merge queue keeps `item` — a head otherwise owed a merge — behind a dependency a revert took off
- * main (the queue's own hold, lifted when the re-land merges), or a Lead's `--until-item` hold names such an
- * item (lifted by daemon/hold-release.ts once it is done and served).
+ * main (the queue's own hold, lifted when the re-land merges), or a Lead's `--until-item` hold names such an item
+ * (the loop releases that hold itself, daemon/hold-release.ts).
  */
 export function relandHold(item: Work, work: readonly Work[], ledger: Readonly<Record<string, MergeLedgerState>>): string | null {
   const until = item.holdUntil;
