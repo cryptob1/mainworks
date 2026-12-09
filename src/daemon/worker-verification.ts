@@ -6,7 +6,7 @@ import { machineName } from '../model/machine-load.js';
 import { landingBranchFor } from '../model/project-applications.js';
 import { loadProjectDelivery } from '../model-boundary/project-applications.js';
 import type { WorkerVerificationJob } from '../server/worker-verification-queue.js';
-import type { Work } from '../model.js';
+import { trialCheckStop, type Work } from '../model.js';
 
 /**
  * The assigned branch holds the head a worker names, or is moved to it (GY-3279): a worker whose
@@ -33,7 +33,15 @@ export function workerVerificationPump(root: string, host: () => string,
   mutate: (path: string, body: unknown) => Promise<any>, base: () => string, check = runWorkerCheck, verify = runWorkerVerification, trial = runBuilderTrial, trialCap?: () => number | null) {
   let started: Promise<unknown> | undefined;
   const inFlight = new Map<string, number>();
-  return async (work?: readonly Pick<Work, 'key' | 'lease'>[]) => {
+  // GY-5555: each running trial check, stopped on the first cycle that shows its item closed or its lease ended.
+  const trials = new Map<AbortController, { key: string; epoch: number }>();
+  const stopOf = (work: readonly Pick<Work, 'key' | 'lease' | 'stage' | 'closure'>[], key: string, epoch: number) =>
+    trialCheckStop(key, work.find(item => item.key === key), epoch);
+  return async (work?: readonly Pick<Work, 'key' | 'lease' | 'stage' | 'closure'>[]) => {
+    if (work) for (const [controller, { key, epoch }] of trials) {
+      const stopped = stopOf(work, key, epoch);
+      if (stopped) controller.abort(new Error(stopped));
+    }
     // A slot whose request settled, was abandoned or lost its lease is freed within this cycle.
     if (work) releaseSettledVerificationSlots(heavyJobsDirectory(), keepVerificationSlot(inFlight, work));
     // Once per loop lifetime, even while drained. Share initialization across overlapping polls.
@@ -48,7 +56,13 @@ export function workerVerificationPump(root: string, host: () => string,
       inFlight.set(job.work.key, (inFlight.get(job.work.key) ?? 0) + 1);
       void (async () => {
         let reply;
+        const controller = new AbortController();
         try {
+          if (job.input.mode === 'trial') {
+            const stopped = work ? stopOf(work, job.work.key, job.input.epoch) : null;
+            if (stopped) throw new Error(stopped);
+            trials.set(controller, { key: job.work.key, epoch: job.input.epoch });
+          }
           await moveBranchToHead(root, job.branch, job.input.head);
           const progress = (line: string) => { void mutate('worker-verifications/progress', { id: job.id, line }).catch(() => {}); };
           const onHost = (runHost?: string) => { void mutate('worker-verifications/progress', { id: job.id, host: runHost ? machineName(runHost) : host() }).catch(() => {}); };
@@ -56,10 +70,11 @@ export function workerVerificationPump(root: string, host: () => string,
           const result = job.input.mode === 'check'
             ? await check({ root, base: base(), baseBranch, key: job.work.key, head: job.input.head, check: job.input.check!, onHost })
             : job.input.mode === 'trial'
-              ? await trial({ root, base: base(), baseBranch, head: job.input.head, work: job.work, onWait: progress, onHost, trialCap })
+              ? await trial({ root, base: base(), baseBranch, head: job.input.head, work: job.work, onWait: progress, onHost, trialCap, signal: controller.signal })
               : await verify(root, job.work, job.input, baseBranch, undefined, progress, { onHost });
           reply = { id: job.id, result };
         } catch (error) { reply = { id: job.id, error: error instanceof Error ? error.message : String(error) }; }
+        finally { trials.delete(controller); }
         await mutate('worker-verifications/finish', reply);
       })().catch(error => console.error('Worker verification delivery failed:', error)).finally(() => {
         const left = inFlight.get(job.work.key)! - 1;

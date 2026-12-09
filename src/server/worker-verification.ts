@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { activeLease, demand, type Principal } from '../model.js';
+import { activeLease, demand, trialCheckStop, type Principal } from '../model.js';
 import { itemDocument } from '../store/bounded-snapshot.js';
 import { save } from '../store.js';
 import { maskSecrets } from '../redaction.js';
@@ -20,6 +20,9 @@ export async function workerVerification(services: Services, actor: Principal, i
   const read = () => services.engine.store.transaction(async (db, now) => {
     const work = await itemDocument(db, id);
     demand(work, 'Work item not found', 404);
+    // GY-5555: a closed item's or ended lease's trial check is refused before it is queued, so it takes no slot.
+    const stopped = input.mode === 'trial' ? trialCheckStop(work!.key, work!, input.epoch) : null;
+    demand(!stopped, stopped!, 409);
     activeLease(work!, actor, input.epoch, now);
     return work!;
   }, { coordinationLock: false, itemLock: id });
