@@ -149,6 +149,14 @@ test('unit:opencode-free-usage-holds-six-hours — a live check answered with th
   assert.equal(counted.liveChecks, 0, 'no live request ran inside the hold');
   // Past its hold and not yet rechecked, it is still broken and due a check within the interval.
   assert.match(accountIneligibility(registry, account, now + sixHours, 'host') ?? '', /^opencode-b is broken: .*; checked again within 30 minutes$/);
-  assert.equal((await checkAccountLive(account, runtime, { now: () => now + sixHours, smoke: passing }, modelId)).state, 'available', 'at the hold\'s end the check runs, and a pass frees the account');
+  // At the hold's end the check runs: still refused, the account is held 6 hours more from that check.
+  const refusedAgain = await checkAccountLive(account, runtime, { now: () => now + sixHours, smoke: async () => ({ ok: false, error: notice }) }, modelId);
+  assert.equal(refusedAgain.state, 'broken');
+  assert.equal(refusedAgain.resetsAt, iso(now + 2 * sixHours));
+  foldObservation(account, refusedAgain, { actor: 'host', at: iso(now + sixHours) });
+  assert.equal((await checkAccountLive(account, runtime, { now: () => now + 2 * sixHours - 1, smoke: passing }, modelId)).resetsAt, iso(now + 2 * sixHours), 'the new hold is kept to its end too');
+  assert.equal(counted.liveChecks, 0);
+  // A pass at the hold's end frees the account.
+  assert.equal((await checkAccountLive(account, runtime, { now: () => now + 2 * sixHours, smoke: passing }, modelId)).state, 'available', 'a pass after the hold frees the account');
   assert.equal(counted.liveChecks, 1);
 });
