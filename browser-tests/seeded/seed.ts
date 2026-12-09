@@ -3,7 +3,7 @@
 // application. e2e:pages-seeded-review runs every spec file in this directory, so an item adds its own GY-N.spec.ts
 // beside this one and edits nothing shared: keep what only your spec needs in your spec file, and move a piece here
 // only once a second spec needs it.
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { applyRegistryMutation } from '../../src/model-boundary/registry.js';
 import { emptyRegistry, foldObservation, proposedRuntimes } from '../../src/model/registry';
 import { costSummary } from '../../src/model/token-costs';
@@ -62,6 +62,45 @@ export const seededPlanReview = {
   at: iso(-45 * 60_000),
   cause: `Goal "Ship checkout" has 2 open item(s) and none could move since ${iso(-90 * 60_000)}: each is held, blocked or waits on an unfinished item. Review the plan: unblock, split, reorder or drop items so the goal moves.`,
 };
+
+// GY-5422: where the plan review's summary lays out: its box and scroll size, the line boxes of its whole text, and those of its last
+// words from `tail` on. A summary kept to one line with an ellipsis lays its text out past its box, so its line boxes name the cut.
+const summaryLayout = (summary: Locator, tail: string) => summary.evaluate((node, tail) => {
+  const lines = (range: Range) => [...range.getClientRects()].map(({ left, right, top, bottom }) => ({ left, right, top, bottom }));
+  const whole = document.createRange();
+  whole.selectNodeContents(node);
+  let last: Range | undefined;
+  const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+  for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+    const value = text.textContent ?? '', at = value.indexOf(tail);
+    if (at < 0) continue;
+    last = document.createRange(); last.setStart(text, at); last.setEnd(text, value.length);
+  }
+  const box = node.getBoundingClientRect();
+  return { scroll: node.scrollWidth, client: node.clientWidth, box: { left: box.left, right: box.right }, text: lines(whole), tail: lines(last!) };
+}, tail);
+
+/**
+ * GY-5422: the plan review's summary reads whole at this viewport: every line of its text inside its box, its box on screen, and its
+ * last words (`tail`: the stalled count) in view. Returns the number of lines it takes.
+ */
+export async function expectSummaryWhole(review: Locator, viewport: { width: number; height: number }, tail: string, when: string) {
+  const summary = review.locator('summary');
+  await expect(summary, `${when}: the summary shows "${tail}"`).toContainText(tail);
+  const layout = await summaryLayout(summary, tail);
+  expect(layout.scroll, `${when}: the summary's text lays out within its box`).toBeLessThanOrEqual(layout.client);
+  for (const line of layout.text) {
+    expect(line.left, `${when}: the summary's text starts inside its box`).toBeGreaterThanOrEqual(layout.box.left - 0.5);
+    expect(line.right, `${when}: the summary's text ends inside its box, never cut off`).toBeLessThanOrEqual(layout.box.right + 0.5);
+  }
+  expect(layout.box.left, `${when}: the summary starts on screen`).toBeGreaterThanOrEqual(0);
+  expect(layout.box.right, `${when}: the summary ends on screen`).toBeLessThanOrEqual(viewport.width);
+  for (const line of layout.tail) {
+    expect(line.top, `${when}: "${tail}" is on screen`).toBeGreaterThanOrEqual(0);
+    expect(line.bottom, `${when}: "${tail}" is on screen`).toBeLessThanOrEqual(viewport.height);
+  }
+  return new Set(layout.text.map(line => Math.round(line.top))).size;
+}
 
 // What each page shows from the seed; Setup and Help hold no list, so only their empty state is checked.
 export const pages: [string, RegExp | null][] = [
